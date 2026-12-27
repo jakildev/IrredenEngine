@@ -97,11 +97,13 @@ def _red(failed, suites, source):
     if suites and not failed & suites:
         return None
     named = ", ".join(f"`{name}`" for name in sorted(failed & suites))
-    return {"verdict": "red", "source": f"{source}{': ' if named else ''}{named}"}
+    return {"verdict": "red", "failed": failed & suites,
+            "source": f"{source}{': ' if named else ''}{named}"}
 
 
 def recorded_reading(sha, workflow, suites, evidence, gate, fleet_root):
-    """The green or red reading already taken of one merge, or None."""
+    """The green or red reading already taken of one merge, or None. A green one
+    says that every one of `suites` passed."""
     for row in evidence:
         if sha.startswith(row["commit"]):
             source = f"hosted run {row['id']}" if row["source"] == "run" else "fleet-host reading"
@@ -116,15 +118,13 @@ def recorded_reading(sha, workflow, suites, evidence, gate, fleet_root):
                 return found
         elif (record.get("verdict") == "green" and suites
               and suites <= master_ci.suite_names(record.get("passed_suites"))):
-            return {"verdict": "green", "source": "fleet-host reading"}
+            return {"verdict": "green", "passed": suites, "source": "fleet-host reading"}
     run = gate.master_run_at(workflow, sha)
     grade = gate.run_grade(run)
     if grade == "green":
-        if workflow == SUITE_WORKFLOW and suites:
-            skipped = gate.skipped_suites(run["id"])
-            if skipped is None or skipped & suites:
-                return None
-        return {"verdict": "green", "source": f"hosted run {run['id']}"}
+        if workflow == SUITE_WORKFLOW and suites and not suites <= gate.passed_suites(run["id"]):
+            return None
+        return {"verdict": "green", "passed": suites, "source": f"hosted run {run['id']}"}
     if grade == "red":
         failed = {name for name, _identity in gate.failed_suites(run["id"]) or ()} if suites else ()
         return _red(failed, suites, f"hosted run {run['id']}")
@@ -148,16 +148,23 @@ def candidate_range(history, read):
 
 
 def name_culprit(base, candidates, readings):
-    """The first merge that reads red and whose first parent reads green. A red
-    reading alone names a red merge, not the one that made master red."""
-    parent = base
-    for merge in candidates:
-        red = readings.get(merge["sha"])
-        green = readings.get(parent["sha"]) if parent else None
-        if red and green and (red["verdict"], green["verdict"]) == ("red", "green"):
-            return merge, (red["source"], green["source"])
-        parent = merge
+    """The first merge that reads red and whose first parent passed every suite
+    that fails on it. A red reading alone names a red merge, not the one that
+    made master red."""
+    for merge, red, before in first_reds(base, candidates, readings):
+        if red["failed"] <= before["passed"]:
+            return merge, (red["source"], before["source"])
     return None, None
+
+
+def first_reds(base, candidates, readings):
+    """`(merge, its reading, its first parent's)` for each merge that reads red
+    after a parent that was read and is not red."""
+    for parent, merge in zip([base, *candidates], candidates):
+        red = readings.get(merge["sha"])
+        before = readings.get(parent["sha"]) if parent else None
+        if red and before and red["verdict"] == "red" and before["verdict"] != "red":
+            yield merge, red, before
 
 
 def search_suites(base, candidates, read):
@@ -216,9 +223,12 @@ def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock):
             skipped = [name for name in suites if found[name] == fleet_trial_merge.SKIP]
             if skipped and not failed:
                 raise Unread(f"{', '.join(skipped)} skipped on {sha[:9]}")
+            passed = {name for name in suites if found[name] == fleet_trial_merge.PASS}
             named = ": " + ", ".join(f"`{name}`" for name in failed) if failed else ""
-            readings[sha] = {"verdict": "red" if failed else "green",
-                             "source": f"fleet-host suite run{named}"}
+            readings[sha] = {
+                "verdict": "red" if failed else "green" if len(passed) == len(suites) else "absent",
+                "failed": set(failed), "passed": passed,
+                "source": f"fleet-host suite run{named}"}
         return readings[sha]
 
     try:
@@ -233,8 +243,12 @@ def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock):
     if missed:
         return None, None, unread
     culprit, evidence = name_culprit(base, candidates, readings)
-    return culprit, evidence, "the failed suites do not go from green to red between two " \
-                              "candidates on this host."
+    reason = "the failed suites do not go from green to red between two candidates on this host."
+    for merge, red, before in first_reds(base, candidates, readings):
+        new = ", ".join(f"`{name}`" for name in sorted(red["failed"] - before["passed"]))
+        reason = (f"the suites first fail on {master_ci.merge_label(merge)}, but its first "
+                  f"parent does not have {new}, so no reading shows a pass there.")
+    return culprit, evidence, reason
 
 
 def update_incident(paths, row, gate, read_suites, now, clock):

@@ -35,7 +35,10 @@ WRITER_MARKER_RE = re.compile(r"<!-- fleet-master-ci writer=([0-9a-f]+) -->")
 WRITER_ID_RE = re.compile(r"[0-9a-f]{12}")
 WORKFLOW_MARKER_RE = re.compile(r"<!-- fleet-master-ci workflow=([^ ]+) -->")
 COMMIT_RE = re.compile(r"commit `([0-9a-fA-F]{7,64})`")
-FAILED_SUITES_RE = re.compile(r"^Failed suites: (.+)$", re.MULTILINE)
+SUITES_RE = {
+    "red": re.compile(r"^Failed suites: (.+)$", re.MULTILINE),
+    "green": re.compile(r"^Failed suites that pass: (.+)$", re.MULTILINE),
+}
 CULPRIT_MARKER_RE = re.compile(r"<!-- fleet-master-red culprit=([0-9a-f]{7,64}|none) -->")
 CULPRIT_WRITER_RE = re.compile(r"<!-- fleet-master-red writer=([0-9a-f]+) -->")
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
@@ -355,12 +358,14 @@ def _evidence(workflow: str, run: dict, details: dict, conclusion: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _host_evidence(workflow: str, reading: dict, conclusion: str) -> str:
+def _host_evidence(workflow: str, reading: dict, conclusion: str, answers=()) -> str:
+    """A host reading as a post. A green names the failed suites it `answers`."""
     commit = str(reading["commit"])
     marker = _host_marker(commit, conclusion)
     if conclusion == "green":
         return (
             f"{marker}\n\nMaster is green at commit `{commit}` from a fleet-host reading.\n"
+            f"Failed suites that pass: {', '.join(f'`{name}`' for name in sorted(answers))}\n"
         )
     suites = [str(name) for name in reading.get("failed_suites") or []]
     return "\n".join(
@@ -416,7 +421,7 @@ def _host_tracker_body(workflow: str, reading: dict) -> str:
     ])
 
 
-def _merge_label(merge: dict) -> str:
+def merge_label(merge: dict) -> str:
     """One merge as text. The title is a code span: a title can hold a mention."""
     title = str(merge.get("title") or "").replace("`", "'")
     number = f"#{merge['pr']} " if merge.get("pr") else ""
@@ -439,7 +444,7 @@ def culprit_section(result: dict) -> str:
     if culprit:
         red, green = result["evidence"]
         lines += [
-            f"**Culprit:** {_merge_label(culprit)}",
+            f"**Culprit:** {merge_label(culprit)}",
             "",
             f"- Red on that merge: {red}",
             f"- Green on its first parent: {green}",
@@ -451,10 +456,10 @@ def culprit_section(result: dict) -> str:
             "Another comment that names a culprit replaces this one.",
         ]
     base = result["base"]
-    after = (f"after the last green reading, {_merge_label(base)}" if base
+    after = (f"after the last green reading, {merge_label(base)}" if base
              else "with no green reading found before them")
     lines += ["", f"Candidates, {after}:", ""]
-    lines += [f"- {_merge_label(merge)}" for merge in result["candidates"]]
+    lines += [f"- {merge_label(merge)}" for merge in result["candidates"]]
     return "\n".join(lines) + "\n"
 
 
@@ -525,17 +530,20 @@ def _posts(issue: dict, comments: list[dict]) -> list[dict]:
 
 def _post_events(row: dict) -> list[dict]:
     """The evidence events one post records, in the order it records them. A
-    `repeat` says nothing new, and its place among the posts means nothing."""
+    `repeat` says nothing new, and its place among the posts means nothing.
+    `failed_suites` are the ones a red failed, or the ones a green answers."""
     text = str(row.get("body") or "")
     named = COMMIT_RE.search(text)
-    suites_match = FAILED_SUITES_RE.search(text)
-    suites = re.findall(r"`([^`]+)`", suites_match.group(1)) if suites_match else []
+    suites = {
+        conclusion: re.findall(r"`([^`]+)`", " ".join(line.findall(text)[:1]))
+        for conclusion, line in SUITES_RE.items()
+    }
     return [
         {"source": "host" if marker["host"] else "run",
          "id": marker["host"] or int(marker["run"]),
          "conclusion": marker["conclusion"],
          "commit": marker["host"] or marker["commit"] or (named.group(1) if named else None),
-         "failed_suites": suites if marker["repeats"] is None
+         "failed_suites": suites[marker["conclusion"]] if marker["repeats"] is None
          else [name for name in marker["repeats"].split(",") if name],
          "repeat": marker["repeats"] is not None,
          "marker": marker[0],
@@ -721,11 +729,13 @@ def _record_repeat(
         earlier = [row for row in _post_events(own[-1])
                    if row["repeat"] and row["conclusion"] == kind["conclusion"]
                    and row["source"] == ("host" if kind["host"] else "run")]
-        if earlier and _compare_status(str(earlier[-1]["commit"]), commit) == "behind":
-            newest = earlier[-1]["marker"]
-            body = body.replace(newest, f"{marker}\n\n{newest}", 1)
-        else:
-            body = f"{body}\n\n{marker}"
+        later = None
+        for row in reversed(earlier):
+            if _compare_status(str(row["commit"]), commit) != "behind":
+                break
+            later = row["marker"]
+        body = (body.replace(later, f"{marker}\n\n{later}", 1) if later
+                else f"{body}\n\n{marker}")
         _edit_post(own[-1], f"{body}\n", git_root)
     else:
         _comment(number, _signed(
@@ -734,37 +744,35 @@ def _record_repeat(
     return _event_rows(issue, _comments(number))
 
 
-def _greens(rows: list[dict]) -> list[tuple[dict, set[str] | None]]:
-    """Each green recorded among `rows` that can be the newest of its writer,
-    with the failed suites it answers: None, which is all of them, for a hosted
-    run, and for a host reading those of the red it was accepted after."""
-    greens, answers = [], set()
-    for row in _news(rows):
-        if row["conclusion"] == "red":
-            answers = suite_names(row["failed_suites"])
-        else:
-            greens.append((row, None if row["source"] == "run" else answers))
-    greens += [(row, None if row["source"] == "run" else suite_names(row["failed_suites"]))
-               for row in _newest_commits(rows)
-               if row["repeat"] and row["conclusion"] == "green"]
-    return greens
+def _greens(rows: list[dict], suite: str | None) -> list[dict]:
+    """The greens recorded among `rows` that answer a red of `suite` (None: of
+    a run that names no suite) and can be the newest such green of their writer.
+    A hosted run answers every suite, a host reading those it names."""
+    greens = {}
+    for row in rows:
+        if row["conclusion"] == "green" and row["commit"] and (
+            row["source"] == "run" or suite in suite_names(row["failed_suites"])
+        ):
+            greens[row["post"], row["source"], row["repeat"]] = row
+    return list(greens.values())
 
 
 def _answered(rows: list[dict], commit: str, suites, green: bool = False) -> bool:
-    """Whether a green recorded among `rows` answers a red on `commit` that
-    failed `suites`, or, for `green`, says as much as a green there that answers
-    `suites` (None: all of them). It is on a later commit, or on the same one:
-    a hosted green does not answer a red on its own commit."""
-    asked = suite_names(suites)
-    for row, answers in reversed(_greens(rows)):
-        if not row["commit"] or (answers is not None and not (asked and asked <= answers)):
-            continue
-        status = _compare_status(commit, str(row["commit"]))
-        if status == "ahead" or (
-            status == "identical" and (green or row["source"] == "host")
-        ):
-            return True
-    return False
+    """Whether the greens recorded among `rows` answer a red on `commit` that
+    failed `suites`, or, for `green`, say as much as a green there that answers
+    `suites` (none: all of them). Each suite needs one on a later commit, or on
+    the same one: a hosted green does not answer a red on its own commit."""
+    status = {}
+
+    def answers(row: dict) -> bool:
+        other = str(row["commit"])
+        if other not in status:
+            status[other] = _compare_status(commit, other)
+        return status[other] == "ahead" or (
+            status[other] == "identical" and (green or row["source"] == "host"))
+
+    return all(any(answers(row) for row in reversed(_greens(rows, suite)))
+               for suite in sorted(suite_names(suites)) or [None])
 
 
 def _standing_of_red(rows: list[dict], commit: str, suites) -> str:
@@ -788,6 +796,15 @@ def _compare_status(base: str, head: str) -> str:
 def suite_names(values) -> set[str]:
     """Suite names alone: hosted evidence adds a failure identity, a host reading none."""
     return {str(value).rsplit("@", 1)[0] for value in values or []}
+
+
+def _suites_read(reading: dict) -> set[str]:
+    """The suites a host reading says passed or failed. Its tier can hold one
+    that was skipped, which it says nothing about."""
+    passed = reading.get("passed_suites")
+    if passed is None:
+        return suite_names(reading.get("suites"))
+    return suite_names(passed) | suite_names(reading.get("failed_suites"))
 
 
 def _repeats_red_evidence(news: list[dict], failed_suites, read=None) -> bool:
@@ -1001,7 +1018,7 @@ def _upsert_host_unlocked(
         standing = _standing_of_red(open_rows, commit, suites)
         if standing == STANDS and not recorded:
             standing = UNTOLD
-            if _repeats_red_evidence(_news(open_rows), suites, reading.get("suites")):
+            if _repeats_red_evidence(_news(open_rows), suites, _suites_read(reading)):
                 standing = _standing_of_red(_record_repeat(
                     open_tracker, open_comments, commit,
                     _repeat_marker(f"host={commit}", "red", suites), git_root, writer),
@@ -1021,8 +1038,7 @@ def _upsert_host_unlocked(
         }:
             return TrackerUpdate(int(open_tracker["number"]), False, stale=True)
     required = suite_names(_news(red_rows)[-1]["failed_suites"])
-    covered = suite_names(reading.get("suites"))
-    if not required or not required.issubset(covered):
+    if not required or not required <= _suites_read(reading):
         return TrackerUpdate(int(open_tracker["number"]), False, stale=True)
     number = int(open_tracker["number"])
     if not _reads_red(open_rows):
@@ -1034,7 +1050,8 @@ def _upsert_host_unlocked(
             return TrackerUpdate(number, False)
         # A red was told during the write, so the green is held to it.
         return _upsert_host_unlocked(workflow, reading, git_root, writer, logger)
-    _comment(number, _signed(_host_evidence(workflow, reading, "green"), writer), git_root)
+    _comment(number, _signed(
+        _host_evidence(workflow, reading, "green", required), writer), git_root)
     return TrackerUpdate(number, True)
 
 

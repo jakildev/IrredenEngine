@@ -34,27 +34,30 @@ merge.
 - A hosted run that succeeded with a skipped job is not a green reading, and
   neither is a host reading in which one of the incident's failed suites did not
   pass.
-- `fleet-tests.yml` succeeds with skipped suites, so its green counts only when
-  the job log says that none of the incident's failed suites was skipped. A log
-  that is gone says nothing. The range then reaches further back, and the search
-  reads the suites on that merge itself.
+- `fleet-tests.yml` succeeds with skipped suites and does not mention a suite
+  that its tree lacks, so its green counts only when the job log has a pass for
+  each of the incident's failed suites. A log that is gone says nothing. The range
+  then reaches further back, and the search reads the suites on that merge itself.
 - A red on other suites is not a red reading of this break.
 - The range starts at the incident's first red evidence. A later red or green
   does not move it.
 - The green is looked for at most 40 merges back. Without one, the candidates
   have no lower bound and no culprit is named.
 
-**Culprit.** The merge that reads red and whose first parent reads green. One
-red reading names a red commit, not the merge that made it red. In a skew pair
+**Culprit.** The merge that reads red and whose first parent passed every suite
+that fails on it. One red reading names a red commit, not the merge that made it red. In a skew pair
 the culprit is the later merge, not the pull request it collided with.
 
 - One candidate sits between adjacent green and red readings, so the recorded
   readings name it.
 - Several candidates on a `fleet-tests.yml` incident are bisected: the failed
   suites run on candidate trees (`fleet_trial_merge.read_suites`) until
-  a merge and its first parent have both been read on this host. A suite the
-  tree does not have cannot fail there. A suite that was skipped has no reading,
-  and without a failure beside it the search stops unread.
+  a merge and its first parent have both been read on this host. A suite that was
+  skipped has no reading, and without a failure beside it the search stops unread.
+- A suite the tree does not have cannot fail there, which guides the bisection,
+  but it did not pass either. When a merge adds a suite that fails, no culprit is
+  named. The section says on which merge the suites first fail and which of them
+  its first parent does not have.
 - Several candidates on any other workflow stay unresolved. No other workflow
   can be read on the host in bounded time.
 
@@ -104,8 +107,12 @@ and a run stays known after its incident closes.
   recorded, it is held against all the greens on the incident. One on a later
   commit settles it, and so does a host green on the same one: it is not told, and
   it does not raise the alert again. This holds for a first delivery and for a
-  retry alike. A hosted green answers all suites. A host green answers the failed
-  suites it was accepted for, which its marker names.
+  retry alike.
+- **A green answers suites, not the incident.** A host green names the failed
+  suites it was accepted for, and only ones it passed: a suite its tier skipped
+  has no reading. A hosted green answers all suites. A red is settled when each
+  suite it failed is answered, by one green or by several. A later green for one
+  suite so never hides an earlier one for another.
 - **A post has one writer.** GitHub replaces a body whole and has no conditional
   edit, and a tracker lock covers one host. Each host therefore signs its posts
   with a random id kept beside its tracker locks and adds markers only to its own.
@@ -115,7 +122,8 @@ and a run stays known after its incident closes.
   newest evidence, and a named reading can be on an older commit than the one
   before it. A green is therefore held against every red that was commented and
   against each writer's last repeats, so a late green on an earlier commit clears
-  nothing. A writer keeps its own repeats in commit order.
+  nothing. A writer keeps its own repeats in commit order, so its last repeat for
+  a suite is its newest.
 - **Another host can write during a write.** The writer reads the incident again
   after the edit. A repeated red is then commented when the incident has come to
   say green and no green settles it. A repeated green is commented when a red on

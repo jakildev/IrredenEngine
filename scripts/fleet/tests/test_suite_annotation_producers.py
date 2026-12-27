@@ -102,9 +102,9 @@ def published_suites(runner_text):
     return None if split is None else {token.partition("@")[0] for token in split[0]}
 
 
-def skipped_suites(runner_text, skipping, tallies=1):
-    """The suites fleet_gate_reader reads as skipped from the job log of a green
-    run of a runner with one passing suite, or None when the log does not say."""
+def passed_suites(runner_text, skipping, tallies=1):
+    """The suites fleet_gate_reader reads as passed from the job log of a green
+    run of a runner with one passing suite and the `skipping` ones."""
     with tempfile.TemporaryDirectory() as tmp:
         runner = Path(tmp) / "run_all.sh"
         runner.write_text(runner_text, encoding="utf-8")
@@ -118,7 +118,7 @@ def skipped_suites(runner_text, skipping, tallies=1):
     log = "".join(f"2026-12-27T10:27:20.2780668Z {line}\n" for line in ran.stdout.splitlines())
     with mock.patch.object(fleet_gate_reader, "gh_api", lambda _path: {"jobs": [{"id": 1}]}), \
             mock.patch.object(fleet_gate_reader, "gh_api_text", lambda _path: log * tallies):
-        return fleet_gate_reader.GateReader("o/r").skipped_suites(1)
+        return fleet_gate_reader.GateReader("o/r").passed_suites(1)
 
 
 class SuiteAnnotationProducers(unittest.TestCase):
@@ -144,15 +144,15 @@ class SuiteAnnotationProducers(unittest.TestCase):
                 self.assertNotEqual(mute, text)
                 self.assertIsNone(published_suites(mute))
 
-    def test_the_fleet_runner_says_which_suites_a_green_run_skipped(self):
+    def test_the_fleet_runner_says_which_suites_a_green_run_passed(self):
         text = (REPO / "scripts/fleet/tests/run_all.sh").read_text(encoding="utf-8")
         names = {"test_absent.py", "test_other.py"}
-        self.assertEqual(skipped_suites(text, names), names)
-        self.assertEqual(skipped_suites(text, ()), set())
-        self.assertIsNone(skipped_suites(text, names, tallies=2))
-        mute = text.replace('echo "$PROG: skipped: ', 'echo "$PROG: not run: ')
+        self.assertEqual(passed_suites(text, names), {"test_fine.py"})
+        self.assertEqual(passed_suites(text, ()), {"test_fine.py"})
+        self.assertEqual(passed_suites(text, names, tallies=2), set())
+        mute = text.replace("printf 'PASS  %s%s\\n'", "printf 'FINE  %s%s\\n'")
         self.assertNotEqual(mute, text)
-        self.assertIsNone(skipped_suites(mute, names))
+        self.assertEqual(passed_suites(mute, names), set())
 
     def test_no_workflow_bypasses_a_runner(self):
         self.assertEqual(bypasses(self.workflows), [])

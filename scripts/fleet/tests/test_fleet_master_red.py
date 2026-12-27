@@ -54,20 +54,26 @@ class FakeGitHub:
         self.comments.append({"id": self.next_id, "body": body, **FLEET_APP})
         self.next_id += 1
 
-    def add_run(self, sha, run_id, conclusion, failed=(), skipped_job=False, skipped=()):
+    def add_run(self, sha, run_id, conclusion, failed=(), skipped_job=False, skipped=(),
+                absent=()):
         self.runs[sha] = {
             "id": run_id, "status": "completed", "conclusion": conclusion,
             "created_at": "2026-12-24T03:46:00Z", "failed": list(failed),
-            "skipped_job": skipped_job, "log": self.job_log(failed, skipped),
+            "skipped_job": skipped_job, "log": self.job_log(failed, skipped, absent),
         }
 
     @staticmethod
-    def job_log(failed, skipped):
-        """The end of run_all.sh's output as a job log gives it; none for None."""
+    def job_log(failed, skipped, absent):
+        """run_all.sh's output as a job log gives it; none when `skipped` is None.
+        The log does not mention an `absent` suite."""
         if skipped is None:
             return None
-        lines = [f"run_all.sh: 9 suite(s) \u2014 {9 - len(failed) - len(skipped)} passed, "
-                 f"{len(failed)} failed, {len(skipped)} skipped \u2014 wall 826s"]
+        passed = [name for name in (*SUITES, "test_validation_index.py", "test_other.py")
+                  if name not in {*failed, *skipped, *absent}]
+        lines = [f"PASS  {name} (wall 1s)" for name in passed]
+        lines.append(f"run_all.sh: {len(passed) + len(failed) + len(skipped)} suite(s) \u2014 "
+                     f"{len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped "
+                     "\u2014 wall 826s")
         if skipped:
             lines.append(f"run_all.sh: skipped: {' '.join(skipped)}")
         return "".join(f"2026-12-24T03:46:00.2780668Z {line}\n" for line in lines)
@@ -148,6 +154,7 @@ class ReplayCase(unittest.TestCase):
         self.suite_calls = []
         self.suite_answers = {}
         self.suite_skips = {}
+        self.suite_absent = {}
         env = patch.dict(os.environ, {
             "HOME": str(self.root), "FLEET_ENGINE_ROOT": str(self.root / "engine"),
         })
@@ -184,8 +191,9 @@ class ReplayCase(unittest.TestCase):
             raise master_red.Unread("no scripted suite reading")
         failed = self.suite_answers[commit]
         skipped = self.suite_skips.get(commit, ())
-        return {name: "fail" if name in failed else "skip" if name in skipped else "pass"
-                for name in suites}
+        absent = self.suite_absent.get(commit, ())
+        return {name: "fail" if name in failed else "skip" if name in skipped
+                else "absent" if name in absent else "pass" for name in suites}
 
     def run_tool(self, now=NOW):
         stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -355,6 +363,27 @@ class FirstBreak(ReplayCase):
         self.assert_not_isolated()
         self.assertIn("no usable reading", self.section())
         self.assertNotIn("Green on its first parent", self.section())
+
+    def test_a_suite_the_first_parent_does_not_have_names_nobody(self):
+        """The merge that adds a failing suite has a parent without it, which
+        shows no pass. The section says so, and the search is not repeated as unread."""
+        self.script_suites()
+        self.suite_absent = {self.sha[6257]: ["test_registry.py"]}
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_not_isolated()
+        self.assertIn("first fail on #6245 ", self.section())
+        self.assertIn("does not have `test_registry.py`", self.section())
+        self.assertNotIn("Green on its first parent", self.section())
+        self.assertEqual(list((self.root / ".fleet").glob("state/*-unread/*")), [])
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment"])
+
+    def test_an_absent_suite_that_does_not_fail_on_the_merge_hides_no_culprit(self):
+        self.script_suites()
+        for number in (6257, 6245):
+            self.suite_absent[self.sha[number]] = ["test_paths.sh"]
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6245)
 
     def test_a_failed_suite_is_red_beside_a_skipped_one(self):
         self.script_suites()
@@ -625,13 +654,18 @@ class SecondBreak(ReplayCase):
                       self.section())
         self.assertEqual(self.suite_calls, [])
 
-
     def test_a_green_parent_run_that_skipped_the_suite_names_nobody(self):
+        self.parent_run_without_a_pass(skipped=["test_registry.py"])
+
+    def test_a_green_parent_run_that_does_not_report_the_suite_names_nobody(self):
+        self.parent_run_without_a_pass(absent=["test_registry.py"])
+
+    def parent_run_without_a_pass(self, **log):
         self.merge(6400)
         self.merge(6429)
         self.merge(6350)
         self.github.add_run(self.sha[6400], 3, "success")
-        self.github.add_run(self.sha[6429], 1, "success", skipped=["test_registry.py"])
+        self.github.add_run(self.sha[6429], 1, "success", **log)
         self.open_incident(6350, 2)
         self.assertEqual(self.run_tool(), 0)
         self.assert_not_isolated()
@@ -673,7 +707,9 @@ class Bisection(unittest.TestCase):
 
                 def read(sha, breaking=breaking, readings=readings):
                     verdict = "red" if int(sha[1:]) >= breaking else "green"
-                    readings[sha] = {"verdict": verdict, "source": sha}
+                    readings[sha] = {"verdict": verdict, "source": sha,
+                                     "failed": {"x"} if verdict == "red" else set(),
+                                     "passed": set() if verdict == "red" else {"x"}}
                     return readings[sha]
 
                 master_red.search_suites(chain[0], chain[1:], read)

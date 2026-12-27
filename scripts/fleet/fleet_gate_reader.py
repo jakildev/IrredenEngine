@@ -21,10 +21,11 @@ DEFAULT_PR_TYPES = owed_workflows.DEFAULT_PR_TYPES
 WORKFLOW_DIR = owed_workflows.WORKFLOW_DIR
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
-# The closing lines of run_all.sh in a job log, whose lines lead with a time.
-SUITE_TALLY_RE = re.compile(
-    r"^\S+ run_all\.sh: \d+ suite\(s\) .*?\b(\d+) skipped\b", re.MULTILINE)
-SKIPPED_LIST_RE = re.compile(r"^\S+ run_all\.sh: skipped: (.+)$", re.MULTILINE)
+# run_all.sh in a job log, whose lines lead with a time: its closing count of
+# passed suites, and its line for each one.
+PASSED_TALLY_RE = re.compile(
+    r"^\S+ run_all\.sh: \d+ suite\(s\) .*?\b(\d+) passed\b", re.MULTILINE)
+PASSED_SUITE_RE = re.compile(r"^\S+ PASS  (\S+)", re.MULTILINE)
 SUITE_TOKEN_RE = re.compile(r"[A-Za-z0-9][\w.-]*(?:@[\w?.-]*)?")
 MASTER_WALK_LIMIT = 20
 # Master commits searched on each side of a base for its graded neighbours: one
@@ -292,7 +293,7 @@ class GateReader:
         self.commits = {}
         self.push_filters = {}
         self.suites = {}
-        self.skipped = {}
+        self.passed = {}
         self.malformed_suites = set()
         self.started = {}
         self.unread_starts = set()
@@ -676,22 +677,23 @@ class GateReader:
         self.suites[run_id] = found
         return found
 
-    def skipped_suites(self, run_id):
-        """The suites a run's log says were skipped, or None when no log says.
-        A run succeeds with skipped suites and annotates only failed ones."""
-        if run_id not in self.skipped:
-            found = None
+    def passed_suites(self, run_id):
+        """The suites a run's log says passed; none when no log gives them all.
+        A run succeeds with suites that were skipped or that its tree does not
+        have, and annotates only failed ones."""
+        if run_id not in self.passed:
+            found = set()
             for job in self.run_jobs(run_id):
                 try:
                     text = gh_api_text(f"repos/{self.slug}/actions/jobs/{job['id']}/logs")
                 except Gone:
                     continue
-                tally = SUITE_TALLY_RE.findall(text)
-                names = set(" ".join(SKIPPED_LIST_RE.findall(text)).split())
+                tally = PASSED_TALLY_RE.findall(text)
+                names = PASSED_SUITE_RE.findall(text)
                 if len(tally) == 1 and int(tally[0]) == len(names):
-                    found = names if found is None else found | names
-            self.skipped[run_id] = found
-        return self.skipped[run_id]
+                    found.update(names)
+            self.passed[run_id] = found
+        return self.passed[run_id]
 
     def own_failures(self, head_run, master_run):
         head = self.failed_suites(head_run["id"])

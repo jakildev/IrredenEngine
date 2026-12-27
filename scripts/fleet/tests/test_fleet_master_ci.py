@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import random
 import subprocess
 import sys
 import tempfile
@@ -735,6 +736,161 @@ class TrackerCase(unittest.TestCase):
                 self.assertEqual((late.applied, late.stale), (False, True))
                 rows = tracker._event_rows(fake.issues[0], fake.comments.get(900, []))
                 self.assertEqual({row["commit"][0] for row in rows}, {"a", "b", "d"})
+
+    def suite_reading(self, commit, verdict, *suites):
+        return {"commit": commit * 40, "verdict": verdict, "suites": list(suites),
+                "failed_suites": list(suites) if verdict == "red" else []}
+
+    def test_a_green_for_one_suite_hides_no_green_for_another(self):
+        """X is red on A and passes on B and D. Y is red on E and passes on F and
+        G. One host records D and G on one post. X red on C arrives last."""
+        g = "0"
+        x, y = "test_x.py", "test_y.py"
+        fake = FakeGitHub()
+        fake.history = "abcdef0"
+        fake.comments[900] = []
+        self.call_host(fake, self.suite_reading("a", "red", x))
+        self.other_host(fake, self.suite_reading("b", "green", x))
+        self.call_host(fake, self.suite_reading("d", "green", x))
+        self.other_host(fake, self.suite_reading("e", "red", y))
+        self.other_host(fake, self.suite_reading("f", "green", y))
+        self.call_host(fake, self.suite_reading(g, "green", y))
+        alert = tracker.alert_path(self.root / "alerts", "fleet-tests.yml")
+        self.assertFalse(alert.exists())
+        self.assertEqual([row["commit"][0] for row in self.rows(fake)
+                          if row["repeat"] and row["post"] == 900], ["d", g])
+        writes = len(fake.sent) + len(fake.edits)
+        for commit, suites in (("c", [x]), ("c", [x, y]), ("e", [y])):
+            with self.subTest(commit=commit, suites=suites):
+                late = self.call_host(fake, dict(
+                    self.suite_reading(commit, "red", *suites), named_only=True))
+                self.assertEqual((late.applied, late.stale), (False, True))
+                self.assertFalse(alert.exists())
+                self.assertEqual(len(fake.sent) + len(fake.edits), writes)
+        self.assertTrue(self.call_host(fake, self.suite_reading("e", "red", x)).applied)
+
+    def test_a_late_green_repeat_hides_no_later_one_for_its_suite(self):
+        """One host records X on 7 and Y on 9, then X and Z on 5. The green on 7
+        still answers X red on 6."""
+        x, y, z = "test_x.py", "test_y.py", "test_z.py"
+        fake = FakeGitHub()
+        fake.history = "0123456789"
+        fake.comments[900] = []
+        for host, commit, verdict, *suites in (
+            (self.call_host, "0", "red", x), (self.other_host, "1", "green", x),
+            (self.call_host, "7", "green", x), (self.other_host, "2", "red", y),
+            (self.other_host, "8", "green", y), (self.call_host, "9", "green", y),
+            (self.other_host, "3", "red", x, z), (self.other_host, "4", "green", x, z),
+            (self.call_host, "5", "green", x, z),
+        ):
+            self.assertFalse(host(fake, self.suite_reading(commit, verdict, *suites)).stale)
+        self.assertEqual([row["commit"][0] for row in self.rows(fake)
+                          if row["repeat"] and row["post"] == 900], ["5", "7", "9"])
+        self.assertTrue(self.call_host(fake, self.suite_reading("6", "red", x)).stale)
+        self.assertTrue(self.latest(fake).startswith("green "))
+
+    def test_a_host_green_answers_no_suite_its_tier_skipped(self):
+        x, y = "test_x.py", "test_y.py"
+        fake = FakeGitHub()
+        fake.history = "abc"
+        self.call_host(fake, self.suite_reading("a", "red", x, y))
+        skipped = dict(self.suite_reading("b", "green", x, y), passed_suites=[x])
+        self.assertTrue(self.call_host(fake, skipped).stale)
+        self.assertTrue(self.call_host(
+            fake, dict(skipped, commit="c" * 40, passed_suites=[x, y])).applied)
+
+    def test_a_host_green_told_beside_a_red_answers_only_its_own_suites(self):
+        """Y is told red on B while the green on C is sent for X."""
+        x, y = "test_x.py", "test_y.py"
+        fake = FakeGitHub()
+        fake.history = "abc"
+        self.call_host(fake, self.suite_reading("a", "red", x))
+        fake.before_write = lambda: self.other_host(fake, self.suite_reading("b", "red", y))
+        self.call_host(fake, self.suite_reading("c", "green", x))
+        again = self.other_host(fake, self.suite_reading("b", "red", y))
+        self.assertTrue(again.applied)
+        self.assertTrue(self.latest(fake).startswith("red "))
+
+    def test_readings_in_any_order_settle_exactly_the_answered_reds(self):
+        """Readings of three suites on ten commits arrive from two hosts and the
+        hosted runs, most reds late, and a delivery can fail at any GitHub call
+        and be given again. A red is settled when, and only when, every suite it
+        failed has an accepted green on a later commit, or a host one on its own. A
+        host red counts with the ones hosts told on its commit."""
+        settled = told = 0
+        for seed in range(400):
+            with self.subTest(seed=seed):
+                counts = self.play(random.Random(seed))
+                settled, told = settled + counts[0], told + counts[1]
+        self.assertGreater(settled, 200)
+        self.assertGreater(told, 200)
+
+    def play(self, rng):
+        commits, suites = "0123456789", ("test_x.py", "test_y.py", "test_z.py")
+        fails = {commit: set() for commit in commits}
+        fails["0"].add(suites[0])
+        for name in suites:
+            for commit in rng.sample(commits[1:], 2):
+                fails[commit].add(name)
+        fake = FakeGitHub()
+        fake.history = commits
+        fake.comments[900] = []
+        self.call_host(fake, self.suite_reading("0", "red", suites[0]))
+        readings = [("run", commit, set(suites)) for commit in rng.sample(commits[1:], 1)]
+        readings += [(host, commit, set(rng.sample(suites, rng.choice((1, 1, 2)))))
+                     for host in ("one", "two") for commit in commits[1:]]
+        readings.sort(key=lambda row: int(row[1]) + rng.random() * (
+            12 if fails[row[1]] & row[2] else 2))
+        greens, counts = [], [0, 0]
+        for run_id, (source, commit, read) in enumerate(readings, 1000):
+            failed = sorted(fails[commit] & read)
+            if rng.random() < 0.3:
+                self.give(fake, source, commit, read, failed, run_id, rng.randrange(8))
+            hosts = [row["commit"][0] for row in self.rows(fake) if row["source"] == "host"]
+            red = set(failed).union(*(
+                row["failed_suites"] for row in self.rows(fake)
+                if source != "run" and row["source"] == "host"
+                and row["conclusion"] == "red" and row["commit"][0] == commit))
+            update = self.give(fake, source, commit, read, failed, run_id)
+            if failed and not (source == "run" and commit < max(hosts)):
+                answered = all(any(
+                    name in names and (later > commit or (later == commit and by != "run"))
+                    for by, later, names in greens) for name in red)
+                self.assertEqual(update.stale, answered, (source, commit, red, greens))
+                self.assertFalse(update.applied and answered)
+                self.assertTrue(answered or self.latest(fake).startswith("red "))
+                counts[0 if answered else 1] += 1
+            elif not failed and not update.stale:
+                greens.append((source, commit, set(suites) if source == "run" else {
+                    name for row in self.rows(fake)
+                    if row["source"] == "host" and row["conclusion"] == "green"
+                    and row["commit"] == commit * 40 for name in row["failed_suites"]}))
+        return counts
+
+    def rows(self, fake):
+        return tracker._event_rows(fake.issues[0], fake.comments[900])
+
+    def give(self, fake, source, commit, read, failed, run_id, fails_at=None):
+        """One delivery. With `fails_at`, that GitHub call is refused."""
+        step = -1
+
+        def stepped(args, **kwargs):
+            nonlocal step
+            step += 1
+            return _done(returncode=1, stderr="refused") if step == fails_at \
+                else fake(args, **kwargs)
+        try:
+            if source == "run":
+                with patch.object(tracker.fleet_github, "run", stepped):
+                    return tracker.upsert_tracker_result(
+                        "fleet-tests.yml", dict(RUN, databaseId=run_id, headSha=commit * 40),
+                        dict(DETAILS, failed_suites=failed), "red" if failed else "green",
+                        ROOT.parent, state_dir=self.root)
+            reading = dict(self.suite_reading(commit, "red" if failed else "green", *read),
+                           failed_suites=failed)
+            return (self.call_host if source == "one" else self.other_host)(stepped, reading)
+        except tracker.MasterCiError:
+            return None
 
     def test_a_replayed_red_leaves_the_alert_of_a_later_green_cleared(self):
         fake = FakeGitHub()
