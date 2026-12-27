@@ -67,6 +67,7 @@ OUT_OF_TREE_SUBJECTS=(
     'cmake/run_clang_format_changed_standalone.cmake'
     'cmake/ir_clang_format_pin.cmake'
     'requirements-dev.txt'
+    '.gitattributes'
     'cmake/ir_quality_tools.cmake'
     'cmake/include_resolution_baseline.txt'
     'cmake/commented_file_baseline.txt'
