@@ -60,6 +60,11 @@ includeOcclusionWindow(LightOcclusionDomain &domain, IRMath::ivec3 origin, int h
     domain.max_ = IRMath::max(domain.max_, windowMax);
 }
 
+// Seed strength depends on distance alone, so a dark seed can win a lit cell.
+inline bool isActiveLocalLight(const IRComponents::C_LightSource &light) {
+    return light.type_ != IRComponents::LightType::DIRECTIONAL && light.intensity_ > 0.0f;
+}
+
 inline int effectiveLightRadius(const IRComponents::C_LightSource &light) {
     const int radius = static_cast<int>(light.radius_);
     return radius > 0 ? IRMath::min(radius, IRRender::kLightVolumePropagateIterations)
@@ -84,7 +89,7 @@ inline LocalLightFrame localLightFrame(IREntity::EntityId currentCanvas) {
         }
         auto &lights = IREntity::getComponentData<IRComponents::C_LightSource>(node);
         for (int i = 0; i < node->length_; ++i) {
-            if (lights[i].type_ == IRComponents::LightType::DIRECTIONAL) {
+            if (!isActiveLocalLight(lights[i])) {
                 continue;
             }
             ++frame.eligible_;
@@ -169,7 +174,7 @@ lightOcclusionDomain(IREntity::EntityId currentCanvas, IRMath::ivec3 volumeOrigi
         auto &lights = IREntity::getComponentData<IRComponents::C_LightSource>(node);
         auto &transforms = IREntity::getComponentData<IRComponents::C_WorldTransform>(node);
         for (int i = 0; i < node->length_; ++i) {
-            if (lights[i].type_ == IRComponents::LightType::DIRECTIONAL) {
+            if (!isActiveLocalLight(lights[i])) {
                 continue;
             }
             includeSeedDomain(
