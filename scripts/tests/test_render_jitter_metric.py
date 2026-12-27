@@ -14,6 +14,8 @@ import importlib.machinery
 import importlib.util
 import io
 import math
+import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -155,19 +157,55 @@ class JitterMetricTest(unittest.TestCase):
             cp = _write_seq(Path(td), 16, _crawling_rings)
             self.assertEqual(_rc([*cp, "--max-jitter", "3.0"]), 1)
 
-    def test_list_file_scores_like_the_paths_it_names(self):
-        def report(argv) -> str:
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(_mod._main(argv), 0)
-            return out.getvalue()
+    def _report(self, argv) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(_mod._main(argv), 0)
+        return out.getvalue()
 
+    def _write_list(self, folder: Path, paths) -> str:
+        listing = folder / "frames.txt"
+        listing.write_text("".join(f"{p}\n" for p in paths),
+                           encoding=sys.getfilesystemencoding())
+        return str(listing)
+
+    def test_list_file_scores_like_the_paths_it_names(self):
         with tempfile.TemporaryDirectory(prefix="jitter list ") as td:
             paths = _write_seq(Path(td), 8, _moving_sinusoid)
-            listing = Path(td) / "frames.txt"
-            listing.write_text("".join(f"{p}\n" for p in paths),
-                               encoding=sys.getfilesystemencoding())
-            self.assertEqual(report([f"@{listing}"]), report(paths))
+            listing = self._write_list(Path(td), paths)
+            self.assertEqual(self._report(["--image-list", listing]),
+                             self._report(paths))
+
+    def test_paths_that_start_with_an_at_sign_are_literal(self):
+        with tempfile.TemporaryDirectory() as td:
+            plain = _write_seq(Path(td), 3, _moving_sinusoid)
+            names = [f"@{Path(p).name}" for p in plain]
+            for path, name in zip(plain, names):
+                shutil.copyfile(path, Path(td) / name)
+            listing = self._write_list(Path(td), names)
+            expected = self._report(plain)
+            start = os.getcwd()
+            os.chdir(td)
+            try:
+                for argv in (names, ["--image-list", listing]):
+                    with self.subTest(argv=argv):
+                        self.assertEqual(self._report(argv), expected)
+            finally:
+                os.chdir(start)
+
+    def test_images_come_from_exactly_one_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = _write_seq(Path(td), 3, _static)
+            listing = self._write_list(Path(td), paths)
+            for argv in ([], [*paths, "--image-list", listing]):
+                with self.subTest(argv=argv):
+                    with self.assertRaises(SystemExit) as ctx:
+                        _rc(argv)
+                    self.assertEqual(ctx.exception.code, 2)
+
+    def test_missing_list_file_is_io_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(_rc(["--image-list", str(Path(td) / "none.txt")]), 2)
 
     def test_too_few_frames_is_format_error(self):
         with tempfile.TemporaryDirectory() as td:

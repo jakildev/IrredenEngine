@@ -113,14 +113,14 @@ with open(crops[0], "rb") as fh:
     w, h = struct.unpack(">II", fh.read(24)[16:24])
 roi = f"{w // 4},{h // 4},{w // 2},{h // 2}"
 # The crops go to the metric in a list file: a full sweep's paths are longer than
-# the command line native Windows accepts. argparse reads it in this encoding.
+# the command line native Windows accepts. The metric reads it in this encoding.
 crop_list = os.environ["CROP_LIST"]
 try:
     with open(crop_list, "w", encoding=sys.getfilesystemencoding(),
               errors=sys.getfilesystemencodeerrors()) as fh:
         fh.writelines(f"{crop}\n" for crop in crops)
     out = subprocess.run(
-        [sys.executable, metric, f"@{crop_list}", "--roi", roi,
+        [sys.executable, metric, "--image-list", crop_list, "--roi", roi,
          "--max-jitter", os.environ["GATE"]],
         capture_output=True, text=True)
 except OSError as err:

@@ -219,13 +219,20 @@ def _write_heatmap(
     util.write_png(path, w, h, bytes(out), 4)
 
 
+def _read_image_list(path: str) -> list[str]:
+    """One literal image path per line, in the encoding paths have on argv."""
+    with open(path, encoding=sys.getfilesystemencoding(),
+              errors=sys.getfilesystemencodeerrors()) as fh:
+        return [line.rstrip("\n") for line in fh]
+
+
 def _main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0],
-                                 fromfile_prefix_chars="@")
-    ap.add_argument("images", nargs="+",
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("images", nargs="*",
                     help="PNG captures in yaw-sweep order (≥3, consecutive "
-                         "frames a sub-degree yaw step apart). @<file> reads "
-                         "them from a file, one path per line.")
+                         "frames a sub-degree yaw step apart).")
+    ap.add_argument("--image-list", metavar="FILE", default=None,
+                    help="read the captures from FILE instead, one path per line.")
     ap.add_argument("--roi", type=util.parse_roi, default=None,
                     help="x,y,w,h region of interest (default: whole image).")
     ap.add_argument("--bg", type=util.parse_rgb, default=util.DEFAULT_BG,
@@ -245,9 +252,12 @@ def _main(argv: list[str]) -> int:
     ap.add_argument("--diff-out", default=None,
                     help="write a per-pixel jitter heatmap PNG here.")
     args = ap.parse_args(argv)
+    if bool(args.images) == (args.image_list is not None):
+        ap.error("give the images either as arguments or with --image-list")
 
     try:
-        m = jitter_metrics(args.images, args.roi, args.bg, args.bg_tol,
+        images = args.images or _read_image_list(args.image_list)
+        m = jitter_metrics(images, args.roi, args.bg, args.bg_tol,
                            args.flicker_pixel_tol, args.diff_out)
     except (OSError, ValueError) as e:
         print(json.dumps({"error": str(e)}))

@@ -231,9 +231,9 @@ behaviour, not the harness, is what differs between backends.
    ```bash
    python3 scripts/render-jitter-metric.py <crops...> --roi X,Y,W,H --diff-out heat.png
    ```
-   `@<file>` in place of the crops reads their paths from a file, one per line.
-   The sweeps pass them that way, because a full sweep's paths are longer than
-   the command line native Windows accepts.
+   `--image-list <file>` in place of the crops reads their paths from a file,
+   one per line. The sweeps pass them that way, because a full sweep's paths
+   are longer than the command line native Windows accepts.
 
 The metric has a stdlib unittest (`scripts/tests/test_render_jitter_metric.py`)
 that proves the discrimination on synthetic frames — smooth motion scores

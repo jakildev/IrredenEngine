@@ -120,14 +120,14 @@ rw, rh = int(w * frac), int(h * frac)
 rx, ry = (w - rw) // 2, (h - rh) // 2
 roi = f"{rx},{ry},{rw},{rh}"
 # The frames go to the metric in a list file: a fine sweep's paths are longer than
-# the command line native Windows accepts. argparse reads it in this encoding.
+# the command line native Windows accepts. The metric reads it in this encoding.
 frame_list = os.environ["FRAME_LIST"]
 try:
     with open(frame_list, "w", encoding=sys.getfilesystemencoding(),
               errors=sys.getfilesystemencodeerrors()) as fh:
         fh.writelines(f"{frame}\n" for frame in frames)
     out = subprocess.run(
-        [sys.executable, metric, f"@{frame_list}", "--roi", roi,
+        [sys.executable, metric, "--image-list", frame_list, "--roi", roi,
          "--max-jitter", os.environ["MAX_JITTER"]],
         capture_output=True, text=True)
 except OSError as err:
