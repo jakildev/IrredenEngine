@@ -470,19 +470,22 @@ def _publish(path, data, before, merged, create):
     # The time as well, because an old file can carry a process id in use again.
     temporary = _beside(path, f".{os.getpid()}-{time.time_ns()}{TEMPORARY_SUFFIX}")
     draft = f"{temporary}{RECORD_SUFFIX}"
-    record = json.dumps({
-        "temporary": os.path.basename(temporary),
-        "before": before,
-        "merged": merged,
-        "published": data,
-    })
     try:
         # The record last: a file that no record names holds no save.
-        for name, content in ((temporary, data), (draft, record)):
-            with open(name, "wb") as f:
-                f.write(content.encode())
+        with open(temporary, "wb") as f:
+            f.write(data.encode())
+        record = {
+            "temporary": os.path.basename(temporary),
+            "inode": os.stat(temporary).st_ino,
+            "before": before,
+            "merged": merged,
+            "published": data,
+        }
+        with open(draft, "wb") as f:
+            f.write(json.dumps(record).encode())
         os.replace(draft, _beside(path, RECORD_SUFFIX))
-    except BaseException:
+    except OSError:
+        # Not on an interrupt: the record may name the file by then.
         for name in (temporary, draft):
             with contextlib.suppress(OSError):
                 os.unlink(name)
@@ -508,9 +511,10 @@ def _settle(path):
 
 
 def _with_unsettled_saves(path, current):
-    """(`current` plus the saves an exchange displaced, whether one took place).
+    """(what the live file holds, that plus displaced saves, whether an exchange took place).
 
-    `current` is what the live file holds. Without a record it is all there is.
+    `current` is the parsed live file, None where it is malformed. That is no save,
+    so it then counts as unchanged. Without a record it is all there is.
     With one, saves can be in three places, oldest first: those `merged` carries,
     those in the displaced file, and those made in the live file since. Each is
     the difference from what its writer started with, and a later one wins.
@@ -523,16 +527,20 @@ def _with_unsettled_saves(path, current):
     try:
         record = json.loads(_read_bytes(record_file))
     except FileNotFoundError:
-        return current, False
+        current = {} if current is None else current
+        return current, current, False
     except ValueError:
         raise OSError(errno.EINVAL, "malformed", record_file) from None
     before, merged, published = record["before"], record["merged"], record["published"]
     temporary = os.path.join(os.path.dirname(path), record["temporary"])
     displaced = f"{temporary}{DISPLACED_SUFFIX}"
     has_displaced_name = os.path.exists(displaced)
-    unpublished = os.path.exists(temporary) and _read_bytes(temporary) == published.encode()
+    # Which file it is, never what it holds: a save can give the displaced file the
+    # very bytes that were published.
+    unpublished = os.path.exists(temporary) and os.stat(temporary).st_ino == record["inode"]
     if unpublished and not has_displaced_name:
-        return _apply_edit(merged, before, current), False
+        current = before if current is None else current
+        return current, _apply_edit(merged, before, current), False
     if not has_displaced_name:
         displaced = temporary
     # Absent where the live file was created: that displaces nothing.
@@ -546,7 +554,8 @@ def _with_unsettled_saves(path, current):
     # Both names exist where Windows moved the old file away and then failed. A live
     # file is then one that somebody created from nothing.
     live_start = {} if unpublished else json.loads(published)
-    return _apply_edit(merged, live_start, current), True
+    current = live_start if current is None else current
+    return current, _apply_edit(merged, live_start, current), True
 
 
 def _apply_edit(settings, start, edited):
@@ -587,9 +596,8 @@ def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
     os.makedirs(os.path.dirname(settings_file), exist_ok=True)
     changed = False
     for _ in range(MERGE_ATTEMPTS):
-        raw, current = _read_existing(settings_file)
-        current = current or {}
-        merged, exchanged = _with_unsettled_saves(settings_file, current)
+        raw, parsed = _read_existing(settings_file)
+        current, merged, exchanged = _with_unsettled_saves(settings_file, parsed)
         changed = changed or exchanged
         data = render(merged, repo_root, worktree, engine_root, tool_shell)
         if data.encode() == raw:

@@ -524,7 +524,7 @@ print(attempt(), *result())
 True ['held'] True ['settings.local.json']" \
     "T8o: so does one after a writer on the old file and a reader on the new one"
 
-echo "T8p-T8ab: a file that an unfinished exchange left behind"
+echo "T8p-T8af: a file that an unfinished exchange left behind"
 for LAYOUT in "" displaced; do
 echo "  layout: ${LAYOUT:-of this system}"
 # leftover_case <python> — `interrupt(settings)` ends a refresh like a kill right
@@ -748,6 +748,61 @@ print(wrong, last > 4, sorted(applied))
 ')" "interrupted 3
 [] True [False, True]" \
     "T8aa: a recovery that ends after any of its steps applies the save exactly once"
+# A save may leave the old file with the very bytes the exchange is about to publish.
+assert_eq "$(late_case '
+def draft():
+    with open(displaced_file(), encoding="utf-8") as f:
+        return f.read()
+at_exchange[len(calls) + 1] = lambda: put(draft())
+after_exchange[len(calls) + 1] = lambda: edit(AFTER="1")
+retry()
+print(json.loads(get())["env"]["AFTER"])
+')" "interrupted 3
+True None ['old-ask'] 1 ['settings.local.json']
+1" "T8ac: a removal after the exchange stands when the old file equals the new one"
+assert_eq "$(late_case '
+g.CLOSE_RETRY_SECONDS = 0
+g._has_open_writer = has_open_writer
+def begin():
+    global writer, text
+    with open(displaced_file(), encoding="utf-8") as f:
+        text = f.read()
+    writer = open(path, "r+", encoding="utf-8")
+    writer.write(text)
+    writer.truncate()
+    writer.flush()
+at_exchange[len(calls) + 1] = begin
+try:
+    g.refresh(path, *rest)
+    print("settled")
+except OSError as error:
+    print(error.strerror)
+settings = json.loads(text)
+settings["env"]["HELD"] = "1"
+writer.seek(0)
+writer.write(json.dumps(settings))
+writer.truncate()
+writer.close()
+retry()
+print(json.loads(get())["env"].get("HELD"))
+')" "interrupted 3
+still open in another process
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1" "T8ad: a writer that holds an old file equal to the new one keeps its later save"
+assert_eq "$(late_case '
+g.PARSE_RETRY_SECONDS = 0
+put("{not json")
+retry()
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']" \
+    "T8ae: a live file that is malformed during a recovery removes nothing"
+assert_eq "$(late_case '
+stopped(os, "replace", 1, False)
+retry()
+')" "interrupted 3
+stopped None
+True ['late'] ['old-ask'] 1 ['settings.local.json']" \
+    "T8af: an interrupt right after the record is written keeps the file it names"
 done
 LAYOUT=""
 assert_eq "$(LAYOUT=displaced; leftover_case '
