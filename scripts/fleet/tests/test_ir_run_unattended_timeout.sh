@@ -80,4 +80,19 @@ assert_eq "$rc" 7 "unmarked ir-run preserves exec status"
 assert_absent "$output" "(timeout:" "unmarked ir-run has no watchdog"
 assert_absent "$output" "RESULT=" "unmarked ir-run uses plain exec"
 
+# Advance only the watchdog ticks. The child must still finish on an unbounded runner.
+printf '#!/bin/sh\n[ "$1" = 1 ] || exec /bin/sleep "$@"\n' > "$tmp/sleep"
+printf '#!/bin/sh\nexec /bin/sleep 5\n' > "$tmp/build/bin/SlowStub"
+chmod +x "$tmp/sleep" "$tmp/build/bin/SlowStub"
+PATH="$tmp:$PATH" run "$FLEET_RUN" --result-file "$tmp/slow.json" SlowStub
+assert_eq "$rc" 124 "fallback expiry fails an incomplete run"
+assert_contains "$output" "RESULT=FALLBACK-TIMEOUT" "fallback expiry has a distinct verdict"
+assert_contains "$output" "--timeout N" "fallback expiry explains how to set a budget"
+assert_eq "$(jq -r .verdict "$tmp/slow.json" | tr -d '\r')" FALLBACK-TIMEOUT "JSON records fallback expiry"
+assert_eq "$(jq -r .exit "$tmp/slow.json" | tr -d '\r')" 124 "JSON records fallback failure"
+
+FLEET_RUN_DEFAULT_TIMEOUT=1 run "$FLEET_RUN" SlowStub
+assert_eq "$rc" 0 "configured smoke budget still succeeds on expiry"
+assert_contains "$output" "RESULT=ALIVE-TIMEOUT" "configured smoke verdict"
+
 summarize

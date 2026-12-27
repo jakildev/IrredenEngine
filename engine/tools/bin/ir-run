@@ -272,7 +272,8 @@ Run mode
                         FLEET_RUN_DEFAULT_TIMEOUT default. Zero skips that
                         default. With neither a positive budget nor an effective
                         auto-exit flag, FLEET_UNATTENDED=1 applies a 60-second
-                        watchdog that preserves the child's early exit status.
+                        watchdog that preserves the child's early exit status
+                        and returns 124 on expiry.
                         N covers the executable's run time only: time queued
                         on an ir-acquire lock is not counted. Eligible lock
                         contention has its own IR_QUEUE_TIMEOUT bound (default
@@ -347,7 +348,7 @@ Run mode
     IR_RUN_WRAPPER, IRREDEN_BUILD_DIR, IR_RUN_BASH (native Windows), and
     IR_RUN_LOCK_TOKEN / IR_ACQUIRE_TOOL when a gpu lock covers the run.
 
-  Result reporting (self-terminating runs — auto verbs and --timeout):
+  Result reporting (auto verbs and watchdogs):
     ir-run: RESULT=CLEAN exe=<name> exit=0
         The program ran to completion and exited 0, teardown included.
     ir-run: RESULT=CRASH exe=<name> exit=<rc> signal=<SIGNAME|none>
@@ -360,6 +361,8 @@ Run mode
         dialog), proven by an Application-log event naming this exact
         process — path, pid, and creation time. Not a demo failure and
         not green: re-run it. Exit code propagated as for CRASH.
+    ir-run: RESULT=FALLBACK-TIMEOUT exe=<name> exit=124 ...
+        The unattended watchdog interrupted the run before it completed.
     ir-run: RESULT=ALIVE-TIMEOUT exe=<name> ...
         Watchdog killed a still-healthy process at --timeout. Says
         nothing about shutdown-path health (teardown never ran).
@@ -1376,8 +1379,7 @@ while true; do
     elapsed=$((elapsed + 1))
 done
 
-# Process survived the timeout — it's healthy for smoke purposes if TERM
-# stops it. Kill the exe itself when wrapped: TERM to ir-acquire alone is
+# Kill the exe itself when wrapped: TERM to ir-acquire alone is
 # deferred by bash until its foreground child exits, which would leave the
 # run going. RESULT=ALIVE-TIMEOUT is deliberately distinct from CLEAN: the
 # run never reached teardown, so it says nothing about shutdown-path health.
@@ -1388,6 +1390,11 @@ ir_finish_scan
 if (( TERM_IGNORED )); then
     ir_report_term_ignored "watchdog at ${TIMEOUT}s"
     exit 1
+fi
+if (( timeout_fallback )); then
+    echo "ir-run: RESULT=FALLBACK-TIMEOUT exe=$EXE_NAME exit=124 — incomplete after ${TIMEOUT}s, use --timeout N for a longer budget" >&2
+    ir_write_result "FALLBACK-TIMEOUT" 124
+    exit 124
 fi
 echo "ir-run: RESULT=ALIVE-TIMEOUT exe=$EXE_NAME — ran for ${TIMEOUT}s without crashing, killed by watchdog"
 ir_write_result "ALIVE-TIMEOUT" 0
