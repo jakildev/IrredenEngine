@@ -12,30 +12,23 @@ namespace {
 
 class LuaFileBindingsTest : public testing::Test {
   protected:
-    LuaFileBindingsTest()
-        : m_testDirectory(std::filesystem::current_path() / "lua_file_bindings_test") {
-        std::error_code error;
-        std::filesystem::remove_all(m_testDirectory, error);
+    LuaFileBindingsTest() {
         m_lua.bindLuaFiles();
+        m_lua.lua()["testDirectory"] = m_testDirectory.path().filename().string();
     }
 
-    ~LuaFileBindingsTest() override {
-        std::error_code error;
-        std::filesystem::remove_all(m_testDirectory, error);
-    }
-
+    IRTest::ScopedTempDir m_testDirectory{"lua-file-bindings", std::filesystem::current_path()};
     IRScript::LuaScript m_lua;
-    std::filesystem::path m_testDirectory;
 };
 
 TEST_F(LuaFileBindingsTest, RoundTripsNestedTextAndReportsModificationTime) {
     const sol::protected_function_result result = m_lua.lua().safe_script(
         R"lua(
-        local path = 'lua_file_bindings_test/nested/settings.lua'
+        local path = testDirectory .. '/nested/settings.lua'
         assert(IRFile.writeText(path, 'return { volume = 0.75 }'))
         assert(IRFile.readText(path) == 'return { volume = 0.75 }')
         assert(IRFile.mtime(path) ~= 0)
-        assert(IRFile.mtime('lua_file_bindings_test/missing.lua') == 0)
+        assert(IRFile.mtime(testDirectory .. '/missing.lua') == 0)
     )lua",
         sol::script_pass_on_error
     );

@@ -193,6 +193,11 @@ scripts/lint_include_layering.py                                 test_lint_inclu
 scripts/lint_instruction_refs.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_size.py
+scripts/perf/ci_gate.py                                          test_prefab_header_scope.py
+scripts/perf/ci_scope.py                                         test_prefab_header_scope.py
+scripts/perf/compare_perf_runs.py                                test_prefab_header_scope.py
+scripts/perf/slow_block_census.py                                test_prefab_header_scope.py
+scripts/perf/test_ci_scope.py                                    test_prefab_header_scope.py
 scripts/ratchet_against.py                                       test_lint_duplicate_functions.py
 scripts/ratchet_against.py                                       test_lint_include_layering.py
 scripts/ratchet_against.py                                       test_lint_instruction_refs.py

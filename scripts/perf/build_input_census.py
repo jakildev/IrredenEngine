@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List every repository file the perf gate's build reads, and check its roots.
+"""List every repository file a target's build reads, and check its roots.
 
 The gate skips a pull request that changes no build input, so `ci_scope.py`'s
 list of those inputs must cover what the build really reads. This census reads
@@ -28,7 +28,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, Iterable, List, Set
+from typing import Callable, Dict, Iterable, List, Sequence, Set
 
 from ci_gate import GATE_TARGET_BINARIES
 from ci_scope import is_build_input
@@ -65,17 +65,17 @@ def included_files(build: Path, objects: Iterable[Path]) -> List[Path]:
     return paths
 
 
-def target_closure(build: Path) -> Set[str]:
-    """Generated directories of the gate targets and everything they depend on."""
+def target_closure(build: Path, names: Sequence[str]) -> Set[str]:
+    """Generated directories of the selected targets and everything they depend on."""
     edges: Dict[str, Set[str]] = {}
     for target, dependency in _TARGET_EDGE_RE.findall(
             (build / "CMakeFiles/Makefile2").read_text()):
         edges.setdefault(target, set()).add(dependency)
     known = set(edges).union(*edges.values()) if edges else set()
     pending = [name for name in known
-               if name.rsplit("/", 1)[-1] in {f"{t}.dir" for t in GATE_TARGETS}]
-    if len(pending) != len(GATE_TARGETS):
-        raise ValueError(f"expected one generated directory per gate target, got {pending}")
+               if name.rsplit("/", 1)[-1] in {f"{t}.dir" for t in names}]
+    if len(pending) != len(names):
+        raise ValueError(f"expected one generated directory per target, got {pending}")
     closure: Set[str] = set()
     while pending:
         name = pending.pop()
@@ -102,8 +102,9 @@ def repository_paths(root: Path, build: Path, paths: Iterable[Path]) -> Set[str]
     return names
 
 
-def take_census(root: Path, build: Path) -> Dict[str, List[str]]:
-    targets = target_closure(build)
+def take_census(root: Path, build: Path,
+                names: Sequence[str] = GATE_TARGETS) -> Dict[str, List[str]]:
+    targets = target_closure(build, names)
     objects = compiled_objects(build, targets)
     sources = {
         "cmake": configure_inputs(build),
@@ -115,9 +116,29 @@ def take_census(root: Path, build: Path) -> Dict[str, List[str]]:
             for kind, paths in sources.items()}
 
 
-def uncovered_paths(census: Dict[str, List[str]]) -> List[str]:
+def uncovered_paths(census: Dict[str, List[str]],
+                    accepts: Callable[[str], bool] = is_build_input) -> List[str]:
     return sorted({path for paths in census.values() for path in paths
-                   if not is_build_input(path)})
+                   if not accepts(path)})
+
+
+def check_inputs(names: Sequence[str], accepts: Callable[[str], bool], job: str,
+                 rule: str, output: Path | None = None) -> int:
+    root = Path.cwd().resolve()
+    census = take_census(root, root / "build", names)
+    uncovered = uncovered_paths(census, accepts)
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps({"uncovered": uncovered, **census}, indent=2) + "\n")
+    counts = ", ".join(f"{kind} {len(paths)}" for kind, paths in census.items())
+    print(f"{job}: build input census: {counts}; {len(uncovered)} outside {rule}'s list.")
+    empty = [kind for kind, paths in census.items() if not paths]
+    if empty:
+        print(f"{job}: the census read no {', '.join(empty)} path.", file=sys.stderr)
+    for path in uncovered:
+        print(f"{job}: the build reads {path}, which {rule} does not list.",
+              file=sys.stderr)
+    return 1 if uncovered or empty else 0
 
 
 def main() -> int:
@@ -125,21 +146,7 @@ def main() -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    root = Path.cwd().resolve()
-    census = take_census(root, root / "build")
-    uncovered = uncovered_paths(census)
-    if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps({"uncovered": uncovered, **census}, indent=2) + "\n")
-    counts = ", ".join(f"{kind} {len(paths)}" for kind, paths in census.items())
-    print(f"perf-gate: build input census: {counts}; {len(uncovered)} outside ci_scope.py's list.")
-    empty = [kind for kind, paths in census.items() if not paths]
-    if empty:
-        print(f"perf-gate: the census read no {', '.join(empty)} path.", file=sys.stderr)
-    for path in uncovered:
-        print(f"perf-gate: the build reads {path}, which ci_scope.py does not list.",
-              file=sys.stderr)
-    return 1 if uncovered or empty else 0
+    return check_inputs(GATE_TARGETS, is_build_input, "perf-gate", "ci_scope.py", args.output)
 
 
 if __name__ == "__main__":

@@ -49,9 +49,10 @@ on:
       - 'test/catalog/fixtures/root/docs/design/x.md'
   workflow_dispatch:
 
+# Master readers need completed runs. Replace only waiting pushes, but cancel stale PR heads.
 concurrency:
   group: engine-tests-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -70,8 +71,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Decide whether to compile prefab headers
+        id: scope
+        run: python3 scripts/perf/prefab_header_scope.py
 
       - name: Install system dependencies
+        if: steps.scope.outputs.skip != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -83,10 +91,12 @@ jobs:
             libavdevice-dev libavfilter-dev
 
       - name: Read compiler package version
+        if: steps.scope.outputs.skip != 'true'
         id: compiler
         run: echo "version=$(dpkg-query -W -f='${Version}' g++-13)" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiler cache
+        if: steps.scope.outputs.skip != 'true'
         id: ccache-restore
         uses: actions/cache/restore@v6
         with:
@@ -96,25 +106,35 @@ jobs:
             ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
 
       - name: Initialize compiler cache
+        if: steps.scope.outputs.skip != 'true'
         run: |
           ccache --zero-stats
           ccache --show-config
 
       - name: Configure
+        if: steps.scope.outputs.skip != 'true'
         run: >-
           cmake --preset linux-debug
+          -DIRREDEN_BUILD_CREATIONS=OFF
+          -DIRREDEN_BUILD_TESTS=OFF
+          -DIRREDEN_BUILD_TOOLS=OFF
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Compile prefab headers standalone
+        if: steps.scope.outputs.skip != 'true'
         run: time cmake --build build --target prefab-header-compile -j $(nproc)
 
+      - name: Check prefab build inputs
+        if: steps.scope.outputs.skip != 'true'
+        run: python3 scripts/perf/prefab_header_scope.py --census
+
       - name: Report compiler cache
-        if: ${{ always() }}
+        if: ${{ always() && steps.scope.outputs.skip != 'true' }}
         run: ccache --show-stats --verbose
 
       - name: Save compiler cache
-        if: ${{ always() && github.ref == 'refs/heads/master' && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ always() && steps.scope.outputs.skip != 'true' && github.ref == 'refs/heads/master' && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -201,7 +221,10 @@ jobs:
           exit "$build_status"
 
       - name: Run tests
-        run: ctest --preset linux-default-tests
+        run: |
+          jobs=$(nproc)
+          echo "nproc=$jobs, ctest --parallel $jobs"
+          ctest --preset linux-default-tests --parallel "$jobs"
 
       - name: Exercise native OpenGL sun-index readback
         run: |
