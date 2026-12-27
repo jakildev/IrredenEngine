@@ -1828,12 +1828,13 @@ elif [[ -x "$ENGINE/scripts/fleet/fleet-state-scout" ]]; then
 fi
 # reap_stale_scout <pid-file> <script> — stop the scout a previous launch left
 # behind, so two scouts never poll against each other. On native Windows that
-# is every daemon running <script>, whether or not the pid file names it.
+# is every daemon running <script>, whether or not the pid file names it, and a
+# failure means one may still be running.
 reap_stale_scout() {
     local pid_file="$1" script="$2" old_pid
     if fleet_native_pid_host; then
-        fleet_stop_windows_scouts fleet-up "$pid_file" "$script" || true
-        return 0
+        fleet_stop_windows_scouts fleet-up "$pid_file" "$script"
+        return
     fi
     [[ -f "$pid_file" ]] || return 0
     old_pid=$(cat "$pid_file" 2>/dev/null || true)
@@ -1845,9 +1846,9 @@ reap_stale_scout() {
 }
 if [[ -z "$scout_cmd" ]]; then
     echo "fleet-up: fleet-state-scout not found — skipping state cache daemon"
+elif ! reap_stale_scout "$HOME/.fleet/state/scout.pid" "$(type -P "$scout_cmd")"; then
+    echo "fleet-up: WARNING: not launching fleet-state-scout beside one that may still be running; stop it, then re-run fleet-up" >&2
 else
-    scout_pid_file="$HOME/.fleet/state/scout.pid"
-    reap_stale_scout "$scout_pid_file" "$(type -P "$scout_cmd")"
     mkdir -p "$HOME/.fleet/state" "$HOME/.fleet/logs"
     scout_log="$HOME/.fleet/logs/state-scout.log"
     # Persistent daemon: it binds its modules at import, so it self-reloads at

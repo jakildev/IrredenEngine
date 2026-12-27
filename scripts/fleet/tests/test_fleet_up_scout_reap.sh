@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Tests fleet-up's scout reap (`reap_stale_scout`, lifted by name from the
 # script as the other fleet-up suites lift their functions, so no tmux, git,
-# or clone is touched) over the shared native stop in fleet-common.sh. The
-# Windows arm stops the scout the pid file names, when that pid's command line
-# still names fleet-state-scout, and every daemon running this checkout's
-# script whether or not a pid file names it. The POSIX arm keeps bash's kill.
+# or clone is touched) over the shared native stop in fleet-common.sh, and the
+# launch step that must not start a scout when that stop fails. The Windows arm
+# stops every daemon running this checkout's script, and nothing else, whatever
+# the pid file names. The POSIX arm keeps bash's kill.
 #
 # scout.pid holds the scout's own os.getpid(), a Windows pid on native
 # Windows that bash's kill (MSYS pids) cannot see. A reap that knows only
@@ -54,16 +54,41 @@ OURS='C:/x/scripts/fleet/fleet-state-scout'
 PY='C:\msys64\mingw64\bin\python3.exe'
 
 # reap <ostype> — runs the lifted reap on $PID_FILE for the scout script $OURS
-# under the given platform; prints the reap's own output plus what became of
-# the pid file.
+# under the given platform; prints the reap's own output, its status and what
+# became of the pid file.
 reap() {
     : > "$PS_LOG"
     PATH="$STUB_BIN:$PATH" FLEET_SCOUT_REAP_OSTYPE="$1" "$BASH" -c '
         set -euo pipefail
         source "$1"; source "$2"
-        reap_stale_scout "$3" "$4"
+        rc=0
+        reap_stale_scout "$3" "$4" || rc=$?
+        echo "reap-rc=$rc"
         if [[ -f "$3" ]]; then echo "pid-file=$(cat "$3")"; else echo "pid-file=removed"; fi
     ' _ "$COMMON_SH" "$BLOCK" "$PID_FILE" "$OURS" 2>&1
+}
+
+# launch — runs fleet-up's own scout launch step under the Windows arm, with a
+# scout that exits at once; prints what the step says.
+LAUNCH="$TMPROOT/scout-launch-block.sh"
+sed -n '/^if \[\[ -z "\$scout_cmd" \]\]; then$/,/^fi$/p' "$FLEET_UP" > "$LAUNCH"
+LAUNCH_HOME="$TMPROOT/launch-home"
+LAUNCH_PID_FILE="$LAUNCH_HOME/.fleet/state/scout.pid"
+mkdir -p "$LAUNCH_HOME/.fleet/state"
+: > "$LAUNCH_HOME/.fleet/state/state.json"
+printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/fleet-state-scout"
+chmod +x "$STUB_BIN/fleet-state-scout"
+LAUNCH_ROW="$PY $STUB_BIN/fleet-state-scout"
+launch() {
+    : > "$PS_LOG"
+    PATH="$STUB_BIN:$PATH" HOME="$LAUNCH_HOME" FLEET_SCOUT_REAP_OSTYPE=msys "$BASH" -c '
+        set -euo pipefail
+        source "$1"; source "$2"
+        scout_cmd=fleet-state-scout SCOUT_STARTUP_TIMEOUT_SECONDS=1
+        _gh_daemon_env=()
+        source "$3"
+        echo "launch-step=done"
+    ' _ "$COMMON_SH" "$BLOCK" "$LAUNCH" 2>&1
 }
 table() { printf '%s\n' "$@" > "$PS_TABLE"; }
 stops() { grep -c Stop-Process "$PS_LOG"; }
@@ -115,7 +140,7 @@ assert_contains "$out" "pid-file=removed" "T5 drops the file"
 echo "T6: the posix arm with no pid file is a no-op"
 rm -f "$PID_FILE"
 out=$(reap linux-gnu)
-assert_eq "$out" "pid-file=removed" "T6 does nothing and says nothing"
+assert_eq "$out" $'reap-rc=0\npid-file=removed' "T6 does nothing and says nothing"
 
 echo "T7: a scout no pid file names is stopped"
 rm -f "$PID_FILE"
@@ -139,6 +164,14 @@ table "11 $PY C:/other/scripts/fleet/fleet-state-scout" \
 out=$(reap msys)
 assert_contains "$(cat "$PS_LOG")" "Get-CimInstance" "T9 read the table"
 assert_eq "$(stops)" "0" "T9 stops none of them"
+printf '11\n' > "$PID_FILE"
+out=$(reap msys)
+assert_eq "$(stops)" "0" "T9 a pid file naming the other checkout's scout does not select it"
+assert_contains "$out" "pid-file=11" "T9 keeps the file of a live scout"
+printf '12\n' > "$PID_FILE"
+out=$(reap msys)
+assert_eq "$(stops)" "0" "T9 a pid file naming a probe does not select it"
+assert_contains "$out" "pid-file=removed" "T9 drops a file that names no daemon"
 
 echo "T10: a self-reload that changes the pid under the stop is followed"
 printf '4242\n' > "$PID_FILE"
@@ -153,6 +186,14 @@ table "4242 $PY $OURS"
 out=$(PS_IMMORTAL=4242 FLEET_SCOUT_STOP_POLLS=2 reap msys)
 assert_contains "$out" "still running (windows pid 4242)" "T11 says so"
 assert_contains "$out" "pid-file=4242" "T11 records the survivor"
+assert_contains "$out" "reap-rc=1" "T11 reports the failed stop"
+printf '4242\n' > "$LAUNCH_PID_FILE"
+table "4242 $LAUNCH_ROW"
+out=$(PS_IMMORTAL=4242 FLEET_SCOUT_STOP_POLLS=2 launch)
+assert_absent "$out" "launched fleet-state-scout" "T11 starts no second scout"
+assert_contains "$out" "not launching fleet-state-scout" "T11 says it did not"
+assert_contains "$out" "launch-step=done" "T11 the rest of fleet-up still runs"
+assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "T11 the file still names the survivor"
 
 echo "T12: an unreadable process table is not an empty one"
 printf '4242\n' > "$PID_FILE"
@@ -160,6 +201,14 @@ table "4242 $PY $OURS"
 out=$(PS_BROKEN=1 reap msys)
 assert_contains "$out" "cannot read the Windows process table" "T12 says so"
 assert_contains "$out" "pid-file=4242" "T12 keeps the pid file"
+assert_contains "$out" "reap-rc=1" "T12 reports the failed stop"
+table "4242 $LAUNCH_ROW"
+out=$(PS_BROKEN=1 launch)
+assert_absent "$out" "launched fleet-state-scout" "T12 starts no scout beside an unseen one"
+assert_contains "$out" "launch-step=done" "T12 the rest of fleet-up still runs"
+out=$(launch)
+assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 4242 -Force" "T12 a readable table stops the old scout"
+assert_contains "$out" "launched fleet-state-scout" "T12 and then starts the new one"
 
 echo "T13: a scout started through a symlink is this checkout's"
 mkdir -p "$TMPROOT/clone" "$TMPROOT/home-bin"
