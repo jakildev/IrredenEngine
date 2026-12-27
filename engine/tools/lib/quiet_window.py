@@ -2005,14 +2005,28 @@ def requester_lineage(record: dict) -> set[int] | None:
         return None
 
 
+class SwitchedOff(Exception):
+    """The quiet switch was read off while a hold was beginning."""
+
+
+def no_hold_under(off: bool | None) -> bool:
+    """False for a switch that could not be read; raises `SwitchedOff` for one read off."""
+    if off:
+        raise SwitchedOff
+    return False
+
+
 def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) -> bool:
     """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
 
     False while `holding_window` names a cause, while the record cannot be
     read, and while the requester's own runtime is stopped and this process
     cannot continue it: its benchmark writes to that runtime, and would wait on
-    it inside the hold. False as well once `deadline` has passed, and while the
-    switch is off or cannot be read: `cmd_barrier` then ends by its own checks.
+    it inside the hold. False as well once `deadline` has passed and while the
+    switch cannot be read: `cmd_barrier` then ends by its own checks. A switch
+    read off raises `SwitchedOff`, since a False would have the caller ask
+    again, and a later answer can differ: the caller ends disabled, whatever
+    the deadline.
 
     The hold begins at `held_at`, the stamp taken after every read that can
     refuse it; that stamp is what `deadline` bounds. The switch takes no lock,
@@ -2040,8 +2054,9 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
             return False
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
-        if switch_off() is not False:
-            return False
+        off = switch_off()
+        if off is not False:
+            return no_hold_under(off)
         held_at = now()
         if held_at >= deadline:
             return False
@@ -2050,12 +2065,14 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         held = update_record(
             record_id, phase="held", barrier_at=barrier_at, held_at=held_at, snapshot=snapshot
         )
-        if switch_off() is not False:
-            return False
+        off = switch_off()
+        if off is not False:
+            return no_hold_under(off)
         stop_runtimes(held)
-        if switch_off() is not False:
+        off = switch_off()
+        if off is not False:
             release_runtimes({**held, "path": str(RECORDS / record_id)})
-            return False
+            return no_hold_under(off)
     return True
 
 
@@ -2074,8 +2091,11 @@ def cmd_barrier(args: argparse.Namespace) -> int:
             return 77
         leases = lease_rows(settle_quiet(record))
         parked = all(row["state"] == "parked" for row in leases)
-        if parked and enter_hold(args.record, [row["tag"] for row in leases], deadline):
-            return 0
+        try:
+            if parked and enter_hold(args.record, [row["tag"] for row in leases], deadline):
+                return 0
+        except SwitchedOff:
+            return 77
         time.sleep(0.1)
     if switch_off() is None:
         print("ir-acquire: QUIET-REFUSED the quiet switch could not be read", file=sys.stderr)

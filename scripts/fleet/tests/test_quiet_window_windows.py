@@ -1772,6 +1772,38 @@ class RecordScanTest(unittest.TestCase):
             returned, stops, _ = self.barrier(record, as_it_stops=self.disable)
         self.assertEqual((returned, stops, released), ([77], ["held"], ["held"]))
 
+    def test_a_switch_seen_off_as_the_runtimes_stop_ends_disabled_past_the_deadline_too(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+
+        def off_and_late():
+            self.disable()
+            clock[0] = 106.0
+
+        returned, stops, _ = self.barrier(record, as_it_stops=off_and_late)
+        self.assertEqual((returned, stops, self.phase(record)), ([77], ["held"], "held"))
+
+    def test_a_switch_seen_off_as_the_runtimes_stop_is_not_asked_again_once_it_is_on(self):
+        self.clock_at(100.0)
+        record = self.open_record()
+        with mock.patch.object(self.helper.time, "sleep", lambda _: self.enable()):
+            returned, stops, _ = self.barrier(record, as_it_stops=self.disable)
+        self.assertEqual((returned, stops), ([77], ["held"]))
+        self.assertIs(self.helper.switch_off(), True)
+
+    def test_a_barrier_that_gets_the_lock_past_its_deadline_with_the_switch_off_ends_disabled(
+        self,
+    ):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+
+        def off_and_late():
+            self.disable()
+            clock[0] = 106.0
+
+        returned, stops, _ = self.barrier(record, off_and_late)
+        self.assertEqual((returned, stops, self.phase(record)), ([77], [], "draining"))
+
     def test_a_barrier_begins_no_hold_while_the_switch_cannot_be_read(self):
         clock = self.clock_at(100.0)
         record = self.open_record()

@@ -154,9 +154,11 @@ hold goes on draining until that hold is released, and is refused if its drain
 deadline comes first. The deadline and the switch are read again as the hold
 begins, after any wait for the lock that serializes holds: a barrier that gets
 there past its deadline is refused, one that finds the switch off ends as a run
-under the switch does, and neither leaves a runtime stopped. The switch takes
-no lock, so it is read once more after the record reads held and after the last
-stop: turned off in between, it has every stop undone at once.
+under the switch does, past its deadline or not, and neither leaves a runtime
+stopped. The switch takes no lock, so it is read once more after the record
+reads held and after the last stop: turned off in between, it has every stop
+undone at once. A barrier that has seen the switch off ends there and does not
+ask again, so a switch turned back on a moment later stops nothing twice.
 Where neither hold stops one (native Windows, or
 `hold_runtimes = "off"`), two benchmarks with a CPU slot each pass the barrier
 together and queue on the exclusive locks after it. Exit 76
