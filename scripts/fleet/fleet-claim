@@ -548,11 +548,14 @@ _file_fresh() {
 #   whose label it now is; a removal not yet issued is skipped.
 #
 #   A removal already OUT cannot be recalled, so nothing that could be
-#   invalidated by its landing is allowed to happen first: a sweep declares
-#   its label in an INTENT file beside the lock (`<pr>.sweep-<token>`: repo,
-#   label, writer pid) on ENTRY to its section — before the age lookup, not
-#   just before the gh call, so a holder stalled anywhere in the section is
-#   covered — and retires it on the way out. A later lock holder that finds
+#   invalidated by its landing is allowed to happen first: a sweep or release
+#   declares its label in an INTENT file beside the lock (`<pr>.sweep-<token>`:
+#   repo, label, writer pid) on ENTRY to its section — before the age lookup,
+#   not just before the gh call, so a holder stalled anywhere in the section is
+#   covered — and _amend_lock_release retires it, after the section's last
+#   write: the ownership record it drops once the label is off may by then be
+#   a successor's. A claim declares from the moment it publishes its record.
+#   A later lock holder that finds
 #   an intent whose writer is alive treats it as a removal still in flight
 #   and FAILS CLOSED whatever label it came for: every claim refuses (its own
 #   label included — a success returned now could have its label taken by
@@ -577,8 +580,8 @@ _file_fresh() {
 _amend_lock_path() {
     printf '%s\n' "${FLEET_AMEND_SNAPSHOTS_DIR:-$HOME/.fleet/amend-snapshots}/${1}.lock"
 }
-# Fingerprint of the ownership record at lock acquisition; a voided claim
-# compares against it to tell a same-agent successor from no successor.
+# Fingerprint of the ownership record at lock acquisition, or as this claim
+# stamped it since; a voided claim compares against it to tell a same-agent successor from no successor.
 _AMEND_LOCK_RECORD_FP=""
 # Label whose removal a live, stalled writer still has in flight on the PR
 # just locked (empty when none).
@@ -631,6 +634,7 @@ _amend_lock_release() {
     [[ -n "${_AMEND_LOCK_TOKEN:-}" ]] || return 0
     local lock
     lock=$(_amend_lock_path "$1")
+    rm -f "${lock%.lock}.sweep-$_AMEND_LOCK_TOKEN" 2>/dev/null || true
     rm -f "$lock/owner-$_AMEND_LOCK_TOKEN" 2>/dev/null || true
     rmdir "$lock" 2>/dev/null || true
 }
@@ -646,10 +650,11 @@ _amend_record_fingerprint() {
         "$snap" 2>/dev/null | tr -d '\r' || echo absent
 }
 
-# _amend_sweep_intent_write <repo> <pr> <label> → intent path on stdout.
-#   One file per holder and PR (keyed by the lock token): the sweep declares
-#   its label on entry and the removal call re-publishes the same path, so
-#   one retire on the way out covers both. Published whole — written beside
+# _amend_sweep_intent_write <repo> <pr> <label>
+#   One file per holder and PR (keyed by the lock token): a section declares
+#   on entry, its later writes re-publish the same path, and only
+#   _amend_lock_release retires it, so a successor is refused until the
+#   section has nothing left to write. Published whole — written beside
 #   the intent under a name no intent glob matches, then renamed over it —
 #   so a concurrent scan reads either the previous intent or this one, never
 #   a truncated file. Exit 1 when nothing could be published: the caller
@@ -659,7 +664,6 @@ _amend_sweep_intent_write() {
     dir="${FLEET_AMEND_SNAPSHOTS_DIR:-$HOME/.fleet/amend-snapshots}"
     intent="$dir/${pr}.sweep-${_AMEND_LOCK_TOKEN}"
     staged="$dir/${pr}.intent-${_AMEND_LOCK_TOKEN}.tmp"
-    printf '%s\n' "$intent"
     printf '{"pr":%s,"repo":"%s","label":"%s","pid":%s}\n' \
         "$pr" "$repo" "$label" "$$" > "$staged" 2>/dev/null \
         && mv -f "$staged" "$intent" 2>/dev/null && return 0
@@ -736,18 +740,16 @@ _amend_retire_dangling_intents() {
 #   out before the ownership check: a stealer that enters between that
 #   check and the gh call has to find the label already declared.
 _amend_label_remove_fenced() {
-    local repo="$1" pr="$2" label="$3" intent rc=0
-    if ! intent=$(_amend_sweep_intent_write "$repo" "$pr" "$label"); then
+    local repo="$1" pr="$2" label="$3" rc=0
+    if ! _amend_sweep_intent_write "$repo" "$pr" "$label"; then
         echo "fleet-claim: could not declare the removal of '$label' on PR#$pr beside the amend lock; leaving it for the next pass" >&2
         return 3
     fi
     if ! _amend_lock_owned "$pr"; then
-        rm -f "$intent" 2>/dev/null || true
         echo "fleet-claim: amend lock on PR#$pr was stolen before '$label' could be removed; leaving it for the next pass" >&2
         return 3
     fi
     gh issue edit "$pr" --repo "$repo" --remove-label "$label" >/dev/null 2>&1 || rc=1
-    rm -f "$intent" 2>/dev/null || true
     _amend_lock_owned "$pr" && return "$rc"
     echo "fleet-claim: amend lock on PR#$pr was stolen while '$label' was being removed; the removal stands (the intent kept every claim off the PR until it landed)" >&2
     return 3
@@ -819,6 +821,10 @@ elif env["LIVE"]:
 with open(env["STAGED"], "w") as fh:
     json.dump(record, fh, separators=(",", ":"))
 ' 2>/dev/null || rm -f "$staged" 2>/dev/null || true
+    # Declared before the ownership check, like a label removal: a successor
+    # that enters between the check and the rename finds the intent and refuses.
+    # With no intent there is no fence, so the record counts as unwritable.
+    _amend_sweep_intent_write "$repo" "$pr" "claim record" || rm -f "$staged" 2>/dev/null || true
     if ! _amend_lock_owned "$pr"; then
         rm -f "$staged" 2>/dev/null || true
         echo "fleet-claim: amend lock on PR#$pr was stolen while the claim read its baseline; ownership record not stamped" >&2
@@ -826,6 +832,8 @@ with open(env["STAGED"], "w") as fh:
     fi
     # An unwritable record must not leave an earlier claim's baseline behind.
     mv -f "$staged" "$snap" 2>/dev/null || rm -f "$staged" "$snap" 2>/dev/null || true
+    # _amend_claim_void must not take this claim's own stamp for a successor's.
+    _AMEND_LOCK_RECORD_FP=$(_amend_record_fingerprint "$pr")
 }
 
 # _amend_live_pr <repo> <pr>
@@ -3199,10 +3207,15 @@ cmd_resolving_claim() {
     _clear_sweep_cooldown "${1:-}"
 }
 cmd_resolving_release() { _cmd_pr_label_release "fleet:resolving-" "resolving-release" "$@"; }
-cmd_amending_claim() {
-    local cross_lane_rc=0
-    _cross_lane_precheck "fleet:amending-" "amending-claim" "${1:-}" "${2:-unknown}" || cross_lane_rc=$?
-    [[ "$cross_lane_rc" -eq 0 || "$cross_lane_rc" -eq 3 ]] || return "$cross_lane_rc"
+# _amend_admit <pr> <agent>
+#   Every gate of an amending-claim over one complete live read. Exit 0: may
+#   POST; 3: this agent's label is on the PR already; anything else: refused.
+#   cmd_amending_claim asks twice: before the lock, so a refusal never waits
+#   for it, and inside it, where the answer holds.
+_amend_admit() {
+    local rc=0
+    _cross_lane_precheck "fleet:amending-" "amending-claim" "${1:-}" "${2:-unknown}" || rc=$?
+    [[ "$rc" -eq 0 || "$rc" -eq 3 ]] || return "$rc"
     _amend_live_feedback_gate "${1:-}" || return 1
 
     # Host-capability backstop: refuse to amend-claim a PR whose
@@ -3220,41 +3233,42 @@ cmd_amending_claim() {
             && ! check_host_capability "$1" pr "${CROSS_LANE_INFO:-}"; then
         return 1
     fi
+    return "$rc"
+}
+
+cmd_amending_claim() {
+    local admit_rc=0 rc=0 posted=0
+    _amend_admit "$@" || admit_rc=$?
+    [[ "$admit_rc" -eq 0 || "$admit_rc" -eq 3 ]] || return "$admit_rc"
 
     # From here to the return, hold the per-PR amend lock (see
-    # _amend_lock_acquire): _cross_lane_precheck's snapshot is UNLOCKED, good
-    # enough for the gates but not for deciding we still hold the label.
+    # _amend_lock_acquire).
     _amend_lock_acquire "${1:-}" || return 1
     if [[ -n "$_AMEND_PENDING_SWEEP" ]]; then
-        # A stalled sweep still has a label removal in flight on this PR and
+        # A stalled holder still has a write in flight on this PR and
         # when it lands is unknowable, so nothing decided from the labels now
         # would hold — our own label included: a success returned now could
         # lose its label to that landing, and a claimant on another host,
         # which sees only the GitHub label, could then take a second hold
         # that nothing local can revoke.
-        echo "fleet-claim: amending-claim refused on PR#${1:-}: a removal of '$_AMEND_PENDING_SWEEP' by a stalled sweep is still in flight" >&2
+        echo "fleet-claim: amending-claim refused on PR#${1:-}: a change to '$_AMEND_PENDING_SWEEP' by a stalled holder is still in flight" >&2
         _amend_lock_release "${1:-}"
         return 1
     fi
-    local rc=0 posted=0
-    if [[ "$cross_lane_rc" -eq 3 ]] \
-            && _amending_label_still_held "${1:-}" "${2:-unknown}"; then
-        _confirm_incumbent_claim "fleet:amending-" "amending-claim" "${1:-}" "${2:-unknown}" || rc=$?
-    else
-        # Fresh POST — or the snapshot's incumbent label was swept between
-        # the precheck and the lock (a sweep that ran to completion before we
-        # entered: its verdict was on the OLD record, so the label it removed
-        # was a dead claim's, not ours), or by a release that ran first. Either
-        # way the ownership record is written under the lock, so a sweep
-        # entering after us sees it. That end of the claim may have cleared an
-        # answered tier, so the gate reads the labels again.
-        if [[ "$cross_lane_rc" -eq 3 ]] && ! _amend_live_feedback_gate "${1:-}"; then
-            _amend_lock_release "${1:-}"
-            return 1
-        fi
-        posted=1
-        _cmd_pr_label_claim "fleet:amending-" "amending-claim" "$@" || rc=$?
-    fi
+    # Whatever held the lock before us may have ended a claim: swept our own
+    # label with a dead claim's verdict, or cleared an answered tier. The
+    # first admission is stale then, so this one decides alone, and an
+    # incomplete read refuses.
+    admit_rc=0
+    _amend_admit "$@" || admit_rc=$?
+    case "$admit_rc" in
+        3) _confirm_incumbent_claim "fleet:amending-" "amending-claim" "${1:-}" "${2:-unknown}" || rc=$? ;;
+        0)
+            posted=1
+            _cmd_pr_label_claim "fleet:amending-" "amending-claim" "$@" || rc=$?
+            ;;
+        *) rc="$admit_rc" ;;
+    esac
     if ! _amend_lock_owned "${1:-}"; then
         _amend_claim_void "${1:-}" "${2:-unknown}" "$posted"
         rc=1
@@ -3267,9 +3281,9 @@ cmd_amending_claim() {
 # _amend_claim_void <pr> <agent> <posted 0|1>
 #   The lock was stolen during this claim's critical section, so a successor
 #   has arbitrated the PR from state this claim no longer controls; the claim
-#   fails. A label it POSTed is dropped unless the ownership record has been
-#   re-stamped by this same agent since the lock was first taken — then the
-#   successor is a later dispatch of this pane and the label is now its.
+#   fails. A label it POSTed is dropped, its own record with it, unless a
+#   successor of this same agent has stamped the ownership record since — a
+#   later dispatch of this pane, and the label is now its.
 _amend_claim_void() {
     local pr="$1" agent="$2" posted="$3" fp_then="$_AMEND_LOCK_RECORD_FP"
     echo "fleet-claim: amend lock on PR#$pr was stolen during amending-claim; the claim is void" >&2
@@ -3290,29 +3304,28 @@ except Exception:
 ' 2>/dev/null | tr -d '\r' || true)
     fi
     if [[ "$snap_agent" != "$agent" ]]; then
-        gh_release_label "$(repo_from_ns)" "$pr" "fleet:amending-$(derive_host)-${agent}" || true
-        echo "fleet-claim: dropped this claim's label on PR#$pr (no successor of this agent holds it)" >&2
+        if _amend_label_drop "$(repo_from_ns)" "$pr" "fleet:amending-$(derive_host)-${agent}"; then
+            _amend_drop_own_record "$(repo_from_ns)" "$pr" "$agent"
+            echo "fleet-claim: dropped this claim's label on PR#$pr (no successor of this agent holds it)" >&2
+        fi
     fi
     _amend_lock_release "$pr"
 }
 
-# _amending_label_still_held <pr> <agent>
-#   Live re-read, for use INSIDE the amend lock: true iff this host+agent's
-#   fleet:amending-* label is on the PR right now. Fails closed on a fetch
-#   failure (the caller then re-POSTs, which is safe: the POST arbitration
-#   sees our own label as ours). A complete read replaces CROSS_LANE_INFO.
-_amending_label_still_held() {
-    local pr="$1" agent="$2" info labels own_label label
-    info=$(fetch_issue_info "$pr") || true
-    [[ -n "$info" ]] || return 1
-    [[ "$(_issue_info_field complete "$info")" == 1 ]] && CROSS_LANE_INFO="$info"
-    labels=$(_issue_info_field labels "$info")
-    own_label="fleet:amending-$(derive_host)-${agent}"
-    for label in $labels; do
-        [[ "$label" == "$own_label" ]] && return 0
-    done
-    return 1
+# _amend_label_drop <repo> <pr> <label>
+#   gh_release_label's policy over the fenced removal: one retry, then the
+#   orphan sentinel. Exit codes are _amend_label_remove_fenced's.
+_amend_label_drop() {
+    local rc=0
+    _amend_label_remove_fenced "$@" || rc=$?
+    (( rc == 1 )) || return "$rc"
+    sleep 2
+    rc=0
+    _amend_label_remove_fenced "$@" || rc=$?
+    (( rc == 1 )) && write_orphan_sentinel "$1" "$2" "$3" "remove-label failed after retry"
+    return "$rc"
 }
+
 # cmd_amending_release <pr> <agent>
 #   One section under the amend lock, declared by an intent like a sweep's:
 #   settle the tiers, remove the claim label, drop the record. A re-acquire
@@ -3320,7 +3333,7 @@ _amending_label_still_held() {
 #   lock nothing is touched and the exit is 1: the claim still stands, and a
 #   retry or the sweep ends it.
 cmd_amending_release() {
-    local pr="${1:-}" agent="${2:-unknown}" repo label intent rc=0
+    local pr="${1:-}" agent="${2:-unknown}" repo label rc=0
     repo=$(repo_from_ns)
     if [[ ! "$pr" =~ ^[0-9]+$ || -z "$repo" ]] || ! command -v gh >/dev/null 2>&1; then
         _cmd_pr_label_release "fleet:amending-" "amending-release" "$@"
@@ -3332,27 +3345,18 @@ cmd_amending_release() {
         return 1
     fi
     if [[ -n "$_AMEND_PENDING_SWEEP" ]]; then
-        echo "fleet-claim: amending-release refused on PR#$pr: a removal of '$_AMEND_PENDING_SWEEP' by a stalled holder is still in flight; retry" >&2
+        echo "fleet-claim: amending-release refused on PR#$pr: a change to '$_AMEND_PENDING_SWEEP' by a stalled holder is still in flight; retry" >&2
         _amend_lock_release "$pr"
         return 1
     fi
-    if ! intent=$(_amend_sweep_intent_write "$repo" "$pr" "$label"); then
+    if ! _amend_sweep_intent_write "$repo" "$pr" "$label"; then
         echo "fleet-claim: amending-release refused on PR#$pr: could not declare the removal of '$label' beside the amend lock; retry" >&2
         _amend_lock_release "$pr"
         return 1
     fi
     _amend_settle_tiers "$repo" "$pr" "$label"
-    _amend_label_remove_fenced "$repo" "$pr" "$label" || rc=$?
-    if (( rc == 1 )); then
-        sleep 2
-        rc=0
-        _amend_label_remove_fenced "$repo" "$pr" "$label" || rc=$?
-    fi
-    case "$rc" in
-        0) _amend_drop_own_record "$repo" "$pr" "$agent" ;;
-        1) write_orphan_sentinel "$repo" "$pr" "$label" "remove-label failed after retry" ;;
-    esac
-    rm -f "$intent" 2>/dev/null || true
+    _amend_label_drop "$repo" "$pr" "$label" || rc=$?
+    (( rc == 0 )) && _amend_drop_own_record "$repo" "$pr" "$agent"
     _amend_lock_release "$pr"
     (( rc == 0 ))
 }
@@ -3958,7 +3962,7 @@ _cleanup_sweep_label() {
 #   R10). Reads and bumps the same caller-scope names _cleanup_sweep_label
 #   does.
 _cleanup_sweep_amend_label() {
-    local repo="$1" target_surface="$2" target_num="$3" label_name="$4" _amend_intent
+    local repo="$1" target_surface="$2" target_num="$3" label_name="$4"
     if ! _amend_lock_acquire "$target_num"; then
         echo "cleanup --gh: skipping '$label_name' on $repo PR#$target_num this pass — amend lock held"
         return 0
@@ -3971,13 +3975,12 @@ _cleanup_sweep_amend_label() {
     # Declared before the age lookup: the section's gh calls are where a
     # holder stalls, and a stealer must read the label as a removal in flight
     # from the first one, not just from the removal itself.
-    if ! _amend_intent=$(_amend_sweep_intent_write "$repo" "$target_num" "$label_name"); then
+    if ! _amend_sweep_intent_write "$repo" "$target_num" "$label_name"; then
         echo "cleanup --gh: skipping '$label_name' on $repo PR#$target_num this pass — could not declare the sweep beside the amend lock"
         _amend_lock_release "$target_num"
         return 0
     fi
     _cleanup_sweep_label "$repo" "$target_surface" "$target_num" "$label_name"
-    rm -f "$_amend_intent" 2>/dev/null || true
     _amend_lock_release "$target_num"
 }
 

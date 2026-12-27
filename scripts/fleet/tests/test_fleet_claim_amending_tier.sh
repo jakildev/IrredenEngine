@@ -13,7 +13,9 @@
 # The real fleet-claim and fleet-pr-clear-feedback-labels run over a gh stub
 # that keeps each PR's head and labels, so every assertion is on the final
 # label set, not on the calls that led there. The interleavings are forced
-# through the stub: a call named by STUB_GATE marks its arrival and waits.
+# through the stub: a call named by STUB_GATE marks its arrival and waits. A
+# stall right before a claim record is published or removed has no gh call to
+# gate, so `mv` and `rm` stubs park there under STUB_RECORD_GATE=<verb>.
 
 set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -51,7 +53,8 @@ STUB_BIN="$TMPROOT/bin"
 mkdir -p "$HOME" "$FLEET_ENGINE_ROOT" "$STUB_BIN"
 
 # STUB_FAIL: `head` refuses every read that asks for headRefOid; `remove`
-# refuses --remove-label for a verdict tier.
+# refuses --remove-label for a verdict tier; `relook` refuses every label read
+# of a claim after its first.
 # STUB_GATE: `head` parks a read that asks for headRefOid, `claim` parks the
 # removal of an amending label, `tier` that of a verdict tier, each until
 # $STUB_DATA/open-<gate> exists.
@@ -119,7 +122,10 @@ if verb in (["pr", "view"], ["issue", "view"]):
     if "headRefOid" in fields:
         gate("head")
     if verb == ["issue", "view"]:
-        open(os.path.join(data, "viewed-" + os.environ.get("FLEET_DISPATCH_ID", "")), "w").close()
+        viewed = os.path.join(data, "viewed-" + os.environ.get("FLEET_DISPATCH_ID", ""))
+        if fail == "relook" and os.path.exists(viewed):
+            sys.exit(1)
+        open(viewed, "w").close()
     pr = load(repo, number)
     full = {"state": "OPEN", "body": "", "labels": names(pr), "headRefOid": pr["head"],
             "url": "https://github.com/%s/pull/%s" % (repo, number)}
@@ -183,7 +189,20 @@ else:
     unmodelled()
 PY
 printf '@python3 "%%~dp0gh" %%*\r\n' > "$STUB_BIN/gh.bat"
-chmod +x "$STUB_BIN/gh"
+cat > "$STUB_BIN/rm" <<'SH'
+#!/usr/bin/env bash
+verb="${0##*/}"
+if [[ "${STUB_RECORD_GATE:-}" == "$verb" && "${!#}" == "$FLEET_AMEND_SNAPSHOTS_DIR"/*.json ]]; then
+    : > "$STUB_DATA/arrived-record"
+    for ((tick = 0; tick < 3000; tick++)); do
+        [[ -e "$STUB_DATA/open-record" ]] && break
+        sleep 0.01
+    done
+fi
+exec "/bin/$verb" "$@"
+SH
+cp "$STUB_BIN/rm" "$STUB_BIN/mv"
+chmod +x "$STUB_BIN/gh" "$STUB_BIN/rm" "$STUB_BIN/mv"
 export PATH="$STUB_BIN:$SCRIPT_DIR:$PATH"
 
 PR=804
@@ -239,6 +258,10 @@ baseline() {  # the record's dispatch id, head and labels
 d = json.load(open(sys.argv[1]))
 print(d.get("dispatch_id"), d.get("head"), " ".join(sorted(d.get("labels", []))))' "$SNAP" 2>&1 | tr -d '\r'
 }
+expire_lock() {
+    python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() - 3600,) * 2)' \
+        "$FLEET_AMEND_SNAPSHOTS_DIR/$PR.lock" 2>/dev/null
+}
 await() {  # <file> [<ticks of 10 ms>]
     local tick
     for ((tick = 0; tick < ${2:-3000}; tick++)); do
@@ -248,13 +271,15 @@ await() {  # <file> [<ticks of 10 ms>]
     return 1
 }
 # A re-acquire by dispatch D3 that arrives while this agent's release is parked
-# at <gate>. Sets reacquire_rc.
-reacquire_during_release() {  # <gate>
+# at <gate>, under STUB_FAIL=<fail>; <agent> makes it another pane's first
+# claim. Sets reacquire_rc.
+reacquire_during_release() {  # <gate> [<fail>] [<agent>]
     STUB_GATE="$1" "$FLEET_CLAIM" amending-release "$PR" "$AGENT" >/dev/null 2>&1 &
     local release_pid=$!
     await "$STUB_DATA/arrived-$1" || bad "setup: the release never reached gate $1"
     ( rc=0
-      FLEET_DISPATCH_ID=D3 "$FLEET_CLAIM" amending-claim "$PR" "$AGENT" >/dev/null 2>&1 || rc=$?
+      STUB_FAIL="${2:-}" FLEET_DISPATCH_ID=D3 "$FLEET_CLAIM" amending-claim "$PR" "${3:-$AGENT}" \
+          >/dev/null 2>&1 || rc=$?
       printf '%s\n' "$rc" > "$TMPROOT/reacquire.part"
       mv "$TMPROOT/reacquire.part" "$STUB_DATA/reacquire.rc" ) &
     local claim_pid=$!
@@ -397,6 +422,55 @@ claim; push; reacquire_during_release tier
 assert_eq "$reacquire_rc" 1 "a re-acquire during an answered release finds no tier and is refused"
 assert_eq "$(labels)" "" "that re-acquire leaves no claim label"
 
+arm fleet:needs-fix
+claim; push; reacquire_during_release tier "" pool-9
+assert_eq "$reacquire_rc" 1 "another pane's claim during an answered release is refused too"
+assert_eq "$(labels)" "" "that claim leaves no label"
+
+arm fleet:needs-fix
+claim; push; reacquire_during_release tier relook
+assert_eq "$reacquire_rc" 1 "a re-acquire that cannot read the labels after an answered release is refused"
+assert_eq "$(labels)" "" "it posts no claim label onto the cleared PR"
+
+arm fleet:needs-fix
+claim; before=$(cat "$SNAP")
+STUB_FAIL=relook reacquire D3
+assert_eq "$(cat "$SNAP" 2>&1)" "$before" "an incumbent that cannot read the labels under the lock stamps nothing"
+assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "it leaves the claim and the tier as they were"
+
+# D3, of the same pane, steals the expired lock while <command> is parked right
+# before its last write to the claim record. Sets successor_rc.
+steal_before_record_write() {  # <mv|rm> <command>...
+    local verb="$1"; shift
+    STUB_RECORD_GATE="$verb" "$@" >/dev/null 2>&1 &
+    local stalled_pid=$!
+    await "$STUB_DATA/arrived-record" || bad "setup: the holder never reached its record $verb"
+    expire_lock
+    successor_rc=0
+    FLEET_DISPATCH_ID=D3 "$FLEET_CLAIM" amending-claim "$PR" "$AGENT" >"$TMPROOT/successor.out" 2>&1 \
+        || successor_rc=$?
+    : > "$STUB_DATA/open-record"
+    wait "$stalled_pid" || true
+    assert_contains "$(cat "$TMPROOT/successor.out")" "stealing amend lock" "setup: the successor took the expired lock"
+}
+
+arm fleet:needs-fix
+claim; steal_before_record_write rm "$FLEET_CLAIM" amending-release "$PR" "$AGENT"
+assert_eq "$successor_rc" 1 "a successor is refused until the release has removed its record"
+assert_eq "$(labels)" "fleet:needs-fix" "it leaves no claim label"
+claim D4
+assert_eq "$(baseline)" "D4 h0 $CLAIM_LABEL fleet:needs-fix" "the next claim succeeds and keeps its record"
+assert_eq "$(ls -A "$FLEET_AMEND_SNAPSHOTS_DIR")" "$PR.json" "neither run leaves a lock or an intent"
+
+arm fleet:needs-fix
+claim; steal_before_record_write mv env FLEET_DISPATCH_ID=D2 "$FLEET_CLAIM" amending-claim "$PR" "$AGENT"
+assert_eq "$successor_rc" 1 "a successor is refused until a stalled claim has published its record"
+
+arm fleet:needs-fix
+steal_before_record_write mv env FLEET_DISPATCH_ID=D2 "$FLEET_CLAIM" amending-claim "$PR" "$AGENT"
+assert_eq "$(labels)" "fleet:needs-fix" "a first claim that lost its lock there takes its own label off"
+assert_eq "$(ls -A "$FLEET_AMEND_SNAPSHOTS_DIR")" "" "and its own record"
+
 echo "=== a claim whose lock is stolen during the baseline read publishes nothing ==="
 arm fleet:needs-fix
 ( rc=0
@@ -404,8 +478,7 @@ arm fleet:needs-fix
   printf '%s\n' "$rc" > "$TMPROOT/loser.rc" ) &
 loser_pid=$!
 await "$STUB_DATA/arrived-head" || bad "setup: the first claim never read its baseline"
-python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() - 3600,) * 2)' \
-    "$FLEET_AMEND_SNAPSHOTS_DIR/$PR.lock" 2>/dev/null
+expire_lock
 claim D2
 successor=$(cat "$SNAP" 2>&1)
 : > "$STUB_DATA/open-head"
