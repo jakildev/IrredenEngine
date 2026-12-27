@@ -901,13 +901,20 @@ class DaemonsAndWindow(Env):
             '"C:\\Program Files\\Python\\python.exe" "C:\\x\\fleet-state-scout"',
             "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/"
             "Python.app/Contents/MacOS/Python /x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 /x/fleet-state-scout --interval 5",
+            "/usr/bin/python3 -u /x/fleet-state-scout --interval=5",
+            "/usr/bin/python3 -uX utf8 /x/fleet-state-scout",
+            "/usr/bin/python3 --option-of-a-later-python /x/fleet-state-scout",
         ):
             self.assertTrue(m(argv), argv)
         for argv in (
             r"C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout",
             "/usr/bin/python3 /x/fleet-state-scout --print-surface",
             "/usr/bin/python3 /x/fleet-state-scout --once",
+            "/usr/bin/python3 /x/fleet-state-scout --interval 1 --exit-with-parent",
             "bash /x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 - /x/fleet-state-scout",
+            "/usr/bin/python3 -uc pass /x/fleet-state-scout",
             "/usr/bin/python3 /x/tests/test_fleet-state-scout_probe.py",
         ):
             self.assertFalse(m(argv), argv)

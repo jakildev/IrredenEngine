@@ -240,21 +240,79 @@ def pid_alive(path):
     return pid, True
 
 
-_ARGV_TOKEN = re.compile(r'"[^"]*"|\S+')
+_ARGV_PROGRAM = re.compile(r'[ \t]*((?:[^ \t"]|"[^"]*")+)')
+_ARGV_PIECE = re.compile(r'(?P<blank>[ \t]+)|(?P<slashes>\\+)(?=(?P<quote>"?))|"|[^ \t"\\]+')
+_ARGV_FLAGS = "[bBdEiIOPqRsStuvx]*"
+_ARGV_NO_SCRIPT = re.compile(rf"-(?:{_ARGV_FLAGS}[cmhV?]|-version$|-help)")
+_ARGV_VALUE_NEXT = re.compile(rf"-(?:{_ARGV_FLAGS}[WX]|-check-hash-based-pycs)$")
+_ARGV_ALONE = re.compile(rf"-{_ARGV_FLAGS}(?:[WX].*)?$")
+_ARGV_NOT_A_POLLER = {"--once", "--print-surface", "--exit-with-parent", "-h", "--help"}
+
+
+def split_windows_argv(line):
+    """``(arguments, decoded)`` for a native process's command line. Keep in
+    sync with _fleet_split_windows_argv in fleet-common.sh, which documents the
+    rules and what leaves ``decoded`` false."""
+    program = _ARGV_PROGRAM.match(line)
+    if not program:
+        return [], False
+    argv, arg, quoted, at = [program[1].replace('"', "")], None, False, program.end()
+    while at < len(line):
+        piece = _ARGV_PIECE.match(line, at)
+        at = piece.end()
+        if piece["blank"] and not quoted:
+            argv += [] if arg is None else [arg]
+            arg = None
+            continue
+        arg = arg or ""
+        if piece["slashes"] and piece["quote"]:
+            count = len(piece["slashes"])
+            arg += "\\" * (count // 2)
+            if count % 2:
+                arg += '"'
+                at += 1
+        elif piece[0] == '"':
+            if quoted and line.startswith('"', at):
+                return argv, False
+            quoted = not quoted
+        else:
+            arg += piece[0]
+    if quoted:
+        return argv, False
+    return argv + ([] if arg is None else [arg]), True
 
 
 def is_scout_daemon_argv(line):
-    """A scout daemon's argv is a bare python interpreter plus the script. A
-    run with arguments (--once, --print-surface) is a probe, not a poller, and
-    the MSYS `env.exe python3 ...` wrapper row on native Windows is the
-    daemon's parent, not a second daemon. The interpreter match ignores case:
-    a macOS framework build reports itself as `.../MacOS/Python`."""
-    tokens = [t.strip('"') for t in _ARGV_TOKEN.findall(line)]
-    if len(tokens) != 2:
+    """A scout daemon's argv is a python interpreter, its options, the script and
+    the script's. Every script option leaves it a daemon except those of a probe
+    and --exit-with-parent, a test harness's own scout. The MSYS
+    `env.exe python3 ...` wrapper row on native Windows is the daemon's parent,
+    not a second daemon. The interpreter match ignores case: a macOS framework
+    build reports itself as `.../MacOS/Python`. A line that names the script but
+    cannot be read with certainty counts too. Keep in sync with
+    fleet_scout_daemon_script in fleet-common.sh, which documents the grammar."""
+    if "fleet-state-scout" not in line.replace('"', "").lower():
         return False
-    interpreter = re.split(r"[\\/]", tokens[0])[-1]
-    script = re.split(r"[\\/]", tokens[1])[-1]
-    return interpreter.lower().startswith("python") and script == "fleet-state-scout"
+    argv, decoded = split_windows_argv(line)
+    interpreter, *rest = argv or [""]
+    if not re.split(r"[\\/]", interpreter)[-1].lower().startswith("python"):
+        return False
+    while rest and rest[0].startswith("-") and rest[0] != "-":
+        if _ARGV_NO_SCRIPT.match(rest[0]):
+            return False
+        if _ARGV_VALUE_NEXT.match(rest[0]):
+            del rest[:2]
+        elif _ARGV_ALONE.match(rest[0]):
+            del rest[0]
+        elif rest[0] == "--":
+            del rest[0]
+            break
+        else:
+            return True
+    if not rest:
+        return not decoded
+    script, *options = [re.split(r"[\\/]", rest[0])[-1].lower(), *rest[1:]]
+    return script == "fleet-state-scout" and _ARGV_NOT_A_POLLER.isdisjoint(options)
 
 
 def scout_process_count():
