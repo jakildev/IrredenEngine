@@ -93,6 +93,19 @@ printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_BIN/pgrep"
 chmod +x "$STUB_BIN/fleet-claim" "$STUB_BIN/tmux" "$STUB_BIN/pgrep"
 cat > "$STUB_BIN/gh" <<'WAITGH'
 #!/usr/bin/env bash
+case "$*" in
+    "api repos/"*"/issues/3763/comments?per_page=100 --paginate")
+        case "$STUB_THREAD" in
+            failed) exit 1 ;;
+            waiting)
+                jq -cn --arg date "$(date -u +%FT%TZ)" '[{id:1,user:{login:"jakildev"},created_at:$date,
+                    body:"declined: worker/opus @mac-pool-1 [wait-head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] hold\nfleet-wait [\"feedback:engine:3763\",[]]"}]'
+                exit 0 ;;
+        esac ;;
+    "api repos/"*"/pulls/3763")
+        echo '{"state":"open","labels":[],"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+        exit 0 ;;
+esac
 [[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
 exit 99
 WAITGH
@@ -262,5 +275,37 @@ assert_eq "$(count "$out" 'dispatching ')" 0 "nothing launched during the Codex 
 assert_contains "$out" "a reserved pane is held" "the pinned pane is held like a reserved one"
 [[ -f "$PIN" ]] && ok "the pin is kept for the resume" || bad "the pin was lost"
 assert_absent "$(cat "$FLEET_CLAIM_LOG")" "amending-claim" "no re-acquire while held"
+
+echo "=== T13: a failed thread read holds the dirty pane for a later resume ==="
+PANE="$FLEET_ENGINE_ROOT/.claude/worktrees/pool-2"
+git init -q "$PANE"
+git -C "$PANE" -c user.name=Fixture -c user.email=fixture@example.org commit -qm base --allow-empty
+CHARGE="$FLEET_STATE_DIR/target-dispatch-counts/feedback-engine-3763"
+reset
+write_slice "$EMPTY_SLICE"
+echo "unfinished edit" > "$PANE/work"
+abandon >/dev/null
+out=$(STUB_THREAD=failed tick 1)
+assert_contains "$out" "a reserved pane is held" "unreadable thread holds the pane"
+assert_absent "$(cat "$FLEET_CLAIM_LOG")" "amending-release" "incumbent claim survives"
+[[ -f "$PIN" && -f "$SIDECAR" && -f "$TRIGGER" ]] && ok "resume remains armed" || bad "lost resume state"
+[[ ! -e "$CHARGE" && ! -s "$SEND_LOG" ]] && ok "no charge or launch" || bad "dispatched on failed read"
+assert_eq "$(cat "$PANE/work")" "unfinished edit" "work stays in place"
+out=$(tick 1)
+assert_contains "$out" "dispatching worker -> %2 [target=$TARGET]" "resume on the next successful read"
+
+echo "=== T14: a standing wait salvages the dirty pane before release ==="
+reset
+echo "waiting edit" > "$PANE/work"
+abandon >/dev/null
+out=$(STUB_THREAD=waiting tick 1)
+assert_eq "$(count "$(cat "$FLEET_CLAIM_LOG")" 'amending-release 3763 pool-2')" 1 "release the incumbent once"
+[[ ! -e "$PIN" && ! -e "$SIDECAR" ]] && ok "retired resume" || bad "stale resume state"
+[[ ! -e "$CHARGE" && ! -s "$SEND_LOG" ]] && ok "no charge or launch" || bad "dispatched on wait"
+assert_eq "$(git -C "$PANE" status --porcelain)" "" "pane clean after salvage"
+patch=$(echo "$FLEET_STATE_DIR"/salvage/feedback-engine-3763-engine-*.patch)
+assert_contains "$(cat "$HANDOFF" 2>/dev/null)" "$patch" "handoff names the patch"
+git -C "$PANE" apply "$patch" && ok "patch applies" || bad "cannot restore the patch"
+assert_eq "$(cat "$PANE/work" 2>/dev/null)" "waiting edit" "patch restores the edit"
 
 summarize "dispatcher abandon pin"

@@ -3531,11 +3531,10 @@ mark_same_provider_review() {  # $1 = review target
         || log "could not add fleet:same-provider-review for $1; the review continues"
 }
 
-# Take the planning-claim for one needs-plan issue under <agent>. Exit 0 =
-# granted. $1 = repo, $2 = issue number, $3 = agent.
-# Take the lane claim for one dispatch target under <agent>. Exit 0 =
-# granted; anything else (held elsewhere, blocked live, wrong class, a dup
-# PR, gh down) = not this item, try the next. The kind → subcommand table is
+# Take the lane claim for one dispatch target under <agent>. A nonzero
+# CLAIM_WAIT_RC leaves the grant uncharged and held for the caller: only
+# the pin owner knows whether to resume or salvage before release.
+# The kind → subcommand table is
 # fleet-common.sh's FLEET_TARGET_CLAIM; the two arms that need more than the
 # subcommand (a task claim's class gate and stack base, planning's circuit
 # breaker + --replan) are spelled out here.
@@ -3633,12 +3632,7 @@ claim_target() {
         python3 "$FLEET_LIB_DIR/fleet_decline.py" check "$(plan_repo_slug "$FLEET_TARGET_REPO")" \
             "$target" "$lane" || CLAIM_WAIT_RC=$?
         if (( CLAIM_WAIT_RC != 0 )); then
-            fleet_release_assignment "$target" "$agent"
-            if (( CLAIM_WAIT_RC != 10 )); then
-                ASSIGN_BLOCK_REASON="wait-read-failed"
-                CLAIM_ATTEMPTS_LEFT=0
-                return 3
-            fi
+            (( CLAIM_WAIT_RC == 10 )) || return 3
             WAIT_GENERATION[$lane|$target]="$generation"
             log "$lane: withholding $target on a live decline wait"
         fi
@@ -3654,7 +3648,7 @@ claim_target() {
 # The resume launches on the sidecar's provider and model, so those gate it,
 # not the lane's election. Exit 0 = assigned (ASSIGNMENT, ASSIGN_PINNED,
 # ASSIGN_PIN_EPOCH, and ASSIGN_PIN_MODEL or the ASSIGN_* Codex route set);
-# 4 = that provider or model is closed — the pin stands and the pane is held
+# 4 = closed route or unreadable wait — the pin stands and the pane is held
 # like a reserved one; 1 = no pin, or the pin could not be served: the target
 # is released (salvaged, handed off) and the pane takes normal assignment.
 ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
@@ -3692,13 +3686,16 @@ assign_pinned_target() {
     ASSIGN_PIN_EPOCH=$(abandon_pin_epoch "$agent")
     if ! DISPATCH_CLASS="${class:-$DISPATCH_CLASS}" claim_target "$target" "$agent" worker; then
         claude_auth_canary_rollback "$pane_key"
-        if (( CLAIM_WAIT_RC != 0 )); then
-            (( CLAIM_WAIT_RC == 10 )) && return 1
-            return 3
-        fi
-        log "worker: pinned re-acquire of $target under $agent refused: $CLAIM_TARGET_ERROR"
         ASSIGN_RUNTIME="" ASSIGN_CLASS="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_PIN_MODEL=""
-        abandon_release "$target" "$agent" "pinned re-acquire refused ($CLAIM_TARGET_ERROR)" 1
+        ASSIGN_PIN_EPOCH="" ASSIGN_AUTH_PRECHECKED=""
+        if (( CLAIM_WAIT_RC == 10 )); then
+            abandon_release "$target" "$agent" "pinned resume withheld by a live decline wait"
+        elif (( CLAIM_WAIT_RC != 0 )); then
+            return 4
+        else
+            log "worker: pinned re-acquire of $target under $agent refused: $CLAIM_TARGET_ERROR"
+            abandon_release "$target" "$agent" "pinned re-acquire refused ($CLAIM_TARGET_ERROR)" 1
+        fi
         return 1
     fi
     rm -f "$(fleet_abandon_pin_file "$agent")"
@@ -3778,8 +3775,7 @@ ASSIGN_TARGET_EFFORT=""
 # flight, refused, or none listed), 2 (no projection slice for the role — the
 # scout may not have written it yet; the caller keeps the legacy plain
 # launch), or 3 (this tick's claim budget ran out mid-walk — the caller keeps
-# the trigger), or 4 (the pane's abandon pin waits on a closed provider or
-# model — the caller holds the pane, see assign_pinned_target). A worker
+# the trigger), or 4 (hold the pane for a retry, see assign_pinned_target). A worker
 # pane's pin is served before any election: it is not a lane candidate and
 # costs no claim attempt. Never claims outside live mode: dry-run/review-only
 # iterations do no lane work, so a claim there would only strand a lock.
@@ -3988,7 +3984,10 @@ walk_claim_candidates() {
             claim_rc=$?
         fi
         if (( CLAIM_WAIT_RC != 0 )); then
+            fleet_release_assignment "$line" "$agent"
             (( CLAIM_WAIT_RC == 10 )) && continue
+            ASSIGN_BLOCK_REASON="wait-read-failed"
+            CLAIM_ATTEMPTS_LEFT=0
             claude_auth_canary_rollback "$pane_key"
             return 3
         fi
