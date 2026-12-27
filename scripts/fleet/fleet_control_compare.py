@@ -54,8 +54,8 @@ _RANDOM_NAME_RES = (
     (re.compile(r"/tmp\.[A-Za-z0-9]{10}"), "/<tmp>"),
     (re.compile(r"/tmp[a-z0-9_]{8}(?![A-Za-z0-9_])"), "/<tmp>"),
 )
-# A temp root starts a path: not the `/tmp` in `/var/tmp`, `C:/tmp` or a stage.
-_ROOT_START = r"(?<![\w.~-])(?<!\b[A-Za-z]:)(?<!<stage>)"
+# A temp root starts a path: not the `/tmp` in `/var//tmp`, `C:/tmp` or `<stage>/tmp`.
+_ROOT_START = r"""(?<![^\s'"`(\[{<=:;,|])(?<!\b[A-Za-z]:)"""
 
 
 class CompareError(Exception):

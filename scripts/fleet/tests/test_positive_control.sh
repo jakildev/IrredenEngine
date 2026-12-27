@@ -589,8 +589,13 @@ while IFS= read -r root; do
     compare_names "writes $root/own.aaa/out" "writes $root/own.bbb/out"
     assert_contains "$OUT" "both writes /<tmp>/out" "names under the temp root $root match"
 done < "$COMPARE_DIR/temp.roots"
+for before in "'" '"' '(' '--out=' 'out:'; do
+    compare_names "writes $before/msys-tmp/own.aaa/out" "writes $before/msys-tmp/own.bbb/out"
+    assert_contains "$OUT" "both writes $before/<tmp>/out" "a temp root right after $before matches"
+done
 # Each holds a temp root's text, or none, without being under one.
-for outside in /srv/data /var/msys-tmp D:/msys-tmp ../msys-tmp /msys-tmp-other; do
+for outside in /srv/data /var/msys-tmp /var//msys-tmp /var/x+/msys-tmp D:/msys-tmp ../msys-tmp \
+    /msys-tmp-other; do
     compare_names "writes $outside/own.aaa/out" "writes $outside/own.bbb/out"
     assert_contains "$OUT" "only writes $outside/own.aaa/out" "a name under $outside keeps its full path"
 done
