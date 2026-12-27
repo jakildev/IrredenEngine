@@ -13,3 +13,5 @@ engine/prefabs/irreden/update/systems/system_lifetime.hpp
 engine/prefabs/irreden/voxel/components/component_shape_descriptor_lua.hpp
 engine/prefabs/irreden/voxel/components/component_voxel_pool.hpp
 engine/prefabs/irreden/voxel/systems/system_update_voxel_set_children.hpp
+engine/prefabs/irreden/common/components/component_auto_spin.hpp
+engine/prefabs/irreden/render/no_such_header.hpp
