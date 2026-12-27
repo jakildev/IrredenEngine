@@ -120,7 +120,7 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   the planning claim), **tier-0** (an approved child orphaned from a merged
   parent cannot be repaired), **reconcile R12** (a PR's later red head), or **dispatcher** at
   the per-target cap. Keeps `human:approved`; ingest, both planning projections, `fleet-claim
-  planning-claim`, and (on a PR) the merger's own skip sets skip it too.
+  claim` / `stack` / `planning-claim`, and (on a PR) the merger's own skip sets skip it too.
 - `fleet:needs-perf-capture` — **human/architect**, on an engine issue or PR with one authorized JSON capture fence. It parks every lane; the no-model macOS daemon removes only this label after a clean, fully posted report. Body edits require reapplication; one disturbed attempt retries.
 - `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references #N, so the scope landed elsewhere. Set with a comment citing the PR; ingest skips it; the human closes after verifying coverage.
 - `fleet:coding-improvement` — **anyone**, only for a validator-shaped

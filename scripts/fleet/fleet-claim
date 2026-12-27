@@ -1734,25 +1734,21 @@ PYEOF
     return 0
 }
 
-# --- planning-gate check --------------------------------------------------
+# --- planning and park gate -----------------------------------------------
 
 check_planning_gates() {
-    # Refuse a task claim on an issue carrying a live planning queue-block
-    # (`fleet:needs-plan` / `fleet:plan-review`). Those labels mean the plan is
-    # not settled: either no plan exists yet, or the most recent `## Plan`
-    # comment is one a reviewer has not vetted (or has bounced). Claiming
-    # behind one means implementing against a rejected or absent plan.
+    # Refuse a task claim on an issue carrying a live park (`fleet:needs-human`:
+    # only a human can take the next step) or a planning queue-block
+    # (`fleet:needs-plan` / `fleet:plan-review`: no plan exists yet, or a
+    # reviewer has not vetted the latest `## Plan` comment).
     #
-    # Belt-and-braces for the scout/ingest retract round-trip. That
-    # round-trip is the load-bearing fix — it removes `fleet:queued` so the
-    # issue leaves the pickable set — but it takes a tick to converge, and a
-    # dispatch elected from the previous scout generation would otherwise be
-    # granted in that window. This gate closes it independent of cache
-    # freshness, exactly as check_model_tag / check_host_capability do for
-    # their own projections.
+    # A dispatch elected from an earlier scout generation can name an issue
+    # that gained one of these labels since, so the live read here closes that
+    # window independent of cache freshness, as check_model_tag and
+    # check_host_capability do for their own projections.
     #
     # Deliberately NOT keyed on `fleet:queued`: an issue carrying a gate is
-    # un-claimable whether or not the retract has already landed. Mirrors
+    # un-claimable whether or not the label has been retracted. Mirrors
     # check_model_tag's soft-degrade contract — no-op when gh is unavailable or
     # the issue can't be fetched.
     #
@@ -1775,6 +1771,11 @@ check_planning_gates() {
             labels) labels="$value" ;;
         esac
     done <<< "$info"
+
+    if [[ " $labels " == *" fleet:needs-human "* ]]; then
+        echo "fleet-claim ${context}: refuse #${issue_num} — carries [fleet:needs-human]; a human must remove the label before the task can be claimed" >&2
+        return 1
+    fi
 
     local gate=""
     case " $labels " in
@@ -2141,9 +2142,9 @@ sys.stdout.write(unsafe_base_reason(labels, files) or "")
         return 1
     fi
 
-    # Planning gate: refuse a task carrying fleet:needs-plan /
-    # fleet:plan-review. Placed here so it also covers --stackable-on, which
-    # shares this sequence.
+    # Planning and park gate: refuse a task carrying fleet:needs-human,
+    # fleet:needs-plan or fleet:plan-review. Placed here so it also covers
+    # --stackable-on, which shares this sequence.
     if ! check_planning_gates "$issue_num" claim; then
         return 1
     fi
@@ -6741,8 +6742,8 @@ cmd_stack() {
         fi
         earlier_in_stack="$earlier_in_stack $issue_num"
 
-        # Planning gate. `stack` does not route through cmd_claim, so
-        # it needs its own call. Stack claiming is all-or-nothing, so one
+        # Planning and park gate. `stack` does not route through cmd_claim,
+        # so it needs its own call. Stack claiming is all-or-nothing, so one
         # gated member refuses the whole chain.
         if ! check_planning_gates "$issue_num" stack; then
             for prev in ${claimed[@]+"${claimed[@]}"}; do
