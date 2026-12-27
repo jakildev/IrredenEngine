@@ -18,7 +18,7 @@
 #
 # Checks (HARD => bounce):
 #   - no `## Plan` heading in the selected source
-#   - invalid literal sweep patterns or verifier arguments
+#   - invalid literal sweep patterns or verifier arguments in inline code spans
 #   - a deferred-decision phrase ("decide during implementation", "option A or B",
 #     "TBD", "likely suspects", "decide explicitly rather than by omission", ...)
 #     — a live design fork handed to the implementer (relaxed to a warning when
@@ -290,6 +290,7 @@ def tracked_paths(root):
 
 VERIFIERS = {"gui-verify", "render-verify", "light-verify", "pipeline-verify"}
 JOB_VERIFIERS = VERIFIERS - {"pipeline-verify"}
+VERIFIER_PLACEHOLDER = re.compile(r"(?:^|\s)(?:\.\.\.|…|\[[^]]+\])(?=\s|$)")
 PYTHON = re.compile(r"python(?:3(?:\.\d+)?)?(?:\.exe)?$")
 # Quoted or escaped shell punctuation is literal. Expansions inside double
 # quotes still depend on the shell; single quotes suppress them.
@@ -313,18 +314,10 @@ def literal_words(command):
         return None
 
 
-def command_argv(block):
-    for match in INLINE_RE.finditer(block):
-        yield match.group(2)
-    # Strip spans before looking at bare lines so adjacent prose never joins
-    # an inline command's argument list.
-    for line in INLINE_RE.sub(" ", block).splitlines():
-        yield re.sub(r"^\s*(?:[-*+] |\d+[.)] )?", "", line)
-
-
 def check_commands(blocks):
     parsers = {}
-    for command in dict.fromkeys(command for block in blocks for command in command_argv(block)):
+    commands = (match.group(2) for block in blocks for match in INLINE_RE.finditer(block))
+    for command in dict.fromkeys(commands):
         words = literal_words(command)
         if not words:
             continue
@@ -355,6 +348,8 @@ def check_commands(blocks):
             verifier = argv[1]
             argv = argv[argv.index("--") + 1:]
         elif not filename.endswith(".py") or verifier not in VERIFIERS or not argv:
+            continue
+        if VERIFIER_PLACEHOLDER.search(command):
             continue
         if verifier not in parsers:
             namespace = runpy.run_path(str(SCRIPT_ROOT / f"{verifier}.py"))

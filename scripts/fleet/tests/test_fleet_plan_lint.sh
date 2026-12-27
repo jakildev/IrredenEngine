@@ -768,6 +768,21 @@ EOF
 check_draft_parity 0 "valid, illustrative and dynamic commands"
 
 write_acceptance <<'EOF'
+- python3 scripts/light-verify.py --if-changed passes.
+- Run the check and confirm
+  python3 scripts/light-verify.py --if-changed passes.
+EOF
+check_draft_parity 0 "bare commands with trailing prose"
+
+write_acceptance <<'EOF'
+- `render-verify.py --target IRShapeDebug [--no-build]` passes.
+- `light-verify.py ...` passes.
+- `render-verify.py --target IRShapeDebug …` passes.
+- `fleet-jobs start gui-verify -- IRLauncher [--timeout 30]` passes.
+EOF
+check_draft_parity 0 "verifier placeholders"
+
+write_acceptance <<'EOF'
 - `fleet-rules-sweep --pattern '(' scripts/fleet/fleet-plan-lint` fails.
 - `python3 scripts/gui-verify.py --target IRLauncher` fails.
 - `python3 scripts/render-verify.py --unknown-render` fails.

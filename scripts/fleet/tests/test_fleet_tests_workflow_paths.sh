@@ -219,6 +219,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/light-verify.py'
     'scripts/pipeline-verify.py'
     'scripts/render-verify.py'
+    'scripts/verify_common.py'
     'test/catalog/fixtures/root/docs/design/x.md'
 )
 
