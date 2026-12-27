@@ -3243,8 +3243,11 @@ merger_trigger_targets() {
 # Drop one target line from the merger trigger (a launch consumed it, or it
 # can no longer be routed). The file is left in place, possibly empty: the
 # end-of-tick consume/retain logic in dispatch_role owns its removal.
+# The cached picks lose the line too, so a later pane of the same tick does not
+# judge it again.
 merger_trigger_pop() {  # $1 = target line
     local trigger="$TRIGGERS_DIR/merger" tmp
+    PICKS_CACHE=$(grep -vxF -- "$1" <<< "$PICKS_CACHE" || true)
     [[ -f "$trigger" ]] || return 0
     tmp=$(mktemp "$TRIGGERS_DIR/.merger.XXXXXX") || return 0
     grep -vxF -- "$1" "$trigger" > "$tmp" 2>/dev/null || true
@@ -3560,15 +3563,38 @@ mark_same_provider_review() {  # $1 = review target
         || log "could not add fleet:same-provider-review for $1; the review continues"
 }
 
+# claim_target's exit for a merge target whose live labels bar the merger: its
+# trigger line is already dropped, so the refusal is not remembered.
+MERGE_STALE_RC=4
+# The refusal reason of a merge target GitHub would not describe. Its line and
+# the trigger stay for a later tick.
+MERGE_UNREADABLE="live pull request state unreadable"
+
+# Re-judge the parsed merge target on its live pull request: the merger takes no
+# claim, so nothing after this reads its labels before the launch. Exit 0 =
+# launch, MERGE_STALE_RC = confirmed stale with the reason on stdout, anything
+# else = not judged.
+merge_target_admission() {
+    local slug document reason rc=0
+    slug=$(plan_repo_slug "$FLEET_TARGET_REPO")
+    document=$(gh pr view "$FLEET_TARGET_NUM" --repo "$slug" --json state,labels 2>/dev/null) \
+        || return 1
+    reason=$(python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" merge --document \
+        <<< "$document" 2>/dev/null) || rc=$?
+    printf '%s\n' "${reason//$'\r'/}"
+    return "$rc"
+}
+
 # Take the lane claim for one dispatch target under <agent>. A nonzero
 # CLAIM_WAIT_RC leaves the grant uncharged and held for the caller: only
 # the pin owner knows whether to resume or salvage before release.
 # The kind → subcommand table is
 # fleet-common.sh's FLEET_TARGET_CLAIM; the two arms that need more than the
 # subcommand (a task claim's class gate and stack base, planning's circuit
-# breaker + --replan) are spelled out here.
+# breaker + --replan) are spelled out here. $3 = the lane launching it, which
+# review-claim needs to judge the live labels; optional elsewhere.
 claim_target() {
-    local target="$1" agent="$2" lane="${3:-}" rc=0 n
+    local target="$1" agent="$2" lane="${3:-}" rc=0 n admit=""
     CLAIM_WAIT_RC=0
     CLAIM_TARGET_ERROR=""
     fleet_parse_target "$target" || { CLAIM_TARGET_ERROR="invalid target"; return 1; }
@@ -3608,8 +3634,16 @@ claim_target() {
                 >/dev/null 2>"$claim_error_file" || rc=$?
             ;;
         merge)
-            # The trigger line stays pending until the live wait check succeeds.
-            : ;;
+            # Claimless, so the live labels are judged here. A confirmed stale
+            # line is popped now; an eligible one stays pending until the live
+            # wait check succeeds, and an unread one is kept for a later tick.
+            merge_target_admission > "$claim_error_file" || rc=$?
+            if (( rc == MERGE_STALE_RC )); then
+                merger_trigger_pop "$target"
+            elif (( rc != 0 )); then
+                printf '%s\n' "$MERGE_UNREADABLE" > "$claim_error_file"
+            fi
+            ;;
         plan)
             # exit 0 = sole holder (assigned); 1 = a cross-host dispatcher or
             # the architect holds it (next line); 3 = a `## Plan` comment
@@ -3642,7 +3676,12 @@ claim_target() {
             # double-amend this pre-claim exists to prevent. Hand the claim the
             # pre-claim sentinel instead (fleet-common.sh); see
             # fleet_claim_liveness.py for how it is read.
-            FLEET_DISPATCH_ID="$FLEET_PRECLAIM_DISPATCH_ID" \
+            # FLEET_CLAIM_ADMIT: only a review or plan-review candidate owes a
+            # live reason; smoke and verdict replay share the lock without one.
+            if [[ -n "$lane" && "$FLEET_TARGET_KIND" == @(review|planreview) ]]; then
+                admit="$FLEET_TARGET_KIND:$lane"
+            fi
+            FLEET_DISPATCH_ID="$FLEET_PRECLAIM_DISPATCH_ID" FLEET_CLAIM_ADMIT="$admit" \
             fleet-claim ${FLEET_NS[@]+"${FLEET_NS[@]}"} "${FLEET_TARGET_CLAIM[$FLEET_TARGET_KIND]}" \
                 "$FLEET_TARGET_NUM" "$agent" >/dev/null 2>"$claim_error_file" || rc=$?
             ;;
@@ -3911,6 +3950,9 @@ walk_claim_candidates() {
         fi
         if claim_refusal_standing "$refusal_key"; then
             note_claim_walk_refusal "${CLAIM_REFUSED_REASON[$refusal_key]:-no reason given}"
+            if [[ "${CLAIM_REFUSED_REASON[$refusal_key]:-}" == "$MERGE_UNREADABLE" ]]; then
+                ASSIGN_BLOCK_REASON="merge-state-unreadable"; runtime_blocked=1
+            fi
             continue
         fi
         target_effort=""
@@ -4025,6 +4067,13 @@ walk_claim_candidates() {
             CLAIM_REFUSED_REASON[$refusal_key]="$CLAIM_TARGET_ERROR"
         fi
         note_claim_walk_refusal "$CLAIM_TARGET_ERROR"
+        if [[ "$line" == merge:* ]] && (( claim_rc == MERGE_STALE_RC )); then
+            unset "CLAIM_REFUSED_AT[$refusal_key]" "CLAIM_REFUSED_REASON[$refusal_key]"
+            continue
+        fi
+        if [[ "$CLAIM_TARGET_ERROR" == "$MERGE_UNREADABLE" ]]; then
+            ASSIGN_BLOCK_REASON="merge-state-unreadable"; runtime_blocked=1
+        fi
         CLAIM_REFUSED_AT[$refusal_key]=$now
     done <<< "$picks"
     claude_auth_canary_rollback "$pane_key"

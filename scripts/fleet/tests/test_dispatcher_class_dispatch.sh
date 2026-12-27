@@ -648,6 +648,70 @@ out=$(STUB_REFUSE='engine:77' FLEET_DISPATCHER_CLAIM_ATTEMPTS_PER_TICK=1 \
 assert_eq "$(grep -c '^review-claim 77 ' "$FLEET_CLAIM_LOG")" "2" \
     "sonnet and opus walks each attempt the shared target"
 
+echo "T25b6: the real claim refuses a stale review candidate and the walk goes on"
+# The real fleet-claim over a gh stub holding each target's live labels, one per
+# line, in $LIVE_LABELS/<N>.
+REAL_CLAIM_BIN="$TMPROOT/real-claim-bin"; mkdir -p "$REAL_CLAIM_BIN"
+export LIVE_LABELS="$TMPROOT/live-labels"; mkdir -p "$LIVE_LABELS"
+export LIVE_POSTS="$TMPROOT/live-posts"
+ln -s "$SCRIPT_DIR/fleet-claim" "$REAL_CLAIM_BIN/fleet-claim"
+cat > "$REAL_CLAIM_BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+emit() { awk 'BEGIN { printf "[" } { printf "%s{\"name\":\"%s\"}", (NR > 1 ? "," : ""), $0 } END { printf "]" }' "$LIVE_LABELS/$1"; }
+case "${1:-} ${2:-}" in
+    "issue view") printf '{"state":"OPEN","body":"","labels":%s}\n' "$(emit "$3")" ;;
+    "api repos/"*)
+        n="${2#*/issues/}"; n="${n%%/*}"; posted=""
+        for arg in "$@"; do [[ "$arg" == "labels[]="* ]] && posted="${arg#labels\[\]=}"; done
+        if [[ -n "$posted" ]]; then
+            printf '%s\n' "$posted" >> "$LIVE_LABELS/$n"
+            printf '%s %s\n' "$n" "$posted" >> "$LIVE_POSTS"
+            emit "$n"
+        else
+            printf '[%s]\n' "$(emit "$n")"
+        fi ;;
+esac
+EOF
+chmod +x "$REAL_CLAIM_BIN/gh"
+live() { printf '%s' "${2:+$2$'\n'}" > "$LIVE_LABELS/$1"; }   # $1 = target, $2 = one label
+live_tick() {  # $1 = role, $2 = ticks, $3 = first-pass review class
+    : > "$LIVE_POSTS"
+    tick "$1" "$2" PATH="$REAL_CLAIM_BIN:$PATH" FLEET_CLAIMS_DIR="$TMPROOT/live-claims" \
+        FLEET_TEST_HOST=mac FLEET_CLAIM_NO_SLEEP=1 FLEET_RUNTIMES=claude \
+        FLEET_REVIEW_FIRST_PASS_CLASS="$3"
+}
+for first_pass in sonnet opus; do
+    live 81 fleet:needs-fix; live 82 fleet:needs-opus-recheck; live 83 ""
+    write_slice sonnet-reviewer '{"candidate_prs":[
+      {"number":81,"repo":"engine","labels":[]},{"number":82,"repo":"engine","labels":[]},
+      {"number":83,"repo":"engine","labels":[]}]}'
+    out=$(live_tick sonnet-reviewer 3 "$first_pass")
+    assert_eq "$(grep -c 'sonnet-reviewer: claim of review:engine:81 .*live verdict label \[fleet:needs-fix\]' <<< "$out")" "1" \
+        "$first_pass first pass: one line names the lane and the live verdict"
+    assert_eq "$(grep -c 'sonnet-reviewer: claim of review:engine:82 .*live label \[fleet:needs-opus-recheck\]' <<< "$out")" "1" \
+        "$first_pass first pass: an escalated PR is refused by lane, not class"
+    assert_contains "$out" "target=review:engine:83]" "$first_pass first pass: the next eligible PR launches"
+    assert_eq "$(count_dispatches "$out")" "1" "$first_pass first pass: nothing stale launches"
+    assert_eq "$(cut -d' ' -f1 "$LIVE_POSTS")" "83" "$first_pass first pass: only the launched PR gains a label"
+    assert_eq "$(cat "$TMPROOT/live-claims/_prlabel-reviewing-pool-1" 2>/dev/null)" "83" \
+        "$first_pass first pass: the launched pane owns the claim"
+done
+live 81 fleet:needs-fix; live 82 fleet:needs-opus-recheck; live 84 ""; live 85 fleet:plan-review
+write_slice opus-reviewer '{"flagged_prs":[{"number":81,"repo":"engine","labels":[]},{"number":82,"repo":"engine","labels":[]}],
+ "plan_review":[{"number":84,"repo":"engine","labels":[]},{"number":85,"repo":"engine","labels":[]}]}'
+out=$(live_tick opus-reviewer 1 opus)
+assert_eq "$(grep -c 'opus-reviewer: claim of review:engine:81 .*required label \[fleet:needs-opus-recheck\] is not live' <<< "$out")" "1" \
+    "recheck lane: one line names the missing escalation"
+assert_contains "$out" "target=review:engine:82]" "recheck lane: the owed recheck launches"
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+write_slice opus-reviewer '{"flagged_prs":[],
+ "plan_review":[{"number":84,"repo":"engine","labels":[]},{"number":85,"repo":"engine","labels":[]}]}'
+out=$(live_tick opus-reviewer 1 opus)
+assert_eq "$(grep -c 'opus-reviewer: claim of planreview:engine:84 .*required label \[fleet:plan-review\] is not live' <<< "$out")" "1" \
+    "plan review: one line names the missing label"
+assert_contains "$out" "target=planreview:engine:85]" "plan review: the live plan launches"
+assert_eq "$(count_dispatches "$out")" "1" "plan review: nothing stale launches"
+
 echo "T25b5: worker refusal walks report, escalate, survive idle ticks, and clear on grant"
 STALE_REASON=$'clone stale\nroot behind\nrun fleet-up\n   git -C /tmp/x merge --ff-only origin/master   (or rerun fleet-up)'
 write_slice worker '{"tasks_open":[

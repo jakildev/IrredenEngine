@@ -71,7 +71,7 @@ NOT_STACKABLE_BASE_LABELS = frozenset({
 
 # Dynamic per-host amend claim (`fleet:amending-<host>-<agent>`) — a worker is
 # actively rewriting this PR for feedback, so the head is mid-flux. Matched by
-# prefix, mirroring the scout's `REVIEW_SKIP_PREFIXES`.
+# prefix, mirroring `fleet_launch_admission.REVIEW_SKIP_PREFIXES`.
 NOT_STACKABLE_BASE_PREFIXES = ("fleet:amending-",)
 
 

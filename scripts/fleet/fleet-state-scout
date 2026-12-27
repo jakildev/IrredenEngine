@@ -87,6 +87,16 @@ from fleet_issue_fields import host_field_keys as _host_field_keys
 from fleet_issue_fields import host_field_words as _host_field_words
 from fleet_issue_fields import host_requirement_re as _host_requirement_re
 from fleet_issue_fields import parse_issue_field as _parse_issue_field
+from fleet_launch_admission import HUMAN_GATE_LABELS as _HUMAN_GATE_LABELS
+from fleet_launch_admission import (
+    OPUS_LANE,
+    OPUS_REVIEWER_FLAG_LABELS,
+    RECHECK_LABELS,
+    REVIEW_VERDICT_LABELS,
+    SONNET_LANE,
+    review_refusal,
+    review_skip_label,
+)
 from fleet_model_field import MODEL_CLASSES, declared_class
 from fleet_stack_base import needs_orphan_check, unsafe_base_reason
 
@@ -1702,32 +1712,6 @@ _TASK_QUEUE_PARK_LABELS = frozenset({
 # family from fleet-queue-ingest and treats this as the only sanctioned gap.
 _ALREADY_QUEUED_EXEMPT_LABELS = _PLAN_GATE_LABELS | frozenset({"human:owned"})
 
-# Gate labels that take an issue out of fleet *planning/dispatch* rotation:
-# human:owned (de-queued), human:wip (human is on it), human:no-plan and its
-# agent-applied twin fleet:no-plan (queue directly, never plan), and
-# fleet:needs-human (parked: the fleet cannot proceed until a human acts). A
-# needs-plan or plan-review issue carrying any of these is not worker-actionable,
-# so the worker slice and the review projections drop it rather than waking a
-# no-op iteration on it.
-#
-# fleet:needs-human is the planner's park. An issue whose *unplannability*
-# no later planner can resolve — premise refuted, target code absent from master,
-# parent design-blocked, direction disagreement — keeps fleet:needs-plan (which is
-# still true) and gains this label, so the human routes it. Without the gate the
-# lane head is re-dispatched every tick: game #94 absorbed 13 planning dispatches
-# reaching the identical verdict, and 2 more *after* the park was applied by hand,
-# because the label was already honored by _ALREADY_QUEUED_LABELS and
-# _INGEST_SKIP_LABELS but not here. fetch_needs_plan deliberately still returns a
-# parked issue — state.json stays the full cross-host record and the projections
-# do the filtering, mirroring the smoke lane.
-#
-# Consequence, intended: the set also gates plan_review (project_opus_reviewer /
-# slice_opus_reviewer), so an issue parked mid-vet leaves that lane too. A parked
-# plan should not be vetted — the routing decision precedes the rigor question.
-_HUMAN_GATE_LABELS = frozenset({"human:owned", "human:wip", "human:no-plan",
-                                "fleet:no-plan", "fleet:needs-human"})
-
-
 def _ingest_skipped(labels):
     """True when an issue should stay OUT of the ingest set. A skip label keeps
     it out — unless an override label (human:revise-plan) pulls it back in."""
@@ -2988,67 +2972,17 @@ def _upstream_approved(head_labels, base_ref):
     label; False for an unapproved upstream and for a base with no open PR
     (master, or a merged or closed upstream)."""
     return bool((head_labels.get(base_ref) or set()) & _UPSTREAM_APPROVED_LABELS)
-REVIEW_VERDICT_LABELS = frozenset({
-    "fleet:approved", "fleet:needs-fix", "fleet:has-nits",
-})
-REVIEW_SKIP_LABELS = frozenset({
-    "fleet:wip", "human:wip", "fleet:merger-cooldown", "human:needs-fix",
-    "fleet:semantic-conflict", "fleet:design-blocked",
-    # Worker is amending the PR for the human's concerns; the diff
-    # the reviewer sees is in flux. Re-evaluate once fleet:changes-made
-    # appears (which RECHECK_LABELS picks up).
-    "fleet:human-amending",
-    # Parked in an epic-steward proposal package — the PR's open design
-    # question is queued on the umbrella for the human/architect; reviewing
-    # the in-flux diff is wasted work until design-unblock clears it.
-    "fleet:design-proposed",
-    # A PR whose verdict was deferred to a follow-up issue, or that requires
-    # manual human action. Re-reviewing would re-flag needs-fix indefinitely;
-    # skip until the human acts and the label is cleared. Note: the merger's
-    # _merger_action_signal does NOT skip fleet:human-deferred (an approved
-    # deferred PR is still mergeable) — this skip is reviewer-only.
-    "fleet:human-deferred", "fleet:needs-human",
-    # Blocked on a gated self-config edit no agent can push (role-*.md /
-    # .claude/agents/* / SKILL.md). Human-only; every picker skips it
-    # unconditionally — see _merger_action_signal and project_worker. Unlike
-    # fleet:human-deferred this is NOT mergeable-by-the-merger: the conflict
-    # itself sits in the gated file, so a human must resolve before merge.
-    "fleet:gated",
-    # Complete, but parked behind an open blocker named in the PR's own
-    # `Parked-until: #N` line. Re-reviewing the unchanged head every tick
-    # re-stamps a fleet verdict tier, which WORKER_SKIP_LABELS below then
-    # re-declines — an unbounded review/decline cycle with no diff change
-    # and no blocker change. Resume signal is `fleet-claim reconcile`'s
-    # auto-un-park removing the label once the blocker closes.
-    "fleet:awaiting-infra",
-    "fleet:needs-perf-capture",
-})
-# Dynamic per-host claim prefixes that also bar reviewer pickup. A worker
-# amending a fleet:needs-fix PR holds fleet:amending-<host>-<agent> (minted
-# by `fleet-claim amending-claim`) for the whole fix; reviewers must not
-# review a diff mid-amend. Same intent as the static fleet:human-amending
-# above, but host-suffixed so the label doubles as an atomic fixer-vs-fixer
-# claim. Released alongside fleet:changes-made, which re-triggers review via
-# RECHECK_LABELS.
-REVIEW_SKIP_PREFIXES = ("fleet:amending-",)
+
+
 # Same-lane claims remove a target from both the projection and dispatch slice.
 # Their removal is therefore a projection edge that wakes the lane promptly.
 REVIEW_HELD_PREFIXES = ("fleet:reviewing-",)
-RECHECK_LABELS = frozenset({"human:re-review", "fleet:changes-made"})
-
-# Only an explicit escalation wakes the opus-reviewer for PR work. Author-facing
-# verdict labels belong to the feedback lane, while ordinary re-reviews belong
-# to the sonnet lane via RECHECK_LABELS. The opus reviewer clears this marker in
-# its verdict swap, so a handled escalation drops back out of the projection.
-OPUS_REVIEWER_FLAG_LABELS = frozenset({"fleet:needs-opus-recheck"})
 
 
 def _review_skipped(labels):
     """True if a PR's label set bars reviewer pickup — exact-name skip
     labels or any dynamic per-host claim prefix (e.g. fleet:amending-*)."""
-    if labels & REVIEW_SKIP_LABELS:
-        return True
-    return any(label.startswith(p) for label in labels for p in REVIEW_SKIP_PREFIXES)
+    return review_skip_label(labels) is not None
 
 
 def _review_claim_held(labels):
@@ -4271,26 +4205,12 @@ def sonnet_review_admissible(pr, labels, head_labels):
     # than any second pass over a head already reviewed.
     if fleet_review_replay.replay_pending(pr):
         return True
-    # Re-review triggers override every standing-state check below.
-    if labels & RECHECK_LABELS:
-        return True
-    # An escalated PR carries no verdict label BY DESIGN (the sonnet edge
-    # sets none; the opus verdict swap is what does), so "no verdict" is
-    # not "unreviewed" here. Admitting it re-elected the same head every
-    # tick: a full sonnet pass, the same `Opus recheck required:` ending,
-    # the same escalation edge, the projection unchanged — both sonnet
-    # slots spent confirming one PR while the unreviewed queue waited.
-    # The opus lane owns it (opus_review_admissible) until an author push
-    # re-adds a RECHECK label; the worker lane has the same guard
-    # (WORKER_SKIP_LABELS).
-    if labels & OPUS_REVIEWER_FLAG_LABELS:
-        return False
-    return not (labels & REVIEW_VERDICT_LABELS)
+    return review_refusal(labels, SONNET_LANE) is None
 
 
 def opus_review_admissible(pr, labels, head_labels):
     return (_reviewable(pr, labels, head_labels)
-            and bool(labels & OPUS_REVIEWER_FLAG_LABELS)
+            and review_refusal(labels, OPUS_LANE) is None
             and not fleet_review_replay.transaction_pending(pr)
             and not fleet_review_replay.replay_pending(pr))
 

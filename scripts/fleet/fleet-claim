@@ -2932,6 +2932,28 @@ cmd_pr_release() {
     _cmd_pr_label_release "fleet:claim-" "pr-release" "$@"
 }
 
+# _review_admission_gate <target>
+#   Refuse a dispatched review or plan review whose reason is gone from the
+#   live labels _cross_lane_precheck just read, before any label is POSTed.
+#   The dispatcher states the candidate as FLEET_CLAIM_ADMIT=<kind>:<lane>;
+#   fleet_launch_admission.py holds the rules. Unset for every other claimant
+#   of the shared review lock (smoke, verdict replay, a reviewer re-taking a
+#   swept claim to publish), which owes no such reason.
+_review_admission_gate() {
+    local target="$1" admit="${FLEET_CLAIM_ADMIT:-}" kind lane reason
+    local info="${CROSS_LANE_INFO:-}"
+    [[ -n "$admit" ]] || return 0
+    kind="${admit%%:*}" lane="${admit#*:}"
+    if reason=$(python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "$kind" --lane "$lane" \
+            --state "$(_issue_info_field state "$info")" \
+            --labels "$(_issue_info_field labels "$info")" 2>&1); then
+        return 0
+    fi
+    reason="${reason//$'\r'/}"
+    echo "fleet-claim review-claim: refused $kind #${target} for ${lane}: ${reason##*$'\n'}" >&2
+    return 1
+}
+
 cmd_review_claim() {
     local rc=0
     _cross_lane_precheck "fleet:reviewing-" "review-claim" "${1:-}" "${2:-unknown}" || rc=$?
@@ -2940,6 +2962,7 @@ cmd_review_claim() {
         return 0
     fi
     [[ "$rc" -eq 0 ]] || return "$rc"
+    _review_admission_gate "${1:-}" || return 1
     _cmd_pr_label_claim "fleet:reviewing-" "review-claim" "$@"
 }
 cmd_review_release() {
@@ -5455,7 +5478,7 @@ for repo in repos:
 # drafts. Work in progress is the fleet:wip label alone, so a draft without it
 # is always wrong on a fleet PR. A first hand-off leaves only the author
 # labels, so those mark a PR as the fleet's as well as the labels the review
-# lane reads (fleet-state-scout's REVIEW_VERDICT_LABELS, RECHECK_LABELS and
+# lane reads (fleet_launch_admission's REVIEW_VERDICT_LABELS, RECHECK_LABELS and
 # OPUS_REVIEWER_FLAG_LABELS). An unlabelled draft may be an outside
 # contributor's and is left alone.
 R15_AUTHOR_PREFIXES = ("fleet:author-", "fleet:authored-on-")
@@ -7655,7 +7678,10 @@ commands:
                                 and skips (3) and (5).
   review-claim <pr> <agent>     atomically claim a PR for review/smoke
                                 work via a
-                                fleet:reviewing-<host>-<agent> label.
+                                fleet:reviewing-<host>-<agent> label. With
+                                FLEET_CLAIM_ADMIT=<review|planreview>:<lane>
+                                it is refused when the live labels no longer
+                                give that lane the work.
   review-release <pr> <agent> [--require-verdict]
                                 release a review claim; normal reviewer
                                 completion requires the verdict guard.

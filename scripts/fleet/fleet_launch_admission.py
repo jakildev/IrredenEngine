@@ -1,0 +1,218 @@
+"""Shared "may this lane launch on this target?" label rules for the fleet.
+
+The scout elects review, plan-review and merge candidates from a snapshot; the
+dispatcher launches on them later. Both read the rules here, so a candidate is
+judged the same way when it is elected and when it is launched:
+
+  * `fleet-state-scout` imports the label sets and `review_refusal()`.
+  * `fleet-claim review-claim` runs the `review` / `planreview` arm on the live
+    labels it has already read, before it adds a label.
+  * `fleet-dispatcher` runs the `merge` arm on the live pull request, since the
+    merger lane takes no claim.
+
+CLI: prints the reason and exits `STALE_EXIT` for a target that is confirmed
+stale. Exit 0 is the only "launch"; any other status (an incomplete document, a
+crash) means the target could not be judged, and is never evidence of
+staleness.
+"""
+
+import argparse
+import json
+import sys
+
+from fleet_gate_reader import REBASE_SKIP_LABEL_RE
+
+STALE_EXIT = 4
+UNREADABLE_EXIT = 5
+
+SONNET_LANE = "sonnet-reviewer"
+OPUS_LANE = "opus-reviewer"
+
+REVIEW_VERDICT_LABELS = frozenset({
+    "fleet:approved", "fleet:needs-fix", "fleet:has-nits",
+})
+REVIEW_SKIP_LABELS = frozenset({
+    "fleet:wip", "human:wip", "fleet:merger-cooldown", "human:needs-fix",
+    "fleet:semantic-conflict", "fleet:design-blocked",
+    # Worker is amending the PR for the human's concerns; the diff
+    # the reviewer sees is in flux. Re-evaluate once fleet:changes-made
+    # appears (which RECHECK_LABELS picks up).
+    "fleet:human-amending",
+    # Parked in an epic-steward proposal package — the PR's open design
+    # question is queued on the umbrella for the human/architect; reviewing
+    # the in-flux diff is wasted work until design-unblock clears it.
+    "fleet:design-proposed",
+    # A PR whose verdict was deferred to a follow-up issue, or that requires
+    # manual human action. Re-reviewing would re-flag needs-fix indefinitely;
+    # skip until the human acts and the label is cleared. Note: the merger's
+    # _merger_action_signal does NOT skip fleet:human-deferred (an approved
+    # deferred PR is still mergeable) — this skip is reviewer-only.
+    "fleet:human-deferred", "fleet:needs-human",
+    # Blocked on a gated self-config edit no agent can push (role-*.md /
+    # .claude/agents/* / SKILL.md). Human-only; every picker skips it
+    # unconditionally — see _merger_action_signal and project_worker. Unlike
+    # fleet:human-deferred this is NOT mergeable-by-the-merger: the conflict
+    # itself sits in the gated file, so a human must resolve before merge.
+    "fleet:gated",
+    # Complete, but parked behind an open blocker named in the PR's own
+    # `Parked-until: #N` line. Re-reviewing the unchanged head every tick
+    # re-stamps a fleet verdict tier, which WORKER_SKIP_LABELS below then
+    # re-declines — an unbounded review/decline cycle with no diff change
+    # and no blocker change. Resume signal is `fleet-claim reconcile`'s
+    # auto-un-park removing the label once the blocker closes.
+    "fleet:awaiting-infra",
+    "fleet:needs-perf-capture",
+})
+# Dynamic per-host claim prefixes that also bar reviewer pickup. A worker
+# amending a fleet:needs-fix PR holds fleet:amending-<host>-<agent> (minted
+# by `fleet-claim amending-claim`) for the whole fix; reviewers must not
+# review a diff mid-amend. Same intent as the static fleet:human-amending
+# above, but host-suffixed so the label doubles as an atomic fixer-vs-fixer
+# claim. Released alongside fleet:changes-made, which re-triggers review via
+# RECHECK_LABELS.
+REVIEW_SKIP_PREFIXES = ("fleet:amending-",)
+RECHECK_LABELS = frozenset({"human:re-review", "fleet:changes-made"})
+
+# Only an explicit escalation wakes the opus-reviewer for PR work. Author-facing
+# verdict labels belong to the feedback lane, while ordinary re-reviews belong
+# to the sonnet lane via RECHECK_LABELS. The opus reviewer clears this marker in
+# its verdict swap, so a handled escalation drops back out of the projection.
+OPUS_REVIEWER_FLAG_LABELS = frozenset({"fleet:needs-opus-recheck"})
+
+# Gate labels that take an issue out of fleet *planning/dispatch* rotation:
+# human:owned (de-queued), human:wip (human is on it), human:no-plan and its
+# agent-applied twin fleet:no-plan (queue directly, never plan), and
+# fleet:needs-human (parked: the fleet cannot proceed until a human acts). A
+# needs-plan or plan-review issue carrying any of these is not worker-actionable,
+# so the worker slice and the review projections drop it rather than waking a
+# no-op iteration on it.
+#
+# fleet:needs-human is the planner's park. An issue whose *unplannability*
+# no later planner can resolve — premise refuted, target code absent from master,
+# parent design-blocked, direction disagreement — keeps fleet:needs-plan (which is
+# still true) and gains this label, so the human routes it. Without the gate the
+# lane head is re-dispatched every tick to reach the same verdict. The scout's
+# fetch_needs_plan still returns a parked issue: state.json is the full
+# cross-host record and the projections do the filtering.
+#
+# Consequence, intended: the set also gates plan_review (project_opus_reviewer /
+# slice_opus_reviewer), so an issue parked mid-vet leaves that lane too. A parked
+# plan should not be vetted — the routing decision precedes the rigor question.
+HUMAN_GATE_LABELS = frozenset({"human:owned", "human:wip", "human:no-plan",
+                               "fleet:no-plan", "fleet:needs-human"})
+PLAN_REVIEW_LABEL = "fleet:plan-review"
+
+
+def review_skip_label(labels):
+    """The label that bars either reviewer lane from the PR, or None: an
+    exact-name skip label or a dynamic per-host claim (fleet:amending-*)."""
+    for label in sorted(labels):
+        if label in REVIEW_SKIP_LABELS or label.startswith(REVIEW_SKIP_PREFIXES):
+            return label
+    return None
+
+
+def review_refusal(labels, lane):
+    """Why `labels` give `lane` no review to do, or None when they do. The lane
+    decides, not the model class: one class can run in either lane."""
+    if lane not in (SONNET_LANE, OPUS_LANE):
+        raise ValueError(f"no review rules for lane {lane!r}")
+    skip = review_skip_label(labels)
+    if skip:
+        return f"live label [{skip}] bars review"
+    escalated = sorted(labels & OPUS_REVIEWER_FLAG_LABELS)
+    if lane == OPUS_LANE:
+        if escalated:
+            return None
+        return f"required label [{', '.join(sorted(OPUS_REVIEWER_FLAG_LABELS))}] is not live"
+    # Re-review triggers override every standing-state check below.
+    if labels & RECHECK_LABELS:
+        return None
+    # An escalated PR carries no verdict label BY DESIGN (the sonnet edge sets
+    # none; the opus verdict swap is what does), so "no verdict" is not
+    # "unreviewed" here. Admitting it re-elects the same head every tick for a
+    # full sonnet pass that ends in the same escalation. The opus lane owns it
+    # until an author push re-adds a RECHECK label.
+    if escalated:
+        return f"live label [{escalated[0]}] leaves the review to {OPUS_LANE}"
+    verdicts = sorted(labels & REVIEW_VERDICT_LABELS)
+    if verdicts:
+        return f"live verdict label [{verdicts[0]}] and no re-review label"
+    return None
+
+
+def plan_review_refusal(labels):
+    gates = sorted(labels & HUMAN_GATE_LABELS)
+    if gates:
+        return f"live label [{gates[0]}] bars plan review"
+    if PLAN_REVIEW_LABEL not in labels:
+        return f"required label [{PLAN_REVIEW_LABEL}] is not live"
+    return None
+
+
+def merge_refusal(labels):
+    for label in sorted(labels):
+        if REBASE_SKIP_LABEL_RE.search(label):
+            return f"live label [{label}] bars the merger"
+    return None
+
+
+def refusal(kind, state, labels, lane=None):
+    """Why a `kind` target is stale, or None when it may launch."""
+    if state != "OPEN":
+        return f"live state is {state}"
+    if kind == "review":
+        return review_refusal(labels, lane)
+    if kind == "planreview":
+        return plan_review_refusal(labels)
+    return merge_refusal(labels)
+
+
+def read_document(text):
+    """(state, labels) from `gh pr view --json state,labels`. Raises ValueError
+    unless both fields are complete, so a partial read is never an empty
+    label set."""
+    document = json.loads(text)
+    if not isinstance(document, dict):
+        raise ValueError("the document is not an object")
+    state, rows = document.get("state"), document.get("labels")
+    if not isinstance(state, str) or not state:
+        raise ValueError("the document has no state")
+    if not isinstance(rows, list):
+        raise ValueError("the document has no label list")
+    names = [row.get("name") if isinstance(row, dict) else None for row in rows]
+    if not all(isinstance(name, str) and name for name in names):
+        raise ValueError("a label has no name")
+    return state, set(names)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("kind", choices=("review", "planreview", "merge"))
+    parser.add_argument("--lane", choices=(SONNET_LANE, OPUS_LANE))
+    parser.add_argument("--state")
+    parser.add_argument("--labels", help="space-separated live label names")
+    parser.add_argument("--document", action="store_true",
+                        help="read the state and labels as JSON from stdin")
+    args = parser.parse_args(argv)
+    if args.kind == "review" and not args.lane:
+        parser.error("review requires --lane")
+    if args.document:
+        try:
+            state, labels = read_document(sys.stdin.read())
+        except ValueError as exc:
+            print(f"live labels unreadable: {exc}")
+            return UNREADABLE_EXIT
+    elif not args.state or args.labels is None:
+        parser.error("pass --document, or --state and --labels")
+    else:
+        state, labels = args.state, set(args.labels.split())
+    reason = refusal(args.kind, state, labels, args.lane)
+    if reason:
+        print(reason)
+        return STALE_EXIT
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
