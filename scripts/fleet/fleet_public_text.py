@@ -58,16 +58,19 @@ def _ignored_creation_paths(lines, git_root):
     if not candidates or git_root is None:
         return set()
     try:
+        # Bytes, not text: in text mode a native-Windows Python ends each input
+        # line with CRLF, and git reads the CR as part of the path.
         result = subprocess.run(
             ["git", "-C", str(git_root), "check-ignore", "--stdin"],
-            input="".join(path + "\n" for _, _, path in candidates),
+            input="".join(path + "\n" for _, _, path in candidates).encode(),
             capture_output=True,
-            text=True,
             check=False,
         )
     except OSError:
         return set()
-    return set(result.stdout.splitlines()) if result.returncode in (0, 1) else set()
+    if result.returncode not in (0, 1):
+        return set()
+    return set(result.stdout.decode(errors="replace").splitlines())
 
 
 def _slug_pattern(slug):
