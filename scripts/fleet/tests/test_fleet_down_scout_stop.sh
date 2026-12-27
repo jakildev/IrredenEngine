@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Tests how fleet-down stops the scout, by running the whole script against a
+# stubbed tmux, fleet-claim and home. A scout inside a tick acts on neither
+# the shutdown sentinel nor a signal until the tick ends, so what matters is
+# the pair fleet-down leaves behind: no scout, or a scout.pid that names it.
+#
+# Hermetic: `tmux`, `fleet-claim`, `fleet-state-scout`, `powershell` and, for
+# the Windows arm, `sleep` are PATH stubs; HOME is a temp dir.
+
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
+source "$(dirname "$0")/lib_preflight.sh"
+FLEET_DOWN="$SCRIPT_DIR/fleet-down"
+[[ -f "$FLEET_DOWN" ]] || { echo "SKIP: fleet-down not found at $FLEET_DOWN" >&2; exit 3; }
+
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/tests/lib_assert.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/tests/lib_windows_scout_stub.sh"
+
+SCOUT_PID=""
+TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/scout-down.XXXXXX")
+cleanup() {
+    [[ -n "$SCOUT_PID" ]] && kill -KILL "$SCOUT_PID" 2>/dev/null
+    rm -rf "$TMPROOT"
+}
+trap cleanup EXIT
+
+BIN="$TMPROOT/bin"
+WIN_BIN="$TMPROOT/win-bin"
+mkdir -p "$BIN" "$TMPROOT/home/.fleet/state"
+install_windows_scout_stub "$WIN_BIN"
+printf '#!/bin/sh\nexit 0\n' > "$BIN/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$BIN/fleet-claim"
+printf '#!/bin/sh\nexit 0\n' > "$BIN/fleet-state-scout"
+chmod +x "$BIN"/*
+
+export PS_LOG="$TMPROOT/powershell.log" PS_TABLE="$TMPROOT/table"
+PID_FILE="$TMPROOT/home/.fleet/state/scout.pid"
+FLAG="$TMPROOT/home/.fleet/shutdown-in-progress"
+ROW="python3 $BIN/fleet-state-scout"
+
+# down <ostype> [fleet-down args] — prints fleet-down's output, its exit code
+# and what became of scout.pid.
+down() {
+    local ostype="$1" path="$BIN:$PATH"
+    shift
+    [[ "$ostype" != msys ]] || path="$WIN_BIN:$path"
+    : > "$PS_LOG"
+    PATH="$path" HOME="$TMPROOT/home" FLEET_SHUTDOWN_FLAG="$FLAG" \
+        FLEET_SCOUT_REAP_OSTYPE="$ostype" "$BASH" "$FLEET_DOWN" "$@" 2>&1
+    echo "rc=$?"
+    if [[ -f "$PID_FILE" ]]; then echo "pid-file=$(cat "$PID_FILE")"; else echo "pid-file=removed"; fi
+}
+stops() { grep -c Stop-Process "$PS_LOG"; }
+
+echo "W1: a scout inside a tick is stopped natively"
+printf '54792\n' > "$PID_FILE"
+printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+out=$(down msys)
+assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 54792 -Force" "W1 stops it through PowerShell"
+assert_eq "$(cat "$PS_TABLE")" "" "W1 leaves no scout"
+assert_contains "$out" "pid-file=removed" "W1 drops the pid file"
+assert_contains "$out" "rc=0" "W1 fleet-down completes"
+
+echo "W2: a scout that reads the sentinel in time is not force-stopped"
+printf '54792\n' > "$PID_FILE"
+printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+out=$(PS_EXITS="54792 3" down msys)
+assert_contains "$(cat "$PS_LOG")" "Get-CimInstance" "W2 watched the process table"
+assert_eq "$(stops)" "0" "W2 leaves the exit to the scout"
+assert_contains "$out" "pid-file=removed" "W2 drops the pid file"
+
+echo "W3: a scout that cannot be stopped keeps its pid file"
+printf '54792\n' > "$PID_FILE"
+printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+out=$(PS_IMMORTAL=54792 FLEET_SCOUT_STOP_POLLS=2 down msys)
+assert_contains "$out" "still running (windows pid 54792)" "W3 says so"
+assert_contains "$out" "pid-file=54792" "W3 keeps the file"
+assert_contains "$out" "rc=0" "W3 the rest of the shutdown still runs"
+
+echo "W4: a scout the pid file does not name is stopped"
+printf '1\n' > "$PID_FILE"
+printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+out=$(down msys)
+assert_eq "$(cat "$PS_TABLE")" "" "W4 leaves no scout"
+assert_contains "$out" "pid-file=removed" "W4 drops the stale file"
+
+echo "W5: --force stops the scout without the grace"
+printf '54792\n' > "$PID_FILE"
+printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+out=$(down msys --force)
+assert_eq "$(sed -n 2p "$PS_LOG" | grep -c Stop-Process)" "1" "W5 stops it on the first look"
+assert_contains "$out" "pid-file=removed" "W5 drops the pid file"
+
+# start_scout <shell body> — a process outside this shell's job table, so a
+# dead one is reaped at once and never reads as alive. Sets SCOUT_PID once the
+# body is running.
+start_scout() {
+    rm -f "$TMPROOT/ready"
+    ( "$BASH" -c "$1; : > '$TMPROOT/ready'; for _ in {1..600}; do sleep 0.1; done" \
+        >/dev/null 2>&1 & echo $! > "$PID_FILE" )
+    SCOUT_PID=$(cat "$PID_FILE")
+    for _ in {1..100}; do [[ -f "$TMPROOT/ready" ]] && break; sleep 0.1; done
+}
+
+echo "P1: the posix arm terminates the scout and drops the pid file"
+start_scout ":"
+out=$(down linux-gnu)
+assert_contains "$out" "stopping fleet-state-scout (pid $SCOUT_PID)" "P1 announces the stop"
+if kill -0 "$SCOUT_PID" 2>/dev/null; then bad "P1 the scout is gone"; else ok "P1 the scout is gone"; fi
+assert_contains "$out" "pid-file=removed" "P1 drops the pid file"
+assert_eq "$(cat "$PS_LOG")" "" "P1 never consults PowerShell"
+
+echo "P2: a posix scout still inside its tick keeps its pid file"
+start_scout "trap '' TERM"
+out=$(down linux-gnu --force)
+assert_contains "$out" "exits when its tick ends" "P2 says so"
+assert_contains "$out" "pid-file=$SCOUT_PID" "P2 keeps the file"
+kill -KILL "$SCOUT_PID" 2>/dev/null
+SCOUT_PID=""
+
+echo "S1: the shutdown sentinel is gone once fleet-down returns"
+[[ -e "$FLAG" ]] && bad "S1 no sentinel is left behind" || ok "S1 no sentinel is left behind"
+
+summarize "fleet-down scout stop"

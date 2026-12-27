@@ -186,6 +186,7 @@ scripts/dev/canvas-stress-capture                                test_lint_pytho
 scripts/dev/canvas-stress-rotate-jitter-sweep                    test_lint_python_registry.py
 scripts/dev/perf-grid-rotate-sweep                               test_lint_python_registry.py
 scripts/dev/shape-rotate-jitter-sweep                            test_lint_python_registry.py
+scripts/fleet/fleet-common.sh                                    test_fleet_down_scout_stop.sh
 scripts/lint_creation_manifests.py                               test_workflow_markdown_paths.py
 scripts/lint_dependency_pins.py                                  test_lint_dependency_pins.py
 scripts/lint_duplicate_functions.py                              test_lint_duplicate_functions.py

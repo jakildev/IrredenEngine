@@ -1,26 +1,31 @@
 #!/usr/bin/env bash
 # Tests fleet-up's scout reap (`reap_stale_scout`, lifted by name from the
 # script as the other fleet-up suites lift their functions, so no tmux, git,
-# or clone is touched): the Windows arm stops a previous scout through
-# PowerShell, and only when the pid's command line still names
-# fleet-state-scout; the POSIX arm keeps bash's kill; every arm drops the
-# pid file.
+# or clone is touched) over the shared native stop in fleet-common.sh. The
+# Windows arm stops the scout the pid file names, when that pid's command line
+# still names fleet-state-scout, and every daemon running this checkout's
+# script whether or not a pid file names it. The POSIX arm keeps bash's kill.
 #
 # scout.pid holds the scout's own os.getpid(), a Windows pid on native
 # Windows that bash's kill (MSYS pids) cannot see. A reap that knows only
 # `kill -0` leaves every previous scout polling, one more per launch.
 #
-# Hermetic: reads fleet-up's source only; `powershell` is a PATH stub.
+# T1-T14 are hermetic: `powershell` and `sleep` are PATH stubs. T15 runs on
+# native Windows only and stops a decoy this suite starts, through the real
+# PowerShell; the stop matches on the decoy's temp path, never the live scout.
 
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
 FLEET_UP="$SCRIPT_DIR/fleet-up"
+COMMON_SH="$SCRIPT_DIR/fleet-common.sh"
 [[ -f "$FLEET_UP" ]] || { echo "SKIP: fleet-up not found at $FLEET_UP" >&2; exit 3; }
 
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/tests/lib_assert.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/tests/lib_windows_scout_stub.sh"
 
 TMPROOT=""
 SLEEPER_PID=""
@@ -41,57 +46,48 @@ else
     exit 1
 fi
 
-# powershell stub: records every invocation in $PS_LOG; the Get-CimInstance
-# query answers with $PS_CMDLINE (the command line of the pid under test),
-# Stop-Process succeeds silently, anything else fails closed.
 STUB_BIN="$TMPROOT/bin"
-mkdir -p "$STUB_BIN"
-PS_LOG="$TMPROOT/powershell.log"
-cat > "$STUB_BIN/powershell" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$PS_LOG"
-case "$*" in
-    *Get-CimInstance*) printf '%s\n' "${PS_CMDLINE:-}" ;;
-    *Stop-Process*) : ;;
-    *) echo "stub: unmodelled powershell call: $*" >&2; exit 2 ;;
-esac
-STUB
-chmod +x "$STUB_BIN/powershell"
-
+install_windows_scout_stub "$STUB_BIN"
+export PS_LOG="$TMPROOT/powershell.log" PS_TABLE="$TMPROOT/table"
 PID_FILE="$TMPROOT/scout.pid"
+OURS='C:/x/scripts/fleet/fleet-state-scout'
+PY='C:\msys64\mingw64\bin\python3.exe'
 
-# reap <ostype> — runs the lifted block's reap on $PID_FILE under the given
-# platform, with the stub first on PATH; prints the reap's own output plus
-# whether the pid file survived.
+# reap <ostype> — runs the lifted reap on $PID_FILE for the scout script $OURS
+# under the given platform; prints the reap's own output plus what became of
+# the pid file.
 reap() {
     : > "$PS_LOG"
-    env -i PATH="$STUB_BIN:$PATH" HOME="$TMPROOT" PS_LOG="$PS_LOG" \
-        PS_CMDLINE="${PS_CMDLINE:-}" FLEET_SCOUT_REAP_OSTYPE="$1" "$BASH" -c '
-        set -uo pipefail
-        source "$1"
-        reap_stale_scout "$2"
-        if [[ -f "$2" ]]; then echo "pid-file=kept"; else echo "pid-file=removed"; fi
-    ' _ "$BLOCK" "$PID_FILE"
+    PATH="$STUB_BIN:$PATH" FLEET_SCOUT_REAP_OSTYPE="$1" "$BASH" -c '
+        set -euo pipefail
+        source "$1"; source "$2"
+        reap_stale_scout "$3" "$4"
+        if [[ -f "$3" ]]; then echo "pid-file=$(cat "$3")"; else echo "pid-file=removed"; fi
+    ' _ "$COMMON_SH" "$BLOCK" "$PID_FILE" "$OURS" 2>&1
 }
+table() { printf '%s\n' "$@" > "$PS_TABLE"; }
+stops() { grep -c Stop-Process "$PS_LOG"; }
 
-echo "T1: the windows arm stops a pid whose command line names the scout"
+echo "T1: the windows arm stops the scout the pid file names"
 printf '4242\n' > "$PID_FILE"
-out=$(PS_CMDLINE='C:\msys64\mingw64\bin\python3.exe C:/x/scripts/fleet/fleet-state-scout' reap msys)
-assert_contains "$out" "stopping previous fleet-state-scout (windows pid 4242)" "T1 announces the stop"
-assert_contains "$out" "pid-file=removed" "T1 drops the pid file"
-assert_contains "$(cat "$PS_LOG")" "ProcessId=4242" "T1 reads the pid's command line first"
+table "4242 $PY $OURS"
+out=$(reap msys)
+assert_contains "$out" "(windows pid 4242)" "T1 announces the stop"
 assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 4242 -Force" "T1 stops it through PowerShell"
+assert_contains "$out" "pid-file=removed" "T1 drops the pid file"
 
 echo "T2: the windows arm leaves a recycled pid alone"
 printf '4242\n' > "$PID_FILE"
-out=$(PS_CMDLINE='C:\Program Files\Browser\browser.exe --profile default' reap cygwin)
-assert_absent "$(cat "$PS_LOG")" "Stop-Process" "T2 never stops a stranger"
+table '4242 C:\Python\python.exe C:\tools\server.py --profile default'
+out=$(reap cygwin)
+assert_eq "$(stops)" "0" "T2 never stops a stranger"
 assert_contains "$out" "pid-file=removed" "T2 still drops the stale file"
 
 echo "T3: the windows arm with no process behind the pid"
 printf '4242\n' > "$PID_FILE"
-out=$(PS_CMDLINE='' reap msys)
-assert_absent "$(cat "$PS_LOG")" "Stop-Process" "T3 has nothing to stop"
+: > "$PS_TABLE"
+out=$(reap msys)
+assert_eq "$(stops)" "0" "T3 has nothing to stop"
 assert_contains "$out" "pid-file=removed" "T3 drops the stale file"
 
 echo "T4: the posix arm terminates a live pid with bash's kill"
@@ -106,19 +102,150 @@ else
     ok "T4 the previous scout is gone"
 fi
 SLEEPER_PID=""
-assert_absent "$(cat "$PS_LOG")" "Get-CimInstance" "T4 never consults PowerShell"
+assert_eq "$(cat "$PS_LOG")" "" "T4 never consults PowerShell"
 assert_contains "$out" "pid-file=removed" "T4 drops the pid file"
 
-echo "T5: a pid file that is not a number is dropped without any kill"
+echo "T5: a pid file that is not a number is dropped"
 printf 'garbage\n' > "$PID_FILE"
+: > "$PS_TABLE"
 out=$(reap msys)
-assert_absent "$(cat "$PS_LOG")" "Get-CimInstance" "T5 queries nothing"
+assert_eq "$(stops)" "0" "T5 stops nothing"
 assert_contains "$out" "pid-file=removed" "T5 drops the file"
 
-echo "T6: no pid file is a no-op"
+echo "T6: the posix arm with no pid file is a no-op"
 rm -f "$PID_FILE"
+out=$(reap linux-gnu)
+assert_eq "$out" "pid-file=removed" "T6 does nothing and says nothing"
+
+echo "T7: a scout no pid file names is stopped"
+rm -f "$PID_FILE"
+table "54792 $PY C:\\x\\scripts\\fleet\\fleet-state-scout"
 out=$(reap msys)
-assert_eq "$(cat "$PS_LOG")" "" "T6 calls nothing"
-assert_contains "$out" "pid-file=removed" "T6 leaves no file behind"
+assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 54792 -Force" "T7 finds it in the process table"
+assert_contains "$out" "pid-file=removed" "T7 leaves no pid file"
+
+echo "T8: a second scout beside the one the pid file names is stopped too"
+printf '6400\n' > "$PID_FILE"
+table "54792 $PY $OURS" "6400 $PY $OURS"
+out=$(reap msys)
+assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 54792 -Force" "T8 stops the unnamed one"
+assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 6400 -Force" "T8 stops the named one"
+
+echo "T9: another checkout's scout, a probe run and the env wrapper are left alone"
+rm -f "$PID_FILE"
+table "11 $PY C:/other/scripts/fleet/fleet-state-scout" \
+      "12 $PY $OURS --print-surface" \
+      "13 C:\\msys64\\usr\\bin\\env.exe python3 /c/x/scripts/fleet/fleet-state-scout"
+out=$(reap msys)
+assert_contains "$(cat "$PS_LOG")" "Get-CimInstance" "T9 read the table"
+assert_eq "$(stops)" "0" "T9 stops none of them"
+
+echo "T10: a self-reload that changes the pid under the stop is followed"
+printf '4242\n' > "$PID_FILE"
+table "4242 $PY $OURS"
+out=$(PS_RELOAD="4242 4343" reap msys)
+assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 4343 -Force" "T10 stops the replacement"
+assert_eq "$(cat "$PS_TABLE")" "" "T10 leaves no scout"
+
+echo "T11: a scout that cannot be stopped keeps a pid file naming it"
+rm -f "$PID_FILE"
+table "4242 $PY $OURS"
+out=$(PS_IMMORTAL=4242 FLEET_SCOUT_STOP_POLLS=2 reap msys)
+assert_contains "$out" "still running (windows pid 4242)" "T11 says so"
+assert_contains "$out" "pid-file=4242" "T11 records the survivor"
+
+echo "T12: an unreadable process table is not an empty one"
+printf '4242\n' > "$PID_FILE"
+table "4242 $PY $OURS"
+out=$(PS_BROKEN=1 reap msys)
+assert_contains "$out" "cannot read the Windows process table" "T12 says so"
+assert_contains "$out" "pid-file=4242" "T12 keeps the pid file"
+
+echo "T13: a scout started through a symlink is this checkout's"
+mkdir -p "$TMPROOT/clone" "$TMPROOT/home-bin"
+: > "$TMPROOT/clone/fleet-state-scout"
+if MSYS=winsymlinks:nativestrict ln -s "$TMPROOT/clone/fleet-state-scout" \
+    "$TMPROOT/home-bin/fleet-state-scout" 2>/dev/null; then
+    rm -f "$PID_FILE"
+    table "77 python3 $TMPROOT/home-bin/fleet-state-scout"
+    out=$(OURS="$TMPROOT/clone/fleet-state-scout" reap msys)
+    assert_contains "$(cat "$PS_LOG")" "Stop-Process -Id 77 -Force" "T13 resolves the link"
+else
+    echo "  SKIP: T13 needs symlink rights on this host"
+fi
+
+echo "T14: the bash predicate agrees with fleet-health's is_scout_daemon_argv"
+ARGVS="$TMPROOT/argvs"
+cat > "$ARGVS" <<'ARGV'
+C:\msys64\mingw64\bin\python3.exe C:/x/scripts/fleet/fleet-state-scout
+/usr/bin/python3 /x/scripts/fleet/fleet-state-scout
+python3 fleet-state-scout
+"C:\Program Files\Python\python.exe" "C:\x y\fleet-state-scout"
+/x/Python.app/Contents/MacOS/Python /x/scripts/fleet/fleet-state-scout
+C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout
+/usr/bin/python3 /x/fleet-state-scout --print-surface
+/usr/bin/python3 /x/fleet-state-scout --once
+bash /x/scripts/fleet/fleet-state-scout
+/usr/bin/python3 /x/tests/test_fleet-state-scout_probe.py
+python3
+ARGV
+bash_says=$("$BASH" -c '
+    source "$1"
+    while IFS= read -r line; do
+        if fleet_scout_daemon_script "$line" >/dev/null; then echo 1; else echo 0; fi
+    done < "$2"' _ "$COMMON_SH" "$ARGVS" 2>/dev/null | tr -d '\n')
+{
+    echo "import re, sys"
+    sed -n -e '/^_ARGV_TOKEN = /p' -e '/^def is_scout_daemon_argv(/,/^$/p' "$SCRIPT_DIR/fleet-health"
+    echo 'rows = open(sys.argv[1], encoding="utf-8").read().splitlines()'
+    echo 'print("".join("1" if is_scout_daemon_argv(row) else "0" for row in rows))'
+} > "$TMPROOT/health_predicate.py"
+health_says=$(python3 "$TMPROOT/health_predicate.py" "$ARGVS" | tr -d '\r')
+assert_eq "$health_says" "11111000000" "T14 fleet-health's verdicts are the expected ones"
+assert_eq "$bash_says" "$health_says" "T14 fleet-common.sh gives the same verdicts"
+
+echo "T15: a real decoy daemon on native Windows"
+case "$OSTYPE" in
+    msys*|cygwin*)
+        mkdir -p "$TMPROOT/mine" "$TMPROOT/theirs"
+        for who in mine theirs; do
+            cat > "$TMPROOT/$who/fleet-state-scout" <<'DECOY'
+#!/usr/bin/env python3
+import os, pathlib, time
+here = pathlib.Path(__file__).parent
+(here / "pid").write_text(str(os.getpid()))
+for n in range(600):
+    (here / "beat").write_text(str(n))
+    time.sleep(0.1)
+DECOY
+            chmod +x "$TMPROOT/$who/fleet-state-scout"
+            "$TMPROOT/$who/fleet-state-scout" >/dev/null 2>&1 &
+        done
+        for _ in $(seq 1 100); do
+            [[ -s "$TMPROOT/mine/beat" && -s "$TMPROOT/theirs/beat" ]] && break
+            sleep 0.1
+        done
+        beating() {
+            local before
+            before=$(cat "$TMPROOT/$1/beat")
+            sleep 1
+            [[ "$(cat "$TMPROOT/$1/beat")" != "$before" ]]
+        }
+        real_stop() {
+            "$BASH" -c 'source "$1"; fleet_stop_windows_scouts suite "$2" "$3"' _ \
+                "$COMMON_SH" "$PID_FILE" "$TMPROOT/$1/fleet-state-scout" 2>&1
+        }
+        rm -f "$PID_FILE"
+        beating mine && ok "T15 the decoy runs" || bad "T15 the decoy runs"
+        out=$(real_stop mine)
+        assert_contains "$out" "(windows pid $(cat "$TMPROOT/mine/pid"))" "T15 names the decoy's own pid"
+        beating mine && bad "T15 the decoy is gone" || ok "T15 the decoy is gone"
+        beating theirs && ok "T15 another checkout's decoy still runs" \
+            || bad "T15 another checkout's decoy still runs"
+        real_stop theirs >/dev/null
+        wait
+        ;;
+    *) echo "  SKIP: T15 needs native Windows" ;;
+esac
 
 summarize "fleet-up scout reap"

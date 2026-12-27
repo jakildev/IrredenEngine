@@ -834,3 +834,108 @@ fleet_env_override_names() {
     done
     printf '%s' "${names[*]-}"
 }
+
+# fleet_native_pid_host — true where a pid written by a native Python daemon is
+# a Windows pid, which bash's kill (MSYS pids) can neither see nor signal.
+# FLEET_SCOUT_REAP_OSTYPE overrides the platform probe so every arm is testable
+# from one host.
+fleet_native_pid_host() {
+    case "${FLEET_SCOUT_REAP_OSTYPE:-$OSTYPE}" in
+        msys*|cygwin*) return 0 ;;
+    esac
+    return 1
+}
+
+# _fleet_path_identity <path> — one lowercase spelling per file: symlinks
+# followed, so a scout started through ~/bin and the same scout after a
+# self-reload (which execs the resolved path) compare equal.
+_fleet_path_identity() {
+    local p
+    p=$(canonicalize_path_spelling "$1")
+    [[ ! -e "$p" ]] || p=$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")
+    ! command -v cygpath >/dev/null 2>&1 || p=$(cygpath -m "$p")
+    printf '%s' "$p" | tr '[:upper:]' '[:lower:]'
+}
+
+# fleet_scout_daemon_script <command line> — print the script path when the
+# command line is a scout daemon's, else fail. Keep the predicate in sync with
+# is_scout_daemon_argv in fleet-health; test_fleet_up_scout_reap.sh runs both
+# over one argv list.
+fleet_scout_daemon_script() {
+    local re='^[[:space:]]*("[^"]*"|[^[:space:]"]+)[[:space:]]+("[^"]*"|[^[:space:]"]+)[[:space:]]*$'
+    local interpreter script
+    [[ "$1" =~ $re ]] || return 1
+    interpreter=${BASH_REMATCH[1]//\"/}
+    script=${BASH_REMATCH[2]//\"/}
+    interpreter=${interpreter//\\//}
+    script=${script//\\//}
+    [[ "${interpreter##*/}" == [Pp][Yy][Tt][Hh][Oo][Nn]* ]] || return 1
+    [[ "${script##*/}" == fleet-state-scout ]] || return 1
+    printf '%s' "$script"
+}
+
+# _fleet_windows_scout_pids <pid-file> <script> — one Windows pid per line for
+# every live scout that is this fleet's: the process the pid file names, if its
+# command line still names the scout (Windows recycles pids fast, and a stale
+# file must never stop a stranger), and every daemon running <script>. Fails
+# when the process table cannot be read, which is not the same as empty.
+_fleet_windows_scout_pids() {
+    local file_pid table want pid cmdline script
+    file_pid=$(cat "$1" 2>/dev/null || true)
+    file_pid=${file_pid//[[:space:]]/}
+    # shellcheck disable=SC2016  # PowerShell variables, not bash ones
+    table=$(powershell -NoProfile -Command \
+        '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -OperationTimeoutSec 20 | Where-Object { $_.Name -like "python*" } | ForEach-Object { [string]$_.ProcessId + " " + $_.CommandLine }' \
+        2>/dev/null) || return 1
+    want=$(_fleet_path_identity "$2")
+    while read -r pid cmdline; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        if [[ "$pid" == "$file_pid" && "$cmdline" == *fleet-state-scout* ]]; then
+            printf '%s\n' "$pid"
+        elif script=$(fleet_scout_daemon_script "$cmdline") \
+            && [[ "$(_fleet_path_identity "$script")" == "$want" ]]; then
+            printf '%s\n' "$pid"
+        fi
+    done <<<"${table//$'\r'/}"
+}
+
+# fleet_stop_windows_scouts <caller> <pid-file> <script> [<grace-polls>]
+# Stop every scout _fleet_windows_scout_pids finds, and drop the pid file only
+# once none is left. The first <grace-polls> polls (a second apart, default 0)
+# only watch, for a caller that has already asked the scout to exit; the next
+# FLEET_SCOUT_STOP_POLLS (default 10) stop what remains. Every poll reads the
+# table again because a self-reload replaces the process under a new pid.
+# Returns 1 with the pid file naming a survivor when a scout outlives the
+# polls, and with the file untouched when the process table cannot be read.
+fleet_stop_windows_scouts() {
+    local caller="$1" pid_file="$2" script="$3" grace="${4:-0}"
+    local limit=$((grace + ${FLEET_SCOUT_STOP_POLLS:-10})) poll=0 pids pid announced=" "
+    while :; do
+        if ! pids=$(_fleet_windows_scout_pids "$pid_file" "$script"); then
+            echo "$caller: cannot read the Windows process table; a fleet-state-scout may still be running" >&2
+            return 1
+        fi
+        if [[ -z "$pids" ]]; then
+            rm -f "$pid_file"
+            return 0
+        fi
+        (( poll < limit )) || break
+        if (( poll >= grace )); then
+            for pid in $pids; do
+                if [[ "$announced" != *" $pid "* ]]; then
+                    echo "$caller: stopping fleet-state-scout (windows pid $pid)"
+                    announced+="$pid "
+                fi
+                powershell -NoProfile -Command "Stop-Process -Id $pid -Force" >/dev/null 2>&1 || true
+            done
+        fi
+        poll=$((poll + 1))
+        sleep 1
+    done
+    pid=$(cat "$pid_file" 2>/dev/null || true)
+    pid=${pid//[[:space:]]/}
+    [[ -n "$pid" && $'\n'"$pids"$'\n' == *$'\n'"$pid"$'\n'* ]] \
+        || printf '%s\n' "${pids%%$'\n'*}" > "$pid_file"
+    echo "$caller: fleet-state-scout still running (windows pid ${pids//$'\n'/, }); $pid_file names it" >&2
+    return 1
+}
