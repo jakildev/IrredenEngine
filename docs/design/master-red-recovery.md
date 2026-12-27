@@ -34,6 +34,10 @@ merge.
 - A hosted run that succeeded with a skipped job is not a green reading, and
   neither is a host reading in which one of the incident's failed suites did not
   pass.
+- `fleet-tests.yml` succeeds with skipped suites, so its green counts only when
+  the job log says that none of the incident's failed suites was skipped. A log
+  that is gone says nothing. The range then reaches further back, and the search
+  reads the suites on that merge itself.
 - A red on other suites is not a red reading of this break.
 - The range starts at the incident's first red evidence. A later red or green
   does not move it.
@@ -91,26 +95,34 @@ the alert. A host reading is compared over the suites it read: a known failure
 outside its tier is neither repeated nor withdrawn by it.
 
 A repeat is recorded without a comment of its own: its marker, with its commit
-and suites, is added to a post, which can be the incident body. The record is on
-GitHub, not in a host's state, so every host reads it and a run stays known after
-its incident closes.
+and suites, is added to a post, which can be the incident body. A green on a later
+commit than every recorded one is recorded the same way while the incident already
+says green. The record is on GitHub, not in a host's state, so every host reads it
+and a run stays known after its incident closes.
 
+- **A recorded green settles every red it answers.** Before a red is told or
+  recorded, it is held against all the greens on the incident. One on a later
+  commit settles it, and so does a host green on the same one: it is not told, and
+  it does not raise the alert again. This holds for a first delivery and for a
+  retry alike. A hosted green answers all suites. A host green answers the failed
+  suites it was accepted for, which its marker names.
 - **A post has one writer.** GitHub replaces a body whole and has no conditional
-  edit, and a tracker lock covers one host. Each host therefore signs its red
-  posts with a random id kept beside its tracker locks and adds markers only to
-  its own. A host with no post on the incident makes one for its first repeat, so
-  an incident gets at most one such comment per host.
-- **A repeat has no place in the order.** It can sit in an older post than the
-  newest evidence. A green is held against the newest evidence and against each
-  writer's last repeats, so a late green on an earlier commit clears nothing.
-- **A green can be told while a repeat is being recorded.** The writer reads the
-  incident again after the edit. It comments the red, unless the green that is
-  now newest is one that is accepted after that red: on a later commit, or a host
-  green on the same one.
-- **A marker does not prove that its red was told.** The writer can stop between
-  the edit and the comment. A reading that finds its commit or run already on the
-  incident therefore asks the same question before it counts as told. A red that
-  such a green settles does not raise the alert again.
+  edit, and a tracker lock covers one host. Each host therefore signs its posts
+  with a random id kept beside its tracker locks and adds markers only to its own.
+  A host with no post on the incident makes one for its first repeat, so an
+  incident gets at most one such comment per host.
+- **Posts are not in commit order.** A repeat can sit in an older post than the
+  newest evidence, and a named reading can be on an older commit than the one
+  before it. A green is therefore held against every red that was commented and
+  against each writer's last repeats, so a late green on an earlier commit clears
+  nothing. A writer keeps its own repeats in commit order.
+- **Another host can write during a write.** The writer reads the incident again
+  after the edit. A repeated red is then commented when the incident has come to
+  say green and no green settles it. A repeated green is commented when a red on
+  an earlier commit was told meanwhile.
+- **A marker does not prove that its reading was told.** The writer can stop
+  between the edit and the comment. A reading that finds its commit or run already
+  on the incident therefore asks the same questions again.
 
 A host stores a red reading before it delivers it. Until the delivery, a hosted
 green on the same commit changes nothing on that host.

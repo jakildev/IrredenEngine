@@ -421,6 +421,7 @@ class TrackerCase(unittest.TestCase):
 
     def test_red_after_a_recorded_green_is_commented_again(self):
         fake = FakeGitHub()
+        fake.history = "abc"
         self.call(fake)
         self.call(fake, dict(RUN, databaseId=701, headSha="b" * 40), "green")
         self.call(fake, dict(RUN, databaseId=702, headSha="c" * 40))
@@ -601,6 +602,139 @@ class TrackerCase(unittest.TestCase):
         self.assertTrue(self.green_from_another_host(fake, green, "e").applied)
         settled = self.deliver(fake, source, "d", named_only)
         self.assertEqual((settled.applied, settled.stale), (False, True))
+
+    def test_a_red_never_outlives_a_green_accepted_on_a_later_commit(self):
+        """A green on C is told and one on E is accepted, each at every step of
+        the delivery of a red on D, which fails at every later step. E adds no
+        comment while C stands. The retry of D may not make master red again."""
+        played = 0
+        for source, named_only in [("host", False), ("host", True), ("run", False)]:
+            for first, second in (("host", "run"), ("run", "host"), ("run", "run"),
+                                  ("host", "host")):
+                for told_at in range(6):
+                    for passed_at in range(told_at, 9):
+                        for fails_at in range(told_at, 9):
+                            played += 1
+                            with self.subTest(source=source, named_only=named_only,
+                                              greens=(first, second), told_at=told_at,
+                                              passed_at=passed_at, fails_at=fails_at):
+                                self.overtake(source, named_only, first, second, told_at,
+                                              passed_at, fails_at)
+        self.assertGreater(played, 1000)
+
+    def overtake(self, source, named_only, first, second, told_at, passed_at, fails_at):
+        fake = FakeGitHub()
+        fake.history = "abcde"
+        self.call(fake)
+        alert = tracker.alert_path(self.root / "alerts", "fleet-tests.yml")
+        alert.unlink(missing_ok=True)
+        step = 0
+
+        def green_on_c():
+            self.green_from_another_host(fake, first, "c")
+
+        def green_on_e():
+            self.assertFalse(self.green_from_another_host(fake, second, "e").stale)
+
+        def stepped(args, **kwargs):
+            nonlocal step
+            here, step = step, step + 1
+            if here == told_at:
+                green_on_c()
+            if here == passed_at:
+                green_on_e()
+            result = fake(args, **kwargs)
+            return _done(returncode=1, stderr="refused") if here == fails_at else result
+
+        delivered = True
+        try:
+            self.deliver(stepped, source, "d", named_only)
+        except tracker.MasterCiError:
+            delivered = False
+        if step <= told_at:
+            green_on_c()
+        if step <= passed_at:
+            green_on_e()
+        retried = self.deliver(fake, source, "d", named_only)
+        self.assertEqual((retried.applied, retried.stale), (False, True))
+        rows = tracker._event_rows(fake.issues[0], fake.comments[900])
+        if not [row for row in tracker._news(rows) if row["commit"] == "d" * 40]:
+            self.assertTrue(self.latest(fake).startswith("green "))
+        if not delivered and source == "host":
+            self.assertFalse(alert.exists())
+        # The graded run, or the reading, is given again on every pass while its
+        # commit is the newest. That tells the green when D was told beside it.
+        green_on_e()
+        self.assertTrue(self.latest(fake).startswith("green "))
+        writes = len(fake.sent) + len(fake.edits)
+        green_on_e()
+        self.assertEqual(len(fake.sent) + len(fake.edits), writes)
+
+    def latest(self, fake):
+        return tracker.describe_latest_event(fake.issues[0], fake.comments[900])
+
+    def test_a_red_first_delivered_after_a_later_green_is_not_told(self):
+        for source in ("host", "run"):
+            for green in ("host", "run"):
+                with self.subTest(source=source, green=green):
+                    fake = FakeGitHub()
+                    fake.history = "abcde"
+                    self.call(fake)
+                    self.green_from_another_host(fake, green, "c")
+                    self.green_from_another_host(fake, green, "e")
+                    late = self.deliver(fake, source, "d")
+                    self.assertEqual((late.issue, late.applied, late.stale), (900, False, True))
+                    self.assertTrue(self.latest(fake).startswith("green "))
+                    self.assertEqual([kind for kind, _body, _args in fake.sent],
+                                     ["create", "comment"])
+
+    def test_a_host_green_answers_only_the_suites_it_was_held_to(self):
+        """The greens cover the incident's suites. A red on another suite of an
+        earlier commit is still news after them."""
+        for later_green in (False, True):
+            with self.subTest(later_green=later_green):
+                fake = FakeGitHub()
+                fake.history = "abcde"
+                self.call(fake)
+                self.green_from_another_host(fake, "host", "d")
+                if later_green:
+                    self.green_from_another_host(fake, "host", "e")
+                named = {"commit": "c" * 40, "verdict": "red", "failed_suites": ["test_slow.py"],
+                         "suites": ["test_slow.py"], "named_only": True}
+                self.assertTrue(self.call_host(fake, named).applied)
+
+    def test_a_green_recorded_while_a_red_is_told_is_told_after_it(self):
+        """B stands as green. The red on D is told inside the write that records
+        the green on a later or an earlier commit."""
+        for green in ("host", "run"):
+            for commit, latest in (("e", "green "), ("c", "red ")):
+                with self.subTest(green=green, commit=commit):
+                    fake = FakeGitHub()
+                    fake.history = "abcde"
+                    self.call(fake)
+                    self.green_from_another_host(fake, green, "b")
+                    fake.before_write = lambda fake=fake: self.deliver(fake, "host", "d")
+                    update = self.green_from_another_host(fake, green, commit)
+                    self.assertEqual(update.stale, commit == "c")
+                    self.assertTrue(self.latest(fake).startswith(latest))
+
+    def test_a_late_green_is_held_to_the_newest_red_in_any_order(self):
+        """The red on D is recorded before one on the older B."""
+        both = ("test_one.py", "test_two.sh")
+        slow = {"commit": "b" * 40, "verdict": "red", "failed_suites": ["test_slow.py"],
+                "suites": ["test_slow.py"], "named_only": True}
+        repeat = dict(self.host_reading("b" * 40, *both), named_only=True)
+        for name, newest, older in (("repeat", both, repeat), ("news", both[:1], slow)):
+            with self.subTest(name):
+                fake = FakeGitHub()
+                fake.history = "abcde"
+                self.call(fake)
+                self.call_host(fake, self.host_reading("d" * 40, *newest))
+                self.call_host(fake, older)
+                late = self.upsert(fake, dict(RUN, databaseId=703, headSha="c" * 40), "green")
+                self.assertEqual((late.applied, late.stale), (False, True))
+                rows = tracker._event_rows(fake.issues[0], fake.comments.get(900, []))
+                self.assertEqual({row["commit"][0] for row in rows}, {"a", "b", "d"})
 
     def test_a_replayed_red_leaves_the_alert_of_a_later_green_cleared(self):
         fake = FakeGitHub()

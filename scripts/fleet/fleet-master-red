@@ -120,6 +120,10 @@ def recorded_reading(sha, workflow, suites, evidence, gate, fleet_root):
     run = gate.master_run_at(workflow, sha)
     grade = gate.run_grade(run)
     if grade == "green":
+        if workflow == SUITE_WORKFLOW and suites:
+            skipped = gate.skipped_suites(run["id"])
+            if skipped is None or skipped & suites:
+                return None
         return {"verdict": "green", "source": f"hosted run {run['id']}"}
     if grade == "red":
         failed = {name for name, _identity in gate.failed_suites(run["id"]) or ()} if suites else ()

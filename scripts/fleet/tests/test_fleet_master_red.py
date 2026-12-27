@@ -54,12 +54,23 @@ class FakeGitHub:
         self.comments.append({"id": self.next_id, "body": body, **FLEET_APP})
         self.next_id += 1
 
-    def add_run(self, sha, run_id, conclusion, failed=(), skipped_job=False):
+    def add_run(self, sha, run_id, conclusion, failed=(), skipped_job=False, skipped=()):
         self.runs[sha] = {
             "id": run_id, "status": "completed", "conclusion": conclusion,
             "created_at": "2026-12-24T03:46:00Z", "failed": list(failed),
-            "skipped_job": skipped_job,
+            "skipped_job": skipped_job, "log": self.job_log(failed, skipped),
         }
+
+    @staticmethod
+    def job_log(failed, skipped):
+        """The end of run_all.sh's output as a job log gives it; none for None."""
+        if skipped is None:
+            return None
+        lines = [f"run_all.sh: 9 suite(s) \u2014 {9 - len(failed) - len(skipped)} passed, "
+                 f"{len(failed)} failed, {len(skipped)} skipped \u2014 wall 826s"]
+        if skipped:
+            lines.append(f"run_all.sh: skipped: {' '.join(skipped)}")
+        return "".join(f"2026-12-24T03:46:00.2780668Z {line}\n" for line in lines)
 
     def _run_by_id(self, run_id):
         return next(run for run in self.runs.values() if run["id"] == run_id)
@@ -87,6 +98,11 @@ class FakeGitHub:
             self.writes.append("edit")
             return _done({})
         endpoint = args[-1]
+        if len(args) == 2 and endpoint.endswith("/logs"):
+            log = self._run_by_id(int(endpoint.split("/")[-2]))["log"]
+            if log is None:
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 410")
+            return subprocess.CompletedProcess(args, 0, stdout=log, stderr="")
         paged = args[:3] == ["api", "--paginate", "--slurp"]
         if args[0] == "api" and (paged or len(args) == 2):
             answer = self.read(endpoint)
@@ -293,6 +309,17 @@ class FirstBreak(ReplayCase):
         self.github.add_run(self.sha[6240], 4, "success")
         self.run_tool()
         self.assertEqual(self.candidates(), ["#6257", "#6245", "#6256"])
+
+    def test_a_hosted_green_that_skipped_a_failed_suite_does_not_bound_the_range(self):
+        self.github.add_run(self.sha[6240], 4, "success", skipped=["test_other.py"])
+        for skipped in (["test_other.py", SUITES[1]], None):
+            with self.subTest(skipped=skipped):
+                self.github.add_run(self.sha[6257], 1, "success", skipped=skipped)
+                self.run_tool()
+                self.assertEqual(self.candidates(), ["#6257", "#6245", "#6256"])
+        self.github.add_run(self.sha[6257], 1, "success", skipped=["test_other.py"])
+        self.run_tool()
+        self.assertEqual(self.candidates(), ["#6245", "#6256"])
 
     def test_a_host_green_bounds_the_range_only_when_it_covers_the_suites(self):
         def record(suites, skipped=()):
@@ -597,6 +624,23 @@ class SecondBreak(ReplayCase):
         self.assertIn("- Red on that merge: hosted run 2: `test_validation_index.py`",
                       self.section())
         self.assertEqual(self.suite_calls, [])
+
+
+    def test_a_green_parent_run_that_skipped_the_suite_names_nobody(self):
+        self.merge(6400)
+        self.merge(6429)
+        self.merge(6350)
+        self.github.add_run(self.sha[6400], 3, "success")
+        self.github.add_run(self.sha[6429], 1, "success", skipped=["test_registry.py"])
+        self.open_incident(6350, 2)
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_not_isolated()
+        self.assertEqual(self.candidates(), ["#6429", "#6350"])
+        self.suite_answers = {self.sha[6400]: [], self.sha[6429]: [],
+                              self.sha[6350]: ["test_registry.py"]}
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6350)
+        self.assertIn("- Green on its first parent: fleet-host suite run\n", self.section())
 
 
 class NotIsolated(ReplayCase):
