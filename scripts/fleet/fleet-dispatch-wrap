@@ -570,8 +570,12 @@ _quiet_session_running() {
 }
 
 # _quiet_session_signal <signal> — sent to the session parker only while it runs.
+# It names the job, never the number: for a job, bash checks that the process
+# still runs and signals it with child reaping blocked, so the number cannot be
+# freed between the two. A lookup followed by a kill of the number leaves that
+# gap open.
 _quiet_session_signal() {
-    _quiet_session_running && kill "-$1" "$_quiet_session_pid" 2>/dev/null
+    kill "-$1" '%?--quiet-session' 2>/dev/null
     return 0
 }
 

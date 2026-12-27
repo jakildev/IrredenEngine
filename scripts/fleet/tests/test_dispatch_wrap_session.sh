@@ -453,13 +453,22 @@ assert_contains "$(cat "$STANDIN_LOCKS/stderr")" \
 # Every bash of a run that names this file in BASH_ENV reads it first, the
 # wrapper included. Its kill is the real one until the parker's number is free;
 # from then on it answers as the process that took the number would, alive to
-# every probe, and records what was sent there.
+# every probe, and records what was sent there. With STUB_PARKER_ENDS_IN_KILL
+# set the parker ends, and its number is freed, after the wrapper has decided to
+# signal and before the signal goes out. A job spec is passed on: bash itself
+# keeps a job's signal from a number it has reaped.
 REUSED_PID_KILL="$TMPROOT/reused-pid-kill.bash"
 cat > "$REUSED_PID_KILL" <<'EOF'
 echo "${0##*/}" >> "${IR_LOCK_ROOT:-/dev/null}/kill-stand-in-read-by"
 kill() {
     local parker
     parker=$(cat "${IR_LOCK_ROOT:-}/session.pid" 2>/dev/null)
+    if [[ -n "${STUB_PARKER_ENDS_IN_KILL:-}" && -n "$parker" && "$1" != -0 ]] \
+        && [[ "${*: -1}" == "$parker" || "${*: -1}" == %* ]] \
+        && builtin kill -KILL "$parker" 2>/dev/null; then
+        while builtin kill -0 "$parker" 2>/dev/null; do sleep 0.05; done
+        echo "$*" >> "$IR_LOCK_ROOT/ended-in-kill"
+    fi
     if [[ -n "$parker" && "${*: -1}" == "$parker" ]] && ! builtin kill -0 "$parker" 2>/dev/null; then
         echo "$*" >> "$IR_LOCK_ROOT/sent-to-reused-number"
         return 0
@@ -491,6 +500,13 @@ run_standin ended-on-signal STUB_PARKER_TAKES_TERM=1 FLEET_QUIET_SESSION_END_SEC
 assert_eq "$?" "0" "the wrapper returns"
 standin_parker_gone && ok "the parker ended on the signal" || bad "the parker outlived the wrapper"
 assert_reused_number_untouched "ended on the signal"
+
+echo "T5k: a parker that ends between the wrapper's decision and its signal is not signalled under its reused number"
+run_standin ended-in-kill STUB_PARKER_ENDS_IN_KILL=1 FLEET_QUIET_SESSION_END_SECS=1 BASH_ENV="$REUSED_PID_KILL"
+assert_eq "$?" "0" "the wrapper returns"
+[[ -s "$STANDIN_LOCKS/ended-in-kill" ]] && ok "the parker ended inside the wrapper's kill" \
+  || bad "the parker did not end inside the wrapper's kill"
+assert_reused_number_untouched "ended in the kill"
 rm -f "$SIDECAR" "$RL_TS" "$FLEET_STATE_DIR/triggers/worker"
 
 echo "T6: cleanup — in-flight (claude/* branch + dirty) keeps the sidecar"
