@@ -302,9 +302,12 @@ def run(args):
     with (log_dir / f"{sidecar.stem}-{time.time_ns()}.jsonl").open("w") as log, \
             tempfile.TemporaryFile(mode="w+") as errors:
         if lease_id := env.pop("FLEET_QUIET_LEASE_ID", ""):
-            subprocess.run(
-                ["ir-acquire", "--quiet-launch", env["IR_QUIET_OWNER"], lease_id], check=False
-            )
+            helper = ROOT / "engine/tools/lib/quiet_window.py"
+            try:
+                subprocess.run([sys.executable, str(helper), "launch",
+                                env["IR_QUIET_OWNER"], lease_id], check=False)
+            except OSError as exc:
+                print(f"fleet-codex: quiet launch stamp unavailable: {exc}", file=sys.stderr)
         proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
         try:
             for line in proc.stdout:
