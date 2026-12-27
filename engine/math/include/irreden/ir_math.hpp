@@ -383,10 +383,8 @@ inline float quatExtractZAngle(const vec4 &q) {
 ///   canvasPixel = canvasOriginOffset + floor(cameraIso) + pos3DtoPos2DIso(world)
 /// @endcode
 ///
-/// Iso Y increases upward, and the canvas-to-screen mapping NEGATES iso X
-/// (`screen.x = -iso.x`, see pos3DtoPos2DScreen) — increasing iso.x is
-/// screen-LEFT, so never derive on-screen X direction from these equations
-/// alone.  Both screen adjustments are applied outside this helper.
+/// Iso X increases to the right and iso Y increases down the display.
+/// Only the viewport Y direction depends on the backend.
 /// **Never inline these equations** — always use this helper so there is
 /// one place to fix coordinate-system bugs.
 constexpr ivec2 pos3DtoPos2DIso(const ivec3 position) {
@@ -1286,16 +1284,6 @@ constexpr vec2 cameraMoveRelativeToYaw(const vec2 isoDelta, const float visualYa
     return vec2(((c + 2.0f) * dx - s * dy) / det, 3.0f * (s * dx + c * dy) / det);
 }
 
-/// Projects @p position to screen space by scaling the iso result by
-/// @p triangleStepSizeScreen, negating X (`screen.x = -iso.x`: increasing
-/// iso.x is screen-left, so world +x is screen-right and world +y
-/// screen-left), and applying the backend-specific Y sign from
-/// IRPlatform::kGfx.
-constexpr vec2 pos3DtoPos2DScreen(const vec3 position, const vec2 triangleStepSizeScreen) {
-    return pos3DtoPos2DIso(position) * triangleStepSizeScreen *
-           vec2(-1.0f, IRPlatform::kGfx.screenYDirection_);
-}
-
 /// Shifts @p position along the isometric depth axis (1, 1, 1) by @p depth
 /// units.  The returned position projects to the same 2D iso location but
 /// sits at a different depth.  Positive values move further from the camera;
@@ -1478,6 +1466,11 @@ constexpr vec2 screenDeltaToIsoDelta(const vec2 screenDelta, const vec2 triangle
 /// screenDeltaToIsoDelta).
 constexpr vec2 isoDeltaToScreenDelta(const vec2 isoDelta, const vec2 triangleStepSizeScreen) {
     return isoDelta * triangleStepSizeScreen * vec2(1.0f, IRPlatform::kGfx.screenYDirection_);
+}
+
+/// Screen displacement from the origin in an unrotated view.
+constexpr vec2 pos3DtoPos2DScreen(const vec3 position, const vec2 triangleStepSizeScreen) {
+    return isoDeltaToScreenDelta(pos3DtoPos2DIso(position), triangleStepSizeScreen);
 }
 
 /// Converts a screen-pixel offset to iso-triangle units.

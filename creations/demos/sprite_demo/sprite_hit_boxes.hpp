@@ -57,11 +57,7 @@ inline void attachSpriteHitBoxes() {
 
 /// The frame terms SPRITE_TO_SCREEN places its quads with.
 struct SpritePlacementFrame {
-    IRMath::vec2 viewport_{};
-    IRMath::vec2 cameraIso_{};
-    IRMath::vec2 stepSize_{};
-    IRMath::vec2 outputScale_{1.0f};
-    IRMath::vec2 gameGridOrigin_{};
+    IRSystem::System<IRSystem::SPRITE_TO_SCREEN>::Placement placement_;
     /// Viewport pixel, top-down, that the cursor reads as (0, 0).
     IRMath::vec2 cursorOrigin_{};
     float visualYaw_ = 0.0f;
@@ -69,7 +65,6 @@ struct SpritePlacementFrame {
 };
 
 inline IRSystem::SystemId createSpriteHitBoxPlacementSystem() {
-    using Sprites = IRSystem::System<IRSystem::SPRITE_TO_SCREEN>;
     auto frame = std::make_shared<SpritePlacementFrame>();
     return IRSystem::createSystem<
         IRComponents::C_HitBox2D,
@@ -81,27 +76,12 @@ inline IRSystem::SystemId createSpriteHitBoxPlacementSystem() {
             const IRComponents::C_Sprite &sprite,
             const IRComponents::C_WorldTransform &worldTransform
         ) {
-            IRMath::vec2 anchor = Sprites::screenAnchor(
-                worldTransform.translation_,
-                frame->viewport_,
-                frame->cameraIso_,
-                frame->stepSize_
-            );
-            if (!sprite.screenPixelSmooth_) {
-                anchor =
-                    Sprites::snapToGameGrid(anchor, frame->gameGridOrigin_, frame->outputScale_);
-            }
+            const auto &placement = frame->placement_;
+            const IRMath::vec4 quad = placement.quad(worldTransform.translation_, sprite);
             const float yDirection = IRPlatform::kGfx.screenYDirection_;
-            const IRMath::vec4 quad = Sprites::quadScreenRect(
-                anchor,
-                sprite.size_,
-                sprite.anchor_,
-                frame->outputScale_,
-                yDirection
-            );
-            const float top = yDirection > 0.0f ? quad.y : frame->viewport_.y - quad.y - quad.w;
+            const float top = yDirection > 0.0f ? quad.y : placement.viewport_.y - quad.y - quad.w;
             const IRMath::vec2 center(quad.x + quad.z * 0.5f, top + quad.w * 0.5f);
-            hitBox.centerScreen_ = (center - frame->cursorOrigin_) / frame->outputScale_ +
+            hitBox.centerScreen_ = (center - frame->cursorOrigin_) / placement.outputScale_ +
                                    IRMath::vec2(0.0f, kAnchorReachPx * 0.5f);
             hitBox.screenSpacePlaced_ = true;
             hitBox.isoDepth_ = IRRender::pickIsoDepthForWorldPosition(
@@ -111,18 +91,7 @@ inline IRSystem::SystemId createSpriteHitBoxPlacementSystem() {
             );
         },
         [frame]() {
-            const IRMath::ivec2 outputScale = IRRender::getOutputScaleFactor();
-            frame->viewport_ = IRMath::vec2(IRRender::getViewport());
-            frame->cameraIso_ = IRRender::getEffectiveCameraIso();
-            frame->stepSize_ = IRRender::getTriangleStepSizeScreen();
-            frame->outputScale_ = IRMath::vec2(outputScale);
-            frame->gameGridOrigin_ = frame->viewport_ * 0.5f + IRMath::vec2(
-                                                                   IRPrefab::Camera::screenResidual(
-                                                                       frame->cameraIso_,
-                                                                       IRRender::getCameraZoom(),
-                                                                       outputScale
-                                                                   )
-                                                               );
+            frame->placement_.capture();
             frame->cursorOrigin_ =
                 IRRender::windowPointsToFramebufferPx(IRInput::getMousePosition()) -
                 IRRender::getMousePositionOutputView();
