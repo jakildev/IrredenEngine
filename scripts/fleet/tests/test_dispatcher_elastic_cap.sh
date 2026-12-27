@@ -32,7 +32,8 @@
 #     a generation that stops changing escalates once through the gate helper
 #     and the recovery clears only that cause
 #   - no tick reaches gh (the per-target dispatch cap is off; a gh call is
-#     a hermeticity failure, not a live write)
+#     a hermeticity failure, not a live write), except the merger's read of
+#     its target before launch
 
 set -euo pipefail
 unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME FLEET_CAP_MODE
@@ -100,12 +101,17 @@ esac
 exit 0
 EOF
 chmod +x "$STUB_BIN/fleet-claim"
-# Every gh reach is refused and logged: a tick that needs GitHub is a
-# hermeticity bug, asserted at the end of the suite.
+# The merger's live read of its target is answered: open, no labels. Every other
+# gh reach is refused and logged: a tick that needs GitHub is a hermeticity bug,
+# asserted at the end of the suite.
 export GH_LOG="$TMPROOT/gh.log"; : > "$GH_LOG"
 cat > "$STUB_BIN/gh" <<'EOF'
 #!/usr/bin/env bash
 [[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
+if [[ "$*" == "pr view 78 --repo jakildev/IrredenEngine --json state,labels" ]]; then
+    echo '{"state":"OPEN","labels":[]}'
+    exit 0
+fi
 printf '%s\n' "$*" >> "$GH_LOG"
 exit 1
 EOF
@@ -769,6 +775,6 @@ assert_contains "$(cat "$FLEET_ALERTS_DIR/dispatch-gate-design-answerer" 2>/dev/
 
 echo "T28: no tick reached gh"
 assert_eq "$(wc -l < "$GH_LOG" | tr -d ' ')" "0" \
-    "the suite never called gh (every reach is logged by the stub)"
+    "the suite never called gh beyond the merger's target read (every other reach is logged)"
 
 summarize "fleet-dispatcher elastic cap tests"
