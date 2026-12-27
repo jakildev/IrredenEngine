@@ -367,17 +367,8 @@ fragment FragmentOut IR_TRIXEL_FRAGMENT_NAME(
     }
     float depth = normalizeDistance(enc, globals);
 
-    const int subdivisions = max(int(frameData.effectiveSubdivisionsForHover.x), 1);
-    const float2 hoveredPosition =
-        frameData.mouseHoveredTriangleIndex * float(subdivisions) +
-        float2(z1) +
-        frameData.canvasOffset;
-    // Hovered = the fragments that display the cursor's raw texel (CPU
-    // mouseCanvasTexelWorld). They all read the same texel below, so the
-    // non-atomic buffer write is value-identical across writers.
-    const int2 originIndex = int2(floor(displayOrigin));
-    const int2 hoveredIndex = int2(floor(hoveredPosition));
-    const bool isMouseHovered = all(hoveredIndex == originIndex);
+    // All fragments displaying this texel write the same id.
+    const bool isMouseHovered = all(frameData.mouseHoveredTriangleIndex == floor(displayOrigin));
     if (isMouseHovered || frameData.presentedPickEnabled != 0) {
         const uint2 entityId = decodeEntityId(triangleEntityIds.read(sampleCoord).rg);
         gatherPick(picks[0], entityId, depth, color.a);

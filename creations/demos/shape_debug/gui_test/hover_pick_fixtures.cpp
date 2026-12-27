@@ -463,6 +463,11 @@ void initHoverParityFixture(ShapeDebugState &state) {
         "hover_id_row_above_occupied_is_stable",
         kHoverParityStableFrames
     );
+    state.hoverParity_.subdivided_.assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
+        state.hoverParity_.voxelEntity_,
+        "hover_id_full_base_two_is_voxel",
+        kHoverParityStableFrames
+    );
     state.dragPan_.assertions_[0] = IRPrefab::GuiTest::hoveredEntityId(
         state.hoverParity_.voxelEntity_,
         "hover_id_follows_drag_pan",
@@ -513,24 +518,37 @@ void initHoverParityFixture(ShapeDebugState &state) {
     );
 }
 
-// Subdivisions off for exactly the fixture shots: under FULL a texel is a 2×1
-// game-px rectangle at every zoom and the diagonal is sub-pixel, so the aim
-// could not resolve which side of it the cursor sits on. Restored on the first
-// frame of the shot after the block so the rest of the run renders as before.
-void onHoverParityAssertFrame(ShapeDebugState &state, int shotIndex) {
-    if (shotIndex != state.hoverParity_.lastShot_) {
-        state.hoverParity_.lastShot_ = shotIndex;
+// The parity shots need a magnified texel to resolve its diagonal. The FULL
+// shot uses zoom 8 so doubling the base reaches density 16 without clipping.
+void onHoverParityAssertFrame(ShapeDebugState &state, int shotIndex, bool includeSubdivided) {
+    auto &hover = state.hoverParity_;
+    const bool subdivided = includeSubdivided && shotIndex == kSubdividedHoverShotIndex;
+    if (shotIndex != hover.lastShot_) {
+        hover.lastShot_ = shotIndex;
         if (shotIndex == 0) {
-            state.hoverParity_.restoreSubdivisionMode_ = IRRender::getSubdivisionMode();
+            hover.restoreSubdivisionMode_ = IRRender::getSubdivisionMode();
             IRRender::setSubdivisionMode(IRRender::SubdivisionMode::NONE);
-        } else if (shotIndex == kNumHoverParityShots) {
-            IRRender::setSubdivisionMode(state.hoverParity_.restoreSubdivisionMode_);
+        } else if (subdivided) {
+            hover.restoreBase_ = IRRender::getVoxelRenderSubdivisions();
+            hover.restoreHighlight_ = IRRender::isHoveredTrixelVisible();
+            IRRender::setSubdivisionMode(IRRender::SubdivisionMode::FULL);
+            IRRender::setVoxelRenderSubdivisions(2);
+            IRRender::setHoveredTrixelVisible(true);
+        } else if (
+            shotIndex == (includeSubdivided ? kPresentedPickCurrentShotIndex : kNumHoverParityShots)
+        ) {
+            IRRender::setSubdivisionMode(hover.restoreSubdivisionMode_);
+            if (includeSubdivided) {
+                IRRender::setVoxelRenderSubdivisions(hover.restoreBase_);
+                IRRender::setHoveredTrixelVisible(hover.restoreHighlight_);
+            }
         }
     }
-    if (shotIndex >= kNumHoverParityShots) {
-        return;
+    if (subdivided) {
+        aimHoverParity(hover.subdivided_);
+    } else if (shotIndex < kNumHoverParityShots) {
+        aimHoverParity(hover.shots_[shotIndex]);
     }
-    aimHoverParity(state.hoverParity_.shots_[shotIndex]);
 }
 
 void onPresentedPickAssertFrame(ShapeDebugState &state, int shotIndex) {

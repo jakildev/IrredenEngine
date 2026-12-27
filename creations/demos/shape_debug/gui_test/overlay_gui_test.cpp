@@ -196,7 +196,6 @@ bool helpOverlayFirstRowOnFramePredicate(const void *context, std::string &actua
     return onFrame && textPixels > 0;
 }
 
-
 const Assertion kHelpClosedAssertions[] = {
     predicate(&glyphCountProbePredicate, &kHelpNoGlyphsProbe, "no_glyphs_batched"),
 };
@@ -293,6 +292,9 @@ overlayShotTable(ShapeDebugState &state) {
         {hoverParityPose(kHoverParityStackedVoxelWorld, "hover_parity_row_above_occupied"),
          state.hoverParity_.shots_[2].events_,
          1},
+        {{8.0f, -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld), 0.0f, "hover_full_base_two"},
+         state.hoverParity_.subdivided_.events_,
+         1},
         {hoverParityPose(kHoverParityVoxelWorld, "presented_pick_current_30_frames"), nullptr, 0},
         {hoverParityPose(kHoverParityVoxelWorld, "presented_pick_stale_same_batch"),
          state.presentedPick_.staleEvents_,
@@ -385,6 +387,7 @@ const ShotAssertions &overlayShotAssertions(ShapeDebugState &state, int shotInde
         shotAssertions(state.hoverParity_.shots_[0].assertions_),
         shotAssertions(state.hoverParity_.shots_[1].assertions_),
         shotAssertions(state.hoverParity_.shots_[2].assertions_),
+        shotAssertions(state.hoverParity_.subdivided_.assertions_),
         shotAssertions(state.presentedPick_.currentAssertions_),
         shotAssertions(state.presentedPick_.staleAssertions_),
         shotAssertions(state.presentedPick_.staleAssertions_),
@@ -442,7 +445,7 @@ std::span<const IRVideo::GuiTestShot> helpOverlayGuiShots(ShapeDebugState &state
 }
 
 void onHelpOverlayAssertFrame(ShapeDebugState &state, int shotIndex, bool isCaptureFrame) {
-    onHoverParityAssertFrame(state, shotIndex);
+    onHoverParityAssertFrame(state, shotIndex, true);
     onPresentedPickAssertFrame(state, shotIndex);
     onDragPanAssertFrame(state, shotIndex, kHelpDragPanShotIndex);
     const bool nativeShot =

@@ -290,20 +290,8 @@ void main() {
     // Finite GRID faces and analytic boxes must compare the same fragment ray.
     if (spatialShapeDepthValid) base = roundHalfUp(spatialShapeDepth * 8.0 * depthScale);
 #endif
-    // Match voxel-to-trixel write: texture coord = trixelOriginOffsetZ1 + canvasOffset + worldIndex
-    // canvasOffset is already scaled by subdivisions in smooth mode (CPU side)
-    // mouseHoveredTriangleIndex is base space; scale to subdivided space for comparison
-    int subdivisions = max(int(effectiveSubdivisionsForHover.x), 1);
-    vec2 hoveredPosition =
-        mouseHoveredTriangleIndex * float(subdivisions) +
-        vec2(trixelOriginOffsetZ1(textureSize)) +
-        canvasOffset;
-    // Hovered = the fragments that display the cursor's raw texel (CPU
-    // mouseCanvasTexelWorld). They all read the same texel below, so the
-    // non-atomic SSBO write is value-identical across writers.
-    ivec2 originIndex = ivec2(floor(displayOrigin));
-    ivec2 hoveredIndex = ivec2(floor(hoveredPosition));
-    bool isMouseHovered = all(equal(hoveredIndex, originIndex));
+    // All fragments displaying this texel write the same id.
+    bool isMouseHovered = all(equal(mouseHoveredTriangleIndex, floor(displayOrigin)));
     // Priority and color/depth must select the same stored cell. Canvases
     // without prioritized voxels avoid the extra entity-id fetch.
     int tier = depthPriorityMode;

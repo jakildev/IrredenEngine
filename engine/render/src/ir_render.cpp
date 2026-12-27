@@ -10,6 +10,9 @@
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
 #include <irreden/render/camera.hpp>
 #include <irreden/render/trixel_rect.hpp>
+#include <irreden/render/components/component_trixel_canvas_render_behavior.hpp>
+#include <irreden/render/components/component_zoom_level.hpp>
+#include <irreden/render/canvas_gather.hpp>
 #include <irreden/render/trixel_text.hpp>
 
 namespace IRRender {
@@ -506,9 +509,6 @@ ivec2 worldPos3DToMouseScreenPxExact(vec3 worldPos) {
 
 namespace {
 
-// Cursor in subdivision-scaled canvas iso units. The CPU iso frame sits one
-// texel up-left of the raw canvas index, hence the `+ (1, 1)` both
-// mouse-index accessors apply after their own mapping.
 vec2 mouseCanvasIsoScaled() {
     const int subdivisions = getVoxelRenderEffectiveSubdivisions();
     return IRRender::mousePosition2DIsoWorldRender() * static_cast<float>(subdivisions);
@@ -527,9 +527,34 @@ ivec2 mouseTrixelPositionWorld() {
 }
 
 ivec2 mouseCanvasTexelWorld() {
-    // Same frame alignment as mouseTrixelPositionWorld, minus its lattice
-    // shift: the raw texel, which is what the gather's display reads index.
-    return ivec2(IRMath::floor(mouseCanvasIsoScaled() + vec2(1, 1)));
+    const auto main = getCanvas("main");
+    const auto behavior = IREntity::getComponentOptional<C_TrixelCanvasRenderBehavior>(main);
+    const auto settings = behavior ? **behavior : C_TrixelCanvasRenderBehavior{};
+    const vec2 camera = settings.useCameraPositionIso_ ? getEffectiveCameraIso() : vec2(0);
+    const auto localZoom = IREntity::getComponentOptional<C_ZoomLevel>(main);
+    const vec2 zoom =
+        settings.useCameraZoom_ ? getCameraZoom() : (localZoom ? (*localZoom)->zoom_ : vec2(1));
+    const vec2 size(IREntity::getComponent<C_TriangleCanvasTextures>(main).size_);
+    const vec2 target = mainFramebufferHalfResolution() * 2.0f;
+    const auto gather = canvasGather(
+        settings,
+        IRPrefab::Camera::zoomFrame(camera, zoom),
+        camera,
+        zoom,
+        getVoxelRenderEffectiveSubdivisions(),
+        target,
+        size,
+        getMainCanvasSizeTrixels()
+    );
+    const vec2 raw = gatherTexelAtPixel(
+        mouseMainFramebufferPixel(),
+        target.y,
+        vec4(gather.center_, size / gather.extent_),
+        vec2(0),
+        size
+    );
+    return ivec2(raw) - IRMath::trixelOriginOffsetZ1(ivec2(size)) -
+           ivec2(IRMath::floor(gather.cameraOffset_));
 }
 
 MouseTrixelPick getMouseTrixelPick() {
