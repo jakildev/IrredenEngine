@@ -9,10 +9,19 @@ Run this flow only in the engine architect pane, from the recurring session
 job armed by
 [`architect-protocol.md` § Startup actions](../architect-protocol.md#startup-actions-fresh-engagement-only).
 
+## Repo deltas this flow needs
+
+| Delta key | What it is |
+|---|---|
+| **round check** | The command that decides whether a round opens. |
+| **notifier** | The command that tells the owner a round is ready. |
+| **pane** | The one pane that runs rounds. |
+
 ## Step 1 — Check
 
 If the firing reports that it is the recurring job's last scheduled
-occurrence, re-create the same two-hour job before running any check. Then run
+occurrence, re-create the same two-hour job before running any check, unless
+the job prompt already did. Then run
 `fleet-decisions --round-check --json`. A `skip` verdict (exit 3) ends the
 firing without notification or state changes outside the check snapshot. An
 `error` verdict (exit 2), or any unexpected status, ends it and reports the
@@ -24,7 +33,7 @@ list from the output's `items` array; the same snapshot is stored at
 
 Run the survey and work only the four timed-grant rows named in
 [`fleet-unblock.md` § Hard rules](fleet-unblock.md#hard-rules), using that
-flow's evidence, race guards, and writes. Run `fleet-decisions --round-check`
+flow's evidence, race guards, and writes. Run `fleet-decisions --round-check --json`
 again after the clears. A non-open result ends the firing without notifying,
 asking, or recording a round.
 
@@ -58,7 +67,7 @@ the next check. Otherwise apply only the selected option through the authority
 table and post the answer as a dated note.
 
 For every asked item, write a JSON record containing `asked_at`, the snapshot
-`item` copied unchanged from the check's `items` array, `options`,
+`item` copied unchanged from the post-clear check's `items` array, `options`,
 `recommendation`, `outcome`, `answer`,
 `seconds_to_answer`, and the `write` performed, then run
 `fleet-decisions --round-record --record-file <path>`. Items not reached in
