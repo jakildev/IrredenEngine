@@ -51,6 +51,8 @@ cleanup() {
 trap cleanup EXIT
 
 TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/scoped-gate.XXXXXX")
+source "$(dirname "$0")/lib_hermetic.sh"
+hermetic_poison_gh_env "$TMPROOT"
 export FLEET_STATE_DIR="$TMPROOT/state"
 export FLEET_CONF="$TMPROOT/fleet-up.conf"
 export FLEET_SESSIONS_DIR="$TMPROOT/sessions"
@@ -78,6 +80,12 @@ cat > "$STUB_BIN/fleet-claim" <<'EOF'
 printf '%s\n' "$*" >> "$FLEET_CLAIM_LOG"
 EOF
 chmod +x "$STUB_BIN/fleet-claim"
+cat > "$STUB_BIN/gh" <<'WAITGH'
+#!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
+exit 99
+WAITGH
+chmod +x "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$PATH"
 
 write_slice() { printf '%s\n' "$2" > "$FLEET_STATE_DIR/projections/$1.json"; }

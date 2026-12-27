@@ -49,6 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fleet_alerts
 import fleet_checks_aggregate
 import fleet_checks_red
+import fleet_decline
 import fleet_feedback_review
 import fleet_gh_fallback
 import fleet_github
@@ -2830,6 +2831,17 @@ def gc_issue_caches(repo_key, current_issue_numbers):
             path.unlink(missing_ok=True)
 
 
+def detail_issues(data):
+    issues = {row["number"]: row for field in ("needs_plan", "human_approved", "epics",
+                                               "untriaged", "plan_review")
+              for row in data.get(field, [])}
+    for task in data.get("tasks", {}).get("open", []):
+        number = str(task.get("issue", "")).lstrip("#")
+        if number.isdigit():
+            issues.setdefault(int(number), dict(task, number=int(number)))
+    return issues
+
+
 def refresh_all_details(state):
     # Fan out per-PR and per-issue refreshes through the same throttled pool
     # the list queries use, so the combined per-tick burst stays bounded.
@@ -2839,13 +2851,7 @@ def refresh_all_details(state):
             continue
         for pr in repo_state.get("prs", []):
             jobs.append(("pr", repo_key, pr))
-        for issue in repo_state.get("needs_plan", []):
-            jobs.append(("issue", repo_key, issue))
-        for issue in repo_state.get("human_approved", []):
-            jobs.append(("issue", repo_key, issue))
-        for issue in repo_state.get("epics", []):
-            jobs.append(("issue", repo_key, issue))
-        for issue in repo_state.get("untriaged", []):
+        for issue in detail_issues(repo_state).values():
             jobs.append(("issue", repo_key, issue))
 
     pr_refreshed = 0
@@ -2895,14 +2901,7 @@ def refresh_all_details(state):
             except (FileNotFoundError, json.JSONDecodeError):
                 continue
         gc_pr_caches(repo_key, pr_numbers, head_oids)
-        issue_numbers = {
-            i["number"]
-            for i in (repo_state.get("needs_plan", [])
-                      + repo_state.get("human_approved", [])
-                      + repo_state.get("epics", [])
-                      + repo_state.get("untriaged", []))
-        }
-        gc_issue_caches(repo_key, issue_numbers)
+        gc_issue_caches(repo_key, set(detail_issues(repo_state)))
 
     if pr_refreshed or diff_refreshed or issue_refreshed:
         log(
@@ -3650,9 +3649,8 @@ def enrich_stackable_blocker_prs(state):
     # covers engine and game identically; native stacks maintain the chain
     # server-side either way.
     #
-    # There is no base-ancestry containment filter: a native stack self-heals
-    # a base missing a merged blocker via `gh stack sync` / the server-side
-    # cascade.
+    # Most stacks deliver even on a base missing a merged blocker. A worker
+    # that cannot proceed can decline against the base head.
     for repo_key, repo_state in state["repos"].items():
         prs = repo_state.get("prs", [])
         for task in repo_state.get("tasks", {}).get("open", []):
@@ -6999,6 +6997,113 @@ def _filter_ingest_projection(projection, repo_keys):
     }
 
 
+def decline_waits(state, now):
+    """Re-evaluate each immutable condition, including ones first seen after a push."""
+    waits = {}
+    runs = {}
+    degraded = _degraded_repo_keys(state)
+    for repo, data in state["repos"].items():
+        prs = {p["number"]: p for p in data.get("prs", [])}
+
+        def run_status(value):
+            key = repo, value
+            if key not in runs:
+                status = {}
+                _, body = conditional_get(REPO_KEY_TO_SLUG[repo], f"actions/runs/{value}",
+                                          status_out=status)
+                try:
+                    runs[key] = ("missing" if status.get("http_status") == 404
+                                 else json.loads(body or "{}").get("status"))
+                except (ValueError, AttributeError):
+                    runs[key] = None
+            return runs[key]
+
+        for directory, numbers in ((PRS_DIR, prs), (ISSUES_DIR, detail_issues(data))):
+            for number in numbers:
+                try:
+                    detail = json.loads((directory / repo / f"{number}.json").read_text())
+                except (OSError, ValueError):
+                    continue
+                if not fleet_trust.is_screened(detail):
+                    continue
+                labels = prs.get(number, detail).get("labels")
+                for record in fleet_decline.records(detail.get("comments") or [], repo, number,
+                                                    cached=True):
+                    created, ident, key = record
+                    role, line, mode, value, _ = key
+                    if (key in waits and now - waits[key]["created"]
+                            <= fleet_decline.DECLINE_TTL_SECONDS):
+                        continue
+                    base = int(line.split(":")[-1])
+                    pr = prs.get(base, {} if repo in degraded else {"state": "closed"})
+                    waits[key] = dict(role=role, target=line, mode=mode, value=value,
+                                      created=created, id=ident,
+                                      held=fleet_decline.holds(record, now, labels, pr, run_status))
+    return list(waits.values())
+
+
+def filter_waits(role, projection, sliced, waits):
+    """Match slice and trigger identities together. Tier-0 retains its whole projection."""
+    held = {w["target"] for w in waits if w["role"] == role and w["held"]}
+    available = set()
+    hidden = set()
+    for kind, fields in fleet_runtime.TARGET_RECORDS.items():
+        if kind in ("stack", "verdict-replay"):
+            continue
+        for field in fields:
+            if field not in sliced:
+                continue
+            keep = []
+            for row in sliced[field]:
+                actual = kind
+                extra = None
+                if kind == "review" and row.get("verdict_replay"):
+                    actual = "verdict-replay"
+                if kind == "task" and (row.get("blocked") or row.get("has_open_blocker")):
+                    actual = "stack"
+                    extra = (row.get("stackable_blocker_pr") or {}).get("number")
+                line = fleet_decline.target(actual, row, extra)
+                if line not in held:
+                    keep.append(row)
+                    available.add(line)
+                    continue
+                projection_kind = {"feedback": "pr", "conflict": "semantic_conflict",
+                                   "plan": "needs_plan", "planreview": "plan_review",
+                                   "task": "task"}.get(kind)
+                hidden.add((row["repo"], projection_kind, row.get("number", row.get("id"))))
+            sliced[field] = keep
+    if role != "merger" and hidden:
+        projection[:] = [item for item in projection if (
+            item["repo"], item.get("kind"), item.get("pr", item.get("issue", item.get("id")))
+        ) not in hidden]
+    return available
+
+
+def wake_cleared(role, waits, available):
+    path = STATE_DIR / f"{role}.woken"
+    try:
+        seen = set(json.loads(path.read_text()))
+    except (OSError, ValueError):
+        seen = set()
+    cleared = {w["id"]: w["target"] for w in waits if w["role"] == role and not w["held"]}
+    previous = seen.copy()
+    seen.intersection_update(cleared)
+    owed = {ident for ident, line in cleared.items() if line in available} - seen
+    trigger = TRIGGERS_DIR / role
+    if owed and role == "merger":
+        try:
+            if any(line.startswith("merge:") for line in trigger.read_text().splitlines()):
+                owed.clear()
+        except FileNotFoundError:
+            pass
+    if owed:
+        trigger.touch()
+        seen.update(owed)
+    if seen != previous:
+        write_atomic(path, json.dumps(sorted(seen)))
+    return bool(owed)
+
+
 def tick_once():
     # Refresh before build_state so the token is current on every gh-calling
     # path: a leader's collect_state poll, or a follower falling back to
@@ -7087,10 +7192,19 @@ def tick_once():
     except Exception as e:
         log(f"auto-merge lane reading failed: {e}")
 
+    waits = decline_waits(state, time.time())
+    write_atomic(STATE_FILE.parent / "waits.json", json.dumps([w for w in waits if w["held"]]))
+    waits_by_role = {w["role"] for w in waits}
+    filtered = {}
     triggers_fired = []
     for role, projector in PROJECTORS.items():
         try:
             projection = projector(state)
+            if role in waits_by_role and role in SLICERS:
+                sliced = SLICERS[role](state)
+                available = filter_waits(role, projection, sliced, waits)
+                filtered[role] = sliced, projection, available
+                continue
         except Exception as e:
             log(f"projector {role} failed: {e}")
             continue
@@ -7309,7 +7423,7 @@ def tick_once():
     check_host_pin_conflicts(state)
     for role, slicer in SLICERS.items():
         try:
-            sliced = slicer(state)
+            sliced = filtered[role][0] if role in filtered else slicer(state)
         except Exception as e:
             log(f"slicer {role} failed: {e}")
             continue
@@ -7318,6 +7432,12 @@ def tick_once():
             PROJECTIONS_DIR / f"{role}.json",
             json.dumps(sliced, indent=2, sort_keys=True) + "\n",
         )
+
+        if role in filtered:
+            _, projection, available = filtered[role]
+            fired = update_role_trigger(role, projection)
+            if wake_cleared(role, waits, available) or fired:
+                triggers_fired.append(role)
 
     try:
         run_dispatch_liveness_lanes()

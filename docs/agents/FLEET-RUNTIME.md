@@ -13,8 +13,7 @@ host-local weekly pass is defined in [feedback-review-protocol.md](feedback-revi
 
 ## The dispatch target — one item per launch
 
-A dispatched target-bound role (worker, both reviewers, smoke-worker,
-merger) carries one pre-claimed item:
+A dispatched target-bound role carries one pre-claimed item:
 
 | variable | value |
 |---|---|
@@ -44,12 +43,13 @@ labels moved, a `Blocked by:` is live again, the verdict already stands):
 fleet-claim [--repo game] decline $FLEET_DISPATCH_KIND $FLEET_DISPATCH_NUMBER <basename> --reason "<why>"
 ```
 
-No marker is the default for host, tool, quota, timing, or "can't tell"
-conditions; it expires after 30 minutes. Add `--objection` only when the item
-itself is wrong for this lane as it stands; add `--delivered-by <PR>` on an
-issue kind only when that named merged PR already shipped it. Marked declines
-hold seven days. Then exit through shutdown; a claim left standing with no
-record counts as abandoned ([`FLEET.md § How a launch ends`](FLEET.md)).
+Use no marker for a temporary obstacle (30 minutes). On a MERGEABLE `merge`
+this automatically waits on the head. Use `--wait-head <sha>` for a PR
+(or a stack's base PR) that needs a push, `--wait-run <id>` for unfinished
+hosted CI on any target. These lane waits end on changed routing labels,
+a conflict for merger, a cleared condition or seven days. Use `--objection`
+for a wrong assignment or `--delivered-by <PR>` for a merged delivery.
+Exit through shutdown. A claim left without a record counts as abandoned.
 
 The completion verdict is `finished` when the target shows progress (or a
 task/stack has an open PR), `noop` when a released claim left only claim-label

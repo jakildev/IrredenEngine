@@ -91,7 +91,7 @@ printf '%s\n' "$*" >> "$CLAIM_LOG"
 exit 99
 STUB
 printf '#!/usr/bin/env bash\nexit 1\n' > "$BIN/pgrep"
-printf '#!/usr/bin/env bash\nexit 99\n' > "$BIN/gh"
+printf '#!/usr/bin/env bash\n[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] || exit 99\necho "[]"\n' > "$BIN/gh"
 chmod +x "$BIN"/*
 export BROKEN HEALTHY SEND_LOG CLAIM_LOG
 export MODE_CANCEL_LOG="$TMPROOT/mode-cancel.log"

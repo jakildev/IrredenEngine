@@ -64,6 +64,7 @@ exit 0
 TMUXEOF
 cat > "$BIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
 printf '%s\n' "$*" >> "$GH_LOG"
 [[ "$*" == "api repos/"*"/labels --method POST -f labels[]="* ]] || exit 99
 exit "${STUB_LABEL_RC:-0}"

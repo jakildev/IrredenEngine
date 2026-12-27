@@ -81,6 +81,12 @@ exit 0
 EOF
 printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_BIN/pgrep"
 chmod +x "$STUB_BIN/fleet-claim" "$STUB_BIN/tmux" "$STUB_BIN/pgrep"
+cat > "$STUB_BIN/gh" <<'WAITGH'
+#!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
+exit 99
+WAITGH
+chmod +x "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$PATH"
 
 write_slice() { printf '%s\n' "$1" > "$FLEET_STATE_DIR/projections/worker.json"; }

@@ -102,6 +102,13 @@ CLAIMEOF
 cat > "$STUB_BIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
 printf 'gh %s\n' "$*" >> "$STUB_LOG"
+case "$*" in
+    *"/issues/77/comments?per_page=100 --paginate")
+        [[ "${WAIT_THREAD:-}" != unreadable ]] || exit 0
+        echo "${WAIT_THREAD:-[]}" ;;
+    *"/comments?per_page=100 --paginate") echo '[]' ;;
+    *"/pulls/77") echo '{"labels":[],"mergeable":true,"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' ;;
+esac
 exit 0
 GHEOF
 cat > "$STUB_BIN/fleet-rebase" <<'REBASEEOF'
@@ -258,6 +265,19 @@ assert_contains "$out" "merger: dropped merge:engine:99 — no longer routable" 
 assert_contains "$out" "dispatching merger -> %1 [target=merge:engine:77]" "the next line launches"
 assert_absent "$out" "claim budget" "no gate block on the lane"
 [[ -e "$TRIGGER" ]] && bad "trigger consumed" || ok "trigger consumed"
+
+reset_state
+printf 'merge:engine:77\n' > "$TRIGGER"
+out=$(WAIT_THREAD=unreadable tick)
+assert_absent "$out" "dispatching merger" "unreadable thread blocks launch"
+assert_eq "$(cat "$TRIGGER")" "merge:engine:77" "unreadable thread keeps line"
+wait_thread=$(jq -cn --arg date "$(date -u +%FT%TZ)" '[{id:1,user:{login:"jakildev"},created_at:$date,body:"declined: merger/sonnet @mac-pool-2 [wait-head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] hold\nfleet-wait [\"merge:engine:77\",[]]"}]')
+out=$(WAIT_THREAD="$wait_thread" tick)
+assert_absent "$out" "dispatching merger" "standing wait blocks launch"
+[[ ! -e "$TRIGGER" ]] && ok "waiting line consumed" || bad "empty trigger left"
+assert_eq "$(records_targets)" "" "no dispatch record on either skip"
+[[ ! -e "$FLEET_STATE_DIR/target-dispatch-counts/merge-engine-77" ]] \
+    && ok "no charge on either skip" || bad "charged skip"
 
 echo "T7: the per-target dispatch cap parks a target that keeps being launched"
 reset_state
