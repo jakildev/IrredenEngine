@@ -1499,14 +1499,13 @@ class RecordScanTest(unittest.TestCase):
         self.assertEqual(self.enable(), 0)
         self.assertEqual(len(self.switch_entries()), 1)
 
-    def between_the_removal_and_the_final_entry(self, command):
+    def between_the_removal_and_the_final_entry(self, command, patience):
         """Run `command` once an enable has removed the switch and not yet written its final entry.
 
         The enable's first entry is 10 s slow, so the switch goes at +12 s. Returns whether
-        the command was still waiting half a second on, what it returned, and what it printed.
+        the command was still waiting `patience` seconds on, what it returned, and what it
+        printed.
         """
-        if not self.helper.HOLDS_RUNTIMES:
-            self.skipTest("the hold lock is a no-op where no runtime is stopped")
         clock = self.switch_clock()
         self.helper.atomic_json(
             self.helper.lease_path("pane") / "lease.json",
@@ -1542,7 +1541,7 @@ class RecordScanTest(unittest.TestCase):
             self.assertIs(self.helper.switch_off(), False)
             self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 102.0}])
             reading.start()
-            reading.join(0.5)
+            reading.join(patience)
             waited = reading.is_alive()
             written_out.set()
             reading.join(30)
@@ -1552,9 +1551,12 @@ class RecordScanTest(unittest.TestCase):
         return waited, returned["read"], printed.getvalue()
 
     def test_a_request_between_the_removal_and_the_final_entry_is_held_to_the_final_one(self):
+        if not self.helper.HOLDS_RUNTIMES:
+            self.skipTest("the hold lock is a no-op where no runtime is stopped")
         waited, returned, printed = self.between_the_removal_and_the_final_entry(
             ["record-create", "--pid", str(os.getpid()), "--owner-token", self.token,
-             "--owner", "pane", "--budget", "5", "--budget-period", "1000", *self.WINDOW]
+             "--owner", "pane", "--budget", "5", "--budget-period", "1000", *self.WINDOW],
+            patience=0.5,
         )
         self.assertEqual((waited, returned), (True, 0))
         admitted = self.helper.read_json(
@@ -1562,15 +1564,46 @@ class RecordScanTest(unittest.TestCase):
         )
         self.assertEqual(admitted["budget_ends_at"], 116.0)
 
-    def test_a_status_between_the_removal_and_the_final_entry_reads_the_final_one(self):
-        waited, returned, printed = self.between_the_removal_and_the_final_entry(
-            ["status", "--json", "--budget", "5", "--budget-period", "1000"]
-        )
-        self.assertTrue(waited)
+    STATUS = ["status", "--json", "--budget", "5", "--budget-period", "1000"]
+
+    def status_budget(self):
+        args, printed = self.helper.parser().parse_args(self.STATUS), io.StringIO()
+        with mock.patch.object(self.helper.sys, "stdout", printed):
+            args.func(args)
+        payload = json.loads(printed.getvalue())
+        return payload["budget_spent_seconds"], payload["budget_left_seconds"]
+
+    def test_a_status_between_the_removal_and_the_final_entry_does_not_wait_for_it(self):
+        waited, _, printed = self.between_the_removal_and_the_final_entry(self.STATUS, patience=30)
+        self.assertFalse(waited)
         payload = json.loads(printed)
         self.assertEqual(
-            (payload["budget_spent_seconds"], payload["budget_left_seconds"]), (1.0, 4.0)
+            (payload["budget_spent_seconds"], payload["budget_left_seconds"]), (11.0, 0.0)
         )
+        self.assertEqual(self.status_budget(), (1.0, 4.0))
+
+    def test_a_status_reads_its_budget_where_the_lock_cannot_be_opened(self):
+        self.switch_clock()
+        self.assertEqual(self.enable(), 0)
+        unwritable = PermissionError(13, "Permission denied")
+        with mock.patch.object(self.helper, "hold_lock", side_effect=unwritable):
+            self.assertEqual(self.status_budget(), (1.0, 4.0))
+
+    def test_a_read_outside_the_lock_that_meets_an_enable_sees_the_switch_or_its_entry(self):
+        clock = self.switch_clock()
+        clock[0] = 112.0
+        entries, reads = self.helper.ledger_entries, []
+
+        def enabled_after_the_read():
+            found = entries()
+            reads.append(found)
+            if len(reads) == 1:
+                self.assertEqual(self.enable(), 0)
+            return found
+
+        with mock.patch.object(self.helper, "ledger_entries", enabled_after_the_read):
+            self.assertEqual(self.spent(112.0), 1.0)
+        self.assertIs(self.helper.switch_off(), False)
 
     def test_a_budget_is_read_inside_the_lock_an_enable_holds(self):
         held = []

@@ -667,8 +667,9 @@ def lease_path(tag: str) -> Path:
 def hold_lock() -> Iterator[None]:
     """Serialize a window's entry to its hold with every stop and continue of a runtime.
 
-    `cmd_enable` and `budget_spans` take it as well, so a budget is read
-    before the switch goes or after its open time is final.
+    `cmd_enable` and `budget_spans` take it as well, so the budget a request
+    is admitted by is read before the switch goes or after its open time is
+    final.
 
     The kernel drops the lock with its process, so a killed helper leaves none.
     It is not re-entrant: `lease_rows` takes it, to dispose of a lease and to
@@ -989,12 +990,16 @@ def ledger_entries() -> dict[Path, dict]:
 def closed_spans(period: float, stamp: float) -> list[tuple[float, float]]:
     """When guarded windows kept the gate closed in the trailing period, merged.
 
+    The switch is read before the entries: `cmd_enable` writes its entry before
+    it removes the switch, so a read outside the hold lock sees one of the two.
+
     Entries are read before records: a record writes its entry after itself and
     its end before it goes, so an entry that is still open on a second read
     after its record is gone was left by a helper that keeps no ledger. It ends
     now. Entries that ended before the period are removed.
     """
     floor = stamp - period
+    disabled = disabled_row()
     entries = ledger_entries()
     rows = {Path(row["path"]).name: row for row in record_rows()}
     spans = [span for row in rows.values() for span in gate_intervals(row, stamp)]
@@ -1017,7 +1022,6 @@ def closed_spans(period: float, stamp: float) -> list[tuple[float, float]]:
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
-    disabled = disabled_row()
     if disabled:
         holes.append((float(disabled["at"]), math.inf))
     closed = subtract_spans(merge_spans(spans), holes)
@@ -1029,7 +1033,7 @@ def spent_seconds(spans: list[tuple[float, float]]) -> float:
 
 
 def budget_spans(period: float) -> tuple[float, list[tuple[float, float]]]:
-    """The time now, and `closed_spans` for the period up to it.
+    """The time now, and `closed_spans` for the period up to it, for a caller that decides by them.
 
     Read inside the hold lock: `cmd_enable` writes the switch's open time
     twice, around the removal, and a read between the two would count the open
@@ -1757,7 +1761,9 @@ def cmd_status(args: argparse.Namespace) -> int:
         budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
         spent = left = None
         if budget is not None and period is not None:
-            spent = spent_seconds(budget_spans(period)[1])
+            # Outside the hold lock, which is opened for writing: a status
+            # read needs no write access to the lock root.
+            spent = spent_seconds(closed_spans(period, now()))
             left = max(0.0, budget - spent)
         payload.update(
             budget_seconds=budget,
