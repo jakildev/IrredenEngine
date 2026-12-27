@@ -79,6 +79,11 @@
       "Bash(./scripts/fleet/fleet-automerge:*)",
       "Bash(python3 scripts/fleet/fleet-automerge:*)",
       "Bash(python3 ./scripts/fleet/fleet-automerge:*)",
+      "Bash(fleet-master-red:*)",
+      "Bash(scripts/fleet/fleet-master-red:*)",
+      "Bash(./scripts/fleet/fleet-master-red:*)",
+      "Bash(python3 scripts/fleet/fleet-master-red:*)",
+      "Bash(python3 ./scripts/fleet/fleet-master-red:*)",
 
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
