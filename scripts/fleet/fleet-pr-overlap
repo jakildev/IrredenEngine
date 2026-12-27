@@ -733,11 +733,14 @@ def base_conflict_paths(head_merge, reference_oid, other_oid, conflicts):
     return {path for path in conflicts if is_base_conflict(path, head_merge, reference_merge)}
 
 
-def conflict_detail(path, ours, theirs, merge):
+def conflict_detail(path, ours, theirs, merge, head_oid, other_oid):
     if path in ours or path in theirs:
-        def action(moves):
-            return f"moved to {moves[path]}" if path in moves else "edited"
-        return f" (HEAD {action(ours)}, PR {action(theirs)})"
+        def action(moves, commit):
+            if path in moves:
+                return f"moved to {moves[path]}"
+            return "deleted" if blob_oid_at(commit, path) is None else "edited"
+
+        return f" (HEAD {action(ours, head_oid)}, PR {action(theirs, other_oid)})"
     if merge is None:
         return ""
     tree, record = merge
@@ -892,7 +895,7 @@ def trial_rows(reading, head_oid):
                 refs = ", ".join(f"#{issue}" for issue in sorted(reading.master_red))
                 rows.append((number, path, "sequenced", f" ({MASTER_RED_LABEL}: {refs})"))
             elif hits:
-                suffix = conflict_detail(path, reading.moves, theirs, detail)
+                suffix = conflict_detail(path, reading.moves, theirs, detail, head_oid, other)
                 rows.append((number, path, "conflicts", suffix))
             else:
                 rows.append((number, path, "clean", ""))

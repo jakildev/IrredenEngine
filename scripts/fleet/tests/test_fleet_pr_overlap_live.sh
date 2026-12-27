@@ -131,15 +131,19 @@ branch_from emptied master
 awk 'NR != 5' "$WORK/src/y.txt" > "$WORK/temp"
 mv "$WORK/temp" "$WORK/src/y.txt"
 commit_all emptied
-for shape in delete reverse-delete move reverse-move emptied ordinary; do
+deleted_row=$(pr_row 15 deleted master false - src/y.txt)
+moved_row=$(pr_row 16 moved master false - src/new.txt | sed 's/"path":/"changeType":"RENAMED","path":/')
+for shape in delete reverse-delete move reverse-move move-delete delete-move emptied ordinary; do
     branch=ours
     row=$shared
+    number=12
     case "$shape" in
         delete) branch=deleted; detail='HEAD deleted, PR edited' ;;
-        reverse-delete) row=$(pr_row 15 deleted master false - src/y.txt); detail='HEAD edited, PR deleted' ;;
+        reverse-delete) row=$deleted_row; number=15; detail='HEAD edited, PR deleted' ;;
         move) branch=moved; detail='HEAD moved to src/new.txt, PR edited' ;;
-        reverse-move) row=$(pr_row 16 moved master false - src/new.txt | sed 's/"path":/"changeType":"RENAMED","path":/')
-                      detail='HEAD edited, PR moved to src/new.txt' ;;
+        reverse-move) row=$moved_row; number=16; detail='HEAD edited, PR moved to src/new.txt' ;;
+        move-delete) branch=moved; row=$deleted_row; number=15; detail='HEAD moved to src/new.txt, PR deleted' ;;
+        delete-move) branch=deleted; row=$moved_row; number=16; detail='HEAD deleted, PR moved to src/new.txt' ;;
         emptied) branch=emptied; detail="HEAD deleted block, PR edited 'theirs'" ;;
         ordinary) detail="" ;;
     esac
@@ -148,7 +152,7 @@ for shape in delete reverse-delete move reverse-move emptied ordinary; do
     run_tool --pr-json "$TMP/rows"
     assert_rc 3 "$shape blocks"
     assert_eq "$(row_count)" 1 "$shape has one row"
-    assert_eq "$(printf '%s\n' "$OUT" | head -1 | cut -d' ' -f2-)" "src/y.txt conflicts${detail:+ ($detail)}" "$shape names both sides"
+    assert_eq "$(printf '%s\n' "$OUT" | head -1)" "#$number src/y.txt conflicts${detail:+ ($detail)}" "$shape names both sides"
 done
 
 summarize
