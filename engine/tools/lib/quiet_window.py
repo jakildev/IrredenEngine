@@ -667,10 +667,13 @@ def lease_path(tag: str) -> Path:
 def hold_lock() -> Iterator[None]:
     """Serialize a window's entry to its hold with every stop and continue of a runtime.
 
+    `cmd_enable` and `budget_spans` take it as well, so a budget is read
+    before the switch goes or after its open time is final.
+
     The kernel drops the lock with its process, so a killed helper leaves none.
     It is not re-entrant: `lease_rows` takes it, to dispose of a lease and to
-    undo a stop, so no caller that holds it may sweep leases. Where no runtime
-    is ever stopped there is nothing to serialize.
+    undo a stop, so no caller that holds it may sweep leases or read a budget.
+    Where no runtime is ever stopped it is a no-op.
     """
     if not HOLDS_RUNTIMES:
         yield
@@ -1023,6 +1026,18 @@ def closed_spans(period: float, stamp: float) -> list[tuple[float, float]]:
 
 def spent_seconds(spans: list[tuple[float, float]]) -> float:
     return sum(end - start for start, end in spans)
+
+
+def budget_spans(period: float) -> tuple[float, list[tuple[float, float]]]:
+    """The time now, and `closed_spans` for the period up to it.
+
+    Read inside the hold lock: `cmd_enable` writes the switch's open time
+    twice, around the removal, and a read between the two would count the open
+    time only up to the first. Where the lock is a no-op that read can happen.
+    """
+    with hold_lock():
+        stamp = now()
+        return stamp, closed_spans(period, stamp)
 
 
 def frees_in(
@@ -1742,7 +1757,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
         spent = left = None
         if budget is not None and period is not None:
-            spent = spent_seconds(closed_spans(period, now()))
+            spent = spent_seconds(budget_spans(period)[1])
             left = max(0.0, budget - spent)
         payload.update(
             budget_seconds=budget,
@@ -1814,7 +1829,8 @@ def cmd_enable(_: argparse.Namespace) -> int:
             # removal, so that an enable cut short between the two leaves the
             # time up to here credited; left behind by a removal that fails, it
             # adds nothing while the switch is off. And after it, with the moment
-            # the switch went.
+            # the switch went. `budget_spans` reads inside this lock, so no
+            # budget is counted between the two.
             disabled = disabled_row()
             entry = None
             if disabled and (ledger_entries() or rows):
@@ -1854,8 +1870,7 @@ def cmd_record_create(args: argparse.Namespace) -> int:
             )
             return 2
         if args.owner and any(row["tag"] == args.owner for row in lease_rows()):
-            stamp = now()
-            spans = closed_spans(period, stamp)
+            stamp, spans = budget_spans(period)
             left = budget - spent_seconds(spans)
             if left <= 0:
                 print_budget_refusal(spans, budget, period, stamp)
@@ -1914,10 +1929,9 @@ def budget_ended(record: dict) -> bool:
 
 
 def refuse_ended_budget(record: dict) -> int:
-    period, stamp = float(record["budget_period_seconds"]), now()
-    print_budget_refusal(
-        closed_spans(period, stamp), float(record["budget_seconds"]), period, stamp
-    )
+    period = float(record["budget_period_seconds"])
+    stamp, spans = budget_spans(period)
+    print_budget_refusal(spans, float(record["budget_seconds"]), period, stamp)
     return 75
 
 

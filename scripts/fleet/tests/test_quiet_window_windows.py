@@ -13,6 +13,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import platform
 import subprocess
@@ -1497,6 +1498,107 @@ class RecordScanTest(unittest.TestCase):
         self.assertEqual(self.switch_entries(), [])
         self.assertEqual(self.enable(), 0)
         self.assertEqual(len(self.switch_entries()), 1)
+
+    def between_the_removal_and_the_final_entry(self, command):
+        """Run `command` once an enable has removed the switch and not yet written its final entry.
+
+        The enable's first entry is 10 s slow, so the switch goes at +12 s. Returns whether
+        the command was still waiting half a second on, what it returned, and what it printed.
+        """
+        if not self.helper.HOLDS_RUNTIMES:
+            self.skipTest("the hold lock is a no-op where no runtime is stopped")
+        clock = self.switch_clock()
+        self.helper.atomic_json(
+            self.helper.lease_path("pane") / "lease.json",
+            {"id": "one", "tag": "pane", "holder_pid": os.getpid(), "owner_token": self.token},
+        )
+        write, written = self.helper.atomic_json, []
+        removed, written_out = threading.Event(), threading.Event()
+
+        def paced(path, value):
+            if path.name.startswith("switch-"):
+                written.append(value)
+                if len(written) == 1:
+                    clock[0] += 10
+                else:
+                    removed.set()
+                    written_out.wait(30)
+            return write(path, value)
+
+        returned = {}
+        args = self.helper.parser().parse_args(command)
+        enabling = threading.Thread(
+            target=lambda: returned.update(enable=self.helper.cmd_enable(None))
+        )
+        reading = threading.Thread(target=lambda: returned.update(read=args.func(args)))
+        printed = io.StringIO()
+        with (
+            mock.patch.object(self.helper, "atomic_json", paced),
+            mock.patch.object(self.helper.sys, "stdout", printed),
+            mock.patch.object(self.helper.sys, "stderr", io.StringIO()),
+        ):
+            enabling.start()
+            self.assertTrue(removed.wait(30))
+            self.assertIs(self.helper.switch_off(), False)
+            self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 102.0}])
+            reading.start()
+            reading.join(0.5)
+            waited = reading.is_alive()
+            written_out.set()
+            reading.join(30)
+            enabling.join(30)
+        self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 112.0}])
+        self.assertEqual(returned["enable"], 0)
+        return waited, returned["read"], printed.getvalue()
+
+    def test_a_request_between_the_removal_and_the_final_entry_is_held_to_the_final_one(self):
+        waited, returned, printed = self.between_the_removal_and_the_final_entry(
+            ["record-create", "--pid", str(os.getpid()), "--owner-token", self.token,
+             "--owner", "pane", "--budget", "5", "--budget-period", "1000", *self.WINDOW]
+        )
+        self.assertEqual((waited, returned), (True, 0))
+        admitted = self.helper.read_json(
+            self.helper.RECORDS / printed.strip() / "record.json"
+        )
+        self.assertEqual(admitted["budget_ends_at"], 116.0)
+
+    def test_a_status_between_the_removal_and_the_final_entry_reads_the_final_one(self):
+        waited, returned, printed = self.between_the_removal_and_the_final_entry(
+            ["status", "--json", "--budget", "5", "--budget-period", "1000"]
+        )
+        self.assertTrue(waited)
+        payload = json.loads(printed)
+        self.assertEqual(
+            (payload["budget_spent_seconds"], payload["budget_left_seconds"]), (1.0, 4.0)
+        )
+
+    def test_a_budget_is_read_inside_the_lock_an_enable_holds(self):
+        held = []
+
+        @contextlib.contextmanager
+        def lock():
+            held.append(True)
+            yield
+            held.pop()
+
+        spans = self.helper.closed_spans
+        seen = []
+
+        def read(period, stamp):
+            seen.append(bool(held))
+            return spans(period, stamp)
+
+        record = self.open_record()
+        self.hold(record)
+        row = {"budget_period_seconds": 1000, "budget_seconds": 5}
+        with (
+            mock.patch.object(self.helper, "hold_lock", lock),
+            mock.patch.object(self.helper, "closed_spans", read),
+            mock.patch.object(self.helper.sys, "stderr", io.StringIO()),
+        ):
+            self.helper.budget_spans(1000.0)
+            self.assertEqual(self.helper.refuse_ended_budget(row), 75)
+        self.assertEqual(seen, [True, True])
 
     def hold(self, record):
         stamp = self.helper.now()
