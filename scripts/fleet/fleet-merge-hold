@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# fleet-merge-hold — keep an approved pull request from merging until one named
+# thing has happened. The hold stops the merge alone: review, amend, conflict
+# and rebase work go on, and the auto-merge lane merges the pull request once
+# the hold is off and every other gate passes. Nobody merges it by hand.
+#
+# Usage:
+#   fleet-merge-hold set <PR> --reason <why> <condition> [--adopt] [--repo R]
+#       <condition> is exactly one of:
+#         --after-merge <PR>     that pull request has merged
+#         --after-close <issue>  that issue has closed
+#         --reading <what>       that reading is posted on this pull request
+#         --owner-step <what>    the owner has done this
+#   fleet-merge-hold reading <PR> --evidence <comment> --head <sha> [--repo R]
+#   fleet-merge-hold release <PR> [--owner-done | --withdraw] [--repo R]
+#   fleet-merge-hold show <PR> [--repo R]
+#
+# `fleet-claim reconcile` R17 lifts the first three kinds by itself. An owner
+# step is released with --owner-done, outside a dispatched session. A reviewer
+# sets the hold before it publishes the approval, while it still holds the
+# review claim, so the merge lane never sees the approval without the hold.
+#
+# Exit status: 0 done or already so, 1 refused or not confirmed, 2 usage.
+#
+# Source of truth: scripts/fleet/fleet-merge-hold in the engine repo; the record
+# format and rules are in fleet_merge_hold.py beside it.
+# Installed to ~/bin/fleet-merge-hold by scripts/fleet/install.sh.
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_merge_hold  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(fleet_merge_hold.main())

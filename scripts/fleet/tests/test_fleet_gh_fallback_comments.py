@@ -37,7 +37,7 @@ class Comments(unittest.TestCase):
             self.assertEqual(args[3:], ["--paginate"])
             data = reads.pop(0)
             return subprocess.CompletedProcess(args, int(data is None), json.dumps(data), "")
-        with patch.object(gh, "argv", lambda args, *a: ["stub", *args]), \
+        with patch.object(gh, "argv", lambda args, *a, **k: ["stub", *args]), \
                 patch.object(subprocess, "run", stub), patch.object(fallback.time, "sleep"):
             if rest:
                 self.assertEqual(fallback.translate(ARGS), (URL + "\n").encode())

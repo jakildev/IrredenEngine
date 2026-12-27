@@ -4956,7 +4956,9 @@ cmd_check_stale() {
 # marks a fleet PR ready when it is a GitHub draft without a WIP label, and
 # escalates like R2 when the repair keeps failing; R16 reports, and never acts
 # on, an open issue a merged PR names with `Refs` and a queued master-red
-# incident whose workflow is green again. The periodic scout spawn
+# incident whose workflow is green again; R17 lifts a fleet:merge-hold whose
+# named condition is met, and flags one with no valid record or a condition that
+# can no longer be met. The periodic scout spawn
 # lives in fleet-state-scout.
 
 # reconcile_fs_claims_json
@@ -5026,8 +5028,9 @@ cmd_reconcile() {
     # Usage: fleet-claim reconcile [--apply] [--repo <owner/repo>] ...
     # Report-only by default (detect + report, mutate nothing). With --apply,
     # perform only the host-local, TTL/corroboration-gated auto-fixes
-    # (R1/R3/R4/R5/R7-R10, R14, R15), R12's live-confirmed handoff and R13's
-    # live-confirmed close; R2, R6, R11 and R16 stay report-only.
+    # (R1/R3/R4/R5/R7-R10, R14, R15), R12's live-confirmed handoff, R13's
+    # live-confirmed close and R17's live-confirmed lift; R2, R6, R11 and R16
+    # stay report-only.
     local do_apply=0
     local -a repos=()
     while [[ $# -gt 0 ]]; do
@@ -5921,6 +5924,35 @@ if incidents and checks_red.master_watch_fresh(state_dir, now=now):
                 "green on master, not closed by a PR; check which merge fixed it",
                 "report-only (R16)", escalate=False)
 
+# ---- R17: a merge hold whose condition is met, or can never be ----
+# The record, its trust rule and the live reads are fleet_merge_hold.py's. A
+# hold that still waits is expected state and draws no finding. A hold nothing
+# can lift (no record, records that disagree, a condition that cannot be met)
+# is flag-only and accrues to the drift tracker.
+import fleet_merge_hold as merge_hold
+for repo in repos:
+    for pr in repo_data[repo]["prs"]:
+        if merge_hold.LABEL not in labelset(pr):
+            continue
+        n = pr.get("number")
+        try:
+            hold, state, why = merge_hold.assess(repo, n)
+        except merge_hold.Unreadable as exc:
+            print("fleet-claim reconcile: R17 left the merge hold on %s PR#%s: %s"
+                  % (repo, n, exc), file=sys.stderr)
+            continue
+        if hold is None or state == merge_hold.WAITING:
+            continue
+        if state == merge_hold.MET:
+            add("R17", repo, n, "pr", ["label", "pr"],
+                "merge hold met: %s; remove %s" % (why, merge_hold.LABEL),
+                "record bound to the label's current application, condition read live",
+                apply={"type": "lift_merge_hold", "repo": repo, "pr": n,
+                       "event": hold.event})
+        else:
+            add("R17", repo, n, "pr", ["label", "pr"],
+                "merge hold cannot lift itself: %s" % why, "flag-only (R17)")
+
 for f in findings:
     print(json.dumps(f))
 PYEOF
@@ -6166,6 +6198,14 @@ PYEOF
                     if [[ -n "$m_outcome" ]]; then
                         printf 'R15:%s:pr:%s %s\n' "$m_repo" "$m_pr" "$m_outcome" >> "$work/repair-outcomes"
                     fi
+                    ;;
+                lift_merge_hold)
+                    # R17: the module reads the hold and its condition again
+                    # before its one removal, and prints what it did.
+                    local l_line
+                    l_line=$(printf '%s' "$line" | python3 "$FLEET_LIB_DIR/fleet_merge_hold.py" lift 2>&1 \
+                        | tr -d '\r') || true
+                    echo "  reconcile --apply: $l_line"
                     ;;
                 # heal_design_unblock (R7) is deliberately NOT applied here — it
                 # is persistence-gated, handled by reconcile_heal_design_unblock
@@ -8268,7 +8308,14 @@ commands:
                                         its age in days, and a queued
                                         fleet:master-red issue no standing
                                         alert names while this host's
-                                        master-CI watch is fresh.
+                                        master-CI watch is fresh;
+                                  R17   fleet:merge-hold whose recorded
+                                        condition is met (PR merged, issue
+                                        closed, reading posted) → remove the
+                                        label after a second live read. No
+                                        valid record, or a condition that can
+                                        no longer be met: flag-only. Never
+                                        lifts an owner step.
                                 R2 (orphaned WIP/feedback PR with no claim,
                                 read as R7 reads it for a WIP PR, naming any
                                 host pin that keeps it off this host;

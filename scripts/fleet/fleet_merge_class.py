@@ -52,6 +52,9 @@ REVERT_TITLE_PREFIX = 'Revert "'
 REQUIRED_LABEL = "fleet:approved"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 MASTER_RED_LABEL = "fleet:master-red"
+# The merge-only hold (fleet_merge_hold.py). It belongs in the lane's own group
+# below and in no other skip set, so review, amend and rebase work go on.
+MERGE_HOLD_LABEL = "fleet:merge-hold"
 SMOKE_DEBT_POLICIES = ("merge", "wait")
 MASTER_RED_POLICIES = ("through", "hold")
 # The one workflow whose failures are itemized by suite and can be read again
@@ -125,6 +128,7 @@ BLOCKING_EXACT = frozenset({
     "fleet:has-nits", "fleet:needs-opus-recheck", "fleet:changes-made",
     "fleet:awaiting-upstream-review", "fleet:human-amending", "fleet:stalled",
     "fleet:merger-cooldown", "fleet:sweep-cooldown", "fleet:auto-merged",
+    MERGE_HOLD_LABEL,
 })
 # Prefixes that refuse a grant: every human-owned label (human:hold included),
 # every design state, and every live claim lane.

@@ -59,12 +59,14 @@ EXEMPT = {
     ("fleet-transition", "<module>"): (1, "label-only edit sends no text"),
     ("fleet-triage-sweep", "<module>"): (8, "tool-generated engine triage state"),
     ("fleet-up", "file_stuck_task_issue"): (1, "tool-generated engine task state"),
+    ("fleet_label_guard.py", "refusal"): (1, "the refusal names a command and runs none"),
     ("fleet-ratchet-tighten", "main"): (1, "fixed repository-owned tightening PR body"),
 }
 
 PROTECTED = {
     ("fleet_close_delivered.py", "apply"): 1,
     ("fleet_master_ci.py", "_comment"): 1,
+    ("fleet_merge_hold.py", "_post"): 1,
     ("fleet-claim", "cmd_decline"): 1,
     ("fleet-claim", "reconcile_escalate_drift"): 2,
     ("fleet-issue", "cmd_set_field"): 2,

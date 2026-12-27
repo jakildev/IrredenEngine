@@ -4538,5 +4538,119 @@ class Rollbacks(AutomergeCase):
         self.assertEqual(self.gh_calls("pr list"), [])
 
 
+class MergeHold(AutomergeCase):
+    """The merge-only hold, set and lifted by its own tool. The label is spelled
+    out: it is what GitHub, the scout and the docs share."""
+
+    LABEL = "fleet:merge-hold"
+    CONDITIONS = {
+        "merge": ("--after-merge", "#20"), "close": ("--after-close", "#30"),
+        "reading": ("--reading", "a frame time"), "owner": ("--owner-step", "apply the label")}
+
+    def hold_tool(self, *args, change=None):
+        """`fleet-merge-hold <args>` over its own GitHub, whose label state the
+        lane's then shows. `change` edits that GitHub first."""
+        import fleet_merge_hold
+        import lib_merge_hold_gh as gh
+        env = {**self.env, **gh.environment(self.dir), "FLEET_MERGE_HOLD_POLL_SECS": "0"}
+        env.pop("FLEET_DISPATCH_ID", None)
+        key = f"{SLUG}#10"
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(fleet_github, "run", gh.run):
+            if not Path(env["HOLD_GH_STATE"]).exists():
+                gh.save(gh.new_state(**{key: gh.item(head=HEAD_A), f"{SLUG}#20": gh.item(),
+                                        f"{SLUG}#30": gh.item(pull=False)}))
+            if change:
+                held = gh.load()
+                change(gh, held)
+                gh.save(held)
+            before = len(gh.writes())
+            status, _, err = gh.tool(fleet_merge_hold, *args)
+            held = self.LABEL in gh.load()["items"][key]["labels"]
+            wrote = len(gh.writes()) - before
+        self.set_label(held)
+        return status, err, wrote
+
+    def set_label(self, held):
+        state = self.state()
+        labels = state["pulls"]["10"]["labels"]
+        labels[:] = [name for name in labels if name != self.LABEL] + [self.LABEL] * held
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+    def lane_pass(self):
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.state().get("merges", 0), result.stderr
+
+    def release(self, kind):
+        def meet(gh, state):
+            state["items"][f"{SLUG}#20"].update(state="closed", merged_at=gh.STAMP)
+            state["items"][f"{SLUG}#30"]["state"] = "closed"
+            if kind == "reading":
+                gh.comment(state, f"{SLUG}#10", "Frame time: 4 ms.")
+        if kind == "reading":
+            status, err, _ = self.hold_tool("reading", "10", "--evidence", "103",
+                                            "--head", HEAD_A, change=meet)
+            self.assertEqual(status, 0, err)
+            meet = None
+        done = ("--owner-done",) if kind == "owner" else ()
+        status, err, _ = self.hold_tool("release", "10", *done, change=meet)
+        self.assertEqual(status, 0, err)
+
+    def test_a_merge_hold_of_each_kind_makes_no_merge_call_then_merges_once(self):
+        for kind, condition in self.CONDITIONS.items():
+            with self.subTest(kind=kind):
+                self.tearDown()
+                self.setUp()
+                status, err, _ = self.hold_tool("set", "10", "--reason", "it goes second",
+                                                *condition)
+                self.assertEqual(status, 0, err)
+                self.assert_refused(f"blocked by label {self.LABEL}")
+                self.assertEqual(self.gh_calls(ASYNC_PUT), [])
+                self.release(kind)
+                self.assertEqual(self.lane_pass()[0], 1)
+                self.assertEqual(self.lane_pass()[0], 1)
+
+    def test_a_merge_hold_without_one_condition_is_refused_with_no_writes(self):
+        why = ("--reason", "it goes second")
+        for args in (why, (*why, "--owner-step", " "), ("--owner-step", "apply the label"),
+                     (*why, *self.CONDITIONS["merge"], *self.CONDITIONS["close"])):
+            with self.subTest(args=args):
+                status, err, wrote = self.hold_tool("set", "10", *args)
+                self.assertNotEqual(status, 0)
+                self.assertEqual(wrote, 0, err)
+        self.assertEqual(self.lane_pass()[0], 1)
+
+    def test_a_merge_hold_added_during_the_trial_refuses_the_merge(self):
+        trial_gate = lane.trial_gate
+
+        def hold_after_the_trial(*args, **kwargs):
+            result = trial_gate(*args, **kwargs)
+            if kwargs.get("take"):
+                self.set_label(True)
+            return result
+
+        with mock.patch.object(lane, "trial_gate", hold_after_the_trial):
+            merges, err = self.lane_pass()
+        self.assertEqual(merges, 0)
+        self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+        self.assertIn(f"blocked by label {self.LABEL}", err)
+        self.set_label(False)
+        self.assertEqual(self.lane_pass()[0], 1)
+
+    def test_a_released_merge_hold_leaves_every_other_gate(self):
+        for labels, says in ((["fleet:approved", "human:hold"], "blocked by label human:hold"),
+                             (["fleet:approved", "fleet:needs-fix"], "blocked by label")):
+            with self.subTest(labels=labels):
+                self.tearDown()
+                self.setUp()
+                self.set_state({"10": eligible_pr(10, HEAD_A, labels=[*labels, self.LABEL])})
+                self.lane_pass()
+                self.set_label(False)
+                merges, err = self.lane_pass()
+                self.assertEqual(merges, 0)
+                self.assertIn(says, err)
+
+
 if __name__ == "__main__":
     unittest.main()

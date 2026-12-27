@@ -2812,6 +2812,67 @@ assert_eq "$filed_count" "1" "a filed issue is shown once"
 run_decisions --repo=engine > /dev/null
 assert_absent "$(cat "$TMP/out.txt")" "https://example.test/issues/903" "a filed issue is omitted after its first digest"
 
+# --- merge holds (fleet:merge-hold) -----------------------------------------
+# Every PR here is approved and green, so without its hold each would be in a
+# merge queue: the human's with the lane off, the lane's with it on.
+python3 - "$TMP/api-default" "$TMP/hold-prs.json" << 'PYEOF'
+import datetime
+import json
+import sys
+from pathlib import Path
+
+api, prs = Path(sys.argv[1]), []
+slug, label = "jakildev/IrredenEngine", "fleet:merge-hold"
+since = (datetime.datetime.now(datetime.timezone.utc)
+         - datetime.timedelta(days=3, hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+records = {
+    601: {"kind": "owner", "what": "apply human:baseline-raise"},
+    602: {"kind": "merge", "repo": slug, "number": 610},
+    603: {"kind": "reading", "what": "a frame time"},
+    604: None,
+    605: {"kind": "close", "repo": "o/other", "number": 611},
+    606: "unreadable",
+    607: "no hold",
+}
+for number, record in records.items():
+    labels = ["fleet:approved"] + [label] * (record != "no hold")
+    prs.append({"number": number, "title": f"fleet: held {number}", "url": "u",
+                "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
+                "author": {"login": "jakildev"}, "isCrossRepository": False,
+                "labels": [{"name": name} for name in labels]})
+    (api / f"repos_jakildev_IrredenEngine_pulls_{number}").write_text('{"changed_files": 1}')
+    (api / f"repos_jakildev_IrredenEngine_pulls_{number}_files_per_page_100").write_text(
+        '[{"filename": "engine/fixture.cpp"}]')
+    if isinstance(record, str):
+        continue
+    comments = [] if record is None else [{
+        "id": 1, "user": {"login": "jakildev", "type": "User"},
+        "body": "<!-- fleet-merge-hold %s -->" % json.dumps(
+            {"v": 1, "event": number, "reason": "the baseline moves first", **record})}]
+    stem = f"repos_jakildev_IrredenEngine_issues_{number}"
+    (api / f"{stem}_events_per_page_100").write_text(json.dumps([
+        {"id": number, "event": "labeled", "label": {"name": label}, "created_at": since}]))
+    (api / f"{stem}_comments_per_page_100").write_text(json.dumps(comments))
+Path(sys.argv[2]).write_text(json.dumps(prs))
+PYEOF
+for classes in "" all; do
+    if [[ -n "$classes" ]]; then printf 'FLEET_AUTOMERGE_CLASSES=%s\n' "$classes" > "$LANE_CONF"; else rm -f "$LANE_CONF"; fi
+    out=$(LANE_PRS="$TMP/hold-prs.json" run_lane)
+    decisions=$(section_of "$out" "## Decisions")
+    assert_contains "$decisions" "engine PR #601  fleet: held 601  [merge hold waits for the owner: apply human:baseline-raise; reason: the baseline moves first; 3d old; when done: fleet-merge-hold release 601 --repo engine --owner-done]" "lane '$classes': an owner-step hold is a decision with its step, reason and age"
+    for number in 602 603 604 605 606; do
+        assert_absent "$decisions" "#$number" "lane '$classes': hold $number asks the owner for nothing"
+    done
+    queues=$(printf '%s\n' "$out" | awk '/^## /{p = index($0, "## Merge queue") == 1} p')
+    assert_contains "$queues" "engine PR #607" "lane '$classes': the PR with no hold is in a merge queue"
+    for number in 601 602 603 604 605 606; do
+        assert_absent "$queues" "#$number" "lane '$classes': held PR $number is in no merge queue"
+    done
+    assert_eq "$(grep -c "merge holds (" "$TMP/out.txt")" "1" "lane '$classes': the other holds are on one status line"
+    assert_contains "$(section_of "$out" "## Status")" "merge holds (5): engine PR #602 waits for #610 to merge; engine PR #603 waits for a posted reading: a frame time; engine PR #604 names no valid condition (bare); engine PR #605 waits for o/other#611 to close; engine PR #606 is unreadable (" "lane '$classes': the status line names each PR and what it waits for"
+done
+rm -f "$LANE_CONF"
+
 assert_eq "$(cat "$TMP/codex-calls" 2>/dev/null)" "" "no digest outside the model-decision block started codex"
 
 summarize "fleet-decisions tests"

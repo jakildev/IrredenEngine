@@ -132,6 +132,7 @@ LABELS=(
     "fleet:merger-cooldown|bfdadc|Merger touched this PR; skip until next iteration"
     "fleet:checks-red|e99695|Reconcile R12 sent this red head to fleet:needs-fix (first) or fleet:needs-human (a later head)"
     "fleet:auto-merged|0e8a16|Tier-0 fleet-automerge squash-merged this PR (class in its audit comment); permanent audit trail"
+    "fleet:merge-hold|bfdadc|Merge waits for one named thing (fleet-merge-hold); review and fixes go on; reconcile lifts it"
     "fleet:sweep-cooldown|bfdadc|cleanup --gh swept a claim it could not vouch was dead; dispatcher defers the PR ~30 min"
     "fleet:design-blocked|fbca04|Worker escalated for architectural input mid-task; architect should respond"
     "fleet:design-unblocked|c5def5|Architect responded; worker resumes per the architect comment + plan corrections"

@@ -177,6 +177,12 @@
       "description": "Merger touched this PR; skip until next iteration"
     },
     {
+      "name": "fleet:merge-hold",
+      "scope": "pr",
+      "color": "bfdadc",
+      "description": "The merge waits for one named thing: a pull request to merge, an issue to close, a reading to be posted, or an owner step. Set by any fleet session through fleet-merge-hold, which posts the reason and the condition in a comment bound to this application of the label, so no fleet-transition edge adds or removes it. Only the auto-merge lane's label predicate reads it: review, amend, conflict and rebase work go on. fleet-claim reconcile R17 removes it when GitHub shows the condition met, and flags a label with no valid record; an owner step is released by the owner with fleet-merge-hold release --owner-done"
+    },
+    {
       "name": "fleet:sweep-cooldown",
       "scope": "pr",
       "color": "bfdadc",

@@ -12,7 +12,9 @@
 # no recursion when the shim dir is first on PATH (direct, symlink-installed,
 # and trailing-slash spellings); argv/PATH/exit code pass-through; the
 # accounting launcher ahead of the shim on PATH is never taken for the real gh
-# (exported and sibling spellings).
+# (exported and sibling spellings); a dispatched session of either runtime
+# neither sets nor removes human:hold, through the shim, the Python launcher or
+# the REST fallback, while the owner's shell and other labels are untouched.
 
 set -euo pipefail
 
@@ -45,6 +47,7 @@ echo x >> "$GH_REAL_CALLS"
 echo "token=${GH_TOKEN-<unset>}"
 echo "argv=$*"
 echo "path=$PATH"
+if [[ -n "${GH_REAL_STDIN:-}" ]]; then echo "stdin=$(cat)"; fi
 exit "${GH_REAL_RC:-0}"
 SH
 chmod +x "$STUBS/fleet-gh-token" "$REAL/gh"
@@ -185,5 +188,132 @@ if [[ -f "$REPO_LAUNCHER_DIR/gh" && -n "$BOUND_PYTHON" ]]; then
 else
     bad "gh-accounting-bin/gh or python3 is missing; the sibling arm is unexercised"
 fi
+
+echo "T10: a dispatched session does not write the owner's human:hold label"
+# Every call goes through three launchers: the shim, `fleet_github.py launch`
+# (what the exported gh function runs), and the REST fallback. The real gh is
+# the stub above, so a call that reaches it is a write that got through.
+GUARD_PY=$(command -v python3)
+GUARD_DIR="$TMPROOT/guard"
+mkdir -p "$GUARD_DIR"
+printf '{"labels":["human:hold"]}' > "$GUARD_DIR/add.json"
+printf '{"labels":["fleet:has-nits"]}' > "$GUARD_DIR/other.json"
+printf '{"body":"text about human:hold"}' > "$GUARD_DIR/body.json"
+printf '{"query":"mutation($a:ID!){addLabelsToLabelable(input:{labelableId:$a,labelIds:[\\"L1\\"]}){clientMutationId}}"}' > "$GUARD_DIR/graphql.json"
+printf 'human:hold' > "$GUARD_DIR/label.txt"
+
+# guard_run <launcher> <runtime|owner> <stdin-file|-> -- <gh args>: sets RC,
+# ERR and REACHED (how many times the real gh ran).
+guard_run() {
+    local how="$1" who="$2" input="$3"; shift 4
+    local -a envs=(env -u GH_TOKEN -u FLEET_GH_SHIM -u FLEET_DISPATCH_ID -u FLEET_RUNTIME "${ACCT_SCRUB[@]}"
+                   HOME="$TMPROOT/home" PATH="$REAL:$STUBS:$base_path")
+    [[ "$who" == owner ]] || envs+=(FLEET_DISPATCH_ID=fixture FLEET_RUNTIME="$who")
+    [[ "$input" == - ]] && input=/dev/null
+    local -a cmd
+    case "$how" in
+        shell)    cmd=("$SHIM") ;;
+        python)   cmd=("$GUARD_PY" "$SCRIPT_DIR/fleet_github.py" launch) ;;
+        fallback) cmd=("$GUARD_PY" "$SCRIPT_DIR/fleet_gh_fallback.py" rest --) ;;
+    esac
+    : > "$GH_REAL_CALLS"
+    RC=0
+    ERR=$("${envs[@]}" "${cmd[@]}" "$@" 2>&1 >/dev/null < "$input") || RC=$?
+    REACHED=$(wc -l < "$GH_REAL_CALLS" | tr -d ' ')
+}
+
+# refused <input> <what> -- <gh args>: refused before the real gh starts, by
+# every launcher and for both runtimes, naming the hold to use instead.
+refused() {
+    local input="$1" what="$2" how who failed=""; shift 3
+    for how in shell python fallback; do
+        for who in claude codex; do
+            guard_run "$how" "$who" "$input" -- "$@"
+            [[ "$RC" != 0 && "$REACHED" == 0 && "$ERR" == *"fleet-merge-hold set"* ]] \
+                || failed+=" $how/$who(rc=$RC reached=$REACHED err=${ERR:0:120})"
+        done
+    done
+    assert_eq "$failed" "" "refused: $what"
+}
+# allowed <input> <what> -- <gh args>: reaches the real gh for both runtimes.
+allowed() {
+    local input="$1" what="$2" how who failed=""; shift 3
+    for how in shell python; do
+        for who in claude codex; do
+            guard_run "$how" "$who" "$input" -- "$@"
+            [[ "$RC" == 0 && "$REACHED" == 1 ]] \
+                || failed+=" $how/$who(rc=$RC reached=$REACHED err=${ERR:0:120})"
+        done
+    done
+    assert_eq "$failed" "" "allowed: $what"
+}
+R=(--repo o/r)
+I=repos/o/r/issues/5
+refused - "add"                          -- pr edit 5 "${R[@]}" --add-label human:hold
+refused - "remove"                       -- issue edit 5 "${R[@]}" --remove-label human:hold
+refused - "equals form"                  -- issue edit 5 "${R[@]}" --add-label=human:hold
+refused - "a CSV list"                   -- pr edit 5 "${R[@]}" --add-label "fleet:wip,human:hold"
+refused - "a quoted CSV list, any case"  -- pr edit 5 "${R[@]}" --add-label 'fleet:wip,"Human:Hold"'
+refused - "a repeated flag"              -- pr edit 5 "${R[@]}" --remove-label fleet:wip --remove-label human:hold
+refused - "one edit that removes an unrelated label and adds the owner's" \
+                                         -- issue edit 5 "${R[@]}" --remove-label fleet:wip --add-label human:hold
+refused - "a new issue"                  -- issue create "${R[@]}" --title t --body b --label human:hold
+refused - "a new pull request, short flag" -- pr create "${R[@]}" --title t --body b -lhuman:hold
+refused - "a flag before the subcommand" -- "${R[@]}" pr edit 5 --add-label human:hold
+refused - "deleting the label"           -- label delete human:hold "${R[@]}" --yes
+refused - "renaming the label"           -- label edit human:hold "${R[@]}" --name other
+refused - "a REST delete"                -- api -X DELETE "$I/labels/human:hold"
+refused - "an encoded REST delete"       -- api --method=DELETE "$I/labels/human%3Ahold"
+refused - "a twice-encoded REST delete by full URL" \
+                                         -- api -XDELETE "https://api.github.com/$I/labels/human%253Ahold"
+refused - "a REST delete of the label itself" -- api -X DELETE repos/o/r/labels/human%3Ahold
+refused - "a REST rename onto the label" -- api -X PATCH repos/o/r/labels/other -f new_name=human:hold
+refused - "a REST add by field"          -- api "$I/labels" -f 'labels[]=human:hold'
+refused - "a REST add by field file"     -- api "$I/labels" -F "labels[]=@$GUARD_DIR/label.txt"
+refused - "a REST add by input file"     -- api -X POST "$I/labels" --input "$GUARD_DIR/add.json"
+refused "$GUARD_DIR/add.json" "a REST add by stdin" -- api -X POST "$I/labels" --input -
+refused "$GUARD_DIR/add.json" "a REST issue create by stdin" -- api repos/o/r/issues --input=-
+refused - "a bulk replace"               -- api -X PUT "$I/labels" --input "$GUARD_DIR/other.json"
+refused - "clearing every label"         -- api -X DELETE "$I/labels"
+refused - "an issue edit that replaces the label set" -- api -X PATCH "$I" --input "$GUARD_DIR/other.json"
+refused - "a payload that cannot be read" -- api -X POST "$I/labels" --input "$GUARD_DIR/absent.json"
+refused - "a GraphQL label mutation by id" -- api graphql --input "$GUARD_DIR/graphql.json"
+refused - "a GraphQL label mutation by query field" \
+    -- api graphql -f 'query=mutation{removeLabelsFromLabelable(input:{labelableId:"x",labelIds:["L1"]}){clientMutationId}}'
+
+allowed - "an unrelated label"           -- pr edit 5 "${R[@]}" --add-label fleet:has-nits --remove-label fleet:wip
+allowed - "text that names the label"    -- pr edit 5 "${R[@]}" --body "waits for human:hold"
+allowed - "a read filtered by the label" -- pr list "${R[@]}" --label human:hold
+allowed - "a REST read of the labels"    -- api "$I/labels"
+allowed - "a REST search naming it"      -- api "repos/o/r/issues?labels=human:hold"
+allowed - "an unrelated REST delete"     -- api -X DELETE "$I/labels/fleet%3Awip"
+allowed - "an unrelated REST add"        -- api -X POST "$I/labels" --input "$GUARD_DIR/other.json"
+allowed "$GUARD_DIR/other.json" "an unrelated REST add by stdin" -- api -X POST "$I/labels" --input -
+allowed - "an issue body edit"           -- api -X PATCH "$I" --input "$GUARD_DIR/body.json"
+allowed - "a GraphQL query of labels"    -- api graphql -f 'query=query{repository(owner:"o",name:"r"){labels(first:9){nodes{name}}}}'
+allowed - "creating the catalog entry"   -- label create human:hold "${R[@]}" --color ededed
+
+for how in shell python; do
+    failed=""
+    guard_run "$how" owner - -- pr edit 5 "${R[@]}" --add-label human:hold
+    [[ "$RC/$REACHED" == 0/1 ]] || failed+=" add"
+    guard_run "$how" owner - -- api -X DELETE "$I/labels/human%3Ahold"
+    [[ "$RC/$REACHED" == 0/1 ]] || failed+=" delete"
+    guard_run "$how" owner - -- api -X PUT "$I/labels" --input "$GUARD_DIR/other.json"
+    [[ "$RC/$REACHED" == 0/1 ]] || failed+=" replace"
+    assert_eq "$failed" "" "the owner's own $how sets, removes and replaces the label"
+done
+guard_run fallback claude - -- issue edit 5 "${R[@]}" --add-label fleet:has-nits
+assert_absent "$ERR" "fleet-merge-hold" "the REST fallback refuses no unrelated label"
+[[ "$REACHED" -gt 0 ]] && ok "the REST fallback goes on to GitHub for an unrelated label" \
+    || bad "the REST fallback goes on to GitHub for an unrelated label"
+
+# The check reads a payload before gh does; gh must still get all of it.
+for cmd in "$SHIM" "$SCRIPT_DIR/fleet_github.py"; do
+    launch=("$cmd"); [[ "$cmd" == *.py ]] && launch=("$GUARD_PY" "$cmd" launch)
+    out=$(env -u GH_TOKEN "${ACCT_SCRUB[@]}" FLEET_DISPATCH_ID=fixture GH_REAL_STDIN=1 HOME="$TMPROOT/home" \
+            PATH="$REAL:$STUBS:$base_path" "${launch[@]}" api -X POST "$I/labels" --input - < "$GUARD_DIR/other.json")
+    assert_contains "$out" "stdin=$(cat "$GUARD_DIR/other.json")" "${cmd##*/}: gh receives the whole stdin payload"
+done
 
 summarize "gh shim tests"

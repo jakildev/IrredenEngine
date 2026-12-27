@@ -31,6 +31,7 @@
 #     reservation, but leaves the fresh claim alone
 #   - contradictory design labels collapse to the most-recently-applied
 #   - a `mac` reconcile only ever removes fleet:claim-mac-* labels
+#   - R17 lifts a merge hold whose condition is met, and leaves or flags the rest
 
 set -euo pipefail
 
@@ -397,6 +398,163 @@ python3 - "$REPORT" <<'PY' && ok "R11 is silent when state.json is absent" || ba
 import sys, json
 assert not [f for f in json.load(open(sys.argv[1]))["findings"] if f["rule"] == "R11"]
 PY
+
+echo "=== Phase 6: R17 lifts a merge hold whose condition is met, and nothing else ==="
+# One PR per case, over a stateful gh (lib_merge_hold_gh.py) that logs every
+# mutation. Items 720-725 are what the holds wait for.
+HOLD_DIR="$TMPROOT/merge-hold"
+mkdir -p "$HOLD_DIR/bin"
+cat > "$HOLD_DIR/bin/gh" <<'GHSTUB'
+#!/usr/bin/env python3
+import os, runpy, sys
+args = sys.argv[1:]
+if args[1:2] == ["list"]:
+    print(open(os.environ["PRS_JSON"]).read() if args[0] == "pr" else "[]")
+elif args[:1] == ["api"] or args[:2] == ["pr", "comment"]:
+    runpy.run_path(os.environ["HOLD_GH"], run_name="__main__")
+GHSTUB
+chmod +x "$HOLD_DIR/bin/gh"
+printf '@echo off\npython3 "%%~dp0gh" %%*\n' > "$HOLD_DIR/bin/gh.bat"
+TESTS_DIR=$(cd "$(dirname "$0")" && pwd)
+export HOLD_GH="$TESTS_DIR/lib_merge_hold_gh.py"
+export HOLD_GH_STATE="$HOLD_DIR/hold-state.json" HOLD_GH_LOG="$HOLD_DIR/hold-gh.log"
+
+# hold_fixture: write the state and the PR list. The records are written out
+# here, as a comment on GitHub holds them.
+hold_fixture() {
+    : > "$HOLD_GH_LOG"
+    python3 - "$TESTS_DIR" "$PRS_JSON" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import lib_merge_hold_gh as gh
+R, LABEL, HEAD = "jakildev/IrredenEngine", "fleet:merge-hold", "a" * 40
+state = gh.new_state(**{
+    f"{R}#720": gh.item(),                                              # open PR
+    f"{R}#721": gh.item(state="closed", merged_at=gh.STAMP),            # merged PR
+    f"{R}#722": gh.item(state="closed"),                                # closed unmerged
+    f"{R}#723": gh.item(pull=False),                                    # open issue
+    f"{R}#724": gh.item(pull=False, state="closed"),                    # closed issue
+    f"{R}#725": gh.item(pull=False, state="closed", moved="o/other"),   # transferred
+    "o/other#721": gh.item(),
+    "o/other#726": gh.item(state="closed", merged_at=gh.STAMP)})
+state["fail"] = ["issues/727"]
+
+def pr(number, record=None, login=gh.FLEET, bind=0):
+    key = f"{R}#{number}"
+    state["items"][key] = gh.item(labels=["fleet:approved"], head=HEAD)
+    event = gh.label_on(state, key, LABEL)
+    if record:
+        record = {"v": 1, "reason": "it goes second", "event": event + bind, **record}
+        gh.comment(state, key, "<!-- fleet-merge-hold %s -->\nheld" % json.dumps(record), login)
+    return key, event
+
+def waits(kind, number, repo=R):
+    return {"kind": kind, "repo": repo, "number": number}
+
+pr(700, waits("merge", 720))                       # waits
+pr(701, waits("merge", 721))                       # met
+pr(702, waits("merge", 722))                       # can never merge
+pr(703, waits("merge", 724))                       # wrong type
+pr(704, waits("close", 723))                       # waits
+pr(705, waits("close", 724))                       # met
+pr(706, waits("close", 721))                       # wrong type
+pr(707, waits("merge", 726, "o/other"))            # met, in another repository
+pr(708, waits("merge", 721, "o/other"))            # open there, merged here
+pr(709, waits("close", 725))                       # transferred: unreadable
+pr(710, waits("merge", 727))                       # unreadable
+pr(711, {"kind": "owner", "what": "a label"})      # the owner's
+pr(712)                                            # bare
+pr(713, waits("merge", 721), login="stranger")     # an outside account's record
+pr(714, waits("merge", 721), bind=-1)              # an earlier application's record
+for number, head, login in ((715, HEAD, gh.FLEET), (716, "b" * 40, gh.FLEET),
+                            (717, HEAD, "stranger")):
+    key, event = pr(number, {"kind": "reading", "what": "a frame time"})
+    evidence = gh.comment(state, key, "Frame time: 4 ms.")
+    receipt = {"v": 1, "hold": event, "head": head, "evidence": evidence}
+    gh.comment(state, key, "<!-- fleet-merge-hold-reading %s -->" % json.dumps(receipt), login)
+gh.save(state)
+json.dump([{"number": int(k.split("#")[1]), "headRefName": "topic", "body": "", "title": "t",
+            "labels": [{"name": n} for n in v["labels"]]}
+           for k, v in state["items"].items() if LABEL in v["labels"]], open(sys.argv[2], "w"))
+PY
+}
+hold_reconcile() {
+    PATH="$HOLD_DIR/bin:$PATH" "$FLEET_CLAIM" reconcile "$@" --repo jakildev/IrredenEngine 2>&1
+}
+# r17: "<PR> lift|flag" per R17 finding, in order.
+r17() {
+    python3 - "$REPORT" <<'PY' | tr -d '\r'
+import json, sys
+found = [f for f in json.load(open(sys.argv[1]))["findings"] if f["rule"] == "R17"]
+print(" ".join("%s:%s" % (f["target"], "lift" if (f["apply"] or {}).get("type")
+                          == "lift_merge_hold" else "flag")
+               for f in sorted(found, key=lambda f: f["target"])))
+PY
+}
+hold_writes() { sed -n 's/^WRITE //p' "$HOLD_GH_LOG" | tr '\n' ' '; }
+assert_same() {
+    if [[ "$1" == "$2" ]]; then ok "$3"; else bad "$3 (got: $1; want: $2)"; fi
+}
+want_first="701:lift 702:flag 703:flag 705:lift 706:flag 707:lift 712:flag 713:flag 714:flag 715:lift"
+delete_call() { printf 'api -X DELETE repos/jakildev/IrredenEngine/issues/%s/labels/fleet%%3Amerge-hold ' "$1"; }
+
+hold_fixture
+HOLD_OUT=$(hold_reconcile)
+assert_same "$(r17)" "$want_first" "R17 report: met holds to lift, dead or unexplained ones flagged, waiting and owner ones silent"
+assert_same "$(hold_writes)" "" "R17 report-only writes nothing"
+for n in 709 710; do
+    if grep -q "R17 left the merge hold on jakildev/IrredenEngine PR#$n" <<<"$HOLD_OUT"; then
+        ok "R17 says why it could not read PR $n's condition"
+    else
+        bad "R17 says why it could not read PR $n's condition"
+    fi
+done
+
+hold_reconcile --apply >/dev/null
+assert_same "$(hold_writes)" "$(delete_call 701; delete_call 705; delete_call 707; delete_call 715)" \
+    "R17 --apply removes the label from exactly the met holds"
+
+# The four are released, and a dependency that merges or closes later is met on
+# the next pass. The PR list is read again from the changed labels.
+python3 - "$PRS_JSON" <<'PY'
+import json, os, sys
+path = os.environ["HOLD_GH_STATE"]
+state = json.load(open(path))
+R = "jakildev/IrredenEngine"
+state["items"][R + "#720"].update(state="closed", merged_at="2026-10-21T10:00:00Z")
+state["items"][R + "#723"]["state"] = "closed"
+json.dump(state, open(path, "w"))
+rows = [row for row in json.load(open(sys.argv[1]))
+        if "fleet:merge-hold" in state["items"]["%s#%s" % (R, row["number"])]["labels"]]
+json.dump(rows, open(sys.argv[1], "w"))
+PY
+: > "$HOLD_GH_LOG"
+hold_reconcile --apply >/dev/null
+assert_same "$(hold_writes)" "$(delete_call 700; delete_call 704)" \
+    "R17 lifts a hold on the pass after its pull request merges or its issue closes"
+: > "$HOLD_GH_LOG"
+hold_reconcile --apply >/dev/null
+assert_same "$(hold_writes)" "" "a repeat R17 pass over released holds writes nothing"
+python3 - "$FLEET_STATE_DIR/drift-persistence.json" <<'PY' && ok "a hold nothing can lift accrues to the drift tracker; a waiting one does not" || bad "R17 drift accrual wrong"
+import json, sys
+keys = {int(k.rsplit(":", 1)[1]) for k in json.load(open(sys.argv[1])) if k.startswith("R17:")}
+assert {702, 703, 706, 712, 713, 714} <= keys, keys
+assert not keys & {708, 709, 710, 711, 716, 717}, keys
+PY
+
+# A label taken off and put back between the read and the write is a new hold.
+hold_fixture
+python3 - <<'PY'
+import json, os
+path = os.environ["HOLD_GH_STATE"]
+state = json.load(open(path))
+row = state["items"]["jakildev/IrredenEngine#701"]
+json.dump({"apply": {"repo": "jakildev/IrredenEngine", "pr": 701,
+                     "event": row["events"][-1]["id"] - 1}}, open(path + ".finding", "w"))
+PY
+LIFT_OUT=$(PATH="$HOLD_DIR/bin:$PATH" python3 "$SCRIPT_DIR/fleet_merge_hold.py" lift < "$HOLD_GH_STATE.finding" 2>&1) || true
+if grep -q "a newer hold was set" <<<"$LIFT_OUT"; then ok "R17 leaves a hold newer than its finding"; else bad "R17 leaves a hold newer than its finding ($LIFT_OUT)"; fi
+assert_same "$(hold_writes)" "" "a finding for an earlier hold writes nothing"
 
 echo
 echo "================================"

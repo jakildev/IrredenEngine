@@ -45,7 +45,8 @@ enabling `docs` in another repo first confirms that repo's tiers are covered.
 lane's predicate, a reviewer's instructions or a CI workflow merges on the
 same approval as any other. The ledger flags those merges (`fleet-control`,
 `instructions`) and the digest calls them out; `human:hold` on a PR and the
-narrower classes are the ways to keep one for a human click.
+narrower classes are the ways to keep one for a human click. A PR that has to
+wait for one named thing takes a merge hold (§ Merge holds).
 
 ### Objective files
 
@@ -84,7 +85,7 @@ shorter than GitHub's count, never reads as the lane's.
    own holds (`fleet:has-nits`, `fleet:needs-opus-recheck`,
    `fleet:changes-made`, `fleet:awaiting-upstream-review`,
    `fleet:human-amending`, `fleet:stalled`, `fleet:merger-cooldown`,
-   `fleet:sweep-cooldown`, `fleet:auto-merged`). A drift test fails when
+   `fleet:sweep-cooldown`, `fleet:merge-hold`, `fleet:auto-merged`). A drift test fails when
    either existing park set gains a label the predicate lacks.
    `fleet:human-deferred` does not block. Smoke debt (`fleet:needs-*-smoke`)
    does not block either, the ledger rule of
@@ -163,13 +164,46 @@ shorter than GitHub's count, never reads as the lane's.
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
 10. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
-   `human:hold` on the PR (covered by gate 3; never removed by an agent).
+   `human:hold` on the PR (covered by gate 3). A dispatched session neither
+   sets nor removes that label: `fleet_label_guard.py` refuses the write in the
+   `gh` shim, both launchers and the REST fallback, and with it any write that
+   does not show which labels it changes.
 
 A missing, empty or unreadable field refuses. A refusal is logged with the
 decisive reason and the class; `--dry-run` prints the same partition for the
 whole merge queue and writes nothing. The candidate read walks every page of
 the open-PR list, so no queue length hides an approved PR; an unreadable list
 merges nothing and exits 1.
+
+### Merge holds
+
+`fleet:merge-hold` keeps an approved PR from merging and stops nothing else: it
+is in the lane's predicate and in no other skip set. `fleet-merge-hold set`
+adds the label and one comment with the reason and exactly one condition; the
+module docstring of `fleet_merge_hold.py` has the record format.
+
+| Condition | Met when | Who lifts it |
+|---|---|---|
+| `--after-merge <PR>` | that PR merged; closing it unmerged never counts | reconcile R17 |
+| `--after-close <issue>` | that issue closed | R17 |
+| `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
+| `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done` |
+
+- **A record belongs to one application of the label**, by the id of its
+  `labeled` event, so a label that comes back does not inherit a condition
+  that was met long ago.
+- **Only the fleet's own comments count** as records, receipts or evidence:
+  anyone can comment on a public PR.
+- **What cannot be read stays held.** R17 flags a bare label, two records that
+  disagree and a condition that can no longer be met; it lifts none of them.
+- **An owner step has no automatic release.** Every fleet session posts under
+  the owner's login, so no comment can stand for the owner's word.
+- **A lifted hold restores nothing.** The lane reads every other gate again.
+
+`fleet-decisions` lists an owner step under Decisions with its reason and age,
+the other holds on one status line, and no held PR in a merge queue. A reason
+or condition that names a private repository is refused on a public PR; use
+`--reading` with wording that can be published.
 
 ## Enablement
 
@@ -632,6 +666,7 @@ has the lane's gates as its only merge guard.
 branch update), `fleet-dispatcher`
 (merger tick), `fleet-digest-tick`, `fleet-decisions`, `fleet-health`,
 `fleet-labels` / `fleet-state-machine.json`, `.claude/settings.json` and
-`fleet_codex_policy.py` (denials), `docs/agents/FLEET.md` § Who merges,
+`fleet_codex_policy.py` (denials), `fleet_merge_hold.py` and
+`fleet-claim reconcile` R17 (merge holds), `docs/agents/FLEET.md` § Who merges,
 `REVIEWER-PROTOCOL.md` (approval is the merge decision for an enabled class),
 `CODEX.md` (adapter boundary), `CLAUDE-BASELINE.md` (hard rule).
