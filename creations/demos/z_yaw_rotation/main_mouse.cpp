@@ -204,6 +204,8 @@ void initSystems(MouseYaw &yaw) {
                 .onAssertFrame_ = pickFrame,
             })
         );
+        // The synthetic pointer starts at the origin, where it would highlight a corner trixel.
+        IRInput::injectMouseMove({-100, -100});
     }
     IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
