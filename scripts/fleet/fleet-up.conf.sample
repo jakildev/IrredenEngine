@@ -405,9 +405,11 @@
 # fleet agent forgets to pass --timeout for a GUI/demo executable and
 # leaves a stuck process behind after the iteration ends.
 #
-# Unset (or 0) preserves the historic exec-the-binary behavior.
-# Per-call override: pass `--timeout N` for any N, or `--timeout 0` to
-# opt out for a specific run (e.g. interactive demo session).
+# Unset or 0 leaves ordinary ir-run launches unbounded. With
+# FLEET_UNATTENDED=1, a launch with no effective auto-exit flag gets a
+# 60-second watchdog unless a positive budget applies.
+# Per-call override: pass `--timeout N`. Zero skips the configured default
+# and still allows the unattended fallback.
 #
 # Recommended for fleet hosts: 300 (5 min) — long enough for legit
 # screenshot harnesses + integration tests, short enough to prevent

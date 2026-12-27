@@ -38,7 +38,7 @@ chmod +x "$TMP/scripts/fleet/fleet-build" "$TMP/scripts/fleet/fleet-jobs" \
 run() {
     rm -f "$TMP/jobs.argv" "$TMP/ir-build.argv"
     rc=0
-    (cd "$TMP" && "$TMP/scripts/fleet/fleet-build" "$@") >/dev/null 2>&1 || rc=$?
+    output=$(cd "$TMP" && "$TMP/scripts/fleet/fleet-build" "$@" 2>&1) || rc=$?
 }
 argv_of() { [[ -f "$1" ]] && tr '\n' ' ' < "$1" || echo "<not called>"; }
 
@@ -56,11 +56,11 @@ assert_eq "$(argv_of "$TMP/jobs.argv")" \
     "start build --name fleet-build -- --target=format-changed -- -j2 " \
     "wrapper option anywhere before -- is consumed"
 
-echo "T3: --detach after CMake's -- belongs to the native tool"
-run --target IRShapeDebug -- --detach
+echo "T3: wrapper and target-like flags after CMake's -- belong to the native tool"
+run --target IRShapeDebug -- --detach -t=format --target format
 assert_eq "$(argv_of "$TMP/jobs.argv")" "<not called>" "no job started"
-assert_eq "$(argv_of "$TMP/ir-build.argv")" "--target IRShapeDebug -- --detach " \
-    "--detach after -- is forwarded to ir-build"
+assert_eq "$(argv_of "$TMP/ir-build.argv")" "--target IRShapeDebug -- --detach -t=format --target format " \
+    "native arguments are forwarded unchanged"
 assert_eq "$rc" 5 "foreground exit code preserved"
 
 echo "T4: foreground control execs ir-build with the rewrite"
@@ -69,7 +69,23 @@ assert_eq "$(argv_of "$TMP/ir-build.argv")" "--target format-changed " "foregrou
 assert_eq "$(argv_of "$TMP/jobs.argv")" "<not called>" "foreground never touches fleet-jobs"
 assert_eq "$rc" 5 "foreground exit code preserved"
 
-echo "T5: --detach without an adjacent fleet-jobs fails closed"
+echo "T5: a single target selector can carry a list"
+run -t First Second
+assert_eq "$(argv_of "$TMP/ir-build.argv")" "-t First Second " "target list forwarded"
+
+check_rejected() {
+    local shape="$1"
+    shift
+    run "$@"
+    assert_eq "$rc" 2 "$shape: exits with usage error"
+    assert_contains "$output" "Usage: fleet-build" "$shape: prints usage"
+    assert_eq "$(argv_of "$TMP/jobs.argv")" "<not called>" "$shape: no job started"
+    assert_eq "$(argv_of "$TMP/ir-build.argv")" "<not called>" "$shape: no foreground build"
+}
+check_rejected "foreground repeated selectors" --target First --target Second
+check_rejected "detached mixed selectors" --detach --target=format -t=Second
+
+echo "T6: --detach without an adjacent fleet-jobs fails closed"
 rm "$TMP/scripts/fleet/fleet-jobs"
 run --detach --target IRShapeDebug
 assert_eq "$rc" 1 "missing fleet-jobs exits 1"
