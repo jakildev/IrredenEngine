@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import fleet_review_replay as replay  # noqa: E402
@@ -75,6 +76,21 @@ def _rest(body, commit=HEAD, at="2026-10-17T20:02:57Z", author="jakildev", state
           association="OWNER"):
     return {"user": {"login": author, "type": "User"}, "author_association": association,
             "body": body, "commit_id": commit, "state": state, "submitted_at": at}
+
+
+class SkipSwap(unittest.TestCase):
+    def test_latest_fleet_review_per_head(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "pull.json"
+            pull = {"head": {"sha": HEAD}, "labels": [{"name": "fleet:approved"}]}
+            path.write_text(json.dumps(pull))
+            args = SimpleNamespace(pull=path, after=OLD)
+            reviews = [_rest(OPUS_APPROVE), _rest("A human comment")]
+            self.assertEqual(replay._cmd_skip_swap(args, reviews), 0)
+            reviews.append(_rest(SONNET_ESCALATION))
+            self.assertEqual(replay._cmd_skip_swap(args, reviews), 1)
+            path.write_text("{}")
+            self.assertEqual(replay._cmd_skip_swap(args, reviews), 2)
 
 
 class VerdictEdge(unittest.TestCase):

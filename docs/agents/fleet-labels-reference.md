@@ -214,8 +214,8 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
   via the `verdict-*` edges. `fleet:has-nits` rides with `fleet:approved` and
   means the nits are worth one amend push ([`REVIEWER-PROTOCOL.md § Nits vs
   needs-fix`](REVIEWER-PROTOCOL.md)). `auto-rereview.yml` swaps `fleet:approved`
-  for `human:re-review` on any push that is neither a mechanical rebase nor a
-  docs-only delta; an author never re-adds it.
+  for `human:re-review` on substantive PR changes unless the pushed or live
+  head already has fleet approval. An author never re-adds it.
 - `fleet:needs-opus-recheck` — **sonnet-reviewer at sonnet class**, instead
   of a verdict, when its pass ends `Opus recheck required:` (a first pass
   the dispatcher ran at opus class is final and never stamps it —

@@ -210,10 +210,14 @@ First passes find; re-passes confirm.
 - **One Opus recheck per PR.** A later push re-triggers Opus only when it
   changes executable code beyond the requested fixes or carries a fresh
   `Opus recheck required:` from Sonnet; wording and docs deltas never do.
-- **A mechanical rebase is not a review candidate.** The auto-rereview
-  classifier keeps `fleet:approved` across byte-identical rebases,
-  retargets, and docs-only deltas; if one reaches you, restore the label
-  state without a rebase-confirmation review.
+- **Check a suspected mechanical update.** For a rebase, retarget or base
+  merge that reaches review, set `approved` to the last approved commit,
+  `head` to the current PR head and `base` to its fetched base branch. Run
+  `BEFORE="$approved" AFTER="$head" BASE_SHA="$(git merge-base "$head" "$base")" bash scripts/fleet/classify-auto-rereview.sh`.
+  On `rebase_only=true`, publish a short confirmation on this head through
+  `fleet-review-verdict --submit` with the prior approval edge. For
+  `verdict-approve-nits`, repeat the open nits under `### Nits`.
+  On `docs_only=true`, use ordinary delta-scoped re-review.
 - **Two needs-fix rounds are the budget.** A third review of the same PR
   approves with nits when the remaining findings are nits. A substantive
   defect that survives two rounds is posted once more with
