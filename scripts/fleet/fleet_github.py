@@ -360,8 +360,15 @@ def argv(args, override_var=None, env=None):
     return res.argv + args
 
 
-def run(args, override_var=None, env=None, **kwargs):
+def comment_args(kind, *args):
+    return [kind, "comment", *args]
+
+
+def run(args, override_var=None, env=None, *, once=False, **kwargs):
     """`subprocess.run` of `gh <args>` through the resolver."""
+    if args[:2] in (["issue", "comment"], ["pr", "comment"]):
+        from fleet_gh_fallback import post_comment
+        return post_comment(args, override_var, env, once=once, **kwargs)
     return subprocess.run(argv(args, override_var, env), **kwargs)
 
 

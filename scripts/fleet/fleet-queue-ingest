@@ -179,17 +179,18 @@ for issue in pending:
         "addressed. — fleet-queue-ingest"
     )
     cr = fleet_github.run(
-        ['issue', 'comment', str(n), '--repo', repo, '--body', comment],
-        capture_output=True, timeout=15,
+        fleet_github.comment_args("issue", str(n), '--repo', repo, '--body', comment),
+        capture_output=True, timeout=15, once=True,
     )
     if cr.returncode != 0:
-        kept.append(issue)
-        continue
-    fleet_github.run(
+        sys.exit("scope-shipped comment failed, preserving projection for retry")
+    label = fleet_github.run(
         ['issue', 'edit', str(n), '--repo', repo,
          '--add-label', 'fleet:scope-shipped'],
         capture_output=True, timeout=15,
     )
+    if label.returncode:
+        sys.exit("scope-shipped label failed, preserving projection for retry")
     shipped += 1
 
 data['pending_issues'] = kept
@@ -486,11 +487,14 @@ for issue in pending:
             f"adding `fleet:needs-plan` to route it through PLANNING-PROTOCOL.md "
             "before it can queue. — fleet-queue-ingest"
         )
-        fleet_github.run(
-            ['issue', 'comment', str(n), '--repo', repo,
-             '--body', comment],
-            capture_output=True, timeout=15,
+        cr = fleet_github.run(
+            fleet_github.comment_args("issue", str(n), '--repo', repo,
+             '--body', comment),
+            capture_output=True, timeout=15, once=True,
         )
+        if cr.returncode:
+            failed += 1
+            continue
         er = fleet_github.run(
             ['issue', 'edit', str(n), '--repo', repo,
              '--add-label', 'fleet:needs-plan'],
@@ -657,12 +661,12 @@ for issue in data.get('retract_issues', []):
         continue
     gate_list = ', '.join(f'`{g}`' for g in gates)
     fleet_github.run(
-        ['issue', 'comment', str(n), '--repo', repo, '--body',
+        fleet_github.comment_args("issue", str(n), '--repo', repo, '--body',
          f'{gate_list} landed after this issue was queued. Removed '
          '`fleet:queued` so it leaves the worker pickup set until the gate '
          'clears — a planning queue-block held ingest but not pickup (#2740). '
          'The gate label itself is untouched; clearing it re-queues the issue '
-         'automatically.\n\n— fleet-queue-ingest'],
+         'automatically.\n\n— fleet-queue-ingest'),
         capture_output=True, timeout=15,
     )
     retracted += 1

@@ -359,5 +359,19 @@ amending_acquire "owner/repo" 1 "$AMINE3" "$AP" >/dev/null 2>&1 || rc=$?
 assert_exit "$rc" 0 "superseded-dispatch amending holder force-swept despite a fresh pane heartbeat → exit 0"
 
 echo
+# Cross-host holders outlive the local TTL even on the acquire retry path.
+STUB_PAGE1_HOLDERS=""
+two_hours_ago=$(python3 -c 'import time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(time.time()-7200)))' | tr -d '\r')
+for prefix in fleet:reviewing- fleet:resolving- fleet:planning-; do
+    STUB_MINE="${prefix}mac-worker-1"
+    STUB_PAGE2_HOLDERS="${prefix}windows-worker-2"
+    STUB_EVENTS_TS="$two_hours_ago"
+    _sweep_stale_prefix_holders owner/repo 1 "$prefix" "$STUB_MINE" || true
+    assert_eq "$STUB_PAGE2_HOLDERS" "${prefix}windows-worker-2" "$prefix survives two hours"
+    STUB_EVENTS_TS="2020-01-01T00:00:00Z"
+    _sweep_stale_prefix_holders owner/repo 1 "$prefix" "$STUB_MINE" || true
+    assert_eq "$STUB_PAGE2_HOLDERS" "" "$prefix expires after the remote backstop"
+done
+
 echo "fleet-claim acquire tests: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

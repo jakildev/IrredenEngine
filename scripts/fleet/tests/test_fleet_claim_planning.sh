@@ -260,6 +260,19 @@ out=$(cmd_cleanup_gh "jakildev/IrredenEngine" 2>&1)
 if grep -q -- "--remove-label fleet:planning-mac-worker" "$REMOVE_LOG"; then ok "stale planning label on needs-plan#80 swept"; else bad "stale label not swept (log: $(cat "$REMOVE_LOG"); out: $out)"; fi
 if grep -q -- "--remove-label fleet:planning-linux-worker" "$REMOVE_LOG"; then bad "fresh planning label on #81 wrongly swept"; else ok "fresh planning label on #81 kept"; fi
 
+saved_fresh="$FRESH_AT"
+FRESH_AT="$STALE_AT"
+: > "$REMOVE_LOG"
+cmd_cleanup_gh "jakildev/IrredenEngine" >/dev/null
+if grep -q 'planning-linux' "$REMOVE_LOG"; then bad "foreign planning expired at 2h"; else ok "foreign planning survives 2h"; fi
+FRESH_AT=$(python3 -c "import time; print(time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime($NOW_EPOCH-46800)))")
+: > "$REMOVE_LOG"
+CLEANUP_OWN_HOST=1 cmd_cleanup_gh "jakildev/IrredenEngine" >/dev/null
+if grep -q 'planning-mac-worker' "$REMOVE_LOG" && ! grep -q 'planning-linux' "$REMOVE_LOG"; then ok "follower sweeps only local planning"; else bad "follower planning scope"; fi
+cmd_cleanup_gh "jakildev/IrredenEngine" >/dev/null
+if grep -q 'planning-linux' "$REMOVE_LOG"; then ok "remote planning expires past backstop"; else bad "foreign planning stuck"; fi
+FRESH_AT="$saved_fresh"
+
 echo "T7: FLEET_CLAIM_STALE_SECS_PLANNING override keeps even the 2h-old VOUCHED label"
 # The TTL knob governs claims the sweep cannot confirm dead: cross-host
 # labels, and same-host labels with a matching liveness marker. Give #80 its

@@ -72,8 +72,12 @@ export EDIT_LOG="$TMPROOT/edit.log"; : > "$EDIT_LOG"
 export COMMENT_LOG="$TMPROOT/comment.log"; : > "$COMMENT_LOG"
 cat > "$STUB_DIR/gh" <<'GHSTUB'
 #!/usr/bin/env python3
-import os, sys
+import json, os, sys
 args = sys.argv[1:]
+if args[0] == "api" and "/comments?per_page=100" in args[1]:
+    path = os.environ["COMMENT_LOG"] + args[1].split("/")[4]
+    print(open(path).read() if os.path.exists(path) else "[]")
+    sys.exit(0)
 if args[:2] == ["issue", "view"]:
     n = args[2] if len(args) > 2 else ""
     bodies = {
@@ -91,13 +95,19 @@ if args[:2] == ["issue", "view"]:
     }
     print(bodies.get(n, '{"title":"","body":"","labels":[]}'))
 elif args[:2] == ["issue", "edit"]:
+    if os.environ.get("INTERRUPT") and args[2] in ("740", "754"):
+        sys.exit(1)
     with open(os.environ["EDIT_LOG"], "a") as f:
         f.write(" ".join(args) + "\n")
 elif args[:2] == ["issue", "comment"]:
+    with open(os.environ["COMMENT_LOG"] + args[2], "w") as f:
+        json.dump([{"body": args[args.index("--body")+1], "user": {"login": "jakildev"},
+                    "html_url": "https://example.invalid/comment"}], f)
     with open(os.environ["COMMENT_LOG"], "a") as f:
         f.write(" ".join(args) + "\n")
 elif args[:2] == ["pr", "list"]:
-    print("[]")  # scope-shipped: no merged coverage
+    print(json.dumps([{"title": "fix", "number": 999, "body": "Closes #754"}]
+                     if "#754" in args else []))
 sys.exit(0)
 GHSTUB
 chmod +x "$STUB_DIR/gh"
@@ -115,6 +125,20 @@ export PATH="$STUB_DIR:$PATH"
 # no-match (empty) without tripping `set -e` / pipefail.
 edit_line() { grep -E "(^| )edit ${1}( |$)" "$EDIT_LOG" | head -1 || true; }
 
+cp "$PROJ" "$PROJ.orig"
+for pair in 740:fleet:needs-plan 754:fleet:scope-shipped; do
+    n="${pair%%:*}"
+    printf '{"pending_issues":[{"number":%s,"repo":"engine"}]}' "$n" > "$PROJ"
+    INTERRUPT=1 bash "$INGEST" >/dev/null 2>&1 || true
+    bash "$INGEST" >/dev/null 2>&1 || true
+    if [[ $(grep -c "issue comment $n " "$COMMENT_LOG") == 1 && "$(edit_line "$n")" == *"${pair#*:}"* ]]; then
+        ok "one post and recovered label for $n"
+    else
+        bad "retry did not recover $n"
+    fi
+done
+cp "$PROJ.orig" "$PROJ"
+: > "$EDIT_LOG"
 echo "=== run fleet-queue-ingest over planned/unplanned approved issues ==="
 bash "$INGEST" >/dev/null 2>&1 || true
 

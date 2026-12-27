@@ -679,3 +679,9 @@
 # FLEET_CAPTURE_IDLE_SECONDS=900
 # FLEET_CAPTURE_WINDOW="00:00-07:00"
 # FLEET_CAPTURE_OVERDUE_SECONDS=7200
+
+# Watch another dispatcher from this host, independent of host profile.
+# Use mac, linux or windows, with one fleet per token. Restart after editing.
+# FLEET_WATCH_HOST=mac
+# Optional standing engine issue for GitHub App notifications.
+# FLEET_WATCH_ISSUE=123

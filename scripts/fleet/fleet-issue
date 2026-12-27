@@ -300,7 +300,7 @@ def gh_write(args, text):
         path = f.name
     try:
         result = fleet_github.run([*args, "--body-file", path],
-                                  capture_output=True, text=True)
+                                  once=args[1] == "comment", capture_output=True, text=True)
     finally:
         os.unlink(path)
     if result.returncode != 0:
@@ -381,7 +381,7 @@ def cmd_set_field(args):
         return 0
 
     where = [str(args.issue_number), "--repo", slug]
-    if not gh_write(["issue", "comment", *where], comment):
+    if not gh_write(fleet_github.comment_args("issue", *where), comment):
         return refuse("posting the record comment failed; body left unchanged")
     if not gh_write(["issue", "edit", *where], new_body):
         warn("set-field: the record comment is posted but the body write failed; "

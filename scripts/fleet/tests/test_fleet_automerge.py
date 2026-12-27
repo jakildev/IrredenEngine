@@ -431,6 +431,13 @@ def main():
                     child["state"] = "CLOSED"
             save(state); return
         path = argv[1]; jq = opt(argv, "--jq")
+        if "/comments?per_page=100" in path and argv[2:] == ["--paginate"]:
+            rec = state["pulls"][path.split("/")[4]]
+            print(json.dumps([{"user": {"login": "jakildev"}, "body": c,
+                               "html_url": "https://example.invalid/comment",
+                               "created_at": "2099-01-01T00:00:00Z"}
+                              for c in rec.get("comments", [])]))
+            return
         parts = path.split("/")
         if parts == ["repos", "jakildev", "IrredenEngine", "commits", "master"]:
             tips = state.get("master_tips")
@@ -556,7 +563,7 @@ def main():
         save(state); return
     if argv[:2] == ["pr", "comment"]:
         num = argv[2]; rec = state["pulls"][num]
-        if state.get("comment_fail"): die("comment refused by fixture", 1)
+        if state.get("comment_fail"): die("GraphQL: comment refused by fixture", 1)
         with open(opt(argv, "--body-file"), encoding="utf-8") as f:
             rec.setdefault("comments", []).append(f.read())
         save(state); return
@@ -2913,7 +2920,10 @@ class TrialMergeGate(AutomergeCase):
             collision_commit="6" * 40,
         )
         first = self.run_in_process("--auto", "--repo", SLUG)
-        second = self.run_in_process("--auto", "--repo", SLUG)
+        marker, = (self.state_dir / "trial-merge-comments").glob("*/*")
+        marker.unlink()
+        second = self.run_tool("--auto", "--repo", SLUG)
+        self.assertTrue(marker.exists())
         self.assertIn("trial red: test_probe.py; collision PR #77", first.stderr)
         self.assertIn("trial red: test_probe.py; collision PR #77", second.stderr)
         state = self.state()

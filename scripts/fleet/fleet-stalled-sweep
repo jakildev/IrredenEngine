@@ -255,9 +255,12 @@ def stamp_pr(repo: str, number: int, idle_seconds: int, dry_run: bool) -> bool:
                   f"{repo}#{number} --add-label {STALLED_LABEL}"):
         return False
     log(f"{repo}#{number}: idle {days}d → {STALLED_LABEL}")
-    run_gh(gh_argv(["pr", "comment", str(number), "--repo", repo,
-                    "--body", COMMENT_TEMPLATE.format(days=days)]),
-           f"{repo}#{number} stall comment (not retried)")
+    result = fleet_github.run(
+        fleet_github.comment_args("pr", str(number), "--repo", repo,
+                                  "--body", COMMENT_TEMPLATE.format(days=days)),
+        "FLEET_STALLED_SWEEP_GH_BIN", capture_output=True, timeout=30)
+    if result.returncode:
+        warn(f"{repo}#{number} stall comment failed")
     return True
 
 

@@ -683,8 +683,8 @@ def _post_trial_comment(paths, slug, number, head, tip, failed, collision,
         f.write(text)
         body_path = f.name
     try:
-        rc, _, err = gh(["pr", "comment", str(number), "--repo", slug,
-                         "--body-file", body_path])
+        rc, _, err = gh(fleet_github.comment_args("pr", str(number), "--repo", slug,
+                         "--body-file", body_path), once=True)
     finally:
         os.unlink(body_path)
     if rc != 0:
@@ -1164,8 +1164,8 @@ def run_audit(paths, slug, number, comment_text, done, attempt):
                         f.write(comment_text + "\n")
                         body_path = f.name
                     try:
-                        rc, _, err = gh(["pr", "comment", str(number), "--repo", slug,
-                                         "--body-file", body_path])
+                        rc, _, err = gh(fleet_github.comment_args("pr", str(number), "--repo", slug,
+                                         "--body-file", body_path))
                     finally:
                         os.unlink(body_path)
                     if rc != 0:

@@ -6,7 +6,10 @@ exhausted they fail with `GraphQL: API rate limit already exceeded ...` while
 REST (`gh api repos/...`) still answers, so a scripted caller can finish its
 work over REST instead of stalling until the hourly reset.
 
-Two jobs, both keyed on one predicate (`is_refusal`, REFUSAL_RE):
+`post [--once] -- <gh argv>` reconciles uncertain comment writes before retrying.
+With --once it also checks for an earlier matching post before writing.
+
+Two fallback jobs, both keyed on one predicate (`is_refusal`, REFUSAL_RE):
 
 - `latch_refusal()` records a refusal as `github-<identity>-graphql.rejected.json` in the
   dispatcher's usage dir: `status:"rejected"` at 100% until `resetsAt`, which
@@ -70,6 +73,7 @@ import urllib.parse
 from pathlib import Path
 
 import fleet_github
+import fleet_trust
 from fleet_github_identity import current_identity, quota_path, read_quota
 from fleet_runtime import atomic_json
 
@@ -547,14 +551,114 @@ def _body(call):
         raise Unmodeled("unreadable --body-file")
 
 
+def _normalized(body):
+    return "\n".join(line.rstrip() for line in body.rstrip().splitlines())
+
+
+def _find_comment(call, body, since, override, env, timeout):
+    route = f"{call.repo_path}/issues/{call.number}/comments?per_page=100"
+    if since:
+        route += "&since=" + since
+    try:
+        result = fleet_github.run(["api", route, "--paginate"], override, env,
+                                  capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+        if result.returncode:
+            raise ValueError
+        rows = fleet_github.load_pages(result.stdout)
+        if not isinstance(rows, list):
+            raise ValueError
+        field = re.match(r"fleet-issue set-field: \*\*[^*]+\*\*", body)
+        for row in reversed(rows):
+            if not isinstance(row, dict) or not isinstance(row.get("body"), str):
+                raise ValueError
+            if since and row["created_at"] < since:
+                continue
+            if not fleet_trust.from_fleet(row):
+                continue
+            if _normalized(row["body"]) == _normalized(body):
+                return row["html_url"].encode() + b"\n"
+            if field and row["body"].startswith(field.group()):
+                break
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        raise RestFailed("comment outcome unknown: lookup failed, not posting\n") from None
+    return None
+
+
+def _recover(call, body, attempt, *, once=False, override=None, env=None, timeout=None):
+    def lookup(since=None):
+        return _find_comment(call, body, since, override, env, timeout or _timeout())
+
+    if once:
+        match = lookup()
+        if match:
+            return match
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    try:
+        return attempt()
+    except RestFailed as error:
+        if re.search(rb"HTTP(?:/\S+)? 4\d\d\b|GraphQL:", error.stderr, re.I):
+            raise
+    for i in range(2):
+        if i:
+            time.sleep(3)
+        match = lookup(since)
+        if match:
+            return match
+    return attempt()
+
+
+def post_comment(args, override=None, env=None, *, once=False, fallback=False, **kwargs):
+    call = parse_call(args)
+    timeout = kwargs.get("timeout") or _timeout()
+    stdin = kwargs.get("input")
+    if call.one("--body-file") == "-" and stdin is None:
+        stdin = sys.stdin.buffer.read()
+    body = stdin if call.one("--body-file") == "-" else _body(call)
+    if isinstance(body, bytes):
+        body = body.decode("utf-8")
+    text = kwargs.get("text") or kwargs.get("encoding")
+
+    def attempt():
+        try:
+            proc = subprocess.run(fleet_github.argv(args, override, env), capture_output=True,
+                                  input=stdin.encode() if isinstance(stdin, str) else stdin,
+                                  timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError):
+            raise RestFailed("comment outcome unknown\n") from None
+        if proc.returncode:
+            raise RestFailed(proc.stderr or f"comment failed (exit {proc.returncode})\n")
+        return proc.stdout
+
+    try:
+        try:
+            out = _recover(call, body, attempt, once=once, override=override,
+                           env=env, timeout=timeout)
+        except RestFailed as error:
+            if not fallback or not is_refusal(error.stderr):
+                raise
+            latch_refusal(refusal_reason(args, error.stderr))
+            if call.one("--body-file") == "-":
+                raise
+            out = _comment(call)
+        rc, err = 0, b""
+    except RestFailed as error:
+        rc, out, err = 1, b"", error.stderr
+    if text:
+        out, err = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+    result = subprocess.CompletedProcess(args, rc, out, err)
+    if kwargs.get("check"):
+        result.check_returncode()
+    return result
+
+
 def _comment(call):
     body = _body(call)
     if call.kind == "pr":
         _target_url(call)
-    return _api_ok(
+    return _recover(call, body, lambda: _api_ok(
         ["-X", "POST", f"{call.repo_path}/issues/{call.number}/comments", "--jq", ".html_url"],
         {"body": body},
-    )
+    ))
 
 
 def _create(call):
@@ -605,6 +709,9 @@ def _run_rest(argv):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="fleet_gh_fallback.py")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    post = sub.add_parser("post")
+    post.add_argument("--once", action="store_true")
+    post.add_argument("gh_argv", nargs=argparse.REMAINDER)
     rest = sub.add_parser("rest")
     rest.add_argument("gh_argv", nargs=argparse.REMAINDER)
     shim = sub.add_parser("shim")
@@ -613,6 +720,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     gh_argv = args.gh_argv[1:] if args.gh_argv[:1] == ["--"] else args.gh_argv
+    if args.cmd == "post":
+        try:
+            result = post_comment(gh_argv, once=args.once, fallback=True)
+        except Unmodeled as error:
+            print(f"fleet comment: {error}", file=sys.stderr)
+            return EXIT_UNMODELED
+        sys.stdout.buffer.write(result.stdout)
+        sys.stderr.buffer.write(result.stderr)
+        return result.returncode
     if args.cmd == "shim":
         try:
             stderr = Path(args.stderr_file).read_bytes()

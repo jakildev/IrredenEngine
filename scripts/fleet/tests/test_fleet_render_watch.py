@@ -298,6 +298,29 @@ class WatchRun(unittest.TestCase):
                          self.state / "render-verify-controls" / preset / f"{COMMIT}.json")
         self.assertTrue(control.is_file())
 
+    def test_close_after_an_interrupted_edit(self):
+        body = self.root / "body"
+        body.write_text("green")
+        rows = []
+        edits = []
+        def run(args, **kwargs):
+            if args[1] == "api":
+                return subprocess.CompletedProcess(args, 0, json.dumps(rows), "")
+            if args[1:3] == ["issue", "comment"]:
+                rows.append({"body": "green", "user": {"login": "jakildev"},
+                             "html_url": "https://example.invalid/c"})
+                return subprocess.CompletedProcess(args, 0, b"", b"")
+            self.assertEqual(args[1:3], ["issue", "edit"])
+            edits.append(args)
+            return subprocess.CompletedProcess(args, int(len(edits) == 1), "", "interrupted")
+        with patch.object(watch, "_body_file", return_value=body), \
+                patch.object(watch.fleet_github, "argv", lambda args, *a: ["stub", *args]), \
+                patch.object(subprocess, "run", run):
+            with self.assertRaises(watch.WatchError):
+                watch.close_tracker(77, {"commit": COMMIT}, self.root)
+            watch.close_tracker(77, {"commit": COMMIT}, self.root)
+        self.assertEqual((len(rows), len(edits)), (1, 2))
+
     def test_unreadable_lookup_writes_no_tracker_or_control(self):
         gh = RecordingGh(lookup_rc=1)
         with self.patched(gh, self.sweep()):

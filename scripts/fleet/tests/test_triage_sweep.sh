@@ -93,6 +93,14 @@ for arg in "$@"; do
     prev="$arg"
 done
 case "$1 $2 $repo" in
+    api\ repos/jakildev/IrredenEngine/issues/*/comments\?per_page=100\ )
+        number="${2%/comments*}"
+        if [[ -f "$fixtures/post-${number##*/}" ]]; then
+            python3 -c 'import json,sys; print(json.dumps([{"body":open(sys.argv[1]).read(),"user":{"login":"jakildev"},"html_url":"https://example.invalid/c"}]))' "$fixtures/post-${number##*/}"
+        else
+            echo '[]'
+        fi
+        ;;
     "api repos/jakildev/IrredenEngine/issues?state=open&per_page=100 ")
         python3 - "$fixtures/issues.json" <<'PY'
 import json, sys
@@ -138,6 +146,7 @@ with open(sys.argv[1], encoding="utf-8") as f:
 print(json.dumps({k: view[k] for k in sys.argv[2].split(",") if k in view}))
 ' "$src" "$fields" ;;
     "issue comment jakildev/IrredenEngine")
+        cp "$body_file" "$fixtures/post-$3"
         echo "$*" >> "$fixtures/gh-comments.log"
         echo "comment $3" >> "$fixtures/gh-actions.log"
         [[ -n "$body_file" ]] && cat "$body_file" >> "$fixtures/gh-comment-bodies.log"
@@ -656,6 +665,9 @@ assert_eq "$(wc -l < "$TMP/gh-comments.log" | tr -d ' ')" "0" "stamp dry-run pos
 status=$(run_sweep stamp --repo engine 306 --comment-file "$TMP/triage-rebless.md")
 out=$(cat "$TMP/out.txt")
 writes=$(cat "$TMP/gh-writes.log")
+status=$(run_sweep stamp --repo engine 306 --comment-file "$TMP/triage-rebless.md")
+assert_eq "$status" "0" "repeat stamp finishes the label write"
+assert_eq "$(grep -c 'issue comment 306' "$TMP/gh-comments.log")" "1" "repeat stamp reuses comment"
 comments=$(cat "$TMP/gh-comments.log")
 assert_eq "$status" "0" "graduated stamp exits 0"
 assert_contains "$comments" "issue comment 306 --repo jakildev/IrredenEngine --body-file" "stamp posts the comment"

@@ -347,9 +347,9 @@ def close_tracker(number: int, record: dict, worktree: Path) -> None:
         worktree,
     )
     comment = fleet_github.run(
-        ["issue", "comment", str(number), "--repo", ENGINE_REPO,
-         "--body-file", str(body_path)],
-        capture_output=True, text=True, timeout=30,
+        fleet_github.comment_args("issue", str(number), "--repo", ENGINE_REPO,
+         "--body-file", str(body_path)),
+        capture_output=True, text=True, timeout=30, once=True,
     )
     if comment.returncode != 0:
         raise WatchError(f"tracker close comment failed: {(comment.stderr or '').strip()[:300]}")

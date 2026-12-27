@@ -72,6 +72,8 @@ import re
 import sys
 import time
 
+import fleet_host_gap
+
 LIVE, CANNOT_VOUCH, DEAD = 0, 1, 2
 
 HOSTS = ("mac", "linux", "windows")
@@ -278,7 +280,7 @@ def verdict(label, ns, number, *, this_host, ttl, now, dirs,
                       "superseded_by": current}
 
     beat = _mtime(os.path.join(dirs["heartbeats"], agent))
-    if beat > 0 and now - beat < ttl:
+    if beat > 0 and fleet_host_gap.age(dirs["state"], beat, now) < ttl:
         if not stamped or not current or stamped == current:
             return LIVE, {"arm": "heartbeat", "agent": agent}
         if _reservation_names(dirs, agent, number):

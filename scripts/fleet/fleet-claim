@@ -862,12 +862,15 @@ _amending_owner_live() {
         "${FLEET_CLAIM_STALE_SECS:-1800}"
 }
 
-# _crosshost_backstop_secs
-#   How long another host's fleet:amending-* / fleet:claim-* label survives a
-#   sweep on this host. Only the owning host can judge liveness, and
-#   `fleet-up` clears a returning host's own claims (reset-sweep-host-claims),
-#   so this only serves a host that went dark without `fleet-down`. It must
-#   outlast a live long task on the owning host.
+_awake_age() {
+    if [[ -f "${FLEET_STATE_DIR:-$HOME/.fleet/state}/host-gap.json" ]]; then
+        python3 "$FLEET_LIB_DIR/fleet_host_gap.py" age "$1" "$2" | tr -d '\r'
+    else
+        echo "$(( $2 - $1 ))"
+    fi
+}
+
+# No local evidence can vouch for a remote owner.
 _crosshost_backstop_secs() {
     echo "${FLEET_CLAIM_CROSSHOST_STALE_SECS:-43200}"
 }
@@ -913,11 +916,11 @@ _clear_sweep_cooldown() {
 #   claimant can take over instead of yielding forever. Returns 0 iff it
 #   removed >=1 holder (caller should re-attempt the claim), 1 otherwise.
 #
-#   Scoped to the transient PR-label claims (reviewing/resolving/amending).
+#   Scoped to the transient reviewing/resolving/amending/planning claims.
 #   Issue `fleet:claim-*` locks have their own longer-TTL + PR-existence sweep
 #   in cmd_cleanup_gh and must not be second-guessed from the claim hot path.
 #   Reuses the cleanup sweep's liveness predicate: a same-host amending label
-#   whose owner is live is never force-swept, and a cross-host amending label,
+#   whose owner is live is never force-swept, and a remote claim,
 #   which this host cannot judge, waits out the cross-host backstop.
 #   For the amending prefix this decide-then-remove runs inside the per-PR
 #   amend lock that cmd_amending_claim holds across the whole acquire — the
@@ -926,7 +929,7 @@ _clear_sweep_cooldown() {
 _sweep_stale_prefix_holders() {
     local repo="$1" target="$2" prefix="$3" mine="$4"
     case "$prefix" in
-        fleet:reviewing-|fleet:resolving-|fleet:amending-) ;;
+        fleet:reviewing-|fleet:resolving-|fleet:amending-|fleet:planning-) ;;
         *) return 1 ;;
     esac
     command -v gh >/dev/null 2>&1 || return 1
@@ -948,10 +951,16 @@ _sweep_stale_prefix_holders() {
         added=$(label_added_epoch "$repo" "$target" "$h")
         [[ "$added" -gt 0 ]] || continue            # unknown age — leave it
         h_ttl="$stale_secs"
-        if [[ "$h" == fleet:amending-* && "$(_label_host "$h")" != "$this_host" ]]; then
+        local age=$(( now - added ))
+        if [[ "$(_label_host "$h")" == "$this_host" ]]; then
+            age=$(_awake_age "$added" "$now")
+            if [[ "$prefix" == fleet:planning- ]]; then
+                h_ttl="${FLEET_CLAIM_STALE_SECS_PLANNING:-3600}"
+            fi
+        else
             h_ttl=$(_crosshost_backstop_secs)
         fi
-        (( now - added < h_ttl )) && continue       # within TTL — legit holder
+        (( age < h_ttl )) && continue       # within TTL — legit holder
         # Verdict is data, not an error (see _claim_owner_live): 0 = live
         # owner, leave it; 1/2 both proceed to the removal below, which this
         # path already gates on the full TTL.
@@ -2483,7 +2492,7 @@ _issue_has_unswept_claim() {
         [[ "$scope" == "host" ]] && continue
         [[ -d "$CLAIMS_DIR/$(slugify "$issue_num")" ]] || continue
         added=$(label_added_epoch "$repo" "$issue_num" "$lbl")
-        if [[ "$added" -eq 0 ]] || (( now - added < stale_secs )); then
+        if [[ "$added" -eq 0 ]] || (( $(_awake_age "$added" "$now") < stale_secs )); then
             return 0
         fi
         _claim_owner_live "$lbl" "$(_ns_of_repo "$repo")" "$issue_num" "$stale_secs" && return 0
@@ -3583,11 +3592,13 @@ _cleanup_sweep_label() {
     _amend_owner="$_AMENDING_OWNER_DISPATCH"
     _amend_superseded="$_AMENDING_SUPERSEDED_BY"
 
-    # Another host's amending label: this host cannot judge its owner, so it
+    # Another host's label: this host cannot judge its owner, so it
     # waits out the cross-host backstop rather than the PR-label TTL.
     local label_ttl="$stale_secs"
-    if [[ "$label_name" == fleet:amending-* && "$(_label_host "$label_name")" != "$this_host" ]]; then
+    if [[ "$(_label_host "$label_name")" != "$this_host" ]]; then
         label_ttl=$(_crosshost_backstop_secs)
+    else
+        age=$(_awake_age "$added_epoch" "$now")
     fi
 
     # Confirmed-orphan fast path for reviewing/resolving claims on PRs and
@@ -3604,7 +3615,7 @@ _cleanup_sweep_label() {
     # rather than a _prlabel-* marker, but a CONFIRMED-dead
     # verdict lands in the same orphan lane: the short grace instead
     # of the 30-min TTL. Cross-host labels can't be vouched for locally:
-    # reviewing/resolving stay on the full TTL, amending on the backstop.
+    # all wait for the cross-host backstop.
     local prlabel_orphan=0
     case "$label_name" in
         fleet:amending-*)
@@ -3769,8 +3780,8 @@ open_issue_claim_labels() {
 # cmd_cleanup_gh <repo> [<repo> ...]
 #   Five-pass GitHub label sweep — see help text for the full contract.
 #   With CLEANUP_OWN_HOST=1 (`cleanup --gh --own-host`, the follower form the
-#   scout spawns) it runs passes 1–2 over labels naming this host only and
-#   skips passes 3–5, which stay with the authoritative poller's full run.
+#   scout spawns) it runs passes 1, 2 and 4 over labels naming this host only and
+#   skips passes 3 and 5, which stay with the authoritative poller's full run.
 CLEANUP_OWN_HOST=0
 cmd_cleanup_gh() {
     if ! command -v gh >/dev/null 2>&1; then
@@ -3940,6 +3951,7 @@ for issue in issues:
                 if [[ "$claim_host" != "$this_host" ]]; then
                     (( age < crosshost_stale_secs )) && continue
                 else
+                    age=$(_awake_age "$added_epoch" "$now")
                     (( age < claim_issue_stale_secs )) && continue
                     local _live_rc=0
                     _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" \
@@ -3986,11 +3998,6 @@ for issue in issues:
         done <<< "$open_claim_plan"
     done
 
-    if (( CLEANUP_OWN_HOST )); then
-        echo "cleanup --gh --own-host: removed $total_removed stale label(s) naming $this_host"
-        return 0
-    fi
-
     # Third pass: sweep stale `fleet:stewarding-*` labels off open
     # fleet:epic issues. A stewardship session is one transient
     # epic-steward iteration; the TTL is looser than the PR-label sweep
@@ -3999,6 +4006,7 @@ for issue in issues:
     # claims live on issues.
     local steward_stale_secs="${FLEET_CLAIM_STALE_SECS_STEWARD:-3600}"
     for repo in "${repos[@]}"; do
+        (( CLEANUP_OWN_HOST )) && break
         local steward_plan
         steward_plan=$(gh issue list --repo "$repo" --state open \
             --label "fleet:epic" \
@@ -4027,6 +4035,9 @@ for issue in issues:
             [[ "$added_epoch" -eq 0 ]] && continue
 
             local age=$(( now - added_epoch ))
+            if [[ "$(_label_host "$label_name")" == "$this_host" ]]; then
+                age=$(_awake_age "$added_epoch" "$now")
+            fi
             [[ $age -lt $steward_stale_secs ]] && continue
             if _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" \
                     "$issue_num" "$steward_stale_secs"; then
@@ -4098,7 +4109,10 @@ for issue in issues:
             local _pha="${_prest#*-}"                # <host>-<agent>
             local _phost="${_pha%%-*}"               # <host>
             local _pagent="${_pha#*-}"               # <agent>
-            if [[ "$_phost" == "$this_host" ]]; then
+            if [[ "$_phost" != "$this_host" ]]; then
+                (( CLEANUP_OWN_HOST || age < crosshost_stale_secs )) && continue
+            else
+                age=$(_awake_age "$added_epoch" "$now")
                 local _pmarker="$CLAIMS_DIR/_prlabel-${_ptag}-${_pagent}"
                 if [[ ! -f "$_pmarker" || "$(cat "$_pmarker" 2>/dev/null)" != "$issue_num" ]]; then
                     planning_orphan=1
@@ -4113,7 +4127,7 @@ for issue in issues:
             local _planning_grace="${FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS:-120}"
             if (( planning_orphan )); then
                 [[ $age -lt $_planning_grace ]] && continue
-            elif [[ $age -lt $planning_stale_secs ]]; then
+            elif [[ "$_phost" == "$this_host" && $age -lt $planning_stale_secs ]]; then
                 continue
             fi
 
@@ -4138,6 +4152,11 @@ for issue in issues:
             fi
         done <<< "$planning_plan"
     done
+
+    if (( CLEANUP_OWN_HOST )); then
+        echo "cleanup --gh --own-host: removed $total_removed stale label(s) naming $this_host"
+        return 0
+    fi
 
     # Fifth pass: reap flag-token-consumed claim labels — a label whose
     # <agent> segment starts with '--' can only exist because a flag was
@@ -4408,7 +4427,8 @@ cmd_check_stale() {
         if [[ -f "$dir/created" ]]; then
             created=$(cat "$dir/created")
         fi
-        local age=$(( now - created ))
+        local age
+        age=$(_awake_age "$created" "$now")
         if [[ $age -ge $max_age ]]; then
             local slug
             slug=$(basename "$dir")
@@ -4437,7 +4457,8 @@ cmd_check_stale() {
         [[ -n "$wt" ]] || continue
         local epoch_n=$(( ${epoch:-0} ))
         [[ $epoch_n -gt 0 ]] || continue
-        local res_age=$(( now - epoch_n ))
+        local res_age
+        res_age=$(_awake_age "$epoch_n" "$now")
         [[ $res_age -ge $reservation_max_age ]] || continue
 
         local escalated_flag="$RESERVATIONS_DIR/$wt.escalated"
@@ -4663,6 +4684,7 @@ from fleet_branch_match import (
     PARKED_PR_LABELS,
 )
 import fleet_claim_liveness as liveness
+import fleet_host_gap
 
 work, host, now_s, ttl_s = sys.argv[1:5]
 repos = sys.argv[5].split() if sys.argv[5] else []
@@ -4787,7 +4809,7 @@ fs_by_task = {}
 for c in fs_claims:
     repo = c["repo"]
     fs_by_task[(repo, c["issue"])] = c
-    age = now - c.get("created", 0)
+    age = fleet_host_gap.age(state_dir, c.get("created", 0), now)
     op = has_open_pr(repo, c["issue"])
     if op is None:
         if age >= ttl:
@@ -7569,11 +7591,9 @@ commands:
                                     nothing is ever re-added from
                                     local state. A dead writer's
                                     intent is retired by the next
-                                    lock holder. Cross-host amending
+                                    lock holder. Cross-host PR and planning
                                     labels wait out FLEET_CLAIM_
-                                    CROSSHOST_STALE_SECS (43200);
-                                    cross-host reviewing/resolving
-                                    labels age out on pure TTL,
+                                    CROSSHOST_STALE_SECS (43200),
                                 (2) fleet:claim-* labels off open
                                     issues where the claim is
                                     abandoned — age > TTL (default
@@ -7615,8 +7635,8 @@ commands:
                                 issues are preserved as a historical
                                 "who worked on this" record.
                                 --own-host (the scout's follower form)
-                                runs (1)-(2) over labels naming this
-                                host only and skips (3)-(5).
+                                runs (1), (2), (4) for this host
+                                and skips (3) and (5).
   review-claim <pr> <agent>     atomically claim a PR for review/smoke
                                 work via a
                                 fleet:reviewing-<host>-<agent> label.
