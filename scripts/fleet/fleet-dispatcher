@@ -3573,36 +3573,56 @@ TARGET_HELD_RC=6
 # merge target's line in it, stay for a later tick.
 TARGET_UNREADABLE="live target state unreadable"
 
-# Re-judge the parsed review, plan-review or merge target on its live labels.
+# Judge the parsed review, plan-review or merge target on one live reading.
 # $1 = the lane launching it; $2 = 1 when the dispatch cap would park it, which a
-# live claim also refuses. Exit 0 = the work is still owed; TARGET_STALE_RC =
-# settled, TARGET_HELD_RC = only a live claim bars it, both with the reason on
-# stdout; anything else = not judged.
-target_admission() {
-    local slug document reason noun=pr rc=0
-    [[ "$FLEET_TARGET_KIND" != planreview ]] || noun=issue
-    slug=$(plan_repo_slug "$FLEET_TARGET_REPO")
-    document=$(gh "$noun" view "$FLEET_TARGET_NUM" --repo "$slug" --json state,labels 2>/dev/null) \
-        || return 1
+# live claim also refuses; $3 = the reading, a {state, labels} document. Exit 0 =
+# the work is still owed; TARGET_STALE_RC = settled, TARGET_HELD_RC = only a live
+# claim bars it, both with the reason on stdout; anything else = not judged.
+judge_target() {
+    local reason rc=0
     local -a rule_args=("$FLEET_TARGET_KIND")
     [[ "$FLEET_TARGET_KIND" != review ]] || rule_args+=(--lane "$1")
     (( ! $2 )) || rule_args+=(--parking)
     reason=$(python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "${rule_args[@]}" \
-        <<< "$document" 2>/dev/null) || rc=$?
+        <<< "$3" 2>/dev/null) || rc=$?
     printf '%s\n' "${reason//$'\r'/}"
     return "$rc"
 }
 
+# judge_target on a reading taken now. $1, $2 and the exit status are its own.
+target_admission() {
+    local slug document noun=pr
+    [[ "$FLEET_TARGET_KIND" != planreview ]] || noun=issue
+    slug=$(plan_repo_slug "$FLEET_TARGET_REPO")
+    document=$(gh "$noun" view "$FLEET_TARGET_NUM" --repo "$slug" --json state,labels 2>/dev/null) \
+        || return 1
+    judge_target "$1" "$2" "$document"
+}
+
+# Spend the trigger line of a merge target its live labels refuse; no-op for any
+# other kind. $1 = target, $2 = TARGET_STALE_RC or TARGET_HELD_RC. A held target
+# leaves the trigger too: a standing line keeps tier-0 from running for every
+# other PR. Tier-0 names it again at the deadline if it still needs the merger.
+spend_refused_merge_line() {
+    [[ "$FLEET_TARGET_KIND" == merge ]] || return 0
+    if (( $2 == TARGET_HELD_RC )); then
+        fleet_defer_tier0 "$STATE_DIR" "$FLEET_MERGER_HELD_RETRY_SECONDS" || true
+    fi
+    merger_trigger_pop "$1"
+}
+
 # Take the lane claim for one dispatch target under <agent>. A nonzero
 # CLAIM_WAIT_RC leaves the grant uncharged and held for the caller: only
-# the pin owner knows whether to resume or salvage before release.
+# the pin owner knows whether to resume or salvage before release. It is 10 for a
+# standing wait, TARGET_STALE_RC / TARGET_HELD_RC when the wait check's own label
+# reading refuses the target to its lane, and anything else for a failed read.
 # The kind → subcommand table is
 # fleet-common.sh's FLEET_TARGET_CLAIM; the two arms that need more than the
 # subcommand (a task claim's class gate and stack base, planning's circuit
 # breaker + --replan) are spelled out here. $3 = the lane launching it, which
 # review-claim needs to judge the live labels; optional elsewhere.
 claim_target() {
-    local target="$1" agent="$2" lane="${3:-}" rc=0 n admit="" capped=0 judged=0
+    local target="$1" agent="$2" lane="${3:-}" rc=0 n admit="" capped=0 judged=0 reading=""
     CLAIM_WAIT_RC=0
     CLAIM_TARGET_ERROR=""
     fleet_parse_target "$target" || { CLAIM_TARGET_ERROR="invalid target"; return 1; }
@@ -3621,15 +3641,7 @@ claim_target() {
     if (( judged )); then
         CLAIM_TARGET_ERROR=$(target_admission "$lane" "$capped") || rc=$?
         if (( rc == TARGET_STALE_RC || rc == TARGET_HELD_RC )); then
-            if [[ "$FLEET_TARGET_KIND" == merge ]]; then
-                # A held target leaves the trigger too: a standing line keeps
-                # tier-0 from running for every other PR. Tier-0 names it again
-                # at the deadline if it still needs the merger.
-                if (( rc == TARGET_HELD_RC )); then
-                    fleet_defer_tier0 "$STATE_DIR" "$FLEET_MERGER_HELD_RETRY_SECONDS" || true
-                fi
-                merger_trigger_pop "$target"
-            fi
+            spend_refused_merge_line "$target" "$rc"
             return "$rc"
         elif (( rc != 0 )); then
             CLAIM_TARGET_ERROR="$TARGET_UNREADABLE"
@@ -3727,8 +3739,16 @@ claim_target() {
     # Ownership closes the gap between another pane's wait POST and release.
     # The cap ledger counts grants only after this read, including on a pin.
     if [[ -n "$lane" ]]; then
-        python3 "$FLEET_LIB_DIR/fleet_decline.py" check "$(plan_repo_slug "$FLEET_TARGET_REPO")" \
-            "$target" "$lane" || CLAIM_WAIT_RC=$?
+        reading=$(python3 "$FLEET_LIB_DIR/fleet_decline.py" check \
+            "$(plan_repo_slug "$FLEET_TARGET_REPO")" "$target" "$lane" | tr -d '\r') || CLAIM_WAIT_RC=$?
+        # The label change that clears a wait can itself bar the lane.
+        if [[ -n "$reading" && "$FLEET_TARGET_KIND" == @(review|planreview|merge) ]]; then
+            CLAIM_TARGET_ERROR=$(judge_target "$lane" 0 "$reading") || CLAIM_WAIT_RC=$?
+            if (( CLAIM_WAIT_RC == TARGET_STALE_RC || CLAIM_WAIT_RC == TARGET_HELD_RC )); then
+                spend_refused_merge_line "$target" "$CLAIM_WAIT_RC"
+                return "$CLAIM_WAIT_RC"
+            fi
+        fi
         if (( CLAIM_WAIT_RC != 0 )); then
             (( CLAIM_WAIT_RC == 10 )) || return 3
             WAIT_GENERATION[$lane|$target]="$generation"
@@ -4090,10 +4110,12 @@ walk_claim_candidates() {
         if (( CLAIM_WAIT_RC != 0 )); then
             fleet_release_assignment "$line" "$agent"
             (( CLAIM_WAIT_RC == 10 )) && continue
-            ASSIGN_BLOCK_REASON="wait-read-failed"
-            CLAIM_ATTEMPTS_LEFT=0
-            claude_auth_canary_rollback "$pane_key"
-            return 3
+            if (( CLAIM_WAIT_RC != TARGET_STALE_RC && CLAIM_WAIT_RC != TARGET_HELD_RC )); then
+                ASSIGN_BLOCK_REASON="wait-read-failed"
+                CLAIM_ATTEMPTS_LEFT=0
+                claude_auth_canary_rollback "$pane_key"
+                return 3
+            fi
         fi
         if [[ "${CLAIM_REFUSED_REASON[$refusal_key]:-}" != "$CLAIM_TARGET_ERROR" ]]; then
             log "$role: claim of $line under $agent refused (rc=$claim_rc): $CLAIM_TARGET_ERROR"

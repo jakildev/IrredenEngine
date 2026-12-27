@@ -33,6 +33,8 @@
 #   T10b: a target that only a live claim bars leaves the trigger but sets the
 #       tier-0 deadline, one that is settled does not; the deadline waits for
 #       the named lines, then wakes tier-0
+#   T10c: a label change that clears a decline wait is judged before the launch:
+#       one that bars the merger refuses it as T10/T10b do, any other launches
 #   T11: a line GitHub will not describe keeps its place and launches once it
 #       can be read
 #
@@ -113,6 +115,8 @@ echo "unexpected fleet-claim call from the merger lane: $*" >&2
 printf 'fleet-claim %s\n' "$*" >> "$STUB_LOG"
 exit 99
 CLAIMEOF
+# WAIT_PULL is the state and labels the decline-wait check reads for PR 77.
+export OPEN_PULL='"state":"open","labels":[]'
 cat > "$STUB_BIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
 printf 'gh %s\n' "$*" >> "$STUB_LOG"
@@ -121,7 +125,7 @@ case "$*" in
         [[ "${WAIT_THREAD:-}" != unreadable ]] || exit 0
         echo "${WAIT_THREAD:-[]}" ;;
     *"/comments?per_page=100 --paginate") echo '[]' ;;
-    *"/pulls/77") echo '{"labels":[],"mergeable":true,"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' ;;
+    *"/pulls/77") echo "{${WAIT_PULL-$OPEN_PULL},\"mergeable\":true,\"head\":{\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}" ;;
 esac
 if [[ "${1:-} ${2:-}" == "pr view" ]]; then
     [[ $# -eq 7 && "$4" == --repo && "$6" == --json && "$7" == state,labels ]] \
@@ -419,6 +423,31 @@ rm -f "$TRIGGER"
 [[ -f "$TRIGGER" && ! -s "$TRIGGER" && ! -e "$RETRY_AT" ]] && ok "then it wakes tier-0 once" \
     || bad "an elapsed deadline must wake tier-0 once the lines are spent"
 rm -f "$TRIGGER" "$LIVE_PR_DIR"/*
+
+echo "T10c: the labels that clear a decline wait are judged before the launch"
+cleared_wait() {  # $1 = the state and labels the wait check reads
+    reset_state
+    rm -f "$RETRY_AT"
+    printf 'merge:engine:77\n' > "$TRIGGER"
+    out=$(WAIT_THREAD="$wait_thread" WAIT_PULL="$1" tick)
+}
+for spec in 'open|fleet:semantic-conflict|live label [fleet:semantic-conflict] bars the merger|settled' \
+        'open|fleet:needs-fix|live label [fleet:needs-fix] bars the merger|settled' \
+        'closed||live state is CLOSED|settled' \
+        'open|fleet:approved"},{"name":"fleet:amending-mac-pool-3|live label [fleet:amending-mac-pool-3] bars the merger|held'; do
+    IFS='|' read -r state labels reason ending <<< "$spec"
+    cleared_wait "\"state\":\"$state\",\"labels\":[${labels:+{\"name\":\"$labels\"\}}]"
+    assert_eq "$(grep 'claim of merge:engine:77 ' <<< "$out" | grep -cF "$reason")" "1" "$reason: named once"
+    assert_eq "$(records_targets)$(charged merge-engine-77)" "0" "$reason: no launch and no charge"
+    [[ -e "$TRIGGER" ]] && bad "$reason: the line is spent" || ok "$reason: the line is spent"
+    assert_eq "$([[ -s "$RETRY_AT" ]] && echo held || echo settled)" "$ending" "$reason: only a held target sets the tier-0 deadline"
+done
+cleared_wait '"state":"open","labels":[{"name":"fleet:approved"}]'
+assert_eq "$(records_targets)$(charged merge-engine-77)" '"target":"merge:engine:77" 1' "a label change that leaves the PR to the merger launches once"
+[[ -e "$TRIGGER" ]] && bad "the launch spends the line" || ok "the launch spends the line"
+cleared_wait '"labels":[{"name":"fleet:approved"}]'
+assert_eq "$(records_targets)$(charged merge-engine-77)$(cat "$TRIGGER" 2>/dev/null)" "0merge:engine:77" "a reading with no state launches nothing and keeps the line"
+rm -f "$RETRY_AT"
 
 echo "T11: a line GitHub will not describe is kept, and launches once it can be read"
 reset_state

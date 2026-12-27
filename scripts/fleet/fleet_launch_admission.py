@@ -9,10 +9,12 @@ judged the same way when it is elected and when it is launched:
     live label read it makes: before it adds a label, and again on each read
     that confirms the claim.
   * `fleet-dispatcher` runs the `merge` arm on the live pull request, since the
-    merger lane takes no claim, and every arm with `--parking` before its
-    dispatch cap parks a target for the human.
+    merger lane takes no claim, every arm with `--parking` before its dispatch
+    cap parks a target for the human, and every arm again on the labels its
+    decline-wait check reads, the last reading before a launch.
 
-CLI: reads `gh pr|issue view --json state,labels` from stdin, or with `--names`
+CLI: reads a target's `{state, labels}` document from stdin (`gh pr|issue view
+--json state,labels`, or what `fleet_decline.py check` prints), or with `--names`
 the label names of an open target, one per line. Prints the reason and exits
 `STALE_EXIT` for a target whose work is settled, `HELD_EXIT` for one that only a
 live claim bars, so it can become eligible again with no other change. Exit 0 is
