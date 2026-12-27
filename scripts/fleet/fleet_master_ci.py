@@ -266,6 +266,13 @@ def _workflow_marker(workflow: str) -> str:
     return f"<!-- fleet-master-ci workflow={workflow} -->"
 
 
+def incident_workflow(issue: dict) -> str | None:
+    """The workflow a red-master incident is for, or None when its body does
+    not carry exactly one workflow marker. Whose body it is, the caller judges."""
+    names = set(WORKFLOW_MARKER_RE.findall(str(issue.get("body") or "")))
+    return names.pop() if len(names) == 1 else None
+
+
 def _run_marker(run: dict, conclusion: str) -> str:
     return f"<!-- fleet-master-ci run={int(run['databaseId'])} conclusion={conclusion} -->"
 
@@ -627,14 +634,20 @@ def _upsert_host_unlocked(
         )
     all_rows = []
     open_rows = []
-    for issue in trackers:
+    named_only = bool(reading.get("named_only"))
+    for issue in open_trackers[:1] if named_only else trackers:
         comments = _comments(int(issue["number"]))
         rows = _event_rows(issue, comments)
         all_rows.extend(rows)
         if issue.get("state") == "open" and open_tracker is issue:
             open_rows = rows
     commit = str(reading["commit"])
-    if any(row["source"] == "host" and row["id"] == commit for row in all_rows):
+    told = [row for row in all_rows if row["source"] == "host" and row["id"] == commit]
+    if named_only:
+        has = {name for row in told if row["conclusion"] == "red" for name in row["failed_suites"]}
+        lacks = [name for name in reading["failed_suites"] if name not in has]
+        reading = dict(reading, suites=lacks, failed_suites=lacks)
+    if told and not (named_only and lacks):
         return TrackerUpdate(
             int(open_tracker["number"]) if open_tracker else None,
             False,
@@ -680,7 +693,10 @@ def apply_host_reading(
     state_dir: Path | None = None,
     lock_wait_seconds: float = LOCK_WAIT_SECONDS,
 ) -> TrackerUpdate:
-    """Apply a host reading and keep the shared master-red alert in step."""
+    """Apply a host reading and keep the shared master-red alert in step. A
+    commit's reading is applied once, whichever incident has it. A `named_only`
+    one, which read just the suites it lists, is held against the open incident
+    alone: it adds those that incident lacks on the commit, or opens one."""
     with _TrackerLock(workflow, state_dir or _state_dir(), lock_wait_seconds):
         update = _upsert_host_unlocked(workflow, reading, git_root, logger=logger)
         path = alert_path(alerts_dir, workflow)

@@ -2623,7 +2623,16 @@ printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
 printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "u", "body": "", "labels": [{"name": "fleet:master-red"}]}]' > "$TMP/lane-red-issues.json"
 out=$(LANE_ISSUES="$TMP/lane-red-issues.json" run_lane)
 assert_absent "$out" "auto-merging" "a red master pauses the lane"
-assert_contains "$out" "note: the auto-merge lane is paused while master is red (#490); a PR that closes it still merges" "the paused row names the tracker"
+assert_contains "$out" "note: the auto-merge lane is paused while master is red (#490): only a PR that closes it merges" "the paused row names the tracker"
+printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "u", "body": "<!-- fleet-master-ci workflow=fleet-tests.yml -->", "labels": [{"name": "fleet:master-red"}]}]' > "$TMP/lane-suite-red-issues.json"
+lane_conf_before=$(<"$LANE_CONF")
+out=$(LANE_ISSUES="$TMP/lane-suite-red-issues.json" run_lane)
+assert_contains "$out" "and its trial adds no failure to red master (#490)" "a suite incident leaves the PR to the lane"
+assert_absent "$out" "the auto-merge lane is paused" "a suite incident does not pause the lane"
+printf 'FLEET_AUTOMERGE_MASTER_RED=hold\n' >> "$LANE_CONF"
+out=$(LANE_ISSUES="$TMP/lane-suite-red-issues.json" run_lane)
+assert_contains "$out" "the auto-merge lane is paused while master is red (#490)" "hold pauses the lane on a suite incident"
+printf '%s\n' "$lane_conf_before" > "$LANE_CONF"
 
 # An outside account's issue keeps its row and loses its text. The gh stub
 # ignores --json, so the field request is pinned on the source as well.
@@ -2677,6 +2686,10 @@ assert_contains "$ready_section" "engine PR #412" "closing another repository's 
 assert_contains "$ready_section" "engine PR #413" "a PR that closes nothing stays paused"
 assert_contains "$ready_section" "GitHub refused the auto-merge lane: GraphQL: current head refused" "a refused PR keeps GitHub's text while master is red"
 assert_contains "$ready_section" "the auto-merge lane is paused while master is red" "the red-master reason stays beside the refusal"
+printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "u", "body": "<!-- fleet-master-ci workflow=fleet-tests.yml -->", "labels": [{"name": "fleet:master-red"}]}, {"number": 495, "title": "master red: engine-tests.yml", "url": "u", "body": "<!-- fleet-master-ci workflow=engine-tests.yml -->", "labels": [{"name": "fleet:master-red"}]}]' > "$TMP/lane-two-red-issues.json"
+out=$(LANE_PRS="$TMP/lane-red-prs.json" LANE_ISSUES="$TMP/lane-two-red-issues.json" run_lane)
+assert_absent "$(section_of "$out" "## Merge queue: auto-merging")" "#411" "a suite fix is not the lane's while another workflow's incident is open"
+assert_contains "$out" "paused while master is red (#495): only a PR that closes it merges" "the paused row names the incident that holds it"
 assert_contains "$decisions_source" "isCrossRepository,closingIssuesReferences --limit 200" \
     "the PR list requests the closing references the red-master exemption reads"
 rm -f "$AM_LEDGER" "$AM_CURSOR"
