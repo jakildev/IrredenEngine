@@ -1893,7 +1893,9 @@ expire_abandon_pins() {
     for pin in "$STATE_DIR/abandon-pin"/*; do
         [[ -f "$pin" ]] || continue
         agent="${pin##*/}"
-        (( now - $(abandon_pin_epoch "$agent") >= ttl )) || continue
+        local pin_age
+        pin_age=$(python3 "$FLEET_LIB_DIR/fleet_host_gap.py" age "$(abandon_pin_epoch "$agent")" "$now" | tr -d '\r') || continue
+        (( pin_age >= ttl )) || continue
         if target=$(fleet_abandon_pin_target "$agent"); then
             abandon_release "$target" "$agent" "pinned resume not served within ${ttl}s"
         else
@@ -5604,7 +5606,11 @@ main() {
             break
         fi
 
-        if ! fleet_select_github_identity app; then
+        local auth_ok=1
+        fleet_select_github_identity app || auth_ok=0
+        FLEET_WATCH_HOST="${FLEET_WATCH_HOST:-}" FLEET_WATCH_ISSUE="${FLEET_WATCH_ISSUE:-}" \
+            FLEET_ENGINE_ROOT="$ENGINE" python3 "$FLEET_LIB_DIR/fleet_host_gap.py" tick || true
+        if (( ! auth_ok )); then
             GITHUB_APP_AUTH_FAILURES=$((GITHUB_APP_AUTH_FAILURES + 1))
             if (( GITHUB_APP_AUTH_FAILURES == 1 )); then
                 log "GitHub App authentication unavailable; skipping tick"

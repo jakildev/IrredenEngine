@@ -342,7 +342,7 @@ for field in (flags, json.dumps(plan["labels"]), plan["class"], plan["verdict"])
         echo "  would run: gh issue edit $ISSUE --repo $REPO $labels"
         exit 0
     fi
-    gh issue comment "$ISSUE" --repo "$REPO" --body-file "$COMMENT_FILE" > /dev/null
+    python3 "$FLEET_LIB_DIR/fleet_gh_fallback.py" post --once -- issue comment "$ISSUE" --repo "$REPO" --body-file "$COMMENT_FILE" > /dev/null
     # A state label a human or another lane wrote since the first read, or a
     # close, wins: re-read right before the label write, and write nothing
     # when one landed.
@@ -631,7 +631,7 @@ while IFS= read -r -d '' number; do
         if [[ -n "$comment" ]]; then
             comment_f=$(mktemp "${TMPDIR:-/tmp}/fleet-triage-sweep-comment.XXXXXX")
             printf '%s' "$comment" > "$comment_f"
-            if ! gh issue comment "$number" --repo "$REPO" \
+            if ! python3 "$FLEET_LIB_DIR/fleet_gh_fallback.py" post --once -- issue comment "$number" --repo "$REPO" \
                     --body-file "$comment_f" > /dev/null; then
                 rm -f "$comment_f"
                 exit 1

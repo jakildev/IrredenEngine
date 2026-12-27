@@ -33,17 +33,16 @@ stretch of evidence work with no build step leans on the dispatch record.
 |---|---|---|
 | `FLEET_CLAIM_STALE_SECS` | 1800 | PR-label TTL (review/amend/resolve), `reconcile` R1, and the heartbeat window those sweeps accept |
 | `FLEET_CLAIM_STALE_SECS_ISSUES` | 7200 | issue-claim TTL and its heartbeat window |
-| `FLEET_CLAIM_CROSSHOST_STALE_SECS` | 43200 | backstop for another host's amending/issue claim |
+| `FLEET_CLAIM_CROSSHOST_STALE_SECS` | 43200 | backstop for another host's PR, planning or issue claim |
 | `FLEET_CLAIM_SWEPT_COOLDOWN_SECS` | 1800 | dispatcher deferral after an age-only sweep |
 
 The authoritative poller runs the full `cleanup --gh`; every follower runs
 `cleanup --gh --own-host` on the same cadence, over labels naming its own
-host. On the full run, another host's `fleet:amending-*` / `fleet:claim-*`
-label is removed only past the 12 h backstop. A host that dies without
-`fleet-down` therefore strands its amending PRs and claimed issues for up to
-12 h rather than the 30-min / 2-h TTLs; recover with `fleet-up` on that host
-(`reset-sweep-host-claims`) or by removing the label by hand. Cross-host
-`fleet:reviewing-*` / `fleet:resolving-*` stay on the 30-min TTL.
+host, including planning. Another host’s PR, planning and issue claims can
+remain for 12 h after a crash. Recover on that host with `fleet-up` or remove
+a confirmed dead label manually. Local heartbeat, label, lock and abandon-pin
+ages exclude measured sleep on this boot. Missing boot data means wall time.
+Remote hosts cannot measure the owner's sleep and use wall time.
 
 When the sweep removes an amending or resolving claim on age alone, not on
 proof of death, it stamps `fleet:sweep-cooldown` on the PR, and the dispatcher

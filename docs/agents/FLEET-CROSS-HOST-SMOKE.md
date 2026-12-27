@@ -220,7 +220,7 @@ git -C ~/src/IrredenEngine/.claude/worktrees/<your-worktree-basename> checkout -
 If the assert fails, `cd` into your worktree as its own call first
 ([REVIEWER-PROTOCOL.md § Scratch reset & main-clone cwd discipline](REVIEWER-PROTOCOL.md#scratch-reset--main-clone-cwd-discipline)).
 A forgotten `fleet:reviewing-*` label blocks re-smoke until `cleanup --gh`
-sweeps it (30 min). A game PR resets the game twin worktree too (table
+sweeps it (30 min locally, 12 h remotely). A game PR resets the game twin worktree too (table
 above); the engine worktree stays on its scratch branch throughout.
 
 ---

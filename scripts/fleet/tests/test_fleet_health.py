@@ -252,6 +252,14 @@ class Env(unittest.TestCase):
         with pinned_clock(instant):
             return self.run_report(*args)
 
+    def test_last_and_open_sleep_gaps(self):
+        gap = {"start": 0, "end": 3600, "seconds": 3600}
+        (self.root / "state/host-gap.json").write_text(json.dumps({"last": gap, "open": gap}))
+        _, report = self.run_report()
+        text = fleet_health.render_text(report)
+        for key in ("last", "open"):
+            self.assertIn(f"Sleep gap ({key}) 1970-01-01T00:00:00Z to 1970-01-01T01:00:00Z", text)
+
     def test_public_text_term_file_is_informational(self):
         rc, report = self.run_report()
         self.assertFalse(report["public_text_terms"]["configured"])
@@ -901,13 +909,20 @@ class DaemonsAndWindow(Env):
             '"C:\\Program Files\\Python\\python.exe" "C:\\x\\fleet-state-scout"',
             "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/"
             "Python.app/Contents/MacOS/Python /x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 /x/fleet-state-scout --interval 5",
+            "/usr/bin/python3 -u /x/fleet-state-scout --interval=5",
+            "/usr/bin/python3 -uX utf8 /x/fleet-state-scout",
+            "/usr/bin/python3 --option-of-a-later-python /x/fleet-state-scout",
         ):
             self.assertTrue(m(argv), argv)
         for argv in (
             r"C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout",
             "/usr/bin/python3 /x/fleet-state-scout --print-surface",
             "/usr/bin/python3 /x/fleet-state-scout --once",
+            "/usr/bin/python3 /x/fleet-state-scout --interval 1 --exit-with-parent",
             "bash /x/scripts/fleet/fleet-state-scout",
+            "/usr/bin/python3 - /x/fleet-state-scout",
+            "/usr/bin/python3 -uc pass /x/fleet-state-scout",
             "/usr/bin/python3 /x/tests/test_fleet-state-scout_probe.py",
         ):
             self.assertFalse(m(argv), argv)

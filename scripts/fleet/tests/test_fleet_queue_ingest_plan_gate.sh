@@ -72,8 +72,14 @@ export EDIT_LOG="$TMPROOT/edit.log"; : > "$EDIT_LOG"
 export COMMENT_LOG="$TMPROOT/comment.log"; : > "$COMMENT_LOG"
 cat > "$STUB_DIR/gh" <<'GHSTUB'
 #!/usr/bin/env python3
-import os, sys
+import json, os, sys
 args = sys.argv[1:]
+if args[0] == "api" and "/comments?per_page=100" in args[1]:
+    if os.environ.get("FAIL_LOOKUP"):
+        sys.exit(1)
+    path = os.environ["COMMENT_LOG"] + args[1].split("/")[4]
+    print(open(path).read() if os.path.exists(path) else "[]")
+    sys.exit(0)
 if args[:2] == ["issue", "view"]:
     n = args[2] if len(args) > 2 else ""
     bodies = {
@@ -91,13 +97,19 @@ if args[:2] == ["issue", "view"]:
     }
     print(bodies.get(n, '{"title":"","body":"","labels":[]}'))
 elif args[:2] == ["issue", "edit"]:
+    if os.environ.get("INTERRUPT") and args[2] in ("740", "754") and "fleet:queued" not in args:
+        sys.exit(1)
     with open(os.environ["EDIT_LOG"], "a") as f:
         f.write(" ".join(args) + "\n")
 elif args[:2] == ["issue", "comment"]:
+    with open(os.environ["COMMENT_LOG"] + args[2], "w") as f:
+        json.dump([{"body": args[args.index("--body")+1], "user": {"login": "jakildev"},
+                    "html_url": "https://example.invalid/comment"}], f)
     with open(os.environ["COMMENT_LOG"], "a") as f:
         f.write(" ".join(args) + "\n")
 elif args[:2] == ["pr", "list"]:
-    print("[]")  # scope-shipped: no merged coverage
+    print(json.dumps([{"title": "fix", "number": 999, "body": "Closes #754"}]
+                     if "#754" in args else []))
 sys.exit(0)
 GHSTUB
 chmod +x "$STUB_DIR/gh"
@@ -115,6 +127,41 @@ export PATH="$STUB_DIR:$PATH"
 # no-match (empty) without tripping `set -e` / pipefail.
 edit_line() { grep -E "(^| )edit ${1}( |$)" "$EDIT_LOG" | head -1 || true; }
 
+cp "$PROJ" "$PROJ.orig"
+seen="$HOME/.fleet/state/seen-hashes/queue-manager-ingest"
+mkdir -p "$(dirname "$seen")"
+printf '%s\n' '{"pending_issues":[{"number":740,"repo":"engine"}]}' > "$PROJ"
+: > "$seen"
+FAIL_LOOKUP=1 bash "$INGEST" >/dev/null 2>&1
+if [[ ! -f "$seen" && ! -s "$COMMENT_LOG" && ! -s "$EDIT_LOG" ]] &&
+    grep -q '740: planning gate comment failed' "$HOME/.fleet/logs/queue-ingest.log"; then
+    ok "failed planning lookup logged and retry armed without writes"
+else
+    bad "failed planning lookup lost the retry, warning or write guard"
+fi
+
+for pair in 740:fleet:needs-plan 754:fleet:scope-shipped; do
+    n="${pair%%:*}"
+    : > "$EDIT_LOG"
+    : > "$seen"
+    printf '{"pending_issues":[{"number":%s,"repo":"engine"},{"number":746,"repo":"engine"}]}' "$n" > "$PROJ"
+    if INTERRUPT=1 bash "$INGEST" >/dev/null 2>&1 && [[ "$(edit_line 746)" == *fleet:queued* && -z "$(edit_line "$n")" ]]; then
+        ok "failed label for $n leaves unrelated work eligible"
+    else
+        bad "failed label for $n disrupted stamping"
+    fi
+    if [[ -f "$seen" ]]; then
+        bad "failed label for $n consumed the retry"
+    fi
+    bash "$INGEST" >/dev/null 2>&1
+    if [[ $(grep -c "issue comment $n " "$COMMENT_LOG") == 1 && "$(edit_line "$n")" == *"${pair#*:}"* ]]; then
+        ok "one post and recovered label for $n"
+    else
+        bad "retry did not recover $n"
+    fi
+done
+cp "$PROJ.orig" "$PROJ"
+: > "$EDIT_LOG"
 echo "=== run fleet-queue-ingest over planned/unplanned approved issues ==="
 bash "$INGEST" >/dev/null 2>&1 || true
 

@@ -359,5 +359,29 @@ amending_acquire "owner/repo" 1 "$AMINE3" "$AP" >/dev/null 2>&1 || rc=$?
 assert_exit "$rc" 0 "superseded-dispatch amending holder force-swept despite a fresh pane heartbeat → exit 0"
 
 echo
+# Cross-host holders outlive the local TTL even on the acquire retry path.
+STUB_PAGE1_HOLDERS=""
+two_hours_ago=$(python3 -c 'import time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(time.time()-7200)))' | tr -d '\r')
+for prefix in fleet:reviewing- fleet:resolving- fleet:planning-; do
+    STUB_MINE="${prefix}mac-worker-1"
+    STUB_PAGE2_HOLDERS="${prefix}windows-worker-2"
+    STUB_EVENTS_TS="$two_hours_ago"
+    _sweep_stale_prefix_holders owner/repo 1 "$prefix" "$STUB_MINE" || true
+    assert_eq "$STUB_PAGE2_HOLDERS" "${prefix}windows-worker-2" "$prefix survives two hours"
+    STUB_EVENTS_TS="2020-01-01T00:00:00Z"
+    _sweep_stale_prefix_holders owner/repo 1 "$prefix" "$STUB_MINE" || true
+    assert_eq "$STUB_PAGE2_HOLDERS" "" "$prefix expires after the remote backstop"
+done
+
+mkdir -p "$FLEET_STATE_DIR/dispatch"
+printf '%s\n' '{"agent":"pool-2","target":"plan:engine:42"}' > "$FLEET_STATE_DIR/dispatch/planner.json"
+STUB_MINE="fleet:planning-mac-pool-1"
+STUB_PAGE2_HOLDERS="fleet:planning-mac-pool-2"
+STUB_EVENTS_TS="$two_hours_ago"
+_sweep_stale_prefix_holders owner/repo 42 fleet:planning- "$STUB_MINE" || true
+assert_eq "$STUB_PAGE2_HOLDERS" "fleet:planning-mac-pool-2" "live planner survives local TTL"
+_sweep_stale_prefix_holders owner/repo 43 fleet:planning- "$STUB_MINE" || true
+assert_eq "$STUB_PAGE2_HOLDERS" "" "dispatch for another issue cannot protect a stale planning claim"
+
 echo "fleet-claim acquire tests: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

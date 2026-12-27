@@ -69,7 +69,9 @@ args = sys.argv[1:]
 if args[:1] == ["api"]:
     endpoint = args[1]
     bare = endpoint.split("?", 1)[0]
-    if bare == "repos/jakildev/IrredenEngine":
+    if bare == "repos/jakildev/IrredenEngine/issues/44/comments":
+        body = state.get("comments", [])
+    elif bare == "repos/jakildev/IrredenEngine":
         body = {"default_branch": "master"}
     elif bare == "repos/jakildev/IrredenEngine/pulls":
         body = [pr_row()] if state["state"] == "OPEN" else []
@@ -170,6 +172,8 @@ if args[:2] == ["pr", "reopen"]:
     raise SystemExit
 
 if args[:2] == ["pr", "comment"]:
+    state["comments"] = [{"user": {"login": "jakildev"}, "body": args[args.index("--body")+1],
+                          "html_url": "https://example.invalid/comment"}]
     state["calls"].append("comment")
     save()
     raise SystemExit
@@ -217,6 +221,7 @@ reset_state
 python3 -c 'import json,os; p=os.environ["STUB_STATE"]; s=json.load(open(p)); s["close_fails"]=True; json.dump(s,open(p,"w"))'
 "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
 assert_eq "$(calls)" "close comment" "refused close is recorded and commented once"
+python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["commented"]=False; json.dump(s,open(p,"w"))' "$FLEET_STATE_DIR/stranded-pr-repair/engine-44.json"
 "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
 "$SUBJECT" --auto --rearm-trigger >/dev/null 2>&1
 assert_eq "$(calls)" "close comment" "failed close is not retried or re-commented"

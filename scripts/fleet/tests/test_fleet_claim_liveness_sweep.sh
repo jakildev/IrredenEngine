@@ -238,8 +238,8 @@ assert_eq "$(removed 815 fleet:resolving-mac-pool-3)" 0 "a 90-min resolving clai
 assert_eq "$(added 815 fleet:sweep-cooldown)" 0 "a kept resolving claim stamps no cooldown"
 assert_contains "$out" "owner live: dispatch conflict:engine:815" "the keep names the dispatch"
 assert_eq "$(removed 816 fleet:reviewing-mac-pool-4)" 0 "a live dispatch outranks a missing marker inside the TTL"
-assert_eq "$(removed 817 fleet:reviewing-windows-pool-2)" 1 "another host's review claim still ages out at the TTL"
-assert_eq "$(removed 818 fleet:resolving-windows-pool-3)" 1 "another host's resolving claim still ages out at the TTL"
+assert_eq "$(removed 817 fleet:reviewing-windows-pool-2)" 0 "another host's review claim waits for the backstop"
+assert_eq "$(removed 818 fleet:resolving-windows-pool-3)" 0 "another host's resolving claim waits for the backstop"
 dispatch 5 pool-2 "review:engine:999"; rm -f "$FLEET_STATE_DIR/dispatch/pane-6.json" "$FLEET_STATE_DIR/dispatch/pane-7.json"
 beat pool-2 5; beat pool-3 5; beat pool-4 5
 : > "$CALLS"; cleanup_gh >/dev/null
@@ -275,7 +275,7 @@ assert_absent "$(cat "$CALLS")" "remove-label fleet:claim-windows" "--own-host i
 assert_eq "$(removed 822 fleet:amending-mac-pool-11)" 1 "--own-host still sweeps this host's dead amending label"
 assert_absent "$(cat "$CALLS")" "label list" "--own-host skips pass 5"
 assert_absent "$(cat "$CALLS")" "--label fleet:epic" "--own-host skips pass 3"
-assert_absent "$(cat "$CALLS")" "--label fleet:needs-plan" "--own-host skips pass 4"
+assert_contains "$(cat "$CALLS")" "--label fleet:needs-plan" "--own-host includes planning"
 assert_absent "$(cat "$CALLS")" "issues/821/events" "--own-host takes no label age for another host's PR label"
 assert_absent "$(cat "$CALLS")" "issues/721/events" "--own-host takes no label age for another host's issue claim"
 : > "$CALLS"; cleanup_gh >/dev/null
@@ -324,5 +324,26 @@ assert_eq "$(cat "$FLEET_CLAIMS_DIR/760/dispatch_id" 2>/dev/null)" "D9" "the pre
 env -u FLEET_DISPATCH_ID "$FLEET_CLAIM" claim 761 pool-14 >/dev/null 2>&1 || bad "claim 761 failed"
 [[ ! -e "$FLEET_CLAIMS_DIR/761/dispatch_id" ]] && ok "no dispatch id stamps nothing" \
     || bad "an id-less claim wrote a dispatch_id file"
+
+# Give both the recorder and the subprocess reader the same fixture boot on macOS.
+printf '%s\n' '#!/usr/bin/env bash' '[[ "$*" == "-n kern.bootsessionuuid" ]] || exit 2' 'echo fixture-boot' > "$STUB_BIN/sysctl"
+chmod +x "$STUB_BIN/sysctl"
+if PYTHONPATH="$SCRIPT_DIR" python3 - <<'PY'
+import os, time, fleet_host_gap as gap
+from pathlib import Path
+if not gap.boot_id():
+    raise SystemExit(1)
+gap.tick(Path(os.environ["FLEET_STATE_DIR"]), time.time()-36000, time.monotonic(), gap.boot_id())
+PY
+then
+    lock="$FLEET_CLAIMS_DIR/99001"
+    mkdir -p "$lock"
+    echo "$(( $(date +%s) - 36060 ))" > "$lock/created"
+    "$FLEET_CLAIM" check-stale 1800 >/dev/null
+    [[ -d "$lock" ]] && ok "sleep spares a young lock" || bad "lock expired asleep"
+    echo "$(( $(date +%s) - 38000 ))" > "$lock/created"
+    "$FLEET_CLAIM" check-stale 1800 >/dev/null
+    [[ ! -d "$lock" ]] && ok "awake TTL releases the lock" || bad "lock did not expire"
+fi
 
 summarize "fleet-claim liveness sweep"

@@ -257,6 +257,8 @@ Parallel-agent fleet (tmux + Claude)
                                  a persistent fable session working one
                                  objective from docs/design/campaigns/<slug>.md,
                                  stacking PRs; own worktree + session sidecar
+  FLEET_WATCH_HOST               watch another dispatcher (mac/linux/windows) for 15 min silence
+  FLEET_WATCH_ISSUE              optional standing engine issue for App notifications
   fleet-claim …                  task claims and transient PR mutation claims
   fleet-claim pr-claim <N> <agent>
                                  persistent PR owner; review remains allowed

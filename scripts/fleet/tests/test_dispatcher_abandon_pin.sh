@@ -216,13 +216,32 @@ reset
 abandon >/dev/null
 "$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
 [[ -f "$PIN" ]] && ok "control: a fresh pin survives the cleanup pass" || bad "a fresh pin was expired"
+# Give both the recorder and the subprocess reader the same fixture boot on macOS.
+printf '%s\n' '#!/usr/bin/env bash' '[[ "$*" == "-n kern.bootsessionuuid" ]] || exit 2' 'echo fixture-boot' > "$STUB_BIN/sysctl"
+chmod +x "$STUB_BIN/sysctl"
+if PYTHONPATH="$SCRIPT_DIR" python3 - <<'PY'
+import os, time, fleet_host_gap as gap
+from pathlib import Path
+if not gap.boot_id():
+    raise SystemExit(1)
+gap.tick(Path(os.environ["FLEET_STATE_DIR"]), time.time()-36000, time.monotonic(), gap.boot_id())
+PY
+then
+    printf '%s\n%s\nworker\n' "$TARGET" "$(( $(date +%s) - 36060 ))" > "$PIN"
+    "$DISPATCHER" --complete-dispatches >/dev/null 2>&1 || true
+    [[ -f "$PIN" ]] && ok "ten hours asleep spare a pin" || bad "sleep expired pin"
+    pin_age=37900
+else
+    pin_age=1900
+fi
 mkdir -p "${PIN%/*}"
-printf '%s\n%s\nworker\n' "$TARGET" "$(( $(date +%s) - 1900 ))" > "$PIN"
+printf '%s\n%s\nworker\n' "$TARGET" "$(( $(date +%s) - pin_age ))" > "$PIN"
 out=$("$DISPATCHER" --complete-dispatches 2>&1 >/dev/null | tr -d '\r' || true)
 assert_contains "$out" "pinned resume not served within 1800s by pool-2 — claim released" "the stale pin is released"
 assert_eq "$(cat "$FLEET_CLAIM_LOG")" "amending-release 3763 pool-2" "the claim is released"
 [[ ! -f "$PIN" && ! -f "$SIDECAR" ]] && ok "pin and sidecar cleared" || bad "pin or sidecar left after expiry"
 
+rm -f "$FLEET_STATE_DIR/host-gap.json"
 echo "=== T9: the second abandon releases, and the release clears the pin ==="
 reset
 abandon >/dev/null

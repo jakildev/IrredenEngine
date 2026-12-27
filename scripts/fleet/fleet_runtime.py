@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import fleet_decline
+import fleet_gh_fallback
 import fleet_github
 from fleet_codex_usage import closed as codex_closed
 
@@ -58,10 +59,6 @@ def atomic_json(path, data):
         os.replace(temp, path)
     finally:
         Path(temp).unlink(missing_ok=True)
-
-
-# fleet_gh_fallback imports atomic_json from this partially initialized module.
-import fleet_gh_fallback  # noqa: E402
 
 
 def routing_problem(state, key, message=None):
