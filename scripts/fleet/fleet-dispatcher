@@ -5400,9 +5400,10 @@ settings_refresh_all_clear() {
 }
 
 # refresh_worktree_settings — rewrite the fleet worktrees' settings when the
-# generator changed on origin/master. The generator runs from the clone's disk,
-# so it runs only while that file IS the merged one: an uncommitted edit or a
-# clone on another branch must not reach every session's hooks and allow list.
+# generator changed on origin/master. The merged blob itself is what runs, so an
+# edit in the clone cannot reach a session's hooks or allow list. It runs only
+# while the clone's file equals it, because the hook commands name scripts of
+# the checkout on disk.
 refresh_worktree_settings() {
     [[ -d "$ENGINE" ]] || return 0
     local merged on_disk out line err_file rc=0
@@ -5425,7 +5426,7 @@ refresh_worktree_settings() {
         return 0
     fi
     err_file="$STATE_DIR/dispatcher-worktree-settings.err"
-    out="$(fleet_write_worktree_settings "$ENGINE" "$GAME" 2>"$err_file")" || rc=$?
+    out="$(fleet_write_worktree_settings "$ENGINE" "$GAME" "$merged" 2>"$err_file")" || rc=$?
     while IFS= read -r line; do
         [[ -z "$line" ]] || log "worktree settings refreshed: $line"
     done <<<"$out"

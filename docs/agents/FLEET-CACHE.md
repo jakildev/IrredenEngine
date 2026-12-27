@@ -301,12 +301,13 @@ not change is left alone, and each rewritten worktree gets one
 `worktree settings refreshed:` line in the dispatcher log. A person's allow,
 deny and ask rules, hooks and environment entries carry over; a rule or hook the
 fleet drops has to be named in `SUPERSEDED_ALLOWS` or `FLEET_HOOK_MARKERS`, or
-the existing files keep it.
+the existing files keep it. A save that arrives during a refresh is merged in
+turn, and a file saved on every attempt is left for the next tick.
 
-The refresh runs only the merged generator. It is withheld while the main
-clone's copy differs from `origin/master` (an uncommitted edit, another branch,
-a clone that is behind) or the ref cannot be read, and it is tried again on
-every tick. After about three minutes (`FLEET_SETTINGS_ESCALATE_N` ticks) the
+The refresh runs the merged blob, not the file on disk. It is withheld while the
+main clone's copy differs from `origin/master` (an uncommitted edit, another
+branch, a clone that is behind) or the ref cannot be read, and it is tried again
+on every tick. After about three minutes (`FLEET_SETTINGS_ESCALATE_N` ticks) the
 dispatcher logs the reason once and holds the alert
 `~/.fleet/alerts/dispatch-worktree-settings` until a refresh succeeds. A
 generator that fails is retried and reported the same way.

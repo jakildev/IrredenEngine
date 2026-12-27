@@ -7,7 +7,8 @@ go through `fleet_write_worktree_settings` in fleet-common.sh.
 
 Standard library only, and no import of another fleet module: the dispatcher
 takes this file's blob id as the identity of everything written here, so a value
-from a second file would change without a refresh.
+from a second file would change without a refresh. It also runs that blob from
+standard input, so nothing here may use `__file__`.
 
 Usage: fleet_worktree_settings.py <engine-root> <game-root> [<tool-shell>]
 
@@ -32,6 +33,10 @@ CAMPAIGN_PREFIX = "campaign-"
 # it counts as malformed. A live session may be writing it in place.
 PARSE_ATTEMPTS = 5
 PARSE_RETRY_SECONDS = 0.1
+
+# How often a file is merged again because it was saved during the merge, before
+# the worktree counts as one that cannot be written.
+MERGE_ATTEMPTS = 5
 
 # The allows every fleet agent needs beyond the user-level
 # ~/.claude/settings.json entries. A rule deleted here stays in every existing
@@ -301,8 +306,22 @@ def _read_existing(settings_file):
     return raw, {}
 
 
-def _replace_file(path, data):
-    """Swap `data` in by rename; a new file gets the umask's mode, an old one keeps its own."""
+def _current_bytes(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _replace_file(path, data, expected):
+    """Swap `data` in by rename while `path` still holds `expected` (None: no file).
+
+    False, with `path` untouched, when it holds anything else. A new file gets the
+    umask's mode, an old one keeps its own. A session or an editor saves without a
+    lock this could take, so the comparison is the last step before the rename: a
+    save that lands between those two calls is still replaced.
+    """
     temporary = os.path.join(
         os.path.dirname(path), f".{os.path.basename(path)}.{os.getpid()}.tmp"
     )
@@ -311,7 +330,11 @@ def _replace_file(path, data):
             f.write(data)
         if os.path.exists(path):
             os.chmod(temporary, os.stat(path).st_mode & 0o777)
+        if _current_bytes(path) != expected:
+            os.unlink(temporary)
+            return False
         os.replace(temporary, path)
+        return True
     except BaseException:
         try:
             os.unlink(temporary)
@@ -321,14 +344,20 @@ def _replace_file(path, data):
 
 
 def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
-    """Bring one settings file up to date. True when its bytes changed."""
-    raw, existing = _read_existing(settings_file)
-    data = render(existing, repo_root, worktree, engine_root, tool_shell).encode()
-    if data == raw:
-        return False
+    """Bring one settings file up to date. True when its bytes changed.
+
+    A save that arrives during the merge is merged in turn. OSError when the file
+    is saved on every attempt; the last save is then left in place.
+    """
     os.makedirs(os.path.dirname(settings_file), exist_ok=True)
-    _replace_file(settings_file, data)
-    return True
+    for _ in range(MERGE_ATTEMPTS):
+        raw, existing = _read_existing(settings_file)
+        data = render(existing, repo_root, worktree, engine_root, tool_shell).encode()
+        if data == raw:
+            return False
+        if _replace_file(settings_file, data, raw):
+            return True
+    raise OSError(f"{settings_file} was saved during each of {MERGE_ATTEMPTS} merges")
 
 
 def fleet_worktrees(engine_root, game_root):

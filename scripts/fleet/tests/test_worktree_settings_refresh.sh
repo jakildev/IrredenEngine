@@ -16,8 +16,10 @@
 #
 # Step 3 is run from fleet-up's own text, so a second generator there would
 # show. The unit arms drive the generator's read and write edges with a patched
-# clock and a failing rename, and the dispatcher's own refresh block with a
-# stubbed git and generator, for the miss counting no E2E arm reaches.
+# clock, a save during the merge and a failing rename. They drive the
+# dispatcher's own refresh block with a stubbed git and generator, for the miss
+# counting no E2E arm reaches, and with an edit that lands right after the
+# content check.
 #
 # The generator is a missing file at a ref that predates it. Every arm then
 # fails as an assertion, so a positive control still gets a full tally.
@@ -340,6 +342,46 @@ g.refresh(path, *rest)
 print(len(naps) == g.PARSE_ATTEMPTS - 1, json.loads(get())["permissions"]["defaultMode"])
 ')" "True auto" "T8b: a file that stays malformed gets the baseline after the last attempt"
 
+assert_eq "$(generator_case '
+put(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"]}}))
+newer = json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"], "deny": ["Bash(late-deny:*)"]}})
+real, renders = g.render, []
+def save_during_merge(*args):
+    renders.append(1)
+    if len(renders) == 1:
+        put(newer)
+    return real(*args)
+g.render = save_during_merge
+changed = g.refresh(path, *rest)
+permissions = json.loads(get())["permissions"]
+print(changed, permissions.get("deny"), permissions["defaultMode"], os.listdir(folder))
+')" "True ['Bash(late-deny:*)'] auto ['settings.local.json']" \
+    "T8c: a deny rule saved after a successful read survives, and the file is still refreshed"
+assert_eq "$(generator_case '
+real = g.render
+def first_save(*args):
+    if not os.path.exists(path):
+        put(json.dumps({"env": {"LATE": "kept"}}))
+    return real(*args)
+g.render = first_save
+g.refresh(path, *rest)
+print(json.loads(get())["env"].get("LATE"))
+')" "kept" "T8d: so does a file that did not exist at the read"
+assert_eq "$(generator_case '
+real, renders = g.render, []
+def always_saving(*args):
+    renders.append(1)
+    put(json.dumps({"env": {"SAVE": str(len(renders))}}))
+    return real(*args)
+g.render = always_saving
+try:
+    g.refresh(path, *rest)
+    print("replaced")
+except OSError:
+    print(len(renders) == g.MERGE_ATTEMPTS, json.loads(get())["env"]["SAVE"] == str(len(renders)), os.listdir(folder))
+')" "True True ['settings.local.json']" \
+    "T8e: a file saved on every attempt keeps its last save and counts as a failure"
+
 echo "T9: a file is replaced by a rename"
 assert_eq "$(generator_case '
 put("{}")
@@ -421,5 +463,34 @@ no alert" "T11f: a withheld change that is reverted on master clears its alert"
 out=$(block_case 'MERGED=; ticks 2; MERGED=b; ticks 2; alert')
 assert_eq "$out" "no alert" "T11g: a different reason starts the count again"
 unset FLEET_SETTINGS_ESCALATE_N
+
+echo "T12: the content that was checked is the content that runs"
+fixture_git -C "$ENGINE_FIX" checkout --quiet master
+restore_settings "$TMPROOT/seed"
+export -f set_park
+# The clone's file is edited as soon as its content check has been answered.
+out=$(HOME="$SANDBOX_HOME" ENGINE="$ENGINE_FIX" GAME="$GAME_FIX" STATE_DIR="$TMPROOT" \
+    FLEET_ALERTS_DIR="$TMPROOT/unit-alerts" "$BASH" -c '
+set -euo pipefail
+POLL_INTERVAL_SECONDS=10
+source "$1"
+source "$2"
+log() { echo "log: $*"; }
+git() {
+    command git "$@" || return
+    [[ "$3" != hash-object ]] || set_park "$ENGINE/$WORKTREE_SETTINGS_SOURCE" 999
+}
+refresh_worktree_settings' _ "$COMMON" "$REFRESH_BLOCK" 2>&1)
+assert_contains "$(<"$ENGINE_FIX/$GENERATOR_PATH")" "--park-seconds 999" \
+    "T12a: the edit landed after the check"
+assert_eq "$(parks)" "104 " "T12b: every file carries the merged hook command, not the edit"
+assert_eq "$(printf '%s\n' "$out" | grep -c '^log: worktree settings refreshed: ')" "${#WORKTREES[@]}" \
+    "T12c: the refresh completed for every worktree"
+if ("$BASH" -c 'source "$1"; fleet_write_worktree_settings "$2" "$3" "$4"' _ \
+    "$COMMON" "$ENGINE_FIX" "$GAME_FIX" 0000000000000000000000000000000000000000) >/dev/null 2>&1; then
+    bad "T12d: a blob that cannot be read is a failure"
+else
+    ok "T12d: a blob that cannot be read is a failure"
+fi
 
 summarize "worktree settings refresh"
