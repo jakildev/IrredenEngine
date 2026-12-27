@@ -139,6 +139,18 @@ out=$(PS_EXITS="54792 3" down msys)
 assert_absent "$out" "started by a relative path" "W9 waits for it to read the sentinel"
 assert_contains "$out" "pid-file=removed" "W9 drops the file once it has exited"
 
+echo "W10: a survivor no pid file names is recorded where hard links cannot be made"
+rm -f "$PID_FILE"
+printf '54792 %s\n' "$ROW" > "$PS_TABLE"
+printf '#!/bin/sh\nexit 1\n' > "$WIN_BIN/ln"
+chmod +x "$WIN_BIN/ln"
+out=$(PS_IMMORTAL=54792 FLEET_SCOUT_STOP_POLLS=2 down msys --force)
+rm -f "$WIN_BIN/ln"
+assert_contains "$out" "pid-file=54792" "W10 the file names it"
+assert_absent "$out" "cannot write" "W10 and is the only record"
+assert_eq "$(find "$TMPROOT/home/.fleet/state" -name 'scout.pid.*')" "" "W10 no taken file is left"
+assert_contains "$out" "rc=0" "W10 the rest of the shutdown still runs"
+
 # start_scout <shell body> — a process outside this shell's job table, so a
 # dead one is reaped at once and never reads as alive. Sets SCOUT_PID once the
 # body is running.

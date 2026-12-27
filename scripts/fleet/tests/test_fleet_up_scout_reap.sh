@@ -298,7 +298,7 @@ assert_contains "$out" "launched fleet-state-scout" "T17 launches once it is gon
 
 echo "T18: a pid file is dropped only while it records the pid that was checked"
 drop() {
-    "$BASH" -c 'source "$1"; _fleet_drop_pid_file "$2" "$3"; echo "rc=$?"' _ \
+    PATH="$STUB_BIN:$PATH" "$BASH" -c 'source "$1"; _fleet_drop_pid_file "$2" "$3"; echo "rc=$?"' _ \
         "$COMMON_SH" "$PID_FILE" "$1"
 }
 printf '22\n' > "$PID_FILE"
@@ -321,52 +321,43 @@ assert_contains "$out" "is still being written" "T18 a file a writer holds open 
 assert_contains "$out" "reap-rc=1" "T18 and that holds up the launch"
 assert_contains "$out" "pid-file=11" "T18 and the file stays"
 
-# Around the restore: `ln` fails its first LN_FAILS calls, a scout publishes
-# LN_PUBLISH just before a link is made, and MV_PUBLISH just before a taken file
-# is moved back.
+# A scout publishes MV_PUBLISH just before a taken file is moved back by `mv`.
 RACE_BIN="$TMPROOT/race-bin"
 mkdir -p "$RACE_BIN"
-cat > "$RACE_BIN/ln" <<STUB
-#!/usr/bin/env bash
-echo ln >> "$TMPROOT/ln-calls"
-[[ -z "\${LN_PUBLISH:-}" ]] || printf '%s\n' "\$LN_PUBLISH" > "$PID_FILE"
-(( \$(wc -l < "$TMPROOT/ln-calls") > \${LN_FAILS:-0} )) || exit 1
-exec "$(command -v ln)" "\$@"
-STUB
 cat > "$RACE_BIN/mv" <<STUB
 #!/usr/bin/env bash
 [[ -z "\${MV_PUBLISH:-}" || "\$*" != *".drop."*" $PID_FILE" ]] || printf '%s\n' "\$MV_PUBLISH" > "$PID_FILE"
 exec "$(command -v mv)" "\$@"
 STUB
-chmod +x "$RACE_BIN/ln" "$RACE_BIN/mv"
-# race <function> <arg...> — that function behind the race stubs, from a clean
+chmod +x "$RACE_BIN/mv"
+# race <function> <arg...> — that function behind the race stub, from a clean
 # slate of taken files.
 race() {
-    rm -f "$PID_FILE".drop.* "$TMPROOT/ln-calls"
-    STUB_BIN="$RACE_BIN:$STUB_BIN" PATH="$RACE_BIN:$PATH" "$@"
+    rm -f "$PID_FILE".drop.*
+    STUB_BIN="$RACE_BIN:$STUB_BIN" "$@"
 }
 held() { cat "$PID_FILE".drop.* 2>/dev/null; }
 
 printf '22\n' > "$PID_FILE"
-out=$(LN_FAILS=99 MV_PUBLISH=33 race drop 11)
-assert_eq "$out" "rc=1" "T18 a restore that cannot link fails"
+out=$(PS_MOVE_BROKEN=1 MV_PUBLISH=33 race drop 11)
+assert_eq "$out" "rc=1" "T18 a restore that cannot move fails"
 assert_eq "$(cat "$PID_FILE" 2>/dev/null)" "" "T18 and moves nothing over a newer pid"
 assert_eq "$(held)" "22" "T18 and keeps the file it took"
 printf '22\n' > "$PID_FILE"
-out=$(LN_FAILS=99 LN_PUBLISH=33 race drop 11)
-assert_eq "$out/$(cat "$PID_FILE")/$(held)" "rc=1/33/" "T18 a pid published before the failed link stays"
+out=$(PS_MOVE_BROKEN=1 PS_MOVE_PUBLISH=33 race drop 11)
+assert_eq "$out/$(cat "$PID_FILE")/$(held)" "rc=1/33/" "T18 a pid published before the failed move stays"
 
 FOREIGN="22 $PY C:/other/scripts/fleet/fleet-state-scout"
 printf '11\n' > "$PID_FILE"
 table "$FOREIGN"
-out=$(PS_PUBLISH="22 $PID_FILE" LN_FAILS=99 FLEET_SCOUT_STOP_POLLS=0 race reap msys)
+out=$(PS_PUBLISH="22 $PID_FILE" PS_MOVE_BROKEN=1 FLEET_SCOUT_STOP_POLLS=0 race reap msys)
 assert_contains "$out" "reap-rc=1" "T18 a file that cannot be put back holds up the launch"
 assert_contains "$out" "names windows pid 22" "T18 and the message says where its pid is"
 assert_absent "$out" "is still being written" "T18 and gives no other reason"
 
 rm -f "$PID_FILE"
 table "22 $PY $OURS"
-out=$(PS_IMMORTAL=22 FLEET_SCOUT_STOP_POLLS=0 LN_PUBLISH=33 race reap msys)
+out=$(PS_IMMORTAL=22 FLEET_SCOUT_STOP_POLLS=0 PS_MOVE_PUBLISH=33 race reap msys)
 assert_contains "$out" "pid-file=33" "T18 naming a survivor does not replace a newer pid"
 
 echo "T19: a real decoy daemon on native Windows"
@@ -405,6 +396,17 @@ DECOY
             "$COMMON_SH" "$(cat "$TMPROOT/$MINE/pid")"
         beating "$MINE" && ok "T19 a pid with another creation time is not killed" \
             || bad "T19 a pid with another creation time is not killed"
+        publish() {
+            "$BASH" -c 'source "$1"; _fleet_publish_pid_file "$2" "$3"' _ \
+                "$COMMON_SH" "$TMPROOT/it's new" "$PID_FILE"
+        }
+        rm -f "$PID_FILE"
+        printf '22\n' > "$TMPROOT/it's new"
+        publish
+        assert_eq "$(cat "$PID_FILE")" "22" "T19 a pid file is published where there is none"
+        printf '33\n' > "$TMPROOT/it's new"
+        publish
+        assert_eq "$(cat "$PID_FILE")" "22" "T19 and never over one that is there"
         cp "$TMPROOT/$THEIRS/pid" "$PID_FILE"
         beating "$MINE" && ok "T19 the decoy runs" || bad "T19 the decoy runs"
         out=$(real_stop "$MINE")

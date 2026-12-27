@@ -21,6 +21,8 @@
 #                 line
 #   PS_PUBLISH    `<pid> <pid file>`: the scout <pid> writes its pid file while
 #                 a query is running, after the caller has read the file
+#   PS_MOVE_PUBLISH  a pid a scout writes to the target just before a file move
+#   PS_MOVE_BROKEN   non-empty: a file move fails
 #
 # A row's creation time is derived from its command line, so a pid whose row
 # changed is another process. The query answers with CRLF rows, as PowerShell
@@ -77,6 +79,11 @@ case "$*" in
             drop_row "${PS_RECYCLE%% *}"
             printf '%s\n' "$PS_RECYCLE" >> "$PS_TABLE"
         fi
+        ;;
+    *'[System.IO.File]::Move($env:FLEET_MOVE_FROM, $env:FLEET_MOVE_TO)'*)
+        [[ -z "${PS_MOVE_PUBLISH:-}" ]] || printf '%s\n' "$PS_MOVE_PUBLISH" > "$FLEET_MOVE_TO"
+        [[ -z "${PS_MOVE_BROKEN:-}" && ! -e "$FLEET_MOVE_TO" ]] || exit 1
+        mv "$FLEET_MOVE_FROM" "$FLEET_MOVE_TO"
         ;;
     *Stop-Process*)
         [[ "$*" =~ -Id\ ([0-9]+)\ -Force ]] || exit 2

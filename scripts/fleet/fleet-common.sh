@@ -900,11 +900,21 @@ _fleet_stop_windows_process() {
 
 # _fleet_publish_pid_file <new-file> <pid-file> — move <new-file> to <pid-file>
 # unless a scout has published there, in which case the scout's file stays and
-# <new-file> goes. Fails, keeping <new-file>, when no hard link can be made. The
-# link is the only step that writes <pid-file>: it creates the name with its
-# content and refuses an existing one, so no scout can publish in between.
+# <new-file> goes. Fails, keeping <new-file>, when the move fails and no file is
+# there. File.Move is one rename that refuses an existing target, so no scout can
+# publish in between; `mv -n` may look first and rename after, and a hard link
+# needs a filesystem that has them. The paths travel in the environment, which
+# leaves nothing to quote.
 _fleet_publish_pid_file() {
-    ln "$1" "$2" 2>/dev/null || [[ -e "$2" ]] || return 1
+    local from="$1" to="$2"
+    if command -v cygpath >/dev/null 2>&1; then
+        from=$(cygpath -w "$from")
+        to=$(cygpath -w "$to")
+    fi
+    # shellcheck disable=SC2016  # PowerShell variables, not bash ones
+    FLEET_MOVE_FROM="$from" FLEET_MOVE_TO="$to" powershell -NoProfile -Command \
+        '$ErrorActionPreference = "Stop"; [System.IO.File]::Move($env:FLEET_MOVE_FROM, $env:FLEET_MOVE_TO)' \
+        >/dev/null 2>&1 || [[ -e "$2" ]] || return 1
     rm -f "$1"
 }
 
