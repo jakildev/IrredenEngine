@@ -72,6 +72,17 @@ class BuildTree:
         with listing.open("a") as stream:
             stream.write(f"{rules.parent}\n")
 
+    def depend(self, target: str, *paths: Path) -> None:
+        """The makefile configure generates for ``target``'s link, which depends on ``paths``."""
+        creation = self.creations[target]
+        rules = self.build / creation / "CMakeFiles" / f"{target}.dir" / "build.make"
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        names = [f"{creation}/main.o", *(str(path).replace(" ", r"\ ") for path in paths)]
+        rules.write_text("# Produced: by CMake\n" + "".join(
+            f"{creation}/{target}: {name}\n" for name in names))
+        with (self.build / "CMakeFiles" / "TargetDirectories.txt").open("a") as stream:
+            stream.write(f"{rules.parent}\n")
+
     def relink(self, target: str, modified_ns: int = OLDER_NS) -> None:
         exe = self.exe(target)
         exe.write_text("binary\n")

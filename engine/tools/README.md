@@ -80,10 +80,12 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   build that starts between its check and the end of a launch stops the run
   before that launch is graded or stored, even if the build succeeds. Run the
   verifier again; passes it had already finished keep their results.
-- Files staged from outside a creation are read from the generated makefiles,
-  so a tree configured by an older engine version is checked in full. Every
-  file in a staged directory counts, and so does every symbolic link followed
-  to reach an input. Only what lies in the build directory is left out.
+- Files staged from outside a creation, and every file a build rule depends on
+  (`LINK_DEPENDS`, a custom command's `DEPENDS`), are read from the generated
+  makefiles, so a tree configured by an older engine version is checked in
+  full. Every file in a staged directory counts, and so does every symbolic
+  link followed to reach an input. Only what lies in the build directory is
+  left out.
 - A dry run (`-- -n`) or a native option the module does not know counts as a
   build that did not finish. A target with no executable, such as `help`, gets
   no record of its own.
@@ -92,7 +94,7 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 - The check compares file times: it does not see a deleted input.
 - `<build>/package/` holds second copies of packaged executables. The records,
   the verifiers and `ir-run` skip it. Any other second executable with the
-  target's name is refused.
+  target's name is refused. On Windows `<T>` and `<T>.exe` count as the same name.
 
 ## Three-layer config
 

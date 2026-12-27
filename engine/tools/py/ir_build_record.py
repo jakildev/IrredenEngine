@@ -29,8 +29,10 @@ proof first read. ``begin`` writes the name after it moves the records and befor
 anything in the tree changes, so a reader sees no record, a new name, or a tree
 that no later build has touched.
 
-Files staged from outside a creation are found in the makefiles CMake
-generated, so this works for a tree configured by any version of the engine.
+The makefiles CMake generated name what no file name shows to be an input:
+files staged from outside a creation, and every file a rule depends on, such as
+one the linker embeds. So this works for a tree configured by any version of the
+engine.
 
 An input is what a build opens, by whatever path: the file, and every symbolic
 link followed to reach it. One rule leaves things out: what lies in the build
@@ -97,6 +99,9 @@ _SHARED_FILES = (_CMAKE_LISTS, "CMakePresets.json", "CMakeUserPresets.json")
 # A generated makefile's copy command: its operands, the last one the destination.
 _STAGE_COMMAND_RE = re.compile(r" -E copy(?:_[a-z_]+)? (.+)")
 _OPERAND_RE = re.compile(r'"[^"]*"|(?:\\ |[^\s"])+')
+# One of its dependency lines, which CMake writes with a single prerequisite each.
+_PREREQUISITE_RE = re.compile(r"^[^#\s].*?: (.+)$", re.MULTILINE)
+_MAKE_ESCAPE_RE = re.compile(r"\\([ #])|\$(\$)")
 _SKIPPED_DIRS = frozenset({"docs", "save_files", "__pycache__"})
 # More links than any system follows for one path; ends a link that names itself.
 _MAX_LINKS = 64
@@ -197,9 +202,12 @@ def _is_executable(path: Path, windows: bool) -> bool:
 def find_executables(build_dir: Path, target: str,
                      windows: bool = os.name == "nt" or sys.platform in ("msys", "cygwin"),
                      ) -> list[Path]:
-    """Every file ``ir-run`` could launch as ``target``, sorted."""
+    """Every file ``ir-run`` could launch as ``target``, sorted.
+
+    On Windows both spellings count: which one runs depends on the target.
+    """
     names = (target, f"{target}.exe") if windows else (target,)
-    found: dict[str, list[Path]] = {name: [] for name in names}
+    found: list[Path] = []
     for root, dirs, files in os.walk(build_dir):
         here = Path(root)
         depth = len(here.relative_to(build_dir).parts)
@@ -209,9 +217,8 @@ def find_executables(build_dir: Path, target: str,
             dirs.clear()
         for name in names:
             if name in files and _is_executable(here / name, windows):
-                found[name].append(here / name)
-    # ir-run looks for the bare name first and the suffixed one only without it.
-    return next((sorted(found[name]) for name in names if found[name]), [])
+                found.append(here / name)
+    return sorted(found)
 
 
 def _identity(exe: Path, build_dir: Path) -> dict[str, Any]:
@@ -318,19 +325,30 @@ def _creation_dir(exe: Path, build_dir: Path, source_root: Path) -> Path | None:
     return creation
 
 
-def _staged_paths(build_dir: Path, creation: Path) -> list[Path] | None:
-    """The sources the targets of ``creation`` copy while they build.
+@dataclass(frozen=True)
+class _MakefileInputs:
+    """The inputs the generated makefiles name."""
+
+    staged: list[Path]
+    prerequisites: list[Path]
+
+
+def _makefile_inputs(build_dir: Path, source_root: Path,
+                     creation: Path) -> _MakefileInputs | None:
+    """What the rules of ``creation`` copy, and what they and the engine's depend on.
 
     Demos that share an executable directory stage through one of the targets,
-    so the whole creation's copies apply to each of them. ``None`` when the
-    generated makefiles do not say.
+    so the whole creation's rules apply to each of them. ``None`` when the
+    generated makefiles do not say what is staged.
     """
     try:
         listing = (build_dir / "CMakeFiles" / "TargetDirectories.txt").read_text(encoding="utf-8")
     except OSError:
         return None
+    shared = [source_root / name for name in _SHARED_CODE_DIRS]
     sources: dict[Path, Path | None] = {}
     staged: dict[Path, None] = {}
+    prerequisites: dict[Path, None] = {}
     readable = False
     for line in listing.splitlines():
         rules = Path(line) / "build.make"
@@ -338,14 +356,22 @@ def _staged_paths(build_dir: Path, creation: Path) -> list[Path] | None:
         if binary not in sources:
             sources[binary] = _source_dir(binary)
         source = sources[binary]
-        if source is None or not source.is_relative_to(creation) or not rules.is_file():
+        if source is None or not rules.is_file():
+            continue
+        in_creation = source.is_relative_to(creation)
+        if not in_creation and not any(source.is_relative_to(root) for root in shared):
+            continue
+        text = rules.read_text(encoding="utf-8", errors="replace")
+        for name in _PREREQUISITE_RE.findall(text):
+            # Relative to the top of the tree, so an output or a rule's name lies in it.
+            prerequisites[build_dir / _MAKE_ESCAPE_RE.sub(r"\1\2", name)] = None
+        if not in_creation:
             continue
         readable = True
-        for operands in _STAGE_COMMAND_RE.findall(
-                rules.read_text(encoding="utf-8", errors="replace")):
+        for operands in _STAGE_COMMAND_RE.findall(text):
             for word in _OPERAND_RE.findall(operands)[:-1]:
                 staged[binary / word.strip('"').replace("\\ ", " ")] = None
-    return list(staged) if readable else None
+    return _MakefileInputs(list(staged), list(prerequisites)) if readable else None
 
 
 def _follow(path: Path) -> tuple[list[Path], Path]:
@@ -408,13 +434,21 @@ def _walk(root: Path, build_dir: Path, *, code_only: bool) -> Iterator[Path]:
             yield from (here / name for name in files if here / name not in linked)
 
 
-def _input_files(source_root: Path, creation: Path, staged: list[Path],
+def _opened(path: Path, build_dir: Path) -> Iterator[Path]:
+    """``path`` itself, as make compares it, and the links followed to it."""
+    links, end = _follow(path)
+    yield from (step for step in (*links, end) if not step.is_relative_to(build_dir))
+
+
+def _input_files(source_root: Path, creation: Path, named: _MakefileInputs,
                  build_dir: Path) -> Iterator[Path]:
     for name in (*_SHARED_FILES, f"creations/{_CMAKE_LISTS}", *_SHARED_CODE_DIRS):
         yield from _walk(source_root / name, build_dir, code_only=True)
     yield from _walk(creation, build_dir, code_only=True)
-    for path in staged:
+    for path in named.staged:
         yield from _walk(path, build_dir, code_only=False)
+    for path in named.prerequisites:
+        yield from _opened(path, build_dir)
 
 
 def _newest(paths: Iterator[Path]) -> tuple[int, Path | None]:
@@ -480,10 +514,10 @@ def _check_inputs(build_dir: Path, target: str, build: _RecordedBuild) -> None:
     creation = _creation_dir(build.exe, build_dir, build.source_root)
     if creation is None:
         raise StaleBuild(target, "the target's source directory is not known")
-    staged = _staged_paths(build_dir, creation)
-    if staged is None:
+    named = _makefile_inputs(build_dir, build.source_root, creation)
+    if named is None:
         raise StaleBuild(target, "the build tree has no makefile that names the files it stages")
-    modified, path = _newest(_input_files(build.source_root, creation, staged, build_dir))
+    modified, path = _newest(_input_files(build.source_root, creation, named, build_dir))
     if modified > build.start_ns:
         raise StaleBuild(target, "an input changed after the recorded build started", path)
 

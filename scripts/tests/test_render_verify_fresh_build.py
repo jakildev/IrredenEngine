@@ -247,6 +247,22 @@ class StaleBuildTest(RenderFixture):
                 self.assert_refused("--target", MAIN, mentions=(str(path),))
                 path.unlink()
 
+    def test_a_file_only_a_dependency_line_names_is_an_input(self):
+        tree = BuildTree(self.head, {MAIN: "creations/demos/fake", EXTRA: "creations/other"})
+        self.demo("fake", MAIN, shots=["a"], references=["a"])
+        embedded = tree.write("creations/demos/fake/Info 1.plist")
+        elsewhere = tree.write("creations/other/Info.plist")
+        tree.depend(MAIN, embedded)
+        tree.depend(EXTRA, elsewhere)
+
+        os.utime(elsewhere, ns=(NEWER_NS, NEWER_NS))
+        self.assertEqual(self.drive("--target", MAIN)[0], 0)
+        self.commands.clear()
+        os.utime(embedded, ns=(NEWER_NS, NEWER_NS))
+        self.assert_refused("--target", MAIN, mentions=(str(embedded),))
+        tree.complete_build(MAIN, NEWER_NS + 1)
+        self.assertEqual(self.drive("--target", MAIN)[0], 0)
+
     def test_build_tree_that_does_not_say_what_it_stages_is_refused(self):
         tree = BuildTree(self.head, {MAIN: "creations/demos/fake"})
         self.demo("fake", MAIN, shots=["a"], references=["a"])

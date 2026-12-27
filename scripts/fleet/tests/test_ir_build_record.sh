@@ -415,4 +415,104 @@ for name in 'build[1]' 'b*d' 'b?d' 'build 2' '-build' 'b(1)'; do
     rm -rf "$other"
 done
 
+echo "T19: a file only a rule names is checked, and a build brings its edit in"
+cat >> "$FIXTURE/creations/pair/CMakeLists.txt" <<'CMAKE_EOF'
+add_custom_command(OUTPUT note.c DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/note.text
+    COMMAND ${CMAKE_COMMAND} -D "IN=${CMAKE_CURRENT_SOURCE_DIR}/note.text" -D OUT=note.c
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/embed.cmake)
+add_executable(delta alpha.c note.c)
+set(EMBEDDED "${CMAKE_CURRENT_SOURCE_DIR}/Info #1.plist")
+set_property(TARGET delta APPEND PROPERTY LINK_DEPENDS ${EMBEDDED})
+if(APPLE)
+    target_link_options(delta PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${EMBEDDED}")
+endif()
+CMAKE_EOF
+cat > "$FIXTURE/creations/pair/embed.cmake" <<'CMAKE_EOF'
+file(READ "${IN}" text)
+string(STRIP "${text}" text)
+file(WRITE "${OUT}" "const char *const note = \"${text}\";\n")
+CMAKE_EOF
+echo "first-note" > "$FIXTURE/creations/pair/note.text"
+echo "first-plist" > "$FIXTURE/creations/pair/Info #1.plist"
+DELTA_EXE="$(dirname "$ALPHA_EXE")/delta${EXE_NAME#alpha}"
+build zero T19 --target delta
+assert_eq "$(verdict delta)" "current" "T19: current after the build"
+# rule_input <file> <new text> <whether the executable holds it>
+rule_input() {
+    local before
+    before="$(mtime "$DELTA_EXE")"
+    # macOS's make compares whole seconds, so an edit in the second of the last
+    # link does not relink.
+    sleep 1.1
+    echo "$2" > "$FIXTURE/creations/pair/$1"
+    assert_contains "$(verdict delta)" "$1" "T19 $1: the edit is refused by name"
+    build zero "T19 $1" --target delta
+    assert_eq "$(verdict delta)" "current" "T19 $1: a completed build clears it"
+    [[ "$(mtime "$DELTA_EXE")" != "$before" ]] \
+        && ok "T19 $1: the edit relinked the target" || bad "T19 $1: the target was not relinked"
+    [[ "$3" == no ]] || assert_eq "$(grep -ac "$2" "$DELTA_EXE")" "1" \
+        "T19 $1: the executable holds the edit"
+}
+rule_input note.text second-note yes
+rule_input "Info #1.plist" second-plist "$([[ "$(uname -s)" == Darwin ]] && echo yes || echo no)"
+
+echo "T20: on Windows both spellings of a target count, the launcher's fixed path included"
+# Elsewhere ir-run takes its Windows branches from these; Windows has its own.
+WINDOWS_STUBS="$FIXTURE/windows-stubs"
+WINDOWS_ENV=(PATH="$WINDOWS_STUBS:$PATH" IR_MSYS2_MINGW="$WINDOWS_STUBS" IR_RUN_GL_EXCLUSIVE=0
+    IR_RUN_HOST_CLOSE_QUERY=false IR_RUN_HOST_CLOSE_ATTEMPTS=1)
+[[ "$GENERATOR" == Unix* ]] || WINDOWS_ENV=()
+mkdir -p "$WINDOWS_STUBS"
+printf '#!/bin/sh\necho MINGW64_NT-10.0\n' > "$WINDOWS_STUBS/uname"
+# Prints the path it is given last, as it is.
+printf '#!/bin/sh\nfor last; do :; done\necho "$last"\n' > "$WINDOWS_STUBS/cygpath"
+chmod +x "$WINDOWS_STUBS"/*
+
+# windows_choice <dir> <target>: what ir-run launches there, then what the
+# record of a build says about the same tree.
+windows_choice() {
+    local ran
+    ran="$( (cd "$FIXTURE" && env "${WINDOWS_ENV[@]}" "$IR_RUN" --build-dir "$1" "$2") 2>&1 \
+        | sed -n 's/^launched //p' || true)"
+    python3 - "$(dirname "$IR_BUILD_RECORD")" "$1" "$2" "$ran" <<'PY_EOF' | tr -d '\r'
+import functools
+import sys
+from pathlib import Path
+
+module_dir, build, target, ran = sys.argv[1:]
+sys.path.insert(0, module_dir)
+import ir_build_record as record
+
+record.find_executables = functools.partial(record.find_executables, windows=True)
+build_dir = Path(build).resolve()
+record.publish(build_dir, record.begin(build_dir), ["--target", target], {})
+written = record._record_path(build_dir, target)
+certified = "nothing"
+if written.is_file():
+    certified = record.json.loads(written.read_text())["executable"]["path"]
+print(f"ran {ran}, certified {certified}")
+PY_EOF
+}
+for target in IRLauncher alpha; do
+    canonical="creations/launcher/$target.exe"
+    for present in "$canonical" "bin/$target" "bin/$target.exe" \
+        "$canonical bin/$target" "$canonical bin/$target.exe" "bin/$target bin/$target.exe"; do
+        other="$FIXTURE/windows"
+        for file in $present; do
+            mkdir -p "$other/$(dirname "$file")"
+            printf '#!/bin/sh\necho "launched %s"\n' "$file" > "$other/$file"
+            chmod +x "$other/$file"
+        done
+        choice="$(windows_choice "$other" "$target")"
+        if [[ "$present" == *" "* ]]; then
+            assert_contains "$choice" "certified nothing" "T20 $present: not certified"
+            [[ "$target $present" != "IRLauncher $canonical "* ]] \
+                || assert_contains "$choice" "ran $canonical," "T20 $present: ir-run takes the fixed path"
+        else
+            assert_eq "$choice" "ran $present, certified $present" "T20 $present: the one that runs"
+        fi
+        rm -rf "$other"
+    done
+done
+
 summarize "ir-build record tests (real cmake)"
