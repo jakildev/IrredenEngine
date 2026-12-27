@@ -3,19 +3,24 @@
 
 A positive control runs one suite on two stages: the pre-fix ref and the
 working tree. `fleet-positive-control` builds the stages, runs the suite and
-reads each tally; this module answers the two questions a tally cannot.
+reads each tally; this module answers the questions a tally cannot.
 
-    scan     which paths does the ref run's output name that exist at the ref
-             but were left off its stage?
-    compare  which failing cases fail only at the ref?
+    scan        which paths does the ref run's output name that exist at the
+                ref but were left off its stage?
+    compare     which failing cases fail only at the ref?
+    unrepeated  which of the working tree's failing cases did a repeat of that
+                run not name again?
 
 Case identity
 -------------
 bash: the text after `FAIL:`, with repeated names counted. python: the test id,
 so every failing subtest of one method is one case and the count never exceeds
-`Ran N`. Stage roots and temp names are masked, because they differ between the
-two runs of an otherwise identical failure. A case that fails on both stages is
-not coverage even when the two failures differ in their reason.
+`Ran N`. Stage roots and the names `mktemp` gave out are masked, because they
+differ between the two runs of an otherwise identical failure. Both are known
+exactly. No other text is masked for looking temporary: a path that merely
+resembles a temp path would lose its identity. A name that still varies is one
+that a repeat of the same run does not print again. A case that fails on both
+stages is not coverage even when the two failures differ in their reason.
 
 A setUpClass or setUpModule that raises, and a module the loader could not
 import, are not cases: they hide the tests behind them. `Ran N` leaves out the
@@ -48,12 +53,6 @@ _UNITTEST_HEADER_RE = re.compile(r"^(?:FAIL|ERROR|UNEXPECTED SUCCESS): (\S+) \((
 _SETUPS = ("setUpClass", "setUpModule")
 _TEARDOWNS = ("tearDownClass", "tearDownModule")
 _FAILED_IMPORT = "unittest.loader._FailedTest"
-# mktemp's and tempfile's default random names, for a temp path outside the
-# run's own directory that no recorded `mktemp` call made.
-_RANDOM_NAME_RES = (
-    (re.compile(r"/tmp\.[A-Za-z0-9]{10}"), "/<tmp>"),
-    (re.compile(r"/tmp[a-z0-9_]{8}(?![A-Za-z0-9_])"), "/<tmp>"),
-)
 
 
 class CompareError(Exception):
@@ -111,15 +110,9 @@ def unstaged_paths(text, roots, unstaged, stage, suite_dir):
 
 
 class Volatile(NamedTuple):
-    """The text of one run that another run of the same suite would not repeat.
-
-    Each root spells a directory made for this control alone, so its text cannot
-    occur inside an unrelated path. That of a shared root such as `/tmp` can:
-    `/var/tmp/x` holds it.
-    """
+    """The text known to differ between one run and another of the same suite."""
 
     stage_roots: list
-    temp_roots: list  # the same directory in both runs, so only what is in it varies
     made_names: list  # the last path component of each name `mktemp` gave out
 
 
@@ -128,10 +121,6 @@ def mask(name, volatile):
         name = name.replace(root, "<stage>")
     for made in volatile.made_names:
         name = re.sub(rf"(?<![A-Za-z0-9]){re.escape(made)}(?![A-Za-z0-9])", "<tmp>", name)
-    for root in volatile.temp_roots:
-        name = re.sub(re.escape(root) + r"/+[^/\s]+", "/<tmp>", name)
-    for pattern, replacement in _RANDOM_NAME_RES:
-        name = pattern.sub(replacement, name)
     return name
 
 
@@ -253,6 +242,7 @@ def compare(kind, old_text, new_text, old_volatile, new_volatile, old_tally, new
         "passed": passed,
         "only_names": sorted(only.elements()),
         "both_names": sorted(both.elements()),
+        "tree_names": sorted((new.cases - old.cases).elements()),
     }
 
 
@@ -274,12 +264,17 @@ def main(argv=None):
 
     comp = commands.add_parser("compare", help="print the count of each kind, then case names")
     comp.add_argument("--kind", required=True, choices=("bash", "python"))
-    comp.add_argument("--temp-roots", required=True, help="spellings of the runs' TMPDIR")
     for side in ("old", "new"):
         comp.add_argument(f"--{side}-output", required=True)
         comp.add_argument(f"--{side}-roots", required=True)
         comp.add_argument(f"--{side}-made", required=True, help="names mktemp gave out")
         comp.add_argument(f"--{side}-tally", required=True, type=_tally, metavar="T,F,S")
+
+    again = commands.add_parser("unrepeated", help="print each name a repeated run did not fail")
+    again.add_argument("--names", required=True, help="masked bash case names, one per line")
+    again.add_argument("--output", required=True)
+    again.add_argument("--roots", required=True)
+    again.add_argument("--made", required=True, help="names mktemp gave out")
     args = parser.parse_args(argv)
 
     if args.command == "scan":
@@ -293,14 +288,20 @@ def main(argv=None):
             print(path)
         return 0
 
-    temp_roots = read_masked(args.temp_roots)
+    if args.command == "unrepeated":
+        volatile = Volatile(read_masked(args.roots), read_masked(args.made))
+        repeated = bash_failures(read_output(args.output), volatile)
+        for name in (Counter(read_output(args.names).splitlines()) - repeated).elements():
+            print(name)
+        return 0
+
     try:
         result = compare(
             args.kind,
             read_output(args.old_output),
             read_output(args.new_output),
-            Volatile(read_masked(args.old_roots), temp_roots, read_masked(args.old_made)),
-            Volatile(read_masked(args.new_roots), temp_roots, read_masked(args.new_made)),
+            Volatile(read_masked(args.old_roots), read_masked(args.old_made)),
+            Volatile(read_masked(args.new_roots), read_masked(args.new_made)),
             args.old_tally,
             args.new_tally,
         )
@@ -309,7 +310,7 @@ def main(argv=None):
         return 2
     kinds = ("only", "both", "could_not_run", "tree_not_run", "skipped", "passed")
     print(*(result[kind] for kind in kinds))
-    for kind in ("only", "both"):
+    for kind in ("only", "both", "tree"):
         for name in result[f"{kind}_names"]:
             print(f"{kind} {name}")
     return 0
