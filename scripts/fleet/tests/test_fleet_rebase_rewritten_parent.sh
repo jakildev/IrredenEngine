@@ -303,8 +303,8 @@ make_replayed() {
     if [[ "$2" != none ]]; then
         printf 'edited\n' >> "$AUTH/$RETIRED"
         git -C "$AUTH" add "$RETIRED"
-        [[ "$2" == skip ]] || { printf 'x\n' > "$AUTH/beside.txt"; git -C "$AUTH" add beside.txt; }
-        git -C "$AUTH" commit -q -m edits-retired-path
+        [[ "$2" != continue ]] || { printf 'x\n' > "$AUTH/beside.txt"; git -C "$AUTH" add beside.txt; }
+        [[ "$2" == together ]] || git -C "$AUTH" commit -q -m edits-retired-path
     fi
     set_line_15 "child value"
     git -C "$AUTH" update-index --chmod=+x squashed.txt
@@ -316,6 +316,7 @@ make_replayed top-replayed none
 make_replayed top-replayed-skip skip
 make_replayed top-replayed-continue continue
 make_replayed top-replayed-orphan none
+make_replayed top-resolved together
 git -C "$AUTH" checkout -q -b middle-driver middle
 git -C "$AUTH" rm -q "$RETIRED"
 printf 'squashed.txt merge=keep=parent\n' > "$AUTH/.gitattributes"
@@ -324,6 +325,7 @@ set_line_15 "parent value"
 git -C "$AUTH" commit -q -m parent-changes-line-15
 git -C "$AUTH" push -q origin middle-driver
 git -C "$AUTH" checkout -q -b middle-line-15 middle
+git -C "$AUTH" rm -q "$RETIRED"
 set_line_15 "parent value"
 git -C "$AUTH" commit -q -m parent-changes-line-15
 git -C "$AUTH" push -q origin middle-line-15
@@ -555,6 +557,27 @@ assert_eq "$(remote_sha top-old-git)" "$before" "nothing is pushed without the c
 slice_for 718 top-old-git middle
 out=$(PATH="$TMPROOT/old-git:$PATH" "$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$out" "rebased onto origin/middle and pushed" "the child is pushed"
+
+echo "T7e: a resolution git saved earlier does not settle a conflict"
+clone_git() { git -C "$FLEET_ENGINE_ROOT" "$@"; }
+clone_git config rerere.enabled true
+clone_git config rerere.autoupdate true
+clone_git fetch -q origin
+clone_git checkout -q --detach origin/top-resolved
+clone_git rebase --onto origin/middle-line-15 origin/top-resolved~1 >/dev/null 2>&1 || true
+clone_git checkout --ours squashed.txt 2>/dev/null
+clone_git add squashed.txt
+clone_git rm -q "$RETIRED" >/dev/null 2>&1
+clone_git rerere
+clone_git rebase --abort
+clone_git rebase --onto origin/middle-line-15 origin/top-resolved~1 >/dev/null 2>&1 || true
+assert_eq "$(clone_git diff --name-only --diff-filter=U)" "$RETIRED" \
+    "git stages the saved resolution, so only the retired path looks unresolved"
+clone_git rebase --abort
+clone_git checkout -q master
+refused_unpushed 749 top-resolved middle-line-15 "rebase onto origin/middle-line-15 conflicts"
+clone_git config --unset rerere.enabled
+clone_git config --unset rerere.autoupdate
 
 echo "T8: a child holding only inherited commits above a squash is empty"
 slice_for 710 top-empty middle

@@ -771,11 +771,13 @@ park_orphaned_base() {
 # file that needs it is a conflict. The settings travel in GIT_CONFIG_* because `-c`
 # splits at the first `=`, which a driver name may hold.
 # The apply backend is ruled out because it can rewrite the whitespace of a change.
+# rerere is off because it can stage a saved resolution, and a path it staged no
+# longer looks like a conflict to `take_retired_path_deletions`.
 merge_git() {
     local wt="$1" drivers name setting count="${GIT_CONFIG_COUNT:-0}" rc=0
     shift
     local -a settings=(merge.default=text merge.union.driver=false
-        merge.renormalize=false rebase.backend=merge)
+        merge.renormalize=false rebase.backend=merge rerere.enabled=false)
     drivers=$(git -C "$wt" config --name-only --get-regexp '^merge\..*\.driver$') || rc=$?
     (( rc <= 1 )) || return 128
     while IFS= read -r name; do
