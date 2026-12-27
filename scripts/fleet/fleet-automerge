@@ -2171,6 +2171,16 @@ def mode_auto(paths, slug):
                 if not again.eligible or again.head != a.head:
                     log(f"PR #{number}: refused after the trial: {again.reason}")
                     continue
+                # Delivery was checked against the incidents `a` read; it says
+                # nothing about one opened since.
+                shared = a.trial.get("shared_suites")
+                told, live = ((x.through or {}).get("incidents") for x in (a, again))
+                if shared and live != told:
+                    log(f"PR #{number}: refused after the trial: the open suite incidents "
+                        f"changed, and what is open now may lack {', '.join(shared)}")
+                    continue
+                if not shared:
+                    a.through = again.through
             if a.computed:
                 log(f"PR #{number}: {a.computed}")
             outcome = merge_one(paths, slug, a, en.hold_secs)

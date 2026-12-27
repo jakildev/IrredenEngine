@@ -3575,6 +3575,37 @@ class TipBrokenWithNoIncident(SuiteCase):
         self.assertEqual(self.events("merge")[0]["merged_through"]["incidents"], [901])
         self.assertEqual(self.told[1:], [(901, MASTER_TIP, [SUITE_A])])
 
+    def replace_incident_after_the_trial(self):
+        """Run once with incident 900 replaced by 901 right after the trial's
+        status is posted, when delivery is already settled."""
+        post = lane._post_trial_status
+
+        def posted(*args):
+            post(*args)
+            self.open_incident(901)
+
+        self.open_incident(900)
+        with mock.patch.object(lane, "_post_trial_status", posted):
+            return self.auto()
+
+    def test_an_incident_replaced_after_delivery_is_not_merged_through(self):
+        self.broken_tip(SUITE_A)
+        self.assertIn(f"what is open now may lack {SUITE_A}",
+                      self.replace_incident_after_the_trial())
+        self.assertEqual(self.gh_calls("pr merge"), [])
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SUITE_A])])
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["merged_through"], {"incidents": [901], "suites": [SUITE_A]})
+        self.assertEqual(self.told[1:], [(901, MASTER_TIP, [SUITE_A])])
+
+    def test_a_head_that_shares_no_failure_merges_through_the_replacement(self):
+        self.broken_tip()
+        self.replace_incident_after_the_trial()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["merged_through"], {"incidents": [901], "suites": []})
+        self.assertEqual(self.told, [])
+
     def test_a_dry_run_gives_the_same_reason_and_opens_nothing(self):
         self.broken_tip(SUITE_A)
         self.auto()

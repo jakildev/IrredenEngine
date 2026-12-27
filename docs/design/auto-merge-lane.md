@@ -326,8 +326,10 @@ readings, and a failed delivery is retried on the next assessment; three in a
 row write the `suite-incident-unread-<repository>` alert. An open incident may
 have only some of the tip's failures, or have replaced one that had them, so
 the lane reads what the open one says, delivers the others before a head merges
-through it, and refuses the head while it cannot. A failure whose incident was
-closed with the tip still broken opens a new one. No failure
+through it, and refuses the head while it cannot. The last read before the
+merge refuses a head that shares a failure when the open incidents are no longer
+the ones that were checked. A failure whose incident was closed with the tip
+still broken opens a new one. No failure
 status, comment or collision search covers a suite the tip fails; any other
 failed suite is the head's as above. A tip that cannot be read makes the trial
 unread. A PR that closes an open incident is not compared: it has to pass every suite.
