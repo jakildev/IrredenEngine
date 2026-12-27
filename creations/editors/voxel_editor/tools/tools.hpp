@@ -15,6 +15,8 @@
 namespace IRVoxelEditor {
 
 inline constexpr int kBoneSwatchCount = 8;
+// Index 0 is neutral gray for unrigged voxels. Distinct hues at indices 1–7
+// keep painted bone assignments distinguishable.
 inline constexpr IRMath::Color kBoneColors[kBoneSwatchCount] = {
     IRMath::Color{180, 180, 180, 255},
     IRMath::Color{220, 80, 80, 255},
@@ -25,6 +27,8 @@ inline constexpr IRMath::Color kBoneColors[kBoneSwatchCount] = {
     IRMath::Color{200, 80, 220, 255},
     IRMath::Color{60, 200, 220, 255},
 };
+// Loft mask cell colors. Painted onto the GUI canvas by
+// IRRender::drawMaskGridOntoCanvas in the EditorLoftRender system.
 inline constexpr IRMath::Color kLoftCellOn{180, 220, 180, 230};
 inline constexpr IRMath::Color kLoftCellOff{35, 38, 48, 220};
 

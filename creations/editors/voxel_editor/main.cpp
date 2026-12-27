@@ -10,15 +10,9 @@ namespace IRVoxelEditor {
 using namespace IRComponents;
 using namespace IRMath;
 
-
-// Reserve capacity for the per-stroke edits vector at stroke-begin so
-// the per-voxel write hot path doesn't allocate. The brush is
-// single-voxel; the reserve is a high-water-mark sized for a drag-paint
-// stroke.
+namespace {
 EditorState g_editor;
-
-
-
+} // namespace
 
 void finishPartEdits() {
     if (const auto *pending = g_editor.transformGesture_.pending()) {
@@ -33,6 +27,7 @@ void finishPartEdits() {
                 refreshRecipeHandles(g_editor);
             };
             IRVoxelEditor::pushDocumentUndo(
+                g_editor,
                 {"TRANSFORM PART", [replay]() { replay(false); }, [replay]() { replay(true); }, {}}
             );
         }
@@ -46,9 +41,10 @@ void finishPartEdits() {
                     edit.partId_,
                     redo ? edit.after_ : edit.before_
                 );
-                syncLodBandSliders();
+                syncLodBandSliders(g_editor);
             };
             IRVoxelEditor::pushDocumentUndo(
+                g_editor,
                 {"PART LOD BAND", [replay]() { replay(false); }, [replay]() { replay(true); }, {}}
             );
         }
@@ -70,7 +66,7 @@ bool cancelPartEdits() {
     if (const auto *pending = g_editor.lodGesture_.pending()) {
         applyPartLodBand(g_editor.entityScene_, pending->partId_, pending->before_);
         g_editor.lodGesture_.cancel();
-        syncLodBandSliders();
+        syncLodBandSliders(g_editor);
         cancelled = true;
     }
     g_editor.suppressPartGesture_ = g_editor.suppressPartGesture_ || cancelled;
@@ -100,9 +96,6 @@ void updatePartTransformHistory() {
         break;
     }
 }
-
-
-
 
 } // namespace IRVoxelEditor
 
@@ -696,7 +689,7 @@ void initSystems(IRVoxelEditor::EditorState &editor) {
     const IRSystem::SystemId gizmoHoverId = IRSystem::createSystem<IRSystem::GIZMO_HOVER>();
     IRVoxelEditor::g_editor.gizmoHoverSystem_ = gizmoHoverId;
     IRVoxelEditor::g_editor.gizmoDragSystem_ = gizmoDragId;
-    IRVoxelEditor::setTransformMode(false);
+    IRVoxelEditor::setTransformMode(IRVoxelEditor::g_editor, false);
     auto recipeHandleSystem = IRVoxelEditor::createRecipeHandleSystem(IRVoxelEditor::g_editor);
     auto partTransformHistorySystem =
         IRVoxelEditor::createPartTransformHistorySystem(IRVoxelEditor::g_editor);
@@ -764,11 +757,14 @@ void initSystems(IRVoxelEditor::EditorState &editor) {
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
-    IRPrefab::Camera::setGestureStartPredicate(IRVoxelEditor::canStartEditorCameraGesture);
+    IRPrefab::Camera::setGestureStartPredicate([]() {
+        return IRVoxelEditor::canStartEditorCameraGesture(IRVoxelEditor::g_editor);
+    });
     IRPrefab::Camera::setCursorPivotByDefault(true);
     IRPrefab::Camera::setCursorPivotOptions(viewportControllers.state_->focusOptions_);
     const auto legacyRotateStart = []() {
-        return !IRRender::isSpatialViewEnabled() && IRVoxelEditor::canStartEditorCameraGesture();
+        return !IRRender::isSpatialViewEnabled() &&
+               IRVoxelEditor::canStartEditorCameraGesture(IRVoxelEditor::g_editor);
     };
     IRSystem::getSystemParams<IRSystem::System<IRSystem::CAMERA_MOUSE_ROTATE>>(
         IRSystem::findSystem(IRSystem::CAMERA_MOUSE_ROTATE)

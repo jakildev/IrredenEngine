@@ -798,7 +798,7 @@ IRSystem::SystemId createRecipesSystem(EditorState &editor) {
         "EditorRecipes",
         []() {},
         [&editor]() {
-            if (authoringInteractionBlocked())
+            if (authoringInteractionBlocked(editor))
                 return;
             updateRecipesPanel(editor);
             updateComponentsPanel(editor);
@@ -811,7 +811,7 @@ IRSystem::SystemId createRecipeHandleSystem(EditorState &editor) {
         "EditorRecipeHandles",
         []() {},
         [&editor]() {
-            if (!authoringInteractionBlocked())
+            if (!authoringInteractionBlocked(editor))
                 updateRecipeHandleDrag(editor);
         }
     );

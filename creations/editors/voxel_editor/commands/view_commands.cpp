@@ -32,9 +32,9 @@ void registerHistoryCommands(EditorState &editor) {
                         return;
                     finishSculptStroke(editor);
                     if (redo)
-                        replayDocumentUndo(true);
+                        replayDocumentUndo(editor, true);
                     else
-                        replayDocumentUndo(false);
+                        replayDocumentUndo(editor, false);
                 },
                 required,
                 excluded,

@@ -28,8 +28,8 @@ void toggleMotionPreview(EditorState &editor) {
         return;
     }
     settleDocumentEdits(editor);
-    closeLocalPartEdit();
-    setTransformMode(false);
+    closeLocalPartEdit(editor);
+    setTransformMode(editor, false);
     editor.loftTool_.active_ = false;
     editor.jointTool_.active_ = false;
     editor.bonePaint_.active_ = false;
@@ -64,7 +64,7 @@ void toggleMotionPreview(EditorState &editor) {
 }
 
 void updateMotionPreview(EditorState &editor) {
-    if (documentInteractionBlocked())
+    if (documentInteractionBlocked(editor))
         return;
     if (IRPrefab::Widget::wasClicked(editor.motionButton_))
         toggleMotionPreview(editor);
@@ -154,9 +154,9 @@ void openLodComparison(EditorState &editor) {
         return;
     }
     settleDocumentEdits(editor);
-    closeLocalPartEdit();
+    closeLocalPartEdit(editor);
     stopMotionPreview(editor);
-    setTransformMode(false);
+    setTransformMode(editor, false);
     hideSculptGhost(editor);
     editor.lodView_.capture();
     const auto offset = localEditStageOrigin(editor.entityScene_, ivec3(16));
@@ -246,7 +246,7 @@ void captureLodComparison(EditorState &editor) {
 }
 
 void updateLodComparison(EditorState &editor) {
-    if (documentInteractionBlocked() || editor.motionPreview_.active())
+    if (documentInteractionBlocked(editor) || editor.motionPreview_.active())
         return;
     if (IRPrefab::Widget::wasClicked(editor.lodCompareButton_))
         openLodComparison(editor);
@@ -284,7 +284,7 @@ void updateLodComparison(EditorState &editor) {
             editor.documentStatus_ = restored.error_;
             return;
         }
-        commitPartCreation({restored.entity_});
+        commitPartCreation(editor, {restored.entity_});
         editor.documentStatus_ =
             derived->overlapsSourceBand_
                 ? "LOD copy created. Source also uses this tier: narrow its band before editing."

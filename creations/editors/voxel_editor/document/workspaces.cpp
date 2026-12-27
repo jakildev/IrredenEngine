@@ -113,7 +113,7 @@ void focusEditorWorkarea(EditorState &editor) {
 
 void selectWorkspace(EditorState &editor, std::size_t i) {
     if (static_cast<Workspace>(i) != Workspace::SCULPT)
-        closeLocalPartEdit();
+        closeLocalPartEdit(editor);
     finishSculptStroke(editor);
     finishPartEdits();
     editor.fillTool_.dragging_ = false;
@@ -131,7 +131,7 @@ void selectWorkspace(EditorState &editor, std::size_t i) {
 void updateWorkspaces(EditorState &editor) {
     if (editor.helpGuard_.blocked())
         return;
-    if (authoringInteractionBlocked())
+    if (authoringInteractionBlocked(editor))
         return;
     editor.docks_.restoreClipped();
     editor.shapesPanel_.setVisible(editor.shapesPanel_.visible());
@@ -205,7 +205,7 @@ void updateWorkspaces(EditorState &editor) {
             editor.widgetHideReasons_.remove(id, HideReason::WORKSPACE);
     });
     if (editor.docks_.update(
-            !editor.sculpt_.cameraInputBlocked_ && !authoringInteractionBlocked()
+            !editor.sculpt_.cameraInputBlocked_ && !authoringInteractionBlocked(editor)
         )) {
         finishSculptStroke(editor);
         editor.fillTool_.dragging_ = false;

@@ -186,7 +186,7 @@ static_assert(
 // immune to the seed scene's occlusion.
 bool evaluateEraseModeLabel(const void *context, std::string &actual) {
     const EditorState &editor = boundEditor(context);
-    const std::string labelText = fillModeLabelText();
+    const std::string labelText = fillModeLabelText(editor);
     actual = "eraseMode=" + std::string(editor.eraseMode_ ? "ON" : "OFF") + " label=\"" +
              labelText + "\"";
     return editor.eraseMode_ && labelText == "ERASE BOX";

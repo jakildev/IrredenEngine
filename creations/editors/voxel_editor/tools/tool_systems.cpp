@@ -23,7 +23,7 @@ IRSystem::SystemId createLoftRenderSystem(EditorState &editor) {
     auto *lrp = loftRenderData.get();
     auto loftRenderSystem = IRSystem::createFrameSystem(
         "EditorLoftRender",
-        [lrp, &editor]() {
+        [lrp]() {
             lrp->canvas_ =
                 &IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
         },
@@ -109,9 +109,9 @@ IRSystem::SystemId createLoftInputSystem(EditorState &editor) {
     auto *lip = loftInputData.get();
     auto loftInputSystem = IRSystem::createFrameSystem(
         "EditorLoftInput",
-        [lip, &editor]() { lip->mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels(); },
+        [lip]() { lip->mouseGuiTrixel_ = IRPrefab::Layout::mousePositionInGuiTrixels(); },
         [lip, &editor]() {
-            if (IRVoxelEditor::authoringInteractionBlocked() || !editor.loftTool_.active_)
+            if (IRVoxelEditor::authoringInteractionBlocked(editor) || !editor.loftTool_.active_)
                 return;
 
             const bool leftPressed =
@@ -202,7 +202,7 @@ IRSystem::SystemId createPlaceEraseSystem(EditorState &editor) {
         [&editor]() {
             IRVoxelEditor::updateWorkspaces(editor);
             const bool cameraOwnsGesture = IRVoxelEditor::updateCameraGestureOwnership(editor);
-            if (cameraOwnsGesture || IRVoxelEditor::authoringInteractionBlocked()) {
+            if (cameraOwnsGesture || IRVoxelEditor::authoringInteractionBlocked(editor)) {
                 editor.shapePlacement_.cancel();
                 return;
             }

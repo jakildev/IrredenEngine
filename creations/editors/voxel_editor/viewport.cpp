@@ -16,7 +16,7 @@ ivec3 voxelSetCellOrigin(const C_VoxelSetNew &set, const C_WorldTransform &world
 }
 
 void resetEditorView(EditorState &editor) {
-    if (authoringInteractionBlocked())
+    if (authoringInteractionBlocked(editor))
         return;
     const auto center = editorPlaneCenter(editor);
     IRPrefab::Camera::setYawPitch(0.0f, 0.0f);
@@ -158,7 +158,7 @@ void updateSpatialViewportScroll(EditorState &editor, RotateParams &state) {
         const bool phased = event.phase_ != Phase::NONE;
         const auto canStart = [&]() {
             const auto point = IRRender::windowPointsToGuiTrixel(vec2(event.windowPoint_));
-            if (authoringInteractionBlocked() || editor.docks_.contains(point))
+            if (authoringInteractionBlocked(editor) || editor.docks_.contains(point))
                 return false;
             bool hit = false;
             IREntity::forEachComponent<C_Widget>([&](IREntity::EntityId id,
@@ -173,7 +173,7 @@ void updateSpatialViewportScroll(EditorState &editor, RotateParams &state) {
             state.pointerOwned_[stream] = canStart() && !buttonNavigating;
         }
         const bool owned = state.pointerStream_[stream] ? state.pointerOwned_[stream] : canStart();
-        const bool blocked = !owned || buttonNavigating || authoringInteractionBlocked();
+        const bool blocked = !owned || buttonNavigating || authoringInteractionBlocked(editor);
         if (blocked) {
             state.anchor_.end();
             state.scrollOrbit_ = false;
@@ -252,7 +252,7 @@ void updateViewportScroll(EditorState &editor, RotateParams &state) {
     const auto now = IRTime::Clock::now();
     const auto mouse = IRPrefab::Layout::mousePositionInGuiTrixels();
     const bool blocked =
-        documentInteractionBlocked() || editor.docks_.contains(mouse) ||
+        documentInteractionBlocked(editor) || editor.docks_.contains(mouse) ||
         editor.lodPreview_.active() || state.dragging_ ||
         IRInput::checkKeyMouseButton(IRInput::kMouseButtonRight, IRInput::PRESSED) ||
         buttonNavigating || IRPrefab::Widget::hoveredWidget() != IREntity::kNullEntity ||

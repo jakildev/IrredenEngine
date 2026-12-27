@@ -27,7 +27,7 @@ static void registerEditorAction(
              IRInput::kModifierNone}
         };
     spec.available_ = [&editor, id = std::string(row.id_)]() {
-        return !documentInteractionBlocked() && !editor.helpGuard_.blocked() &&
+        return !documentInteractionBlocked(editor) && !editor.helpGuard_.blocked() &&
                !editor.motionPreview_.active() && !editor.lodPreview_.active() &&
                !editor.sculpt_.cameraInputBlocked_ &&
                (editor.actionsGuard_.invoking() || IRPrefab::ActionsWindow::isOpen() ||
@@ -54,7 +54,7 @@ void registerEditorActions(EditorState &editor) {
         registerEditorAction(editor, kWorkspaceActions[i], [&editor, i]() {
             selectWorkspace(editor, i);
         });
-    registerEditorAction(editor, kLocalEditAction, []() { toggleLocalPartEdit(); });
+    registerEditorAction(editor, kLocalEditAction, [&editor]() { toggleLocalPartEdit(editor); });
     registerEditorAction(editor, kFocusAction, [&editor]() { focusEditorWorkarea(editor); });
     for (int axis = 0; axis < kPartSizeAxisCount; ++axis) {
         const auto index = static_cast<std::size_t>(axis);

@@ -32,10 +32,10 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonX,
         [&editor, logSymmetry]() {
-            markDocumentEdited();
+            markDocumentEdited(editor);
             editor.symmetry_.enableX_ = !editor.symmetry_.enableX_;
             if (editor.symmetry_.enableX_)
-                seatEditorMirrorAxis(0);
+                seatEditorMirrorAxis(editor, 0);
             logSymmetry();
         },
         IRInput::kModifierNone,
@@ -48,10 +48,10 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonY,
         [&editor, logSymmetry]() {
-            markDocumentEdited();
+            markDocumentEdited(editor);
             editor.symmetry_.enableY_ = !editor.symmetry_.enableY_;
             if (editor.symmetry_.enableY_)
-                seatEditorMirrorAxis(1);
+                seatEditorMirrorAxis(editor, 1);
             logSymmetry();
         },
         IRInput::kModifierNone,
@@ -64,10 +64,10 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonZ,
         [&editor, logSymmetry]() {
-            markDocumentEdited();
+            markDocumentEdited(editor);
             editor.symmetry_.enableZ_ = !editor.symmetry_.enableZ_;
             if (editor.symmetry_.enableZ_)
-                seatEditorMirrorAxis(2);
+                seatEditorMirrorAxis(editor, 2);
             logSymmetry();
         },
         IRInput::kModifierNone,
@@ -80,7 +80,7 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonR,
-        []() { applyRadialArray(6, 4.0f, 0.0f); },
+        [&editor]() { applyRadialArray(editor, 6, 4.0f, 0.0f); },
         IRInput::kModifierControl,
         IRInput::kModifierNone,
         "RADIAL ARRAY",
@@ -90,7 +90,7 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonL,
-        []() { applyLinearArray(3, IRMath::vec3(2.0f, 0.0f, 0.0f)); },
+        [&editor]() { applyLinearArray(editor, 3, IRMath::vec3(2.0f, 0.0f, 0.0f)); },
         IRInput::kModifierControl,
         IRInput::kModifierNone,
         "LINEAR ARRAY",
@@ -100,7 +100,7 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonY,
-        []() { toggleRotationalSymmetry(); },
+        [&editor]() { toggleRotationalSymmetry(editor); },
         IRInput::kModifierControl | IRInput::kModifierAlt,
         IRInput::kModifierNone,
         "ROTATIONAL SYMMETRY",
@@ -133,7 +133,7 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::KeyMouseButtons::kKeyButtonU,
         [&editor]() {
             finishSculptStroke(editor);
-            if (localToolUnsupported("Class painting"))
+            if (localToolUnsupported(editor, "Class painting"))
                 return;
             editor.classPaintMode_ = !editor.classPaintMode_;
             IR_LOG_INFO("Class paint mode: {}", editor.classPaintMode_ ? "ON" : "OFF");
@@ -150,7 +150,7 @@ void registerSculptCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonG,
         [&editor]() {
-            setTransformMode(!editor.transformMode_);
+            setTransformMode(editor, !editor.transformMode_);
             IR_LOG_INFO("Transform mode: {}", editor.transformMode_ ? "ON" : "OFF");
         },
         IRInput::kModifierNone,
@@ -171,7 +171,7 @@ void registerFrameCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonLeft,
-        [&editor]() { switchToFrame(editor.anim_.activeFrame_ - 1); },
+        [&editor]() { switchToFrame(editor, editor.anim_.activeFrame_ - 1); },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "PREV FRAME",
@@ -183,7 +183,7 @@ void registerFrameCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonRight,
-        [&editor]() { switchToFrame(editor.anim_.activeFrame_ + 1); },
+        [&editor]() { switchToFrame(editor, editor.anim_.activeFrame_ + 1); },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "NEXT FRAME",
@@ -197,7 +197,7 @@ void registerFrameCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonP,
         [&editor]() {
-            if (!canEditAnimationFrames())
+            if (!canEditAnimationFrames(editor))
                 return;
             auto &anim = editor.anim_;
             anim.playing_ = !anim.playing_;
@@ -221,7 +221,7 @@ void registerFrameCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonA,
-        &addAnimationFrame,
+        [&editor]() { addAnimationFrame(editor); },
         IRInput::kModifierShift,
         IRInput::kModifierControl | IRInput::kModifierAlt,
         "ADD FRAME",
@@ -232,7 +232,7 @@ void registerFrameCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonD,
-        &duplicateAnimationFrame,
+        [&editor]() { duplicateAnimationFrame(editor); },
         IRInput::kModifierShift,
         IRInput::kModifierControl | IRInput::kModifierAlt,
         "DUPLICATE FRAME",
@@ -247,7 +247,7 @@ void registerFrameCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonBackspace,
         [&editor]() {
-            if (!canEditAnimationFrames())
+            if (!canEditAnimationFrames(editor))
                 return;
             auto &anim = editor.anim_;
             if (anim.frameCount() <= 1) {
@@ -257,7 +257,7 @@ void registerFrameCommands(EditorState &editor) {
             const int deletedFrame = anim.activeFrame_;
             auto &contexts = editor.frameUndoContexts_;
             if (deletedFrame < static_cast<int>(contexts.size())) {
-                markDocumentEdited();
+                markDocumentEdited(editor);
                 IRPrefab::Undo::eraseContext(contexts[deletedFrame]);
                 contexts.erase(contexts.begin() + deletedFrame);
             }
@@ -265,7 +265,7 @@ void registerFrameCommands(EditorState &editor) {
             if (anim.activeFrame_ < static_cast<int>(contexts.size())) {
                 IRPrefab::Undo::selectContext(contexts[anim.activeFrame_]);
             }
-            loadFrameToLive(anim.activeFrame_);
+            loadFrameToLive(editor, anim.activeFrame_);
             IR_LOG_INFO("Deleted frame (now {} / {})", anim.activeFrame_ + 1, anim.frameCount());
         },
         IRInput::kModifierNone,
@@ -280,10 +280,10 @@ void registerFrameCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonL,
         [&editor]() {
-            if (!canEditAnimationFrames())
+            if (!canEditAnimationFrames(editor))
                 return;
             auto &anim = editor.anim_;
-            markDocumentEdited();
+            markDocumentEdited(editor);
             anim.loopMode_ =
                 (anim.loopMode_ == LoopMode::LOOP) ? LoopMode::PING_PONG : LoopMode::LOOP;
             IR_LOG_INFO("Loop mode: {}", anim.loopMode_ == LoopMode::LOOP ? "LOOP" : "PING-PONG");
@@ -326,7 +326,7 @@ void registerModeCommands(EditorState &editor) {
                 return;
             }
             if (editor.localEdit_.active()) {
-                closeLocalPartEdit();
+                closeLocalPartEdit(editor);
                 return;
             }
             IRWindow::closeWindow();
@@ -345,7 +345,7 @@ void registerModeCommands(EditorState &editor) {
         IRInput::KeyMouseButtons::kKeyButtonF,
         [&editor]() {
             finishSculptStroke(editor);
-            if (localToolUnsupported("Loft"))
+            if (localToolUnsupported(editor, "Loft"))
                 return;
             auto &loft = editor.loftTool_;
             loft.active_ = !loft.active_;
@@ -405,17 +405,17 @@ void registerModeCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonK,
         [&editor]() {
-            if (localToolUnsupported("Layers"))
+            if (localToolUnsupported(editor, "Layers"))
                 return;
             std::uint8_t id = editor.layerManager_.addLayer(
                 "layer " + std::to_string(editor.layerManager_.layers().size())
             );
             if (id != 0) {
-                markDocumentEdited();
+                markDocumentEdited(editor);
                 editor.layerManager_.setActiveLayer(id);
             }
             IR_LOG_INFO("Layers after add:");
-            logLayerState();
+            logLayerState(editor);
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -429,11 +429,11 @@ void registerModeCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonLeftBracket,
         [&editor]() {
-            if (localToolUnsupported("Layers"))
+            if (localToolUnsupported(editor, "Layers"))
                 return;
-            markDocumentEdited();
+            markDocumentEdited(editor);
             editor.layerManager_.selectPrevLayer();
-            logLayerState();
+            logLayerState(editor);
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -447,11 +447,11 @@ void registerModeCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonRightBracket,
         [&editor]() {
-            if (localToolUnsupported("Layers"))
+            if (localToolUnsupported(editor, "Layers"))
                 return;
-            markDocumentEdited();
+            markDocumentEdited(editor);
             editor.layerManager_.selectNextLayer();
-            logLayerState();
+            logLayerState(editor);
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -466,7 +466,7 @@ void registerModeCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonJ,
         [&editor]() {
-            if (localToolUnsupported("Joint authoring"))
+            if (localToolUnsupported(editor, "Joint authoring"))
                 return;
             editor.jointTool_.active_ = !editor.jointTool_.active_;
             IR_LOG_INFO("Joint authoring: {}", editor.jointTool_.active_ ? "ON" : "OFF");
@@ -486,7 +486,7 @@ void registerModeCommands(EditorState &editor) {
         [&editor]() {
             if (!editor.jointTool_.active_)
                 return;
-            addJointAuthored();
+            addJointAuthored(editor);
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -503,7 +503,7 @@ void registerModeCommands(EditorState &editor) {
         [&editor]() {
             if (!editor.jointTool_.active_)
                 return;
-            resetJointChain();
+            resetJointChain(editor);
         },
         IRInput::kModifierNone,
         IRInput::kModifierControl,
@@ -543,7 +543,7 @@ void registerModeCommands(EditorState &editor) {
         [&editor]() {
             if (!editor.jointTool_.active_)
                 return;
-            setCurrentPoseAsBind();
+            setCurrentPoseAsBind(editor);
         },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
@@ -558,12 +558,12 @@ void registerModeCommands(EditorState &editor) {
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonH,
         [&editor]() {
-            if (localToolUnsupported("Layers"))
+            if (localToolUnsupported(editor, "Layers"))
                 return;
             const std::uint8_t layerId = editor.layerManager_.activeLayerId();
-            markDocumentEdited();
+            markDocumentEdited(editor);
             bool nowVisible = editor.layerManager_.toggleLayerVisibility(layerId);
-            applyLayerVisibility(layerId, nowVisible);
+            applyLayerVisibility(editor, layerId, nowVisible);
             IR_LOG_INFO("Layer {} visibility -> {}", layerId, nowVisible ? "shown" : "hidden");
         },
         IRInput::kModifierNone,

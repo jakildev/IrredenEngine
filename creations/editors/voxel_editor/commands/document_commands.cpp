@@ -18,7 +18,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonP,
-        []() { addEditorVoxelPart(); },
+        [&editor]() { addEditorVoxelPart(editor); },
         IRInput::kModifierControl,
         IRInput::kModifierShift,
         "ADD PART",
@@ -29,7 +29,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonP,
-        []() { addEditorShapePart(); },
+        [&editor]() { addEditorShapePart(editor); },
         IRInput::kModifierControl | IRInput::kModifierShift,
         IRInput::kModifierNone,
         "ADD SHAPE PART",
@@ -40,7 +40,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonM,
-        []() { cycleSelectedPartRotationMode(); },
+        [&editor]() { cycleSelectedPartRotationMode(editor); },
         IRInput::kModifierNone,
         IRInput::kModifierControl,
         "CYCLE PART MODE",
@@ -51,7 +51,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonM,
-        []() { toggleModePreviewTwin(); },
+        [&editor]() { toggleModePreviewTwin(editor); },
         IRInput::kModifierControl,
         IRInput::kModifierNone,
         "TOGGLE MODE PREVIEW",
@@ -62,7 +62,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonDelete,
-        []() { removeSelectedPart(); },
+        [&editor]() { removeSelectedPart(editor); },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "REMOVE PART",
@@ -73,7 +73,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonTab,
-        []() { selectRelativeEditorPart(1); },
+        [&editor]() { selectRelativeEditorPart(editor, 1); },
         IRInput::kModifierNone,
         IRInput::kModifierShift,
         "NEXT PART",
@@ -84,7 +84,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonTab,
-        []() { selectRelativeEditorPart(-1); },
+        [&editor]() { selectRelativeEditorPart(editor, -1); },
         IRInput::kModifierShift,
         IRInput::kModifierNone,
         "PREVIOUS PART",
@@ -95,7 +95,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonComma,
-        []() { stepLodTierPin(-1); },
+        [&editor]() { stepLodTierPin(editor, -1); },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "FINER TIER",
@@ -106,7 +106,7 @@ void registerPartCommands(EditorState &editor) {
         IRInput::InputTypes::KEY_MOUSE,
         IRInput::ButtonStatuses::PRESSED,
         IRInput::KeyMouseButtons::kKeyButtonPeriod,
-        []() { stepLodTierPin(1); },
+        [&editor]() { stepLodTierPin(editor, 1); },
         IRInput::kModifierNone,
         IRInput::kModifierNone,
         "COARSER TIER",
@@ -125,7 +125,7 @@ void registerDocumentCommands(EditorState &editor) {
                 return;
             }
             if (editor.entitySceneMode_) {
-                clearEntitySceneForLoad();
+                clearEntitySceneForLoad(editor);
             }
         },
         IRInput::kModifierControl,
@@ -167,7 +167,7 @@ void registerDocumentCommands(EditorState &editor) {
                 return;
             }
             auto &anim = editor.anim_;
-            snapshotLiveToFrame(anim.activeFrame_);
+            snapshotLiveToFrame(editor, anim.activeFrame_);
             std::vector<std::vector<IRComponents::C_Voxel>> snapshots;
             snapshots.reserve(static_cast<std::size_t>(anim.frameCount()));
             for (const auto &f : anim.frames_)
@@ -237,7 +237,7 @@ void registerDocumentCommands(EditorState &editor) {
             }
             if (editor.entitySceneMode_) {
                 cancelSculptStroke(editor);
-                closeLocalPartEdit();
+                closeLocalPartEdit(editor);
                 cancelPartEdits();
                 const auto loaded = editor.entityScene_.load(
                     editor.moduleHost_.script(),
@@ -249,8 +249,8 @@ void registerDocumentCommands(EditorState &editor) {
                     IR_LOG_ERROR("Entity scene load failed: {}", loaded.error_);
                     return;
                 }
-                clearUndoHistory();
-                selectEditorPart(editor.entityScene_.selectedIndex());
+                clearUndoHistory(editor);
+                selectEditorPart(editor, editor.entityScene_.selectedIndex());
                 IR_LOG_INFO("Entity scene loaded: {} parts", editor.entityScene_.parts().size());
                 return;
             }
@@ -278,14 +278,14 @@ void registerDocumentCommands(EditorState &editor) {
                 editor.layerManager_
                     .resetAndLoad(loaded.layers_, loaded.activeLayerId_, loaded.nextLayerId_);
 
-            clearUndoHistory();
+            clearUndoHistory(editor);
 
-            loadFrameToLive(anim.activeFrame_);
+            loadFrameToLive(editor, anim.activeFrame_);
 
             // Re-apply visibility for any hidden layers.
             for (const auto &layer : editor.layerManager_.layers()) {
                 if (!layer.visible_)
-                    applyLayerVisibility(layer.id_, false);
+                    applyLayerVisibility(editor, layer.id_, false);
             }
 
             IR_LOG_INFO(
@@ -334,7 +334,7 @@ void registerDocumentCommands(EditorState &editor) {
                 IREntity::destroyEntity(id);
 
             // Reset skeleton and authoring tool state.
-            const IREntity::EntityId rigRoot = ensureRigRoot();
+            const IREntity::EntityId rigRoot = ensureRigRoot(editor);
             {
                 auto &skeleton = IREntity::getComponent<IRComponents::C_Skeleton>(rigRoot);
                 skeleton.joints_.clear();

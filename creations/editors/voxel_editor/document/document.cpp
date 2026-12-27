@@ -37,7 +37,7 @@ void installDocumentRig(EditorState &editor, const std::optional<IRAsset::Rig> &
     clearDocumentRig(editor);
     if (!rig)
         return;
-    const auto root = ensureRigRoot();
+    const auto root = ensureRigRoot(editor);
     std::vector<IREntity::EntityId> joints;
     for (std::size_t index = 0; index < rig->joints_.size(); ++index) {
         const auto &joint = rig->joints_[index];
@@ -60,7 +60,7 @@ void installDocumentRig(EditorState &editor, const std::optional<IRAsset::Rig> &
 }
 
 std::string compositeDocumentError(const EditorState &editor) {
-    if (editor.anim_.frameCount() != 1 || hasRigForCompositeConversion())
+    if (editor.anim_.frameCount() != 1 || hasRigForCompositeConversion(editor))
         return "Composite documents cannot save animation frames or rigs yet.";
     const auto &layers = editor.layerManager_.layers();
     if (layers.size() != 1 || layers[0].id_ != 0 || layers[0].name_ != "default" ||
@@ -101,7 +101,7 @@ bool saveDocumentAt(EditorState &editor, const DocumentLocation &location) {
                 error = saved.error_;
         }
     } else {
-        snapshotLiveToFrame(editor.anim_.activeFrame_);
+        snapshotLiveToFrame(editor, editor.anim_.activeFrame_);
         std::vector<std::vector<C_Voxel>> snapshots;
         for (const auto &frame : editor.anim_.frames_)
             snapshots.push_back(frame.voxels_);
@@ -164,7 +164,7 @@ bool replaceWithSingleDocument(
         );
         return false;
     }
-    closeLocalPartEdit();
+    closeLocalPartEdit(editor);
     destroyRecipeHandles(editor);
     const auto oldSingle =
         editor.entitySceneMode_ ? IREntity::kNullEntity : editor.editableVoxelSet_;
@@ -196,9 +196,9 @@ bool replaceWithSingleDocument(
     );
     if (editor.partsList_ != IREntity::kNullEntity)
         IRPrefab::Widget::setListItems(editor.partsList_, {});
-    clearUndoHistory();
-    syncAnimationControls();
-    syncPartSizeReadout();
+    clearUndoHistory(editor);
+    syncAnimationControls(editor);
+    syncPartSizeReadout(editor);
     if (editor.fpsSlider_ != IREntity::kNullEntity) {
         auto &slider = IREntity::getComponent<C_WidgetSlider>(editor.fpsSlider_);
         slider.minValue_ = IRMath::min(slider.minValue_, editor.anim_.fps_);
@@ -207,7 +207,7 @@ bool replaceWithSingleDocument(
     }
     for (const auto &layer : editor.layerManager_.layers()) {
         if (!layer.visible_)
-            applyLayerVisibility(layer.id_, false);
+            applyLayerVisibility(editor, layer.id_, false);
     }
     if (newlyCreated) {
         editor.document_.created();
@@ -251,7 +251,7 @@ bool openDocumentAt(EditorState &editor, const DocumentLocation &location) {
         }
         return replaceWithSingleDocument(editor, std::move(loaded), location, false);
     }
-    closeLocalPartEdit();
+    closeLocalPartEdit(editor);
     const auto oldSingle =
         editor.entitySceneMode_ ? IREntity::kNullEntity : editor.editableVoxelSet_;
     const auto loaded = editor.entityScene_.load(
@@ -270,9 +270,9 @@ bool openDocumentAt(EditorState &editor, const DocumentLocation &location) {
     editor.layerManager_ = {};
     editor.anim_ = {};
     editor.symmetry_ = {};
-    enterEntitySceneMode();
-    clearUndoHistory();
-    selectEditorPart(editor.entityScene_.selectedIndex());
+    enterEntitySceneMode(editor);
+    clearUndoHistory(editor);
+    selectEditorPart(editor, editor.entityScene_.selectedIndex());
     editor.document_.opened(location);
     editor.documentStatus_ = "OPENED " + location.baseName_;
     return true;
@@ -292,7 +292,7 @@ void performPendingDocumentAction(EditorState &editor) {
     }
     if (action == DocumentAction::NEW_DOCUMENT) {
         LoadResult blank;
-        blank.gridSize_ = nextPartSize();
+        blank.gridSize_ = nextPartSize(editor);
         blank.layers_ = EditorLayerManager{}.layers();
         const std::size_t count =
             static_cast<std::size_t>(blank.gridSize_.x) * blank.gridSize_.y * blank.gridSize_.z;
@@ -313,8 +313,8 @@ void performPendingDocumentAction(EditorState &editor) {
 void requestDocumentAction(EditorState &editor, DocumentAction action, DocumentLocation target) {
     stopMotionPreview(editor);
     settleDocumentEdits(editor);
-    closeLocalPartEdit();
-    setTransformMode(false);
+    closeLocalPartEdit(editor);
+    setTransformMode(editor, false);
     editor.loftTool_.active_ = false;
     editor.jointTool_.active_ = false;
     editor.document_.request(action, std::move(target));
@@ -341,7 +341,7 @@ void beginDocumentSave(EditorState &editor, bool saveAs) {
     }
     if (exists && (saveAs || target != editor.document_.location())) {
         editor.overwriteTarget_ = target;
-        setTransformMode(false);
+        setTransformMode(editor, false);
         editor.loftTool_.active_ = false;
         return;
     }
@@ -354,7 +354,7 @@ void restoreDocumentModalWidgets(EditorState &editor) {
 }
 
 void updateDocumentModalWidgets(EditorState &editor) {
-    const bool blocked = documentInteractionBlocked();
+    const bool blocked = documentInteractionBlocked(editor);
     const auto &documentWidgets = editor.documentPanel_.widgets();
     if (!blocked) {
         restoreDocumentModalWidgets(editor);
@@ -377,7 +377,7 @@ void updateDocuments(EditorState &editor) {
     if (!editor.documentsEnabled_)
         return;
     const auto action = editor.documentPanel_.poll();
-    const bool escape = documentInteractionBlocked() &&
+    const bool escape = documentInteractionBlocked(editor) &&
                         IRInput::checkKeyMouseButton(IRInput::kKeyButtonEscape, IRInput::PRESSED);
     if (action != DocumentPanelAction::NONE || escape)
         restoreDocumentModalWidgets(editor);
