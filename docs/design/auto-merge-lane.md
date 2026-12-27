@@ -183,8 +183,8 @@ quote, a second word) enables nothing. `FLEET_AUTOMERGE_REPOS` lists repo keys
 (`engine`, `game`); unset or empty means `engine` alone. The class list is one
 list for every enabled repo, so a repo the human merges by hand stays out of
 `FLEET_AUTOMERGE_REPOS`. The dispatcher runs `fleet-ratchet-tighten`, then
-spawns `fleet-automerge --auto --repo <key>` for `engine` then `game` ahead of
-`fleet-rebase`, in one background chain joined by `;`, so a refusal, failure,
+spawns `fleet-automerge --auto --repo <key>` for `engine` then `game`, then
+[`fleet-master-red`](master-red-recovery.md), ahead of `fleet-rebase`, in one background chain joined by `;`, so a refusal, failure,
 disabled lane or repo outside the opt-in still hands the tick to tier-0's
 rebase pass; a state-dir lock serializes runs. A disabled lane logs once
 (`.automerge-disabled-logged`) until a class is enabled; a repo outside the
@@ -309,8 +309,11 @@ and `scout-master-ci-fleet-tests.yml` alert as hosted workflow runs. A
 per-workflow mutation lock serializes the two sources from tracker lookup
 through create or comment; a dead holder is reclaimed only after the new
 holder re-reads GitHub. Evidence is ordered by commit. A host green clears the
-alert only when its tier covered every suite in the incident's newest red
-evidence, and never closes the incident; only a fixing PR does that.
+alert only when each suite that a red on the incident failed passed in its tier
+or has an earlier green, and never closes the incident; only a fixing PR does
+that. Repeated
+evidence, the culprit section and the incident's place in the election are in
+[`master-red-recovery.md`](master-red-recovery.md).
 
 ### Trial merge gate
 
@@ -428,11 +431,11 @@ merge compares this evidence with what the trial was taken for. Any difference
 refuses the head for this run, a red run that turned green included; the next
 assessment starts from the new state.
 
-Named-suite readings live in their own records beside the trial index, never
-in the tree's record: a few suites must not pass for a full reading. A tree's
-full reading does answer for the suites it lists as passed or failed; one it
-skipped, or a record that lists no passes, is read by name. A failure counts
-only when a second run repeats it.
+Named-suite readings live in their own records beside the trial index, one per
+suite, never in the tree's record: a few suites must not pass for a full
+reading. A tree's full reading does answer for the suites it lists as passed or
+failed; one it skipped, or a record that lists no passes, is read by name. A
+failure counts only when a second run repeats it.
 
 ### Merging through a suite incident
 

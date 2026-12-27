@@ -4576,9 +4576,22 @@ def project_merger(state):
     (`state["automerge_lane"]`), a PR it can merge is a row too: its
     appearance wakes tier-0 to merge it, and the merge that removes it wakes
     tier-0 for the next one, since the lane merges one PR a run.
+
+    An open master-red incident is a row whatever the PRs do: tier-0's
+    fleet-master-red names its culprit. The host alert shows it before the
+    queue does; the queue shows it on a host with no alert. The row stays until
+    the incident closes, so the stalled-projection re-arm retries a search that
+    could not finish and picks up later readings.
     """
     lanes = state.get("automerge_lane") or {}
-    items = []
+    incidents = set(state.get("master_red_incidents") or ())
+    tasks = state["repos"].get("engine", {}).get("tasks") or {}
+    incidents.update(int(task["issue"].lstrip("#"))
+                     for section in ("open", "in_progress")
+                     for task in tasks.get(section) or ()
+                     if task.get("master_red"))
+    items = [{"repo": "engine", "issue": number, "signal": "master-red"}
+             for number in incidents]
     for repo, repo_state in state["repos"].items():
         repo_prs = repo_state.get("prs", [])
         head_labels = _head_labels_map(repo_prs)
@@ -7244,6 +7257,8 @@ def tick_once():
     # it raised or cleared moves the queue-manager hash on the same tick.
     # state.json was emitted above and never carries it.
     state["master_ci_red"] = _master_ci_red_workflows()
+    state["master_red_incidents"] = sorted(
+        fleet_master_ci.alerted_issues(_alerts_dir()) or ())
     # Projection input only, read from the host's own conf every tick: the
     # lane's enablement is this host's, never a leader's.
     try:

@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import time
+import urllib.parse
 from pathlib import Path
 
 import fleet_master_reading as reading
@@ -98,8 +99,9 @@ def _tree_for(clone, head, tip, deadline, env, runner, clock):
 
 
 def _prepare(repository, head, tip, origin_url, fleet_root, deadline, env, runner, clock,
-             reference_repo):
-    clone, _records, _commits = reading.reading_paths(fleet_root, repository)
+             reference_repo, clone=None):
+    if clone is None:
+        clone, _records, _commits = reading.reading_paths(fleet_root, repository)
     reading._prepare_clone(
         clone,
         origin_url,
@@ -358,20 +360,40 @@ def _read_suite(clone, suite, deadline, env, runner, clock):
     return FAIL
 
 
-def _suite_record_path(fleet_root, repository, commit, head):
+def _suite_record_path(fleet_root, repository, commit, head, suite):
+    """One file per suite: the merge lane and the master-red search read the same
+    commits at the same time under different locks, and a shared file would lose
+    one writer's readings."""
     key = repository.replace("/", "_")
-    name = f"{head}.{commit}" if head else commit
-    return Path(fleet_root) / "trial-merge" / key / "suites" / f"{name}.json"
+    tree = f"{head}.{commit}" if head else commit
+    name = f"{tree}.{urllib.parse.quote(suite, safe='')}.json"
+    return Path(fleet_root) / "trial-merge" / key / "suites" / name
 
 
-def _suite_record(fleet_root, repository, commit, head):
+def _recorded_suite(fleet_root, repository, commit, head, suite):
     try:
         record = json.loads(
-            _suite_record_path(fleet_root, repository, commit, head).read_text(encoding="utf-8")
+            _suite_record_path(fleet_root, repository, commit, head, suite)
+            .read_text(encoding="utf-8")
         )
     except (OSError, ValueError):
-        return {}
-    return record if isinstance(record, dict) else {}
+        return None
+    value = record.get("reading") if isinstance(record, dict) else None
+    return value if value in SUITE_READINGS else None
+
+
+def _record_suite(fleet_root, repository, commit, head, suite, value):
+    reading._write_atomic(
+        _suite_record_path(fleet_root, repository, commit, head, suite),
+        {
+            "repository": repository,
+            "commit": commit,
+            "head": head,
+            "suite": suite,
+            "reading": value,
+            "attempted_at": reading._utc_now(),
+        },
+    )
 
 
 def known_suites(
@@ -381,11 +403,10 @@ def known_suites(
     """`{suite: one of SUITE_READINGS}` for each of `suites` that a record
     already answers on `commit`, or on `head` merged onto it. A tier reading
     answers only for the suites it says passed or failed."""
-    recorded = _suite_record(fleet_root, repository, commit, head).get("readings")
     known = {
         name: value
-        for name, value in (recorded if isinstance(recorded, dict) else {}).items()
-        if value in SUITE_READINGS
+        for name in suites
+        if (value := _recorded_suite(fleet_root, repository, commit, head, name))
     }
     tier = (
         read_trial(fleet_root, repository, head, commit)
@@ -411,10 +432,12 @@ def read_suites(
     clock=time.monotonic,
     env: dict | None = None,
     reference_repo: Path | None = None,
+    clone: Path | None = None,
 ) -> dict[str, str]:
     """`{suite: one of SUITE_READINGS}` for every one of `suites` on `commit`,
     or on `head` merged onto it. Raises TrialMergeError when any of them has no
-    usable reading; the ones read before it are kept for the next call."""
+    usable reading; the ones read before it are kept for the next call. `clone`
+    is a caller's own checkout to read in, instead of the merge lane's."""
     known = known_suites(fleet_root, repository, commit, suites, head=head)
     missing = [name for name in suites if name not in known]
     if not missing:
@@ -432,7 +455,7 @@ def read_suites(
         child_env = _child_env(env)
         clone = _prepare(
             repository, head, commit, origin_url, fleet_root, deadline, child_env,
-            runner, clock, reference_repo,
+            runner, clock, reference_repo, clone,
         )
         if head:
             tree = _tree_for(clone, head, commit, deadline, child_env, runner, clock)
@@ -440,22 +463,10 @@ def read_suites(
 
         def read(suite):
             return _read_suite(clone, suite, deadline, child_env, runner, clock)
-    try:
-        for suite in missing:
-            value = read(suite)
-            if value not in SUITE_READINGS:
-                raise TrialMergeError(f"no usable reading of {suite} on {where}: {value}")
-            known[suite] = value
-    finally:
-        prior = _suite_record(fleet_root, repository, commit, head)
-        reading._write_atomic(
-            _suite_record_path(fleet_root, repository, commit, head),
-            {
-                "repository": repository,
-                "commit": commit,
-                "head": head,
-                "readings": {**(prior.get("readings") or {}), **known},
-                "attempted_at": reading._utc_now(),
-            },
-        )
+    for suite in missing:
+        value = read(suite)
+        if value not in SUITE_READINGS:
+            raise TrialMergeError(f"no usable reading of {suite} on {where}: {value}")
+        _record_suite(fleet_root, repository, commit, head, suite, value)
+        known[suite] = value
     return known

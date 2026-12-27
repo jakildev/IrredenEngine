@@ -1,0 +1,840 @@
+"""Hermetic replays for fleet-master-red, which names the merge that broke master.
+
+GitHub is a fake at fleet_github.run that raises on a call it does not model.
+Master's history is a real repository under the case's temp root. Suite
+readings come from an injected reader that raises unless the case scripts it,
+so no case runs a suite.
+"""
+
+import datetime as dt
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+FLEET = Path(__file__).resolve().parents[1]
+SUBJECT = FLEET / "fleet-master-red"
+if not SUBJECT.is_file():
+    print("SKIP: fleet-master-red subject absent", file=sys.stderr)
+    sys.exit(3)
+sys.path.insert(0, str(FLEET))
+_loader = importlib.machinery.SourceFileLoader("fleet_master_red", str(SUBJECT))
+_spec = importlib.util.spec_from_loader("fleet_master_red", _loader)
+master_red = importlib.util.module_from_spec(_spec)
+_loader.exec_module(master_red)
+master_ci = master_red.master_ci
+master_reading = master_red.master_reading
+
+SUITES = ("test_registry.py", "test_paths.sh")
+INCIDENT = 900
+NOW = 1_800_000_000
+FLEET_APP = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
+             "performed_via_github_app": {"owner": {"login": "jakildev"}}}
+
+
+def _done(value):
+    return subprocess.CompletedProcess([], 0, stdout=json.dumps(value), stderr="")
+
+
+class FakeGitHub:
+    """The incident, its comments, and the hosted runs on master."""
+
+    def __init__(self):
+        self.issues, self.comments, self.runs, self.writes = [], [], {}, []
+        self.next_id = 5000
+
+    def add_comment(self, body):
+        self.comments.append({"id": self.next_id, "body": body, **FLEET_APP})
+        self.next_id += 1
+
+    def add_run(self, sha, run_id, conclusion, failed=(), skipped_job=False, skipped=(),
+                absent=()):
+        self.runs[sha] = {
+            "id": run_id, "status": "completed", "conclusion": conclusion,
+            "created_at": "2026-12-24T03:46:00Z", "failed": list(failed),
+            "skipped_job": skipped_job, "log": self.job_log(failed, skipped, absent),
+        }
+
+    @staticmethod
+    def job_log(failed, skipped, absent):
+        """run_all.sh's output as a job log gives it; none when `skipped` is None.
+        The log does not mention an `absent` suite."""
+        if skipped is None:
+            return None
+        passed = [name for name in (*SUITES, "test_validation_index.py", "test_other.py")
+                  if name not in {*failed, *skipped, *absent}]
+        lines = [f"PASS  {name} (wall 1s)" for name in passed]
+        lines.append(f"run_all.sh: {len(passed) + len(failed) + len(skipped)} suite(s) \u2014 "
+                     f"{len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped "
+                     "\u2014 wall 826s")
+        if skipped:
+            lines.append(f"run_all.sh: skipped: {' '.join(skipped)}")
+        return "".join(f"2026-12-24T03:46:00.2780668Z {line}\n" for line in lines)
+
+    def _run_by_id(self, run_id):
+        return next(run for run in self.runs.values() if run["id"] == run_id)
+
+    def __call__(self, args, **_kwargs):
+        args = list(args)
+        if args[:2] == ["issue", "comment"]:
+            body = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
+            self.add_comment(body)
+            self.writes.append("comment")
+            return _done("")
+        if args[:2] == ["api", "--method"]:
+            comment_id = int(args[3].rsplit("/", 1)[1])
+            row = next((row for row in self.comments if row["id"] == comment_id), None)
+            if row is None:
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 404")
+            if args[2] == "DELETE":
+                self.comments.remove(row)
+                self.writes.append("delete")
+                return _done("")
+            assert args[2] == "PATCH", args
+            field = args[args.index("-F") + 1]
+            assert field.startswith("body=@"), field
+            row["body"] = Path(field[len("body=@"):]).read_text(encoding="utf-8")
+            self.writes.append("edit")
+            return _done({})
+        endpoint = args[-1]
+        if len(args) == 2 and endpoint.endswith("/logs"):
+            log = self._run_by_id(int(endpoint.split("/")[-2]))["log"]
+            if log is None:
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 410")
+            return subprocess.CompletedProcess(args, 0, stdout=log, stderr="")
+        paged = args[:3] == ["api", "--paginate", "--slurp"]
+        if args[0] == "api" and (paged or len(args) == 2):
+            answer = self.read(endpoint)
+            return _done([answer] if paged else answer)
+        raise AssertionError(f"unexpected call: {args}")
+
+    def read(self, endpoint):
+        path, _, query = endpoint.partition("?")
+        path = path.removeprefix("repos/jakildev/IrredenEngine").strip("/")
+        if path == "":
+            return {"default_branch": "master"}
+        if path == "issues" and "labels=fleet:master-red" in query and (
+                "state=open" in query or "state=all" in query):
+            return self.issues
+        if path == f"issues/{INCIDENT}/comments":
+            return self.comments
+        if path.startswith("actions/workflows/"):
+            sha = query.split("head_sha=")[1].split("&")[0]
+            run = self.runs.get(sha)
+            return {"workflow_runs": [run] if run else []}
+        if path.startswith("actions/runs/"):
+            run = self._run_by_id(int(path.split("/")[2]))
+            jobs = [{"id": run["id"], "name": "fleet-tests", "conclusion": run["conclusion"],
+                     "steps": [{"name": "run", "conclusion": run["conclusion"]}]}]
+            if run["skipped_job"]:
+                jobs.append({"id": 1, "name": "suites", "conclusion": "skipped"})
+            return {"jobs": jobs}
+        if path.startswith("check-runs/"):
+            run = self._run_by_id(int(path.split("/")[1]))
+            return [{"title": master_ci.SUITES_ANNOTATION_TITLE,
+                     "message": " ".join(f"{name}@1" for name in run["failed"])}]
+        raise AssertionError(f"unexpected read: {endpoint}")
+
+
+class ReplayCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.origin = self.root / "origin"
+        self.git("init", "-q", "-b", "master", str(self.origin), cwd=self.root)
+        self.sha = {}
+        self.github = FakeGitHub()
+        self.suite_calls = []
+        self.suite_answers = {}
+        self.suite_skips = {}
+        self.suite_absent = {}
+        env = patch.dict(os.environ, {
+            "HOME": str(self.root), "FLEET_ENGINE_ROOT": str(self.root / "engine"),
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("FLEET_STATE_DIR", "FLEET_ALERTS_DIR", "FLEET_PUBLIC_TEXT_TERM_FILE"):
+            os.environ.pop(name, None)
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(
+            ["git", "-c", "user.name=fleet test", "-c", "user.email=fleet-test@invalid", *args],
+            cwd=cwd or self.origin, check=True, capture_output=True, text=True).stdout.strip()
+
+    def merge(self, number, title="a change"):
+        self.git("commit", "-q", "--allow-empty", "-m", f"{title} (#{number})")
+        self.sha[number] = self.git("rev-parse", "HEAD")
+
+    def open_incident(self, number, run_id, workflow="fleet-tests.yml", failed=SUITES):
+        """The incident as the scout opens it from a red hosted run on one merge."""
+        self.github.add_run(self.sha[number], run_id, "failure", failed)
+        run = {"databaseId": run_id, "headSha": self.sha[number],
+               "url": f"https://example.invalid/runs/{run_id}"}
+        details = {"failed_jobs": ["fleet-tests"],
+                   "failed_suites": [f"{name}@1" for name in failed]}
+        self.github.issues = [{
+            "number": INCIDENT, "state": "open", "user": FLEET_APP["user"],
+            "body": master_ci._tracker_body(workflow, run, details)}]
+        self.git("clone", "-q", str(self.origin), str(self.root / "engine"), cwd=self.root)
+
+    def read_suites(self, commit, suites, _seconds):
+        self.suite_calls.append(commit)
+        self.assertEqual(sorted(suites), sorted(SUITES))
+        if commit not in self.suite_answers:
+            raise master_red.Unread("no scripted suite reading")
+        failed = self.suite_answers[commit]
+        skipped = self.suite_skips.get(commit, ())
+        absent = self.suite_absent.get(commit, ())
+        return {name: "fail" if name in failed else "skip" if name in skipped
+                else "absent" if name in absent else "pass" for name in suites}
+
+    def run_tool(self, now=NOW):
+        stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with patch.object(master_ci.fleet_github, "run", self.github), \
+                patch.object(master_reading, "_utc_now", lambda: stamp), \
+                patch.object(master_red, "log", lambda _message: None):
+            return master_red.run_auto(master_red.Paths(), self.read_suites, now=now)
+
+    def on_other_host(self, now=NOW):
+        """A whole pass by a host with its own state directory."""
+        with patch.dict(os.environ, {"FLEET_STATE_DIR": str(self.root / "other-state")}):
+            return self.run_tool(now)
+
+    def section(self):
+        self.assertEqual(len(self.github.comments), 1)
+        return self.github.comments[0]["body"]
+
+    def assert_culprit(self, number):
+        body = self.section()
+        self.assertIn(f"<!-- fleet-master-red culprit={self.sha[number]} -->", body)
+        self.assertIn(f"**Culprit:** #{number} ", body)
+
+    def assert_not_isolated(self):
+        self.assertIn("<!-- fleet-master-red culprit=none -->", self.section())
+        self.assertIn("The culprit is not isolated yet", self.section())
+
+    def candidates(self):
+        return [line.split()[1] for line in self.section().split("Candidates, ")[1].splitlines()
+                if line.startswith("- ")]
+
+
+class FirstBreak(ReplayCase):
+    """2026-12-24 03:46 UTC: the breaking merge's hosted run was cancelled."""
+
+    def setUp(self):
+        super().setUp()
+        self.merge(6240)
+        self.merge(6257, "fleet: check that suites are registered")
+        self.merge(6245, "fleet: add a suite for @someone")
+        self.merge(6256, "docs: an unrelated change")
+        self.github.add_run(self.sha[6257], 1, "success")
+        self.github.add_run(self.sha[6245], 2, "cancelled")
+        self.open_incident(6256, 3)
+
+    def script_suites(self):
+        self.suite_answers = {self.sha[6257]: [], self.sha[6245]: ["test_registry.py"],
+                              self.sha[6256]: ["test_registry.py"]}
+
+    def test_hosted_readings_alone_leave_two_candidates(self):
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_not_isolated()
+        self.assertEqual(self.candidates(), ["#6245", "#6256"])
+        self.assertIn("last green reading, #6257 ", self.section())
+
+    def test_host_readings_name_the_breaking_merge(self):
+        self.script_suites()
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6245)
+        self.assertIn("- Red on that merge: fleet-host suite run: `test_registry.py`",
+                      self.section())
+        self.assertIn("- Green on its first parent: fleet-host suite run\n", self.section())
+        self.assertIn("`fleet: add a suite for @someone`", self.section())
+
+    def test_a_second_pass_writes_nothing(self):
+        self.script_suites()
+        self.run_tool()
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment"])
+
+    def test_the_host_reader_answers_from_the_lanes_named_suite_records(self):
+        self.script_suites()
+        for sha, failed in self.suite_answers.items():
+            for name in SUITES:
+                master_red.fleet_trial_merge._record_suite(
+                    self.root / ".fleet", master_ci.ENGINE_REPO, sha, None, name,
+                    "fail" if name in failed else "pass")
+        with patch.object(self, "read_suites", None), \
+                patch.object(master_reading, "_run_process", side_effect=AssertionError), \
+                patch.object(master_reading, "origin_url", lambda _root: "unused"), \
+                patch.object(master_reading, "reference_repository", lambda _root: None):
+            self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6245)
+
+    def test_a_search_reads_in_its_own_clone(self):
+        self.script_suites()
+        used = []
+
+        def prepare(clone, *_args):
+            used.append(clone)
+            raise master_red.fleet_trial_merge.TrialMergeError("no checkout in this case")
+        with patch.object(self, "read_suites", None), \
+                patch.object(master_reading, "_prepare_clone", prepare), \
+                patch.object(master_reading, "origin_url", lambda _root: "unused"), \
+                patch.object(master_reading, "reference_repository", lambda _root: None):
+            self.assertEqual(self.run_tool(), 0)
+        fleet = self.root / ".fleet"
+        lane, _records, _commits = master_reading.reading_paths(fleet, master_ci.ENGINE_REPO)
+        self.assertEqual(used, [fleet / "master-red" / "clone"])
+        self.assertNotIn(lane, used)
+
+    def test_a_narrowing_reading_edits_the_same_comment(self):
+        self.run_tool()
+        self.run_tool()
+        self.assertEqual(self.github.writes, ["comment"])
+        self.github.add_run(self.sha[6245], 2, "failure", SUITES)
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment", "edit"])
+        self.assertEqual(self.candidates(), ["#6245"])
+        self.assert_culprit(6245)
+
+    def test_a_named_culprit_survives_the_loss_of_the_local_readings(self):
+        self.script_suites()
+        self.run_tool()
+        self.suite_answers = {}
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment"])
+        self.assert_culprit(6245)
+
+    def test_a_green_run_with_a_skipped_job_does_not_bound_the_range(self):
+        self.github.add_run(self.sha[6257], 1, "success", skipped_job=True)
+        self.github.add_run(self.sha[6240], 4, "success")
+        self.run_tool()
+        self.assertEqual(self.candidates(), ["#6257", "#6245", "#6256"])
+
+    def test_a_hosted_green_that_skipped_a_failed_suite_does_not_bound_the_range(self):
+        self.github.add_run(self.sha[6240], 4, "success", skipped=["test_other.py"])
+        for skipped in (["test_other.py", SUITES[1]], None):
+            with self.subTest(skipped=skipped):
+                self.github.add_run(self.sha[6257], 1, "success", skipped=skipped)
+                self.run_tool()
+                self.assertEqual(self.candidates(), ["#6257", "#6245", "#6256"])
+        self.github.add_run(self.sha[6257], 1, "success", skipped=["test_other.py"])
+        self.run_tool()
+        self.assertEqual(self.candidates(), ["#6245", "#6256"])
+
+    def test_a_host_green_bounds_the_range_only_when_it_covers_the_suites(self):
+        def record(suites, skipped=()):
+            master_reading._publish_record(
+                self.root / ".fleet", master_ci.ENGINE_REPO, self.sha[6245], "tree", "green",
+                suites, [], 1.0, passed=[name for name in suites if name not in skipped])
+        record(["test_other.py"])
+        self.run_tool()
+        self.assertEqual(self.candidates(), ["#6245", "#6256"])
+        record([*SUITES, "test_other.py"], skipped=SUITES[:1])
+        self.run_tool()
+        self.assertEqual(self.candidates(), ["#6245", "#6256"])
+        record([*SUITES, "test_other.py"])
+        self.run_tool()
+        self.assertEqual(self.candidates(), ["#6256"])
+        self.assert_not_isolated()
+
+    def local_reading(self, number, verdict):
+        """A reading of the whole tier that this host has on record."""
+        failed, passed = ([], SUITES) if verdict == "green" else (SUITES, [])
+        master_reading._publish_record(
+            self.root / ".fleet", master_ci.ENGINE_REPO, self.sha[number], "tree", verdict,
+            list(SUITES), list(failed), 1.0, passed=list(passed))
+
+    def test_a_host_green_and_a_hosted_red_name_nobody(self):
+        """The two readings are of different places, so this host reads both merges."""
+        self.local_reading(6245, "green")
+        for on_merge in ([], ["test_registry.py"]):
+            with self.subTest(on_merge=on_merge):
+                self.suite_calls.clear()
+                self.suite_answers = {self.sha[6245]: [], self.sha[6256]: on_merge}
+                self.assertEqual(self.run_tool(), 0)
+                self.assertEqual(set(self.suite_calls), {self.sha[6245], self.sha[6256]})
+                if on_merge:
+                    self.assert_culprit(6256)
+                    self.assertIn("- Green on its first parent: fleet-host suite run\n",
+                                  self.section())
+                else:
+                    self.assert_not_isolated()
+                    self.assertIn("do not go from green to red", self.section())
+
+    def test_a_host_red_and_a_hosted_green_name_nobody(self):
+        self.local_reading(6245, "red")
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.candidates(), ["#6245"])
+        self.assert_not_isolated()
+
+    def test_a_hosted_pair_is_named_where_this_host_reads_green(self):
+        self.github.add_run(self.sha[6245], 2, "success")
+        for number in (6245, 6256):
+            self.local_reading(number, "green")
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6256)
+        self.assertIn("- Green on its first parent: hosted run 2", self.section())
+        self.assertEqual(self.suite_calls, [])
+
+    def test_two_recorded_readings_of_this_host_name_the_merge(self):
+        self.local_reading(6257, "green")
+        self.local_reading(6245, "red")
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6245)
+        self.assertEqual(self.suite_calls, [])
+
+    def test_a_host_red_on_the_incident_pairs_only_with_its_own_hosts_green(self):
+        self.github.runs[self.sha[6257]]["conclusion"] = "cancelled"
+        self.local_reading(6257, "green")
+        evidence = master_ci._host_evidence("fleet-tests.yml", {
+            "commit": self.sha[6245], "failed_suites": list(SUITES)}, "red")
+        own = master_ci.writer_id(master_red.Paths().state)
+        for writer in ("f" * 12, own):
+            with self.subTest(own=writer == own):
+                self.github.comments.clear()
+                self.github.add_comment(master_ci._signed(evidence, writer))
+                self.assertEqual(self.run_tool(), 0)
+                self.github.comments.pop(0)
+                self.assertEqual(self.candidates(), ["#6245"])
+                if writer == own:
+                    self.assert_culprit(6245)
+                else:
+                    self.assert_not_isolated()
+
+    def test_a_failure_another_host_read_is_not_this_hosts_evidence(self):
+        """This host's comment also lists what another host read as failed there.
+        Beside this host's green on the first parent, only its own failures count."""
+        self.github.runs[self.sha[6245]]["conclusion"] = "cancelled"
+        self.local_reading(6257, "green")
+        self.suite_answers = {self.sha[number]: [] for number in (6257, 6245, 6256)}
+        red = {"commit": self.sha[6245], "verdict": "red", "suites": [*SUITES, "test_other.py"]}
+        for own in (["test_other.py"], ["test_other.py", SUITES[0]]):
+            with self.subTest(own=own):
+                self.github.comments.clear()
+                self.github.add_comment(master_ci._signed(master_ci._host_evidence(
+                    "fleet-tests.yml", dict(red, failed_suites=[SUITES[1]]), "red"), "f" * 12))
+                self.deliver(dict(red, failed_suites=own))
+                self.assertIn(f"`{SUITES[1]}`", self.github.comments[1]["body"])
+                self.assertEqual(self.run_tool(), 0)
+                del self.github.comments[:2]
+                self.assertEqual(self.candidates(), ["#6245"])
+                if SUITES[0] in own:
+                    self.assert_culprit(6245)
+                    self.assertIn(f"- Red on that merge: fleet-host reading: `{SUITES[0]}`\n",
+                                  self.section())
+                else:
+                    self.assert_not_isolated()
+
+    def deliver(self, reading):
+        """This host tells one reading of master, as the merge lane does."""
+        paths = master_red.Paths()
+        with patch.object(master_ci.fleet_github, "run", self.github), \
+                patch.object(master_ci, "_compare_status", self.compare):
+            update = master_ci.apply_host_reading(
+                "fleet-tests.yml", reading, paths.engine_root, paths.alerts)
+        self.assertTrue(update.applied)
+
+    def compare(self, base, head):
+        if base == head:
+            return "identical"
+        order = self.git("rev-list", "--reverse", "master").split()
+        return "ahead" if order.index(base) < order.index(head) else "behind"
+
+    def test_a_red_on_other_suites_is_not_this_break(self):
+        self.github.add_run(self.sha[6245], 2, "failure", ["test_other.py"])
+        self.run_tool()
+        self.assertEqual(self.candidates(), ["#6245", "#6256"])
+
+    def test_suites_green_on_every_candidate_name_nobody(self):
+        self.suite_answers = {self.sha[number]: [] for number in (6257, 6245, 6256)}
+        self.run_tool()
+        self.assert_not_isolated()
+        self.assertIn("do not go from green to red", self.section())
+
+    def test_a_skipped_suite_on_the_first_parent_names_nobody(self):
+        self.suite_answers = {self.sha[6257]: [], self.sha[6245]: [],
+                              self.sha[6256]: ["test_registry.py"]}
+        self.suite_skips = {self.sha[6245]: ["test_registry.py"]}
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_not_isolated()
+        self.assertIn("no usable reading", self.section())
+        self.assertNotIn("Green on its first parent", self.section())
+
+    def test_a_suite_the_first_parent_does_not_have_names_nobody(self):
+        """The merge that adds a failing suite has a parent without it, which
+        shows no pass. The section says so, and the search is not repeated as unread."""
+        self.script_suites()
+        self.suite_absent = {self.sha[6257]: ["test_registry.py"]}
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_not_isolated()
+        self.assertIn("first fail on #6245 ", self.section())
+        self.assertIn("does not have `test_registry.py`", self.section())
+        self.assertNotIn("Green on its first parent", self.section())
+        self.assertEqual(list((self.root / ".fleet").glob("state/*-unread/*")), [])
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment"])
+
+    def test_an_absent_suite_that_does_not_fail_on_the_merge_hides_no_culprit(self):
+        self.script_suites()
+        for number in (6257, 6245):
+            self.suite_absent[self.sha[number]] = ["test_paths.sh"]
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6245)
+
+    def test_a_failed_suite_is_red_beside_a_skipped_one(self):
+        self.script_suites()
+        self.suite_skips = {self.sha[6245]: ["test_paths.sh"]}
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6245)
+
+    def test_an_unread_search_backs_off_then_retries_hourly(self):
+        alert = self.root / ".fleet" / "alerts" / "fleet-master-red-unread-jakildev_IrredenEngine"
+        for _tick in range(master_red.SEARCH_ATTEMPTS):
+            self.assertFalse(alert.exists())
+            self.run_tool()
+        self.assertTrue(alert.exists())
+        calls = len(self.suite_calls)
+        self.run_tool(NOW + master_red.SEARCH_RETRY_SECONDS - 1)
+        self.assertEqual(len(self.suite_calls), calls)
+        self.script_suites()
+        self.run_tool(NOW + master_red.SEARCH_RETRY_SECONDS)
+        self.assert_culprit(6245)
+        self.assertFalse(alert.exists())
+
+    def test_a_second_run_on_the_host_stands_down(self):
+        with master_ci.tool_lock(master_red.PROG, master_red.Paths().state):
+            self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, [])
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment"])
+
+    def test_an_unreadable_run_writes_nothing(self):
+        def failing(args, **kwargs):
+            if "actions/workflows" in args[-1]:
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 502")
+            return self.github(args, **kwargs)
+        with patch.object(master_ci.fleet_github, "run", failing), \
+                patch.object(master_red, "log", lambda _message: None):
+            self.assertEqual(
+                master_red.run_auto(master_red.Paths(), self.read_suites, now=NOW), 1)
+        self.assertEqual(self.github.writes, [])
+
+    def overlap(self, first_answers, second_answers):
+        """The other host's whole pass runs inside this host's first suite read."""
+        self.suite_answers = first_answers
+        plain, other_ran = self.read_suites, []
+
+        def read(commit, suites, seconds):
+            if not other_ran:
+                other_ran.append(True)
+                self.suite_answers = second_answers
+                self.assertEqual(self.on_other_host(), 0)
+                self.suite_answers = first_answers
+            return plain(commit, suites, seconds)
+        with patch.object(self, "read_suites", read):
+            self.assertEqual(self.run_tool(), 0)
+        self.assertTrue(other_ran)
+
+    def test_two_overlapping_searches_end_with_one_section(self):
+        self.script_suites()
+        named = self.suite_answers
+        for first, second in ((named, {}), ({}, named), (named, named), ({}, {})):
+            with self.subTest(first=bool(first), second=bool(second)):
+                self.github.comments.clear()
+                self.overlap(first, second)
+                standing = master_ci._culprit_posts(self.github.comments)[0]
+                self.assertEqual(standing["culprit"],
+                                 self.sha[6245] if first or second else None)
+                self.suite_answers = {}
+                self.on_other_host()
+                self.run_tool()
+                self.assertEqual(self.section(), standing["body"])
+
+    def test_a_comment_that_quotes_the_marker_is_left_alone(self):
+        quote = "The tool wrote:\n\n<!-- fleet-master-red culprit=none -->\n"
+        self.github.add_comment(quote)
+        self.script_suites()
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment"])
+        self.assertEqual(self.github.comments.pop(0)["body"], quote)
+        self.assert_culprit(6245)
+
+    def test_a_culprit_another_host_named_stands_without_a_search(self):
+        self.script_suites()
+        self.on_other_host()
+        self.suite_calls.clear()
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual((self.suite_calls, self.github.writes), ([], ["comment"]))
+
+    def test_a_culprit_is_named_beside_another_hosts_open_search(self):
+        self.on_other_host()
+        self.script_suites()
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment", "comment"])
+        self.on_other_host()
+        self.assertEqual(self.github.writes, ["comment", "comment", "delete"])
+        self.assert_culprit(6245)
+
+
+class Killed(BaseException):
+    """The host died; nothing in the subject may handle it."""
+
+
+class Host(threading.Thread):
+    """One host publishing a section. It stops before each GitHub call until it
+    is stepped. It may edit and delete only the comments it signed."""
+
+    def __init__(self, github, writer, culprit):
+        super().__init__(daemon=True)
+        self.github, self.writer = github, writer
+        self.body = f"<!-- fleet-master-red culprit={culprit} -->\nread by {writer}\n"
+        self.go, self.parked = threading.Semaphore(0), threading.Semaphore(0)
+        self.done = False
+        self.fault = self.error = None
+
+    def run(self):
+        try:
+            master_ci.put_culprit_section(INCIDENT, self.body, Path("."), self.writer)
+        except BaseException as exc:
+            self.error = exc
+        finally:
+            self.done = True
+            self.parked.release()
+
+    def call(self, args, **kwargs):
+        self.parked.release()
+        self.go.acquire()
+        if self.fault == "death":
+            raise Killed
+        if self.fault == "refusal":
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 502")
+        if args[:2] == ["api", "--method"]:
+            comment_id = int(args[3].rsplit("/", 1)[1])
+            for row in self.github.comments:
+                if row["id"] == comment_id:
+                    assert f"writer={self.writer} " in row["body"], "touched another host's post"
+        return self.github(args, **kwargs)
+
+    def begin(self):
+        self.start()
+        self.parked.acquire()
+
+    def step(self, fault=None):
+        self.fault = fault
+        self.go.release()
+        self.parked.acquire()
+
+
+class TwoPublishers(unittest.TestCase):
+    """Every order of the GitHub calls of two hosts, and a fault at each. After
+    every call, a culprit that was once named is still named."""
+
+    WRITERS = ("aa", "bb", "cc")
+    # Two hosts can disagree, so each names its own.
+    NAMED = ("1234567", "7654321")
+
+    def setUp(self):
+        for target, name, value in (
+                (master_ci.fleet_github, "run",
+                 lambda args, **kwargs: threading.current_thread().call(list(args), **kwargs)),
+                (master_ci, "_public_text", lambda _body, _root: None)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def step(self, github, host, fault=None):
+        named = any(self.sections(github))
+        host.step(fault)
+        self.assertTrue(any(self.sections(github)) or not named, "a named culprit was lost")
+
+    def play(self, standing, culprits, order, fault=None):
+        """Step the hosts in `order`, then to their ends, the first one first.
+        `fault` is `(kind, host, calls it completes)`. Returns the choices there
+        were."""
+        github = FakeGitHub()
+        if standing:
+            github.add_comment("<!-- fleet-master-red culprit=none -->\n"
+                               f"<!-- fleet-master-red writer={standing} -->\n")
+        hosts = [Host(github, writer, culprit)
+                 for writer, culprit in zip(self.WRITERS, culprits, strict=False)]
+        for host in hosts:
+            host.begin()
+        choices, calls = [], [0, 0]
+        while not all(host.done for host in hosts):
+            live = [index for index in (0, 1) if not hosts[index].done]
+            index = order[len(choices)] if len(choices) < len(order) else live[0]
+            choices.append((index, live))
+            hit = fault and fault[1:] == (index, calls[index])
+            calls[index] += 1
+            self.step(github, hosts[index], fault[0] if hit else None)
+        for host in hosts:
+            self.assertIsInstance(host.error, (type(None), master_ci.MasterCiError, Killed))
+        return github, hosts, choices
+
+    def orders(self, standing, culprits):
+        """Each complete order once, by depth-first search over the choices."""
+        pending = [[]]
+        while pending:
+            prefix = pending.pop()
+            github, hosts, choices = self.play(standing, culprits, prefix)
+            taken = [index for index, _live in choices]
+            for place in range(len(prefix), len(choices)):
+                pending += [[*taken[:place], other] for other in choices[place][1]
+                            if other != taken[place]]
+            yield github, hosts, taken
+
+    def sections(self, github):
+        return [row["culprit"] for row in master_ci._culprit_posts(github.comments)]
+
+    def next_passes(self, github, culprits):
+        """One later pass of every host; the third one never finds a culprit."""
+        for writer, culprit in zip(self.WRITERS, (*culprits, "none"), strict=True):
+            host = Host(github, writer, culprit)
+            host.begin()
+            while not host.done:
+                self.step(github, host)
+            self.assertIsNone(host.error)
+
+    def cases(self):
+        for standing in (None, *self.WRITERS):
+            for first in (self.NAMED[0], "none"):
+                for second in (self.NAMED[1], "none"):
+                    yield standing, (first, second)
+
+    def assert_one_section(self, github, culprits, state):
+        found = [name for name in culprits if name != "none"]
+        (section,) = self.sections(github)
+        self.assertIn(section, found or [None], state)
+
+    def test_every_order_ends_with_one_section_after_a_pass_of_each_host(self):
+        for standing, culprits in self.cases():
+            played = 0
+            for github, hosts, order in self.orders(standing, culprits):
+                played += 1
+                state = (standing, culprits, order)
+                self.assertEqual([host.error for host in hosts], [None, None], state)
+                self.assertEqual(any(self.sections(github)), culprits != ("none", "none"), state)
+                if standing is None and (culprits[0] == "none") == (culprits[1] == "none"):
+                    self.assertEqual(len(self.sections(github)), 1, state)
+                self.next_passes(github, culprits)
+                self.assert_one_section(github, culprits, state)
+            self.assertGreater(played, 1)
+
+    def test_a_death_or_a_refused_call_loses_nothing_and_is_repaired(self):
+        for standing, culprits in self.cases():
+            orders = [taken for _github, _hosts, taken in self.orders(standing, culprits)]
+            places = {(tuple(order[:place]), order[:place].count(0))
+                      for order in orders for place, host in enumerate(order) if host == 0}
+            for order, calls in sorted(places):
+                for kind, error in (("death", Killed), ("refusal", master_ci.MasterCiError)):
+                    github, hosts, _choices = self.play(
+                        standing, culprits, [*order, 0], (kind, 0, calls))
+                    self.assertIsInstance(hosts[0].error, error)
+                    self.next_passes(github, culprits)
+                    self.assert_one_section(github, culprits, (standing, culprits, order, kind))
+
+
+class SecondBreak(ReplayCase):
+    """2026-12-24 16:33 UTC: green and red on adjacent merges."""
+
+    def test_one_candidate_is_the_culprit_and_no_suite_runs(self):
+        self.merge(6429)
+        self.merge(6350)
+        self.github.add_run(self.sha[6429], 1, "success")
+        self.open_incident(6350, 2, failed=["test_validation_index.py"])
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.candidates(), ["#6350"])
+        self.assert_culprit(6350)
+        self.assertIn("- Green on its first parent: hosted run 1", self.section())
+        self.assertIn("- Red on that merge: hosted run 2: `test_validation_index.py`",
+                      self.section())
+        self.assertEqual(self.suite_calls, [])
+
+    def test_a_green_parent_run_that_skipped_the_suite_names_nobody(self):
+        self.parent_run_without_a_pass(skipped=["test_registry.py"])
+
+    def test_a_green_parent_run_that_does_not_report_the_suite_names_nobody(self):
+        self.parent_run_without_a_pass(absent=["test_registry.py"])
+
+    def parent_run_without_a_pass(self, **log):
+        self.merge(6400)
+        self.merge(6429)
+        self.merge(6350)
+        self.github.add_run(self.sha[6400], 3, "success")
+        self.github.add_run(self.sha[6429], 1, "success", **log)
+        self.open_incident(6350, 2)
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_not_isolated()
+        self.assertEqual(self.candidates(), ["#6429", "#6350"])
+        self.suite_answers = {self.sha[6400]: [], self.sha[6429]: [],
+                              self.sha[6350]: ["test_registry.py"]}
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6350)
+        self.assertIn("- Green on its first parent: fleet-host suite run\n", self.section())
+
+
+class NotIsolated(ReplayCase):
+    def test_another_workflow_with_two_candidates_runs_no_suite(self):
+        for number in (10, 11, 12):
+            self.merge(number)
+        self.github.add_run(self.sha[10], 1, "success")
+        self.open_incident(12, 2, workflow="ratchet-tree.yml", failed=[])
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_not_isolated()
+        self.assertEqual(self.candidates(), ["#11", "#12"])
+        self.assertEqual(self.suite_calls, [])
+
+    def test_no_green_reading_in_reach_runs_no_suite(self):
+        self.merge(10)
+        self.merge(11)
+        self.open_incident(11, 2)
+        self.run_tool()
+        self.assert_not_isolated()
+        self.assertIn("with no green reading found before them", self.section())
+        self.assertEqual(self.suite_calls, [])
+
+
+class Bisection(unittest.TestCase):
+    def test_every_break_position_is_named_with_both_readings(self):
+        chain = [{"sha": f"c{index}"} for index in range(13)]
+        for breaking in range(1, len(chain)):
+            with self.subTest(breaking=breaking):
+                readings = {}
+
+                def read(sha, breaking=breaking, readings=readings):
+                    verdict = "red" if int(sha[1:]) >= breaking else "green"
+                    reading = {"verdict": verdict, "source": sha,
+                               "failed": {"x"} if verdict == "red" else set(),
+                               "passed": set() if verdict == "red" else {"x"}}
+                    readings[sha] = {"host": reading}
+                    return reading
+
+                master_red.search_suites(chain[0], chain[1:], read)
+                culprit, evidence = master_red.name_culprit(chain[0], chain[1:], readings)
+                self.assertEqual(culprit, chain[breaking])
+                self.assertEqual(evidence, (f"c{breaking}", f"c{breaking - 1}"))
+                self.assertLessEqual(len(readings), 6)
+
+
+class DispatcherChain(unittest.TestCase):
+    def test_the_tool_follows_the_auto_merge_pass_in_the_background_chain(self):
+        text = (FLEET / "fleet-dispatcher").read_text(encoding="utf-8")
+        chain = text[text.index("nohup bash -c 'if command -v fleet-ratchet-tighten"):]
+        chain = chain[:chain.index("2>&1 &")]
+        merge = chain.index("fleet-automerge --auto")
+        named = chain.index("fleet-master-red --auto")
+        self.assertLess(merge, named)
+        self.assertLess(named, chain.index("exec fleet-rebase"))
+
+
+if __name__ == "__main__":
+    unittest.main()
