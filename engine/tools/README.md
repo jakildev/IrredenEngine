@@ -183,6 +183,19 @@ queued benchmark's own.
   whose hook reaches its registered timeout, so each registration passes a bound
   at least 60 s below it: 540 of 600 for Codex, 900 of 1,500 for Claude Code.
   A deferred `ir-acquire` has no bound, since its call is already running.
+- A lease may name its *runtime*, the process whose own work no hook gates:
+  `ir-acquire --quiet-lease <tag> runtime <pid>`. A model runtime takes a turn
+  whenever a call it waits on returns or a hook's park ends, and that turn can
+  read busy. The barrier stops each named runtime (`SIGSTOP`) as the hold
+  begins, and the release continues it (`SIGCONT`); a call that returned or was
+  refused meanwhile is read then. The lease that asked for the window keeps its
+  runtime, because its benchmark writes to it. Each stop is recorded in the
+  lease before it is sent, so a window whose owner was killed, a dropped lease
+  and an ending session parker each continue the runtime. One that died while
+  stopped ends the hold `BREACH` with `<tag> runtime-gone`. `[quiet]
+  hold_runtimes = "off"` (env `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime
+  running and only sampled, as native Windows always does. `fleet_codex.py`
+  names the `codex exec` process; a Claude Code session names none.
 - A call that no hook gates and that stays under `settle_cpu` is not reported.
 - A row counts only while its writer lives, by pid and start stamp. The CPU of a
   park that ended by itself is not charged to its lease; a killed park's is not

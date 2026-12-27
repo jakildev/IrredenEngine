@@ -56,6 +56,28 @@ def quiet_hook_override():
     )
 
 
+def register_quiet_runtime(pid):
+    """Name the Codex process to its quiet-window lease, which stops it for a hold.
+
+    The hook gates a call, not the runtime: a call that returns inside a hold,
+    or a hook that reaches its bound there, hands the model a turn, and that
+    turn is work. A failed registration leaves the session as the hook alone
+    holds it.
+    """
+    owner = os.environ.get("IR_QUIET_OWNER")
+    if not owner or not os.environ.get("IR_LOCK_ROOT"):
+        return
+    # `ir-acquire --quiet-lease <tag> runtime <pid>` runs this helper; the
+    # extensionless front-end is not something native-Windows Python can launch.
+    helper = ROOT / "engine/tools/lib/quiet_window.py"
+    try:
+        subprocess.run([sys.executable, str(helper), "lease-runtime", owner, "--pid", str(pid)],
+                       check=False, timeout=30, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def prompt(role, mode, target, model, effort, worktree=None, brief=""):
     if role not in ROLES or mode not in ("live", "dry-run", "review-only"):
         raise ValueError("unsupported Codex role or mode")
@@ -302,6 +324,7 @@ def run(args):
     with (log_dir / f"{sidecar.stem}-{time.time_ns()}.jsonl").open("w") as log, \
             tempfile.TemporaryFile(mode="w+") as errors:
         proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
+        register_quiet_runtime(proc.pid)
         try:
             for line in proc.stdout:
                 log.write(line)

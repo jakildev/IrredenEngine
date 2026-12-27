@@ -105,6 +105,7 @@ engine/tools/bin/ir-acquire                                      test_ir_run_chi
 engine/tools/bin/ir-acquire                                      test_ir_run_exit_code.sh
 engine/tools/bin/ir-acquire                                      test_ir_run_window_mode.sh
 engine/tools/bin/ir-acquire                                      test_lint_comment_refs.py
+engine/tools/bin/ir-acquire                                      test_quiet_runtime_hold.sh
 engine/tools/bin/ir-acquire                                      test_quiet_session_park.sh
 engine/tools/bin/ir-host-probe                                   test_ir_acquire_bash32.sh
 engine/tools/bin/ir-host-probe                                   test_ir_lock_transfer.sh
@@ -135,6 +136,7 @@ engine/tools/concurrency.toml                                    test_ir_run_res
 engine/tools/concurrency.toml                                    test_ir_run_window_mode.sh
 engine/tools/concurrency.toml                                    test_quiet_budget.sh
 engine/tools/concurrency.toml                                    test_quiet_guard.sh
+engine/tools/concurrency.toml                                    test_quiet_runtime_hold.sh
 engine/tools/concurrency.toml                                    test_quiet_session_park.sh
 engine/tools/concurrency.toml                                    test_quiet_window.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_clean_pane.sh
@@ -154,6 +156,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_ir_run_res
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_window_mode.sh
 engine/tools/lib/concurrency_helpers.sh                          test_perf_capture.py
 engine/tools/lib/concurrency_helpers.sh                          test_quiet_guard.sh
+engine/tools/lib/concurrency_helpers.sh                          test_quiet_runtime_hold.sh
 engine/tools/lib/concurrency_helpers.sh                          test_quiet_session_park.sh
 engine/tools/lib/quiet_window.py                                 test_dispatch_wrap_session.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_bash32.sh
@@ -168,6 +171,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_run_cou
 engine/tools/lib/quiet_window.py                                 test_ir_run_result_reporting.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_window_mode.sh
 engine/tools/lib/quiet_window.py                                 test_quiet_guard.sh
+engine/tools/lib/quiet_window.py                                 test_quiet_runtime_hold.sh
 engine/tools/lib/quiet_window.py                                 test_quiet_window_windows.py
 engine/video/src/metal/video_backend.cpp                         test_lint_rules_sweeps.py
 engine/video/src/opengl/video_backend.cpp                        test_lint_rules_sweeps.py
