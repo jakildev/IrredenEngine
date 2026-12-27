@@ -12,7 +12,7 @@
     {
       "name": "IRModifierDemo",
       "display": "Modifier demo",
-      "description": "Runs the voxel modifier and command demonstration scene.",
+      "description": "Eight cubes slide along lanes at a speed the modifier framework resolves every tick, one recipe per cube: multiply, set, stack, global, lambda, source removal and clamp. Apply Stun and watch the orange cube stop while the status table reads a speed of zero.",
       "presets": [
         {
           "name": "Interactive",
@@ -28,5 +28,9 @@
       ]
     }
   ],
-  "tier": "example"
+  "tier": "example",
+  "source": [
+    {"path": "creations/demos/modifier_demo/main.cpp", "note": "eight modifier recipes, one per cube"},
+    {"path": "engine/prefabs/irreden/common/systems/system_modifier_resolve_global.hpp", "note": "how a global modifier resolves"}
+  ]
 }

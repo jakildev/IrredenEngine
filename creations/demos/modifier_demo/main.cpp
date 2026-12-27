@@ -22,20 +22,21 @@
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/canvas_clear.hpp>
 
 // Commands
 #include <irreden/common/command_suite_capture.hpp>
-#include <irreden/render/help_overlay.hpp>
-#include <irreden/render/perf_hud.hpp>
 #include <irreden/render/commands/command_gui_zoom.hpp>
 
 // Modifier framework
 #include <irreden/common/modifier.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <list>
 
@@ -54,23 +55,57 @@ constexpr float kAnimRange = 25.0f;
 constexpr float kRowIsoSpacing = 18.0f;
 constexpr float kCubeSize = 3.5f;
 
-// One static label per cube; also used as the row legend in the HUD so the
-// viewer can read what each row does without opening the help overlay.
+// One recipe per cube (index 0 unused).
 struct CubeInfo {
-    const char *name_;   // short name, 10 chars or fewer to fit the HUD column
-    const char *effect_; // one-shot description of what pressing the digit does
+    const char *name_; // short name, 10 chars or fewer to fit the status column
+    IRInput::KeyMouseButtons button_;
+    const char *command_;
+    const char *description_;
+    const char *hoverHelp_;
 };
 
 constexpr CubeInfo kCubes[kNumCubes + 1] = {
     {},
-    {"Haste", "MULT x1.5"},        // [1]
-    {"Stun", "SET 0"},             // [2]
-    {"Slow", "MULT x0.3"},         // [3]
-    {"Stack", "x1.5*x0.3"},        // [4]
-    {"GlobalSlow", "global x0.5"}, // [5]
-    {"LambdaSine", "sine wave"},   // [6]
-    {"SrcKill", "kill src"},       // [7]
-    {"Clamp", "x2 cap"},           // [8]
+    {"Haste",
+     IRInput::kKeyButton1,
+     "APPLY HASTE",
+     "Multiply speed by 1.5 for 300 ticks",
+     "Haste: speed \u00d71.5 for 300 ticks."},
+    {"Stun",
+     IRInput::kKeyButton2,
+     "APPLY STUN",
+     "Set speed to 0 for 180 ticks",
+     "Stun: speed set to 0 for 180 ticks."},
+    {"Slow",
+     IRInput::kKeyButton3,
+     "APPLY SLOW",
+     "Multiply speed by 0.3 for 300 ticks",
+     "Slow: speed \u00d70.3 for 300 ticks."},
+    {"Stack",
+     IRInput::kKeyButton4,
+     "APPLY STACK",
+     "Multiply speed by 1.5 then 0.3 for 300 ticks",
+     "Stack: speed \u00d71.5 then \u00d70.3 for 300 ticks."},
+    {"GlobalSlow",
+     IRInput::kKeyButton5,
+     "APPLY GLOBAL SLOW",
+     "Multiply every speed by 0.5 for 600 ticks",
+     "Global slow: every cube's speed \u00d70.5 for 600 ticks."},
+    {"LambdaSine",
+     IRInput::kKeyButton6,
+     "TOGGLE SINE",
+     "Toggle a sine wave on the sine cube's speed",
+     "Lambda sine: a function makes this speed follow a sine wave."},
+    {"SrcKill",
+     IRInput::kKeyButton7,
+     "KILL SOURCE",
+     "Destroy the haste source entity (once)",
+     "Source kill: its haste ends when the source entity is destroyed."},
+    {"Clamp",
+     IRInput::kKeyButton8,
+     "APPLY CLAMP",
+     "Multiply speed by 2, then clamp to base speed",
+     "Clamp: speed \u00d72, capped at the base speed, for 300 ticks."},
 };
 
 // Per-cube color (index 0 unused).
@@ -90,12 +125,23 @@ IRComponents::FieldBindingId g_speedField = IRComponents::kInvalidFieldId;
 IREntity::EntityId g_cubes[kNumCubes + 1] = {}; // 1-indexed [1..8]
 IREntity::EntityId g_sourceEntity7 = IREntity::kNullEntity;
 IREntity::EntityId g_hudStatusEntity = IREntity::kNullEntity;
-IREntity::EntityId g_hudHelpEntity = IREntity::kNullEntity;
 
 bool g_lambda6Active = false;
 bool g_source7Killed = false;
-bool g_showHelp = false;
 uint32_t g_tick = 0;
+// One bit per cube: set by its command, cleared by the seed system.
+std::uint32_t g_requests = 0;
+
+inline void request(int cube) {
+    g_requests |= 1u << (cube - 1);
+}
+
+inline bool takeRequest(int cube) {
+    const std::uint32_t bit = 1u << (cube - 1);
+    const bool requested = (g_requests & bit) != 0u;
+    g_requests &= ~bit;
+    return requested;
+}
 
 // Per-row world center for cube i (1..kNumCubes). With each cube animating
 // along the (+x, -y) world diagonal, iso.y for the row stays fixed at
@@ -117,10 +163,14 @@ inline vec3 rowWorldCenter(int i) {
 // ---------------------------------------------------------------------------
 // Auto-screenshot configuration
 // ---------------------------------------------------------------------------
-// Screenshot shots: an overview of the floor and a closer cube-lane view.
 namespace {
+// Each row's iso.x sweeps in [-kAnimRange*2, +kAnimRange*2] because iso.x
+// changes by 2 * anim as the cube moves along world (+x, -y). The floor
+// extends symmetrically around iso (0, 0). Sitting the camera at iso (20, 0),
+// slightly right of center, centers the animation envelope in the viewport.
+constexpr IRVideo::AutoScreenshotShot kDefaultView{2.0f, vec2(20.0f, 0.0f), 0.0f, "default_view"};
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
-    {2.0f, vec2(20.0f, 0.0f), 0.0f, "overview"},
+    kDefaultView,
     {2.5f, vec2(40.0f, 0.0f), 0.0f, "cubes_focus"},
 };
 } // namespace
@@ -138,14 +188,7 @@ int main(int argc, char **argv) {
     initSystems();
     initCommands();
     initEntities();
-
-    // Each row's iso.x sweeps in [-kAnimRange*2, +kAnimRange*2] because iso.x
-    // changes by 2 * anim as the cube moves along world (+x, -y). The floor
-    // extends symmetrically around iso (0, 0). Frame the cube lanes
-    // by sitting the camera at iso (20, 0), slightly right of center so
-    // the active animation envelope is centered in the viewport.
-    IRRender::setCameraPosition2DIso(vec2(20.0f, 0.0f));
-    IRRender::setCameraZoom(2.0f);
+    IRPrefab::Presentation::applyDefaultView(kDefaultView);
 
     IREngine::gameLoop();
     return 0;
@@ -183,7 +226,7 @@ void initSystems() {
     IRModifierDemo::g_speedField = IRPrefab::Modifier::registerField("speed");
     auto resolver = IRPrefab::Modifier::registerResolverPipeline();
 
-    // Seed + input: seeds the speed field each frame and checks key presses.
+    // Seeds the speed field each frame and applies the requested modifiers.
     // beginTick fires once per pipeline execution, before per-entity ticks.
     auto seedId = IRSystem::createSystem<C_ResolvedFields>(
         "ModDemo_Seed",
@@ -193,13 +236,8 @@ void initSystems() {
         []() {
             ++IRModifierDemo::g_tick;
 
-            // [H] Toggle the extended help overlay.
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButtonH, IRInput::PRESSED)) {
-                IRModifierDemo::g_showHelp = !IRModifierDemo::g_showHelp;
-            }
-
-            // [1] Haste: MULTIPLY 1.5x for 300 ticks
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButton1, IRInput::PRESSED)) {
+            // Haste: MULTIPLY 1.5x for 300 ticks
+            if (IRModifierDemo::takeRequest(1)) {
                 IRPrefab::Modifier::push(
                     IRModifierDemo::g_cubes[1],
                     IRModifierDemo::g_speedField,
@@ -209,8 +247,8 @@ void initSystems() {
                     300
                 );
             }
-            // [2] Stun: SET 0 for 180 ticks
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButton2, IRInput::PRESSED)) {
+            // Stun: SET 0 for 180 ticks
+            if (IRModifierDemo::takeRequest(2)) {
                 IRPrefab::Modifier::push(
                     IRModifierDemo::g_cubes[2],
                     IRModifierDemo::g_speedField,
@@ -220,8 +258,8 @@ void initSystems() {
                     180
                 );
             }
-            // [3] Slow: MULTIPLY 0.3x for 300 ticks
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButton3, IRInput::PRESSED)) {
+            // Slow: MULTIPLY 0.3x for 300 ticks
+            if (IRModifierDemo::takeRequest(3)) {
                 IRPrefab::Modifier::push(
                     IRModifierDemo::g_cubes[3],
                     IRModifierDemo::g_speedField,
@@ -231,8 +269,8 @@ void initSystems() {
                     300
                 );
             }
-            // [4] Stack: Haste then Slow = net 0.45x for 300 ticks
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButton4, IRInput::PRESSED)) {
+            // Stack: Haste then Slow = net 0.45x for 300 ticks
+            if (IRModifierDemo::takeRequest(4)) {
                 IRPrefab::Modifier::push(
                     IRModifierDemo::g_cubes[4],
                     IRModifierDemo::g_speedField,
@@ -250,8 +288,8 @@ void initSystems() {
                     300
                 );
             }
-            // [5] GlobalSlow: MULTIPLY 0.5x on all cubes via singleton for 600 ticks
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButton5, IRInput::PRESSED)) {
+            // GlobalSlow: MULTIPLY 0.5x on all cubes via singleton for 600 ticks
+            if (IRModifierDemo::takeRequest(5)) {
                 IRPrefab::Modifier::pushGlobal(
                     IRModifierDemo::g_speedField,
                     TransformKind::MULTIPLY,
@@ -260,8 +298,8 @@ void initSystems() {
                     600
                 );
             }
-            // [6] LambdaSine: toggle sinusoidal speed on cube 6
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButton6, IRInput::PRESSED)) {
+            // LambdaSine: toggle sinusoidal speed on cube 6
+            if (IRModifierDemo::takeRequest(6)) {
                 if (!IRModifierDemo::g_lambda6Active) {
                     IRPrefab::Modifier::pushLambda(
                         IRModifierDemo::g_cubes[6],
@@ -279,17 +317,16 @@ void initSystems() {
                     IRModifierDemo::g_lambda6Active = false;
                 }
             }
-            // [7] SourceKill: destroy the source entity that holds cube 7's Haste.
+            // SourceKill: destroy the source entity that holds cube 7's Haste.
             // registerResolverPipeline() registers a pre-destroy hook that
             // auto-sweeps all modifier vectors for the destroyed entity's source ID.
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButton7, IRInput::PRESSED) &&
-                !IRModifierDemo::g_source7Killed &&
+            if (IRModifierDemo::takeRequest(7) && !IRModifierDemo::g_source7Killed &&
                 IRModifierDemo::g_sourceEntity7 != IREntity::kNullEntity) {
                 IREntity::destroyEntity(IRModifierDemo::g_sourceEntity7);
                 IRModifierDemo::g_source7Killed = true;
             }
-            // [8] Clamp: MULTIPLY 2x, then CLAMP_MAX base speed; net effect is no change.
-            if (IRInput::checkKeyMouseButton(IRInput::kKeyButton8, IRInput::PRESSED)) {
+            // Clamp: MULTIPLY 2x, then CLAMP_MAX base speed; net effect is no change.
+            if (IRModifierDemo::takeRequest(8)) {
                 IRPrefab::Modifier::push(
                     IRModifierDemo::g_cubes[8],
                     IRModifierDemo::g_speedField,
@@ -364,7 +401,7 @@ void initSystems() {
         }
     );
 
-    // HUD: combined per-cube status panel + extended help overlay.
+    // HUD: combined per-cube status panel.
     auto hudId =
         IRSystem::createFrameSystem("ModDemo_HudUpdate", []() {
             using namespace IRModifierDemo;
@@ -427,44 +464,7 @@ void initSystems() {
                     );
                 }
             }
-            if (n > 0 && n < (int)sizeof(buf)) {
-                std::snprintf(
-                    buf + n,
-                    sizeof(buf) - n,
-                    "                                \n"
-                    "[1-8] apply  [H] help  [`] cmds\n"
-                    "WASD pan   +/- zoom   F8 shot"
-                );
-            }
             IREntity::getComponent<IRComponents::C_TextSegment>(g_hudStatusEntity).text_ = buf;
-
-            // Help overlay: only populated when toggled on.
-            if (g_hudHelpEntity != IREntity::kNullEntity) {
-                if (g_showHelp) {
-                    IREntity::getComponent<IRComponents::C_TextSegment>(g_hudHelpEntity).text_ =
-                        "MODIFIER REFERENCE\n"
-                        "                                          \n"
-                        "1 Haste       MULTIPLY x1.5    300 ticks\n"
-                        "2 Stun        SET 0            180 ticks\n"
-                        "3 Slow        MULTIPLY x0.3    300 ticks\n"
-                        "4 Stack       x1.5 then x0.3   300 ticks\n"
-                        "5 GlobalSlow  global x0.5      600 ticks\n"
-                        "6 LambdaSine  v*(1+sin tick)   toggle\n"
-                        "7 SrcKill     destroy haste source (once)\n"
-                        "8 Clamp       x2 then CLAMP_MAX(base)\n"
-                        "                                          \n"
-                        "* = local modifier   L = lambda   G = global\n"
-                        "Cubes brighten while a modifier is active.\n"
-                        "                                          \n"
-                        "WASD     pan camera        +/-  zoom\n"
-                        "Ctrl +/- GUI scale         `    cmd list\n"
-                        "F7  canvas shot   F8  screenshot   F9  rec\n"
-                        "                                          \n"
-                        "Press [H] to close this help.";
-                } else {
-                    IREntity::getComponent<IRComponents::C_TextSegment>(g_hudHelpEntity).text_ = "";
-                }
-            }
         });
 
     std::list<IRSystem::SystemId> updatePipeline = {
@@ -490,6 +490,8 @@ void initSystems() {
     );
     IRSystem::registerPipeline(IRTime::Events::UPDATE, updatePipeline);
 
+    IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
+
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.insert(
         renderPipeline.end(),
@@ -505,17 +507,15 @@ void initSystems() {
              .omit_ = {IRSystem::VOXEL_TO_TRIXEL_STAGE_1}}
         )
     );
-    renderPipeline.insert(
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
+    renderPipeline.splice(
         renderPipeline.end(),
-        {
-            IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>(),
-            IRSystem::System<IRSystem::PERF_HUD>::create(),
-            IRSystem::System<IRSystem::HELP_OVERLAY>::create(),
-        }
+        IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
     );
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
 
     IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
@@ -524,13 +524,22 @@ void initSystems() {
 // Commands
 // ---------------------------------------------------------------------------
 void initCommands() {
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+    for (int i = 1; i <= IRModifierDemo::kNumCubes; ++i) {
+        const IRModifierDemo::CubeInfo &cube = IRModifierDemo::kCubes[i];
+        IRCommand::createCommand(
+            IRInput::KEY_MOUSE,
+            IRInput::PRESSED,
+            cube.button_,
+            [i]() { IRModifierDemo::request(i); },
+            IRInput::kModifierNone,
+            IRInput::kModifierNone,
+            cube.command_,
+            cube.description_
+        );
+    }
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
-    // Backtick keeps its "show the command list" meaning, now backed by the
-    // registry-driven help overlay. The bespoke H help panel below is
-    // a separate, demo-specific explainer and is unaffected.
-    IRPrefab::HelpOverlay::registerToggleCommand(KeyMouseButtons::kKeyButtonGraveAccent);
-    IRPrefab::PerfHud::registerToggleCommand();
+    IRPrefab::Presentation::registerCommands();
     IRCommand::createCommand<IRCommand::GUI_ZOOM_IN>(
         InputTypes::KEY_MOUSE,
         ButtonStatuses::PRESSED,
@@ -593,7 +602,9 @@ void initEntities() {
                 C_ResolvedFields{}
             );
         }
+        IRPrefab::HoverHelp::set(IRModifierDemo::g_cubes[i], IRModifierDemo::kCubes[i].hoverHelp_);
     }
+    IRPrefab::HoverHelp::setProbeTarget(IRModifierDemo::g_cubes[1]);
 
     IRModifierDemo::g_sourceEntity7 = IREntity::createEntity();
     IRPrefab::Modifier::push(
@@ -676,17 +687,9 @@ void initEntities() {
     }
 
     // HUD: combined per-cube status panel.
-    // Press [H] to surface the extended help.
     IRModifierDemo::g_hudStatusEntity = IREntity::createEntity(
         C_TextSegment{""},
         C_GuiPosition{12, 12},
-        C_GuiElement{},
-        C_TextStyle{IRColors::kWhite, 0, TextAlignH::LEFT, TextAlignV::TOP, 0, 0, 1}
-    );
-
-    IRModifierDemo::g_hudHelpEntity = IREntity::createEntity(
-        C_TextSegment{""},
-        C_GuiPosition{260, 12},
         C_GuiElement{},
         C_TextStyle{IRColors::kWhite, 0, TextAlignH::LEFT, TextAlignV::TOP, 0, 0, 1}
     );
