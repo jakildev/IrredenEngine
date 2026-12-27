@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# Tests for fleet-up's write_worktree_settings regeneration semantics on the
+# Tests for fleet_worktree_settings.py's regeneration semantics on the
 # "hooks" key. The invariant under test: regenerating a worktree's
 # .claude/settings.local.json preserves hand-added hooks (a human's or the
 # update-config skill's) exactly like user-granted permissions.allow entries,
 # while the fleet's own fleet-session-track hook is replaced — never
 # duplicated — even when a stale variant of it is already in the file.
 #
-# The function's JSON logic lives in a python3 heredoc inside fleet-up; the
-# bash wrapper around it only mkdir-s and passes args. The test extracts that
-# heredoc body (anchored to the function name, so a second heredoc elsewhere
-# in fleet-up can't be picked up by mistake) and drives it directly against
-# sandboxed settings files — no live ~/.fleet, no GitHub.
+# The suite calls the generator's refresh() directly against sandboxed settings
+# files, so a case can pick the file, worktree and roots on their own. No live
+# ~/.fleet, no GitHub.
 #
 # Covers:
 #   - fresh write installs the fleet SessionStart hook with the command -v guard
@@ -37,27 +35,22 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
-FLEET_UP="$SCRIPT_DIR/fleet-up"
+COMMON="$SCRIPT_DIR/fleet-common.sh"
 
-if [[ ! -f "$FLEET_UP" ]]; then
-    echo "test setup: fleet-up not found at $FLEET_UP" >&2
-    exit 1
-fi
-
-PY_SRC=$(sed -n '/^write_worktree_settings() {$/,/^PYEOF$/p' "$FLEET_UP" \
-    | sed -n "/<<'PYEOF'/,/^PYEOF\$/p" | sed '1d;$d')
-if [[ -z "$PY_SRC" ]]; then
-    echo "test setup: could not extract the settings heredoc from fleet-up" >&2
-    exit 1
-fi
+for subject in "$SCRIPT_DIR/fleet_worktree_settings.py" "$COMMON"; do
+    if [[ ! -f "$subject" ]]; then
+        echo "SKIP: subject under test not found: $subject" >&2
+        exit 3
+    fi
+done
 
 PASS=0
 FAIL=0
 TMPROOT=""
 
-TOOL_SHELL_SRC=$(sed -n '/^worktree_tool_shell() {$/,/^}$/p' "$FLEET_UP")
+TOOL_SHELL_SRC=$(sed -n '/^worktree_tool_shell() {$/,/^}$/p' "$COMMON")
 if [[ -z "$TOOL_SHELL_SRC" ]]; then
-    echo "test setup: could not extract worktree_tool_shell from fleet-up" >&2
+    echo "test setup: could not extract worktree_tool_shell from fleet-common.sh" >&2
     exit 1
 fi
 
@@ -79,16 +72,16 @@ assert_eq() {
 
 TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/fleet-settings-hooks.XXXXXX")
 
-# Regenerate <settings-file> the way fleet-up does. repo_root is inert here;
-# the worktree (argv[3], → FLEET_ASSIGNED_WORKTREE) and engine root (argv[4], →
-# guard hook path) default to sandbox stand-ins so existing single-arg callers
-# keep working. Pass args 2/3 to override for the env/guard-path assertions,
-# and arg 4 for the tool shell (argv[5]; empty means no usable bash).
+# Regenerate <settings-file>. repo_root is inert here; the worktree
+# (→ FLEET_ASSIGNED_WORKTREE) and engine root (→ guard hook path) default to
+# sandbox stand-ins. An empty tool shell means no usable bash.
 #   regen <settings-file> [worktree] [engine-root] [tool-shell]
 DEFAULT_WT="$TMPROOT/eng/.claude/worktrees/worker-9"
 DEFAULT_ENG="$TMPROOT/eng"
 regen() {
-    printf '%s\n' "$PY_SRC" | python3 - "$1" "$TMPROOT/repo" \
+    python3 -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1))
+import fleet_worktree_settings
+fleet_worktree_settings.refresh(*sys.argv[1:])' "$SCRIPT_DIR" "$1" "$TMPROOT/repo" \
         "${2:-$DEFAULT_WT}" "${3:-$DEFAULT_ENG}" "${4-/fixture/bin/bash}"
 }
 
@@ -161,11 +154,11 @@ echo "T5: fresh write emits FLEET_ASSIGNED_WORKTREE env + the PreToolUse guard"
 F5="$TMPROOT/t5/settings.local.json"; mkdir -p "$TMPROOT/t5"
 regen "$F5" "/eng/.claude/worktrees/worker-3" "/eng"
 assert_eq "$(q "$F5" "d['env']['FLEET_ASSIGNED_WORKTREE']")" "/eng/.claude/worktrees/worker-3" \
-    "env carries the assigned worktree path (argv[3])"
+    "env carries the assigned worktree path"
 assert_eq "$(q "$F5" "[g for g in d['hooks']['PreToolUse'] if 'fleet-guard-worktree-edit' in str(g)][0]['matcher']")" "Edit|Write|MultiEdit" \
     "PreToolUse guard matches Edit|Write|MultiEdit"
 assert_eq "$(q "$F5" "'/eng/scripts/fleet/fleet-guard-worktree-edit' in [g for g in d['hooks']['PreToolUse'] if 'fleet-guard-worktree-edit' in str(g)][0]['hooks'][0]['command']")" \
-    "True" "guard command references the engine clone by absolute path (argv[4], not repo_root)"
+    "True" "guard command references the engine clone by absolute path, not repo_root"
 assert_eq "$(q "$F5" "[g for g in d['hooks']['PreToolUse'] if 'fleet-guard-worktree-edit' in str(g)][0]['hooks'][0]['command'].endswith('|| true')")" \
     "True" "guard command is wrapped to fail OPEN on a missing script"
 assert_eq "$(q "$F5" "len([g for g in d['hooks']['PreToolUse'] if 'fleet-quiet-wait' in str(g)])")" \

@@ -621,8 +621,8 @@ A4=$(git -C "$PUSHER4" rev-parse HEAD)
 echo "edited v1.5" > "$PUSHER4/edited"
 commit4 between
 mkdir "$PUSHER4/dir"
-# Not the length of A's version: git cannot tell two equal-sized files written
-# in one second apart, and `half_apply` swaps them that fast.
+# Not the length of A's version, so the size alone tells the two apart however
+# fast `half_apply` swaps them. T36 holds the equal-sized cases.
 echo "edited v2, longer" > "$PUSHER4/edited"
 echo "added v1" > "$PUSHER4/dir/added file"
 rm "$PUSHER4/gone"
@@ -640,10 +640,11 @@ CLONE4="$TMPROOT/clone4"
 COUNTER4="$FLEET_STATE_DIR/.clone4-freshness-skip"
 ALERT4="$FLEET_ALERTS_DIR/clone-freshness-clone4"
 
+# -p: an interrupted merge leaves an index older than the files it wrote.
 half_apply() {  # $1 = clone, $2 = commit whose files land
-    cp "$1/.git/index" "$TMPROOT/saved-index"
+    cp -p "$1/.git/index" "$TMPROOT/saved-index"
     git_q "$1" read-tree -m -u HEAD "$2"
-    cp "$TMPROOT/saved-index" "$1/.git/index"
+    cp -p "$TMPROOT/saved-index" "$1/.git/index"
 }
 
 fresh_clone_at() {  # $1 = commit
@@ -781,6 +782,7 @@ commit4 add-only
 E4=$(git -C "$PUSHER4" rev-parse HEAD)
 echo "later v3" > "$PUSHER4/later"
 commit4 after-add-only
+F4=$(git -C "$PUSHER4" rev-parse HEAD)
 git_q "$PUSHER4" push origin master
 for path in tick boot; do
     fresh_clone_at "$D4"
@@ -861,6 +863,34 @@ out=$(run_path tick)
     && ok "parked remedy unchanged" || fail "parked remedy: $(alert_field "$ALERT4" remedy)"
 unset FLEET_FRESHNESS_SKIP_ESCALATE_N
 reset_skip_counter
+
+# --- T36: equal-sized changes inside one second ------------------------------
+# Calls _half_applied_target directly: both callers run `git status` first, which
+# rewrites the index with the doubtful entries marked and hides the difference.
+echo "T36: an equal-sized change within the index's own second is read, not assumed"
+stamp_one_second() {  # $1 = clone: every tracked file and the index get one time
+    (cd "$1" && git ls-files -z | while IFS= read -r -d '' f; do
+        [[ ! -e "$f" ]] || touch -t 202001010000.00 "$f"
+    done)
+    touch -t 202001010000.00 "$1/.git/index"
+}
+half_apply_in_one_second() {  # $1 = commit under HEAD, $2 = commit whose files land, $3 = keep's live text
+    fresh_clone_at "$1"
+    # Otherwise the change time and inode number give the rewrite away.
+    git -C "$CLONE4" config core.checkStat minimal
+    stamp_one_second "$CLONE4"
+    git_q "$CLONE4" update-index --refresh
+    half_apply "$CLONE4" "$2"
+    [[ -z "${3:-}" ]] || echo "$3" > "$CLONE4/keep"
+    # Last: any git command that refreshes the index gives it a new time.
+    stamp_one_second "$CLONE4"
+}
+half_apply_in_one_second "$E4" "$F4"
+[[ "$(_half_applied_target "$CLONE4" "$E4")" == "$F4" ]] \
+    && ok "equal-sized upstream change is matched" || fail "equal-sized upstream change missed"
+half_apply_in_one_second "$A4" "$C4" "keep v9"
+[[ -z "$(_half_applied_target "$CLONE4" "$A4")" ]] \
+    && ok "equal-sized live edit blocks the match" || fail "equal-sized live edit taken for upstream content"
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

@@ -338,6 +338,20 @@ class MasterRedIncidentWake(unittest.TestCase):
                       self.state([900], open=[(900, True)])):
             self.assertEqual(project_merger(state), [self.ROW])
 
+    def test_revert_outlives_closed_incident_until_settled(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(
+                _mod.os.environ, {"FLEET_STATE_DIR": root}):
+            record = Path(root) / "master-red-reverts" / "abc.json"
+            record.parent.mkdir()
+            record.touch()
+            state = self.state()
+            state["master_red_reverts"] = _mod.pending_reverts()
+            self.assertEqual(project_merger(state), [
+                {"repo": "engine", "signal": "master-red-revert", "revert": "abc"}])
+            record.rename(record.with_suffix(".closed"))
+            state["master_red_reverts"] = _mod.pending_reverts()
+            self.assertEqual(project_merger(state), [])
+
     def test_any_other_task_is_not_a_row(self):
         self.assertEqual(project_merger(self.state(open=[(901, False)])), [])
 

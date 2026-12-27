@@ -828,6 +828,18 @@ class Enablement(unittest.TestCase):
                 self.assertFalse(en.master_red_through)
                 self.assertTrue(any("MASTER_RED" in problem for problem in en.problems))
 
+    def test_revert_minutes(self):
+        key = "FLEET_MASTER_RED_REVERT_MINS"
+        self.assertEqual(self.read("").revert_minutes, 60)
+        self.assertIn(f"# {key}=60", (ROOT / "fleet-up.conf.sample").read_text(encoding="utf-8"))
+        for value in ("0", "15", '"120"'):
+            self.assertEqual(self.read(f"{key}={value}").revert_minutes, int(value.strip('"')))
+        for value in ("", "-1", "1.5", "ten", '"10'):
+            result = self.read(f"FLEET_AUTOMERGE_CLASSES=all\n{key}={value}")
+            self.assertFalse(result.enabled)
+            self.assertEqual(result.revert_minutes, 0)
+            self.assertIn(key, result.problems[0])
+
     def test_the_sample_lists_both_policies(self):
         sample = (ROOT / "fleet-up.conf.sample").read_text(encoding="utf-8")
         self.assertIn('# FLEET_AUTOMERGE_MASTER_RED="through"', sample)

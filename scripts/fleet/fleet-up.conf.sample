@@ -648,6 +648,9 @@
 # `hold`: only a PR that closes the incident merges. A lane with the trial off
 # merges nothing through an incident.
 # FLEET_AUTOMERGE_MASTER_RED="through"
+# After this many minutes of a red master, propose a tested revert of a
+# proven lane merge for ordinary review. Zero disables new proposals.
+# FLEET_MASTER_RED_REVERT_MINS=60
 
 # --- Mixed Claude / Codex workers (opt in after host preflight) --------------
 # These settings are read/exported by fleet-dispatcher. Restart the dispatcher

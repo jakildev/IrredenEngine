@@ -58,7 +58,6 @@ EXEMPT = {
     ("fleet-transition", "<module>"): (1, "label-only edit sends no text"),
     ("fleet-triage-sweep", "<module>"): (8, "tool-generated engine triage state"),
     ("fleet-up", "file_stuck_task_issue"): (1, "tool-generated engine task state"),
-    ("fleet-up", "write_worktree_settings"): (1, "shell template text is not executed here"),
     ("fleet-ratchet-tighten", "main"): (1, "fixed repository-owned tightening PR body"),
 }
 
