@@ -15,8 +15,8 @@ generated Codex `forbidden` rules). A role reads the lane's partition through
 `fleet-merge-preview`, which accepts only `--repo` and always runs the
 executor as `--dry-run`. This document is the contract;
 `fleet_merge_class.py` is its executable form and the suites under
-`scripts/fleet/tests/test_fleet_merge_class.py` and `test_fleet_automerge.py`
-pin every arm.
+`scripts/fleet/tests/test_fleet_merge_class.py` and
+`test_fleet_automerge*.py` pin every arm.
 
 ## Path classes
 

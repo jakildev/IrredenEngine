@@ -332,6 +332,12 @@ class Lifecycle(JobsCase):
             (["fleet-tests", "--only", "test_x"], 0, "run_all --only test_x"),
             (["fleet-tests", "--only=test_y"], 0, "run_all --only test_y"),
             (["fleet-tests"], 0, "run_all"),
+            (["fleet-tests", "--name", "capped", "--only", "test_x", "--timeout", "900"], 0,
+             "run_all --only test_x --timeout 900"),
+            (["fleet-tests", "--timeout=900"], 0, "run_all --timeout 900"),
+            (["fleet-tests", "--timeout", "0"], 0, "run_all --timeout 0"),
+            (["fleet-tests", "--timeout=0", "--only=test_y"], 0,
+             "run_all --timeout 0 --only test_y"),
             (["render-verify", "--name", "rv", "--", "--target", "IRAnalyticOracle",
               "--no-build", "--warmup=3", "--demo-arg", "--occlusion-cull",
               "--json-out", "build/records/run.json", "--record-control",
@@ -600,10 +606,13 @@ class NaturalExit(JobsCase):
     MODES = ("group",) if os.name == "nt" else ("group", "session", "quiet-session", "daemon")
 
     def test_exit_drains_a_term_resistant_descendant_before_terminal_status(self):
-        for mode in self.MODES:
+        # Each job waits out SIGKILL's grace, so they wait side by side.
+        pidfiles = {mode: self.root / f"orphan-{mode}" for mode in self.MODES}
+        started = {mode: self.start(["build", "--", "orphan", str(pidfiles[mode]),
+                                     sys.executable, mode]) for mode in self.MODES}
+        for mode, job in started.items():
             with self.subTest(mode=mode):
-                pidfile = self.root / f"orphan-{mode}"
-                job = self.start(["build", "--", "orphan", str(pidfile), sys.executable, mode])
+                pidfile = pidfiles[mode]
                 waited = self.jobs(["wait", job])
                 self.assertEqual(waited.returncode, 0, waited.stderr)
                 self.assertIn(f"{job} succeeded exit=0", waited.stderr.splitlines()[-1])
@@ -1203,6 +1212,14 @@ class ProfileBoundary(JobsCase):
         ["start", "fleet-tests", "--", "bash", "-c", "true"],
         ["start", "fleet-tests", "--only"],
         ["start", "fleet-tests", "--only="],
+        ["start", "fleet-tests", "--timeout"],
+        ["start", "fleet-tests", "--timeout="],
+        ["start", "fleet-tests", "--timeout", ""],
+        ["start", "fleet-tests", "--timeout", "--only", "x"],
+        ["start", "fleet-tests", "--timeout", "-1"],
+        ["start", "fleet-tests", "--timeout=1.5"],
+        ["start", "fleet-tests", "--timeout", "9s"],
+        ["start", "fleet-tests", "--timeouts", "9"],
         ["start", "render-verify", "--target", "x"],
         ["start", "render-verify", "--", "--build-dir", "/tmp"],
         ["start", "render-verify", "--", "--build-dir=/tmp"],

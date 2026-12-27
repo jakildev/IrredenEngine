@@ -9,31 +9,9 @@
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-RUNNER="$SCRIPT_DIR/run_all.sh"
-source "$SCRIPT_DIR/lib_assert.sh"
-
-if [[ ! -x "$RUNNER" ]]; then
-    echo "test setup: run_all.sh not executable at $RUNNER" >&2
-    exit 1
-fi
-
-TMPROOT=$(mktemp -d)
-trap 'rm -rf "$TMPROOT"' EXIT
-
-# Builds a sandbox dir holding a copy of the runner; caller adds fixtures.
-new_sandbox() {  # $1 = sandbox name -> echoes the dir
-    local d="$TMPROOT/$1"
-    mkdir -p "$d"
-    cp "$RUNNER" "$d/run_all.sh"
-    chmod +x "$d/run_all.sh"
-    echo "$d"
-}
-
-fixture_pass() { printf '#!/usr/bin/env bash\nexit 0\n' > "$1/test_$2.sh"; }
-fixture_fail() { printf '#!/usr/bin/env bash\necho "boom in %s"\nexit 1\n' "$2" > "$1/test_$2.sh"; }
-# exit 3 is the shared skip status — a distinct fixture so it's never
-# confused with fixture_fail's ordinary failure.
-fixture_skip() { printf '#!/usr/bin/env bash\necho "SKIP: %s subject missing" >&2\nexit 3\n' "$2" > "$1/test_$2.sh"; }
+source "$SCRIPT_DIR/lib_preflight.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all.sh
+source "$SCRIPT_DIR/lib_run_all.sh"
 
 echo "T1: all-passing suites exit 0 and are counted"
 d=$(new_sandbox t1)
@@ -141,57 +119,51 @@ assert_absent "$out" "#!/usr/bin/env" "T9 --help omits the shebang"
 
 echo "T10: a hung suite is killed by the per-suite timeout"
 d=$(new_sandbox t10)
-printf '#!/usr/bin/env bash\nsleep 30\n' > "$d/test_hang.sh"
-if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
-    out=$(bash "$d/run_all.sh" --timeout 1 2>&1); rc=$?
-    assert_eq "$rc" "1" "T10 a timed-out suite fails the run"
-    assert_contains "$out" "timed out after 1s" "T10 timeout is reported distinctly"
-else
-    ok "T10 skipped — no timeout(1)/gtimeout(1) on this host"
-fi
-
-echo "T10b: the pure-bash fallback still bounds a hung suite with neither timeout(1) nor gtimeout(1) on PATH"
-d=$(new_sandbox t10b)
+mkdir "$TMPROOT/t10-bin"
+for tool in timeout gtimeout; do
+    printf '#!/bin/sh\nexit 99\n' > "$TMPROOT/t10-bin/$tool"
+    chmod +x "$TMPROOT/t10-bin/$tool"
+done
 # The foreground `sleep 30` would hold the runner's output capture open past
 # the deadline if it outlived the suite shell. The background child has no
 # hold on that capture, so it isolates the other half of the contract:
 # signalling the suite's whole process tree.
 printf '#!/usr/bin/env bash\nsleep 60 >/dev/null 2>&1 </dev/null &\necho $! > "%s/child.pid"\nsleep 30\n' "$d" > "$d/test_hang.sh"
 SECONDS=0
-out=$(RUN_ALL_NO_EXTERNAL_TIMEOUT=1 bash "$d/run_all.sh" --timeout 1 2>&1); rc=$?
+out=$(PATH="$TMPROOT/t10-bin:$PATH" bash "$d/run_all.sh" --timeout 1 2>&1); rc=$?
 elapsed=$SECONDS
-assert_eq "$rc" "1" "T10b the fallback still fails the run on a hang"
-assert_contains "$out" "timed out after 1s" "T10b the fallback reports the timeout the same way"
+assert_eq "$rc" "1" "T10 a timed-out suite fails the run, whatever timeout(1) the host has"
+assert_contains "$out" "timed out after 1s" "T10 timeout is reported distinctly"
 if [[ "$elapsed" -lt 10 ]]; then
-    ok "T10b the fallback returns within the deadline plus grace, not the fixture's 30s"
+    ok "T10 the runner returns within the deadline plus grace, not the fixture's 30s"
 else
-    bad "T10b the fallback returns within the deadline plus grace, not the fixture's 30s (took ${elapsed}s)"
+    bad "T10 the runner returns within the deadline plus grace, not the fixture's 30s (took ${elapsed}s)"
 fi
 child_pid=$(cat "$d/child.pid" 2>/dev/null)
 if [[ -n "$child_pid" ]] && ! kill -0 "$child_pid" 2>/dev/null; then
-    ok "T10b the fallback kills the suite's descendants, not just the suite shell"
+    ok "T10 the runner kills the suite's descendants, not just the suite shell"
 else
-    bad "T10b the fallback kills the suite's descendants, not just the suite shell (pid '$child_pid' alive)"
+    bad "T10 the runner kills the suite's descendants, not just the suite shell (pid '$child_pid' alive)"
     [[ -n "$child_pid" ]] && kill "$child_pid" 2>/dev/null
 fi
 
-echo "T10c: the fallback passes a suite that finishes in time, without waiting out the timeout"
+echo "T10c: a suite that finishes in time does not wait out the timeout"
 d=$(new_sandbox t10c)
 fixture_pass "$d" alpha
 fixture_fail "$d" broken
 SECONDS=0
-out=$(RUN_ALL_NO_EXTERNAL_TIMEOUT=1 bash "$d/run_all.sh" --timeout 20 2>&1); rc=$?
+out=$(bash "$d/run_all.sh" --timeout 20 2>&1); rc=$?
 elapsed=$SECONDS
-assert_contains "$out" "PASS  test_alpha.sh" "T10c a passing suite passes under the fallback"
-assert_contains "$out" "FAIL  test_broken.sh (exit 1)" "T10c a failing suite keeps its own exit status under the fallback"
-assert_contains "$out" "boom in broken" "T10c the fallback still captures the suite's output"
+assert_contains "$out" "PASS  test_alpha.sh" "T10c a passing suite passes under a timeout"
+assert_contains "$out" "FAIL  test_broken.sh (exit 1)" "T10c a failing suite keeps its own exit status"
+assert_contains "$out" "boom in broken" "T10c its output is captured"
 if [[ "$elapsed" -lt 10 ]]; then
-    ok "T10c the fallback does not wait out the 20s timeout on suites that finished"
+    ok "T10c the runner does not wait out the 20s timeout on suites that finished"
 else
-    bad "T10c the fallback does not wait out the 20s timeout on suites that finished (took ${elapsed}s)"
+    bad "T10c the runner does not wait out the 20s timeout on suites that finished (took ${elapsed}s)"
 fi
 
-echo "T10d: the fallback reports a timeout when its watcher stalls right after the signal"
+echo "T10d: the runner reports a timeout when its watcher stalls right after the signal"
 d=$(new_sandbox t10d)
 printf '#!/usr/bin/env bash\nsleep 30\n' > "$d/test_hang.sh"
 out=$(
@@ -202,7 +174,7 @@ out=$(
         return "$status"
     }
     export -f kill
-    RUN_ALL_NO_EXTERNAL_TIMEOUT=1 bash "$d/run_all.sh" --timeout 1 2>&1
+    bash "$d/run_all.sh" --timeout 1 2>&1
 ); rc=$?
 assert_eq "$rc" "1" "T10d a stalled watcher still fails the run"
 assert_contains "$out" "timed out after 1s" "T10d a stalled watcher still reports the timeout"
@@ -319,14 +291,8 @@ fi
 
 d=$(new_sandbox t16d)
 printf '#!/usr/bin/env bash\necho "  FAIL: alpha broke"\nsleep 30\n' > "$d/test_hang.sh"
-if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
-    assert_eq "$(suite_token "$(bash "$d/run_all.sh" --timeout 1 2>&1)" test_hang.sh)" \
-        "test_hang.sh@?" "T16 a timed-out suite is unitemized even with failure lines"
-else
-    ok "T16 timeout arm skipped — no timeout(1)/gtimeout(1) on this host"
-fi
-assert_eq "$(suite_token "$(RUN_ALL_NO_EXTERNAL_TIMEOUT=1 bash "$d/run_all.sh" --timeout 1 2>&1)" test_hang.sh)" \
-    "test_hang.sh@?" "T16 the fallback timeout is unitemized too, regardless of host"
+assert_eq "$(suite_token "$(bash "$d/run_all.sh" --timeout 1 2>&1)" test_hang.sh)" \
+    "test_hang.sh@?" "T16 a timed-out suite is unitemized even with failure lines"
 
 # Each pair below runs in ONE sandbox, rewriting the fixture between runs, so
 # the suite path a traceback names is identical and only the detail differs.
@@ -396,10 +362,6 @@ if [[ -n "$run_line" && -n "$pass_line" && "$run_line" -lt "$pass_line" ]]; then
 else
     bad "T18 RUN line for a suite precedes that suite's own result line (RUN@$run_line PASS@$pass_line)"
 fi
-
-timeout_line() {  # $1 = run_all output -> the effective-timeout preamble line
-    printf '%s\n' "$1" | grep -a '^run_all.sh: per-suite timeout'
-}
 
 echo "T19: the default per-suite timeout follows FLEET_TEST_HOST; --timeout stays literal"
 d=$(new_sandbox t19)
@@ -507,163 +469,6 @@ out=$(run_with_live_accounting "$d/run_all.sh")
 assert_contains "$out" "acct=1 root=$TMPROOT/live-events actor=scout fn=none" \
     "T23 negative control: without fleet_github.py beside it only the function is dropped"
 
-# A sandbox that is a git checkout: `--jobs` above one runs suites in clones of
-# the commit, so the caller adds fixtures and then calls commit_sandbox.
-new_repo_sandbox() {  # $1 = sandbox name -> echoes the dir
-    local d
-    d=$(new_sandbox "$1")
-    git -C "$d" init -q
-    git -C "$d" config user.email fleet-test@example.invalid
-    git -C "$d" config user.name "Fleet Test"
-    printf 'baseline\n' > "$d/tracked"
-    echo "$d"
-}
-commit_sandbox() { git -C "$1" add -A && git -C "$1" commit -qm "fixture"; }
-annotation_of() { printf '%s\n' "$1" | grep -a '^::error title=fleet-tests failed suites::'; }
-# Result lines in name order, without the wall times only a parallel run prints.
-result_lines() {
-    printf '%s\n' "$1" | grep -aE '^(PASS|FAIL|SKIP)  ' | sed -E 's/ \(wall [0-9]+s\)$//' | sort
-}
-
-echo "T24: four workers give the results one worker gives"
-d=$(new_repo_sandbox t24)
-fixture_pass "$d" alpha
-fixture_skip "$d" skippy
-printf '#!/usr/bin/env bash\necho "  FAIL: cannot read $0"\nexit 1\n' > "$d/test_broken.sh"
-printf 'raise SystemExit("ERROR: " + __file__)\n' > "$d/test_pybroken.py"
-printf '#!/usr/bin/env bash\nsleep 30\n' > "$d/test_hang.sh"
-commit_sandbox "$d"
-out_1=$(RUN_ALL_NO_EXTERNAL_TIMEOUT=1 bash "$d/run_all.sh" --jobs 1 --timeout 2 2>&1); rc_1=$?
-out_4=$(RUN_ALL_NO_EXTERNAL_TIMEOUT=1 bash "$d/run_all.sh" --jobs=4 --timeout 2 2>&1); rc_4=$?
-assert_eq "$rc_1 $rc_4" "1 1" "T24 the same exit status"
-assert_eq "$(result_lines "$out_4")" "$(result_lines "$out_1")" "T24 the same result line for every suite"
-assert_eq "$(result_lines "$out_4" | wc -l | tr -d ' ')" "5" "T24 one result line per suite"
-assert_eq "$(annotation_of "$out_4")" "$(annotation_of "$out_1")" \
-    "T24 the same annotation, although two failures print the path they ran from"
-assert_contains "$(annotation_of "$out_4")" "test_broken.sh@" "T24 the annotation names a failed suite"
-assert_absent "$(annotation_of "$out_4")" "test_broken.sh@?" "T24 its identity is read under four workers"
-for summary in "$out_1" "$out_4"; do
-    assert_contains "$summary" "5 suite(s) — 1 passed, 3 failed, 1 skipped" "T24 the same tally"
-done
-assert_eq "$(bash "$d/run_all.sh" --list --jobs 4)" "$(bash "$d/run_all.sh" --list)" \
-    "T24 --list is the same with and without --jobs"
-assert_absent "$out_1" "wall" "T24 one worker prints no wall time"
-assert_absent "$out_1" "nproc" "T24 one worker prints no worker count"
-assert_contains "$out_4" "4 worker(s)" "T24 the log gives the worker count"
-if grep -qE '^run_all.sh: nproc [0-9]+, ' <<<"$out_4"; then ok "T24 the log gives nproc"; else bad "T24 the log gives nproc"; fi
-if grep -qE '^FAIL  test_broken\.sh \(exit 1\) \(wall [0-9]+s\)$' <<<"$out_4"; then
-    ok "T24 the wall time follows the closing bracket the master reading parses"
-else
-    bad "T24 the wall time follows the closing bracket the master reading parses"
-fi
-if grep -qE '1 skipped — wall [0-9]+s$' <<<"$out_4"; then ok "T24 the summary gives the total"; else bad "T24 the summary gives the total"; fi
-
-echo "T25: --jobs usage errors, and the default timeout doubles"
-for bad_jobs in 0 -1 two 1.5 ""; do
-    bash "$d/run_all.sh" --jobs="$bad_jobs" >/dev/null 2>&1; rc=$?
-    assert_eq "$rc" "2" "T25 --jobs='$bad_jobs' is a usage error"
-done
-bash "$d/run_all.sh" --jobs >/dev/null 2>&1; rc=$?
-assert_eq "$rc" "2" "T25 --jobs with no value is a usage error"
-bash "$d/run_all.sh" --check-reads >/dev/null 2>&1; rc=$?
-assert_eq "$rc" "2" "T25 --check-reads needs clones to watch"
-out=$(FLEET_TEST_HOST=linux bash "$d/run_all.sh" --jobs 2 --only alpha 2>&1)
-assert_contains "$(timeout_line "$out")" "per-suite timeout 240s (default, doubled for --jobs)" "T25 the default doubles"
-out=$(FLEET_TEST_HOST=linux bash "$d/run_all.sh" --jobs 2 --only alpha --timeout 45 2>&1)
-assert_contains "$(timeout_line "$out")" "per-suite timeout 45s (--timeout)" "T25 --timeout stays literal"
-printf 'edit\n' >> "$d/tracked"
-out=$(bash "$d/run_all.sh" --jobs 2 2>&1); rc=$?
-assert_eq "$rc" "2" "T25 a dirty checkout is refused: the clones would test something else"
-assert_contains "$out" "uncommitted changes" "T25 the refusal says why"
-out=$(bash "$d/run_all.sh" --jobs 1 --only alpha 2>&1); rc=$?
-assert_eq "$rc" "0" "T25 one worker still accepts a dirty checkout"
-
-echo "T25b: a suite beside others can still trap SIGINT"
-d=$(new_repo_sandbox t25b)
-printf '#!/usr/bin/env bash\ntrap "exit 0" INT\nkill -INT $$\nexit 1\n' > "$d/test_trap.sh"
-fixture_pass "$d" alpha
-commit_sandbox "$d"
-assert_eq "$(result_lines "$(bash "$d/run_all.sh" --jobs 2 2>&1)")" "$(result_lines "$(bash "$d/run_all.sh" 2>&1)")" \
-    "T25b two workers and one worker agree"
-
-echo "T25c: each suite runs once where two racing mkdir calls can both succeed"
-d=$(new_repo_sandbox t25c)
-mkdir "$TMPROOT/t25c-bin"
-printf '#!/bin/sh\n/bin/mkdir "$@" 2>/dev/null\nexit 0\n' > "$TMPROOT/t25c-bin/mkdir"
-chmod +x "$TMPROOT/t25c-bin/mkdir"
-for name in a b c d e f; do
-    printf '#!/usr/bin/env bash\necho %s >> "$RUN_LOG"\nsleep 0.2\n' "$name" > "$d/test_$name.sh"
-done
-commit_sandbox "$d"
-out=$(RUN_LOG="$TMPROOT/t25c-runs" PATH="$TMPROOT/t25c-bin:$PATH" bash "$d/run_all.sh" --jobs 4 2>&1)
-assert_eq "$(sort "$TMPROOT/t25c-runs" | tr '\n' ' ')" "a b c d e f " "T25c no suite was claimed twice"
-
-echo "T26: the suites in serial_suites.txt run alone, after the others"
-d=$(new_repo_sandbox t26)
-for name in par_a par_b par_c ser_a ser_b; do
-    printf '#!/usr/bin/env bash\necho "start %s" >> "$ORDER_LOG"\nsleep 0.6\necho "end %s" >> "$ORDER_LOG"\n' \
-        "$name" "$name" > "$d/test_$name.sh"
-done
-printf '# comment\n\ntest_ser_a.sh  reads the wall clock\ntest_ser_b.sh  # reads the wall clock\n' > "$d/serial_suites.txt"
-commit_sandbox "$d"
-out=$(ORDER_LOG="$TMPROOT/order" bash "$d/run_all.sh" --jobs 3 2>&1); rc=$?
-assert_eq "$rc" "0" "T26 the run passes"
-order=$(cat "$TMPROOT/order")
-assert_eq "$(tail -n 4 "$TMPROOT/order" | tr '\n' ' ')" \
-    "start ser_a end ser_a start ser_b end ser_b " "T26 listed suites come last and never overlap"
-assert_eq "$(head -n 3 "$TMPROOT/order" | cut -d' ' -f1 | sort -u)" "start" \
-    "T26 control: the unlisted suites did overlap"
-printf 'test_ghost.sh  gone\n' > "$d/serial_suites.txt"
-out=$(bash "$d/run_all.sh" --jobs 2 2>&1); rc=$?
-assert_eq "$rc" "2" "T26 a name that is not a suite is an error"
-assert_contains "$out" "names undiscovered suite 'test_ghost.sh'" "T26 it names the entry"
-printf 'test_ser_a.sh\n' > "$d/serial_suites.txt"
-out=$(bash "$d/run_all.sh" --jobs 2 2>&1); rc=$?
-assert_eq "$rc" "2" "T26 a missing reason is an error"
-assert_contains "$out" "gives no reason for 'test_ser_a.sh'" "T26 it names the entry with no reason"
-assert_eq "$(bash "$RUNNER" --jobs 2 --list 2>&1)" "$(bash "$RUNNER" --list 2>&1)" \
-    "T26 the committed serial list names discovered suites, each with a reason"
-for name in test_quiet_window.sh test_ir_run_result_reporting.sh; do
-    if grep -q "^$name " "$SCRIPT_DIR/serial_suites.txt"; then ok "T26 $name runs alone"; else bad "T26 $name runs alone"; fi
-done
-
-echo "T27: four workers still name the suite that changed its checkout"
-for kind in head branch file; do
-    d=$(new_repo_sandbox "t27$kind")
-    case "$kind" in
-        head)   mutation='git -c user.email=t@example.invalid -c user.name=T commit -q --allow-empty -m moved' ;;
-        branch) mutation='git checkout -q -b elsewhere' ;;
-        file)   mutation='printf mutation >> tracked' ;;
-    esac
-    for name in a_beside c_beside d_beside; do
-        printf '#!/usr/bin/env bash\nsleep 1\n' > "$d/test_$name.sh"
-    done
-    printf '#!/usr/bin/env bash\n%s\n' "$mutation" > "$d/test_b_mutator.sh"
-    fixture_pass "$d" z_late
-    commit_sandbox "$d"
-    before="$(git -C "$d" rev-parse HEAD) $(git -C "$d" symbolic-ref HEAD) $(git -C "$d" status --porcelain)"
-    out=$(bash "$d/run_all.sh" --jobs 4 2>&1); rc=$?
-    assert_eq "$rc" "1" "T27 $kind: the run fails"
-    assert_contains "$out" "FAIL  test_b_mutator.sh (mutated host worktree)" "T27 $kind: the culprit is named"
-    assert_eq "$(annotation_of "$out")" \
-        "::error title=fleet-tests failed suites::test_b_mutator.sh@host-worktree-mutation" \
-        "T27 $kind: the annotation holds the culprit alone"
-    assert_contains "$out" "PASS  test_a_beside.sh" "T27 $kind: a suite beside it finishes and is not blamed"
-    assert_absent "$out" "RUN   test_z_late.sh" "T27 $kind: no further suite starts"
-    after="$(git -C "$d" rev-parse HEAD) $(git -C "$d" symbolic-ref HEAD) $(git -C "$d" status --porcelain)"
-    assert_eq "$after" "$before" "T27 $kind: the checkout the clones came from is untouched"
-done
-
-echo "T28: a change to the original checkout fails the run with no suite blamed"
-d=$(new_repo_sandbox t28)
-printf '#!/usr/bin/env bash\nprintf mutation >> "$ORIGINAL/tracked"\n' > "$d/test_escape.sh"
-commit_sandbox "$d"
-out=$(ORIGINAL="$d" bash "$d/run_all.sh" --jobs 2 2>&1); rc=$?
-assert_eq "$rc" "1" "T28 the run fails"
-assert_contains "$out" "PASS  test_escape.sh" "T28 its own clone is clean"
-assert_eq "$(annotation_of "$out")" \
-    "::error title=fleet-tests failed suites::run_all.sh@host-worktree-mutation" "T28 the runner names itself"
-
 echo "T29: --suites runs exactly the named suites"
 d=$(new_sandbox t29)
 for name in alpha alpha_two beta; do fixture_pass "$d" "$name"; done
@@ -715,13 +520,10 @@ printf '%s\n' '#!/usr/bin/env bash' \
     'echo "EVIDENCE: profile=$USERPROFILE entries=$(find "$USERPROFILE" -mindepth 1 | wc -l | tr -d " ")"' \
     '[[ -d "$USERPROFILE" ]]' > "$d/test_probe.sh"
 commit_sandbox "$d"
-# The three launch arms (the external timeout, the pure-bash one, none), then
-# the external one again from a worker's clone.
-for arm in external fallback untimed clone; do
+# The runner's launch with a deadline, without one, and from a worker's clone.
+for arm in timed untimed clone; do
     case "$arm" in
-        external) out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" 2>&1); rc=$? ;;
-        fallback) out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" RUN_ALL_NO_EXTERNAL_TIMEOUT=1 \
-                        bash "$d/run_all.sh" 2>&1); rc=$? ;;
+        timed)    out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" 2>&1); rc=$? ;;
         untimed)  out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" --timeout 0 2>&1); rc=$? ;;
         clone)    out=$(USERPROFILE="$caller_profile" TMPDIR="$run_tmp" bash "$d/run_all.sh" --jobs 2 2>&1); rc=$? ;;
     esac
@@ -801,5 +603,190 @@ printf '%s\n' '#!/usr/bin/env bash' "export USERPROFILE='$own_profile'" ': > "$U
 out=$(bash "$d/run_all.sh" 2>&1); rc=$?
 assert_eq "$rc" "0" "T34 the run passes"
 assert_eq "$(left_under "$own_profile")" "1" "T34 the write went to the suite's own directory"
+
+# A suite that outlives TERM, as does its child, and whose grandchild heads a process group
+# of its own. Each records its pid; the grandchild then signals ready. On TERM
+# the child starts one process more, so a process table read after the first
+# signal would show it.
+write_tree_fixture() {  # $1 = sandbox dir
+    local d="$1"
+    mkdir "$d/fixture"
+    cat > "$d/test_tree.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "tree suite output"
+echo "suite $$" >> "$TREE_DIR/pids"
+trap : TERM
+bash "$FIXTURE_DIR/tree-child" 2>/dev/null &
+while kill -0 "$!" 2>/dev/null; do wait "$!"; done
+EOF
+    cat > "$d/fixture/tree-child" <<'EOF'
+#!/usr/bin/env bash
+echo "child $$" >> "$TREE_DIR/pids"
+trap '[[ -e "$TREE_DIR/termed" ]] || { : > "$TREE_DIR/termed"; bash "$FIXTURE_DIR/tree-late" & }' TERM
+[[ -z "${TREE_OWN_GROUP:-}" ]] || set -m
+bash "$FIXTURE_DIR/tree-grandchild" &
+set +m
+for (( i = 0; i < 300; i++ )); do sleep 0.2; done
+EOF
+    cat > "$d/fixture/tree-grandchild" <<'EOF'
+#!/usr/bin/env bash
+echo "grandchild $$" >> "$TREE_DIR/pids"
+: > "$TREE_DIR/ready"
+sleep 60
+exit
+EOF
+    cat > "$d/fixture/tree-late" <<'EOF'
+#!/usr/bin/env bash
+echo "late $$" >> "$TREE_DIR/pids"
+sleep 120
+exit
+EOF
+    # The deadline falls once the tree is up, however slow the host is.
+    cat > "$d/fixture/sleep" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == "$TREE_DEADLINE" ]] || exec "$REAL_SLEEP" "$@"
+for (( i = 0; i < 1200; i++ )); do
+    [[ ! -e "$TREE_DIR/ready" ]] || exit 0
+    "$REAL_SLEEP" 0.05
+done
+EOF
+    chmod +x "$d/fixture/sleep"
+}
+tree_env() {  # $1 = sandbox dir, $2 = the run's name
+    local d="$1"
+    export TREE_DIR="$TMPROOT/tree-$2" FIXTURE_DIR="$d/fixture" TREE_DEADLINE=3
+    mkdir -p "$TREE_DIR/tmp"
+    : > "$TREE_DIR/pids"
+}
+tree_pid() { sed -n "s/^$1 //p" "$TREE_DIR/pids" | head -n 1; }
+tree_running() {
+    local role pid
+    while read -r role pid; do
+        kill -0 "$pid" 2>/dev/null && echo "$role $pid"
+    done < "$TREE_DIR/pids"
+}
+# Allows a second for the last exits, then prints what still runs and ends it:
+# a subject that leaks must not leave the leak on this host.
+tree_survivors() {
+    local tries left role pid
+    for (( tries = 0; tries < 20; tries++ )); do
+        left=$(tree_running)
+        [[ -n "$left" ]] || return 0
+        sleep 0.05
+    done
+    echo "$left"
+    while read -r role pid; do kill -KILL "$pid" 2>/dev/null; done <<<"$left"
+}
+start_bystander() {
+    bash "$FIXTURE_DIR/tree-late" 2>/dev/null &
+    bystander=$!
+    until grep -q "^late $bystander$" "$TREE_DIR/pids"; do sleep 0.05; done
+    : > "$TREE_DIR/pids"
+}
+end_bystander() {  # $1 = case label
+    if kill -0 "$bystander" 2>/dev/null; then
+        ok "$1 a process the runner did not start is left alone"
+    else
+        bad "$1 a process the runner did not start is left alone"
+    fi
+    pkill -KILL -P "$bystander" 2>/dev/null
+    kill -KILL "$bystander" 2>/dev/null
+    wait "$bystander" 2>/dev/null
+}
+export REAL_SLEEP
+REAL_SLEEP=$(command -v sleep)
+tree_repo=$(new_repo_sandbox tree)
+write_tree_fixture "$tree_repo"
+commit_sandbox "$tree_repo"
+# A sandbox can refuse the process table; the runner then reports that and ends
+# the suite by process group, so the fixture keeps to one group.
+if { ps -ax -o pid= || ps -e; } >/dev/null 2>&1; then
+    export TREE_OWN_GROUP=1
+else
+    unset TREE_OWN_GROUP
+fi
+
+# Prints the row of process role $1 in the timed-out suite's result block $2.
+tree_row() { grep -nE "^ *$(tree_pid "$1") " <<<"$2" | head -n 1; }
+echo "T35: a suite killed at its deadline is reported with the processes it was running"
+for arm in serial jobs; do
+    tree_env "$tree_repo" "deadline-$arm"
+    start_bystander
+    jobs_arg=()
+    [[ "$arm" == serial ]] || jobs_arg=(--jobs 2)
+    out=$(PATH="$FIXTURE_DIR:$PATH" TMPDIR="$TREE_DIR/tmp" \
+        bash "$tree_repo/run_all.sh" ${jobs_arg[@]+"${jobs_arg[@]}"} --timeout 3 2>&1); rc=$?
+    assert_eq "$rc" "1" "T35 $arm: the run fails"
+    assert_contains "$out" "FAIL  test_tree.sh (timed out after 3s)" "T35 $arm: the suite is reported as timed out"
+    block=$(sed -n 's/^      | //p' <<<"$out")
+    if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+        assert_eq "$(head -n 1 <<<"$block")" "running at the deadline (pid, parent pid, elapsed, command):" \
+            "T35 $arm: the result block opens with the process tree"
+        suite_row=$(tree_row suite "$block")
+        child_row=$(tree_row child "$block")
+        grandchild_row=$(tree_row grandchild "$block")
+        if [[ "$child_row" =~ ^[0-9]+:\ *$(tree_pid child)\ +$(tree_pid suite)\ +[^\ ].*\ .*tree-child$ ]]; then
+            ok "T35 $arm: the child's row gives its pid, its parent, its age and its command"
+        else
+            bad "T35 $arm: the child's row gives its pid, its parent, its age and its command ($child_row)"
+        fi
+        if [[ "$grandchild_row" =~ ^[0-9]+:\ *$(tree_pid grandchild)\ +$(tree_pid child)\ +[^\ ].*\ .*tree-grandchild$ ]]; then
+            ok "T35 $arm: ... and so does the grandchild's, from a group of its own"
+        else
+            bad "T35 $arm: ... and so does the grandchild's, from a group of its own ($grandchild_row)"
+        fi
+        rows="${suite_row%%:*} ${child_row%%:*} ${grandchild_row%%:*}"
+        assert_eq "$rows" "$(tr ' ' '\n' <<<"$rows" | sort -n | tr '\n' ' ' | sed 's/ $//')" \
+            "T35 $arm: a parent comes before its children"
+        assert_contains "$suite_row" "test_tree.sh" "T35 $arm: the suite itself is the first of them"
+    else
+        assert_eq "$(head -n 1 <<<"$block")" "running at the deadline: the process table could not be read" \
+            "T35 $arm: the result block says that no tree could be read"
+    fi
+    [[ -e "$TREE_DIR/termed" ]] && ok "T35 $arm: the child was asked to end" || bad "T35 $arm: the child was asked to end"
+    assert_absent "$block" "tree-late" "T35 $arm: the tree was read before the first signal"
+    assert_contains "${block#*tree-child}" "tree suite output" "T35 $arm: the suite's own output follows"
+    assert_eq "$(tree_survivors)" "" "T35 $arm: nothing the suite started survives"
+    end_bystander "T35 $arm:"
+done
+
+echo "T35b: with no process table a hung suite is still ended and reported"
+d=$(new_sandbox t35b)
+mkdir "$TMPROOT/t35b-bin"
+printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/t35b-bin/ps"
+chmod +x "$TMPROOT/t35b-bin/ps"
+printf '#!/usr/bin/env bash\nsleep 60 &\necho $! > "%s/child.pid"\nwait\n' "$d" > "$d/test_hang.sh"
+out=$(PATH="$TMPROOT/t35b-bin:$PATH" bash "$d/run_all.sh" --timeout 1 2>&1); rc=$?
+assert_eq "$rc" "1" "T35b the run fails"
+assert_contains "$out" "      | running at the deadline: the process table could not be read" "T35b the result block says so"
+child_pid=$(cat "$d/child.pid" 2>/dev/null)
+if [[ -n "$child_pid" ]] && ! kill -0 "$child_pid" 2>/dev/null; then
+    ok "T35b the suite's child is gone"
+else
+    bad "T35b the suite's child is gone (pid '$child_pid')"
+    [[ -n "$child_pid" ]] && kill "$child_pid" 2>/dev/null
+fi
+
+echo "T36: a stopped run leaves nothing it started, whatever its deadline"
+for arm in timed untimed jobs; do
+    tree_env "$tree_repo" "stop-$arm"
+    start_bystander
+    case "$arm" in
+        timed)   stop_args=(--timeout 600) ;;
+        untimed) stop_args=(--timeout 0) ;;
+        jobs)    stop_args=(--jobs 2 --timeout 600) ;;
+    esac
+    TMPDIR="$TREE_DIR/tmp" bash "$tree_repo/run_all.sh" "${stop_args[@]}" >/dev/null 2>&1 &
+    runner_pid=$!
+    for (( i = 0; i < 600; i++ )); do [[ ! -e "$TREE_DIR/ready" ]] || break; sleep 0.1; done
+    kill -TERM "$runner_pid"
+    wait "$runner_pid" 2>/dev/null; rc=$?
+    assert_eq "$rc" "143" "T36 $arm: the exit status is the signal's"
+    [[ -e "$TREE_DIR/termed" ]] && ok "T36 $arm: the child was asked to end first" \
+        || bad "T36 $arm: the child was asked to end first"
+    assert_eq "$(tree_survivors)" "" "T36 $arm: nothing the suite started survives, the child that ignores TERM included"
+    assert_eq "$(left_under "$TREE_DIR/tmp")" "0" "T36 $arm: the runner's directory is removed"
+    end_bystander "T36 $arm:"
+done
 
 summarize "run_all.sh tests"

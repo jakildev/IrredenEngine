@@ -9,6 +9,7 @@ or cancels the same job without ps, pgrep, or a PID-addressed kill.
 Usage:
   fleet-jobs start build [--name NAME] -- <ir-build arguments>
   fleet-jobs start fleet-tests [--name NAME] [--only <substring>]
+                               [--timeout <seconds>]
   fleet-jobs start render-verify [--name NAME] -- <render-verify arguments>
   fleet-jobs start light-verify [--name NAME] -- <light-verify arguments>
   fleet-jobs start gui-verify [--name NAME] -- <target> [options] [-- <target arguments>]
@@ -20,7 +21,8 @@ Usage:
 Profiles are fixed; there is no executable, path, or shell-string form.
   build          the ir-build adjacent to this script (fleet-build --detach
                  enters here after its format -> format-changed rewrite)
-  fleet-tests    <cwd's checkout>/scripts/fleet/tests/run_all.sh
+  fleet-tests    <cwd's checkout>/scripts/fleet/tests/run_all.sh; --timeout is
+                 its per-suite cap in whole seconds, 0 for none
   render-verify  <cwd's checkout>/scripts/render-verify.py; result records may
                  be written under build/; --build-dir, --update-references
                  and --force are rejected
@@ -314,22 +316,27 @@ def resolve(profile, args, cwd):
         raise UsageError(f"unknown profile {profile!r} (profiles: {', '.join(PROFILES)})")
     if profile == "fleet-tests":
         name, rest = take_name(args, profile)
-        only = []
+        forwarded = {}
         i = 0
         while i < len(rest):
-            opt = rest[i]
-            if opt == "--only" and i + 1 < len(rest) and rest[i + 1]:
-                only, i = ["--only", rest[i + 1]], i + 2
-            elif opt.startswith("--only=") and len(opt) > 7:
-                only, i = ["--only", opt[7:]], i + 1
-            else:
-                raise UsageError(f"fleet-tests option {opt!r} is not supported")
+            opt, joined, value = rest[i].partition("=")
+            if opt not in ("--only", "--timeout"):
+                raise UsageError(f"fleet-tests option {rest[i]!r} is not supported")
+            if not joined:
+                i += 1
+                value = rest[i] if i < len(rest) else ""
+            if not value:
+                raise UsageError(f"fleet-tests {opt} requires a value")
+            if opt == "--timeout" and not re.fullmatch(COUNT, value):
+                raise UsageError(f"fleet-tests --timeout takes whole seconds, not {value!r}")
+            forwarded[opt] = value
+            i += 1
         top = checkout_root(cwd)
         script = top / "scripts/fleet/tests/run_all.sh" if top else None
         if not script or not script.is_file():
             raise UsageError("cwd is not a checkout with scripts/fleet/tests/run_all.sh")
         bash = shutil.which("bash") or "bash"
-        return [bash, str(script), *only], name
+        return [bash, str(script), *(a for pair in forwarded.items() for a in pair)], name
     opts, passthrough = split_passthrough(args, profile)
     name, rest = take_name(opts, profile)
     if rest:
