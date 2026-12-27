@@ -7,7 +7,7 @@
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/render/cursor_pivot.hpp>
 #include <irreden/render/hover_help.hpp>
-#include <irreden/render/widgets.hpp>
+#include <irreden/render/settings_menu_state.hpp>
 
 #include <string>
 
@@ -77,8 +77,8 @@ void driveObserver(State &demo) {
 }
 
 void sendObserver(State &demo) {
-    // A click on the settings menu belongs to the menu.
-    if (IRPrefab::Widget::topmostHoveredWidget() != IREntity::kNullEntity) {
+    // Not a hovered-widget test: the menu's panel has no hitbox.
+    if (IRPrefab::SettingsMenu::isOpen()) {
         return;
     }
     if (demo.observer_.marker_ == IREntity::kNullEntity) {
