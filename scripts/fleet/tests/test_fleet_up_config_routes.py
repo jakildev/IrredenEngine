@@ -7,6 +7,7 @@ claude check, so the hook then runs its own scout launch step against a stub
 scout. The dispatcher's children are recorded by a python3 stub.
 """
 
+import json
 import os
 import re
 import shlex
@@ -42,12 +43,8 @@ GATE_SETTINGS = {
     "FLEET_DISPATCHER_USAGE_GATE_GITHUB_GRAPHQL": "0.53",
 }
 
-# Programs outside the two daemons' startup that open fleet-up.conf themselves:
-# the module holding the read, and the file that hands it the conf.
-SELF_READERS = (
-    ("fleet_merge_class.py", "fleet-automerge"),
-    ("fleet_decision_round.py", "fleet_decision_round.py"),
-)
+# The shell programs that source the conf.
+SOURCING_PROGRAMS = ("fleet-up", "fleet-dispatcher", "fleet-gh-token")
 
 HOOK = r"""
 case "${0##*/}" in
@@ -137,6 +134,12 @@ class Probe:
     def _run(self, *argv):
         return subprocess.run([BASH, *argv], env=self.env, capture_output=True,
                               text=True, timeout=60, check=False)
+
+    def python(self, *argv):
+        """A program's output, with this probe's own paths taken out."""
+        result = subprocess.run([sys.executable, *map(str, argv)], env=self.env,
+                                capture_output=True, text=True, timeout=60, check=False)
+        return (result.stdout + result.stderr).replace(str(self.root), "")
 
     def fleet_up(self):
         """The environment the scout launches with."""
@@ -233,48 +236,150 @@ class ConfOnlySettings(Case):
                 self.assertEqual(probe.roots()[0], engine)
 
 
-def expanded_after_sourcing(program):
-    """Names a shell program expands below the line that sources the conf."""
-    lines = (FLEET / program).read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines)
-                 if re.match(r'\s*source "\$(FLEET_)?CONF"', line))
-    code = "\n".join(line for line in lines[start + 1:] if not line.lstrip().startswith("#"))
-    return set(re.findall(r"\$\{?([A-Z][A-Z0-9_]*)", code))
+QUOTED = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*')"""
+SEPARATOR = re.compile(rf"({QUOTED})|\s*(?:;+|&&|\|\||(?<!\S)(?:then|do|else)(?!\S))\s*")
+SHELL_ASSIGNMENT = re.compile(
+    r"\s*(?:(?:local|readonly|declare|typeset)\s+(?:-\w+\s+)*)?"
+    rf"([A-Za-z_]\w*)(?:\[[^]]*\])?\+?=(?:\(.*\)|(?:{QUOTED}|[^\s\"'])*)\s*$")
+ARRAY_OPEN = re.compile(r"\s*(?:\w+\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?=\(\s*$")
+# Statements that use no value: no-ops, removals, and messages to the terminal.
+INERT = re.compile(
+    r"\s*(?::|true|unset|(?:echo|printf|log)\b(?!\s+-v)(?!.*(?:\||>(?!\s*&2))))(?=\s|$)")
 
 
-def self_read(name):
-    for module, supplier in SELF_READERS:
-        if "fleet-up.conf" not in (FLEET / supplier).read_text(encoding="utf-8"):
+def shell_statements(text):
+    """(statement, the array it is an element of or None), heredocs and comments dropped."""
+    heredoc = array = None
+    for line in text.replace("\\\n", " ").splitlines():
+        if heredoc:
+            heredoc = None if line.strip() == heredoc else heredoc
             continue
-        source = (FLEET / module).read_text(encoding="utf-8")
-        if re.search(r'(?:\b(?:values|conf)\.get\(|\b_(?:tokens|logins)\(values, )"%s"' % name,
-                     source):
-            return True
-    return False
+        line = re.sub(r"(?:^|\s)#(?:\s.*)?$", "", line)
+        opened = re.search(r"(?<!<)<<-?\s*[\"']?([A-Za-z_]\w*)", line)
+        heredoc = opened and opened.group(1)
+        if array:
+            if line.strip() == ")":
+                array = None
+            else:
+                yield line, array
+            continue
+        start = ARRAY_OPEN.match(line)
+        if start:
+            array = start.group(1)
+            continue
+        for statement in SEPARATOR.sub(lambda m: m.group(1) or "\n", line).split("\n"):
+            yield statement, None
+
+
+def consumed_after_sourcing(text):
+    """Names whose value a shell program uses below the line that sources the conf.
+
+    An assignment only passes a value on, so its inputs count when the assigned
+    name does. A default, a no-op or a message uses nothing.
+    """
+    source = re.search(r'^\s*source "\$(?:FLEET_)?CONF"$', text, re.M)
+    feeds, used = {}, set()
+    for statement, array in shell_statements(text[source.end():]):
+        if INERT.match(statement):
+            continue
+        names = set(re.findall(r"\$\{?[#!]?([A-Za-z_]\w*)", statement))
+        if "((" in statement:
+            names |= set(re.findall(r"[A-Za-z_]\w*", statement))
+        assigned = SHELL_ASSIGNMENT.match(statement)
+        target = array or (assigned and assigned.group(1))
+        if target:
+            feeds.setdefault(target, set()).update(names)
+        else:
+            used |= names
+    pending = list(used)
+    while pending:
+        fresh = feeds.get(pending.pop(), set()) - used
+        used |= fresh
+        pending.extend(fresh)
+    return used
+
+
+# fleet-master-red's own question: is a revert due for this incident now?
+REVERT_DUE = """
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("fleet_master_red", sys.argv[1])
+red = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+sys.modules[loader.name] = red
+loader.exec_module(red)
+print(red.due(red.Paths(), json.loads(sys.argv[2]), int(sys.argv[3])))
+"""
 
 
 class SampleCoverage(Case):
-    def unrouted(self, sample_text):
+    def conf_reader_outputs(self, settings):
+        """What each program that parses the conf file itself does with this conf."""
+        probe = self.probe(settings)
+        issue = {"created_at": "2026-01-01T00:00:00Z"}
+        half_hour_later = 1767227400
+        runs = (
+            (FLEET / "fleet-automerge", "--dry-run"),
+            (FLEET / "fleet_decision_round.py", "--round-check"),
+            ("-c", REVERT_DUE, FLEET / "fleet-master-red", json.dumps(issue), half_hour_later),
+        )
+        return [probe.python(*run) for run in runs]
+
+    def unrouted(self, sample_text, extra_shell=""):
         settings = sample_settings(sample_text)
         # The probe's own root must exist in no form the sample suggests.
-        settings["FLEET_ENGINE_ROOT"] = str(self.tmp / "engine")
+        if "FLEET_ENGINE_ROOT" in settings:
+            settings["FLEET_ENGINE_ROOT"] = str(self.tmp / "engine")
         consumed = set()
-        for program in ("fleet-up", "fleet-dispatcher", "fleet-gh-token"):
-            consumed |= expanded_after_sourcing(program)
+        for program in SOURCING_PROGRAMS:
+            text = (FLEET / program).read_text(encoding="utf-8")
+            consumed |= consumed_after_sourcing(f"{text}\n{extra_shell}\n")
         up = self.probe(settings)
         arrived = [up.fleet_up(), up.exported(), self.probe(settings).dispatcher()]
-        return sorted(
+        missing = sorted(
             name for name, value in settings.items()
-            if name not in consumed
-            and not any(env.get(name) == value for env in arrived)
-            and not self_read(name))
+            if name not in consumed and not any(env.get(name) == value for env in arrived))
+        unset = self.conf_reader_outputs({})
+        return [name for name in missing if self.conf_reader_outputs({name: "1"}) == unset]
 
     def test_every_sample_setting_has_a_route(self):
         self.assertEqual(self.unrouted(SAMPLE.read_text(encoding="utf-8")), [])
 
     def test_an_unconsumed_setting_is_named(self):
-        sample = SAMPLE.read_text(encoding="utf-8") + "\n# FLEET_SYNTHETIC_UNCONSUMED=1\n"
-        self.assertIn("FLEET_SYNTHETIC_UNCONSUMED", self.unrouted(sample))
+        sample = "# FLEET_SYNTHETIC=1\n"
+        self.assertEqual(self.unrouted(sample), ["FLEET_SYNTHETIC"])
+        self.assertEqual(self.unrouted(sample, ': "${FLEET_SYNTHETIC:-}"'), ["FLEET_SYNTHETIC"])
+
+    def test_a_reference_that_uses_nothing_is_not_a_route(self):
+        for reference in (
+                ': "${FLEET_SYNTHETIC:-}"',
+                '# uses "$FLEET_SYNTHETIC"',
+                'FLEET_SYNTHETIC="${FLEET_SYNTHETIC:-1}"',
+                '_synthetic_copy="$FLEET_SYNTHETIC"',
+                'if true; then _synthetic_copy="$FLEET_SYNTHETIC"; fi',
+                '_synthetic_list=(\n    "$FLEET_SYNTHETIC"\n)',
+                'echo "synthetic: $FLEET_SYNTHETIC" >&2',
+                "unset FLEET_SYNTHETIC",
+                'cat <<EOF >/dev/null\n$FLEET_SYNTHETIC\nEOF'):
+            with self.subTest(reference=reference):
+                self.assertNotIn("FLEET_SYNTHETIC",
+                                 consumed_after_sourcing(f'source "$CONF"\n{reference}\n'))
+
+    def test_a_reference_that_uses_the_value_is_a_route(self):
+        for reference in (
+                'if [[ "${FLEET_SYNTHETIC:-0}" == 1 ]]; then',
+                '_synthetic_copy="${FLEET_SYNTHETIC:-1}"\n(( _synthetic_copy > 0 ))',
+                'FLEET_SYNTHETIC="$FLEET_SYNTHETIC" run-something'):
+            with self.subTest(reference=reference):
+                self.assertIn("FLEET_SYNTHETIC",
+                              consumed_after_sourcing(f'source "$CONF"\n{reference}\n'))
+
+    def test_the_conf_reading_programs_are_driven(self):
+        unset = self.conf_reader_outputs({})
+        for program, name in enumerate((
+                "FLEET_AUTOMERGE_HOLD_SECS", "FLEET_DECISION_ROUNDS",
+                "FLEET_MASTER_RED_REVERT_MINS")):
+            with self.subTest(setting=name):
+                self.assertNotEqual(self.conf_reader_outputs({name: "1"})[program],
+                                    unset[program])
 
     def test_every_setting_the_scout_reads_reaches_its_launch(self):
         settings = sample_settings(SAMPLE.read_text(encoding="utf-8"))
