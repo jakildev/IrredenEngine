@@ -26,6 +26,7 @@
 #include <irreden/render/pipeline_suite_world_render.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 
+#include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/presentation.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
@@ -37,7 +38,73 @@ using namespace IRComponents;
 namespace {
 
 constexpr IRVideo::AutoScreenshotShot kDefaultView{2.0f, vec2(0, 0), 0.0f, "default_view"};
-constexpr IRVideo::AutoScreenshotShot kShots[] = {kDefaultView};
+constexpr float kRingRadius = 10.0f;
+constexpr vec3 kSpherePosition{-kRingRadius, 0, 0};
+constexpr vec3 kCubePosition{0, -kRingRadius, 0};
+
+struct Click {
+    bool received_ = false;
+    EntityId entity_ = IREntity::kNullEntity;
+    bool flashed_ = false;
+};
+
+struct PickTest {
+    using Event = IRVideo::GuiInputEvent;
+    Click click_;
+    EntityId sphere_ = IREntity::kNullEntity;
+    EntityId cube_ = IREntity::kNullEntity;
+    // Leave a presented frame between the move and the readback on press.
+    Event events_[3]{
+        {0, Event::Type::MOVE},
+        {.frameOffset_ = 2, .type_ = Event::Type::PRESS, .button_ = IRInput::kMouseButtonLeft},
+        {.frameOffset_ = 3, .type_ = Event::Type::RELEASE, .button_ = IRInput::kMouseButtonLeft},
+    };
+    IRVideo::GuiTestShot shots_[4]{
+        {kDefaultView},
+        {{2, {}, 0, "background"}, events_, 3},
+        {{2, {}, 0, "sphere"}, events_, 3},
+        {{2, {}, 0, "cube"}, events_, 3},
+    };
+};
+
+PickTest g_pick;
+
+void pickFrame(int shot, bool capture) {
+    if (!capture)
+        return;
+    namespace GuiTest = IRPrefab::GuiTest;
+    if (shot == 0) {
+        GuiTest::evaluate({}, shot, kDefaultView.label_, nullptr, 0);
+    } else {
+        constexpr const char *names[] = {
+            "",
+            "click_on_background_picks_nothing",
+            "click_picks_sdf_shape",
+            "click_picks_voxel_shape"
+        };
+        const EntityId expected[] = {IREntity::kNullEntity, g_pick.sphere_, g_pick.cube_};
+        const auto assertion = GuiTest::predicate(
+            [](const void *context, std::string &actual) {
+                const auto target = *static_cast<const EntityId *>(context);
+                const auto &click = g_pick.click_;
+                actual = "received=" + std::to_string(click.received_) +
+                         ",entity=" + std::to_string(click.entity_) +
+                         ",expected=" + std::to_string(target) +
+                         ",flash=" + std::to_string(click.flashed_);
+                return click.received_ && click.entity_ == target &&
+                       click.flashed_ == (target != IREntity::kNullEntity);
+            },
+            &expected[shot - 1],
+            names[shot]
+        );
+        GuiTest::evaluate({}, shot, g_pick.shots_[shot].render_.label_, &assertion, 1);
+    }
+    g_pick.click_ = {};
+    constexpr vec3 targets[] = {vec3(0), kSpherePosition, kCubePosition};
+    if (shot < std::ssize(targets)) {
+        g_pick.events_[0].screenPx_ = IRRender::worldPos3DToMouseScreenPx(targets[shot]);
+    }
+}
 
 // Frames the sun-flash effect lasts on entity click.
 constexpr int kClickFlashDuration = 45;
@@ -97,9 +164,13 @@ void initSystems(MouseYaw &yaw) {
 
         if (yaw.flashRequested_) {
             yaw.flashRequested_ = false;
-            if (IRRender::getEntityIdAtMouseTrixel() != IREntity::kNullEntity) {
+            const auto picked = IRRender::getEntityIdAtMouseTrixel();
+            g_pick.click_ = {.received_ = true};
+            if (picked != IREntity::kNullEntity) {
+                g_pick.click_.entity_ = picked;
                 yaw.flashFrames_ = kClickFlashDuration;
             }
+            g_pick.click_.flashed_ = yaw.flashFrames_ == kClickFlashDuration;
         }
         if (yaw.flashFrames_ > 0) {
             --yaw.flashFrames_;
@@ -123,11 +194,17 @@ void initSystems(MouseYaw &yaw) {
         IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
     );
 
-    IRVideo::appendAutoScreenshotIfRequested(
-        renderPipeline,
-        IREngine::args().autoScreenshotWarmupFrames(),
-        kShots
-    );
+    const int warmup = IREngine::args().autoScreenshotWarmupFrames();
+    if (warmup > 0) {
+        renderPipeline.push_back(
+            IRVideo::createGuiTestSystem({
+                .warmupFrames_ = warmup,
+                .shots_ = g_pick.shots_,
+                .numShots_ = std::size(g_pick.shots_),
+                .onAssertFrame_ = pickFrame,
+            })
+        );
+    }
     IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
@@ -173,13 +250,12 @@ void initCommands(MouseYaw &yaw) {
 }
 
 void initEntities() {
-    constexpr float kRingRadius = 10.0f;
-
     // North-west: SDF sphere (clickable — entity-id readback targets SDF canvases)
     const EntityId sphere = IREntity::createEntity(
-        C_LocalTransform{vec3(-kRingRadius, 0.0f, 0.0f)},
+        C_LocalTransform{kSpherePosition},
         C_ShapeDescriptor{IRRender::ShapeType::SPHERE, vec4(4, 4, 4, 0), Color{220, 140, 80, 255}}
     );
+    g_pick.sphere_ = sphere;
     IRPrefab::HoverHelp::set(sphere, "Sphere drawn as a signed-distance shape.");
 
     // North-east: voxel-pool cube (per-voxel pick proves trixel readback works)
@@ -187,9 +263,10 @@ void initEntities() {
         ivec3 half{3, 3, 3};
         ivec3 size = half * 2 + ivec3(1);
         const EntityId cube = IREntity::createEntity(
-            C_LocalTransform{vec3(0.0f, -kRingRadius, 0.0f)},
+            C_LocalTransform{kCubePosition},
             C_VoxelSetNew{size, Color{100, 200, 220, 255}, true}
         );
+        g_pick.cube_ = cube;
         IRPrefab::HoverHelp::set(cube, "Cube built from voxels.");
         IRPrefab::HoverHelp::setProbeTarget(cube);
     }
