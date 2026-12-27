@@ -86,7 +86,7 @@ TEST_F(HoverHelpTest, SmallestDescribedHoveredWidgetWins) {
         IREntity::getComponent<IRComponents::C_HitBox2DGui>(large),
         IREntity::getComponent<IRComponents::C_Widget>(large)
     );
-    EXPECT_EQ(system.resolve().text_, "small");
+    EXPECT_EQ(system.resolveText(), "small");
 }
 
 TEST_F(HoverHelpTest, BoundActionDescriptionIsTheWidgetFallback) {
@@ -99,7 +99,7 @@ TEST_F(HoverHelpTest, BoundActionDescriptionIsTheWidgetFallback) {
     IRPrefab::Widget::bindAction(button, "test.action");
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
-    EXPECT_EQ(system.resolve().text_, "Action description");
+    EXPECT_EQ(system.resolveText(), "Action description");
 }
 
 TEST_F(HoverHelpTest, SceneEntityUsesItsOwnSentenceThenSceneDefault) {
@@ -107,10 +107,10 @@ TEST_F(HoverHelpTest, SceneEntityUsesItsOwnSentenceThenSceneDefault) {
     IRPrefab::HoverHelp::set(scene, "Scene sentence");
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
-    EXPECT_EQ(system.resolveScene(scene).text_, "Scene sentence");
+    EXPECT_EQ(system.sceneText(scene), "Scene sentence");
     IRPrefab::HoverHelp::clear(scene);
     IRPrefab::HoverHelp::setSceneDefault("Scene default");
-    EXPECT_EQ(system.resolveScene(scene).text_, "Scene default");
+    EXPECT_EQ(system.sceneText(scene), "Scene default");
 }
 
 TEST_F(HoverHelpTest, UndescribedWidgetShadowsDescribedSceneEntity) {
@@ -122,7 +122,7 @@ TEST_F(HoverHelpTest, UndescribedWidgetShadowsDescribedSceneEntity) {
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
 
-    EXPECT_EQ(system.resolve().text_, "Fixture");
+    EXPECT_EQ(system.resolveText(), "Fixture");
 }
 
 TEST_F(HoverHelpTest, UndescribedSceneEntityWithoutDefaultUsesIdleLine) {
@@ -131,7 +131,7 @@ TEST_F(HoverHelpTest, UndescribedSceneEntityWithoutDefaultUsesIdleLine) {
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
 
-    EXPECT_EQ(system.resolve().text_, "Fixture");
+    EXPECT_EQ(system.resolveText(), "Fixture");
 }
 
 TEST_F(HoverHelpTest, ClearRejectsUnknownEntity) {
@@ -153,7 +153,7 @@ TEST_F(HoverHelpTest, SceneSentenceWalksEightParents) {
     }
     IRSystem::System<IRSystem::HOVER_HELP> system;
     system.help_ = &IRPrefab::HoverHelp::state();
-    EXPECT_EQ(system.resolveScene(leaf).text_, "Ancestor sentence");
+    EXPECT_EQ(system.sceneText(leaf), "Ancestor sentence");
 }
 
 TEST_F(HoverHelpTest, IdleLineIncludesRegisteredHelpKey) {
@@ -312,6 +312,27 @@ TEST_F(HoverHelpTest, ProbeFallsBackWhenNoTargetIsNamed) {
     Probe::resolveHoverSubject(withSceneDefault);
     EXPECT_EQ(withSceneDefault.hoverSubject_, Probe::HoverSubject::SCENE_DEFAULT);
     EXPECT_EQ(withSceneDefault.expectedHoverText_, "Scene default");
+}
+
+TEST_F(HoverHelpTest, ProbeRequiresTheSettingsRowToExist) {
+    namespace Probe = IRPrefab::Presentation::detail;
+    IRPrefab::Identity::state().title_ = "Fixture";
+    IRPrefab::Settings::registerBool("DESCRIBED", [] { return false; }, [](bool) {}, "Fixture");
+    Probe::ProbeState state;
+    Probe::selectHoverTarget(state);
+    Probe::resolveHoverSubject(state);
+    ASSERT_EQ(state.hoverSubject_, Probe::HoverSubject::SETTINGS_ROW);
+
+    // The menu never opened, and the idle line reads the same as the row's help.
+    state.requiredSource_ = IRPrefab::SettingsMenu::rowWidget(state.hoverRow_);
+    ASSERT_EQ(state.requiredSource_, IREntity::kNullEntity);
+    tickStrip();
+    EXPECT_EQ(IRPrefab::HoverHelp::currentText(), "Fixture");
+    EXPECT_FALSE(Probe::hoverShowsHelp(state));
+
+    state.requiredSource_ = widget({20, 10}, true, "Fixture");
+    tickStrip();
+    EXPECT_TRUE(Probe::hoverShowsHelp(state));
 }
 
 TEST_F(HoverHelpTest, ProbeSettingsRowSkipsTheTextScaleRow) {
