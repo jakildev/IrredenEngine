@@ -12,6 +12,10 @@
 # canonical form before the compare. These tests pin that helper against literal
 # path strings — reproducing the exact Windows scenario deterministically on any
 # host — plus a containment simulation mirroring resolve_scope's case block.
+#
+# T5 runs fleet-run-targets itself against a checkout under `mktemp -d`. On
+# native Windows that directory sits under an MSYS mount point, where the two
+# spellings differ by more than the drive letter (/tmp/x, C:/msys64/tmp/x).
 
 set -euo pipefail
 
@@ -95,6 +99,41 @@ assert_eq "$(scope_rel "$ROOT_WIN" "$ROOT_WIN/build" 'C:/somewhere/else')" \
 assert_eq "$(scope_rel '/Users/<account>/IrredenEngine' '/Users/<account>/IrredenEngine/build' \
                         '/Users/<account>/IrredenEngine')" \
           "" "posix root == scope -> whole tree"
+
+echo "T5: a scope under an MSYS mount point is matched in either spelling"
+TMPROOT=""
+cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
+trap cleanup EXIT
+TMPROOT=$(cd "$(mktemp -d)" && pwd -P)
+TREE="$TMPROOT/tree"
+mkdir -p "$TREE/build/creations/demo" "$TREE/creations/demo" "$TMPROOT/elsewhere"
+git -C "$TREE" init -q
+: > "$TREE/CMakePresets.json"
+
+# The drive spelling git prints; the same string on hosts with one spelling.
+native() {
+    if command -v cygpath >/dev/null 2>&1; then cygpath -am "$1"; else printf '%s' "$1"; fi
+}
+
+# scope_message <build-dir> <scope> — what fleet-run-targets says about a tree
+# with nothing built: the scope it derived, or that the scope is outside.
+scope_message() {
+    (cd "$TREE" && env -u IRREDEN_SCOPE_ALL -u IRREDEN_BUILD_DIR \
+        bash "$SCRIPT_DIR/fleet-run-targets" --plain --build-dir "$1" --scope "$2" 2>&1 | head -1)
+}
+
+IN_SCOPE="fleet-run-targets: no built executables under creations/demo."
+assert_eq "$(scope_message "$(native "$TREE/build")" "$TREE/build/creations/demo")" \
+          "$IN_SCOPE" "native build dir + shell scope inside it"
+assert_eq "$(scope_message "$TREE/build" "$(native "$TREE/build/creations/demo")")" \
+          "$IN_SCOPE" "shell build dir + native scope inside it"
+assert_eq "$(scope_message "$(native "$TREE/build")" "$TREE/creations/demo")" \
+          "$IN_SCOPE" "git's checkout root + shell scope inside it"
+case "$(scope_message "$TREE/build" "$TMPROOT/elsewhere")" in
+    *" is outside "*) outside=yes ;;
+    *) outside=no ;;
+esac
+assert_eq "$outside" "yes" "a sibling of the checkout is still outside"
 
 echo
 echo "passed: $PASS  failed: $FAIL"

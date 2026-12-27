@@ -729,7 +729,7 @@ FABLE_TAG="$(fleet_model_tag "$FLEET_MODEL_FABLE")"
 # $1 = main repo, $2 = worktree subpath, $3 = scratch branch; non-zero leaves it untouched.
 heal_worktree_registration() {
     local repo="$1" subpath="$2" scratch="$3" wt="$repo/$subpath"
-    local dotgit admin suffix main_spelling expected_main worktree_name alert tracked status prune_output
+    local dotgit admin suffix main_spelling worktree_name alert tracked status prune_output
     dotgit="$wt/.git"
     worktree_name=$(basename "$wt")
     alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/fleet-up-healed-dirty-$worktree_name"
@@ -747,8 +747,9 @@ heal_worktree_registration() {
         return 1
     fi
     main_spelling="${admin%"$suffix"}"
-    expected_main=$(canonicalize_path_spelling "$repo")
-    if [[ "$(canonicalize_path_spelling "$main_spelling")" != "$expected_main" ]]; then
+    # Directory identity, not a string compare: git's spelling of the clone and
+    # the shell's differ on native Windows.
+    if [[ ! "$main_spelling" -ef "$repo" ]]; then
         echo "fleet-up: cannot heal $wt — gitdir belongs to another clone: $admin" >&2
         return 1
     fi
