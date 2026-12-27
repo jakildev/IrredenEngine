@@ -330,10 +330,13 @@ function(irreden_add_quality_targets)
             list(APPEND prefab_passing_tus "${header_tu}")
         endif()
     endforeach()
+    set(prefab_untracked_entries "")
     foreach(baseline_header IN LISTS prefab_baseline_entries)
         if(NOT baseline_header IN_LIST prefab_relative_headers)
-            message(FATAL_ERROR
-                "Stale prefab-header baseline entry: ${baseline_header} is not a tracked prefab header")
+            list(APPEND prefab_untracked_entries "${baseline_header}")
+            message(STATUS
+                "${baseline_header} is not a tracked prefab header; master tightening "
+                "will delete its line from cmake/prefab_header_compile_baseline.txt")
         endif()
     endforeach()
 
@@ -367,13 +370,18 @@ function(irreden_add_quality_targets)
     endif()
 
     list(LENGTH prefab_headers prefab_header_count)
-    list(LENGTH prefab_baseline_entries prefab_baseline_count)
-    math(EXPR prefab_passing_count
-        "${prefab_header_count} - ${prefab_baseline_count}")
+    list(LENGTH prefab_passing_tus prefab_passing_count)
     if(prefab_headers)
+        set(prefab_report_inputs "${prefab_tu_dir}/report_inputs.cmake")
+        file(WRITE "${prefab_report_inputs}"
+            "set(header_count ${prefab_header_count})\n"
+            "set(passing_count ${prefab_passing_count})\n"
+            "set(baseline_entries [==[${prefab_baseline_entries}]==])\n"
+            "set(untracked_entries [==[${prefab_untracked_entries}]==])\n")
         add_custom_target(prefab-header-compile
-            COMMAND ${CMAKE_COMMAND} -E echo
-                "Prefab header compile checked ${prefab_header_count} header(s): ${prefab_passing_count} compiled, ${prefab_baseline_count} GNU-baselined."
+            COMMAND ${CMAKE_COMMAND}
+                "-DPREFAB_TU_DIR=${prefab_tu_dir}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/report_prefab_header_compile.cmake"
             VERBATIM
         )
     else()

@@ -26,7 +26,49 @@ class RegistryPolicy(unittest.TestCase):
     def test_every_discovered_debt_baseline_is_registered_or_left_out(self):
         discovered = ratchet_registry.discover_baselines(ROOT)
         accounted = set(ratchet_registry.registry_paths()) | set(ratchet_registry.LEFT_OUT)
-        self.assertEqual(discovered - accounted, set())
+        self.assertEqual(discovered - accounted - set(ratchet_registry.NOT_DEBT), set())
+
+    def test_discovery_finds_a_debt_list_named_allowlist(self):
+        self.assertIn(
+            "cmake/save_inventory_consumer_allowlist.cmake",
+            ratchet_registry.discover_baselines(ROOT),
+        )
+
+    def test_a_file_named_as_not_debt_exists_and_is_not_registered(self):
+        named = set(ratchet_registry.NOT_DEBT)
+        self.assertEqual(named - ratchet_registry.discover_baselines(ROOT), set())
+        self.assertEqual(named & set(ratchet_registry.registry_paths()), set())
+
+    def test_every_debt_file_has_an_updater(self):
+        without = [
+            entry.path
+            for entry in ratchet_registry.RATCHETS
+            if entry.path in ratchet_registry.DEBT_PATHS and not entry.updater
+        ]
+        self.assertEqual(without, [])
+
+    def test_consumer_list_is_read_by_component(self):
+        path = "cmake/save_inventory_consumer_allowlist.cmake"
+
+        def listed(*rows):
+            return "# (note)\nset(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST\n%s)\n" % "".join(
+                f"    {row}\n" for row in rows
+            )
+
+        a, b = '"C_A|kept (see #owner)"', '"C_B|kept"'
+        self.assertEqual(
+            ratchet_registry.read_entries(path, listed(a, b)), {"C_A": 1, "C_B": 1}
+        )
+        self.assertEqual(ratchet_registry.read_entries(path, listed()), {})
+        self.assertTrue(ratchet_registry.lowers_only(path, listed(a, b), listed(b))[0])
+        reworded = '"C_A|another reason"'
+        self.assertTrue(ratchet_registry.lowers_only(path, listed(a), listed(reworded))[0])
+        ok, reason = ratchet_registry.lowers_only(path, listed(a), listed(f"{a} {b}"))
+        self.assertFalse(ok)
+        self.assertIn("adds C_B", reason)
+        for unread in ("C_B|kept", '"C_A|kept;C_B|kept"', '"C_B|"'):
+            with self.subTest(row=unread), self.assertRaises(ratchet_registry.RegistryError):
+                ratchet_registry.read_entries(path, listed(a, unread))
 
     def test_head_registry_parser_matches_runtime_registry(self):
         self.assertEqual(
@@ -130,6 +172,38 @@ class EditFixture(unittest.TestCase):
         verdict = self.grade()
         self.assertFalse(verdict.ok)
         self.assertIn("adds docs/new.md", verdict.reason)
+
+    def test_added_row_in_either_cmake_list_needs_the_owner_label(self):
+        header = "engine/prefabs/irreden/%s.hpp\n"
+        consumers = 'set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST\n    "C_A|kept"\n%s)\n'
+        for path, before, after, added in (
+            (
+                "cmake/prefab_header_compile_baseline.txt",
+                header % "a",
+                header % "a" + header % "b",
+                "adds engine/prefabs/irreden/b.hpp",
+            ),
+            (
+                "cmake/save_inventory_consumer_allowlist.cmake",
+                consumers % "",
+                consumers % '    "C_B|kept"\n',
+                "adds C_B",
+            ),
+        ):
+            with self.subTest(path=path):
+                self.write("scripts/ratchet_registry.py", f'Ratchet("{path}")\n')
+                self.write(path, before)
+                self.commit("register")
+                self.git("tag", "-f", "base")
+                self.write(path, after)
+                self.commit("add a row")
+                verdict = self.grade()
+                self.assertFalse(verdict.ok)
+                self.assertIn(added, verdict.reason)
+                self.assertTrue(self.grade(allow=True).ok)
+                self.write("source.txt", path)
+                self.commit("with a source change")
+                self.assertFalse(self.grade().ok)
 
     def test_added_declaration_row_is_reviewed_as_a_declaration(self):
         declaration = "engine/render/src/shaders/parity_allowlist.json"

@@ -28,6 +28,15 @@ header=$(head -n 1 "$source_tu")
 header=${header#*<}
 header=${header%>*}
 
+# report_prefab_header_compile.cmake counts the headers with a record as stale
+# baseline entries.
+slashed_source_tu=${source_tu//\\//}
+slashed_dummy_tu=${dummy_tu//\\//}
+stale_record="${slashed_dummy_tu%/*}/$(basename "$slashed_source_tu" .cpp).stale"
+if [[ "$mode" == "fail" ]]; then
+    rm -f "$stale_record"
+fi
+
 compiler_output=$(mktemp "${TMPDIR:-/tmp}/prefab-header.XXXXXX")
 trap 'rm -f "$compiler_output"' EXIT
 
@@ -39,8 +48,9 @@ if [[ "$mode" == "pass" && $compile_rc -eq 0 ]]; then
 fi
 if [[ "$mode" == "fail" && $compile_rc -eq 0 ]]; then
     if [[ "$strict" == "1" ]]; then
-        echo "Stale prefab-header baseline entry: engine/prefabs/$header now compiles; delete its line." >&2
-        exit 1
+        : >"$stale_record" || exit 1
+        echo "engine/prefabs/$header now compiles; master tightening will delete its line from cmake/prefab_header_compile_baseline.txt." >&2
+        exit 0
     fi
     echo "warning: prefab-header baseline differs on this non-GNU compiler: engine/prefabs/$header now compiles" >&2
     exit 0
