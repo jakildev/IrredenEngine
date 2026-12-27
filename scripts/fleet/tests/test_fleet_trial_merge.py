@@ -275,14 +275,10 @@ class TrialMergeCase(unittest.TestCase):
         self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip, ["test_probe.sh"],
                                             head=self.base), {})
 
-    def test_a_delivered_failure_survives_a_later_reading(self):
+    def test_a_reading_survives_a_later_one_of_another_suite(self):
         _head, tip = self.skewed_pair()
-        self.assertEqual(trial.delivered_suites(self.fleet, "example/repo", tip), {})
         self.suites(tip, ["test_outside.sh"])
-        trial.mark_suites_delivered(self.fleet, "example/repo", tip, ["test_outside.sh"], 900)
         self.suites(tip, ["test_gone.sh"])
-        self.assertEqual(trial.delivered_suites(self.fleet, "example/repo", tip),
-                         {"test_outside.sh": 900})
         self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip,
                                             ["test_outside.sh", "test_gone.sh"]),
                          {"test_outside.sh": "pass", "test_gone.sh": "absent"})

@@ -634,7 +634,8 @@ def _upsert_host_unlocked(
         )
     all_rows = []
     open_rows = []
-    for issue in trackers:
+    named_only = bool(reading.get("named_only"))
+    for issue in open_trackers[:1] if named_only else trackers:
         comments = _comments(int(issue["number"]))
         rows = _event_rows(issue, comments)
         all_rows.extend(rows)
@@ -642,9 +643,11 @@ def _upsert_host_unlocked(
             open_rows = rows
     commit = str(reading["commit"])
     told = [row for row in all_rows if row["source"] == "host" and row["id"] == commit]
-    named = {name for row in told if row["conclusion"] == "red" for name in row["failed_suites"]}
-    news = reading.get("named_only") and not named.issuperset(reading["failed_suites"])
-    if told and not news:
+    if named_only:
+        has = {name for row in told if row["conclusion"] == "red" for name in row["failed_suites"]}
+        lacks = [name for name in reading["failed_suites"] if name not in has]
+        reading = dict(reading, suites=lacks, failed_suites=lacks)
+    if told and not (named_only and lacks):
         return TrackerUpdate(
             int(open_tracker["number"]) if open_tracker else None,
             False,
@@ -691,8 +694,9 @@ def apply_host_reading(
     lock_wait_seconds: float = LOCK_WAIT_SECONDS,
 ) -> TrackerUpdate:
     """Apply a host reading and keep the shared master-red alert in step. A
-    commit's reading is applied once, except that a `named_only` one, which
-    read just the suites it lists, still adds those no event there names."""
+    commit's reading is applied once, whichever incident has it. A `named_only`
+    one, which read just the suites it lists, is held against the open incident
+    alone: it adds those that incident lacks on the commit, or opens one."""
     with _TrackerLock(workflow, state_dir or _state_dir(), lock_wait_seconds):
         update = _upsert_host_unlocked(workflow, reading, git_root, logger=logger)
         path = alert_path(alerts_dir, workflow)

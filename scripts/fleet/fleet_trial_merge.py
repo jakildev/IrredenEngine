@@ -364,19 +364,6 @@ def _suite_record(fleet_root, repository, commit, head):
     return record if isinstance(record, dict) else {}
 
 
-def delivered_suites(fleet_root: Path, repository: str, commit: str) -> dict[str, int]:
-    """`{suite: incident}` for the failures on `commit` an incident has."""
-    return dict(_suite_record(fleet_root, repository, commit, None).get("delivered") or {})
-
-
-def mark_suites_delivered(
-    fleet_root: Path, repository: str, commit: str, suites: list[str], issue: int
-) -> None:
-    record = _suite_record(fleet_root, repository, commit, None)
-    record["delivered"] = {**(record.get("delivered") or {}), **dict.fromkeys(suites, issue)}
-    reading._write_atomic(_suite_record_path(fleet_root, repository, commit, None), record)
-
-
 def known_suites(
     fleet_root: Path, repository: str, commit: str, suites: list[str], *,
     head: str | None = None,
@@ -454,7 +441,6 @@ def read_suites(
         reading._write_atomic(
             _suite_record_path(fleet_root, repository, commit, head),
             {
-                **prior,
                 "repository": repository,
                 "commit": commit,
                 "head": head,

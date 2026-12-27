@@ -253,6 +253,23 @@ class TrackerCase(unittest.TestCase):
         self.assertTrue(self.call_host(fake, named).applied)
         self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
 
+    def test_a_named_reading_is_held_against_the_open_incident_alone(self):
+        tier = {"commit": "a" * 40, "verdict": "red", "failed_suites": ["test_slow.py"],
+                "suites": ["test_slow.py"]}
+        named = dict(tier, named_only=True)
+        fake = FakeGitHub()
+        self.call_host(fake, named)
+        fake.issues = [dict(fake.issues[0], state="closed"), issue(number=901)]
+        self.assertFalse(self.call_host(fake, tier).applied)
+        self.assertEqual(self.call_host(fake, named).issue, 901)
+        self.assertFalse(self.call_host(fake, named).applied)
+        self.assertEqual([args[1:3] for _kind, _body, args in fake.sent],
+                         [["create", "--repo"], ["comment", "901"]])
+
+        fake.issues[1]["state"] = "closed"
+        self.assertTrue(self.call_host(fake, named).applied)
+        self.assertEqual(fake.sent[-1][0], "create")
+
     def test_host_and_hosted_source_orders_share_one_incident(self):
         reading = {
             "commit": RUN["headSha"],

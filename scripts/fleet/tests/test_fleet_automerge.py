@@ -19,6 +19,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -3053,28 +3054,27 @@ class SuiteCase(AutomergeCase):
     TIER = [SUITE_A, SUITE_B, "test_fixture_c.py"]
 
     def setUp(self):
-        """The suite incident is a real tracker over the stub's state: `told`
-        lists each write as `(issue, commit, suites)`, and one that names a
-        suite in `undeliverable` fails."""
+        """The suite incident is a real tracker over the stub's state, where a
+        tracker body outside `master_red` is a closed incident: `told` lists
+        each write as `(issue, commit, suites)`, and one that names a suite in
+        `undeliverable` fails."""
         super().setUp()
         self.told, self.undeliverable, notes = [], set(), []
         ci, owner = lane.fleet_master_ci, {"login": "jakildev", "type": "User"}
 
         def trackers(_workflow):
             state = self.state()
-            return [{"number": n, "state": "open", "user": owner,
-                     "body": state["tracker_bodies"][str(n)]}
-                    for n in state.get("master_red", [])]
+            return [{"number": int(n), "user": owner, "body": body,
+                     "state": "open" if int(n) in state.get("master_red", []) else "closed"}
+                    for n, body in sorted(state.get("tracker_bodies", {}).items())]
 
         def send_body(args, text, _git_root):
             (row,) = ci._event_rows({"body": text}, [])
             if self.undeliverable & set(row["failed_suites"]):
                 raise ci.MasterCiError("no answer")
-            number = 900
             if args[1] == "create":
-                state = self.state()
-                state.update(master_red=[number], tracker_bodies={str(number): text})
-                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                number = 900 + len(self.state().get("tracker_bodies", {}))
+                self.open_incident(number, text)
             else:
                 number = int(args[2])
                 notes.append((number, {"body": text, "user": owner}))
@@ -3089,6 +3089,14 @@ class SuiteCase(AutomergeCase):
             patch = mock.patch.object(ci, name, stub)
             patch.start()
             self.addCleanup(patch.stop)
+
+    def open_incident(self, number=None, body=SUITE_INCIDENT):
+        """Close every open incident, then open `number` if there is one."""
+        state = self.state()
+        state["master_red"] = [number] if number else []
+        if number:
+            state.setdefault("tracker_bodies", {})[str(number)] = body
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
 
     def trial(self, failed=(), suites=None, **readings):
         """The tier fails `failed` on every trial tree. `suites` maps a commit,
@@ -3501,8 +3509,8 @@ class TipBrokenWithNoIncident(SuiteCase):
                        self.master_run(failed=both))
         self.undeliverable = {SLOW_SUITE}
         self.refused(f"fails {SUITE_A}, {SLOW_SUITE} without this head")
-        self.refused(f"master {MASTER_TIP[:9]} fails {SLOW_SUITE}, "
-                     "which the suite incident does not have yet")
+        self.refused(f"master {MASTER_TIP[:9]} fails {SUITE_A}, {SLOW_SUITE}, "
+                     "and the suite incident does not have all of that yet")
         self.assertEqual(self.told, [(900, MASTER_TIP, [SUITE_A])])
         self.assertNotIn("statuses", self.state())
         self.undeliverable.clear()
@@ -3511,6 +3519,61 @@ class TipBrokenWithNoIncident(SuiteCase):
         self.assertEqual(merge["merged_through"],
                          {"incidents": [900], "suites": [SUITE_A, SLOW_SUITE]})
         self.assertEqual(self.told[1:], [(900, MASTER_TIP, [SLOW_SUITE])])
+
+    def assert_the_replacement_is_told(self, suite):
+        """Incident 901 has replaced 900, which was given `suite`."""
+        self.assertEqual(self.told, [(900, MASTER_TIP, [suite])])
+        self.undeliverable = {suite}
+        self.refused(f"fails {suite}, and the suite incident does not have all of that yet")
+        self.undeliverable.clear()
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["merged_through"], {"incidents": [901], "suites": [suite]})
+        self.assertEqual(self.told[1:], [(901, MASTER_TIP, [suite])])
+
+    def test_a_replacement_incident_is_told_before_a_merge(self):
+        self.slow_suite_broken_on_the_tip()
+        self.refused("without this head")
+        self.open_incident(901)
+        self.assert_the_replacement_is_told(SLOW_SUITE)
+
+    def test_a_replacement_incident_is_told_with_no_local_record_left(self):
+        self.slow_suite_broken_on_the_tip()
+        self.refused("without this head")
+        self.open_incident(901)
+        shutil.rmtree(self.home / ".fleet" / "trial-merge")
+        self.assert_the_replacement_is_told(SLOW_SUITE)
+
+    def test_a_replacement_incident_is_told_what_the_tier_reading_gave_the_first(self):
+        self.broken_tip(SUITE_A)
+        self.refused("without this head")
+        self.open_incident(901)
+        self.assertEqual(self.tip_record()["delivered_issue"], 900)
+        self.assert_the_replacement_is_told(SUITE_A)
+
+    def test_an_incident_closed_on_a_broken_tip_is_opened_again(self):
+        self.broken_tip(SUITE_A)
+        self.refused("without this head")
+        self.open_incident(None)
+        self.refused(f"fails {SUITE_A} without this head")
+        self.assertEqual(self.told[1:], [(901, MASTER_TIP, [SUITE_A])])
+        self.auto()
+        self.assertEqual(self.events("merge")[0]["merged_through"]["incidents"], [901])
+
+    def test_an_incident_replaced_during_the_trial_is_not_merged_through(self):
+        self.broken_tip(SUITE_A)
+        self.refused("without this head")
+        take = lane.fleet_trial_merge.take_trial
+
+        def replaced(*args, **kwargs):
+            self.open_incident(901)
+            return take(*args, **kwargs)
+
+        with mock.patch.object(lane.fleet_trial_merge, "take_trial", replaced):
+            self.refused(f"fails {SUITE_A}, and the suite incident does not have all of that yet")
+        self.auto()
+        self.assertEqual(self.events("merge")[0]["merged_through"]["incidents"], [901])
+        self.assertEqual(self.told[1:], [(901, MASTER_TIP, [SUITE_A])])
 
     def test_a_dry_run_gives_the_same_reason_and_opens_nothing(self):
         self.broken_tip(SUITE_A)

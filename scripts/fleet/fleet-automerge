@@ -775,7 +775,7 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         return result, f"trial: no reading yet of {', '.join(missing)}", not added
     if shared:
         undelivered = deliver_tip_failures(
-            paths, slug, tip, shared, incident_open=bool(through)) if take else []
+            paths, slug, tip, shared, through) if take else []
         if not added and not through:
             return result, (
                 f"master {tip[:9]} fails {', '.join(shared)} without this head"
@@ -783,7 +783,7 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         if not added and undelivered:
             return result, (
                 f"master {tip[:9]} fails {', '.join(undelivered)}, "
-                "which the suite incident does not have yet"
+                "and the suite incident does not have all of that yet"
             ), False
     if verdict == "not-applicable" or (verdict in {"green", "red"} and not added):
         tree = str(result.get("tree") or "?")[:9]
@@ -1774,17 +1774,20 @@ def _resolve_merge_sha(slug, event):
     return str((detail.get("mergeCommit") or {}).get("oid") or "") or None
 
 
-def deliver_tip_failures(paths, slug, tip, suites, *, incident_open):
+def deliver_tip_failures(paths, slug, tip, suites, through):
     """Open or extend the suite incident for `suites`, which fail on master's
-    `tip`, and return the ones it could not be given. The tier reading, taken
-    only to open an incident, delivers its own; the rest go as a reading of
-    just those suites, which never becomes the tip's tier record."""
-    tier = (fleet_master_reading.read_commit_record(paths.fleet, slug, tip) if incident_open
-            else take_master_reading(paths, slug, tip)) or {}
-    answered = {*(tier.get("passed_suites") or []),
-                *fleet_trial_merge.delivered_suites(paths.fleet, slug, tip)}
-    if tier.get("delivered_issue"):
-        answered.update(tier.get("failed_suites") or [])
+    `tip`, and return the ones no incident of `through` has. With no incident
+    open the tier reading is taken first and delivers its own failures. The
+    others go as a reading of just those suites, which never becomes the tip's
+    tier record. The open incident itself is asked what it has: a local receipt
+    may name one that has since been closed and replaced."""
+    answered = set()
+    if not through:
+        before = fleet_master_reading.read_commit_record(paths.fleet, slug, tip) or {}
+        tier = take_master_reading(paths, slug, tip) or {}
+        answered.update(tier.get("passed_suites") or [])
+        if tier.get("delivered_issue") != before.get("delivered_issue"):
+            answered.update(tier.get("failed_suites") or [])
     rest = [name for name in suites if name not in answered]
     if not rest:
         return []
@@ -1796,8 +1799,6 @@ def deliver_tip_failures(paths, slug, tip, suites, *, incident_open):
         issue = fleet_master_ci.apply_host_reading(
             mc.SUITE_WORKFLOW, reading, paths.engine_root, paths.alerts, logger=log,
             state_dir=paths.state).issue
-        if issue is not None:
-            fleet_trial_merge.mark_suites_delivered(paths.fleet, slug, tip, rest, issue)
     except (OSError, fleet_master_ci.MasterCiError) as exc:
         why = exc
     failures = fleet_master_reading.update_unread_streak(
@@ -1805,7 +1806,7 @@ def deliver_tip_failures(paths, slug, tip, suites, *, incident_open):
         channel="suite-incident")
     if failures == 1:
         log(f"{slug}: {', '.join(rest)} on master {tip[:9]} not delivered: {why}")
-    return rest if issue is None else []
+    return [] if issue in through else rest
 
 
 def take_master_reading(paths, slug, commit):
