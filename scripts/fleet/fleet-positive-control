@@ -274,12 +274,8 @@ fi
     || die "usage: fleet-positive-control <test-file> <ref> [--minimal [--include <pathspec>]...]"
 [[ -f "$TEST_FILE" ]] || die "test file not found: $TEST_FILE"
 
-REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git working tree"
-# Native-Windows/MSYS2 spells the same tree two ways (`git` prints `C:/Users/x`,
-# `pwd` prints `/c/Users/x`); normalize both sides to one spelling before the
-# TEST_REL prefix-strip below, or the strip is a no-op for every suite and every
-# test file reads as "outside the repo". Inert on macOS/Linux.
-REPO_ROOT=$(canonicalize_path_spelling "$REPO_ROOT")
+REPO_TOP=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git working tree"
+REPO_ROOT=$(canonicalize_path_spelling "$REPO_TOP")
 git -C "$REPO_ROOT" rev-parse --verify --quiet "$REF^{commit}" >/dev/null \
     || die "not a commit-ish: $REF"
 REF_FULL=$(git -C "$REPO_ROOT" rev-parse "$REF^{commit}")
@@ -291,16 +287,22 @@ REF_LABEL="$REF"
 HEAD_FULL=$(git -C "$REPO_ROOT" rev-parse "HEAD^{commit}")
 HEAD_SHA=$(git -C "$REPO_ROOT" rev-parse --short "HEAD^{commit}")
 
-# Absolute, so the copy below is immune to the cd into the staged tree. Same
-# spelling as REPO_ROOT above (canonicalize_path_spelling), so the containment
-# strip below matches instead of misreading a same-tree path as outside it.
-# `pwd -P` because git prints the physical root: under a symlinked temp
-# directory the two would otherwise differ.
-TEST_ABS=$(canonicalize_path_spelling "$(cd "$(dirname "$TEST_FILE")" && pwd -P)")/$(basename "$TEST_FILE")
+# Absolute, so the copy below is immune to the cd into the staged tree.
+TEST_DIR_ABS=$(cd "$(dirname "$TEST_FILE")" && pwd -P)
+TEST_ABS=$TEST_DIR_ABS/$(basename "$TEST_FILE")
+
+# git_at_suite <arg>... — git's reading of the suite's own directory. An
+# exported GIT_DIR would make git call that directory the top of a work tree.
+git_at_suite() { env -u GIT_DIR -u GIT_WORK_TREE git -C "$TEST_DIR_ABS" "$@"; }
+
+# Both roots are git's own output, so they share a spelling. A prefix strip of
+# REPO_ROOT off TEST_ABS does not work on native Windows: under an MSYS mount
+# point the shell says /tmp/x where git says C:/msys64/tmp/x.
+TEST_TOP=$(git_at_suite rev-parse --show-toplevel 2>/dev/null) || TEST_TOP=""
+[[ "$TEST_TOP" == "$REPO_TOP" ]] || die "test file is outside the repo: $TEST_FILE"
 # Where the suite sits relative to the repo, so it lands in the same spot in
 # the staged tree and its own $(dirname $0)/.. resolution still works.
-TEST_REL=${TEST_ABS#"$REPO_ROOT"/}
-[[ "$TEST_REL" != "$TEST_ABS" ]] || die "test file is outside the repo: $TEST_FILE"
+TEST_REL=$(git_at_suite rev-parse --show-prefix)$(basename "$TEST_FILE")
 TEST_DIR_REL=$(dirname "$TEST_REL")
 
 # Dispatch by extension, exactly as tests/run_all.sh does. The suites carry no
