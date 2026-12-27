@@ -14,9 +14,9 @@
 # is the AMEND trigger set; override with --labels for other callers.
 #
 # A verdict tier (fleet:needs-fix, fleet:has-nits, human:needs-fix,
-# human:blocker) in the default set stays on while this host has an amending
-# claim on record for the PR and the pass has not answered it (`fleet-claim
-# amending-answered`); an unreadable verdict keeps it too. The claim's release
+# human:blocker) in the default set stays on while an amending claim has not
+# answered it (`fleet-claim amending-answered`): the pass has no answer yet, the
+# tier was added after the claim, or this host cannot tell. The claim's release
 # clears an answered tier. --labels names a disposition and always removes
 # what it names.
 #
@@ -116,11 +116,13 @@ is_verdict_tier() {
     [[ ",$VERDICT_TIERS," == *",$1,"* ]]
 }
 
-# Set hold_reason when the verdict tiers must stay. A pull request outside the
-# two fleet repositories has no fleet claim to ask about.
+# Set hold_reason, why a verdict tier stays, and answered_tiers, the ones that
+# may go even so. An empty hold_reason lets every tier go. A pull request outside
+# the two fleet repositories has no fleet claim to ask about.
 hold_reason=""
+answered_tiers=""
 ask_claim() {
-    local ns answer slug
+    local ns answer slug verdict="" tiers="" why=""
     slug=$(printf '%s' "$pr_url" | tr '[:upper:]' '[:lower:]')
     case "$slug" in
         */jakildev/irredenengine/pull/*) ns=engine ;;
@@ -128,10 +130,14 @@ ask_claim() {
         *) return 0 ;;
     esac
     answer=$(fleet-claim --repo "$ns" amending-answered "$pr_number" 2>/dev/null | tr -d '\r') || answer=""
-    case "${answer%%$'\t'*}" in
-        answered|no-record) ;;
-        "") hold_reason="fleet-claim gave no verdict on the claim" ;;
-        *)  hold_reason="${answer#*$'\t'}" ;;
+    IFS=$'\t' read -r verdict tiers why <<< "$answer" || true
+    case "$verdict" in
+        no-record) ;;
+        answered)
+            answered_tiers=" $tiers "
+            hold_reason="not on the PR when the claim began"
+            ;;
+        *) hold_reason="${why:-fleet-claim gave no verdict on the claim}" ;;
     esac
 }
 
@@ -149,7 +155,7 @@ for label in $target_labels; do
                 ask_claim
                 asked=1
             fi
-            if [[ -n "$hold_reason" ]]; then
+            if [[ -n "$hold_reason" && "$answered_tiers" != *" $label "* ]]; then
                 kept+=("$label")
                 continue
             fi
@@ -167,7 +173,7 @@ if [[ ${#removed[@]} -gt 0 ]]; then
 fi
 
 if [[ ${#kept[@]} -gt 0 ]]; then
-    echo "fleet-pr-clear-feedback-labels: kept ${#kept[@]} label(s) on PR #$pr_number: ${kept[*]} ($hold_reason). The release of the amending claim clears them once the pass is answered."
+    echo "fleet-pr-clear-feedback-labels: kept ${#kept[@]} label(s) on PR #$pr_number: ${kept[*]} ($hold_reason). The release of the amending claim clears only what the pass answered."
 fi
 
 if [[ ${#failed[@]} -gt 0 ]]; then

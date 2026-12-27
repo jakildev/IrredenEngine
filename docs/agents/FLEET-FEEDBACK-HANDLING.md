@@ -359,7 +359,8 @@ gh pr comment <N> --body "Addressed feedback: <bullet list of what changed>"
 ```
 
 The release clears the tiers the claim found when the head moved or a
-re-review label was added since; else it keeps them and prints why.
+re-review label was added since; else it keeps them and prints why. On exit 1
+it changed nothing or a removal failed: run it again.
 In the comment, one line per finding: what it was, then what changed or why it was
 declined. New readings go in the body's evidence table, never here
 (`commit-and-push` `procedures/pr-body.md` § "What the page is for").
