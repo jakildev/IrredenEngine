@@ -12,7 +12,7 @@
     {
       "name": "IRCreationDefault",
       "display": "Default creation",
-      "description": "A sheet of 16,384 voxels rippling on sine waves, each coloured by its grid position. The scene, key bindings and config are written in Lua. Scroll to zoom in on single voxels.",
+      "description": "A sheet of 16,384 voxels rippling on sine waves, each coloured by its grid position. The scene, key bindings and config are written in Lua. Press = to zoom in on single voxels and - to zoom back out.",
       "presets": [
         {
           "name": "Interactive",
