@@ -30,6 +30,9 @@
 #   T10: a line whose live labels bar the merger is dropped at launch without a
 #       charge, and the next eligible line launches; every label that bars the
 #       scout's merge candidate bars the launch
+#   T10b: a target that only a live claim bars leaves the trigger but sets the
+#       tier-0 deadline, one that is settled does not; the deadline waits for
+#       the named lines, then wakes tier-0
 #   T11: a line GitHub will not describe keeps its place and launches once it
 #       can be read
 #
@@ -281,6 +284,8 @@ reset_state
 printf 'merge:engine:99\nmerge:engine:77\n' > "$TRIGGER"
 out=$(FLEET_RUNTIMES=claude tick)
 assert_contains "$out" "merger: dropped merge:engine:99 — no longer routable" "the line whose record left the slice is dropped"
+[[ -s "$FLEET_STATE_DIR/merger-retry-at" ]] && ok "tier-0 looks at the dropped line's PR again" \
+    || bad "a dropped line must leave tier-0 a deadline"
 assert_contains "$out" "dispatching merger -> %1 [target=merge:engine:77]" "the next line launches"
 assert_absent "$out" "claim budget" "no gate block on the lane"
 [[ -e "$TRIGGER" ]] && bad "trigger consumed" || ok "trigger consumed"
@@ -379,6 +384,41 @@ while IFS= read -r label; do
 done <<< "$park_labels"
 assert_eq "$wrong" "" "each park label drops the line without a launch"
 assert_eq "$(charged merge-engine-77)" "0" "no park label charges a dispatch"
+
+echo "T10b: a held target comes back through the tier-0 deadline"
+RETRY_AT="$FLEET_STATE_DIR/merger-retry-at"
+held_case() {  # $1 = labels, comma-separated; $2 = dispatches already charged
+    local names="${1//,/\"\},\{\"name\":\"}"
+    reset_state
+    rm -f "$RETRY_AT"
+    mkdir -p "$FLEET_STATE_DIR/target-dispatch-counts"
+    echo "$2" > "$FLEET_STATE_DIR/target-dispatch-counts/merge-engine-77"
+    live_pr IrredenEngine-77 "{\"state\":\"OPEN\",\"labels\":[{\"name\":\"$names\"}]}"
+    printf 'merge:engine:77\n' > "$TRIGGER"
+    out=$(tick)
+    [[ ! -e "$TRIGGER" && -z "$(records_targets)" ]] && ok "$1: the line is spent without a launch" \
+        || bad "$1: the line must be spent without a launch"
+}
+for spec in fleet:amending-mac-pool-3:0 fleet:claim-mac-pool-3:0 fleet:reviewing-linux-pool-8:2 \
+        fleet:resolving-linux-pool-8:2; do
+    began=$(date +%s)
+    held_case "${spec%:*}" "${spec##*:}"
+    due=$(cat "$RETRY_AT" 2>/dev/null || echo 0)
+    (( due >= began + 300 && due <= $(date +%s) + 300 )) && ok "${spec%:*}: tier-0 is due again in 300 s" \
+        || bad "${spec%:*}: tier-0 must be due again in 300 s (began $began, due $due)"
+done
+held_case fleet:semantic-conflict,fleet:resolving-linux-pool-8 2
+[[ -e "$RETRY_AT" ]] && bad "a settled target must set no deadline" \
+    || ok "a settled target that is also held sets no deadline"
+echo 1 > "$RETRY_AT"
+printf 'merge:engine:80\n' > "$TRIGGER"
+"$DISPATCHER" --rearm-merger-due >/dev/null 2>&1
+assert_eq "$(cat "$RETRY_AT" 2>/dev/null)" "1" "an elapsed deadline waits while the trigger names a target"
+rm -f "$TRIGGER"
+"$DISPATCHER" --rearm-merger-due >/dev/null 2>&1
+[[ -f "$TRIGGER" && ! -s "$TRIGGER" && ! -e "$RETRY_AT" ]] && ok "then it wakes tier-0 once" \
+    || bad "an elapsed deadline must wake tier-0 once the lines are spent"
+rm -f "$TRIGGER" "$LIVE_PR_DIR"/*
 
 echo "T11: a line GitHub will not describe is kept, and launches once it can be read"
 reset_state

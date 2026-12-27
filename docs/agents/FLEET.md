@@ -70,9 +70,9 @@ claimless: the in-flight record and per-target dispatch cap are its dedup), and
 launches only once one is granted, with `FLEET_DISPATCH_TARGET=<kind>:<repo>:<N>` set
 ([`FLEET-RUNTIME.md § The dispatch target`](FLEET-RUNTIME.md)). A review, plan-review
 or merge candidate stale on its live labels (`fleet_launch_admission.py`), or held by a
-live claim at the dispatch cap, is refused with one log line. A reserved worktree resumes
-its own task; the epic steward still claims iteration-side. It and the merger are hard-capped
-(`HARD_CAP_ROLES`): one iteration at a time in both cap modes, never borrowed over under elastic.
+live claim at the dispatch cap, is refused with one log line (a held merge target is
+looked at again after 300 s). A reserved worktree resumes its own task; the epic steward still
+claims iteration-side. It and the merger are hard-capped (`HARD_CAP_ROLES`): one at a time in both cap modes, never borrowed over.
 
 ### How a launch ends
 

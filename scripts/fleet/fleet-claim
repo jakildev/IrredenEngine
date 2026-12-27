@@ -1089,7 +1089,9 @@ for name in sorted(set(names)):
 # _read_claim_decision <repo> <target> <label> <prefix>
 #   Read live labels independently of the add response and apply the shared
 #   same-prefix/cross-lane contender policy. The candidate must itself be
-#   visible; otherwise the snapshot cannot admit it.
+#   visible; otherwise the snapshot cannot admit it. A sole holder wins only
+#   while the same read still owes it the work (_review_admission_reason); if
+#   not, prints `stale`, with the reason on stderr.
 _read_claim_decision() {
     local repo="$1" target="$2" label="$3" prefix="$4" all_labels
     all_labels=$(_fetch_live_labels "$repo" "$target" "$label") || return 2
@@ -1113,7 +1115,14 @@ _read_claim_decision() {
     if [[ -n "$matching" ]]; then
         mapfile -t matching_arr <<< "$matching"
     fi
-    _claim_decision "$label" ${matching_arr[@]+"${matching_arr[@]}"}
+    local decision reason
+    decision=$(_claim_decision "$label" ${matching_arr[@]+"${matching_arr[@]}"})
+    if [[ "$decision" == win && "$prefix" == "fleet:reviewing-" ]] \
+            && ! reason=$(_review_admission_reason --names <<< "$all_labels"); then
+        _report_review_refusal "$target" "$reason"
+        decision=stale
+    fi
+    printf '%s\n' "$decision"
 }
 
 # _acquire_label_on <repo> <pr-or-issue> <label> <label-prefix>
@@ -1195,6 +1204,10 @@ _acquire_label_on() {
                     continue
                 fi
                 break
+                ;;
+            stale)
+                gh_release_label "$repo" "$target" "$label" "$persistent_pr_owner" || true
+                return 1
                 ;;
             *)  # lose
                 echo "fleet-claim: lost tie-break on $repo#$target; yielding to an existing ${prefix}* holder" >&2
@@ -2935,24 +2948,32 @@ cmd_pr_release() {
     _cmd_pr_label_release "fleet:claim-" "pr-release" "$@"
 }
 
-# _review_admission_gate <target>
-#   Refuse a dispatched review or plan review whose reason is gone from the
-#   live labels _cross_lane_precheck just read, before any label is POSTed.
-#   The dispatcher states the candidate as FLEET_CLAIM_ADMIT=<kind>:<lane>;
-#   fleet_launch_admission.py holds the rules. Unset for every other claimant
-#   of the shared review lock (smoke, verdict replay, a reviewer re-taking a
-#   swept claim to publish), which owes no such reason.
-_review_admission_gate() {
-    local target="$1" admit="${FLEET_CLAIM_ADMIT:-}" kind lane reason
-    local info="${CROSS_LANE_INFO:-}"
+# _review_admission_reason [--names]
+#   Judge a dispatched review or plan review on one live label read (stdin, in
+#   the form fleet_launch_admission.py takes); nonzero prints why it is refused.
+#   The dispatcher states the candidate as FLEET_CLAIM_ADMIT=<kind>:<lane>.
+#   Unset for every other claimant of the shared review lock (smoke, verdict
+#   replay, a reviewer re-taking a swept claim to publish), which owes no such
+#   reason.
+_review_admission_reason() {
+    local admit="${FLEET_CLAIM_ADMIT:-}"
     [[ -n "$admit" ]] || return 0
-    kind="${admit%%:*}" lane="${admit#*:}"
-    if reason=$(python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "$kind" --lane "$lane" \
-            <<< "$(_issue_info_field document "$info")" 2>&1); then
-        return 0
-    fi
-    reason="${reason//$'\r'/}"
-    echo "fleet-claim review-claim: refused $kind #${target} for ${lane}: ${reason##*$'\n'}" >&2
+    python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "${admit%%:*}" --lane "${admit#*:}" "$@" 2>&1
+}
+
+_report_review_refusal() {  # $1 = target, $2 = _review_admission_reason's output
+    local admit="$FLEET_CLAIM_ADMIT" reason="${2//$'\r'/}"
+    echo "fleet-claim review-claim: refused ${admit%%:*} #$1 for ${admit#*:}: ${reason##*$'\n'}" >&2
+}
+
+# _review_admission_gate <target>
+#   Refuse on the labels _cross_lane_precheck just read, before any is POSTed.
+#   The confirmation reads judge again (_read_claim_decision).
+_review_admission_gate() {
+    local reason
+    reason=$(_review_admission_reason \
+        <<< "$(_issue_info_field document "${CROSS_LANE_INFO:-}")") && return 0
+    _report_review_refusal "$1" "$reason"
     return 1
 }
 

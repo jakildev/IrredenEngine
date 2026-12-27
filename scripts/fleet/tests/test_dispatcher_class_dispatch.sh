@@ -737,17 +737,19 @@ for holder in fleet:reviewing-linux-pool-8 fleet:reviewing-mac-pool-1 fleet:reso
     at_cap review-engine-83; live 83 fleet:changes-made "$holder"
     write_slice sonnet-reviewer '{"candidate_prs":[{"number":83,"repo":"engine","labels":[]}]}'
     out=$(live_tick sonnet-reviewer 1 sonnet)
-    assert_contains "$out" "review:engine:83 under pool-1 refused (rc=4): live claim [$holder] holds the target" \
+    assert_contains "$out" "review:engine:83 under pool-1 refused (rc=6): live claim [$holder] holds the target" \
         "review at the cap: $holder is named"
     assert_eq "$(cat "$LIVE_POSTS")" "" "review at the cap: a PR held by $holder is not parked"
 done
-rm -f "$FLEET_STATE_DIR/dispatch"/*.json
-at_cap planreview-engine-85; live 85 fleet:plan-review fleet:reviewing-linux-pool-8
-write_slice opus-reviewer '{"flagged_prs":[],"plan_review":[{"number":85,"repo":"engine","labels":[]}]}'
-out=$(live_tick opus-reviewer 1 opus)
-assert_contains "$out" "planreview:engine:85 under pool-1 refused (rc=4): live claim [fleet:reviewing-linux-pool-8]" \
-    "plan review at the cap: the holder is named"
-assert_eq "$(cat "$LIVE_POSTS")" "" "plan review at the cap: a held plan is not parked"
+for holder in fleet:reviewing-linux-pool-8 fleet:planning-linux-pool-8 fleet:stewarding-linux-pool-8; do
+    rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+    at_cap planreview-engine-85; live 85 fleet:plan-review "$holder"
+    write_slice opus-reviewer '{"flagged_prs":[],"plan_review":[{"number":85,"repo":"engine","labels":[]}]}'
+    out=$(live_tick opus-reviewer 1 opus)
+    assert_contains "$out" "planreview:engine:85 under pool-1 refused (rc=6): live claim [$holder]" \
+        "plan review at the cap: $holder is named"
+    assert_eq "$(cat "$LIVE_POSTS")" "" "plan review at the cap: a plan held by $holder is not parked"
+done
 rm -rf "$FLEET_STATE_DIR/target-dispatch-counts" "$FLEET_STATE_DIR/dispatch"/*.json
 live 81 fleet:needs-fix "old human:re-review context"; live 84 "old fleet:plan-review context"
 write_slice sonnet-reviewer '{"candidate_prs":[{"number":81,"repo":"engine","labels":[]}]}'

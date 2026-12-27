@@ -3563,18 +3563,21 @@ mark_same_provider_review() {  # $1 = review target
         || log "could not add fleet:same-provider-review for $1; the review continues"
 }
 
-# claim_target's exit for a target whose live labels no longer give its lane the
-# work. A merge target's trigger line is already dropped by then, so the walk
-# does not remember that refusal.
+# claim_target's exit for a target whose live labels refuse it to its lane. A
+# merge target's trigger line is already dropped by then, so the walk does not
+# remember that refusal.
+# keep in sync with fleet_launch_admission.py STALE_EXIT, HELD_EXIT
 TARGET_STALE_RC=4
+TARGET_HELD_RC=6
 # The refusal reason of a target GitHub would not describe. The trigger, and a
 # merge target's line in it, stay for a later tick.
 TARGET_UNREADABLE="live target state unreadable"
 
 # Re-judge the parsed review, plan-review or merge target on its live labels.
 # $1 = the lane launching it; $2 = 1 when the dispatch cap would park it, which a
-# live claim also refuses. Exit 0 = the work is still owed, TARGET_STALE_RC =
-# confirmed stale with the reason on stdout, anything else = not judged.
+# live claim also refuses. Exit 0 = the work is still owed; TARGET_STALE_RC =
+# settled, TARGET_HELD_RC = only a live claim bars it, both with the reason on
+# stdout; anything else = not judged.
 target_admission() {
     local slug document reason noun=pr rc=0
     [[ "$FLEET_TARGET_KIND" != planreview ]] || noun=issue
@@ -3617,8 +3620,16 @@ claim_target() {
     esac
     if (( judged )); then
         CLAIM_TARGET_ERROR=$(target_admission "$lane" "$capped") || rc=$?
-        if (( rc == TARGET_STALE_RC )); then
-            [[ "$FLEET_TARGET_KIND" != merge ]] || merger_trigger_pop "$target"
+        if (( rc == TARGET_STALE_RC || rc == TARGET_HELD_RC )); then
+            if [[ "$FLEET_TARGET_KIND" == merge ]]; then
+                # A held target leaves the trigger too: a standing line keeps
+                # tier-0 from running for every other PR. Tier-0 names it again
+                # at the deadline if it still needs the merger.
+                if (( rc == TARGET_HELD_RC )); then
+                    fleet_defer_tier0 "$STATE_DIR" "$FLEET_MERGER_HELD_RETRY_SECONDS" || true
+                fi
+                merger_trigger_pop "$target"
+            fi
             return "$rc"
         elif (( rc != 0 )); then
             CLAIM_TARGET_ERROR="$TARGET_UNREADABLE"
@@ -4020,6 +4031,9 @@ walk_claim_candidates() {
                         # The PR left the merger's candidate set since tier-0
                         # named it (a skip label, a merge); a line that cannot
                         # route is dropped, never a standing block on the lane.
+                        # A claim may be all that took it out of the set, so
+                        # tier-0 looks again later.
+                        fleet_defer_tier0 "$STATE_DIR" "$FLEET_MERGER_HELD_RETRY_SECONDS" || true
                         merger_trigger_pop "$line"
                         log "merger: dropped $line — no longer routable"
                         continue
@@ -4086,7 +4100,8 @@ walk_claim_candidates() {
             CLAIM_REFUSED_REASON[$refusal_key]="$CLAIM_TARGET_ERROR"
         fi
         note_claim_walk_refusal "$CLAIM_TARGET_ERROR"
-        if [[ "$line" == merge:* ]] && (( claim_rc == TARGET_STALE_RC )); then
+        if [[ "$line" == merge:* ]] \
+            && (( claim_rc == TARGET_STALE_RC || claim_rc == TARGET_HELD_RC )); then
             unset "CLAIM_REFUSED_AT[$refusal_key]" "CLAIM_REFUSED_REASON[$refusal_key]"
             continue
         fi
@@ -5505,6 +5520,9 @@ release_dispatcher_lock() {
 rearm_due_merger() {
     local deadline claimed pending="$STATE_DIR/merger-retry-at"
     [[ -f "$pending" ]] || return 0
+    # A trigger that still names targets goes to the LLM pass, not to tier-0, so
+    # it cannot serve the deadline. Keep the deadline until the lines are spent.
+    [[ -z "$(merger_trigger_targets)" ]] || return 0
     claimed=$(mktemp "$STATE_DIR/.merger-deadline.XXXXXX") || return 0
     # Claim before reading: tier-0 may publish a newer deadline concurrently.
     if ! mv "$pending" "$claimed" 2>/dev/null; then
@@ -5514,7 +5532,6 @@ rearm_due_merger() {
     deadline=$(cat "$claimed")
     if [[ "$deadline" =~ ^[0-9]+$ ]] && (( $(date +%s) >= deadline )) \
         && mkdir -p "$STATE_DIR/triggers" && touch "$STATE_DIR/triggers/merger"; then
-        # touch preserves an LLM request already pending at the deadline.
         log "merger: deferred eligibility deadline reached; re-armed tier-0"
     else
         # A hard link restores the same file atomically without replacing a

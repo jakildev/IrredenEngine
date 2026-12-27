@@ -306,6 +306,46 @@ else
     bad "a new empty projection must cancel an obsolete deadline"
 fi
 
+echo "T11b: a candidate that only a live claim parks comes back after the release"
+held_row() {  # $1 = mergeable, $2 = base, $3... = labels
+    local mergeable="$1" base="$2" names
+    shift 2
+    names=$(printf '"%s",' "$@")
+    write_slice "[{\"repo\":\"engine\",\"number\":506,\"headRefName\":\"claude/506-x\",\"baseRefName\":\"$base\",\"mergeable\":\"$mergeable\",\"updatedAt\":\"$(iso_ago 3600)\",\"labels\":[${names%,}]}]"
+}
+t11b() {  # $1 = due|none, then held_row's arguments
+    local want="$1" began due
+    shift
+    reset_stub
+    rm -f "$FLEET_STATE_DIR/merger-retry-at"
+    held_row "$@"
+    began=$(date +%s)
+    run_rebase >/dev/null
+    due=$(cat "$FLEET_STATE_DIR/merger-retry-at" 2>/dev/null || echo 0)
+    if [[ "$want" == due ]]; then
+        (( due >= began + 300 && due <= $(date +%s) + 300 )) && ok "$*: looked at again in 300 s" \
+            || bad "$*: must be looked at again in 300 s (began $began, due $due)"
+    else
+        assert_eq "$due" "0" "$*: no deadline"
+    fi
+    assert_trigger_absent "$*: no trigger written"
+}
+t11b due CONFLICTING master fleet:approved fleet:amending-mac-pool-3
+t11b due CONFLICTING master fleet:changes-made fleet:claim-mac-pool-3
+t11b due UNKNOWN master fleet:amending-mac-pool-3
+t11b due MERGEABLE claude/505-x fleet:approved fleet:amending-mac-pool-3
+t11b none CONFLICTING master fleet:needs-fix fleet:amending-mac-pool-3
+t11b none MERGEABLE master fleet:approved fleet:amending-mac-pool-3
+t11b due CONFLICTING master fleet:amending-mac-pool-3
+printf '1\n' > "$FLEET_STATE_DIR/merger-retry-at"
+dispatch_due
+[[ -f "$TRIGGER" && ! -s "$TRIGGER" ]] && ok "the deadline wakes tier-0" || bad "the deadline must wake tier-0"
+rm -f "$TRIGGER"
+held_row CONFLICTING master fleet:changes-made
+run_rebase >/dev/null
+assert_trigger_llm "the released PR is named again" "merge:engine:506"
+rm -f "$FLEET_STATE_DIR/merger-retry-at" "$TRIGGER"
+
 echo "T12: deadline publication during consumption survives"
 export FLEET_TEST_REAL_CAT
 FLEET_TEST_REAL_CAT=$(command -v cat)

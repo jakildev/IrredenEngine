@@ -90,6 +90,20 @@ view_fails_now() {
     return 1
 }
 
+# CLAIM_CHANGE_AT="<n>:+<label>" or "<n>:-<label>": the label changes on GitHub
+# just before the <n>th gh call is answered. Every call is counted.
+if [[ -n "${CLAIM_CALLS:-}" ]]; then
+    echo "${1:-} ${2:-}" >> "$CLAIM_CALLS"
+    change="${CLAIM_CHANGE_AT:-}"
+    if [[ "${change%%:*}" == "$(wc -l < "$CLAIM_CALLS" | tr -d ' ')" ]]; then
+        change="${change#*:}"
+        case "$change" in
+            +*) race_labels_add "$CLAIM_STATE" "${change#+}" ;;
+            -*) race_labels_remove "$CLAIM_STATE" "${change#-}" ;;
+        esac
+    fi
+fi
+
 case "${1:-} ${2:-}" in
     "issue view")
         if view_fails_now; then
@@ -559,6 +573,47 @@ assert_admitted "a smoke, replay or manual claim beside a verdict"
 admit "$FIRST" "$T13_PR" fleet:needs-fix "$REVIEW_LABEL"
 assert_exit "$ADMIT_RC" 0 "an incumbent keeps its claim after its own verdict"
 assert_eq "$(wc -l < "$CLAIM_POST_LOG" | tr -d ' ')" "0" "the incumbent sends no POST"
-unset CLAIM_BASE_LABEL
+
+echo "T15 fix: a candidate settled at any step of the claim is refused if any read could see it"
+export CLAIM_CALLS="$TMPROOT/t15.calls"
+settle_at() {  # $1 = call, $2 = change, $3... = admit's arguments
+    export CLAIM_CHANGE_AT="$1:$2"
+    shift 2
+    : > "$CLAIM_CALLS"
+    admit "$@"
+    unset CLAIM_CHANGE_AT
+}
+settle_at 0 "" "$FIRST" "$T13_PR"
+assert_exit "$ADMIT_RC" 0 "undisturbed claim: granted"
+T15_CALLS=$(wc -l < "$CLAIM_CALLS" | tr -d ' ')
+assert_eq "$T15_CALLS" "4" "undisturbed claim: a view, a POST and two confirming reads"
+t15_case() {  # $1 = change, $2 = reason, $3... = admit's arguments
+    local change="$1" reason="$2" call
+    shift 2
+    for (( call = 1; call <= T15_CALLS; call++ )); do
+        settle_at "$call" "$change" "$@"
+        assert_exit "$ADMIT_RC" 1 "$1 $change before call $call: refused"
+        assert_contains "$(tail -n 1 "$TMPROOT/t13.out")" "$reason" "$1 $change before call $call: the last line names the reason"
+        assert_absent "$(labels_flat)" "$REVIEW_LABEL" "$1 $change before call $call: no claim is left"
+        [[ ! -e "$FLEET_CLAIMS_DIR/_prlabel-reviewing-poolB" ]] \
+            && ok "$1 $change before call $call: no liveness marker is left" \
+            || bad "$1 $change before call $call: a refused claim left its liveness marker"
+    done
+    settle_at "$((T15_CALLS + 1))" "$change" "$@"
+    assert_exit "$ADMIT_RC" 0 "$1 $change after the last read: granted"
+    "$FLEET_CLAIM" review-release "$T13_PR" poolB >/dev/null 2>&1 || true
+}
+rm -f "$FLEET_CLAIMS_DIR/_prlabel-reviewing-poolB"
+t15_case +fleet:needs-fix "live verdict label [fleet:needs-fix]" "$FIRST" "$T13_PR"
+t15_case -fleet:changes-made "live verdict label [fleet:approved]" "$FIRST" "$T13_PR" fleet:approved fleet:changes-made
+t15_case -fleet:needs-opus-recheck "required label [fleet:needs-opus-recheck] is not live" "$RECHECK" "$T13_PR" fleet:needs-opus-recheck
+t15_case -fleet:plan-review "required label [fleet:plan-review] is not live" "$PLAN" "$T13_PR" fleet:plan-review
+for (( call = 1; call <= T15_CALLS; call++ )); do
+    settle_at "$call" +fleet:needs-fix "" "$T13_PR"
+    assert_exit "$ADMIT_RC" 0 "an ungated claim ignores a verdict before call $call"
+    settle_at "$call" +fleet:needs-fix "$FIRST" "$T13_PR" "$REVIEW_LABEL"
+    assert_exit "$ADMIT_RC" 0 "an incumbent ignores a verdict before call $call"
+done
+unset CLAIM_BASE_LABEL CLAIM_CALLS
 
 summarize "fleet-claim cross-lane mutex"

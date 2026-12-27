@@ -5,26 +5,31 @@ dispatcher launches on them later. Both read the rules here, so a candidate is
 judged the same way when it is elected and when it is launched:
 
   * `fleet-state-scout` imports the label sets and `review_refusal()`.
-  * `fleet-claim review-claim` runs the `review` / `planreview` arm on the live
-    labels it has already read, before it adds a label.
+  * `fleet-claim review-claim` runs the `review` / `planreview` arm on every
+    live label read it makes: before it adds a label, and again on each read
+    that confirms the claim.
   * `fleet-dispatcher` runs the `merge` arm on the live pull request, since the
     merger lane takes no claim, and every arm with `--parking` before its
     dispatch cap parks a target for the human.
 
-CLI: reads `gh pr|issue view --json state,labels` from stdin. Prints the reason
-and exits `STALE_EXIT` for a target that is confirmed stale. Exit 0 is the only
-"launch"; any other status (an incomplete document, a crash) means the target
-could not be judged, and is never evidence of staleness.
+CLI: reads `gh pr|issue view --json state,labels` from stdin, or with `--names`
+the label names of an open target, one per line. Prints the reason and exits
+`STALE_EXIT` for a target whose work is settled, `HELD_EXIT` for one that only a
+live claim bars, so it can become eligible again with no other change. Exit 0 is
+the only "launch"; any other status (an incomplete document, a crash) means the
+target could not be judged, and is never evidence of either.
 """
 
 import argparse
 import json
 import sys
 
-from fleet_gate_reader import CLAIM_PREFIXES, REBASE_SKIP_LABEL_RE
+from fleet_decline import CLAIMS
+from fleet_gate_reader import REBASE_SKIP_LABEL_RE
 
 STALE_EXIT = 4
 UNREADABLE_EXIT = 5
+HELD_EXIT = 6
 
 SONNET_LANE = "sonnet-reviewer"
 OPUS_LANE = "opus-reviewer"
@@ -209,24 +214,29 @@ def park_refusal(labels):
     for the human, or None. A launch does not ask this: the claim itself settles
     ownership there, and can take over from a dead holder."""
     for label in sorted(labels):
-        if label.startswith(CLAIM_PREFIXES):
+        if label.startswith(CLAIMS):
             return f"live claim [{label}] holds the target"
     return None
 
 
 def refusal(kind, state, labels, lane=None, parking=False):
-    """Why a `kind` target is stale, or None when it may launch, or be parked
-    when `parking`."""
+    """(exit status, reason) for a `kind` target that may not launch, or be
+    parked when `parking`; (0, None) when it may. A settled reason outranks a
+    claim: releasing the claim would not make that target eligible."""
+    def lane_refusal(names):
+        if kind == "review":
+            return review_refusal(names, lane)
+        if kind == "planreview":
+            return plan_review_refusal(names)
+        return merge_refusal(names)
+
     if state != "OPEN":
-        return f"live state is {state}"
-    held = park_refusal(labels) if parking else None
-    if held:
-        return held
-    if kind == "review":
-        return review_refusal(labels, lane)
-    if kind == "planreview":
-        return plan_review_refusal(labels)
-    return merge_refusal(labels)
+        return STALE_EXIT, f"live state is {state}"
+    settled = lane_refusal({label for label in labels if not label.startswith(CLAIMS)})
+    if settled:
+        return STALE_EXIT, settled
+    held = lane_refusal(labels) or (park_refusal(labels) if parking else None)
+    return (HELD_EXIT, held) if held else (0, None)
 
 
 def read_document(text):
@@ -253,19 +263,21 @@ def main(argv=None):
     parser.add_argument("--lane", choices=(SONNET_LANE, OPUS_LANE))
     parser.add_argument("--parking", action="store_true",
                         help="also refuse a target that a live claim holds")
+    parser.add_argument("--names", action="store_true",
+                        help="stdin is an open target's label names, one per line")
     args = parser.parse_args(argv)
     if args.kind == "review" and not args.lane:
         parser.error("review requires --lane")
     try:
-        state, labels = read_document(sys.stdin.read())
+        text = sys.stdin.read()
+        state, labels = ("OPEN", set(text.splitlines())) if args.names else read_document(text)
     except ValueError as exc:
         print(f"live labels unreadable: {exc}")
         return UNREADABLE_EXIT
-    reason = refusal(args.kind, state, labels, args.lane, args.parking)
+    status, reason = refusal(args.kind, state, labels, args.lane, args.parking)
     if reason:
         print(reason)
-        return STALE_EXIT
-    return 0
+    return status
 
 
 if __name__ == "__main__":

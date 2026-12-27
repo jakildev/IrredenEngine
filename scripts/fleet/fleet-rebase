@@ -86,8 +86,9 @@
 #                         per merger launch and keeps the trigger while any
 #                         remain
 # This script writes target lines only when llm_remaining > 0.
-# Cooldown and UNKNOWN deferrals persist their next eligibility epoch in
-# state/merger-retry-at; the dispatcher wakes tier-0 once at that deadline.
+# Cooldown, UNKNOWN and live-claim deferrals persist their next eligibility
+# epoch in state/merger-retry-at; the dispatcher wakes tier-0 once at that
+# deadline.
 #
 # Usage:
 #   fleet-rebase --auto [--rearm-trigger] [--dry-run]
@@ -188,17 +189,8 @@ emit_llm_targets() {
 # Wake tier-0 again in $1 seconds unless an earlier deadline is already
 # pending. Used where this run could not evaluate the slice itself.
 defer_tier0() {
-    local at pending="$STATE_DIR/merger-retry-at" existing
     (( REARM )) || return 0
-    at=$(( $(date +%s) + $1 ))
-    existing=$(cat "$pending" 2>/dev/null || true)
-    if [[ "$existing" =~ ^[0-9]+$ ]] && (( existing <= at )); then
-        return 0
-    fi
-    mkdir -p "$STATE_DIR"
-    _retry_tmp=$(mktemp "$STATE_DIR/.merger-retry.XXXXXX")
-    printf '%s\n' "$at" > "$_retry_tmp"
-    mv "$_retry_tmp" "$pending"
+    fleet_defer_tier0 "$STATE_DIR" "$1"
 }
 
 # fleet:merger-cooldown's meaning under the dispatcher: "the LLM pass just
@@ -206,6 +198,7 @@ defer_tier0() {
 # the PR's updatedAt, which the label add bumps.
 MERGER_COOLDOWN_SECONDS="${FLEET_MERGER_COOLDOWN_SECONDS:-600}"
 export FLEET_MERGER_COOLDOWN_SECONDS="$MERGER_COOLDOWN_SECONDS"
+export FLEET_MERGER_HELD_RETRY_SECONDS
 
 # UNKNOWN rows re-read per run, and the grace GitHub gets before a
 # still-UNKNOWN row is re-read.
@@ -1596,7 +1589,9 @@ refresh_one_stale_head
 #   label cleanup only, no branch work.
 # - stale-cooldown: fleet:merger-cooldown on a MERGEABLE base==master PR —
 #   label cleanup only, no branch work (see cleanup_stale_cooldown).
-# - skip-labels: parked with another agent/human; neither tier touches it.
+# - skip-labels: parked with another agent/human; neither tier touches it. One
+#   that only a live claim parks also leaves a retry deadline: its release need
+#   not change the projection.
 # - cooling: a PR the LLM pass would otherwise act on, but its
 #   fleet:merger-cooldown is younger than the cooldown — no re-arm yet.
 # - llm-other: a PR the LLM merger's step-3 candidate rule admits and no
@@ -1609,10 +1604,14 @@ mapfile -t PR_LINES < <(python3 - "$SLICE" <<'PYEOF'
 import datetime
 import json, os, re, sys
 
+sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
+from fleet_gate_reader import CLAIM_PREFIXES
+
 skip_re = re.compile(os.environ["FLEET_REBASE_SKIP_RE"])
 cooldown_secs = int(os.environ.get("FLEET_MERGER_COOLDOWN_SECONDS", "600"))
 UNKNOWN_GRACE_SECS = int(os.environ.get("FLEET_REBASE_UNKNOWN_GRACE_SECONDS", "300"))
 now = datetime.datetime.now(datetime.timezone.utc)
+HELD_RETRY_SECS = int(os.environ["FLEET_MERGER_HELD_RETRY_SECONDS"])
 retry_deadlines = []
 
 
@@ -1650,6 +1649,16 @@ def llm_verdict(labels, mergeable, pr):
         return "cooling"
     return "llm-other"
 
+
+def claim_only_park(labels, base, mergeable):
+    """True for a merge candidate that nothing but a live claim keeps from this
+    pass."""
+    if mergeable not in ("CONFLICTING", "UNKNOWN") and not (
+            "fleet:approved" in labels and base != "master"):
+        return False
+    barred = [label for label in labels if skip_re.search(label)]
+    return bool(barred) and all(label.startswith(CLAIM_PREFIXES) for label in barred)
+
 try:
     with open(sys.argv[1]) as f:
         data = json.load(f)
@@ -1664,6 +1673,8 @@ for pr in data.get("prs", []):
     head = pr.get("headRefName", "") or ""
     base = pr.get("baseRefName", "") or "master"
     mergeable = pr.get("mergeable", "")
+    if claim_only_park(labels, base, mergeable):
+        retry_deadlines.append(int(now.timestamp()) + HELD_RETRY_SECS)
     # Malformed record: a missing or whitespace-bearing field would shift
     # the space-separated columns downstream — leave it for the LLM pass.
     if (not repo or number in ("", None) or not head
