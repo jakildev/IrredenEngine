@@ -113,6 +113,25 @@ class StaleBuildTest(RenderFixture):
             str(parent / "engine/render/newer.cpp"),
             f"IRREDEN_BUILD_DIR={tree.build.resolve()} "))
 
+    def test_parent_build_is_checked_for_assets_staged_from_outside_the_creation(self):
+        parent = Path(self.temp.name) / "parent"
+        tree = BuildTree(parent, {MAIN: "creations/demos/fake"})
+        self.demo("fake", MAIN, shots=["a"], references=["a"])
+        asset = tree.write("assets/demos/fake/sprite.png")
+        tree.stage(MAIN, asset.parent)
+        argv = ("--target", MAIN, "--build-dir", str(tree.build))
+
+        self.assertEqual(self.drive(*argv)[0], 0)
+        self.commands.clear()
+        tree.write("assets/demos/fake/sprite.png", NEWER_NS)
+        self.assert_refused(*argv, mentions=(str(asset),))
+
+    def test_build_tree_that_does_not_say_what_it_stages_is_refused(self):
+        tree = BuildTree(self.head, {MAIN: "creations/demos/fake"})
+        self.demo("fake", MAIN, shots=["a"], references=["a"])
+        (tree.build / "CMakeFiles" / "TargetDirectories.txt").unlink()
+        self.assert_refused("--target", MAIN, mentions=("names the files it stages",))
+
     def test_stale_extra_target_blocks_every_reference_write(self):
         tree = BuildTree(self.head, {MAIN: "creations/demos/fake",
                                      EXTRA: "creations/demos/fake"})

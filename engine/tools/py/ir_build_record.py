@@ -14,7 +14,12 @@ runs is newer than the start and still reads as stale.
 
 ``begin`` deletes the records of the targets it is given, so a failed or
 interrupted build leaves them without one. A dry run or any native option this
-module does not know never writes a record.
+module does not know never writes a record. The caller keeps every other build
+of the directory out from ``begin`` to ``publish``: a record says nothing about
+a build that ran beside its own.
+
+Files staged from outside a creation are found in the makefiles CMake
+generated, so this works for a tree configured by any version of the engine.
 
 The check compares file times. It does not see a deleted input or one whose
 modification time was restored.
@@ -70,7 +75,9 @@ _CODE_SUFFIXES = frozenset({
 _CMAKE_LISTS = "CMakeLists.txt"
 _SHARED_CODE_DIRS = ("engine", "cmake", "tools")
 _SHARED_FILES = (_CMAKE_LISTS, "CMakePresets.json", "CMakeUserPresets.json")
-_SHARED_STAGED_DIRS = ("engine/data", "engine/render/data")
+# A generated makefile's copy command: its operands, the last one the destination.
+_STAGE_COMMAND_RE = re.compile(r" -E copy(?:_[a-z_]+)? (.+)")
+_OPERAND_RE = re.compile(r'"[^"]*"|(?:\\ |[^\s"])+')
 _SKIPPED_DIRS = frozenset({"docs", "save_files", "__pycache__"})
 
 
@@ -226,25 +233,28 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
     return notes
 
 
+def _source_dir(binary: Path) -> Path | None:
+    """The source of a binary directory, which its ``cmake_install.cmake`` names."""
+    try:
+        text = (binary / "cmake_install.cmake").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    named = text.partition("\n")[0].partition("directory: ")[2].strip()
+    return Path(named) if named else None
+
+
 def _creation_dir(exe: Path, build_dir: Path, source_root: Path) -> Path | None:
     """The source directory of the creation that builds ``exe``.
 
-    CMake names each binary directory's source in its ``cmake_install.cmake``.
     A creation split over several CMake directories is taken whole: the walk
     goes up while the parent also has a CMakeLists.txt, and stops below the
     engine's own ``creations/``.
     """
     for binary in exe.parents:
-        script = binary / "cmake_install.cmake"
-        if script.is_file():
-            first = script.read_text(encoding="utf-8", errors="replace").partition("\n")[0]
-            creation = Path(first.partition("directory: ")[2].strip())
+        creation = _source_dir(binary)
+        if creation is not None or binary == build_dir:
             break
-        if binary == build_dir:
-            return None
-    else:
-        return None
-    if creation == source_root or not creation.is_dir():
+    if creation is None or creation == source_root or not creation.is_dir():
         return None
     shared = (source_root, source_root / "creations")
     while creation.parent not in shared and (creation.parent / _CMAKE_LISTS).is_file():
@@ -252,18 +262,36 @@ def _creation_dir(exe: Path, build_dir: Path, source_root: Path) -> Path | None:
     return creation
 
 
-def _staged_paths(build_dir: Path, creation: Path) -> list[Path]:
-    """What ``irreden_bundle_assets`` stages for the targets of ``creation``.
+def _staged_paths(build_dir: Path, creation: Path) -> list[Path] | None:
+    """The sources the targets of ``creation`` copy while they build.
 
     Demos that share an executable directory stage through one of the targets,
-    so the lists of the whole creation apply to each of them.
+    so the whole creation's copies apply to each of them. ``None`` when the
+    generated makefiles do not say.
     """
-    staged = []
-    for listing in sorted((build_dir / STATE_DIR / "staged").glob("*.txt")):
-        source, *paths = listing.read_text(encoding="utf-8").splitlines() or [""]
-        if Path(source).is_relative_to(creation):
-            staged += [Path(path) for path in paths if path]
-    return staged
+    try:
+        listing = (build_dir / "CMakeFiles" / "TargetDirectories.txt").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    sources: dict[Path, Path | None] = {}
+    staged: dict[Path, None] = {}
+    readable = False
+    for line in listing.splitlines():
+        rules = Path(line) / "build.make"
+        binary = rules.parent.parent.parent
+        if binary not in sources:
+            sources[binary] = _source_dir(binary)
+        source = sources[binary]
+        if source is None or not source.is_relative_to(creation) or not rules.is_file():
+            continue
+        readable = True
+        for operands in _STAGE_COMMAND_RE.findall(
+                rules.read_text(encoding="utf-8", errors="replace")):
+            for word in _OPERAND_RE.findall(operands)[:-1]:
+                path = binary / word.strip('"').replace("\\ ", " ")
+                if not path.resolve().is_relative_to(build_dir):
+                    staged[path] = None
+    return list(staged) if readable else None
 
 
 def _walk(root: Path, *, code_only: bool) -> Iterator[Path]:
@@ -286,16 +314,14 @@ def _walk(root: Path, *, code_only: bool) -> Iterator[Path]:
                 yield here / name
 
 
-def _input_files(build_dir: Path, source_root: Path, creation: Path) -> Iterator[Path]:
+def _input_files(source_root: Path, creation: Path, staged: list[Path]) -> Iterator[Path]:
     for name in _SHARED_FILES:
         yield source_root / name
     yield source_root / "creations" / _CMAKE_LISTS
     for name in _SHARED_CODE_DIRS:
         yield from _walk(source_root / name, code_only=True)
     yield from _walk(creation, code_only=True)
-    for name in _SHARED_STAGED_DIRS:
-        yield from _walk(source_root / name, code_only=False)
-    for path in _staged_paths(build_dir, creation):
+    for path in staged:
         yield from _walk(path, code_only=False)
 
 
@@ -309,11 +335,6 @@ def _newest(paths: Iterator[Path]) -> tuple[int, Path | None]:
         if modified > newest[0]:
             newest = (modified, path)
     return newest
-
-
-def lists_staged_files(build_dir: Path) -> bool:
-    """False for a tree configured before CMake listed what it stages."""
-    return (build_dir / STATE_DIR / "staged").is_dir()
 
 
 def check_target(build_dir: Path, target: str) -> Path:
@@ -349,7 +370,10 @@ def check_target(build_dir: Path, target: str) -> Path:
     creation = _creation_dir(exe, build_dir, Path(source_root))
     if creation is None:
         raise StaleBuild(target, "the target's source directory is not known")
-    modified, path = _newest(_input_files(build_dir, Path(source_root), creation))
+    staged = _staged_paths(build_dir, creation)
+    if staged is None:
+        raise StaleBuild(target, "the build tree has no makefile that names the files it stages")
+    modified, path = _newest(_input_files(Path(source_root), creation, staged))
     if modified > start_ns:
         raise StaleBuild(target, "an input changed after the recorded build started", path)
     return exe

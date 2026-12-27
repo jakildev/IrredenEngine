@@ -54,11 +54,17 @@ class BuildTree:
         return self.build / ".ir-build" / "records" / f"{target}.json"
 
     def stage(self, target: str, *paths: Path) -> None:
-        """What configure lists for ``target``'s SCRIPTS and EXTRA_DIRS."""
-        listing = self.build / ".ir-build" / "staged" / f"{target}.txt"
-        listing.parent.mkdir(parents=True, exist_ok=True)
-        lines = [self.source / self.creations[target], *paths]
-        listing.write_text("".join(f"{line}\n" for line in lines))
+        """The makefile configure generates for ``target``'s asset copies."""
+        binary = self.build / self.creations[target]
+        rules = binary / "CMakeFiles" / f"{target}Assets.dir" / "build.make"
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text("".join(
+            f"\tcd {binary} && /usr/bin/cmake -E copy_directory {path} {binary}/data\n"
+            for path in (self.source / "engine/render/data", self.source / "engine/data", *paths)))
+        listing = self.build / "CMakeFiles" / "TargetDirectories.txt"
+        listing.parent.mkdir(exist_ok=True)
+        with listing.open("a") as stream:
+            stream.write(f"{rules.parent}\n")
 
     def relink(self, target: str, modified_ns: int = OLDER_NS) -> None:
         exe = self.exe(target)

@@ -44,7 +44,7 @@ release-early rule) ships as its own follow-up PR.
 |---|---|
 | `bin/ir-host-probe` | Print this host's JSON fingerprint. Cached at `$XDG_CACHE_HOME/irreden/host-fingerprint.json`. |
 | `bin/ir-acquire` | Acquire CPU slots, GPU, perf, or all three (`benchmark`). Releases on command exit. |
-| `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`. Records each explicitly named target it completes (§"Build records"). |
+| `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`; a second build of the same directory waits for the first. Records each explicitly named target it completes (§"Build records"). |
 | `bin/ir-run` | Run a built executable from its own directory; wraps `--auto-screenshot` in `ir-acquire gpu` and `--auto-profile` in `ir-acquire benchmark` — or in `gpu`, unguarded for timing, when `--counts-only` precedes the executable name. On native Windows every run takes the gpu lock (`IR_RUN_GL_EXCLUSIVE=0` opts out) — a second live GL context stalls other engine processes' shader links for minutes. |
 | `bin/ir-perf-grid` | Perf-matrix runner (`ir-perf-grid [matrix-args]`, `ir-perf-grid calibrate`, `ir-perf-grid ref`). Wraps `scripts/perf/perf_grid_matrix.sh` in `ir-acquire benchmark` and splices ref_ms + host fingerprint into `manifest.json`; each cell also records `load_ref_ms` readings taken inside the hold: `before`, the median of three back-to-back samples (kept in `before_samples`), and one `after`. `check_regression.py` grades on `before` only, and only for the host classes in `scripts/perf/README.md`. |
 | `bench/ir_ref_bench.cpp` | Deterministic IRMath hot-path mini-bench. Tuned to ~50ms on the calibration host; ref_ms above target means the host was loaded and per-cell measurements should be weighted normalized. |
@@ -70,6 +70,11 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   without `--target`, and a raw `cmake --build`, write none.
 - **A failed build records nothing**, including for the targets that finished
   under `-- -k`. Rerun `fleet-build --target <T>` for each one you need.
+- **Builds of one directory run one at a time.** The second waits, so a record
+  never covers a build that started later. A raw `cmake --build` takes no lock
+  and can still change files under a current record.
+- Files staged from outside a creation are read from the generated makefiles,
+  so a tree configured by an older engine version is checked in full.
 - A dry run (`-- -n`) or a native option the module does not know writes no
   record. Neither does a target with no executable, such as `help`.
 - An edit made while the build runs is newer than its start, so the target

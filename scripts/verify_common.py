@@ -252,9 +252,6 @@ def require_fresh_builds(build_dir: Path, targets: list[str]) -> None:
     That tree is the one ``build_dir`` was configured from, which need not be
     the caller's checkout. Raises ``SystemExit`` with the rebuild command.
     """
-    if not ir_build_record.lists_staged_files(build_dir):
-        print(f"note: {build_dir} was configured by a tree that does not list its staged "
-              "files; files staged from outside a creation are not checked")
     for target in dict.fromkeys(targets):
         try:
             ir_build_record.check_target(build_dir, target)

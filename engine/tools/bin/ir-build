@@ -23,6 +23,9 @@
 # against the enclosing engine with -DIRREDEN_USER_PROJECTS=<worktree>.
 # IRREDEN_BUILD_DIR still overrides the build dir in every case.
 #
+# One build runs per build dir at a time; a second one waits for the first, up
+# to the queue timeout (`ir-acquire --queue-timeout`), then fails.
+#
 # Before building, any static archive under the build dir with no object
 # members (an interrupted `ar`) is deleted so make regenerates it.
 #
@@ -121,6 +124,45 @@ done
 # Priority: $IRREDEN_BUILD_DIR > worktree default.
 WORKTREE_ROOT="$(ir_worktree_root)"
 BUILD_DIR="${IRREDEN_BUILD_DIR:-$(ir_default_build_dir "$WORKTREE_ROOT" "$BUILD_MODE")}"
+
+# --- One build at a time per build dir ---
+#
+# Held until this script exits, so a record is never published over a build
+# that started after its own. A build always takes this before its CPU slots,
+# and nothing that holds CPU slots waits for it.
+#
+# The name comes from the physical path, so every spelling of one directory
+# meets the same lock. The directory need not exist yet.
+ir_build_lock_name() {
+    local dir="${BUILD_DIR%/}" tail="" sum
+    case "$dir" in
+        /*|[A-Za-z]:*) ;;
+        *) dir="$PWD/$dir" ;;
+    esac
+    while [[ ! -d "$dir" && "$dir" == */* ]]; do
+        tail="/${dir##*/}$tail"
+        dir="${dir%/*}"
+    done
+    sum="$(printf '%s' "$(cd "${dir:-/}" && pwd -P)$tail" | cksum)"
+    echo "${sum%%[[:space:]]*}"
+}
+
+# A signal arm only ends the script, and bash runs it after the current
+# command. A build that outlives the signal therefore keeps the lock.
+trap ir_release_all EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+BUILD_LOCK="$(ir_build_lock_name)"
+if ! _ir_lock_free "$IR_LOCK_ROOT/build/$BUILD_LOCK"; then
+    echo "${IR_BUILD_TOOL_NAME:-ir-build}: waiting for another build of $BUILD_DIR" \
+         "(pid $(_ir_lock_holder "$IR_LOCK_ROOT/build/$BUILD_LOCK" || echo "?"))" >&2
+fi
+if ! ir_acquire_exclusive "$BUILD_LOCK" build; then
+    echo "${IR_BUILD_TOOL_NAME:-ir-build}: could not get $BUILD_DIR to itself; not built" >&2
+    exit 1
+fi
 
 # --- Drop member-less static archives ---
 #

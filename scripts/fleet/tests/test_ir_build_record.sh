@@ -202,4 +202,76 @@ assert_contains "$(verdict alpha)" "more than one executable" "T10: the check re
 build zero T10 --target alpha
 assert_eq "$(recorded alpha)" "no" "T10: and the build does not record it"
 
+rm -f "$BUILD/bin/$EXE_NAME"
+
+# start_blocked_build <log>: starts a build of alpha that waits in its hook,
+# and leaves its pid in BLOCKED_PID. `touch $GO` lets it finish.
+IN_HOOK="$FIXTURE/in-hook"
+GO="$FIXTURE/go"
+start_blocked_build() {
+    rm -f "$IN_HOOK" "$GO"
+    cat > "$HOOK" <<HOOK_EOF
+file(WRITE "$IN_HOOK" "")
+foreach(i RANGE 300)
+    if(EXISTS "$GO")
+        return()
+    endif()
+    execute_process(COMMAND "\${CMAKE_COMMAND}" -E sleep 0.1)
+endforeach()
+message(FATAL_ERROR "the blocked build was never let go")
+HOOK_EOF
+    (cd "$FIXTURE" && exec "$IR_BUILD" --target alpha) >"$1" 2>&1 &
+    BLOCKED_PID=$!
+    wait_until test -e "$IN_HOOK"
+}
+
+wait_until() {
+    local i
+    for (( i = 0; i < 300; i++ )); do
+        ! "$@" || return 0
+        sleep 0.1
+    done
+    bad "timed out waiting for: $*"
+}
+
+# True once the second build waits its turn, or ended without waiting.
+second_is_settled() {
+    grep -q "waiting for another build" "$FIXTURE/second.log" || ! kill -0 "$SECOND_PID" 2>/dev/null
+}
+
+start_second_build() {
+    : > "$FIXTURE/second.log"
+    (cd "$FIXTURE" && exec env IRREDEN_BUILD_DIR="$1" "$IR_BUILD" --target alpha) \
+        >"$FIXTURE/second.log" 2>&1 &
+    SECOND_PID=$!
+    wait_until second_is_settled
+}
+
+echo "T11: a build that finishes does not certify a later one that fails"
+build zero T11 --target alpha
+before="$(mtime "$ALPHA_EXE")"
+start_blocked_build "$FIXTURE/first.log"
+echo 'message(FATAL_ERROR "staging failed")' > "$HOOK"
+ln -s "$BUILD" "$FIXTURE/build-link"
+start_second_build "$FIXTURE/build-link/"
+touch "$GO"
+first=0; wait "$BLOCKED_PID" || first=$?
+second=0; wait "$SECOND_PID" || second=$?
+assert_eq "$first" "0" "T11: the first build succeeds"
+assert_eq "$(( second != 0 ))" "1" "T11: the second build fails"
+assert_eq "$(mtime "$ALPHA_EXE")" "$before" "T11: neither relinked the executable"
+assert_eq "$(verdict alpha | grep -c 'no completed build')" "1" "T11: the target is refused"
+
+echo "T12: a build that outlives its signalled wrapper still keeps others out"
+start_blocked_build "$FIXTURE/first.log"
+: > "$HOOK"
+kill -TERM "$BLOCKED_PID"
+start_second_build "$BUILD"
+assert_contains "$(cat "$FIXTURE/second.log")" "waiting for another build" "T12: the second waits"
+touch "$GO"
+first=0; wait "$BLOCKED_PID" || first=$?
+second=0; wait "$SECOND_PID" || second=$?
+assert_eq "$first $second" "143 0" "T12: exit statuses of the signalled build and the next"
+assert_eq "$(verdict alpha)" "current" "T12: the second build's record stands"
+
 summarize "ir-build record tests (real cmake)"
