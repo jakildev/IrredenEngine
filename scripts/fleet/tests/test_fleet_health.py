@@ -32,6 +32,8 @@ fleet_health.__file__ = str(SUBJECT)
 exec(compile(SUBJECT.read_text(), str(SUBJECT), "exec"), fleet_health.__dict__)  # noqa: S102
 fleet_github = fleet_health.fleet_github
 sys.path.insert(0, str(SUBJECT.parent))
+import fleet_host_load  # noqa: E402
+
 try:
     from fleet_perf_capture import write_capture_status  # noqa: E402
 except ImportError:
@@ -325,7 +327,7 @@ class Env(unittest.TestCase):
 
 class HostLoad(Env):
     def test_live_load_without_record(self):
-        with patch.object(fleet_health.fleet_host_load, "current", return_value=(None, 14, None)):
+        with patch.object(fleet_host_load, "current", return_value=(None, 14, None)):
             _, report = self.run_report()
         self.assertIn("Host load (1m): unavailable cores=14", fleet_health.render_text(report))
         self.assertIn("Last hour: no load readings", fleet_health.render_text(report))
@@ -333,7 +335,7 @@ class HostLoad(Env):
         self.assertFalse((self.root / "state/host-load.json").exists())
 
     def test_hour_and_independent_warnings(self):
-        host = fleet_health.fleet_host_load
+        host = fleet_host_load
         now = int(dt.datetime.fromisoformat(fixture_clock(2).replace("Z", "+00:00")).timestamp())
         record = self.root / "state/host-load.json"
         for gate, offered in (("open", 14), ("closed", 14), ("open", 6)):

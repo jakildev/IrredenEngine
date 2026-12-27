@@ -87,8 +87,9 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_alerts  # noqa: E402
 import fleet_decision_round  # noqa: E402
 import fleet_github  # noqa: E402
-import fleet_host_load  # noqa: E402
 import fleet_task_class  # noqa: E402
+from fleet_host_load import describe as describe_host_load  # noqa: E402
+from fleet_host_load import report as host_load_report  # noqa: E402
 from fleet_public_text import term_file_path  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
@@ -1061,7 +1062,7 @@ def render_text(report):
     win = report["window"]
     o.append(f"fleet-health — window since {win['since']} ({win['label']})")
     host = report["host_load"]
-    o.append(fleet_host_load.describe(host))
+    o.append(describe_host_load(host))
     hour = host["hour"]
     if hour["samples"]:
         o.append(f"Last hour: median={hour['median']:.2f} max={hour['maximum']:.2f} "
@@ -1332,7 +1333,7 @@ def build_report(args):
     decision_rounds = collect_decision_rounds(state_dir, conf, report_now)
     report = {
         "window": {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": args.since or "boot"},
-        "host_load": fleet_host_load.report(state_dir, int(report_now.timestamp())),
+        "host_load": host_load_report(state_dir, int(report_now.timestamp())),
         "daemons": daemons,
         "roles": roles,
         "dispatches": [
