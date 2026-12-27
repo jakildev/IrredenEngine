@@ -1,0 +1,13 @@
+{
+  "demo": "ui_dockspace",
+  "target": "IRUIDockspace",
+  "screenshot_subdir": "save_files/screenshots",
+  "sweep_backends": ["macos-debug"],
+  "shots": ["default_view"],
+  "thresholds": {
+    "per_pixel_tol": 8,
+    "match_pct": 99.9,
+    "max_delta": 64,
+    "psnr_db": 35.0
+  }
+}

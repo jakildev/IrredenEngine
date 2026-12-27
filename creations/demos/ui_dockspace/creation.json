@@ -11,7 +11,7 @@
     {
       "name": "IRUIDockspace",
       "display": "UI dockspace",
-      "description": "Demonstrates dockspace panel movement, splitters, and layout serialization.",
+      "description": "This four-zone editor dockspace uses the layout API. Drag a splitter to resize panels or drag a title bar to the center of another panel to swap them. Reset Layout restores the startup layout from its serialized form.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,9 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/ui_dockspace/main.cpp", "note": "the four-zone layout tree"},
+    {"path": "engine/prefabs/irreden/render/layout.hpp", "note": "nodes, splitters, panel drag and serialization"}
+  ]
 }
