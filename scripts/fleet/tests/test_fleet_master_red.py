@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -47,6 +48,11 @@ class FakeGitHub:
 
     def __init__(self):
         self.issues, self.comments, self.runs, self.writes = [], [], {}, []
+        self.next_id = 5000
+
+    def add_comment(self, body):
+        self.comments.append({"id": self.next_id, "body": body, **FLEET_APP})
+        self.next_id += 1
 
     def add_run(self, sha, run_id, conclusion, failed=(), skipped_job=False):
         self.runs[sha] = {
@@ -62,14 +68,21 @@ class FakeGitHub:
         args = list(args)
         if args[:2] == ["issue", "comment"]:
             body = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
-            self.comments.append({"id": 5000 + len(self.comments), "body": body, **FLEET_APP})
+            self.add_comment(body)
             self.writes.append("comment")
             return _done("")
-        if args[:3] == ["api", "--method", "PATCH"]:
+        if args[:2] == ["api", "--method"]:
             comment_id = int(args[3].rsplit("/", 1)[1])
+            row = next((row for row in self.comments if row["id"] == comment_id), None)
+            if row is None:
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 404")
+            if args[2] == "DELETE":
+                self.comments.remove(row)
+                self.writes.append("delete")
+                return _done("")
+            assert args[2] == "PATCH", args
             field = args[args.index("-F") + 1]
             assert field.startswith("body=@"), field
-            row = next(row for row in self.comments if row["id"] == comment_id)
             row["body"] = Path(field[len("body=@"):]).read_text(encoding="utf-8")
             self.writes.append("edit")
             return _done({})
@@ -164,6 +177,11 @@ class ReplayCase(unittest.TestCase):
                 patch.object(master_reading, "_utc_now", lambda: stamp), \
                 patch.object(master_red, "log", lambda _message: None):
             return master_red.run_auto(master_red.Paths(), self.read_suites, now=now)
+
+    def on_other_host(self, now=NOW):
+        """A whole pass by a host with its own state directory."""
+        with patch.dict(os.environ, {"FLEET_STATE_DIR": str(self.root / "other-state")}):
+            return self.run_tool(now)
 
     def section(self):
         self.assertEqual(len(self.github.comments), 1)
@@ -330,6 +348,196 @@ class FirstBreak(ReplayCase):
             self.assertEqual(
                 master_red.run_auto(master_red.Paths(), self.read_suites, now=NOW), 1)
         self.assertEqual(self.github.writes, [])
+
+
+    def overlap(self, first_answers, second_answers):
+        """The other host's whole pass runs inside this host's first suite read."""
+        self.suite_answers = first_answers
+        plain, other_ran = self.read_suites, []
+
+        def read(commit, suites, seconds):
+            if not other_ran:
+                other_ran.append(True)
+                self.suite_answers = second_answers
+                self.assertEqual(self.on_other_host(), 0)
+                self.suite_answers = first_answers
+            return plain(commit, suites, seconds)
+        with patch.object(self, "read_suites", read):
+            self.assertEqual(self.run_tool(), 0)
+        self.assertTrue(other_ran)
+
+    def test_two_overlapping_searches_leave_one_section(self):
+        self.script_suites()
+        named = self.suite_answers
+        for first, second in ((named, {}), ({}, named), (named, named), ({}, {})):
+            with self.subTest(first=bool(first), second=bool(second)):
+                self.github.comments.clear()
+                self.overlap(first, second)
+                if first or second:
+                    self.assert_culprit(6245)
+                else:
+                    self.assert_not_isolated()
+                section = self.section()
+                self.suite_answers = {}
+                self.run_tool()
+                self.on_other_host()
+                self.assertEqual(self.section(), section)
+
+    def test_a_comment_that_quotes_the_marker_is_left_alone(self):
+        quote = "The tool wrote:\n\n<!-- fleet-master-red culprit=none -->\n"
+        self.github.add_comment(quote)
+        self.script_suites()
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment"])
+        self.assertEqual(self.github.comments.pop(0)["body"], quote)
+        self.assert_culprit(6245)
+
+    def test_a_culprit_another_host_named_stands_without_a_search(self):
+        self.script_suites()
+        self.on_other_host()
+        self.suite_calls.clear()
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual((self.suite_calls, self.github.writes), ([], ["comment"]))
+
+
+class Killed(BaseException):
+    """The host died; nothing in the subject may handle it."""
+
+
+class Host(threading.Thread):
+    """One host publishing a section. It stops before each GitHub call until it
+    is stepped."""
+
+    def __init__(self, github, writer, culprit):
+        super().__init__(daemon=True)
+        self.github, self.writer = github, writer
+        self.body = f"<!-- fleet-master-red culprit={culprit} -->\nread by {writer}\n"
+        self.go, self.parked = threading.Semaphore(0), threading.Semaphore(0)
+        self.done = self.killed = False
+        self.error = None
+
+    def run(self):
+        try:
+            master_ci.put_culprit_section(INCIDENT, self.body, Path("."), self.writer)
+        except BaseException as exc:
+            self.error = exc
+        finally:
+            self.done = True
+            self.parked.release()
+
+    def call(self, args, **kwargs):
+        self.parked.release()
+        self.go.acquire()
+        if self.killed:
+            raise Killed
+        if args[:3] == ["api", "--method", "PATCH"]:
+            comment_id = int(args[3].rsplit("/", 1)[1])
+            for row in self.github.comments:
+                if row["id"] == comment_id:
+                    assert f"writer={self.writer} " in row["body"], "edited another host's post"
+        return self.github(args, **kwargs)
+
+    def begin(self):
+        self.start()
+        self.parked.acquire()
+
+    def step(self):
+        self.go.release()
+        self.parked.acquire()
+
+
+class TwoPublishers(unittest.TestCase):
+    """Every order of the GitHub calls of two hosts, and a death before each."""
+
+    WRITERS = ("aa", "bb", "cc")
+    CULPRIT = "1234567"
+
+    def setUp(self):
+        for target, name, value in (
+                (master_ci.fleet_github, "run",
+                 lambda args, **kwargs: threading.current_thread().call(list(args), **kwargs)),
+                (master_ci, "_public_text", lambda _body, _root: None)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def play(self, standing, culprits, order, kill=None):
+        """Step the hosts in `order`, then to their ends, the first one first.
+        `kill` is `(host, calls it completes)`. Returns the choices there were."""
+        github = FakeGitHub()
+        if standing:
+            github.add_comment("<!-- fleet-master-red culprit=none -->\n"
+                               f"<!-- fleet-master-red writer={standing} -->\n")
+        hosts = [Host(github, writer, culprit)
+                 for writer, culprit in zip(self.WRITERS, culprits, strict=False)]
+        for host in hosts:
+            host.begin()
+        choices, calls = [], [0, 0]
+        while not all(host.done for host in hosts):
+            live = [index for index in (0, 1) if not hosts[index].done]
+            index = order[len(choices)] if len(choices) < len(order) else live[0]
+            choices.append((index, live))
+            hosts[index].killed = kill == (index, calls[index])
+            calls[index] += 1
+            hosts[index].step()
+        for host in hosts:
+            self.assertIsInstance(host.error, (type(None), master_ci.MasterCiError, Killed))
+        return github, hosts, choices
+
+    def orders(self, standing, culprits):
+        """Each complete order once, by depth-first search over the choices."""
+        pending = [[]]
+        while pending:
+            prefix = pending.pop()
+            github, hosts, choices = self.play(standing, culprits, prefix)
+            taken = [index for index, _live in choices]
+            for place in range(len(prefix), len(choices)):
+                pending += [[*taken[:place], other] for other in choices[place][1]
+                            if other != taken[place]]
+            yield github, hosts, taken
+
+    def sections(self, github):
+        return [row["culprit"] for row in master_ci._culprit_posts(github.comments)]
+
+    def next_pass(self, github, writer, culprit):
+        host = Host(github, writer, culprit)
+        host.begin()
+        while not host.done:
+            host.step()
+
+    def cases(self):
+        for standing in (None, *self.WRITERS):
+            for first in (self.CULPRIT, "none"):
+                for second in (self.CULPRIT, "none"):
+                    yield standing, (first, second)
+
+    def expected(self, culprits):
+        return [self.CULPRIT if self.CULPRIT in culprits else None]
+
+    def test_every_order_leaves_one_section_that_names_what_was_found(self):
+        for standing, culprits in self.cases():
+            played = 0
+            for github, _hosts, order in self.orders(standing, culprits):
+                played += 1
+                self.assertEqual(self.sections(github), self.expected(culprits),
+                                 (standing, culprits, order))
+            self.assertGreater(played, 1)
+
+    def test_a_death_before_any_call_is_repaired_by_the_next_passes(self):
+        for standing, culprits in self.cases():
+            orders = [taken for _github, _hosts, taken in self.orders(standing, culprits)]
+            deaths = {(tuple(order[:place]), order[:place].count(0))
+                      for order in orders for place, host in enumerate(order) if host == 0}
+            for order, calls in sorted(deaths):
+                github, hosts, _choices = self.play(standing, culprits, [*order, 0], (0, calls))
+                self.assertIsInstance(hosts[0].error, Killed)
+                self.next_pass(github, "bb", culprits[1])
+                first, *extra = self.sections(github)
+                state = (standing, culprits, order)
+                # Only a copy that names the culprit waits for its own writer.
+                self.assertTrue(all(extra) and (first or not extra), state)
+                self.next_pass(github, "aa", culprits[0])
+                self.assertEqual(self.sections(github), self.expected(culprits), state)
 
 
 class SecondBreak(ReplayCase):

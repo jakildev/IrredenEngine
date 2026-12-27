@@ -33,6 +33,7 @@ WORKFLOW_MARKER_RE = re.compile(r"<!-- fleet-master-ci workflow=([^ ]+) -->")
 COMMIT_RE = re.compile(r"commit `([0-9a-fA-F]{7,64})`")
 FAILED_SUITES_RE = re.compile(r"^Failed suites: (.+)$", re.MULTILINE)
 CULPRIT_MARKER_RE = re.compile(r"<!-- fleet-master-red culprit=([0-9a-f]{7,64}|none) -->")
+CULPRIT_WRITER_RE = re.compile(r"<!-- fleet-master-red writer=([0-9a-f]+) -->")
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 GH_TIMEOUT = 30
 LOCK_WAIT_SECONDS = 10
@@ -59,7 +60,7 @@ def _state_dir() -> Path:
     return Path(os.environ.get("FLEET_STATE_DIR") or _fleet_root() / "state")
 
 
-def _writer_id(state_dir: Path) -> str:
+def writer_id(state_dir: Path) -> str:
     """This host's name on the posts it makes. Random, because a tracker is
     public and two hosts can share a platform; kept beside the tracker locks,
     because one id must mean one lock."""
@@ -580,23 +581,64 @@ def _plain(text) -> str:
     return str(text or "").replace("\r", "").strip()
 
 
-def culprit_comment(comments: list[dict]) -> dict | None:
-    """The comment that carries the culprit section, or None."""
-    return next(
-        (row for row in comments if fleet_trust.from_fleet(row)
-         and CULPRIT_MARKER_RE.search(str(row.get("body") or ""))),
-        None,
-    )
+def _culprit_posts(comments: list[dict]) -> list[dict]:
+    """The comments that carry a culprit section, the standing one first: one
+    that names a culprit before one that does not, then the oldest. The marker
+    opens a section; a comment that quotes one further down is not the tool's."""
+    posts = []
+    for row in comments:
+        text = str(row.get("body") or "")
+        marker = CULPRIT_MARKER_RE.match(text)
+        if marker and fleet_trust.from_fleet(row):
+            writer = CULPRIT_WRITER_RE.search(text)
+            posts.append({
+                "id": int(row["id"]), "body": text,
+                "culprit": None if marker[1] == "none" else marker[1],
+                "writer": writer[1] if writer else None,
+            })
+    return sorted(posts, key=lambda post: (post["culprit"] is None, post["id"]))
 
 
-def put_culprit_section(number: int, existing: dict | None, body: str, git_root: Path) -> bool:
-    """Post the section, or edit it in place. False when it already reads so."""
-    if existing is None:
-        _comment(number, body, git_root)
+def _delete_comment(comment_id: int) -> None:
+    """Fails when the comment is already gone, so one of two hosts succeeds."""
+    _run(["api", "--method", "DELETE", f"repos/{ENGINE_REPO}/issues/comments/{comment_id}"])
+
+
+def standing_culprit_post(comments: list[dict], writer: str) -> dict | None:
+    """The one section to keep, or None. Deletes the others `writer` may: its
+    own, and any that names no culprit. A writer only edits the section that
+    stands, so one deleted here is not about to name a culprit."""
+    posts = _culprit_posts(comments)
+    if not posts:
+        return None
+    standing, *others = posts
+    for post in others:
+        if post["writer"] == writer or not post["culprit"]:
+            _delete_comment(post["id"])
+    return standing
+
+
+def put_culprit_section(number: int, body: str, git_root: Path, writer: str) -> bool:
+    """Publish the section, as `writer`. False when nothing is to be written.
+
+    GitHub has no conditional edit, so only its writer edits a section. Another
+    host replaces it, and only to name a culprit where it names none: it deletes
+    the comment and posts its own. The thread is read here, because a search can
+    take minutes, and again after a post, because two hosts can post at once."""
+    body = f"{body.rstrip()}\n\n<!-- fleet-master-red writer={writer} -->\n"
+    standing = standing_culprit_post(_comments(number), writer)
+    if standing and standing["writer"] == writer:
+        if _plain(standing["body"]) == _plain(body):
+            return False
+        _edit_post(standing, body, git_root)
         return True
-    if _plain(existing.get("body")) == _plain(body):
-        return False
-    _edit_post(existing, body, git_root)
+    if standing:
+        if standing["culprit"] or CULPRIT_MARKER_RE.match(body)[1] == "none":
+            return False
+        _public_text(body, git_root)
+        _delete_comment(standing["id"])
+    _comment(number, body, git_root)
+    standing_culprit_post(_comments(number), writer)
     return True
 
 
@@ -744,7 +786,7 @@ def upsert_tracker_result(
     state_dir = state_dir or _state_dir()
     with _TrackerLock(workflow, state_dir, lock_wait_seconds):
         return _upsert_tracker_unlocked(
-            workflow, run, details, conclusion, git_root, _writer_id(state_dir),
+            workflow, run, details, conclusion, git_root, writer_id(state_dir),
             logger=logger,
         )
 
@@ -864,7 +906,7 @@ def apply_host_reading(
     state_dir = state_dir or _state_dir()
     with _TrackerLock(workflow, state_dir, lock_wait_seconds):
         update = _upsert_host_unlocked(
-            workflow, reading, git_root, _writer_id(state_dir), logger=logger)
+            workflow, reading, git_root, writer_id(state_dir), logger=logger)
         path = alert_path(alerts_dir, workflow)
         if reading.get("verdict") == "red" and update.issue is not None:
             run = {

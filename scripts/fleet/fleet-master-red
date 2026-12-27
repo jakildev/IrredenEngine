@@ -237,6 +237,10 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     """Bring one incident's section up to date. Returns True on a write."""
     number, workflow = int(row["issue"]["number"]), row["workflow"]
     comments, events = master_ci.read_incident(row["issue"])
+    writer = master_ci.writer_id(paths.state)
+    existing = master_ci.standing_culprit_post(comments, writer)
+    if existing and existing["culprit"] and existing["writer"] != writer:
+        return False
     evidence = [event for event in events if event["conclusion"] == "red" and event["commit"]
                 and not event["repeat"]]
     if not evidence:
@@ -247,7 +251,6 @@ def update_incident(paths, row, gate, read_suites, now, clock):
         first_parent_merges(paths.engine_root, first["commit"]),
         lambda sha: recorded_reading(sha, workflow, set(suites), evidence, gate, paths.fleet),
     )
-    existing = master_ci.culprit_comment(comments)
     culprit, named_by = name_culprit(base, candidates, readings)
     if culprit is None:
         if base is None:
@@ -259,18 +262,17 @@ def update_incident(paths, row, gate, read_suites, now, clock):
         else:
             culprit, named_by, reason = isolate_by_suites(
                 paths, base, candidates, suites, read_suites, now, clock)
-        # Another host, or this one before it lost its state, may have named it.
-        if culprit is None and existing:
-            named = master_ci.CULPRIT_MARKER_RE.search(existing["body"]).group(1)
-            if named in {merge["sha"] for merge in candidates}:
-                return False
+        # This host may have named it from readings it no longer has.
+        if (culprit is None and existing
+                and existing["culprit"] in {merge["sha"] for merge in candidates}):
+            return False
     else:
         reason = None
     body = master_ci.culprit_section({
         "base": base, "candidates": candidates, "culprit": culprit,
         "evidence": named_by, "reason": reason,
     })
-    if not master_ci.put_culprit_section(number, existing, body, paths.engine_root):
+    if not master_ci.put_culprit_section(number, body, paths.engine_root, writer):
         return False
     log(f"#{number}: " + (f"culprit {culprit['sha'][:9]}" if culprit
                           else f"{len(candidates)} candidate(s), not isolated"))

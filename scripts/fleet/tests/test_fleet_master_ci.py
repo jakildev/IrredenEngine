@@ -536,9 +536,9 @@ class TrackerCase(unittest.TestCase):
             fake.issues[0], fake.comments[900]).startswith("red host "))
 
     def test_each_state_directory_writes_under_its_own_id(self):
-        first = tracker._writer_id(self.root)
-        self.assertEqual(tracker._writer_id(self.root), first)
-        self.assertNotEqual(tracker._writer_id(self.root / "other"), first)
+        first = tracker.writer_id(self.root)
+        self.assertEqual(tracker.writer_id(self.root), first)
+        self.assertNotEqual(tracker.writer_id(self.root / "other"), first)
 
     def test_a_green_after_the_repeated_red_is_recorded(self):
         fake = FakeGitHub()

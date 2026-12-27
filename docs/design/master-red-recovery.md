@@ -24,8 +24,12 @@ incident closes: the re-arm of an unchanged projection then runs the chain every
 30 minutes, which retries an unfinished search and picks up later readings.
 
 The lane's lock is a kernel lock on `automerge.lock`. A lane process started
-from an image without it holds the directory `automerge.lock.d` and can outlive a
-dispatcher reload, so a new holder stands down while that process lives.
+from an image without it uses the directory `automerge.lock.d` and can outlive a
+dispatcher reload. A holder therefore stands down while such a process lives, and
+occupies that name itself, with a symlink the other image can neither replace nor
+clear. A holder that was killed leaves the link; the next one clears it. Going back
+to an image without the kernel lock needs that link removed by hand. On Windows,
+where a symlink needs a privilege, only a directory that is already there is seen.
 
 **Candidates.** The first-parent merges after the newest green reading, up to
 the first red one. A reading is a hosted master run or a host reading of the
@@ -60,8 +64,20 @@ where it stopped and a finished one runs nothing again. Three searches in a row
 without a usable reading raise the `fleet-master-red-unread-*` alert, and the
 search then runs once an hour.
 
-A named culprit is not withdrawn while it is still a candidate. A host without
-the readings that named it leaves the comment alone.
+A named culprit is not withdrawn while it is still a candidate.
+
+**One publisher.** The lane's lock covers one host, and two hosts can search at
+once. A section is signed with its host's writer id, and only that host edits it.
+
+- Another host leaves a named culprit alone and does not search. Where none is
+  named it searches too, and when it finds the culprit it deletes the section and
+  posts its own. An edit of a deleted comment fails, so the replaced host cannot
+  write over the new section.
+- After a post the thread is read again. The section that names a culprit stands,
+  or else the oldest; a host deletes its own others and any that names none. An
+  overlap of two hosts so ends with one section.
+- A host that dies between those steps can leave no section, or a second one that
+  names a culprit. The next pass of any host, or of that one, repairs it.
 
 ## Evidence on the incident
 
