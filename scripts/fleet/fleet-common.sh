@@ -857,28 +857,74 @@ _fleet_path_identity() {
     printf '%s' "$p" | tr '[:upper:]' '[:lower:]'
 }
 
+# _fleet_split_windows_argv <command line> — decode it into the caller's array
+# `tokens` as the C runtime decodes it for a native process: a blank outside
+# quotes ends an argument; 2n backslashes before a quote are n backslashes and
+# the quote delimits; one more makes the quote text; any other backslash is
+# text. The program name comes first and has no escapes. Fails, with the
+# arguments before that point in `tokens`, at a quote left open and at a doubled
+# quote inside quotes, which C runtimes read in different ways.
+_fleet_split_windows_argv() {
+    local rest arg="" started=0 quoted=0 slashes
+    local program=$'^[ \t]*(([^ \t"]|"[^"]*")+)(.*)$' blanks=$'^[ \t]+'
+    local bare=$'^[^ \t"\\\\]+' inside='^[^"\\]+' escape='^(\\+)("?)'
+    tokens=()
+    [[ "$1" =~ $program ]] || return 1
+    tokens+=("${BASH_REMATCH[1]//\"/}")
+    rest=${BASH_REMATCH[3]}
+    while [[ -n "$rest" ]]; do
+        if (( ! quoted )) && [[ "$rest" =~ $blanks ]]; then
+            (( ! started )) || tokens+=("$arg")
+            arg="" started=0
+            rest=${rest:${#BASH_REMATCH[0]}}
+            continue
+        fi
+        started=1
+        if [[ "$rest" =~ $escape ]]; then
+            slashes=${BASH_REMATCH[1]}
+            rest=${rest:${#slashes}}
+            if [[ -n "${BASH_REMATCH[2]}" ]]; then
+                if (( ${#slashes} % 2 )); then
+                    arg+=${slashes:0:${#slashes} / 2}'"'
+                    rest=${rest:1}
+                    continue
+                fi
+                slashes=${slashes:0:${#slashes} / 2}
+            fi
+            arg+=$slashes
+        elif [[ "$rest" == '"'* ]]; then
+            (( ! quoted )) || [[ "$rest" != '""'* ]] || return 1
+            quoted=$((1 - quoted))
+            rest=${rest:1}
+        else
+            (( quoted )) && [[ "$rest" =~ $inside ]] || [[ "$rest" =~ $bare ]]
+            arg+=${BASH_REMATCH[0]}
+            rest=${rest:${#BASH_REMATCH[0]}}
+        fi
+    done
+    (( ! quoted )) || return 1
+    (( ! started )) || tokens+=("$arg")
+}
+
 # fleet_scout_daemon_script <command line> — print the script path when the
 # command line is a scout daemon's, `?` when it may be one but cannot be read
 # with certainty, else fail. The options before the script follow CPython's own
 # grammar: single letters that group, the last of which may take a value, and
 # -c, -m or a lone `-` in place of a script. An option outside that grammar, or
-# a quote left open, gives `?`, so a form nobody listed can neither select a
-# process to stop nor hide a scout. Keep the predicate in sync with
-# is_scout_daemon_argv in fleet-health; test_fleet_up_scout_reap.sh runs both
-# over one argv list and checks them against a real interpreter.
+# an argument that cannot be decoded, gives `?`, so a form nobody listed can
+# neither select a process to stop nor hide a scout. Keep both functions in sync
+# with split_windows_argv and is_scout_daemon_argv in fleet-health;
+# test_fleet_up_scout_reap.sh runs the pairs over one list and checks them
+# against a real interpreter.
 fleet_scout_daemon_script() {
-    local re='^[[:space:]]*(([^[:space:]"]|"[^"]*")+)(.*)$'
-    local flags='[bBdEiIOPqRsStuvx]*' rest interpreter script i=1
+    local flags='[bBdEiIOPqRsStuvx]*' unquoted=${1//\"/} name script decoded=1 i=1
     local -a tokens=()
-    [[ "$1" == *fleet-state-scout* ]] || return 1
-    rest=${1//\\\"/$'\001'}  # an escaped quote is text, not a delimiter
-    while [[ "$rest" =~ $re ]]; do
-        tokens+=("${BASH_REMATCH[1]//\"/}")
-        rest=${BASH_REMATCH[3]}
-    done
-    interpreter=${tokens[0]-}
-    interpreter=${interpreter//\\//}
-    [[ "${interpreter##*/}" == [Pp][Yy][Tt][Hh][Oo][Nn]* ]] || return 1
+    # Windows finds the script under any case of its name.
+    [[ "${unquoted,,}" == *fleet-state-scout* ]] || return 1
+    _fleet_split_windows_argv "$1" || decoded=0
+    name=${tokens[0]-}
+    name=${name##*[\\/]}
+    [[ "${name,,}" == python* ]] || return 1
     while [[ "${tokens[i]-}" == -?* ]]; do
         if [[ "${tokens[i]}" =~ ^-(${flags}[cmhV?]|-version$|-help) ]]; then
             return 1
@@ -894,18 +940,20 @@ fleet_scout_daemon_script() {
             return 0
         fi
     done
-    if (( i >= ${#tokens[@]} )) && [[ "$rest" == *[![:space:]]* ]]; then
+    if (( i >= ${#tokens[@]} && ! decoded )); then
         printf '?'
         return 0
     fi
     script=${tokens[i]-}
     script=${script//\\//}
-    [[ "${script##*/}" == fleet-state-scout ]] || return 1
+    name=${script##*/}
+    [[ "${name,,}" == fleet-state-scout ]] || return 1
     for (( i++; i < ${#tokens[@]}; i++ )); do
         case "${tokens[i]}" in
             --once|--print-surface|--exit-with-parent|-h|--help) return 1 ;;
         esac
     done
+    (( decoded )) || script='?'
     printf '%s' "$script"
 }
 

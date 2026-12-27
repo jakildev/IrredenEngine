@@ -217,7 +217,8 @@ assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "T11 the file still names the survi
 
 echo "T20: a scout started with options is replaced like any other"
 for row in "$LAUNCH_ROW --interval 5" "$LAUNCH_ROW --interval=5" \
-           "$PY -uX utf8 $LAUNCH_SCRIPT --interval 5" "$PY -W \"ignore:a b\" -- $LAUNCH_SCRIPT"; do
+           "$PY -uX utf8 $LAUNCH_SCRIPT --interval 5" "$PY -W \"ignore:a b\" -- $LAUNCH_SCRIPT" \
+           "$PY -X \"custom=C:/Cache Folder\\\\\" \"$LAUNCH_SCRIPT\""; do
     for named in 4242 ""; do
         case_name="T20 '${row//"$STUB_BIN"/...}', pid file '${named:-none}'"
         rm -f "$LAUNCH_PID_FILE"
@@ -231,6 +232,21 @@ for row in "$LAUNCH_ROW --interval 5" "$LAUNCH_ROW --interval=5" \
         assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 4242" "$case_name: the old one is stopped"
         assert_contains "$out" "launched fleet-state-scout" "$case_name: and then one starts"
     done
+done
+
+SPACED="$TMPROOT/my clone two"
+mkdir -p "$SPACED"
+cp "$STUB_BIN/fleet-state-scout" "$SPACED/fleet-state-scout"
+for named in 4242 ""; do
+    case_name="T20 a checkout with spaces in its path, pid file '${named:-none}'"
+    rm -f "$LAUNCH_PID_FILE"
+    [[ -z "$named" ]] || printf '%s\n' "$named" > "$LAUNCH_PID_FILE"
+    table "4242 $PY -X \"custom=C:/Cache Folder\\\\\" \"$(windows_path "$SPACED/fleet-state-scout")\""
+    out=$(STUB_BIN="$SPACED:$STUB_BIN" PS_IMMORTAL=4242 FLEET_SCOUT_STOP_POLLS=2 launch)
+    assert_absent "$out" "launched fleet-state-scout" "$case_name: none starts beside a survivor"
+    out=$(STUB_BIN="$SPACED:$STUB_BIN" launch)
+    assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 4242" "$case_name: the old one is stopped"
+    assert_contains "$out" "launched fleet-state-scout" "$case_name: and then one starts"
 done
 
 echo "T12: an unreadable process table is not an empty one"
@@ -278,6 +294,11 @@ python3 fleet-state-scout
 python.exe -uX utf8 C:/x/scripts/fleet/fleet-state-scout --interval 5
 python.exe --option-of-a-later-python 5 C:/x/fleet-state-scout
 python.exe -u "C:/x/fleet-state-scout
+python.exe -X "a=C:/b c\\" "C:/x y/fleet-state-scout"
+python.exe -X "a""b" C:/x/fleet-state-scout
+python.exe C:/x/fleet-state-scout --interval "5
+python.exe C:/x/fleet-state"-scout"
+python.exe C:/x/Fleet-State-Scout
 C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout
 /usr/bin/python3 /x/fleet-state-scout --print-surface
 /usr/bin/python3 /x/fleet-state-scout --once
@@ -288,6 +309,8 @@ C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout
 python.exe - C:/x/scripts/fleet/fleet-state-scout
 python.exe -uc "import x" C:/x/scripts/fleet/fleet-state-scout
 python.exe -m runner C:/x/scripts/fleet/fleet-state-scout
+python.exe -c "a""b" C:/x/scripts/fleet/fleet-state-scout
+python.exe C:/x/fleet-state-scout --print-surface "a""b"
 /usr/bin/python3 -u
 bash /x/scripts/fleet/fleet-state-scout
 /usr/bin/python3 /x/tests/test_fleet-state-scout_probe.py
@@ -306,12 +329,15 @@ bash_verdicts() {
 bash_says=$(bash_verdicts "$ARGVS" | sed -e '/^no$/!s/.*/1/' -e 's/^no$/0/' | tr -d '\n')
 {
     echo "import re, sys"
-    sed -n -e '/^_ARGV_[A-Z_]* = /p' -e '/^def is_scout_daemon_argv(/,/^$/p' "$SCRIPT_DIR/fleet-health"
+    sed -n -e '/^_ARGV_[A-Z_]* = /p' -e '/^def [a-z_]*_argv(/,/^$/p' "$SCRIPT_DIR/fleet-health"
+} > "$TMPROOT/health_argv.py"
+{
+    cat "$TMPROOT/health_argv.py"
     echo 'rows = open(sys.argv[1], encoding="utf-8").read().splitlines()'
     echo 'print("".join("1" if is_scout_daemon_argv(row) else "0" for row in rows))'
 } > "$TMPROOT/health_predicate.py"
 health_says=$(python3 "$TMPROOT/health_predicate.py" "$ARGVS" | tr -d '\r')
-assert_eq "$health_says" "1111111111100000000000000" "T14 fleet-health's verdicts are the expected ones"
+assert_eq "$health_says" "11111111111111110000000000000000" "T14 fleet-health's verdicts are the expected ones"
 assert_eq "$bash_says" "$health_says" "T14 fleet-common.sh gives the same verdicts"
 assert_eq "$(sed -n 's/^    parser\.add_argument("\(--[a-z-]*\)".*/\1/p' "$SCRIPT_DIR/fleet-state-scout" | tr -d '\r' | tr '\n' ' ')" \
     "--once --interval --print-surface --exit-with-parent " \
@@ -319,6 +345,43 @@ assert_eq "$(sed -n 's/^    parser\.add_argument("\(--[a-z-]*\)".*/\1/p' "$SCRIP
 mkdir -p "$TMPROOT/abbrev-home"
 HOME="$TMPROOT/abbrev-home" python3 "$SCRIPT_DIR/fleet-state-scout" --print-surf >/dev/null 2>&1
 assert_eq "$?" "2" "T14 the scout refuses an abbreviated option neither predicate would know"
+
+unreadable='python.exe C:/x/fleet-state-scout --interval "5'
+assert_eq "$(printf '%s\n' "$unreadable" > "$TMPROOT/unreadable"; bash_verdicts "$TMPROOT/unreadable")" "?" \
+    "T14 a line that cannot be decoded to its end selects no process to stop"
+
+echo "T22: both decoders undo the Windows quoting of every argument"
+# Every string of up to five characters over the ones the rules treat apart,
+# between two plain arguments, quoted as Windows quotes it.
+cat > "$TMPROOT/quoting.py" <<'QUOTING_PY'
+import itertools, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from health_argv import split_windows_argv
+
+bad = []
+with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as lines, \
+        open(sys.argv[3], "w", encoding="utf-8", newline="\n") as expected:
+    for size in range(6):
+        for text in map("".join, itertools.product('a \t\\"', repeat=size)):
+            argv = ["C:\\Program Files\\python.exe", "-X", text, "end"]
+            line = subprocess.list2cmdline(argv)
+            lines.write(line + "\n")
+            expected.write("".join(f"<{arg}>" for arg in argv) + "\n")
+            if split_windows_argv(line) != (argv, True):
+                bad.append(line)
+print(bad[:5])
+QUOTING_PY
+assert_eq "$(python3 "$TMPROOT/quoting.py" "$TMPROOT" "$TMPROOT/quoted" "$TMPROOT/quoted-argv" | tr -d '\r')" "[]" \
+    "T22 fleet-health decodes all of them"
+"$BASH" -c '
+    source "$1"
+    while IFS= read -r line; do
+        _fleet_split_windows_argv "$line" || printf "undecoded "
+        printf "<%s>" "${tokens[@]}"
+        echo
+    done < "$2"' _ "$COMMON_SH" "$TMPROOT/quoted" > "$TMPROOT/quoted-bash" 2>&1
+assert_eq "$(wc -l < "$TMPROOT/quoted" | tr -d ' ')" "3906" "T22 there are 3,906 of them"
+assert_eq "$(diff "$TMPROOT/quoted-argv" "$TMPROOT/quoted-bash" | head -5)" "" "T22 fleet-common.sh decodes all of them"
 
 echo "T21: both predicates agree with a real interpreter on what it runs"
 # Every option form below, alone and in pairs, is run for real with a stand-in
@@ -337,6 +400,7 @@ script = (root / "fleet-state-scout").as_posix()
 forms = [[f"-{c}"] for c in "bBdEiIOqRsSuvxVh?"] + [
     ["-OO"], ["-uB"], ["-X", "utf8"], ["-Xutf8"], ["-uX", "utf8"], ["-uXutf8"],
     ["-W", "ignore"], ["-Wignore"], ["-BW", 'ignore:a "b" c'], ["-W", "ignore:a b"],
+    ["-X", "a=C:/b c\\"], ["-X", "a=b\\"], ["-X", 'a=b c\\"'], ["-X", ""], ["-WC:/b c\\"],
     ["--check-hash-based-pycs", "never"], ["-"], ["--"], ["-c", "pass"], ["-cpass"],
     ["-uc", "pass"], ["-m", "platform"], ["-mplatform"], ["-Bm", "platform"],
     ["--version"], ["--help"], ["other.py"]]

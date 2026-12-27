@@ -238,12 +238,46 @@ def pid_alive(path):
     return pid, True
 
 
-_ARGV_TOKEN = re.compile(r'(?:[^\s"]|"[^"]*")+', re.ASCII)
+_ARGV_PROGRAM = re.compile(r'[ \t]*((?:[^ \t"]|"[^"]*")+)')
+_ARGV_PIECE = re.compile(r'(?P<blank>[ \t]+)|(?P<slashes>\\+)(?=(?P<quote>"?))|"|[^ \t"\\]+')
 _ARGV_FLAGS = "[bBdEiIOPqRsStuvx]*"
 _ARGV_NO_SCRIPT = re.compile(rf"-(?:{_ARGV_FLAGS}[cmhV?]|-version$|-help)")
 _ARGV_VALUE_NEXT = re.compile(rf"-(?:{_ARGV_FLAGS}[WX]|-check-hash-based-pycs)$")
 _ARGV_ALONE = re.compile(rf"-{_ARGV_FLAGS}(?:[WX].*)?$")
 _ARGV_NOT_A_POLLER = {"--once", "--print-surface", "--exit-with-parent", "-h", "--help"}
+
+
+def split_windows_argv(line):
+    """``(arguments, decoded)`` for a native process's command line. Keep in
+    sync with _fleet_split_windows_argv in fleet-common.sh, which documents the
+    rules and what leaves ``decoded`` false."""
+    program = _ARGV_PROGRAM.match(line)
+    if not program:
+        return [], False
+    argv, arg, quoted, at = [program[1].replace('"', "")], None, False, program.end()
+    while at < len(line):
+        piece = _ARGV_PIECE.match(line, at)
+        at = piece.end()
+        if piece["blank"] and not quoted:
+            argv += [] if arg is None else [arg]
+            arg = None
+            continue
+        arg = arg or ""
+        if piece["slashes"] and piece["quote"]:
+            count = len(piece["slashes"])
+            arg += "\\" * (count // 2)
+            if count % 2:
+                arg += '"'
+                at += 1
+        elif piece[0] == '"':
+            if quoted and line.startswith('"', at):
+                return argv, False
+            quoted = not quoted
+        else:
+            arg += piece[0]
+    if quoted:
+        return argv, False
+    return argv + ([] if arg is None else [arg]), True
 
 
 def is_scout_daemon_argv(line):
@@ -255,11 +289,10 @@ def is_scout_daemon_argv(line):
     build reports itself as `.../MacOS/Python`. A line that names the script but
     cannot be read with certainty counts too. Keep in sync with
     fleet_scout_daemon_script in fleet-common.sh, which documents the grammar."""
-    if "fleet-state-scout" not in line:
+    if "fleet-state-scout" not in line.replace('"', "").lower():
         return False
-    line = line.replace('\\"', "\x01")
-    found = list(_ARGV_TOKEN.finditer(line))
-    interpreter, *rest = [m.group().replace('"', "") for m in found] or [""]
+    argv, decoded = split_windows_argv(line)
+    interpreter, *rest = argv or [""]
     if not re.split(r"[\\/]", interpreter)[-1].lower().startswith("python"):
         return False
     while rest and rest[0].startswith("-") and rest[0] != "-":
@@ -275,8 +308,8 @@ def is_scout_daemon_argv(line):
         else:
             return True
     if not rest:
-        return bool(line[found[-1].end():].strip())
-    script, *options = [re.split(r"[\\/]", rest[0])[-1], *rest[1:]]
+        return not decoded
+    script, *options = [re.split(r"[\\/]", rest[0])[-1].lower(), *rest[1:]]
     return script == "fleet-state-scout" and _ARGV_NOT_A_POLLER.isdisjoint(options)
 
 
