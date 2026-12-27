@@ -237,7 +237,8 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     """Bring one incident's section up to date. Returns True on a write."""
     number, workflow = int(row["issue"]["number"]), row["workflow"]
     comments, events = master_ci.read_incident(row["issue"])
-    evidence = [event for event in events if event["conclusion"] == "red" and event["commit"]]
+    evidence = [event for event in events if event["conclusion"] == "red" and event["commit"]
+                and not event["repeat"]]
     if not evidence:
         raise Unread("the incident names no red commit")
     first = evidence[0]

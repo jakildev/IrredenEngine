@@ -19,6 +19,8 @@ This harness locks in the behavior:
   - Where the auto-merge lane takes every approved PR of a repo, a PR it
     can merge is merger work: its appearance and its merge both flip the
     hash, and the lane's own account and label rules decide the row.
+  - An open master-red incident is a row with no PR at all: the chain names
+    its culprit.
   - Skip-labels (wip, blocker, etc.) drop a PR from the projection
     entirely so the merger isn't woken to find nothing to do.
   - A pending cross-host smoke label never hides a conflict: the human
@@ -314,6 +316,37 @@ class MergeReadyChurnDoesNotArm(unittest.TestCase):
         out = slice_merger(_state([_pr(101, labels=["fleet:approved"])]))
         self.assertEqual([pr["number"] for pr in out["prs"]], [101])
         self.assertEqual(out["merger_candidates"], [])
+
+
+class MasterRedIncidentWake(unittest.TestCase):
+    """An open incident wakes tier-0 with no PR to act on: the culprit search
+    runs in the merger's background chain and nowhere else."""
+
+    ROW = {"repo": "engine", "issue": 900, "signal": "master-red"}
+
+    def state(self, incidents=(), **sections):
+        state = _state([])
+        state["master_red_incidents"] = list(incidents)
+        state["repos"]["engine"]["tasks"] = {
+            name: [{"issue": f"#{number}", "master_red": red} for number, red in rows]
+            for name, rows in sections.items()}
+        return state
+
+    def test_either_record_of_the_incident_is_the_same_row(self):
+        for state in (self.state([900]), self.state(open=[(900, True)]),
+                      self.state(in_progress=[(900, True)]),
+                      self.state([900], open=[(900, True)])):
+            self.assertEqual(project_merger(state), [self.ROW])
+
+    def test_any_other_task_is_not_a_row(self):
+        self.assertEqual(project_merger(self.state(open=[(901, False)])), [])
+
+    def test_it_stands_beside_the_pr_rows(self):
+        state = self.state([900])
+        state["repos"]["engine"]["prs"] = [
+            _pr(101, labels=["fleet:approved"], mergeable="CONFLICTING")]
+        self.assertEqual({row["signal"] for row in project_merger(state)},
+                         {"master-red", "needs-resolve"})
 
 
 LANE = {"engine": {"authors": ["owner"], "smoke_waits": False}}

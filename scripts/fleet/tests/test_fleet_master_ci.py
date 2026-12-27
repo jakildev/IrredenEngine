@@ -60,9 +60,13 @@ class FakeGitHub:
         self.fail_lookup = False
         self.compare_status = None
         self.history = ""
+        self.before_write = None
         self.list_barrier = None
 
     def __call__(self, args, **_kwargs):
+        if self.before_write and (args[:2] == ["issue", "comment"] or "PATCH" in args):
+            other_writer, self.before_write = self.before_write, None
+            other_writer()
         self.calls.append(list(args))
         if args[:3] == ["api", "--paginate", "--slurp"]:
             endpoint = args[3]
@@ -472,6 +476,69 @@ class TrackerCase(unittest.TestCase):
             later = self.upsert(fake, dict(RUN, databaseId=702, headSha="c" * 40), "green")
         self.assertTrue(later.applied)
         self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
+
+    def other_host(self, fake, reading):
+        """The same incident, written from a host with its own state directory."""
+        root = self.root / "other"
+        with patch.object(tracker.fleet_github, "run", fake):
+            return tracker.apply_host_reading(
+                "fleet-tests.yml", reading, ROOT.parent, root / "alerts", state_dir=root)
+
+    def test_two_hosts_repeating_at_once_keep_both_reds(self):
+        """The scout has read the incident for its repeat on B when the merge
+        host delivers its own on the newer C. A green on B then clears nothing."""
+        suites = ("test_one.py", "test_two.sh")
+        for other_has_a_post in (False, True):
+            with self.subTest(other_has_a_post=other_has_a_post):
+                fake = FakeGitHub()
+                fake.history = "abcd"
+                self.call(fake)
+                if other_has_a_post:
+                    self.other_host(fake, self.host_reading("a" * 40, *suites))
+                delivered = []
+                fake.before_write = lambda: delivered.append(
+                    self.other_host(fake, self.host_reading("c" * 40, *suites)))
+                self.assertFalse(
+                    self.upsert(fake, dict(RUN, databaseId=701, headSha="b" * 40), "red").stale)
+                self.assertEqual([row.issue for row in delivered], [900])
+                rows = tracker._event_rows(fake.issues[0], fake.comments[900])
+                self.assertLessEqual({("run", "b" * 40), ("host", "c" * 40)},
+                                     {(row["source"], row["commit"]) for row in rows})
+                late = self.upsert(fake, dict(RUN, databaseId=702, headSha="b" * 40), "green")
+                self.assertEqual((late.applied, late.stale), (False, True))
+                self.assertEqual([kind for kind, _body, _args in fake.sent],
+                                 ["create", "comment"])
+                after = self.upsert(fake, dict(RUN, databaseId=703, headSha="d" * 40), "green")
+                self.assertTrue(after.applied)
+
+    def test_a_late_host_green_is_held_to_every_hosts_repeats(self):
+        """The last repeat in the thread is on B; another host's is on C."""
+        suites = ("test_one.py", "test_two.sh")
+        fake = FakeGitHub()
+        fake.history = "abcd"
+        self.call(fake)
+        self.call_host(fake, self.host_reading("c" * 40, *suites))
+        self.other_host(fake, self.host_reading("b" * 40, *suites))
+        green = {"verdict": "green", "failed_suites": [], "suites": list(suites)}
+        self.assertTrue(self.other_host(fake, dict(green, commit="b" * 40)).stale)
+        self.assertFalse(self.other_host(fake, dict(green, commit="d" * 40)).stale)
+
+    def test_a_repeat_that_a_green_overtakes_is_told_as_news(self):
+        fake = FakeGitHub()
+        fake.history = "abc"
+        self.call(fake)
+        fake.before_write = lambda: self.upsert(
+            fake, dict(RUN, databaseId=701, headSha="b" * 40), "green")
+        late = self.other_host(
+            fake, self.host_reading("c" * 40, "test_one.py", "test_two.sh"))
+        self.assertTrue(late.applied)
+        self.assertTrue(tracker.describe_latest_event(
+            fake.issues[0], fake.comments[900]).startswith("red host "))
+
+    def test_each_state_directory_writes_under_its_own_id(self):
+        first = tracker._writer_id(self.root)
+        self.assertEqual(tracker._writer_id(self.root), first)
+        self.assertNotEqual(tracker._writer_id(self.root / "other"), first)
 
     def test_a_green_after_the_repeated_red_is_recorded(self):
         fake = FakeGitHub()

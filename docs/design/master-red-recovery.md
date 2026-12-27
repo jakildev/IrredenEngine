@@ -17,6 +17,16 @@ after `fleet-automerge` in the merger tick's background chain. Both use the
 lane's reading clone, so both take the lane's lock, and whichever finds it held
 stands down.
 
+An open incident is a row of the scout's merger projection, so it wakes that
+chain on a fleet with no pull request to act on. The row comes from the host's
+master-CI alert, or from the queue on a host without one. It stays until the
+incident closes: the re-arm of an unchanged projection then runs the chain every
+30 minutes, which retries an unfinished search and picks up later readings.
+
+The lane's lock is a kernel lock on `automerge.lock`. A lane process started
+from an image without it holds the directory `automerge.lock.d` and can outlive a
+dispatcher reload, so a new holder stands down while that process lives.
+
 **Candidates.** The first-parent merges after the newest green reading, up to
 the first red one. A reading is a hosted master run or a host reading of the
 merge.
@@ -62,12 +72,21 @@ repeated reading still counts as delivered to the incident and still refreshes
 the alert. A host reading is compared over the suites it read: a known failure
 outside its tier is neither repeated nor withdrawn by it.
 
-A repeat is recorded without a comment: its marker, with its commit, is added to
-the post that holds the newest evidence, which can be the incident body. The
-order of evidence therefore follows the newest red commit, not the newest
-commented one, and a late green on an earlier commit clears nothing. The record
-is on GitHub, not in a host's state, so every host reads it and a run stays
-known after its incident closes.
+A repeat is recorded without a comment of its own: its marker, with its commit
+and suites, is added to a post, which can be the incident body. The record is on
+GitHub, not in a host's state, so every host reads it and a run stays known after
+its incident closes.
+
+- **A post has one writer.** GitHub replaces a body whole and has no conditional
+  edit, and a tracker lock covers one host. Each host therefore signs its red
+  posts with a random id kept beside its tracker locks and adds markers only to
+  its own. A host with no post on the incident makes one for its first repeat, so
+  an incident gets at most one such comment per host.
+- **A repeat has no place in the order.** It can sit in an older post than the
+  newest evidence. A green is held against the newest evidence and against each
+  writer's last repeats, so a late green on an earlier commit clears nothing.
+- **A green can be told while a repeat is being recorded.** The writer reads the
+  incident again after the edit, and comments the red if a green is now newest.
 
 A host stores a red reading before it delivers it. Until the delivery, a hosted
 green on the same commit changes nothing on that host.

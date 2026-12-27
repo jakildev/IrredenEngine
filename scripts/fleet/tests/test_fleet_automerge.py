@@ -2714,7 +2714,7 @@ class MasterReadingHold(AutomergeCase):
         def trackers(_workflow):
             return []
 
-        def create(_workflow, _reading, _git_root):
+        def create(_workflow, _reading, _git_root, _writer):
             created.append(900)
             state = self.state()
             state["master_red"] = [900]

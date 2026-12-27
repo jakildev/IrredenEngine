@@ -1,8 +1,10 @@
 """Hermetic cases for the lock on the merge lane's reading clone."""
 
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -82,6 +84,42 @@ class LaneLockCase(unittest.TestCase):
         self.addCleanup(child.communicate)
         with LaneLock(self.path) as lock:
             self.assertTrue(lock.held)
+
+
+class DirectoryHolder(unittest.TestCase):
+    """A lane process from an image without the kernel lock holds `<path>.d`."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "state" / "automerge.lock"
+        self.folder = self.path.with_name("automerge.lock.d")
+        self.folder.mkdir(parents=True)
+
+    def held(self):
+        with LaneLock(self.path) as lock:
+            return lock.held
+
+    @unittest.skipIf(os.name == "nt", "the pid is not probed on Windows")
+    def test_a_live_directory_holder_keeps_the_lane_until_it_exits(self):
+        holder = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                                  stdin=subprocess.PIPE)
+        self.addCleanup(holder.communicate)
+        (self.folder / "pid").write_text(f"{holder.pid}\n")
+        for _attempt in range(2):
+            self.assertFalse(self.held())
+        self.assertTrue((self.folder / "pid").is_file())
+        holder.kill()
+        holder.wait(timeout=30)
+        self.assertTrue(self.held())
+        self.assertFalse(self.folder.exists())
+
+    @unittest.skipIf(os.name == "nt", "the directory's age decides on Windows")
+    def test_a_directory_with_no_pid_yet_is_held_only_while_it_is_new(self):
+        self.assertFalse(self.held())
+        old = time.time() - fleet_lane_lock.DIRECTORY_SETTLE_SECONDS - 5
+        os.utime(self.folder, (old, old))
+        self.assertTrue(self.held())
 
 
 if __name__ == "__main__":
