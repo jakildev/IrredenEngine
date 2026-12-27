@@ -169,8 +169,11 @@ are red, compare the failed suites, never the workflow names: each run's
 - A run with no annotation is unread, not inherited: read both run logs, or
   say in the verdict that the red is unread.
 
-A check with no completed run on the head is unread, not green — say so. The
-exception is a long workflow (`Engine Tests`, `Perf Gate`, `Render Harness
+A check with no completed run on the head is unread, not green — say so. A
+queued or running check is never a finding and never `fleet:needs-fix`: the
+merge lane waits for checks, and needs-fix takes a demonstrated failure that a
+commit can fix.
+The exception is a long workflow (`Engine Tests`, `Perf Gate`, `Render Harness
 Tests`) on a stacked PR: it builds nothing there (no run, or in a native stack
 a run that concluded `skipped`) and builds when the PR is replayed onto
 `<default-branch>`. Say the build is **deferred**, neither unread nor passed;
@@ -254,6 +257,8 @@ merging is the human's call.
 
 <!-- fleet-review dispatch=<FLEET_DISPATCH_ID> agent=<worktree-basename> -->
 🤖 Reviewed by Claude <model> (review-pr skill)
+
+<first pass only: the closing line from § "Escalation footer">
 ```
 
 The author test plan names only suites implicated by the diff. A requested
@@ -317,14 +322,13 @@ flagged: verify the previously-flagged items against the new commits
 
 ## Escalation footer
 
-Every review body ends with one line:
+A first-pass (sonnet-reviewer) body ends with one line, on every verdict
+(the engine's REVIEWER-PROTOCOL.md § "Review class"):
 
-- Sonnet, approve → `Escalation: none. Safe for merge.`
-- Sonnet at sonnet class, approve-with-Opus-recheck → `Escalation: please
-  Opus-recheck before merge (touches: <module(s)>).` A first pass at opus
-  or fable class (`FLEET_ROLE_MODEL`) never writes this line: it is the
-  final pass and stamps its own verdict (the engine's REVIEWER-PROTOCOL.md
-  § "Review class").
-- Sonnet, needs-fix → `Escalation: author-agent to address, then
-  re-request review.`
-- Opus → no escalation line; the Opus verdict stands.
+- At `sonnet` class (`FLEET_ROLE_MODEL`): `Opus recheck not required.` or
+  `Opus recheck required: <reason>`. The second starts its own line, where
+  verdict replay reads it.
+- At `opus` or `fable` class: `Opus recheck not required (reviewed at opus
+  class).` The pass is final and stamps its own verdict.
+
+The opus-reviewer writes no such line; its verdict stands.

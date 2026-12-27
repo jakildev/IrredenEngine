@@ -139,6 +139,8 @@ gates; each form below prompts or misbehaves under unattended operation.
 - **`fleet-scratch dir|rm|reap`**, not `rm -rf` / `kill`, for the pane's scratch dir,
   deleting its own scratch, build or ignored files, and stopping its own orphan pid.
 - **`--repo owner/name`** on any `gh` call against a repo other than cwd's.
+- **One name per `printenv` call.** On macOS `printenv A B` prints only `A`,
+  so a set `B` reads as unset.
 - **`--body-file` (never inline `--body "…"`) for any PR/issue text with
   backticks or `$`** — the shell executes the backticks. Write the body to a
   worktree-local path (`.review-body.md`, `.merger-body.md`) with the Write
