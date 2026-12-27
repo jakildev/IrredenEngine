@@ -13,9 +13,8 @@
     "default_view": [
       {
         "metric": "clip",
-        "roi": [640, 360, 1280, 720],
-        "roi_at": [2560, 1440],
-        "min_occupancy": 0.05
+        "min_occupancy": 0.05,
+        "max_edge_touch_frac": 0.0
       }
     ]
   },

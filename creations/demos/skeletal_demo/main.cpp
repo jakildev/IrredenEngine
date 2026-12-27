@@ -79,7 +79,7 @@ struct C_SkeletalDemoSway {
     vec4 rest_;
 };
 
-constexpr IRVideo::AutoScreenshotShot kDefaultView{2.0f, vec2(0, 0), 0.0f, "default_view"};
+constexpr IRVideo::AutoScreenshotShot kDefaultView{2.0f, vec2(0.0f, -73.0f), 0.0f, "default_view"};
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "zoom1"},
     {2.0f, vec2(0, 0), 0.0f, "zoom2"},
@@ -373,7 +373,7 @@ static void createLamp(vec3 worldPos) {
         if (i == 1 || i == 2) {
             IREntity::setComponent(
                 joint,
-                C_SkeletalDemoSway{vec3(0.0f, 0.0f, 1.0f), 0.25f, 0.6f * i, rot}
+                C_SkeletalDemoSway{vec3(1.0f, 0.0f, 0.0f), 0.25f, 0.6f * i, rot}
             );
         }
         if (i == 0) {
