@@ -623,8 +623,7 @@ void logZoomCalibrationState(int shotIndex) {
     const double texelPx = 2.0 * static_cast<double>(zoom.x) / density;
     const double rasterTexels =
         static_cast<double>(IRMath::floor(cameraIso.x * static_cast<float>(density)));
-    // The canvas store's iso frame sits one texel up-left of the raw canvas
-    // index (the same `+ (1, 1)` as `IRRender::mouseCanvasTexelWorld()`).
+    // The canvas store's iso frame sits one texel up-left of the raw canvas index.
     const double originTexel = static_cast<double>(IRMath::trixelOriginOffsetZ1(backing).x) + 1.0;
     const auto edgeFramebufferPx = [&](float edgeIsoX) {
         const double texel = originTexel + rasterTexels + static_cast<double>(edgeIsoX) * density;
