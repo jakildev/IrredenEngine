@@ -441,9 +441,17 @@ run_standin() {
     [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null && STANDIN_PARKER_GONE=1
     kill -KILL -- "-$group" 2>/dev/null
     wait "$group" 2>/dev/null
-    STANDIN_GROUP_LEFT=0
-    ! kill -0 -- "-$group" 2>/dev/null || STANDIN_GROUP_LEFT=1
+    # A killed member takes a moment to end.
+    local tries=0
+    while (( $(standin_group_running "$group") > 0 && tries++ < 100 )); do sleep 0.1; done
+    STANDIN_GROUP_LEFT=$(standin_group_running "$group")
     return "$rc"
+}
+# standin_group_running <group> — how many processes of the group still run. One
+# that has ended and waits to be collected is not running: its new parent
+# collects it in its own time, or never does in a container.
+standin_group_running() {
+    ps -eo pgid=,stat= 2>/dev/null | awk -v group="$1" '$1 == group && $2 !~ /^Z/ { n++ } END { print n + 0 }'
 }
 # True when the parker had ended by the time the wrapper returned or was stopped.
 standin_parker_gone() { (( STANDIN_PARKER_GONE )); }
@@ -533,12 +541,12 @@ kill() {
     builtin kill "$@"
 }
 blocked_started=$SECONDS
-STANDIN_BOUND_SECS=8 run_standin blocked STUB_PARKER_ENDS=1 STUB_CLAUDE_STAYS=60
+STANDIN_BOUND_SECS=12 run_standin blocked STUB_PARKER_ENDS=1 STUB_CLAUDE_STAYS=60
 blocked_rc=$?
 unset -f kill
 assert_eq "$blocked_rc" "124" "the run returns 124"
-(( SECONDS - blocked_started <= 20 )) && ok "it returns at its bound" \
-  || bad "the run took $(( SECONDS - blocked_started )) s against a bound of 8"
+(( SECONDS - blocked_started <= 30 )) && ok "it returns at its bound" \
+  || bad "the run took $(( SECONDS - blocked_started )) s against a bound of 12"
 standin_parker_gone && ok "the parker had ended while the wrapper stayed blocked" \
   || bad "the parker was still there at the bound"
 stale_parker=$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)
