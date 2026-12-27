@@ -1052,8 +1052,9 @@ _fleet_drop_pid_file() {
 # or one whose command line cannot be read with certainty. A process is a pid and
 # a creation time, and what one poll learned about it holds for the later ones, so
 # a scout whose command line Windows stops giving is still that scout. A Python
-# process that never gave one counts as a scout only when the pid file names it:
-# any host may run others, and they must not stop every launch.
+# process that never gave one, whatever held its pid before, counts as a scout
+# only when the pid file names it: any host may run others, and they must not
+# stop every launch.
 # The first <grace-polls> polls (a second apart, default 0) only watch, for a
 # caller that has already asked the scout to exit; the next
 # FLEET_SCOUT_STOP_POLLS (default 10) stop what remains. Every poll reads the
@@ -1066,7 +1067,7 @@ _fleet_drop_pid_file() {
 fleet_stop_windows_scouts() {
     local caller="$1" pid_file="$2" script="$3" grace="${4:-0}"
     local limit=$((grace + ${FLEET_SCOUT_STOP_POLLS:-10})) poll=0 announced=" "
-    local want processes pid born cmdline found kind file_pid file_pid_alive survivor i
+    local want processes pid born known was cmdline found kind file_pid file_pid_alive survivor i
     local unpublished="$pid_file.drop.$$"
     local -a pids births unplaced
     local -A seen=()  # pid -> `<creation time> ours|unplaced|other`
@@ -1085,6 +1086,16 @@ fleet_stop_windows_scouts() {
         while read -r pid born cmdline; do
             [[ "$pid" =~ ^[0-9]+$ && "$born" =~ ^[0-9]+$ ]] || continue
             [[ "$pid" != "$file_pid" ]] || file_pid_alive=1
+            # Another creation time is another process, so nothing learned about
+            # the pid holds for it. 0 means Windows gave none: that neither
+            # clears a possible scout nor vouches for anything else.
+            known=${seen[$pid]-}
+            was=${known% *}
+            if [[ "$known" == *" other" ]]; then
+                (( born != 0 && born == was )) || known=""
+            elif (( born != was && born != 0 && was != 0 )); then
+                known=""
+            fi
             if [[ -n "$cmdline" && "$cmdline" != "?" ]]; then
                 kind=other
                 if found=$(fleet_scout_daemon_script "$cmdline"); then
@@ -1097,11 +1108,9 @@ fleet_stop_windows_scouts() {
                         kind=ours
                     fi
                 fi
-            elif [[ -n "${seen[$pid]-}" ]]; then
-                # No creation time (0) does not show that the process is another.
-                [[ "$born" != 0 ]] || born=${seen[$pid]% *}
-                [[ "${seen[$pid]% *}" == "$born" ]] || continue  # a recycled pid
-                kind=${seen[$pid]#* }
+            elif [[ -n "$known" ]]; then
+                born=$was
+                kind=${known#* }
             elif [[ "$cmdline" == "?" && "$pid" == "$file_pid" ]]; then
                 kind=unplaced
             else

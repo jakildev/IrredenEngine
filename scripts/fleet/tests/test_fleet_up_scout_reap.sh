@@ -242,7 +242,11 @@ for as in null empty bare; do
         table "4242 $LAUNCH_ROW"
         out=$(PS_UNREADABLE="4242 2 $as" PS_RECYCLE="4242 $STRANGER" launch)
         assert_eq "$(stops)" "0" "$case_name: a process that took its pid is not stopped"
-        assert_contains "$out" "launched fleet-state-scout" "$case_name: and does not hold up the launch"
+        if [[ "$as$named" == null4242 ]]; then
+            assert_absent "$out" "launched fleet-state-scout" "$case_name: and holds up the launch, as it may be a scout"
+        else
+            assert_contains "$out" "launched fleet-state-scout" "$case_name: and does not hold up the launch"
+        fi
     done
     table "4242 $LAUNCH_ROW" "11 $RELATIVE"
     name_scout ""
@@ -258,11 +262,117 @@ assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "T23 and keeps its pid file"
 name_scout ""
 out=$(PS_UNREADABLE="4242 1 null" launch)
 assert_contains "$out" "launched fleet-state-scout" "T23 and does not when no pid file names it"
+for named in 4242 ""; do
+    name_scout "$named"
+    table "4242 $STRANGER" "4141 $LAUNCH_ROW"
+    out=$(PS_RECYCLE="4242 $LAUNCH_ROW" PS_UNREADABLE="4242 2 null" launch)
+    assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 4141" \
+        "T23 a hidden process under a stranger's old pid is not stopped, pid file '${named:-none}'"
+    if [[ -n "$named" ]]; then
+        assert_absent "$out" "launched fleet-state-scout" "T23 and holds up the launch when the pid file names it"
+        assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "T23 and keeps its pid file"
+    else
+        assert_contains "$out" "launched fleet-state-scout" "T23 and does not when no pid file names it"
+    fi
+done
 name_scout 22
 table "4242 $LAUNCH_ROW" "22 $PY C:/other/scripts/fleet/fleet-state-scout"
 out=$(PS_UNREADABLE="22 2 null" launch)
 assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 4242" "T23 another checkout's scout stays another checkout's"
 assert_contains "$out" "launched fleet-state-scout" "T23 and does not hold up the launch"
+
+echo "T24: every history of one pid over two polls"
+# 4141 is this checkout's scout and goes after the first poll, which brings the
+# second. 4242 is any process at the first and any process, the same or another,
+# at the second; nothing can stop it. The functions that ask Windows are replaced
+# in place, so the table and the kills are exact. A process is
+# `<kind> <shown|hidden> <creation time>`, hidden when Windows gives no command
+# line and 0 when it gives no creation time.
+histories=()
+cat > "$TMPROOT/histories.sh" <<'HISTORIES'
+set -uo pipefail
+source "$1"
+pid_file="$2" ours="$3" py="$4" part="$5"
+row() {  # <kind> <shown|hidden> <creation time>
+    local line='?'
+    case "$1 $2" in
+        absent*) return 0 ;;
+        native*) line="" ;;
+        "ours shown") line="$py $ours" ;;
+        "relative shown") line="$py scripts/fleet/fleet-state-scout" ;;
+        "foreign shown") line="$py C:/other/scripts/fleet/fleet-state-scout" ;;
+    esac
+    printf '4242 %s %s\n' "$3" "$line"
+}
+_fleet_windows_processes() {
+    if (( polls == 0 )); then
+        printf '4141 41 %s\n' "$py $ours"
+        row $first
+    else
+        row $second
+    fi
+}
+_fleet_stop_windows_process() { [[ "$1" != 4242 ]] || kills+=" $2"; }
+_fleet_publish_pid_file() { mv -f "$1" "$2"; }
+sleep() { polls=$((polls + 1)); }  # between two polls
+# check <same|new> — runs the stop on $first then $second. `same` says that both
+# are one process.
+check() {
+    local named rc hold born kills polls kind shown since kind1 shown1 since1
+    read -r kind1 shown1 since1 <<<"$first"
+    read -r kind shown since <<<"$second"
+    for named in 4242 4141; do
+        printf '%s\n' "$named" > "$pid_file"
+        kills="" polls=0 rc=0
+        FLEET_SCOUT_STOP_POLLS=2 fleet_stop_windows_scouts t "$pid_file" "$ours" >/dev/null 2>&1 || rc=$?
+        hold=0
+        case "$kind" in
+            ours|relative)
+                [[ "$shown" == hidden && "$1$shown1" != sameshown && "$named" != 4242 ]] || hold=1 ;;
+            foreign)
+                [[ "$shown" == shown || "$1$shown1" == sameshown || "$named" != 4242 ]] || hold=1 ;;
+        esac
+        # Without a creation time the two may be one process, so either is right
+        # where the truth is that no scout of this checkout is left.
+        if (( hold == 0 && rc == 1 )) && [[ "$since" == 0 || "$since1" == 0 ]]; then hold=1; fi
+        [[ "$rc" == "$hold" ]] || echo "rc=$rc want=$hold: $1 [$first] [$second] file=$named"
+        for born in $kills; do
+            case "$born/$kind1/$kind" in
+                0/*|1/ours/*|2/*/ours) ;;
+                *) echo "stopped $born: $1 [$first] [$second] file=$named" ;;
+            esac
+        done
+        runs=$((runs + 1))
+    done
+}
+runs=0 at=0
+processes=("absent hidden 0" "native hidden 1")
+for kind in ours relative foreign; do processes+=("$kind shown 1" "$kind hidden 1"); done
+for one in "${processes[@]}"; do
+    (( at++ % 4 == part )) || continue
+    for since1 in 1 0; do
+        first="${one% *} $since1"
+        for two in "${processes[@]}"; do
+            for since2 in 2 0; do
+                second="${two% *} $since2"
+                check new
+                [[ "${one%% *}" == "${two%% *}" && "$one" != absent* ]] || continue
+                (( since2 == 0 )) || second="${two% *} 1"
+                check same
+            done
+        done
+    done
+done
+echo "runs=$runs"
+HISTORIES
+for part in 0 1 2 3; do
+    PATH="$STUB_BIN:$PATH" FLEET_SCOUT_REAP_OSTYPE=msys \
+        "$BASH" "$TMPROOT/histories.sh" "$COMMON_SH" "$TMPROOT/history.$part" "$OURS" "$PY" "$part" \
+        > "$TMPROOT/history.$part.out" 2>&1 &
+    histories[part]=$!
+done
+wait "${histories[@]}"
+assert_eq "$(cat "$TMPROOT"/history.?.out)" $'runs=144\nruns=152\nruns=160\nruns=160' "T24 a possible scout always holds up the launch, and nothing else is stopped"
 
 echo "T20: a scout started with options is replaced like any other"
 for row in "$LAUNCH_ROW --interval 5" "$LAUNCH_ROW --interval=5" \
