@@ -313,8 +313,14 @@ they added. One made under an older number puts the old hooks back until the nex
 refresh, which then merges its changes. Where a file cannot show whether its
 editor removed an entry or never saw it, the entry stays, and where it cannot show
 whether an entry was put back or was never seen to go, it comes back. Such a
-removal has to be made once more, in the refreshed file. A save without a number
-removes nothing; one that is just `{}` clears a person's entries.
+removal has to be made once more, in the refreshed file, and so has changing a
+value back. A save without a number removes nothing; one that is just `{}` clears a
+person's entries.
+
+Where a save replaces an `env` value that another save had set, the later one
+stands, and both are kept in `.settings.local.json.conflict-<digest>` beside the
+live file. The dispatcher logs one `worktree settings conflict:` line that names it.
+Put the right value into the live file, then delete that one.
 
 A run that was interrupted, or that found either file open in another process, is
 continued on the next tick from the record and the displaced file, so delete

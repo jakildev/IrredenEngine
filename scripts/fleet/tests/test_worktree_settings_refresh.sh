@@ -331,9 +331,12 @@ def put(text):
 def get():
     with open(path, encoding="utf-8") as f:
         return f.read()
+def conflicts():
+    return sorted(name for name in os.listdir(folder) if ".conflict-" in name)
 def files():
-    # Without the record, unless it names an exchange that is not over.
-    names = os.listdir(folder)
+    # Without the record, unless it names an exchange that is not over, and without
+    # kept conflicts, each of which has its line on stderr.
+    names = [name for name in os.listdir(folder) if name not in conflicts()]
     record = ".settings.local.json.refresh"
     if record in names:
         with open(os.path.join(folder, record), encoding="utf-8") as f:
@@ -386,6 +389,7 @@ g.refresh(path, *rest)
 print(json.loads(get())["env"].get("LATE"))
 ')" "kept" "T8d: so does a file that did not exist at the read"
 assert_eq "$(generator_case '
+sys.stderr = open(os.devnull, "w")
 real, renders = g.render, []
 def always_saving(*args):
     renders.append(1)
@@ -399,10 +403,10 @@ except OSError:
     print(len(renders) == g.MERGE_ATTEMPTS)
 g.render = real
 g.refresh(path, *rest)
-print(json.loads(get())["env"]["SAVE"] == str(len(renders)), files())
+print(json.loads(get())["env"]["SAVE"] == str(len(renders)), files(), len(conflicts()) == len(renders) - 1)
 ')" "True
-True ['settings.local.json']" \
-    "T8e: a file saved on every attempt counts as a failure, and the next run has the last save"
+True ['settings.local.json'] True" \
+    "T8e: a file saved on every attempt counts as a failure, and the next run has the last save and kept the others"
 
 echo "T8f-T8o: a save at the replacement boundary"
 # boundary_case <python> — `at_exchange` maps the number of a file exchange to
@@ -541,7 +545,7 @@ print(attempt(), *result())
 True ['held'] True ['settings.local.json']" \
     "T8o: so does one after a writer on the old file and a reader on the new one"
 
-echo "T8p-T8at: a file that an unfinished exchange left behind"
+echo "T8p-T8ax: a file that an unfinished exchange left behind"
 for LAYOUT in "" displaced; do
 echo "  layout: ${LAYOUT:-of this system}"
 # leftover_case <python> — `interrupt(settings)` ends a refresh of a numbered file
@@ -708,14 +712,15 @@ still open in another process 3
 True ['late'] ['old-ask'] 1 ['settings.local.json']" \
     "T8y: a recovery that has to wait keeps one copy of the save, however often it is retried"
 assert_eq "$(late_case '
+sys.stderr = open(os.devnull, "w")
 at_exchange[len(calls) + 1] = lambda: edit(BEFORE="1", BOTH="before", LIVE="before")
 after_exchange[len(calls) + 1] = lambda: edit(AFTER="1", LIVE="after")
 retry()
 env = json.loads(get())["env"]
-print(*(env.get(name) for name in ("BEFORE", "AFTER", "BOTH", "LIVE")))
+print(*(env.get(name) for name in ("BEFORE", "AFTER", "BOTH", "LIVE")), len(conflicts()))
 ')" "interrupted 3
 True None ['old-ask'] 1 ['settings.local.json']
-1 1 before after" \
+1 1 before after 1" \
     "T8z: saves on both sides of a recovery's exchange both survive, and a removal after it stands"
 # Every step that changes the disk is once the last one that ran. `late` is then
 # removed where it has reached the live file, and has to reach it where it has not.
@@ -1030,6 +1035,107 @@ for settings, name in ((first, "FIRST"), (second, "SECOND")):
     g.refresh(path, *rest)
 print(*(json.loads(get())["env"].get(name) for name in ("OLD", "FIRST", "SECOND")))
 ')" "1 1 1" "T8am: so do two made from the file that had no number yet"
+# Two saves that disagree on one value. Without a number the file cannot show which
+# writer set it, so the later save stands and both are kept.
+conflict_case() {
+    stale_case '
+sys.stderr = sys.stdout
+def save_env(by_rename=True, **env):
+    target = os.path.join(root, "save") if by_rename else path
+    with open(target, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"env": env}))
+    if by_rename:
+        os.replace(target, path)
+def both(name="LOCAL"):
+    with open(os.path.join(folder, conflicts()[-1]), encoding="utf-8") as f:
+        sides = json.load(f)
+    print("kept", *(sides[side]["env"].get(name) for side in ("replaced", "saved")))
+for name in os.listdir(folder):
+    os.unlink(os.path.join(folder, name))
+'"$1" | sed -e 1d -e 's,/.*\.conflict-.*,CONFLICT,'
+}
+for by_rename in True False; do
+    assert_eq "$(conflict_case '
+save_env(LOCAL="after")
+at_exchange[len(calls) + 1] = lambda: save_env('"$by_rename"', LOCAL="before", OTHER="1")
+print(g.refresh(path, *rest))
+env("LOCAL", "OTHER")
+both()
+print(g.refresh(path, *rest), g.refresh(path, "/other", *rest[1:]), len(conflicts()))
+')" "conflict: two saves disagree on a value, both are in CONFLICT
+True
+before 1
+kept after before
+False True 1" "T8au: a first refresh that finds another value in a second save keeps and reports both (by rename: $by_rename)"
+done
+assert_eq "$(conflict_case '
+save_env(LOCAL="1")
+g.refresh(path, *rest)
+save_env(LOCAL="2", FLEET_ASSIGNED_WORKTREE="/else", CLAUDE_CODE_SHELL="/bin/zsh")
+g.refresh(path, *rest)
+env("LOCAL")
+both()
+save_env(LOCAL="2", FLEET_ASSIGNED_WORKTREE="/else")
+g.refresh(path, *rest)
+print(len(conflicts()))
+')" "conflict: two saves disagree on a value, both are in CONFLICT
+2
+kept 1 2
+1" "T8av: so does a later save without a number, and a value that the fleet sets is no conflict"
+assert_eq "$(conflict_case '
+save_env(LOCAL="0")
+g.refresh(path, *rest)
+load()
+def save_value(value, **more):
+    settings = json.loads(json.dumps(loaded[-1]))
+    settings["env"].update(LOCAL=value, **more)
+    put(json.dumps(settings))
+save_value("1")
+at_exchange[len(calls) + 1] = lambda: save_value("0", FIRST="1")
+g.refresh(path, "/other", *rest[1:])
+env("LOCAL", "FIRST")
+save_value("0", SECOND="1")
+g.refresh(path, *rest)
+env("LOCAL", "FIRST", "SECOND")
+print(len(conflicts()))
+load()
+save_value("0")
+g.refresh(path, *rest)
+env("LOCAL")
+load()
+save_value("2")
+g.refresh(path, "/other", *rest[1:])
+save_value("3")
+g.refresh(path, *rest)
+env("LOCAL")
+both()
+')" "1 1
+1 1 1
+0
+0
+conflict: two saves disagree on a value, both are in CONFLICT
+3
+kept 2 3" "T8aw: with a number, a save that holds the published value changes nothing, and two new values are a conflict"
+assert_eq "$(conflict_case '
+save_env(LOCAL="after")
+at_exchange[len(calls) + 1] = lambda: save_env(LOCAL="before")
+publish, publishes = g._publish, []
+def stop(*args, **options):
+    publishes.append(1)
+    if len(publishes) == 2:
+        raise KeyboardInterrupt
+    publish(*args, **options)
+g._publish = stop
+try:
+    g.refresh(path, *rest)
+except KeyboardInterrupt:
+    print("interrupted")
+print(g.refresh(path, *rest), len(conflicts()))
+env("LOCAL")
+')" "conflict: two saves disagree on a value, both are in CONFLICT
+interrupted
+True 1
+before" "T8ax: a run that ends before it can publish the later value reports the conflict once"
 assert_eq "$(stale_case '
 retry()
 load()
@@ -1172,6 +1278,13 @@ MERGED=a DISK=a GEN_RC=0; ticks 1; written')
 assert_eq "$out" "a a
 b a
 a a" "T11h: a revision that reached some files and was then reverted on master is undone"
+for GEN_RC in 0 1; do
+    out=$(block_case '
+fleet_write_worktree_settings() { printf "conflict: both in X\r\ncannot write pool-2\n" >&2; return '"$GEN_RC"'; }
+ticks 1')
+    assert_eq "$out" "log: worktree settings conflict: both in X" \
+        "T11i: a conflict is logged at once, and nothing else the generator says (exit $GEN_RC)"
+done
 unset FLEET_SETTINGS_ESCALATE_N
 
 echo "T12: the content that was checked is the content that runs"

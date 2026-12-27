@@ -15,13 +15,15 @@ Usage: fleet_worktree_settings.py <engine-root> <game-root> [<tool-shell>]
 <tool-shell> is the shell for a session's Bash tool; empty leaves the harness's
 own choice. Prints the absolute path of each worktree whose file changed, one per
 line. A worktree that cannot be written is named on stderr, the others are still
-written, and the exit status is 1.
+written, and the exit status is 1. Two saves that disagree on one value are named
+on stderr as well, on a line that starts with `conflict: `.
 """
 
 import contextlib
 import ctypes
 import errno
 import glob
+import hashlib
 import json
 import os
 import signal
@@ -53,8 +55,11 @@ CLOSE_RETRY_SECONDS = 0.1
 # made from, however long ago that one was read.
 VERSION_ENTRY = "FLEET_SETTINGS_VERSION"
 
+# The other environment entries that are set here, whatever a save holds.
+OWNED_ENTRIES = {"FLEET_ASSIGNED_WORKTREE", "CLAUDE_CODE_SHELL"}
+
 # How many versions the record keeps. What a save made from an older one removed
-# cannot be told, so such a save only adds.
+# cannot be told, so such a save removes nothing.
 VERSIONS_KEPT = 10
 
 # Beside the settings file, under its name with a leading dot: the record of the
@@ -63,6 +68,10 @@ VERSIONS_KEPT = 10
 RECORD_SUFFIX = ".refresh"
 TEMPORARY_SUFFIX = ".tmp"
 DISPLACED_SUFFIX = ".displaced"
+
+# Beside it too, followed by a digest: two saves that disagree on one value. Only a
+# person deletes such a file.
+CONFLICT_SUFFIX = ".conflict-"
 
 # The allows every fleet agent needs beyond the user-level
 # ~/.claude/settings.json entries. A rule deleted here stays in every existing
@@ -468,12 +477,12 @@ def _wait_until_closed(path):
     return False
 
 
-def _write_record(path, record, draft):
-    """Replace the record in one step, by way of the file `draft`."""
+def _replace_file(target, text, draft):
+    """Write `target` in one step, by way of the file `draft`."""
     try:
         with open(draft, "wb") as f:
-            f.write(json.dumps(record).encode())
-        os.replace(draft, _beside(path, RECORD_SUFFIX))
+            f.write(text.encode())
+        os.replace(draft, target)
     except OSError:
         with contextlib.suppress(OSError):
             os.unlink(draft)
@@ -511,7 +520,10 @@ def _publish(path, settings, versions, live, pending, create):
             "live": live,
             "versions": {**versions, version: content},
         }
-        _write_record(path, record, f"{temporary}{RECORD_SUFFIX}")
+        _replace_file(
+            _beside(path, RECORD_SUFFIX), json.dumps(record),
+            f"{temporary}{RECORD_SUFFIX}",
+        )
     except OSError:
         # Not on an interrupt: the record may name the file by then.
         with contextlib.suppress(OSError):
@@ -536,13 +548,13 @@ def _settle(path, versions, live):
     record = _read_record(path)
     if record is not None and record["temporary"] is not None:
         if versions:
-            _write_record(
-                path,
-                {
-                    "temporary": None,
-                    "live": live,
-                    "versions": dict(list(versions.items())[-VERSIONS_KEPT:]),
-                },
+            record = {
+                "temporary": None,
+                "live": live,
+                "versions": dict(list(versions.items())[-VERSIONS_KEPT:]),
+            }
+            _replace_file(
+                _beside(path, RECORD_SUFFIX), json.dumps(record),
                 f"{_new_temporary(path)}{RECORD_SUFFIX}",
             )
         else:
@@ -585,7 +597,36 @@ def _common(settings, other):
     return result
 
 
-def _apply_save(settings, saved, known, versions):
+def _keep_conflict(path, settings, start, saved):
+    """Keep `settings` and `saved` beside `path` where they disagree on a value.
+
+    They do where each holds another value of one environment entry than `start`:
+    a file cannot show whether the writer of `saved` replaced the other value or
+    never saw it. The rest of a person's settings are lists, whose entries are
+    merged one by one. The name comes from the content, so a run that repeats the
+    merge of an interrupted one reports nothing twice.
+    """
+    replaced, was, now = (
+        {
+            key: value for key, value in _as_dict(content.get("env")).items()
+            if key not in OWNED_ENTRIES
+        }
+        for content in (settings, start, saved)
+    )
+    if not any(
+        was.get(key) != now.get(key) != value != was.get(key)
+        for key, value in replaced.items()
+    ):
+        return
+    text = _text({"replaced": settings, "saved": saved})
+    digest = hashlib.sha256(text.encode()).hexdigest()[:12]
+    conflict = _beside(path, f"{CONFLICT_SUFFIX}{digest}")
+    if not os.path.exists(conflict):
+        _replace_file(conflict, text, _new_temporary(path))
+        print(f"conflict: two saves disagree on a value, both are in {conflict}", file=sys.stderr)
+
+
+def _apply_save(path, settings, saved, known, versions):
     """`settings` with what the writer of `saved` changed.
 
     `known` is what the file was last seen to hold before that save. The number in
@@ -593,8 +634,10 @@ def _apply_save(settings, saved, known, versions):
     after another save under the same number. So `versions` has, for each number,
     what every content seen under it held, and `saved` is compared with that: an
     entry it lacks was removed only where its writer must have seen it. Without a
-    number, or with one that is no longer kept, nothing is certain and the save only
-    adds. An empty object clears what the file held.
+    number, or with one that is no longer kept, nothing is certain: every value it holds
+    counts as its writer's, and what it lacks stays. An empty object clears what the
+    file held. Where it replaces a value that another save set, both saves are also
+    kept beside `path`.
     """
     number, saved = _split_version(saved)
     start = versions.get(number, {})
@@ -602,6 +645,7 @@ def _apply_save(settings, saved, known, versions):
         versions[number] = _common(start, saved)
     if not saved or saved == known:
         start = known
+    _keep_conflict(path, settings, start, saved)
     return _apply_edit(settings, start, saved)
 
 
@@ -660,13 +704,13 @@ def _merge_saves(path, live):
             if saved is not None:
                 # `versions` lacks the newest here: the writer of this file cannot
                 # have read the version that displaced it.
-                merged = _apply_save(merged, saved, before[1], versions)
+                merged = _apply_save(path, merged, saved, before[1], versions)
         if not unpublished:
             versions[newest] = known[1]
     if live is None:
         number, live = known
     else:
-        merged = _apply_save(merged, live, known[1], versions)
+        merged = _apply_save(path, merged, live, known[1], versions)
         number, live = _split_version(live)
     return versions, (number, live), merged, exchanged
 

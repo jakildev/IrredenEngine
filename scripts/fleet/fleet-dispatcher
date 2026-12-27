@@ -5433,6 +5433,9 @@ refresh_worktree_settings() {
     while IFS= read -r line; do
         [[ -z "$line" ]] || log "worktree settings refreshed: $line"
     done <<<"$out"
+    while IFS= read -r line; do
+        [[ "$line" != "conflict: "* ]] || log "worktree settings ${line%$'\r'}"
+    done <"$err_file"
     if (( rc != 0 )); then
         settings_refresh_warn generator-failed \
             "exit $rc: $(tail -n 1 "$err_file" 2>/dev/null || true)"
