@@ -12,7 +12,7 @@
     {
       "name": "IRSpriteDemo",
       "display": "Sprite demo",
-      "description": "Shows animated sprite-sheet playback over a voxel reference scene.",
+      "description": "Sprite sheets drawn as screen-space sprites anchored to world positions: one sprite for each of the three loop modes, an anchor test over a voxel and a half-alpha blend pair. Point at a sprite to read what it shows.",
       "presets": [
         {
           "name": "Interactive",
@@ -28,5 +28,9 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/sprite_demo/scripts/main.lua", "note": "sheets, sprites and the three loop modes"},
+    {"path": "engine/prefabs/irreden/render/lua_sprite_namespace.hpp", "note": "the ir.sprite table"}
+  ]
 }
