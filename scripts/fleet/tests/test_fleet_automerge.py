@@ -20,6 +20,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -152,7 +153,8 @@ def listing(state, argv):
 def suite_run_read(state, path):
     """GateReader's reads of the suite workflow, over `state["suite_runs"]`:
     rows of id, sha, base (the commit its checkout merged into), conclusion and
-    failed (its annotation's text, None for no annotation). One job per run."""
+    failed (its annotation's text, None for no annotation). `log` replaces the
+    checkout's log, None for one GitHub no longer has. One job per run."""
     route, _, query = path.partition("?")
     parts = route.split("/")[3:]
     params = dict(kv.split("=", 1) for kv in query.split("&")) if query else {}
@@ -168,7 +170,9 @@ def suite_run_read(state, path):
         return {"id": r["id"], "head_sha": r["sha"], "conclusion": r["conclusion"],
                 "status": "completed" if done else "in_progress",
                 "created_at": r.get("created_at", "2026-10-20T09:00:00Z"),
-                "path": ".github/workflows/fleet-tests.yml"}
+                "event": r.get("event", "pull_request" if r.get("base") else "push"),
+                "run_attempt": r.get("attempt", 1),
+                "path": r.get("path", ".github/workflows/fleet-tests.yml")}
     if not parts: return {"default_branch": "master"}
     if parts == ["actions", "runs"] and set(params) == {"head_sha"}:
         return {"workflow_runs": [row(r) for r in runs if r["sha"] == params["head_sha"]]}
@@ -190,6 +194,8 @@ def suite_run_read(state, path):
                                            "annotation_level": "failure", "message": failed}]
     if parts[:2] == ["actions", "jobs"] and parts[3:] == ["logs"]:
         r = run_of(parts[2])
+        if state.get("fail_read") == "logs": die("gh: Bad Gateway (HTTP 502)", 1)
+        if "log" in r: return die("gh: Gone (HTTP 410)", 1) if r["log"] is None else r["log"]
         return "HEAD is now at 1234567 Merge %s into %s\n" % (r["sha"], r["base"])
     if parts[:1] == ["compare"] and parts[1].endswith("...master"):
         later = state.get("later_commits", [])
@@ -3396,6 +3402,373 @@ class TrialMergeGate(AutomergeCase):
                 )
 
 
+    # --- a green suite run from before master moved a shared path -------------
+
+    WRAP = "scripts/fleet/fleet-dispatch-wrap"
+    SESSION = "scripts/fleet/tests/test_dispatch_wrap_session.sh"
+    SUITE_YML = ("name: Fleet Tests\non:\n  pull_request:\njobs:\n  fleet-tests:\n    steps:\n"
+                 "        with:\n          filters: |\n            covered:\n"
+                 "              - 'scripts/**'\n              - 'docs/agents/**'\n")
+
+    def lease_pair(self, head_files=None):
+        """The lease-id change on master, and a head from before it whose new
+        case stands in a lock tool that takes only the older form. Each side
+        passes alone; the fast tier does not run the session suite."""
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=all\n")
+        repo = self.lease_repo = self.dir / f"lease-{len(list(self.dir.glob('lease-*')))}"
+        (repo / "scripts" / "fleet" / "tests").mkdir(parents=True)
+
+        def lease_git(*args):
+            return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True,
+                                  check=True).stdout.strip()
+
+        def commit(message, files):
+            for name, text in files.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text(text, encoding="utf-8")
+            lease_git("add", "-A")
+            lease_git("commit", "--allow-empty", "-m", message)
+            return lease_git("rev-parse", "HEAD")
+
+        self.lease_git, self.lease_commit = lease_git, commit
+        wrap = "#!/usr/bin/env bash\n\n\n\n\n\"$LOCK\" create{}\n\n\n\n\nexit 0{}\n"
+        suite = ("stand_in={}\n\n\n\n\nset -e\nLOCK=$(mktemp)\n"
+                 "printf '%s\\n' \"$stand_in\" > \"$LOCK\"\nchmod +x \"$LOCK\"\n\n\n\n\n"
+                 "LOCK=$LOCK bash -e scripts/fleet/fleet-dispatch-wrap{}\n")
+        lease_git("init", "-b", "master")
+        lease_git("config", "user.name", "fleet test")
+        lease_git("config", "user.email", "fleet-test@invalid")
+        lease_git("config", "commit.gpgsign", "false")
+        self.lease_base = commit("base", {
+            "scripts/fleet/tests/run_all.sh": REAL_TRIAL_RUNNER,
+            "scripts/fleet/tests/tier_fast.txt": "test_probe.sh\n",
+            "scripts/fleet/tests/test_probe.sh": "",
+            self.WRAP: wrap.format("", ""), self.SESSION: suite.format("'exit 0'", "")})
+        self.lease_id = commit("fleet: create leases with --print-id (#6793)", {
+            self.WRAP: wrap.format(" --print-id", ""),
+            self.SESSION: suite.format("'exit 0'", " # lease ids")})
+        self.lease_tip = commit("docs: elsewhere (#6794)", {"docs/agents/other.md": "x\n"})
+        lease_git("checkout", "-b", "head-side", self.lease_base)
+        self.lease_head = commit("the head's change", head_files or {
+            self.WRAP: wrap.format("", " # the head's"),
+            self.SESSION: suite.format("'[ $# = 1 ]'", "")})
+        lease_git("remote", "add", "origin", str(repo))
+        lease_git("checkout", "master")
+        self.env["FLEET_ENGINE_ROOT"] = str(repo)
+        self.env.pop("FLEET_TRIAL_MERGE_FIXTURE", None)
+        return head_files or {self.WRAP: "", self.SESSION: ""}
+
+    def lease_run(self, base=None, id_=800, sha=None, **over):
+        return {"id": id_, "sha": sha or self.lease_head, "base": base or self.lease_base,
+                "conclusion": "success", **over}
+
+    def lease_state(self, *runs, files=(WRAP, SESSION), head=None, tip=None, extra=None, **over):
+        self.gh_log.write_text("")
+        self.set_state(
+            {"10": eligible_pr(10, head or self.lease_head, files=list(files), **over)},
+            **{"master_tip": tip or self.lease_tip, "suite_runs": list(runs),
+               "workflow_files": [workflow_file("fleet-tests.yml", self.SUITE_YML)],
+               **(extra or {})})
+
+    def lease_auto(self, merged=0):
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.state().get("merges", 0), merged, result.stderr)
+        if not merged:
+            self.assertEqual(self.gh_calls("pr merge"), [])
+            self.assertEqual(self.gh_calls(ASYNC_PUT), [])
+        return result.stderr
+
+    def lease_holds(self):
+        root = self.state_dir / "suite-freshness"
+        return [json.loads(path.read_text(encoding="utf-8"))
+                for path in sorted(root.glob("*.hold.json"))]
+
+    FRESHNESS_ALERT = f"fleet-automerge-suite-freshness-{KEY}"
+
+    def freshness_alert(self):
+        path = self.home / ".fleet" / "alerts" / self.FRESHNESS_ALERT
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def session_suite_passes(self, *commits):
+        """The session suite on the last commit, merged onto the first."""
+        tree = self.lease_git("merge-tree", "--write-tree", *commits).splitlines()[0]
+        with tempfile.TemporaryDirectory(dir=self.dir) as out:
+            archive = subprocess.run(["git", "archive", tree], cwd=self.lease_repo,
+                                     capture_output=True, check=True).stdout
+            subprocess.run(["tar", "-xf", "-", "-C", out], input=archive, check=True)
+            return subprocess.run(["bash", self.SESSION], cwd=out, capture_output=True,
+                                  check=False).returncode == 0
+
+    def test_the_lease_id_pair_waits_for_a_run_on_the_combination(self):
+        self.lease_pair()
+        self.assertTrue(self.session_suite_passes(self.lease_base, self.lease_head))
+        self.assertFalse(self.session_suite_passes(self.lease_tip, self.lease_head))
+        passed = {"verdict": "green", "suites": ["test_probe.sh"], "failed_suites": [],
+                  "passed_suites": ["test_probe.sh"], "elapsed_seconds": 1.0}
+        fleet = self.home / ".fleet"
+        tree = self.lease_git("merge-tree", "--write-tree", self.lease_tip, self.lease_head)
+        lane.fleet_master_reading.write_tree_record(fleet, SLUG, {**passed, "tree": tree})
+        lane.fleet_trial_merge._write_trial_index(
+            fleet, SLUG, self.lease_head, self.lease_tip, tree)
+        self.lease_state(self.lease_run())
+        for _ in range(2):
+            err = self.lease_auto()
+            self.assertIn(f"{self.WRAP}, {self.SESSION}: changed by #6793 "
+                          f"({self.lease_id[:9]}); waiting for a refresh by fleet-rebase", err)
+            self.assertNotIn("6794", err)
+        (hold,) = self.lease_holds()
+        self.assertEqual((hold["pr"], hold["head"], hold["refresh"], hold["owner"]),
+                         (10, self.lease_head, True, ""))
+        self.assertEqual(self.freshness_alert(), "")
+        self.assertNotIn("statuses", self.state())
+
+        # The refreshed head: its run on the combination is pending, then red.
+        self.lease_git("checkout", "head-side")
+        self.lease_git("rebase", "-X", "theirs", self.lease_tip)
+        refreshed = self.lease_git("rev-parse", "HEAD")
+        check = {**GREEN[0], "name": "fleet-tests"}
+        for conclusion, status in ((None, "IN_PROGRESS"), ("FAILURE", "COMPLETED")):
+            run = self.lease_run(self.lease_tip, 801, refreshed,
+                                 conclusion=conclusion and conclusion.lower(), failed=None)
+            self.lease_state(run, head=refreshed, rollup=[
+                *GREEN, {**check, "status": status, "conclusion": conclusion}])
+            self.assertIn("PR #10: refused: check fleet-tests is " + status, self.lease_auto())
+            self.assertEqual(len(self.lease_holds()), 1)
+
+        # The author's fix, green on a base that holds the lease change.
+        fixed = self.lease_commit("take the new form", {
+            self.SESSION: (self.lease_repo / self.SESSION).read_text().replace(
+                "[ $# = 1 ]", "true")})
+        self.assertTrue(self.session_suite_passes(self.lease_tip, fixed))
+        self.lease_state(self.lease_run(self.lease_tip, 802, fixed), head=fixed)
+        self.lease_auto(merged=1)
+        self.assertEqual(self.lease_holds(), [])
+
+    def test_an_unshared_or_already_tested_change_merges_as_before(self):
+        cases = (("nothing shared", {"docs/agents/mine.md": "y\n"}, None),
+                 ("already in the tested base", None, "lease_id"),
+                 ("no covered path", {"engine/fixture.txt": "y\n"}, None))
+        for name, head_files, base in cases:
+            with self.subTest(name):
+                files = self.lease_pair(head_files)
+                run = self.lease_run(getattr(self, base) if base else None)
+                self.lease_state(run, files=files)
+                runs = self.dir / "suite-runs"
+                runs.write_text("")
+                self.env["REAL_TRIAL_RUNS"] = str(runs)
+                self.lease_auto(merged=1)
+                self.assertEqual(len(runs.read_text().splitlines()), 1)
+                self.assertEqual(self.lease_holds(), [])
+
+    def test_a_rename_a_reverted_edit_and_a_direct_push_each_count(self):
+        self.lease_pair()
+        moved = "scripts/fleet/fleet-old-name"
+        base = self.lease_commit("add (#1)", {moved: "one\ntwo\nthree\n"})
+        self.lease_git("mv", moved, "scripts/fleet/fleet-new-name")
+        renamed = self.lease_commit("rename (#2)", {})
+        edited = self.lease_commit("edit it by hand", {"scripts/fleet/fleet-probe": "a\n"})
+        self.lease_git("revert", "--no-edit", "HEAD")
+        tip = self.lease_git("rev-parse", "HEAD")
+        run = self.lease_run(base)
+        for path, mover in ((moved, f"#2 ({renamed[:9]})"),
+                            ("scripts/fleet/fleet-new-name", f"#2 ({renamed[:9]})"),
+                            ("scripts/fleet/fleet-probe", f"{tip[:9]}, {edited[:9]}")):
+            with self.subTest(path):
+                self.lease_state(run, files=[path], tip=tip)
+                self.assertIn(f"{path}: changed by {mover};", self.lease_auto())
+        self.lease_state(run, files=["scripts/fleet/fleet-mine"], tip=tip,
+                         renamed={"scripts/fleet/fleet-mine": moved})
+        self.assertIn(f"{moved}: changed by", self.lease_auto())
+
+        self.lease_git("checkout", "-b", "side", tip)
+        side = self.lease_commit("side one", {"scripts/fleet/fleet-side": "s\n"})
+        self.lease_git("checkout", "master")
+        self.lease_git("merge", "--no-ff", "side", "-m", "Merge pull request #9 from x/side")
+        merge = self.lease_git("rev-parse", "HEAD")
+        self.lease_state(self.lease_run(tip), files=["scripts/fleet/fleet-side"], tip=merge)
+        self.assertIn(f"scripts/fleet/fleet-side: changed by #9 ({merge[:9]});",
+                      self.lease_auto())
+        self.lease_state(self.lease_run(side, id_=801), files=["scripts/fleet/fleet-side"],
+                         tip=merge)
+        self.assertIn("which is not a commit of master", self.lease_auto())
+
+    def test_evidence_that_does_not_answer_for_the_head_merges_nothing(self):
+        files = self.lease_pair({"docs/agents/mine.md": "y\n"})
+        merge = "HEAD is now at 1234567 Merge {} into {}\n"
+        other = merge.format("9" * 40, self.lease_base)
+        own = merge.format(self.lease_head, self.lease_base)
+        cases = (("another head", {"log": other}, "tested 999999999, not this head", False),
+                 ("another pull request", {"log": "refs/remotes/pull/11/merge\n" + own},
+                  "of #11, not this head", False),
+                 ("no merge line", {"log": "nothing\n"}, "names no commit it tested", False),
+                 ("no log", {"log": None}, "names no commit it tested", False),
+                 ("a base off master", {"base": self.lease_head},
+                  "which is not a commit of master", True),
+                 ("a base nobody has", {"base": "9" * 40}, "which is not a commit of master", True))
+        for name, over, why, refresh in cases:
+            with self.subTest(name):
+                shutil.rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
+                self.lease_state(self.lease_run(**over), files=files)
+                self.assertIn(why, self.lease_auto())
+                (hold,) = self.lease_holds()
+                self.assertEqual(hold["refresh"], refresh)
+                self.assertEqual("push the branch" in self.freshness_alert(), not refresh)
+        shutil.rmtree(self.home / ".fleet" / "trial-merge")
+        self.lease_state(self.lease_run(event="workflow_dispatch"), files=files)
+        self.assertIn("waits for a green suite run of its own", self.lease_auto())
+        self.lease_state(self.lease_run(log="refs/remotes/pull/10/merge\n" + own), files=files)
+        self.lease_auto(merged=1)
+        self.assertEqual((self.lease_holds(), self.freshness_alert()), ([], ""))
+
+    def test_an_unread_comparison_refuses_and_alerts_on_the_third(self):
+        files = self.lease_pair({"docs/agents/mine.md": "y\n"})
+        alert = self.home / ".fleet" / "alerts" / f"suite-freshness-unread-{KEY}"
+        for run in range(1, 4):
+            self.lease_state(self.lease_run(), files=files, extra={"fail_read": "logs"})
+            self.assertIn("suite run not compared with master: Unreadable", self.lease_auto())
+            self.assertEqual(alert.exists(), run == 3)
+        self.assertIn("HTTP 502", alert.read_text(encoding="utf-8"))
+        self.lease_state(self.lease_run(), files=files)
+        with mock.patch.object(lane.fleet_trial_merge, "DEFAULT_DEADLINE_SECONDS", 0):
+            self.assertIn("TimeoutError", self.lease_auto())
+        self.lease_state(self.lease_run(), files=files,
+                         extra={"workflow_files": [workflow_file(
+                             "fleet-tests.yml", "name: x\non:\n  pull_request:\n")]})
+        self.assertIn("declares no covered paths", self.lease_auto())
+        self.lease_state(self.lease_run(), files=files)
+        self.lease_auto(merged=1)
+        self.assertFalse(alert.exists())
+
+    def test_a_missing_run_refuses_only_where_one_is_owed(self):
+        files = self.lease_pair({"docs/agents/mine.md": "y\n"})
+        self.lease_state(files=files)
+        self.assertIn("has no green suite run", self.lease_auto())
+        other = {"id": 900, "sha": self.lease_head, "base": self.lease_base,
+                 "conclusion": "success", "path": ".github/workflows/fixture-lint.yml"}
+        for history, merged in (([workflow_file("fleet-tests.yml", self.SUITE_YML)], 0),
+                                ([workflow_file("fixture-lint.yml", "x")], 1)):
+            with self.subTest(merged=merged):
+                self.lease_state(other, files=files, extra={"history_workflow_files": history})
+                self.lease_auto(merged=merged)
+
+    def test_the_trial_gets_what_the_comparison_left_of_the_budget(self):
+        files = self.lease_pair({"docs/agents/mine.md": "y\n"})
+        self.lease_state(self.lease_run(), files=files)
+        take, compare, budgets = (lane.fleet_trial_merge.take_trial,
+                                  lane.compare_suite_run, [])
+
+        def slow(*args):
+            clock[0] += 100
+            budgets.append(args[-1])
+            return compare(*args)
+
+        def taken(*args, **kwargs):
+            budgets.append(kwargs["deadline_seconds"])
+            return take(*args, **kwargs)
+
+        clock, real = [0.0], lane.time.monotonic
+        with mock.patch.object(lane.fleet_trial_merge, "take_trial", taken), \
+                mock.patch.object(lane, "compare_suite_run", slow), \
+                mock.patch.object(lane, "time", mock.Mock(
+                    monotonic=lambda: real() + clock[0], sleep=lane.time.sleep)):
+            self.lease_auto(merged=1)
+        self.assertGreater(budgets[0], 295)
+        self.assertLessEqual(budgets[1], 200)
+        self.assertGreater(budgets[1], 150)
+
+    def test_a_change_before_the_merge_request_merges_nothing(self):
+        files = self.lease_pair({"docs/agents/mine.md": "y\n"})
+        post = lane._post_trial_status
+
+        def newer_run():
+            self.lease_state(self.lease_run(), self.lease_run(
+                id_=805, created_at="2026-10-20T10:00:00Z"), files=files)
+
+        def rerun():
+            self.lease_state(self.lease_run(attempt=2), files=files)
+
+        def new_tip():
+            self.lease_state(self.lease_run(), files=files, tip=self.lease_id)
+
+        for change, why in ((newer_run, "the green suite run changed"),
+                            (rerun, "the green suite run changed"),
+                            (new_tip, "trial stale: master moved")):
+            with self.subTest(change.__name__):
+                def posted(*args, change=change):
+                    post(*args)
+                    change()
+                self.lease_state(self.lease_run(), files=files)
+                with mock.patch.object(lane, "_post_trial_status", posted):
+                    self.assertIn(f"refused at the merge request: {why}", self.lease_auto())
+                shutil.rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
+                shutil.rmtree(self.state_dir / "trial-merge-status", ignore_errors=True)
+
+        # A stack member's asynchronous request is made after a second look.
+        gh = lane.gh
+
+        def refused_then_rerun(args, **kwargs):
+            answer = gh(args, **kwargs)
+            if args[:2] == ["pr", "merge"]:
+                self.assertIn(lane.STACK_REFUSAL, answer[2])
+                self.lease_state(self.lease_run(attempt=2), files=files, stack=True)
+            return answer
+        self.lease_state(self.lease_run(), files=files, stack=True)
+        with mock.patch.object(lane, "gh", refused_then_rerun):
+            self.assertIn("refused at the merge request: the green suite run changed",
+                          self.lease_auto())
+
+    def test_a_dry_run_compares_nothing_and_reports_a_comparison_on_record(self):
+        self.lease_pair()
+        self.lease_state(self.lease_run())
+        before = sorted(self.home.rglob("*")), sorted(self.state_dir.rglob("*"))
+        dry = self.run_in_process("--dry-run", "--repo", SLUG).stdout
+        self.assertIn("suite run not compared with master, trial: not taken", dry)
+        self.assertEqual((sorted(self.home.rglob("*")), sorted(self.state_dir.rglob("*"))), before)
+        self.lease_auto()
+        dry = self.run_in_process("--dry-run", "--repo", SLUG).stdout
+        self.assertIn("changed by #6793", dry)
+        self.assertIn("0 would merge", dry)
+
+    def test_a_hold_the_owner_has_to_end_is_alerted_until_it_ends(self):
+        self.lease_pair()
+        records = lane.freshness.Records(self.state_dir, SLUG)
+        child = {"11": eligible_pr(11, HEAD_B, labels=["fleet:wip"], base="feat/pr-10")}
+
+        def two_refreshes():
+            for old, new in (("1", "2"), ("2", "3")):
+                records.intend(10, old, new)
+                records.pushed(10)
+
+        def failures():
+            for _ in range(3):
+                records.failed(10, self.lease_head)
+
+        for name, prepare, pulls, why in (
+                ("an open child", lambda: None, child,
+                 "refresh the stack together: open child pull request(s) #11"),
+                ("a third overlap", two_refreshes, {}, "refreshed 2 times already"),
+                ("failed refreshes", failures, {}, "3 refreshes failed")):
+            with self.subTest(name):
+                prepare()
+                self.lease_state(self.lease_run())
+                state = self.state()
+                state["pulls"].update(pulls)
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                self.assertIn(f"owner: {why}", self.lease_auto())
+                alert = self.freshness_alert()
+                self.assertIn(f"PR #10 head={self.lease_head} ", alert)
+                self.assertIn(why, alert)
+                records.pushes_path(10).unlink(missing_ok=True)
+                self.lease_state(self.lease_run())
+                self.assertIn("waiting for a refresh by fleet-rebase", self.lease_auto())
+                self.assertEqual(self.freshness_alert(), "")
+        two_refreshes()
+        self.lease_state(self.lease_run(self.lease_tip, 801))
+        self.lease_auto(merged=1)
+        self.assertFalse(records.pushes_path(10).exists())
+
+
 SUITE_RUN = 700
 TESTED_BASE = "1" * 40
 LATER_COMMIT = "2" * 40
@@ -4046,6 +4419,42 @@ class SupersededSuiteRun(SuiteCase):
         self.cancelled_base({SUITE_A: "fail", SUITE_B: "skip"})
         self.refused(self.TODAY, f"does not fail {SUITE_B} (host reading)")
         self.assertEqual(self.trials_taken(), [])
+
+    def held_for_a_suite_run(self, *runs):
+        """A covered change whose newest suite run fails as its base does."""
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=all\n")
+        self.trial()
+        self.set_heads(
+            {"10": self.red_head(files=[TrialMergeGate.WRAP])}, *runs, self.head_run(),
+            self.master_run(), workflow_files=[*ComputedAllChecks.FILES, workflow_file(
+                "fleet-tests.yml", TrialMergeGate.SUITE_YML)])
+
+    def test_a_held_pull_request_needs_its_own_green_run(self):
+        records = lane.freshness.Records(self.state_dir, SLUG)
+        records.write_hold({"repo": SLUG, "pr": 10, "head": HEAD_B, "tip": MASTER_TIP,
+                            "refresh": True, "owner": "", "reason": "master moved x"})
+        for _ in range(2):
+            self.held_for_a_suite_run()
+            self.refused(f"waits for a green suite run of its own: head {HEAD_B[:9]} was held "
+                         "because master moved x")
+        self.assertIsNotNone(records.hold(10))
+        records.clear_hold(10)
+        self.held_for_a_suite_run()
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["superseded_run"]["run"], SUITE_RUN)
+
+    def test_a_failed_run_does_not_hide_what_the_green_one_before_it_missed(self):
+        green = {"id": 650, "sha": HEAD_A, "base": LATER_COMMIT, "conclusion": "success",
+                 "created_at": "2026-10-20T08:00:00Z"}
+        moved = [{"commit": "3" * 40, "pr": 6793, "paths": [TrialMergeGate.WRAP]}]
+        with mock.patch.object(lane.fleet_master_reading, "origin_url", return_value="x"), \
+                mock.patch.object(lane.fleet_master_reading, "reference_repository",
+                                  return_value=None), \
+                mock.patch.object(lane.freshness, "read_changes", return_value=moved) as read:
+            self.held_for_a_suite_run(green)
+            self.refused("suite run 650 tested master 222222222", "changed by #6793")
+        self.assertEqual(read.call_args.args[1:3], (LATER_COMMIT, MASTER_TIP))
 
     RUN_CHANGED = "the failed suite run changed"
 

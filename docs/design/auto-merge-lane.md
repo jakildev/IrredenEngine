@@ -402,9 +402,76 @@ that. Repeated
 evidence, the culprit section and the incident's place in the election are in
 [`master-red-recovery.md`](master-red-recovery.md).
 
+### Suite run freshness
+
+A green suite run tested the head merged into the `master` of its day, and the
+trial below reads the fast tier alone. So a suite outside the tier can break
+when `master` later changes a file the pull request changes too, with both runs
+green. Before the trial, the engine lane asks whether the head's green run
+already tested every such change:
+
+1. The run is the newest `pull_request` run of `fleet-tests.yml` on the head
+   that passed. A failed run after it does not replace it.
+2. Its checkout line names the head and the `master` commit it merged, and its
+   pull request must be this one. The merge base is not used: it can be older
+   than what the run tested.
+3. The pull request's changed paths, both names of a rename, are cut to those
+   the suite workflow reads: its detector's filter in `master`'s own text, and
+   the trees whose every file runs all suites.
+4. Each first-parent commit of `master` after that tested commit, up to and with
+   the tip, is read for the paths it touched. A change that a later commit
+   reverts still counts.
+
+No path in both sets: the run still answers, and the trial follows. A shared
+path refuses the head without a trial. The reason names each path and the pull
+request, or for a direct push the commit, that changed it. A tested commit that
+is not on `master`'s first-parent line, as after a retarget, refuses the same
+way. A comparison that cannot be read refuses for this run; three in a row write
+the `suite-freshness-unread-<repository>` alert. The comparison and the trial
+share the trial's 300 seconds.
+
+A comparison is kept per head and tip and holds for one attempt of one run. The
+assessment right before each merge request makes it again, so a moved tip or a
+new run refuses there. The check has no switch of its own: it runs whenever
+the trial does. A head that touches no covered path, or that the workflow never
+owed a run, is not compared. One that owes a run and has no green one refuses,
+unless its failed run is superseded.
+
+**The hold.** A refusal is recorded in
+`$FLEET_STATE_DIR/suite-freshness/<owner_repo>.<pr>.hold.json` and outlives the
+head. The pull request then owes a green run of its own: a refreshed head whose
+run fails is not merged as a superseded run (§ Superseded suite run), whatever
+`master` fails. Such a run cannot show whether the shared change broke the
+suite. The hold ends when a green run answers for the tip, or at the merge.
+
+**The refresh.** `fleet-rebase` answers a hold with a branch update, under the
+bounds of
+[`fleet-tooling-contracts.md` § Refreshing a held suite run](fleet-tooling-contracts.md#refreshing-a-held-suite-run).
+A pull request gets at most two, over all its heads. Nothing merges because time
+ran out.
+
+**The owner.** `~/.fleet/alerts/fleet-automerge-suite-freshness-<owner_repo>`
+lists each held pull request that no refresh will free, with its move:
+
+| The alert says | Do |
+|---|---|
+| open child pull requests | rebase and push the whole stack together; the lane never pushes a parent under its children |
+| refreshed 2 times already | update the branch, wait for its suite run, and merge by hand |
+| 3 refreshes failed | rebase the branch by hand; the update conflicts or changes the file set |
+| push the branch to get a new suite run | push it; the run names no commit, or another head |
+
+A green run on the pushed head that answers for the tip also ends the hold by
+itself, and the lane merges.
+
+**The limit.** Two pull requests that share no file can still break a suite
+together, for example a changed function and a new caller elsewhere. This check
+does not see that, and the trial sees it only for a suite in the fast tier. The
+hosted suite run on `master` after the merge finds the rest.
+
 ### Trial merge gate
 
-After every cheaper candidate gate passes, the engine lane reads master's tip
+After every cheaper candidate gate passes, and the suite run is fresh, the
+engine lane reads master's tip
 from GitHub, fetches that exact commit and the candidate head into the owned
 reading clone, and builds their tree with `git merge-tree --write-tree`. It
 runs the fast tier from that synthetic merge tree under one 300-second budget,
@@ -478,7 +545,8 @@ gate owns it; only a red trial's failed status routes the head to its author
 through R12.
 
 `--dry-run` runs no suite and writes nothing. It reports a cached trial for the
-exact head and tip when one exists, otherwise `trial: not taken`.
+exact head and tip when one exists, otherwise `trial: not taken`, and likewise a
+comparison on record, otherwise `suite run not compared with master`.
 
 ### Superseded suite run
 
@@ -508,7 +576,8 @@ when all of these hold:
    that run counted as passed, is `success`.
 
 Together 3 and 4 are the evidence a new head's green run would give, without a
-push. They are read after gates 5 to 9, and the trial last. Host and hosted
+push. A pull request under a suite-freshness hold is the exception: it needs the
+green run itself. They are read after gates 5 to 9, and the trial last. Host and hosted
 readings are compared by suite name, because a failure's identity differs
 between hosts. Anything unreadable refuses, and so does a lane with the trial
 off. A refusal keeps gate 4's reason and adds the condition that failed.
@@ -712,7 +781,7 @@ has the lane's gates as its only merge guard.
 
 `scripts/fleet/fleet-automerge`, `fleet-merge-preview` (the role-allowed
 `--dry-run`), `fleet_merge_class.py`, `fleet-rebase` (the workflow
-branch update), `fleet-dispatcher`
+branch update and the suite-freshness refresh), `fleet_suite_freshness.py`, `fleet-dispatcher`
 (merger tick), `fleet-digest-tick`, `fleet-decisions`, `fleet-health`,
 `fleet-labels` / `fleet-state-machine.json`, `.claude/settings.json` and
 `fleet_codex_policy.py` (denials), `fleet_merge_hold.py` and
