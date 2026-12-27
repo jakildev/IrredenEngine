@@ -54,8 +54,10 @@ _RANDOM_NAME_RES = (
     (re.compile(r"/tmp\.[A-Za-z0-9]{10}"), "/<tmp>"),
     (re.compile(r"/tmp[a-z0-9_]{8}(?![A-Za-z0-9_])"), "/<tmp>"),
 )
-# A temp root starts a path: not the `/tmp` in `/var//tmp`, `C:/tmp` or `<stage>/tmp`.
-_ROOT_START = r"""(?<![^\s'"`(\[{<=:;,|])(?<!\b[A-Za-z]:)"""
+# What may precede a temp root in its word: an opening such as `--out=`, never part
+# of a path. A slash, or the `>` of a masked `<stage>`, means a path already began,
+# as in `/var//tmp` or `C:/work/output=/tmp`; a drive letter begins one too.
+_BEFORE_ROOT = r"""(?<![^\s'"`])((?:[^\s'"`/\\>]*[(\[{<=:;,|])?)(?<!\b[A-Za-z]:)"""
 
 
 class CompareError(Exception):
@@ -119,7 +121,7 @@ def mask(name, roots, temp_roots):
         name = name.replace(root, "<stage>")
     own = tempfile.gettempdir()
     for root in sorted({*temp_roots, own, os.path.realpath(own)}, key=len, reverse=True):
-        name = re.sub(_ROOT_START + re.escape(root) + r"/+[^/\s]+", "/<tmp>", name)
+        name = re.sub(_BEFORE_ROOT + re.escape(root) + r"/+[^/\s]+", r"\1/<tmp>", name)
     for pattern, replacement in _RANDOM_NAME_RES:
         name = pattern.sub(replacement, name)
     return name

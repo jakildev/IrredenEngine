@@ -595,12 +595,15 @@ for before in "'" '"' '(' '--out=' 'out:'; do
 done
 # Each holds a temp root's text, or none, without being under one.
 for outside in /srv/data /var/msys-tmp /var//msys-tmp /var/x+/msys-tmp D:/msys-tmp ../msys-tmp \
-    /msys-tmp-other; do
+    /msys-tmp-other C:/work/output=/msys-tmp 'C:\work\output=/msys-tmp' --out=/work/lib:/msys-tmp \
+    '/work/a(b,c;/msys-tmp' C:/work/output=C:/msys64/msys-tmp; do
     compare_names "writes $outside/own.aaa/out" "writes $outside/own.bbb/out"
     assert_contains "$OUT" "only writes $outside/own.aaa/out" "a name under $outside keeps its full path"
 done
-compare_names "writes /stage/old/msys-tmp/own.aaa" "writes /stage/new/msys-tmp/own.bbb"
-assert_contains "$OUT" "only writes <stage>/msys-tmp/own.aaa" "a temp root's name inside a stage keeps its full path"
+for inside in /msys-tmp =/msys-tmp; do
+    compare_names "writes /stage/old$inside/own.aaa" "writes /stage/new$inside/own.bbb"
+    assert_contains "$OUT" "only writes <stage>$inside/own.aaa" "$inside after a stage root keeps its full path"
+done
 
 echo "--- the result separates the kinds ---"
 KINDS_SUITE=$(new_suite test_zz_kinds.py <<'FIXTURE'
