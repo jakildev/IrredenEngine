@@ -45,7 +45,7 @@ add() {  # $1 = repo  $2 = file  $3 = msg
 }
 
 classify() {  # $1 = repo  BEFORE AFTER BASE_SHA — echoes the decision line
-    ( cd "$1" && BEFORE="$2" AFTER="$3" BASE_SHA="$4" bash "$SCRIPT" 2>/dev/null )
+    ( cd "$1" && BEFORE="$2" AFTER="$3" BASE_SHA="$4" bash "$SCRIPT" 2>/dev/null ) || echo "classifier exited $?"
 }
 
 expect() {  # $1 = label  $2 = got  $3 = want
@@ -171,10 +171,8 @@ AFTER=$(git -C "$R" rev-parse HEAD)
 expect "T8" "$(classify "$R" "$BEFORE" "$AFTER" "$BASE_SHA")" \
     "rebase_only=false"$'\n'"docs_only=false"
 
-# The docs-only decision compares NET diffs per file, so master advancing a
-# code file between the two anchors (rebase noise from a catch-up rebase) must
-# not count as a net-changed code path; this exercises the BEFORE~N recovery
-# arm of that decision (T6/T8 exercise the fast-forward arm).
+# The upstream code change belongs to neither PR diff, even though the
+# amended notes were replayed onto a different base.
 echo "T9: docs-only amend atop a catch-up rebase -> docs_only=true"
 R=$(new_repo t9)
 git -C "$R" checkout -q -b feature
@@ -237,8 +235,79 @@ expect "second clean merge" "$(classify "$R" "$MERGED" HEAD master)" "rebase_onl
 git -C "$R" checkout -q master
 add_at "$R" logic.py 'upstream()' conflict
 git -C "$R" checkout -q again
-if git -C "$R" merge -q --no-edit master; then exit 1; fi
+if git -C "$R" merge -q --no-edit master; then
+    bad "changed resolution setup: expected a conflict in logic.py"
+    summarize
+fi
 add_at "$R" logic.py 'resolved()' resolution
 expect "changed resolution" "$(classify "$R" "$MERGED" HEAD master)" "$review"
+
+R=$(new_repo prefix)
+git -C "$R" checkout -qb guard
+add "$R" guard.py guard
+git -C "$R" checkout -qb feature
+add "$R" own.py own
+add "$R" extra.py extra
+git -C "$R" checkout -qb replay master
+add "$R" own.py own
+expect "drop first of two" "$(classify "$R" feature~1 replay master)" "$review"
+add "$R" extra.py extra
+expect "drop first of three" "$(classify "$R" feature replay master)" "$review"
+
+git -C "$R" checkout -qb notes guard
+add_at "$R" notes.md v1 notes
+git -C "$R" checkout -qb amended master
+add_at "$R" notes.md v2 amended
+expect "drop guard and amend Markdown" "$(classify "$R" notes amended master)" "$review"
+
+git -C "$R" checkout -qb conflict master
+add_at "$R" guard.py different upstream
+git -C "$R" checkout -qb conflicted-replay
+add "$R" own.py own
+expect "conflicting upstream guard" "$(classify "$R" feature~1 HEAD conflict)" "$review"
+
+git -C "$R" checkout -q master
+add "$R" upstream.py upstream
+git -C "$R" checkout -qb advanced
+add "$R" own.py own
+expect "drop after upstream advance" "$(classify "$R" feature~1 advanced master)" "$review"
+git -C "$R" checkout -q master
+# Pinned dates can otherwise make a one-commit squash identical to its parent branch.
+git -C "$R" merge --squash -q guard >/dev/null
+git -C "$R" commit -qm "squash parent"
+expect "guard only in later event tip" "$(classify "$R" feature~1 advanced master)" "$review"
+git -C "$R" checkout -qb retarget
+add "$R" own.py own
+expect "squash with unrelated file" "$(classify "$R" feature~1 retarget master)" "rebase_only=true"
+git -C "$R" checkout -q master
+git -C "$R" revert --no-edit HEAD >/dev/null
+git -C "$R" checkout -qb reverted
+add "$R" own.py own
+expect "drop after reverted squash" "$(classify "$R" feature~1 reverted master)" "$review"
+
+git -C "$R" checkout -qb combined master
+echo own.py > "$R/own.py"
+git -C "$R" add own.py
+add "$R" extra.py combined
+git -C "$R" checkout -qb split master
+add "$R" own.py own
+add "$R" extra.py extra
+expect "split puts candidate below fork" "$(classify "$R" combined split master)" "$review"
+
+R=$(new_repo shared)
+lines=$'\none\ntwo\nthree\nfour\nfive\nend'
+add_at "$R" shared.txt "start$lines" initial
+git -C "$R" checkout -qb parent
+add_at "$R" shared.txt "parent$lines" parent
+git -C "$R" checkout -qb child
+add "$R" own.py own
+git -C "$R" checkout -q master
+echo upstream >> "$R/shared.txt"
+git -C "$R" commit -qam upstream
+git -C "$R" merge --squash -q parent >/dev/null
+git -C "$R" commit -qm "squash parent"
+git -C "$R" checkout -qb retarget
+add "$R" own.py own
+expect "squash with independent same-file edit" "$(classify "$R" child retarget master)" "rebase_only=true"
 
 summarize
