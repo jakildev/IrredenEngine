@@ -5,8 +5,14 @@
 
 namespace IRPrefab::detail {
 
-inline void bindShapeReceiverOwnership(const IRComponents::CanvasShapeGeometry &geometry) {
+// The retained submission without its projection snapshot, for a kernel that
+// keeps kBufferIndex_ShapesFrameData for its own frame data.
+inline void bindShapeReceiverGeometry(const IRComponents::CanvasShapeGeometry &geometry) {
     using namespace IRRender;
+    geometry.descriptors_.second->bindBase(
+        BufferTarget::SHADER_STORAGE,
+        kBufferIndex_ShapeDescriptors
+    );
     geometry.sampleOwners_.second->bindBase(
         BufferTarget::SHADER_STORAGE,
         kBufferIndex_ShapeSampleOwners
@@ -29,11 +35,7 @@ inline void bindShapeReceiver(
     );
     frame.subData(0, sizeof(GPUShapesFrameData), &geometry.frameData_);
     frame.bindBase(BufferTarget::UNIFORM, kBufferIndex_ShapesFrameData);
-    geometry.descriptors_.second->bindBase(
-        BufferTarget::SHADER_STORAGE,
-        kBufferIndex_ShapeDescriptors
-    );
-    bindShapeReceiverOwnership(geometry);
+    bindShapeReceiverGeometry(geometry);
 }
 
 inline void restoreShapeReceiver(
