@@ -443,15 +443,34 @@ run_standin() {
     wait "$group" 2>/dev/null
     # A killed member takes a moment to end.
     local tries=0
-    while (( $(standin_group_running "$group") > 0 && tries++ < 100 )); do sleep 0.1; done
     STANDIN_GROUP_LEFT=$(standin_group_running "$group")
+    while [[ "$STANDIN_GROUP_LEFT" != 0 && "$STANDIN_GROUP_LEFT" != unread ]] && (( tries++ < 100 )); do
+        sleep 0.1
+        STANDIN_GROUP_LEFT=$(standin_group_running "$group")
+    done
     return "$rc"
 }
-# standin_group_running <group> — how many processes of the group still run. One
-# that has ended and waits to be collected is not running: its new parent
-# collects it in its own time, or never does in a container.
+# standin_group_running <group> — how many processes of the group still run, or
+# "unread" when ps cannot list process groups here: the count is then unknown,
+# never 0. One that has ended and waits to be collected is not running: its new
+# parent collects it in its own time, or never does in a container.
 standin_group_running() {
-    ps -eo pgid=,stat= 2>/dev/null | awk -v group="$1" '$1 == group && $2 !~ /^Z/ { n++ } END { print n + 0 }'
+    local rows
+    if ! rows=$(ps -eo pgid=,stat= 2>/dev/null); then
+        echo unread
+        return
+    fi
+    awk -v group="$1" '$1 == group && $2 !~ /^Z/ { n++ } END { print n + 0 }' <<<"$rows"
+}
+# standin_assert_nothing_left <left> <uname> — nothing of a run is left. MSYS ps
+# takes no -o and lists no process groups, so there an unread table is noted
+# and asserts nothing; on every other host it fails.
+standin_assert_nothing_left() {
+    case "$1:$2" in
+        unread:MINGW*|unread:MSYS*|unread:CYGWIN*)
+            echo "  note: what the run left is not read here: this ps lists no process groups" ;;
+        *) assert_eq "$1" "0" "nothing of the run outlives it" ;;
+    esac
 }
 # True when the parker had ended by the time the wrapper returned or was stopped.
 standin_parker_gone() { (( STANDIN_PARKER_GONE )); }
@@ -553,7 +572,19 @@ stale_parker=$(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null)
 sent_to_stale=$(grep -E "(^| )${stale_parker:-none}\$" "$TMPROOT/supervisor-signals" | grep -v '^-0 ' | tr '\n' ';')
 assert_eq "$sent_to_stale" "" "the parker's old number is not signalled"
 assert_contains "$(cat "$TMPROOT/supervisor-signals")" "-KILL -- -" "the run's group is what is ended"
-assert_eq "$STANDIN_GROUP_LEFT" "0" "nothing of the run outlives it"
+standin_assert_nothing_left "$STANDIN_GROUP_LEFT" "$(uname -s)"
+
+echo "T5m: a process table that cannot be listed is not read as an empty group"
+assert_eq "$( ps() { return 1; }; standin_group_running 4242 )" "unread" \
+  "a ps that fails reads unread, not 0"
+assert_eq "$( ps() { printf '4242 S\n4242 Z\n77 R\n'; }; standin_group_running 4242 )" "1" \
+  "a running member is counted and an ended one is not"
+assert_eq "$( ps() { printf '77 R\n'; }; standin_group_running 4242 )" "0" \
+  "a table with no member of the group reads 0"
+assert_eq "$( FAIL=0; standin_assert_nothing_left unread Linux >/dev/null; echo "$FAIL" )" "1" \
+  "off MSYS an unread table fails the leftover assertion"
+assert_eq "$( PASS=0; FAIL=0; standin_assert_nothing_left unread MINGW64_NT-10.0 >/dev/null; echo "$PASS:$FAIL" )" "0:0" \
+  "on MSYS it is noted, and neither passes nor fails"
 rm -f "$SIDECAR" "$RL_TS" "$FLEET_STATE_DIR/triggers/worker"
 
 echo "T6: cleanup — in-flight (claude/* branch + dirty) keeps the sidecar"
