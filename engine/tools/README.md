@@ -206,8 +206,12 @@ queued benchmark's own.
   in a sandbox or under another user may not, leaves the stop where it is for
   the next reader that can; when the lease itself is going, the stop moves to
   `quiet/stops/`, which every sweep also reads. A stop still pending when
-  another window reaches its barrier is left as it is, and waits out that
-  window's hold. One that died while stopped,
+  another window reaches its barrier becomes that window's: the record keeps
+  the process it names and takes the new window, which releases it and
+  reports its loss as its own. A benchmark whose own session's runtime is
+  still stopped does not begin its hold: its barrier continues the runtime,
+  or waits for a reader that can and is refused at its deadline. One that
+  died while stopped,
   collected by its parent or not, ends the hold `BREACH` with `<tag>
   runtime-gone`. `[quiet] hold_runtimes = "off"` (env
   `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as

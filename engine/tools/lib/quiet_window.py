@@ -1070,7 +1070,9 @@ def stop_runtimes(record: dict) -> None:
     The lease that asked for the window keeps its runtime: its benchmark writes
     to it. Each stop is written to the lease before it is sent, with the window
     it belongs to, so a stop whose window never releases it is still found and
-    undone.
+    undone. A runtime an earlier window left stopped, which no reader has been
+    able to continue, is not stopped again: its stop becomes this window's,
+    which releases it and reports its loss as it does its own.
     """
     if not stops_runtimes(record):
         return
@@ -1079,14 +1081,22 @@ def stop_runtimes(record: dict) -> None:
         row = read_json(path / RUNTIME_FILE)
         if not meta or not row or row.get("lease") != meta.get("id"):
             continue
-        if meta.get("tag") == record.get("owner") or not runtime_alive(row):
+        if meta.get("tag") == record.get("owner"):
             continue
         stop = path / RUNTIME_HELD_FILE
-        # A stop no reader has been able to undo yet. Its runtime is stopped
-        # already, and its record is the only way back to it: a second stop
-        # here would replace the record, and remove it if the signal is refused.
-        if stop.exists():
+        held = read_json(stop)
+        if held and all(held.get(key) == row.get(key) for key in ("pid", "start_time")):
+            # Only the window changes. The pid and start stamp are the way back
+            # to the runtime, and a write that fails leaves them as they were.
+            with contextlib.suppress(OSError):
+                replace_json(stop, {**held, "window": record["id"]})
             continue
+        if not runtime_alive(row):
+            continue
+        if held:
+            # It names a process the lease registered before this one, and the
+            # lease has room for one stop.
+            keep_stop(path)
         try:
             replace_json(stop, {**row, "window": record["id"]})
             os.kill(int(row["pid"]), signal.SIGSTOP)
@@ -1130,8 +1140,8 @@ def settle_stop(stop: Path, tag: str) -> bool:
 
     The caller has the hold lock. True once the record is gone; False, with the
     record left where it is, when this process could not reach the runtime. A
-    runtime that died while it was stopped is written to the window that
-    stopped it, whose report then names it. The stop record goes last, so a
+    runtime that died while it was stopped is written to the window its stop
+    belongs to, whose report then names it. The stop record goes last, so a
     cleanup that is cut short leaves the finish one of the two to read. A window
     that is itself gone has no report.
     """
@@ -1188,12 +1198,10 @@ def release_runtimes(window: str) -> list[str]:
 
 
 def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
-    """Continue each stopped runtime no window holds any longer; every lease's by default.
+    """Continue each stopped runtime whose window no longer holds; every lease's by default.
 
     A window's owner does this when its command ends; an owner that was killed
-    never does. While a window that stops runtimes holds, every lease's stop
-    stays: its own, and one left by an earlier window that no reader could
-    undo before this hold began. A stop whose lease is gone waits for no window.
+    never does. A stop whose lease is gone waits for no window.
     """
     if paths is None:
         paths = LEASES.iterdir() if LEASES.exists() else []
@@ -1204,11 +1212,15 @@ def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
     with hold_lock():
         # Read inside the lock: a window marks itself held and stops its
         # runtimes within one hold of it.
-        holding = not disabled_row() and any(
-            row["state"] == "held" and stops_runtimes(row) for row in record_rows()
-        )
-        for path in [] if holding else stopped:
-            let_runtime_go(path)
+        holding = set()
+        if not disabled_row():
+            holding = {
+                Path(row["path"]).name for row in record_rows() if row["state"] == "held"
+            }
+        for path in stopped:
+            window = (read_json(path / RUNTIME_HELD_FILE) or {}).get("window")
+            if window not in holding:
+                let_runtime_go(path)
         for stop in kept:
             settle_stop(stop, str((read_json(stop) or {}).get("tag") or "-"))
         with contextlib.suppress(OSError):
@@ -1650,13 +1662,28 @@ def holding_window(record_id: str) -> dict | None:
     return None
 
 
+def requester_stop(record: dict) -> Path | None:
+    """The stop an earlier window left on the runtime of the lease that asked for `record`."""
+    owner = record.get("owner")
+    stop = lease_path(str(owner)) / RUNTIME_HELD_FILE if owner else None
+    return stop if stop is not None and stop.exists() else None
+
+
 def enter_hold(record_id: str, snapshot: list[str]) -> bool:
-    """Mark the record held and stop the leases' runtimes; False while `holding_window` has one."""
+    """Mark the record held and stop the leases' runtimes.
+
+    False while `holding_window` has one, and while the requester's own runtime
+    is stopped and this process cannot continue it: its benchmark writes to
+    that runtime, and would wait on it inside the hold.
+    """
     # Read before the lock wait: a lease that works during the wait is then
     # uncovered at the release.
     barrier_at = time.time()
     with hold_lock():
         if holding_window(record_id):
+            return False
+        own = requester_stop(read_json(RECORDS / record_id / "record.json") or {})
+        if own is not None and not let_runtime_go(own.parent):
             return False
         # The record reads held before any runtime stops: a session parker lets
         # a stopped runtime go when its window is not held.
@@ -1699,6 +1726,12 @@ def cmd_barrier(args: argparse.Namespace) -> int:
         print(
             f"ir-acquire: QUIET-REFUSED window pid={holder['pid']}"
             f" owner={holder.get('owner') or '-'} still holds",
+            file=sys.stderr,
+        )
+    if requester_stop(record):
+        print(
+            f"ir-acquire: QUIET-REFUSED {record['owner']} runtime still stopped by an earlier"
+            " window, and not continued from here",
             file=sys.stderr,
         )
     if budget_ended(record):
