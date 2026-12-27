@@ -33,8 +33,11 @@ export PATH="$REPO_ROOT/engine/tools/bin:$REPO_ROOT/scripts/fleet:$PATH"
 # A parker that must carry CPU of its own burns it at interpreter start.
 mkdir -p "$TMP_ROOT/heavy"
 cat > "$TMP_ROOT/heavy/sitecustomize.py" <<'PY'
+import os
+import pathlib
 import time
 
+pathlib.Path(os.environ["HEAVY_PID"]).write_text(f"{os.getpid()}\n")
 while time.process_time() < 1.5:
     pass
 PY
@@ -65,6 +68,7 @@ def call(name, bound, weight="light"):
     env = dict(os.environ)
     if weight == "heavy":
         env["PYTHONPATH"] = heavy
+        env["HEAVY_PID"] = str(root / "heavy.pid")
     hook = subprocess.Popen(
         ["fleet-quiet-wait", "--park-seconds", bound],
         env=env, start_new_session=True, stdin=subprocess.DEVNULL,
@@ -203,14 +207,26 @@ case_reentered() {
     close_case
 }
 
+# Spanning alone can open the barrier while the heavy hook still burns startup CPU.
+start_heavy() {
+    tell "call heavy $1 heavy"
+    local pid
+    if wait_until 25 test -s "$CASE/heavy.pid"; then
+        pid=$(cat "$CASE/heavy.pid")
+        if wait_until 25 rows_say "any(row['pid'] == $pid for row in rows)" && [[ ! -f "$CASE/held" ]]; then
+            echo yes > "$CASE/heavy.registered"
+        fi
+    fi
+    tell "call spanning 100"
+    wait_until 60 test -f "$CASE/held"
+}
+
 case_heavy_bound() {
     open_case heavy-bound
     request_hold
-    tell "call heavy 10 heavy"
-    tell "call spanning 100"
-    wait_until 60 test -f "$CASE/held"
+    start_heavy 25
     [[ -f "$CASE/heavy.done" ]] || echo yes > "$CASE/heavy.live-at-barrier"
-    wait_until 20 test -f "$CASE/heavy.done"
+    wait_until 35 test -f "$CASE/heavy.done"
     [[ -f "$CASE/heavy.done" ]] && echo yes > "$CASE/heavy.ended-inside"
     sleep 2.5
     close_case
@@ -235,18 +251,13 @@ case_work_beside_end() {
     open_case "work-beside-$1"
     request_hold
     if [[ "$1" == bound ]]; then
-        tell "call heavy 10 heavy"
-    else
-        tell "call heavy 100 heavy"
-    fi
-    tell "call spanning 100"
-    wait_until 60 test -f "$CASE/held"
-    if [[ "$1" == bound ]]; then
+        start_heavy 25
         printf 'join heavy\nburn 1.5\n' >&3
     else
+        start_heavy 100
         printf 'kill heavy\nburn 1.5\n' >&3
     fi
-    wait_until 30 told "burn 1.5" || true
+    wait_until 45 told "burn 1.5" || true
     sleep 1.5
     close_case
 }
@@ -417,6 +428,7 @@ assert_eq "$(read_case reentered/reissued.out)" "" "a call released by the windo
 assert_eq "$(read_case reentered/reissued.ran)" "ran" "a call released by the window runs"
 
 echo "A park that ends with CPU of its own above the sample threshold"
+assert_eq "$(read_case heavy-bound/heavy.registered)" "yes" "the heavy row existed before the hold"
 assert_eq "$(read_case heavy-bound/heavy.live-at-barrier)" "yes" "the park was live at the barrier"
 assert_eq "$(read_case heavy-bound/heavy.ended-inside)" "yes" "the park ended inside the hold"
 assert_eq "$(read_case heavy-bound/rc)" "0" "the hold exits 0"
@@ -431,6 +443,7 @@ assert_eq "$(read_case killed-then-work/dead-rows)" "0" "the killed park's row i
 
 for end in bound kill; do
     echo "Work in the sample in which a park ends ($end)"
+    assert_eq "$(read_case "work-beside-$end/heavy.registered")" "yes" "the heavy row existed before the hold"
     assert_eq "$(read_case "work-beside-$end/rc")" "76" "the hold exits 76"
     assert_contains "$(read_case "work-beside-$end/report")" "pane busy" "the work is named"
 done
