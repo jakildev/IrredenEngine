@@ -441,9 +441,6 @@ assert_eq "$(verdict delta)" "current" "T19: current after the build"
 rule_input() {
     local before
     before="$(mtime "$DELTA_EXE")"
-    # macOS's make compares whole seconds, so an edit in the second of the last
-    # link does not relink.
-    sleep 1.1
     echo "$2" > "$FIXTURE/creations/pair/$1"
     assert_contains "$(verdict delta)" "$1" "T19 $1: the edit is refused by name"
     build zero "T19 $1" --target delta

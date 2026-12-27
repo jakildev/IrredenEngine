@@ -435,19 +435,19 @@ class BuildDuringTheRunTest(RenderFixture):
                                  {*self.SHOTS[:max(launched - 1, 0)]} - {None})
 
     def test_no_step_of_a_starting_build_leaves_a_proof_that_holds(self):
-        """Every interleaving of begin's two steps with the four reads of a proof."""
+        """Every interleaving of begin's three writes with the four reads of a proof."""
         build = self.tree.build
         replace, generation = os.replace, record_module._generation
         recorded = record_module._recorded_build
-        # Steps 0..2 of begin's writes done before each of the proof's reads.
-        for before in itertools.combinations_with_replacement(range(3), 4):
+        # How many of begin's writes are done before each of the proof's reads.
+        for before in itertools.combinations_with_replacement(range(4), 4):
             with self.subTest(done_before_each_read=before):
                 self.prepare("compare")
                 writes = []
                 with patch.object(record_module.os, "replace",
                                   side_effect=lambda *move, writes=writes: writes.append(move)):
                     record_module.begin(build)
-                self.assertEqual(len(writes), 2)
+                self.assertEqual(len(writes), 3)
                 reads = iter(before)
                 done = 0
 

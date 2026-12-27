@@ -91,6 +91,16 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   no record of its own.
 - An edit made while the build runs is newer than its start, so the target
   still reads as stale.
+- **The next build brings such an edit in, although make alone may not.** Make
+  keeps an output that is as new as its input, so it misses an edit made while
+  its file compiled, a link moved to an older file and, on macOS, an edit in the
+  second of the last write. Each build therefore first makes old every output
+  whose input changed unseen since the last build started. Only files in the
+  build directory change. It also starts in a later second than the last output,
+  which can delay a build by up to a second when one follows another at once.
+- Builds from before a tree had `.ir-build/settled` are unknown to it. If you
+  edited a file during the last of them, touch the file or use a new build
+  directory.
 - The check compares file times: it does not see a deleted input.
 - `<build>/package/` holds second copies of packaged executables. The records,
   the verifiers and `ir-run` skip it. Any other second executable with the
@@ -368,6 +378,7 @@ scripts/fleet/tests/test_ir_acquire_concurrency.sh     # lock primitives, PID-de
 scripts/fleet/tests/test_ir_host_probe_calibration.sh  # probe JSON + determinism, ir_ref_bench schema
 test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate decisions
 scripts/fleet/tests/test_ir_build_record.sh             # build records against real cmake and make
+scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would miss reach the executable
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
 scripts/fleet/tests/test_quiet_budget.sh                # guarded windows' dispatch budget, --quiet-report

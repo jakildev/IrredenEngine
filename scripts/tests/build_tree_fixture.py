@@ -64,7 +64,7 @@ class BuildTree:
         binary = self.build / self.creations[target]
         rules = binary / "CMakeFiles" / f"{target}Assets.dir" / "build.make"
         rules.parent.mkdir(parents=True, exist_ok=True)
-        rules.write_text("".join(
+        rules.write_text(f"{self.creations[target]}/CMakeFiles/{target}Assets:\n" + "".join(
             f"\tcd {binary} && /usr/bin/cmake -E copy_directory {path} {binary}/data\n"
             for path in (self.source / "engine/render/data", self.source / "engine/data", *paths)))
         listing = self.build / "CMakeFiles" / "TargetDirectories.txt"

@@ -103,6 +103,7 @@ engine/script/third_party/luajit/resolve_git_ref.cmake           test_lint_rules
 engine/tools/bin/ir-acquire                                      test_dispatcher_smoke_host_gate.sh
 engine/tools/bin/ir-acquire                                      test_fleet_quiet_wait.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_dir_resolution.sh
+engine/tools/bin/ir-acquire                                      test_ir_build_hidden_edits.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_memberless_archive.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_record.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_stale_target_real_cmake.sh
@@ -129,6 +130,7 @@ engine/tools/concurrency.toml                                    test_ir_acquire
 engine/tools/concurrency.toml                                    test_ir_acquire_info.sh
 engine/tools/concurrency.toml                                    test_ir_acquire_queue.sh
 engine/tools/concurrency.toml                                    test_ir_build_dir_resolution.sh
+engine/tools/concurrency.toml                                    test_ir_build_hidden_edits.sh
 engine/tools/concurrency.toml                                    test_ir_build_memberless_archive.sh
 engine/tools/concurrency.toml                                    test_ir_build_record.sh
 engine/tools/concurrency.toml                                    test_ir_build_stale_target_real_cmake.sh
@@ -148,6 +150,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_dispatch_w
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_session.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatcher_smoke_host_gate.sh
 engine/tools/lib/concurrency_helpers.sh                          test_fleet_quiet_wait.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_build_hidden_edits.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_memberless_archive.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_record.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_stale_target_real_cmake.sh
@@ -168,6 +171,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_acquire
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_concurrency.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_info.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_dir_resolution.sh
+engine/tools/lib/quiet_window.py                                 test_ir_build_hidden_edits.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_memberless_archive.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_record.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_stale_target_real_cmake.sh

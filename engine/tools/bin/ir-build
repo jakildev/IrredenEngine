@@ -188,8 +188,10 @@ ir_remove_memberless_archives
 # --- Build record ---
 #
 # The start is taken before the configure and the build, so an input edited
-# while either runs is newer than the recorded build. Taking it creates the
-# build dir, which the archive sweep must not see on a first build.
+# while either runs is newer than the recorded build. Taking it also makes old
+# each output that make would keep although its input changed, and waits out
+# the second of the last write (under one second, for back-to-back builds). It
+# creates the build dir, which the archive sweep must not see on a first build.
 ir_record_warn() {
     echo "${IR_BUILD_TOOL_NAME:-ir-build}: warning: $1; --no-build verifier" \
          "runs will refuse these targets" >&2
@@ -199,7 +201,9 @@ if ! RECORD_START="$(python3 "$IR_BUILD_RECORD" begin --build-dir "$BUILD_DIR" |
         tr -d '\r')"; then
     RECORD_START=""
     # An earlier record must not outlive a build that could not set it aside.
-    rm -rf "$BUILD_DIR/.ir-build"
+    # `settled` stays: it tells the next build which edits it must still check.
+    rm -rf "$BUILD_DIR/.ir-build/records" "$BUILD_DIR/.ir-build/held" \
+        "$BUILD_DIR/.ir-build/generation"
     ir_record_warn "could not start a build record"
 fi
 

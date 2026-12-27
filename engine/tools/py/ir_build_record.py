@@ -13,6 +13,16 @@ modification time. A shader edit is staged without relinking, so a current
 executable can be older than its newest input. An edit made while the build
 runs is newer than the start and still reads as stale.
 
+A successful build proves its outputs current only if the build tool noticed
+every edit, and make compares times: it keeps an output that is as new as its
+input. That hides an edit made after a compile read the file and before it wrote
+the object, a link moved to an older file, and, where make compares whole
+seconds, an edit in the second of the last write. ``begin`` closes the gap from
+both sides. The build starts in a later second than every output there is. Each
+output whose input changed since the last build started, in a way make would not
+see, is made older than any source, so make remakes it. ``settled`` in the state
+directory holds the start that this has been done up to.
+
 Any build can run any target's staging recipes: a default build does, and so
 does a target that depends on another. ``begin`` therefore sets every record of
 the directory aside, and ``publish`` brings back those of the targets it was not
@@ -40,7 +50,9 @@ directory is output, which only a build changes, so it is not compared. A link
 from the source tree to an output is still an input itself.
 
 The check compares file times. It does not see a deleted input or one whose
-modification time was restored.
+modification time was restored. ``begin`` cannot know when a build it did not
+name ran, so an edit made during the last build before the first ``begin`` of a
+tree stays hidden.
 
 Usage:
     ir_build_record.py begin   --build-dir DIR
@@ -62,6 +74,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,12 +112,22 @@ _SHARED_FILES = (_CMAKE_LISTS, "CMakePresets.json", "CMakeUserPresets.json")
 # A generated makefile's copy command: its operands, the last one the destination.
 _STAGE_COMMAND_RE = re.compile(r" -E copy(?:_[a-z_]+)? (.+)")
 _OPERAND_RE = re.compile(r'"[^"]*"|(?:\\ |[^\s"])+')
-# One of its dependency lines, which CMake writes with a single prerequisite each.
-_PREREQUISITE_RE = re.compile(r"^[^#\s].*?: (.+)$", re.MULTILINE)
+# A line that names an output. CMake writes one for each prerequisite, and one
+# without any for a recipe that always runs.
+_RULE_RE = re.compile(r"([^#\s].*?):(?: (.+))?")
 _MAKE_ESCAPE_RE = re.compile(r"\\([ #])|\$(\$)")
+# A row of DependInfo.cmake: source, output, format, and the file that lists
+# what the compiler or tool read to make the output.
+_DEPFILE_ROW_RE = re.compile(r'^  "[^"]*" "([^"]+)" "[^"]*" "([^"]+)"', re.MULTILINE)
+_DEPFILE_WORD_RE = re.compile(r"(?:\\[ #\\]|[^\s])+")
+_DEPFILE_ESCAPE_RE = re.compile(r"\\([ #\\])|\$(\$)")
+_CMAKE_DEPENDS_RE = re.compile(r"set\(CMAKE_MAKEFILE_DEPENDS\n(.*?)\n  \)", re.DOTALL)
 _SKIPPED_DIRS = frozenset({"docs", "save_files", "__pycache__"})
 # More links than any system follows for one path; ends a link that names itself.
 _MAX_LINKS = 64
+_SECOND_NS = 1_000_000_000
+# Older than any source. Zero can read as a missing file.
+_OLDEST_NS = _SECOND_NS
 
 
 class StaleBuild(Exception):
@@ -136,6 +159,10 @@ def _generation(build_dir: Path) -> str:
         return _generation_path(build_dir).read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def _settled_path(build_dir: Path) -> Path:
+    return build_dir / STATE_DIR / "settled"
 
 
 def _record_path(build_dir: Path, target: str) -> Path:
@@ -246,11 +273,26 @@ def begin(build_dir: Path) -> int:
     _discard_held(build_dir)
     if _records_dir(build_dir).exists():
         os.replace(_records_dir(build_dir), _held_dir(build_dir))
+    targets = list(_with_sources(_present_rule_dirs(build_dir)))
+    rules = [rule for rule in (*_configure_rules(build_dir),
+                               *(rule for _, binary, rule_dir in targets
+                                 for rule in _read_rules(build_dir, binary, rule_dir)))
+             if rule.output.is_file()]
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=state,
                                      prefix="generation.", delete=False) as stream:
         stream.write(secrets.token_hex(16))
     start_ns = os.stat(stream.name).st_mtime_ns
+    written_s = _last_written(rules, start_ns // _SECOND_NS)
+    while start_ns // _SECOND_NS <= written_s:
+        time.sleep(((written_s + 1) * _SECOND_NS - start_ns) / _SECOND_NS)
+        os.utime(stream.name)
+        start_ns = os.stat(stream.name).st_mtime_ns
     os.replace(stream.name, _generation_path(build_dir))
+    _settle(build_dir, targets, rules, written_s)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=state,
+                                     prefix="settled.", delete=False) as stream:
+        stream.write(str(start_ns))
+    os.replace(stream.name, _settled_path(build_dir))
     return start_ns
 
 
@@ -326,6 +368,211 @@ def _creation_dir(exe: Path, build_dir: Path, source_root: Path) -> Path | None:
 
 
 @dataclass(frozen=True)
+class _Rule:
+    """One output of a generated makefile, or a name that stands for no file."""
+
+    output: Path
+    # Where its recipe runs, and its listed inputs are relative to.
+    binary: Path
+    prerequisites: list[Path]
+    # What its recipe copies, which make does not compare with the output.
+    staged: list[Path]
+    # What the compiler or tool wrote down as read, if it does.
+    depfile: Path | None = None
+
+
+def _listed_rule_dirs(build_dir: Path) -> list[Path]:
+    """The rule directory of every target CMake last generated.
+
+    Raises ``FileNotFoundError`` when it generated no makefiles.
+    """
+    listing = build_dir / "CMakeFiles" / "TargetDirectories.txt"
+    return [Path(line) for line in listing.read_text(encoding="utf-8").splitlines()]
+
+
+def _present_rule_dirs(build_dir: Path) -> list[Path]:
+    """The rule directory of every target that has had one.
+
+    A target that is gone after a branch switch keeps its outputs, and comes
+    back with them.
+    """
+    found: list[Path] = []
+    for directory, dirs, _ in os.walk(build_dir):
+        here = Path(directory)
+        if here == build_dir:
+            dirs[:] = [d for d in dirs if d not in (PACKAGE_DIR, STATE_DIR)]
+        if here.name == "CMakeFiles":
+            found += [here / name for name in dirs if name.endswith(".dir")]
+            dirs.clear()
+    return found
+
+
+def _with_sources(rule_dirs: list[Path]) -> Iterator[tuple[Path, Path, Path]]:
+    """``(source directory, binary directory, rule directory)`` of each that has rules."""
+    sources: dict[Path, Path | None] = {}
+    for rule_dir in rule_dirs:
+        binary = rule_dir.parent.parent
+        if binary not in sources:
+            sources[binary] = _source_dir(binary)
+        source = sources[binary]
+        if source is not None and (rule_dir / "build.make").is_file():
+            yield source, binary, rule_dir
+
+
+def _read_rules(build_dir: Path, binary: Path, rule_dir: Path) -> list[_Rule]:
+    """The rules of one target's makefile."""
+    try:
+        listed = (rule_dir / "DependInfo.cmake").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        listed = ""
+    depfiles = {build_dir / output: build_dir / depfile
+                for output, depfile in _DEPFILE_ROW_RE.findall(listed)}
+    rules: dict[str, _Rule] = {}
+    rule = None
+    text = (rule_dir / "build.make").read_text(encoding="utf-8", errors="replace")
+    for line in text.splitlines():
+        if line.startswith("\t"):
+            command = _STAGE_COMMAND_RE.search(line) if rule else None
+            if rule and command:
+                rule.staged.extend(binary / word.strip('"').replace("\\ ", " ")
+                                   for word in _OPERAND_RE.findall(command[1])[:-1])
+            continue
+        header = _RULE_RE.fullmatch(line)
+        if not header:
+            continue
+        # Relative to the top of the tree, so an output or a rule's name lies in it.
+        name, prerequisite = (_MAKE_ESCAPE_RE.sub(r"\1\2", word or "")
+                              for word in header.groups())
+        if name not in rules:
+            output = build_dir / name
+            rules[name] = _Rule(output, binary, [], [], depfiles.get(output))
+        rule = rules[name]
+        if prerequisite:
+            rule.prerequisites.append(build_dir / prerequisite)
+    return list(rules.values())
+
+
+def _configure_rules(build_dir: Path) -> list[_Rule]:
+    """The rule by which CMake itself decides to generate the tree again."""
+    files = build_dir / "CMakeFiles"
+    try:
+        text = (files / "Makefile.cmake").read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    depends = _CMAKE_DEPENDS_RE.search(text)
+    names = re.findall(r'"([^"]+)"', depends[1]) if depends else []
+    return [_Rule(files / "cmake.check_cache", build_dir,
+                  [build_dir / name for name in names], [])]
+
+
+def _last_written(rules: list[_Rule], now_s: int) -> int:
+    """The latest second in which an output was written.
+
+    An output dated later than ``now_s`` would hide every edit until then, so
+    it is made old instead.
+    """
+    latest_s = 0
+    for rule in rules:
+        written_s = rule.output.stat().st_mtime_ns // _SECOND_NS
+        if written_s > now_s:
+            _make_old(rule.output)
+        else:
+            latest_s = max(latest_s, written_s)
+    return latest_s
+
+
+def _make_old(output: Path) -> None:
+    os.utime(output, ns=(_OLDEST_NS, _OLDEST_NS))
+
+
+def _settle(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: list[_Rule],
+            written_s: int) -> None:
+    """Make old each output that make would wrongly keep.
+
+    Covers what changed since the last settled build started. Such a change is
+    left to make when it is a file of a later second than ``written_s``, and so
+    than every output. A link never is: make compares the file it leads to.
+    """
+    try:
+        since_ns = int(_settled_path(build_dir).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+
+    def named() -> Iterator[Path]:
+        for path in {path for rule in rules for path in rule.prerequisites}:
+            if not path.is_relative_to(build_dir):
+                yield from _opened(path, build_dir)
+
+    # By file number: a compiler may spell a path in another case.
+    unseen = {(info.st_dev, info.st_ino)
+              for paths in (named(), *(_walk(root, build_dir, code_only=True)
+                                       for root in _source_roots(build_dir, targets)))
+              for info in _changed(paths, since_ns)
+              if stat.S_ISLNK(info.st_mode) or info.st_mtime_ns // _SECOND_NS <= written_s}
+    known: dict[str, bool] = {}
+
+    def lacks_depfile(rule: _Rule) -> bool:
+        return rule.depfile is not None and not rule.depfile.is_file()
+
+    def is_unseen(path: str) -> bool:
+        if path not in known:
+            known[path] = any((info.st_dev, info.st_ino) in unseen
+                              for info in _changed(_opened(Path(path), build_dir), since_ns))
+        return known[path]
+
+    for rule in rules:
+        copied = (path for source in rule.staged
+                  for path in _walk(source, build_dir, code_only=False))
+        if (any(True for _ in _changed(copied, since_ns))
+                or (unseen and (lacks_depfile(rule)
+                                or any(is_unseen(path) for path in _inputs(rule))))):
+            _make_old(rule.output)
+
+
+def _changed(paths: Iterator[Path], since_ns: int) -> Iterator[os.stat_result]:
+    for path in paths:
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if info.st_mtime_ns > since_ns:
+            yield info
+
+
+def _source_roots(build_dir: Path, targets: list[tuple[Path, Path, Path]]) -> list[Path]:
+    """The source tree, and every source directory a walk of it does not reach."""
+    source_root = Path(read_cache(build_dir).get("CMAKE_HOME_DIRECTORY", build_dir))
+    roots = [source_root]
+    for source in sorted({source for source, _, _ in targets}):
+        if not any(source.is_relative_to(root) and _is_walked(source.relative_to(root))
+                   for root in roots):
+            roots.append(source)
+    return roots
+
+
+def _is_walked(relative: Path) -> bool:
+    return not any(part.startswith(".") or part in _SKIPPED_DIRS for part in relative.parts)
+
+
+def _inputs(rule: _Rule) -> Iterator[str]:
+    """What the output of ``rule`` was made from, by the names the build used.
+
+    Text, as the depfiles of a large tree list millions of names, mostly the same.
+    """
+    yield from map(str, rule.prerequisites)
+    if rule.depfile is None:
+        return
+    text = rule.depfile.read_text(encoding="utf-8", errors="replace")
+    # The output comes first, and its colon is the only one before a space.
+    listed = re.split(r":\s", text.replace("\\\n", " "), maxsplit=1)[-1]
+    if "\\" not in listed and "$" not in listed:
+        names = listed.split()
+    else:
+        names = [_DEPFILE_ESCAPE_RE.sub(r"\1\2", word) for word in _DEPFILE_WORD_RE.findall(listed)]
+    yield from (os.path.join(rule.binary, name) for name in names)
+
+
+@dataclass(frozen=True)
 class _MakefileInputs:
     """The inputs the generated makefiles name."""
 
@@ -341,36 +588,22 @@ def _makefile_inputs(build_dir: Path, source_root: Path,
     so the whole creation's rules apply to each of them. ``None`` when the
     generated makefiles do not say what is staged.
     """
-    try:
-        listing = (build_dir / "CMakeFiles" / "TargetDirectories.txt").read_text(encoding="utf-8")
-    except OSError:
-        return None
     shared = [source_root / name for name in _SHARED_CODE_DIRS]
-    sources: dict[Path, Path | None] = {}
     staged: dict[Path, None] = {}
     prerequisites: dict[Path, None] = {}
     readable = False
-    for line in listing.splitlines():
-        rules = Path(line) / "build.make"
-        binary = rules.parent.parent.parent
-        if binary not in sources:
-            sources[binary] = _source_dir(binary)
-        source = sources[binary]
-        if source is None or not rules.is_file():
-            continue
-        in_creation = source.is_relative_to(creation)
-        if not in_creation and not any(source.is_relative_to(root) for root in shared):
-            continue
-        text = rules.read_text(encoding="utf-8", errors="replace")
-        for name in _PREREQUISITE_RE.findall(text):
-            # Relative to the top of the tree, so an output or a rule's name lies in it.
-            prerequisites[build_dir / _MAKE_ESCAPE_RE.sub(r"\1\2", name)] = None
-        if not in_creation:
-            continue
-        readable = True
-        for operands in _STAGE_COMMAND_RE.findall(text):
-            for word in _OPERAND_RE.findall(operands)[:-1]:
-                staged[binary / word.strip('"').replace("\\ ", " ")] = None
+    try:
+        for source, binary, rule_dir in _with_sources(_listed_rule_dirs(build_dir)):
+            in_creation = source.is_relative_to(creation)
+            if not in_creation and not any(source.is_relative_to(root) for root in shared):
+                continue
+            readable = readable or in_creation
+            for rule in _read_rules(build_dir, binary, rule_dir):
+                prerequisites.update(dict.fromkeys(rule.prerequisites))
+                if in_creation:
+                    staged.update(dict.fromkeys(rule.staged))
+    except FileNotFoundError:
+        return None
     return _MakefileInputs(list(staged), list(prerequisites)) if readable else None
 
 
@@ -426,7 +659,7 @@ def _walk(root: Path, build_dir: Path, *, code_only: bool) -> Iterator[Path]:
             visited.add(here)
             if code_only:
                 dirs[:] = [d for d in dirs
-                           if not d.startswith(".") and d not in _SKIPPED_DIRS
+                           if _is_walked(Path(d))
                            and not (d == "references" and here.name == "test")]
                 files = [name for name in files if _is_code_input(name)]
             linked = [here / name for name in (*dirs, *files) if (here / name).is_symlink()]
