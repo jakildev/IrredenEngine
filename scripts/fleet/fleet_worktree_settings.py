@@ -48,9 +48,18 @@ MERGE_ATTEMPTS = 5
 CLOSE_ATTEMPTS = 5
 CLOSE_RETRY_SECONDS = 0.1
 
-# Beside the settings file, under its name with a leading dot: the record of an
-# exchange, the file being exchanged, and that file's name once the exchange has
-# displaced the old settings on Windows.
+# The environment entry that numbers each version written here. A program that
+# saves the file writes the entry back, so every save names the version it was
+# made from, however long ago that one was read.
+VERSION_ENTRY = "FLEET_SETTINGS_VERSION"
+
+# How many versions the record keeps. A save made from an older one counts as made
+# from the newest.
+VERSIONS_KEPT = 10
+
+# Beside the settings file, under its name with a leading dot: the record of the
+# latest versions and of an unfinished exchange, the file being exchanged, and that
+# file's name once the exchange has displaced the old settings on Windows.
 RECORD_SUFFIX = ".refresh"
 TEMPORARY_SUFFIX = ".tmp"
 DISPLACED_SUFFIX = ".displaced"
@@ -254,7 +263,7 @@ def _hooks(existing_hooks, engine_root):
     return hooks
 
 
-def _env(existing_env, worktree, tool_shell):
+def _env(existing_env, worktree, tool_shell, version):
     # FLEET_ASSIGNED_WORKTREE is the worktree identity the guards trust.
     # CLAUDE_CODE_SHELL is the harness's setting for the Bash tool's shell alone;
     # SHELL would reach every child program too.
@@ -263,6 +272,7 @@ def _env(existing_env, worktree, tool_shell):
     env.pop("CLAUDE_CODE_SHELL", None)
     if tool_shell:
         env["CLAUDE_CODE_SHELL"] = tool_shell
+    env[VERSION_ENTRY] = version
     return env
 
 
@@ -282,8 +292,8 @@ def _additional_directories(repo_root):
     return [repo_root, f"{home}/.fleet", "/tmp", "/private/tmp", "C:/msys64/tmp"]
 
 
-def render(existing, repo_root, worktree, engine_root, tool_shell):
-    """The settings text for one worktree, given the parsed existing file.
+def render(existing, repo_root, worktree, engine_root, tool_shell, version):
+    """The settings for one worktree as `version`, given the parsed existing file.
 
     A person's allow, deny and ask rules, hooks and environment entries carry
     over. Any other key is dropped: keeping one such as `disableAllHooks` would
@@ -300,9 +310,13 @@ def render(existing, repo_root, worktree, engine_root, tool_shell):
             permissions[key] = existing_permissions[key]
     settings = {
         "permissions": permissions,
-        "env": _env(_as_dict(existing.get("env")), worktree, tool_shell),
+        "env": _env(_as_dict(existing.get("env")), worktree, tool_shell, version),
         "hooks": _hooks(_as_dict(existing.get("hooks")), engine_root),
     }
+    return settings
+
+
+def _text(settings):
     return json.dumps(settings, indent=2) + "\n"
 
 
@@ -454,41 +468,53 @@ def _wait_until_closed(path):
     return False
 
 
-def _publish(path, data, before, merged, create):
-    """Exchange the file at `path` for `data`, the rendered form of `merged`.
+def _write_record(path, record, draft):
+    """Replace the record in one step, by way of the file `draft`."""
+    try:
+        with open(draft, "wb") as f:
+            f.write(json.dumps(record).encode())
+        os.replace(draft, _beside(path, RECORD_SUFFIX))
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(draft)
+        raise
 
-    `before` is what the live file held when it was merged. The three are first
-    written to the record, in one step that also retires the previous record: from
-    then on `merged` carries the saves that one still held. The exchange decides
-    what the record means, and nothing here looks at the displaced file:
-    `_with_unsettled_saves` does, in this run or in a later one.
+
+def _new_temporary(path):
+    # The time as well, because an old file can carry a process id in use again.
+    return _beside(path, f".{os.getpid()}-{time.time_ns()}{TEMPORARY_SUFFIX}")
+
+
+def _publish(path, settings, versions, pending, create):
+    """Exchange the file at `path` for `settings`.
+
+    `versions` are the known ones by number, the live file's content last, and
+    `pending` says whether `settings` holds a save that the live file does not. The
+    record is written first, in one step that also retires the previous one: from
+    then on its newest version carries the saves that one still held. The exchange
+    decides what the record means, and nothing here looks at the displaced file:
+    `_merge_saves` does, in this run or in a later one.
 
     OSError when no exchange took place; FileExistsError or FileNotFoundError when
     the file appeared or went away since it was read. A new file gets the umask's
     mode, an old one keeps its own.
     """
-    # The time as well, because an old file can carry a process id in use again.
-    temporary = _beside(path, f".{os.getpid()}-{time.time_ns()}{TEMPORARY_SUFFIX}")
-    draft = f"{temporary}{RECORD_SUFFIX}"
+    temporary = _new_temporary(path)
+    version, content = _split_version(settings)
     try:
         # The record last: a file that no record names holds no save.
         with open(temporary, "wb") as f:
-            f.write(data.encode())
+            f.write(_text(settings).encode())
         record = {
             "temporary": os.path.basename(temporary),
             "inode": os.stat(temporary).st_ino,
-            "before": before,
-            "merged": merged,
-            "published": data,
+            "versions": {**versions, version: content},
         }
-        with open(draft, "wb") as f:
-            f.write(json.dumps(record).encode())
-        os.replace(draft, _beside(path, RECORD_SUFFIX))
+        _write_record(path, record, f"{temporary}{RECORD_SUFFIX}")
     except OSError:
         # Not on an interrupt: the record may name the file by then.
-        for name in (temporary, draft):
-            with contextlib.suppress(OSError):
-                os.unlink(name)
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
         raise
     _delete_temporaries(path, keep=temporary)
     try:
@@ -498,64 +524,121 @@ def _publish(path, data, before, merged, create):
             os.chmod(temporary, os.stat(path).st_mode & 0o777)
             _exchange(temporary, path)
     except OSError:
-        if merged == before and not os.path.exists(f"{temporary}{DISPLACED_SUFFIX}"):
-            _settle(path)
+        if not pending and not os.path.exists(f"{temporary}{DISPLACED_SUFFIX}"):
+            with contextlib.suppress(OSError):
+                _settle(path, versions)
         raise
 
 
-def _settle(path):
-    # The record first: its removal is what ends the exchange.
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(_beside(path, RECORD_SUFFIX))
+def _settle(path, versions):
+    """End the exchange: the newest of `versions` is live and no other file holds a save."""
+    record = _read_record(path)
+    if record is not None and record["temporary"] is not None:
+        # An unnumbered version is one from before the first refresh. Kept, it
+        # would pass for the start of any later save without a number.
+        numbered = [(number, content) for number, content in versions.items() if number]
+        if numbered:
+            _write_record(
+                path,
+                {"temporary": None, "versions": dict(numbered[-VERSIONS_KEPT:])},
+                f"{_new_temporary(path)}{RECORD_SUFFIX}",
+            )
+        else:
+            os.unlink(_beside(path, RECORD_SUFFIX))
     _delete_temporaries(path)
 
 
-def _with_unsettled_saves(path, current):
-    """(what the live file holds, that plus displaced saves, whether an exchange took place).
+def _read_record(path):
+    record_file = _beside(path, RECORD_SUFFIX)
+    try:
+        return json.loads(_read_bytes(record_file))
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        raise OSError(errno.EINVAL, "malformed", record_file) from None
 
-    `current` is the parsed live file, None where it is malformed. That is no save,
-    so it then counts as unchanged. Without a record it is all there is.
-    With one, saves can be in three places, oldest first: those `merged` carries,
-    those in the displaced file, and those made in the live file since. Each is
-    the difference from what its writer started with, and a later one wins.
+
+def _split_version(settings):
+    """(the number of the version `settings` was made from, "" for none; the rest)."""
+    env = _as_dict(settings.get("env"))
+    if VERSION_ENTRY not in env:
+        return "", settings
+    rest = {key: value for key, value in env.items() if key != VERSION_ENTRY}
+    return str(env[VERSION_ENTRY]), {**settings, "env": rest}
+
+
+def _edit_of(saved, versions, otherwise):
+    """(what `saved` was made from, `saved` without its number).
+
+    That is the version it names, or `otherwise` where the number is missing or no
+    longer known. An empty object, or no file, was made from nothing and clears
+    what is there now.
+    """
+    number, saved = _split_version(saved)
+    return versions.get(number, otherwise) if saved else otherwise, saved
+
+
+def _merge_saves(path, live):
+    """(versions by number, the newest number, the settings with every save, exchanged).
+
+    `exchanged` is whether the record's exchange took place. `live` is the parsed
+    live file, None where it is malformed. That is no save, so it then counts as
+    unchanged. The live content is the last of the versions, under the number it
+    carries. Without a record it is all there is.
+
+    With one, saves can be in three places, oldest first: those the newest version
+    carries, those in the displaced file, and those made in the live file since.
+    Each is the difference from the version its writer started with, and a later
+    one wins.
 
     OSError while a writer still has the displaced file open, because its save is
     not complete. No program knows that file by its new name, so none opens it
     again: once it is closed its bytes are final.
     """
-    record_file = _beside(path, RECORD_SUFFIX)
-    try:
-        record = json.loads(_read_bytes(record_file))
-    except FileNotFoundError:
-        current = {} if current is None else current
-        return current, current, False
-    except ValueError:
-        raise OSError(errno.EINVAL, "malformed", record_file) from None
-    before, merged, published = record["before"], record["merged"], record["published"]
-    temporary = os.path.join(os.path.dirname(path), record["temporary"])
-    displaced = f"{temporary}{DISPLACED_SUFFIX}"
-    has_displaced_name = os.path.exists(displaced)
-    # Which file it is, never what it holds: a save can give the displaced file the
-    # very bytes that were published.
-    unpublished = os.path.exists(temporary) and os.stat(temporary).st_ino == record["inode"]
-    if unpublished and not has_displaced_name:
-        current = before if current is None else current
-        return current, _apply_edit(merged, before, current), False
-    if not has_displaced_name:
-        displaced = temporary
-    # Absent where the live file was created: that displaces nothing.
-    if os.path.exists(displaced):
-        if not _wait_until_closed(displaced):
-            raise OSError(errno.EBUSY, "still open in another process", displaced)
-        _, saved = _read_existing(displaced)
-        # An empty object is a save that clears every entry; malformed content is none.
-        if saved is not None:
-            merged = _apply_edit(merged, before, saved)
-    # Both names exist where Windows moved the old file away and then failed. A live
-    # file is then one that somebody created from nothing.
-    live_start = {} if unpublished else json.loads(published)
-    current = live_start if current is None else current
-    return current, _apply_edit(merged, live_start, current), True
+    record = _read_record(path)
+    if record is None:
+        number, live = _split_version(live or {})
+        return {number: live}, number, live, False
+    versions = record["versions"]
+    newest = list(versions)[-1]
+    merged = start = versions[newest]
+    exchanged = False
+    if record["temporary"] is not None:
+        before = list(versions)[-2]
+        temporary = os.path.join(os.path.dirname(path), record["temporary"])
+        displaced = f"{temporary}{DISPLACED_SUFFIX}"
+        has_displaced_name = os.path.exists(displaced)
+        # Which file it is, never what it holds: a save can give the displaced file
+        # the very bytes that were published.
+        unpublished = (
+            os.path.exists(temporary) and os.stat(temporary).st_ino == record["inode"]
+        )
+        exchanged = has_displaced_name or not unpublished
+        if unpublished:
+            # Nobody has read that version. With both names there, Windows moved the
+            # old file away and then failed, and a live file is one that somebody
+            # created from nothing.
+            del versions[newest]
+            newest, start = before, {} if has_displaced_name else versions[before]
+        if not has_displaced_name:
+            displaced = temporary
+        # Absent where the live file was created: that displaces nothing.
+        if exchanged and os.path.exists(displaced):
+            if not _wait_until_closed(displaced):
+                raise OSError(errno.EBUSY, "still open in another process", displaced)
+            _, saved = _read_existing(displaced)
+            if saved is not None:
+                # Its writer cannot have read the version that displaced it.
+                read = {number: versions[number] for number in versions if number != newest}
+                merged = _apply_edit(merged, *_edit_of(saved, read, versions[before]))
+    if live is None:
+        number, live = newest, start
+    else:
+        number = _split_version(live)[0]
+        base, live = _edit_of(live, versions, start)
+        merged = _apply_edit(merged, base, live)
+    versions.pop(number, None)
+    return {**versions, number: live}, newest, merged, exchanged
 
 
 def _apply_edit(settings, start, edited):
@@ -563,6 +646,8 @@ def _apply_edit(settings, start, edited):
 
     Where `settings` holds another value than `start`, the edit wins.
     """
+    if settings == start:
+        return edited
     result = dict(settings)
     for key in {**start, **edited}:
         was, now, other = start.get(key), edited.get(key), settings.get(key)
@@ -597,16 +682,24 @@ def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
     changed = False
     for _ in range(MERGE_ATTEMPTS):
         raw, parsed = _read_existing(settings_file)
-        current, merged, exchanged = _with_unsettled_saves(settings_file, parsed)
+        versions, newest, merged, exchanged = _merge_saves(settings_file, parsed)
         changed = changed or exchanged
-        data = render(merged, repo_root, worktree, engine_root, tool_shell)
-        if data.encode() == raw:
-            _settle(settings_file)
+        number = list(versions)[-1]
+        settings = render(merged, repo_root, worktree, engine_root, tool_shell, number)
+        # A live file made from an older version gets a new number even where the
+        # rest is right, or its next save would count from that version.
+        if number and number == newest and _text(settings).encode() == raw:
+            _settle(settings_file, versions)
             return changed
+        numbers = [int(known) for known in versions if known.isdecimal()]
+        settings["env"][VERSION_ENTRY] = str(max(numbers, default=0) + 1)
         try:
             if raw is not None and not _wait_until_closed(settings_file):
                 raise OSError(errno.EBUSY, "still open in another process", settings_file)
-            _publish(settings_file, data, current, merged, create=raw is None)
+            _publish(
+                settings_file, settings, versions,
+                pending=merged != versions[number], create=raw is None,
+            )
         except (FileExistsError, FileNotFoundError):
             continue
     raise OSError(f"{settings_file} was saved during each of {MERGE_ATTEMPTS} merges")

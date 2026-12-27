@@ -149,14 +149,21 @@ for path in sys.argv[1:]:
 PY
 }
 
-# save_settings <dir> / restore_settings <dir> — all files, by index.
+# save_settings <dir> / restore_settings <dir> — all files with their records, by index.
+record_of() { echo "$1/.claude/.settings.local.json.refresh"; }
 save_settings() {
     local i; mkdir -p "$1"
-    for i in "${!WORKTREES[@]}"; do cp "$(settings_of "${WORKTREES[$i]}")" "$1/$i"; done
+    for i in "${!WORKTREES[@]}"; do
+        cp "$(settings_of "${WORKTREES[$i]}")" "$1/$i"
+        cp "$(record_of "${WORKTREES[$i]}")" "$1/$i.record"
+    done
 }
 restore_settings() {
     local i
-    for i in "${!WORKTREES[@]}"; do cp "$1/$i" "$(settings_of "${WORKTREES[$i]}")"; done
+    for i in "${!WORKTREES[@]}"; do
+        cp "$1/$i" "$(settings_of "${WORKTREES[$i]}")"
+        cp "$1/$i.record" "$(record_of "${WORKTREES[$i]}")"
+    done
 }
 
 echo "T1: the start path writes every fleet worktree, the campaign one included"
@@ -291,6 +298,7 @@ stop_dispatcher
 echo "T7: the refresh and the start path write the same bytes"
 fixture_git -C "$ENGINE_FIX" checkout --quiet HEAD~2
 restore_settings "$TMPROOT/seed"
+set_park "$(settings_of "$CURRENT")" 102
 start_path
 for i in "${!WORKTREES[@]}"; do
     if cmp -s "$TMPROOT/refreshed/$i" "$(settings_of "${WORKTREES[$i]}")" \
@@ -323,6 +331,15 @@ def put(text):
 def get():
     with open(path, encoding="utf-8") as f:
         return f.read()
+def files():
+    # Without the record, unless it names an exchange that is not over.
+    names = os.listdir(folder)
+    record = ".settings.local.json.refresh"
+    if record in names:
+        with open(os.path.join(folder, record), encoding="utf-8") as f:
+            if json.load(f)["temporary"] is None:
+                names.remove(record)
+    return names
 exec(sys.argv[3])
 PY
 }
@@ -355,7 +372,7 @@ def save_during_merge(*args):
 g.render = save_during_merge
 changed = g.refresh(path, *rest)
 permissions = json.loads(get())["permissions"]
-print(changed, permissions.get("deny"), permissions["defaultMode"], os.listdir(folder))
+print(changed, permissions.get("deny"), permissions["defaultMode"], files())
 ')" "True ['Bash(late-deny:*)'] auto ['settings.local.json']" \
     "T8c: a deny rule saved after a successful read survives, and the file is still refreshed"
 assert_eq "$(generator_case '
@@ -382,7 +399,7 @@ except OSError:
     print(len(renders) == g.MERGE_ATTEMPTS)
 g.render = real
 g.refresh(path, *rest)
-print(json.loads(get())["env"]["SAVE"] == str(len(renders)), os.listdir(folder))
+print(json.loads(get())["env"]["SAVE"] == str(len(renders)), files())
 ')" "True
 True ['settings.local.json']" \
     "T8e: a file saved on every attempt counts as a failure, and the next run has the last save"
@@ -406,7 +423,7 @@ def save(name, by_rename):
     else:
         put(text)
 def result():
-    return json.loads(get())["permissions"].get("deny"), "hooks" in json.loads(get()), os.listdir(folder)
+    return json.loads(get())["permissions"].get("deny"), "hooks" in json.loads(get()), files()
 def displace(source, target):
     os.rename(target, source + ".displaced")
     os.rename(source, target)
@@ -480,7 +497,7 @@ g.CLOSE_RETRY_SECONDS = 0.01
 }
 assert_eq "$(open_writer_case '
 writer = opened()
-print(attempt(), len(calls), os.listdir(folder))
+print(attempt(), len(calls), files())
 finish(writer)
 print(attempt(), *result())
 ')" "deferred 0 ['settings.local.json']
@@ -489,7 +506,7 @@ True ['held'] True ['settings.local.json']" \
 assert_eq "$(open_writer_case '
 writers = []
 at_exchange[1] = lambda: writers.append(opened())
-print(attempt(), len(calls), len(os.listdir(folder)))
+print(attempt(), len(calls), len(files()))
 finish(writers[0])
 print(attempt(), *result())
 ')" "deferred 1 3
@@ -524,7 +541,7 @@ print(attempt(), *result())
 True ['held'] True ['settings.local.json']" \
     "T8o: so does one after a writer on the old file and a reader on the new one"
 
-echo "T8p-T8af: a file that an unfinished exchange left behind"
+echo "T8p-T8aj: a file that an unfinished exchange left behind"
 for LAYOUT in "" displaced; do
 echo "  layout: ${LAYOUT:-of this system}"
 # leftover_case <python> — `interrupt(settings)` ends a refresh like a kill right
@@ -535,7 +552,7 @@ leftover_case() {
     boundary_case '
 has_open_writer, g._has_open_writer = g._has_open_writer, lambda name: False
 def displaced_file():
-    return [os.path.join(folder, name) for name in os.listdir(folder) if name.endswith((".tmp", ".displaced"))][0]
+    return [os.path.join(folder, name) for name in files() if name.endswith((".tmp", ".displaced"))][0]
 def interrupt(settings=None):
     put(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"], "ask": ["old-ask"]}, "env": {"OLD": "1"}}))
     def stop():
@@ -547,11 +564,11 @@ def interrupt(settings=None):
     try:
         g.refresh(path, *rest)
     except KeyboardInterrupt:
-        print("interrupted", len(os.listdir(folder)))
+        print("interrupted", len(files()))
 def kept():
     settings = json.loads(get())
     permissions = settings["permissions"]
-    return "Bash(old-allow:*)" in permissions["allow"], permissions.get("deny"), permissions.get("ask"), settings["env"].get("OLD"), os.listdir(folder)
+    return "Bash(old-allow:*)" in permissions["allow"], permissions.get("deny"), permissions.get("ask"), settings["env"].get("OLD"), files()
 '"$1"
 }
 assert_eq "$(leftover_case '
@@ -587,7 +604,7 @@ g._publish = fail
 try:
     g.refresh(path, *rest)
 except OSError as error:
-    print(error, len(os.listdir(folder)))
+    print(error, len(files()))
 g._publish = publish
 print(g.refresh(path, *rest), *kept())
 ')" "interrupted 3
@@ -678,7 +695,7 @@ for _ in range(3):
     try:
         g.refresh(path, *rest)
     except OSError as error:
-        print(error.strerror, len(os.listdir(folder)))
+        print(error.strerror, len(files()))
 writer.close()
 retry()
 ')" "interrupted 3
@@ -737,7 +754,7 @@ while True:
         edit(NEW="1")
     g.refresh(path, *rest)
     settings = json.loads(get())
-    seen = settings["permissions"].get("deny"), settings["env"].get("OLD"), settings["env"].get("NEW"), len(os.listdir(folder))
+    seen = settings["permissions"].get("deny"), settings["env"].get("OLD"), settings["env"].get("NEW"), len(files())
     want = None if was_applied else ["late"], "1", None if live is None else "1", 1
     if seen != want:
         wrong.append((last, seen, want))
@@ -803,6 +820,78 @@ retry()
 stopped None
 True ['late'] ['old-ask'] 1 ['settings.local.json']" \
     "T8af: an interrupt right after the record is written keeps the file it names"
+# An editor that loaded the file ahead of a recovery saves its own copy later on.
+# `loaded` holds what it read.
+stale_case() {
+    late_case '
+loaded = []
+def load():
+    loaded.append(json.loads(get()))
+def save_loaded(by_rename=True, without=None):
+    settings = json.loads(json.dumps(loaded[-1]))
+    settings["env"]["EDITOR"] = "1"
+    if without:
+        del settings["env"][without]
+    target = os.path.join(root, "save") if by_rename else path
+    with open(target, "w", encoding="utf-8") as f:
+        f.write(json.dumps(settings))
+    if by_rename:
+        os.replace(target, path)
+def env(*names):
+    print(*(json.loads(get())["env"].get(name) for name in names))
+'"$1"
+}
+for by_rename in True False; do
+    assert_eq "$(stale_case '
+at_exchange[len(calls) + 1] = load
+after_exchange[len(calls) + 1] = lambda: save_loaded('"$by_rename"')
+retry()
+env("EDITOR")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1" "T8ag: a save made from the version before the recovery drops no recovered entry (by rename: $by_rename)"
+done
+assert_eq "$(stale_case '
+load()
+retry()
+save_loaded(without="OLD")
+print(json.loads(get())["permissions"].get("deny"))
+retry()
+env("EDITOR")
+retry()
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+None
+True ['late'] ['old-ask'] None ['settings.local.json']
+1
+True ['late'] ['old-ask'] None ['settings.local.json']" \
+    "T8ah: one that lands after the run is over is merged by the next run, its removal included"
+assert_eq "$(stale_case '
+load()
+retry()
+edit(["late"], NEWER="1")
+g.refresh(path, "/other", *rest[1:])
+save_loaded()
+retry()
+env("EDITOR", "NEWER")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1 1" "T8ai: so is one made from the version before the last"
+assert_eq "$(stale_case '
+retry()
+settings = json.loads(get())
+del settings["env"]["FLEET_SETTINGS_VERSION"]
+del settings["env"]["OLD"]
+put(json.dumps(settings))
+retry()
+put("{}")
+retry()
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] None ['settings.local.json']
+False None None None ['settings.local.json']" \
+    "T8aj: a save without a number counts from the newest version, and an empty one clears it"
 done
 LAYOUT=""
 assert_eq "$(LAYOUT=displaced; leftover_case '
@@ -822,7 +911,7 @@ try:
     g.refresh(path, *rest)
     print("no exchange")
 except PermissionError:
-    print(get(), os.listdir(folder))
+    print(get(), files())
 ')" "{} ['settings.local.json']" \
     "T9a: a failed exchange leaves the old bytes and no temporary file"
 if [[ "$(uname -s)" != MINGW* && "$(uname -s)" != MSYS* ]]; then

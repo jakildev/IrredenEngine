@@ -305,12 +305,15 @@ the existing files keep it.
 
 A save that arrives during a refresh is kept. The new file is exchanged with the
 old one in one step, and a save found in the displaced file is merged into the
-live one. Until that is done, the displaced file and the record
-`.settings.local.json.refresh` stay beside the live file. A run that was
-interrupted, or that found either file open in another process, is continued from
-them on the next tick, so delete neither by hand. A file that is saved on every
-attempt is also left for the next tick, and so is one on a file system without
-that exchange. One run writes at a time.
+live one. Each written version carries a number, `FLEET_SETTINGS_VERSION` under
+`env`, and the record `.settings.local.json.refresh` beside the live file holds
+the latest versions. A save is therefore compared with the version its editor had
+loaded: one made from an older version puts the old hooks back until the next
+refresh, which then merges its changes. A run that was interrupted, or that found
+either file open in another process, is continued on the next tick from the
+record and the displaced file, so delete neither by hand. A file that is saved on
+every attempt is also left for the next tick, and so is one on a file system
+without that exchange. One run writes at a time.
 
 The refresh runs the merged blob, not the file on disk. It is withheld while the
 main clone's copy differs from `origin/master` (an uncommitted edit, another
