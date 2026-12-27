@@ -92,12 +92,20 @@ registerToggleAction(std::vector<IRCommand::KeyChord> defaults = {kDefaultToggle
     return IRCommand::registerAction(std::move(spec));
 }
 
-/// Whether this run may touch on-disk preferences: always for an interactive
-/// run, and for a scripted one only under an explicit `IR_PREFS_DIR`.
-inline bool userPreferencesAllowed(const IRArgs::Parser &args = IREngine::args()) {
+namespace detail {
+
+inline bool userPreferencesAllowedFor(const IRArgs::Parser &args) {
     const bool scripted = args.autoScreenshotWarmupFrames() > 0 || args.autoRecordFrames() > 0 ||
                           args.getFlag("--help-probe");
     return !scripted || !IRUtility::envString(IRCommand::kPreferencesDirEnv).empty();
+}
+
+} // namespace detail
+
+/// Whether this run may touch on-disk preferences: always for an interactive
+/// run, and for a scripted one only under an explicit `IR_PREFS_DIR`.
+inline bool userPreferencesAllowed() {
+    return detail::userPreferencesAllowedFor(IREngine::args());
 }
 
 /// Attaches `<preferences>/keymaps/<creation>.keymap` to the action registry:

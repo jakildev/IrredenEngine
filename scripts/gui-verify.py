@@ -34,6 +34,10 @@ MATRIX_ID_RE = re.compile(r"[A-Za-z0-9_.-]+")
 HELP_PROBE_FLAG = "--help-probe"
 # Logged by IRPrefab::Presentation::detail::finishProbe().
 HELP_PROBE_COMPLETE = "HELP-PROBE-COMPLETE"
+# The whole client-log record: an assertion's text can carry the bare marker.
+HELP_PROBE_COMPLETE_RE = re.compile(
+    rf"^\[[^\]\n]*\] \[ClientLog\] \[info\] {HELP_PROBE_COMPLETE}$", re.MULTILINE
+)
 
 
 def load_matrix(path: Path) -> list[dict[str, Any]]:
@@ -267,7 +271,8 @@ def main() -> None:
             output, "[gui-verify] ", allow_findings=args.allow_layout_findings)
     )
     probe_incomplete = (
-        HELP_PROBE_FLAG in args.target_args and HELP_PROBE_COMPLETE not in output
+        HELP_PROBE_FLAG in args.target_args
+        and HELP_PROBE_COMPLETE_RE.search(output) is None
     )
     if probe_incomplete:
         print(

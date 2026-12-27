@@ -241,11 +241,12 @@ class GuiVerifyLayoutPolicyTest(unittest.TestCase):
         self.assertNotIn("layout finding", output)
 
 
+_CLIENT_LOG = "[2026-12-27 12:00:00.000] [ClientLog] [info] "
 # A probe run that exited cleanly after perf.hud_inside_canvas.
 _PROBE_PREFIX = "".join(
-    f"[info] GUI-ASSERT shot=0 label=help_probe kind=PREDICATE target=0 "
+    f"{_CLIENT_LOG}GUI-ASSERT shot=0 label=help_probe kind=PREDICATE target=0 "
     f"name={name} result=PASS actual=ok\n"
-    f"[info] GUI-ASSERT-COVERAGE shot=0 label=help_probe assertions=1\n"
+    f"{_CLIENT_LOG}GUI-ASSERT-COVERAGE shot=0 label=help_probe assertions=1\n"
     for name in (
         "strip.starts_hidden",
         "help.starts_hidden",
@@ -262,7 +263,7 @@ _PROBE_PREFIX = "".join(
         "perf.hud_inside_canvas",
     )
 )
-_PROBE_COMPLETE = "[info] HELP-PROBE-COMPLETE\n"
+_PROBE_COMPLETE = f"{_CLIENT_LOG}HELP-PROBE-COMPLETE\n"
 
 
 class GuiVerifyHelpProbeTest(unittest.TestCase):
@@ -290,6 +291,21 @@ class GuiVerifyHelpProbeTest(unittest.TestCase):
             "--", "--help-probe", output=_PROBE_PREFIX + _PROBE_COMPLETE)
 
         self.assertIsNone(exit_code, output)
+
+    def test_the_marker_outside_its_own_client_record_is_not_completion(self) -> None:
+        script_print = _PROBE_COMPLETE.replace("ClientLog", "ScriptLog")
+        for name, output in {
+            "assertion text": _PROBE_PREFIX.replace(
+                "actual=ok", "actual=HELP-PROBE-COMPLETE", 1),
+            "assertion text on its own line": _PROBE_PREFIX.replace(
+                "actual=ok", "actual=ok\nHELP-PROBE-COMPLETE", 1),
+            "script print": _PROBE_PREFIX + script_print,
+        }.items():
+            with self.subTest(name):
+                printed, exit_code = self.run_main("--", "--help-probe", output=output)
+
+                self.assertEqual(exit_code, 1)
+                self.assertIn("help probe ended before its last step", printed)
 
     def test_completion_does_not_hide_a_failed_assertion(self) -> None:
         failed = _PROBE_PREFIX.replace("result=PASS", "result=FAIL", 1)

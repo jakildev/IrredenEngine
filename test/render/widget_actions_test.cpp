@@ -20,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // Controls bound to actions, and the Actions window, driven headlessly through
@@ -136,8 +137,13 @@ bool preferencesAllowedFor(std::vector<std::string> tokens) {
         argv.push_back(token.data());
     }
     parser.parse(static_cast<int>(argv.size()), argv.data());
-    return IRPrefab::ActionsWindow::userPreferencesAllowed(parser);
+    return IRPrefab::ActionsWindow::detail::userPreferencesAllowedFor(parser);
 }
+
+// A caller may hold it as a plain callback, which a defaulted parameter breaks.
+static_assert(
+    std::is_same_v<decltype(&IRPrefab::ActionsWindow::userPreferencesAllowed), bool (*)()>
+);
 
 TEST(WidgetActionsPreferencesTest, ScriptedRunsSkipThePersonsKeymap) {
     const IRTest::ScopedEnv preferences(IRCommand::kPreferencesDirEnv, nullptr);
