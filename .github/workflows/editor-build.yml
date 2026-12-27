@@ -100,26 +100,15 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
-      - name: Measure one editor compile under several flag sets
+      - name: Build the editors
+        env:
+          TARGETS: ${{ steps.editors.outputs.targets }}
         run: |
-          cmake build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > /dev/null
-          cat > "$RUNNER_TEMP/m.py" <<'PY'
-          import json, os, re, subprocess, sys
-          want, extra = sys.argv[1], sys.argv[2:]
-          for e in json.load(open("build/compile_commands.json")):
-              if e["file"].endswith(want):
-                  c = re.sub(r"^\S*ccache ", "", e["command"])
-                  c = re.sub(r" -o \S+", " -o /tmp/%d.o" % os.getpid(), c) + " " + " ".join(extra)
-                  if not extra: print("FLAGS", re.sub(r"-(I|isystem) ?\S+", "", c)[:600])
-                  r = subprocess.run(["/usr/bin/time", "-f", "%e s %M KiB", "bash", "-c", "cd %s && %s" % (e["directory"], c)], capture_output=True, text=True)
-                  print("MEASURE", want, extra, r.returncode, r.stderr.strip().splitlines()[-1], os.path.getsize("/tmp/%d.o" % os.getpid()), flush=True)
-                  break
-          PY
-          m() { python3 "$RUNNER_TEMP/m.py" "$@"; }
-          for f in voxel_editor/main.cpp voxel_editor/document/document.cpp voxel_editor/viewport.cpp voxel_editor/session_checks/session_specs.cpp; do
-            m "$f" & m "$f" -g0 & wait
-            m "$f" -O0 & m "$f" -O0 -g0 & wait
-          done
+          echo "Building $TARGETS on $(nproc) cores"
+          available="$RUNNER_TEMP/available-mib"
+          while sleep 1; do awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo; done > "$available" &
+          trap 'kill %1; echo "Lowest available memory: $(sort -n "$available" | head -1) MiB"' EXIT
+          time cmake --build build --target $TARGETS --parallel "$(nproc)"
 
       - name: Report compiler cache
         if: ${{ always() }}
