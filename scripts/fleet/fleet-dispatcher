@@ -5426,6 +5426,9 @@ refresh_worktree_settings() {
         return 0
     fi
     err_file="$STATE_DIR/dispatcher-worktree-settings.err"
+    # A run that fails can have rewritten some files already, so no revision is
+    # the applied one until a run succeeds, not even one master goes back to.
+    _settings_applied_blob=""
     out="$(fleet_write_worktree_settings "$ENGINE" "$GAME" "$merged" 2>"$err_file")" || rc=$?
     while IFS= read -r line; do
         [[ -z "$line" ]] || log "worktree settings refreshed: $line"

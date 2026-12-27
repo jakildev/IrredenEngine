@@ -16,7 +16,8 @@
 #
 # Step 3 is run from fleet-up's own text, so a second generator there would
 # show. The unit arms drive the generator's read and write edges with a patched
-# clock, a save during the merge and a failing rename. They drive the
+# clock, saves during the merge and on both sides of the file exchange, and a
+# failing exchange. They drive the
 # dispatcher's own refresh block with a stubbed git and generator, for the miss
 # counting no E2E arm reaches, and with an edit that lands right after the
 # content check.
@@ -382,20 +383,84 @@ except OSError:
 ')" "True True ['settings.local.json']" \
     "T8e: a file saved on every attempt keeps its last save and counts as a failure"
 
-echo "T9: a file is replaced by a rename"
+echo "T8f-T8j: a save at the replacement boundary"
+# boundary_case <python> — `at_exchange` maps the number of a file exchange to
+# what happens right before it, when every check ahead of it has been made.
+boundary_case() {
+    generator_case '
+put(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"]}}))
+def save(name, by_rename):
+    text = json.dumps({"permissions": {"deny": [name]}})
+    if by_rename:
+        beside = os.path.join(root, "save")
+        with open(beside, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(beside, path)
+    else:
+        put(text)
+def result():
+    return json.loads(get())["permissions"].get("deny"), "hooks" in json.loads(get()), os.listdir(folder)
+real, calls, at_exchange = g._exchange, [], {}
+def exchange(source, target):
+    calls.append(1)
+    at_exchange.get(len(calls), lambda: None)()
+    real(source, target)
+g._exchange = exchange
+'"$1"
+}
+for by_rename in True False; do
+    assert_eq "$(boundary_case '
+at_exchange[1] = lambda: save("late", '"$by_rename"')
+print(g.refresh(path, *rest), *result())
+')" "True ['late'] True ['settings.local.json']" \
+        "T8f: a save right before the exchange survives (by rename: $by_rename)"
+done
+assert_eq "$(boundary_case '
+at_exchange[1] = lambda: save("first", True)
+at_exchange[2] = lambda: save("second", True)
+print(g.refresh(path, *rest), *result())
+')" "True ['second'] True ['settings.local.json']" \
+    "T8g: of two saves around the exchange, the newer one survives"
+assert_eq "$(boundary_case '
+def begin():
+    writer = open(path, "w", encoding="utf-8")
+    def finish(seconds):
+        writer.write(json.dumps({"permissions": {"deny": ["slow"]}}))
+        writer.close()
+    g.time.sleep = finish
+at_exchange[1] = begin
+print(g.refresh(path, *rest), *result())
+')" "True ['slow'] True ['settings.local.json']" \
+    "T8h: a save in place that begins before the exchange and ends after it survives"
+assert_eq "$(boundary_case '
+at_exchange[1] = lambda: os.unlink(path)
+print(g.refresh(path, *rest), *result())
+')" "True None True ['settings.local.json']" "T8i: a file deleted right before the exchange is generated anew"
+assert_eq "$(boundary_case '
+os.unlink(path)
+link = g.os.link
+def first_save(source, target):
+    g.os.link = link
+    save("late", True)
+    link(source, target)
+g.os.link = first_save
+print(g.refresh(path, *rest), *result())
+')" "True ['late'] True ['settings.local.json']" "T8j: a file created right before its first write survives"
+
+echo "T9: a file is replaced in one step"
 assert_eq "$(generator_case '
 put("{}")
 def refuse(source, target):
     json.loads(open(source, encoding="utf-8").read())
     raise PermissionError("held open")
-g.os.replace = refuse
+g._exchange = refuse
 try:
     g.refresh(path, *rest)
-    print("no rename")
+    print("no exchange")
 except PermissionError:
     print(get(), os.listdir(folder))
 ')" "{} ['settings.local.json']" \
-    "T9a: a failed rename leaves the old bytes and no temporary file"
+    "T9a: a failed exchange leaves the old bytes and no temporary file"
 if [[ "$(uname -s)" != MINGW* && "$(uname -s)" != MSYS* ]]; then
     assert_eq "$(generator_case '
 os.umask(0o022)
@@ -411,12 +476,12 @@ echo "T10: one worktree that cannot be written does not stop the others"
 assert_eq "$(generator_case '
 for name in ("pool-1", "pool-2", "pool-3"):
     os.makedirs(f"{root}/.claude/worktrees/{name}")
-real = g.os.replace
+real = g.os.link
 def flaky(source, target):
     if "pool-2" in target:
         raise PermissionError("held open")
     real(source, target)
-g.os.replace = flaky
+g.os.link = flaky
 sys.stderr = sys.stdout
 status = g.main([root, f"{root}/none", ""])
 print("status", status)
@@ -462,6 +527,20 @@ assert_eq "$(printf '%s\n' "$out" | sed 's/ count.*//' | tail -2)" \
 no alert" "T11f: a withheld change that is reverted on master clears its alert"
 out=$(block_case 'MERGED=; ticks 2; MERGED=b; ticks 2; alert')
 assert_eq "$out" "no alert" "T11g: a different reason starts the count again"
+# Two files; a run that fails has written the first one only.
+out=$(block_case '
+fleet_write_worktree_settings() {
+    echo "$MERGED" >"$STATE_DIR/first"
+    (( GEN_RC == 0 )) || return "$GEN_RC"
+    echo "$MERGED" >"$STATE_DIR/second"
+}
+written() { echo "$(<"$STATE_DIR/first") $(<"$STATE_DIR/second")"; }
+ticks 1; written
+MERGED=b DISK=b GEN_RC=1; ticks 1; written
+MERGED=a DISK=a GEN_RC=0; ticks 1; written')
+assert_eq "$out" "a a
+b a
+a a" "T11h: a revision that reached some files and was then reverted on master is undone"
 unset FLEET_SETTINGS_ESCALATE_N
 
 echo "T12: the content that was checked is the content that runs"

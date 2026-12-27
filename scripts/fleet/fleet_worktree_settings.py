@@ -18,6 +18,8 @@ line. A worktree that cannot be written is named on stderr, the others are still
 written, and the exit status is 1.
 """
 
+import ctypes
+import errno
 import json
 import os
 import sys
@@ -306,21 +308,67 @@ def _read_existing(settings_file):
     return raw, {}
 
 
-def _current_bytes(path):
+def _exchange(temporary, path):
+    """Swap two existing files in one step, so the file displaced from `path` is kept.
+
+    OSError where the system cannot do that. There is no fallback to a plain
+    rename, because a rename deletes whatever was saved just before it.
+    """
+    if sys.platform == "win32":
+        displaced = f"{temporary}.displaced"
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        replaced = kernel32.ReplaceFileW(
+            ctypes.c_wchar_p(path), ctypes.c_wchar_p(temporary),
+            ctypes.c_wchar_p(displaced), 0, None, None,
+        )
+        if not replaced:
+            error = ctypes.WinError(ctypes.get_last_error())
+            # One of its failures leaves the old file under the displaced name.
+            if os.path.exists(displaced) and not os.path.exists(path):
+                os.rename(displaced, path)
+            raise error
+        os.replace(displaced, temporary)
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    names = os.fsencode(temporary), os.fsencode(path)
     try:
-        with open(path, "rb") as f:
-            return f.read()
-    except FileNotFoundError:
-        return None
+        if sys.platform == "darwin":
+            rename_swap = 2
+            failed = libc.renamex_np(*names, ctypes.c_uint(rename_swap))
+        else:
+            at_fdcwd, rename_exchange = -100, 2
+            failed = libc.renameat2(
+                at_fdcwd, names[0], at_fdcwd, names[1], ctypes.c_uint(rename_exchange)
+            )
+    except AttributeError:
+        raise OSError(errno.ENOSYS, "no atomic file exchange on this system", path) from None
+    if failed:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), path)
+
+
+def _read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _unlink_if_present(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def _replace_file(path, data, expected):
-    """Swap `data` in by rename while `path` still holds `expected` (None: no file).
+    """Put `data` at `path` if `path` holds `expected` (None: no file).
 
-    False, with `path` untouched, when it holds anything else. A new file gets the
-    umask's mode, an old one keeps its own. A session or an editor saves without a
-    lock this could take, so the comparison is the last step before the rename: a
-    save that lands between those two calls is still replaced.
+    False when it holds anything else, with the newest save left at `path`. A
+    session or an editor saves without a lock this could take, so the check comes
+    after the swap, on the file the swap displaced: a save that lands at any point
+    before it is found there and swapped back. That returns the same file, so a
+    writer still filling it in place finishes in the right one.
+
+    A new file gets the umask's mode, an old one keeps its own.
     """
     temporary = os.path.join(
         os.path.dirname(path), f".{os.path.basename(path)}.{os.getpid()}.tmp"
@@ -328,19 +376,31 @@ def _replace_file(path, data, expected):
     try:
         with open(temporary, "wb") as f:
             f.write(data)
-        if os.path.exists(path):
-            os.chmod(temporary, os.stat(path).st_mode & 0o777)
-        if _current_bytes(path) != expected:
+        if expected is None:
+            # Unlike a rename, a link fails when a save created the file first.
+            os.link(temporary, path)
             os.unlink(temporary)
-            return False
-        os.replace(temporary, path)
-        return True
+            return True
+        os.chmod(temporary, os.stat(path).st_mode & 0o777)
+        _exchange(temporary, path)
+    except (FileExistsError, FileNotFoundError):
+        _unlink_if_present(temporary)
+        return False
     except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
+        _unlink_if_present(temporary)
         raise
+    # From here the temporary file can be the only copy of a save, so an error
+    # leaves it in place.
+    placed, displaced = data, _read_bytes(temporary)
+    unchanged = displaced == expected
+    while displaced != expected:
+        _exchange(temporary, path)
+        # Another save may have landed on `placed` meanwhile; then that one is the
+        # newest and goes back in turn.
+        expected, placed = placed, displaced
+        displaced = _read_bytes(temporary)
+    os.unlink(temporary)
+    return unchanged
 
 
 def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):

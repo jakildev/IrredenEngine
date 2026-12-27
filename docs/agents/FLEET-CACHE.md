@@ -302,7 +302,9 @@ not change is left alone, and each rewritten worktree gets one
 deny and ask rules, hooks and environment entries carry over; a rule or hook the
 fleet drops has to be named in `SUPERSEDED_ALLOWS` or `FLEET_HOOK_MARKERS`, or
 the existing files keep it. A save that arrives during a refresh is merged in
-turn, and a file saved on every attempt is left for the next tick.
+turn: the new file is exchanged with the old one in one step, and a displaced
+file that holds a newer save goes back. A file saved on every attempt is left for
+the next tick, and so is one on a file system without that exchange.
 
 The refresh runs the merged blob, not the file on disk. It is withheld while the
 main clone's copy differs from `origin/master` (an uncommitted edit, another
