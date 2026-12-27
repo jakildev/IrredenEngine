@@ -37,8 +37,10 @@
 # to fight over.
 #   - PR carries fleet:approved and none of the skip labels below.
 #   - Stacked PRs (base != master): native-stack children stay on their current
-#     base. The narrow exception is an unlinked child whose parent merged in
-#     the claim→open window or through the auto-merge lane; tier-0 replays its
+#     base and replay only the commits above the last one the parent also
+#     holds. When leaving out the commits below could lose a change, the PR goes
+#     to the LLM. The narrow exception is an unlinked child whose parent merged
+#     in the claim→open window or through the auto-merge lane; tier-0 replays its
 #     own commits onto master, retargets, then pushes. A stacked PR whose base
 #     branch is gone goes to the LLM.
 #   - Conflicting PRs on master: attempt the rebase anyway — it's free;
@@ -761,32 +763,116 @@ park_orphaned_base() {
     return 2
 }
 
+# Run a git command in `wt` with every merge it makes held to git's own text merge.
+# A custom merge driver may drop one side and report success, and `union` may keep a
+# line that one side removed. Which file gets a driver depends on the attributes of
+# the tree checked out at that moment, and a rebase changes that tree at every step.
+# So no path is looked up. Every driver is replaced with one that always fails, and a
+# file that needs it is a conflict. The settings travel in GIT_CONFIG_* because `-c`
+# splits at the first `=`, which a driver name may hold.
+# The apply backend is ruled out because it can rewrite the whitespace of a change.
+# rerere is off because it can stage a saved resolution, and a path it staged no
+# longer looks like a conflict to `take_retired_path_deletions`.
+# The scratch worktree shares its refs with the clone and every other worktree, so a
+# replay may not move their branches (updateRefs), copy their notes (notes.rewrite)
+# or add to their stash (autoStash).
+merge_git() {
+    local wt="$1" drivers name setting count="${GIT_CONFIG_COUNT:-0}" rc=0
+    shift
+    local -a settings=(merge.default=text merge.union.driver=false
+        merge.renormalize=false rebase.backend=merge rerere.enabled=false
+        rebase.updateRefs=false notes.rewrite.rebase=false rebase.autoStash=false)
+    drivers=$(git -C "$wt" config --name-only --get-regexp '^merge\..*\.driver$') || rc=$?
+    (( rc <= 1 )) || return 128
+    while IFS= read -r name; do
+        [[ -z "$name" ]] || settings+=("$name=false")
+    done <<< "$drivers"
+    (
+        for setting in "${settings[@]}"; do
+            export "GIT_CONFIG_KEY_$count=${setting%=*}" "GIT_CONFIG_VALUE_$count=${setting##*=}"
+            count=$((count + 1))
+        done
+        export GIT_CONFIG_COUNT="$count"
+        git -C "$wt" "$@"
+    )
+}
+
+# Return 0 when leaving `prefix` (consecutive commits, oldest first) out of a replay
+# onto `target` loses nothing: every place the prefix touched ends, after its last
+# commit, as `target` has it. Return 1 when it may lose something, 2 when git could
+# not run the check.
+# One merge of the whole prefix cannot show that. Where a commit restored the
+# original content, the prefix has no net change and the merge silently keeps the
+# target's. So the changes from each commit to the end are merged separately, and
+# none may change the target. Renames are off so that a path is compared only with
+# itself. The exit status is read first: a conflicted merge also prints a tree.
+# The merge base is set by a throwaway commit that puts the target's tree on it:
+# `merge-tree --merge-base` needs git 2.40, and the fleet supports 2.38.
+prefix_is_absorbed() {
+    local wt="$1" target="$2"
+    shift 2
+    local last="${!#}" target_tree commit ours merged rc
+    target_tree=$(git -C "$wt" rev-parse "${target}^{tree}" 2>/dev/null) || return 2
+    for commit in "$@"; do
+        ours=$(git -C "$wt" -c user.name=fleet -c user.email=fleet@localhost \
+            commit-tree "$target_tree" -p "${commit}^" -m probe 2>/dev/null) || return 2
+        rc=0
+        merged=$(merge_git "$wt" -c merge.renames=false \
+            merge-tree --write-tree "$ours" "$last" 2>/dev/null) || rc=$?
+        (( rc <= 1 )) || return 2
+        [[ "$rc" == 0 && "$merged" == "$target_tree" ]] || return 1
+    done
+}
+
+# Set NET_CHILD_BOUNDARY to the commit below the child's own and NET_CHILD_FILES to
+# the net file set of the commits above it. Returns 2 when the child has no commit
+# of its own, 1 when no boundary is safe.
+#
+# A replay from the last matched commit leaves out everything below, and which
+# branch wrote those commits cannot be read back: patches match by coincidence, and
+# a parent branch may have held the child's commits for a while. So the test is on
+# content, and only the parent's tip counts. A parent that changed the same lines
+# again is refused, even when an older commit of its own had the child's content.
 derive_net_child_patch() {
-    local wt="$1" parent="$2" head="$3"
-    local marked line marker commit first_child="" child_started=0
+    local label="$1" wt="$2" parent="$3" head="$4"
+    local marked line merge_commits absorbed=0 unmatched=0
+    local -a prefix=() own=()
 
     marked=$(git -C "$wt" rev-list --reverse --topo-order --right-only \
         --cherry-mark "$parent...$head" 2>/dev/null) || return 1
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
-        marker=${line:0:1}
-        commit=${line:1}
-        case "$marker" in
+        own+=("${line:1}")
+        case "${line:0:1}" in
             '=')
-                (( child_started == 0 )) || return 1
+                unmatched=$((unmatched + ${#own[@]} - 1))
+                prefix+=("${own[@]}")
+                own=()
                 ;;
-            '+')
-                if (( child_started == 0 )); then
-                    first_child="$commit"
-                    child_started=1
-                fi
-                ;;
+            '+') ;;
             *) return 1 ;;
         esac
     done <<< "$marked"
-    [[ -n "$first_child" ]] || return 2
 
-    NET_CHILD_BOUNDARY=$(git -C "$wt" rev-parse "${first_child}^" 2>/dev/null) || return 1
+    # Every commit matched: nothing is replayed, so nothing can be lost.
+    (( ${#own[@]} > 0 || unmatched > 0 )) || return 2
+
+    if (( ${#prefix[@]} > 0 )); then
+        merge_commits=$(git -C "$wt" rev-list --merges --max-count=1 \
+            "$parent..$head" 2>/dev/null) || return 1
+        [[ -z "$merge_commits" ]] || return 1
+        prefix_is_absorbed "$wt" "$parent" "${prefix[@]}" || absorbed=$?
+        if (( absorbed == 2 )); then
+            log "$label: the content check could not run ($(git --version))"
+        fi
+        (( absorbed == 0 )) || return 1
+        if (( unmatched > 0 )); then
+            log "$label: leaving out $unmatched commit(s) the parent holds only as content"
+        fi
+    fi
+    (( ${#own[@]} > 0 )) || return 2
+
+    NET_CHILD_BOUNDARY=$(git -C "$wt" rev-parse "${own[0]}^" 2>/dev/null) || return 1
     NET_CHILD_FILES=$(git -C "$wt" diff --name-only \
         "$NET_CHILD_BOUNDARY..$head" | sort) || return 1
 }
@@ -816,7 +902,7 @@ attempt_orphaned_base() {
     fi
 
     local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
-    derive_net_child_patch "$wt" "$parent_head_sha" "$head_sha" || derive_rc=$?
+    derive_net_child_patch "$repo_key#$pr" "$wt" "$parent_head_sha" "$head_sha" || derive_rc=$?
     if (( derive_rc == 2 )); then
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}, but every child commit is already present in the rewritten parent. Nothing remains to replay or push; close or re-scope the PR."
@@ -844,7 +930,7 @@ attempt_orphaned_base() {
     local pre_files post_files
     pre_files="$NET_CHILD_FILES"
     git -C "$wt" checkout --detach "$head_sha" >/dev/null 2>&1 || return 3
-    if ! git -C "$wt" rebase --onto origin/master "$NET_CHILD_BOUNDARY" >/dev/null 2>&1; then
+    if ! merge_git "$wt" rebase --onto origin/master "$NET_CHILD_BOUNDARY" >/dev/null 2>&1; then
         git -C "$wt" rebase --abort >/dev/null 2>&1 || true
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}; the child conflicts while replaying onto master. No branch mutation was made. Repair manually with git rebase --onto origin/master ${parent_head_sha}, gh pr edit --base master, then push."
@@ -1023,9 +1109,9 @@ take_retired_path_deletions() {
         # A commit that touched nothing but retired paths has nothing left to
         # replay; --continue refuses the empty commit, so skip it instead.
         if git -C "$wt" diff --cached --quiet; then
-            GIT_EDITOR=true git -C "$wt" rebase --skip >/dev/null 2>&1 && return 0
+            GIT_EDITOR=true merge_git "$wt" rebase --skip >/dev/null 2>&1 && return 0
         else
-            GIT_EDITOR=true git -C "$wt" rebase --continue >/dev/null 2>&1 && return 0
+            GIT_EDITOR=true merge_git "$wt" rebase --continue >/dev/null 2>&1 && return 0
         fi
     done
 }
@@ -1169,23 +1255,32 @@ attempt_pr() {
     # compiled inputs but cannot protect documentation-only content. The
     # merge-range precondition excludes the second.
     local pre_files post_files dropped=""
+    local onto="origin/$target"
+    local -a rebase_args=("$onto")
     if [[ "$target" == "master" ]]; then
         pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
     else
+        # The boundary is proven against one parent commit, so the replay names
+        # that commit: another worktree's fetch can move the tracking ref.
         local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
-        derive_net_child_patch "$wt" "origin/$target" "$head_sha" || derive_rc=$?
+        onto=$(git -C "$wt" rev-parse "origin/$target" 2>/dev/null) || {
+            log "$repo_key#$pr: cannot resolve fetched base SHA; leaving for LLM"
+            return 1
+        }
+        derive_net_child_patch "$repo_key#$pr" "$wt" "$onto" "$head_sha" || derive_rc=$?
         if (( derive_rc == 2 )); then
             log "$repo_key#$pr: every child commit is already present; nothing left to push — close or re-scope the PR"
             return 2
         fi
         if (( derive_rc != 0 )); then
-            log "$repo_key#$pr: cannot establish a patch-equivalent parent prefix; leaving for LLM"
+            log "$repo_key#$pr: cannot prove that a restack keeps every child change; leaving for LLM"
             return 1
         fi
         pre_files="$NET_CHILD_FILES"
+        rebase_args=(--onto "$onto" "$NET_CHILD_BOUNDARY")
     fi
 
-    if ! git -C "$wt" rebase "origin/$target" >/dev/null 2>&1; then
+    if ! merge_git "$wt" rebase "${rebase_args[@]}" >/dev/null 2>&1; then
         if ! dropped=$(take_retired_path_deletions "$wt" "$target"); then
             git -C "$wt" rebase --abort >/dev/null 2>&1 || true
             log "$repo_key#$pr: rebase onto origin/$target conflicts; leaving for LLM"
@@ -1203,7 +1298,7 @@ attempt_pr() {
     fi
 
     # The dropped paths are expected to leave the changed-file set.
-    post_files=$(git -C "$wt" diff --name-only "origin/$target..HEAD" | sort)
+    post_files=$(git -C "$wt" diff --name-only "$onto..HEAD" | sort)
     if [[ "$(comm -23 <(printf '%s\n' "$pre_files") <(printf '%s\n' "$dropped" | sort))" != "$post_files" ]]; then
         log "$repo_key#$pr: changed-file set drifted across rebase; leaving for LLM"
         return 1
