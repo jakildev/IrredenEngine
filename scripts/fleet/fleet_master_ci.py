@@ -39,6 +39,10 @@ FAILED_SUITES_RE = re.compile(r"^Failed suites: (.+)$", re.MULTILINE)
 CULPRIT_MARKER_RE = re.compile(r"<!-- fleet-master-red culprit=([0-9a-f]{7,64}|none) -->")
 CULPRIT_WRITER_RE = re.compile(r"<!-- fleet-master-red writer=([0-9a-f]+) -->")
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
+# What an incident's newest evidence says about a red that is recorded on it.
+STANDS = "stands"
+SETTLED = "settled"
+UNTOLD = "untold"
 GH_TIMEOUT = 30
 LOCK_WAIT_SECONDS = 10
 
@@ -690,12 +694,13 @@ def put_culprit_section(number: int, body: str, git_root: Path, writer: str) -> 
 
 
 def _record_repeat(
-    issue: dict, comments: list[dict], marker: str, git_root: Path, writer: str
-) -> bool:
-    """Add a repeated red to this writer's own newest post on the incident, so
-    every host reads which commits and runs were red. An edit replaces a whole
-    body, so a post has one writer; a writer with none here makes one. False
-    when a green was told meanwhile: the red is then news."""
+    issue: dict, comments: list[dict], commit: str, marker: str, git_root: Path, writer: str
+) -> str:
+    """Add a repeated red on `commit` to this writer's own newest post on the
+    incident, so every host reads which commits and runs were red. An edit
+    replaces a whole body, so a post has one writer; a writer with none here
+    makes one. Returns the red's standing, because a green can be told
+    meanwhile."""
     number = int(issue["number"])
     own = [post for post in _posts(issue, comments)
            if writer in WRITER_MARKER_RE.findall(str(post.get("body") or ""))]
@@ -705,8 +710,23 @@ def _record_repeat(
         _comment(number, _signed(
             f"{marker}\n\nMaster is red again on suites this incident already names. "
             "This fleet host records its later repeats here.", writer), git_root)
-    news = _news(_event_rows(issue, _comments(number)))
-    return bool(news) and news[-1]["conclusion"] == "red"
+    return _standing_of_red(_event_rows(issue, _comments(number)), commit)
+
+
+def _standing_of_red(rows: list[dict], commit: str) -> str:
+    """Where a red on `commit`, recorded among `rows`, stands: STANDS while the
+    newest evidence is red, SETTLED under a green that is accepted after such a
+    red, UNTOLD under any other green. The marker of a repeat alone does not
+    prove that the red was told: its writer can stop between the edit and the
+    comment, so a writer that finds the marker asks this too."""
+    news = _news(rows)
+    if not news or news[-1]["conclusion"] == "red":
+        return STANDS
+    green = news[-1]
+    status = _compare_status(commit, str(green["commit"]))
+    if status == "ahead" or (status == "identical" and green["source"] == "host"):
+        return SETTLED
+    return UNTOLD
 
 
 def _compare_status(base: str, head: str) -> str:
@@ -798,14 +818,16 @@ def _upsert_tracker_unlocked(
         if open_tracker is None:
             return TrackerUpdate(_create_tracker(workflow, run, details, git_root, writer), True)
         number = int(open_tracker["number"])
-        if run_id in _run_ids(open_rows):
-            return TrackerUpdate(number, False)
         suites = details.get("failed_suites")
-        if _repeats_red_evidence(_news(open_rows), suites) and _record_repeat(
-            open_tracker, open_comments,
-            _repeat_marker(f"run={run_id} commit={run_commit}", suites), git_root, writer,
-        ):
-            return TrackerUpdate(number, False)
+        standing = UNTOLD
+        if run_id in _run_ids(open_rows):
+            standing = _standing_of_red(open_rows, run_commit)
+        elif _repeats_red_evidence(_news(open_rows), suites):
+            standing = _record_repeat(
+                open_tracker, open_comments, run_commit,
+                _repeat_marker(f"run={run_id} commit={run_commit}", suites), git_root, writer)
+        if standing != UNTOLD:
+            return TrackerUpdate(number, False, stale=standing == SETTLED)
         _comment(number, _signed(_evidence(workflow, run, details, "red"), writer), git_root)
         return TrackerUpdate(number, True)
     news = _news(open_rows)
@@ -890,29 +912,37 @@ def _upsert_host_unlocked(
         if issue.get("state") == "open" and open_tracker is issue:
             open_comments, open_rows = comments, rows
     commit = str(reading["commit"])
-    told = [row for row in all_rows if row["source"] == "host" and row["id"] == commit]
-    if named_only:
-        has = {name for row in told if row["conclusion"] == "red"
-               for name in suite_names(row["failed_suites"])}
-        lacks = [name for name in reading["failed_suites"] if name not in has]
-        reading = dict(reading, suites=lacks, failed_suites=lacks)
-    if told and not (named_only and lacks):
-        return TrackerUpdate(
-            int(open_tracker["number"]) if open_tracker else None,
-            False,
-            stale=True,
-        )
     verdict = str(reading["verdict"])
+
+    def on_this_commit(rows: list[dict]) -> list[dict]:
+        return [row for row in rows if row["source"] == "host" and row["id"] == commit]
+
+    told = on_this_commit(all_rows)
+    has = {name for row in told if row["conclusion"] == "red"
+           for name in suite_names(row["failed_suites"])}
+    lacks = [name for name in reading.get("failed_suites") or [] if name not in has]
+    if told and not (named_only and lacks):
+        number = int(open_tracker["number"]) if open_tracker else None
+        if verdict != "red":
+            return TrackerUpdate(number, False, stale=True)
+        standing = STANDS
+        if on_this_commit(open_rows):
+            standing = _standing_of_red(open_rows, commit)
+        if standing != UNTOLD:
+            return TrackerUpdate(number, False, stale=standing == SETTLED)
+        reading = dict(reading, failed_suites=sorted(has.union(reading["failed_suites"])))
+    elif named_only:
+        reading = dict(reading, suites=lacks, failed_suites=lacks)
     if verdict == "red":
         if open_tracker is None:
             return TrackerUpdate(_create_host_tracker(workflow, reading, git_root, writer), True)
         number = int(open_tracker["number"])
         suites = reading.get("failed_suites")
-        if _repeats_red_evidence(_news(open_rows), suites, reading.get("suites")) and (
-            _record_repeat(open_tracker, open_comments,
-                           _repeat_marker(f"host={commit}", suites), git_root, writer)
-        ):
-            return TrackerUpdate(number, False)
+        if _repeats_red_evidence(_news(open_rows), suites, reading.get("suites")):
+            standing = _record_repeat(open_tracker, open_comments, commit,
+                                      _repeat_marker(f"host={commit}", suites), git_root, writer)
+            if standing != UNTOLD:
+                return TrackerUpdate(number, False, stale=standing == SETTLED)
         _comment(number, _signed(_host_evidence(workflow, reading, "red"), writer), git_root)
         return TrackerUpdate(number, True)
     if verdict != "green" or open_tracker is None:
@@ -955,7 +985,7 @@ def apply_host_reading(
         update = _upsert_host_unlocked(
             workflow, reading, git_root, writer_id(state_dir), logger=logger)
         path = alert_path(alerts_dir, workflow)
-        if reading.get("verdict") == "red" and update.issue is not None:
+        if reading.get("verdict") == "red" and update.issue is not None and not update.stale:
             run = {
                 "databaseId": f"host:{reading['commit']}",
                 "headSha": reading["commit"],

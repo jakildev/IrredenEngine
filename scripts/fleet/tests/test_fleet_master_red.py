@@ -242,10 +242,10 @@ class FirstBreak(ReplayCase):
     def test_the_host_reader_answers_from_the_lanes_named_suite_records(self):
         self.script_suites()
         for sha, failed in self.suite_answers.items():
-            path = master_red.fleet_trial_merge._suite_record_path(
-                self.root / ".fleet", master_ci.ENGINE_REPO, sha, None)
-            master_reading._write_atomic(path, {"readings": {
-                name: "fail" if name in failed else "pass" for name in SUITES}})
+            for name in SUITES:
+                master_red.fleet_trial_merge._record_suite(
+                    self.root / ".fleet", master_ci.ENGINE_REPO, sha, None, name,
+                    "fail" if name in failed else "pass")
         with patch.object(self, "read_suites", None), \
                 patch.object(master_reading, "_run_process", side_effect=AssertionError), \
                 patch.object(master_reading, "origin_url", lambda _root: "unused"), \

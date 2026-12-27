@@ -535,6 +535,86 @@ class TrackerCase(unittest.TestCase):
         self.assertTrue(tracker.describe_latest_event(
             fake.issues[0], fake.comments[900]).startswith("red host "))
 
+    def deliver(self, fake, source, commit, named_only=False):
+        if source == "host":
+            return self.call_host(fake, dict(
+                self.host_reading(commit * 40, "test_one.py", "test_two.sh"),
+                named_only=named_only))
+        return self.upsert(fake, dict(RUN, databaseId=704, headSha=commit * 40), "red")
+
+    def green_from_another_host(self, fake, source, commit):
+        if source == "host":
+            return self.other_host(fake, {
+                "commit": commit * 40, "verdict": "green", "failed_suites": [],
+                "suites": ["test_one.py", "test_two.sh"]})
+        with patch.object(tracker.fleet_github, "run", fake):
+            return tracker.upsert_tracker_result(
+                "fleet-tests.yml", dict(RUN, databaseId=701, headSha=commit * 40), DETAILS,
+                "green", ROOT.parent, state_dir=self.root / "other")
+
+    def test_an_interrupted_repeat_is_told_on_the_retry(self):
+        """A green on C is told at every step of the delivery of a repeat on D,
+        and the delivery fails at every step, with the call made or not. After
+        the retry the incident says that master is red on D."""
+        kinds = [("host", False), ("host", True), ("run", False)]
+        for (source, named_only) in kinds:
+            for green in ("host", "run"):
+                for told_at in range(6):
+                    for fails_at in range(told_at, 8):
+                        for call_made in (False, True):
+                            with self.subTest(source=source, named_only=named_only, green=green,
+                                              told_at=told_at, fails_at=fails_at,
+                                              call_made=call_made):
+                                self.interrupt(source, named_only, green, told_at, fails_at,
+                                               call_made)
+
+    def interrupt(self, source, named_only, green, told_at, fails_at, call_made):
+        fake = FakeGitHub()
+        fake.history = "abcde"
+        self.call(fake)
+        step = 0
+
+        def stepped(args, **kwargs):
+            nonlocal step
+            here, step = step, step + 1
+            if here == told_at:
+                self.green_from_another_host(fake, green, "c")
+            if here == fails_at:
+                if call_made:
+                    fake(args, **kwargs)
+                return _done(returncode=1, stderr="refused")
+            return fake(args, **kwargs)
+
+        try:
+            self.deliver(stepped, source, "d", named_only)
+        except tracker.MasterCiError:
+            pass
+        if step <= told_at:
+            self.green_from_another_host(fake, green, "c")
+        for _attempt in range(2):
+            self.assertEqual(self.deliver(fake, source, "d", named_only).issue, 900)
+        latest = tracker.describe_latest_event(fake.issues[0], fake.comments.get(900, []))
+        self.assertTrue(latest.startswith("red "), latest)
+        rows = tracker._event_rows(fake.issues[0], fake.comments.get(900, []))
+        told = [row for row in tracker._news(rows) if row["commit"] == "d" * 40]
+        self.assertLessEqual(len(told), 1)
+        self.assertTrue(self.green_from_another_host(fake, green, "e").applied)
+        settled = self.deliver(fake, source, "d", named_only)
+        self.assertEqual((settled.applied, settled.stale), (False, True))
+
+    def test_a_replayed_red_leaves_the_alert_of_a_later_green_cleared(self):
+        fake = FakeGitHub()
+        fake.history = "abcd"
+        self.call(fake)
+        self.deliver(fake, "host", "b")
+        alert = tracker.alert_path(self.root / "alerts", "fleet-tests.yml")
+        self.assertTrue(alert.exists())
+        green = {"commit": "c" * 40, "verdict": "green", "failed_suites": [],
+                 "suites": ["test_one.py", "test_two.sh"]}
+        self.assertTrue(self.call_host(fake, green).applied)
+        self.assertEqual(self.deliver(fake, "host", "b").issue, 900)
+        self.assertFalse(alert.exists())
+
     def test_each_state_directory_writes_under_its_own_id(self):
         first = tracker.writer_id(self.root)
         self.assertEqual(tracker.writer_id(self.root), first)

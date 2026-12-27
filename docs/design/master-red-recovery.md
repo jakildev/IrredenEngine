@@ -24,7 +24,8 @@ incident closes: the re-arm of an unchanged projection then runs the chain every
 The search shares no checkout and no lock with the merge lane. It reads in a
 clone of its own, `~/.fleet/master-red/clone`, under a kernel lock of its own, so
 neither waits for the other and a second run on the host stands down. The two
-share only the reading records, and those are replaced whole.
+share only the reading records. A named-suite record holds one suite of one tree,
+so a write replaces nothing that the other tool read.
 
 **Candidates.** The first-parent merges after the newest green reading, up to
 the first red one. A reading is a hosted master run or a host reading of the
@@ -103,7 +104,13 @@ its incident closes.
   newest evidence. A green is held against the newest evidence and against each
   writer's last repeats, so a late green on an earlier commit clears nothing.
 - **A green can be told while a repeat is being recorded.** The writer reads the
-  incident again after the edit, and comments the red if a green is now newest.
+  incident again after the edit. It comments the red, unless the green that is
+  now newest is one that is accepted after that red: on a later commit, or a host
+  green on the same one.
+- **A marker does not prove that its red was told.** The writer can stop between
+  the edit and the comment. A reading that finds its commit or run already on the
+  incident therefore asks the same question before it counts as told. A red that
+  such a green settles does not raise the alert again.
 
 A host stores a red reading before it delivers it. Until the delivery, a hosted
 green on the same commit changes nothing on that host.

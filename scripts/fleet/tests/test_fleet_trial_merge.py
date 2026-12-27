@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBJECT = ROOT / "fleet_trial_merge.py"
@@ -295,6 +296,29 @@ class TrialMergeCase(unittest.TestCase):
         self.assertEqual(trial.known_suites(self.fleet, "example/repo", tip,
                                             ["test_outside.sh", "test_gone.sh"]),
                          {"test_outside.sh": "pass", "test_gone.sh": "absent"})
+
+    def test_two_readers_of_one_commit_keep_each_others_readings(self):
+        """The merge lane saves its reading just before the search saves its own."""
+        _head, tip = self.skewed_pair()
+        write = master_reading._write_atomic
+        others = [lambda: self.suites(tip, ["test_gone.sh"])]
+
+        def raced(path, payload):
+            if others:
+                others.pop()()
+            write(path, payload)
+        with patch.object(master_reading, "_write_atomic", raced):
+            self.suites(tip, ["test_outside.sh"])
+        self.assertEqual(others, [])
+        self.assertEqual(
+            trial.known_suites(self.fleet, "example/repo", tip,
+                               ["test_outside.sh", "test_gone.sh"]),
+            {"test_outside.sh": "pass", "test_gone.sh": "absent"})
+
+    def test_a_suite_name_cannot_leave_the_record_directory(self):
+        path = trial._suite_record_path(self.fleet, "example/repo", "a" * 40, None, "../../x.sh")
+        self.assertEqual(path.parent.name, "suites")
+        self.assertNotIn("..", path.parts)
 
     def test_a_suite_with_no_usable_reading_raises_and_is_read_again(self):
         head, tip = self.skewed_pair()

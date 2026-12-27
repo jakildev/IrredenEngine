@@ -414,11 +414,11 @@ merge compares this evidence with what the trial was taken for. Any difference
 refuses the head for this run, a red run that turned green included; the next
 assessment starts from the new state.
 
-Named-suite readings live in their own records beside the trial index, never
-in the tree's record: a few suites must not pass for a full reading. A tree's
-full reading does answer for the suites it lists as passed or failed; one it
-skipped, or a record that lists no passes, is read by name. A failure counts
-only when a second run repeats it.
+Named-suite readings live in their own records beside the trial index, one per
+suite, never in the tree's record: a few suites must not pass for a full
+reading. A tree's full reading does answer for the suites it lists as passed or
+failed; one it skipped, or a record that lists no passes, is read by name. A
+failure counts only when a second run repeats it.
 
 ### Merging through a suite incident
 
