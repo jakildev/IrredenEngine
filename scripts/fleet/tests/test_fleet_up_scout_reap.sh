@@ -79,7 +79,8 @@ mkdir -p "$LAUNCH_HOME/.fleet/state"
 : > "$LAUNCH_HOME/.fleet/state/state.json"
 printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/fleet-state-scout"
 chmod +x "$STUB_BIN/fleet-state-scout"
-LAUNCH_ROW="$PY $(windows_path "$STUB_BIN/fleet-state-scout")"
+LAUNCH_SCRIPT=$(windows_path "$STUB_BIN/fleet-state-scout")
+LAUNCH_ROW="$PY $LAUNCH_SCRIPT"
 launch() {
     : > "$PS_LOG"
     PATH="$STUB_BIN:$PATH" HOME="$LAUNCH_HOME" FLEET_SCOUT_REAP_OSTYPE=msys "$BASH" -c '
@@ -184,6 +185,14 @@ out=$(reap msys)
 assert_eq "$(stops)" "0" "T9 a pid file naming a probe does not select it"
 assert_contains "$out" "pid-file=12" "T9 keeps the file while the probe is alive"
 
+for mode in "-" "-u -" "-c pass" "-uc pass" "-m platform"; do
+    rm -f "$LAUNCH_PID_FILE"
+    table "4242 $PY $mode $LAUNCH_SCRIPT"
+    out=$(launch)
+    assert_eq "$(stops)" "0" "T9 python running '$mode' with the script's path as an argument is not stopped"
+    assert_contains "$out" "launched fleet-state-scout" "T9 and '$mode' does not hold up the launch"
+done
+
 echo "T10: a self-reload that changes the pid under the stop is followed"
 printf '4242\n' > "$PID_FILE"
 table "4242 $PY $OURS"
@@ -206,13 +215,14 @@ assert_contains "$out" "not launching fleet-state-scout" "T11 says it did not"
 assert_contains "$out" "launch-step=done" "T11 the rest of fleet-up still runs"
 assert_eq "$(cat "$LAUNCH_PID_FILE")" "4242" "T11 the file still names the survivor"
 
-echo "T20: a scout started with an interval is replaced like any other"
-for options in "--interval 5" "--interval=5"; do
+echo "T20: a scout started with options is replaced like any other"
+for row in "$LAUNCH_ROW --interval 5" "$LAUNCH_ROW --interval=5" \
+           "$PY -uX utf8 $LAUNCH_SCRIPT --interval 5" "$PY -W \"ignore:a b\" -- $LAUNCH_SCRIPT"; do
     for named in 4242 ""; do
-        case_name="T20 '$options', pid file '${named:-none}'"
+        case_name="T20 '${row//"$STUB_BIN"/...}', pid file '${named:-none}'"
         rm -f "$LAUNCH_PID_FILE"
         [[ -z "$named" ]] || printf '%s\n' "$named" > "$LAUNCH_PID_FILE"
-        table "4242 $LAUNCH_ROW $options"
+        table "4242 $row"
         out=$(PS_IMMORTAL=4242 FLEET_SCOUT_STOP_POLLS=2 launch)
         assert_absent "$out" "launched fleet-state-scout" "$case_name: none starts beside a survivor"
         assert_eq "$(cat "$LAUNCH_PID_FILE" 2>/dev/null)" "4242" "$case_name: the file names the survivor"
@@ -265,6 +275,9 @@ python3 fleet-state-scout
 /usr/bin/python3 /x/fleet-state-scout --interval 5
 "C:\Program Files\Python\python.exe" "C:\x y\fleet-state-scout" --interval=5
 /usr/bin/python3 -u -X utf8 /x/fleet-state-scout --interval 5
+python.exe -uX utf8 C:/x/scripts/fleet/fleet-state-scout --interval 5
+python.exe --option-of-a-later-python 5 C:/x/fleet-state-scout
+python.exe -u "C:/x/fleet-state-scout
 C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout
 /usr/bin/python3 /x/fleet-state-scout --print-surface
 /usr/bin/python3 /x/fleet-state-scout --once
@@ -272,16 +285,25 @@ C:\msys64\usr\bin\env.exe python3 /c/x/scripts/fleet/fleet-state-scout
 /usr/bin/python3 /x/fleet-state-scout --interval 1 --exit-with-parent
 /usr/bin/python3 /x/fleet-state-scout --help
 /usr/bin/python3 /x/server.py /x/fleet-state-scout
+python.exe - C:/x/scripts/fleet/fleet-state-scout
+python.exe -uc "import x" C:/x/scripts/fleet/fleet-state-scout
+python.exe -m runner C:/x/scripts/fleet/fleet-state-scout
 /usr/bin/python3 -u
 bash /x/scripts/fleet/fleet-state-scout
 /usr/bin/python3 /x/tests/test_fleet-state-scout_probe.py
 python3
 ARGV
-bash_says=$("$BASH" -c '
-    source "$1"
-    while IFS= read -r line; do
-        if fleet_scout_daemon_script "$line" >/dev/null; then echo 1; else echo 0; fi
-    done < "$2"' _ "$COMMON_SH" "$ARGVS" 2>/dev/null | tr -d '\n')
+# bash_verdicts <argv file> — per line, what fleet_scout_daemon_script prints,
+# or `no` when it fails.
+bash_verdicts() {
+    "$BASH" -c '
+        source "$1"
+        while IFS= read -r line; do
+            fleet_scout_daemon_script "$line" || printf no
+            echo
+        done < "$2"' _ "$COMMON_SH" "$1" 2>/dev/null
+}
+bash_says=$(bash_verdicts "$ARGVS" | sed -e '/^no$/!s/.*/1/' -e 's/^no$/0/' | tr -d '\n')
 {
     echo "import re, sys"
     sed -n -e '/^_ARGV_[A-Z_]* = /p' -e '/^def is_scout_daemon_argv(/,/^$/p' "$SCRIPT_DIR/fleet-health"
@@ -289,7 +311,7 @@ bash_says=$("$BASH" -c '
     echo 'print("".join("1" if is_scout_daemon_argv(row) else "0" for row in rows))'
 } > "$TMPROOT/health_predicate.py"
 health_says=$(python3 "$TMPROOT/health_predicate.py" "$ARGVS" | tr -d '\r')
-assert_eq "$health_says" "1111111100000000000" "T14 fleet-health's verdicts are the expected ones"
+assert_eq "$health_says" "1111111111100000000000000" "T14 fleet-health's verdicts are the expected ones"
 assert_eq "$bash_says" "$health_says" "T14 fleet-common.sh gives the same verdicts"
 assert_eq "$(sed -n 's/^    parser\.add_argument("\(--[a-z-]*\)".*/\1/p' "$SCRIPT_DIR/fleet-state-scout" | tr -d '\r' | tr '\n' ' ')" \
     "--once --interval --print-surface --exit-with-parent " \
@@ -297,6 +319,59 @@ assert_eq "$(sed -n 's/^    parser\.add_argument("\(--[a-z-]*\)".*/\1/p' "$SCRIP
 mkdir -p "$TMPROOT/abbrev-home"
 HOME="$TMPROOT/abbrev-home" python3 "$SCRIPT_DIR/fleet-state-scout" --print-surf >/dev/null 2>&1
 assert_eq "$?" "2" "T14 the scout refuses an abbreviated option neither predicate would know"
+
+echo "T21: both predicates agree with a real interpreter on what it runs"
+# Every option form below, alone and in pairs, is run for real with a stand-in
+# scout that says when it is the script. The line each predicate reads is quoted
+# as Windows quotes it.
+ORACLE="$TMPROOT/an oracle"
+mkdir -p "$ORACLE"
+printf '# first line, which -x skips\nprint("SCOUT RAN")\n' > "$ORACLE/fleet-state-scout"
+: > "$ORACLE/other.py"
+cat > "$TMPROOT/oracle.py" <<'ORACLE_PY'
+import itertools, pathlib, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+root = pathlib.Path(sys.argv[1])
+script = (root / "fleet-state-scout").as_posix()
+forms = [[f"-{c}"] for c in "bBdEiIOqRsSuvxVh?"] + [
+    ["-OO"], ["-uB"], ["-X", "utf8"], ["-Xutf8"], ["-uX", "utf8"], ["-uXutf8"],
+    ["-W", "ignore"], ["-Wignore"], ["-BW", 'ignore:a "b" c'], ["-W", "ignore:a b"],
+    ["--check-hash-based-pycs", "never"], ["-"], ["--"], ["-c", "pass"], ["-cpass"],
+    ["-uc", "pass"], ["-m", "platform"], ["-mplatform"], ["-Bm", "platform"],
+    ["--version"], ["--help"], ["other.py"]]
+cases = [[]] + forms + [a + b for a, b in itertools.product(forms, repeat=2)]
+
+
+def ran(options):
+    run = subprocess.run([sys.executable, *options, script], cwd=root, timeout=60,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL)
+    return b"SCOUT RAN" in run.stdout
+
+
+with ThreadPoolExecutor(8) as pool:
+    truths = list(pool.map(ran, cases))
+with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as lines, \
+        open(sys.argv[3], "w", encoding="utf-8", newline="\n") as verdicts:
+    for options, truth in zip(cases, truths):
+        lines.write(subprocess.list2cmdline(["python.exe", *options, script]) + "\n")
+        verdicts.write((script if truth else "no") + "\n")
+ORACLE_PY
+python3 "$TMPROOT/oracle.py" "$ORACLE" "$TMPROOT/oracle-argvs" "$TMPROOT/oracle-says"
+daemons=$(grep -vc '^no$' "$TMPROOT/oracle-says")
+others=$(grep -c '^no$' "$TMPROOT/oracle-says")
+(( daemons > 300 && others > 300 )) && ok "T21 the interpreter ran the script in $daemons forms and not in $others" \
+    || bad "T21 the interpreter ran the script in $daemons forms and not in $others"
+bash_verdicts "$TMPROOT/oracle-argvs" > "$TMPROOT/oracle-bash"
+# oracle_misses <verdicts> <truth> — the lines the two files disagree on.
+oracle_misses() { paste "$1" "$2" "$TMPROOT/oracle-argvs" | awk -F '\t' '$1 != $2' | head -5; }
+assert_eq "$(oracle_misses "$TMPROOT/oracle-bash" "$TMPROOT/oracle-says")" "" \
+    "T21 fleet-common.sh prints the script's path exactly when it runs"
+python3 "$TMPROOT/health_predicate.py" "$TMPROOT/oracle-argvs" | tr -d '\r\n' | fold -w 1 > "$TMPROOT/oracle-health"
+sed -e '/^no$/!s/.*/1/' -e 's/^no$/0/' "$TMPROOT/oracle-says" > "$TMPROOT/oracle-bits"
+assert_eq "$(oracle_misses "$TMPROOT/oracle-health" "$TMPROOT/oracle-bits")" "" \
+    "T21 fleet-health counts exactly those"
 
 echo "T15: a pid recycled between the look and the stop is not killed"
 rm -f "$PID_FILE"
@@ -329,7 +404,7 @@ ln -s "$STUB_BIN/fleet-state-scout" "$TMPROOT/checkout-a/scripts/fleet/fleet-sta
 out=$(cd "$TMPROOT/checkout-a" && launch)
 assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 22" "T17 stops only the scout whose path is absolute"
 assert_absent "$out" "launched fleet-state-scout" "T17 starts no scout beside one it cannot place"
-assert_contains "$out" "started by a relative path (windows pid 11)" "T17 says which one"
+assert_contains "$out" "does not show its checkout (windows pid 11)" "T17 says which one"
 assert_eq "$(cat "$LAUNCH_PID_FILE")" "11" "T17 the file names the scout left running"
 printf '33\n' > "$LAUNCH_PID_FILE"
 table "11 $PY fleet-state-scout" "33 $PY C:/other/scripts/fleet/fleet-state-scout"
@@ -339,6 +414,13 @@ assert_eq "$(cat "$LAUNCH_PID_FILE")" "33" "T17 a file naming another live scout
 table "33 $PY C:/other/scripts/fleet/fleet-state-scout"
 out=$(launch)
 assert_contains "$out" "launched fleet-state-scout" "T17 launches once it is gone"
+
+printf '11\n' > "$LAUNCH_PID_FILE"
+table "11 $PY --option-of-a-later-python 5 $LAUNCH_SCRIPT"
+out=$(launch)
+assert_eq "$(stops)" "0" "T17 a command line that cannot be read with certainty is not stopped"
+assert_absent "$out" "launched fleet-state-scout" "T17 and holds up the launch"
+assert_eq "$(cat "$LAUNCH_PID_FILE")" "11" "T17 and keeps its pid file"
 
 BACKSLASHED=${STUB_BIN//\//\\}
 for spelling in "\\c$BACKSLASHED\\fleet-state-scout" "$BACKSLASHED\\fleet-state-scout" \
@@ -350,7 +432,7 @@ for spelling in "\\c$BACKSLASHED\\fleet-state-scout" "$BACKSLASHED\\fleet-state-
     shown=${shown//"$STUB_BIN"/...}
     assert_eq "$(stops)" "0" "T17 a script on an unknown drive is not stopped: $shown"
     assert_absent "$out" "launched fleet-state-scout" "T17 and holds up the launch: $shown"
-    assert_contains "$out" "started by a relative path (windows pid 11)" "T17 and is named: $shown"
+    assert_contains "$out" "does not show its checkout (windows pid 11)" "T17 and is named: $shown"
     assert_eq "$(cat "$LAUNCH_PID_FILE")" "11" "T17 and keeps its pid file: $shown"
 done
 table "11 $PY \\\\server\\share\\scripts\\fleet\\fleet-state-scout"

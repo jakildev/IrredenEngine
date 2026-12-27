@@ -140,12 +140,12 @@ printf '1\n' > "$PID_FILE"
 printf '54792 python3 scripts/fleet/fleet-state-scout\n' > "$PS_TABLE"
 out=$(down msys)
 assert_eq "$(stops)" "0" "W9 leaves it running"
-assert_contains "$out" "started by a relative path (windows pid 54792)" "W9 says so"
+assert_contains "$out" "does not show its checkout (windows pid 54792)" "W9 says so"
 assert_contains "$out" "pid-file=54792" "W9 the file names it"
 assert_contains "$out" "rc=0" "W9 the rest of the shutdown still runs"
 printf '54792\n' > "$PID_FILE"
 out=$(PS_EXITS="54792 3" down msys)
-assert_absent "$out" "started by a relative path" "W9 waits for it to read the sentinel"
+assert_absent "$out" "does not show its checkout" "W9 waits for it to read the sentinel"
 assert_contains "$out" "pid-file=removed" "W9 drops the file once it has exited"
 
 echo "W10: a survivor no pid file names is recorded where hard links cannot be made"

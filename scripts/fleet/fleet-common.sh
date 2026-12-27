@@ -858,24 +858,46 @@ _fleet_path_identity() {
 }
 
 # fleet_scout_daemon_script <command line> — print the script path when the
-# command line is a scout daemon's, else fail. Keep the predicate in sync with
+# command line is a scout daemon's, `?` when it may be one but cannot be read
+# with certainty, else fail. The options before the script follow CPython's own
+# grammar: single letters that group, the last of which may take a value, and
+# -c, -m or a lone `-` in place of a script. An option outside that grammar, or
+# a quote left open, gives `?`, so a form nobody listed can neither select a
+# process to stop nor hide a scout. Keep the predicate in sync with
 # is_scout_daemon_argv in fleet-health; test_fleet_up_scout_reap.sh runs both
-# over one argv list.
+# over one argv list and checks them against a real interpreter.
 fleet_scout_daemon_script() {
-    local re='^[[:space:]]*("[^"]*"|[^[:space:]]+)(.*)$'
-    local rest="$1" interpreter script i=1
+    local re='^[[:space:]]*(([^[:space:]"]|"[^"]*")+)(.*)$'
+    local flags='[bBdEiIOPqRsStuvx]*' rest interpreter script i=1
     local -a tokens=()
+    [[ "$1" == *fleet-state-scout* ]] || return 1
+    rest=${1//\\\"/$'\001'}  # an escaped quote is text, not a delimiter
     while [[ "$rest" =~ $re ]]; do
         tokens+=("${BASH_REMATCH[1]//\"/}")
-        rest=${BASH_REMATCH[2]}
+        rest=${BASH_REMATCH[3]}
     done
     interpreter=${tokens[0]-}
     interpreter=${interpreter//\\//}
     [[ "${interpreter##*/}" == [Pp][Yy][Tt][Hh][Oo][Nn]* ]] || return 1
-    while [[ "${tokens[i]-}" == -* ]]; do
-        [[ "${tokens[i]}" != -[WX] ]] || i=$((i + 1))
-        i=$((i + 1))
+    while [[ "${tokens[i]-}" == -?* ]]; do
+        if [[ "${tokens[i]}" =~ ^-(${flags}[cmhV?]|-version$|-help) ]]; then
+            return 1
+        elif [[ "${tokens[i]}" =~ ^-(${flags}[WX]|-check-hash-based-pycs)$ ]]; then
+            i=$((i + 2))
+        elif [[ "${tokens[i]}" =~ ^-${flags}([WX].*)?$ ]]; then
+            i=$((i + 1))
+        elif [[ "${tokens[i]}" == -- ]]; then
+            i=$((i + 1))
+            break
+        else
+            printf '?'
+            return 0
+        fi
     done
+    if (( i >= ${#tokens[@]} )) && [[ "$rest" == *[![:space:]]* ]]; then
+        printf '?'
+        return 0
+    fi
     script=${tokens[i]-}
     script=${script//\\//}
     [[ "${script##*/}" == fleet-state-scout ]] || return 1
@@ -975,15 +997,16 @@ _fleet_drop_pid_file() {
 # is left and the pid it records is dead. The pid file never selects a process
 # to stop: Windows recycles pids fast, and the file is shared by every checkout
 # under this home, so it can name a stranger or another checkout's live scout.
-# A scout started by a relative path is not stopped either: the path is relative
-# to that process's directory or drive, which its command line does not give.
+# A scout that cannot be placed is not stopped either: one started by a relative
+# path, which is relative to a directory or drive its command line does not give,
+# or one whose command line cannot be read with certainty.
 # The first <grace-polls> polls (a second apart, default 0) only watch, for a
 # caller that has already asked the scout to exit; the next
 # FLEET_SCOUT_STOP_POLLS (default 10) stop what remains. Every poll reads the
 # table again because a self-reload replaces the process under a new pid.
 # Returns 1 when a scout of this checkout may still be running: with the pid
 # file naming a survivor when one outlives the polls, with the file naming a
-# live process when a relative path hides whose scout is left, and with the file
+# live process when a scout that cannot be placed is left, and with the file
 # untouched when the process table cannot be read. Where the pid file cannot be
 # written, the message names the file that holds the pid instead.
 fleet_stop_windows_scouts() {
@@ -1048,7 +1071,7 @@ fleet_stop_windows_scouts() {
         [[ " ${pids[*]} " == *" $file_pid "* ]] || survivor=${pids[0]}
     fi
     if (( ${#unplaced[@]} > 0 )); then
-        echo "$caller: left a fleet-state-scout started by a relative path (windows pid ${unplaced[*]}); its checkout is unknown, so stop it by hand if it is this one's" >&2
+        echo "$caller: left a fleet-state-scout whose command line does not show its checkout (windows pid ${unplaced[*]}); stop it by hand if it is this one's" >&2
         (( ${#pids[@]} > 0 || file_pid_alive )) || survivor=${unplaced[0]}
     fi
     if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )) && [[ ! -e "$unpublished" ]]; then

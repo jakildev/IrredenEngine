@@ -238,7 +238,11 @@ def pid_alive(path):
     return pid, True
 
 
-_ARGV_TOKEN = re.compile(r'"[^"]*"|\S+')
+_ARGV_TOKEN = re.compile(r'(?:[^\s"]|"[^"]*")+', re.ASCII)
+_ARGV_FLAGS = "[bBdEiIOPqRsStuvx]*"
+_ARGV_NO_SCRIPT = re.compile(rf"-(?:{_ARGV_FLAGS}[cmhV?]|-version$|-help)")
+_ARGV_VALUE_NEXT = re.compile(rf"-(?:{_ARGV_FLAGS}[WX]|-check-hash-based-pycs)$")
+_ARGV_ALONE = re.compile(rf"-{_ARGV_FLAGS}(?:[WX].*)?$")
 _ARGV_NOT_A_POLLER = {"--once", "--print-surface", "--exit-with-parent", "-h", "--help"}
 
 
@@ -248,17 +252,32 @@ def is_scout_daemon_argv(line):
     and --exit-with-parent, a test harness's own scout. The MSYS
     `env.exe python3 ...` wrapper row on native Windows is the daemon's parent,
     not a second daemon. The interpreter match ignores case: a macOS framework
-    build reports itself as `.../MacOS/Python`. Keep in sync with
-    fleet_scout_daemon_script in fleet-common.sh."""
-    interpreter, *rest = [t.replace('"', "") for t in _ARGV_TOKEN.findall(line)] or [""]
-    while rest and rest[0].startswith("-"):
-        del rest[:2 if rest[0] in ("-W", "-X") else 1]
-    if not rest:
+    build reports itself as `.../MacOS/Python`. A line that names the script but
+    cannot be read with certainty counts too. Keep in sync with
+    fleet_scout_daemon_script in fleet-common.sh, which documents the grammar."""
+    if "fleet-state-scout" not in line:
         return False
+    line = line.replace('\\"', "\x01")
+    found = list(_ARGV_TOKEN.finditer(line))
+    interpreter, *rest = [m.group().replace('"', "") for m in found] or [""]
+    if not re.split(r"[\\/]", interpreter)[-1].lower().startswith("python"):
+        return False
+    while rest and rest[0].startswith("-") and rest[0] != "-":
+        if _ARGV_NO_SCRIPT.match(rest[0]):
+            return False
+        if _ARGV_VALUE_NEXT.match(rest[0]):
+            del rest[:2]
+        elif _ARGV_ALONE.match(rest[0]):
+            del rest[0]
+        elif rest[0] == "--":
+            del rest[0]
+            break
+        else:
+            return True
+    if not rest:
+        return bool(line[found[-1].end():].strip())
     script, *options = [re.split(r"[\\/]", rest[0])[-1], *rest[1:]]
-    return (re.split(r"[\\/]", interpreter)[-1].lower().startswith("python")
-            and script == "fleet-state-scout"
-            and _ARGV_NOT_A_POLLER.isdisjoint(options))
+    return script == "fleet-state-scout" and _ARGV_NOT_A_POLLER.isdisjoint(options)
 
 
 def scout_process_count():
