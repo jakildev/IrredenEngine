@@ -538,7 +538,7 @@ def wait_while(condition):
 @contextlib.contextmanager
 def restricted(pid, refused=signal.SIGCONT, unreadable=False):
     """This process as one that may not send `refused` to `pid`, or may not read it either."""
-    kill, start, ended = quiet.os.kill, quiet.process_start, quiet.process_ended
+    kill, start = quiet.os.kill, quiet.process_start
 
     def kill_refused(target, sent):
         if target == pid and sent == refused:
@@ -546,14 +546,20 @@ def restricted(pid, refused=signal.SIGCONT, unreadable=False):
         return kill(target, sent)
 
     quiet.os.kill = kill_refused
+    # Read by name: a helper without the function still runs the case, and
+    # fails it for what it does to the stop.
+    ended = getattr(quiet, "process_ended", None)
     if unreadable:
         quiet.process_start = lambda target, token="": (
             None if target == pid else start(target, token))
-        quiet.process_ended = lambda target: False if target == pid else ended(target)
+        if ended:
+            quiet.process_ended = lambda target: False if target == pid else ended(target)
     try:
         yield
     finally:
-        quiet.os.kill, quiet.process_start, quiet.process_ended = kill, start, ended
+        quiet.os.kill, quiet.process_start = kill, start
+        if ended:
+            quiet.process_ended = ended
 
 
 owner = subprocess.Popen(["sleep", "120"])
@@ -566,7 +572,7 @@ _, window = run("record-create", "--pid", str(owner.pid),
 
 
 def kept_stops():
-    return list(quiet.STOPS.glob("*.json")) if quiet.STOPS.exists() else []
+    return list((quiet.ROOT / "stops").glob("*.json"))
 
 
 def after_refusal():
