@@ -47,7 +47,8 @@ committing anything.
 
 ``--no-build`` refuses an executable that is not a current build of its sources
 (``verify_common.require_fresh_builds``), before it captures, compares or
-writes a baseline.
+writes a baseline. A build of the same directory that starts during the run
+stops it before the affected pass is graded or stored.
 
 The summary counts the comparisons that passed inside the thresholds without
 being identical; ``--list-differences`` names them.
@@ -77,6 +78,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -286,6 +288,7 @@ def _verify_per_light_falloff_pair(
     target: str,
     worktree: Path,
     build_dir: Path,
+    confirm_builds: Callable[[], None],
     shots_dir: Path,
     warmup: int,
     timeout: int,
@@ -314,6 +317,7 @@ def _verify_per_light_falloff_pair(
         rc, output, images = verify_common.run_pass(
             cmd, worktree, shots_dir, timeout=timeout + 30
         )
+        confirm_builds()
         result = verify_common.run_result(output)
         if result == verify_common.NO_DISPLAY:
             verify_common.report_no_display("[light-verify] ")
@@ -617,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.no_build:
         verify_common.build_target(args.target, worktree, build_dir)
-    verify_common.require_fresh_builds(build_dir, [args.target])
+    confirm_builds = verify_common.require_fresh_builds(build_dir, [args.target])
 
     exe = verify_common.find_exe(build_dir, args.target, DEMO_NAME)
     shots_dir = exe.parent / SCREENSHOT_SUBDIR
@@ -636,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
             args.target,
             worktree,
             build_dir,
+            confirm_builds,
             shots_dir,
             args.warmup,
             args.timeout,
@@ -652,6 +657,7 @@ def main(argv: list[str] | None = None) -> int:
             args,
             worktree,
             build_dir,
+            confirm_builds,
             backend,
             demo_dir,
             shots_dir,
@@ -664,6 +670,7 @@ def _run_passes(
     args: argparse.Namespace,
     worktree: Path,
     build_dir: Path,
+    confirm_builds: Callable[[], None],
     backend: str,
     demo_dir: Path,
     shots_dir: Path,
@@ -695,6 +702,7 @@ def _run_passes(
         rc, output, images = verify_common.run_pass(
             run_cmd, worktree, shots_dir, timeout=args.timeout + 30
         )
+        confirm_builds()
         images, lost_frames = _stage_frames(images, frames_root / flag)
         domain_states = _parse_domain_state(output)
         result = verify_common.run_result(output)

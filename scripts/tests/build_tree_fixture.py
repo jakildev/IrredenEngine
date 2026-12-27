@@ -7,6 +7,8 @@ and they still run against a checkout that has no such module.
 
 import json
 import os
+import secrets
+import shutil
 from pathlib import Path
 
 START_NS = 1_700_000_000 * 10**9
@@ -76,12 +78,25 @@ class BuildTree:
         exe.chmod(0o755)
         os.utime(exe, ns=(modified_ns, modified_ns))
 
+    def start_build(self) -> None:
+        """What a build does first; one that then fails does nothing more here."""
+        state = self.build / ".ir-build"
+        shutil.rmtree(state / "records", ignore_errors=True)
+        state.mkdir(exist_ok=True)
+        (state / "generation").write_text(secrets.token_hex(16))
+
     def complete_build(self, target: str, start_ns: int = START_NS) -> None:
-        """Record a successful build that did not relink the executable."""
+        """Record a successful build that did not relink the executable.
+
+        The records of the other targets stay, as they do after such a build.
+        """
+        records = {path: path.read_text() for path in self.record(target).parent.glob("*.json")}
+        self.start_build()
+        self.record(target).parent.mkdir()
+        for path, text in records.items():
+            path.write_text(text)
         info = self.exe(target).stat()
-        record = self.record(target)
-        record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps({
+        self.record(target).write_text(json.dumps({
             "version": 1,
             "target": target,
             "source_root": str(self.source),

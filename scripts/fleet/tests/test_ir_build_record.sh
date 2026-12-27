@@ -355,4 +355,64 @@ PATH="$STUBS:$PATH" build zero T16 --target beta
 assert_contains "$(cat "$BUILD_LOG")" "could not start a build record" "T16: the build says so"
 assert_eq "$(recorded alpha) $(recorded beta)" "no no" "T16: neither target is certified"
 
+echo "T17: a build that starts while a target is being checked is refused"
+: > "$HOOK"
+build zero "T17 before" --target alpha beta
+# prove_across <hook body>: checks alpha, runs a build of beta with that hook
+# between the read of the record and the end of the scan, and prints the result.
+prove_across() {
+    echo "$1" > "$HOOK"
+    python3 - "$(dirname "$IR_BUILD_RECORD")" "$BUILD" "$FIXTURE" "$BASH" "$IR_BUILD" <<'PY_EOF' | tr -d '\r'
+import subprocess
+import sys
+from pathlib import Path
+
+module_dir, build, fixture, bash, ir_build = sys.argv[1:]
+sys.path.insert(0, module_dir)
+import ir_build_record as record
+
+scan = record._newest
+
+
+def scan_then_build(paths):
+    result = scan(paths)
+    ended = subprocess.run([bash, ir_build, "--target", "beta"], cwd=fixture,
+                           capture_output=True, check=False)
+    print("failed" if ended.returncode else "succeeded", end=" ")
+    return result
+
+
+record._newest = scan_then_build
+try:
+    record.prove(Path(build).resolve(), ["alpha"])
+    print("current")
+except record.StaleBuild as stale:
+    print(stale)
+PY_EOF
+}
+assert_contains "$(prove_across 'message(FATAL_ERROR "staging failed")')" \
+    "failed another build of the directory started" "T17: a build that fails"
+: > "$HOOK"
+build zero "T17 again" --target alpha
+assert_contains "$(prove_across '')" \
+    "succeeded another build of the directory started" "T17: a build that succeeds"
+assert_eq "$(verdict alpha)" "current" "T17: and a new check accepts what it left"
+
+echo "T18: no character of the build directory's name hides the packaged copy"
+for name in 'build[1]' 'b*d' 'b?d' 'build 2' '-build' 'b(1)'; do
+    case "$name" in *[*?]*) [[ "$GENERATOR" == Unix* ]] || continue ;; esac
+    other="$FIXTURE/$name"
+    # The packaged copy is alone at first, so the order find lists entries in
+    # cannot hide a search that enters package/.
+    for part in package creations; do
+        mkdir -p "$other/$part/alpha"
+        printf '#!/bin/sh\necho %s copy\n' "$part" > "$other/$part/alpha/$EXE_NAME"
+        chmod +x "$other/$part/alpha/$EXE_NAME"
+        out="$( (cd "$FIXTURE" && "$IR_RUN" --build-dir "$other" alpha) 2>&1 || true)"
+        assert_absent "$out" "package copy" "T18 $name, up to $part: the packaged copy is not run"
+    done
+    assert_contains "$out" "creations copy" "T18 $name: ir-run runs the built one"
+    rm -rf "$other"
+done
+
 summarize "ir-build record tests (real cmake)"

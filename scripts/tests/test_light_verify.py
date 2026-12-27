@@ -53,6 +53,7 @@ class LightVerifyCompletionTest(unittest.TestCase):
             "hover-sweep": "",
         }
         self.capture_ids = itertools.count()
+        self.on_launch = lambda index: None
 
     def build_tree(self, build=None):
         return BuildTree(self.root, {TARGET: "creations/demos/lighting"}, build)
@@ -79,6 +80,7 @@ class LightVerifyCompletionTest(unittest.TestCase):
                     reference.write_bytes(b"reference")
             if lose_first_frame and images:
                 images[0].unlink()
+            self.on_launch(self.runner.call_count - 1)
             return rc, ("" if omit_domains else log) + token, images
 
         argv = [*flags] + (["--build-dir", str(build_dir)] if build_dir else []) + (
@@ -172,6 +174,27 @@ class LightVerifyCompletionTest(unittest.TestCase):
                 self.assert_refused(path, flags=("--no-build", "--if-changed"))
             os.utime(edited, ns=(OLDER_NS, OLDER_NS))
         self.assertEqual(self.drive()[0], 0)
+
+    def test_a_build_during_the_run_stops_it_before_the_pass_is_used(self):
+        self.drive(baselines=True)
+        builds = {"failed": self.tree.start_build,
+                  "succeeded": lambda: self.tree.complete_build(TARGET)}
+        for update, outcome, during in itertools.product(
+                (False, True), builds, range(len(lv.PASSES))):
+            with self.subTest(update=update, build=outcome, during=during):
+                for path in self.baselines.rglob("*.png"):
+                    path.write_bytes(b"reference")
+                self.tree.complete_build(TARGET)
+                self.on_launch = lambda index, during=during, outcome=outcome: (
+                    builds[outcome]() if index == during else None)
+                with self.assertRaises(SystemExit) as raised:
+                    self.drive(update=update)
+                self.assertIn("another build of the directory started", str(raised.exception))
+                self.assertEqual(self.runner.call_count, during + 1)
+                written = {path.relative_to(self.baselines).parts[0]
+                           for path in self.baselines.rglob("*.png")
+                           if path.read_bytes() != b"reference"}
+                self.assertEqual(written, set(lv.PASSES[:during]) if update else set())
 
     def test_unrelated_and_generated_files_do_not_make_a_build_stale(self):
         for path in ("docs/fixture.cpp", "engine/render/CLAUDE.md",
@@ -278,6 +301,7 @@ class LightVerifyCompletionTest(unittest.TestCase):
                 lv.PER_LIGHT_FALLOFF_TARGET,
                 self.root,
                 build_dir,
+                lambda: None,
                 shots_dir,
                 1,
                 1,
@@ -288,6 +312,30 @@ class LightVerifyCompletionTest(unittest.TestCase):
             runner.call_args.args[0][1:3],
             ["--build-dir", str(build_dir)],
         )
+
+    def test_a_build_during_the_per_light_pair_stops_it_before_the_verdict(self):
+        shots_dir = self.root / "shots"
+        for during in range(3):
+            with self.subTest(during=during):
+                self.tree.complete_build(TARGET)
+                confirm = lv.verify_common.require_fresh_builds(self.tree.build, [TARGET])
+                launches = itertools.count()
+
+                def run_pass(*_args, during=during, launches=launches, **_kwargs):
+                    if next(launches) == during:
+                        self.tree.start_build()
+                    shots_dir.mkdir(exist_ok=True)
+                    image = shots_dir / "screenshot_000000.png"
+                    image.write_bytes(b"capture")
+                    return 0, CLEAN, [image]
+
+                with patch.object(lv.verify_common, "run_pass", side_effect=run_pass), \
+                        redirect_stdout(io.StringIO()), \
+                        self.assertRaises(lv.verify_common.StaleBuildExit):
+                    lv._verify_per_light_falloff_pair(
+                        lv.PER_LIGHT_FALLOFF_TARGET, self.root, self.tree.build,
+                        confirm, shots_dir, 1, 1)
+                self.assertEqual(next(launches), during + 1)
 
     def test_difference_classes_are_requested_and_printed_for_failures(self):
         failures = [

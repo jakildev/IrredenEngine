@@ -75,6 +75,10 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 - **Builds of one directory run one at a time.** The second waits, so a record
   never covers a build that started later. A raw `cmake --build` takes no lock
   and can still change files under a current record.
+- **A verifier takes no lock, so do not build its directory while it runs.** A
+  build that starts between its check and the end of a launch stops the run
+  before that launch is graded or stored, even if the build succeeds. Run the
+  verifier again; passes it had already finished keep their results.
 - Files staged from outside a creation are read from the generated makefiles,
   so a tree configured by an older engine version is checked in full. Every
   file in a staged directory counts, and so does every symbolic link followed

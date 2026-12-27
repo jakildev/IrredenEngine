@@ -26,6 +26,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -246,22 +247,36 @@ def build_target(target: str, worktree: Path, build_dir: Path) -> None:
         env={**os.environ, "IRREDEN_BUILD_DIR": str(build_dir.resolve())})
 
 
-def require_fresh_builds(build_dir: Path, targets: list[str]) -> None:
+class StaleBuildExit(SystemExit):
+    """A target is not a current build; the message names the rebuild command."""
+
+    def __init__(self, build_dir: Path, stale: ir_build_record.StaleBuild) -> None:
+        newer = f"\n  changed: {stale.newer}" if stale.newer else ""
+        super().__init__(
+            f"STALE-BUILD: {stale.target} in {build_dir}: {stale.reason}{newer}\n"
+            f"  rebuild: IRREDEN_BUILD_DIR={shlex.quote(str(build_dir))} "
+            f"{shlex.quote(resolve_fleet_build())} --target {stale.target}")
+
+
+def require_fresh_builds(build_dir: Path, targets: list[str]) -> Callable[[], None]:
     """Stop unless every target's executable matches the tree it was built from.
 
     That tree is the one ``build_dir`` was configured from, which need not be
-    the caller's checkout. Raises ``SystemExit`` with the rebuild command.
+    the caller's checkout. Raises ``StaleBuildExit``.
+
+    Nothing keeps a build out afterwards, so the caller calls the returned
+    function after each launch, before it reads the exit status, grades or
+    stores anything. It raises too if a build has started since this check.
     """
-    for target in dict.fromkeys(targets):
+    def exit_if_stale(check: Callable[[], Any]) -> Any:
         try:
-            ir_build_record.check_target(build_dir, target)
+            return check()
         except ir_build_record.StaleBuild as stale:
-            newer = f"\n  changed: {stale.newer}" if stale.newer else ""
-            raise SystemExit(
-                f"STALE-BUILD: {target} in {build_dir}: {stale.reason}{newer}\n"
-                f"  rebuild: IRREDEN_BUILD_DIR={shlex.quote(str(build_dir))} "
-                f"{shlex.quote(resolve_fleet_build())} --target {target}"
-            ) from None
+            raise StaleBuildExit(build_dir, stale) from None
+
+    proof = exit_if_stale(
+        lambda: ir_build_record.prove(build_dir, list(dict.fromkeys(targets))))
+    return lambda: exit_if_stale(proof.confirm)
 
 
 def differs_within_tolerance(result: dict[str, Any] | None) -> bool:

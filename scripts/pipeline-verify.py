@@ -35,7 +35,8 @@ sequence. A listing stored under the bare configuration name is one recorded
 without demo arguments; re-record it if it may come from a run that had some.
 
 ``--no-build`` refuses an executable that is not a current build of its
-sources (``verify_common.require_fresh_builds``), as exit 2.
+sources (``verify_common.require_fresh_builds``), as exit 2. So does a run whose
+build directory is built again before its output is recorded or graded.
 
 The same runs also count ``LIT-CANVAS`` warnings (``LIGHTING_TO_TRIXEL``
 registered with no canvas carrying its components); the count is reported,
@@ -59,6 +60,7 @@ import hashlib
 import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -195,10 +197,12 @@ def print_results(label: str, results: list[EventResult]) -> str:
 
 
 def run_target(*, fleet_run: str, target: str, config: str, timeout: int,
-               demo_args: list[str], worktree: Path, build_dir: Path) -> str:
+               demo_args: list[str], worktree: Path, build_dir: Path,
+               confirm_builds: Callable[[], None]) -> str:
     cmd = [fleet_run, "--build-dir", str(build_dir), "--timeout", str(timeout),
            target, *CONFIGS[config], *demo_args]
     rc, output = verify_common.run_capture(cmd, cwd=worktree)
+    confirm_builds()
     if rc != 0:
         raise SystemExit(f"{PREFIX} {target} {config}: fleet-run exited {rc}")
     return output
@@ -272,11 +276,15 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_build:
         verify_common.build_target(args.target, worktree, build_dir)
     try:
-        verify_common.require_fresh_builds(build_dir, [args.target])
-    except SystemExit as stale:
+        return _run_configs(args, configs, fleet_run, listing_dir, worktree, build_dir)
+    except verify_common.StaleBuildExit as stale:
         print(f"{PREFIX} {stale}", file=sys.stderr)
         return EXIT_USAGE
 
+
+def _run_configs(args: argparse.Namespace, configs: list[str], fleet_run: str,
+                 listing_dir: Path, worktree: Path, build_dir: Path) -> int:
+    confirm_builds = verify_common.require_fresh_builds(build_dir, [args.target])
     verdicts = []
     for config in configs:
         stored = listing_path(listing_dir, args.target, config, args.demo_arg)
@@ -286,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_USAGE
         output = run_target(fleet_run=fleet_run, target=args.target, config=config,
                             timeout=args.timeout, demo_args=args.demo_arg, worktree=worktree,
-                            build_dir=build_dir)
+                            build_dir=build_dir, confirm_builds=confirm_builds)
         current = parse_listing(output)
         warnings = lit_canvas_warning_count(output)
         if not current:

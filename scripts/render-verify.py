@@ -79,7 +79,8 @@ the archive does not change reference comparisons or bless references.
 ``--no-build`` refuses an executable that is not a current build of the tree
 its build directory was configured from (``verify_common.require_fresh_builds``).
 Every target a demo's selected passes run is checked before the first capture
-or reference write.
+or reference write. A build of the same directory that starts later stops the
+demo before the affected pass is graded, archived or written.
 
 Each summary counts the frame and crop comparisons that passed inside the
 thresholds without being identical; ``--list-differences`` names them.
@@ -117,6 +118,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1151,7 +1153,8 @@ def _fleet_run_cmd(*, build_dir: Path | None, timeout: int, target: str,
 
 def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
                  timeout: int, demo_args: list[str],
-                 pass_label: str, build_dir: Path | None = None,
+                 pass_label: str, confirm_builds: Callable[[], None],
+                 build_dir: Path | None = None,
                  capture_dir: Path | None = None) -> tuple[int, str, str] | None:
     """Clear ``shots_dir`` and run one ``--auto-screenshot`` capture pass.
 
@@ -1163,7 +1166,8 @@ def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
     long, ``verify_common.LOCK_FAILED`` when the gpu lock was never granted,
     else ``"CRASH"`` (failed or unproven completion). Each pass owns the
     whole ``shots_dir``, so the caller must collect this pass's screenshots
-    before starting the next one.
+    before starting the next one. ``confirm_builds`` is what
+    ``require_fresh_builds`` returned.
     """
     if shots_dir.exists():
         shutil.rmtree(shots_dir)
@@ -1176,6 +1180,7 @@ def _run_capture(*, worktree: Path, target: str, shots_dir: Path, warmup: int,
     returncode, output, fired = _run_pass_process(
         verify_common.platform_launch_argv(run_cmd), cwd=worktree,
         backstop=backstop, pass_label=pass_label)
+    confirm_builds()
     result = BACKSTOP if fired else verify_common.run_result(output)
     if returncode != 0 or result != "CLEAN":
         if fired:
@@ -1270,7 +1275,8 @@ def _terminal_crash(output: str) -> re.Match[str] | None:
 
 
 def _expected_exit_row(*, worktree: Path, target: str, build_dir: Path, warmup: int,
-                       timeout: int, extra: dict[str, Any]) -> dict[str, Any]:
+                       timeout: int, extra: dict[str, Any],
+                       confirm_builds: Callable[[], None]) -> dict[str, Any]:
     """Run an expected-failure pass and grade its exit status and output.
 
     Only an exit ir-run proved the program made itself (``RESULT=CRASH`` with
@@ -1288,6 +1294,7 @@ def _expected_exit_row(*, worktree: Path, target: str, build_dir: Path, warmup: 
         returncode, output, fired = _run_pass_process(
             verify_common.platform_launch_argv(run_cmd), cwd=worktree,
             backstop=backstop, pass_label=label)
+        confirm_builds()
         result = BACKSTOP if fired else verify_common.run_result(output)
         if result != verify_common.HOST_CLOSED or attempt == 1:
             break
@@ -1474,7 +1481,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     launched = [e.get("target") or target for e in extra_runs]
     if run_default:
         launched.insert(0, target)
-    verify_common.require_fresh_builds(build_dir, launched)
+    confirm_builds = verify_common.require_fresh_builds(build_dir, launched)
 
     exe = verify_common.find_exe(build_dir, target, demo_name)
     shots_dir = exe.parent / screenshot_subdir
@@ -1527,6 +1534,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     if run_default:
         main_outcome = _capture_pass(
             worktree=worktree, target=target, shots_dir=shots_dir, build_dir=build_dir,
+            confirm_builds=confirm_builds,
             warmup=warmup, timeout=args.timeout, demo_args=default_demo_args,
             pass_label="default", capture_dir=capture_dir)
         if main_outcome is not None and main_outcome[2] == verify_common.NO_DISPLAY:
@@ -1561,6 +1569,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             if "expected_exit" in extra:
                 row = _expected_exit_row(
                     worktree=worktree, target=pass_target, build_dir=build_dir,
+                    confirm_builds=confirm_builds,
                     warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                     timeout=args.timeout, extra=extra)
                 if not row["pass"]:
@@ -1573,6 +1582,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                 continue
             outcome = _capture_pass(
                 worktree=worktree, target=pass_target, shots_dir=pass_shots, build_dir=build_dir,
+                confirm_builds=confirm_builds,
                 warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                 timeout=args.timeout, demo_args=extra["demo_args"],
                 pass_label=extra["name"], capture_dir=capture_dir)
@@ -1654,6 +1664,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                   f"{extra['expected_exit']}): {' '.join(extra['demo_args'])}")
             extra_rows = [_expected_exit_row(
                 worktree=worktree, target=pass_target, build_dir=build_dir,
+                confirm_builds=confirm_builds,
                 warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
                 timeout=args.timeout, extra=extra)]
             rows.extend(extra_rows)
@@ -1682,6 +1693,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
               f"{' '.join(extra['demo_args'])}")
         outcome = _capture_pass(
             worktree=worktree, target=pass_target, shots_dir=pass_shots, build_dir=build_dir,
+            confirm_builds=confirm_builds,
             warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
             timeout=args.timeout, demo_args=extra["demo_args"],
             pass_label=extra["name"], capture_dir=capture_dir)

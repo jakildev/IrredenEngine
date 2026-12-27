@@ -5,7 +5,8 @@
 successful build of explicitly named targets. ``publish`` writes
 ``<build>/.ir-build/records/<target>.json``: when the build started, the source
 tree and build type it used, and the identity of the executable it left. The
-verifiers call ``check_target`` before a run that skips the build.
+verifiers call ``prove`` before they launch a target, and ``Proof.confirm`` after
+each launch.
 
 The build's start is what inputs are compared with, not the executable's
 modification time. A shader edit is staged without relinking, so a current
@@ -19,6 +20,13 @@ given. A failed or interrupted build leaves no record at all. Neither does a dry
 run, or a native option this module does not know. The caller keeps every other
 build of the directory out from ``begin`` to ``publish``: a record says nothing
 about a build that ran beside its own.
+
+A reader takes no lock, so a build can start while it scans, waits or runs a
+target. ``begin`` names each build in ``<build>/.ir-build/generation``. A proof
+keeps the name it read before anything else, and holds only while that is still
+the latest build. ``begin`` writes the name after it moves the records and before
+anything in the tree changes, so a reader sees no record, a new name, or a tree
+that no later build has touched.
 
 Files staged from outside a creation are found in the makefiles CMake
 generated, so this works for a tree configured by any version of the engine.
@@ -46,11 +54,13 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import sys
 import tempfile
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +118,18 @@ def _records_dir(build_dir: Path) -> Path:
 def _held_dir(build_dir: Path) -> Path:
     """Where the records wait while a build runs."""
     return build_dir / STATE_DIR / "held"
+
+
+def _generation_path(build_dir: Path) -> Path:
+    return build_dir / STATE_DIR / "generation"
+
+
+def _generation(build_dir: Path) -> str:
+    """The name of the latest build started in ``build_dir``; empty without one."""
+    try:
+        return _generation_path(build_dir).read_text(encoding="utf-8")
+    except OSError:
+        return ""
 
 
 def _record_path(build_dir: Path, target: str) -> Path:
@@ -204,24 +226,24 @@ def _discard_held(build_dir: Path) -> None:
 
 
 def begin(build_dir: Path) -> int:
-    """Set every record aside and return the build's start time.
+    """Set every record aside, name the build and return its start time.
 
     Records still held from an earlier build belong to one that did not finish.
 
-    The time is a new file's modification time in the build tree, so it comes
-    from the clock that stamps the sources rather than the host's.
+    The time is the modification time of the file that holds the name, so it
+    comes from the clock that stamps the sources rather than the host's.
     """
     state = build_dir / STATE_DIR
     state.mkdir(parents=True, exist_ok=True)
     _discard_held(build_dir)
     if _records_dir(build_dir).exists():
         os.replace(_records_dir(build_dir), _held_dir(build_dir))
-    descriptor, name = tempfile.mkstemp(prefix="start.", dir=state)
-    try:
-        return os.fstat(descriptor).st_mtime_ns
-    finally:
-        os.close(descriptor)
-        os.unlink(name)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=state,
+                                     prefix="generation.", delete=False) as stream:
+        stream.write(secrets.token_hex(16))
+    start_ns = os.stat(stream.name).st_mtime_ns
+    os.replace(stream.name, _generation_path(build_dir))
+    return start_ns
 
 
 def publish(build_dir: Path, start_ns: int, args: list[str],
@@ -406,7 +428,7 @@ def _newest(paths: Iterator[Path]) -> tuple[int, Path | None]:
     return newest
 
 
-def check_target(build_dir: Path, target: str) -> Path:
+def _check_target(build_dir: Path, target: str) -> Path:
     """The executable of ``target``, or ``StaleBuild`` when it is not current."""
     cache = read_cache(build_dir)
     source_root = cache.get("CMAKE_HOME_DIRECTORY", "")
@@ -449,6 +471,51 @@ def check_target(build_dir: Path, target: str) -> Path:
     return exe
 
 
+@dataclass(frozen=True)
+class Proof:
+    """Targets that were current, tied to the latest build at the time."""
+
+    build_dir: Path
+    generation: str
+    executables: dict[str, Path]
+    identities: dict[str, dict[str, Any]]
+
+    def confirm(self) -> None:
+        """Raise ``StaleBuild`` if anything was built since the proof began.
+
+        A later build invalidates it whatever that build's outcome or targets:
+        it can stage files under a running executable.
+        """
+        latest = _generation(self.build_dir)
+        for target, exe in self.executables.items():
+            if latest != self.generation:
+                raise StaleBuild(target, "another build of the directory started "
+                                 "after the target was checked")
+            try:
+                unchanged = _identity(exe, self.build_dir) == self.identities[target]
+            except OSError:
+                unchanged = False
+            if not unchanged:
+                raise StaleBuild(target, "the executable was replaced after the target was checked")
+
+
+def prove(build_dir: Path, targets: list[str]) -> Proof:
+    """Proof that every target is current, or ``StaleBuild`` for the first that is not."""
+    generation = _generation(build_dir)
+    executables, identities = {}, {}
+    for target in targets:
+        try:
+            executables[target] = _check_target(build_dir, target)
+            identities[target] = _identity(executables[target], build_dir)
+        except OSError as error:
+            raise StaleBuild(target, f"the build tree changed during the check ({error})") from None
+        if not generation:
+            raise StaleBuild(target, "the build tree does not name its latest build")
+    proof = Proof(build_dir, generation, executables, identities)
+    proof.confirm()
+    return proof
+
+
 def main(argv: list[str]) -> int:
     split = argv.index("--") if "--" in argv else len(argv)
     build_args = argv[split + 1:]
@@ -474,7 +541,8 @@ def main(argv: list[str]) -> int:
     status = 0
     for target in options.targets:
         try:
-            print(f"{target}: current ({check_target(build_dir, target)})")
+            exe = prove(build_dir, [target]).executables[target]
+            print(f"{target}: current ({exe})")
         except StaleBuild as stale:
             where = f": {stale.newer}" if stale.newer else ""
             print(f"{target}: stale, {stale.reason}{where}", file=sys.stderr)

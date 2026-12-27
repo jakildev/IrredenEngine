@@ -13,6 +13,7 @@ ranks, the id-shift test fails.
 import importlib.machinery
 import importlib.util
 import io
+import itertools
 import os
 import sys
 import tempfile
@@ -178,7 +179,12 @@ class RecordedListingTest(unittest.TestCase):
     def build_tree(self, build=None):
         return BuildTree(self.root, {self.TARGET: "creations/demos/pipeline_debug"}, build)
 
-    def drive(self, *argv, output=RECORDED, env=None, no_build=True):
+    def drive(self, *argv, output=RECORDED, env=None, no_build=True, on_launch=None):
+        def launch(*_args, **_kwargs):
+            if on_launch:
+                on_launch(self.launcher.call_count - 1)
+            return 0, output
+
         out = io.StringIO()
         environ = {k: v for k, v in os.environ.items() if k != "IRREDEN_BUILD_DIR"}
         with patch.dict(os.environ, environ | (env or {}), clear=True), \
@@ -186,7 +192,7 @@ class RecordedListingTest(unittest.TestCase):
                              return_value=self.root), \
                 patch.object(_pv.verify_common, "run") as self.builder, \
                 patch.object(_pv.verify_common, "run_capture",
-                             return_value=(0, output)) as self.launcher, \
+                             side_effect=launch) as self.launcher, \
                 redirect_stdout(out), redirect_stderr(out):
             rc = _pv.main(["--target", self.TARGET, *["--no-build"] * no_build, *argv])
         return rc, out.getvalue()
@@ -241,6 +247,30 @@ class RecordedListingTest(unittest.TestCase):
                 self.assertIn("engine/system/changed.cpp", out)
                 self.assertEqual(self.launcher.call_count, 0)
         self.assertEqual({p.name: p.read_text() for p in listings.iterdir()}, before)
+
+    def test_a_build_during_the_run_is_neither_recorded_nor_graded(self):
+        self.assertEqual(self.drive("--record")[0], 0)
+        listings = self.tree.build / "pipeline-listings" / self.TARGET
+        recorded = {name: (listings / f"{name}.txt").read_text() for name in _pv.CONFIGS}
+        builds = {"failed": self.tree.start_build,
+                  "succeeded": lambda: self.tree.complete_build(self.TARGET)}
+        for argv, outcome, during in itertools.product(
+                ((), ("--record",)), builds, range(len(_pv.CONFIGS))):
+            with self.subTest(argv=argv, build=outcome, during=during):
+                for name, text in recorded.items():
+                    (listings / f"{name}.txt").write_text(text)
+                self.tree.complete_build(self.TARGET)
+                rc, out = self.drive(
+                    *argv, output=self.OTHER,
+                    on_launch=lambda index, during=during, outcome=outcome: (
+                        builds[outcome]() if index == during else None))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("another build of the directory started", out)
+                self.assertEqual(self.launcher.call_count, during + 1)
+                self.assertNotIn("VERDICT", out)
+                rewritten = [name for name, text in recorded.items()
+                             if (listings / f"{name}.txt").read_text() != text]
+                self.assertEqual(rewritten, list(_pv.CONFIGS)[:during] if argv else [])
 
     def test_build_and_launch_are_pinned_to_the_selected_directory(self):
         second = self.root / "second-build"

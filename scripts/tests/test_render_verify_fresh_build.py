@@ -29,6 +29,7 @@ _spec = importlib.util.spec_from_loader(_loader.name, _loader)
 _rv = importlib.util.module_from_spec(_spec)
 sys.modules[_loader.name] = _rv
 _loader.exec_module(_rv)
+record_module = _rv.verify_common.ir_build_record
 
 BACKEND = "macos-debug"
 MAIN, EXTRA = "IRFakeMain", "IRFakeExtra"
@@ -44,6 +45,8 @@ class RenderFixture(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.head = Path(self.temp.name).resolve() / "head"
         self.commands = []
+        self.compared = []
+        self.on_launch = lambda index: None
 
     def demo(self, name, target, *, shots, references=(), **manifest):
         refs = self.head / "creations/demos" / name / "test/references"
@@ -66,9 +69,13 @@ class RenderFixture(unittest.TestCase):
             for index in range(frames):
                 (shots / f"screenshot_{index:06d}.png").write_bytes(b"capture")
             (shots / "screenshot_000001_a__crop_eye.png").write_bytes(b"crop")
+            self.on_launch(len(self.commands) - 1)
+            if "--fail" in command:
+                return 1, f"refused\nir-run: RESULT=CRASH exe={target} exit=3 signal=none\n", False
             return 0, f"ir-run: RESULT=CLEAN exe={target} exit=0\n", False
 
         def compare(_actual, reference, _thresholds, _diff):
+            self.compared.append(reference.stem)
             return dict((results or {}).get(reference.stem, IDENTICAL))
 
         out, err = io.StringIO(), io.StringIO()
@@ -277,6 +284,143 @@ class StaleBuildTest(RenderFixture):
         shutil.copy2(tree.exe(MAIN), packaged)
         self.assertEqual(_rv.verify_common.find_exe(tree.build, MAIN, "absent"),
                          tree.exe(MAIN))
+
+
+class BuildDuringTheRunTest(RenderFixture):
+    """A build that starts after the check ends the run, whenever it starts."""
+
+    # The third pass is an expected failure: it has a verdict but no image.
+    SHOTS = ("a", "b", None, "c")
+    MODES = {"compare": (), "write": ("--update-references", "--force"),
+             "archive": ("--capture-dir",)}
+
+    def setUp(self):
+        super().setUp()
+        self.tree = BuildTree(self.head, {MAIN: "creations/demos/fake",
+                                          EXTRA: "creations/demos/fake"})
+        self.references = {"a": "a", "b": f"{EXTRA}/b", "c": "c"}
+        self.refs = self.demo(
+            "fake", MAIN, shots=["a"],
+            extra_runs=[{"name": "extra", "target": EXTRA, "demo_args": [], "shots": ["b"]},
+                        {"name": "refused", "demo_args": ["--fail"], "expected_exit": 3,
+                         "expect_output": "refused"},
+                        {"name": "last", "demo_args": [], "shots": ["c"]}])
+        self.builds = {"failed": self.tree.start_build,
+                       "succeeded": lambda: self.tree.complete_build(EXTRA)}
+
+    def prepare(self, mode):
+        for name in self.references.values():
+            path = self.refs / f"{name}.png"
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"reference")
+        self.tree.complete_build(MAIN)
+        self.tree.complete_build(EXTRA)
+        self.commands.clear()
+        self.compared.clear()
+        archive = self.head.with_name("archive")
+        shutil.rmtree(archive, ignore_errors=True)
+        return ["--target", MAIN, *self.MODES[mode], *[str(archive)] * (mode == "archive")]
+
+    def effects(self, mode):
+        """The shots whose capture was graded, written or archived."""
+        if mode == "compare":
+            return set(self.compared)
+        if mode == "write":
+            return {shot for shot, name in self.references.items()
+                    if (self.refs / f"{name}.png").read_bytes() == b"capture"}
+        names = {"default": "a", "extra": "b", "last": "c"}
+        return {names[path.name] for path in (self.head.with_name("archive") / MAIN).iterdir()}
+
+    def test_the_run_stops_before_it_uses_the_pass_that_overlapped_a_build(self):
+        for mode, outcome, during in itertools.product(
+                self.MODES, self.builds, range(len(self.SHOTS))):
+            with self.subTest(mode=mode, build=outcome, during=during):
+                argv = self.prepare(mode)
+                self.on_launch = lambda index, during=during, outcome=outcome: (
+                    self.builds[outcome]() if index == during else None)
+                with self.assertRaises(SystemExit) as raised:
+                    self.drive(*argv)
+                self.assertIn("another build of the directory started", str(raised.exception))
+                self.assertEqual(len(self.commands), during + 1)
+                self.assertEqual(self.effects(mode), {*self.SHOTS[:during]} - {None})
+        for mode in self.MODES:
+            with self.subTest(mode=mode, build="none"):
+                self.on_launch = lambda index: None
+                self.assertEqual(self.drive(*self.prepare(mode))[0], 0)
+                self.assertEqual(self.effects(mode), {"a", "b", "c"})
+
+    def test_a_build_that_starts_during_the_check_is_refused(self):
+        newest = record_module._newest
+        for outcome, during in itertools.product(self.builds, (0, 1)):
+            with self.subTest(build=outcome, during=during):
+                argv = self.prepare("write")
+                scans = itertools.count()
+
+                def scan(paths, during=during, outcome=outcome, scans=scans):
+                    result = newest(paths)
+                    if next(scans) == during:
+                        self.builds[outcome]()
+                    return result
+
+                with patch.object(record_module, "_newest", side_effect=scan), \
+                        self.assertRaises(SystemExit) as raised:
+                    self.drive(*argv)
+                self.assertIn("STALE-BUILD", str(raised.exception))
+                self.assertEqual(self.commands, [])
+                self.assertEqual(self.effects("write"), set())
+
+    def test_a_relink_that_took_no_lock_is_refused_too(self):
+        argv = self.prepare("write")
+        self.on_launch = lambda _index: self.tree.relink(EXTRA, NEWER_NS)
+        with self.assertRaises(SystemExit) as raised:
+            self.drive(*argv)
+        self.assertIn("executable was replaced", str(raised.exception))
+        self.assertEqual(self.effects("write"), set())
+
+    def test_no_step_of_a_starting_build_leaves_a_proof_that_holds(self):
+        """Every interleaving of begin's two steps with the three reads of a proof."""
+        build = self.tree.build
+        replace, generation = os.replace, record_module._generation
+        check = record_module._check_target
+        # Steps 0..2 of begin's writes done before each of the proof's reads.
+        for before in itertools.combinations_with_replacement(range(3), 3):
+            with self.subTest(done_before_each_read=before):
+                self.prepare("compare")
+                writes = []
+                with patch.object(record_module.os, "replace",
+                                  side_effect=lambda *move, writes=writes: writes.append(move)):
+                    record_module.begin(build)
+                self.assertEqual(len(writes), 2)
+                reads = iter(before)
+                done = 0
+
+                def catch_up(writes=writes, reads=reads):
+                    nonlocal done
+                    for move in writes[done:(done := next(reads))]:
+                        replace(*move)
+
+                def read_generation(*args, catch_up=catch_up):
+                    catch_up()
+                    return generation(*args)
+
+                def check_target(*args, catch_up=catch_up):
+                    catch_up()
+                    return check(*args)
+
+                proof = None
+                with patch.object(record_module, "_generation", side_effect=read_generation), \
+                        patch.object(record_module, "_check_target", side_effect=check_target):
+                    try:
+                        proof = record_module.prove(build, [MAIN])
+                    except record_module.StaleBuild:
+                        pass
+                for move in writes[done:]:
+                    replace(*move)
+                if before == (0, 0, 0):
+                    self.assertIsNotNone(proof)
+                if proof is not None:
+                    with self.assertRaises(record_module.StaleBuild):
+                        proof.confirm()
 
 
 class DifferenceSummaryTest(RenderFixture):

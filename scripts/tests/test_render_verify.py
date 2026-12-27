@@ -1562,7 +1562,8 @@ class LockFailedThroughRealIrRun(unittest.TestCase):
                 redirect_stdout(out), redirect_stderr(err):
             outcome = _rv._run_capture(
                 worktree=self.root, target="IRFake", shots_dir=self.root / "shots",
-                warmup=1, timeout=30, demo_args=[], pass_label="default")
+                warmup=1, timeout=30, demo_args=[], pass_label="default",
+                confirm_builds=lambda: None)
         elapsed = time.monotonic() - start
 
         self.assertIsNotNone(outcome)

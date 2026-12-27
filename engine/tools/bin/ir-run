@@ -577,9 +577,13 @@ if [[ "$IR_IS_WINDOWS" == "1" && "$EXE_NAME" == IRLauncher &&
 else
     # Find the executable in the build tree. The tree's own package/ holds the
     # copy irreden_package_target staged, which building the target leaves old.
+    # -path takes a pattern, so the search starts at "." and no character of the
+    # tree's own name is read as one.
     ir_find_exe() {
-        find "${BUILD_DIR%/}" -maxdepth 8 -path "${BUILD_DIR%/}/package" -prune -o \
-            "$@" -type f -print 2>/dev/null | head -1
+        local found
+        found="$(cd "$IRREDEN_BUILD_DIR" && find . -maxdepth 8 -path ./package -prune -o \
+            "$@" -type f -print 2>/dev/null | head -1)"
+        [[ -z "$found" ]] || echo "$IRREDEN_BUILD_DIR/${found#./}"
     }
     EXE_PATH=$(ir_find_exe -name "$EXE_NAME" -perm -u=x)
 
