@@ -343,8 +343,9 @@ class HostLoad(Env):
                 closed = gate == "closed"
                 load = 30 if closed else 3
                 rows = [host.Reading(t, t, load, 14, offered, 28,
-                                     now - 120 if closed else None, closed,
-                                     now - 60 if closed and t >= now - 60 else None)
+                                     high_since=now - 120 if closed else None,
+                                     pressure_since=now - 60 if closed and t >= now - 60 else None,
+                                     closed_since=now - 60 if closed and t >= now - 60 else None)
                         for t in (now - 120, now - 60, now)]
                 rows[-1].offered = 14
                 rows.insert(0, host.Reading(now - 3601, 0, 100, 14, 6, 28))

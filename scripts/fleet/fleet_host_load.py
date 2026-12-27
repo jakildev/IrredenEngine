@@ -22,7 +22,7 @@ class Reading:
     offered: int | None
     bound: float
     high_since: int | None = None
-    pressure: bool = False
+    pressure_since: int | None = None
     closed_since: int | None = None
 
     def follows(self, prev):
@@ -62,9 +62,9 @@ def history(state, now):
         for r in readings:
             if not all(isinstance(x, (int, float)) and math.isfinite(x)
                        for x in (r.at, r.awake, r.bound, r.load, r.cores, r.offered,
-                                 r.high_since, r.closed_since) if x is not None):
+                                 r.high_since, r.pressure_since, r.closed_since) if x is not None):
                 return []
-            if not isinstance(r.pressure, bool) or None in (r.at, r.awake, r.bound):
+            if None in (r.at, r.awake, r.bound):
                 return []
         return [r for r in readings if now - 3600 <= r.at <= now]
     except (OSError, ValueError, TypeError, OverflowError):
@@ -78,9 +78,10 @@ def advance(row, prev, delay):
         prev = None
     if row.load >= row.bound:
         row.high_since = prev.high_since if prev and prev.high_since is not None else row.at
-        row.pressure = row.at - row.high_since >= delay
-    if prev and prev.pressure and row.load >= row.bound * 0.75:
-        row.pressure = True
+        if row.at - row.high_since >= delay:
+            row.pressure_since = row.at
+    if prev and prev.pressure_since is not None and row.load >= row.bound * 0.75:
+        row.pressure_since = prev.pressure_since
 
 
 def update(state, now, *, launched=False):
@@ -88,7 +89,7 @@ def update(state, now, *, launched=False):
     prev = rows[-1] if rows else None
     if launched:
         # A launch reached the floor during fan-out. Amend this tick in place.
-        if not prev or not prev.pressure:
+        if not prev or prev.pressure_since is None:
             return "open"
         row = prev
     else:
@@ -100,13 +101,14 @@ def update(state, now, *, launched=False):
         rows.append(row)
     floor = int(os.environ.get("FLEET_LOAD_FLOOR", "2"))
     remaining = floor - sum(1 for p in (state / "dispatch").glob("*.json") if p.is_file())
-    if row.pressure and remaining <= 0:
+    if row.pressure_since is not None and remaining <= 0:
         row.closed_since = (prev.closed_since if row.follows(prev) and prev.closed_since is not None
                             else row.at)
     atomic_json(state / "host-load.json", [vars(r) for r in rows])
-    if row.closed_since is not None:
-        return f"closed:{row.at - row.closed_since}"
-    return f"floor:{remaining}" if row.pressure else "open"
+    if row.pressure_since is None:
+        return "open"
+    age = row.at - row.pressure_since
+    return f"floor:{remaining}:{age}" if remaining > 0 else f"closed:{age}"
 
 
 def report(state, now):

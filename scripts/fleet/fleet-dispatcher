@@ -2940,14 +2940,21 @@ LOAD_ALERT_LOGGED=
 sample_load_gate() {
     local alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/dispatcher-load"
     LOAD_GATE=$(python3 "$FLEET_LIB_DIR/fleet_host_load.py" "${1:-tick}" "$(dispatcher_now)" | tr -d '\r') || LOAD_GATE=open
-    log_gate_transition load "$LOAD_GATE" "host load gate" "keeping triggers" "launches resumed"
-    if [[ "$LOAD_GATE" == closed:* ]] && (( ${LOAD_GATE#*:} >= 1800 )); then
+    # A floor refill permits a launch without ending the pressure episode.
+    local pressure=open age=0
+    if [[ "$LOAD_GATE" == closed:* || "$LOAD_GATE" == floor:* ]]; then
+        age=${LOAD_GATE##*:}
+        pressure="closed:$age"
+        [[ "$LOAD_GATE" != floor:* ]] || LOAD_GATE=${LOAD_GATE%:*}
+    fi
+    log_gate_transition load "$pressure" "host load gate" "holding launches above floor" "launches resumed"
+    if (( age >= 1800 )); then
         if [[ -z "$LOAD_ALERT_LOGGED" ]]; then
             LOAD_ALERT_LOGGED=1
             log "WARNING: host load gate closed for 30 minutes; see fleet-health"
         fi
         mkdir -p "$(dirname "$alert")" 2>/dev/null || true
-        printf 'host load gate closed for %ss; see fleet-health\n' "${LOAD_GATE#*:}" > "$alert" 2>/dev/null || true
+        printf 'host load gate closed for %ss; see fleet-health\n' "$age" > "$alert" 2>/dev/null || true
     else
         LOAD_ALERT_LOGGED=
         [[ ! -f "$alert" ]] || rm -f "$alert" 2>/dev/null || true

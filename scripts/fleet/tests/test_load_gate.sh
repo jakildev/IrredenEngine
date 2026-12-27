@@ -72,12 +72,19 @@ assert_contains "$("$dispatcher" --gate-status load 2>&1)" 'closed:' "read-only 
 assert_eq "$(cat "$record" 2>/dev/null)" "$before" "status does not append"
 tick 1110 21
 holds "closed at lower threshold"
+tick 2000 25 1
+launches "refill during sustained pressure"
 tick 2899 25
 [[ ! -e "$alert" ]] && ok "no early alert" || bad "premature alert"
 tick 2900 25 2 3
 assert_eq "$(grep -c 'WARNING: host load gate' <<<"$out")" 1 "one warning at 30 minutes"
 [[ -s "$alert" ]] && ok "standing alert" || bad "missing alert"
-tick 2901 20.9
+tick 2901 25 1
+launches "refill after warning"
+assert_contains "$(cat "$alert" 2>/dev/null)" "1801s" "standing alert ages through refill"
+assert_contains "$out" "host load gate closed:1801" "refill logs the original pressure age"
+assert_eq "$(grep -c 'WARNING: host load gate' <<<"$out")" 1 "refill warns once across both samples"
+tick 2902 20.9
 launches "below lower threshold"
 [[ ! -e "$alert" ]] && ok "alert cleared" || bad "alert persists"
 tick 3000 40
