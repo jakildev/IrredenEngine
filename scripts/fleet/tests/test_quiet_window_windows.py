@@ -1633,6 +1633,97 @@ class RecordScanTest(unittest.TestCase):
             self.assertEqual(self.helper.refuse_ended_budget(row), 75)
         self.assertEqual(seen, [True, True])
 
+    def clock_at(self, start):
+        clock = [start]
+        patched = mock.patch.object(self.helper, "now", lambda: clock[0])
+        patched.start()
+        self.addCleanup(patched.stop)
+        return clock
+
+    def barrier(self, record, meanwhile=None):
+        """The barrier's exit code for `record`, the stops it made, and what it said.
+
+        With `meanwhile`, another holder has the hold lock when the barrier asks for it;
+        `meanwhile` runs then, and the holder lets go after it.
+        """
+        args = self.helper.parser().parse_args(["barrier", record.name])
+        lock = self.helper.hold_lock
+        taken, asked, let_go = threading.Event(), threading.Event(), threading.Event()
+
+        def holder():
+            with lock():
+                taken.set()
+                let_go.wait(30)
+
+        @contextlib.contextmanager
+        def asking():
+            asked.set()
+            with lock():
+                yield
+
+        returned, stops, said = [], [], io.StringIO()
+        running = threading.Thread(target=lambda: returned.append(args.func(args)))
+        with (
+            mock.patch.object(self.helper, "hold_lock", asking),
+            mock.patch.object(self.helper, "stop_runtimes", stops.append),
+            mock.patch.object(self.helper.sys, "stderr", said),
+        ):
+            if meanwhile is None:
+                running.start()
+            else:
+                if not self.helper.HOLDS_RUNTIMES:
+                    self.skipTest("the hold lock is a no-op where no runtime is stopped")
+                holding = threading.Thread(target=holder)
+                holding.start()
+                self.assertTrue(taken.wait(30))
+                running.start()
+                self.assertTrue(asked.wait(30))
+                meanwhile()
+                let_go.set()
+                holding.join(30)
+            running.join(30)
+        return returned, [stop["phase"] for stop in stops], said.getvalue()
+
+    def test_a_barrier_that_gets_the_lock_inside_its_deadline_holds(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        returned, stops, _ = self.barrier(record, lambda: clock.__setitem__(0, 104.0))
+        self.assertEqual((returned, stops), ([0], ["held"]))
+        self.assertEqual(self.helper.read_json(record / "record.json")["held_at"], 104.0)
+
+    def test_a_barrier_that_gets_the_lock_after_its_drain_limit_begins_no_hold(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        returned, stops, _ = self.barrier(record, lambda: clock.__setitem__(0, 106.0))
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+
+    def test_a_barrier_that_gets_the_lock_after_its_budget_ended_begins_no_hold(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        self.helper.update_record(
+            record.name, budget_ends_at=103.0, budget_seconds=5.0, budget_period_seconds=1000.0
+        )
+        returned, stops, said = self.barrier(record, lambda: clock.__setitem__(0, 104.0))
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+        self.assertIn("QUIET-BUDGET", said)
+
+    def test_a_barrier_that_gets_the_lock_after_the_switch_went_off_stops_no_runtime(self):
+        self.clock_at(100.0)
+        record = self.open_record()
+        returned, stops, _ = self.barrier(record, self.disable)
+        self.assertEqual((returned, stops, self.phase(record)), ([77], [], "draining"))
+
+    def test_a_barrier_begins_no_hold_while_the_switch_cannot_be_read(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        self.helper.DISABLED.write_text("{", encoding="utf-8")
+        with mock.patch.object(
+            self.helper.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+        ):
+            returned, stops, said = self.barrier(record)
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+        self.assertIn("QUIET-REFUSED the quiet switch could not be read", said)
+
     def hold(self, record):
         stamp = self.helper.now()
         self.helper.update_record(

@@ -151,7 +151,10 @@ that post-barrier lock wait as well as command execution, so snapshotted
 leases must remain parked throughout both. Where a hold stops runtimes, one
 window holds at a time: a benchmark that reaches its barrier inside another's
 hold goes on draining until that hold is released, and is refused if its drain
-deadline comes first. Where neither hold stops one (native Windows, or
+deadline comes first. The deadline and the switch are read again as the hold
+begins, after any wait for the lock that serializes holds: a barrier that gets
+there past its deadline is refused, one that finds the switch off ends as a run
+under the switch does, and neither stops a runtime. Where neither hold stops one (native Windows, or
 `hold_runtimes = "off"`), two benchmarks with a CPU slot each pass the barrier
 together and queue on the exclusive locks after it. Exit 76
 means the hold does not certify the measurement: activity resumed inside it, or

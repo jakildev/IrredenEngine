@@ -2005,13 +2005,14 @@ def requester_lineage(record: dict) -> set[int] | None:
         return None
 
 
-def enter_hold(record_id: str, snapshot: list[str]) -> bool:
-    """Mark the record held and stop the leases' runtimes.
+def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) -> bool:
+    """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
 
     False while `holding_window` names a cause, while the record cannot be
     read, and while the requester's own runtime is stopped and this process
     cannot continue it: its benchmark writes to that runtime, and would wait on
-    it inside the hold.
+    it inside the hold. False as well once `deadline` has passed, and while the
+    switch is off or cannot be read: `cmd_barrier` then ends by its own checks.
     """
     # Read before the lock wait: a lease that works during the wait is then
     # uncovered at the release.
@@ -2028,11 +2029,16 @@ def enter_hold(record_id: str, snapshot: list[str]) -> bool:
         own = requester_stops(record)
         if own is None or not all([settle_stop(stop) for stop in own]):
             return False
+        # The wait for this lock and the reads inside it can outlast what the
+        # caller checked before them, so both are read again last.
+        held_at = now()
+        if held_at >= deadline or switch_off() is not False:
+            return False
         # The record reads held before any runtime stops: a session parker lets
         # a stopped runtime go when its window is not held.
         stop_runtimes(
             update_record(
-                record_id, phase="held", barrier_at=barrier_at, held_at=now(), snapshot=snapshot
+                record_id, phase="held", barrier_at=barrier_at, held_at=held_at, snapshot=snapshot
             )
         )
     return True
@@ -2053,9 +2059,11 @@ def cmd_barrier(args: argparse.Namespace) -> int:
             return 77
         leases = lease_rows(settle_quiet(record))
         parked = all(row["state"] == "parked" for row in leases)
-        if parked and enter_hold(args.record, [row["tag"] for row in leases]):
+        if parked and enter_hold(args.record, [row["tag"] for row in leases], deadline):
             return 0
         time.sleep(0.1)
+    if switch_off() is None:
+        print("ir-acquire: QUIET-REFUSED the quiet switch could not be read", file=sys.stderr)
     for row in lease_rows(settle_quiet(record)):
         if row["state"] != "parked":
             age = int(now() - float(row["created_at"]))
