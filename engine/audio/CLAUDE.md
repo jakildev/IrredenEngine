@@ -25,7 +25,7 @@ functions:
   `setSoundVolume`, `fadeInSound` / `fadeOutSound`, `setBusVolume`,
   `setMasterVolume`, `setListenerPosition`; the transport `prepareMusic`,
   `startSound` / `pauseSound` / `seekSound`, `soundPosition` / `soundDuration`
-  / `isSoundPlaying`. The Lua mirror is the `IRAudio` table
+  / `isSoundPlaying`, `setSoundPlaybackRate`. The Lua mirror is the `IRAudio` table
   (`engine/script/include/irreden/script/lua_audio_bindings.hpp`, bound by
   `bindLuaDrivenEcs()`).
 
@@ -69,7 +69,7 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
   sound's handle then reads `nullopt` / `false`.
 - **Transport + position clock.** `prepareMusic` streams like `playMusic` but
   holds at 0; `pauseSound` stops and holds; `startSound` starts or resumes;
-  `seekSound` clamps to `[0, duration]` and refuses a non-finite target; all take any live handle. `soundPosition` is seconds on the sound's own timeline
+  `seekSound` clamps to `[0, duration]` and refuses a non-finite target; all take any live handle. `setSoundPlaybackRate` resamples (speed and pitch together, clamped to `[0.125, 8]`, no reverse) and the clock runs at that rate. `soundPosition` is seconds on the sound's own timeline
   of the audio most recently handed to the device — **output latency is not
   folded in**, on any backend. Playing, it is continuous: between mixer reads
   it runs on `steady_clock`, at most one device period past miniaudio's

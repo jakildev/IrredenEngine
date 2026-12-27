@@ -227,6 +227,20 @@ inline void bindAudioApi(LuaScript &script) {
         }
         IRAudio::seekSound(static_cast<IRAudio::SoundHandle>(handle), seconds);
     };
+    audio["setSoundPlaybackRate"] = [](lua_Integer handle, double rate) {
+        if (!IRMath::isFinite(rate) || rate <= 0.0) {
+            throw sol::error{"IRAudio.setSoundPlaybackRate: rate must be a finite number above 0"};
+        }
+        IRAudio::setSoundPlaybackRate(
+            static_cast<IRAudio::SoundHandle>(handle),
+            static_cast<float>(rate)
+        );
+    };
+    audio["soundPlaybackRate"] = [](lua_Integer handle) -> sol::optional<double> {
+        const std::optional<float> rate =
+            IRAudio::soundPlaybackRate(static_cast<IRAudio::SoundHandle>(handle));
+        return rate ? sol::optional<double>(*rate) : sol::nullopt;
+    };
     audio["soundPosition"] = [](lua_Integer handle) -> sol::optional<double> {
         const std::optional<double> seconds =
             IRAudio::soundPosition(static_cast<IRAudio::SoundHandle>(handle));

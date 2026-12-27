@@ -73,6 +73,8 @@ TEST_F(AudioPlaybackTest, InvalidHandleTransportDegrades) {
     EXPECT_NO_FATAL_FAILURE(playback.start(kInvalidSoundHandle));
     EXPECT_NO_FATAL_FAILURE(playback.pause(kInvalidSoundHandle));
     EXPECT_NO_FATAL_FAILURE(playback.seek(kInvalidSoundHandle, 1.0));
+    EXPECT_NO_FATAL_FAILURE(playback.setPlaybackRate(kInvalidSoundHandle, 2.0f));
+    EXPECT_EQ(playback.playbackRate(kInvalidSoundHandle), std::nullopt);
     EXPECT_EQ(playback.position(kInvalidSoundHandle), std::nullopt);
     EXPECT_EQ(playback.duration(kInvalidSoundHandle), std::nullopt);
     EXPECT_FALSE(playback.isPlaying(kInvalidSoundHandle));
@@ -307,11 +309,56 @@ TEST_F(AudioPlaybackTransportTest, FinishedSoundIsReaped) {
     EXPECT_FALSE(playback.isPlaying(handle));
 }
 
+TEST_F(AudioPlaybackTransportTest, PlaybackRateScalesThePositionClock) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    EXPECT_EQ(playback.playbackRate(handle), 1.0f);
+
+    playback.setPlaybackRate(handle, 2.0f);
+    EXPECT_EQ(playback.playbackRate(handle), 2.0f);
+    EXPECT_EQ(positionOf(handle), 0.0);
+    const Clock::time_point started = Clock::now();
+    playback.start(handle);
+    sleepMs(300);
+    const double atDouble = positionOf(handle);
+    EXPECT_NEAR(atDouble, 2.0 * secondsSince(started), 0.2);
+
+    playback.setPlaybackRate(handle, 0.5f);
+    const Clock::time_point slowed = Clock::now();
+    const double atSwitch = positionOf(handle);
+    EXPECT_GE(atSwitch, atDouble);
+    sleepMs(300);
+    EXPECT_NEAR(positionOf(handle) - atSwitch, 0.5 * secondsSince(slowed), 0.1);
+}
+
+TEST_F(AudioPlaybackTransportTest, PlaybackRateIsClampedAndNonFiniteRefused) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone();
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.setPlaybackRate(handle, 100.0f);
+    EXPECT_EQ(playback.playbackRate(handle), kMaxSoundPlaybackRate);
+    playback.setPlaybackRate(handle, 0.0f);
+    EXPECT_EQ(playback.playbackRate(handle), kMinSoundPlaybackRate);
+    playback.setPlaybackRate(handle, -3.0f);
+    EXPECT_EQ(playback.playbackRate(handle), kMinSoundPlaybackRate);
+    playback.setPlaybackRate(handle, 1.5f);
+    for (const float rate :
+         {std::numeric_limits<float>::quiet_NaN(),
+          std::numeric_limits<float>::infinity(),
+          -std::numeric_limits<float>::infinity()}) {
+        playback.setPlaybackRate(handle, rate);
+        EXPECT_EQ(playback.playbackRate(handle), 1.5f) << rate;
+    }
+}
+
 TEST_F(AudioPlaybackTransportTest, StaleHandleTransportDegrades) {
     ASSERT_TRUE(playback.isInitialized());
     const SoundHandle handle = prepareTone();
     ASSERT_NE(handle, kInvalidSoundHandle);
     playback.stop(handle);
+    EXPECT_NO_FATAL_FAILURE(playback.setPlaybackRate(handle, 2.0f));
+    EXPECT_EQ(playback.playbackRate(handle), std::nullopt);
     EXPECT_NO_FATAL_FAILURE(playback.start(handle));
     EXPECT_NO_FATAL_FAILURE(playback.pause(handle));
     EXPECT_NO_FATAL_FAILURE(playback.seek(handle, 0.5));

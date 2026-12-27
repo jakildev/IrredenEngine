@@ -43,6 +43,8 @@ TEST_F(LuaAudioTransportTest, TransportFunctionsAreBound) {
           "startSound",
           "pauseSound",
           "seekSound",
+          "setSoundPlaybackRate",
+          "soundPlaybackRate",
           "soundPosition",
           "soundDuration",
           "isSoundPlaying"}) {
@@ -57,6 +59,8 @@ TEST_F(LuaAudioTransportTest, InvalidHandleReadsNilAndFalse) {
             IRAudio.startSound(0)
             IRAudio.pauseSound(0)
             IRAudio.seekSound(0, 1.5)
+            IRAudio.setSoundPlaybackRate(0, 2)
+            rate = IRAudio.soundPlaybackRate(0)
             position = IRAudio.soundPosition(0)
             length = IRAudio.soundDuration(0)
             playing = IRAudio.isSoundPlaying(0)
@@ -66,6 +70,7 @@ TEST_F(LuaAudioTransportTest, InvalidHandleReadsNilAndFalse) {
     );
     ASSERT_TRUE(r.valid());
     EXPECT_TRUE(luaBool("position == nil"));
+    EXPECT_TRUE(luaBool("rate == nil"));
     EXPECT_TRUE(luaBool("length == nil"));
     EXPECT_TRUE(luaBool("playing == false"));
     EXPECT_TRUE(luaBool("prepared == 0"));
@@ -88,6 +93,26 @@ TEST_F(LuaAudioTransportTest, NonFiniteSeekRaises) {
     EXPECT_TRUE(
         m_lua.lua().safe_script("IRAudio.seekSound(0, 1e9)", sol::script_pass_on_error).valid()
     );
+}
+
+TEST_F(LuaAudioTransportTest, PlaybackRateRaisesUnlessFiniteAndPositive) {
+    for (const char *rate : {"0/0", "math.huge", "-math.huge", "0", "-1"}) {
+        auto r = m_lua.lua().safe_script(
+            std::string("IRAudio.setSoundPlaybackRate(0, ") + rate + ")",
+            sol::script_pass_on_error
+        );
+        ASSERT_FALSE(r.valid()) << rate;
+        const sol::error error = r;
+        EXPECT_NE(
+            std::string(error.what())
+                .find("IRAudio.setSoundPlaybackRate: rate must be a finite number above 0"),
+            std::string::npos
+        ) << rate
+          << ": " << error.what();
+    }
+    EXPECT_TRUE(m_lua.lua()
+                    .safe_script("IRAudio.setSoundPlaybackRate(0, 1e9)", sol::script_pass_on_error)
+                    .valid());
 }
 
 TEST_F(LuaAudioTransportTest, BusRejectsFractionalAndStringValues) {

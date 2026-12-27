@@ -92,6 +92,14 @@ class AudioPlayback {
     /// Length of the sound in seconds, or `nullopt` when the source does not
     /// report one.
     std::optional<double> duration(SoundHandle handle) const;
+    /// Sets how fast the sound plays: 1.0 is as recorded, 2.0 twice as fast and
+    /// an octave up (pitch follows the rate). Clamped to
+    /// `[kMinSoundPlaybackRate, kMaxSoundPlaybackRate]`; a non-finite @p rate is
+    /// refused. Applies to a playing, paused or prepared sound, and
+    /// @ref position advances at the new rate.
+    void setPlaybackRate(SoundHandle handle, float rate);
+    /// The rate @ref setPlaybackRate left the sound at (1.0 until it is called).
+    std::optional<float> playbackRate(SoundHandle handle) const;
     bool isPlaying(SoundHandle handle) const;
     /// @}
 
