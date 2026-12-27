@@ -30,3 +30,4 @@ struct C_AutoSpin {
 } // namespace IRComponents
 
 #endif /* COMPONENT_AUTO_SPIN_H */
+inline UndeclaredProbeType probeRegression();
