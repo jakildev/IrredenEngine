@@ -26,12 +26,16 @@
 
 namespace IRPrefab::Presentation::detail {
 
+enum class HoverSubject { NONE, ENTITY, SCENE_DEFAULT, SETTINGS_ROW };
+
 struct ProbeState {
     int frame_ = 0;
     int warmupFrames_ = 0;
     bool settingsExpected_ = true;
     std::string expectedHoverText_;
     IREntity::EntityId hoverTarget_ = IREntity::kNullEntity;
+    bool hoverTargetNamed_ = false;
+    HoverSubject hoverSubject_ = HoverSubject::NONE;
     // Settings row that stands in when nothing else can be hovered, else -1.
     int hoverRow_ = -1;
 };
@@ -117,6 +121,11 @@ inline IREntity::EntityId chooseHoverTarget() {
     return target;
 }
 
+inline void selectHoverTarget(ProbeState &state) {
+    state.hoverTargetNamed_ = HoverHelp::probeTarget() != IREntity::kNullEntity;
+    state.hoverTarget_ = chooseHoverTarget();
+}
+
 // GUI-canvas point to aim at for a widget; empty for a scene entity, which
 // is aimed through its world transform.
 inline std::optional<IRMath::vec2> widgetAimPoint(IREntity::EntityId entity) {
@@ -138,37 +147,56 @@ inline int firstCreationDescribedRow(const std::vector<IRComponents::SettingEntr
     return -1;
 }
 
-inline void aimHoverProbe(ProbeState &state) {
+// Picks what the probe hovers and the sentence it expects. Only a creation that
+// named no target falls back: a named one that cannot be read leaves no
+// expected sentence, so the hover check fails.
+inline void resolveHoverSubject(ProbeState &state) {
     const IREntity::EntityId target = state.hoverTarget_;
     if (target != IREntity::kNullEntity && IREntity::entityExists(target)) {
         const auto help = IREntity::getComponentOptional<IRComponents::C_HoverHelp>(target);
-        const auto transform =
-            IREntity::getComponentOptional<IRComponents::C_WorldTransform>(target);
-        if (help && transform) {
+        if (help && IREntity::getComponentOptional<IRComponents::C_WorldTransform>(target)) {
+            state.hoverSubject_ = HoverSubject::ENTITY;
             state.expectedHoverText_ = HoverHelp::text((*help)->textId_);
-            const std::optional<IRMath::vec2> widgetPoint = widgetAimPoint(target);
-            IRInput::injectMouseMove(
-                widgetPoint ? IRRender::guiTrixelToScreenPx(*widgetPoint)
-                            : IRRender::worldPos3DToMouseScreenPx((*transform)->translation_)
-            );
             return;
         }
     }
+    if (state.hoverTargetNamed_) {
+        return;
+    }
     if (!HoverHelp::state().sceneDefault_.empty()) {
+        state.hoverSubject_ = HoverSubject::SCENE_DEFAULT;
+        state.expectedHoverText_ = HoverHelp::state().sceneDefault_;
+        return;
+    }
+    if (!state.settingsExpected_) {
+        return;
+    }
+    const auto &settings = Settings::registry().settings_;
+    state.hoverRow_ = firstCreationDescribedRow(settings);
+    if (state.hoverRow_ >= 0) {
+        state.hoverSubject_ = HoverSubject::SETTINGS_ROW;
+        state.expectedHoverText_ = settings[static_cast<std::size_t>(state.hoverRow_)].description_;
+    }
+}
+
+// Moves the pointer to the resolved subject. A settings row is hovered later,
+// once the menu is open.
+inline void aimHoverProbe(const ProbeState &state) {
+    if (state.hoverSubject_ == HoverSubject::ENTITY) {
+        const std::optional<IRMath::vec2> widgetPoint = widgetAimPoint(state.hoverTarget_);
+        IRInput::injectMouseMove(
+            widgetPoint
+                ? IRRender::guiTrixelToScreenPx(*widgetPoint)
+                : IRRender::worldPos3DToMouseScreenPx(
+                      IREntity::getComponent<IRComponents::C_WorldTransform>(state.hoverTarget_)
+                          .translation_
+                  )
+        );
+    } else if (state.hoverSubject_ == HoverSubject::SCENE_DEFAULT) {
         int width = 0;
         int height = 0;
         IRWindow::getWindow().getWindowSize(width, height);
-        state.expectedHoverText_ = HoverHelp::state().sceneDefault_;
         IRInput::injectMouseMove(IRMath::ivec2(width / 2, height / 2));
-        return;
-    }
-    if (state.settingsExpected_) {
-        const auto &settings = Settings::registry().settings_;
-        state.hoverRow_ = firstCreationDescribedRow(settings);
-        if (state.hoverRow_ >= 0) {
-            state.expectedHoverText_ =
-                settings[static_cast<std::size_t>(state.hoverRow_)].description_;
-        }
     }
 }
 
@@ -197,7 +225,7 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                 std::string{HoverHelp::currentText()}
             );
             HoverHelp::showStrip(true);
-            state->hoverTarget_ = chooseHoverTarget();
+            selectHoverTarget(*state);
             report(
                 "help.starts_hidden",
                 !HelpOverlay::isVisible(),
@@ -209,6 +237,7 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
         if (step == 1) {
             const std::string idle{HoverHelp::currentText()};
             report("strip.idle_is_title", idleLineHasHelpKey(idle), idle);
+            resolveHoverSubject(*state);
             aimHoverProbe(*state);
             return;
         }

@@ -182,6 +182,74 @@ TEST_F(HoverHelpTest, ProbeUsesANamedTargetAsNamed) {
     EXPECT_EQ(IRPrefab::Presentation::detail::chooseHoverTarget(), hidden);
 }
 
+TEST_F(HoverHelpTest, ProbeFailsANamedTargetItCannotReadInsteadOfFallingBack) {
+    namespace Probe = IRPrefab::Presentation::detail;
+    IRPrefab::Settings::registerBool(
+        "DESCRIBED",
+        [] { return false; },
+        [](bool) {},
+        "Creation row"
+    );
+    const auto expectNothingToHover = [](const Probe::ProbeState &state) {
+        EXPECT_EQ(state.hoverSubject_, Probe::HoverSubject::NONE);
+        EXPECT_EQ(state.hoverRow_, -1);
+        EXPECT_TRUE(state.expectedHoverText_.empty());
+    };
+
+    const auto undescribed = widget({20, 10}, false);
+    IRPrefab::HoverHelp::setProbeTarget(undescribed);
+    Probe::ProbeState withRow;
+    Probe::selectHoverTarget(withRow);
+    Probe::resolveHoverSubject(withRow);
+    expectNothingToHover(withRow);
+
+    IRPrefab::HoverHelp::setSceneDefault("Scene default");
+    Probe::ProbeState withSceneDefault;
+    Probe::selectHoverTarget(withSceneDefault);
+    Probe::resolveHoverSubject(withSceneDefault);
+    expectNothingToHover(withSceneDefault);
+
+    const auto described = widget({20, 10}, false, "described");
+    IRPrefab::HoverHelp::setProbeTarget(described);
+    Probe::ProbeState destroyedBeforeAim;
+    Probe::selectHoverTarget(destroyedBeforeAim);
+    IREntity::destroyEntity(described);
+    m_entityManager.destroyMarkedEntities();
+    ASSERT_FALSE(IREntity::entityExists(described));
+    Probe::resolveHoverSubject(destroyedBeforeAim);
+    expectNothingToHover(destroyedBeforeAim);
+}
+
+TEST_F(HoverHelpTest, ProbeFallsBackWhenNoTargetIsNamed) {
+    namespace Probe = IRPrefab::Presentation::detail;
+    IRPrefab::Settings::registerBool(
+        "DESCRIBED",
+        [] { return false; },
+        [](bool) {},
+        "Creation row"
+    );
+    Probe::ProbeState withRow;
+    Probe::selectHoverTarget(withRow);
+    Probe::resolveHoverSubject(withRow);
+    EXPECT_EQ(withRow.hoverSubject_, Probe::HoverSubject::SETTINGS_ROW);
+    EXPECT_EQ(withRow.hoverRow_, 0);
+    EXPECT_EQ(withRow.expectedHoverText_, "Creation row");
+
+    Probe::ProbeState withoutMenu;
+    withoutMenu.settingsExpected_ = false;
+    Probe::selectHoverTarget(withoutMenu);
+    Probe::resolveHoverSubject(withoutMenu);
+    EXPECT_EQ(withoutMenu.hoverSubject_, Probe::HoverSubject::NONE);
+    EXPECT_TRUE(withoutMenu.expectedHoverText_.empty());
+
+    IRPrefab::HoverHelp::setSceneDefault("Scene default");
+    Probe::ProbeState withSceneDefault;
+    Probe::selectHoverTarget(withSceneDefault);
+    Probe::resolveHoverSubject(withSceneDefault);
+    EXPECT_EQ(withSceneDefault.hoverSubject_, Probe::HoverSubject::SCENE_DEFAULT);
+    EXPECT_EQ(withSceneDefault.expectedHoverText_, "Scene default");
+}
+
 TEST_F(HoverHelpTest, ProbeSettingsRowSkipsTheTextScaleRow) {
     std::vector<IRComponents::SettingEntry> settings(3);
     settings[0].name_ = IRPrefab::Text::kTextScaleSettingName;
