@@ -210,7 +210,7 @@
       "name": "fleet:steward-proposal",
       "scope": "issue",
       "color": "fbca04",
-      "description": "Umbrella issue carries a pending STEWARD PROPOSAL package; human/architect answers inline on the thread and removes this label — removal re-fires the steward's distribution pass"
+      "description": "Pending STEWARD PROPOSAL on an umbrella. Removal after an inline answer wakes the steward through parked design-proposed PRs or, without one, the pending ledger link."
     },
     {
       "name": "fleet:needs-linux-smoke",

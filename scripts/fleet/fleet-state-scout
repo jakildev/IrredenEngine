@@ -1834,6 +1834,54 @@ def _epic_is_filing(epic, now):
     return 0 <= age_seconds <= EPIC_FILING_WINDOW_SECONDS
 
 
+def _read_thread_pages(repo_slug, path):
+    out = run_capture(["gh", "api", f"repos/{repo_slug}/{path}", "--paginate"])
+    if out is None:
+        return None
+    try:
+        return fleet_github.load_pages(out)
+    except ValueError as e:
+        log(f"gh api repos/{repo_slug}/{path}: bad JSON: {e}")
+        return None
+
+
+def _pending_proposal(repo, number, rows):
+    ledger = next((row for row in reversed(rows) if fleet_trust.is_steward_ledger(row)), None)
+    if not ledger:
+        return None
+    header = re.split(r"(?m)^#{1,6}\s", ledger["body"].lstrip().partition("\n")[2], 1)[0]
+    field = re.search(r"(?im)^proposal-pending:[ \t]*(.*)$", header)
+    if not field or re.match(r"none\b", field[1], re.I):
+        return None
+    link = rf"https://github\.com/{re.escape(repo)}/issues/{number}#issuecomment-([1-9]\d*)"
+    match = re.match(rf"(?:\[[^\]]+\]\({link}\)|{link}(?=\s|$))", field[1], re.I)
+    return int(match[1] or match[2]) if match else None
+
+
+_proposal_cache = {}
+
+
+def _read_epic_proposals(repo, epics):
+    # Keep only this poll's successful revisions, including negative results.
+    previous = _proposal_cache.get(repo, {})
+    current = {}
+    for epic in epics:
+        number = epic["number"]
+        key = (number, epic["updatedAt"])
+        if key in previous:
+            pending = previous[key]
+        else:
+            rows = _read_thread_pages(repo, f"issues/{number}/comments?per_page=100")
+            if not isinstance(rows, list):
+                continue
+            pending = _pending_proposal(repo, number, rows)
+        if epic["updatedAt"]:
+            current[key] = pending
+        if pending:
+            epic["pending_proposal"] = pending
+    _proposal_cache[repo] = current
+
+
 def fetch_epics(repo, now=None):
     # Open fleet:epic umbrellas for the epic-steward role. The body's
     # `## Children` checklist is the steward's membership source of truth —
@@ -1853,6 +1901,7 @@ def fetch_epics(repo, now=None):
         epic["filing"] = (not epic["managed"] and not epic["checklist"]
                            and _epic_is_filing(epic, now))
         epic.pop("created_at", None)
+    _read_epic_proposals(repo, epics)
     return epics
 
 
@@ -2685,14 +2734,7 @@ def _screen_cached_thread(repo_slug, detail):
     """Withhold what an outside account wrote in a thread about to be cached
     (`fleet_trust.screen_thread`), so no role reads it from the cache."""
     def rest(path):
-        out = run_capture(["gh", "api", f"repos/{repo_slug}/{path}", "--paginate"])
-        if out is None:
-            return None
-        try:
-            return fleet_github.load_pages(out)
-        except ValueError as e:
-            log(f"gh api repos/{repo_slug}/{path}: bad JSON: {e}")
-            return None
+        return _read_thread_pages(repo_slug, path)
 
     withheld = fleet_trust.screen_thread(detail, repo_slug, rest)
     if withheld:
@@ -4907,7 +4949,9 @@ def project_epic_steward(state):
     - design     — op=triage: fleet:design-blocked PR branch-matched to a
                    checklist child; gone on design-unblock/design-propose.
                    op=distribute: fleet:design-proposed PR whose umbrella
-                   dropped fleet:steward-proposal; gone on design-unblock.
+                   dropped fleet:steward-proposal, or the pending ledger
+                   package when no such PR remains. Consumed by unblocking
+                   the PRs and clearing the ledger.
     - closeout   — checklist non-empty and every child closed, umbrella
                    open, and no adopt candidate for it, approved or not (an
                    open unadopted back-ref means the epic is not done); gone
@@ -4963,11 +5007,22 @@ def project_epic_steward(state):
                 continue
             items.append({"kind": "adopt", "repo": repo,
                           "epic": cand["epic"], "issue": cand["issue"]})
+        distributing = set()
         for pr, umbrella, _child, op in _epic_design_prs(repo, repo_state):
+            if op == "distribute":
+                distributing.add(umbrella)
             if op is None:
                 continue
             items.append({"kind": "design", "op": op, "repo": repo,
                           "epic": umbrella, "pr": pr["number"]})
+        # The last parked PR can disappear while a retained ledger still says pending.
+        if f"{repo}.epics" in state.get("degraded", []):
+            continue
+        for epic in epics:
+            if (epic.get("pending_proposal") and epic["number"] not in distributing
+                    and "fleet:steward-proposal" not in epic["labels"]):
+                items.append({"kind": "design", "op": "distribute", "repo": repo,
+                              "epic": epic["number"], "proposal": epic["pending_proposal"]})
     return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
 
 

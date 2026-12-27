@@ -334,6 +334,27 @@ class TestTransientEmptyHold(_CollectHarness):
         self.assertFalse(_mod._slice_is_empty(
             "tasks", dict(empty_tasks, plan_gated=[99])))
 
+    def test_retained_ledger_cannot_replace_a_disappearing_pr(self):
+        epic = dict(_SAMPLE_EPIC, pending_proposal=51, checklist=[{"number": 99, "checked": False}])
+        pr = dict(_SAMPLE_PR, labels=["fleet:design-proposed"], headRefName="claude/99-work")
+        for unavailable in (None, []):
+            with self.subTest(unavailable=unavailable), tempfile.TemporaryDirectory() as tmp:
+                prev = self._prev_state(tmp, epics=[epic], prs=[pr])
+                state = self._collect(prev, fetch_epics=unavailable, fetch_prs=[])
+                self.assertEqual(state["degraded"], ["engine.epics"])
+                self.assertEqual(state["repos"]["engine"]["prs"], [])
+                self.assertEqual(state["repos"]["engine"]["epics"][0]["pending_proposal"], 51)
+                self.assertEqual(_mod.project_epic_steward(state), [])
+                prev.write_text(json.dumps(state))
+                cleared = dict(epic)
+                del cleared["pending_proposal"]
+                fresh = self._collect(prev, fetch_epics=[cleared], fetch_prs=[])
+                self.assertEqual(_mod.project_epic_steward(fresh), [])
+                pending = self._collect(prev, fetch_epics=[epic], fetch_prs=[])
+                self.assertEqual(_mod.project_epic_steward(pending), [
+                    {"kind": "design", "op": "distribute", "repo": "engine",
+                     "epic": 7, "proposal": 51}])
+
     def test_empty_over_populated_epics_is_held_and_degraded(self):
         with tempfile.TemporaryDirectory() as tmp:
             prev = self._prev_state(tmp, epics=[_SAMPLE_EPIC])
