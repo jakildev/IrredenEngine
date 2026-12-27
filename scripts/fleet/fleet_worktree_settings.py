@@ -22,6 +22,7 @@ import ctypes
 import errno
 import json
 import os
+import signal
 import sys
 import time
 
@@ -39,6 +40,14 @@ PARSE_RETRY_SECONDS = 0.1
 # How often a file is merged again because it was saved during the merge, before
 # the worktree counts as one that cannot be written.
 MERGE_ATTEMPTS = 5
+
+# How often, and how far apart, a file that is open elsewhere is looked at again
+# before its writer counts as one that will not finish soon.
+CLOSE_ATTEMPTS = 5
+CLOSE_RETRY_SECONDS = 0.1
+
+# How often the two files of an exchange trade places before both are kept.
+EXCHANGE_LIMIT = 4
 
 # The allows every fleet agent needs beyond the user-level
 # ~/.claude/settings.json entries. A rule deleted here stays in every existing
@@ -359,14 +368,77 @@ def _unlink_if_present(path):
         pass
 
 
+def _has_open_writer(path):
+    """Whether a process holds `path` open and could still write to it.
+
+    Off Linux a reader counts too, because those systems report any open handle;
+    macOS reports only the processes this user may inspect. OSError where the
+    system cannot tell.
+    """
+    if sys.platform == "win32":
+        generic_read, open_existing, sharing_violation = 0x80000000, 3, 32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = ctypes.c_void_p
+        # Sharing nothing, the open fails while any other handle exists.
+        handle = kernel32.CreateFileW(
+            ctypes.c_wchar_p(path), generic_read, 0, None, open_existing, 0, None
+        )
+        if handle == ctypes.c_void_p(-1).value:
+            if ctypes.get_last_error() == sharing_violation:
+                return True
+            raise ctypes.WinError(ctypes.get_last_error())
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        return False
+    if sys.platform == "darwin":
+        all_pids, exclude_event_only = 1, 2
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        pids = (ctypes.c_int * 16)()
+        found = libproc.proc_listpidspath(
+            all_pids, 0, os.fsencode(path), exclude_event_only, pids, ctypes.sizeof(pids)
+        )
+        if found < 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), path)
+        return found > 0
+    import fcntl  # absent on Windows
+    # The kernel refuses a read lease while the file is open for writing. A writer
+    # that arrives during the lease waits for its release and signals the holder,
+    # which would end this process.
+    previous = signal.signal(signal.SIGIO, signal.SIG_IGN)
+    try:
+        with open(path, "rb") as f:
+            try:
+                fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+            except BlockingIOError:
+                return True
+            fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+            return False
+    finally:
+        signal.signal(signal.SIGIO, previous)
+
+
+def _wait_until_closed(path):
+    """False when `path` still has an open writer after the last attempt."""
+    for attempt in range(CLOSE_ATTEMPTS):
+        if attempt:
+            time.sleep(CLOSE_RETRY_SECONDS)
+        if not _has_open_writer(path):
+            return True
+    return False
+
+
 def _replace_file(path, data, expected):
     """Put `data` at `path` if `path` holds `expected` (None: no file).
 
-    False when it holds anything else, with the newest save left at `path`. A
-    session or an editor saves without a lock this could take, so the check comes
-    after the swap, on the file the swap displaced: a save that lands at any point
-    before it is found there and swapped back. That returns the same file, so a
-    writer still filling it in place finishes in the right one.
+    False when it holds anything else, with the newest save left at `path`.
+    OSError while another process keeps the file open.
+
+    A session or an editor saves without a lock this could take, so the check
+    comes after the swap, on the file the swap displaced. No program knows that file
+    by its new name, so none opens it again: once no writer has it open, its bytes
+    are final, and only then are they compared. A file that is still open or holds
+    a newer save is swapped back. It is the same file, so a writer that has it
+    open finishes in the right one.
 
     A new file gets the umask's mode, an old one keeps its own.
     """
@@ -381,6 +453,8 @@ def _replace_file(path, data, expected):
             os.link(temporary, path)
             os.unlink(temporary)
             return True
+        if not _wait_until_closed(path):
+            raise OSError(errno.EBUSY, "still open in another process", path)
         os.chmod(temporary, os.stat(path).st_mode & 0o777)
         _exchange(temporary, path)
     except (FileExistsError, FileNotFoundError):
@@ -391,23 +465,27 @@ def _replace_file(path, data, expected):
         raise
     # From here the temporary file can be the only copy of a save, so an error
     # leaves it in place.
-    placed, displaced = data, _read_bytes(temporary)
-    unchanged = displaced == expected
-    while displaced != expected:
-        _exchange(temporary, path)
-        # Another save may have landed on `placed` meanwhile; then that one is the
-        # newest and goes back in turn.
-        expected, placed = placed, displaced
+    placed = data
+    for exchanges in range(EXCHANGE_LIMIT):
+        # In this order: a writer can save and close between the two.
+        closed = _wait_until_closed(temporary)
         displaced = _read_bytes(temporary)
-    os.unlink(temporary)
-    return unchanged
+        if closed and displaced == expected:
+            os.unlink(temporary)
+            return exchanges == 0
+        _exchange(temporary, path)
+        # Another writer may have opened or saved `placed` meanwhile, so that file
+        # is checked in turn.
+        expected, placed = placed, displaced
+    raise OSError(errno.EBUSY, f"still open in another process, as is {temporary}", path)
 
 
 def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
     """Bring one settings file up to date. True when its bytes changed.
 
     A save that arrives during the merge is merged in turn. OSError when the file
-    is saved on every attempt; the last save is then left in place.
+    is saved on every attempt or stays open in another process; the last save is
+    then left in place.
     """
     os.makedirs(os.path.dirname(settings_file), exist_ok=True)
     for _ in range(MERGE_ATTEMPTS):

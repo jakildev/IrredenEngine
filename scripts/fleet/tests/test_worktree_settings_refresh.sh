@@ -383,7 +383,7 @@ except OSError:
 ')" "True True ['settings.local.json']" \
     "T8e: a file saved on every attempt keeps its last save and counts as a failure"
 
-echo "T8f-T8j: a save at the replacement boundary"
+echo "T8f-T8n: a save at the replacement boundary"
 # boundary_case <python> — `at_exchange` maps the number of a file exchange to
 # what happens right before it, when every check ahead of it has been made.
 boundary_case() {
@@ -446,6 +446,57 @@ def first_save(source, target):
 g.os.link = first_save
 print(g.refresh(path, *rest), *result())
 ')" "True ['late'] True ['settings.local.json']" "T8j: a file created right before its first write survives"
+
+# A writer that holds the file open and has not written yet leaves no trace in its
+# bytes. `opened()` starts one, `finish(writer)` completes its save.
+open_writer_case() {
+    boundary_case '
+def opened():
+    return open(path, "r+", encoding="utf-8")
+def finish(writer, name="held"):
+    writer.write(json.dumps({"permissions": {"deny": [name]}}))
+    writer.truncate()
+    writer.close()
+def attempt():
+    try:
+        return g.refresh(path, *rest)
+    except OSError as error:
+        return "deferred" if "still open" in str(error) else repr(error)
+g.CLOSE_RETRY_SECONDS = 0.01
+'"$1"
+}
+assert_eq "$(open_writer_case '
+writer = opened()
+print(attempt(), len(calls), os.listdir(folder))
+finish(writer)
+print(attempt(), *result())
+')" "deferred 0 ['settings.local.json']
+True ['held'] True ['settings.local.json']" \
+    "T8k: a writer that opened the file before the refresh and writes after it keeps its save"
+assert_eq "$(open_writer_case '
+writers = []
+at_exchange[1] = lambda: writers.append(opened())
+print(attempt(), len(calls), os.listdir(folder))
+finish(writers[0])
+print(attempt(), *result())
+')" "deferred 2 ['settings.local.json']
+True ['held'] True ['settings.local.json']" \
+    "T8l: so does one that opened it right before the exchange"
+assert_eq "$(open_writer_case '
+writer = opened()
+g.time.sleep = lambda seconds: writer.close()
+print(attempt(), *result())
+')" "True None True ['settings.local.json']" "T8m: a file closed without a save is refreshed in the same run"
+assert_eq "$(open_writer_case '
+writers = []
+at_exchange[1] = at_exchange[2] = lambda: writers.append(opened())
+print(attempt(), len(os.listdir(folder)))
+for name, writer in zip(("one", "two"), writers):
+    finish(writer, name)
+saved = [json.load(open(os.path.join(folder, name), encoding="utf-8")) for name in os.listdir(folder)]
+print(sorted(settings["permissions"]["deny"][0] for settings in saved))
+')" "deferred 2
+['one', 'two']" "T8n: with a writer on each side of the exchange, both files are kept"
 
 echo "T9: a file is replaced in one step"
 assert_eq "$(generator_case '
