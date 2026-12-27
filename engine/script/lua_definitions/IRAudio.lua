@@ -127,9 +127,13 @@ function IRAudio.setMidiClockBpm(...) end
 
 function IRAudio.setNoteSpacing(...) end
 
+function IRAudio.setSoundPlaybackRate(...) end
+
 function IRAudio.setSoundVolume(...) end
 
 function IRAudio.soundDuration(...) end
+
+function IRAudio.soundPlaybackRate(...) end
 
 function IRAudio.soundPosition(...) end
 
