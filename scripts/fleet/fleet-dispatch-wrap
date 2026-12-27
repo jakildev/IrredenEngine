@@ -551,14 +551,35 @@ if [[ -z "${IR_LOCK_ROOT:-}" ]]; then
 fi
 _quiet_lease_active=0
 _quiet_session_pid=""
+_quiet_session_ended=0
 # Seconds a session parker gets to end by itself once its lease is dropped.
 QUIET_SESSION_END_SECS="${FLEET_QUIET_SESSION_END_SECS:-10}"
 
+# _quiet_session_running — true while the session parker still runs. It reads
+# this shell's job table, never the process table: the shell reaps an ended
+# child by itself, and from then on the number can be another process's. An end
+# once seen stays seen.
+_quiet_session_running() {
+    local pid
+    (( _quiet_session_ended )) && return 1
+    for pid in $(jobs -pr); do
+        [[ "$pid" == "$_quiet_session_pid" ]] && return 0
+    done
+    _quiet_session_ended=1
+    return 1
+}
+
+# _quiet_session_signal <signal> — sent to the session parker only while it runs.
+_quiet_session_signal() {
+    _quiet_session_running && kill "-$1" "$_quiet_session_pid" 2>/dev/null
+    return 0
+}
+
 # _quiet_session_gone <seconds> — true once the session parker has ended, false
-# when it is still alive after <seconds>.
+# when it still runs after <seconds>.
 _quiet_session_gone() {
     local polls=$(( $1 * 20 ))
-    while kill -0 "$_quiet_session_pid" 2>/dev/null; do
+    while _quiet_session_running; do
         (( polls-- > 0 )) || return 1
         sleep 0.05
     done
@@ -571,14 +592,15 @@ _quiet_session_gone() {
 quiet_lease_cleanup() {
     (( _quiet_lease_active )) || return 0
     _quiet_lease_active=0
-    kill "$_quiet_session_pid" 2>/dev/null || true
-    _quiet_session_gone 1 || kill "$_quiet_session_pid" 2>/dev/null || true
+    _quiet_session_signal TERM
+    _quiet_session_gone 1 || _quiet_session_signal TERM
     ir-acquire --quiet-lease "$IR_QUIET_OWNER" drop >/dev/null 2>&1 || true
     if ! _quiet_session_gone "$QUIET_SESSION_END_SECS"; then
         echo "fleet-dispatch-wrap: session parker $_quiet_session_pid outlived its dropped lease; killing it" >&2
-        kill -KILL "$_quiet_session_pid" 2>/dev/null || true
+        _quiet_session_signal KILL
     fi
-    wait "$_quiet_session_pid" 2>/dev/null || true
+    _quiet_session_running && wait "$_quiet_session_pid" 2>/dev/null
+    return 0
 }
 trap quiet_lease_cleanup EXIT
 if command -v ir-acquire >/dev/null 2>&1; then

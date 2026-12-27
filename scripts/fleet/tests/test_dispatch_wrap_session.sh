@@ -361,7 +361,8 @@ cat > "$STANDIN_BIN/ir-acquire" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in lock tool. The lease is one file, and the session parker takes no
 # TERM: it ends when the lease is gone, or with STUB_PARKER_KEEPS set only when
-# it is killed outright.
+# it is killed outright. STUB_PARKER_ENDS makes it end at once, and
+# STUB_PARKER_TAKES_TERM lets the first signal end it.
 lease="$IR_LOCK_ROOT/lease"
 case "${1:-}" in
     --quiet-lease)
@@ -379,8 +380,9 @@ case "${1:-}" in
         ;;
     --quiet-session)
         [[ $# -eq 3 && "$3" =~ ^[0-9]+$ ]] || exit 2
-        trap '' TERM
+        [[ -n "${STUB_PARKER_TAKES_TERM:-}" ]] || trap '' TERM
         echo "$$" > "$IR_LOCK_ROOT/session.pid"
+        [[ -z "${STUB_PARKER_ENDS:-}" ]] || exit 0
         while [[ -f "$lease" || -n "${STUB_PARKER_KEEPS:-}" ]]; do sleep 0.05; done
         ;;
     *) exit 2 ;;
@@ -393,8 +395,15 @@ EOF
 cat > "$STANDIN_BIN/claude" <<'EOF'
 #!/usr/bin/env bash
 # Ends once the parker refuses TERM, so the wrapper's signal is always lost.
+# With STUB_PARKER_ENDS it outlasts the parker: it ends once the wrapper's
+# shell has reaped it, which frees the parker's number.
 for _attempt in $(seq 1 400); do
     [[ -s "$IR_LOCK_ROOT/session.pid" ]] && break
+    sleep 0.05
+done
+[[ -n "${STUB_PARKER_ENDS:-}" ]] || exit 0
+for _attempt in $(seq 1 400); do
+    builtin kill -0 "$(cat "$IR_LOCK_ROOT/session.pid")" 2>/dev/null || break
     sleep 0.05
 done
 EOF
@@ -440,6 +449,48 @@ assert_contains "$(cat "$STANDIN_LOCKS/stderr")" \
   "session parker $(cat "$STANDIN_LOCKS/session.pid" 2>/dev/null) outlived its dropped lease" \
   "the line names the parker's pid"
 [[ ! -e "$STANDIN_LOCKS/lease" ]] && ok "the lease is dropped all the same" || bad "the lease is still there"
+
+# Every bash of a run that names this file in BASH_ENV reads it first, the
+# wrapper included. Its kill is the real one until the parker's number is free;
+# from then on it answers as the process that took the number would, alive to
+# every probe, and records what was sent there.
+REUSED_PID_KILL="$TMPROOT/reused-pid-kill.bash"
+cat > "$REUSED_PID_KILL" <<'EOF'
+echo "${0##*/}" >> "${IR_LOCK_ROOT:-/dev/null}/kill-stand-in-read-by"
+kill() {
+    local parker
+    parker=$(cat "${IR_LOCK_ROOT:-}/session.pid" 2>/dev/null)
+    if [[ -n "$parker" && "${*: -1}" == "$parker" ]] && ! builtin kill -0 "$parker" 2>/dev/null; then
+        echo "$*" >> "$IR_LOCK_ROOT/sent-to-reused-number"
+        return 0
+    fi
+    builtin kill "$@"
+}
+EOF
+# assert_reused_number_untouched <case> — the checks both reuse cases share.
+assert_reused_number_untouched() {
+    assert_contains "$(cat "$STANDIN_LOCKS/kill-stand-in-read-by" 2>/dev/null)" "fleet-dispatch-wrap" \
+      "$1: the wrapper ran with the stand-in kill"
+    if [[ -e "$STANDIN_LOCKS/sent-to-reused-number" ]]; then
+        bad "$1: sent to the reused number: $(tr '\n' ';' < "$STANDIN_LOCKS/sent-to-reused-number")"
+    else
+        ok "$1: nothing is sent to the reused number"
+    fi
+    [[ ! -e "$STANDIN_LOCKS/lease" ]] && ok "$1: the lease is dropped" || bad "$1: the lease is still there"
+    assert_absent "$(cat "$STANDIN_LOCKS/stderr")" "outlived its dropped lease" \
+      "$1: an ended parker is not reported as outliving its lease"
+}
+
+echo "T5i: a parker that ended during the dispatch is not signalled under its reused number"
+run_standin ended-early STUB_PARKER_ENDS=1 FLEET_QUIET_SESSION_END_SECS=1 BASH_ENV="$REUSED_PID_KILL"
+assert_eq "$?" "0" "the wrapper returns"
+assert_reused_number_untouched "ended early"
+
+echo "T5j: a parker the first signal ends is not signalled again under its reused number"
+run_standin ended-on-signal STUB_PARKER_TAKES_TERM=1 FLEET_QUIET_SESSION_END_SECS=1 BASH_ENV="$REUSED_PID_KILL"
+assert_eq "$?" "0" "the wrapper returns"
+standin_parker_gone && ok "the parker ended on the signal" || bad "the parker outlived the wrapper"
+assert_reused_number_untouched "ended on the signal"
 rm -f "$SIDECAR" "$RL_TS" "$FLEET_STATE_DIR/triggers/worker"
 
 echo "T6: cleanup — in-flight (claude/* branch + dirty) keeps the sidecar"
