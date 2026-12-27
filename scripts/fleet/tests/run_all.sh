@@ -281,6 +281,10 @@ fi
 # leader that did not get its own group would hit the runner's with that call,
 # so signal_group looks for the group first.
 #
+# Every other shell here signals a group by number only while the group's head
+# is its own running child: see signal_jobs. So a stop goes down from the runner
+# to its workers, and from a worker to its leader.
+#
 # A suite can also start processes in other groups (`set -m`, `setsid`). Those
 # are found in the process table, by parentage and by group. Each is known by
 # its pid together with its start time, so a number that has passed to another
@@ -297,8 +301,10 @@ fi
 # `shell` for everything below the calling shell, or `parent` for everything
 # below the calling shell's parent, leaving the caller out. $3 is the mark of
 # the suite, or of the run for `shell`. A process named in the rows file by an
-# earlier call stays owned when its parent has ended. The leaders and workers in
-# $work/held get no row of their own.
+# earlier call stays owned when its parent has ended. For `shell`, the leaders
+# and workers get no row: a pid in $work/held that is a child of the runner, or
+# of a worker. Any other process with such a number got it after a leader or a
+# worker ended, and is shown.
 # Fails when the table cannot be read within five seconds.
 owned_processes() (
     tries=0
@@ -321,7 +327,7 @@ owned_processes() (
         [[ "$anchor" != mark ]] || awk '{ print $1 }' "$2.table" \
             | python3 -B "$ANCHOR_TOOL" marked "$3" > "$2.marked"
         touch "$2"
-        LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$(ls "$work/held" | tr '\n' ' ')" '
+        LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" '
             BEGIN { split(held_pids, list); for (i in list) held[list[i]] = 1 }
             FILENAME == ARGV[1] { reader = $1; next }
             FILENAME == ARGV[2] { marked[$1] = 1; next }
@@ -349,9 +355,12 @@ owned_processes() (
                 for (i = 1; i <= count; i++)
                     if (parent[order[i]] == p && !(order[i] in left_out)) leave_out(order[i])
             }
+            function is_held(p) {
+                return (p in held) && (parent[p] == runner || ((parent[p] in held) && parent[parent[p]] == runner))
+            }
             function show(p, depth,   i) {
                 shown[p] = 1
-                if (!ended[p] && !(p in held))
+                if (!ended[p] && !is_held(p))
                     printf "%s\t%s\t%7s %7s %11s  %*s%s\n", p, key[p], p, parent[p], elapsed[p], depth * 2, "", command[p]
                 for (i = 1; i <= count; i++)
                     if (parent[order[i]] == p && (order[i] in owned) && !(order[i] in shown)) show(order[i], depth + 1)
@@ -398,9 +407,7 @@ owned_processes() (
 # Fails when a process is left, or when the table can no longer be read.
 end_owned() {
     local signal=TERM deadline=$((SECONDS + $4)) kills=0 empty=0
-    # A process that starts another and ends while the table is being read can
-    # leave both out of that reading, so one empty reading proves nothing.
-    while [[ $empty -lt 2 ]]; do
+    while :; do
         if [[ -s "$2" ]]; then
             empty=0
             if [[ "$signal" == KILL ]]; then
@@ -410,7 +417,11 @@ end_owned() {
             [[ "$signal" == sent ]] || kill "-$signal" $(cut -f1 "$2") 2>/dev/null
             [[ "$signal" == KILL ]] || signal=sent
         else
+            # A process that starts another and ends while the table is being
+            # read can leave both out of that reading, so one empty reading
+            # proves nothing.
             empty=$((empty + 1))
+            [[ $empty -lt 2 ]] || return 0
         fi
         sleep 0.1
         [[ $SECONDS -lt $deadline ]] || signal=KILL
@@ -418,11 +429,10 @@ end_owned() {
     done
 }
 
-# Sends signal $1 to the whole group of the leader whose files are in directory
-# $2, the caller included.
+# Sends signal $1 to the whole group of the leader that runs this, the caller
+# included.
 signal_group() {
-    local leader
-    read -r leader < "$2/leader" && kill -0 -- "-$leader" 2>/dev/null && kill "-$1" 0
+    kill -0 -- "-$$" 2>/dev/null && kill "-$1" 0
 }
 
 # Runs inside the leader's group. After $1 seconds it records what the suite in
@@ -448,12 +458,23 @@ watch_deadline() {
         cut -f3 "$2/rows" > "$2/tree"
         ! end_owned parent "$2/rows" "$mark.${2##*/}" 5 || return 0
     fi
-    signal_group TERM "$2"
+    signal_group TERM
     while [[ ! -e "$2/status" && $tries -lt 50 ]]; do
         tries=$((tries + 1))
         sleep 0.1
     done
-    signal_group KILL "$2"
+    signal_group KILL
+}
+
+# In a stopped run, keeps the calling leader or worker until stop_run's TERM
+# reaches it, or the runner's directory is gone. Nothing is ever written to the
+# pipe, and a read that is a builtin leaves no process for stop_run to wait on.
+await_stop() {
+    local tries=0
+    while [[ -p "$work/hold" && -e "$work/stopping" && $tries -lt 60 ]]; do
+        tries=$((tries + 1))
+        read -r -t 1 _ <> "$work/hold"
+    done
 }
 
 # The leader's body: runs the command after $2 with a deadline of $1 seconds (0
@@ -462,8 +483,9 @@ lead_suite() {
     local secs="$1" dir="$2" watcher=""
     shift 2
     # Caught, not ignored: a suite could not trap a signal ignored at its start.
-    trap : TERM
-    echo "$$" > "$dir/leader"
+    # Bash holds the trap back while the suite runs, so the suite gets the same
+    # signal and the time to act on it.
+    trap '[[ ! -e "$work/release" ]] || signal_group KILL' TERM
     if [[ ! -e "$work/stopping" ]]; then
         if [[ "$secs" -gt 0 ]]; then
             watch_deadline "$secs" "$dir" &
@@ -473,11 +495,9 @@ lead_suite() {
         echo "$?" > "$dir/status"
         [[ ! -e "$dir/due" ]] || wait "$watcher"
     fi
-    # The anchor has to outlive what it anchors, so in a stopped run the leader
-    # waits here for stop_run to end it. Nothing is ever written to the pipe,
-    # and a read that is a builtin leaves no process for stop_run to wait on.
-    [[ ! -e "$work/stopping" ]] || read -r -t 60 _ <> "$work/hold"
-    signal_group KILL "$dir"
+    # The anchor has to outlive what it anchors.
+    await_stop
+    signal_group KILL
 }
 
 # Sets `anchor` to the way this host ties a suite's processes to its leader:
@@ -550,11 +570,34 @@ deadline_tree() {
     awk -v most="$TREE_ROWS" 'NR <= most; END { if (NR > most) printf "... %d more\n", NR - most }' "$1/tree"
 }
 
-# Ends every process this runner started, then exits with status $1. The leaders
-# and workers go last: a leader is the anchor of its suite, and a worker that
-# ended first could leave a leader nobody has recorded.
-stop_run() {
+# Sends signal $1 to the calling shell's running children, each with its group
+# when it heads one. Bash knows which of its children still run, so a number that
+# has passed to another process is not signalled. Leaders and workers wait in
+# await_stop, so none of them ends between the look and the TERM.
+signal_jobs() {
     local pid
+    for pid in $(jobs -pr; jobs -ps); do
+        kill "-$1" -- "-$pid" || kill "-$1" "$pid"
+    done
+}
+
+# Ends the calling shell's children: TERM, then KILL for what still runs after
+# $1 seconds.
+end_jobs() {
+    local ends=$((SECONDS + $1))
+    signal_jobs TERM
+    while [[ -n "$(jobs -pr; jobs -ps)" && $SECONDS -lt $ends ]]; do sleep 0.05; done
+    signal_jobs KILL
+}
+
+# How long a worker in a stopped run gives its leader, and the runner a worker.
+LEADER_GRACE=2
+WORKER_GRACE=10
+
+# Ends every process this runner started, then exits with status $1. The leaders
+# and workers go last, for a leader is the anchor of its suite.
+stop_run() {
+    local grace=$LEADER_GRACE
     trap '' HUP INT TERM
     # No worker takes another suite, and no leader starts the one it was given.
     : > "$work/stopping"
@@ -562,15 +605,12 @@ stop_run() {
         # In the background, for a full pipe would block the write.
         echo "$PROG: stopped without a full process table; a process outside the suites' groups may still run" >&2 &
         disown
-        exec 2>/dev/null
-        for pid in $(ls "$work/held"); do kill -TERM -- "-$pid"; done
-        kill -TERM $(jobs -p)
-        sleep 2
     fi
     # Bash reports each killed job on stderr, and a full pipe there would block.
     exec 2>/dev/null
-    for pid in $(ls "$work/held"); do kill -KILL -- "-$pid"; done
-    kill -KILL $(jobs -p)
+    : > "$work/release"
+    [[ "$jobs" -eq 1 ]] || grace=$WORKER_GRACE
+    end_jobs "$grace"
     exit "$1"
 }
 
@@ -638,7 +678,7 @@ find_anchor
 # A leader is a new shell, so it is handed the functions and values it uses.
 leader_script="set -uo pipefail
 $(declare -p work anchor ANCHOR_TOOL mark)
-$(declare -f owned_processes end_owned signal_group watch_deadline lead_suite)
+$(declare -f owned_processes end_owned signal_group watch_deadline await_stop lead_suite)
 lead_suite \"\$@\""
 trap 'stop_run 129' HUP
 trap 'stop_run 130' INT
@@ -834,10 +874,12 @@ make_clone() {  # $1 = destination
 }
 
 # Runs the suites whose indices follow clone $1, skipping any another worker
-# has claimed, until none is left or a suite has changed its checkout.
+# has claimed, until none is left or a suite has changed its checkout. On TERM,
+# which stop_run sends, it ends its leader first.
 run_worker() {
     local clone="$1" state
     shift
+    trap 'exec >/dev/null 2>&1; end_jobs "$LEADER_GRACE"; exit 143' TERM
     cd "$clone$tests_rel" || return 1
     state=$(checkout_state "$clone") || return 1
     if [[ "$suite_pool" != held || "$clone" == "$work/clone0" ]]; then
@@ -877,7 +919,7 @@ run_available() {
 # suite cannot trap a signal that was ignored when it started.
 start_worker() {
     set -m
-    run_worker "$@" </dev/null &
+    { run_worker "$@"; await_stop; } </dev/null &
     set +m
     : > "$work/held/$!"
 }
@@ -929,6 +971,7 @@ run_in_clones() {
         start_worker "$work/clone$w" ${parallel[@]+"${parallel[@]}"}
     done
     wait
+    rm -f "$work/held"/*
     check_host_checkout
     if [[ ${#serial[@]} -gt 0 && ! -e "$work/stopped" ]]; then
         start_worker "$work/clone0" "${serial[@]}"
