@@ -196,24 +196,23 @@ queued benchmark's own.
   begins, and the release continues it (`SIGCONT`); a call that returned or was
   refused meanwhile is read then. The lease that asked for the window keeps its
   runtime, because its benchmark writes to it. Each stop is recorded in the
-  lease, with its window, before it is sent. The window that stopped a runtime
-  continues it. So does every sweep of the leases on the host (a status call,
-  a park, a benchmark's barrier, any session's parker), with the switch on or
-  off, once that window no longer holds, whether its owner was killed or it
-  passed its cap; so do the lease's session parker when it ends, and every
-  removal of the lease: a drop, the sweep of a dead holder's lease, a new
-  lease on the tag. A reader that may not signal or read the runtime, as one
-  in a sandbox or under another user may not, leaves the stop where it is for
-  the next reader that can; when the lease itself is going, the stop moves to
-  `quiet/stops/`, which every sweep also reads. A stop still pending when
-  another window reaches its barrier becomes that window's: the record keeps
-  the process it names and takes the new window, which releases it and
-  reports its loss as its own. A benchmark whose own session's runtime is
-  still stopped does not begin its hold: its barrier continues the runtime,
-  or waits for a reader that can and is refused at its deadline. One that
-  died while stopped,
-  collected by its parent or not, ends the hold `BREACH` with `<tag>
-  runtime-gone`. `[quiet] hold_runtimes = "off"` (env
+  lease before it is sent. It names no window: one window holds at a time, and
+  every recorded stop is that window's. Its finish continues each runtime and
+  reports each loss, a stop that an earlier window left pending included. No
+  sweep undoes a stop while a window holds. Once none does, because the owner
+  released it, was killed, or passed the cap, every sweep of the leases on the
+  host (a status call, a park, a benchmark's barrier, any session's parker)
+  continues what is still stopped, with the switch on or off. So do the lease's
+  session parker when it ends, and every removal of the lease: a drop, the sweep
+  of a dead holder's lease, a new lease on the tag. A reader that may not signal
+  or read the runtime, as one in a sandbox or under another user may not, leaves
+  the stop where it is for the next reader that can; when the lease itself is
+  going, or has named another runtime since, the stop moves to `quiet/stops/`,
+  which every finish and sweep also reads. A benchmark whose own session's
+  runtime is still stopped does not begin its hold: its barrier continues the
+  runtime, or waits for a reader that can and is refused at its deadline. A
+  runtime that died while stopped, collected by its parent or not, ends the hold
+  `BREACH` with `<tag> runtime-gone`. `[quiet] hold_runtimes = "off"` (env
   `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as
   native Windows always does. `fleet_codex.py` names the `codex exec` process;
   a Claude Code session names none.

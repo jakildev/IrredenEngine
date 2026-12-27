@@ -21,7 +21,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 try:
@@ -36,7 +36,7 @@ DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
 LEDGER = ROOT / "ledger"
 HOLD_LOCK = ROOT / "hold.lock"
-# Stops no process could undo before their lease was disposed of.
+# Stops no process could undo before their lease went or named another runtime.
 STOPS = ROOT / "stops"
 RUNTIME_FILE = "runtime.json"
 RUNTIME_HELD_FILE = "runtime-held.json"
@@ -651,7 +651,8 @@ def discard_lease(path: Path, meta: dict | None = None) -> None:
     With `meta`, only while the lease at `path` is still the one it describes.
     The stop is recorded inside the lease, so one disposed of with a stop still
     standing would leave its runtime with nothing that knows to continue it. A
-    stop this process cannot undo is kept outside the lease instead.
+    stop this process cannot undo is kept outside the lease instead; one it can
+    neither undo nor keep leaves the lease in place for the next sweep.
 
     The rename leaves no moment at which a parker's row write can land in a
     half-deleted lease. Windows refuses it while a file inside is held open, so
@@ -661,8 +662,8 @@ def discard_lease(path: Path, meta: dict | None = None) -> None:
     with hold_lock():
         if meta is not None and read_json(path / "lease.json") != meta:
             return
-        if not let_runtime_go(path):
-            keep_stop(path)
+        if not let_runtime_go(path) and not keep_stop(path):
+            return
         try:
             DROPPED.mkdir(parents=True, exist_ok=True)
             replace_retrying_sharing_violation(str(path), dropped)
@@ -744,7 +745,6 @@ def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
     and its own session parker can be gone.
     """
     rows = []
-    live = []
     for path in LEASES.iterdir() if LEASES.exists() else []:
         meta = read_json(path / "lease.json")
         if not meta:
@@ -754,12 +754,11 @@ def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
         ):
             discard_lease(path, meta)
             continue
-        live.append(path)
         parkers = live_parkers(path, meta)
         meta["state"] = lease_state(parkers, quiet_seconds)
         meta["parkers"] = parkers
         rows.append(meta)
-    release_ended_holds(live)
+    release_ended_holds()
     return rows
 
 
@@ -1068,11 +1067,10 @@ def stop_runtimes(record: dict) -> None:
     """Stop every lease's registered runtime for the hold of `record`; the caller has the hold lock.
 
     The lease that asked for the window keeps its runtime: its benchmark writes
-    to it. Each stop is written to the lease before it is sent, with the window
-    it belongs to, so a stop whose window never releases it is still found and
-    undone. A runtime an earlier window left stopped, which no reader has been
-    able to continue, is not stopped again: its stop becomes this window's,
-    which releases it and reports its loss as it does its own.
+    to it. Each stop is written to the lease before it is sent, so one whose
+    window never releases it is still found and undone. It names no window:
+    every recorded stop belongs to the window that holds, so taking over one that
+    an earlier window left pending is no write, and cannot fail.
     """
     if not stops_runtimes(record):
         return
@@ -1081,42 +1079,45 @@ def stop_runtimes(record: dict) -> None:
         row = read_json(path / RUNTIME_FILE)
         if not meta or not row or row.get("lease") != meta.get("id"):
             continue
-        if meta.get("tag") == record.get("owner"):
+        if meta.get("tag") == record.get("owner") or not runtime_alive(row):
             continue
         stop = path / RUNTIME_HELD_FILE
-        held = read_json(stop)
-        if held and all(held.get(key) == row.get(key) for key in ("pid", "start_time")):
-            # Only the window changes. The pid and start stamp are the way back
-            # to the runtime, and a write that fails leaves them as they were.
-            with contextlib.suppress(OSError):
-                replace_json(stop, {**held, "window": record["id"]})
-            continue
-        if not runtime_alive(row):
-            continue
-        if held:
-            # It names a process the lease registered before this one, and the
-            # lease has room for one stop.
-            keep_stop(path)
+        held = read_json(stop) or {}
+        pending = all(held.get(key) == row.get(key) for key in ("pid", "start_time"))
+        if not pending:
+            # A stop already here names a process the lease registered before
+            # this one, and the lease has room for one.
+            if not keep_stop(path):
+                continue
+            try:
+                replace_json(stop, {**row, "tag": path.name})
+            except OSError:
+                continue
         try:
-            replace_json(stop, {**row, "window": record["id"]})
+            # A pending stop is sent again: a cleanup cut short may have
+            # continued its runtime.
             os.kill(int(row["pid"]), signal.SIGSTOP)
-        except (OSError, ValueError):
-            # Nothing was stopped, so no record is left for a reader to undo.
-            stop.unlink(missing_ok=True)
+        except OSError:
+            if not pending:
+                # Nothing was stopped, so no record is left for a reader to undo.
+                stop.unlink(missing_ok=True)
 
 
 CONTINUED, GONE, UNDELIVERED = "continued", "gone", "undelivered"
 
 
-def continue_runtime(held: dict) -> str:
+def continue_runtime(held: dict | None) -> str:
     """Continue the runtime of the stop record `held`; the caller has the hold lock.
 
     GONE when that runtime died while it was stopped, or its pid names another
     process now: its session did not come back from the hold. UNDELIVERED when
     it still runs and this process may not read or signal it, as a reader in a
-    sandbox or under another user may not. The stop is then another reader's to
-    undo, and its record must stay.
+    sandbox or under another user may not, and when the record itself could not
+    be read (None). The stop is then another reader's to undo, and its record
+    must stay.
     """
+    if held is None:
+        return UNDELIVERED
     try:
         pid = int(held["pid"])
     except (KeyError, TypeError, ValueError):
@@ -1135,94 +1136,105 @@ def continue_runtime(held: dict) -> str:
     return CONTINUED
 
 
-def settle_stop(stop: Path, tag: str) -> bool:
-    """Continue the runtime of the stop recorded at `stop` outside its window's finish.
+def recorded_stops() -> list[Path]:
+    """Every stop on the host: in its lease, or kept apart when the lease could not carry it."""
+    return [*LEASES.glob(f"*/{RUNTIME_HELD_FILE}"), *STOPS.glob("*.json")]
+
+
+def settle_stop(stop: Path) -> bool:
+    """Continue the runtime of the stop recorded at `stop` outside a window's finish.
 
     The caller has the hold lock. True once the record is gone; False, with the
-    record left where it is, when this process could not reach the runtime. A
-    runtime that died while it was stopped is written to the window its stop
-    belongs to, whose report then names it. The stop record goes last, so a
-    cleanup that is cut short leaves the finish one of the two to read. A window
-    that is itself gone has no report.
+    record left where it is, when this process could not reach the runtime or
+    could not write its loss. A runtime that died while it was stopped is
+    written to the window that has not released its hold, whose report then
+    names it. The stop record goes last, so a cleanup that is cut short leaves
+    the finish one of the two to read. With no such window there is no report.
     """
     held = read_json(stop)
-    if held:
-        outcome = continue_runtime(held)
-        if outcome == UNDELIVERED:
-            return False
-        if outcome == GONE:
-            record = RECORDS / str(held.get("window") or "-")
+    outcome = continue_runtime(held)
+    if outcome == UNDELIVERED:
+        return not stop.exists()
+    if outcome == GONE:
+        tag = str(held.get("tag", "-"))
+        for row in record_rows():
+            if row["phase"] != "held" or not stops_runtimes(row):
+                continue
+            window = Path(row["path"])
             # A cleanup cut short after this write leaves the stop for the next
             # reader, which must not write the loss again.
-            written = f"{tag} {RUNTIME_GONE}" in reported_events(record)
-            if (record / "record.json").exists() and not written:
-                write_event(record, RUNTIME_GONE, tag)
+            if f"{tag} {RUNTIME_GONE}" in reported_events(window):
+                continue
+            try:
+                write_event(window, RUNTIME_GONE, tag)
+            except OSError:
+                return False
     stop.unlink(missing_ok=True)
     return True
 
 
 def let_runtime_go(path: Path) -> bool:
-    """`settle_stop` for the stop the lease at `path` carries."""
-    return settle_stop(path / RUNTIME_HELD_FILE, path.name)
+    """`settle_stop` for the stop the lease at `path` carries; True when it carries none."""
+    return settle_stop(path / RUNTIME_HELD_FILE)
 
 
-def keep_stop(path: Path) -> None:
-    """Put the stop of a lease that is going where every sweep still finds it.
+def keep_stop(path: Path) -> bool:
+    """Move the stop of the lease at `path` where every sweep still finds it.
 
-    The caller has the hold lock.
+    The caller has the hold lock. False when it could not be moved; it is then
+    still in the lease.
     """
-    held = read_json(path / RUNTIME_HELD_FILE)
-    if held:
+    stop = path / RUNTIME_HELD_FILE
+    if not stop.exists():
+        return True
+    try:
         STOPS.mkdir(parents=True, exist_ok=True)
-        atomic_json(STOPS / f"{uuid.uuid4().hex}.json", {**held, "tag": path.name})
+        os.replace(stop, STOPS / f"{uuid.uuid4().hex}.json")
+    except OSError:
+        return False
+    return True
 
 
-def release_runtimes(window: str) -> list[str]:
-    """Continue the runtimes `window` stopped; the caller has the hold lock.
+def release_runtimes(record: dict) -> list[str]:
+    """Continue every stopped runtime at the end of the hold of `record`.
 
-    Returns the tags whose runtime died stopped. One that could not be reached
-    keeps its stop record, for the next sweep of a reader that can.
+    The caller has the hold lock. Returns the tags whose runtime died stopped.
+    One that could not be reached keeps its stop record, for the next sweep of a
+    reader that can. A window that never held, or whose hold stops nothing, has
+    no stop to release: each belongs to another window, or to the next sweep.
     """
-    lost = []
-    for path in LEASES.iterdir() if LEASES.exists() else []:
-        held = read_json(path / RUNTIME_HELD_FILE)
-        if not held or held.get("window") != window:
-            continue
+    lost: list[str] = []
+    if record.get("phase") != "held" or not stops_runtimes(record):
+        return lost
+    for stop in recorded_stops():
+        held = read_json(stop)
         outcome = continue_runtime(held)
         if outcome == UNDELIVERED:
             continue
         if outcome == GONE:
-            lost.append(path.name)
-        (path / RUNTIME_HELD_FILE).unlink(missing_ok=True)
+            lost.append(str(held.get("tag", "-")))
+        stop.unlink(missing_ok=True)
     return lost
 
 
-def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
-    """Continue each stopped runtime whose window no longer holds; every lease's by default.
+def release_ended_holds() -> None:
+    """Continue every stopped runtime, unless a window that stops runtimes holds.
 
     A window's owner does this when its command ends; an owner that was killed
-    never does. A stop whose lease is gone waits for no window.
+    never does. The sweep undoes no stop inside a hold, whichever window or lease
+    it came from: its runtime would work under the measurement.
     """
-    if paths is None:
-        paths = LEASES.iterdir() if LEASES.exists() else []
-    stopped = [path for path in paths if (path / RUNTIME_HELD_FILE).exists()]
-    kept = sorted(STOPS.glob("*.json")) if STOPS.exists() else []
-    if not stopped and not kept:
+    if not recorded_stops():
         return
     with hold_lock():
         # Read inside the lock: a window marks itself held and stops its
         # runtimes within one hold of it.
-        holding = set()
-        if not disabled_row():
-            holding = {
-                Path(row["path"]).name for row in record_rows() if row["state"] == "held"
-            }
-        for path in stopped:
-            window = (read_json(path / RUNTIME_HELD_FILE) or {}).get("window")
-            if window not in holding:
-                let_runtime_go(path)
-        for stop in kept:
-            settle_stop(stop, str((read_json(stop) or {}).get("tag") or "-"))
+        if not disabled_row() and any(
+            row["state"] == "held" and stops_runtimes(row) for row in record_rows()
+        ):
+            return
+        for stop in recorded_stops():
+            settle_stop(stop)
         with contextlib.suppress(OSError):
             STOPS.rmdir()
 
@@ -1786,7 +1798,7 @@ def close_hold(record: dict, released_at: float) -> list[str]:
     # first: a runtime works again as soon as it is released.
     with hold_lock():
         failures.extend(reported_events(path))
-        lost = [f"{tag} {RUNTIME_GONE}" for tag in release_runtimes(path.name)]
+        lost = [f"{tag} {RUNTIME_GONE}" for tag in dict.fromkeys(release_runtimes(record))]
     failures.extend(line for line in lost if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
         failures.append("- cap")
@@ -1829,8 +1841,8 @@ def cmd_refuse(args: argparse.Namespace) -> int:
         )
     if record:
         write_ledger(args.record, record, ended_at=now())
-    with hold_lock():
-        release_runtimes(args.record)
+        with hold_lock():
+            release_runtimes(record)
     shutil.rmtree(RECORDS / args.record, ignore_errors=True)
     return 0
 
