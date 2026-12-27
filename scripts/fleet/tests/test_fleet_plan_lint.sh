@@ -431,6 +431,12 @@ F = {
   "150": {"title": "unnormalized gated path task", "comments": [{"body": GATED_UNNORMALIZED}]},
   "151": {"title": "backslash gated path task", "comments": [{"body": GATED_BACKSLASH}]},
 }
+if log := os.environ.get("GH_CALL_LOG"):
+    with open(log, "a", encoding="utf-8") as output:
+        print("gh called", file=output)
+if fixture := os.environ.get("GH_PLAN_FIXTURE"):
+    with open(fixture, encoding="utf-8") as plan_file:
+        F["8800"] = {"title": "fixture", "comments": [{"body": plan_file.read()}]}
 view = F.get(num, {"title": "missing", "comments": []})
 for comment in view["comments"]:
     comment.setdefault("authorAssociation", "OWNER")
@@ -713,6 +719,153 @@ for consumer in "$LINT" "$SCOUT"; do
     if grep -v -E '^[[:space:]]*#' "$consumer" | grep -q -E 'role-\*\.md|\.claude/agents/|/SKILL\.md'; then bad "$name carries its own gate-pattern literal"; else ok "$name carries no gate-pattern literal"; fi
 done
 if grep -q -E 'role-\*\.md' "$SHARED" && grep -q '\.claude/agents/' "$SHARED" && grep -q '/SKILL\.md' "$SHARED"; then ok "shared module owns all three gate shapes"; else bad "shared module is missing a gate shape"; fi
+DRAFT="$TMPROOT/plan.md"
+native_path() {
+    python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "$1" | tr -d '\r'
+}
+GH_PLAN_FIXTURE=$(native_path "$DRAFT")
+GH_CALL_LOG=$(native_path "$TMPROOT/calls")
+export GH_PLAN_FIXTURE GH_CALL_LOG
+
+write_acceptance() {
+    printf '%s\n' "$GOOD_PLAN" | awk '1; /^### Acceptance criteria$/ { exit }' > "$DRAFT"
+    cat >> "$DRAFT"
+    printf '\n### Gotchas\nnone\n' >> "$DRAFT"
+}
+
+check_draft_parity() {
+    local expected="$1" description="$2" posted draft
+    posted=$("$LINT" 8800 2>&1)
+    assert_exit $? "$expected" "$description posted plan status"
+    : > "$TMPROOT/calls"
+    draft=$("$LINT" --body-file "$DRAFT" 2>&1)
+    assert_exit $? "$expected" "$description draft plan status"
+    if [[ "${posted//#8800/draft}" == "$draft" ]]; then
+        ok "$description draft and posted findings match"
+    else
+        bad "$description draft and posted findings differ"
+        printf '  posted: %s\n  draft: %s\n' "$posted" "$draft"
+    fi
+    if [[ ! -s "$TMPROOT/calls" ]]; then ok "$description draft calls no GitHub"; else bad "$description draft calls no GitHub"; fi
+}
+
+write_acceptance <<'EOF'
+- `fleet-rules-sweep --pattern 'word \(one two\)$' scripts/fleet/fleet-plan-lint` compiles.
+- `python3 scripts/gui-verify.py IRLauncher -- --gui-extra` accepts a target before forwarding; --target would be rejected.
+- `python3 scripts/render-verify.py --target IRShapeDebug --no-build` passes.
+- `python3 scripts/light-verify.py --if-changed` passes.
+- `python3 scripts/pipeline-verify.py --config both --no-build` passes.
+- `fleet-jobs start gui-verify --name sample -- IRLauncher --no-build -- --gui-extra` passes.
+- Rejected alternative: `fleet-rules-sweep --pattern '(' scripts/fleet/fleet-plan-lint` and `python3 scripts/gui-verify.py --target IRLauncher`.
+- Examples:
+  ```bash
+  fleet-rules-sweep --pattern '(' scripts/fleet/fleet-plan-lint
+  python3 scripts/light-verify.py --unknown-light
+  ```
+- `python3 scripts/gui-verify.py <target>` requires a concrete target.
+- `fleet-rules-sweep --pattern "$PATTERN" scripts/fleet/fleet-plan-lint` depends on the shell.
+EOF
+check_draft_parity 0 "valid, illustrative and dynamic commands"
+
+write_acceptance <<'EOF'
+- python3 scripts/light-verify.py --if-changed passes.
+- Run the check and confirm
+  python3 scripts/light-verify.py --if-changed passes.
+EOF
+check_draft_parity 0 "bare commands with trailing prose"
+
+write_acceptance <<'EOF'
+- `render-verify.py --target IRShapeDebug [--no-build]` passes.
+- `light-verify.py ...` passes.
+- `render-verify.py --target IRShapeDebug …` passes.
+- `fleet-jobs start gui-verify -- IRLauncher [--timeout 30]` passes.
+EOF
+check_draft_parity 0 "verifier placeholders"
+
+write_acceptance <<'EOF'
+- `fleet-rules-sweep --pattern '(' scripts/fleet/fleet-plan-lint` fails.
+- `python3 scripts/gui-verify.py --target IRLauncher` fails.
+- `python3 scripts/render-verify.py --unknown-render` fails.
+- `python3 scripts/light-verify.py --unknown-light` fails.
+- `python3 scripts/pipeline-verify.py --unknown-pipeline` fails.
+- `fleet-jobs start light-verify -- --unknown-job` fails.
+EOF
+check_draft_parity 1 "invalid commands"
+invalid_out=$("$LINT" 8800 2>&1)
+for expected in "fleet-rules-sweep: invalid --pattern '('" \
+    "gui-verify: unrecognized arguments: --target" \
+    "render-verify: unrecognized arguments: --unknown-render" \
+    "light-verify: unrecognized arguments: --unknown-light" \
+    "pipeline-verify: unrecognized arguments: --unknown-pipeline" \
+    "light-verify: unrecognized arguments: --unknown-job"; do
+    case "$invalid_out" in
+        *"$expected"*) ok "$expected";;
+        *) bad "$expected";;
+    esac
+done
+
+"$LINT" --body-file "$DRAFT" 8800 >/dev/null 2>&1
+assert_exit $? 2 "conflicting plan sources are a usage error"
+"$LINT" --body-file "$TMPROOT/missing.md" >/dev/null 2>&1
+assert_exit $? 2 "unreadable draft is an input error"
+
+GAME_FIXTURE="$TMPROOT/alternate"
+git init -q "$GAME_FIXTURE"
+mkdir -p "$GAME_FIXTURE/scripts"
+touch "$GAME_FIXTURE/scripts/fixture-tracked.sh" "$GAME_FIXTURE/scripts/fixture-untracked.sh"
+git -C "$GAME_FIXTURE" add scripts/fixture-tracked.sh
+GAME_NATIVE=$(native_path "$GAME_FIXTURE")
+write_acceptance <<'EOF'
+- `bash scripts/fixture-tracked.sh` passes.
+- `bash scripts/fixture-untracked.sh` is a work in progress.
+- `fleet-plan-lint` checks the plan.
+EOF
+repo_out=$(FLEET_GAME_ROOT="$GAME_NATIVE" "$LINT" --repo game 8800 2>&1)
+assert_exit $? 0 "alternate checkout lint status"
+case "$repo_out" in
+    *"no tracked source: scripts/fixture-tracked.sh"*) bad "alternate repo recognizes its tracked script";;
+    *) ok "alternate repo recognizes its tracked script";;
+esac
+case "$repo_out" in
+    *"no tracked source: scripts/fixture-untracked.sh"*) ok "alternate repo warns for an untracked script";;
+    *) bad "alternate repo warns for an untracked script";;
+esac
+case "$repo_out" in
+    *"no tracked source: fleet-plan-lint"*) bad "alternate repo resolves shared Fleet command";;
+    *) ok "alternate repo resolves shared Fleet command";;
+esac
+missing_repo=$(FLEET_GAME_ROOT="$GAME_NATIVE/missing" "$LINT" --repo game 8800 2>&1)
+case "$missing_repo" in
+    *"repository-local checks unavailable: no game checkout"*) ok "missing alternate checkout is explicit";;
+    *) bad "missing alternate checkout is explicit";;
+esac
+
+(
+    set -e
+    ENGINE_FIXTURE="$TMPROOT/engine"
+    git init -q "$ENGINE_FIXTURE"
+    for fixture in "$ENGINE_FIXTURE" "$GAME_FIXTURE"; do
+        git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid \
+            commit -q --allow-empty -m fixture
+        git -C "$fixture" worktree add -q --detach .claude/worktrees/pool-test HEAD
+    done
+    GAME_TWIN="$GAME_FIXTURE/.claude/worktrees/pool-test"
+    touch "$GAME_TWIN/scripts/fixture-twin.sh"
+    git -C "$GAME_TWIN" add scripts/fixture-twin.sh
+    write_acceptance <<'EOF'
+- `bash scripts/fixture-twin.sh` passes.
+EOF
+    cd "$ENGINE_FIXTURE/.claude/worktrees/pool-test"
+    FLEET_ENGINE_ROOT="$(native_path .)" FLEET_GAME_ROOT="$GAME_NATIVE" "$LINT" --repo game 8800
+) > "$TMPROOT/twin-result" 2>&1
+twin_status=$?
+if [[ "$twin_status" == 0 ]] && ! grep -q 'no tracked source: scripts/fixture-twin.sh' "$TMPROOT/twin-result"; then
+    ok "pool lint uses the paired checkout index"
+else
+    bad "pool lint uses the paired checkout index"
+    cat "$TMPROOT/twin-result"
+fi
+
 set -e
 
 echo "================================"

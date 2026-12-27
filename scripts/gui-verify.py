@@ -18,6 +18,7 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import tempfile
@@ -151,9 +152,7 @@ def run_matrix(args: Any, runs: list[dict[str, Any]]) -> None:
     print(f"[gui-verify] matrix {action}: {len(runs)}/{len(runs)} runs")
 
 
-def main() -> None:
-    import argparse
-
+def argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run GUI tests headless and report per-assertion pass/fail."
     )
@@ -210,6 +209,11 @@ def main() -> None:
         help="Extra args forwarded to the target, after a literal -- separator "
              "(e.g. -- --gui-session drag_probe --scene-size 20 20 20)",
     )
+    return parser
+
+
+def main() -> None:
+    parser = argument_parser()
     args = parser.parse_args()
 
     if bool(args.matrix) != bool(args.record or args.compare):

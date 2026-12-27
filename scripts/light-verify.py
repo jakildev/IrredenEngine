@@ -564,7 +564,7 @@ def _compare_pass(
     return [(flag, label, result) for (_, label), result in zip(rows, results)]
 
 
-def main(argv: list[str] | None = None) -> int:
+def argument_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--target", default=DEFAULT_TARGET,
                     help=f"Lighting demo executable to drive (default: {DEFAULT_TARGET}).")
@@ -592,7 +592,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--force", action="store_true",
                     help="Skip the --update-baselines confirmation prompt.")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = argument_parser().parse_args(argv)
 
     if not RENDER_COMPARE.exists():
         raise SystemExit(f"render-compare.py not found at {RENDER_COMPARE}")
