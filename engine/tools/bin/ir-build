@@ -39,8 +39,9 @@
 # executable it left. The verifiers' --no-build refuses a target without a
 # current record. A failed or interrupted build, whatever it was asked for,
 # leaves the build dir with no records, because it may have staged part of any
-# target; build the ones you need again by name. A tree built before records
-# existed needs one targeted build. Recording never changes the exit status.
+# target; build the ones you need again by name. In a tree built before records
+# existed, the first build of each target compiles it in full. Recording never
+# changes the exit status.
 #
 # Usage:
 #   ir-build --target IRShapeDebug

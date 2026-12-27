@@ -21,7 +21,13 @@ seconds, an edit in the second of the last write. ``begin`` closes the gap from
 both sides. The build starts in a later second than every output there is. Each
 output whose input changed since the last build started, in a way make would not
 see, is made older than any source, so make remakes it. ``settled`` in the state
-directory holds the start that this has been done up to.
+directory holds the start that this has been done up to. In a tree without it
+nothing shows what the outputs were made from, so every one is made old, and
+each target is built in full once.
+
+Only files in the build directory are ever changed. When an output that lies
+elsewhere, also by a link, would have to be made old, ``begin`` raises
+``OutsideOutput``: that build gets no record, and the next one looks again.
 
 Any build can run any target's staging recipes: a default build does, and so
 does a target that depends on another. ``begin`` therefore sets every record of
@@ -50,17 +56,15 @@ directory is output, which only a build changes, so it is not compared. A link
 from the source tree to an output is still an input itself.
 
 The check compares file times. It does not see a deleted input or one whose
-modification time was restored. ``begin`` cannot know when a build it did not
-name ran, so an edit made during the last build before the first ``begin`` of a
-tree stays hidden.
+modification time was restored.
 
 Usage:
     ir_build_record.py begin   --build-dir DIR
     ir_build_record.py publish --build-dir DIR --start-ns N -- <cmake --build arguments>
     ir_build_record.py check   --build-dir DIR TARGET...
 
-``begin`` prints the start in nanoseconds. ``check`` exits 1 when a target is
-not a current build.
+``begin`` prints the start in nanoseconds, or exits 1 when the build cannot be
+recorded. ``check`` exits 1 when a target is not a current build.
 """
 
 from __future__ import annotations
@@ -138,6 +142,15 @@ class StaleBuild(Exception):
         self.target = target
         self.reason = reason
         self.newer = newer
+
+
+class OutsideOutput(Exception):
+    """Outputs that may be stale lie where this module changes nothing."""
+
+    def __init__(self, outputs: list[Path]) -> None:
+        super().__init__("these outputs may lack an input's latest content, and they are not in "
+                         "the build directory; delete each and build the target twice: "
+                         + ", ".join(map(str, outputs)))
 
 
 def _records_dir(build_dir: Path) -> Path:
@@ -267,6 +280,8 @@ def begin(build_dir: Path) -> int:
 
     The time is the modification time of the file that holds the name, so it
     comes from the clock that stamps the sources rather than the host's.
+
+    Raises ``OutsideOutput`` before it changes any output.
     """
     state = build_dir / STATE_DIR
     state.mkdir(parents=True, exist_ok=True)
@@ -282,13 +297,13 @@ def begin(build_dir: Path) -> int:
                                      prefix="generation.", delete=False) as stream:
         stream.write(secrets.token_hex(16))
     start_ns = os.stat(stream.name).st_mtime_ns
-    written_s = _last_written(rules, start_ns // _SECOND_NS)
+    written_s, unusable = _last_written(rules, start_ns // _SECOND_NS)
     while start_ns // _SECOND_NS <= written_s:
         time.sleep(((written_s + 1) * _SECOND_NS - start_ns) / _SECOND_NS)
         os.utime(stream.name)
         start_ns = os.stat(stream.name).st_mtime_ns
     os.replace(stream.name, _generation_path(build_dir))
-    _settle(build_dir, targets, rules, written_s)
+    _make_old(build_dir, [*unusable, *_unproven(build_dir, targets, rules, written_s)])
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=state,
                                      prefix="settled.", delete=False) as stream:
         stream.write(str(start_ns))
@@ -465,29 +480,34 @@ def _configure_rules(build_dir: Path) -> list[_Rule]:
                   [build_dir / name for name in names], [])]
 
 
-def _last_written(rules: list[_Rule], now_s: int) -> int:
-    """The latest second in which an output was written.
+def _last_written(rules: list[_Rule], now_s: int) -> tuple[int, list[Path]]:
+    """``(the latest second in which an output was written, the outputs dated after now_s)``.
 
-    An output dated later than ``now_s`` would hide every edit until then, so
-    it is made old instead.
+    An output from the future would hide every edit until then.
     """
     latest_s = 0
+    future = []
     for rule in rules:
         written_s = rule.output.stat().st_mtime_ns // _SECOND_NS
         if written_s > now_s:
-            _make_old(rule.output)
+            future.append(rule.output)
         else:
             latest_s = max(latest_s, written_s)
-    return latest_s
+    return latest_s, future
 
 
-def _make_old(output: Path) -> None:
-    os.utime(output, ns=(_OLDEST_NS, _OLDEST_NS))
+def _make_old(build_dir: Path, outputs: list[Path]) -> None:
+    """Date ``outputs`` before any source, or raise ``OutsideOutput`` and change none."""
+    outside = [output for output in outputs if not output.resolve().is_relative_to(build_dir)]
+    if outside:
+        raise OutsideOutput(outside)
+    for output in outputs:
+        os.utime(output, ns=(_OLDEST_NS, _OLDEST_NS))
 
 
-def _settle(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: list[_Rule],
-            written_s: int) -> None:
-    """Make old each output that make would wrongly keep.
+def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: list[_Rule],
+              written_s: int) -> Iterator[Path]:
+    """Each output that make would keep although it may lack an input's latest content.
 
     Covers what changed since the last settled build started. Such a change is
     left to make when it is a file of a later second than ``written_s``, and so
@@ -495,7 +515,8 @@ def _settle(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: list
     """
     try:
         since_ns = int(_settled_path(build_dir).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except (FileNotFoundError, ValueError):
+        yield from (rule.output for rule in rules)
         return
 
     def named() -> Iterator[Path]:
@@ -526,7 +547,7 @@ def _settle(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: list
         if (any(True for _ in _changed(copied, since_ns))
                 or (unseen and (lacks_depfile(rule)
                                 or any(is_unseen(path) for path in _inputs(rule))))):
-            _make_old(rule.output)
+            yield rule.output
 
 
 def _changed(paths: Iterator[Path], since_ns: int) -> Iterator[os.stat_result]:
@@ -820,7 +841,11 @@ def main(argv: list[str]) -> int:
     build_dir = options.build_dir.resolve()
 
     if options.command == "begin":
-        print(begin(build_dir))
+        try:
+            print(begin(build_dir))
+        except OutsideOutput as outside:
+            print(outside, file=sys.stderr)
+            return 1
         return 0
     if options.command == "publish":
         for note in publish(build_dir, options.start_ns, build_args, dict(os.environ)):

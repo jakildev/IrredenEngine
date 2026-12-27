@@ -105,9 +105,11 @@ engine/tools/bin/ir-acquire                                      test_fleet_quie
 engine/tools/bin/ir-acquire                                      test_ir_build_dir_resolution.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_hidden_edits.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_memberless_archive.sh
+engine/tools/bin/ir-acquire                                      test_ir_build_outside_outputs.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_record.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_stale_target_real_cmake.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_stale_target_retry.sh
+engine/tools/bin/ir-acquire                                      test_ir_build_tree_history.sh
 engine/tools/bin/ir-acquire                                      test_ir_run_child_isolation.sh
 engine/tools/bin/ir-acquire                                      test_ir_run_exit_code.sh
 engine/tools/bin/ir-acquire                                      test_ir_run_window_mode.sh
@@ -132,9 +134,11 @@ engine/tools/concurrency.toml                                    test_ir_acquire
 engine/tools/concurrency.toml                                    test_ir_build_dir_resolution.sh
 engine/tools/concurrency.toml                                    test_ir_build_hidden_edits.sh
 engine/tools/concurrency.toml                                    test_ir_build_memberless_archive.sh
+engine/tools/concurrency.toml                                    test_ir_build_outside_outputs.sh
 engine/tools/concurrency.toml                                    test_ir_build_record.sh
 engine/tools/concurrency.toml                                    test_ir_build_stale_target_real_cmake.sh
 engine/tools/concurrency.toml                                    test_ir_build_stale_target_retry.sh
+engine/tools/concurrency.toml                                    test_ir_build_tree_history.sh
 engine/tools/concurrency.toml                                    test_ir_lock_transfer.sh
 engine/tools/concurrency.toml                                    test_ir_run_child_isolation.sh
 engine/tools/concurrency.toml                                    test_ir_run_counts_only.sh
@@ -152,9 +156,11 @@ engine/tools/lib/concurrency_helpers.sh                          test_dispatcher
 engine/tools/lib/concurrency_helpers.sh                          test_fleet_quiet_wait.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_hidden_edits.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_memberless_archive.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_build_outside_outputs.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_record.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_stale_target_real_cmake.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_stale_target_retry.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_build_tree_history.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_host_probe_calibration.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_child_isolation.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_counts_only.sh
@@ -173,9 +179,11 @@ engine/tools/lib/quiet_window.py                                 test_ir_acquire
 engine/tools/lib/quiet_window.py                                 test_ir_build_dir_resolution.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_hidden_edits.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_memberless_archive.sh
+engine/tools/lib/quiet_window.py                                 test_ir_build_outside_outputs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_record.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_stale_target_real_cmake.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_stale_target_retry.sh
+engine/tools/lib/quiet_window.py                                 test_ir_build_tree_history.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_child_isolation.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_counts_only.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_result_reporting.sh

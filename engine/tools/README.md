@@ -68,6 +68,9 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 - **A build tree with no records needs one targeted build.** `fleet-build
   --target <T>` writes the record even when nothing needs compiling. A build
   without `--target`, and a raw `cmake --build`, write none.
+- **The first build in a tree without `.ir-build/settled` compiles its target
+  in full**, and so does the first build of each other target after it. Nothing
+  shows what the tree's outputs were made from, so none of them is kept.
 - **A failed or interrupted build leaves no records in its directory**, for any
   target: it may have staged part of one it was not asked for. That covers
   targets that finished under `-- -k`. Rerun `fleet-build --target <T>` for each
@@ -98,9 +101,10 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   whose input changed unseen since the last build started. Only files in the
   build directory change. It also starts in a later second than the last output,
   which can delay a build by up to a second when one follows another at once.
-- Builds from before a tree had `.ir-build/settled` are unknown to it. If you
-  edited a file during the last of them, touch the file or use a new build
-  directory.
+- **An output a rule writes outside the build directory is never changed.** If
+  it may be stale, the build runs but is not recorded, and `ir-build` names it.
+  Delete it and build the target twice: such a file counts as an input too, so
+  the build that writes it cannot be the one that proves the target current.
 - The check compares file times: it does not see a deleted input.
 - `<build>/package/` holds second copies of packaged executables. The records,
   the verifiers and `ir-run` skip it. Any other second executable with the
@@ -379,6 +383,8 @@ scripts/fleet/tests/test_ir_host_probe_calibration.sh  # probe JSON + determinis
 test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate decisions
 scripts/fleet/tests/test_ir_build_record.sh             # build records against real cmake and make
 scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would miss reach the executable
+scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a failed, raw or unknown earlier build
+scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
 scripts/fleet/tests/test_quiet_budget.sh                # guarded windows' dispatch budget, --quiet-report
