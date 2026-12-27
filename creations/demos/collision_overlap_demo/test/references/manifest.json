@@ -4,8 +4,7 @@
   "sweep_backends": ["macos-debug"],
   "screenshot_subdir": "save_files/screenshots",
   "shots": [
-    "overlap_active",
-    "overlap_clear"
+    "default_view"
   ],
   "thresholds": {
     "per_pixel_tol": 8,
@@ -14,39 +13,39 @@
     "psnr_db": 35.0
   },
   "structural": {
-    "overlap_active": [
+    "default_view": [
       {
         "metric": "clip",
-        "roi": [650, 400, 800, 450],
+        "roi": [640, 360, 1280, 720],
         "roi_at": [2560, 1440],
-        "min_occupancy": 0.1
-      }
-    ],
-    "overlap_clear": [
-      {
-        "metric": "clip",
-        "roi": [650, 400, 800, 450],
-        "roi_at": [2560, 1440],
-        "min_occupancy": 0.1
+        "min_occupancy": 0.9
       }
     ]
   },
   "extra_runs": [
     {
-      "name": "playground",
-      "demo_args": ["--config-preset", "configs/playground.lua"],
-      "shots": ["playground"],
+      "name": "explainer",
+      "demo_args": ["--config-preset", "configs/explainer.lua"],
+      "shots": ["overlap_active", "overlap_clear"],
       "structural": {
-        "playground": [
+        "overlap_active": [
           {
             "metric": "clip",
-            "roi": [640, 360, 1280, 720],
+            "roi": [650, 400, 800, 450],
             "roi_at": [2560, 1440],
-            "min_occupancy": 0.9
+            "min_occupancy": 0.1
+          }
+        ],
+        "overlap_clear": [
+          {
+            "metric": "clip",
+            "roi": [650, 400, 800, 450],
+            "roi_at": [2560, 1440],
+            "min_occupancy": 0.1
           }
         ]
       }
     }
   ],
-  "notes": "Two deterministic shots from one run show the projectile yellow during active overlap and cyan after exit. The lit arena also keeps the stopped collision-response body and its orange obstacle in frame. The clip gates require foreground occupancy in the arena ROI so an accidentally blessed blank frame fails. The playground pass opens configs/playground.lua: the walled arena of mixed-shape bodies, those hit in the last 12 updates in yellow. Its clip gate covers the middle half of the frame, which the arena floor fills and the explainer scene leaves mostly background."
+  "notes": "The plain-launch shot shows the walled arena with bodies that hit in the last 12 updates in yellow. Its clip gate covers the middle half of the frame, which the arena floor fills. The explainer preset shows the projectile yellow during active overlap and cyan after exit, with the stopped collision-response body and its orange obstacle in frame. Both explainer shots have clip gates to catch blank frames."
 }

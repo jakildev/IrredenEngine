@@ -9,12 +9,13 @@
 // `--scale-stress` runs `scale_stress.lua`: the collider scaling scene of
 // scale_stress.cpp, read by scripts/perf/collider_controls.py.
 //
-// `--config-preset configs/playground.lua` opens the playground of
-// playground_scene.hpp instead.
+// `--config-preset configs/explainer.lua` selects the Lua overlap scene.
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_video.hpp>
 
+#include <irreden/common/command_suite_capture.hpp>
+#include <irreden/render/camera_controls.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
@@ -40,6 +41,9 @@
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
+#include <irreden/render/presentation.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
+#include <irreden/render/systems/system_text_to_trixel.hpp>
 
 #include "playground_scene.hpp"
 #include "scale_stress.hpp"
@@ -337,10 +341,25 @@ template <std::size_t N>
 void registerRenderPipeline(
     int autoWarmupFrames, int settleFrames, const IRVideo::AutoScreenshotShot (&shots)[N]
 ) {
-    std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Pipeline::worldRender();
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
+    using namespace IRPrefab;
+    std::list<IRSystem::SystemId> renderPipeline = Camera::standardControlSystems();
+    renderPipeline.splice(renderPipeline.end(), Pipeline::worldRender());
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), Presentation::renderSystems());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        Pipeline::present({.with_ = {Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
+    );
     IRVideo::appendAutoScreenshotIfRequested(renderPipeline, autoWarmupFrames, shots, settleFrames);
+    Presentation::appendProbeIfRequested(renderPipeline);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
+}
+
+void registerPresentation() {
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
+    IRCommand::registerCaptureCommands();
+    IRPrefab::Presentation::registerCommands();
+    IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
 }
 
 } // namespace
@@ -363,19 +382,32 @@ int main(int argc, char **argv) {
     autoWarmupFrames = args.autoScreenshotWarmupFrames();
     g_responseStress = args.getFlag("--response-stress");
     const bool scaleStress = ScaleStress::requested();
+    bool relaunchRequested = false;
     const std::optional<Playground::Config> playground =
         scaleStress || g_responseStress ? std::nullopt
                                         : Playground::readPreset(args.configPreset());
     if (playground) {
+        IRCommand::createCommand(
+            IRInput::KEY_MOUSE,
+            IRInput::PRESSED,
+            IRInput::kKeyButtonSpace,
+            [&relaunchRequested]() { relaunchRequested = true; },
+            IRInput::kModifierNone,
+            IRInput::kModifierNone,
+            "RELAUNCH BODIES",
+            "Throw every body into the air again"
+        );
+        registerPresentation();
         Playground::spawn();
         IRSystem::registerPipeline(
             IRTime::Events::UPDATE,
-            Playground::createUpdatePipeline(*playground)
+            Playground::createUpdatePipeline(*playground, relaunchRequested)
         );
         registerRenderPipeline(autoWarmupFrames, Playground::kShotSettleFrames, Playground::kShots);
     } else if (scaleStress || g_responseStress) {
         IREngine::runScript(scaleStress ? "scale_stress.lua" : "response_stress.lua");
     } else {
+        registerPresentation();
         IREngine::runScript("main.lua");
         registerDefaultUpdatePipeline();
         registerRenderPipeline(autoWarmupFrames, kDefaultSettleFrames, kDefaultShots);

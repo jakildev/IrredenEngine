@@ -23,21 +23,20 @@ struct Config {
 };
 
 inline constexpr IRVideo::AutoScreenshotShot kShots[] = {
-    {2.0f, IRMath::vec2(0.0f, 0.0f), 0.0f, "playground"},
+    {2.0f, IRMath::vec2(0.0f, 0.0f), 0.0f, "default_view"},
 };
 
 // Updates before the shot, enough for the bodies to spread and hit.
 inline constexpr int kShotSettleFrames = 420;
 
-// The `playground` table of a --config-preset file; empty when the path is
-// empty or the file has none.
+// An `explainer` table opts out of the playground.
 std::optional<Config> readPreset(const std::string &path);
 
 // Spawns the arena and the bodies and points the camera at them.
 void spawn();
 
 // Creates the scene's UPDATE stages, through the voxel stages.
-std::list<IRSystem::SystemId> createUpdatePipeline(const Config &config);
+std::list<IRSystem::SystemId> createUpdatePipeline(const Config &config, bool &relaunchRequested);
 
 } // namespace Playground
 

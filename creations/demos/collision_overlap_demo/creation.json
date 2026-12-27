@@ -11,13 +11,17 @@
     {
       "name": "IRCollisionOverlapDemo",
       "display": "Collision overlap",
-      "description": "The playground launches mixed-shape voxel bodies around a walled arena; each flashes yellow on a hit. The screenshot preset shows overlap enter and exit, and a response body stopping at an obstacle.",
+      "description": "Three hundred voxel bodies bounce through a walled arena and flash yellow on impact. Press Space to relaunch them. The Explainer preset shows overlap enter and exit and a body stopping at an obstacle.",
       "presets": [
         {
           "name": "Interactive",
+          "args": []
+        },
+        {
+          "name": "Explainer",
           "args": [
             "--config-preset",
-            "configs/playground.lua"
+            "configs/explainer.lua"
           ]
         },
         {
@@ -42,5 +46,10 @@
       ]
     }
   ],
-  "tier": "example"
+  "tier": "example",
+  "source": [
+    {"path": "creations/demos/collision_overlap_demo/playground_scene.cpp", "note": "Arena, bodies and the hit flash"},
+    {"path": "creations/demos/collision_overlap_demo/playground_hits.hpp", "note": "Hit tracking and launch velocities"},
+    {"path": "creations/demos/collision_overlap_demo/main.lua", "note": "Overlap callbacks in Lua"}
+  ]
 }
