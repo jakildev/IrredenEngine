@@ -306,16 +306,21 @@ the existing files keep it.
 A save that arrives during a refresh is kept. The new file is exchanged with the
 old one in one step, and a save found in the displaced file is merged into the
 live one. Each written version carries a number, `FLEET_SETTINGS_VERSION` under
-`env`, and the record `.settings.local.json.refresh` beside the live file holds
-the latest versions as they were published. A save is therefore compared with the
-version its editor had loaded, and several saves made from one version all keep
-what they added. One made from an older version puts the old hooks back until the
-next refresh, which then merges its changes. Where a file cannot show whether its
-editor removed an entry or never saw it, the entry stays. A run that was interrupted, or that found
-either file open in another process, is continued on the next tick from the
-record and the displaced file, so delete neither by hand. A file that is saved on
-every attempt is also left for the next tick, and so is one on a file system
-without that exchange. One run writes at a time.
+`env`, and the record `.settings.local.json.refresh` beside the live file holds,
+for each of the latest numbers, what every content seen under it had in common. A
+save is compared with that, so several saves made under one number all keep what
+they added. One made under an older number puts the old hooks back until the next
+refresh, which then merges its changes. Where a file cannot show whether its
+editor removed an entry or never saw it, the entry stays, and where it cannot show
+whether an entry was put back or was never seen to go, it comes back. Such a
+removal has to be made once more, in the refreshed file. A save without a number
+removes nothing; one that is just `{}` clears a person's entries.
+
+A run that was interrupted, or that found either file open in another process, is
+continued on the next tick from the record and the displaced file, so delete
+neither by hand. A file that is saved on every attempt is also left for the next
+tick, and so is one on a file system without that exchange. One run writes at a
+time.
 
 The refresh runs the merged blob, not the file on disk. It is withheld while the
 main clone's copy differs from `origin/master` (an uncommitted edit, another

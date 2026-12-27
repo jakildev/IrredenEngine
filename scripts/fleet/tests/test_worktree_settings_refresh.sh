@@ -541,11 +541,12 @@ print(attempt(), *result())
 True ['held'] True ['settings.local.json']" \
     "T8o: so does one after a writer on the old file and a reader on the new one"
 
-echo "T8p-T8ao: a file that an unfinished exchange left behind"
+echo "T8p-T8at: a file that an unfinished exchange left behind"
 for LAYOUT in "" displaced; do
 echo "  layout: ${LAYOUT:-of this system}"
-# leftover_case <python> — `interrupt(settings)` ends a refresh like a kill right
-# after its exchange, with `settings` saved in the displaced file. No file is open
+# leftover_case <python> — `interrupt(settings)` ends a refresh of a numbered file
+# like a kill right after its exchange, with `settings` saved in the displaced file
+# by an editor that had loaded it. No file is open
 # elsewhere here, and the lookup is slow on macOS, so only the case that has a
 # writer makes it.
 leftover_case() {
@@ -555,12 +556,14 @@ def displaced_file():
     return [os.path.join(folder, name) for name in files() if name.endswith((".tmp", ".displaced"))][0]
 def interrupt(settings=None):
     put(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"], "ask": ["old-ask"]}, "env": {"OLD": "1"}}))
+    g.refresh(path, "/before", *rest[1:])
+    number = json.loads(get())["env"][g.VERSION_ENTRY]
     def stop():
         if settings is not None:
             with open(displaced_file(), "w", encoding="utf-8") as f:
-                f.write(settings)
+                f.write(settings.replace("NUMBER", number))
         raise KeyboardInterrupt
-    after_exchange[1] = stop
+    after_exchange[len(calls) + 1] = stop
     try:
         g.refresh(path, *rest)
     except KeyboardInterrupt:
@@ -572,7 +575,7 @@ def kept():
 '"$1"
 }
 assert_eq "$(leftover_case '
-interrupt(json.dumps({"permissions": {"deny": ["late"], "ask": ["old-ask"]}, "env": {"OLD": "2"}}))
+interrupt(json.dumps({"permissions": {"deny": ["late"], "ask": ["old-ask"]}, "env": {"OLD": "2", "FLEET_SETTINGS_VERSION": "NUMBER"}}))
 print(g.refresh(path, *rest), *kept())
 ')" "interrupted 3
 True False ['late'] ['old-ask'] 2 ['settings.local.json']" \
@@ -596,7 +599,7 @@ print(g.refresh(path, *rest), *kept())
 True True None ['old-ask'] 1 ['settings.local.json']" \
     "T8r: malformed content in it removes nothing from the live file"
 assert_eq "$(leftover_case '
-interrupt(json.dumps({"permissions": {"deny": ["late"]}}))
+interrupt(json.dumps({"permissions": {"deny": ["late"]}, "env": {"FLEET_SETTINGS_VERSION": "NUMBER"}}))
 publish = g._publish
 def fail(*args, **options):
     raise OSError("no space")
@@ -623,7 +626,7 @@ True False None None None ['settings.local.json']" \
 late_case() {
     leftover_case '
 def late(name="late"):
-    interrupt(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"], "ask": ["old-ask"], "deny": [name]}, "env": {"OLD": "1"}}))
+    interrupt(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"], "ask": ["old-ask"], "deny": [name]}, "env": {"OLD": "1", "FLEET_SETTINGS_VERSION": "NUMBER"}}))
 def edit(deny=None, **env):
     settings = json.loads(get())
     settings["permissions"].pop("deny", None)
@@ -720,6 +723,9 @@ assert_eq "$(late_case '
 import shutil
 template = os.path.join(root, "template")
 shutil.copytree(folder, template)
+record_file = os.path.join(folder, ".settings.local.json.refresh")
+with open(record_file, encoding="utf-8") as f:
+    record = json.load(f)
 steps = [(os, "replace"), (os, "rename"), (os, "unlink"), (os, "chmod"), (g, "_exchange")]
 originals = [getattr(module, name) for module, name in steps]
 def run(last):
@@ -746,6 +752,10 @@ wrong, last, applied = [], 0, set()
 while True:
     shutil.rmtree(folder)
     shutil.copytree(template, folder)
+    # The published file is the live one, and its copy has another inode.
+    record["inode"] = os.stat(path).st_ino
+    with open(record_file, "w", encoding="utf-8") as f:
+        json.dump(record, f)
     finished = run(last)
     live = json.loads(get()) if os.path.exists(path) else None
     was_applied = live is not None and "deny" in live["permissions"]
@@ -889,11 +899,12 @@ put("{}")
 retry()
 ')" "interrupted 3
 True ['late'] ['old-ask'] 1 ['settings.local.json']
-True ['late'] ['old-ask'] None ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
 False None None None ['settings.local.json']" \
-    "T8aj: a save without a number applies its removals too, and an empty one clears the entries"
-# Two editors that loaded the same version. A refresh publishes the save of the
-# first one before the second one saves.
+    "T8aj: a save without a number removes nothing, and an empty one clears the entries"
+# Three editors that loaded the same version. A refresh publishes each save before
+# the next one is made. The third save still holds the entry that the second one
+# removed, and nothing shows whether its writer put it back.
 for by_rename in True False; do
     assert_eq "$(stale_case '
 retry()
@@ -913,7 +924,7 @@ True ['late'] ['old-ask'] 1 ['settings.local.json']
 1 None
 True ['late'] ['old-ask'] None ['settings.local.json']
 1 1
-True ['late'] ['old-ask'] None ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
 1 1 1" "T8ak: saves made from one version all survive the refreshes between them (by rename: $by_rename)"
 done
 assert_eq "$(stale_case '
@@ -928,6 +939,87 @@ env("FIRST", "SECOND")
 True ['late'] ['old-ask'] 1 ['settings.local.json']
 True ['late'] ['old-ask'] 1 ['settings.local.json']
 1 1" "T8al: so does one that the refresh finds under the number that it replaces"
+# The same two editors, with the second save right before the exchange of the refresh
+# that has read the first one. Its number is the one of the content just read, which
+# its writer may or may not have seen: what is missing from it stays, and what it
+# holds is there afterwards.
+for by_rename in True False; do
+    assert_eq "$(stale_case '
+retry()
+load()
+edit(["late"], FIRST="1")
+at_exchange[len(calls) + 1] = lambda: save_loaded('"$by_rename"', without="OLD", name="SECOND")
+print(g.refresh(path, "/other", *rest[1:]))
+print(*kept())
+env("FIRST", "SECOND")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True
+True ['late'] ['old-ask'] None ['settings.local.json']
+1 1" "T8ap: ...and one that lands right before the exchange (by rename: $by_rename)"
+done
+assert_eq "$(stale_case '
+retry()
+edit(["late"], FIRST="1")
+def remove():
+    settings = json.loads(get())
+    settings["env"].pop("FIRST")
+    put(json.dumps(settings))
+at_exchange[len(calls) + 1] = remove
+g.refresh(path, "/other", *rest[1:])
+env("FIRST")
+remove()
+retry()
+env("FIRST")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+None" "T8aq: a new entry removed at that moment by a writer that saw it comes back once, and its next removal stands"
+assert_eq "$(stale_case '
+retry()
+load()
+edit(["late"], FIRST="1")
+retry()
+edit(["late"])
+settings = json.loads(get())
+del settings["env"]["FIRST"]
+put(json.dumps(settings))
+retry()
+env("FIRST")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+None" "T8ar: a removal after a refresh that found the entry and had nothing else to do stands at once"
+assert_eq "$(stale_case '
+retry()
+load()
+settings = json.loads(get())
+del settings["env"]["OLD"]
+put(json.dumps(settings))
+at_exchange[len(calls) + 1] = save_loaded
+g.refresh(path, "/other", *rest[1:])
+print(*kept())
+settings = json.loads(get())
+del settings["env"]["OLD"]
+put(json.dumps(settings))
+retry()
+save_loaded(name="LATER")
+retry()
+env("EDITOR", "LATER")
+')" "interrupted 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+True ['late'] ['old-ask'] None ['settings.local.json']
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1 1" "T8as: an entry removed and put back under one number is there, before the exchange and after it"
+assert_eq "$(boundary_case '
+put(json.dumps({"env": {"OLD": "1", "FIRST": "1"}}))
+at_exchange[1] = lambda: put(json.dumps({"env": {"OLD": "1", "SECOND": "1"}}))
+g.refresh(path, *rest)
+print(*(json.loads(get())["env"].get(name) for name in ("OLD", "FIRST", "SECOND")))
+')" "1 1 1" "T8at: two saves of a file without a number, on both sides of the read, both survive"
 assert_eq "$(boundary_case '
 put(json.dumps({"env": {"OLD": "1"}}))
 first, second = json.loads(get()), json.loads(get())

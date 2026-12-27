@@ -54,7 +54,7 @@ CLOSE_RETRY_SECONDS = 0.1
 VERSION_ENTRY = "FLEET_SETTINGS_VERSION"
 
 # How many versions the record keeps. What a save made from an older one removed
-# cannot be told, so it only adds.
+# cannot be told, so such a save only adds.
 VERSIONS_KEPT = 10
 
 # Beside the settings file, under its name with a leading dot: the record of the
@@ -535,15 +535,13 @@ def _settle(path, versions, live):
     """End the exchange: `live` is the live file and no other file holds a save."""
     record = _read_record(path)
     if record is not None and record["temporary"] is not None:
-        # An empty one is a missing or cleared file, which is no start for a later save.
-        kept = [(number, content) for number, content in versions.items() if content]
-        if any(number for number, _ in kept):
+        if versions:
             _write_record(
                 path,
                 {
                     "temporary": None,
                     "live": live,
-                    "versions": dict(kept[-VERSIONS_KEPT:]),
+                    "versions": dict(list(versions.items())[-VERSIONS_KEPT:]),
                 },
                 f"{_new_temporary(path)}{RECORD_SUFFIX}",
             )
@@ -572,22 +570,39 @@ def _split_version(settings):
     return str(env[VERSION_ENTRY]), {**settings, "env": rest}
 
 
-def _edit_of(saved, known, versions):
-    """(what `saved` was made from, `saved` without its number).
+def _common(settings, other):
+    """What both hold. A value that differs is the one in `settings`."""
+    result = {}
+    for key, value in settings.items():
+        if key not in other:
+            continue
+        seen = other[key]
+        if isinstance(value, dict) and isinstance(seen, dict):
+            value = _common(value, seen)
+        elif isinstance(value, list) and isinstance(seen, list):
+            value = [item for item in value if item in seen]
+        result[key] = value
+    return result
 
-    `known` is the number and the content of the file it was saved over. A save with
-    that number was made from that content. One with another number was made from
-    that version, as it was published: its writer may never have seen what others
-    saved under the same number since. Where that version is no longer kept it counts
-    as made from nothing, which removes nothing. A file from before the first refresh
-    is the version without a number; without one, a save counts as made from `known`.
-    So does an empty object, which clears what is there now.
+
+def _apply_save(settings, saved, known, versions):
+    """`settings` with what the writer of `saved` changed.
+
+    `known` is what the file was last seen to hold before that save. The number in
+    `saved` names the version its writer loaded, but not whether that was before or
+    after another save under the same number. So `versions` has, for each number,
+    what every content seen under it held, and `saved` is compared with that: an
+    entry it lacks was removed only where its writer must have seen it. Without a
+    number, or with one that is no longer kept, nothing is certain and the save only
+    adds. An empty object clears what the file held.
     """
-    known_number, content = known
     number, saved = _split_version(saved)
-    if saved and number != known_number:
-        content = versions.get(number, {} if number else content)
-    return content, saved
+    start = versions.get(number, {})
+    if number in versions:
+        versions[number] = _common(start, saved)
+    if not saved or saved == known:
+        start = known
+    return _apply_edit(settings, start, saved)
 
 
 def _merge_saves(path, live):
@@ -595,8 +610,8 @@ def _merge_saves(path, live):
 
     `live` is the parsed live file, None where it is malformed. That is no save, so
     it then counts as unchanged. `exchanged` is whether the record's exchange took
-    place. The versions hold what was published, the newest last, and none ever
-    changes: what was saved in the live file since is only in the record's `live`.
+    place. The versions are those `_apply_save` compares with, the newest last. The
+    record's `live` is what the last run read from the live file.
 
     With a record, saves can be in three places, oldest first: those the newest
     version carries, those in the displaced file, and those made in the live file
@@ -610,8 +625,8 @@ def _merge_saves(path, live):
     record = _read_record(path)
     if record is None:
         number, live = _split_version(live or {})
-        # What was published under a number is not known here.
-        return {} if number else {number: live}, (number, live), live, False
+        # What else was in the file under that number is not known.
+        return {}, (number, live), live, False
     versions = record["versions"]
     known = tuple(record["live"])
     merged = known[1]
@@ -645,15 +660,14 @@ def _merge_saves(path, live):
             if saved is not None:
                 # `versions` lacks the newest here: the writer of this file cannot
                 # have read the version that displaced it.
-                merged = _apply_edit(merged, *_edit_of(saved, before, versions))
+                merged = _apply_save(merged, saved, before[1], versions)
         if not unpublished:
             versions[newest] = known[1]
     if live is None:
         number, live = known
     else:
-        number = _split_version(live)[0]
-        start, live = _edit_of(live, known, versions)
-        merged = _apply_edit(merged, start, live)
+        merged = _apply_save(merged, live, known[1], versions)
+        number, live = _split_version(live)
     return versions, (number, live), merged, exchanged
 
 
@@ -701,11 +715,15 @@ def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
         versions, live, merged, exchanged = _merge_saves(settings_file, parsed)
         changed = changed or exchanged
         number, content = live
-        settings = render(merged, repo_root, worktree, engine_root, tool_shell, number)
-        # A live file made from an older version gets a new number even where the
-        # rest is right, or its next save would count from that version.
-        is_newest = bool(number) and number == next(reversed(versions), None)
-        if is_newest and _text(settings).encode() == raw:
+        inputs = repo_root, worktree, engine_root, tool_shell, number
+        settings = render(merged, *inputs)
+        # Entries saved since the number was given get a new one even where the bytes
+        # are right, or a later removal of them could not be told from a stale save.
+        if (
+            number == next(reversed(versions), None)
+            and _text(settings).encode() == raw
+            and render(versions[number], *inputs) == settings
+        ):
             _settle(settings_file, versions, live)
             return changed
         numbers = [int(known) for known in (number, *versions) if known.isdecimal()]
