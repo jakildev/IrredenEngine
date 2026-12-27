@@ -565,3 +565,16 @@ The lock races themselves (two reclaimers, an unstamped creator, the stale
 sweep, helper copies of two versions on one lock root) run under FIFO
 barriers in `scripts/fleet/tests/test_ir_lock_transfer.sh`, which CI runs
 through `bash scripts/fleet/tests/run_all.sh`.
+
+### Interrupted Makefile builds
+
+Foreground, detached and direct `ir-build` calls require Python 3 for the
+writer lock. If it cannot start, the build stops before modifying outputs.
+All three paths share the build directory's
+`.ir-build.lock`. Leave that file in place even when idle. Only success removes
+`.ir-build.in-progress`. After a failure or interruption, the next build
+(including a regeneration retry) removes generated static libraries listed
+by CMake, including LuaJIT. Make reuses object files and rebuilds archives
+as needed. An unsafe or unreadable output list stops recovery. The separate
+memberless archive check still runs on configured trees. Raw build commands
+do not participate in locking or mark interrupted writes.

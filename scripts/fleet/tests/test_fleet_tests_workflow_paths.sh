@@ -88,6 +88,7 @@ OUT_OF_TREE_SUBJECTS=(
     'engine/tools/bin/ir-perf-grid'
     'engine/tools/bin/ir-host-probe'
     'engine/tools/lib/concurrency_helpers.sh'
+    'engine/tools/lib/build_tree.py'
     'engine/tools/lib/quiet_window.py'
     'engine/tools/py/ir_build_record.py'
     'engine/tools/py/ir_hardware_probe.py'

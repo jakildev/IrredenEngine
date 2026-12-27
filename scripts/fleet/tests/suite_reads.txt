@@ -124,6 +124,7 @@ engine/tools/bin/ir-acquire                                      test_dispatch_w
 engine/tools/bin/ir-acquire                                      test_dispatcher_smoke_host_gate.sh
 engine/tools/bin/ir-acquire                                      test_fleet_quiet_wait.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_dir_resolution.sh
+engine/tools/bin/ir-acquire                                      test_ir_build_exclusion.py
 engine/tools/bin/ir-acquire                                      test_ir_build_hidden_edits.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_memberless_archive.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_outside_outputs.sh
@@ -156,6 +157,7 @@ engine/tools/concurrency.toml                                    test_ir_acquire
 engine/tools/concurrency.toml                                    test_ir_acquire_info.sh
 engine/tools/concurrency.toml                                    test_ir_acquire_queue.sh
 engine/tools/concurrency.toml                                    test_ir_build_dir_resolution.sh
+engine/tools/concurrency.toml                                    test_ir_build_exclusion.py
 engine/tools/concurrency.toml                                    test_ir_build_fit_jobs.sh
 engine/tools/concurrency.toml                                    test_ir_build_hidden_edits.sh
 engine/tools/concurrency.toml                                    test_ir_build_memberless_archive.sh
@@ -177,11 +179,22 @@ engine/tools/concurrency.toml                                    test_quiet_guar
 engine/tools/concurrency.toml                                    test_quiet_runtime_hold.sh
 engine/tools/concurrency.toml                                    test_quiet_session_park.sh
 engine/tools/concurrency.toml                                    test_quiet_window.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_dir_resolution.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_exclusion.py
+engine/tools/lib/build_tree.py                                   test_ir_build_fit_jobs.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_hidden_edits.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_memberless_archive.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_outside_outputs.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_record.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_stale_target_real_cmake.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_stale_target_retry.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_tree_history.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_clean_pane.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_lease.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_session.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatcher_smoke_host_gate.sh
 engine/tools/lib/concurrency_helpers.sh                          test_fleet_quiet_wait.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_build_exclusion.py
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_hidden_edits.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_memberless_archive.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_outside_outputs.sh
@@ -208,6 +221,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_acquire
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_concurrency.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_info.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_dir_resolution.sh
+engine/tools/lib/quiet_window.py                                 test_ir_build_exclusion.py
 engine/tools/lib/quiet_window.py                                 test_ir_build_fit_jobs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_hidden_edits.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_memberless_archive.sh
@@ -228,6 +242,7 @@ engine/tools/lib/quiet_window.py                                 test_quiet_wind
 engine/tools/py/ir_build_record.py                               test_fleet_codex.py
 engine/tools/py/ir_build_record.py                               test_fleet_plan_lint.sh
 engine/tools/py/ir_build_record.py                               test_ir_build_dir_resolution.sh
+engine/tools/py/ir_build_record.py                               test_ir_build_exclusion.py
 engine/tools/py/ir_build_record.py                               test_ir_build_fit_jobs.sh
 engine/tools/py/ir_build_record.py                               test_ir_build_memberless_archive.sh
 engine/tools/py/ir_build_record.py                               test_ir_build_stale_target_real_cmake.sh
@@ -252,6 +267,11 @@ scripts/dev/canvas-stress-rotate-jitter-sweep                    test_lint_pytho
 scripts/dev/perf-grid-rotate-sweep                               test_lint_python_registry.py
 scripts/dev/shape-rotate-jitter-sweep                            test_lint_python_registry.py
 scripts/fleet/fleet-common.sh                                    test_fleet_down_scout_stop.sh
+scripts/fleet/fleet-jobs                                         test_ir_build_exclusion.py
+scripts/fleet/fleet_codex_doctor.py                              test_ir_build_exclusion.py
+scripts/fleet/fleet_display_session.py                           test_ir_build_exclusion.py
+scripts/fleet/tests/fake_display.py                              test_ir_build_exclusion.py
+scripts/fleet/tests/test_fleet_jobs.py                           test_ir_build_exclusion.py
 scripts/lint_creation_manifests.py                               test_workflow_markdown_paths.py
 scripts/lint_dependency_pins.py                                  test_lint_dependency_pins.py
 scripts/lint_duplicate_functions.py                              test_lint_duplicate_functions.py

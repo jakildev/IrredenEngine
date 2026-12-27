@@ -127,16 +127,9 @@ done
 WORKTREE_ROOT="$(ir_worktree_root)"
 BUILD_DIR="${IRREDEN_BUILD_DIR:-$(ir_default_build_dir "$WORKTREE_ROOT" "$BUILD_MODE")}"
 
-# --- One build at a time per build dir ---
-#
-# Held until this script exits, so a record is never published over a build
-# that started after its own. A build always takes this before its CPU slots,
-# and nothing that holds CPU slots waits for it.
-#
-# Two locks, taken in this order. The first is named after the physical path, so
-# it also covers a directory that does not exist yet or is deleted and made
-# again. The second is named after the directory itself, so every spelling of it
-# meets the same lock, also on a file system that ignores case.
+# The path guard covers a missing or replaced directory. The inherited
+# file lock covers aliases and survives the death of this wrapper.
+TREE_HELPER="$SCRIPT_DIR/../lib/build_tree.py"
 ir_build_lock_name() {
     local dir="${BUILD_DIR%/}" tail="" sum
     case "$dir" in
@@ -151,10 +144,6 @@ ir_build_lock_name() {
     echo "${sum%%[[:space:]]*}"
 }
 
-ir_build_dir_id() {
-    stat -L -c 'dir-%d-%i' "$BUILD_DIR" 2>/dev/null || stat -L -f 'dir-%d-%i' "$BUILD_DIR"
-}
-
 ir_lock_build_dir() {
     local lock="$IR_LOCK_ROOT/build/$1"
     if ! _ir_lock_free "$lock"; then
@@ -167,18 +156,16 @@ ir_lock_build_dir() {
     fi
 }
 
-# A signal arm only ends the script, and bash runs it after the current
-# command. A build that outlives the signal therefore keeps the lock.
-trap ir_release_all EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
-
-BUILD_LOCK="$(ir_build_lock_name)"
-ir_lock_build_dir "$BUILD_LOCK"
-mkdir -p "$BUILD_DIR"
-BUILD_LOCK="$(ir_build_dir_id)"
-ir_lock_build_dir "$BUILD_LOCK"
+if [[ ${_ir_tree_locked:-} != yes ]]; then
+    trap ir_release_all EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    ir_lock_build_dir "$(ir_build_lock_name)"
+    python3 "$TREE_HELPER" "$BUILD_DIR" "$(ir_queue_timeout)" "$BASH" -c \
+        '_ir_tree_locked=yes; source "$0"' "$SCRIPT_PATH" "$@"
+    exit $?
+fi
 
 # --- Drop member-less static archives ---
 #
@@ -188,7 +175,7 @@ ir_lock_build_dir "$BUILD_LOCK"
 # look like a source regression. Deleting it makes make regenerate it.
 # `ar t` failing (not an archive at all) leaves the file alone.
 ir_remove_memberless_archives() {
-    [[ -n "$(ls -A "$BUILD_DIR")" ]] || return 0
+    [[ -f "$BUILD_DIR/CMakeCache.txt" ]] || return 0
     local archive members
     while IFS= read -r archive; do
         members="$(ar t "$archive" 2>/dev/null)" || continue
@@ -196,7 +183,7 @@ ir_remove_memberless_archives() {
             rm -f "$archive"
             echo "${IR_BUILD_TOOL_NAME:-ir-build}: removed member-less archive $archive" >&2
         fi
-    done < <(find "$BUILD_DIR" -name '*.a' -type f)
+    done < <(find -H "$BUILD_DIR" -name '*.a' -type f)
 }
 ir_remove_memberless_archives
 
@@ -356,6 +343,7 @@ if (( check_rc != 0 )); then
 fi
 if [[ "$check_out" == *"Build files have been written to"* ]]; then
     echo "ir-build: build tree regenerated for a new target; retrying" >&2
+    python3 "$TREE_HELPER" "$BUILD_DIR"
     run_build
     ir_publish_record
     exit 0
