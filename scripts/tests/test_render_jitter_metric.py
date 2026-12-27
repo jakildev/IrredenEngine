@@ -155,6 +155,20 @@ class JitterMetricTest(unittest.TestCase):
             cp = _write_seq(Path(td), 16, _crawling_rings)
             self.assertEqual(_rc([*cp, "--max-jitter", "3.0"]), 1)
 
+    def test_list_file_scores_like_the_paths_it_names(self):
+        def report(argv) -> str:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(_mod._main(argv), 0)
+            return out.getvalue()
+
+        with tempfile.TemporaryDirectory(prefix="jitter list ") as td:
+            paths = _write_seq(Path(td), 8, _moving_sinusoid)
+            listing = Path(td) / "frames.txt"
+            listing.write_text("".join(f"{p}\n" for p in paths),
+                               encoding=sys.getfilesystemencoding())
+            self.assertEqual(report([f"@{listing}"]), report(paths))
+
     def test_too_few_frames_is_format_error(self):
         with tempfile.TemporaryDirectory() as td:
             paths = _write_seq(Path(td), 2, _static)

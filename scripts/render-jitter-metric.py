@@ -220,10 +220,12 @@ def _write_heatmap(
 
 
 def _main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                 fromfile_prefix_chars="@")
     ap.add_argument("images", nargs="+",
                     help="PNG captures in yaw-sweep order (≥3, consecutive "
-                         "frames a sub-degree yaw step apart).")
+                         "frames a sub-degree yaw step apart). @<file> reads "
+                         "them from a file, one path per line.")
     ap.add_argument("--roi", type=util.parse_roi, default=None,
                     help="x,y,w,h region of interest (default: whole image).")
     ap.add_argument("--bg", type=util.parse_rgb, default=util.DEFAULT_BG,

@@ -44,7 +44,8 @@
 #   SPIN_RATE   deg/sec                               (default: 30)
 #   MAX_JITTER  gate on jitter_score for BOTH paths   (default: sdf 4.0, voxel 5.0)
 #   RENDER      sdf|voxel|both                        (default: sdf)
-#   LOG_DIR     existing folder for the per-run logs  (default: /tmp)
+#   LOG_DIR     existing folder for the per-run logs
+#               and crop lists                        (default: /tmp)
 #
 # Repo tooling — cmake + python3 stdlib only. Long enough (build + one run per
 # shape + per-frame scoring) to launch in the background and read on completion.
@@ -94,6 +95,7 @@ run_one() {
         || { echo "  $shape/$path: RUN FAILED (see $log)"; tail -3 "$log"; worst_rc=1; return; }
 
     SS_DIR="$SS_DIR" METRIC="$METRIC" GATE="$gate" \
+        CROP_LIST="$LOG_DIR/jitter-sweep-${shape}-${path}.frames" \
         SHAPE="$shape" RPATH="$path" python3 - <<'PY'
 import glob, json, os, struct, subprocess, sys
 ss, metric = os.environ["SS_DIR"], os.environ["METRIC"]
@@ -110,9 +112,20 @@ if len(crops) < 3:
 with open(crops[0], "rb") as fh:
     w, h = struct.unpack(">II", fh.read(24)[16:24])
 roi = f"{w // 4},{h // 4},{w // 2},{h // 2}"
-out = subprocess.run(
-    [sys.executable, metric, *crops, "--roi", roi, "--max-jitter", os.environ["GATE"]],
-    capture_output=True, text=True)
+# The crops go to the metric in a list file: a full sweep's paths are longer than
+# the command line native Windows accepts. argparse reads it in this encoding.
+crop_list = os.environ["CROP_LIST"]
+try:
+    with open(crop_list, "w", encoding=sys.getfilesystemencoding(),
+              errors=sys.getfilesystemencodeerrors()) as fh:
+        fh.writelines(f"{crop}\n" for crop in crops)
+    out = subprocess.run(
+        [sys.executable, metric, f"@{crop_list}", "--roi", roi,
+         "--max-jitter", os.environ["GATE"]],
+        capture_output=True, text=True)
+except OSError as err:
+    print(f"  {shape:<13}{rpath:<7}METRIC ERROR (not started): {str(err)[:120]}")
+    sys.exit(1)
 # The metric prints a JSON object on success and {"error": ...} (exit 2) on an
 # I/O / format / empty-interior failure. Report either gracefully and mark the
 # shape failed — never let one shape's error KeyError-abort the whole sweep.
