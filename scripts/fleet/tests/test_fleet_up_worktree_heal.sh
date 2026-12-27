@@ -54,6 +54,8 @@ fleet_worktree_registered "$WT" \
     && ok "shared predicate accepts a healthy worktree" || bad "shared predicate refused a healthy worktree"
 printf 'edit\n' >> "$WT/tracked"
 printf 'new\n' > "$WT/untracked"
+# Git's own spelling of the pane: on native Windows it differs from $WT.
+WT_LISTED=$(git -C "$WT" rev-parse --show-toplevel)
 before_hash=$(tree_hash "$WT")
 before_status=$(git -C "$WT" status --porcelain)
 before_head=$(git -C "$WT" rev-parse HEAD)
@@ -75,7 +77,7 @@ ensure_worktree "$REPO" .claude/worktrees/pool-1 fleet/pool-1 claude/pool-1-scra
 assert_eq "$(git -C "$WT" rev-parse HEAD)" "$before_head" "heal keeps the scratch ref at its prior commit"
 assert_eq "$(tree_hash "$WT")" "$before_hash" "heal preserves working-tree bytes"
 assert_eq "$(git -C "$WT" status --porcelain)" "$before_status" "heal preserves tracked and untracked status"
-assert_contains "$(git -C "$REPO" worktree list --porcelain)" "$WT" "healed pane returns to worktree list"
+assert_contains "$(git -C "$REPO" worktree list --porcelain)" "$WT_LISTED" "healed pane returns to worktree list"
 assert_eq "$(git -C "$REPO" worktree prune --dry-run -v)" "" "healed pane is not prunable"
 [[ -f "$FLEET_ALERTS_DIR/fleet-up-healed-dirty-pool-1" ]] \
     && ok "dirty heal writes its human alert" || bad "dirty heal alert missing"
@@ -95,7 +97,9 @@ echo "T3: an empty pane directory uses git worktree add"
 WT3="$REPO/.claude/worktrees/pool-3"
 mkdir -p "$WT3"
 ensure_worktree "$REPO" .claude/worktrees/pool-3 fleet/pool-3 claude/pool-3-scratch
-assert_eq "$(git -C "$WT3" rev-parse --show-toplevel)" "$WT3" "empty directory becomes a worktree"
+WT3_TOPLEVEL=$(git -C "$WT3" rev-parse --show-toplevel)
+[[ "$WT3_TOPLEVEL" -ef "$WT3" ]] \
+    && ok "empty directory becomes a worktree" || bad "empty directory resolves to $WT3_TOPLEVEL, not $WT3"
 
 echo "T4: a gitdir from another clone is left untouched"
 FOREIGN="$TMPROOT/foreign"

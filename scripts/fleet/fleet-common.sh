@@ -95,6 +95,19 @@ canonicalize_path_spelling() {
     printf '%s' "$p"
 }
 
+# canonicalize_mounted_path — canonicalize_path_spelling for an absolute path
+# that may sit under an MSYS mount point. There the shell's /tmp/x and git's
+# C:/msys64/tmp/x name one directory, and only the mount table joins them;
+# cygpath reads it and names the drive path for both. Hosts without cygpath get
+# canonicalize_path_spelling alone.
+canonicalize_mounted_path() {
+    local p=$1 native
+    if command -v cygpath >/dev/null 2>&1 && native=$(cygpath -am "$p" 2>/dev/null); then
+        p=$native
+    fi
+    canonicalize_path_spelling "$p"
+}
+
 # fleet_worktree_registered <dir> — succeed only when Git recognizes <dir>
 # as a worktree rooted at that directory. A directory inside another checkout
 # can make rev-parse succeed after its own .git file disappears, so the root
