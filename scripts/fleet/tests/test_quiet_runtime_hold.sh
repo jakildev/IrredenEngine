@@ -83,7 +83,8 @@ def wait_for(name):
 wait_for("call-returned")
 (root / "turn-started").write_text("started\n")
 # Runnable for the whole turn, so it is sampled at whatever share the host gives.
-end = time.monotonic() + 4
+# A case that makes `light` asks for a turn too short to be sampled as work.
+end = time.monotonic() + (0 if (root / "light").exists() else 4)
 while time.monotonic() < end:
     pass
 (root / "turn-done").write_text("done\n")
@@ -134,6 +135,32 @@ for path in pathlib.Path(sys.argv[1]).glob("*/*.json"):
     row = json.loads(path.read_text())
     if row.get("session"):
         print(row["pid"])
+PY
+}
+
+# sample_taken — returns just after the lease's session parker next writes its row.
+sample_taken() {
+    python3 - "$IR_LOCK_ROOT/quiet/leases/pane/parkers" <<'PY'
+import json
+import pathlib
+import sys
+import time
+
+
+def written():
+    for path in pathlib.Path(sys.argv[1]).glob("*/*.json"):
+        try:
+            if json.loads(path.read_text()).get("session"):
+                return path.stat().st_mtime_ns
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+first = written()
+deadline = time.monotonic() + 10
+while written() == first and time.monotonic() < deadline:
+    time.sleep(0.01)
 PY
 }
 
@@ -209,6 +236,31 @@ case_turn() {
     open_case "$1" "${3:-}"
     request_hold
     call_returns
+    close_case
+}
+
+# The host's switch goes off and on again inside the hold, with a status call
+# between them that lets the runtime go. The turn it then takes is too short
+# to be sampled as work, so the switch is all that tells of it.
+case_switch_flip() {
+    open_case switch-flip
+    touch "$CASE/light"
+    request_hold
+    runtime_stopped && echo yes > "$CASE/stopped-inside"
+    touch "$CASE/call-returned"
+    # The session parker reads the switch as each sample begins, and a switch it
+    # finds off ends its coverage, which breaches the hold without this.
+    sample_taken
+    sleep 0.15
+    ir-acquire --quiet-disable test
+    ir-acquire --quiet-status >/dev/null
+    ir-acquire --quiet-enable
+    echo "$?" > "$CASE/enable-rc"
+    ir-acquire --quiet-status | head -n 1 > "$CASE/state-after"
+    wait_until 30 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-inside"
+    stop_record_gone && echo yes > "$CASE/stop-cleared"
+    # The samples that follow would name the turn, were it work.
+    sleep 2.5
     close_case
 }
 
@@ -1386,6 +1438,7 @@ case_leases_unlisted() {
 CASE_PIDS=()
 for spec in "turn held" "turn switched-off off" "turn unregistered on unregistered" \
         stale_row requester owner_killed orphaned_stop orphan_readers undelivered every_step lease_dropped \
+        switch_flip \
         runtime_lost lost_past_cap lost_by_another \
         holder_killed tag_reused drop_during_stop unreaped_call two_windows leases_unlisted; do
     # shellcheck disable=SC2086
@@ -1410,6 +1463,17 @@ assert_eq "$(read_case switched-off/turn-inside)" "yes" "it takes its turn insid
 assert_eq "$(read_case switched-off/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case switched-off/report)" "BREACH" "the hold reads BREACH"
 assert_contains "$(read_case switched-off/report)" "pane busy" "the turn is named"
+
+echo "The host's switch turned off and on again inside a hold"
+assert_eq "$(read_case switch-flip/stopped-inside)" "yes" "the runtime is stopped when the hold begins"
+assert_eq "$(read_case switch-flip/turn-inside)" "yes" "a status call under the switch lets it take its turn"
+assert_eq "$(read_case switch-flip/stop-cleared)" "yes" "its stop is cleared"
+assert_eq "$(read_case switch-flip/enable-rc)" "0" "the switch goes back on"
+assert_absent "$(read_case switch-flip/state-after)" "disabled" "the host reads enabled before the finish"
+assert_eq "$(read_case switch-flip/rc)" "76" "the hold exits 76"
+assert_contains "$(read_case switch-flip/report)" "BREACH" "the hold reads BREACH"
+assert_contains "$(read_case switch-flip/report)" "- disabled" "the switch is named"
+assert_absent "$(read_case switch-flip/report)" "pane busy" "the turn is not what breached it"
 
 echo "A session that registered no runtime"
 assert_eq "$(read_case unregistered/turn-inside)" "yes" "it takes its turn inside the hold"

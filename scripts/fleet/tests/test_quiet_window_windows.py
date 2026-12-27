@@ -1296,6 +1296,103 @@ class RecordScanTest(unittest.TestCase):
         self.helper.atomic_json(self.helper.DISABLED, {"reason": "test"})
         self.assertIs(self.helper.switch_off(), True)
 
+    def enable(self):
+        args = self.helper.parser().parse_args(["enable"])
+        with mock.patch.object(self.helper.sys, "stderr", io.StringIO()):
+            return args.func(args)
+
+    def disable(self):
+        self.helper.atomic_json(self.helper.DISABLED, {"at": self.helper.now(), "reason": "test"})
+
+    def test_a_switch_turned_off_and_on_inside_a_hold_ends_it_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        waiting = self.open_record()
+        report = record.parent.parent / "report"
+        self.disable()
+        self.assertEqual(self.enable(), 0)
+        self.assertIs(self.helper.switch_off(), False)
+        self.assertEqual(self.helper.window_events(record), (["- disabled"], True))
+        self.assertEqual(self.helper.window_events(waiting), ([], True))
+        self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
+        self.assertEqual(self.phase(record), "released")
+
+    def test_an_enable_with_no_switch_tells_no_window(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.assertEqual(self.enable(), 0)
+        self.assertEqual(self.helper.window_events(record), ([], True))
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+
+    def test_a_switch_stays_off_where_a_holding_window_cannot_be_told(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.disable()
+        with mock.patch.object(self.helper, "write_event", side_effect=OSError(28, "No space")):
+            self.assertEqual(self.enable(), 1)
+        self.assertIs(self.helper.switch_off(), True)
+        self.assertEqual(self.enable(), 0)
+        self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
+
+    def test_a_switch_stays_off_where_the_records_cannot_be_listed(self):
+        record = self.open_record()
+        self.hold(record)
+        self.disable()
+        with mock.patch.object(Path, "iterdir", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.enable(), 1)
+        self.assertIs(self.helper.switch_off(), True)
+
+    def test_an_enable_tells_a_window_whose_record_cannot_be_read(self):
+        record = self.open_record()
+        self.hold(record)
+        self.disable()
+        with self.failing("open", record / "record.json"):
+            self.assertEqual(self.enable(), 0)
+        self.assertEqual(self.helper.window_events(record), (["- disabled"], True))
+
+    def test_a_sweep_under_the_switch_tells_the_window_before_it_lets_a_runtime_go(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        stop = self.helper.STOPS / "kept.json"
+        stop.parent.mkdir(parents=True)
+        self.helper.atomic_json(stop, {"lease": "gone", "pid": 0, "start_time": "", "tag": "pane"})
+        told = []
+
+        def settle(path):
+            told.append(self.helper.window_events(record)[0])
+            path.unlink()
+            return True
+
+        with mock.patch.object(self.helper, "settle_stop", settle), mock.patch.object(
+            self.helper, "stops_runtimes", return_value=True
+        ):
+            self.helper.release_ended_holds()
+            self.assertEqual(told, [])
+            self.disable()
+            self.helper.release_ended_holds()
+            self.helper.release_ended_holds()
+        self.assertEqual(told, [["- disabled"]])
+        self.assertEqual(self.helper.window_events(record), (["- disabled"], True))
+        self.helper.DISABLED.unlink()
+        self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
+
+    def test_a_finish_reads_the_switch_before_its_events_as_well_as_after(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.disable()
+        events = self.helper.window_events
+
+        def enabled_first(path):
+            self.helper.DISABLED.unlink(missing_ok=True)
+            return events(path)
+
+        with mock.patch.object(self.helper, "window_events", enabled_first):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
+
     def hold(self, record):
         stamp = self.helper.now()
         self.helper.update_record(

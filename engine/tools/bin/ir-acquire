@@ -191,7 +191,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --quiet-enable)
             python3 "$IR_QUIET_HELPER" enable
-            exit 0
+            exit $?
             ;;
         --lease-release|--lease-reacquire)
             op="${1#--lease-}"

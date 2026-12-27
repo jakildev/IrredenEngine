@@ -1082,6 +1082,9 @@ REPORT_UNWRITTEN_CAUSE = "- report-unwritten"
 # The report line of a finish that could not read the host's switch, and so
 # cannot say the windows were on for the whole hold.
 SWITCH_UNREAD_CAUSE = "- switch-unread"
+# The host's switch was off at some moment of the hold. A window is told so in
+# its events before the switch goes, since nothing else outlasts it.
+DISABLED_CAUSE = "- disabled"
 
 
 def status_payload(owner: str | None) -> dict:
@@ -1417,9 +1420,11 @@ def release_ended_holds() -> None:
         # Read inside the lock: a window marks itself held and stops its
         # runtimes within one hold of it.
         rows, unread = scan_records()
-        if not disabled_row() and (
-            unread or any(row["state"] == "held" and stops_runtimes(row) for row in rows)
-        ):
+        if disabled_row():
+            # The switch lets every runtime go at once, told or not; `cmd_enable`
+            # is what refuses to go on where a window could not be told.
+            note_switch(rows, unread)
+        elif unread or any(row["state"] == "held" and stops_runtimes(row) for row in rows):
             return
         for stop in recorded_stops():
             settle_stop(stop)
@@ -1775,7 +1780,12 @@ def cmd_disable(args: argparse.Namespace) -> int:
 
 
 def cmd_enable(_: argparse.Namespace) -> int:
-    """The gate was open under the switch, so that time is taken out of what windows spent."""
+    """Put the switch back on; 1, with the switch left off, where a holding window was not told.
+
+    The gate was open under the switch, so that time is taken out of what
+    windows spent. A hold the switch was off in is not a quiet one, and its
+    window learns that from its events alone once the switch is on again.
+    """
     disabled = disabled_row()
     if disabled and (ledger_entries() or record_rows()):
         try:
@@ -1786,9 +1796,22 @@ def cmd_enable(_: argparse.Namespace) -> int:
         except OSError as error:
             print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
     try:
-        DISABLED.unlink()
-    except FileNotFoundError:
-        pass
+        # A window begins its hold, and a sweep lets runtimes go, inside this
+        # lock: no window holds under the switch between the telling and the
+        # removal without having been told.
+        with hold_lock():
+            if switch_off() is False:
+                return 0
+            if not note_switch(*scan_records()):
+                print(
+                    "ir-acquire: quiet switch left off: a window that holds could not be told",
+                    file=sys.stderr,
+                )
+                return 1
+            DISABLED.unlink(missing_ok=True)
+    except OSError as error:
+        print(f"ir-acquire: quiet switch left off: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -2108,6 +2131,25 @@ def note_loss(window: Path, tag: str) -> None:
         write_event(window, RUNTIME_GONE, tag)
 
 
+def note_switch(rows: list[dict], unread: list[Path]) -> bool:
+    """Tell every window that holds, once, that the switch is off; False where one was not told.
+
+    Calls run and stopped runtimes are let go while the switch is off, and the
+    switch itself is gone once it is on again. A record that cannot be read may
+    be a window that holds, so it is told as well. The caller has the hold lock:
+    a window begins its hold inside it.
+    """
+    told = RECORDS not in unread
+    windows = [Path(row["path"]) for row in rows if row.get("phase") == "held"]
+    for window in windows + [path for path in unread if path != RECORDS]:
+        try:
+            if DISABLED_CAUSE not in reported_events(window):
+                write_event(window, "disabled", "-")
+        except OSError:
+            told = False
+    return told
+
+
 def own_record(path: Path) -> tuple[dict | None, str]:
     """The record of the window at `path` for its own finish; else None and the cause to report."""
     try:
@@ -2127,6 +2169,9 @@ def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
     of the leases does not keep the runtimes stopped, which the release below
     settles by its own reads.
     """
+    # Read before the events as well as after them: a switch put back on between
+    # the two reads has told this window in its events before it went.
+    switch = [switch_off()]
     failures = uncovered_leases(record, released_at)
     path = Path(record["path"])
     lost: list[str] = []
@@ -2156,11 +2201,11 @@ def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
     failures.extend(line for line in gone if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
         failures.append("- cap")
-    off = switch_off()
-    if off is None:
+    switch.append(switch_off())
+    if None in switch:
         failures.append(SWITCH_UNREAD_CAUSE)
-    elif off:
-        failures.append("- disabled")
+    if True in switch and DISABLED_CAUSE not in failures:
+        failures.append(DISABLED_CAUSE)
     return failures, closed
 
 

@@ -315,8 +315,12 @@ same command can be issued again.
 The `[quiet]` values in `concurrency.toml` are stamped on each request so all
 readers sharing the lock root agree. `ir-acquire --quiet-disable [reason]`
 writes the host-wide kill switch: every later run is unguarded, `--quiet-guard`
-included, and a flip during a hold breaches it. The switch lives under the lock
-root, so a reboot clears it. `--quiet-enable` removes the switch; benchmarks
+included, and a flip during a hold breaches it. That holds when the switch is on
+again by the finish: `--quiet-enable` writes `- disabled` to every window that
+holds before it removes the switch, and a sweep that lets a stopped runtime go
+under the switch writes it first. Where a holding window cannot be told,
+`--quiet-enable` exits 1 and leaves the switch off. The switch lives under the
+lock root, so a reboot clears it. `--quiet-enable` removes the switch; benchmarks
 then follow `[quiet] guard` and `--quiet-guard`. `--quiet-status [--json]`
 reports the window state and `guard=on|off|invalid`, what an unflagged
 benchmark from the same environment would get (`off` under the switch). In every
