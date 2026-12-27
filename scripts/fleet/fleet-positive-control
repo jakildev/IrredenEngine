@@ -65,6 +65,13 @@
 # tally and the exit status stay as they are, because a fix for such a write
 # leaves them at <ref>.
 #
+# A `mktemp` ahead of the real one on PATH records each path it gives out, so
+# that a failure naming its absolute path has one name in both runs. A bash suite
+# can put other text that varies into a case name (a pid, a name from another
+# allocator, a temp file's name in a relative path or under another directory),
+# which makes one failure look like two. So a control where each run has a failure
+# the other lacks is a setup failure, and its diagnostic lists both sets of names.
+#
 # Accepted bash tally forms
 # -------------------------
 # Whitespace is the only generalisation (leading indent, and the run between
@@ -364,15 +371,46 @@ if (( MINIMAL )); then
     STAGED_WHAT="only scripts/fleet${INCLUDES[*]+ + ${INCLUDES[*]}}"
 fi
 
-# Every spelling a stage root can appear under in a suite's output.
-write_roots() {
-    local side="$1"
-    {
-        printf '%s\n' "$WORK/$side" "$WORK_AS_MADE/$side"
-        if command -v cygpath >/dev/null 2>&1; then
-            cygpath -m "$WORK/$side" | tr -d '\r'
-        fi
-    } > "$WORK/$side.roots"
+# spellings_of <dir>... — every spelling each can appear under in a suite's
+# output. Under an MSYS mount point git, the shell and
+# canonicalize_path_spelling have one each.
+spellings_of() {
+    local dir native
+    for dir in "$@"; do
+        printf '%s\n' "$dir"
+        command -v cygpath >/dev/null 2>&1 || continue
+        native=$(cygpath -m "$dir" | tr -d '\r')
+        printf '%s\n' "$native" "$(canonicalize_path_spelling "$native")"
+    done
+}
+write_roots() { spellings_of "$WORK/$1" "$WORK_AS_MADE/$1" > "$WORK/$1.roots"; }
+REAL_MKTEMP=$(command -v mktemp)
+NATIVE_SPELLING=":"
+if command -v cygpath >/dev/null 2>&1; then
+    NATIVE_SPELLING="$(printf '%q' "$(command -v cygpath)") -m"
+fi
+
+# write_mktemp <file> <record> — a `mktemp` that appends a line to <record> for
+# each path it gives out: the path, its directory as `pwd`, `pwd -P` and cygpath
+# spell it, then its own arguments, tab-separated. The directory is read at the
+# call, because the suite can remove it later. The script carries every path it
+# uses and needs nothing on PATH, since a suite can run it under an environment
+# of its own.
+write_mktemp() {
+    cat > "$1" <<SHIM
+#!/bin/sh
+made=\$($(printf '%q' "$REAL_MKTEMP") "\$@") || exit
+case \$made in
+    */*) dir=\${made%/*}/ ;;
+    *) dir=. ;;
+esac
+places=\$(CDPATH= cd -- "\$dir" 2>/dev/null &&
+    printf '%s\t%s\t%s' "\$PWD" "\$(pwd -P)" "\$($NATIVE_SPELLING "\$PWD")") || places=\$(printf '\t\t')
+args=\$(printf '\t%s' "\$@")
+printf '%s\t%s%s\n' "\$made" "\$places" "\$args" >> $(printf '%q' "$2")
+printf '%s\n' "\$made"
+SHIM
+    chmod +x "$1"
 }
 
 # stage_commit <stage> <sha> — a repository at <sha> with SPECS checked out.
@@ -474,11 +512,14 @@ fi
 # subject that expands `~` under a native-Windows program would read and write
 # the host's real home, whatever HOME the suite pins.
 run_suite() {
-    local stage="$1" out="$2" where="$3" profile="${2%.out}.profile"
+    local stage="$1" out="$2" where="$3" profile="${2%.out}.profile" bin="${2%.out}.bin"
     RC=0
-    mkdir -p "$profile"
+    mkdir -p "$profile" "$bin"
+    : > "${out%.out}.made"
+    write_mktemp "$bin/mktemp" "${out%.out}.made"
     set -m
-    (cd "$stage/$TEST_DIR_REL" && export USERPROFILE="$profile" && exec "${INTERP[@]}" "$stage/$TEST_REL") \
+    (cd "$stage/$TEST_DIR_REL" && export USERPROFILE="$profile" PATH="$bin:$PATH" \
+        && exec "${INTERP[@]}" "$stage/$TEST_REL") \
         > "$out" 2>&1 < /dev/null &
     SUITE_PID=$!
     set +m
@@ -625,10 +666,12 @@ read_tally "$WORK/new.out"
 REPORT=$(python3 "$COMPARE" compare --kind "$KIND" \
     --old-output "$WORK/old.out" --old-roots "$WORK/old.roots" --old-tally "$OLD_TALLY" \
     --new-output "$WORK/new.out" --new-roots "$WORK/new.roots" --new-tally "$T,$F,$S" \
+    --old-made "$WORK/old.made" --new-made "$WORK/new.made" \
     | tr -d '\r') || {
     echo "fleet-positive-control: the failing cases of the two runs cannot be matched by name." >&2
     echo "  Treat this as a setup failure, not a result: each failure has to belong to a" >&2
-    echo "  named case, and the suite should be green on the working tree first." >&2
+    echo "  named case, and the suite should be green on the working tree first. Keep text" >&2
+    echo "  that varies from run to run out of its case names." >&2
     exit 2
 }
 read -r ONLY BOTH UNRUN TREE_UNRUN SKIPPED PASSED <<< "$REPORT"
