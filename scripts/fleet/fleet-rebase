@@ -763,32 +763,27 @@ park_orphaned_base() {
     return 2
 }
 
-# Stable patch ID of the net change from one commit to another. An empty change
-# has none and fails.
-net_patch_id() {
-    local wt="$1" from="$2" to="$3" id
-    id=$(git -C "$wt" diff-tree -r -p --no-renames --no-ext-diff --no-textconv \
-        "$from" "$to" 2>/dev/null | git patch-id --stable | cut -d' ' -f1) || return 1
-    [[ -n "$id" ]] || return 1
-    printf '%s\n' "$id"
-}
-
-# True when one parent-side commit makes the same net change as the child-side
-# commits first..last, which is what a squash merge of those commits leaves.
-run_was_squashed_into_parent() {
-    local wt="$1" parent="$2" head="$3" first="$4" last="$5"
-    local run_id run_path candidates commit
-
-    run_id=$(net_patch_id "$wt" "${first}^" "$last") || return 1
-    run_path=$(git -C "$wt" -c core.quotePath=false diff-tree -r --no-renames \
-        --name-only "${first}^" "$last" 2>/dev/null) || return 1
-    run_path=${run_path%%$'\n'*}
-    candidates=$(git -C "$wt" rev-list --no-merges --left-only \
-        "$parent...$head" -- ":(top,literal)$run_path" 2>/dev/null) || return 1
-    while IFS= read -r commit; do
-        [[ -n "$commit" ]] || continue
-        [[ "$(net_patch_id "$wt" "${commit}^" "$commit")" == "$run_id" ]] && return 0
-    done <<< "$candidates"
+# True when `commit` is in the history of a merged pull request whose merge
+# commit is on the parent's side, so the squash there carries it. Returns 2 when
+# GitHub or the pull request's head cannot be read.
+# Content cannot answer this: an unrelated parent commit can make the same net
+# change as an inherited range with one of the child's own reverts on top.
+commit_was_merged_below_parent() {
+    local wt="$1" repo_slug="$2" parent="$3" head="$4" commit="$5"
+    local pulls rows number merge_sha pr_head
+    pulls=$(gh api "repos/$repo_slug/commits/$commit/pulls?per_page=100" 2>/dev/null) || return 2
+    rows=$(jq -r '.[] | select(.merged_at != null and .merge_commit_sha != null)
+        | [.number, .merge_commit_sha, .head.sha] | @tsv' <<< "$pulls" 2>/dev/null \
+        | tr -d '\r') || return 2
+    while IFS=$'\t' read -r number merge_sha pr_head; do
+        [[ -n "$number" ]] || continue
+        git -C "$wt" merge-base --is-ancestor "$merge_sha" "$parent" 2>/dev/null || continue
+        git -C "$wt" merge-base --is-ancestor "$merge_sha" "$head" 2>/dev/null && continue
+        if ! git -C "$wt" cat-file -e "${pr_head}^{commit}" 2>/dev/null; then
+            git -C "$wt" fetch origin "refs/pull/$number/head" 2>/dev/null || return 2
+        fi
+        git -C "$wt" merge-base --is-ancestor "$commit" "$pr_head" 2>/dev/null && return 0
+    done <<< "$rows"
     return 1
 }
 
@@ -803,16 +798,18 @@ parent_tree_absorbs() {
 
 # Set NET_CHILD_BOUNDARY to the last commit the child inherited and
 # NET_CHILD_FILES to the net file set of the commits after it.
-# Returns 2 when the child has no commit of its own, 1 when no boundary is safe.
+# Returns 2 when the child has no commit of its own, 3 when the proof could not
+# be read, 1 when no boundary is safe.
 #
 # An unmatched commit below a matched one is either a constituent of a squash
 # the parent sits on, or the child's own change, which a replay from the
-# boundary would drop. Two proofs together tell them apart. The parent-tree
-# proof alone accepts a child commit that reverts a squashed edit; the patch-ID
-# proof alone accepts a child edit that only changes whitespace.
+# boundary would drop. Commit identity tells them apart: the history is linear,
+# so the last commit of a run being in a merged pull request puts the whole run
+# there. The parent-tree proof then refuses a parent that no longer holds what
+# those commits left, such as one that reverted the squash.
 derive_net_child_patch() {
-    local wt="$1" parent="$2" head="$3"
-    local marked line marker commit merge_commits runs="" first last
+    local wt="$1" repo_slug="$2" parent="$3" head="$4"
+    local marked line marker commit merge_commits run_ends="" last proof_rc
     local first_child="" last_unmatched="" last_match=""
 
     marked=$(git -C "$wt" rev-list --reverse --topo-order --right-only \
@@ -824,7 +821,7 @@ derive_net_child_patch() {
         case "$marker" in
             '=')
                 if [[ -n "$first_child" ]]; then
-                    runs+="$first_child $last_unmatched"$'\n'
+                    run_ends+="$last_unmatched"$'\n'
                     first_child=""
                 fi
                 last_match="$commit"
@@ -837,16 +834,20 @@ derive_net_child_patch() {
         esac
     done <<< "$marked"
 
-    if [[ -n "$runs" ]]; then
+    if [[ -n "$run_ends" ]]; then
         # Only a linear history makes a run of the list a range of commits.
         merge_commits=$(git -C "$wt" rev-list --merges --max-count=1 \
             "$parent..$head" 2>/dev/null) || return 1
         [[ -z "$merge_commits" ]] || return 1
         parent_tree_absorbs "$wt" "$parent" "$last_match" || return 1
-        while read -r first last; do
-            [[ -n "$first" ]] || continue
-            run_was_squashed_into_parent "$wt" "$parent" "$head" "$first" "$last" || return 1
-        done <<< "$runs"
+        while IFS= read -r last; do
+            [[ -n "$last" ]] || continue
+            proof_rc=0
+            commit_was_merged_below_parent "$wt" "$repo_slug" "$parent" "$head" "$last" \
+                || proof_rc=$?
+            (( proof_rc != 2 )) || return 3
+            (( proof_rc == 0 )) || return 1
+        done <<< "$run_ends"
     fi
     [[ -n "$first_child" ]] || return 2
 
@@ -880,7 +881,11 @@ attempt_orphaned_base() {
     fi
 
     local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
-    derive_net_child_patch "$wt" "$parent_head_sha" "$head_sha" || derive_rc=$?
+    derive_net_child_patch "$wt" "$repo_slug" "$parent_head_sha" "$head_sha" || derive_rc=$?
+    if (( derive_rc == 3 )); then
+        log "$repo_key#$pr: orphan repair could not read which pull request merged the inherited commits; deferring"
+        return 3
+    fi
     if (( derive_rc == 2 )); then
         park_orphaned_base "$repo_key" "$repo_slug" "$pr" "$base" \
             "Orphaned from merged PR #${parent_number}, but every child commit is already present in the rewritten parent. Nothing remains to replay or push; close or re-scope the PR."
@@ -1245,7 +1250,11 @@ attempt_pr() {
             log "$repo_key#$pr: cannot resolve fetched base SHA; leaving for LLM"
             return 1
         }
-        derive_net_child_patch "$wt" "$onto" "$head_sha" || derive_rc=$?
+        derive_net_child_patch "$wt" "$repo_slug" "$onto" "$head_sha" || derive_rc=$?
+        if (( derive_rc == 3 )); then
+            log "$repo_key#$pr: could not read which pull request merged the inherited commits; deferring"
+            return 3
+        fi
         if (( derive_rc == 2 )); then
             log "$repo_key#$pr: every child commit is already present; nothing left to push — close or re-scope the PR"
             return 2

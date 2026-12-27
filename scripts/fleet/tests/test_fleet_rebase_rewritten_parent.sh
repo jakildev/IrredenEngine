@@ -34,7 +34,9 @@ git -C "$AUTH" config commit.gpgsign false
 printf 'base\n' > "$AUTH/base.txt"
 seq 1 20 | sed 's/^/line /' > "$AUTH/squashed.txt"
 printf 'shared\n' > "$AUTH/shared.txt"
-git -C "$AUTH" add base.txt squashed.txt shared.txt
+printf 'a\n' > "$AUTH/pair-a.txt"
+printf 'b\n' > "$AUTH/pair-b.txt"
+git -C "$AUTH" add base.txt squashed.txt shared.txt pair-a.txt pair-b.txt
 git -C "$AUTH" commit -q -m base
 git -C "$AUTH" push -q origin master
 
@@ -121,14 +123,28 @@ printf 'middle\n' > "$AUTH/middle.txt"
 git -C "$AUTH" add middle.txt
 git -C "$AUTH" commit -q -m middle
 
+# A second bottom changes two files. A child commit that restores one of them
+# leaves the net change of `pair-a-alone`, an unrelated commit master also holds.
+# Both bottom commits touch both files, so neither matches that commit by itself.
+set_pair() {
+    printf '%s\n' "$1" > "$AUTH/pair-a.txt"
+    printf '%s\n' "$2" > "$AUTH/pair-b.txt"
+    git -C "$AUTH" add pair-a.txt pair-b.txt
+    git -C "$AUTH" commit -q -m "$3"
+}
+git -C "$AUTH" checkout -q -b old-pair "$OLD_PARENT~1"
+set_pair "a draft" "b draft" pair-1
+set_pair "a squashed" "b squashed" pair-2
+
 make_top() {
-    local branch="$1" extra="$2"
-    git -C "$AUTH" checkout -q -b "$branch" old-bottom
+    local branch="$1" extra="$2" bottom="${3:-old-bottom}"
+    git -C "$AUTH" checkout -q -b "$branch" "$bottom"
     case "$extra" in
         none)       ;;
         edit)       edit_shared top-early ;;
         revert)     set_line_5 "line 5" top-restores-line-5 ;;
         whitespace) set_line_5 "bottom  final" top-respaces-line-5 ;;
+        restore-b)  set_pair "a squashed" b top-restores-pair-b ;;
     esac
     git -C "$AUTH" cherry-pick old-middle >/dev/null
     edit_shared top-1
@@ -140,16 +156,47 @@ make_top top-orphan none
 make_top top-edit edit
 make_top top-revert revert
 make_top top-whitespace whitespace
+make_top top-pair none old-pair
+make_top top-pair-restore restore-b old-pair
+make_top top-unreadable none
+make_top top-orphan-unreadable none
 git -C "$AUTH" checkout -q -b top-empty old-middle
 git -C "$AUTH" push -q origin top-empty
 
 git -C "$AUTH" checkout -q master
 git -C "$AUTH" merge -q --squash old-bottom >/dev/null
 git -C "$AUTH" commit -q -m squash-bottom
+BOTTOM_MERGE=$(git -C "$AUTH" rev-parse HEAD)
+set_pair "a squashed" b pair-a-alone
+set_pair a b pair-a-alone-reverted
+git -C "$AUTH" merge -q --squash old-pair >/dev/null
+git -C "$AUTH" commit -q -m squash-pair
+PAIR_MERGE=$(git -C "$AUTH" rev-parse HEAD)
 git -C "$AUTH" push -q origin master
 git -C "$AUTH" checkout -q -b middle master
 git -C "$AUTH" cherry-pick old-middle >/dev/null
 git -C "$AUTH" push -q origin middle
+
+# The parent of this stack reverted the squash its middle sits on.
+git -C "$AUTH" checkout -q -b middle-reverted middle
+git -C "$AUTH" revert --no-edit "$BOTTOM_MERGE" >/dev/null
+git -C "$AUTH" push -q origin middle-reverted
+make_top top-on-reverted none
+
+# GitHub lists a merged pull request for the commits of its own head only, and
+# keeps that head fetchable after the branch is gone.
+export PULLS_DIR="$TMPROOT/pulls"
+mkdir -p "$PULLS_DIR"
+merged_pull() {
+    local number="$1" branch="$2" merge_sha="$3" commit
+    git -C "$AUTH" push -q origin "$branch:refs/pull/$number/head"
+    for commit in $(git -C "$AUTH" rev-list "$OLD_PARENT~1..$branch"); do
+        printf '[{"number":%s,"merged_at":"2026-12-25T18:31:41Z","merge_commit_sha":"%s","head":{"sha":"%s"}}]\n' \
+            "$number" "$merge_sha" "$(git -C "$AUTH" rev-parse "$branch")" > "$PULLS_DIR/$commit"
+    done
+}
+merged_pull 80 old-bottom "$BOTTOM_MERGE"
+merged_pull 81 old-pair "$PAIR_MERGE"
 
 cat > "$REMOTE/hooks/post-receive" <<'HOOK'
 #!/usr/bin/env bash
@@ -171,6 +218,10 @@ if [[ "$1 $2" == "pr list" ]]; then
         printf '[{"number":90,"state":"OPEN","headRefName":"%s","headRefOid":"","mergeCommit":null}]\n' \
             "$PARENT_BRANCH"
     fi
+elif [[ "$1" == api && "$2" == */commits/*/pulls* ]]; then
+    [[ -z "${PULLS_UNREADABLE:-}" ]] || exit 1
+    commit=${2#*/commits/}
+    cat "$PULLS_DIR/${commit%%/*}" 2>/dev/null || printf '[]\n'
 elif [[ "$1" == api ]]; then
     printf '[[]]\n'
 elif [[ "$1 $2" == "pr view" ]]; then
@@ -257,8 +308,10 @@ assert_eq "$(git -C "$AUTH" diff origin/middle "$after")" "$TOP_DIFF" \
 
 echo "T7: a child change below a matched commit is refused, never dropped"
 number=707
-for branch in top-edit top-revert top-whitespace; do
-    slice_for "$number" "$branch" middle
+for branch in top-edit top-revert top-whitespace top-pair-restore top-on-reverted; do
+    parent=middle
+    [[ "$branch" != top-on-reverted ]] || parent=middle-reverted
+    slice_for "$number" "$branch" "$parent"
     before=$(remote_sha "$branch")
     out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
     assert_contains "$out" "cannot establish a patch-equivalent parent prefix" "$branch is refused"
@@ -266,11 +319,24 @@ for branch in top-edit top-revert top-whitespace; do
     number=$((number + 1))
 done
 
+slice_for 712 top-pair middle
+T7=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$T7" "rebased onto origin/middle and pushed" \
+    "the same stack without the child's revert is pushed"
+
 echo "T8: a child holding only inherited commits above a squash is empty"
 slice_for 710 top-empty middle
 T8=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$T8" "every child commit is already present; nothing left to push" \
     "inherited-only child gets the close-or-rescope reason"
+
+echo "T8b: an unreadable merge record defers, without a merger target"
+slice_for 713 top-unreadable middle
+before=$(remote_sha top-unreadable)
+T8B=$(PULLS_UNREADABLE=1 "$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$T8B" "could not read which pull request merged the inherited commits; deferring" \
+    "an unreadable record is deferred"
+assert_eq "$(remote_sha top-unreadable)" "$before" "the deferred child is not pushed"
 
 echo "T9: the orphan repair handles the same history once the middle merges"
 PARENT_HEAD=$(remote_sha middle)
@@ -294,5 +360,13 @@ assert_eq "$(git -C "$AUTH" log --reverse --format=%s origin/master.."$after")" 
     "only the orphan's commits are replayed"
 assert_eq "$(git -C "$AUTH" diff origin/master "$after")" "$TOP_DIFF" \
     "the orphan's diff against master is its own"
+
+echo "T10: an orphan whose merge record is unreadable is deferred, not parked"
+slice_for 714 top-orphan-unreadable middle
+before=$(remote_sha top-orphan-unreadable)
+T10=$(PULLS_UNREADABLE=1 "$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$T10" "orphan repair could not read which pull request merged" "the orphan is deferred"
+assert_eq "$(grep -cE '^(pr edit|pr comment|push)' "$GH_STUB_LOG" || true)" 0 \
+    "the deferred orphan is not labelled, retargeted or pushed"
 
 summarize
