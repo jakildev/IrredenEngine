@@ -5,7 +5,8 @@
   "screenshot_subdir": "save_files/screenshots",
   "shots": [
     "zoom2_random_voxels",
-    "zoom4_random_voxels"
+    "zoom4_random_voxels",
+    "default_view"
   ],
   "thresholds": {
     "per_pixel_tol": 8,

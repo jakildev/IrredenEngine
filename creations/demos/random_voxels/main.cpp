@@ -30,6 +30,7 @@
 #include <irreden/ir_command.hpp>
 #include <irreden/ir_input.hpp>
 #include <irreden/ir_render.hpp>
+#include <irreden/render/hover_help.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
@@ -84,9 +85,11 @@ constexpr float kSpacing = 6.0f;               // world-unit gap between cube ce
 // on flat white, so persistent white pillars read as intentionally fixed.
 constexpr IRMath::Color kLockedColor{235, 238, 245, 255};
 
+constexpr IRVideo::AutoScreenshotShot kDefaultView{2.0f, IRMath::vec2(0, 0), 0.0f, "default_view"};
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {2.0f, IRMath::vec2(0, 0), 0.0f, "zoom2_random_voxels"},
     {4.0f, IRMath::vec2(0, 0), 0.0f, "zoom4_random_voxels"},
+    kDefaultView,
 };
 
 // Per-voxel color transforms for the demo-local recolor commands. Each is a
@@ -160,7 +163,7 @@ int main(int argc, char **argv) {
     initSystems();
     initCommands();
     initEntities();
-    IRPrefab::Presentation::applyDefaultView(kShots[0]);
+    IRPrefab::Presentation::applyDefaultView(kDefaultView);
 
     IREngine::gameLoop();
     return 0;
@@ -213,14 +216,19 @@ void initCommands() {
     registerVoxelRecolor(
         IRInput::kKeyButtonH,
         "CYCLE CHANNELS",
-        "ROTATE EACH VOXEL RGB TO GBR",
+        "Rotate each voxel's red, green, and blue channels.",
         cycleChannels
     );
-    registerVoxelRecolor(IRInput::kKeyButtonI, "INVERT", "INVERT EVERY VOXEL COLOR", invertColor);
+    registerVoxelRecolor(
+        IRInput::kKeyButtonI,
+        "INVERT",
+        "Replace each color channel with its complement.",
+        invertColor
+    );
     registerVoxelRecolor(
         IRInput::kKeyButtonM,
         "GRAYSCALE",
-        "DESATURATE BY REC.601 LUMINANCE",
+        "Convert each voxel color to gray based on its brightness.",
         grayscaleColor
     );
 
@@ -233,7 +241,6 @@ void initCommands() {
 // and they stay white while the rest of the field reshuffles.
 void initEntities() {
     const float half = (kGridN - 1) * 0.5f;
-    IREntity::EntityId probeTarget = IREntity::kNullEntity;
     // Two-axis gradient so the initial field reads as intentional and the
     // recolor is an obvious shuffle away from it.
     const auto channel = [](int v) { return static_cast<uint8_t>(40 + (200 * v) / (kGridN - 1)); };
@@ -249,15 +256,18 @@ void initEntities() {
                     C_Locked{}
                 );
                 IRPrefab::HoverHelp::set(pillar, "Locked pillar. Recolor commands skip it.");
-                if (probeTarget == IREntity::kNullEntity) {
-                    probeTarget = pillar;
-                }
                 continue;
             }
 
             const IRMath::Color color{channel(i), channel(j), 170, 255};
-            IREntity::createEntity(C_LocalTransform{pos}, C_VoxelSetNew{kCubeDims, color, true});
+            const IREntity::EntityId cube = IREntity::createEntity(
+                C_LocalTransform{pos},
+                C_VoxelSetNew{kCubeDims, color, true}
+            );
+            IRPrefab::HoverHelp::set(cube, "Field cube. Every recolor command repaints it.");
+            if (i == kGridN / 2 && j == kGridN / 2) {
+                IRPrefab::HoverHelp::setProbeTarget(cube);
+            }
         }
     }
-    IRPrefab::HoverHelp::setProbeTarget(probeTarget);
 }

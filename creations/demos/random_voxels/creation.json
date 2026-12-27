@@ -12,7 +12,7 @@
     {
       "name": "IRRandomVoxels",
       "display": "Random voxels",
-      "description": "Generates and renders randomized voxel content.",
+      "description": "A 6 × 6 grid of gradient-colored, 4 × 4 × 4 voxel cubes has a white pillar at each corner. Try randomizing the cube colors, cycling their red, green, and blue channels, inverting them, or turning them grayscale. The four locked pillars stay white through every recolor.",
       "presets": [
         {
           "name": "Interactive",
@@ -30,6 +30,7 @@
   ],
   "tier": "showcase",
   "source": [
-    {"path": "creations/demos/random_voxels/main.cpp", "note": "Presentation suite reference adopter"}
+    {"path": "creations/demos/random_voxels/main.cpp", "note": "Scene, commands, and presentation suite calls"},
+    {"path": "engine/prefabs/irreden/voxel/commands/command_randomize_voxels.hpp", "note": "The random recolor command"}
   ]
 }
