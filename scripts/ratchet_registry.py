@@ -88,15 +88,35 @@ RATCHETS = (
         ("python3", "scripts/tighten_cmake_ratchets.py"),
     ),
     Ratchet(
+        "cmake/prefab_header_compile_baseline.txt",
+        "line-set",
+        ("python3", "scripts/tighten_prefab_header_baseline.py"),
+    ),
+    Ratchet(
+        "cmake/save_inventory_consumer_allowlist.cmake",
+        "consumer-list",
+        (
+            "cmake",
+            "-DPROJECT_ROOT=.",
+            "-DUPDATE_RATCHET_BASELINES=ON",
+            "-P",
+            "cmake/run_save_inventory_population_check.cmake",
+        ),
+    ),
+    Ratchet(
         "engine/render/src/shaders/parity_allowlist.json",
         "declaration",
         ("python3", "scripts/shader_parity_audit.py", "--update-baseline"),
     ),
 )
 
-LEFT_OUT = {
-    "cmake/prefab_header_compile_baseline.txt": (
-        "requires a GNU compile of every prefab header; additions still need the owner label"
+# Debt files no updater can lower. A row added here still needs the owner label.
+LEFT_OUT = {}
+
+# Files that discover_baselines finds by name and that hold no debt.
+NOT_DEBT = {
+    "cmake/linux_system_library_allowlist.txt": (
+        "names the libraries a Linux package leaves to the host; a packaging declaration"
     ),
 }
 
@@ -133,6 +153,25 @@ def _flatten_counts(value, prefix=""):
 
 def _stable_key(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+_CMAKE_COMMENT_OR_STRING = re.compile(r'#[^\n]*|"([^"]*)"')
+
+
+def _consumer_list(text: str, path: str) -> dict[str, int]:
+    """Component name -> 1. Anything outside the quoted rows of the one set()
+    is refused, so no row the checker would accept goes unread here."""
+    rows = [match[1] for match in _CMAKE_COMMENT_OR_STRING.finditer(text) if match[1] is not None]
+    frame = "".join(_CMAKE_COMMENT_OR_STRING.sub("", text).split())
+    if frame != "set(IR_SAVE_INVENTORY_CONSUMER_ALLOWLIST)":
+        raise RegistryError(f"{path}: expected one set() of quoted C_Name|reason rows")
+    out = {}
+    for row in rows:
+        match = re.fullmatch(r"(C_[A-Za-z0-9_]+)\|[^|;]+", row)
+        if not match:
+            raise RegistryError(f"{path}: invalid consumer row {row!r}")
+        out[match[1]] = 1
+    return out
 
 
 def read_entries(path: str, text: str) -> dict[str, int]:
@@ -196,6 +235,8 @@ def read_entries(path: str, text: str) -> dict[str, int]:
             for line in text.splitlines()
             if line.strip() and not line.lstrip().startswith("#")
         }
+    if kind == "consumer-list":
+        return _consumer_list(text, path)
     if kind == "space-count-list":
         out = {}
         for line in text.splitlines():
@@ -229,7 +270,8 @@ def registry_paths() -> tuple[str, ...]:
 def discover_baselines(root: Path) -> set[str]:
     found = set()
     for base in (root / "scripts", root / "cmake"):
-        for path in base.rglob("*baseline*"):
-            if path.is_file() and path.suffix in (".json", ".txt", ".cmake"):
-                found.add(path.relative_to(root).as_posix())
+        for pattern in ("*baseline*", "*allowlist*"):
+            for path in base.rglob(pattern):
+                if path.is_file() and path.suffix in (".json", ".txt", ".cmake"):
+                    found.add(path.relative_to(root).as_posix())
     return found
