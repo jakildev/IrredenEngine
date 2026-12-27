@@ -1589,6 +1589,72 @@ class RecordScanTest(unittest.TestCase):
         with mock.patch.object(self.helper, "hold_lock", side_effect=unwritable):
             self.assertEqual(self.status_budget(), (1.0, 4.0))
 
+    def status(self, *options):
+        """What `status` returns, and the line it prints."""
+        args, printed = self.helper.parser().parse_args(["status", *options]), io.StringIO()
+        with mock.patch.object(self.helper.sys, "stdout", printed):
+            return args.func(args), printed.getvalue()
+
+    def lease(self, tag, holder):
+        path = self.helper.lease_path(tag)
+        meta = {"id": tag, "tag": tag, "holder_pid": holder, "owner_token": self.token}
+        self.helper.atomic_json(path / "lease.json", meta)
+        return path
+
+    def test_a_status_names_a_window_that_holds_where_the_lock_cannot_be_opened(self):
+        self.switch_clock()
+        self.assertEqual(self.enable(), 0)
+        stop = self.lease("pane", os.getpid()) / self.helper.RUNTIME_HELD_FILE
+        self.helper.atomic_json(stop, {"lease": "pane", "pid": 1, "start_time": 1, "tag": "pane"})
+        writable = self.status(*self.STATUS[2:])
+        self.assertEqual(writable[0], 0)
+        self.assertRegex(writable[1], r"^held .* budget_spent=1s budget_left=4s\n$")
+        with self.failing("open", self.helper.HOLD_LOCK):
+            self.assertEqual(self.status(*self.STATUS[2:]), writable)
+        self.assertTrue(stop.exists())
+
+    def test_a_sweep_that_cannot_open_the_lock_leaves_its_cleanup_to_one_that_can(self):
+        if not self.helper.HOLDS_RUNTIMES:
+            self.skipTest("the hold lock is a no-op where no runtime is stopped")
+        ended = self.lease("ended", 0)
+        stop = self.helper.STOPS / "kept.json"
+        self.helper.atomic_json(
+            stop, {"lease": "gone", "pid": os.getpid(), "start_time": 1, "tag": "gone"}
+        )
+        for switch in ("on", "off"):
+            with self.subTest(switch=switch), self.failing("open", self.helper.HOLD_LOCK):
+                state = {"on": "off", "off": "disabled"}[switch]
+                self.assertTrue(self.status()[1].startswith(state))
+                self.assertEqual((ended.exists(), stop.exists()), (True, True))
+            self.disable()
+        self.status()
+        self.assertEqual((ended.exists(), stop.exists()), (False, False))
+
+    def test_a_status_needs_no_write_access_to_the_lock_root(self):
+        if os.name == "nt" or os.geteuid() == 0:
+            self.skipTest("the modes bind no such reader")
+        self.switch_clock()
+        self.assertEqual(self.enable(), 0)
+        self.lease("ended", 0)
+        stop = self.lease("pane", os.getpid()) / self.helper.RUNTIME_HELD_FILE
+        self.helper.atomic_json(stop, {"lease": "pane", "pid": 1, "start_time": 1, "tag": "pane"})
+        self.helper.HOLD_LOCK.touch()
+        root = self.helper.ROOT
+        paths = [root, *root.rglob("*")]
+        modes = {path: path.stat().st_mode for path in paths}
+
+        def restore():
+            for path in paths:
+                path.chmod(modes[path])
+
+        self.addCleanup(restore)
+        for path in reversed(paths):
+            path.chmod(modes[path] & ~0o222)
+        code, line = self.status(*self.STATUS[2:])
+        self.assertEqual(code, 0)
+        self.assertRegex(line, r"^held .* budget_spent=1s budget_left=4s\n$")
+        self.assertEqual(sorted(root.rglob("*")), sorted(paths[1:]))
+
     def test_a_read_outside_the_lock_that_meets_an_enable_sees_the_switch_or_its_entry(self):
         clock = self.switch_clock()
         clock[0] = 112.0
@@ -1803,6 +1869,78 @@ class RecordScanTest(unittest.TestCase):
 
         returned, stops, _ = self.barrier(record, off_and_late)
         self.assertEqual((returned, stops, self.phase(record)), ([77], [], "draining"))
+
+    def test_a_barrier_refused_beside_another_window_ends_disabled_once_the_switch_is_off(self):
+        for switch, expected in (("on", 75), ("off", 77)):
+            with self.subTest(switch=switch):
+                clock = self.clock_at(100.0)
+                self.hold(self.open_record())
+                record = self.open_record()
+
+                def late(off=switch == "off", clock=clock):
+                    if off:
+                        self.disable()
+                    clock[0] = 106.0
+
+                returned, stops, said = self.barrier(record, late)
+                self.assertEqual((returned, stops), ([expected], []))
+                self.assertEqual("still holds" in said, expected == 75)
+                self.assertEqual("QUIET-" in said, expected == 75)
+
+    def off_during(self, name, **budget):
+        """The barrier past its deadline whose switch goes off inside the last call of `name`."""
+        clock = self.clock_at(100.0)
+        self.hold(self.open_record())
+        record = self.open_record()
+        self.helper.update_record(record.name, **budget)
+        past = lambda *_: clock[0] >= 106.0  # noqa: E731
+        with self.before(name, self.disable, past), mock.patch.object(
+            self.helper.time, "sleep", lambda _: clock.__setitem__(0, 106.0)
+        ):
+            return self.barrier(record)
+
+    def test_a_switch_that_goes_off_as_the_causes_are_found_refuses_nothing(self):
+        for name in ("lease_rows", "holding_window", "requester_stops"):
+            with self.subTest(name=name):
+                self.assertEqual(self.off_during(name), ([77], [], ""))
+                self.assertEqual(self.enable(), 0)
+
+    def test_a_switch_that_goes_off_as_a_spent_budget_is_read_refuses_nothing(self):
+        budget = {"budget_ends_at": 103.0, "budget_seconds": 5.0, "budget_period_seconds": 1000.0}
+        self.assertEqual(self.off_during("budget_spans", **budget), ([77], [], ""))
+
+    def test_a_barrier_whose_budget_ended_before_it_ends_disabled_under_the_switch(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        self.helper.update_record(
+            record.name, budget_ends_at=103.0, budget_seconds=5.0, budget_period_seconds=1000.0
+        )
+        clock[0] = 104.0
+        returned, _, said = self.barrier(record)
+        self.assertEqual(returned, [75])
+        self.assertIn("QUIET-BUDGET", said)
+        self.disable()
+        self.assertEqual(self.barrier(record), ([77], [], ""))
+
+    def test_a_request_whose_switch_goes_off_as_its_budget_is_read_is_not_refused(self):
+        clock = self.clock_at(100.0)
+        self.hold(self.open_record())
+        self.lease("pane", os.getpid())
+        clock[0] = 110.0
+        command = ["record-create", "--pid", str(os.getpid()), "--owner-token", self.token,
+                   "--owner", "pane", "--budget", "5", "--budget-period", "1000", *self.WINDOW]
+        args = self.helper.parser().parse_args(command)
+
+        def request():
+            printed, said = io.StringIO(), io.StringIO()
+            with mock.patch.object(self.helper.sys, "stdout", printed), mock.patch.object(
+                self.helper.sys, "stderr", said
+            ):
+                return args.func(args), printed.getvalue(), "QUIET-BUDGET" in said.getvalue()
+
+        self.assertEqual(request(), (75, "", True))
+        with self.before("budget_spans", self.disable):
+            self.assertEqual(request(), (0, "disabled\n", False))
 
     def test_a_barrier_begins_no_hold_while_the_switch_cannot_be_read(self):
         clock = self.clock_at(100.0)

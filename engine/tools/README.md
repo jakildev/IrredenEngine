@@ -158,7 +158,9 @@ under the switch does, past its deadline or not, and neither leaves a runtime
 stopped. The switch takes no lock, so it is read once more after the record
 reads held and after the last stop: turned off in between, it has every stop
 undone at once. A barrier that has seen the switch off ends there and does not
-ask again, so a switch turned back on a moment later stops nothing twice.
+ask again, so a switch turned back on a moment later stops nothing twice. Every
+refusal, a spent budget's and one beside another window's hold included, reads
+the switch last, once its causes are known: off, the call runs unguarded.
 Where neither hold stops one (native Windows, or
 `hold_runtimes = "off"`), two benchmarks with a CPU slot each pass the barrier
 together and queue on the exclusive locks after it. Exit 76
@@ -316,8 +318,10 @@ Guarded windows share a **budget of closed dispatch**: `[quiet] budget_seconds`
   removes the switch, so a request admitted as the switch goes on counts the
   whole time it was off. On native Windows that lock is a no-op: a request that
   lands inside an enable counts the time up to the enable's first ledger write.
-  `--quiet-status` takes no lock and needs no write access to the lock root; read
-  inside an enable, it shows the same early count until the enable ends.
+  `--quiet-status` counts outside that lock; read inside an enable, it shows the
+  same early count until the enable ends. It needs no write access to the lock
+  root: where its sweep cannot take the lock, it still reports the window and
+  leaves every stop and every dead holder's lease to a reader that can.
 
 `ir-acquire --quiet-report <file> benchmark -- <cmd>` writes the verdict to a
 file, as env `IR_QUIET_REPORT_FILE` does: `GUARDED`, `UNGUARDED`, `REFUSED` or

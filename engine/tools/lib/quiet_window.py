@@ -791,7 +791,9 @@ def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
     The sweep also undoes each stop that outlived its window. Every status
     read, park and barrier on the host sweeps, with the switch on or off, so a
     stopped runtime waits on no one process: its window's owner can be killed,
-    and its own session parker can be gone.
+    and its own session parker can be gone. The rows do not depend on it: a
+    reader that cannot take the hold lock, which is opened for writing, leaves
+    every stop and every dead holder's lease to one that can.
     """
     rows = []
     for path in LEASES.iterdir() if LEASES.exists() else []:
@@ -801,7 +803,8 @@ def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
         if not pid_alive(
             int(meta.get("holder_pid", 0)), str(meta.get("owner_token", ""))
         ):
-            discard_lease(path, meta)
+            with contextlib.suppress(OSError):
+                discard_lease(path, meta)
             continue
         parkers = live_parkers(path, meta)
         meta["state"] = lease_state(parkers, quiet_seconds)
@@ -1431,11 +1434,12 @@ def release_ended_holds() -> None:
 
     A window's owner does this when its command ends; an owner that was killed
     never does. The sweep undoes no stop inside a hold, whichever window or lease
-    it came from: its runtime would work under the measurement.
+    it came from: its runtime would work under the measurement. A reader that
+    cannot take the lock undoes none, and its caller goes on.
     """
     if not recorded_stops():
         return
-    with hold_lock():
+    with contextlib.suppress(OSError), hold_lock():
         # Read inside the lock: a window marks itself held and stops its
         # runtimes within one hold of it.
         rows, unread = scan_records()
@@ -1879,6 +1883,10 @@ def cmd_record_create(args: argparse.Namespace) -> int:
             stamp, spans = budget_spans(period)
             left = budget - spent_seconds(spans)
             if left <= 0:
+                # The wait for the lock can outlast the read above.
+                if switch_off():
+                    print("disabled")
+                    return 0
                 print_budget_refusal(spans, budget, period, stamp)
                 if args.report and Path(args.report).parent.is_dir():
                     write_report(args.report, "REFUSED", [BUDGET_CAUSE])
@@ -1934,11 +1942,29 @@ def budget_ended(record: dict) -> bool:
     return now() >= float(record.get("budget_ends_at", math.inf))
 
 
-def refuse_ended_budget(record: dict) -> int:
+def refuse_unless_off(causes: list[str]) -> int:
+    """The barrier's exit code where it begins no hold: 77 with the switch off, else 75 and why.
+
+    Under the switch the command runs unguarded, so nothing is refused. Finding
+    the causes sweeps the leases and can wait for the hold lock, so the caller
+    finds them first and the switch is read here, after the last of them.
+    """
+    off = switch_off()
+    if off:
+        return 77
+    for cause in ["the quiet switch could not be read"] * (off is None) + causes:
+        print(f"ir-acquire: QUIET-REFUSED {cause}", file=sys.stderr)
+    return 75
+
+
+def refuse_ended_budget(record: dict, causes: list[str] | None = None) -> int:
+    """`refuse_unless_off` for a window whose budget has ended, with the budget's own line."""
     period = float(record["budget_period_seconds"])
     stamp, spans = budget_spans(period)
-    print_budget_refusal(spans, float(record["budget_seconds"]), period, stamp)
-    return 75
+    code = refuse_unless_off(causes or [])
+    if code == 75:
+        print_budget_refusal(spans, float(record["budget_seconds"]), period, stamp)
+    return code
 
 
 def holding_window(record_id: str, own: dict) -> str | None:
@@ -2076,7 +2102,29 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
     return True
 
 
+def refusal_causes(record_id: str, record: dict) -> list[str]:
+    """What still keeps the window of `record` from its hold, a line for each."""
+    causes = []
+    for row in lease_rows(settle_quiet(record)):
+        if row["state"] != "parked":
+            age = int(now() - float(row["created_at"]))
+            causes.append(f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s")
+    holder = holding_window(record_id, record)
+    if holder:
+        causes.append(holder)
+    own = requester_stops(record)
+    if own is None:
+        causes.append(f"{record['owner']} stops kept outside the leases could not be listed")
+    elif own:
+        causes.append(
+            f"{record['owner']} runtime still stopped by an earlier window, and not continued"
+            " from here"
+        )
+    return causes
+
+
 def cmd_barrier(args: argparse.Namespace) -> int:
+    """Hold the window of `args.record`: 0 once it holds, 75 refused, 77 with the switch off."""
     record = read_json(RECORDS / args.record / "record.json") or {}
     if budget_ended(record):
         return refuse_ended_budget(record)
@@ -2097,35 +2145,10 @@ def cmd_barrier(args: argparse.Namespace) -> int:
         except SwitchedOff:
             return 77
         time.sleep(0.1)
-    if switch_off() is None:
-        print("ir-acquire: QUIET-REFUSED the quiet switch could not be read", file=sys.stderr)
-    for row in lease_rows(settle_quiet(record)):
-        if row["state"] != "parked":
-            age = int(now() - float(row["created_at"]))
-            detail = f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s"
-            print(
-                f"ir-acquire: QUIET-REFUSED {detail}",
-                file=sys.stderr,
-            )
-    holder = holding_window(args.record, record)
-    if holder:
-        print(f"ir-acquire: QUIET-REFUSED {holder}", file=sys.stderr)
-    own = requester_stops(record)
-    if own is None:
-        print(
-            f"ir-acquire: QUIET-REFUSED {record['owner']} stops kept outside the leases could"
-            " not be listed",
-            file=sys.stderr,
-        )
-    elif own:
-        print(
-            f"ir-acquire: QUIET-REFUSED {record['owner']} runtime still stopped by an earlier"
-            " window, and not continued from here",
-            file=sys.stderr,
-        )
+    causes = refusal_causes(args.record, record)
     if budget_ended(record):
-        return refuse_ended_budget(record)
-    return 75
+        return refuse_ended_budget(record, causes)
+    return refuse_unless_off(causes)
 
 
 def uncovered_leases(record: dict, released_at: float) -> list[str]:
