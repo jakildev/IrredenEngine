@@ -295,12 +295,14 @@ from GitHub, fetches that exact commit and the candidate head into the owned
 reading clone, and builds their tree with `git merge-tree --write-tree`. It
 runs the fast tier from that synthetic merge tree under one 300-second budget,
 then re-reads master's tip and refuses a stale tree if it moved during the run.
-The tip is read once more right before each merge request, a stack member's
-asynchronous one included, since a request pins the head and not the base. A
-tip that moved or cannot be read refuses the head for this run, with no
-`merge-failed` and no count toward the refusal hold, and the next assessment
-takes a trial on the new tip. Once GitHub has accepted an asynchronous request,
-the lane cannot hold it back when master moves.
+A head with a trial is assessed once more right before each merge request, a
+stack member's asynchronous one included, since a request pins the head and
+nothing else. That assessment reads the kill switch, every candidate gate, the
+failed suite run, the open suite incidents and, last, the tip. Any of them that
+changed against the trial or cannot be read refuses the head for this run, with
+no `merge-failed` and no count toward the refusal hold, and the next assessment
+starts over. Once GitHub has accepted an asynchronous request, the lane cannot
+hold it back.
 `FLEET_AUTOMERGE_TRIAL=on` is the default; `off` skips this gate. A repository
 without the fast-tier manifest keeps its existing merge behavior.
 
@@ -332,10 +334,10 @@ readings, and a failed delivery is retried on the next assessment; three in a
 row write the `suite-incident-unread-<repository>` alert. An open incident may
 have only some of the tip's failures, or have replaced one that had them, so
 the lane reads what the open one says, delivers the others before a head merges
-through it, and refuses the head while it cannot. The last read before the
-merge refuses a head that shares a failure when the open incidents are no longer
-the ones that were checked. A failure whose incident was closed with the tip
-still broken opens a new one. No failure
+through it, and refuses the head while it cannot. The assessment before each
+merge request refuses a head that shares a failure when the open incidents are
+no longer the ones that were checked. A failure whose incident was closed with
+the tip still broken opens a new one. No failure
 status, comment or collision search covers a suite the tip fails; any other
 failed suite is the head's as above. A tip that cannot be read makes the trial
 unread. A PR that closes an open incident is not compared: it has to pass every suite.

@@ -631,21 +631,6 @@ def stale_trial_reason(slug, tip):
     return None if live == tip else f"trial stale: master moved from {tip[:9]} to {live[:9]}"
 
 
-def refused_as_stale(slug, assessment):
-    """Whether master moved, or cannot be read, since the assessment's trial;
-    logged as this run's refusal. Read right before each merge request, since a
-    request pins the head and not the base."""
-    if not assessment.trial:
-        return False
-    try:
-        stale = stale_trial_reason(slug, assessment.trial["tip"])
-    except GhError as exc:
-        stale = f"unreadable: {exc}"
-    if stale:
-        log(f"PR #{assessment.number}: refused after the trial: {stale}")
-    return bool(stale)
-
-
 def collision_pull_request(slug, commit):
     rows = gh_json(["api", f"repos/{slug}/commits/{commit}/pulls"])
     if not isinstance(rows, list):
@@ -1692,12 +1677,55 @@ def record_refusal(paths, slug, assessment, error):
         sync_alert(paths, slug)
 
 
-def merge_one(paths, slug, assessment, hold_secs):
+def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
+    """Why the assessment's trial no longer answers for a merge, or None. A
+    merge request pins the head alone, so everything else the trial was
+    compared with is read again here. The incidents of a head that shares no
+    failure with the tip are updated to the ones open now."""
+    if not assessment.trial:
+        return None
+    if paths.kill_switch.exists():
+        return "kill switch set since the trial began"
+    tip = assessment.trial["tip"]
+    try:
+        again = assess(slug, assessment.number, enablement, now, lambda: open_master_red(slug),
+                       workflows, paths=paths, tip_reader=lambda: tip)
+        if not again.eligible:
+            return again.reason
+        if again.head != assessment.head:
+            return f"the head moved from {assessment.head[:9]} to {again.head[:9]}"
+        # A rerun can name other suites under the same run id.
+        if again.superseded != assessment.superseded:
+            return ("the failed suite run changed, and the trial may not answer for what it "
+                    "says now")
+        shared = assessment.trial.get("shared_suites")
+        told, live = ((x.through or {}).get("incidents") for x in (assessment, again))
+        if shared and live != told:
+            return ("the open suite incidents changed, and what is open now may lack "
+                    f"{', '.join(shared)}")
+        stale = stale_trial_reason(slug, tip)
+    except GhError as exc:
+        return f"unreadable: {exc}"
+    if stale is None and not shared:
+        assessment.through = again.through
+    return stale
+
+
+def merge_one(paths, slug, assessment, hold_secs, refusal):
     """This run's one merge attempt: "merged", "pending" (an asynchronous
-    merge still in flight), "failed", or "stale" (no trial covers master's tip,
-    so nothing more was requested and no refusal is counted)."""
-    if refused_as_stale(slug, assessment):
+    merge still in flight), "failed", or "stale" (`refusal()`, asked right
+    before each merge request, gave a reason, so nothing more was requested and
+    no refusal by GitHub is counted)."""
+    def refused():
+        reason = refusal()
+        if reason:
+            log(f"PR #{assessment.number}: refused after the trial: {reason}")
+        return bool(reason)
+
+    if refused():
         return "stale"
+    if assessment.computed:
+        log(f"PR #{assessment.number}: {assessment.computed}")
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
         f.write(assessment.body)
         body_path = f.name
@@ -1711,7 +1739,7 @@ def merge_one(paths, slug, assessment, hold_secs):
     synchronous = True
     if rc != 0 and STACK_REFUSAL in err:
         synchronous = False
-        if refused_as_stale(slug, assessment):
+        if refused():
             return "stale"
         log(f"PR #{assessment.number}: a stack member; merging through the asynchronous endpoint")
         status, detail = merge_async(slug, assessment)
@@ -2180,42 +2208,12 @@ def mode_auto(paths, slug):
                 log(f"PR #{number}: refused: {a.reason}" + (f" (class={a.kind})"
                                                             if a.kind != "human" else ""))
                 continue
-            if a.trial:
-                if paths.kill_switch.exists():
-                    log(f"PR #{number}: refused: kill switch set during the trial")
-                    break
-                try:
-                    again = assess(
-                        slug, number, en, now, lambda: open_master_red(slug), workflows,
-                        paths=paths, tip_reader=lambda: a.trial["tip"],
-                    )
-                except GhError as exc:
-                    log(f"PR #{number}: refused: unreadable after the trial: {exc}")
-                    continue
-                if not again.eligible or again.head != a.head:
-                    log(f"PR #{number}: refused after the trial: {again.reason}")
-                    continue
-                # The trial answered for the suites `a` read; a rerun can name
-                # others under the same run id.
-                if again.superseded != a.superseded:
-                    log(f"PR #{number}: refused after the trial: the failed suite run changed, "
-                        "and the trial may not answer for what it says now")
-                    continue
-                # Delivery was checked against the incidents `a` read; it says
-                # nothing about one opened since.
-                shared = a.trial.get("shared_suites")
-                told, live = ((x.through or {}).get("incidents") for x in (a, again))
-                if shared and live != told:
-                    log(f"PR #{number}: refused after the trial: the open suite incidents "
-                        f"changed, and what is open now may lack {', '.join(shared)}")
-                    continue
-                if not shared:
-                    a.through = again.through
-            if a.computed:
-                log(f"PR #{number}: {a.computed}")
-            outcome = merge_one(paths, slug, a, en.hold_secs)
+            outcome = merge_one(paths, slug, a, en.hold_secs,
+                                lambda: stale_merge_reason(paths, slug, a, en, now, workflows))
             if outcome in ("merged", "pending"):
                 merged = int(outcome == "merged")
+                break
+            if outcome == "stale" and paths.kill_switch.exists():
                 break
         sync_alert(paths, slug)
         log(f"run complete: candidates={len(numbers)} merged={merged} "
