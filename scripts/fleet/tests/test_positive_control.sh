@@ -570,6 +570,33 @@ control "$NAMES_SUITE" HEAD
 assert_eq "$RC" "1" "names that differ only in a stage or temp path match"
 assert_contains "$OUT" "fails on the working tree too: 3" "... all three"
 
+# The comparator alone, on the three spellings of a native-Windows temp root, so
+# every host covers them. compare_names <name at the ref> <name on the tree>
+COMPARE_DIR="$TMPROOT/compare"
+mkdir -p "$COMPARE_DIR"
+printf '/stage/old\n' > "$COMPARE_DIR/old.roots"
+printf '/stage/new\n' > "$COMPARE_DIR/new.roots"
+printf '%s\n' /msys-tmp C:/msys64/msys-tmp /c/msys64/msys-tmp > "$COMPARE_DIR/temp.roots"
+compare_names() {
+    printf '  FAIL: %s\n' "$1" > "$COMPARE_DIR/old.out"
+    printf '  FAIL: %s\n' "$2" > "$COMPARE_DIR/new.out"
+    run python3 "$SCRIPT_DIR/fleet_control_compare.py" compare --kind bash \
+        --old-output "$COMPARE_DIR/old.out" --old-roots "$COMPARE_DIR/old.roots" --old-tally 1,1,0 \
+        --new-output "$COMPARE_DIR/new.out" --new-roots "$COMPARE_DIR/new.roots" --new-tally 1,1,0 \
+        --temp-roots "$COMPARE_DIR/temp.roots"
+}
+while IFS= read -r root; do
+    compare_names "writes $root/own.aaa/out" "writes $root/own.bbb/out"
+    assert_contains "$OUT" "both writes /<tmp>/out" "names under the temp root $root match"
+done < "$COMPARE_DIR/temp.roots"
+# Each holds a temp root's text, or none, without being under one.
+for outside in /srv/data /var/msys-tmp D:/msys-tmp ../msys-tmp /msys-tmp-other; do
+    compare_names "writes $outside/own.aaa/out" "writes $outside/own.bbb/out"
+    assert_contains "$OUT" "only writes $outside/own.aaa/out" "a name under $outside keeps its full path"
+done
+compare_names "writes /stage/old/msys-tmp/own.aaa" "writes /stage/new/msys-tmp/own.bbb"
+assert_contains "$OUT" "only writes <stage>/msys-tmp/own.aaa" "a temp root's name inside a stage keeps its full path"
+
 echo "--- the result separates the kinds ---"
 KINDS_SUITE=$(new_suite test_zz_kinds.py <<'FIXTURE'
 import unittest

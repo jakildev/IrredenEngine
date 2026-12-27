@@ -364,16 +364,20 @@ if (( MINIMAL )); then
     STAGED_WHAT="only scripts/fleet${INCLUDES[*]+ + ${INCLUDES[*]}}"
 fi
 
-# Every spelling a stage root can appear under in a suite's output.
-write_roots() {
-    local side="$1"
-    {
-        printf '%s\n' "$WORK/$side" "$WORK_AS_MADE/$side"
-        if command -v cygpath >/dev/null 2>&1; then
-            cygpath -m "$WORK/$side" | tr -d '\r'
-        fi
-    } > "$WORK/$side.roots"
+# spellings_of <dir>... — every spelling each can appear under in a suite's
+# output. Under an MSYS mount point git, the shell and
+# canonicalize_path_spelling have one each.
+spellings_of() {
+    local dir native
+    for dir in "$@"; do
+        printf '%s\n' "$dir"
+        command -v cygpath >/dev/null 2>&1 || continue
+        native=$(cygpath -m "$dir" | tr -d '\r')
+        printf '%s\n' "$native" "$(canonicalize_path_spelling "$native")"
+    done
 }
+write_roots() { spellings_of "$WORK/$1" "$WORK_AS_MADE/$1" > "$WORK/$1.roots"; }
+spellings_of "$(dirname "$WORK")" "$(dirname "$WORK_AS_MADE")" > "$WORK/temp.roots"
 
 # stage_commit <stage> <sha> — a repository at <sha> with SPECS checked out.
 stage_commit() {
@@ -625,6 +629,7 @@ read_tally "$WORK/new.out"
 REPORT=$(python3 "$COMPARE" compare --kind "$KIND" \
     --old-output "$WORK/old.out" --old-roots "$WORK/old.roots" --old-tally "$OLD_TALLY" \
     --new-output "$WORK/new.out" --new-roots "$WORK/new.roots" --new-tally "$T,$F,$S" \
+    --temp-roots "$WORK/temp.roots" \
     | tr -d '\r') || {
     echo "fleet-positive-control: the failing cases of the two runs cannot be matched by name." >&2
     echo "  Treat this as a setup failure, not a result: each failure has to belong to a" >&2

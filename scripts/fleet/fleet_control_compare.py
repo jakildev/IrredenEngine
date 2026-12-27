@@ -54,6 +54,8 @@ _RANDOM_NAME_RES = (
     (re.compile(r"/tmp\.[A-Za-z0-9]{10}"), "/<tmp>"),
     (re.compile(r"/tmp[a-z0-9_]{8}(?![A-Za-z0-9_])"), "/<tmp>"),
 )
+# A temp root starts a path: not the `/tmp` in `/var/tmp`, `C:/tmp` or a stage.
+_ROOT_START = r"(?<![\w.~-])(?<!\b[A-Za-z]:)(?<!<stage>)"
 
 
 class CompareError(Exception):
@@ -70,7 +72,7 @@ def read_nul_list(path):
 
 
 def read_roots(path):
-    """Every spelling of a stage root, longest first so `/private/var/x` is
+    """Every spelling of a root, longest first so `/private/var/x` is
     replaced before the `/var/x` inside it."""
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     return sorted({line for line in lines if line}, key=len, reverse=True)
@@ -110,20 +112,22 @@ def unstaged_paths(text, roots, unstaged, stage, suite_dir):
     return hits
 
 
-def mask(name, roots):
+def mask(name, roots, temp_roots):
+    """`temp_roots` are the shell's spellings of its temp directory. Python's own
+    is added: on native Windows it is `C:/msys64/tmp` where the shell says `/tmp`."""
     for root in roots:
         name = name.replace(root, "<stage>")
-    temp_roots = {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}
-    for root in sorted(temp_roots, key=len, reverse=True):
-        name = re.sub(re.escape(root) + r"/+[^/\s]+", "/<tmp>", name)
+    own = tempfile.gettempdir()
+    for root in sorted({*temp_roots, own, os.path.realpath(own)}, key=len, reverse=True):
+        name = re.sub(_ROOT_START + re.escape(root) + r"/+[^/\s]+", "/<tmp>", name)
     for pattern, replacement in _RANDOM_NAME_RES:
         name = pattern.sub(replacement, name)
     return name
 
 
-def bash_failures(text, roots):
+def bash_failures(text, roots, temp_roots):
     matches = (_BASH_FAIL_RE.match(line) for line in text.splitlines())
-    return Counter(mask(match.group(1), roots) for match in matches if match)
+    return Counter(mask(match.group(1), roots, temp_roots) for match in matches if match)
 
 
 class Failures(NamedTuple):
@@ -178,7 +182,7 @@ def hidden_at_least(hiders, seen_elsewhere):
     )
 
 
-def compare(kind, old_text, new_text, old_roots, new_roots, old_tally, new_tally):
+def compare(kind, old_text, new_text, old_roots, new_roots, temp_roots, old_tally, new_tally):
     """Sort the suite's cases into kinds. Each tally is (total, failed, skipped)."""
     old_total, old_failed, skipped = old_tally
     new_total, new_failed, _ = new_tally
@@ -186,8 +190,8 @@ def compare(kind, old_text, new_text, old_roots, new_roots, old_tally, new_tally
         old = unittest_failures(old_text, old_failed)
         new = unittest_failures(new_text, new_failed)
     else:
-        old = Failures(bash_failures(old_text, old_roots))
-        new = Failures(bash_failures(new_text, new_roots))
+        old = Failures(bash_failures(old_text, old_roots, temp_roots))
+        new = Failures(bash_failures(new_text, new_roots, temp_roots))
     only = old.cases - new.cases
     only_count = sum(only.values())
     both = old.cases & new.cases
@@ -260,6 +264,7 @@ def main(argv=None):
 
     comp = commands.add_parser("compare", help="print the count of each kind, then case names")
     comp.add_argument("--kind", required=True, choices=("bash", "python"))
+    comp.add_argument("--temp-roots", required=True)
     for side in ("old", "new"):
         comp.add_argument(f"--{side}-output", required=True)
         comp.add_argument(f"--{side}-roots", required=True)
@@ -284,6 +289,7 @@ def main(argv=None):
             read_output(args.new_output),
             read_roots(args.old_roots),
             read_roots(args.new_roots),
+            read_roots(args.temp_roots),
             args.old_tally,
             args.new_tally,
         )
