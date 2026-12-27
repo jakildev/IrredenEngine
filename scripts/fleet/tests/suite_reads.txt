@@ -122,6 +122,7 @@ engine/script/src/lua_script.cpp                                 test_lint_rules
 engine/script/third_party/luajit/resolve_git_ref.cmake           test_lint_rules_sweeps.py
 engine/tools/bin/ir-acquire                                      test_dispatch_wrap_lease.sh
 engine/tools/bin/ir-acquire                                      test_dispatcher_smoke_host_gate.sh
+engine/tools/bin/ir-acquire                                      test_fleet_codex.py
 engine/tools/bin/ir-acquire                                      test_fleet_quiet_wait.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_dir_resolution.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_exclusion.py
@@ -146,11 +147,13 @@ engine/tools/bin/ir-launcher                                     test_ir_acquire
 engine/tools/bin/ir-launcher                                     test_lint_comment_refs.py
 engine/tools/bin/ir-perf-grid                                    test_ir_acquire_bash32.sh
 engine/tools/bin/ir-perf-grid                                    test_lint_comment_refs.py
+engine/tools/bin/ir-run                                          test_fleet_codex.py
 engine/tools/bin/ir-run                                          test_ir_acquire_bash32.sh
 engine/tools/bin/ir-run                                          test_lint_comment_refs.py
 engine/tools/concurrency.toml                                    test_dispatch_wrap_clean_pane.sh
 engine/tools/concurrency.toml                                    test_dispatch_wrap_lease.sh
 engine/tools/concurrency.toml                                    test_dispatcher_smoke_host_gate.sh
+engine/tools/concurrency.toml                                    test_fleet_codex.py
 engine/tools/concurrency.toml                                    test_fleet_quiet_wait.sh
 engine/tools/concurrency.toml                                    test_ir_acquire_bash32.sh
 engine/tools/concurrency.toml                                    test_ir_acquire_concurrency.sh
@@ -193,6 +196,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_dispatch_w
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_lease.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_parker.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatcher_smoke_host_gate.sh
+engine/tools/lib/concurrency_helpers.sh                          test_fleet_codex.py
 engine/tools/lib/concurrency_helpers.sh                          test_fleet_quiet_wait.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_exclusion.py
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_hidden_edits.sh
@@ -217,6 +221,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_quiet_runt
 engine/tools/lib/concurrency_helpers.sh                          test_quiet_session_park.sh
 engine/tools/lib/quiet_window.py                                 test_dispatch_wrap_lease.sh
 engine/tools/lib/quiet_window.py                                 test_dispatch_wrap_parker.sh
+engine/tools/lib/quiet_window.py                                 test_fleet_codex.py
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_bash32.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_concurrency.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_info.sh

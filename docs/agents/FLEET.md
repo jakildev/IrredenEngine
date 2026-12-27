@@ -1,8 +1,5 @@
 # FLEET — workflow, labels, feedback channel
 
-The parallel-agent workflow that runs this repo, for fleet roles and Cursor
-sessions alike. This file is the overview; each mechanism has one owner:
-
 | Topic | Owner |
 |---|---|
 | Label meaning, owner, transitions | [`fleet-labels-reference.md`](fleet-labels-reference.md); edges in [`fleet-state-machine.json`](fleet-state-machine.json) |
@@ -16,11 +13,13 @@ sessions alike. This file is the overview; each mechanism has one owner:
 | Codex runtime deltas | [`CODEX.md`](CODEX.md) |
 | Hard rules for autonomous roles | [`CLAUDE-BASELINE.md`](CLAUDE-BASELINE.md) § "Hard rules for autonomous fleet roles" |
 
----
-
 ## Workflow: parallel agents + PRs
 
 Workers branch from the assigned base as `codex/<issue>-<topic>` or `claude/<issue>-<topic>`. Follow the [author pipeline](AUTHOR-PIPELINE.md) through independent review and scratch reset. Keep scout-owned `.fleet/status/*.md` out of author PRs.
+
+### Runtimes
+
+On macOS, a dispatched Codex session can run `fleet-run IRShapeDebug --auto-screenshot 10` alone and read PNGs in `build/creations/demos/shape_debug/save_files/screenshots/`. Shell wrapping or redirection can miss the [launcher rule](CODEX.md#capability-qualification) and leave the demo inside the sandbox without display access.
 
 ### Host setup
 
