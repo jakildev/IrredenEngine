@@ -233,7 +233,7 @@ class OwnerPaths(unittest.TestCase):
                       DOCS_SET + [OBJECTIVE]):
             with self.subTest(paths=paths):
                 self.assert_owners(OBJECTIVE, paths)
-        for path in ("docs/design/objectives/README.md", "docs/design/objectives/a/b.png"):
+        for path in (f"{os.path.dirname(OBJECTIVE)}/README.md", "docs/design/objectives/a/b.png"):
             with self.subTest(path=path):
                 self.assert_owners(path, ["engine/a.cpp", path])
 
