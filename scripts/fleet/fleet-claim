@@ -850,18 +850,6 @@ _label_host() {
     echo "${rest%%-*}"
 }
 
-# _amending_owner_live <label-name> [<pr>] [<repo>]
-#   _claim_owner_live for an amending label, at the PR-label TTL
-#   (FLEET_CLAIM_STALE_SECS). A non-amending label returns 1.
-_amending_owner_live() {
-    local label_name="$1" pr="${2:-}" repo="${3:-$(repo_from_ns)}"
-    _AMENDING_OWNER_DISPATCH=""
-    _AMENDING_SUPERSEDED_BY=""
-    [[ "$label_name" == fleet:amending-* ]] || return 1
-    _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" "$pr" \
-        "${FLEET_CLAIM_STALE_SECS:-1800}"
-}
-
 _awake_age() {
     if [[ -f "${FLEET_STATE_DIR:-$HOME/.fleet/state}/host-gap.json" ]]; then
         python3 "$FLEET_LIB_DIR/fleet_host_gap.py" age "$1" "$2" | tr -d '\r'
@@ -919,7 +907,7 @@ _clear_sweep_cooldown() {
 #   Scoped to the transient reviewing/resolving/amending/planning claims.
 #   Issue `fleet:claim-*` locks have their own longer-TTL + PR-existence sweep
 #   in cmd_cleanup_gh and must not be second-guessed from the claim hot path.
-#   Reuses the cleanup sweep's liveness predicate: a same-host amending label
+#   Reuses the cleanup sweep's liveness predicate: a same-host label
 #   whose owner is live is never force-swept, and a remote claim,
 #   which this host cannot judge, waits out the cross-host backstop.
 #   For the amending prefix this decide-then-remove runs inside the per-PR
@@ -965,7 +953,7 @@ _sweep_stale_prefix_holders() {
         # owner, leave it; 1/2 both proceed to the removal below, which this
         # path already gates on the full TTL.
         local _alive_rc=0
-        _amending_owner_live "$h" "$target" "$repo" || _alive_rc=$?
+        _claim_owner_live "$h" "$(_ns_of_repo "$repo")" "$target" "$h_ttl" || _alive_rc=$?
         (( _alive_rc == 0 )) && continue            # same-host live owner
         local _rm_rc=0
         if [[ "$h" == fleet:amending-* ]]; then

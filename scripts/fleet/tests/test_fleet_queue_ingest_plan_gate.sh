@@ -75,6 +75,8 @@ cat > "$STUB_DIR/gh" <<'GHSTUB'
 import json, os, sys
 args = sys.argv[1:]
 if args[0] == "api" and "/comments?per_page=100" in args[1]:
+    if os.environ.get("FAIL_LOOKUP"):
+        sys.exit(1)
     path = os.environ["COMMENT_LOG"] + args[1].split("/")[4]
     print(open(path).read() if os.path.exists(path) else "[]")
     sys.exit(0)
@@ -128,6 +130,16 @@ edit_line() { grep -E "(^| )edit ${1}( |$)" "$EDIT_LOG" | head -1 || true; }
 cp "$PROJ" "$PROJ.orig"
 seen="$HOME/.fleet/state/seen-hashes/queue-manager-ingest"
 mkdir -p "$(dirname "$seen")"
+printf '%s\n' '{"pending_issues":[{"number":740,"repo":"engine"}]}' > "$PROJ"
+: > "$seen"
+FAIL_LOOKUP=1 bash "$INGEST" >/dev/null 2>&1
+if [[ ! -f "$seen" && ! -s "$COMMENT_LOG" && ! -s "$EDIT_LOG" ]] &&
+    grep -q '740: planning gate comment failed' "$HOME/.fleet/logs/queue-ingest.log"; then
+    ok "failed planning lookup logged and retry armed without writes"
+else
+    bad "failed planning lookup lost the retry, warning or write guard"
+fi
+
 for pair in 740:fleet:needs-plan 754:fleet:scope-shipped; do
     n="${pair%%:*}"
     : > "$EDIT_LOG"
@@ -138,8 +150,8 @@ for pair in 740:fleet:needs-plan 754:fleet:scope-shipped; do
     else
         bad "failed label for $n disrupted stamping"
     fi
-    if [[ "$n" == 754 && -f "$seen" ]]; then
-        bad "scope failure consumed the retry"
+    if [[ -f "$seen" ]]; then
+        bad "failed label for $n consumed the retry"
     fi
     bash "$INGEST" >/dev/null 2>&1
     if [[ $(grep -c "issue comment $n " "$COMMENT_LOG") == 1 && "$(edit_line "$n")" == *"${pair#*:}"* ]]; then

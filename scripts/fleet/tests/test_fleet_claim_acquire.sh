@@ -373,5 +373,15 @@ for prefix in fleet:reviewing- fleet:resolving- fleet:planning-; do
     assert_eq "$STUB_PAGE2_HOLDERS" "" "$prefix expires after the remote backstop"
 done
 
+mkdir -p "$FLEET_STATE_DIR/dispatch"
+printf '%s\n' '{"agent":"pool-2","target":"plan:engine:42"}' > "$FLEET_STATE_DIR/dispatch/planner.json"
+STUB_MINE="fleet:planning-mac-pool-1"
+STUB_PAGE2_HOLDERS="fleet:planning-mac-pool-2"
+STUB_EVENTS_TS="$two_hours_ago"
+_sweep_stale_prefix_holders owner/repo 42 fleet:planning- "$STUB_MINE" || true
+assert_eq "$STUB_PAGE2_HOLDERS" "fleet:planning-mac-pool-2" "live planner survives local TTL"
+_sweep_stale_prefix_holders owner/repo 43 fleet:planning- "$STUB_MINE" || true
+assert_eq "$STUB_PAGE2_HOLDERS" "" "dispatch for another issue cannot protect a stale planning claim"
+
 echo "fleet-claim acquire tests: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

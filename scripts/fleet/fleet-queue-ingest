@@ -269,13 +269,6 @@ for issue in pending:
         continue
     print(f"scope-shipped: skipped {repo}#{n} with merged PR coverage", file=sys.stderr)
 
-if failed:
-    # The scout consumes the projection edge at spawn, before writes finish.
-    try:
-        os.unlink(os.path.expanduser('~/.fleet/state/seen-hashes/queue-manager-ingest'))
-    except FileNotFoundError:
-        pass
-
 for issue in kept:
     n = issue['number']
     repo = REPO_SLUGS.get(issue.get('repo', 'engine'), 'jakildev/IrredenEngine')
@@ -452,6 +445,7 @@ for issue in kept:
         )
         if cr.returncode:
             failed += 1
+            print(f'WARN issue {repo}#{n}: planning gate comment failed', file=sys.stderr)
             continue
         er = fleet_github.run(
             ['issue', 'edit', str(n), '--repo', repo,
@@ -630,6 +624,13 @@ for issue in data.get('retract_issues', []):
     retracted += 1
     print(f'INFO issue {repo}#{n}: {", ".join(gates)} landed after queuing — '
           f'removed fleet:queued (gate labels untouched)', file=sys.stderr)
+
+if failed:
+    # The scout consumes the projection edge at spawn, before writes finish.
+    try:
+        os.unlink(os.path.expanduser('~/.fleet/state/seen-hashes/queue-manager-ingest'))
+    except FileNotFoundError:
+        pass
 
 print(f'{stamped},{skipped_already},{failed},{blocked_marked},{unblocked},{unblock_still},{plan_bounced},{revise_reconciled},{plan_race_reconciled},{retracted},{retract_skipped}')
 STAMP_PY
