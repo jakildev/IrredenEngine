@@ -188,7 +188,7 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 | `--after-merge <PR>` | that PR merged; closing it unmerged never counts | reconcile R17 |
 | `--after-close <issue>` | that issue closed | R17 |
 | `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
-| `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done` |
+| `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done`, with `--hold <id>` when two wait |
 
 - **Each hold has a label name of its own.** GitHub removes a label by name, so
   under one shared name a session that lifts one hold could take off a newer
@@ -201,6 +201,9 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 - **What cannot be read stays held.** R17 flags a label with no record, such as
   the bare `fleet:merge-hold` a person can pick in the web page, and a condition
   that can no longer be met; it lifts neither.
+- **A reading is good for one head.** The release reads the head again right
+  before it removes the label, and keeps the hold when a push came in. A push
+  after the removal is a push to a PR that is no longer held.
 - **An owner step has no automatic release.** Every fleet session posts under
   the owner's login, so no comment can stand for the owner's word.
 - **A lifted hold restores nothing.** The lane reads every other gate again.

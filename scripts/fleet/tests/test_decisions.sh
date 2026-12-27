@@ -808,7 +808,7 @@ for classes in "" all; do
     if [[ -n "$classes" ]]; then printf 'FLEET_AUTOMERGE_CLASSES=%s\n' "$classes" > "$HOLD_CONF"; else rm -f "$HOLD_CONF"; fi
     out=$(GH_STUB_ENGINE_PRS="$TMP/hold-prs.json" GH_STUB_ENGINE_ISSUES="$TMP/hold-issues.json" run_decisions --repo=engine > /dev/null; cat "$TMP/out.txt")
     decisions=$(hold_section "$out" "## Decisions")
-    assert_contains "$decisions" "engine PR #601  fleet: held 601  [merge hold waits for the owner: apply human:baseline-raise; reason: the baseline moves first; 3d old; when done: fleet-merge-hold release 601 --repo engine --owner-done]" "lane '$classes': an owner-step hold is a decision with its step, reason and age"
+    assert_contains "$decisions" "engine PR #601  fleet: held 601  [merge hold waits for the owner: apply human:baseline-raise; reason: the baseline moves first; 3d old; when done: fleet-merge-hold release 601 --repo engine --owner-done --hold 601]" "lane '$classes': an owner-step hold is a decision with its step, reason and age"
     for number in 602 603 604 605 606; do
         assert_absent "$decisions" "#$number" "lane '$classes': hold $number asks the owner for nothing"
     done

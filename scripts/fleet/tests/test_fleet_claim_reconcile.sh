@@ -521,9 +521,9 @@ PY
 lift_calls() {
     local label
     label=$(hold_label "$1" "${2:-1}")
-    comment_call "$1"
     printf 'api -X DELETE repos/jakildev/IrredenEngine/issues/%s/labels/%s ' "$1" "$label"
     printf 'api -X DELETE repos/jakildev/IrredenEngine/labels/%s ' "$label"
+    comment_call "$1"
 }
 
 hold_fixture

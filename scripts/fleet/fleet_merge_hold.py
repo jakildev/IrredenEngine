@@ -43,7 +43,7 @@ import secrets
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote
 
@@ -89,6 +89,7 @@ class Hold:
     record: dict | None = None
     comment: int | None = None
     since: str = ""      # when its record was posted
+    head: str = ""       # the head `assess` judged it on
 
 
 def is_hold(label):
@@ -257,8 +258,9 @@ def assess(repo, number):
     pull = read_pull(repo, number)
     if pull.get("state") != "open":
         return []
+    head = pull["head"]["sha"]
     holds, comments = fetch_holds(repo, number, labels_of(pull))
-    return [(hold, *judge(hold, pull["head"]["sha"], comments)) for hold in holds]
+    return [(replace(hold, head=head), *judge(hold, head, comments)) for hold in holds]
 
 
 # --- writes --------------------------------------------------------------------
@@ -290,9 +292,24 @@ def _remove_label(repo, number, label):
 
 
 def remove(repo, number, hold, why):
-    """Release `hold`, and only it. Returns what happened."""
-    _post(repo, number, release_body(hold.label, why), once=True)
-    return "removed" if _remove_label(repo, number, hold.label) else "it was already off"
+    """Release `hold`, and only it. Returns what happened. The comment follows
+    the removal, so none says that a hold is off while it is on."""
+    if not _remove_label(repo, number, hold.label):
+        return "it was already off"
+    try:
+        _post(repo, number, release_body(hold.label, why), once=True)
+    except Refused as exc:
+        return f"removed, but {exc}"
+    return "removed"
+
+
+def remove_met(repo, number, hold, why):
+    """Release a hold because its condition is met. A reading is good for one
+    head, so the head is read again right before the removal."""
+    if hold.record["kind"] == READING and read_pull(repo, number)["head"]["sha"] != hold.head:
+        raise Refused(f"{repo} PR#{number} stays held: its head moved, and the new one needs "
+                      "its own reading")
+    return remove(repo, number, hold, why)
 
 
 def lift(repo, number, label):
@@ -303,7 +320,7 @@ def lift(repo, number, label):
         if hold.label == label:
             if state != MET:
                 raise Refused(f"{name} stays held: {why}")
-            return f"lifted the merge hold on {name} ({why}): {remove(repo, number, hold, why)}"
+            return f"lifted the merge hold on {name} ({why}): {remove_met(repo, number, hold, why)}"
     raise Refused(f"{name} does not carry {label} any more")
 
 
@@ -315,7 +332,7 @@ def _json(value):
 def record_body(record, repo):
     how = {READING: f"`{PROG} reading` posts the receipt, and `fleet-claim reconcile` then "
                     "lifts the hold.",
-           OWNER: f"The owner lifts it with `{PROG} release <PR> --owner-done`.",
+           OWNER: f"The owner lifts it with `{PROG} release <PR> --owner-done --hold <id>`.",
            }.get(record["kind"], "`fleet-claim reconcile` lifts it when that happens.")
     return "\n".join([
         f"<!-- fleet-merge-hold {_json(record)} -->",
@@ -491,11 +508,19 @@ def reasons(found):
 
 
 def cmd_release(args, repo):
-    """Release every hold the options cover; the others stay."""
+    """Release what the options cover; the other holds stay. Without an option
+    that is every hold whose condition is met. The two that release on a
+    person's word cover one hold, named by --hold when there is a choice."""
     dispatched = fleet_label_guard.dispatched()
     if args.owner_done and dispatched:
         raise Refused("only the owner releases an owner step, outside a dispatched session")
     found = require_held(args, repo)
+    if args.hold is not None:
+        match = _COMMENT_RE.fullmatch(args.hold.strip())
+        label = f"{LABEL}-{match.group(1)}" if match else args.hold.strip()
+        found = [row for row in found if row[0].label == label]
+        if not found:
+            raise Refused(f"{repo}#{args.pr} does not carry {label}")
 
     def kind(hold):
         return (hold.record or {}).get("kind")
@@ -515,11 +540,17 @@ def cmd_release(args, repo):
             "does not wait for an owner step" if args.owner_done else
             "stays held: a dispatched session withdraws only a hold it set itself, and never an "
             "owner step" if args.withdraw else f"stays held: {reasons(found)}"))
+    by_word = "the owner's step is done" if args.owner_done else args.withdraw and "withdrawn"
+    if by_word and len(chosen) > 1:
+        raise Refused(f"{repo}#{args.pr} has {len(chosen)} such holds; name one with --hold: "
+                      + "; ".join(f"{hold.comment or hold.label} waits for "
+                                  f"{waits_for(hold.record, repo) if hold.record else 'nothing'}"
+                                  for hold, _, _ in chosen))
     lines = []
     for hold, _, why in chosen:
-        if args.owner_done or args.withdraw:
-            why = "the owner's step is done" if args.owner_done else "withdrawn"
-        lines.append(f"{why}: {remove(repo, args.pr, hold, why)}")
+        done = (remove(repo, args.pr, hold, by_word) if by_word
+                else remove_met(repo, args.pr, hold, why))
+        lines.append(f"{by_word or why}: {done}")
     rest = [row for row in found if row not in chosen]
     if rest:
         lines.append(f"still held: {reasons(rest)}")
@@ -532,8 +563,9 @@ def cmd_show(args, repo):
         return f"{repo}#{args.pr} is not an open pull request with a merge hold"
     return "\n".join(
         f"{repo}#{args.pr}: {why}" if hold.record is None else
-        f"{repo}#{args.pr}: held since {hold.since}, waits for {waits_for(hold.record, repo)} "
-        f"({state}: {why}). Reason: {hold.record['reason']}" for hold, state, why in found)
+        f"{repo}#{args.pr}: hold {hold.comment}, since {hold.since}, waits for "
+        f"{waits_for(hold.record, repo)} ({state}: {why}). Reason: {hold.record['reason']}"
+        for hold, state, why in found)
 
 
 class Once(argparse.Action):
@@ -581,6 +613,8 @@ def build_parser():
                      help="the owner's step is done (owner only)")
     how.add_argument("--withdraw", action="store_true",
                      help="take the hold off although its condition is not met")
+    release.add_argument("--hold", metavar="ID", help="only the hold with this record: its "
+                         "comment id or URL, or the label's name")
     command("show", cmd_show, "Print what a hold waits for and whether it is met.")
     return parser
 

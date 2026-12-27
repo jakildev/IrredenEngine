@@ -12,11 +12,12 @@
 #         --reading <what>       that reading is posted on this pull request
 #         --owner-step <what>    the owner has done this
 #   fleet-merge-hold reading <PR> --evidence <comment> --head <sha> [--repo R]
-#   fleet-merge-hold release <PR> [--owner-done | --withdraw] [--repo R]
+#   fleet-merge-hold release <PR> [--owner-done | --withdraw] [--hold <id>] [--repo R]
 #   fleet-merge-hold show <PR> [--repo R]
 #
 # `fleet-claim reconcile` R17 lifts the first three kinds by itself. An owner
-# step is released with --owner-done, outside a dispatched session. A reviewer
+# step is released with --owner-done, outside a dispatched session, and --hold
+# names which one when there are two. A reviewer
 # sets the hold before it publishes the approval, while it still holds the
 # review claim, so the merge lane never sees the approval without the hold.
 #

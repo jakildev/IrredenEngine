@@ -837,7 +837,7 @@ def merge_hold_readings(repo, reader, pr, labels):
             continue
         tags.append(f"merge hold waits for {waits}; reason: {hold.record['reason']}; "
                     f"{hold_age(hold.since)}; when done: fleet-merge-hold release "
-                    f"{pr['number']} --repo {repo} --owner-done")
+                    f"{pr['number']} --repo {repo} --owner-done --hold {hold.comment}")
     return tags, texts
 
 
