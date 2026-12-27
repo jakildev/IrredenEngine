@@ -1,0 +1,28 @@
+{
+  "demo": "z_yaw_rotation",
+  "target": "IRZYawStatic",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": ["zoom1_yaw0", "zoom2_yaw0", "default_view"],
+  "structural_only": ["zoom1_yaw0", "zoom2_yaw0", "default_view"],
+  "structural": {
+    "zoom1_yaw0": [
+      {"metric": "clip", "roi": [1180, 650, 200, 140], "roi_at": [2560, 1440], "min_occupancy": 0.20, "max_edge_touch_frac": 0.02}
+    ],
+    "zoom2_yaw0": [
+      {"metric": "clip", "roi": [1080, 580, 400, 280], "roi_at": [2560, 1440], "min_occupancy": 0.20, "max_edge_touch_frac": 0.02}
+    ],
+    "default_view": [
+      {"metric": "clip", "roi": [1080, 580, 400, 280], "roi_at": [2560, 1440], "min_occupancy": 0.20, "max_edge_touch_frac": 0.02}
+    ]
+  },
+  "extra_runs": [
+    {
+      "name": "interactive",
+      "target": "IRZYawInteractive",
+      "demo_args": [],
+      "shots": ["default_view"]
+    }
+  ],
+  "notes": "The static camera keeps turning during every shot. The clip gates check the shape ring at both zooms. Mouse yaw starts off, allowing a pixel reference for the interactive target."
+}
