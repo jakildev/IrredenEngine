@@ -1,8 +1,17 @@
 """Decline-memory parsing shared by queue election and runtime routing."""
 
+import json
 import os
 import re
+import subprocess
+import sys
 import time
+from datetime import datetime
+from pathlib import Path
+
+import fleet_github
+import fleet_trust
+from fleet_codex_usage import atomic_json
 
 DECLINE_TTL_SECONDS = 7 * 24 * 3600
 DECLINE_TRANSIENT_TTL_SECONDS = 30 * 60
@@ -97,3 +106,177 @@ def metadata(kind, record, role=None, extra=None):
             "shadow_merged_pr": shadow, "transient": marker is None,
             "class": decline_class, "runtime": keyed.get("runtime") or None,
             "age_seconds": max(0, int(age))}
+
+
+# The same wire record is read from REST at admission and from screened gh
+# detail rows on every host, including followers.
+WAIT_LINE = re.compile(r"declined: ([\w-]+)/[\w-]+ @\S+ \[wait-(head|run) ([a-f0-9]+)\] .+")
+IGNORED = {"fleet:in-progress", "fleet:same-provider-review", "fleet:merger-cooldown"}
+CLAIMS = ("fleet:claim-", "fleet:planning-", "fleet:reviewing-", "fleet:amending-",
+          "fleet:resolving-", "fleet:stewarding-")
+
+
+def routing_labels(labels):
+    names = (label["name"] if isinstance(label, dict) else label for label in labels)
+    return tuple(sorted(name for name in names
+                        if name not in IGNORED and not name.startswith(CLAIMS)))
+
+
+def records(rows, repo, number, *, cached=False):
+    """Oldest first, with REST's numeric id breaking same-second ties."""
+    found = []
+    for row in rows:
+        if cached:
+            if (row.get("author") or {}).get("login") != fleet_trust.FLEET_OWNER:
+                continue
+        elif not fleet_trust.from_fleet(row):
+            continue
+        body = row.get("body") or ""
+        if not body.startswith("declined: "):
+            continue
+        lines = body.splitlines()
+        match = WAIT_LINE.fullmatch(lines[0]) if len(lines) >= 2 else None
+        if not match or not lines[1].startswith("fleet-wait "):
+            continue
+        role, mode, value = match.groups()
+        try:
+            line, labels = json.loads(lines[1].removeprefix("fleet-wait "))
+            if not isinstance(line, str) or not isinstance(labels, list) or not all(
+                    isinstance(name, str) for name in labels):
+                continue
+            if not re.fullmatch(rf"(?:stack:{repo}:{number}:[1-9]\d*|"
+                                rf"[a-z-]+:{repo}:{number})", line):
+                continue
+            if not re.fullmatch("[0-9a-f]{40}" if mode == "head" else "[1-9][0-9]*", value):
+                continue
+            created = datetime.fromisoformat(
+                (row.get("createdAt") if cached else row["created_at"]).replace("Z", "+00:00"))
+            ident = str(row["id"]) if cached else int(row["id"])
+            found.append((created.timestamp(), ident, (role, line, mode, value, tuple(labels))))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return sorted(found)
+
+
+def holds(record, now, labels, pr, run_status):
+    created, _, (_, line, mode, value, expected) = record
+    if now - created > DECLINE_TTL_SECONDS:
+        return False
+    if labels is not None and routing_labels(labels) != expected:
+        return False
+    if line.startswith("merge:") and pr.get("mergeable") in (False, "CONFLICTING"):
+        return False
+    if mode == "run":
+        return run_status(value) not in ("completed", "missing")
+    head = pr.get("headRefOid") or (pr.get("head") or {}).get("sha")
+    return pr.get("state", "open").lower() == "open" and (not head or head == value)
+
+
+def api(slug, path, *args, missing_ok=False):
+    result = fleet_github.run(["api", f"repos/{slug}/{path}", *args], capture_output=True,
+                              text=True, encoding="utf-8", timeout=30)
+    if result.returncode:
+        if missing_ok and "HTTP 404" in result.stderr:
+            return {"status": "missing"}
+        raise ValueError(f"GitHub request failed for {path}: {result.stderr.strip()}")
+    if args and args[0] != "--paginate":
+        return None
+    return fleet_github.load_pages(result.stdout)
+
+
+def thread(slug, line):
+    _, repo, number, *_ = line.split(":")
+    for attempt in range(2):
+        try:
+            rows = api(slug, f"issues/{number}/comments?per_page=100", "--paginate")
+            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                raise ValueError("unreadable thread")
+            return records(rows, repo, number)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            if attempt:
+                raise
+            time.sleep(0.2)
+
+
+def live_state(slug, line, need_head):
+    kind, _, number, *base = line.split(":")
+    if kind in ("task", "stack", "plan", "planreview"):
+        item = api(slug, f"issues/{number}")
+        pr = api(slug, f"pulls/{base[0]}") if base and need_head else {}
+    else:
+        item = pr = api(slug, f"pulls/{number}")
+    if not isinstance(item["labels"], list):
+        raise ValueError("unreadable labels")
+    if need_head and not re.fullmatch("[0-9a-f]{40}", pr["head"]["sha"]):
+        raise ValueError("unreadable PR head")
+    return item["labels"], pr
+
+
+def live_run(slug, value):
+    status = api(slug, f"actions/runs/{value}", missing_ok=True)["status"]
+    if not status:
+        raise ValueError("unreadable run")
+    return status
+
+
+def withheld(slug, line, role):
+    matching = [row for row in thread(slug, line) if row[2][:2] == (role, line)]
+    if not matching:
+        return False
+    labels, pr = live_state(slug, line, any(row[2][2] == "head" for row in matching))
+    return any(holds(row, time.time(), labels, pr, lambda value: live_run(slug, value))
+               for row in matching)
+
+
+def receipt_path(state, line, agent):
+    return Path(state) / "wait-receipts" / f"{line.replace(':', '-')}-{agent}.json"
+
+
+def publish(slug, line, role, agent, mode, value, comment, state):
+    labels, pr = live_state(slug, line, mode != "run")
+    if mode == "auto":
+        if pr.get("mergeable") is not True:
+            return 3
+        mode, value = "head", pr["head"]["sha"]
+    if mode == "head":
+        sha = pr["head"]["sha"]
+        if not re.fullmatch("[0-9a-f]{7,40}", value) or not sha.startswith(value):
+            raise ValueError("head changed or invalid SHA")
+        value = sha
+    elif not re.fullmatch("[1-9][0-9]*", value):
+        raise ValueError("invalid run id")
+    key = role, line, mode, value, routing_labels(labels)
+    now = time.time()
+    if not holds((now, 0, key), now, labels, pr, lambda run: live_run(slug, run)):
+        raise ValueError("condition already cleared")
+
+    def matches():
+        return [row for row in thread(slug, line)
+                if row[2] == key and now - row[0] <= DECLINE_TTL_SECONDS]
+
+    number = line.split(":")[2]
+    if not matches():
+        prefix = " ".join(comment.splitlines()).split(" ", 3)
+        reason = prefix.pop()
+        body = f"{' '.join(prefix)} [wait-{mode} {value}] {reason}\nfleet-wait " + json.dumps(
+            [line, key[-1]], ensure_ascii=True)
+        api(slug, f"issues/{number}/comments", "-f", f"body={body}")
+    confirmed = matches()
+    if not confirmed:
+        raise ValueError("wait not visible after write")
+    for _, ident, _ in confirmed[1:]:
+        api(slug, f"issues/comments/{ident}", "-X", "DELETE", missing_ok=True)
+    atomic_json(receipt_path(state, line, agent),
+                {"target": line, "agent": agent, "time": time.time()})
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1] == "check":
+            sys.exit(10 if withheld(*sys.argv[2:]) else 0)
+        sys.exit(publish(*sys.argv[2:]))
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError,
+            subprocess.TimeoutExpired) as error:
+        print(f"fleet decline wait: {error}", file=sys.stderr)
+        sys.exit(2)

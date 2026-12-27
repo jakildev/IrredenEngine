@@ -104,6 +104,7 @@ chmod +x "$STUB_BIN/fleet-claim"
 export GH_LOG="$TMPROOT/gh.log"; : > "$GH_LOG"
 cat > "$STUB_BIN/gh" <<'EOF'
 #!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
 printf '%s\n' "$*" >> "$GH_LOG"
 exit 1
 EOF

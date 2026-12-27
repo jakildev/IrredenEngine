@@ -86,6 +86,9 @@ SKIPPED_SUFFIXES = (".md", ".json", ".sample", ".txt")
 
 # file -> (fetches the detector finds, how the author of each is settled)
 READS = {
+    "fleet_decline.py": (
+        2, "records checks from_fleet before parsing and deleting duplicates, "
+           "the issue read uses labels only"),
     "fleet-automerge": (
         4, "approval provenance counts only a lane account's review; comment_present "
            "counts a marker only from the fleet's accounts (from_fleet); the red-master "

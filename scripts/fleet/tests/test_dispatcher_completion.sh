@@ -69,6 +69,10 @@ case "$*" in
         [[ -z "${STUB_REVIEWS_DOWN:-}" ]] || exit 1
         cat "$FIX/reviews.json" 2>/dev/null || echo '[]'
         ;;
+    *"/issues/42/comments?per_page=100 --paginate")
+        [[ -z "${WAIT_FAILURE:-}" ]] || exit 1
+        cat "$FIX/wait.json" ;;
+    *"/comments?per_page=100 --paginate") echo '[]' ;;
     *"/comments -f since="*) cat "$FIX/comments.json" ;;
     "api repos/"*"/issues/"*) cat "$FIX/issue.json" ;;
     "api repos/"*"/pulls/"*)  [[ -f "$FIX/pull.json" ]] || exit 1; cat "$FIX/pull.json" ;;
@@ -80,6 +84,9 @@ cat > "$STUB_BIN/fleet-claim" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CLAIM_LOG"
 [[ "${1:-}" == host ]] && echo mac
+if [[ "${1:-} ${2:-}" == "review-claim 42" && -e "$FIX/racing.json" ]]; then
+    mv "$FIX/racing.json" "$FIX/wait.json"
+fi
 exit 0
 EOF
 cat > "$STUB_BIN/tmux" <<'EOF'
@@ -814,5 +821,58 @@ out=$(complete)
 assert_contains "$out" "verdict=quota" "the wall is the verdict"
 [[ ! -e "$REFUSALS" ]] && ok "no refusal counted" || bad "a refusal was counted under a usage wall"
 rm -f "$RL_DIR/pane-1.ts"
+
+rm -f "$COUNTS_DIR/review-engine-42"
+echo "[]" > "$FIX/wait.json"
+jq -cn --arg date "$(date -u +%FT%TZ)" '[{id:1,user:{login:"jakildev"},created_at:$date,body:"declined: sonnet-reviewer/sonnet @mac-pool-2 [wait-head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] hold\nfleet-wait [\"review:engine:42\",[]]"}]' > "$FIX/racing.json"
+echo '{"labels":[],"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' > "$FIX/pull.json"
+echo '{"candidate_prs":[{"number":42},{"number":43}]}' > "$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
+: > "$CLAIM_LOG"
+assign_review() { "$DISPATCHER" --assign sonnet-reviewer pool-3 2>/dev/null; }
+assert_eq "$(assign_review)" "target=review:engine:43" "under-claim wait skips to next target"
+assert_contains "$(cat "$CLAIM_LOG")" "review-release 42 pool-3" "wait released the acquired claim"
+: > "$CLAIM_LOG"
+assert_eq "$(WAIT_FAILURE=1 assign_review)" "target=" "unreadable thread halts walk"
+assert_contains "$(cat "$CLAIM_LOG")" "review-release 42 pool-3" "read failure releases claim"
+[[ ! -e "$COUNTS_DIR/review-engine-42" ]] && ok "no charge on either skip" || bad "charged skip"
+echo '{"labels":[],"head":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}' > "$FIX/pull.json"
+assert_eq "$(assign_review)" "target=review:engine:42" "moved head immediately offered"
+
+echo "T27: a wait skip lasts exactly one projection generation"
+export FLEET_STATE_DIR="$TMPROOT/wait-state"
+mkdir -p "$FLEET_STATE_DIR"/{triggers,projections,dispatch}
+echo '{"candidate_prs":[{"number":42}]}' > "$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
+mv "$FIX/pull.json" "$FIX/moved.json"
+pull '{"labels":[],"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+: > "$CLAIM_LOG"
+cat > "$STUB_BIN/tmux" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    list-panes*) printf '%%1|pool|zsh\n' ;;
+    *pane_current_path*) echo "$FLEET_ENGINE_ROOT/.claude/worktrees/pool-3" ;;
+    *pane_pid*) echo 1 ;;
+esac
+EOF
+cat > "$FIX/tick" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+echo "tick $1" >> "$CLAIM_LOG"
+: > "$FLEET_STATE_DIR/triggers/sonnet-reviewer"
+case "$1" in
+    2) mv "$FIX/moved.json" "$FIX/pull.json" ;;
+    3)
+        # A fresh scout publication can have identical contents.
+        slice="$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
+        cp "$slice" "$slice.next"
+        mv "$slice.next" "$slice" ;;
+esac
+EOF
+chmod +x "$FIX/tick"
+FLEET_DISPATCHER_TEST_TICK_HOOK="$FIX/tick" "$DISPATCHER" --dispatch-role sonnet-reviewer 3
+assert_eq "$(grep -E '^(tick |review-(claim|release) 42 )' "$CLAIM_LOG")" \
+    $'tick 1\nreview-claim 42 pool-3\nreview-release 42 pool-3\ntick 2\ntick 3\nreview-claim 42 pool-3' \
+    "same slice skips the claim and the replacement retries immediately"
+assert_eq "$(jq -r .target "$FLEET_STATE_DIR/dispatch/pane-1.json" | tr -d '\r')" \
+    "review:engine:42" "first fresh slice launches the waiting review"
 
 summarize "fleet-dispatcher completion-contract tests"

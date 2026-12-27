@@ -43,6 +43,7 @@ exit 0
 SH
 cat > "$TMPROOT/bin/gh" <<'SH'
 #!/usr/bin/env bash
+[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
 printf '%s\n' "$*" >> "$GH_LOG"
 if [[ "$*" == "api repos/jakildev/IrredenEngine/issues/6238" ]]; then
     printf '%s\n' '{"labels":[{"name":"fleet:claim-mac-pool-2"}],"updated_at":"2026-12-24T00:00:00Z"}'

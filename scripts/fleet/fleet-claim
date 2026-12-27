@@ -1860,9 +1860,8 @@ sys.stdout.write(unsafe_base_reason(labels, files) or "")
                     echo "fleet-claim claim: $stackable_pr is not a stackable base ($stack_reject) — refusing claim" >&2
                     return 1
                 fi
-                # No base-ancestry containment gate: a native stack self-heals
-                # a base missing a merged blocker via `gh stack sync` / the
-                # server-side cascade.
+                # Most stacks deliver even on a base missing a merged blocker.
+                # A blocked worker can decline against that base head.
                 stackable_branch="$pr_head"
                 ;;
             "")
@@ -3284,17 +3283,9 @@ cmd_planning_claim() {
 }
 cmd_planning_release() { _cmd_pr_label_release "fleet:planning-" "planning-release" "${1:-}" "${2:-unknown}" "issue"; }
 
-# decline <kind> <N> [<agent>] --reason "<why>" [--objection | --delivered-by <PR>]
-# — the honest exit for a
-# dispatch target the iteration cannot work. Posts the `declined: <role>/
-# <class> @<host>-<agent> <reason>` record FIRST (the dispatcher's completion
-# contract, fleet_completion.py, reads it and remembers the item off that
-# verdict so this host does not re-elect it until it changes), then releases
-# the lane's claim through FLEET_TARGET_RELEASE — the kind table the
-# dispatcher claimed with. Comment before release: a crash between the two
-# leaves a labelled target over a readable record for the TTL reaper, never
-# a silent release. Not a dispatch-outcome stamp: a decline is the diligent
-# no-pick. <agent> defaults to the cwd's basename — the pane's worktree.
+# decline <kind> <N> [<agent>] --reason "<why>" [--objection | --delivered-by <PR> | --wait-head <sha> | --wait-run <id>]
+# A shared wait must be confirmed before release. Another pane can take
+# the claim immediately and only sees the thread, never our local receipt.
 cmd_decline() {
     local kind="${1:-}" num="${2:-}"
     shift 2 2>/dev/null || true
@@ -3304,7 +3295,7 @@ cmd_decline() {
         agent="$1"
         shift
     fi
-    local reason="" objection=0 delivered_by="" delivered_by_set=0
+    local reason="" objection=0 delivered_by="" delivered_by_set=0 wait_mode="" wait_value=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --reason)
@@ -3315,6 +3306,17 @@ cmd_decline() {
                 reason="$2"; shift 2
                 ;;
             --reason=*) reason="${1#--reason=}"; shift ;;
+            --wait-head|--wait-head=*|--wait-run|--wait-run=*)
+                [[ -z "$wait_mode" ]] || return 2
+                wait_mode="${1#--wait-}"; wait_mode="${wait_mode%%=*}"
+                if [[ "$1" == *=* ]]; then
+                    wait_value="${1#*=}"; shift
+                else
+                    [[ $# -ge 2 ]] || return 2
+                    wait_value="$2"; shift 2
+                fi
+                [[ -n "$wait_value" ]] || return 2
+                ;;
             --objection) objection=1; shift ;;
             --delivered-by)
                 [[ $# -ge 2 ]] || {
@@ -3336,15 +3338,23 @@ cmd_decline() {
     # Empty for a claimless kind (`merge`): the comment is the whole record.
     local sub="${FLEET_TARGET_RELEASE[$kind]}"
     if [[ ! "$num" =~ ^[0-9]+$ ]]; then
-        echo "usage: fleet-claim [--repo <ns>] decline <kind> <number> [<agent>] --reason \"<why>\" [--objection | --delivered-by <PR>]" >&2
+        echo "usage: fleet-claim [--repo <ns>] decline <kind> <number> [<agent>] --reason \"<why>\" [--objection | --delivered-by <PR> | --wait-head <sha> | --wait-run <id>]" >&2
         return 2
     fi
     if [[ -z "$reason" ]]; then
         echo "fleet-claim decline: --reason is required — the comment IS the record" >&2
         return 2
     fi
-    if [[ "$reason" =~ ^\[(objection|delivered-by\ \#[0-9]+)\]([[:space:]]|$) ]]; then
-        echo "fleet-claim decline: --reason starts with a reserved marker token; use the matching flag" >&2
+    if [[ -n "$wait_mode" ]] && (( objection || delivered_by_set )); then
+        echo "fleet-claim decline: a wait cannot accompany another marker" >&2
+        return 2
+    fi
+    if [[ "$wait_mode" == head && "$kind" =~ ^(task|plan|planreview)$ ]]; then
+        echo "fleet-claim decline: no PR head for $kind" >&2
+        return 2
+    fi
+    if [[ "$reason" == *fleet-wait* || "$reason" == *'[wait-'* || "$reason" =~ ^\[(objection|delivered-by\ \#[0-9]+)\]([[:space:]]|$) ]]; then
+        echo "fleet-claim decline: --reason contains a reserved marker token; use the matching flag" >&2
         return 2
     fi
     if (( delivered_by_set )) && [[ ! "$delivered_by" =~ ^[0-9]+$ ]]; then
@@ -3392,7 +3402,22 @@ cmd_decline() {
         fi
         return 1
     fi
-    if [[ -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
+    local wait_rc=3 line="$kind:${REPO_NS:-engine}:$num" base
+    if [[ "$kind" == merge && -z "$marker$wait_mode" ]]; then
+        wait_mode=auto
+    fi
+    if [[ -n "$wait_mode" ]]; then
+        if [[ "$kind" == stack ]]; then
+            base=$(sed -n 's/^stackable_pr=//p' "$CLAIMS_DIR/$(slugify "$num").meta") || return 2
+            [[ "$base" =~ ^[1-9][0-9]*$ ]] || return 2
+            line+=":$base"
+        fi
+        wait_rc=0
+        python3 "$FLEET_LIB_DIR/fleet_decline.py" publish "$repo" "$line" "${who%%/*}" \
+            "$host-$agent" "$wait_mode" "$wait_value" "$comment" "${FLEET_STATE_DIR:-$HOME/.fleet/state}" || wait_rc=$?
+        (( wait_rc == 0 || wait_rc == 3 )) || return "$wait_rc"
+    fi
+    if (( wait_rc == 3 )) && [[ -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
         gh api "repos/${repo}/issues/${num}/comments" \
             -f "body=${comment}" >/dev/null 2>&1 \
             || echo "fleet-claim decline: WARN could not post the declined: comment on ${repo}#${num}" >&2
@@ -7166,7 +7191,7 @@ case "${1:-}" in
         ;;
     decline)
         if [[ -z "${2:-}" || -z "${3:-}" ]]; then
-            echo "usage: fleet-claim [--repo <ns>] decline <kind> <number> [<agent>] --reason \"<why>\" [--objection | --delivered-by <PR>]" >&2
+            echo "usage: fleet-claim [--repo <ns>] decline <kind> <number> [<agent>] --reason \"<why>\" [--objection | --delivered-by <PR> | --wait-head <sha> | --wait-run <id>]" >&2
             exit 2
         fi
         shift
@@ -7460,14 +7485,17 @@ commands:
                                 line:
                                 <url><TAB><headRefName><TAB><author><TAB><number>.
                                 Empty stdout means no eligible blocker.
-  decline <kind> <number> [agent] --reason "<why>" [--objection | --delivered-by <PR>]
+  decline <kind> <number> [agent] --reason "<why>" [--objection | --delivered-by <PR> | --wait-head <sha> | --wait-run <id>]
                                 the honest exit for a dispatch target
                                 (FLEET_DISPATCH_TARGET) the iteration
                                 cannot work: posts the `declined:`
                                 record on the target, then releases the
                                 lane's claim via FLEET_TARGET_RELEASE
                                 (fleet-common.sh). Agent defaults to the
-                                cwd basename. No marker is temporary;
+                                cwd basename. Use --wait-head for a push
+                                or --wait-run for hosted CI. No marker
+                                waits on a mergeable merger target's
+                                head, otherwise it is temporary.
                                 --objection holds a lane objection seven
                                 days; --delivered-by names a merged PR that
                                 already shipped an issue target.

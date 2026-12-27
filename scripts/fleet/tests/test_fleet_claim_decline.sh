@@ -256,4 +256,87 @@ if [[ -z "${FLEET_TEST_SELFCHECK:-}" ]]; then
     fi
 fi
 
+if [[ -z "${FLEET_TEST_SELFCHECK:-}" ]]; then
+echo "T11: live waits and shared immutable comments"
+export PATH="$GH_STUB_DIR:$PATH" WAIT_DB="$TMPROOT/waits" FLEET_ROLE=worker FLEET_ROLE_MODEL=opus
+mkdir "$WAIT_DB"
+cat > "$GH_STUB_DIR/gh" <<'GHSTUB'
+#!/usr/bin/env bash
+set -eu
+db="$WAIT_DB"
+case "$*" in
+    "api repos/"*"/pulls/"*)
+        [[ -z "${NO_HEAD:-}" ]] || exit 1
+        jq -cn --arg sha "$SHA" --argjson merge "${MERGEABLE:-true}" \
+            '{head:{sha:$sha},labels:[],mergeable:$merge}' ;;
+    "api repos/"*"/actions/runs/"*) echo "{\"status\":\"${RUN_STATUS:-queued}\"}" ;;
+    "api repos/"*"/comments?per_page=100 --paginate")
+        [[ -z "${FAIL_THREAD:-}" ]] || exit 1
+        if [[ -n "${RACE:-}" && ! -e "$db/read-$RACE" ]]; then
+            touch "$db/read-$RACE"
+            for ((i=0; i<200; i++)); do
+                [[ -e "$db/read-1" && -e "$db/read-2" ]] && break
+                sleep .02
+            done
+            echo '[]'
+        else
+            shopt -s nullglob
+            jq -s . "$db"/*.row </dev/null
+        fi ;;
+    "api repos/"*"/comments -f body="*)
+        id=$$
+        jq -cn --argjson id "$id" --arg body "${4#body=}" --arg date "$(date -u +%FT%TZ)" \
+            '{id:$id,body:$body,user:{login:"jakildev"},created_at:$date}' > "$db/$id.tmp"
+        mv "$db/$id.tmp" "$db/$id.row"
+        echo post >> "$db/posts" ;;
+    "api repos/"*"/issues/comments/"*" -X DELETE") rm -f "$db/${2##*/}.row" ;;
+    "api repos/"*"/issues/"*) echo '{"labels":[]}' ;;
+    *) exit 99 ;;
+esac
+GHSTUB
+export SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+reset_state
+printf 'stackable_pr=77\n' > "$FLEET_CLAIMS_DIR/42.meta"
+for flags in '--wait-head bbbbbbb' '--wait-head=' '--wait-run=' '--wait-head' '--wait-run' \
+             '--wait-run 9 --objection' '--wait-run 9 --wait-head aaaaaaa' '--wait-run 9 --delivered-by 77'; do
+    assert_eq "$(decline stack 42 pool-3 --reason x $flags)" 2 "reject $flags"
+done
+assert_eq "$(RUN_STATUS=completed decline stack 42 pool-3 --reason x --wait-run 9)" 2 "completed run"
+assert_eq "$(NO_HEAD=1 decline stack 42 pool-3 --reason x --wait-head aaaaaaa)" 2 "failed read"
+assert_eq "$(decline task 42 pool-3 --reason x --wait-head aaaaaaa)" 2 "task has no head"
+assert_eq "$(FAIL_THREAD=1 decline stack 42 pool-3 --reason x --wait-head aaaaaaa)" 2 "no blind post"
+assert_eq "$(cat "$REL_LOG")" "" "all refused waits retain claim"
+[[ ! -f "$WAIT_DB/posts" ]] && ok "no posts" || bad "unexpected post"
+assert_eq "$(decline stack 42 pool-3 --reason retry --wait-head=aaaaaaa)" 0 "stack wait"
+rows() { cat "$WAIT_DB"/*.row 2>/dev/null || true; }
+assert_contains "$(rows)" "$SHA" "full head"
+assert_contains "$(rows)" 'stack:engine:42:77' "claim base"
+assert_eq "$(decline stack 42 pool-3 --reason again --wait-head aaaaaaa)" 0 "repeat succeeds"
+assert_eq "$(cat "$WAIT_DB/posts" 2>/dev/null || true)" post "one post per condition"
+assert_eq "$(decline task 42 pool-3 --reason run --wait-run=9)" 0 "queued run"
+assert_contains "$(rows)" '[wait-run 9]' "run recorded"
+reset_state
+export FLEET_ROLE=merger
+MERGEABLE=false decline merge 77 pool-3 --reason temporary >/dev/null
+assert_contains "$(cat "$GH_LOG")" "temporary" "conflicting stays plain"
+rm -f "$WAIT_DB"/*.row "$WAIT_DB/posts"
+writers=()
+for host in 1 2; do
+    RACE=$host FLEET_STATE_DIR="$TMPROOT/host$host" cmd_decline merge 77 pool-3 --reason ready &
+    writers+=("$!")
+done
+for pid in "${writers[@]}"; do
+    if wait "$pid"; then ok "writer confirmed"; else bad "writer failed"; fi
+done
+assert_eq "$(grep -c post "$WAIT_DB/posts" || true)" 2 "both writers posted"
+assert_eq "$(rows | grep -c wait-head || true)" 1 "oldest record survives"
+for host in 1 2; do
+    [[ -f "$TMPROOT/host$host/wait-receipts/merge-engine-77-mac-pool-3.json" ]] \
+        && ok "receipt on host $host" || bad "missing receipt on host $host"
+done
+export SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+assert_eq "$(decline merge 77 pool-3 --reason ready)" 0 "new head"
+assert_contains "$(rows)" "$SHA" "new condition posted"
+
+fi
 summarize "fleet-claim decline tests"

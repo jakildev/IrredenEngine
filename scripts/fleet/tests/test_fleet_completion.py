@@ -262,6 +262,20 @@ class Cli(unittest.TestCase):
             out = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
             return out.rstrip("\r\n").split("\t")
 
+    def test_wait_receipt_without_own_comment(self):
+        with tempfile.TemporaryDirectory() as state:
+            for kind in ("task", "merge"):
+                line = f"{kind}:engine:42"
+                args = {"target": line, "state-dir": state, "kind": kind}
+                for agent, when, expected in ((HOST_AGENT, DISPATCHED-1, False),
+                                              ("mac-pool-2", DISPATCHED, False),
+                                              (HOST_AGENT, DISPATCHED, True)):
+                    path = fc.fleet_decline.receipt_path(state, line, agent)
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_text(json.dumps(dict(target=line, agent=agent, time=when)))
+                    verdict = self._run({"labels": []}, [], **args)[0]
+                    self.assertEqual(verdict == "declined", expected, (kind, agent, when))
+
     def test_line_carries_verdict_updated_at_and_detail(self):
         issue = {"labels": [{"name": LABEL}], "updated_at": "2026-09-06T18:30:00Z"}
         self.assertEqual(

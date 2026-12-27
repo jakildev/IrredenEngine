@@ -236,6 +236,32 @@ class FleetSurveyFixture(unittest.TestCase):
                                Path(self.tmp.name) / "usage", self.log,
                                alerts_dir=self.alerts, now=NOW)
 
+    def test_overdue_waits(self):
+        path = self.state_dir / "waits.json"
+        self.addCleanup(path.unlink)
+        directory = self.state_dir / "issues" / "engine"
+        directory.mkdir(parents=True, exist_ok=True)
+        for number, ages in ((5, [5]), (7, [5, 7])):
+            body = ("declined: worker/opus @linux-pool-8 [wait-run 123] hosted CI\n"
+                    + "fleet-wait " + json.dumps([f"task:engine:{number}", []]))
+            detail = dict(labels=[], comments=[
+                dict(author={"login": "jakildev"}, body=body, id=str(age),
+                     createdAt=datetime.fromtimestamp(NOW.timestamp() - age * 3600,
+                                                      timezone.utc).isoformat())
+                for age in ages])
+            _scout.fleet_trust.mark_screened(detail)
+            (directory / f"{number}.json").write_text(json.dumps(detail))
+        state = {"repos": {"engine": {"tasks": {"open": [task(5), task(7)]}}}}
+        with mock.patch.object(_scout, "ISSUES_DIR", directory.parent), \
+                mock.patch.object(_scout, "conditional_get",
+                                  return_value=(False, '{"status":"queued"}')) as get:
+            waits = _scout.decline_waits(state, NOW.timestamp())
+            self.assertEqual(get.call_count, 1)
+        path.write_text(json.dumps([wait for wait in waits if wait["held"]]))
+        report = self.run_survey()
+        self.assertEqual([w["target"] for w in report["overdue_waits"]], ["task:engine:7"])
+        self.assertIn("task:engine:7 worker waiting 7.0h on run 123", _mod.render(report))
+
     def write_clone_alert(self, name="IrredenEngine"):
         root = Path(self.tmp.name) / name
         (self.alerts / f"clone-freshness-{name}").write_text(

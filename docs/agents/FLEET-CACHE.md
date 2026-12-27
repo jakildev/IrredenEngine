@@ -12,7 +12,7 @@ of running its own `gh` / `git` list queries.
 | `projections/<role>.json` | scout | the named role | pre-filtered per-role slice, ~5 KB; prefer it over `state.json` |
 | `prs/<repo>/<N>.json` | scout | `fleet-pr view`; `fleet-pr comments` on `gh` failure | full PR detail, with what an outside account wrote withheld ([`fleet-tooling-contracts.md` § Text from outside accounts](../design/fleet-tooling-contracts.md#text-from-outside-accounts)); refreshed when the list's `updatedAt` advances or the file predates the screen |
 | `diffs/<repo>/<N>-<sha>.diff` | scout | `fleet-pr diff` | raw diff keyed by head SHA; old SHAs GC'd |
-| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | full issue detail for needs-plan / approved / untriaged issues, screened the same way; resilience only |
+| `issues/<repo>/<N>.json` | scout | `fleet-issue view` on `gh` failure | screened threads for open tasks, plan review, needs-plan, approved, epic and untriaged issues, including shared decline waits |
 | `repos.json` | `fleet-up` | reviewer / merger | `{"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}` |
 | `triggers/<role>` | scout | `fleet-babysit` | touched when the role's projection changed |
 | `seen-hashes/<role>` | scout | scout, `fleet-debug triggers` | last-projection fingerprint: a bare 16-hex hash, or `{"fmt":2,"kinds":{…}}` for `PER_KIND_TRIGGER_ROLES` (`worker`); an unparseable file reads as all-new and fires once |

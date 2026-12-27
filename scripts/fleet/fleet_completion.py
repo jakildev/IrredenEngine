@@ -3,13 +3,11 @@
 Every live dispatch of a target-bound role is launched after ONE pre-claimed
 item (fleet-dispatcher assign_for_pane). When the pane returns to its shell
 the dispatcher asks: did the iteration discharge that item? The answer is
-read off the target's own state — its labels and comments on GitHub — never
-off the pane's behavior (wall-clock, a marker file), because those cannot
-tell "worked it" from "read the body and walked away":
+read from GitHub and the receipt for any shared wait this pane confirmed.
 
-  declined   the iteration posted a `declined:` comment from THIS host+agent
-             after it was dispatched (``fleet-claim decline`` writes it) — an
-             honest exit; the dispatcher remembers the item off this verdict
+  declined   a `declined:` comment or confirmed wait receipt from this
+             host and agent since dispatch. Shared waits track their own
+             conditions independently of the dispatcher's local decline TTL.
   abandoned  the lane's claim label for this host+agent still stands, and the
              iteration left no record of why. When the caller supplies the
              repo's open PRs (the kinds whose label legitimately rides a PR's
@@ -52,6 +50,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fleet_decline  # noqa: E402
 import fleet_trust  # noqa: E402
 from fleet_branch_match import issue_pr_state  # noqa: E402
 from fleet_poll_topology import parse_generated_at  # noqa: E402
@@ -276,6 +275,15 @@ def label_names(labels):
             for lbl in labels or []]
 
 
+def wait_receipt(state, target, agent, since):
+    try:
+        receipt = json.loads(fleet_decline.receipt_path(state, target, agent).read_text())
+        return (receipt["target"] == target and receipt["agent"] == agent
+                and receipt["time"] >= since)
+    except (OSError, KeyError, ValueError, TypeError):
+        return False
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="fleet_completion.py")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -297,6 +305,8 @@ def main(argv):
                         "for the kinds whose label rides a PR")
     a.add_argument("--pending-review-json", default=None,
                    help="`fleet_review_transaction.py pending` output for a `review` target")
+    a.add_argument("--target")
+    a.add_argument("--state-dir")
     a.add_argument("--number", default=None)
     a.add_argument("--repo", default="engine")
     a.add_argument("--kind", default=None,
@@ -314,7 +324,9 @@ def main(argv):
         home = issue.get("repository_url")
     else:
         labels, updated = issue, ""
-    if args.kind == "merge":
+    if args.target and wait_receipt(args.state_dir, args.target, args.host_agent, args.since):
+        verdict, detail = VERDICT_DECLINED, "wait receipt"
+    elif args.kind == "merge":
         pull = _load(args.pr_json) or {}
         verdict, detail = assess_merge(
             label_names(labels), _load(args.comments_json) or [],
