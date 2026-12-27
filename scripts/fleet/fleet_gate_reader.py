@@ -272,6 +272,7 @@ class GateReader:
         self.workflow_texts = {}
         self.deferred = None
         self.head_runs = {}
+        self.pull_files = {}
         self.master = {}
         self.master_listings = {}
         self.master_by_sha = {}
@@ -288,7 +289,6 @@ class GateReader:
         self.started = {}
         self.unread_starts = set()
         self.not_started = {}
-        self.pull_files = {}
 
     def load(self):
         if self.gates is not None:

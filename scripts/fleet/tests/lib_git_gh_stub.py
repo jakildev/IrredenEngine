@@ -290,11 +290,12 @@ JQ = {
     '.[] | select(any(.labels[]; .name == "fleet:approved")) | .number': approved_numbers,
     '.[] | select(has("pull_request") | not) | .number':
         lambda rows: [row["number"] for row in rows if "pull_request" not in row],
+    ".[].filename": lambda rows: [row["filename"] for row in rows],
+    '.[] | select(.event == "base_ref_changed" or .label.name == "fleet:checks-red" '
+    'or .label.name == "fleet:approved") | {event, created_at, label}': routing_events,
     ".[] | [.filename, .previous_filename] | tojson":
         lambda rows: [json.dumps([row["filename"], row.get("previous_filename")])
                       for row in rows],
-    '.[] | select(.event == "base_ref_changed" or .label.name == "fleet:checks-red" '
-    'or .label.name == "fleet:approved") | {event, created_at, label}': routing_events,
 }
 
 

@@ -16,8 +16,7 @@
 # of every workflow it owes (fleet_owed_workflows: the long workflows skip a
 # stacked pull request, so a head pushed while stacked may never have been
 # built, whatever its checks say), a changed-file set in an
-# ENABLED class (fleet_merge_class.classify_paths + grant; a set that touches
-# an objective file is the owner's under every class list), a lane account's
+# ENABLED class (fleet_merge_class.classify_paths + grant), a lane account's
 # review on the current head (or a completed auto-rereview run that kept
 # fleet:approved across a mechanical push), no open red-master tracker the PR
 # does not close, the hold window since the approval label, and a green fast-tier

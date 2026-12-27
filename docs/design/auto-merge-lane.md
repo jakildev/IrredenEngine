@@ -58,6 +58,12 @@ rename. GitHub lists a rename once, at its new path, so the lane also reads
 file count or the ledger. No conf class admits these files. The rule names no
 repository.
 
+`fleet-decisions` applies the same rule. Once the account, label, draft and
+base predicates admit a pull request, it reads the changed files, once per run,
+and lists one that touches an objective file with the merges ready for the
+owner, ahead of any red-master pause. A file list that is unreadable, or
+shorter than GitHub's count, never reads as the lane's.
+
 ## Gates (all live, all required, read immediately before the merge)
 
 1. Open, not a draft, base exactly `master` (stacked children wait for the
@@ -433,13 +439,11 @@ rolls the merges up by largest area, names the ones flagged `fleet-control`
 or `instructions`, and gives each merge's file count and areas.
 
 Where the lane serves a repo, `fleet-decisions` also reads each approved PR
-against the lane's account, label, objective-file and red-master predicates:
-one the lane takes is listed under `## Merge queue: auto-merging` and leaves
-the count of decisions waiting; one it leaves alone stays in the queue with the
-reason (another account, a fork, smoke owed under `wait`, an objective file, an
-open red-master tracker the PR does not close). The changed files are read once
-per run, only for a PR the predicates before them admit; a list that is
-unreadable or shorter than GitHub's count is never the lane's. It reads the complete ledger independently of the
+against the lane's account, label and red-master predicates: one the lane
+takes is listed under `## Merge queue: auto-merging` and leaves the count of
+decisions waiting; one it leaves alone stays in the queue with the reason
+(another account, a fork, smoke owed under `wait`, an open red-master tracker
+the PR does not close). It reads the complete ledger independently of the
 digest cursor. When the newest current-head lane event, ignoring transient
 failures, is a `merge-failed` refusal, the PR instead returns to the owner's
 ready count with GitHub's text; a later `merge-pending` makes it the lane's
