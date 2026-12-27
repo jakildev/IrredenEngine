@@ -76,6 +76,7 @@ jobs:
               - '.github/workflows/pr-closes-lint.yml'
               - '.github/workflows/comment-refs.yml'
               - '.github/workflows/cpp-portability.yml'
+              - '.github/workflows/dependency-pins.yml'
               - 'docs/design/cpp-feature-matrix.md'
               - 'cmake/run_clang_format_changed.cmake'
               - 'cmake/run_clang_format_changed_standalone.cmake'

@@ -23,6 +23,13 @@ name: All Checks
 # GitHub does not start workflows from check events its own Actions token
 # created; a `workflow_run` workflow runs the default branch's copy of this file.
 #
+# The label workflow starts on every label change and skips its only job unless
+# the label is `human:baseline-raise`. Such a skipped run changed no check, so
+# it starts no aggregate. The concurrency group belongs to the job, not to the
+# workflow, because a workflow-level group is joined before the job's condition
+# is read: the run that then does nothing would cancel the one waiting for the
+# same head.
+#
 # SECURITY: this job holds a status-write token even for a pull request from a
 # fork. It checks out the default branch only and never fetches, checks out or
 # runs pull request code; the head commit is an API argument, nothing more.
@@ -79,13 +86,15 @@ permissions:
   pull-requests: read
   statuses: write
 
-concurrency:
-  group: all-checks-${{ github.event.workflow_run.head_sha || inputs.sha }}
-  cancel-in-progress: true
-
 jobs:
   aggregate:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request'
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'skipped'
+      || github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.name != 'Baseline Edits Label Trigger'
+    concurrency:
+      group: all-checks-${{ github.event.workflow_run.head_sha || inputs.sha }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -117,6 +117,7 @@ OUT_OF_TREE_SUBJECTS=(
     '.github/workflows/pr-closes-lint.yml'
     '.github/workflows/comment-refs.yml'
     '.github/workflows/cpp-portability.yml'
+    '.github/workflows/dependency-pins.yml'
     'docs/design/cpp-feature-matrix.md'
     'ruff.toml'
     '.clang-format'

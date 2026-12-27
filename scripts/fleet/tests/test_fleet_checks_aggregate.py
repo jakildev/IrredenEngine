@@ -1091,7 +1091,7 @@ class AlwaysRun(unittest.TestCase):
                      "no-plan-files.yml", "pr-closes-lint.yml", "whitespace.yml"):
             self.assertIn(f".github/workflows/{path}", always)
         for path in ("engine-tests.yml", "perf-gate.yml", "python-lint.yml",
-                     "auto-rereview.yml", "all-checks.yml"):
+                     "auto-rereview.yml", "all-checks.yml", "dependency-pins.yml"):
             self.assertNotIn(f".github/workflows/{path}", always)
         self.assertEqual(always[".github/workflows/fleet-tests.yml"], "Fleet Tests")
 
@@ -1223,7 +1223,9 @@ class WorkflowShape(unittest.TestCase):
             self.assertNotIn(forbidden, self.text)
 
     def test_concurrency_is_keyed_by_the_head_commit(self):
-        block = top_level_block(self.text, "concurrency")
+        self.assertNotRegex(self.text, r"(?m)^concurrency:")
+        block = [line.strip() for line in re.search(
+            r"(?m)^    concurrency:\n((?:      .+\n)+)", self.text).group(1).splitlines()]
         group = next(line for line in block if line.startswith("group:"))
         self.assertIn("github.event.workflow_run.head_sha", group)
         self.assertIn("inputs.sha", group)
@@ -1243,6 +1245,56 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("fleet-tests", taken)
         self.assertIn("closes-lint", taken)
         self.assertNotIn(agg.CONTEXT, taken)
+
+
+# The five contexts branch protection requires, each by its job's name, and the
+# files another repository's workflow calls by path.
+REQUIRED_JOBS = {
+    "comment-refs.yml": "comment-refs",
+    "instruction-size.yml": "instruction-size",
+    "no-plan-files.yml": "no-plan-files",
+    "pr-closes-lint.yml": "closes-lint",
+    "whitespace.yml": "whitespace",
+}
+CALLABLE = ("auto-rereview.yml", "comment-refs.yml", "instruction-size.yml", "pr-closes-lint.yml")
+
+
+def fixed_name_errors(texts):
+    """What `{file name: text}` lost of the names outside readers depend on."""
+    errors = []
+    for file, job in REQUIRED_JOBS.items():
+        jobs = texts.get(file, "").split("\njobs:\n", 1)[-1]
+        block = re.search(rf"(?m)^  {re.escape(job)}:\n((?:    .*\n|\n)*)", jobs)
+        if not block or re.search(r"(?m)^    name:", block.group(1)):
+            errors.append(f"{file} has no job reported as {job}")
+    errors += [f"{file} cannot be called" for file in CALLABLE
+               if "workflow_call" not in agg.workflow_triggers(texts.get(file, ""))]
+    return errors
+
+
+class FixedNames(unittest.TestCase):
+    def setUp(self):
+        self.texts = {path.name: path.read_text(encoding="utf-8")
+                      for path in agg.workflow_files(REPO_ROOT)}
+
+    def test_required_jobs_and_callable_files_keep_their_names(self):
+        self.assertEqual(fixed_name_errors(self.texts), [])
+
+    def test_a_renamed_or_relabelled_job_is_reported(self):
+        for file, job in REQUIRED_JOBS.items():
+            for new in (f"  {job}-check:\n", f"  {job}:\n    name: Check\n"):
+                with self.subTest(file=file, new=new):
+                    text = self.texts[file].replace(f"\n  {job}:\n", f"\n{new}")
+                    self.assertNotEqual(text, self.texts[file])
+                    self.assertEqual(fixed_name_errors({**self.texts, file: text}),
+                                     [f"{file} has no job reported as {job}"])
+
+    def test_a_file_that_cannot_be_called_is_reported(self):
+        for file in CALLABLE:
+            with self.subTest(file=file):
+                text = self.texts[file].replace("workflow_call:", "workflow_dispatch:")
+                self.assertEqual(fixed_name_errors({**self.texts, file: text}),
+                                 [f"{file} cannot be called"])
 
 
 if __name__ == "__main__":

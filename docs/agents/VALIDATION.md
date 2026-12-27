@@ -36,7 +36,7 @@ For fleet tests, [allow for the slot wait and retry on exit 75](FLEET-RUNTIME.md
 | Tick singletons | no prefab system `tick`/`endTick` gains a singleton-accessor call | `python3 scripts/fleet/lint_tick_singletons.py`; suite `--only tick_singletons` | header-checks.yml on PRs |
 | Ratchet baselines | ordinary PRs do not edit debt; stale entries pass; regressions fail; the master-side step alone lowers registered files | `python3 scripts/check_ratchet_baseline_edits.py --base <ref>`; each ratchet flat | `baseline-edits` status plus ratchet-tree.yml |
 | macOS Dock smoke | unattended launches never become Dock apps | `python3 scripts/macos_dock_smoke.py`; needs a macOS GUI session | host-only |
-| Dependency pins | FetchContent pins are immutable and match their dependency pages | `python3 scripts/lint_dependency_pins.py` | dependency-pins.yml, unfiltered |
+| Dependency pins | FetchContent pins are immutable and match their dependency pages | `python3 scripts/lint_dependency_pins.py` | dependency-pins.yml, on any CMake file or dependency page |
 | Rules sweep | a `.claude/rules/` detector over the tree without the `creations/` walker trap | `fleet-rules-sweep --pattern '<regex>' [--glob '<glob>'] [<scope>]` | rules-sweep.yml |
 
 ## Area pages
