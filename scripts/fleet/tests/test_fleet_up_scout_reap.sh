@@ -10,7 +10,7 @@
 # Windows that bash's kill (MSYS pids) cannot see. A reap that knows only
 # `kill -0` leaves every previous scout polling, one more per launch.
 #
-# All but T17 are hermetic: `powershell` and `sleep` are PATH stubs. T17 runs on
+# All but T19 are hermetic: `powershell` and `sleep` are PATH stubs. T19 runs on
 # native Windows only and stops a decoy this suite starts, through the real
 # PowerShell; the stop matches on the decoy's temp path, never the live scout.
 
@@ -276,7 +276,52 @@ for ours in "$ONE_SPACE" "$TWO_SPACES"; do
     assert_contains "$out" "reap-rc=0" "T16 leaves none of '$ours'"
 done
 
-echo "T17: a real decoy daemon on native Windows"
+echo "T17: a scout started by a relative path is spared, and holds up the launch"
+printf '9\n' > "$LAUNCH_PID_FILE"
+table "11 $PY scripts/fleet/fleet-state-scout" "22 $LAUNCH_ROW"
+mkdir -p "$TMPROOT/checkout-a/scripts/fleet"
+ln -s "$STUB_BIN/fleet-state-scout" "$TMPROOT/checkout-a/scripts/fleet/fleet-state-scout" 2>/dev/null \
+    || cp "$STUB_BIN/fleet-state-scout" "$TMPROOT/checkout-a/scripts/fleet/fleet-state-scout"
+out=$(cd "$TMPROOT/checkout-a" && launch)
+assert_eq "$(grep '^killed ' "$PS_LOG")" "killed 22" "T17 stops only the scout whose path is absolute"
+assert_absent "$out" "launched fleet-state-scout" "T17 starts no scout beside one it cannot place"
+assert_contains "$out" "started by a relative path (windows pid 11)" "T17 says which one"
+assert_eq "$(cat "$LAUNCH_PID_FILE")" "11" "T17 the file names the scout left running"
+printf '33\n' > "$LAUNCH_PID_FILE"
+table "11 $PY fleet-state-scout" "33 $PY C:/other/scripts/fleet/fleet-state-scout"
+out=$(launch)
+assert_eq "$(stops)" "0" "T17 a bare script name is a relative path too"
+assert_eq "$(cat "$LAUNCH_PID_FILE")" "33" "T17 a file naming another live scout is kept"
+table "33 $PY C:/other/scripts/fleet/fleet-state-scout"
+out=$(launch)
+assert_contains "$out" "launched fleet-state-scout" "T17 launches once it is gone"
+
+echo "T18: a pid file is dropped only while it records the pid that was checked"
+drop() {
+    "$BASH" -c 'source "$1"; _fleet_drop_pid_file "$2" "$3"; echo "rc=$?"' _ \
+        "$COMMON_SH" "$PID_FILE" "$1"
+}
+printf '22\n' > "$PID_FILE"
+assert_eq "$(drop 11)" "rc=1" "T18 refuses a file that records another pid"
+assert_eq "$(cat "$PID_FILE")" "22" "T18 leaves that file as it was"
+assert_eq "$(drop 22)" "rc=0" "T18 drops the file that records the pid"
+assert_eq "$(ls "$TMPROOT" | grep -c '^scout\.pid')" "0" "T18 leaves nothing behind"
+printf '11\n' > "$PID_FILE"
+table "22 $PY $OURS"
+out=$(PS_PUBLISH="22 $PID_FILE" PS_IMMORTAL=22 FLEET_SCOUT_STOP_POLLS=0 reap msys)
+assert_contains "$out" "pid-file=22" "T18 a survivor that publishes its own pid keeps its file"
+
+printf '11\n' > "$PID_FILE"
+: > "$PS_TABLE"
+mkdir -p "$TMPROOT/held-bin"
+printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/held-bin/mv"
+chmod +x "$TMPROOT/held-bin/mv"
+out=$(STUB_BIN="$TMPROOT/held-bin:$STUB_BIN" FLEET_SCOUT_STOP_POLLS=2 reap msys)
+assert_contains "$out" "is still being written" "T18 a file a writer holds open is not taken"
+assert_contains "$out" "reap-rc=1" "T18 and that holds up the launch"
+assert_contains "$out" "pid-file=11" "T18 and the file stays"
+
+echo "T19: a real decoy daemon on native Windows"
 case "$OSTYPE" in
     msys*|cygwin*)
         MINE='a  clone' THEIRS='a clone'
@@ -310,23 +355,23 @@ DECOY
         }
         "$BASH" -c 'source "$1"; _fleet_stop_windows_process "$2" 1' _ \
             "$COMMON_SH" "$(cat "$TMPROOT/$MINE/pid")"
-        beating "$MINE" && ok "T17 a pid with another creation time is not killed" \
-            || bad "T17 a pid with another creation time is not killed"
+        beating "$MINE" && ok "T19 a pid with another creation time is not killed" \
+            || bad "T19 a pid with another creation time is not killed"
         cp "$TMPROOT/$THEIRS/pid" "$PID_FILE"
-        beating "$MINE" && ok "T17 the decoy runs" || bad "T17 the decoy runs"
+        beating "$MINE" && ok "T19 the decoy runs" || bad "T19 the decoy runs"
         out=$(real_stop "$MINE")
-        assert_contains "$out" "(windows pid $(cat "$TMPROOT/$MINE/pid"))" "T17 names the decoy's own pid"
-        beating "$MINE" && bad "T17 the decoy is gone" || ok "T17 the decoy is gone"
-        beating "$THEIRS" && ok "T17 another checkout's decoy still runs" \
-            || bad "T17 another checkout's decoy still runs"
-        [[ -f "$PID_FILE" ]] && ok "T17 the file naming that live decoy is kept" \
-            || bad "T17 the file naming that live decoy is kept"
+        assert_contains "$out" "(windows pid $(cat "$TMPROOT/$MINE/pid"))" "T19 names the decoy's own pid"
+        beating "$MINE" && bad "T19 the decoy is gone" || ok "T19 the decoy is gone"
+        beating "$THEIRS" && ok "T19 another checkout's decoy still runs" \
+            || bad "T19 another checkout's decoy still runs"
+        [[ -f "$PID_FILE" ]] && ok "T19 the file naming that live decoy is kept" \
+            || bad "T19 the file naming that live decoy is kept"
         real_stop "$THEIRS" >/dev/null
-        [[ -f "$PID_FILE" ]] && bad "T17 the file goes once that decoy is gone" \
-            || ok "T17 the file goes once that decoy is gone"
+        [[ -f "$PID_FILE" ]] && bad "T19 the file goes once that decoy is gone" \
+            || ok "T19 the file goes once that decoy is gone"
         wait
         ;;
-    *) echo "  SKIP: T17 needs native Windows" ;;
+    *) echo "  SKIP: T19 needs native Windows" ;;
 esac
 
 summarize "fleet-up scout reap"

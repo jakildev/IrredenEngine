@@ -104,6 +104,12 @@ for row in "python3 /other/fleet-state-scout" "$ROW --print-surface" "python3 /t
     assert_contains "$out" "windows pid 54792 is alive" "W6 says why for '${row##*/}'"
 done
 
+printf '11\n' > "$PID_FILE"
+printf '22 python3 /other/fleet-state-scout\n' > "$PS_TABLE"
+out=$(PS_PUBLISH="22 $PID_FILE" down msys)
+assert_eq "$(stops)" "0" "W6 leaves a scout that starts during the look running"
+assert_contains "$out" "pid-file=22" "W6 keeps the file that scout writes during the look"
+
 echo "W7: the pid file stays when the process table cannot be read"
 printf '54792\n' > "$PID_FILE"
 printf '54792 %s\n' "$ROW" > "$PS_TABLE"
@@ -119,6 +125,19 @@ out=$(PS_RECYCLE="54792 python3 /tools/server.py" down msys --force)
 assert_contains "$out" "stopping fleet-state-scout (windows pid 54792)" "W8 chose the scout"
 assert_eq "$(stops)" "0" "W8 spares the process that took its pid"
 assert_contains "$out" "pid-file=54792" "W8 keeps the file while that process is alive"
+
+echo "W9: a scout started by a relative path is watched, not stopped"
+printf '1\n' > "$PID_FILE"
+printf '54792 python3 scripts/fleet/fleet-state-scout\n' > "$PS_TABLE"
+out=$(down msys)
+assert_eq "$(stops)" "0" "W9 leaves it running"
+assert_contains "$out" "started by a relative path (windows pid 54792)" "W9 says so"
+assert_contains "$out" "pid-file=54792" "W9 the file names it"
+assert_contains "$out" "rc=0" "W9 the rest of the shutdown still runs"
+printf '54792\n' > "$PID_FILE"
+out=$(PS_EXITS="54792 3" down msys)
+assert_absent "$out" "started by a relative path" "W9 waits for it to read the sentinel"
+assert_contains "$out" "pid-file=removed" "W9 drops the file once it has exited"
 
 # start_scout <shell body> — a process outside this shell's job table, so a
 # dead one is reaped at once and never reads as alive. Sets SCOUT_PID once the

@@ -898,22 +898,46 @@ _fleet_stop_windows_process() {
         >/dev/null 2>&1
 }
 
+# _fleet_drop_pid_file <pid-file> <pid> — remove the file if it still records
+# <pid>; fail, leaving the file in place, when it records anything else. The
+# rename takes the file before its content is read, so a scout that publishes
+# its own pid meanwhile writes a new file, which is never touched. Windows
+# refuses the rename while a writer has the file open; that is a failure too.
+_fleet_drop_pid_file() {
+    local pid_file="$1" pid="$2" taken="$1.drop.$$" recorded
+    [[ -e "$pid_file" ]] || return 0
+    mv -f "$pid_file" "$taken" 2>/dev/null || return 1
+    recorded=$(cat "$taken" 2>/dev/null || true)
+    if [[ "${recorded//[[:space:]]/}" == "$pid" ]]; then
+        rm -f "$taken"
+        return 0
+    fi
+    # `ln` refuses to replace a file published since the rename.
+    ln "$taken" "$pid_file" 2>/dev/null || [[ -e "$pid_file" ]] || mv -f "$taken" "$pid_file"
+    rm -f "$taken"
+    return 1
+}
+
 # fleet_stop_windows_scouts <caller> <pid-file> <script> [<grace-polls>]
 # Stop every scout daemon running <script>, and drop the pid file only once none
 # is left and the pid it records is dead. The pid file never selects a process
 # to stop: Windows recycles pids fast, and the file is shared by every checkout
 # under this home, so it can name a stranger or another checkout's live scout.
+# A scout started by a relative path is not stopped either: the path is relative
+# to that process's directory, which its command line does not give.
 # The first <grace-polls> polls (a second apart, default 0) only watch, for a
 # caller that has already asked the scout to exit; the next
 # FLEET_SCOUT_STOP_POLLS (default 10) stop what remains. Every poll reads the
 # table again because a self-reload replaces the process under a new pid.
-# Returns 1 with the pid file naming a survivor when a scout outlives the
-# polls, and with the file untouched when the process table cannot be read.
+# Returns 1 when a scout of this checkout may still be running: with the pid
+# file naming a survivor when one outlives the polls, with the file naming a
+# live process when a relative path hides whose scout is left, and with the file
+# untouched when the process table cannot be read.
 fleet_stop_windows_scouts() {
     local caller="$1" pid_file="$2" script="$3" grace="${4:-0}"
     local limit=$((grace + ${FLEET_SCOUT_STOP_POLLS:-10})) poll=0 announced=" "
-    local want processes pid born cmdline found file_pid file_pid_alive i
-    local -a pids births
+    local want processes pid born cmdline found file_pid file_pid_alive survivor i
+    local -a pids births unplaced
     want=$(_fleet_path_identity "$script")
     while :; do
         # Read before the table: a pid written after it would look dead.
@@ -925,27 +949,33 @@ fleet_stop_windows_scouts() {
         fi
         pids=()
         births=()
+        unplaced=()
         file_pid_alive=0
         while read -r pid born cmdline; do
             [[ "$pid" =~ ^[0-9]+$ && "$born" =~ ^[0-9]+$ ]] || continue
             [[ "$pid" != "$file_pid" ]] || file_pid_alive=1
             [[ -n "$cmdline" ]] || continue  # a fork per process is slow on MSYS
             found=$(fleet_scout_daemon_script "$cmdline") || continue
+            if [[ "$found" != /* && "$found" != [A-Za-z]:/* ]]; then
+                unplaced+=("$pid")
+                continue
+            fi
             [[ "$(_fleet_path_identity "$found")" == "$want" ]] || continue
             pids+=("$pid")
             births+=("$born")
         done <<<"$processes"
-        if (( ${#pids[@]} == 0 )); then
+        if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )); then
             if (( file_pid_alive )); then
                 echo "$caller: left $pid_file; windows pid $file_pid is alive and is not this checkout's fleet-state-scout"
-            else
-                rm -f "$pid_file"
+                return 0
             fi
-            return 0
+            # A pid published since the read may be a scout the table missed.
+            ! _fleet_drop_pid_file "$pid_file" "$file_pid" || return 0
         fi
         (( poll < limit )) || break
         if (( poll >= grace )); then
-            for i in "${!pids[@]}"; do
+            (( ${#pids[@]} > 0 || ${#unplaced[@]} == 0 )) || break
+            for (( i = 0; i < ${#pids[@]}; i++ )); do
                 pid=${pids[i]}
                 if [[ "$announced" != *" $pid "* ]]; then
                     echo "$caller: stopping fleet-state-scout (windows pid $pid)"
@@ -957,7 +987,22 @@ fleet_stop_windows_scouts() {
         poll=$((poll + 1))
         sleep 1
     done
-    [[ " ${pids[*]} " == *" $file_pid "* ]] || printf '%s\n' "${pids[0]}" > "$pid_file"
-    echo "$caller: fleet-state-scout still running (windows pid ${pids[*]}); $pid_file names it" >&2
+    survivor=""
+    if (( ${#pids[@]} > 0 )); then
+        echo "$caller: fleet-state-scout still running (windows pid ${pids[*]})" >&2
+        [[ " ${pids[*]} " == *" $file_pid "* ]] || survivor=${pids[0]}
+    fi
+    if (( ${#unplaced[@]} > 0 )); then
+        echo "$caller: left a fleet-state-scout started by a relative path (windows pid ${unplaced[*]}); its checkout is unknown, so stop it by hand if it is this one's" >&2
+        (( ${#pids[@]} > 0 || file_pid_alive )) || survivor=${unplaced[0]}
+    fi
+    if (( ${#pids[@]} == 0 && ${#unplaced[@]} == 0 )); then
+        echo "$caller: $pid_file is still being written; a fleet-state-scout may be starting" >&2
+    fi
+    # noclobber: a pid published since the last read stays.
+    if [[ -n "$survivor" ]] && _fleet_drop_pid_file "$pid_file" "$file_pid"; then
+        ( set -C; printf '%s\n' "$survivor" > "$pid_file" ) 2>/dev/null || true
+    fi
+    echo "$caller: $pid_file names windows pid $(cat "$pid_file" 2>/dev/null || true)" >&2
     return 1
 }

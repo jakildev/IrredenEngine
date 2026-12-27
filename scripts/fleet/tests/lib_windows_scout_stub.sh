@@ -19,6 +19,8 @@
 #   PS_RECYCLE    `<pid> <command line>`: <pid> exits once a query has listed
 #                 it, and Windows gives its pid to a process with that command
 #                 line
+#   PS_PUBLISH    `<pid> <pid file>`: the scout <pid> writes its pid file while
+#                 a query is running, after the caller has read the file
 #
 # A row's creation time is derived from its command line, so a pid whose row
 # changed is another process. The query answers with CRLF rows, as PowerShell
@@ -53,6 +55,7 @@ case "$*" in
         ;;
     *Get-CimInstance*)
         [[ -z "${PS_BROKEN:-}" ]] || exit 1
+        [[ -z "${PS_PUBLISH:-}" ]] || printf '%s\n' "${PS_PUBLISH%% *}" > "${PS_PUBLISH#* }"
         if [[ -n "${PS_EXITS:-}" ]]; then
             queries=$(grep Get-CimInstance "$PS_LOG" | grep -vc 'Kill()')
             (( queries < ${PS_EXITS#* } )) || drop_row "${PS_EXITS% *}"
