@@ -21,6 +21,7 @@ void registerLuaBindings() {
 
         IRSpriteDemoCreation::registerLuaComponentPack(luaScript);
         IRScript::bindSpriteNamespace(luaScript);
+        luaScript.bindLuaHoverHelp();
     });
 }
 

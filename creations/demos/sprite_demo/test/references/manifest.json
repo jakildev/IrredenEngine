@@ -1,0 +1,28 @@
+{
+  "demo": "sprite_demo",
+  "target": "IRSpriteDemo",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": [
+    "layout_zoom1",
+    "layout_zoom2",
+    "default_view"
+  ],
+  "structural_only": [
+    "layout_zoom1",
+    "layout_zoom2",
+    "default_view"
+  ],
+  "structural": {
+    "layout_zoom1": [
+      {"metric": "clip", "roi": [1184, 632, 160, 128], "roi_at": [2560, 1440], "min_occupancy": 0.235, "max_edge_touch_frac": 0.0}
+    ],
+    "layout_zoom2": [
+      {"metric": "clip", "roi": [1120, 592, 256, 192], "roi_at": [2560, 1440], "min_occupancy": 0.102, "max_edge_touch_frac": 0.0}
+    ],
+    "default_view": [
+      {"metric": "clip", "roi": [1120, 592, 256, 192], "roi_at": [2560, 1440], "min_occupancy": 0.102, "max_edge_touch_frac": 0.0}
+    ]
+  },
+  "notes": "Two sprites animate, so every shot is gated structurally: each ROI is the screen box of the six sprites and the marker voxel, which must stay clear of its own border and too full for any one sprite to be missing. default_view is the plain-launch pose."
+}
