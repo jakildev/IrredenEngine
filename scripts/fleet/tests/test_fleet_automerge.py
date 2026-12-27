@@ -3172,7 +3172,7 @@ class SuiteCase(AutomergeCase):
 
     def assert_stale(self, err, merge_calls, reason):
         """The run merged nothing and counted no refusal by GitHub."""
-        self.assertIn(f"PR #10: refused after the trial: {reason}", err)
+        self.assertIn(f"PR #10: refused at the merge request: {reason}", err)
         self.assertEqual(len(self.gh_calls("pr merge")), merge_calls)
         self.assertEqual(self.gh_calls("api -X PUT"), [])
         for event in ("merge", "merge-pending", "merge-failed"):
@@ -3403,6 +3403,38 @@ class SupersededSuiteRun(SuiteCase):
                 self.passing(stack=True)
                 self.assert_stale(self.auto_with_change_at_the_stack_refusal(change), 1, reason)
 
+    def stop_after(self, last_read, call=1):
+        """A context in which the owner's stop appears right after call number
+        `call` of the lane's `last_read` returns."""
+        original, calls = getattr(lane, last_read), []
+
+        def read(*args, **kwargs):
+            answer = original(*args, **kwargs)
+            calls.append(args)
+            if len(calls) == call:
+                (self.home / ".fleet" / "automerge.off").touch()
+            return answer
+
+        return mock.patch.object(lane, last_read, read)
+
+    def test_a_kill_switch_set_during_the_last_reads_sends_no_request(self):
+        """The two calls are the assessments before the two merge requests."""
+        for call, merge_calls in ((1, 0), (2, 1)):
+            for read in ("open_master_red", "stale_trial_reason"):
+                with self.subTest(read=read, merge_calls=merge_calls):
+                    self.trial()
+                    self.passing(stack=True)
+                    # The first call of either read belongs to the trial's own assessment.
+                    with self.stop_after(read, call + 1):
+                        self.assert_stale(self.auto(), merge_calls, "kill switch set")
+                    (self.home / ".fleet" / "automerge.off").unlink()
+
+    def test_a_kill_switch_stops_a_stack_member_without_a_trial(self):
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_TRIAL=off\n")
+        self.passing(stack=True)
+        stop = (self.home / ".fleet" / "automerge.off").touch
+        self.assert_stale(self.auto_with_change_at_the_stack_refusal(stop), 1, "kill switch set")
+
     def advance_master(self):
         state = self.state()
         state["master_tip"] = NEW_TIP
@@ -3534,6 +3566,27 @@ class MergeThroughIncident(SuiteCase):
     def test_the_fix_with_a_red_trial_is_refused(self):
         self.incident(SUITE_A, pr=eligible_pr(10, HEAD_A, closes=[900]))
         self.refused(f"trial red: {SUITE_A}")
+
+    def test_another_workflows_incident_holds_the_suite_fix_as_well(self):
+        both = {"900": SUITE_INCIDENT, "905": BUILD_INCIDENT}
+        fix = eligible_pr(10, HEAD_A, closes=[900])
+        self.incident(pr=fix, bodies=both)
+        self.refused("PR #10: refused: master is red (#905): only a PR that closes it merges")
+        self.assertEqual(self.trials_taken(), [])
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_MASTER_RED=hold\n")
+        self.incident(pr=fix, bodies=both)
+        self.auto()
+        self.assertEqual(len(self.events("merge")), 1)
+
+    def test_another_workflows_fix_merges_through_the_suite_incident(self):
+        both = {"900": SUITE_INCIDENT, "905": BUILD_INCIDENT}
+        fix = eligible_pr(10, HEAD_A, closes=[905])
+        self.incident(SUITE_A, SUITE_B, pr=fix, bodies=both)
+        self.refused(f"trial red: {SUITE_B} (master's tip passes)")
+        self.incident(SUITE_A, pr=fix, bodies=both)
+        self.auto()
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["merged_through"], {"incidents": [900], "suites": [SUITE_A]})
 
     def test_an_incident_for_any_other_workflow_holds_every_pr(self):
         for name, bodies, extra in (

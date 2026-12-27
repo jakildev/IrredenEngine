@@ -636,8 +636,9 @@
 # FLEET_AUTOMERGE_TRIAL="on"
 # `through` (default): while every open fleet:master-red incident is for the
 # suite workflow, a PR still merges when its trial fails no suite that master's
-# tip passes. `hold`: only a PR that closes the incident merges. An incident
-# for any other workflow, or a lane with the trial off, always holds.
+# tip passes. An incident for any other workflow holds every PR but its own fix.
+# `hold`: only a PR that closes the incident merges. A lane with the trial off
+# merges nothing through an incident.
 # FLEET_AUTOMERGE_MASTER_RED="through"
 
 # --- Mixed Claude / Codex workers (opt in after host preflight) --------------

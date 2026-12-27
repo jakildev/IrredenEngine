@@ -132,10 +132,11 @@ narrower classes are the ways to keep one for a human click.
    Another account's review never counts, nor does a dismissed one.
 8. Master is green, or the PR closes the red: with an open `fleet:master-red`
    tracker in the repository, only a PR whose closing references name one of
-   the open trackers merges (`master_red_block_reason`). The tracker list is
+   the open trackers merges (`master_red_gate`). The tracker list is
    read once a run, and only when a PR has passed every gate above; an
-   unreadable list refuses. A tracker for the suite workflow holds less
-   (§ Merging through a suite incident).
+   unreadable list refuses. A tracker for the suite workflow holds less, and one
+   for another workflow holds the suite fix too (§ Merging through a suite
+   incident).
 9. The hold window: `fleet:approved`'s newest `labeled` event is at least
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
@@ -297,12 +298,13 @@ runs the fast tier from that synthetic merge tree under one 300-second budget,
 then re-reads master's tip and refuses a stale tree if it moved during the run.
 A head with a trial is assessed once more right before each merge request, a
 stack member's asynchronous one included, since a request pins the head and
-nothing else. That assessment reads the kill switch, every candidate gate, the
-failed suite run, the open suite incidents and, last, the tip. Any of them that
+nothing else. That assessment reads every candidate gate, the failed suite run,
+the open suite incidents and, last, the tip. Any of them that
 changed against the trial or cannot be read refuses the head for this run, with
 no `merge-failed` and no count toward the refusal hold, and the next assessment
-starts over. Once GitHub has accepted an asynchronous request, the lane cannot
-hold it back.
+starts over. The kill switch is read after all of it, before each request of any
+head, so a stop set during those reads still counts. Once GitHub has accepted an
+asynchronous request, the lane cannot hold it back.
 `FLEET_AUTOMERGE_TRIAL=on` is the default; `off` skips this gate. A repository
 without the fast-tier manifest keeps its existing merge behavior.
 
@@ -403,10 +405,15 @@ naming them; the collision search and the comment cover those suites alone.
 Condition 4 above then reads: passes each named suite, or the tip fails it too.
 A PR that closes the incident is judged as before, on a green trial.
 
-`FLEET_AUTOMERGE_MASTER_RED=through` is the default, and `hold` gives gate 8
-without the exception. The trial vouches for suites and nothing else, so an
-incident for any other workflow, or one whose workflow cannot be read, holds
-every merge but its fix under either value, as does a lane with the trial off.
+The trial vouches for suites and nothing else, so an incident for any other
+workflow, or one whose workflow cannot be read, holds every merge but its own
+fix: closing the suite incident beside it is not enough. That fix merges through
+an open suite incident like any other PR. Otherwise the two fixes would wait for
+each other, since its trial fails the suites `master` fails.
+
+`FLEET_AUTOMERGE_MASTER_RED=through` is the default. `hold` gives gate 8 without
+the exception: any PR that closes one of the open incidents passes it, and no
+other. With the trial off, no PR merges through an incident.
 
 The lane counts GitHub refusals per PR head in one record per PR at
 `$FLEET_STATE_DIR/automerge-latch/<owner_repo>.<pr>.json`. The third refusal
@@ -523,7 +530,7 @@ against the lane's account, label and red-master predicates: one the lane
 takes is listed under `## Merge queue: auto-merging` and leaves the count of
 decisions waiting; one it leaves alone stays in the queue with the reason
 (another account, a fork, smoke owed under `wait`, an open red-master tracker
-the PR neither closes nor may merge through). It reads the complete ledger independently of the
+that holds the PR). It reads the complete ledger independently of the
 digest cursor. When the newest current-head lane event, ignoring transient
 failures, is a `merge-failed` refusal, the PR instead returns to the owner's
 ready count with GitHub's text; a later `merge-pending` makes it the lane's

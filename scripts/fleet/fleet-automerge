@@ -1014,9 +1014,10 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
                       "run that kept the label")
     closes = mc.closing_numbers(view, slug)
     trackers = master_red()
-    through = (mc.incidents_merged_through(trackers, closes, enablement)
-               if slug == fleet_master_reading.ENGINE_REPO else ())
-    reason = None if through else mc.master_red_block_reason(trackers, closes)
+    if slug == fleet_master_reading.ENGINE_REPO:
+        through, reason = mc.master_red_gate(trackers, closes, enablement)
+    else:
+        through, reason = (), mc.master_red_block_reason(trackers, closes)
     if reason:
         return refuse(reason)
     if enablement.hold_secs > 0:
@@ -1684,8 +1685,6 @@ def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
     failure with the tip are updated to the ones open now."""
     if not assessment.trial:
         return None
-    if paths.kill_switch.exists():
-        return "kill switch set since the trial began"
     tip = assessment.trial["tip"]
     try:
         again = assess(slug, assessment.number, enablement, now, lambda: open_master_red(slug),
@@ -1714,12 +1713,15 @@ def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
 def merge_one(paths, slug, assessment, hold_secs, refusal):
     """This run's one merge attempt: "merged", "pending" (an asynchronous
     merge still in flight), "failed", or "stale" (`refusal()`, asked right
-    before each merge request, gave a reason, so nothing more was requested and
-    no refusal by GitHub is counted)."""
+    before each merge request, gave a reason, or the kill switch was set, so
+    nothing more was requested and no refusal by GitHub is counted)."""
     def refused():
         reason = refusal()
+        # Read last, so a stop set while `refusal` was reading is seen.
+        if paths.kill_switch.exists():
+            reason = "kill switch set since the assessment began"
         if reason:
-            log(f"PR #{assessment.number}: refused after the trial: {reason}")
+            log(f"PR #{assessment.number}: refused at the merge request: {reason}")
         return bool(reason)
 
     if refused():

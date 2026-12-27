@@ -364,29 +364,44 @@ class MergedThrough(unittest.TestCase):
 
     SUITES = mc.SUITE_WORKFLOW
 
-    def through(self, trackers, closes=(), **policy):
+    def gate(self, trackers, closes=(), **policy):
         fields = {"master_red_through": True, "trial_enabled": True, **policy}
-        return mc.incidents_merged_through(
+        return mc.master_red_gate(
             trackers, closes, mc.Enablement(frozenset({"all"}), 0, (), **fields))
 
-    def test_suite_incidents_alone_let_a_pr_through(self):
-        self.assertEqual(self.through({905: self.SUITES, 900: self.SUITES}), (900, 905))
-        self.assertEqual(self.through({}), ())
+    def held(self, *numbers):
+        return (), mc.master_red_block_reason(numbers, [])
 
-    def test_any_other_incident_holds(self):
+    def test_suite_incidents_alone_let_a_pr_through(self):
+        self.assertEqual(self.gate({905: self.SUITES, 900: self.SUITES}), ((900, 905), None))
+        self.assertEqual(self.gate({}), ((), None))
+
+    def test_any_other_incident_holds_every_pr_but_its_own_fix(self):
         for other in ("engine-tests.yml", None):
             with self.subTest(other=other):
                 trackers = {900: self.SUITES, 905: other}
-                self.assertEqual(self.through(trackers), ())
-                self.assertIsNotNone(mc.master_red_block_reason(trackers, []))
+                self.assertEqual(self.gate(trackers), self.held(905))
+                self.assertEqual(self.gate(trackers, closes=[900]), self.held(905))
+                self.assertEqual(self.gate(trackers, closes=[905]), ((900,), None))
+                self.assertEqual(self.gate(trackers, closes=[900, 905]), ((), None))
+                self.assertEqual(self.gate({905: other}, closes=[905]), ((), None))
+
+    def test_the_fix_of_one_of_two_other_incidents_passes(self):
+        trackers = {905: "engine-tests.yml", 906: None}
+        self.assertEqual(self.gate(trackers, closes=[906]), ((), None))
+
+    def test_hold_passes_the_fix_of_any_open_incident(self):
+        trackers = {900: self.SUITES, 905: "engine-tests.yml"}
+        for closes in ([900], [905], [900, 905]):
+            self.assertEqual(self.gate(trackers, closes, master_red_through=False), ((), None))
+        self.assertEqual(self.gate(trackers, master_red_through=False), self.held(900, 905))
 
     def test_a_pr_that_closes_an_incident_is_judged_as_the_fix(self):
-        self.assertEqual(self.through({900: self.SUITES}, closes=[900]), ())
-        self.assertIsNone(mc.master_red_block_reason({900: self.SUITES}, [900]))
+        self.assertEqual(self.gate({900: self.SUITES}, closes=[900]), ((), None))
 
     def test_hold_or_no_trial_lets_nothing_through(self):
-        self.assertEqual(self.through({900: self.SUITES}, master_red_through=False), ())
-        self.assertEqual(self.through({900: self.SUITES}, trial_enabled=False), ())
+        for off in ("master_red_through", "trial_enabled"):
+            self.assertEqual(self.gate({900: self.SUITES}, **{off: False}), self.held(900))
 
 
 class ClosingNumbers(unittest.TestCase):

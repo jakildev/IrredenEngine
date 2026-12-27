@@ -17,8 +17,8 @@ of its inputs so the hermetic suite pins every arm:
   a superset of the scout's and `fleet-rebase`'s park sets.
 - `master_red_block_reason` holds the lane while a red-master tracker is open,
   for every PR except one that closes it (`closing_numbers` reads which), and
-  `incidents_merged_through` names the open incidents a PR may merge through
-  when its trial adds no failure to master's.
+  `master_red_gate` applies the owner's red-master policy to it: which open
+  incidents a PR may merge through when its trial adds no failure to master's.
 - `read_enablement` parses `~/.fleet/fleet-up.conf` for the enabled classes,
   the repos the lane may merge in, the lane accounts, the smoke-debt policy,
   the hold window, the trial switch and the red-master policy. It
@@ -374,19 +374,23 @@ def master_red_block_reason(open_trackers, closes):
             "only a PR that closes it merges")
 
 
-def incidents_merged_through(open_trackers, closes, enablement):
-    """The open incidents a PR that closes none of them may merge through, in
-    order; empty when gate 8 decides alone. `open_trackers` maps each incident
-    to the workflow its marker names, or None. Every one must be for the suite
-    workflow, and the trial must be on: the trial reads suites, so it can vouch
-    for no other workflow."""
-    if set(closes) & set(open_trackers):
-        return ()
-    if not (enablement.master_red_through and enablement.trial_enabled):
-        return ()
-    if any(workflow != SUITE_WORKFLOW for workflow in open_trackers.values()):
-        return ()
-    return tuple(sorted(open_trackers))
+def master_red_gate(open_trackers, closes, enablement):
+    """`(through, reason)`: the open suite incidents a PR may merge through on
+    its trial's word, in order, and why red master holds it, or None.
+    `open_trackers` maps each incident to the workflow its marker names, or
+    None. The trial reads suites, so it can vouch for no other workflow: under
+    `through` an incident for one holds every PR but its own fix, a suite fix
+    included. That fix may merge through the suite incidents, or the two fixes
+    would wait for each other. Under `hold` closing any open incident passes."""
+    closes = set(closes)
+    suites = {n for n, workflow in open_trackers.items() if workflow == SUITE_WORKFLOW}
+    others = set(open_trackers) - suites
+    if enablement.master_red_through and others and not others & closes:
+        return (), master_red_block_reason(others, closes)
+    if (enablement.master_red_through and enablement.trial_enabled
+            and suites and not suites & closes):
+        return tuple(sorted(suites)), None
+    return (), master_red_block_reason(open_trackers, closes)
 
 
 def _check_run_start(item):

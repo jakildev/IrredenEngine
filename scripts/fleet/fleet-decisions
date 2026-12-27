@@ -733,12 +733,12 @@ def lane_reading(repo, slug, pr, labels, red_trackers):
         notes.append(f"the auto-merge lane leaves this to you: {reason}")
         return "; ".join(notes), False
     closes = fleet_merge_class.closing_numbers(pr, slug)
-    through = repo == "engine" and fleet_merge_class.incidents_merged_through(
-        red_trackers, closes, lane)
-    if not through and fleet_merge_class.master_red_block_reason(red_trackers, closes):
-        numbers = ", ".join(f"#{n}" for n in sorted(red_trackers))
-        notes.append(f"the auto-merge lane is paused while master is red ({numbers}); "
-                     "a PR that closes it still merges")
+    if repo == "engine":
+        through, red = fleet_merge_class.master_red_gate(red_trackers, closes, lane)
+    else:
+        through, red = (), fleet_merge_class.master_red_block_reason(red_trackers, closes)
+    if red:
+        notes.append(f"the auto-merge lane is paused while {red}")
     if notes:
         return "; ".join(notes), False
     if held:
