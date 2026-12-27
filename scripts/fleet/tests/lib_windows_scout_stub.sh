@@ -22,8 +22,9 @@
 #
 # A row's creation time is derived from its command line, so a pid whose row
 # changed is another process. The query answers with CRLF rows, as PowerShell
-# does. The bare `Stop-Process -Id` call ends whatever holds the pid. A call
-# the stub does not model fails closed.
+# does, after the `-replace` it asks for on the command line. The bare
+# `Stop-Process -Id` call ends whatever holds the pid. A call the stub does not
+# model fails closed.
 install_windows_scout_stub() {
     local bin="${1:?install_windows_scout_stub requires a bin dir}"
     mkdir -p "$bin"
@@ -60,7 +61,13 @@ case "$*" in
             sed -n "s/^${BASH_REMATCH[1]} //p" "$PS_TABLE"
         else
             while read -r pid row; do
-                printf '%s %s %s\r\n' "$pid" "$(born "$row")" "$row"
+                shown=$row
+                case "$*" in
+                    *'-replace "[\r\n]+", " "'*) ;;  # a table row is one line
+                    *'-replace "\s+", " "'*) shown=$(printf '%s' "$row" | tr -s '[:space:]' ' ') ;;
+                    *-replace*) exit 2 ;;
+                esac
+                printf '%s %s %s\r\n' "$pid" "$(born "$row")" "$shown"
             done < "$PS_TABLE"
         fi
         if [[ -n "${PS_RECYCLE:-}" ]] && grep -q "^${PS_RECYCLE%% *} " "$PS_TABLE"; then

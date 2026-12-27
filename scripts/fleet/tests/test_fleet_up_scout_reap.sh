@@ -10,7 +10,7 @@
 # Windows that bash's kill (MSYS pids) cannot see. A reap that knows only
 # `kill -0` leaves every previous scout polling, one more per launch.
 #
-# All but T16 are hermetic: `powershell` and `sleep` are PATH stubs. T16 runs on
+# All but T17 are hermetic: `powershell` and `sleep` are PATH stubs. T17 runs on
 # native Windows only and stops a decoy this suite starts, through the real
 # PowerShell; the stop matches on the decoy's temp path, never the live scout.
 
@@ -263,11 +263,25 @@ assert_eq "$(stops)" "0" "T15 spares the process that took its pid"
 assert_eq "$(cat "$PS_TABLE")" "4242 $PY C:/tools/server.py" "T15 the replacement is still running"
 assert_contains "$out" "reap-rc=0" "T15 no scout is left"
 
-echo "T16: a real decoy daemon on native Windows"
+echo "T16: checkouts whose paths differ only in spacing are told apart"
+ONE_SPACE='C:/Fleet Clone/scripts/fleet/fleet-state-scout'
+TWO_SPACES='C:/Fleet  Clone/scripts/fleet/fleet-state-scout'
+for ours in "$ONE_SPACE" "$TWO_SPACES"; do
+    rm -f "$PID_FILE"
+    table "11 $PY \"$ONE_SPACE\"" "22 $PY \"$TWO_SPACES\""
+    out=$(OURS="$ours" reap msys)
+    own=11
+    [[ "$ours" == "$ONE_SPACE" ]] || own=22
+    assert_eq "$(grep '^killed ' "$PS_LOG")" "killed $own" "T16 stops only the scout of '$ours'"
+    assert_contains "$out" "reap-rc=0" "T16 leaves none of '$ours'"
+done
+
+echo "T17: a real decoy daemon on native Windows"
 case "$OSTYPE" in
     msys*|cygwin*)
-        mkdir -p "$TMPROOT/mine" "$TMPROOT/theirs"
-        for who in mine theirs; do
+        MINE='a  clone' THEIRS='a clone'
+        mkdir -p "$TMPROOT/$MINE" "$TMPROOT/$THEIRS"
+        for who in "$MINE" "$THEIRS"; do
             cat > "$TMPROOT/$who/fleet-state-scout" <<'DECOY'
 #!/usr/bin/env python3
 import os, pathlib, time
@@ -281,7 +295,7 @@ DECOY
             "$TMPROOT/$who/fleet-state-scout" >/dev/null 2>&1 &
         done
         for _ in $(seq 1 100); do
-            [[ -s "$TMPROOT/mine/beat" && -s "$TMPROOT/theirs/beat" ]] && break
+            [[ -s "$TMPROOT/$MINE/beat" && -s "$TMPROOT/$THEIRS/beat" ]] && break
             sleep 0.1
         done
         beating() {
@@ -295,24 +309,24 @@ DECOY
                 "$COMMON_SH" "$PID_FILE" "$TMPROOT/$1/fleet-state-scout" 2>&1
         }
         "$BASH" -c 'source "$1"; _fleet_stop_windows_process "$2" 1' _ \
-            "$COMMON_SH" "$(cat "$TMPROOT/mine/pid")"
-        beating mine && ok "T16 a pid with another creation time is not killed" \
-            || bad "T16 a pid with another creation time is not killed"
-        cp "$TMPROOT/theirs/pid" "$PID_FILE"
-        beating mine && ok "T16 the decoy runs" || bad "T16 the decoy runs"
-        out=$(real_stop mine)
-        assert_contains "$out" "(windows pid $(cat "$TMPROOT/mine/pid"))" "T16 names the decoy's own pid"
-        beating mine && bad "T16 the decoy is gone" || ok "T16 the decoy is gone"
-        beating theirs && ok "T16 another checkout's decoy still runs" \
-            || bad "T16 another checkout's decoy still runs"
-        [[ -f "$PID_FILE" ]] && ok "T16 the file naming that live decoy is kept" \
-            || bad "T16 the file naming that live decoy is kept"
-        real_stop theirs >/dev/null
-        [[ -f "$PID_FILE" ]] && bad "T16 the file goes once that decoy is gone" \
-            || ok "T16 the file goes once that decoy is gone"
+            "$COMMON_SH" "$(cat "$TMPROOT/$MINE/pid")"
+        beating "$MINE" && ok "T17 a pid with another creation time is not killed" \
+            || bad "T17 a pid with another creation time is not killed"
+        cp "$TMPROOT/$THEIRS/pid" "$PID_FILE"
+        beating "$MINE" && ok "T17 the decoy runs" || bad "T17 the decoy runs"
+        out=$(real_stop "$MINE")
+        assert_contains "$out" "(windows pid $(cat "$TMPROOT/$MINE/pid"))" "T17 names the decoy's own pid"
+        beating "$MINE" && bad "T17 the decoy is gone" || ok "T17 the decoy is gone"
+        beating "$THEIRS" && ok "T17 another checkout's decoy still runs" \
+            || bad "T17 another checkout's decoy still runs"
+        [[ -f "$PID_FILE" ]] && ok "T17 the file naming that live decoy is kept" \
+            || bad "T17 the file naming that live decoy is kept"
+        real_stop "$THEIRS" >/dev/null
+        [[ -f "$PID_FILE" ]] && bad "T17 the file goes once that decoy is gone" \
+            || ok "T17 the file goes once that decoy is gone"
         wait
         ;;
-    *) echo "  SKIP: T16 needs native Windows" ;;
+    *) echo "  SKIP: T17 needs native Windows" ;;
 esac
 
 summarize "fleet-up scout reap"

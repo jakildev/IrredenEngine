@@ -875,13 +875,15 @@ fleet_scout_daemon_script() {
 }
 
 # _fleet_windows_processes — `<windows pid> <creation time> <command line>` for
-# every live process on the host, the command line only for a Python one. Fails
+# every live process on the host, the command line only for a Python one. Line
+# breaks become a space to keep one row per process; every other character
+# stays, because two checkouts' paths may differ only in their spacing. Fails
 # when the process table cannot be read, which is not the same as empty.
 _fleet_windows_processes() {
     local table
     # shellcheck disable=SC2016  # PowerShell variables, not bash ones
     table=$(powershell -NoProfile -Command \
-        '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -OperationTimeoutSec 20 | ForEach-Object { $born = 0; if ($_.CreationDate) { $born = $_.CreationDate.ToFileTimeUtc() }; $line = ""; if ($_.Name -like "python*") { $line = $_.CommandLine -replace "\s+", " " }; [string]$_.ProcessId + " " + $born + " " + $line }' \
+        '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -OperationTimeoutSec 20 | ForEach-Object { $born = 0; if ($_.CreationDate) { $born = $_.CreationDate.ToFileTimeUtc() }; $line = ""; if ($_.Name -like "python*") { $line = $_.CommandLine -replace "[\r\n]+", " " }; [string]$_.ProcessId + " " + $born + " " + $line }' \
         2>/dev/null) || return 1
     printf '%s\n' "${table//$'\r'/}"
 }
