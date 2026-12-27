@@ -224,7 +224,12 @@ queued benchmark's own.
   begins a hold beside it, and the barrier's refusal names it. A finish that
   cannot read its own record releases nothing and ends `BREACH` with
   `- record-unread`; its stops wait for a finish run again, or for the sweep
-  that follows the owner's end. A
+  that follows the owner's end. The record reads released only once its hold
+  was closed: a finish that left a recorded stop it could not read ends
+  `BREACH` with `- stops-unsettled` and leaves the record held too. One that
+  could not read every event written to its window ends `BREACH` with
+  `- events-unread`. A finish writes a runtime's loss to its window before it
+  removes the stop, so one cut short there still names it when run again. A
   runtime that died while stopped, collected by its parent or not, ends the hold
   `BREACH` with `<tag> runtime-gone`. `[quiet] hold_runtimes = "off"` (env
   `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as

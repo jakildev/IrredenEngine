@@ -398,8 +398,8 @@ elif moment != "unreaped":
         let_go()
     except CutShort:
         print("cut short")
+    quiet.write_event = write
     if moment == "cut-then-read":
-        quiet.write_event = write
         let_go()
 print("finish", run("finish", window, "0", "--report", report)[0])
 PY
@@ -499,7 +499,8 @@ PY
 # asked for by the stopped lease itself. Then the reads those rules rest on,
 # each failing in turn: the stop's own entry, the list of kept stops, a link in
 # the requester's line of parents, a window's record, the removal of an ended
-# owner's record, and a finish's read of its own record.
+# owner's record, and a finish's read of its own record, at its start or inside
+# the hold lock.
 case_undelivered() {
     CASE="$TMP_ROOT/undelivered"
     mkdir -p "$CASE"
@@ -507,7 +508,8 @@ case_undelivered() {
     for moment in sweep unreadable expiry own-finish lease-dropped stop-refused next-barrier \
             next-unwritable next-refused next-lost next-replaced next-dropped own-lease \
             own-dropped own-reused own-above own-gap own-unlisted own-unstatable \
-            late-finish late-refuse late-unswept unread finish-unread finish-retried; do
+            late-finish late-refuse late-unswept unread finish-unread finish-retried \
+            finish-reread finish-reread-lost; do
         IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
             "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
 import contextlib
@@ -688,25 +690,44 @@ elif moment == "unread":
     wait_while(lambda: stopped(runtime.pid))
     print("continued", not stopped(runtime.pid))
     print("stop-left", stop.exists() or bool(kept_stops()))
-elif moment in ("finish-unread", "finish-retried"):
-    # The command ran, and its finish cannot read the window's record. The
-    # stops are then recovered by a finish run again, or by the sweep that
-    # follows the owner's end.
+elif moment.startswith("finish-"):
+    # The command ran, and its finish cannot read the window's record: at its
+    # start, or (`finish-reread`) only inside the hold lock, which is the first
+    # read after the wait for coverage. The stops are then recovered by a
+    # finish run again, or by the sweep that follows the owner's end. In
+    # `finish-reread-lost` the runtime has died stopped, and the finish run
+    # again has to say so.
     print("held", quiet.enter_hold(window, []))
     wait_while(lambda: not stopped(runtime.pid))
     print("stopped", stopped(runtime.pid))
     record = quiet.RECORDS / window / "record.json"
-    with io_error(OPEN, lambda path: path == str(record)):
+    inside = moment.startswith("finish-reread")
+    if moment == "finish-reread-lost":
+        runtime.kill()
+        runtime.wait()
+    waited = []
+    wait = quiet.uncovered_leases
+
+    def wait_for_coverage(*args):
+        try:
+            return wait(*args)
+        finally:
+            waited.append(True)
+
+    quiet.uncovered_leases = wait_for_coverage
+    with io_error(OPEN, lambda path: path == str(record) and bool(waited or not inside),
+                  once=inside):
         print("finish", run("finish", window, "0", "--report", report)[0])
+    quiet.uncovered_leases = wait
     print("stopped-after", stopped(runtime.pid))
     print("stop-after", (quiet.read_json(stop) or {}).get("pid") == runtime.pid)
     print("still-held", (quiet.read_json(record) or {}).get("phase") == "held")
-    if moment == "finish-retried":
-        print("retry", run("finish", window, "0", "--report", report + ".retry")[0])
-    else:
+    if moment == "finish-unread":
         owner.kill()
         owner.wait()
         run("status")
+    else:
+        print("retry", run("finish", window, "0", "--report", report + ".retry")[0])
     wait_while(lambda: stopped(runtime.pid))
     print("continued", not stopped(runtime.pid))
     print("stop-left", stop.exists() or bool(kept_stops()))
@@ -907,6 +928,7 @@ class Ended(BaseException):
 
 class World:
     stopped = False
+    dead = False
     owner_alive = True
     deliverable = True
     step = 0
@@ -929,6 +951,8 @@ def kill(pid, sent):
         raise ProcessLookupError(pid)
     if pid != RUNTIME:
         return real["kill"](pid, sent)
+    if world.dead:
+        raise ProcessLookupError(pid)
     if sent:
         kinds.add("kill")
         world.reach()
@@ -954,9 +978,11 @@ def rmtree(path, ignore_errors=False):
         os.unlink = real["tree-unlink"]
 
 
-start = quiet.process_start
+start, ended = quiet.process_start, quiet.process_ended
 quiet.os.kill = kill
-quiet.process_start = lambda pid, token="": 7 if pid == RUNTIME else start(pid, token)
+quiet.process_start = lambda pid, token="": (
+    (None if world.dead else 7) if pid == RUNTIME else start(pid, token))
+quiet.process_ended = lambda pid: world.dead if pid == RUNTIME else ended(pid)
 quiet.os.replace = stepped("replace")
 quiet.tempfile.mkstemp = stepped("mkstemp")
 quiet.shutil.rmtree = rmtree
@@ -1017,12 +1043,59 @@ def sequence(fail_at, fault, reader):
     return steps, moved, world.stopped or bool(left), bool(held and finish == (0, ""))
 
 
+def finish_sequence(fail_at, fault, written):
+    """A runtime that died stopped inside a hold, the hold's finish, and that finish run again.
+
+    The first finish has one step refused or fatal. With `written`, another
+    reader has already moved the loss from the stop to the window.
+    """
+    real["rmtree"](quiet.ROOT, ignore_errors=True)
+    vars(world).clear()
+    run("lease-create", "pane", "--pid", suite_pid)
+    run("lease-runtime", "pane", "--pid", str(RUNTIME))
+    _, window = run("record-create", "--pid", suite_pid, *WINDOW)
+    quiet.enter_hold(window, [])
+    world.dead = True
+    if written:
+        with quiet.hold_lock():
+            quiet.settle_stop(quiet.lease_path("pane") / quiet.RUNTIME_HELD_FILE)
+    reports = [quiet.ROOT.parent / f"finish-{turn}" for turn in (1, 2)]
+    for report in reports:
+        real["unlink"](report, missing_ok=True)
+    world.step, world.fail_at, world.fault = 0, fail_at, fault
+    attempt(lambda: run("finish", window, "0", "--report", str(reports[0])))
+    steps = world.step
+    world.fail_at = 0
+    run("finish", window, "0", "--report", str(reports[1]))
+    run("status")
+    texts = [report.read_text() if report.exists() else "" for report in reports]
+    left = [*quiet.ROOT.rglob("runtime-held.json"), *(quiet.ROOT / "stops").glob("*.json")]
+    return (steps, any(text.startswith("GUARDED") for text in texts),
+            any("pane runtime-gone" in text for text in texts), bool(left))
+
+
+FAULTS = (("refused", OSError(errno.EIO, "Input/output error")), ("ended", Ended()))
+guarded, unnamed, unsettled = [], [], []
+for written in (False, True):
+    loss = "written" if written else "recorded"
+    steps, *clean = finish_sequence(0, None, written)
+    print(loss, "loss without a fault", clean, "steps", "enough" if steps >= 10 else "too few",
+          steps)
+    for kind, fault in FAULTS:
+        for step in range(1, steps + 1):
+            _, was_guarded, was_named, was_left = finish_sequence(step, fault, written)
+            guarded += [f"{loss}:{kind}@{step}"] if was_guarded else []
+            unnamed += [f"{loss}:{kind}@{step}"] if not was_named else []
+            unsettled += [f"{loss}:{kind}@{step}"] if was_left else []
+print("read GUARDED over a lost runtime:", " ".join(guarded) or "none")
+print("loss never named:", " ".join(unnamed) or "none")
+print("left recorded after the finish run again:", " ".join(unsettled) or "none")
+
 moved, stranded = [], []
 for reader in ("capable", "refused-signals", "lease-dropped"):
     steps, *clean = sequence(0, None, reader)
     print(reader, "without a fault", clean, "steps", "enough" if steps >= 10 else "too few", steps)
-    for kind, fault in (("refused", OSError(errno.EIO, "Input/output error")),
-                        ("ended", Ended())):
+    for kind, fault in FAULTS:
         for step in range(1, steps + 1):
             _, was_moved, was_stranded, _ = sequence(step, fault, reader)
             moved += [f"{reader}:{kind}@{step}"] if was_moved else []
@@ -1435,7 +1508,7 @@ assert_contains "$out" "finish 0" "unread: the hold stayed quiet"
 assert_contains "$(read_case undelivered/unread.report)" "GUARDED" "unread: and reads GUARDED"
 assert_contains "$out" "continued True" "unread: its finish continues the runtime"
 assert_contains "$out" "stop-left False" "unread: and clears the stop"
-for moment in finish-unread finish-retried; do
+for moment in finish-unread finish-retried finish-reread finish-reread-lost; do
     out="$(read_case "undelivered/$moment.out")"
     assert_contains "$out" "stopped True" "$moment: the runtime is stopped"
     assert_contains "$out" "finish 76" \
@@ -1444,16 +1517,23 @@ for moment in finish-unread finish-retried; do
         "$moment: and its report reads BREACH"
     assert_contains "$(read_case "undelivered/$moment.report")" "- record-unread" \
         "$moment: and names the cause"
-    assert_contains "$out" "stopped-after True" "$moment: it releases nothing"
-    assert_contains "$out" "stop-after True" "$moment: and the stop stays recorded"
+    assert_contains "$out" "stop-after True" "$moment: the stop stays recorded"
     assert_contains "$out" "still-held True" "$moment: under a record that still reads held"
+    assert_contains "$out" "stop-left False" "$moment: the stop is then cleared"
+    [[ "$moment" == finish-reread-lost ]] && continue
+    assert_contains "$out" "stopped-after True" "$moment: the finish releases nothing"
     assert_contains "$out" "continued True" "$moment: the runtime is then continued"
-    assert_contains "$out" "stop-left False" "$moment: and the stop cleared"
 done
-assert_contains "$(read_case undelivered/finish-retried.out)" "retry 0" \
-    "finish-retried: by the finish run again, which stays quiet"
-assert_contains "$(read_case undelivered/finish-retried.report.retry)" "GUARDED" \
-    "finish-retried: and reads GUARDED"
+for moment in finish-retried finish-reread; do
+    assert_contains "$(read_case "undelivered/$moment.out")" "retry 0" \
+        "$moment: by the finish run again, which stays quiet"
+    assert_contains "$(read_case "undelivered/$moment.report.retry")" "GUARDED" \
+        "$moment: and reads GUARDED"
+done
+assert_contains "$(read_case undelivered/finish-reread-lost.out)" "retry 76" \
+    "finish-reread-lost: the finish run again exits 76 for a runtime that died stopped"
+assert_contains "$(read_case undelivered/finish-reread-lost.report.retry)" "pane runtime-gone" \
+    "finish-reread-lost: and its report names the lost runtime"
 out="$(read_case undelivered/stop-refused.out)"
 assert_contains "$out" "held True" "stop-refused: the hold begins"
 assert_contains "$out" "stopped False" "stop-refused: the runtime was never stopped"
@@ -1471,6 +1551,16 @@ assert_contains "$out" "stopped again True" \
     "a runtime that runs under a recorded stop is stopped for the next hold"
 assert_contains "$out" "continued inside a hold: none" \
     "no fault lets a sweep continue the runtime inside a hold"
+for loss in recorded written; do
+    assert_contains "$out" "$loss loss without a fault [False, True, False] steps enough" \
+        "$loss: with no fault the finish names the runtime that died stopped and leaves no stop"
+done
+assert_contains "$out" "read GUARDED over a lost runtime: none" \
+    "no fault in a finish lets it, or the finish run again, read GUARDED over a runtime that died stopped"
+assert_contains "$out" "loss never named: none" \
+    "no fault in a finish keeps the lost runtime out of both reports"
+assert_contains "$out" "left recorded after the finish run again: none" \
+    "no fault in a finish leaves a stop recorded after the finish run again"
 assert_contains "$out" "left stopped: none" \
     "no fault leaves the runtime stopped after the next sweep"
 

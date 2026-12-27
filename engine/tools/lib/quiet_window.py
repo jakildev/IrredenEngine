@@ -1050,6 +1050,11 @@ OWNER_GONE_CAUSE = "- owner-gone"
 # The report line of a finish that could not read its record. The hold cannot
 # be told quiet, and the stops recorded then may be another window's.
 RECORD_UNREAD_CAUSE = "- record-unread"
+# The report lines of a finish that could not read every event written to its
+# window, and of one that left a recorded stop it could not read, or whose
+# loss it could not write.
+EVENTS_UNREAD_CAUSE = "- events-unread"
+STOPS_UNSETTLED_CAUSE = "- stops-unsettled"
 
 
 def status_payload(owner: str | None) -> dict:
@@ -1213,9 +1218,24 @@ def continue_runtime(held: dict | None) -> str:
     return CONTINUED
 
 
+def all_stops() -> tuple[list[Path], bool]:
+    """Every stop on the host, and whether each place that can hold one was read.
+
+    A stop is in its lease, or kept apart when the lease could not carry it. A
+    lease whose stop cannot be told absent is listed as having one.
+    """
+    leases, kept = listed(LEASES), listed(STOPS)
+    stops = [
+        lease / RUNTIME_HELD_FILE
+        for lease in leases or []
+        if not absent(lease / RUNTIME_HELD_FILE)
+    ]
+    stops += [stop for stop in kept or [] if stop.suffix == ".json"]
+    return stops, leases is not None and kept is not None
+
+
 def recorded_stops() -> list[Path]:
-    """Every stop on the host: in its lease, or kept apart when the lease could not carry it."""
-    return [*LEASES.glob(f"*/{RUNTIME_HELD_FILE}"), *STOPS.glob("*.json")]
+    return all_stops()[0]
 
 
 def settle_stop(stop: Path) -> bool:
@@ -1240,13 +1260,8 @@ def settle_stop(stop: Path) -> bool:
         for row in rows:
             if row["phase"] != "held" or not stops_runtimes(row):
                 continue
-            window = Path(row["path"])
-            # A cleanup cut short after this write leaves the stop for the next
-            # reader, which must not write the loss again.
-            if f"{tag} {RUNTIME_GONE}" in reported_events(window):
-                continue
             try:
-                write_event(window, RUNTIME_GONE, tag)
+                note_loss(Path(row["path"]), tag)
             except OSError:
                 return False
     stop.unlink(missing_ok=True)
@@ -1275,26 +1290,41 @@ def keep_stop(path: Path) -> bool:
     return True
 
 
-def release_runtimes(record: dict) -> list[str]:
-    """Continue every stopped runtime at the end of the hold of `record`.
+def release_runtimes(record: dict) -> tuple[list[str], bool]:
+    """Continue every stopped runtime at the end of the hold of `record`, which carries its `path`.
 
-    The caller has the hold lock. Returns the tags whose runtime died stopped.
-    One that could not be reached keeps its stop record, for the next sweep of a
-    reader that can. A window that never held, or whose hold stops nothing, has
-    no stop to release: each belongs to another window, or to the next sweep.
+    The caller has the hold lock. Returns the tags whose runtime died stopped,
+    and whether every recorded stop was settled. A runtime this process may not
+    signal keeps its stop, for the next sweep of a reader that can, and counts
+    as settled: it still runs. One whose stop could not be read, or whose loss
+    could not be written to the window, does not: its stop stays for a finish
+    run again. The loss is written before the stop goes, so a finish cut short
+    between the two leaves the next one something to read. A window that never
+    held, or whose hold stops nothing, has no stop to release: each belongs to
+    another window, or to the next sweep.
     """
     lost: list[str] = []
     if record.get("phase") != "held" or not stops_runtimes(record):
-        return lost
-    for stop in recorded_stops():
+        return lost, True
+    stops, settled = all_stops()
+    for stop in stops:
         held = read_json(stop)
+        if held is None:
+            settled = settled and absent(stop)
+            continue
         outcome = continue_runtime(held)
         if outcome == UNDELIVERED:
             continue
         if outcome == GONE:
-            lost.append(str(held.get("tag", "-")))
+            tag = str(held.get("tag", "-"))
+            lost.append(tag)
+            try:
+                note_loss(Path(record["path"]), tag)
+            except OSError:
+                settled = False
+                continue
         stop.unlink(missing_ok=True)
-    return lost
+    return lost, settled
 
 
 def release_ended_holds() -> None:
@@ -1929,15 +1959,36 @@ def uncovered_leases(record: dict, released_at: float) -> list[str]:
     return incomplete
 
 
-def reported_events(record: Path) -> list[str]:
-    """The report lines written to the window at `record`."""
-    lines = []
-    for entry in (record / "events").glob("*.json"):
-        row = read_json(entry)
+def window_events(record: Path) -> tuple[list[str], bool]:
+    """The report lines written to the window at `record`, and whether every one was read."""
+    entries = listed(record / "events")
+    lines, complete = [], entries is not None
+    for entry in entries or []:
+        if entry.suffix != ".json":
+            continue
+        try:
+            row = read_present(entry)
+        except (OSError, ValueError):
+            complete = False
+            continue
         if row:
             detail = f"{row.get('tag', '-')} {row.get('kind')} {row.get('detail', '')}"
             lines.append(detail.strip())
-    return lines
+    return lines, complete
+
+
+def reported_events(record: Path) -> list[str]:
+    return window_events(record)[0]
+
+
+def note_loss(window: Path, tag: str) -> None:
+    """Write to the window at `window`, once, that the runtime of `tag` died stopped.
+
+    A cleanup cut short after this write leaves the stop for the next reader,
+    which must not write the loss again.
+    """
+    if f"{tag} {RUNTIME_GONE}" not in reported_events(window):
+        write_event(window, RUNTIME_GONE, tag)
 
 
 def own_record(path: Path) -> tuple[dict | None, str]:
@@ -1948,28 +1999,43 @@ def own_record(path: Path) -> tuple[dict | None, str]:
         return None, RECORD_UNREAD_CAUSE
 
 
-def close_hold(record: dict, released_at: float) -> list[str]:
-    """Release the window's runtimes; returns every cause its hold did not stay quiet."""
+def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
+    """Release the window's runtimes; returns every cause its hold did not stay quiet.
+
+    And whether the hold is closed. It is not where the record could not be
+    read inside the lock, or a recorded stop was left unsettled: the record
+    then has to stay held, for a finish run again or the sweep after the
+    owner's end to settle what this one could not.
+    """
     failures = [f"{tag} uncovered" for tag in uncovered_leases(record, released_at)]
     path = Path(record["path"])
+    lost: list[str] = []
+    closed = False
     # Another process that lets a runtime go moves the loss from the stop record
     # to an event, so both are read inside one hold of the lock. The events come
     # first: a runtime works again as soon as it is released.
     with hold_lock():
-        failures.extend(reported_events(path))
+        lines, complete = window_events(path)
+        failures.extend(dict.fromkeys(lines))
+        if not complete:
+            failures.append(EVENTS_UNREAD_CAUSE)
         # The wait for coverage ran outside the lock. An owner that ended during
         # it has had its record swept, with the events written to it, and the
         # stops recorded now may be a later window's.
         current, cause = own_record(path)
         if current is None:
             failures.append(cause)
-        lost = [f"{tag} {RUNTIME_GONE}" for tag in dict.fromkeys(release_runtimes(current or {}))]
-    failures.extend(line for line in lost if line not in failures)
+        else:
+            lost, closed = release_runtimes({**current, "path": str(path)})
+            if not closed:
+                failures.append(STOPS_UNSETTLED_CAUSE)
+    gone = [f"{tag} {RUNTIME_GONE}" for tag in dict.fromkeys(lost)]
+    failures.extend(line for line in gone if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
         failures.append("- cap")
     if disabled_row():
         failures.append("- disabled")
-    return failures
+    return failures, closed
 
 
 def cmd_finish(args: argparse.Namespace) -> int:
@@ -1977,24 +2043,26 @@ def cmd_finish(args: argparse.Namespace) -> int:
 
     A finish that has no record to read, or cannot read it, reports a breach
     and releases nothing: the record stays as it is, and its stops wait for a
-    finish run again or for the sweep that follows the owner's end.
+    finish run again or for the sweep that follows the owner's end. The record
+    reads released only once its hold was closed.
     """
     path = RECORDS / args.record
     record, cause = own_record(path)
+    closed = False
     if record is None:
         failures = [cause]
     else:
         record["path"] = str(path)
         released_at = time.time()
         over_budget = budget_ended(record)
-        failures = close_hold(record, released_at)
+        failures, closed = close_hold(record, released_at)
         if over_budget:
             failures.append(BUDGET_CAUSE)
     if args.report:
         write_report(args.report, "BREACH" if failures else "GUARDED", failures)
     for failure in failures:
         print(f"ir-acquire: QUIET-BREACH {failure}", file=sys.stderr)
-    if record is not None:
+    if closed:
         with contextlib.suppress(FileNotFoundError):
             update_record(args.record, phase="released", released_at=now())
     if args.command_exit != 0:
@@ -2018,7 +2086,8 @@ def cmd_refuse(args: argparse.Namespace) -> int:
         with hold_lock():
             # Read again inside the lock: a record swept since may have been
             # followed by a window whose stops these now are.
-            release_runtimes(read_json(RECORDS / args.record / "record.json") or {})
+            current = read_json(RECORDS / args.record / "record.json") or {}
+            release_runtimes({**current, "path": str(RECORDS / args.record)})
     retire_record(RECORDS / args.record)
     return 0
 

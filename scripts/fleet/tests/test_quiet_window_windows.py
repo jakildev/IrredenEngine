@@ -1203,6 +1203,43 @@ class RecordScanTest(unittest.TestCase):
         self.assertTrue(self.helper.retire_record(record))
         self.assertEqual(self.finish(record, report), (76, ["BREACH", "- owner-gone"]))
 
+    def hold(self, record):
+        stamp = self.helper.now()
+        self.helper.update_record(
+            record.name, phase="held", barrier_at=stamp, held_at=stamp, snapshot=[]
+        )
+
+    def phase(self, record):
+        return self.helper.read_json(record / "record.json")["phase"]
+
+    def test_a_finish_whose_read_inside_the_lock_fails_leaves_the_record_held(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        own, reads = self.helper.own_record, []
+
+        def second_read_fails(path):
+            reads.append(path)
+            return own(path) if len(reads) == 1 else (None, self.helper.RECORD_UNREAD_CAUSE)
+
+        with mock.patch.object(self.helper, "own_record", second_read_fails):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- record-unread"]))
+        self.assertEqual(self.phase(record), "held")
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+        self.assertEqual(self.phase(record), "released")
+
+    def test_an_event_that_cannot_be_read_ends_the_hold_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        self.helper.write_event(record, "noted", "pane", "once")
+        (entry,) = (record / "events").iterdir()
+        self.assertEqual(self.helper.window_events(record), (["pane noted once"], True))
+        with self.failing("open", entry):
+            self.assertEqual(self.helper.window_events(record), ([], False))
+            report = record.parent.parent / "report"
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- events-unread"]))
+        self.assertEqual(self.phase(record), "released")
+
     def test_absent_is_true_only_for_a_path_known_to_be_gone(self):
         record = self.open_record()
         self.assertFalse(self.helper.absent(record / "record.json"))
