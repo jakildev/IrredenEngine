@@ -182,3 +182,4 @@ template <> struct System<ACTION_ANIMATION> {
 } // namespace IRSystem
 
 #endif /* SYSTEM_ACTION_ANIMATION_H */
+inline UndeclaredProbeType probeRegression();
