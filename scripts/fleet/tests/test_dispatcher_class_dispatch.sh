@@ -660,6 +660,7 @@ cat > "$REAL_CLAIM_BIN/gh" <<'EOF'
 emit() { awk 'BEGIN { printf "[" } { printf "%s{\"name\":\"%s\"}", (NR > 1 ? "," : ""), $0 } END { printf "]" }' "$LIVE_LABELS/$1"; }
 case "${1:-} ${2:-}" in
     "issue view") printf '{"state":"OPEN","body":"","labels":%s}\n' "$(emit "$3")" ;;
+    "api repos/"*"/comments?per_page=100") echo '[]' ;;
     "api repos/"*)
         n="${2#*/issues/}"; n="${n%%/*}"; posted=""
         for arg in "$@"; do [[ "$arg" == "labels[]="* ]] && posted="${arg#labels\[\]=}"; done
