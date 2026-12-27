@@ -438,12 +438,12 @@ print(g.refresh(path, *rest), *result())
 ')" "True None True ['settings.local.json']" "T8i: a file deleted right before the exchange is generated anew"
 assert_eq "$(boundary_case '
 os.unlink(path)
-link = g.os.link
+move = g._move_to_new
 def first_save(source, target):
-    g.os.link = link
+    g._move_to_new = move
     save("late", True)
-    link(source, target)
-g.os.link = first_save
+    move(source, target)
+g._move_to_new = first_save
 print(g.refresh(path, *rest), *result())
 ')" "True ['late'] True ['settings.local.json']" "T8j: a file created right before its first write survives"
 
@@ -511,7 +511,7 @@ print(attempt(), *result())
 True ['held'] True ['settings.local.json']" \
     "T8o: so does one after a writer on the old file and a reader on the new one"
 
-echo "T8p-T8s: a file that an unfinished exchange left behind"
+echo "T8p-T8y: a file that an unfinished exchange left behind"
 # leftover_case <python> — `interrupt(settings)` stops a refresh after its first
 # exchange, with the old file under the temporary name and `settings` saved in it.
 leftover_case() {
@@ -577,6 +577,100 @@ print(g.refresh(path, *rest), *kept())
 no space 3
 True False ['late'] [] None ['settings.local.json']" \
     "T8s: it stays until its save has been written"
+assert_eq "$(leftover_case '
+interrupt("{}")
+print(g.refresh(path, *rest), *kept())
+')" "interrupted 3
+True False None [] None ['settings.local.json']" \
+    "T8t: a save of an empty object in it clears the entries of the live file"
+
+# late_case <python> — a left-over file holds the save `late`. `edit(changes)`
+# updates the live file the way a person would, after or during a recovery.
+late_case() {
+    leftover_case '
+def late(name="late"):
+    interrupt(json.dumps({"permissions": {"allow": ["Bash(old-allow:*)"], "ask": ["old-ask"], "deny": [name]}, "env": {"OLD": "1"}}))
+def edit(deny=None, **env):
+    settings = json.loads(get())
+    settings["permissions"].pop("deny", None)
+    if deny:
+        settings["permissions"]["deny"] = deny
+    settings["env"].update(env)
+    put(json.dumps(settings))
+def stopped(module, name, call, ahead):
+    # Ends the next refresh at the given call of a function, like a kill.
+    real_function, seen = getattr(module, name), []
+    def stop(*args):
+        seen.append(1)
+        if len(seen) == call and ahead:
+            raise KeyboardInterrupt
+        value = real_function(*args)
+        if len(seen) == call:
+            raise KeyboardInterrupt
+        return value
+    setattr(module, name, stop)
+    discard, g._discard = g._discard, lambda name: None if len(seen) >= call else discard(name)
+    try:
+        g.refresh(path, *rest)
+        print("not stopped")
+    except KeyboardInterrupt:
+        print("stopped", json.loads(get())["permissions"].get("deny") if os.path.exists(path) else "no file")
+    setattr(module, name, real_function)
+    g._discard = discard
+def retry():
+    g.refresh(path, *rest)
+    print(*kept())
+late()
+'"$1"
+}
+assert_eq "$(late_case '
+stopped(g, "_exchange", 1, False)
+edit()
+retry()
+')" "interrupted 3
+stopped ['late']
+True None ['old-ask'] 1 ['settings.local.json']" \
+    "T8u: a recovered save that was removed before the interrupted run is retried stays removed"
+assert_eq "$(late_case '
+os.unlink(path)
+stopped(g, "_move_to_new", 1, False)
+edit()
+retry()
+')" "interrupted 3
+stopped ['late']
+False None None None ['settings.local.json']" \
+    "T8v: ...also where the recovery had to create the live file"
+assert_eq "$(late_case '
+stopped(g, "_exchange", 1, True)
+edit(NEW="1")
+retry()
+print(json.loads(get())["env"]["NEW"])
+')" "interrupted 3
+stopped None
+True ['late'] ['old-ask'] 1 ['settings.local.json']
+1" "T8w: a recovery interrupted right before its exchange still applies the save"
+assert_eq "$(late_case '
+at_exchange[len(calls) + 1] = lambda: edit(["newer"])
+retry()
+')" "interrupted 3
+True ['newer', 'late'] ['old-ask'] 1 ['settings.local.json']" \
+    "T8x: a save during the recovery keeps both"
+assert_eq "$(late_case '
+g.CLOSE_RETRY_SECONDS = 0
+writer = open(path, "r+", encoding="utf-8")
+for _ in range(3):
+    try:
+        g.refresh(path, *rest)
+    except OSError as error:
+        print(error.strerror, len(os.listdir(folder)))
+writer.close()
+retry()
+')" "interrupted 3
+still open in another process 3
+still open in another process 3
+still open in another process 3
+True ['late'] ['old-ask'] 1 ['settings.local.json']" \
+    "T8y: a recovery that has to wait keeps one copy of the save, however often it is retried"
 
 echo "T9: a file is replaced in one step"
 assert_eq "$(generator_case '
@@ -607,12 +701,12 @@ echo "T10: one worktree that cannot be written does not stop the others"
 assert_eq "$(generator_case '
 for name in ("pool-1", "pool-2", "pool-3"):
     os.makedirs(f"{root}/.claude/worktrees/{name}")
-real = g.os.link
+real = g._move_to_new
 def flaky(source, target):
     if "pool-2" in target:
         raise PermissionError("held open")
     real(source, target)
-g.os.link = flaky
+g._move_to_new = flaky
 sys.stderr = sys.stdout
 status = g.main([root, f"{root}/none", ""])
 print("status", status)

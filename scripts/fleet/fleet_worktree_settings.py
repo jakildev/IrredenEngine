@@ -307,7 +307,7 @@ def render(existing, repo_root, worktree, engine_root, tool_shell):
 
 
 def _read_existing(settings_file):
-    """(bytes, parsed settings); (None, {}) without a file, {} for a malformed one."""
+    """(bytes, parsed settings); bytes None without a file, settings None where malformed."""
     for attempt in range(PARSE_ATTEMPTS):
         if attempt:
             time.sleep(PARSE_RETRY_SECONDS)
@@ -317,10 +317,39 @@ def _read_existing(settings_file):
         except FileNotFoundError:
             return None, {}
         try:
-            return raw, _as_dict(json.loads(raw))
+            settings = json.loads(raw)
         except ValueError:
             continue
-    return raw, {}
+        return raw, settings if isinstance(settings, dict) else None
+    return raw, None
+
+
+def _rename_with_flag(source, target, darwin_flag, linux_flag):
+    """Rename in one step with a flag that `os.rename` cannot pass. Not for Windows."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    names = os.fsencode(source), os.fsencode(target)
+    try:
+        if sys.platform == "darwin":
+            failed = libc.renamex_np(*names, ctypes.c_uint(darwin_flag))
+        else:
+            at_fdcwd = -100
+            failed = libc.renameat2(
+                at_fdcwd, names[0], at_fdcwd, names[1], ctypes.c_uint(linux_flag)
+            )
+    except AttributeError:
+        raise OSError(errno.ENOSYS, "no such rename on this system", target) from None
+    if failed:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), target)
+
+
+def _move_to_new(temporary, path):
+    """Rename to a name that is free; FileExistsError when a save created it first."""
+    if sys.platform == "win32":
+        os.rename(temporary, path)
+        return
+    rename_excl, rename_noreplace = 4, 1
+    _rename_with_flag(temporary, path, rename_excl, rename_noreplace)
 
 
 def _exchange(temporary, path):
@@ -344,22 +373,8 @@ def _exchange(temporary, path):
             raise error
         os.replace(displaced, temporary)
         return
-    libc = ctypes.CDLL(None, use_errno=True)
-    names = os.fsencode(temporary), os.fsencode(path)
-    try:
-        if sys.platform == "darwin":
-            rename_swap = 2
-            failed = libc.renamex_np(*names, ctypes.c_uint(rename_swap))
-        else:
-            at_fdcwd, rename_exchange = -100, 2
-            failed = libc.renameat2(
-                at_fdcwd, names[0], at_fdcwd, names[1], ctypes.c_uint(rename_exchange)
-            )
-    except AttributeError:
-        raise OSError(errno.ENOSYS, "no atomic file exchange on this system", path) from None
-    if failed:
-        code = ctypes.get_errno()
-        raise OSError(code, os.strerror(code), path)
+    rename_swap, rename_exchange = 2, 2
+    _rename_with_flag(temporary, path, rename_swap, rename_exchange)
 
 
 def _read_bytes(path):
@@ -379,11 +394,12 @@ def _leftover_prefix(path):
 
 
 def _baseline_of(temporary):
-    """The file beside `temporary` with the bytes that were generated.
+    """The file beside `temporary` with what the live file alone generates.
 
-    A person's entries are the same in it and in the file it was generated from.
-    So whichever of the two an unfinished exchange leaves as `temporary`, a
-    difference from this one is a save, apart from what `render` rewrites anyway.
+    A difference between the two is a save that is not in the live file yet, apart
+    from what `render` rewrites anyway. Ahead of the exchange that is what the
+    generated file took over from a leftover. After it, `temporary` is the old
+    live file and differs only by what was saved in it during the exchange.
     """
     return f"{temporary}{BASELINE_SUFFIX}"
 
@@ -453,8 +469,13 @@ def _wait_until_closed(path):
     return False
 
 
-def _replace_file(path, data, expected):
+def _replace_file(path, data, expected, baseline, leftovers):
     """Put `data` at `path` if `path` holds `expected` (None: no file).
+
+    `data` differs from `baseline` by the saves found in the files `leftovers`.
+    The new temporary file takes their place before the exchange, so the exchange
+    is also the step that marks those saves as applied. Without it they stay
+    pending in the temporary file.
 
     False when it holds anything else, with the newest save left at `path`.
     OSError while another process keeps the file open.
@@ -471,27 +492,32 @@ def _replace_file(path, data, expected):
     # The time as well, because a leftover can carry a process id that is in use again.
     unique = f"{os.getpid()}-{time.time_ns()}"
     temporary = f"{_leftover_prefix(path)}{unique}{TEMPORARY_SUFFIX}"
-    baseline = _baseline_of(temporary)
     try:
-        # Ahead of the temporary file, so whatever interrupts an exchange leaves
-        # both. A first write displaces no file and needs none.
-        for name in (temporary,) if expected is None else (baseline, temporary):
+        # The baseline first: without one, a temporary file holds no save.
+        for name, content in ((_baseline_of(temporary), baseline), (temporary, data)):
             with open(name, "wb") as f:
-                f.write(data)
+                f.write(content)
+    except BaseException:
+        _discard(temporary)
+        raise
+    for leftover in leftovers:
+        _discard(leftover)
+    pending = data != baseline
+    try:
         if expected is None:
-            # Unlike a rename, a link fails when a save created the file first.
-            os.link(temporary, path)
-            os.unlink(temporary)
+            _move_to_new(temporary, path)
+            _discard(temporary)
             return True
         if not _wait_until_closed(path):
             raise OSError(errno.EBUSY, "still open in another process", path)
         os.chmod(temporary, os.stat(path).st_mode & 0o777)
         _exchange(temporary, path)
-    except (FileExistsError, FileNotFoundError):
-        _discard(temporary)
-        return False
-    except BaseException:
-        _discard(temporary)
+    except OSError as error:
+        # No other exception: it can come after the exchange, with a save displaced.
+        if not pending:
+            _discard(temporary)
+        if isinstance(error, (FileExistsError, FileNotFoundError)):
+            return False
         raise
     # From here the temporary file can be the only copy of a save, so an error
     # leaves it in place for `_leftover_saves` of a later run.
@@ -501,7 +527,8 @@ def _replace_file(path, data, expected):
         closed = _wait_until_closed(temporary)
         displaced = _read_bytes(temporary)
         if closed and displaced == expected:
-            _discard(temporary)
+            if displaced != data or not pending:
+                _discard(temporary)
             return exchanges == 0
         _exchange(temporary, path)
         # Another writer may have opened or saved `placed` meanwhile, so that file
@@ -518,13 +545,18 @@ def _leftover_saves(path):
     """
     saves = []
     pattern = f"{glob.escape(_leftover_prefix(path))}*{TEMPORARY_SUFFIX}"
+    for baseline in glob.glob(_baseline_of(pattern)):
+        # Alone it is what a run left that ended while it was cleaning up.
+        if not os.path.exists(baseline.removesuffix(BASELINE_SUFFIX)):
+            _unlink_if_present(baseline)
     for temporary in sorted(glob.glob(pattern)):
         if not _wait_until_closed(temporary):
             raise OSError(errno.EBUSY, "still open in another process", temporary)
         _, saved = _read_existing(temporary)
         raw_baseline, baseline = _read_existing(_baseline_of(temporary))
-        if raw_baseline is None or not saved:
-            # Never exchanged, or malformed, which counts as no settings here too.
+        baseline = baseline or {}
+        # An empty object is a save that clears every entry; malformed content is none.
+        if raw_baseline is None or saved is None:
             saved = baseline
         saves.append((temporary, baseline, saved))
     return saves
@@ -563,16 +595,24 @@ def refresh(settings_file, repo_root, worktree, engine_root, tool_shell):
     place.
     """
     os.makedirs(os.path.dirname(settings_file), exist_ok=True)
-    leftovers = _leftover_saves(settings_file)
     for _ in range(MERGE_ATTEMPTS):
+        # Each time, because a failed attempt keeps its pending saves in a new file.
+        saves = _leftover_saves(settings_file)
         raw, existing = _read_existing(settings_file)
-        for _, baseline, saved in leftovers:
-            existing = _merge_save(existing, baseline, saved)
-        data = render(existing, repo_root, worktree, engine_root, tool_shell).encode()
-        if data == raw or _replace_file(settings_file, data, raw):
-            for temporary, _, _ in leftovers:
+        merged = existing = existing or {}
+        for _, was, saved in saves:
+            merged = _merge_save(merged, was, saved)
+        data = render(merged, repo_root, worktree, engine_root, tool_shell).encode()
+        leftovers = [temporary for temporary, _, _ in saves]
+        if data == raw:
+            for temporary in leftovers:
                 _discard(temporary)
-            return data != raw
+            return False
+        baseline = data
+        if leftovers:
+            baseline = render(existing, repo_root, worktree, engine_root, tool_shell).encode()
+        if _replace_file(settings_file, data, raw, baseline, leftovers):
+            return True
     raise OSError(f"{settings_file} was saved during each of {MERGE_ATTEMPTS} merges")
 
 
