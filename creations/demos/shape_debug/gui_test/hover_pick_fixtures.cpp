@@ -371,8 +371,8 @@ void onDragPanAssertFrame(ShapeDebugState &state, int shotIndex, int dragPanShot
 // GPU hover entity-id parity fixture (--gui-test)
 // ---------------------------------------------------------------------------
 // Hover identity follows display identity: the trixel→framebuffer gather
-// hover-gates on the cursor's RAW canvas texel (`floor(displayOrigin)` vs the
-// CPU `mouseCanvasTexelWorld()`) and reads the entity id at that same texel,
+// compares the raw texels of the cursor and fragment in the shader
+// and reads the entity id at the same texel as the colour,
 // so every hovered fragment reports the id of what it displays. The triangle
 // lattice (`trixelFramebufferSamplePosition`, `mouseTrixelPositionWorld()`)
 // is not in the hover path at all — its cell straddles two raw texel rows, so
@@ -408,8 +408,8 @@ void onDragPanAssertFrame(ShapeDebugState &state, int shotIndex, int dragPanShot
 //
 // `worldPos3DToMouseScreenPx` aims at canvas iso `iso(P) + 0.5`, and the
 // gather samples that at the centre of raw texel `base + (1, 1)` — the CPU
-// iso frame sits one texel up-left of the raw canvas index, the `+ (1, 1)`
-// in `mouseCanvasTexelWorld()`. Rows are `iso.y = -x - y + 2z`, so a
+// iso frame sits one texel up-left of the raw canvas index.
+// Rows are `iso.y = -x - y + 2z`, so a
 // world-z offset dz moves the aim 2·dz rows while the column stays at
 // `base.x + 1`, fract 0.5: -0.625 lands on row 0 at fract 0.25, -0.375 on
 // row 0 at fract 0.75.

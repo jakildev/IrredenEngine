@@ -546,13 +546,10 @@ ivec2 mouseCanvasTexelWorld() {
         size,
         getMainCanvasSizeTrixels()
     );
-    const vec2 raw = gatherTexelAtPixel(
-        mouseMainFramebufferPixel(),
-        target.y,
-        vec4(gather.center_, size / gather.extent_),
-        vec2(0),
-        size
-    );
+    const vec2 fragment = gatherFragmentCenter(mouseMainFramebufferPixel(), target.y);
+    const vec2 scale = size / gather.extent_;
+    const vec2 raw =
+        IRMath::floor((fragment - gather.center_) * vec2(scale.x, -scale.y) + size * 0.5f);
     return ivec2(raw) - IRMath::trixelOriginOffsetZ1(ivec2(size)) -
            ivec2(IRMath::floor(gather.cameraOffset_));
 }

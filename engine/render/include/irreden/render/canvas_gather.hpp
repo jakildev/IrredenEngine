@@ -29,20 +29,8 @@ inline IRMath::vec2 gatherTranslation(
     );
 }
 
-inline IRMath::vec2 gatherTexelAtPixel(
-    IRMath::ivec2 pixel,
-    float targetHeight,
-    IRMath::vec4 map,
-    IRMath::vec2 textureOffset,
-    IRMath::vec2 textureSize
-) {
-    using namespace IRMath;
-    // Match canvasPositionFromPixel at the fragment centre. A continuous
-    // cursor can fall in a texel skipped entirely by a minifying gather.
-    const vec2 fragment(pixel.x + 0.5f, targetHeight - pixel.y - 0.5f);
-    return IRMath::floor(
-        (fragment - vec2(map)) * vec2(map.z, -map.w) + textureOffset + textureSize * 0.5f
-    );
+inline IRMath::vec2 gatherFragmentCenter(IRMath::ivec2 pixel, float targetHeight) {
+    return {pixel.x + 0.5f, targetHeight - pixel.y - 0.5f};
 }
 
 struct CanvasGather {

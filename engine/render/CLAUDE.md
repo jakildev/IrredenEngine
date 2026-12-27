@@ -68,12 +68,11 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
   Lattice agreement cannot certify connected source faces; use the
   [source-face gate](../../docs/design/trixel-face-reconstruction-validation.md).
   General canvas producers keep their rectangular storage contract.
-- **Hover identity follows display identity:** the gather gates on
-  `floor(displayOrigin) == IRRender::mouseCanvasTexelWorld()` and every read,
-  hover entity id included, samples that raw texel; the triangle-lattice
-  shift stays out of the hover path. Read the
+- **Hover identity follows display identity.** Map both pixel centres in the
+  gather shader and compare raw texels before clamping. See the
   [parity-shift design](../../docs/design/trixel-parity-shift-442-investigation.md)
-  before changing it; the executor is `IRShapeDebug --gui-test`'s `hover_parity_*` shots.
+  and the `IRShapeDebug --gui-test` hover shots. Add
+  `--config-preset configs/hover_800x600.lua` for the off-centre rounding case.
 - Rotating scatter writes an optional `RG32UI` owner attachment; two depth-texel reads resolve its id through the 32-byte hover record ([contract](../../docs/design/per-axis-trixel-canvas-rotation.md#picking-follows-the-depth-tested-owner)).
 - **The engine GUI canvas displays as `LOCAL_TRIANGLES`** (render-manager-stamped;
   `RECTANGULAR` at full resolution), hover off. `IRPrefab::GuiCanvas` owns which

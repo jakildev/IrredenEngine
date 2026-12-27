@@ -367,8 +367,10 @@ fragment FragmentOut IR_TRIXEL_FRAGMENT_NAME(
     }
     float depth = normalizeDistance(enc, globals);
 
-    // All fragments displaying this texel write the same id.
-    const bool isMouseHovered = all(frameData.mouseHoveredTriangleIndex == floor(displayOrigin));
+    // Floor both samples on the GPU so boundary rounding agrees with the displayed texel.
+    const float2 cursorOrigin = canvasPositionFromPixel(frameData.mouseHoveredTriangleIndex,
+        frameData.canvasFromPixel, frameData.textureOffset, textureSize);
+    const bool isMouseHovered = all(floor(cursorOrigin) == floor(displayOrigin));
     if (isMouseHovered || frameData.presentedPickEnabled != 0) {
         const uint2 entityId = decodeEntityId(triangleEntityIds.read(sampleCoord).rg);
         gatherPick(picks[0], entityId, depth, color.a);

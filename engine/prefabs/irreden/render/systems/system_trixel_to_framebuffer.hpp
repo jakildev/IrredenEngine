@@ -372,12 +372,9 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             frameData.frameData_.effectiveSubdivisionsForHover_ = vec2(1.0f);
             frameData.frameData_.showHoverHighlight_ = 0.0f;
         } else {
-            frameData.frameData_.mouseHoveredTriangleIndex_ = IRRender::gatherTexelAtPixel(
+            frameData.frameData_.mouseHoveredTriangleIndex_ = IRRender::gatherFragmentCenter(
                 IRRender::mouseMainFramebufferPixel(),
-                framebufferResolution.y,
-                frameData.frameData_.canvasFromPixel_,
-                frameData.frameData_.textureOffset_,
-                textureSize
+                framebufferResolution.y
             );
             frameData.frameData_.effectiveSubdivisionsForHover_ = vec2(effectiveSubdivisions, 0.0f);
             frameData.frameData_.showHoverHighlight_ =

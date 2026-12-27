@@ -290,8 +290,10 @@ void main() {
     // Finite GRID faces and analytic boxes must compare the same fragment ray.
     if (spatialShapeDepthValid) base = roundHalfUp(spatialShapeDepth * 8.0 * depthScale);
 #endif
-    // All fragments displaying this texel write the same id.
-    bool isMouseHovered = all(equal(mouseHoveredTriangleIndex, floor(displayOrigin)));
+    // Floor both samples on the GPU so boundary rounding agrees with the displayed texel.
+    vec2 cursorOrigin = canvasPositionFromPixel(mouseHoveredTriangleIndex, canvasFromPixel,
+                                                textureOffset, vec2(textureSize));
+    bool isMouseHovered = all(equal(floor(cursorOrigin), floor(displayOrigin)));
     // Priority and color/depth must select the same stored cell. Canvases
     // without prioritized voxels avoid the extra entity-id fetch.
     int tier = depthPriorityMode;

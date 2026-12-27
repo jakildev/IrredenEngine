@@ -15,9 +15,11 @@ places through it. The vertex stage only positions the quad. Metal's clip-Y
 negation makes its fragment `position.y` equal OpenGL's `gl_FragCoord.y` for the
 same geometry, so the map has one sign convention on both backends.
 
-Under the snapped zoom policy the centre sits on the half-pixel lattice and `t`
-is a power of two, so every term is exactly representable and a pixel centre
-that lands on a texel boundary selects the same texel on every GPU. An
+When the snapped centre sits on the half-pixel lattice and the uploaded `t`
+is an exact power of two, every term is exactly representable and a pixel
+centre on a texel boundary selects the same texel on every GPU. Computing
+the scale from the quad extent can still round it slightly away from that
+power of two, even at snapped zoom. An
 interpolated varying gives no such guarantee: rasterizers evaluate it with
 implementation-specific roundoff, and at an exact integer boundary a value a
 hair below the integer selects the neighbouring texel and its triangle half.

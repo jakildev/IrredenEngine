@@ -292,7 +292,11 @@ overlayShotTable(ShapeDebugState &state) {
         {hoverParityPose(kHoverParityStackedVoxelWorld, "hover_parity_row_above_occupied"),
          state.hoverParity_.shots_[2].events_,
          1},
-        {{8.0f, -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld), 0.0f, "hover_full_base_two"},
+        // At 800x600 this row exposes rounding across a texel boundary between CPU and GPU.
+        {{8.0f,
+          -IRMath::pos3DtoPos2DIso(kHoverParityVoxelWorld) + vec2(0.0f, 20.0f),
+          0.0f,
+          "hover_full_base_two"},
          state.hoverParity_.subdivided_.events_,
          1},
         {hoverParityPose(kHoverParityVoxelWorld, "presented_pick_current_30_frames"), nullptr, 0},

@@ -123,7 +123,7 @@ struct FrameDataTrixelToFramebuffer {
     IRMath::vec2 canvasZoomLevel_;
     IRMath::vec2 cameraTrixelOffset_;
     IRMath::vec2 textureOffset_;
-    /// Unclamped texture index at the cursor pixel centre. A far off-canvas
+    /// Cursor pixel centre in fragment coordinates. A far off-screen
     /// value (-1e6) disables hover for the draw.
     IRMath::vec2 mouseHoveredTriangleIndex_;
     /// x = effective subdivisions for scatter depth.
