@@ -189,9 +189,14 @@ arm() {  # <label>...   a fresh PR at head h0 carrying the labels
     unset STUB_FAIL STUB_LABEL_AGE
 }
 push()      { pr_edit "$ENGINE_PR" 'pr["head"] = "h1"'; }
-add_label() { pr_edit "$ENGINE_PR" "pr['labels'].append('$1')"; }
-claim()     { FLEET_DISPATCH_ID="${1:-D1}" "$FLEET_CLAIM" amending-claim "$PR" "$AGENT" 2>&1 \
-                  || bad "setup: amending-claim was refused"; }
+add_label() { pr_edit "$ENGINE_PR" "'$1' in pr['labels'] or pr['labels'].append('$1')"; }
+claim() {  # [<dispatch-id>]   the first claim of a case; a refusal voids the case
+    FLEET_DISPATCH_ID="${1:-D1}" "$FLEET_CLAIM" amending-claim "$PR" "$AGENT" >/dev/null 2>&1 \
+        || bad "setup: amending-claim was refused"
+}
+# A claim this agent already holds. Unchecked: with the tier gone, the live
+# tier gate refuses it.
+reacquire() { FLEET_DISPATCH_ID="$1" "$FLEET_CLAIM" amending-claim "$PR" "$AGENT" >/dev/null 2>&1 || true; }
 clear_default() { "$CLEAR" "$PR" --repo jakildev/IrredenEngine 2>&1; }
 release()   { "$FLEET_CLAIM" amending-release "$PR" "$AGENT" 2>&1; }
 # The worktree has since launched D2, and the label is past every grace.
@@ -207,15 +212,15 @@ removal_order() { tr -d '\r' < "$STUB_DATA/removed.log" 2>/dev/null | tr '\n' ' 
 
 echo "=== an unanswered pass keeps the tier ==="
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; release >/dev/null
+claim; clear_default >/dev/null; release >/dev/null
 assert_eq "$(labels)" "fleet:needs-fix" "release with no push"
 
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; sweep >/dev/null
+claim; clear_default >/dev/null; sweep >/dev/null
 assert_eq "$(labels)" "fleet:needs-fix" "sweep of a superseded owner"
 
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null
+claim; clear_default >/dev/null
 printf 'D2\n' > "$FLEET_STATE_DIR/dispatch-current/$AGENT"
 STUB_LABEL_AGE=7200 "$FLEET_CLAIM" reconcile --apply --repo jakildev/IrredenEngine >/dev/null 2>&1
 assert_eq "$(labels)" "fleet:needs-fix" "reconcile R10 of a superseded owner"
@@ -223,55 +228,55 @@ assert_eq "$(labels)" "fleet:needs-fix" "reconcile R10 of a superseded owner"
 # The pre-claim, the session's own re-acquire, then the dispatcher releasing
 # from outside the paused session.
 arm fleet:needs-fix
-claim preclaim >/dev/null; claim D1 >/dev/null; clear_default >/dev/null
+claim preclaim; reacquire D1; clear_default >/dev/null
 env -u FLEET_DISPATCH_ID "$FLEET_CLAIM" amending-release "$PR" "$AGENT" >/dev/null 2>&1
 assert_eq "$(labels)" "fleet:needs-fix" "release after a usage pause"
 
 arm human:needs-fix
-claim >/dev/null; clear_default >/dev/null; release >/dev/null
+claim; clear_default >/dev/null; release >/dev/null
 assert_eq "$(labels)" "human:needs-fix" "human:needs-fix"
 
 arm human:blocker
-claim >/dev/null; clear_default >/dev/null; release >/dev/null
+claim; clear_default >/dev/null; release >/dev/null
 assert_eq "$(labels)" "human:blocker" "human:blocker"
 
 arm fleet:approved fleet:has-nits
-claim >/dev/null; clear_default >/dev/null; release >/dev/null
+claim; clear_default >/dev/null; release >/dev/null
 assert_eq "$(labels)" "fleet:approved fleet:has-nits" "fleet:has-nits beside fleet:approved"
 
 arm fleet:needs-fix fleet:changes-made
-claim >/dev/null; clear_default >/dev/null; release >/dev/null
+claim; clear_default >/dev/null; release >/dev/null
 assert_eq "$(labels)" "fleet:changes-made fleet:needs-fix" \
     "a re-review label that was already on at the claim is no answer"
 
 echo "=== unknown keeps the tier and says why ==="
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; push
+claim; clear_default >/dev/null; push
 out=$(STUB_FAIL=head release)
 assert_eq "$(labels)" "fleet:needs-fix" "the head read fails at release"
 assert_contains "$out" "the live head and labels could not be read" "the release names the failed read"
 
 arm fleet:needs-fix
-STUB_FAIL=head claim >/dev/null; clear_default >/dev/null; push
+STUB_FAIL=head claim; clear_default >/dev/null; push
 out=$(release)
 assert_eq "$(labels)" "fleet:needs-fix" "the head read failed at the claim"
 assert_contains "$out" "no head and labels to compare" "the release names the incomplete record"
 
 arm fleet:needs-fix
-claim >/dev/null; rm -f "$SNAP"; push
+claim; rm -f "$SNAP"; push
 out=$(release)
 assert_eq "$(labels)" "fleet:needs-fix" "no claim record"
 assert_contains "$out" "no record of the claim" "the release names the missing record"
 
 arm fleet:needs-fix
-claim >/dev/null; push
+claim; push
 pr_edit "$ENGINE_PR" "pr['labels'].remove('$CLAIM_LABEL')"
 out=$(release)
 assert_eq "$(labels)" "fleet:needs-fix" "a claim that lost its label may have a newer verdict under it"
 assert_contains "$out" "$CLAIM_LABEL is no longer on the PR" "the release names the lost label"
 
 arm fleet:needs-fix
-claim >/dev/null; push
+claim; push
 out=$("$FLEET_CLAIM" amending-release "$PR" pool-9 2>&1)
 assert_contains "$out" "the claim record belongs to $CLAIM_LABEL" "another agent's release names the owner"
 assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "another agent's release touches no tier"
@@ -281,7 +286,7 @@ assert_eq "$(labels)" "" "the owner's own release still settles"
 
 # Both fleet repositories use one record path per PR number.
 arm fleet:needs-fix
-claim >/dev/null
+claim
 pr_edit "$GAME_PR" "pr['labels'] = ['fleet:needs-fix', '$CLAIM_LABEL']; pr['head'] = 'g1'"
 out=$("$FLEET_CLAIM" --repo game amending-release "$PR" "$AGENT" 2>&1)
 assert_eq "$(labels "$GAME_PR")" "fleet:needs-fix" "a record for the other repository"
@@ -294,7 +299,7 @@ STUB_LABEL_AGE=90000 "$FLEET_CLAIM" cleanup --gh --repo jakildev/IrredenEngine >
 assert_eq "$(labels)" "fleet:needs-fix fleet:sweep-cooldown" "another host's label is never settled here"
 
 arm fleet:needs-fix
-claim >/dev/null; push
+claim; push
 out=$(STUB_FAIL=remove release)
 assert_eq "$(labels)" "fleet:needs-fix" "a refused tier removal still releases the claim"
 assert_contains "$out" "WARN could not remove 'fleet:needs-fix'" "the release names the refused removal"
@@ -302,54 +307,54 @@ assert_eq "$(ls -A "$FLEET_ORPHANS_DIR")" "" "a refused tier removal is not queu
 
 echo "=== a named clear is a disposition ==="
 arm fleet:needs-fix
-claim >/dev/null
+claim
 "$CLEAR" "$PR" --repo jakildev/IrredenEngine --labels fleet:needs-fix >/dev/null 2>&1
 release >/dev/null
 assert_eq "$(labels)" "" "no push, tier cleared with --labels"
 
 echo "=== a tier added during the pass is a new verdict ==="
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; push; add_label human:needs-fix
+claim; clear_default >/dev/null; push; add_label human:needs-fix
 release >/dev/null
 assert_eq "$(labels)" "human:needs-fix" "only the tier the claim recorded comes off"
 
 echo "=== an answered pass leaves no tier ==="
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; push; add_label fleet:changes-made
+claim; clear_default >/dev/null; push; add_label fleet:changes-made
 release >/dev/null
 assert_eq "$(labels)" "fleet:changes-made" "pushed and handed back"
 order=$(removal_order)
 assert_eq "$order" "fleet:needs-fix $CLAIM_LABEL " "the tier comes off before the claim label"
 
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; push; sweep >/dev/null
+claim; clear_default >/dev/null; push; sweep >/dev/null
 assert_eq "$(labels)" "" "pushed, then swept"
 
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; push; claim D3 >/dev/null
+claim; clear_default >/dev/null; push; reacquire D3
 release >/dev/null
 assert_eq "$(labels)" "" "pushed, re-acquired, then released"
 
 arm fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; add_label fleet:changes-made
+claim; clear_default >/dev/null; add_label fleet:changes-made
 release >/dev/null
 assert_eq "$(labels)" "fleet:changes-made" "no push, handed back with fleet:changes-made"
 
 arm human:needs-fix human:blocker fleet:needs-fix
-claim >/dev/null; clear_default >/dev/null; push; add_label fleet:changes-made
+claim; clear_default >/dev/null; push; add_label fleet:changes-made
 release >/dev/null
 assert_eq "$(labels)" "fleet:changes-made" "every tier the claim recorded comes off"
 
 echo "=== a new claim takes a new baseline ==="
 arm fleet:needs-fix
-claim >/dev/null; push; release >/dev/null
+claim; push; release >/dev/null
 add_label fleet:needs-fix
-claim D4 >/dev/null; clear_default >/dev/null; release >/dev/null
+claim D4; clear_default >/dev/null; release >/dev/null
 assert_eq "$(labels)" "fleet:needs-fix" "a push of the previous claim does not answer the next verdict"
 
 echo "=== fleet-pr-clear-feedback-labels, default set ==="
 arm fleet:needs-fix fleet:design-unblocked
-claim >/dev/null
+claim
 out=$(clear_default); rc=$?
 assert_eq "$rc" 0 "keeping a tier exits 0"
 assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "fleet:design-unblocked still comes off"
@@ -357,13 +362,13 @@ assert_contains "$out" "kept 1 label(s) on PR #$PR: fleet:needs-fix (no push and
     "the output names the kept tier and the reason"
 
 arm fleet:needs-fix
-claim >/dev/null
+claim
 out=$(STUB_FAIL=head clear_default)
 assert_eq "$(labels)" "$CLAIM_LABEL fleet:needs-fix" "a failed read keeps the tier"
 assert_contains "$out" "the live head and labels could not be read" "the output names the failed read"
 
 arm fleet:needs-fix
-claim >/dev/null; push; clear_default >/dev/null
+claim; push; clear_default >/dev/null
 assert_eq "$(labels)" "$CLAIM_LABEL" "an answered tier comes off"
 
 arm fleet:needs-fix
