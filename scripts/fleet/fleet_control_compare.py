@@ -54,10 +54,15 @@ _RANDOM_NAME_RES = (
     (re.compile(r"/tmp\.[A-Za-z0-9]{10}"), "/<tmp>"),
     (re.compile(r"/tmp[a-z0-9_]{8}(?![A-Za-z0-9_])"), "/<tmp>"),
 )
+# A word as the shell reads one: a quoted span or an escaped space does not end it.
+# An apostrophe between two letters, as in `doesn't`, is not a quote.
+_WORD_RE = re.compile(
+    r"""(?:"[^"]*"|`[^`]*`|(?!(?<=\w)'\w)'(?:[^']|(?<=\w)'(?=\w))*'|\\\s|\S)+"""
+)
 # What may precede a temp root in its word: an opening such as `--out=`, never part
 # of a path. A slash, or the `>` of a masked `<stage>`, means a path already began,
-# as in `/var//tmp` or `C:/work/output=/tmp`; a drive letter begins one too.
-_BEFORE_ROOT = r"""(?<![^\s'"`])((?:[^\s'"`/\\>]*[(\[{<=:;,|])?)(?<!\b[A-Za-z]:)"""
+# as in `/var//tmp` or `"C:/my output=/tmp"`; a drive letter begins one too.
+_BEFORE_ROOT = r"""\A((?:[^/\\>]*[\s'"`(\[{<=:;,|])?)(?<!\b[A-Za-z]:)"""
 
 
 class CompareError(Exception):
@@ -120,8 +125,10 @@ def mask(name, roots, temp_roots):
     for root in roots:
         name = name.replace(root, "<stage>")
     own = tempfile.gettempdir()
-    for root in sorted({*temp_roots, own, os.path.realpath(own)}, key=len, reverse=True):
-        name = re.sub(_BEFORE_ROOT + re.escape(root) + r"/+[^/\s]+", r"\1/<tmp>", name)
+    spellings = sorted({*temp_roots, own, os.path.realpath(own)}, key=len, reverse=True)
+    any_root = "|".join(map(re.escape, spellings))
+    temp_re = re.compile(rf"{_BEFORE_ROOT}(?:{any_root})/+[^/\s]+")
+    name = _WORD_RE.sub(lambda word: temp_re.sub(r"\1/<tmp>", word[0]), name)
     for pattern, replacement in _RANDOM_NAME_RES:
         name = pattern.sub(replacement, name)
     return name

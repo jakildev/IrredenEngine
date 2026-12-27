@@ -600,6 +600,27 @@ for outside in /srv/data /var/msys-tmp /var//msys-tmp /var/x+/msys-tmp D:/msys-t
     compare_names "writes $outside/own.aaa/out" "writes $outside/own.bbb/out"
     assert_contains "$OUT" "only writes $outside/own.aaa/out" "a name under $outside keeps its full path"
 done
+# A quoted span or an escaped space does not end a word. NAME is the part that differs.
+while IFS= read -r line; do
+    compare_names "${line//NAME/own.aaa}" "${line//NAME/own.bbb}"
+    assert_contains "$OUT" "only ${line//NAME/own.aaa}" "$line keeps its full path"
+done <<'NAMES'
+writes "C:/work/My output=/msys-tmp/NAME/out"
+writes 'C:/work/My output=/msys-tmp/NAME/out'
+writes `C:/work/My output=/msys-tmp/NAME/out`
+writes "C:/work/My /msys-tmp/NAME/out"
+writes C:/work/"My output"/msys-tmp/NAME/out
+writes C:/work/My\ output=/msys-tmp/NAME/out
+NAMES
+while IFS= read -r line; do
+    compare_names "${line//NAME/own.aaa}" "${line//NAME/own.bbb}"
+    assert_contains "$OUT" "both ${line//\/msys-tmp\/NAME//<tmp>}" "$line matches"
+done <<'NAMES'
+says "cannot open /msys-tmp/NAME/out"
+runs --out="/msys-tmp/NAME/out"
+copies "/srv/x y" to "/msys-tmp/NAME/out"
+doesn't read /srv/x or /msys-tmp/NAME/out when it's off
+NAMES
 for inside in /msys-tmp =/msys-tmp; do
     compare_names "writes /stage/old$inside/own.aaa" "writes /stage/new$inside/own.bbb"
     assert_contains "$OUT" "only writes <stage>$inside/own.aaa" "$inside after a stage root keeps its full path"
