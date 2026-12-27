@@ -4731,18 +4731,23 @@ for repo in repos:
     issues = load(os.path.join(work, "issues-%s.json" % safe), [])
     prs = load(os.path.join(work, "prs-%s.json" % safe), [])
     issue_labels = {it.get("number"): labelset(it) for it in issues}
-    pr_by_issue, open_pr_issues = {}, set()
+    pr_by_issue, open_pr_issues, amending_issues = {}, set(), set()
     for pr in prs:
+        labs = labelset(pr)
+        linked = {int(m.group(1))
+                  for m in CLOSES_RE.finditer(pr.get("body", "") or "")}
         n = head_issue(pr.get("headRefName", "") or "")
         if n is not None:
-            open_pr_issues.add(n)
+            linked.add(n)
             pr_by_issue.setdefault(n, []).append(
-                {"number": pr.get("number"), "labels": labelset(pr)})
-        for m in CLOSES_RE.finditer(pr.get("body", "") or ""):
-            open_pr_issues.add(int(m.group(1)))
+                {"number": pr.get("number"), "labels": labs})
+        open_pr_issues |= linked
+        if any(l.startswith("fleet:amending-") for l in labs):
+            amending_issues |= linked
     repo_data[repo] = {"issue_labels": issue_labels, "prs": prs,
                        "pr_by_issue": pr_by_issue,
-                       "open_pr_issues": open_pr_issues}
+                       "open_pr_issues": open_pr_issues,
+                       "amending_issues": amending_issues}
 
 def has_open_pr(repo, issue):
     d = repo_data.get(repo)
@@ -5019,6 +5024,11 @@ for repo in repos:
 # cleanly released. If a sidecar exists and its mtime is within 2×TTL,
 # the PR was recently under active amendment work — skip R7 to avoid re-arming
 # fleet:design-unblocked under a TTL-swept-but-alive claim.
+#
+# Sibling guard: a feedback worker's only claim is the fleet:amending-* label on
+# the PR it amends, and it may own other PRs of the same issue (a proof head).
+# So one amending PR withholds the heal from every PR of its issue, until the
+# label is released or swept.
 _amend_snap_dir = os.environ.get("FLEET_AMEND_SNAPSHOTS_DIR") or os.path.expanduser("~/.fleet/amend-snapshots")
 
 for repo in repos:
@@ -5037,6 +5047,8 @@ for repo in repos:
         # into one state-drift tracker, so a human keeps the visibility; only
         # the auto-mutating rule is narrowed.
         if "fleet:blocked" in issue_labs:
+            continue
+        if issue_n in d["amending_issues"]:
             continue
         if not claimless(repo, issue_n, issue_labs, discount_unvouched=True):
             continue
@@ -7718,7 +7730,8 @@ commands:
                                         label and no claim (an own-host
                                         claim label no FS claim, reservation
                                         or dispatch record vouches for does
-                                        not count) → re-add
+                                        not count), while no open PR of the
+                                        issue is fleet:amending-* → re-add
                                         fleet:design-unblocked
                                         (persistence-gated over N ticks);
                                   R8    fleet:awaiting-infra PR whose body
