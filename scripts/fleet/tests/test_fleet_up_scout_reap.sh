@@ -139,6 +139,15 @@ out=$(reap msys)
 assert_eq "$(stops)" "0" "T5 stops nothing"
 assert_contains "$out" "pid-file=removed" "T5 drops the file"
 
+for record in '46\n495\n' '46\000495\n' '0\n'; do
+    printf "$record" > "$PID_FILE"
+    printf 'kill() { echo "$*" >> "%s"; }\n' "$TMPROOT/kill.log" > "$TMPROOT/kill-env"
+    : > "$TMPROOT/kill.log"
+    out=$(BASH_ENV="$TMPROOT/kill-env" reap linux-gnu)
+    assert_eq "$(cat "$TMPROOT/kill.log")" "" "T5 the posix arm signals nothing for '$record'"
+    assert_contains "$out" "pid-file=removed" "T5 the posix arm drops '$record'"
+done
+
 echo "T6: the posix arm with no pid file is a no-op"
 rm -f "$PID_FILE"
 out=$(reap linux-gnu)

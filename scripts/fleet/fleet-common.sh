@@ -924,11 +924,12 @@ _fleet_publish_pid_file() {
 }
 
 # fleet_pid_record <pid-file> — the file's content without the whitespace around
-# it, or nothing when it cannot be read. Whitespace inside stays: removing it
+# it, or nothing when it cannot be read. Whitespace inside stays, and a NUL byte,
+# which bash would drop from the captured text, reads as `?`: removing either
 # would join two numbers into the pid of a process the file never named.
 fleet_pid_record() {
     local record
-    record=$(cat "$1" 2>/dev/null || true)
+    record=$(cat "$1" 2>/dev/null | LC_ALL=C tr '\000' '?' || true)
     record=${record#"${record%%[![:space:]]*}"}
     printf '%s' "${record%"${record##*[![:space:]]}"}"
 }
@@ -1045,9 +1046,9 @@ fleet_stop_windows_scouts() {
         _fleet_publish_pid_file "$unpublished" "$pid_file" || true
     fi
     if [[ -e "$unpublished" ]]; then
-        echo "$caller: cannot write $pid_file; $unpublished names windows pid $(cat "$unpublished" 2>/dev/null || true)" >&2
+        echo "$caller: cannot write $pid_file; $unpublished names windows pid $(fleet_pid_record "$unpublished")" >&2
     else
-        echo "$caller: $pid_file names windows pid $(cat "$pid_file" 2>/dev/null || true)" >&2
+        echo "$caller: $pid_file names windows pid $(fleet_pid_record "$pid_file")" >&2
     fi
     return 1
 }

@@ -191,11 +191,11 @@ stop_scout() {
         return 0
     fi
     if [[ -e "$pid_file.drop.$$" ]]; then
-        echo "fleet-down: cannot write $pid_file; $pid_file.drop.$$ names pid $(cat "$pid_file.drop.$$" 2>/dev/null || true)" >&2
+        echo "fleet-down: cannot write $pid_file; $pid_file.drop.$$ names pid $(fleet_pid_record "$pid_file.drop.$$")" >&2
     elif [[ -e "$pid_file" && ! -s "$pid_file" ]]; then
         echo "fleet-down: left $pid_file; it is empty, so a fleet-state-scout may be starting"
     elif [[ -e "$pid_file" ]]; then
-        echo "fleet-down: left $pid_file; it now names pid $(cat "$pid_file" 2>/dev/null || true)"
+        echo "fleet-down: left $pid_file; it now names pid $(fleet_pid_record "$pid_file")"
     fi
 }
 stop_scout "$HOME/.fleet/state/scout.pid" \

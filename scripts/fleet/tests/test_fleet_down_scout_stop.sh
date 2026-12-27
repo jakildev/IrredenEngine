@@ -115,6 +115,9 @@ printf '547\n92\n' > "$PID_FILE"
 printf '54792 python3 /tools/server.py\n' > "$PS_TABLE"
 out=$(down msys)
 assert_contains "$out" "pid-file=removed" "W6 does not join two lines into a live pid"
+printf '547\00092\n' > "$PID_FILE"
+out=$(down msys)
+assert_contains "$out" "pid-file=removed" "W6 does not join digits across a NUL into a live pid"
 
 echo "W7: the pid file stays when the process table cannot be read"
 printf '54792\n' > "$PID_FILE"
@@ -262,21 +265,27 @@ down_logged() {
 echo "P5: only a single positive pid is signalled"
 rm -f "$RACE"/*
 printf '#!/bin/sh\nexit 0\n' > "$RACE/sleep"
-for record in '46\n495\n' '46 495\n' '0\n' '-1\n'; do
+for record in '46\n495\n' '46 495\n' '46\000495\n' '46495\000' '0\n' '-1\n'; do
     out=$(down_logged "$record" 0)
     assert_eq "$(cat "$KILL_LOG")" "" "P5 '$record' signals nothing"
     assert_contains "$out" "pid-file=removed" "P5 '$record' is dropped"
 done
 out=$(down_logged ' \t46495 \r\n' 0)
 assert_contains "$(cat "$KILL_LOG")" "-TERM 46495" "P5 whitespace around a pid is allowed"
-cat > "$RACE/mv" <<STUB
+for record in '46\n495\n' '46\000495\n'; do
+    cat > "$RACE/mv" <<STUB
 #!/usr/bin/env bash
-[[ "\$*" != *".drop."* ]] || printf '46\n495\n' > "$PID_FILE"
+[[ "\$*" != *".drop."* ]] || printf '$record' > "$PID_FILE"
 exec "$(command -v mv)" "\$@"
 STUB
-out=$(down_logged '46495\n' 1)
-assert_eq "$(cat "$PID_FILE" 2>/dev/null)" $'46\n495' "P5 a different record with the same digits is put back"
-assert_eq "$(taken)" "" "P5 no taken file is left"
+    out=$(down_logged '46495\n' 1)
+    if printf "$record" | cmp -s - "$PID_FILE"; then
+        ok "P5 '$record', with the same digits as the pid, is put back"
+    else
+        bad "P5 '$record', with the same digits as the pid, is put back"
+    fi
+    assert_eq "$(taken)" "" "P5 '$record' leaves no taken file"
+done
 rm -f "$RACE"/*
 
 echo "P6: a pid file a scout has opened and not yet written is kept"

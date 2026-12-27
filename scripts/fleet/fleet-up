@@ -91,6 +91,7 @@ else
     fleet_model_tag() { printf '%s' "$1"; }  # raw-id label fallback
     fleet_surface_hash() { return 1; }  # no digest helper — re-exec disabled
     fleet_native_pid_host() { return 1; }  # no native stop — POSIX reap only
+    fleet_pid_record() { LC_ALL=C tr '\000' '?' <"$1"; }  # NUL must not join digits
 fi
 unset _FLEET_COMMON_SH
 
@@ -1837,8 +1838,9 @@ reap_stale_scout() {
         return
     fi
     [[ -f "$pid_file" ]] || return 0
-    old_pid=$(cat "$pid_file" 2>/dev/null || true)
-    if [[ "$old_pid" =~ ^[0-9]+$ ]] && kill -0 "$old_pid" 2>/dev/null; then
+    old_pid=$(fleet_pid_record "$pid_file")
+    # kill reads 0 as this script's own process group.
+    if [[ "$old_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$old_pid" 2>/dev/null; then
         kill -TERM "$old_pid" 2>/dev/null || true
         sleep 1
     fi
