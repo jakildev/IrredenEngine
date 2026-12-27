@@ -393,6 +393,7 @@ void SceneBuilder::queueImageRotationSample() {
 
 // The --text-size-sample scene (see kTextSizeSampleShots).
 void SceneBuilder::initTextSizeSampleScene() {
+    IRPrefab::Widget::defaultTheme().font_ = IRRender::kInvalidFontId;
     IR_LOG_INFO("--- GUI text-size sample scene ---");
     // The 63 characters both sets cover, 21 per line.
     constexpr const char *kCharacterSheet = "ABCDEFGHIJKLMNOPQRSTU\n"

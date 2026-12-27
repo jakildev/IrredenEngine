@@ -613,7 +613,8 @@ void registerDemoSettings(ShapeDebugState &state) {
         [] { return static_cast<int>(IRRender::getRotationPivotMode()); },
         [](int mode) {
             IRRender::setRotationPivotMode(static_cast<IRRender::RotationPivotMode>(mode));
-        }
+        },
+        "Rotate around the world origin or the center of the view."
     );
     // Labels are indexed by DebugOverlayMode, so the order here is the enum's
     // order, not a display preference.
@@ -628,7 +629,8 @@ void registerDemoSettings(ShapeDebugState &state) {
          "UNLIT",
          "PER AXIS MARGIN"},
         [] { return static_cast<int>(IRRender::getDebugOverlay()); },
-        [](int mode) { IRRender::setDebugOverlay(static_cast<IRRender::DebugOverlayMode>(mode)); }
+        [](int mode) { IRRender::setDebugOverlay(static_cast<IRRender::DebugOverlayMode>(mode)); },
+        "Inspect ambient occlusion, lighting, shadows or depth."
     );
     // Depth-color and checkerboard are mutually exclusive on the CLI path
     // (if/else); the setters keep that invariant rather than letting the menu
@@ -642,7 +644,8 @@ void registerDemoSettings(ShapeDebugState &state) {
                 state.checkerboard_ = false;
             }
             applyTintFlags(state);
-        }
+        },
+        "Color SDF shapes by depth instead of using the checkerboard."
     );
     IRPrefab::Settings::registerBool(
         "CHECKERBOARD",
@@ -653,7 +656,8 @@ void registerDemoSettings(ShapeDebugState &state) {
                 state.depthColor_ = false;
             }
             applyTintFlags(state);
-        }
+        },
+        "Show a checkerboard on SDF shapes instead of depth colors."
     );
     // Pause is a registered setting rather than the menu's `pauseSimWhileOpen_`
     // flag: exposing it as a row makes it observable (the GUI test asserts the
@@ -672,8 +676,12 @@ void registerDemoSettings(ShapeDebugState &state) {
                 state.timeScaleBeforePause_ = IRSim::timeScale();
             }
             IRSim::pause();
-        }
+        },
+        "Stop the simulation clock while keeping the camera controls active."
     );
+    if (state.scene_ != Scene::GUI_TEST) {
+        return;
+    }
     if (state.settingsLua_ == nullptr) {
         throw std::logic_error("IRShapeDebug Lua settings binding was not installed");
     }
@@ -683,7 +691,8 @@ void registerDemoSettings(ShapeDebugState &state) {
         IRSettings.registerBool(
             'LUA SETTING',
             function() return shapeDebugLuaSetting end,
-            function(value) shapeDebugLuaSetting = value end
+            function(value) shapeDebugLuaSetting = value end,
+            'Toggle the Lua test value through the settings menu.'
         )
     )lua",
         sol::script_pass_on_error

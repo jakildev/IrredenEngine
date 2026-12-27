@@ -20,6 +20,7 @@
 
 #include <cstdio>
 #include <iterator>
+#include <string_view>
 
 namespace {
 
@@ -43,6 +44,7 @@ constexpr IRVideo::RoiCrop kCropsPivotPillar[] = {
     {1130, 460, 300, 520, "pivot_pillar_center"},
 };
 
+constexpr int kDefaultViewIndex = 1;
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "zoom1_origin"},
     {2.0f, vec2(0, 0), 0.0f, "zoom2_origin"},
@@ -209,6 +211,11 @@ bool setCaptureFixtureShots(
 }
 
 } // namespace
+
+const IRVideo::AutoScreenshotShot &IRShapeDebug::defaultViewShot() {
+    static_assert(std::string_view{kShots[kDefaultViewIndex].label_} == "zoom2_origin");
+    return kShots[kDefaultViewIndex];
+}
 
 void IRShapeDebug::appendAutoScreenshotSystem(
     ShapeDebugState &state,
