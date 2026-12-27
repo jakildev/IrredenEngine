@@ -121,6 +121,42 @@ def read_json(path: Path) -> dict | None:
         return None
 
 
+def read_present(path: Path) -> dict | None:
+    """As `read_json`, where a file that is absent and one that cannot be read differ.
+
+    None only when nothing is at `path`; OSError or ValueError otherwise.
+    """
+    try:
+        with path.open(encoding="utf-8") as handle:
+            value = json.load(handle)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: not an object")
+    return value
+
+
+def absent(path: Path) -> bool:
+    """Nothing is at `path`; False where that cannot be told."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def listed(directory: Path) -> list[Path] | None:
+    """The entries of `directory`, none when it is not there; None when it cannot be listed."""
+    try:
+        return sorted(directory.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError:
+        return None
+
+
 def windows_native_pid(pid: int, owner_token: str = "") -> int:
     match = re.match(r"\s*(\d+)\b", owner_token)
     return int(match.group(1)) if match else pid
@@ -808,23 +844,54 @@ def write_ledger(record_id: str, row: dict, ended_at: float | None = None) -> No
         print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
 
 
-def record_rows(owner: str | None = None) -> list[dict]:
-    rows = []
+def retire_record(path: Path) -> bool:
+    """Take the record at `path` out of force; False while its `record.json` may still be read.
+
+    A finish reads that file again inside the hold lock and releases stops only
+    while it is there. So its removal is what ends a window whose owner has
+    ended, and no window is admitted after it until then.
+    """
+    try:
+        (path / "record.json").unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    shutil.rmtree(path, ignore_errors=True)
+    return True
+
+
+def scan_records(owner: str | None = None) -> tuple[list[dict], list[Path]]:
+    """Every window's row, and the records that are there and could not be read.
+
+    An unread record may be a window that holds, so a reader that would begin a
+    hold or continue a runtime does neither while there is one. A record whose
+    owner has ended and that could not be retired is still a row: its window
+    holds until the record is gone.
+    """
+    rows: list[dict] = []
+    paths = listed(RECORDS)
+    unread = [RECORDS] if paths is None else []
     stamp = now()
-    for path in RECORDS.iterdir() if RECORDS.exists() else []:
-        row = read_json(path / "record.json")
-        if not row:
+    for path in paths or []:
+        try:
+            row = read_present(path / "record.json")
+        except (OSError, ValueError):
+            unread.append(path)
+            continue
+        if row is None:
             continue
         if not REQUIRED_RECORD_FIELDS.issubset(row):
-            shutil.rmtree(path, ignore_errors=True)
+            if not retire_record(path):
+                unread.append(path)
             continue
         row["path"] = str(path)
         phase = row.get("phase")
         alive = pid_alive(int(row.get("pid", 0)), str(row.get("owner_token", "")))
         if phase != "released" and not alive:
             write_ledger(path.name, row, ended_at=stamp)
-            shutil.rmtree(path, ignore_errors=True)
-            continue
+            if retire_record(path):
+                continue
         phase_started_at = None
         if phase == "waiting":
             phase_started_at = row["requested_at"]
@@ -849,7 +916,11 @@ def record_rows(owner: str | None = None) -> list[dict]:
         if owner and row.get("owner") == owner and row["state"] == "linger":
             continue
         rows.append(row)
-    return rows
+    return rows, unread
+
+
+def record_rows(owner: str | None = None) -> list[dict]:
+    return scan_records(owner)[0]
 
 
 def disabled_row() -> dict | None:
@@ -1157,10 +1228,13 @@ def settle_stop(stop: Path) -> bool:
     held = read_json(stop)
     outcome = continue_runtime(held)
     if outcome == UNDELIVERED:
-        return not stop.exists()
+        return absent(stop)
     if outcome == GONE:
         tag = str(held.get("tag", "-"))
-        for row in record_rows():
+        rows, unread = scan_records()
+        if unread:
+            return False
+        for row in rows:
             if row["phase"] != "held" or not stops_runtimes(row):
                 continue
             window = Path(row["path"])
@@ -1232,8 +1306,9 @@ def release_ended_holds() -> None:
     with hold_lock():
         # Read inside the lock: a window marks itself held and stops its
         # runtimes within one hold of it.
-        if not disabled_row() and any(
-            row["state"] == "held" and stops_runtimes(row) for row in record_rows()
+        rows, unread = scan_records()
+        if not disabled_row() and (
+            unread or any(row["state"] == "held" and stops_runtimes(row) for row in rows)
         ):
             return
         for stop in recorded_stops():
@@ -1270,6 +1345,22 @@ def lineage(pid: int, parents: dict[int, int]) -> set[int]:
         seen.add(pid)
         pid = parents.get(pid, 0)
     return seen
+
+
+def proven_lineage(pid: int, parents: dict[int, int]) -> set[int] | None:
+    """`pid` and every process above it; None where `parents` breaks off before a root.
+
+    A root is pid 1, or a process whose parent is 0. A table can lack a row: an
+    unprivileged reader gets none for another user's process, and a single read
+    can fail. Nothing is known about what is above the gap.
+    """
+    seen: set[int] = set()
+    while pid > 1:
+        if pid in seen or pid not in parents:
+            return None
+        seen.add(pid)
+        pid = parents[pid]
+    return seen or None
 
 
 def is_ancestor(pid: int, runtime_roots: tuple[Path, ...]) -> bool:
@@ -1664,20 +1755,25 @@ def refuse_ended_budget(record: dict) -> int:
     return 75
 
 
-def holding_window(record_id: str) -> dict | None:
-    """Another live window that has not released its hold, where one of the two stops runtimes.
+def holding_window(record_id: str, own: dict) -> str | None:
+    """What keeps the window of `own` from its hold, as its refusal reads; None when nothing does.
 
-    One past its cap counts too: its command still runs, and its session's
-    runtime must not be stopped under it. Two holds that stop nothing overlap:
-    two benchmarks with a CPU slot each reach the barrier together and queue
-    for the exclusive locks after it.
+    Another window that has not released its hold, where one of the two stops
+    runtimes. One past its cap counts too: its command still runs, and its
+    session's runtime must not be stopped under it. So does one whose owner has
+    ended while its record could not be retired. Two holds that stop nothing
+    overlap: two benchmarks with a CPU slot each reach the barrier together and
+    queue for the exclusive locks after it. A record that could not be read
+    counts as a window that stops runtimes, on a host where one can.
     """
-    own = read_json(RECORDS / record_id / "record.json") or {}
-    for row in record_rows():
+    rows, unread = scan_records()
+    for row in rows:
         if row["phase"] != "held" or Path(row["path"]).name == record_id:
             continue
         if stops_runtimes(own) or stops_runtimes(row):
-            return row
+            return f"window pid={row['pid']} owner={row.get('owner') or '-'} still holds"
+    if unread and HOLDS_RUNTIMES:
+        return f"window record {unread[0].name} could not be read"
     return None
 
 
@@ -1686,56 +1782,65 @@ def requester_stops(record: dict) -> list[Path]:
 
     One is in the session's lease, or under `quiet/stops/` with the lease's tag
     once that lease was disposed of: a command the runtime had already started
-    keeps the tag. A kept stop whose tag a later lease has taken is the
-    requester's only when it names a process above the requester. Where that
-    cannot be read, or the stop itself cannot, it counts: a hold that begins
-    with its own runtime stopped waits on it.
+    keeps the tag. A kept stop whose tag a later lease has taken is left out
+    only when the requester's whole line of parents is known and the stop names
+    none of them. Where that cannot be proven, or the stop itself cannot be
+    read, it counts: a hold that begins with its own runtime stopped waits on
+    it. None where the kept stops cannot be listed.
     """
     owner = record.get("owner")
     if not owner:
         return []
     lease = lease_path(str(owner))
-    stops = [lease / RUNTIME_HELD_FILE] if (lease / RUNTIME_HELD_FILE).exists() else []
+    stops = [] if absent(lease / RUNTIME_HELD_FILE) else [lease / RUNTIME_HELD_FILE]
+    kept = listed(STOPS)
+    if kept is None:
+        return None
     later = (read_json(lease / "lease.json") or {}).get("id")
-    above: set[int] | None = None
-    for stop in STOPS.glob("*.json"):
-        held = read_json(stop)
-        if held is not None and held.get("tag") != owner:
+    above = requester_lineage(record) if kept and later is not None else None
+    for stop in kept:
+        if stop.suffix != ".json":
             continue
-        if held is not None and later is not None and held.get("lease") != later:
-            if above is None:
-                above = requester_lineage(record)
-            if above and held.get("pid") not in above:
+        held = read_json(stop)
+        if held is not None:
+            if held.get("tag") != owner:
+                continue
+            if above is not None and held.get("lease") != later and held.get("pid") not in above:
                 continue
         stops.append(stop)
     return stops
 
 
-def requester_lineage(record: dict) -> set[int]:
-    """The process that asked for `record` and those above it; empty when it cannot be read."""
+def requester_lineage(record: dict) -> set[int] | None:
+    """The process that asked for `record` and every one above it; None where that is not proven."""
     try:
-        pid = int(record.get("pid", 0))
-        parents = process_parents()
+        return proven_lineage(int(record.get("pid", 0)), process_parents())
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        return set()
-    return lineage(pid, parents) if pid in parents else set()
+        return None
 
 
 def enter_hold(record_id: str, snapshot: list[str]) -> bool:
     """Mark the record held and stop the leases' runtimes.
 
-    False while `holding_window` has one, and while the requester's own runtime
-    is stopped and this process cannot continue it: its benchmark writes to
-    that runtime, and would wait on it inside the hold.
+    False while `holding_window` names a cause, while the record cannot be
+    read, and while the requester's own runtime is stopped and this process
+    cannot continue it: its benchmark writes to that runtime, and would wait on
+    it inside the hold.
     """
     # Read before the lock wait: a lease that works during the wait is then
     # uncovered at the release.
     barrier_at = time.time()
     with hold_lock():
-        if holding_window(record_id):
+        try:
+            record = read_present(RECORDS / record_id / "record.json")
+        except (OSError, ValueError):
             return False
-        own = requester_stops(read_json(RECORDS / record_id / "record.json") or {})
-        if not all([settle_stop(stop) for stop in own]):
+        if record is None:
+            raise FileNotFoundError(record_id)
+        if holding_window(record_id, record):
+            return False
+        own = requester_stops(record)
+        if own is None or not all([settle_stop(stop) for stop in own]):
             return False
         # The record reads held before any runtime stops: a session parker lets
         # a stopped runtime go when its window is not held.
@@ -1773,14 +1878,17 @@ def cmd_barrier(args: argparse.Namespace) -> int:
                 f"ir-acquire: QUIET-REFUSED {detail}",
                 file=sys.stderr,
             )
-    holder = holding_window(args.record)
+    holder = holding_window(args.record, record)
     if holder:
+        print(f"ir-acquire: QUIET-REFUSED {holder}", file=sys.stderr)
+    own = requester_stops(record)
+    if own is None:
         print(
-            f"ir-acquire: QUIET-REFUSED window pid={holder['pid']}"
-            f" owner={holder.get('owner') or '-'} still holds",
+            f"ir-acquire: QUIET-REFUSED {record['owner']} stops kept outside the leases could"
+            " not be listed",
             file=sys.stderr,
         )
-    if requester_stops(record):
+    elif own:
         print(
             f"ir-acquire: QUIET-REFUSED {record['owner']} runtime still stopped by an earlier"
             " window, and not continued from here",
@@ -1892,7 +2000,7 @@ def cmd_refuse(args: argparse.Namespace) -> int:
             # Read again inside the lock: a record swept since may have been
             # followed by a window whose stops these now are.
             release_runtimes(read_json(RECORDS / args.record / "record.json") or {})
-    shutil.rmtree(RECORDS / args.record, ignore_errors=True)
+    retire_record(RECORDS / args.record)
     return 0
 
 

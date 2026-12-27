@@ -2,10 +2,11 @@
 """Windows coverage for the quiet-window process model.
 
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
-reaped-child, overlapping-hold, ended-park, launcher-pin, lease-binding and
-quiet-time cases run on every host; the ended-process cases read a Linux stat
-line and run everywhere but native Windows, and their macOS twins read libproc
-there; the classes gated on native Windows drive real MSYS processes.
+reaped-child, overlapping-hold, ended-park, launcher-pin, lease-binding,
+quiet-time, proven-lineage and record-scan cases run on every host; the
+ended-process cases read a Linux stat line and run everywhere but native
+Windows, and their macOS twins read libproc there; the classes gated on native
+Windows drive real MSYS processes.
 """
 
 import argparse
@@ -1070,6 +1071,125 @@ class QuietTimeTest(unittest.TestCase):
     def test_a_held_call_needs_no_quiet_time(self):
         self.write_row("call", quiet=1, session=False)
         self.assertEqual(self.helper.lease_rows(120)[0]["state"], "parked")
+
+
+class ProvenLineageTest(unittest.TestCase):
+    """A line of parents is known only when every link up to a root was read."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+
+    def test_a_chain_that_reaches_pid_one_is_proven(self):
+        self.assertEqual(self.helper.proven_lineage(40, {40: 30, 30: 20, 20: 1}), {40, 30, 20})
+
+    def test_a_chain_that_ends_at_a_process_without_a_parent_is_proven(self):
+        self.assertEqual(self.helper.proven_lineage(40, {40: 2, 2: 0}), {40, 2})
+
+    def test_a_missing_link_proves_nothing(self):
+        self.assertIsNone(self.helper.proven_lineage(40, {40: 30, 20: 1}))
+
+    def test_a_process_with_no_row_proves_nothing(self):
+        self.assertIsNone(self.helper.proven_lineage(40, {30: 1}))
+        self.assertIsNone(self.helper.proven_lineage(40, {}))
+
+    def test_a_loop_in_the_table_proves_nothing(self):
+        self.assertIsNone(self.helper.proven_lineage(40, {40: 30, 30: 40}))
+
+    def test_no_process_is_asked_about(self):
+        for pid in (0, 1, -1):
+            self.assertIsNone(self.helper.proven_lineage(pid, {1: 0}))
+
+    def test_an_unreadable_table_leaves_the_requesters_line_unknown(self):
+        with mock.patch.object(self.helper, "process_parents", side_effect=OSError("unread")):
+            self.assertIsNone(self.helper.requester_lineage({"pid": os.getpid()}))
+
+
+class RecordScanTest(unittest.TestCase):
+    """A record that is there and cannot be read, or removed, is not one that is gone."""
+
+    WINDOW = ("--linger", "0", "--maximum", "120", "--drain", "5", "--settle-cpu", ".25",
+              "--settle-sample", "1")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+        self.token = str(os.getpid()) if os.name == "nt" else ""
+
+    def open_record(self):
+        args = self.helper.parser().parse_args(
+            ["record-create", "--pid", str(os.getpid()), "--owner-token", self.token, *self.WINDOW]
+        )
+        printed = io.StringIO()
+        with mock.patch.object(self.helper.sys, "stdout", printed):
+            self.assertEqual(args.func(args), 0)
+        return self.helper.RECORDS / printed.getvalue().strip()
+
+    def failing(self, name, target):
+        """`Path.<name>` raising EIO for `target` only."""
+        real = getattr(Path, name)
+
+        def call(path, *args, **kwargs):
+            if path == target:
+                raise OSError(5, "Input/output error")
+            return real(path, *args, **kwargs)
+
+        return mock.patch.object(Path, name, call)
+
+    def test_a_record_that_cannot_be_read_is_reported_and_is_no_row(self):
+        record = self.open_record()
+        with self.failing("open", record / "record.json"):
+            self.assertEqual(self.helper.scan_records(), ([], [record]))
+        rows, unread = self.helper.scan_records()
+        self.assertEqual(([row["state"] for row in rows], unread), (["waiting"], []))
+
+    def test_a_record_that_does_not_parse_is_reported(self):
+        record = self.open_record()
+        (record / "record.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.helper.scan_records(), ([], [record]))
+
+    def test_a_directory_with_no_record_is_neither(self):
+        (self.helper.RECORDS / "being-made").mkdir(parents=True)
+        self.assertEqual(self.helper.scan_records(), ([], []))
+
+    def test_records_that_cannot_be_listed_are_reported(self):
+        self.open_record()
+        with mock.patch.object(Path, "iterdir", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.helper.scan_records(), ([], [self.helper.RECORDS]))
+
+    def test_an_ended_owners_record_stays_a_row_until_it_is_removed(self):
+        record = self.open_record()
+        self.helper.update_record(record.name, phase="held", held_at=self.helper.now())
+        with mock.patch.object(self.helper, "pid_alive", return_value=False):
+            with self.failing("unlink", record / "record.json"):
+                rows, unread = self.helper.scan_records()
+                self.assertEqual(([row["phase"] for row in rows], unread), (["held"], []))
+                self.assertTrue((record / "record.json").exists())
+            self.assertEqual(self.helper.scan_records(), ([], []))
+        self.assertFalse(record.exists())
+
+    def test_an_unread_record_keeps_a_window_out_only_where_runtimes_are_stopped(self):
+        record = self.open_record()
+        other = self.open_record()
+        own = self.helper.read_json(other / "record.json")
+        with self.failing("open", record / "record.json"):
+            with mock.patch.object(self.helper, "HOLDS_RUNTIMES", True):
+                self.assertEqual(
+                    self.helper.holding_window(other.name, own),
+                    f"window record {record.name} could not be read",
+                )
+            with mock.patch.object(self.helper, "HOLDS_RUNTIMES", False):
+                self.assertIsNone(self.helper.holding_window(other.name, own))
+
+    def test_absent_is_true_only_for_a_path_known_to_be_gone(self):
+        record = self.open_record()
+        self.assertFalse(self.helper.absent(record / "record.json"))
+        self.assertTrue(self.helper.absent(record / "none.json"))
+        unread = OSError(5, "Input/output error")
+        with mock.patch.object(self.helper.os, "lstat", side_effect=unread):
+            self.assertFalse(self.helper.absent(record / "none.json"))
 
 
 if __name__ == "__main__":

@@ -496,14 +496,18 @@ PY
 # that a capable reader finishes, one that can write no stop, one whose own
 # finish is refused too, one whose inherited runtime dies inside it, one whose
 # lease has registered another runtime since, one whose lease is gone, and one
-# asked for by the stopped lease itself.
+# asked for by the stopped lease itself. Then the reads those rules rest on,
+# each failing in turn: the stop's own entry, the list of kept stops, a link in
+# the requester's line of parents, a window's record, and the removal of an
+# ended owner's record.
 case_undelivered() {
     CASE="$TMP_ROOT/undelivered"
     mkdir -p "$CASE"
     local moment
     for moment in sweep unreadable expiry own-finish lease-dropped stop-refused next-barrier \
             next-unwritable next-refused next-lost next-replaced next-dropped own-lease \
-            own-dropped own-reused own-above late-finish late-refuse; do
+            own-dropped own-reused own-above own-gap own-unlisted own-unstatable \
+            late-finish late-refuse late-unswept unread; do
         IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
             "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
 import contextlib
@@ -511,6 +515,7 @@ import errno
 import importlib.util
 import io
 import os
+import pathlib
 import shutil
 import signal
 import subprocess
@@ -589,13 +594,54 @@ def disk_full_for_stops(full):
         quiet.replace_json = write
 
 
+UNLINK = ((os, "unlink"), (pathlib.Path, "unlink"))
+OPEN = ((pathlib.Path, "open"),)
+STAT = ((os, "stat"), (os, "lstat"))
+LISTING = ((os, "scandir"), (os, "listdir"))
+
+
+@contextlib.contextmanager
+def io_error(calls, matches, once=False, wanted=True):
+    """Each of `calls` fails with EIO on a path `matches` accepts; with `once`, the first only."""
+    spent, patched = [], []
+
+    def failing(real):
+        def call(path, *args, **kwargs):
+            name = os.fspath(path) if isinstance(path, (str, os.PathLike)) else ""
+            if matches(name) and not (once and spent):
+                spent.append(name)
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path, *args, **kwargs)
+        return call
+
+    for holder, name in calls if wanted else ():
+        patched.append((holder, name, getattr(holder, name)))
+        setattr(holder, name, failing(patched[-1][2]))
+    try:
+        yield
+    finally:
+        for holder, name, real in patched:
+            setattr(holder, name, real)
+
+
 owner = subprocess.Popen(["sleep", "120"])
-below = None
+below = middle = None
 if moment == "own-above":
     # A runtime with a process below it, which asks for the second window.
     runtime = subprocess.Popen([shutil.which("bash") or "bash", "-c", "sleep 120 & echo $!; wait"],
                                stdout=subprocess.PIPE, text=True)
     below = int(runtime.stdout.readline())
+elif moment == "own-gap":
+    # Two processes below the runtime. The lower one asks for the second
+    # window, and the process table has no row for the one between.
+    script = "\"$BASH\" -c 'sleep 120 & echo below $!; wait' & echo middle $!; wait"
+    runtime = subprocess.Popen([shutil.which("bash") or "bash", "-c", script],
+                               stdout=subprocess.PIPE, text=True)
+    named = dict(runtime.stdout.readline().split() for _ in range(2))
+    below, middle = int(named["below"]), int(named["middle"])
+    table = quiet.process_parents
+    quiet.process_parents = lambda *roots: {
+        pid: parent for pid, parent in table(*roots).items() if pid != middle}
 else:
     runtime = subprocess.Popen(["sleep", "120"])
 run("lease-create", "pane", "--pid", suite_pid)
@@ -622,33 +668,63 @@ if moment == "stop-refused":
     time.sleep(0.5)
     print("stopped", stopped(runtime.pid))
     print("stop-record", stop.exists())
-elif moment in ("late-finish", "late-refuse"):
+elif moment == "unread":
+    # The record of a window that holds cannot be read: by a sweep, then by a
+    # second window's barrier.
+    print("held", quiet.enter_hold(window, []))
+    wait_while(lambda: not stopped(runtime.pid))
+    print("stopped", stopped(runtime.pid))
+    _, second = run("record-create", "--pid", suite_pid, "--maximum", "120", *WINDOW,
+                    "--drain", "1")
+    with io_error(OPEN, lambda path: path == str(quiet.RECORDS / window / "record.json")):
+        run("status")
+        time.sleep(0.5)
+        print("stopped-through-unread", stopped(runtime.pid))
+        print("stop-through-unread", (quiet.read_json(stop) or {}).get("pid") == runtime.pid)
+        print("second unreached", quiet.enter_hold(second, []))
+        print("barrier", run("barrier", second)[0])
+    run("refuse", second)
+    print("finish", run("finish", window, "0", "--report", report)[0])
+    wait_while(lambda: stopped(runtime.pid))
+    print("continued", not stopped(runtime.pid))
+    print("stop-left", stop.exists() or bool(kept_stops()))
+elif moment in ("late-finish", "late-refuse", "late-unswept"):
     print("held", quiet.enter_hold(window, []))
     wait_while(lambda: not stopped(runtime.pid))
     print("stopped", stopped(runtime.pid))
     _, second = run("record-create", "--pid", suite_pid, "--maximum", "120", *WINDOW)
-    # The owner ends, and the second window begins its hold, at the one point
+    # The owner ends, and the second window asks for its hold, at the one point
     # where the first window's command has read its record and does not yet
-    # have the hold lock: the wait for coverage, or the ledger write.
-    seam = "uncovered_leases" if moment == "late-finish" else "write_ledger"
+    # have the hold lock: the wait for coverage, or the ledger write. In
+    # `late-unswept` that is after the wait, so the first finish sweeps nothing
+    # more, and the first removal of the ended owner's record fails.
+    seam = "write_ledger" if moment == "late-refuse" else "uncovered_leases"
     unpatched = getattr(quiet, seam)
     admitted = {}
 
     def owner_ends_here(*args, **kwargs):
         setattr(quiet, seam, unpatched)
+        waited = unpatched(*args, **kwargs) if moment == "late-unswept" else None
         owner.kill()
         owner.wait()
-        admitted["second"] = quiet.enter_hold(second, [])
-        return unpatched(*args, **kwargs)
+        with io_error(UNLINK, lambda path: os.path.basename(path) == "record.json", once=True,
+                      wanted=moment == "late-unswept"):
+            admitted["second"] = quiet.enter_hold(second, [])
+        return waited if moment == "late-unswept" else unpatched(*args, **kwargs)
 
     setattr(quiet, seam, owner_ends_here)
-    ending = ("finish", window, "0", "--report", report) if moment == "late-finish" else (
-        "refuse", window)
+    ending = ("refuse", window) if moment == "late-refuse" else (
+        "finish", window, "0", "--report", report)
     print("ended", run(*ending)[0])
     print("second held", admitted.get("second"))
+    print("continued-inside", bool(admitted.get("second")) and not stopped(runtime.pid))
     print("first-swept", not (quiet.RECORDS / window).exists())
     print("stopped-after", stopped(runtime.pid))
     print("stop-after", (quiet.read_json(stop) or {}).get("pid") == runtime.pid)
+    if moment == "late-unswept":
+        print("second held-after", quiet.enter_hold(second, []))
+        wait_while(lambda: not stopped(runtime.pid))
+        print("stopped-again", stopped(runtime.pid))
     print("second finish", run("finish", second, "0", "--report", report + ".second")[0])
     wait_while(lambda: stopped(runtime.pid))
     print("continued", not stopped(runtime.pid))
@@ -659,8 +735,9 @@ else:
     wait_while(lambda: not stopped(runtime.pid))
     print("stopped", stopped(runtime.pid))
     following = moment.startswith("next-")
-    displaced = moment in ("own-dropped", "own-reused", "own-above")
-    if moment in ("sweep", "unreadable", "own-lease") or following or displaced:
+    displaced = moment in ("own-dropped", "own-reused", "own-above", "own-gap", "own-unlisted")
+    own_lease = moment in ("own-lease", "own-unstatable")
+    if moment in ("sweep", "unreadable") or own_lease or following or displaced:
         owner.kill()
         owner.wait()
     elif moment == "expiry":
@@ -689,18 +766,19 @@ else:
                 print("stop-stands", recorded == runtime.pid)
             if moment == "next-refused":
                 print("second finish", run("finish", second, "0", "--report", report)[0])
-        elif moment == "own-lease":
+        elif own_lease:
             run("status")
             _, second = run("record-create", "--pid", suite_pid, "--owner", "pane",
                             "--maximum", "120", *WINDOW, "--drain", "1")
-            print("second unreached", quiet.enter_hold(second, []))
-            print("barrier", run("barrier", second)[0])
+            with io_error(STAT, lambda path: path == str(stop), wanted=moment == "own-unstatable"):
+                print("second unreached", quiet.enter_hold(second, []))
+                print("barrier", run("barrier", second)[0])
         elif displaced:
             run("lease-drop", "pane")
             print("lease-gone", not quiet.lease_path("pane").exists())
             print("stop-moved", [quiet.read_json(entry).get("pid") for entry in kept_stops()]
                   == [runtime.pid])
-            if moment != "own-dropped":
+            if moment not in ("own-dropped", "own-unlisted"):
                 # A later lease takes the tag.
                 run("lease-create", "pane", "--pid", suite_pid)
             _, second = run("record-create", "--pid", str(below or suite_pid), "--owner", "pane",
@@ -708,8 +786,10 @@ else:
             if moment == "own-reused":
                 print("second held", quiet.enter_hold(second, []))
             else:
-                print("second unreached", quiet.enter_hold(second, []))
-                print("barrier", run("barrier", second)[0])
+                with io_error(LISTING, lambda path: path == str(quiet.ROOT / "stops"),
+                              wanted=moment == "own-unlisted"):
+                    print("second unreached", quiet.enter_hold(second, []))
+                    print("barrier", run("barrier", second)[0])
         elif moment == "own-finish":
             print("finish", run("finish", window, "0", "--report", report)[0])
         elif moment == "lease-dropped":
@@ -743,7 +823,7 @@ else:
         print("both continued", not stopped(newer.pid) and not stopped(runtime.pid))
         newer.kill()
         newer.wait()
-    elif moment in ("own-lease", "own-dropped", "own-above"):
+    elif own_lease or moment in ("own-dropped", "own-above", "own-gap", "own-unlisted"):
         print("second held", quiet.enter_hold(second, []))
         print("running-at-hold", not stopped(runtime.pid))
         print("stop-at-hold", stop.exists() or bool(kept_stops()))
@@ -757,17 +837,20 @@ else:
 for process in (runtime, owner):
     process.kill()
     process.wait()
-if below:
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(below, signal.SIGKILL)
+for pid in (below, middle):
+    if pid:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
 PY
     done
 }
 
 # Two windows in a row over one runtime, with one disk step or signal of the
 # whole sequence refused, or the process ended there. Every step is taken in
-# turn, so no interleaving has to be thought of to be covered. The runtime and
-# its signals are modelled: a stop or continue is a flag.
+# turn, so no interleaving has to be thought of to be covered. A step is a
+# signal, a file opened to read or write, a directory listed, a rename, or an
+# unlink, those inside a tree removal included. The runtime and its signals are
+# modelled: a stop or continue is a flag.
 case_every_step() {
     CASE="$TMP_ROOT/every-step"
     mkdir -p "$CASE"
@@ -791,7 +874,9 @@ WINDOW = ("--linger", "0", "--maximum", "120", "--drain", "45", "--settle-cpu", 
           "--settle-sample", "1", "--settle-quiet", "4")
 RUNTIME, OWNER = 999999001, 999999002
 real = {"kill": os.kill, "replace": os.replace, "unlink": pathlib.Path.unlink,
-        "mkstemp": quiet.tempfile.mkstemp}
+        "mkstemp": quiet.tempfile.mkstemp, "open": pathlib.Path.open,
+        "iterdir": pathlib.Path.iterdir, "rmtree": shutil.rmtree, "tree-unlink": os.unlink}
+kinds = set()
 
 
 class Ended(BaseException):
@@ -823,6 +908,7 @@ def kill(pid, sent):
     if pid != RUNTIME:
         return real["kill"](pid, sent)
     if sent:
+        kinds.add("kill")
         world.reach()
         if not world.deliverable:
             raise PermissionError(errno.EPERM, "Operation not permitted")
@@ -831,9 +917,19 @@ def kill(pid, sent):
 
 def stepped(name):
     def call(*args, **kwargs):
+        kinds.add(name)
         world.reach()
         return real[name](*args, **kwargs)
     return call
+
+
+def rmtree(path, ignore_errors=False):
+    """The helper's tree removal, each unlink inside it a step."""
+    os.unlink = stepped("tree-unlink")
+    try:
+        return real["rmtree"](path, ignore_errors=ignore_errors)
+    finally:
+        os.unlink = real["tree-unlink"]
 
 
 start = quiet.process_start
@@ -841,7 +937,10 @@ quiet.os.kill = kill
 quiet.process_start = lambda pid, token="": 7 if pid == RUNTIME else start(pid, token)
 quiet.os.replace = stepped("replace")
 quiet.tempfile.mkstemp = stepped("mkstemp")
+quiet.shutil.rmtree = rmtree
 pathlib.Path.unlink = stepped("unlink")
+pathlib.Path.open = stepped("open")
+pathlib.Path.iterdir = stepped("iterdir")
 
 
 def run(*args):
@@ -864,9 +963,10 @@ def sequence(fail_at, fault, reader):
     """One stop left pending by a killed owner, then a second window's whole hold.
 
     `reader` is the second window's: `capable`, `refused-signals`, or refused
-    signals with the lease dropped before that window (`lease-dropped`).
+    signals with the lease dropped before that window (`lease-dropped`). The
+    first window's own finish comes late, inside the second hold.
     """
-    shutil.rmtree(quiet.ROOT, ignore_errors=True)
+    real["rmtree"](quiet.ROOT, ignore_errors=True)
     vars(world).clear()
     run("lease-create", "pane", "--pid", suite_pid)
     run("lease-runtime", "pane", "--pid", str(RUNTIME))
@@ -881,6 +981,7 @@ def sequence(fail_at, fault, reader):
     held = attempt(lambda: quiet.enter_hold(second, []))
     world.deliverable = True
     stopped_at_hold = world.stopped
+    attempt(lambda: run("finish", first, "0"))
     attempt(lambda: run("status"))
     moved = bool(held and stopped_at_hold and not world.stopped)
     end = ("finish", second, "0") if held else ("refuse", second)
@@ -888,7 +989,7 @@ def sequence(fail_at, fault, reader):
     steps = world.step
     # Whatever the fault left, the next sweep has to put right.
     world.fail_at = 0
-    shutil.rmtree(quiet.RECORDS / second, ignore_errors=True)
+    real["rmtree"](quiet.RECORDS / second, ignore_errors=True)
     run("status")
     left = [*quiet.ROOT.rglob("runtime-held.json"), *(quiet.ROOT / "stops").glob("*.json")]
     return steps, moved, world.stopped or bool(left), bool(held and finish == (0, ""))
@@ -898,7 +999,7 @@ moved, stranded = [], []
 for reader in ("capable", "refused-signals", "lease-dropped"):
     steps, *clean = sequence(0, None, reader)
     print(reader, "without a fault", clean, "steps", "enough" if steps >= 10 else "too few", steps)
-    for kind, fault in (("refused", OSError(errno.ENOSPC, "No space left on device")),
+    for kind, fault in (("refused", OSError(errno.EIO, "Input/output error")),
                         ("ended", Ended())):
         for step in range(1, steps + 1):
             _, was_moved, was_stranded, _ = sequence(step, fault, reader)
@@ -909,10 +1010,11 @@ for reader in ("capable", "refused-signals", "lease-dropped"):
 sequence(0, None, "capable")
 _, first = run("record-create", "--pid", suite_pid, *WINDOW)
 quiet.enter_hold(first, [])
-shutil.rmtree(quiet.RECORDS / first)
+real["rmtree"](quiet.RECORDS / first)
 world.stopped = False
 _, second = run("record-create", "--pid", suite_pid, *WINDOW)
 print("stopped again", quiet.enter_hold(second, []) and world.stopped)
+print("steps taken:", " ".join(sorted(kinds)))
 print("continued inside a hold:", " ".join(moved) or "none")
 print("left stopped:", " ".join(stranded) or "none")
 PY
@@ -1162,7 +1264,7 @@ assert_contains "$(read_case orphan-readers/barrier.out)" "barrier 75" \
 echo "A continue the first reader cannot deliver"
 for moment in sweep unreadable expiry own-finish lease-dropped next-barrier next-unwritable \
         next-refused next-lost next-replaced next-dropped own-lease own-dropped own-reused \
-        own-above; do
+        own-above own-gap own-unlisted own-unstatable; do
     out="$(read_case "undelivered/$moment.out")"
     assert_contains "$out" "held True" "$moment: the hold begins"
     assert_contains "$out" "stopped True" "$moment: the runtime is stopped"
@@ -1219,25 +1321,33 @@ assert_contains "$out" "both stopped-through True" \
     "next-replaced: a reader that could continue them leaves both stopped while the second holds"
 assert_contains "$out" "second finish 0" "next-replaced: the second hold stayed quiet"
 assert_contains "$out" "both continued True" "next-replaced: and its finish continues both"
-out="$(read_case undelivered/own-lease.out)"
-assert_contains "$out" "second unreached False" \
-    "own-lease: a window its own lease asked for does not begin while that runtime cannot be continued"
-assert_contains "$out" "barrier 75" "own-lease: the barrier is refused at its deadline"
-assert_contains "$out" "QUIET-REFUSED pane runtime still stopped by an earlier window" \
-    "own-lease: and the refusal names the stopped runtime"
-assert_contains "$out" "second held True" "own-lease: a reader that can continue it is admitted"
-assert_contains "$out" "running-at-hold True" "own-lease: with the requester's runtime running"
-assert_contains "$out" "stop-at-hold False" "own-lease: and its stop cleared before the hold"
-assert_contains "$out" "second finish 0" "own-lease: the hold stayed quiet"
-assert_contains "$(read_case undelivered/own-lease.report)" "GUARDED" "own-lease: and reads GUARDED"
-for moment in own-dropped own-above; do
+# own-unstatable: the entry of the stop in the requester's lease cannot be read.
+for moment in own-lease own-unstatable; do
+    out="$(read_case "undelivered/$moment.out")"
+    assert_contains "$out" "second unreached False" \
+        "$moment: a window its own lease asked for does not begin while that runtime cannot be continued"
+    assert_contains "$out" "barrier 75" "$moment: the barrier is refused at its deadline"
+    assert_contains "$out" "QUIET-REFUSED pane runtime still stopped by an earlier window" \
+        "$moment: and the refusal names the stopped runtime"
+    assert_contains "$out" "second held True" "$moment: a reader that can continue it is admitted"
+    assert_contains "$out" "running-at-hold True" "$moment: with the requester's runtime running"
+    assert_contains "$out" "stop-at-hold False" "$moment: and its stop cleared before the hold"
+    assert_contains "$out" "second finish 0" "$moment: the hold stayed quiet"
+    assert_contains "$(read_case "undelivered/$moment.report")" "GUARDED" "$moment: and reads GUARDED"
+done
+# own-gap: a later lease has the tag, and the table of parents lacks a link
+# between the requester and the stopped runtime. own-unlisted: the kept stops
+# cannot be listed.
+for moment in own-dropped own-above own-gap own-unlisted; do
     out="$(read_case "undelivered/$moment.out")"
     assert_contains "$out" "lease-gone True" "$moment: the requester's lease is gone"
     assert_contains "$out" "stop-moved True" "$moment: and its runtime's stop is kept outside it"
     assert_contains "$out" "second unreached False" \
         "$moment: its window does not begin while that runtime cannot be continued"
     assert_contains "$out" "barrier 75" "$moment: the barrier is refused at its deadline"
-    assert_contains "$out" "QUIET-REFUSED pane runtime still stopped by an earlier window" \
+    refusal="runtime still stopped by an earlier window"
+    [[ "$moment" == own-unlisted ]] && refusal="stops kept outside the leases could not be listed"
+    assert_contains "$out" "QUIET-REFUSED pane $refusal" \
         "$moment: and the refusal names the stopped runtime"
     assert_contains "$out" "second held True" "$moment: a reader that can continue it is admitted"
     assert_contains "$out" "running-at-hold True" "$moment: with the requester's runtime running"
@@ -1272,6 +1382,37 @@ assert_contains "$(read_case undelivered/late-finish.report)" "- owner-gone" \
     "late-finish: and its report names the cause"
 assert_contains "$(read_case undelivered/late-refuse.out)" "ended 0" \
     "late-refuse: a refusal whose record was swept still ends"
+out="$(read_case undelivered/late-unswept.out)"
+assert_contains "$out" "stopped True" "late-unswept: the runtime is stopped"
+assert_contains "$out" "second held False" \
+    "late-unswept: no window begins its hold while an ended owner's record could not be removed"
+assert_contains "$out" "continued-inside False" \
+    "late-unswept: so the first window's late finish continues no runtime inside another hold"
+assert_contains "$out" "ended 0" "late-unswept: that finish releases its own stop and stays quiet"
+assert_contains "$(read_case undelivered/late-unswept.report)" "GUARDED" \
+    "late-unswept: and reads GUARDED"
+assert_contains "$out" "second held-after True" \
+    "late-unswept: the second window is admitted once the record is gone"
+assert_contains "$out" "stopped-again True" "late-unswept: and stops the runtime for its own hold"
+assert_contains "$out" "second finish 0" "late-unswept: the second hold stayed quiet"
+assert_contains "$(read_case undelivered/late-unswept.report.second)" "GUARDED" \
+    "late-unswept: and reads GUARDED too"
+assert_contains "$out" "continued True" "late-unswept: its finish continues the runtime"
+assert_contains "$out" "stop-left False" "late-unswept: and clears the stop"
+out="$(read_case undelivered/unread.out)"
+assert_contains "$out" "stopped True" "unread: the runtime is stopped"
+assert_contains "$out" "stopped-through-unread True" \
+    "unread: a sweep that cannot read the holding window's record continues nothing"
+assert_contains "$out" "stop-through-unread True" "unread: and leaves the stop recorded"
+assert_contains "$out" "second unreached False" \
+    "unread: a second window does not begin its hold beside a record it cannot read"
+assert_contains "$out" "barrier 75" "unread: its barrier is refused at its deadline"
+assert_contains "$out" "QUIET-REFUSED window record" "unread: and the refusal names the record"
+assert_contains "$out" "could not be read" "unread: and says it could not be read"
+assert_contains "$out" "finish 0" "unread: the hold stayed quiet"
+assert_contains "$(read_case undelivered/unread.report)" "GUARDED" "unread: and reads GUARDED"
+assert_contains "$out" "continued True" "unread: its finish continues the runtime"
+assert_contains "$out" "stop-left False" "unread: and clears the stop"
 out="$(read_case undelivered/stop-refused.out)"
 assert_contains "$out" "held True" "stop-refused: the hold begins"
 assert_contains "$out" "stopped False" "stop-refused: the runtime was never stopped"
@@ -1279,6 +1420,8 @@ assert_contains "$out" "stop-record False" "stop-refused: so no stop is recorded
 
 echo "Two windows in a row, with each disk step and signal refused or fatal in turn"
 out="$(read_case every-step/out)"
+assert_contains "$out" "steps taken: iterdir kill mkstemp open replace tree-unlink unlink" \
+    "the steps are the signals, the reads, the listings, the renames and the unlinks"
 for reader in capable refused-signals lease-dropped; do
     assert_contains "$out" "$reader without a fault [False, False, True] steps enough" \
         "$reader: with no fault the second hold is quiet and nothing is left stopped"
