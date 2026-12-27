@@ -78,11 +78,11 @@
 # "EVIDENCE: ", which are echoed under its PASS line so a measurement it must
 # show (a race count, the runner's tool versions) reaches the CI log.
 #
+# A suite slot wait expires with status 75 before any suite runs.
 # Exit status:
 #   0  every selected suite passed or was skipped (or --list / --help)
 #   1  at least one suite failed, timed out, or none matched --only
 #   2  usage error
-#   75             suite slot wait expired before any suite ran
 #   129, 130, 143  a --jobs run stopped by HUP, INT or TERM, its suites included
 #
 # Source of truth: scripts/fleet/tests/run_all.sh in the engine repo.
@@ -586,41 +586,41 @@ make_clone() {  # $1 = destination
 # Runs the suites whose indices follow clone $1, skipping any another worker
 # has claimed, until none is left or a suite has changed its checkout.
 run_worker() {
-    local clone="$1" i state
+    local clone="$1" state
     shift
     cd "$clone$tests_rel" || return 1
     state=$(checkout_state "$clone") || return 1
-    local extra=0
-    if [[ "$suite_pool" == held && "$clone" != "$work/clone0" ]]; then extra=1; fi
+    if [[ "$suite_pool" != held || "$clone" == "$work/clone0" ]]; then
+        run_available "$clone" "$state" all "$@"
+        return
+    fi
+    # Each subshell owns a slot for one suite. Leave a poll interval
+    # before competing with other runs for the released slot.
     while [[ $# -gt 0 && ! -e "$work/stopped" ]]; do
-        i=$1
-        shift
-        [[ ! -e "$work/$i.claim" ]] || continue
-        if (( extra )); then
-            # A peer may win the claim during acquisition. Use the slot for
-            # the next available suite, then leave a poll interval free.
+        if [[ ! -e "$work/$1.claim" ]]; then
             (
-                fleet_suite_wait "$work/$i.claim" || exit 1
-                for i in "$i" "$@"; do
-                    [[ ! -e "$work/stopped" ]] || exit 0
-                    run_claimed_suite "$i" && exit 0
-                done
+                fleet_suite_wait "$work/$1.claim" || exit 1
+                run_available "$clone" "$state" one "$@"
             ) && sleep 1
-        else
-            run_claimed_suite "$i"
         fi
+        shift
     done
 }
 
-run_claimed_suite() {
-    local i="$1" name
-    [[ ! -e "$work/$i.claim" ]] && take "$work/$i.claim" || return 1
-    name=$(basename "${suites[$i]}")
-    printf 'RUN   %s\n' "$name" | print_block
-    run_suite "$i" "$clone$tests_rel" "$clone" "$state" > "$work/$i.block"
-    [[ "$suite_result" != mutated ]] || : > "$work/stopped"
-    print_block < "$work/$i.block"
-    printf '%s %s\n' "$suite_result" "$suite_id" > "$work/$i.result"
+run_available() {
+    local clone="$1" state="$2" limit="$3" i name
+    shift 3
+    for i in "$@"; do
+        [[ ! -e "$work/stopped" ]] || return 0
+        [[ ! -e "$work/$i.claim" ]] && take "$work/$i.claim" || continue
+        name=$(basename "${suites[$i]}")
+        printf 'RUN   %s\n' "$name" | print_block
+        run_suite "$i" "$clone$tests_rel" "$clone" "$state" > "$work/$i.block"
+        [[ "$suite_result" != mutated ]] || : > "$work/stopped"
+        print_block < "$work/$i.block"
+        printf '%s %s\n' "$suite_result" "$suite_id" > "$work/$i.result"
+        [[ "$limit" != one ]] || return 0
+    done
 }
 
 # Without job control bash starts a background job with SIGINT ignored, and a
