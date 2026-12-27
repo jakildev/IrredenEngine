@@ -146,14 +146,20 @@ HOLD
 
 record_open() { compgen -G "$IR_LOCK_ROOT/quiet/records/*/record.json" >/dev/null; }
 
-# request_hold [<owner>] — a guarded benchmark that holds until <case>/release.
-request_hold() {
+# start_hold [<owner>] — a guarded benchmark that will hold until
+# <case>/release; returns once its window's record is open.
+start_hold() {
     IR_QUIET_OWNER="${1:-}" IR_QUIET_REPORT_FILE="$CASE/report" \
         ir-acquire --quiet-guard benchmark -- \
         sh "$TMP_ROOT/hold_until.sh" "$CASE/held" "$CASE/release" \
         >"$CASE/bench.out" 2>&1 &
     BENCH_PID=$!
     wait_until 30 record_open
+}
+
+# request_hold [<owner>] — the same, returning once the window holds.
+request_hold() {
+    start_hold "${1:-}"
     wait_until 90 test -f "$CASE/held"
 }
 
@@ -242,6 +248,29 @@ case_owner_killed() {
     end_case
 }
 
+# The lease's session parker is gone, so one call's park is all that covers
+# the session at the barrier, and the window's owner is then killed. Nothing of
+# the session is left to undo the stop; the park's own read of the records does.
+case_orphaned_stop() {
+    open_case orphaned-stop
+    kill -KILL "$SESSION_PID"
+    wait "$SESSION_PID" 2>/dev/null
+    start_hold
+    ir-acquire --quiet-park pane >/dev/null 2>&1 &
+    local park_pid=$!
+    wait_until 90 test -f "$CASE/held"
+    call_returns
+    kill -KILL "$BENCH_PID"
+    wait "$BENCH_PID" 2>/dev/null
+    wait_until 60 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-after-kill"
+    [[ -d "$IR_LOCK_ROOT/quiet/leases/pane" ]] && echo yes > "$CASE/lease-kept"
+    stop_record_gone && echo yes > "$CASE/stop-cleared"
+    wait "$park_pid"
+    echo "$?" > "$CASE/park-rc"
+    touch "$CASE/release"
+    end_case
+}
+
 case_lease_dropped() {
     open_case lease-dropped
     request_hold
@@ -282,12 +311,13 @@ case_lost_past_cap() {
 
 # A runtime dies stopped, and another process lets its stop go around the
 # finish: while the finish releases, or cut short before or after the loss is
-# written to the window.
+# written to the window. In the last moment nothing else lets it go, and its
+# parent has not collected it when the finish reads it.
 case_lost_by_another() {
     CASE="$TMP_ROOT/lost-by-another"
     mkdir -p "$CASE"
     local moment
-    for moment in during-release cut-before-event cut-after-event; do
+    for moment in during-release cut-before-event cut-after-event unreaped; do
         IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
             "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
 import contextlib
@@ -296,6 +326,7 @@ import io
 import subprocess
 import sys
 import threading
+import time
 
 helper, moment, owner_pid, report = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("quiet_window", helper)
@@ -320,6 +351,11 @@ class CutShort(Exception):
     pass
 
 
+def ended_unreaped(pid):
+    listed = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return listed.stdout.strip().startswith("Z")
+
+
 runtime = subprocess.Popen(["sleep", "60"])
 run("lease-create", "pane", "--pid", owner_pid)
 run("lease-runtime", "pane", "--pid", str(runtime.pid))
@@ -329,7 +365,12 @@ _, window = run("record-create", "--pid", owner_pid, "--linger", "0", "--maximum
 # With no lease in the snapshot the finish waits for no parker's sample.
 print("held", quiet.enter_hold(window, []))
 runtime.kill()
-runtime.wait()
+if moment == "unreaped":
+    while not ended_unreaped(runtime.pid):
+        time.sleep(0.05)
+    print("unreaped")
+else:
+    runtime.wait()
 
 if moment == "during-release":
     release = quiet.release_runtimes
@@ -342,7 +383,7 @@ if moment == "during-release":
         return release(record)
 
     quiet.release_runtimes = release_beside_another
-else:
+elif moment != "unreaped":
     write = quiet.write_event
 
     def write_cut_short(*args):
@@ -532,7 +573,8 @@ case_two_windows() {
 
 CASE_PIDS=()
 for spec in "turn held" "turn switched-off off" "turn unregistered on unregistered" \
-        stale_row requester owner_killed lease_dropped runtime_lost lost_past_cap lost_by_another \
+        stale_row requester owner_killed orphaned_stop lease_dropped runtime_lost lost_past_cap \
+        lost_by_another \
         holder_killed tag_reused drop_during_stop unreaped_call two_windows; do
     # shellcheck disable=SC2086
     case_$spec &
@@ -578,6 +620,15 @@ assert_eq "$(read_case owner-killed/stopped-inside)" "yes" "the runtime was stop
 assert_eq "$(read_case owner-killed/turn-after-kill)" "yes" "the session parker continues it"
 assert_eq "$(read_case owner-killed/stop-cleared)" "yes" "the recorded stop is cleared"
 
+echo "A window whose owner is killed when the lease has no session parker"
+assert_eq "$(read_case orphaned-stop/stopped-inside)" "yes" "the runtime was stopped inside the hold"
+assert_eq "$(read_case orphaned-stop/continued-inside)" "" \
+    "it stays stopped while the window holds, under the park's reads"
+assert_eq "$(read_case orphaned-stop/turn-after-kill)" "yes" "a read of the records continues it"
+assert_eq "$(read_case orphaned-stop/lease-kept)" "yes" "no lease was dropped for that"
+assert_eq "$(read_case orphaned-stop/stop-cleared)" "yes" "the recorded stop is cleared"
+assert_eq "$(read_case orphaned-stop/park-rc)" "0" "the call's park ends with the window"
+
 echo "A lease dropped while its runtime is stopped"
 assert_eq "$(read_case lease-dropped/stopped-inside)" "yes" "the runtime was stopped inside the hold"
 assert_eq "$(read_case lease-dropped/turn-after-drop)" "yes" "the drop continues it"
@@ -600,7 +651,7 @@ assert_contains "$(read_case lost-past-cap/report)" "pane runtime-gone" \
     "the lost runtime is still named by tag"
 
 echo "A runtime that dies stopped and is let go by another process around the finish"
-for moment in during-release cut-before-event cut-after-event; do
+for moment in during-release cut-before-event cut-after-event unreaped; do
     assert_contains "$(read_case "lost-by-another/$moment.out")" "held True" "$moment: the hold begins"
     assert_contains "$(read_case "lost-by-another/$moment.out")" "finish 76" "$moment: the hold exits 76"
     assert_eq "$(read_case "lost-by-another/$moment.report")" $'BREACH\npane runtime-gone' \
@@ -610,6 +661,8 @@ assert_contains "$(read_case lost-by-another/cut-before-event.out)" "cut short" 
     "cut-before-event: the cleanup was cut short"
 assert_contains "$(read_case lost-by-another/cut-after-event.out)" "cut short" \
     "cut-after-event: the cleanup was cut short"
+assert_contains "$(read_case lost-by-another/unreaped.out)" "unreaped" \
+    "unreaped: the finish read a runtime its parent had not collected"
 
 echo "A session whose holder and parker are killed while its runtime is stopped"
 assert_eq "$(read_case holder-killed/stopped-before-sweep)" "yes" "the runtime outlives them, stopped"

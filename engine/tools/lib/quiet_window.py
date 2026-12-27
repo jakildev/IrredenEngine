@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 try:
@@ -397,14 +397,23 @@ def windows_process_start(pid: int) -> int | None:
 
 
 def process_start(pid: int, owner_token: str = "") -> int | None:
-    """An opaque start stamp, comparable only with another from this host; None if unreadable."""
+    """An opaque start stamp, comparable only with another from this host.
+
+    None if unreadable, and for a process that has ended.
+    """
     if os.name == "nt":
         return windows_process_start(windows_native_pid(pid, owner_token))
     system = platform.system()
     if system == "Linux":
         try:
             stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-            return int(stat[stat.rfind(")") + 2 :].split()[19])
+            fields = stat[stat.rfind(")") + 2 :].split()
+            # An ended process keeps its entry, stamp included, until its
+            # parent collects it, and a signal sent to it still succeeds.
+            # macOS already gives such a process no stamp.
+            if fields[0] in ("Z", "X"):
+                return None
+            return int(fields[19])
         except (OSError, ValueError, IndexError):
             return None
     if system == "Darwin":
@@ -588,9 +597,9 @@ def hold_lock() -> Iterator[None]:
     """Serialize a window's entry to its hold with every stop and continue of a runtime.
 
     The kernel drops the lock with its process, so a killed helper leaves none.
-    It is not re-entrant: `discard_lease` takes it, so no caller that holds it
-    may sweep leases. Where no runtime is ever stopped there is nothing to
-    serialize.
+    It is not re-entrant: `discard_lease` and `record_rows` take it, so a caller
+    that holds it sweeps no lease and reads the records with `swept_records`.
+    Where no runtime is ever stopped there is nothing to serialize.
     """
     if not HOLDS_RUNTIMES:
         yield
@@ -755,6 +764,19 @@ def write_ledger(record_id: str, row: dict, ended_at: float | None = None) -> No
 
 
 def record_rows(owner: str | None = None) -> list[dict]:
+    """Every window's record, swept, once any stop that outlived its window is undone.
+
+    Each status read, park and barrier on the host comes through here, so a
+    stopped runtime waits on no one process: its window's owner can be killed,
+    and its own session parker can be gone.
+    """
+    rows = swept_records(owner)
+    release_ended_holds()
+    return rows
+
+
+def swept_records(owner: str | None = None) -> list[dict]:
+    """The records alone, for a caller that has the hold lock."""
     rows = []
     stamp = now()
     for path in RECORDS.iterdir() if RECORDS.exists() else []:
@@ -1077,21 +1099,29 @@ def release_runtimes(window: str) -> list[str]:
     return lost
 
 
-def release_ended_hold(path: Path) -> None:
-    """Continue the lease's stopped runtime once the window that stopped it no longer holds.
+def release_ended_holds(paths: Iterable[Path] | None = None) -> None:
+    """Continue each stopped runtime whose window no longer holds; every lease's by default.
 
     A window's owner does this when its command ends; an owner that was killed
     never does.
     """
-    if not (path / RUNTIME_HELD_FILE).exists():
+    if paths is None:
+        paths = LEASES.iterdir() if LEASES.exists() else []
+    stopped = [path for path in paths if (path / RUNTIME_HELD_FILE).exists()]
+    if not stopped:
         return
     with hold_lock():
-        window = (read_json(path / RUNTIME_HELD_FILE) or {}).get("window")
-        holding = not disabled_row() and any(
-            Path(row["path"]).name == window and row["state"] == "held" for row in record_rows()
-        )
-        if not holding:
-            let_runtime_go(path)
+        # Read inside the lock: a window marks itself held and stops its
+        # runtimes within one hold of it.
+        holding = set()
+        if not disabled_row():
+            holding = {
+                Path(row["path"]).name for row in swept_records() if row["state"] == "held"
+            }
+        for path in stopped:
+            window = (read_json(path / RUNTIME_HELD_FILE) or {}).get("window")
+            if window not in holding:
+                let_runtime_go(path)
 
 
 def excluded_roots(
@@ -1270,7 +1300,7 @@ def cmd_park(args: argparse.Namespace) -> int:
             )
             closed = payload["state"] in CLOSED_STATES
             if session:
-                release_ended_hold(path)
+                release_ended_holds([path])
             if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
                 return PARK_DEADLINE
             if follow_call and closed:
@@ -1516,7 +1546,7 @@ def holding_window(record_id: str) -> dict | None:
     One past its cap counts too: its command still runs, and its session's
     runtime must not be stopped under it.
     """
-    for row in record_rows():
+    for row in swept_records():
         if row["phase"] == "held" and Path(row["path"]).name != record_id:
             return row
     return None

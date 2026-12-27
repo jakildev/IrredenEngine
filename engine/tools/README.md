@@ -194,13 +194,16 @@ queued benchmark's own.
   refused meanwhile is read then. The lease that asked for the window keeps its
   runtime, because its benchmark writes to it. Each stop is recorded in the
   lease, with its window, before it is sent. The window that stopped a runtime
-  continues it; so do the session parker once that window no longer holds or
-  the parker itself ends, and every removal of the lease: a drop, the sweep of
-  a dead holder's lease, a new lease on the tag. One that died while
-  stopped ends the hold `BREACH` with `<tag> runtime-gone`. `[quiet]
-  hold_runtimes = "off"` (env `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime
-  running and only sampled, as native Windows always does. `fleet_codex.py`
-  names the `codex exec` process; a Claude Code session names none.
+  continues it. So does every read of the window records on the host (a status
+  call, a park, another benchmark's barrier) once that window no longer holds,
+  whether its owner was killed or it passed its cap; so do the lease's session
+  parker when it ends, and every removal of the lease: a drop, the sweep of a
+  dead holder's lease, a new lease on the tag. One that died while stopped,
+  collected by its parent or not, ends the hold `BREACH` with `<tag>
+  runtime-gone`. `[quiet] hold_runtimes = "off"` (env
+  `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime running and only sampled, as
+  native Windows always does. `fleet_codex.py` names the `codex exec` process;
+  a Claude Code session names none.
 - A call that no hook gates and that stays under `settle_cpu` is not reported.
 - A row counts only while its writer lives, by pid and start stamp. The CPU of a
   park that ended by itself is not charged to its lease; a killed park's is not

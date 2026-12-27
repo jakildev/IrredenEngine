@@ -446,6 +446,41 @@ class ReapedChildTest(unittest.TestCase):
         self.assertEqual(self.sample("Windows"), 2.0)
 
 
+@unittest.skipIf(os.name == "nt", "native Windows reads no /proc")
+class EndedProcessTest(unittest.TestCase):
+    """A Linux process its parent has not collected keeps its /proc entry and its stamp."""
+
+    PID = 4242
+    START = 22
+
+    def read(self, state, call):
+        # Field N of the stat line reads N, so the start stamp, field 22, reads 22.
+        fields = " ".join(str(number) for number in range(4, 53))
+        stat = f"{self.PID} (codex (exec)) {state} {fields}\n"
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            with mock.patch.object(helper.platform, "system", return_value="Linux"), \
+                    mock.patch.object(helper.Path, "read_text", return_value=stat), \
+                    mock.patch.object(helper, "pid_alive", return_value=True):
+                return call(helper)
+
+    def test_a_stopped_process_keeps_its_stamp(self):
+        for state in ("T", "S", "R"):
+            with self.subTest(state=state):
+                self.assertEqual(
+                    self.read(state, lambda helper: helper.process_start(self.PID)), self.START)
+
+    def test_an_ended_process_has_no_stamp(self):
+        for state in ("Z", "X"):
+            with self.subTest(state=state):
+                self.assertIsNone(self.read(state, lambda helper: helper.process_start(self.PID)))
+
+    def test_a_killed_runtime_its_parent_has_not_collected_is_not_alive(self):
+        row = {"pid": self.PID, "start_time": self.START}
+        self.assertTrue(self.read("T", lambda helper: helper.runtime_alive(row)))
+        self.assertFalse(self.read("Z", lambda helper: helper.runtime_alive(row)))
+
+
 class EndedParkTest(unittest.TestCase):
     """A park that ends inside a sample hands its CPU to an ancestor; that is not work."""
 
