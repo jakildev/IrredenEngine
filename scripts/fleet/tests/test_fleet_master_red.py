@@ -120,7 +120,8 @@ class FakeGitHub:
         path = path.removeprefix("repos/jakildev/IrredenEngine").strip("/")
         if path == "":
             return {"default_branch": "master"}
-        if path == "issues" and "state=open" in query and "labels=fleet:master-red" in query:
+        if path == "issues" and "labels=fleet:master-red" in query and (
+                "state=open" in query or "state=all" in query):
             return self.issues
         if path == f"issues/{INCIDENT}/comments":
             return self.comments
@@ -408,6 +409,45 @@ class FirstBreak(ReplayCase):
                     self.assert_culprit(6245)
                 else:
                     self.assert_not_isolated()
+
+    def test_a_failure_another_host_read_is_not_this_hosts_evidence(self):
+        """This host's comment also lists what another host read as failed there.
+        Beside this host's green on the first parent, only its own failures count."""
+        self.github.runs[self.sha[6245]]["conclusion"] = "cancelled"
+        self.local_reading(6257, "green")
+        self.suite_answers = {self.sha[number]: [] for number in (6257, 6245, 6256)}
+        red = {"commit": self.sha[6245], "verdict": "red", "suites": [*SUITES, "test_other.py"]}
+        for own in (["test_other.py"], ["test_other.py", SUITES[0]]):
+            with self.subTest(own=own):
+                self.github.comments.clear()
+                self.github.add_comment(master_ci._signed(master_ci._host_evidence(
+                    "fleet-tests.yml", dict(red, failed_suites=[SUITES[1]]), "red"), "f" * 12))
+                self.deliver(dict(red, failed_suites=own))
+                self.assertIn(f"`{SUITES[1]}`", self.github.comments[1]["body"])
+                self.assertEqual(self.run_tool(), 0)
+                del self.github.comments[:2]
+                self.assertEqual(self.candidates(), ["#6245"])
+                if SUITES[0] in own:
+                    self.assert_culprit(6245)
+                    self.assertIn(f"- Red on that merge: fleet-host reading: `{SUITES[0]}`\n",
+                                  self.section())
+                else:
+                    self.assert_not_isolated()
+
+    def deliver(self, reading):
+        """This host tells one reading of master, as the merge lane does."""
+        paths = master_red.Paths()
+        with patch.object(master_ci.fleet_github, "run", self.github), \
+                patch.object(master_ci, "_compare_status", self.compare):
+            update = master_ci.apply_host_reading(
+                "fleet-tests.yml", reading, paths.engine_root, paths.alerts)
+        self.assertTrue(update.applied)
+
+    def compare(self, base, head):
+        if base == head:
+            return "identical"
+        order = self.git("rev-list", "--reverse", "master").split()
+        return "ahead" if order.index(base) < order.index(head) else "behind"
 
     def test_a_red_on_other_suites_is_not_this_break(self):
         self.github.add_run(self.sha[6245], 2, "failure", ["test_other.py"])

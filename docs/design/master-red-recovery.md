@@ -55,7 +55,8 @@ fail in one place only. In a skew pair the culprit is the later merge, not the
 pull request it collided with.
 
 - The recorded readings name it when they hold such a pair. A host reading on the
-  incident counts for the host that signed it.
+  incident counts for the host that signed it, and only for the suites which that
+  host itself read as failed.
 - Any other `fleet-tests.yml` incident is bisected, with one candidate too: the
   failed suites run on candidate trees (`fleet_trial_merge.read_suites`) until
   a merge and its first parent have both been read on this host. A suite that was
@@ -145,7 +146,10 @@ and a run stays known after its incident closes.
   its own since the last green one is told, so it is not commented a second time.
 - **A commit can have readings of several hosts.** A red is on the incident only
   when a red on its commit names its suites. Another host's green there, on other
-  suites, does not stand for it.
+  suites, does not stand for it. A host that adds a failure to such a commit
+  comments the failures of all hosts together, because later readings are compared
+  with the newest comment. The comment names its own ones apart, and only those are
+  evidence for a culprit.
 
 A host stores a red reading before it delivers it. Until the delivery, a hosted
 green on the same commit changes nothing on that host.

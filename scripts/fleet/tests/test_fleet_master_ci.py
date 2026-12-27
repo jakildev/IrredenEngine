@@ -934,14 +934,17 @@ class TrackerCase(unittest.TestCase):
         and be given again. A red is settled when, and only when, every suite it
         failed has an accepted green on a later commit, or a host one on its own. A
         host red counts with the ones hosts told on its commit. A green is accepted
-        only when that settles every red before it."""
-        settled = told = 0
+        only when that settles every red before it. A comment credits its host with
+        exactly the suites that host read as failed."""
+        settled = told = combined = 0
         for seed in range(400):
             with self.subTest(seed=seed):
                 counts = self.play(random.Random(seed))
                 settled, told = settled + counts[0], told + counts[1]
+                combined += counts[2]
         self.assertGreater(settled, 200)
         self.assertGreater(told, 200)
+        self.assertGreater(combined, 20)
 
     def play(self, rng):
         commits, suites = "0123456789", ("test_x.py", "test_y.py", "test_z.py")
@@ -959,7 +962,7 @@ class TrackerCase(unittest.TestCase):
                      for host in ("one", "two") for commit in commits[1:]]
         readings.sort(key=lambda row: int(row[1]) + rng.random() * (
             12 if fails[row[1]] & row[2] else 2))
-        greens, reds, counts = [], [("0", {suites[0]})], [0, 0]
+        greens, reds, counts = [], [("0", {suites[0]})], [0, 0, 0]
 
         def is_settled(commit, names):
             return all(any(name in passed and (later > commit or (later == commit and by != "run"))
@@ -988,6 +991,15 @@ class TrackerCase(unittest.TestCase):
                     if row["source"] == "host" and row["conclusion"] == "green"
                     and row["commit"] == commit * 40 for name in row["failed_suites"]}))
                 self.assertEqual([row for row in reds if not is_settled(*row)], [])
+        writers = {tracker.writer_id(self.root): "one",
+                   tracker.writer_id(self.root / "other"): "two"}
+        read_by = {(source, commit): fails[commit] & read for source, commit, read in readings}
+        read_by["one", "0"] = {suites[0]}
+        for row in self.rows(fake):
+            if row["source"] == "host" and row["conclusion"] == "red" and not row["repeat"]:
+                own = read_by[writers[row["writer"]], row["commit"][0]]
+                self.assertEqual(set(row["own_suites"]), own)
+                counts[2] += own != set(row["failed_suites"])
         return counts
 
     def rows(self, fake):

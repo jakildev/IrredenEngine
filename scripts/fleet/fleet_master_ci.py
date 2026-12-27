@@ -39,6 +39,7 @@ SUITES_RE = {
     "red": re.compile(r"^Failed suites: (.+)$", re.MULTILINE),
     "green": re.compile(r"^Failed suites that pass: (.+)$", re.MULTILINE),
 }
+OWN_SUITES_RE = re.compile(r"^Failed suites in this host's own reading: (.+)$", re.MULTILINE)
 CULPRIT_MARKER_RE = re.compile(r"<!-- fleet-master-red culprit=([0-9a-f]{7,64}|none) -->")
 CULPRIT_WRITER_RE = re.compile(r"<!-- fleet-master-red writer=([0-9a-f]+) -->")
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
@@ -359,7 +360,9 @@ def _evidence(workflow: str, run: dict, details: dict, conclusion: str) -> str:
 
 
 def _host_evidence(workflow: str, reading: dict, conclusion: str, answers=()) -> str:
-    """A host reading as a post. A green names the failed suites it `answers`."""
+    """A host reading as a post. A green names the failed suites it `answers`. A
+    red whose `failed_suites` count other hosts' readings of the commit names the
+    `own_suites` of this one apart."""
     commit = str(reading["commit"])
     marker = _host_marker(commit, conclusion)
     if conclusion == "green":
@@ -368,14 +371,17 @@ def _host_evidence(workflow: str, reading: dict, conclusion: str, answers=()) ->
             f"Failed suites that pass: {', '.join(f'`{name}`' for name in sorted(answers))}\n"
         )
     suites = [str(name) for name in reading.get("failed_suites") or []]
-    return "\n".join(
-        [
-            marker,
-            "",
-            f"`{workflow}` is red on master at commit `{commit}` from a fleet-host reading.",
-            f"Failed suites: {', '.join(f'`{name}`' for name in suites) or '(none reported)'}",
-        ]
-    ) + "\n"
+    lines = [
+        marker,
+        "",
+        f"`{workflow}` is red on master at commit `{commit}` from a fleet-host reading.",
+        f"Failed suites: {', '.join(f'`{name}`' for name in suites) or '(none reported)'}",
+    ]
+    own = suite_names(reading.get("own_suites", suites))
+    if own != suite_names(suites):
+        lines.append("Failed suites in this host's own reading: "
+                     + ", ".join(f"`{name}`" for name in sorted(own)))
+    return "\n".join(lines) + "\n"
 
 
 def suite_split_lines(shared: list[str], head_only: list[str]) -> list[str]:
@@ -531,7 +537,9 @@ def _posts(issue: dict, comments: list[dict]) -> list[dict]:
 def _post_events(row: dict) -> list[dict]:
     """The evidence events one post records, in the order it records them. A
     `repeat` says nothing new, and its place among the posts means nothing.
-    `failed_suites` are the ones a red failed, or the ones a green answers."""
+    `failed_suites` are the ones a red failed, or the ones a green answers. A host
+    red can count other hosts' failures there; `own_suites` are the ones its
+    writer read as failed, and None on a repeat, which does not tell them apart."""
     text = str(row.get("body") or "")
     named = COMMIT_RE.search(text)
     writer = WRITER_MARKER_RE.search(text)
@@ -539,6 +547,8 @@ def _post_events(row: dict) -> list[dict]:
         conclusion: re.findall(r"`([^`]+)`", " ".join(line.findall(text)[:1]))
         for conclusion, line in SUITES_RE.items()
     }
+    own = [name for line in OWN_SUITES_RE.findall(text)[:1]
+           for name in re.findall(r"`([^`]+)`", line)] or suites["red"]
     return [
         {"source": "host" if marker["host"] else "run",
          "id": marker["host"] or int(marker["run"]),
@@ -546,6 +556,8 @@ def _post_events(row: dict) -> list[dict]:
          "commit": marker["host"] or marker["commit"] or (named.group(1) if named else None),
          "failed_suites": suites[marker["conclusion"]] if marker["repeats"] is None
          else [name for name in marker["repeats"].split(",") if name],
+         "own_suites": own if marker["repeats"] is None
+         and marker["conclusion"] == "red" else None,
          "repeat": marker["repeats"] is not None,
          "marker": marker[0],
          "writer": writer[1] if writer else None,
@@ -1036,7 +1048,8 @@ def _upsert_host_unlocked(
             return TrackerUpdate(number, False)
         else:
             reading = dict(
-                reading, failed_suites=sorted(has.union(reading["failed_suites"])))
+                reading, own_suites=reading["failed_suites"],
+                failed_suites=sorted(has.union(reading["failed_suites"])))
     elif named_only:
         reading = dict(reading, suites=lacks, failed_suites=lacks)
     if verdict == "red":

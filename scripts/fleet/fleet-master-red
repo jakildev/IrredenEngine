@@ -117,7 +117,7 @@ def recorded_readings(sha, workflow, suites, evidence, gate, fleet_root, writer)
         if sha.startswith(row["commit"]):
             hosted = row["source"] == "run"
             add(HOSTED if hosted else row["writer"], _red(
-                row["failed_suites"], suites,
+                row["own_suites"], suites,
                 f"hosted run {row['id']}" if hosted else "fleet-host reading"))
     if workflow == SUITE_WORKFLOW:
         record = master_reading.read_commit_record(fleet_root, master_ci.ENGINE_REPO, sha) or {}
