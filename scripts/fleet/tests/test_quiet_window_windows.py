@@ -417,7 +417,10 @@ class ParkerRowsTest(unittest.TestCase):
 
 
 class ReapedChildTest(unittest.TestCase):
-    def sample(self, system):
+    def sample(self, system, child_total=None):
+        """A child leaves the process table; `child_total` is what its own CPU still reads."""
+        total = {"side_effect": ProcessLookupError} if child_total is None else {
+            "return_value": child_total}
         with tempfile.TemporaryDirectory() as temp:
             helper = load_helper(Path(temp))
             snapshots = iter(
@@ -426,6 +429,7 @@ class ReapedChildTest(unittest.TestCase):
             with mock.patch.object(helper.platform, "system", return_value=system), \
                     mock.patch.object(helper, "tree_snapshot",
                                       side_effect=lambda *args: next(snapshots)), \
+                    mock.patch.object(helper, "cpu_time", **total), \
                     mock.patch.object(helper.time, "sleep"), \
                     mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
                 return helper.sample_cores(HOLDER, set(), 1.0)[0]
@@ -434,6 +438,9 @@ class ReapedChildTest(unittest.TestCase):
         for system in ("Linux", "Darwin"):
             with self.subTest(system=system):
                 self.assertEqual(self.sample(system), 0.0)
+
+    def test_child_its_parent_has_not_reaped_is_charged_what_it_gained(self):
+        self.assertEqual(self.sample("Darwin", child_total=4.5), 2.5)
 
     def test_reaped_child_is_not_subtracted_on_windows(self):
         self.assertEqual(self.sample("Windows"), 2.0)
