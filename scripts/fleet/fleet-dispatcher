@@ -1803,8 +1803,8 @@ remember_decline() {
 # only when the pane can resume it — its worktree is reserved (the worker's
 # step 0.5 resumes the task), or its session sidecar would resume this very
 # dispatch, in which case the pane is pinned to that one re-dispatch. Without
-# either, a kept claim strands: nothing re-dispatches the target, and a
-# feedback target's tier was consumed by the claim, so no lane projects it.
+# either, a kept claim strands: nothing re-dispatches the target, and
+# no lane projects a feedback target while its amending label is on.
 # The second abandon always releases. $1 = target, $2 = agent, $3 = the
 # abandoned dispatch's role (default worker, the only lane that keeps).
 handle_abandoned_target() {

@@ -4004,11 +4004,11 @@ _WORKER_RELEVANT_LABELS = FEEDBACK_LABELS | DESIGN_RESUME_LABELS
 # not claimable — the explicit check in _semantic_conflict_claimable), so
 # the constant still holds for both.
 WORKER_SKIP_PREFIXES = ("fleet:reviewing-", "fleet:resolving-")
-# A live amend claim independently bars conflict resolution: the
-# amender's own step b strips the verdict label before the fix, so for the
-# whole amend the claim label is the only evidence of it on the PR, and the
-# two lanes' claim namespaces do not otherwise overlap. Feedback-lane only
-# on the other side: fleet:amending-* is that lane's own claim.
+# A live amend claim independently bars conflict resolution: a pass can clear
+# its verdict tier by name before it ends, which leaves the claim label as the
+# only evidence of it on the PR, and the two lanes' claim namespaces do not
+# otherwise overlap. The feedback lane's own claim is not in the shared
+# constant because it bars every tier there, not only the suppressible ones.
 SEMANTIC_CONFLICT_SKIP_PREFIXES = WORKER_SKIP_PREFIXES + (
     "fleet:amending-",
     "fleet:claim-",
@@ -4061,8 +4061,12 @@ def worker_feedback_labels(labels):
     Suppress, never mutate: transient claim labels belong to their owning
     lane's release/verdict swap and orphan sweep. Persistent fleet:claim-*
     ownership suppresses every feedback tier and requires explicit release.
+
+    A live fleet:amending-* claim suppresses every tier too, the human ones
+    included: the tier stays on for the whole pass, so without this another
+    pane or host would be offered the PR on every tick.
     """
-    if any(label.startswith("fleet:claim-") for label in labels):
+    if any(label.startswith(("fleet:claim-", "fleet:amending-")) for label in labels):
         return frozenset()
     relevant = _WORKER_RELEVANT_LABELS & labels
     if not relevant:

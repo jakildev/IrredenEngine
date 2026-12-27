@@ -19,7 +19,7 @@
 #
 # It owns ONLY the part that must not be skippable or mis-ordered (claim
 # + checkout + release-on-failure). The per-path label work that follows
-# (clearing the verdict label, the human-amending swap, the ESCALATE
+# (clearing fleet:design-unblocked, the human-amending swap, the ESCALATE
 # label swap) stays in the protocol because it diverges per path — see
 # FLEET-FEEDBACK-HANDLING.md Step b onward.
 #

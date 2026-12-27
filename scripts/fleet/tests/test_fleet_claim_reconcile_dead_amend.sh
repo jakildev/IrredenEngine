@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for reconcile R10: this host's fleet:amending-* label whose owner is
-# gone. The amend claim consumed the PR's feedback tier, so a dead owner's
-# label is the only mark left on the PR and every lane reads it as live.
+# gone. Every lane reads the label as a live owner, so the PR stays out of the
+# amend and the review lane until the label comes off.
 #
 #   report-only  names the PR and label when the shared liveness verdict is
 #                CONFIRMED DEAD, or CANNOT VOUCH with no ownership record

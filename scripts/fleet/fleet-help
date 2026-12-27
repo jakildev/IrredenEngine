@@ -465,7 +465,9 @@ Parallel-agent fleet (tmux + Claude)
   fleet-pr-clear-feedback-labels <N> [--repo …] [--labels …]
                                  idempotently strip feedback labels from a PR
                                  (skips absent labels; one --remove-label per
-                                 present label so partial failure can't strand)
+                                 present label so partial failure can't strand;
+                                 without --labels, a verdict tier that a live
+                                 amend claim has not answered stays on)
   fleet-pr-claim-feedback <N> <agent> [--repo <slug>]
                                  claim-first entry into feedback handling:
                                  atomic amending-claim then detached checkout,
