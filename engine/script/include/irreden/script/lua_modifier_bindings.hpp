@@ -72,7 +72,6 @@
 // `IRPrefab::Modifier::*` and keeps the per-tick boundary clean (no
 // std::vector field exposed across the Lua/C++ line).
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_entity.hpp>

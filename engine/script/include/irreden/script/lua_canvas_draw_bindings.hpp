@@ -35,7 +35,6 @@
 // `loadImage` reports a file it cannot decode, or a path outside the image
 // base, through its second return instead.
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_entity.hpp>

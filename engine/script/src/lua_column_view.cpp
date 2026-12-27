@@ -59,6 +59,10 @@ local function member(row, name)
     return row[name]
 end
 
+local function assign(row, name, value)
+    row[name] = value
+end
+
 -- What a name without a scalar cell reads as: 'function', 'table', another Lua
 -- type, or for a table of x, y[, z[, w]] numbers how many there are.
 local function shapeOf(state, row, name)
@@ -97,8 +101,7 @@ local function requireAssignable(state, row, name, value)
         fits = given == shape or shape == 'nil'
         if given == 'nil' then
             local copy = column.copyRow(state.column, row)
-            copy[name] = nil
-            fits = copy[name] == nil
+            fits = pcall(assign, copy, name, nil) and copy[name] == nil
         end
     end
     if not fits then

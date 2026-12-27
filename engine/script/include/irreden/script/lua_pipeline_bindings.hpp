@@ -33,7 +33,6 @@
 // Order in the list is execution order. See `engine/system/CLAUDE.md`
 // "Pipelines" for the underlying semantics.
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/ir_math.hpp>

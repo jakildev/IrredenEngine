@@ -15,7 +15,6 @@
 // covers Lua-defined components and goes directly through the schema-aware
 // `IComponentDataLuaTyped` API for per-field access.
 
-#define SOL_ALL_SAFETIES_ON 1
 #include <sol/sol.hpp>
 
 #include <irreden/entity/i_component_data.hpp>
@@ -57,9 +56,7 @@ struct LuaColumnField {
     std::function<void *(IREntity::IComponentData *, int)> address_;
     // The field by value, so a usertype it holds never aliases the row.
     LuaColumnRowReader copy_;
-    // Whether a Lua value converts to the field's type without loss. sol2's own
-    // check on a member write is compiled out in a source file that includes
-    // sol2 before `SOL_ALL_SAFETIES_ON` is defined.
+    // Whether a Lua value converts to the field's type without loss.
     std::function<bool(const sol::object &)> holds_;
 };
 

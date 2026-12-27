@@ -8,8 +8,8 @@ and [`lua-driven-ecs.md`](../../docs/design/lua-driven-ecs.md).
 Lua 5.1 plus `bit` and `jit` (`ffi` is closed to scripts). No `goto`, `<const>`/`<close>`, `bit32` (use
 `bit`), `math.type`, or integer subtype: a whole-number float default
 (`x = 0.0`) infers as `int32`, so write `x = { type = "float", default = 0 }`.
-Keep `SOL_EXCEPTIONS_ALWAYS_UNSAFE` defined on `IrredenEngineScripting`, or a
-C++ exception reaches Lua as a bare `"C++ exception"`.
+Keep `SOL_EXCEPTIONS_ALWAYS_UNSAFE` on `IrredenEngineScripting`, or a C++ exception reaches Lua as a bare `"C++ exception"`.
+`SOL_ALL_SAFETIES_ON` comes from the `sol2` target, never from a source file; it makes `sol::function` protected, so check its result.
 
 ## The binding-trait pattern
 
