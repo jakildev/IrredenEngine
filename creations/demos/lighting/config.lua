@@ -27,5 +27,7 @@ config = {
     profiling_enabled = false,
     gpu_stage_timing = true,
     gui_scale = 1,
+    gui_font = "builtin",
+    gui_font_size = 12,
     hovered_trixel_visible = false,
 }

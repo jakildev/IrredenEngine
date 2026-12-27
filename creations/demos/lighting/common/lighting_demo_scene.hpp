@@ -8,7 +8,10 @@
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_video.hpp>
 
+#include "common/lighting_demo_settings.hpp"
+
 #include <irreden/common/command_suite_capture.hpp>
+#include <irreden/common/identity.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/commands/command_toggle_culling_minimap.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
@@ -22,14 +25,17 @@
 #include <irreden/render/fog_of_war.hpp>
 #include <irreden/render/fog_reveal_systems.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
+#include <irreden/render/hover_help.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/systems/system_debug_culling_minimap.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/systems/system_fog_to_trixel.hpp>
 #include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/render/systems/system_render_velocity_2d_iso.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/voxel/components/component_shape_descriptor.hpp>
@@ -39,6 +45,8 @@
 #include <cstdio>
 #include <functional>
 #include <list>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace IRLightingDemo {
@@ -64,6 +72,8 @@ struct C_LightingDemoState {
     IRRender::DebugOverlayMode cliOverlay_ = IRRender::DebugOverlayMode::NONE;
     bool cliDisableAO_ = false;
     const IRVideo::AutoScreenshotShot *activeShots_ = nullptr;
+    std::vector<IRVideo::AutoScreenshotShot> showcaseShots_;
+    std::vector<IRLightingDemo::SwitchableLight> lights_;
 };
 
 } // namespace IRComponents
@@ -115,6 +125,9 @@ struct DemoConfig {
     const IRVideo::AutoScreenshotShot *shots_ = nullptr;
     int numShots_ = 0;
 
+    // World point a showcase target's opening view is centred on.
+    vec3 defaultViewCenter_ = vec3(24.0f, 6.0f, 0.0f);
+
     // Optional override hooks. When `geometryFn_` is set, the demo's scene
     // geometry comes from the callback instead of the default voxel-pool /
     // SDF row layout — useful for SDF-only or animated-sun demos that need
@@ -146,6 +159,31 @@ inline constexpr IRVideo::AutoScreenshotShot kShots[] = {
 // recover shot labels without process-global storage.
 inline C_LightingDemoState &sceneState() {
     return IREntity::singleton<C_LightingDemoState>();
+}
+
+// A showcase target takes the presentation suite, the settings rows, the hover
+// help and the default view. A fixture takes none of them: its pipelines and
+// captures are what the harnesses gate.
+inline bool isShowcase() {
+    return IRPrefab::Identity::tier() == IRAsset::CreationTier::SHOWCASE;
+}
+
+inline IRVideo::AutoScreenshotShot defaultView(const DemoConfig &config) {
+    return {2.0f, -IRMath::pos3DtoPos2DIso(config.defaultViewCenter_), 0.0f, "default_view"};
+}
+
+inline void setShapeHelp(EntityId shape, std::string_view help) {
+    if (!help.empty() && isShowcase()) {
+        IRPrefab::HoverHelp::set(shape, help);
+    }
+}
+
+inline std::string voxelShapeHelp(const char *shapeName) {
+    return std::string{shapeName} + " carved from voxels.";
+}
+
+inline std::string sdfShapeHelp(const char *shapeName) {
+    return std::string{shapeName} + " drawn as a signed-distance shape.";
 }
 
 inline void registerArgs() {
@@ -197,7 +235,12 @@ inline void readArgs() {
 }
 
 inline EntityId createVoxelPoolShape(
-    vec3 position, IRRender::ShapeType type, vec4 shapeParams, Color color, ivec3 halfExtent
+    vec3 position,
+    IRRender::ShapeType type,
+    vec4 shapeParams,
+    Color color,
+    ivec3 halfExtent,
+    std::string_view help = {}
 ) {
     EntityId entity = IREntity::createEntity(
         C_LocalTransform{position},
@@ -210,15 +253,23 @@ inline EntityId createVoxelPoolShape(
     voxelSet.carve([&](vec3 pos) {
         return IRMath::SDF::evaluate(pos, sdfType, sdfParams) > IRMath::SDF::kSurfaceThreshold;
     });
+    setShapeHelp(entity, help);
     return entity;
 }
 
-inline EntityId
-createSdfShape(vec3 position, IRRender::ShapeType type, vec4 shapeParams, Color color) {
-    return IREntity::createEntity(
+inline EntityId createSdfShape(
+    vec3 position,
+    IRRender::ShapeType type,
+    vec4 shapeParams,
+    Color color,
+    std::string_view help = {}
+) {
+    const EntityId entity = IREntity::createEntity(
         C_LocalTransform{position},
         C_ShapeDescriptor{type, shapeParams, color}
     );
+    setShapeHelp(entity, help);
+    return entity;
 }
 
 inline float sdfBottomZOffset(IRRender::ShapeType type, vec4 params) {
@@ -256,6 +307,7 @@ inline float floorTopZ() {
 
 inline void createGeometry() {
     struct ShapeCase {
+        const char *name_;
         IRRender::ShapeType type_;
         vec4 params_;
         ivec3 halfExtent_;
@@ -265,26 +317,47 @@ inline void createGeometry() {
     const vec4 floorParams = floorSdfParams();
     const float kFloorTopZ = floorTopZ();
     const ShapeCase cases[] = {
-        {IRRender::ShapeType::BOX, vec4(7, 7, 7, 0), ivec3(3, 3, 3), Color{100, 200, 220, 255}},
-        {IRRender::ShapeType::SPHERE, vec4(4, 4, 4, 0), ivec3(5, 5, 5), Color{220, 180, 100, 255}},
-        {IRRender::ShapeType::CONE, vec4(4, 4, 8, 0), ivec3(5, 5, 4), Color{220, 140, 100, 255}},
-        {IRRender::ShapeType::TORUS, vec4(4, 2, 0, 0), ivec3(7, 7, 3), Color{100, 180, 220, 255}},
+        {"Box",
+         IRRender::ShapeType::BOX,
+         vec4(7, 7, 7, 0),
+         ivec3(3, 3, 3),
+         Color{100, 200, 220, 255}},
+        {"Sphere",
+         IRRender::ShapeType::SPHERE,
+         vec4(4, 4, 4, 0),
+         ivec3(5, 5, 5),
+         Color{220, 180, 100, 255}},
+        {"Cone",
+         IRRender::ShapeType::CONE,
+         vec4(4, 4, 8, 0),
+         ivec3(5, 5, 4),
+         Color{220, 140, 100, 255}},
+        {"Ring",
+         IRRender::ShapeType::TORUS,
+         vec4(4, 2, 0, 0),
+         ivec3(7, 7, 3),
+         Color{100, 180, 220, 255}},
     };
 
     for (int i = 0; i < 4; ++i) {
         const float xPos = static_cast<float>(i) * kSpacingX;
-        createVoxelPoolShape(
+        const EntityId voxelShape = createVoxelPoolShape(
             vec3(xPos, 0.0f, kFloorTopZ - static_cast<float>(cases[i].halfExtent_.z)),
             cases[i].type_,
             cases[i].params_,
             cases[i].color_,
-            cases[i].halfExtent_
+            cases[i].halfExtent_,
+            voxelShapeHelp(cases[i].name_)
         );
+        if (i == 0 && isShowcase()) {
+            IRPrefab::HoverHelp::setProbeTarget(voxelShape);
+        }
         createSdfShape(
             vec3(xPos, kSdfRowY, kFloorTopZ - sdfBottomZOffset(cases[i].type_, cases[i].params_)),
             cases[i].type_,
             cases[i].params_,
-            cases[i].color_
+            cases[i].color_,
+            sdfShapeHelp(cases[i].name_)
         );
     }
 
@@ -292,7 +365,8 @@ inline void createGeometry() {
         vec3(1.5f * kSpacingX, kSdfRowY * 0.5f, kFloorCenterZ),
         IRRender::ShapeType::BOX,
         floorParams,
-        Color{150, 150, 160, 255}
+        Color{150, 150, 160, 255},
+        "Floor. It receives the shadows and light of everything above it."
     );
     IREntity::setComponent(floor, C_LightBlocker{false, false, 0.0f});
     // Terrain-tier: FIELD, so shape adoption never turns the floor into a BODY.
@@ -334,6 +408,12 @@ inline void createHoverSweepCube() {
 // light actually is.
 inline constexpr vec3 kEmissiveLightPos{24.0f, 6.0f, -2.0f};
 
+inline void
+addLight(const char *rowName, const char *help, vec3 position, const C_LightSource &light) {
+    const EntityId entity = IREntity::createEntity(C_LocalTransform{position}, light);
+    sceneState().lights_.push_back({rowName, help, entity, light.intensity_, light.radius_});
+}
+
 inline void createLights(const DemoConfig &config) {
     IRRender::setSunDirection(config.sunDirection_);
     IRRender::setSunIntensity(config.sunIntensity_);
@@ -342,8 +422,10 @@ inline void createLights(const DemoConfig &config) {
     IRRender::setAOEnabled(config.aoEnabled_ && !sceneState().cliDisableAO_);
 
     if (config.addDirectional_) {
-        IREntity::createEntity(
-            C_LocalTransform{vec3(0.0f)},
+        addLight(
+            "Directional light",
+            "Turns the sun to a new direction. Off leaves only ambient light.",
+            vec3(0.0f),
             C_LightSource{
                 LightType::DIRECTIONAL,
                 IRColors::kWhite,
@@ -357,8 +439,10 @@ inline void createLights(const DemoConfig &config) {
     }
 
     if (config.addEmissive_) {
-        IREntity::createEntity(
-            C_LocalTransform{kEmissiveLightPos},
+        addLight(
+            "Emissive light",
+            "Blue glow at the middle of the floor.",
+            kEmissiveLightPos,
             C_LightSource{
                 LightType::EMISSIVE,
                 Color{80, 210, 255, 255},
@@ -369,8 +453,10 @@ inline void createLights(const DemoConfig &config) {
     }
 
     if (config.addPoint_) {
-        IREntity::createEntity(
-            C_LocalTransform{vec3(34.0f, -7.0f, -1.0f)},
+        addLight(
+            "Point light",
+            "Orange light at the front edge. It shines in every direction.",
+            vec3(34.0f, -7.0f, -1.0f),
             C_LightSource{
                 LightType::POINT,
                 Color{255, 150, 80, 255},
@@ -388,8 +474,11 @@ inline void createLights(const DemoConfig &config) {
         // (~14 voxels up) so the Manhattan-falloff residual is still strong at
         // the floor (alpha ≈ 0.55) instead of decaying to near-dark over the
         // 32-step propagate budget.
-        IREntity::createEntity(
-            C_LocalTransform{vec3(24.0f, 6.0f, -11.0f)},
+        addLight(
+            "Spot light",
+            config.addEmissive_ ? "Purple cone aimed at the floor. The emissive light outshines it."
+                                : "Purple cone of light aimed straight down at the floor.",
+            vec3(24.0f, 6.0f, -11.0f),
             C_LightSource{
                 LightType::SPOT,
                 Color{210, 90, 255, 255},
@@ -430,10 +519,18 @@ inline void initEntities(const DemoConfig &config) {
         sceneState().cliOverlay_ == IRRender::DebugOverlayMode::NONE ? config.overlay_
                                                                      : sceneState().cliOverlay_
     );
+
+    if (isShowcase()) {
+        registerSettings(sceneState().lights_);
+    }
 }
 
 inline void initCommands() {
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+    if (isShowcase()) {
+        IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
+    } else {
+        IRPrefab::Camera::registerStandardKeyboardCommands();
+    }
     IRCommand::registerCaptureCommands();
     // Culling-minimap visibility toggle. F11 matches shape_debug's
     // binding.
@@ -442,6 +539,9 @@ inline void initCommands() {
         IRInput::PRESSED,
         IRInput::kKeyButtonF11
     );
+    if (isShowcase()) {
+        IRPrefab::Presentation::registerCommands();
+    }
 }
 
 // DOMAIN-STATE emission hook: `AutoScreenshotConfig::onCaptureFrame_`
@@ -535,7 +635,23 @@ inline void logDomainState(int shotIndex) {
     }
 }
 
+// The default view goes last, so a harness reaches it at capture offset -1
+// whatever table it follows. The sweep tables stay as they are: every shot in
+// them needs a light-verify baseline.
+inline void
+appendDefaultView(IRVideo::AutoScreenshotConfig &screenshotConfig, const DemoConfig &config) {
+    std::vector<IRVideo::AutoScreenshotShot> &shots = sceneState().showcaseShots_;
+    shots.assign(screenshotConfig.shots_, screenshotConfig.shots_ + screenshotConfig.numShots_);
+    shots.push_back(defaultView(config));
+    screenshotConfig.shots_ = shots.data();
+    screenshotConfig.numShots_ = static_cast<int>(shots.size());
+}
+
 inline void initSystems(const DemoConfig &config) {
+    if (isShowcase()) {
+        IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
+    }
+
     std::list<IRSystem::SystemId> updatePipeline = IRPrefab::Pipeline::voxelUpdate(
         {.omit_ = {
              IRSystem::LOD_UPDATE,
@@ -570,16 +686,22 @@ inline void initSystems(const DemoConfig &config) {
     // into the frame. Those digits are non-deterministic (RENDER deltaTime and
     // the GPU timer queries are wall-clock), so leaving the overlay on during an
     // --auto-screenshot capture would pollute a render-verify baseline and flake
-    // its pixel-diff run-to-run. Suppress it only while capturing; interactive
-    // and headless timing runs (sceneState().autoWarmupFrames_ == 0) still get
-    // it. Mirrors fog_demo, which omits the overlay entirely.
-    if (sceneState().autoWarmupFrames_ == 0) {
+    // its pixel-diff run-to-run. Suppress it while capturing; a fixture's
+    // interactive and headless timing runs (sceneState().autoWarmupFrames_ == 0)
+    // still get it. A showcase never does: its viewer has the suite's frame-rate
+    // readout, and raw stage rows would cover the settings menu.
+    if (sceneState().autoWarmupFrames_ == 0 && !isShowcase()) {
         renderPipeline.push_back(IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>());
     }
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
-    auto presentTail = IRPrefab::Pipeline::present(
-        {.with_ = {IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>()}}
-    );
+    std::vector<IRPrefab::Pipeline::Stage> presentStages = {
+        IRPrefab::Pipeline::stage<IRSystem::DEBUG_OVERLAY>(),
+    };
+    if (isShowcase()) {
+        renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
+        presentStages.push_back(IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>());
+    }
+    auto presentTail = IRPrefab::Pipeline::present({.with_ = presentStages});
     // The minimap draws through the IRDebug queue; DEBUG_OVERLAY flushes and clears it.
     IRSystem::insertBefore(
         presentTail,
@@ -592,10 +714,9 @@ inline void initSystems(const DemoConfig &config) {
         })
     );
     renderPipeline.splice(renderPipeline.end(), presentTail);
-    // Off during --auto-screenshot captures — the minimap is a live debug
-    // aid, not part of the render-verify golden image. Interactive runs
-    // (sceneState().autoWarmupFrames_ == 0) default it visible; F11 toggles it either way.
-    IRRender::setCullingMinimapEnabled(sceneState().autoWarmupFrames_ == 0);
+    // A live debug aid: never in a capture, and hidden in a showcase until F11
+    // asks for it. A fixture's interactive run opens with it.
+    IRRender::setCullingMinimapEnabled(sceneState().autoWarmupFrames_ == 0 && !isShowcase());
 
     if (sceneState().autoWarmupFrames_ > 0) {
         IRVideo::AutoScreenshotConfig screenshotConfig{};
@@ -709,9 +830,17 @@ inline void initSystems(const DemoConfig &config) {
         } else {
             IRVideo::setAutoScreenshotShots(screenshotConfig, kShots);
         }
+        const bool sweeping = sceneState().hoverSweep_ || sceneState().lightDomainMatrix_ ||
+                              sceneState().lightBoundarySweep_;
+        if (isShowcase() && !sweeping) {
+            appendDefaultView(screenshotConfig, config);
+        }
         sceneState().activeShots_ = screenshotConfig.shots_;
         screenshotConfig.onCaptureFrame_ = &logDomainState;
         renderPipeline.push_back(IRVideo::createAutoScreenshotSystem(screenshotConfig));
+    }
+    if (isShowcase()) {
+        IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
     }
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
@@ -730,6 +859,8 @@ inline int run(int argc, char **argv, const DemoConfig &config) {
     detail::initEntities(config);
     if (detail::sceneState().initialZoom_ > 0.0f) {
         IRRender::setCameraZoom(detail::sceneState().initialZoom_);
+    } else if (detail::isShowcase()) {
+        IRPrefab::Presentation::applyDefaultView(detail::defaultView(config));
     }
     IREngine::gameLoop();
     return 0;
