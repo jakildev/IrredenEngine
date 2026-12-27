@@ -12,7 +12,10 @@
     {
       "name": "IRZYawStatic",
       "display": "Z yaw static",
-      "description": "Shows automatic Z-yaw rotation on a lit voxel and shape scene.",
+      "description": "Compare voxel-built and signed-distance shapes as the camera turns around four unlit objects. Press R to pause the turn and use Settings to adjust the rotation speed.",
+      "source": [
+        {"path": "creations/demos/z_yaw_rotation/main_static.cpp", "note": "Automatic yaw and the rotation speed setting"}
+      ],
       "presets": [
         {
           "name": "Interactive",
@@ -30,7 +33,10 @@
     {
       "name": "IRZYawInteractive",
       "display": "Z yaw interactive",
-      "description": "Lets input drive continuous Z-yaw rotation through the render stack.",
+      "description": "Explore four lit shapes and see exactly which voxel the cursor picks. Press R to turn the view with sideways mouse movement, or click a shape to briefly change the sun direction.",
+      "source": [
+        {"path": "creations/demos/z_yaw_rotation/main_mouse.cpp", "note": "Mouse-driven yaw and per-voxel picking"}
+      ],
       "presets": [
         {
           "name": "Interactive",
