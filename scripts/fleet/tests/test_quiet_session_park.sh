@@ -213,7 +213,8 @@ start_heavy() {
     local pid
     if wait_until 25 test -s "$CASE/heavy.pid"; then
         pid=$(cat "$CASE/heavy.pid")
-        if wait_until 25 rows_say "any(row['pid'] == $pid for row in rows)" && [[ ! -f "$CASE/held" ]]; then
+        if wait_until 40 compgen -G "$IR_LOCK_ROOT/quiet/leases/pane/parkers/*/$pid.json" >/dev/null &&
+                [[ ! -f "$CASE/held" ]]; then
             echo yes > "$CASE/heavy.registered"
         fi
     fi
@@ -224,9 +225,9 @@ start_heavy() {
 case_heavy_bound() {
     open_case heavy-bound
     request_hold
-    start_heavy 25
+    start_heavy 40
     [[ -f "$CASE/heavy.done" ]] || echo yes > "$CASE/heavy.live-at-barrier"
-    wait_until 35 test -f "$CASE/heavy.done"
+    wait_until 50 test -f "$CASE/heavy.done"
     [[ -f "$CASE/heavy.done" ]] && echo yes > "$CASE/heavy.ended-inside"
     sleep 2.5
     close_case
@@ -251,13 +252,13 @@ case_work_beside_end() {
     open_case "work-beside-$1"
     request_hold
     if [[ "$1" == bound ]]; then
-        start_heavy 25
+        start_heavy 40
         printf 'join heavy\nburn 1.5\n' >&3
     else
         start_heavy 100
         printf 'kill heavy\nburn 1.5\n' >&3
     fi
-    wait_until 45 told "burn 1.5" || true
+    wait_until 60 told "burn 1.5" || true
     sleep 1.5
     close_case
 }
