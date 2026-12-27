@@ -6,11 +6,9 @@ namespace IRVoxelEditor {
 using namespace IRComponents;
 using namespace IRMath;
 
-extern EditorState g_editor;
-
 // Hover help (#: editor F-series). The EditorHelpRender system draws the help
 // text of whatever panel/control the cursor is over into the Quick help panel,
-// sized to the longest help text. g_editor.helpEntries_ maps a widget to its
+// sized to the longest help text. editor.helpEntries_ maps a widget to its
 // one-line help and is populated in initEntities once the widgets exist; the
 // smallest hovered hitbox wins so a control reads more specifically than the
 // panel under it.
@@ -23,11 +21,11 @@ IRPrefab::Text::TextSpec helpTextSpec() {
 }
 
 // Lines the longest help text wraps to under `text`.
-int helpTextLines(const IRPrefab::Text::TextSpec &text) {
+int helpTextLines(const EditorState &editor, const IRPrefab::Text::TextSpec &text) {
     int lines = IRPrefab::Text::measure(kShortcutBadgeHelp, text).lineCount_;
     for (const char *guide : kWorkspaceGuides)
         lines = IRMath::max(lines, IRPrefab::Text::measure(guide, text).lineCount_);
-    for (const auto &entry : g_editor.helpEntries_)
+    for (const auto &entry : editor.helpEntries_)
         lines = IRMath::max(lines, IRPrefab::Text::measure(entry.text_, text).lineCount_);
     return lines;
 }
@@ -59,41 +57,41 @@ void setWidgetRect(IREntity::EntityId id, ivec2 pos, ivec2 size) {
 // Sizes the workspace tabs and the view/layout reset buttons to their labels in
 // the toolbar face as `themeText`'s route draws it, flowing each row from its
 // origin. A tab is sized for its selected form so selection never overflows it.
-void fitToolbar(const IRPrefab::WidgetText::ThemeText &themeText) {
+void fitToolbar(EditorState &editor, const IRPrefab::WidgetText::ThemeText &themeText) {
     const auto text = IRPrefab::Widget::detail::widgetTextSpec(
         themeText,
         IRRender::TextSize::SMALL,
-        g_editor.toolbarFont_
+        editor.toolbarFont_
     );
     const ivec2 cell(IRPrefab::Text::advance(text), IRPrefab::Text::lineHeight(text));
-    if (cell == g_editor.toolbarCell_)
+    if (cell == editor.toolbarCell_)
         return;
-    g_editor.toolbarCell_ = cell;
+    editor.toolbarCell_ = cell;
     ivec2 pos = kWorkspaceTabsPos;
-    for (std::size_t i = 0; i < g_editor.workspaceButtons_.size(); ++i) {
+    for (std::size_t i = 0; i < editor.workspaceButtons_.size(); ++i) {
         const ivec2 size =
             toolbarButtonSize(std::string(kSelectedWorkspaceMark) + kWorkspaceLabels[i], text);
-        setWidgetRect(g_editor.workspaceButtons_[i], pos, size);
+        setWidgetRect(editor.workspaceButtons_[i], pos, size);
         pos.x += size.x + kToolbarGap;
     }
     pos = kResetViewButtonPos;
     for (const auto &[button, label] :
-         {std::pair{g_editor.resetViewButton_, kResetViewLabel},
-          std::pair{g_editor.resetLayoutButton_, kResetLayoutLabel}}) {
+         {std::pair{editor.resetViewButton_, kResetViewLabel},
+          std::pair{editor.resetLayoutButton_, kResetLayoutLabel}}) {
         const ivec2 size = toolbarButtonSize(label, text);
         setWidgetRect(button, pos, size);
         pos.x += size.x + kToolbarGap;
     }
 }
 
-void logLayerState() {
-    for (const auto &r : g_editor.layerManager_.layers()) {
+void logLayerState(const EditorState &editor) {
+    for (const auto &r : editor.layerManager_.layers()) {
         IR_LOG_INFO(
             "  layer {} '{}' visible={} {}",
             r.id_,
             r.name_,
             r.visible_,
-            r.id_ == g_editor.layerManager_.activeLayerId() ? "<active>" : ""
+            r.id_ == editor.layerManager_.activeLayerId() ? "<active>" : ""
         );
     }
 }
@@ -101,10 +99,10 @@ void logLayerState() {
 // Iterate the scene voxel set and activate or deactivate every voxel
 // whose layer_id_ matches `layerId`. Called when a layer's visibility
 // is toggled so the GPU sees the correct alpha immediately.
-void applyLayerVisibility(std::uint8_t layerId, bool visible) {
-    if (g_editor.sceneVoxelSetEntity_ == IREntity::kNullEntity)
+void applyLayerVisibility(const EditorState &editor, std::uint8_t layerId, bool visible) {
+    if (editor.sceneVoxelSetEntity_ == IREntity::kNullEntity)
         return;
-    auto &set = IREntity::getComponent<C_VoxelSetNew>(g_editor.sceneVoxelSetEntity_);
+    auto &set = IREntity::getComponent<C_VoxelSetNew>(editor.sceneVoxelSetEntity_);
     set.editVoxels([&](int, C_Voxel &v, vec3) {
         if (v.layer_id_ != layerId)
             return;
@@ -119,23 +117,23 @@ void applyLayerVisibility(std::uint8_t layerId, bool visible) {
 // No-op when the editable target is not yet initialized (initCommands
 // runs before initEntities, so command callbacks may fire before the
 // editable set exists — guard rather than crash).
-void snapshotLiveToFrame(int idx) {
-    finishSculptStroke(g_editor);
-    if (g_editor.entitySceneMode_ || g_editor.editableVoxelSet_ == IREntity::kNullEntity)
+void snapshotLiveToFrame(EditorState &editor, int idx) {
+    finishSculptStroke(editor);
+    if (editor.entitySceneMode_ || editor.editableVoxelSet_ == IREntity::kNullEntity)
         return;
-    auto &vs = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
-    g_editor.anim_.frames_[idx].voxels_.assign(vs.voxels_.begin(), vs.voxels_.end());
+    auto &vs = IREntity::getComponent<C_VoxelSetNew>(editor.editableVoxelSet_);
+    editor.anim_.frames_[idx].voxels_.assign(vs.voxels_.begin(), vs.voxels_.end());
 }
 
 // Copy frames_[idx].voxels_ into the editable target's live voxels.
 // A size mismatch — fresh-blank frame inserted by addBlankFrame whose
 // voxels_ has never been populated — fills the live voxels with
 // transparent cells instead.
-void loadFrameToLive(int idx) {
-    if (g_editor.entitySceneMode_ || g_editor.editableVoxelSet_ == IREntity::kNullEntity)
+void loadFrameToLive(const EditorState &editor, int idx) {
+    if (editor.entitySceneMode_ || editor.editableVoxelSet_ == IREntity::kNullEntity)
         return;
-    auto &vs = IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_);
-    auto &nf = g_editor.anim_.frames_[idx];
+    auto &vs = IREntity::getComponent<C_VoxelSetNew>(editor.editableVoxelSet_);
+    auto &nf = editor.anim_.frames_[idx];
     if (nf.voxels_.size() == vs.voxels_.size()) {
         std::copy(nf.voxels_.begin(), nf.voxels_.end(), vs.voxels_.begin());
     } else {
@@ -159,42 +157,36 @@ void loadFrameToLive(int idx) {
     vs.resyncAfterRawEdits();
 }
 
-void addAnimationFrame() {
-    if (!canEditAnimationFrames())
+void addAnimationFrame(EditorState &editor) {
+    if (!canEditAnimationFrames(editor))
         return;
-    markDocumentEdited();
-    snapshotLiveToFrame(g_editor.anim_.activeFrame_);
-    g_editor.anim_.addBlankFrame();
-    auto &contexts = g_editor.frameUndoContexts_;
-    contexts.insert(
-        contexts.begin() + g_editor.anim_.activeFrame_,
-        IRPrefab::Undo::createContext()
-    );
-    IRPrefab::Undo::selectContext(contexts[g_editor.anim_.activeFrame_]);
-    loadFrameToLive(g_editor.anim_.activeFrame_);
+    markDocumentEdited(editor);
+    snapshotLiveToFrame(editor, editor.anim_.activeFrame_);
+    editor.anim_.addBlankFrame();
+    auto &contexts = editor.frameUndoContexts_;
+    contexts.insert(contexts.begin() + editor.anim_.activeFrame_, IRPrefab::Undo::createContext());
+    IRPrefab::Undo::selectContext(contexts[editor.anim_.activeFrame_]);
+    loadFrameToLive(editor, editor.anim_.activeFrame_);
     IR_LOG_INFO(
         "Added blank frame {} / {}",
-        g_editor.anim_.activeFrame_ + 1,
-        g_editor.anim_.frameCount()
+        editor.anim_.activeFrame_ + 1,
+        editor.anim_.frameCount()
     );
 }
 
-void duplicateAnimationFrame() {
-    if (!canEditAnimationFrames())
+void duplicateAnimationFrame(EditorState &editor) {
+    if (!canEditAnimationFrames(editor))
         return;
-    markDocumentEdited();
-    snapshotLiveToFrame(g_editor.anim_.activeFrame_);
-    g_editor.anim_.duplicateCurrentFrame();
-    auto &contexts = g_editor.frameUndoContexts_;
-    contexts.insert(
-        contexts.begin() + g_editor.anim_.activeFrame_,
-        IRPrefab::Undo::createContext()
-    );
-    IRPrefab::Undo::selectContext(contexts[g_editor.anim_.activeFrame_]);
+    markDocumentEdited(editor);
+    snapshotLiveToFrame(editor, editor.anim_.activeFrame_);
+    editor.anim_.duplicateCurrentFrame();
+    auto &contexts = editor.frameUndoContexts_;
+    contexts.insert(contexts.begin() + editor.anim_.activeFrame_, IRPrefab::Undo::createContext());
+    IRPrefab::Undo::selectContext(contexts[editor.anim_.activeFrame_]);
     IR_LOG_INFO(
         "Duplicated frame {} / {}",
-        g_editor.anim_.activeFrame_ + 1,
-        g_editor.anim_.frameCount()
+        editor.anim_.activeFrame_ + 1,
+        editor.anim_.frameCount()
     );
 }
 
@@ -202,32 +194,32 @@ void duplicateAnimationFrame() {
 // `frameIndex` into the live target. Out-of-range and same-frame are
 // no-ops. Selects the frame's history context so undo reaches only into the
 // active frame.
-void switchToFrame(int frameIndex) {
-    if (!canEditAnimationFrames())
+void switchToFrame(EditorState &editor, int frameIndex) {
+    if (!canEditAnimationFrames(editor))
         return;
-    if (frameIndex < 0 || frameIndex >= g_editor.anim_.frameCount())
+    if (frameIndex < 0 || frameIndex >= editor.anim_.frameCount())
         return;
-    if (frameIndex == g_editor.anim_.activeFrame_)
+    if (frameIndex == editor.anim_.activeFrame_)
         return;
 
-    snapshotLiveToFrame(g_editor.anim_.activeFrame_);
-    g_editor.anim_.activeFrame_ = frameIndex;
-    loadFrameToLive(frameIndex);
-    if (frameIndex < static_cast<int>(g_editor.frameUndoContexts_.size())) {
-        IRPrefab::Undo::selectContext(g_editor.frameUndoContexts_[frameIndex]);
+    snapshotLiveToFrame(editor, editor.anim_.activeFrame_);
+    editor.anim_.activeFrame_ = frameIndex;
+    loadFrameToLive(editor, frameIndex);
+    if (frameIndex < static_cast<int>(editor.frameUndoContexts_.size())) {
+        IRPrefab::Undo::selectContext(editor.frameUndoContexts_[frameIndex]);
     }
 
     // Mirror the new frame index onto the scrubber widget (keyboard nav).
-    if (g_editor.scrubberSlider_ != IREntity::kNullEntity) {
-        IRPrefab::Widget::setSliderValue(g_editor.scrubberSlider_, static_cast<float>(frameIndex));
+    if (editor.scrubberSlider_ != IREntity::kNullEntity) {
+        IRPrefab::Widget::setSliderValue(editor.scrubberSlider_, static_cast<float>(frameIndex));
     }
 
     IR_LOG_INFO(
         "Frame: {} / {}  [{}  {:.0f} FPS]",
-        g_editor.anim_.activeFrame_ + 1,
-        g_editor.anim_.frameCount(),
-        g_editor.anim_.playing_ ? "PLAYING" : "PAUSED",
-        g_editor.anim_.fps_
+        editor.anim_.activeFrame_ + 1,
+        editor.anim_.frameCount(),
+        editor.anim_.playing_ ? "PLAYING" : "PAUSED",
+        editor.anim_.fps_
     );
 }
 

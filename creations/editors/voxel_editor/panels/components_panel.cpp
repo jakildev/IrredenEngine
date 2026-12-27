@@ -150,7 +150,7 @@ static void commitComponentFieldText(
         IR_LOG_WARN("Component field not set: {}", *error);
         return;
     }
-    markDocumentEdited();
+    markDocumentEdited(editor);
     IR_LOG_INFO("component_field_set name={} value={}", record.name_, componentLiteral(record));
 }
 
@@ -171,7 +171,7 @@ syncComponentFieldRows(EditorState &editor, ComponentRecord &record, IREntity::E
                     IR_LOG_WARN("Component field not set: {}", *error);
                 else {
                     record = std::move(edited);
-                    markDocumentEdited();
+                    markDocumentEdited(editor);
                 }
             }
             const ComponentFieldValue &value =
@@ -230,13 +230,13 @@ void updateComponentsPanel(EditorState &editor) {
             IR_LOG_WARN("Component not attached: {}", *error);
         } else {
             IR_LOG_INFO("component_attached name={} target={}", *name, *target);
-            markDocumentEdited();
+            markDocumentEdited(editor);
             records->push_back(std::move(attached));
             record = &records->back();
         }
     }
     if (IRPrefab::Widget::wasClicked(editor.componentDetachBtn_) && record != nullptr) {
-        markDocumentEdited();
+        markDocumentEdited(editor);
         detachComponentRecord(script, entity, *record);
         IR_LOG_INFO("component_detached name={} target={}", record->name_, *target);
         records->erase(records->begin() + (record - records->data()));

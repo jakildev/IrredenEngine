@@ -14,7 +14,7 @@ void initEntities(EditorState &editor) {
     // Pre-size the in-flight stroke buffer so a click's append doesn't
     // pay a first-time allocation cost.
     editor.pendingStroke_.reserve(IRVoxelEditor::kUndoStrokeReserve);
-    IRVoxelEditor::clearUndoHistory();
+    IRVoxelEditor::clearUndoHistory(editor);
 
     // An entity-authoring session builds on a bare stage — nothing but the
     // editable set — so its captures show the entity alone and no gizmo handle
@@ -129,7 +129,7 @@ void initEntities(EditorState &editor) {
     // perimeter gizmo references above). Author more with J (toggle mode) + B
     // (add joint); R starts a new chain off the rig root.
     if (!sessionScene)
-        IRVoxelEditor::seedDemoSkeleton();
+        IRVoxelEditor::seedDemoSkeleton(editor);
 
     // Editable voxel set — the place/erase target. Allocated empty
     // (default color, alpha=255 so cells are active at start) then
@@ -260,7 +260,7 @@ void initEntities(EditorState &editor) {
         IRVoxelEditor::kFrameButtonSize,
         "DUP"
     );
-    IRVoxelEditor::syncAnimationControls();
+    IRVoxelEditor::syncAnimationControls(editor);
 
     editor.docks_
         .collect("animation", editor.animationPanel_, IRVoxelEditor::DockSide::LEFT, dockBefore);
@@ -378,7 +378,7 @@ void initEntities(EditorState &editor) {
         "FOLLOW ZOOM",
         true
     );
-    IRVoxelEditor::syncLodBandSliders();
+    IRVoxelEditor::syncLodBandSliders(editor);
     editor.lodCompareButton_ = IRPrefab::Widget::makeButton(
         {872, 322},
         {170, 20},
@@ -538,7 +538,7 @@ void initEntities(EditorState &editor) {
         {},
         IRRender::TextSize::SMALL
     );
-    IRVoxelEditor::syncPartSizeReadout();
+    IRVoxelEditor::syncPartSizeReadout(editor);
 
     editor.docks_.collect("grid", editor.partSizePanel_, IRVoxelEditor::DockSide::LEFT, dockBefore);
     dockBefore = editor.docks_.before();
@@ -809,7 +809,7 @@ void initEntities(EditorState &editor) {
         IRRender::TextSize::SMALL,
         toolbarFont
     );
-    IRVoxelEditor::fitToolbar(IRPrefab::WidgetText::latticeThemeText());
+    IRVoxelEditor::fitToolbar(editor, IRPrefab::WidgetText::latticeThemeText());
     editor.helpEntries_.push_back(
         {editor.resetLayoutButton_, "Restore the default panel slots and save the layout."}
     );
@@ -889,7 +889,7 @@ void initEntities(EditorState &editor) {
         editor.sessionId_ == IRVoxelEditor::Session::Id::MODE_PREVIEW_SHOTS;
     if (modePreviewSession) {
         IREntity::destroyEntity(editor.editableVoxelSet_);
-        IRVoxelEditor::enterEntitySceneMode();
+        IRVoxelEditor::enterEntitySceneMode(editor);
         editor.entityScene_.begin();
         constexpr ivec3 kPreviewSize{6, 6, 6};
         const IREntity::EntityId part = editor.entityScene_.addVoxelPart(
@@ -904,7 +904,7 @@ void initEntities(EditorState &editor) {
         });
         IREntity::getComponent<C_LocalTransform>(part).rotation_ =
             IRMath::quatAxisAngle(vec3(0.0f, 0.0f, 1.0f), IRMath::kPi / 6.0f);
-        IRVoxelEditor::selectEditorPart(0, false);
+        IRVoxelEditor::selectEditorPart(editor, 0, false);
         editor.editableVoxelSet_ = part;
         editor.sceneVoxelSetEntity_ = part;
         editor.modePreviewBaseCanvasCount_ = IRPrefab::EntityCanvas::count();
@@ -913,7 +913,7 @@ void initEntities(EditorState &editor) {
     // here.
     if (editor.sessionId_ == IRVoxelEditor::Session::Id::CORNER_PART_REVOX_REFUSED) {
         IREntity::destroyEntity(editor.editableVoxelSet_);
-        IRVoxelEditor::enterEntitySceneMode();
+        IRVoxelEditor::enterEntitySceneMode(editor);
         editor.entityScene_.begin();
         constexpr ivec3 kCornerPartSize{6, 6, 6};
         editor.entityScene_.addVoxelPart(
@@ -921,7 +921,7 @@ void initEntities(EditorState &editor) {
             IRVoxelEditor::deriveSceneOrigin(kCornerPartSize),
             EntityAnchor::CORNER
         );
-        IRVoxelEditor::selectEditorPart(0, false);
+        IRVoxelEditor::selectEditorPart(editor, 0, false);
         editor.modePreviewBaseCanvasCount_ = IRPrefab::EntityCanvas::count();
     }
 
@@ -930,7 +930,7 @@ void initEntities(EditorState &editor) {
     if (editor.session_.startWithEmptyComposite_) {
         if (editor.editableVoxelSet_ != IREntity::kNullEntity)
             IREntity::destroyEntity(editor.editableVoxelSet_);
-        IRVoxelEditor::enterEntitySceneMode();
+        IRVoxelEditor::enterEntitySceneMode(editor);
         editor.entityScene_.begin();
         editor.editableVoxelSet_ = IREntity::kNullEntity;
         editor.sceneVoxelSetEntity_ = IREntity::kNullEntity;
@@ -939,7 +939,7 @@ void initEntities(EditorState &editor) {
     if (editor.sessionId_ == IRVoxelEditor::Session::Id::LOCAL_CANVAS ||
         editor.sessionId_ == IRVoxelEditor::Session::Id::WORKAREA_FOCUS) {
         IREntity::destroyEntity(editor.editableVoxelSet_);
-        IRVoxelEditor::enterEntitySceneMode();
+        IRVoxelEditor::enterEntitySceneMode(editor);
         auto &scene = editor.entityScene_;
         scene.begin();
         scene.addShapePart({}, IRVoxelEditor::Session::localCanvasParentTransform());
@@ -947,8 +947,8 @@ void initEntities(EditorState &editor) {
         IREntity::getComponent<C_VoxelSetNew>(child).deactivateAll();
         IREntity::setComponent(child, IRVoxelEditor::Session::localCanvasChildTransform());
         scene.reparentPart("part_1", "part_0", false);
-        IRVoxelEditor::selectEditorPart(1, false);
-        IRVoxelEditor::setSelectedPartRotationMode(RotationMode::DETACHED_REVOXELIZE);
+        IRVoxelEditor::selectEditorPart(editor, 1, false);
+        IRVoxelEditor::setSelectedPartRotationMode(editor, RotationMode::DETACHED_REVOXELIZE);
         if (editor.sessionId_ == IRVoxelEditor::Session::Id::WORKAREA_FOCUS) {
             auto &set = IREntity::getComponent<C_VoxelSetNew>(child);
             const auto center =
@@ -960,7 +960,7 @@ void initEntities(EditorState &editor) {
 
     if (editor.sessionId_ == IRVoxelEditor::Session::Id::MOTION_PREVIEW) {
         IREntity::destroyEntity(editor.editableVoxelSet_);
-        IRVoxelEditor::enterEntitySceneMode();
+        IRVoxelEditor::enterEntitySceneMode(editor);
         auto &scene = editor.entityScene_;
         scene.begin();
         scene.addShapePart({}, IRVoxelEditor::Session::localCanvasParentTransform());
@@ -979,10 +979,10 @@ void initEntities(EditorState &editor) {
             IR_ASSERT(!error, "Could not prepare motion-preview component fixture");
             part.components_.push_back(std::move(spin));
         }
-        IRVoxelEditor::selectEditorPart(1, false);
-        IRVoxelEditor::setSelectedPartRotationMode(RotationMode::DETACHED_REVOXELIZE);
+        IRVoxelEditor::selectEditorPart(editor, 1, false);
+        IRVoxelEditor::setSelectedPartRotationMode(editor, RotationMode::DETACHED_REVOXELIZE);
         editor.documentPanel_.setTarget({"data/editor_motion_workflow", "motion"});
-        IRVoxelEditor::markDocumentEdited();
+        IRVoxelEditor::markDocumentEdited(editor);
     }
 
     // HOVERS reads the topmost hovered widget from this singleton, one per world.

@@ -47,7 +47,7 @@ RenderControllerSystems createRenderControllerSystems(EditorState &editor) {
                 IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
             const auto &theme = IRPrefab::Widget::defaultTheme();
             const auto themeText = IRPrefab::Widget::detail::resolveThemeText(theme);
-            IRVoxelEditor::fitToolbar(themeText);
+            IRVoxelEditor::fitToolbar(editor, themeText);
             editor.docks_.fitTitleBars(themeText, theme);
             editor.docks_.draw(canvas);
         }
@@ -64,7 +64,7 @@ RenderControllerSystems createRenderControllerSystems(EditorState &editor) {
             );
             if (cell != hrp->measuredCell_) {
                 hrp->measuredCell_ = cell;
-                hrp->lines_ = IRVoxelEditor::helpTextLines(hrp->text_);
+                hrp->lines_ = IRVoxelEditor::helpTextLines(editor, hrp->text_);
             }
             const auto helpPanel = editor.helpPanel_;
             const auto &theme = IRPrefab::Widget::defaultTheme();
@@ -85,7 +85,7 @@ RenderControllerSystems createRenderControllerSystems(EditorState &editor) {
                 editor.shortcutHints_.draw(
                     *hrp->canvas_,
                     IRPrefab::HelpOverlay::isVisible() ||
-                        IRVoxelEditor::documentInteractionBlocked()
+                        IRVoxelEditor::documentInteractionBlocked(editor)
                 );
             if (hrp->canvas_ == nullptr || !IRPrefab::Widget::isVisible(editor.helpPanel_))
                 return;
@@ -129,7 +129,7 @@ InputControllerSystems createInputControllerSystems(EditorState &editor) {
     // in INPUT, AFTER WIDGET_INPUT so `fireAction_` is already set for
     // this frame's clicks.
     auto paletteUpdateSystem = IRSystem::createFrameSystem("EditorPaletteUpdate", [&editor]() {
-        if (!IRVoxelEditor::authoringInteractionBlocked())
+        if (!IRVoxelEditor::authoringInteractionBlocked(editor))
             editor.paletteUi_.update(editor.palette_, editor.activeSwatchIdx_);
     });
 
@@ -165,7 +165,7 @@ ViewportControllerSystems createViewportControllerSystems(EditorState &editor) {
             const bool cursorOrbit = (alt && pressed(IRInput::kMouseButtonLeft)) ||
                                      (control && pressed(IRInput::kMouseButtonMiddle));
             if (!rotState->dragging_ && (pressed(IRInput::kMouseButtonRight) || cursorOrbit) &&
-                IRVoxelEditor::canStartEditorCameraGesture()) {
+                IRVoxelEditor::canStartEditorCameraGesture(editor)) {
                 rotState->dragging_ = true;
                 rotState->dragButton_ =
                     pressed(IRInput::kMouseButtonRight)  ? IRInput::kMouseButtonRight
@@ -210,7 +210,8 @@ ViewportControllerSystems createViewportControllerSystems(EditorState &editor) {
         bool rightReleased =
             IRInput::checkKeyMouseButton(IRInput::kMouseButtonRight, IRInput::RELEASED);
 
-        if (rightPressed && !rotState->dragging_ && IRVoxelEditor::canStartEditorCameraGesture()) {
+        if (rightPressed && !rotState->dragging_ &&
+            IRVoxelEditor::canStartEditorCameraGesture(editor)) {
             rotState->dragging_ = true;
             rotState->startMouseX_ = IRInput::getMousePositionScreen().x;
             rotState->startYaw_ = IRPrefab::Camera::getYaw();
@@ -250,7 +251,7 @@ HelpControllerSystems createHelpControllerSystems(EditorState &editor) {
         const bool actionsOpened = editor.actionsGuard_.prepare(editor.widgetHideReasons_);
         if (helpOpened || actionsOpened) {
             IRVoxelEditor::settleDocumentEdits(editor);
-            IRVoxelEditor::setTransformMode(false);
+            IRVoxelEditor::setTransformMode(editor, false);
         }
     });
     const auto helpCaptureSystem = IRSystem::createFrameSystem("EditorHelpCapture", [&editor]() {

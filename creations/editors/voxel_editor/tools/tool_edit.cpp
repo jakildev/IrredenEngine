@@ -258,7 +258,7 @@ void commitStroke(
         for (IREntity::EntityId entity : touchedSets) {
             IREntity::getComponent<C_VoxelSetNew>(entity).resyncAfterAuthoredEdits();
         }
-        refreshLocalPartEdit();
+        refreshLocalPartEdit(editor);
         if (bindingChange) {
             setPartBinding(
                 editor,
@@ -268,12 +268,15 @@ void commitStroke(
             );
         }
     };
-    IRVoxelEditor::pushDocumentUndo({
-        "VOXEL STROKE",
-        [applyEdits]() { applyEdits(false); },
-        [applyEdits]() { applyEdits(true); },
-        {},
-    });
+    IRVoxelEditor::pushDocumentUndo(
+        editor,
+        {
+            "VOXEL STROKE",
+            [applyEdits]() { applyEdits(false); },
+            [applyEdits]() { applyEdits(true); },
+            {},
+        }
+    );
     editor.pendingStroke_.clear();
     editor.pendingStroke_.reserve(kUndoStrokeReserve);
     if (!derivedStateAlreadySynced) {
@@ -281,7 +284,7 @@ void commitStroke(
             IREntity::getComponent<C_VoxelSetNew>(editedSet.first).resyncAfterAuthoredEdits();
         }
     }
-    refreshLocalPartEdit();
+    refreshLocalPartEdit(editor);
 }
 int verticalVoxelDragDelta(vec3 worldStart, vec2 pointerDelta) {
     const vec2 step = IRRender::worldPos3DToWindowPointsExact(worldStart + vec3(0, 0, 1)) -
@@ -499,7 +502,7 @@ void refreshPendingSculptSets(EditorState &editor) {
             IREntity::getComponent<C_VoxelSetNew>(edit.voxelSet_).resyncAfterAuthoredEdits();
         }
     }
-    refreshLocalPartEdit();
+    refreshLocalPartEdit(editor);
 }
 
 void cancelSculptStroke(EditorState &editor) {
@@ -677,7 +680,7 @@ void applySculptCell(EditorState &editor, ivec3 local) {
 
 void drawAuthoringPrimitives(EditorState &editor) {
     if (editor.bonePaint_.active_ || editor.classPaintMode_ || editor.loftTool_.active_ ||
-        authoringInteractionBlocked() || editor.sculpt_.cameraInputBlocked_ ||
+        authoringInteractionBlocked(editor) || editor.sculpt_.cameraInputBlocked_ ||
         editor.profileFrames_ > 0)
         hideSculptGhost(editor);
     auto &lines = editor.authoringLines_;
@@ -731,7 +734,7 @@ void drawAuthoringPrimitives(EditorState &editor) {
             lines
         );
     }
-    if (editor.shapesPanel_.visible() && !authoringInteractionBlocked() &&
+    if (editor.shapesPanel_.visible() && !authoringInteractionBlocked(editor) &&
         !editor.sculpt_.cameraInputBlocked_) {
         const bool erase = editor.shapesPanel_.eraseMode();
         const auto entity = editor.editableVoxelSet_;
@@ -763,7 +766,7 @@ void drawAuthoringPrimitives(EditorState &editor) {
             );
         }
     }
-    if (editor.arrayPreviewEnabled_ && !authoringInteractionBlocked() &&
+    if (editor.arrayPreviewEnabled_ && !authoringInteractionBlocked(editor) &&
         (editor.workspace_ == Workspace::ASSEMBLE || editor.workspace_ == Workspace::ALL))
         editor.arrayPreview_.append(IRRender::unprojectView(vec2(0), 3.0f), triangles, lines);
     editor.authoringPrimitives_.draw(lines, triangles);

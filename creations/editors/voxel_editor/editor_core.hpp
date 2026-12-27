@@ -11,6 +11,10 @@
 namespace IRVoxelEditor {
 
 inline constexpr float kRotationSensitivity = 0.004f;
+// Reserve capacity for the per-stroke edits vector at stroke-begin so
+// the per-voxel write hot path doesn't allocate. The brush is
+// single-voxel; the reserve is a high-water-mark sized for a drag-paint
+// stroke.
 inline constexpr std::size_t kUndoStrokeReserve = 1024;
 
 struct RotateParams {
@@ -30,20 +34,20 @@ struct RotateParams {
 };
 
 IRRender::LodLevel lodLevelFromSlider(IREntity::EntityId slider);
-bool documentInteractionBlocked();
-bool authoringInteractionBlocked();
-bool canStartEditorCameraGesture();
-bool pushDocumentUndo(IRPrefab::Undo::Record record);
-void syncLodBandSliders();
-void setLodTierPin(std::optional<IRRender::LodLevel> tier);
-void syncPartModeDropdown();
-void setSelectedPartRotationMode(IRComponents::RotationMode mode);
-void syncPartSizeReadout();
-void reseatEditorMirrorAxes();
-void syncAnimationControls();
-void refreshLocalPartEdit();
-void enterEntitySceneMode();
-void commitPartCreation(std::vector<IREntity::EntityId> created);
+bool documentInteractionBlocked(const EditorState &editor);
+bool authoringInteractionBlocked(const EditorState &editor);
+bool canStartEditorCameraGesture(const EditorState &editor);
+bool pushDocumentUndo(EditorState &editor, IRPrefab::Undo::Record record);
+void syncLodBandSliders(const EditorState &editor);
+void setLodTierPin(EditorState &editor, std::optional<IRRender::LodLevel> tier);
+void syncPartModeDropdown(const EditorState &editor);
+void setSelectedPartRotationMode(EditorState &editor, IRComponents::RotationMode mode);
+void syncPartSizeReadout(const EditorState &editor);
+void reseatEditorMirrorAxes(EditorState &editor);
+void syncAnimationControls(const EditorState &editor);
+void refreshLocalPartEdit(EditorState &editor);
+void enterEntitySceneMode(EditorState &editor);
+void commitPartCreation(EditorState &editor, std::vector<IREntity::EntityId> created);
 
 } // namespace IRVoxelEditor
 

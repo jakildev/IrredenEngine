@@ -18,9 +18,9 @@ void prepareLodWorkflowShot(EditorState &editor) {
     editor.lodWorkflowPrepared_ = true;
     editor.editableVoxelSet_ = prepareLodWorkflow(editor.entityScene_);
     editor.entitySceneMode_ = true;
-    selectEditorPart(0, false);
+    selectEditorPart(editor, 0, false);
     editor.workspace_ = Workspace::ASSEMBLE;
-    setTransformMode(false);
+    setTransformMode(editor, false);
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::UNLIT);
     IRPrefab::Undo::clear();
 }
@@ -40,9 +40,9 @@ void prepareArrayWorkflow(EditorState &editor, int shotIndex) {
         editor.entityScene_
             .addVoxelPart(ivec3(2, 1, 1), vec3(0), EntityAnchor::CENTER, Color{220, 100, 60, 255});
     editor.editableVoxelSet_ = entity;
-    selectEditorPart(0, false);
+    selectEditorPart(editor, 0, false);
     editor.workspace_ = Workspace::ASSEMBLE;
-    setTransformMode(false);
+    setTransformMode(editor, false);
     IRPrefab::Widget::setSliderValue(editor.arrayCountSlider_, 2);
     IRPrefab::Widget::setSliderValue(editor.arrayDistanceSlider_, 4);
     IRPrefab::Widget::setSliderValue(editor.arrayStepYSlider_, 0);
@@ -75,8 +75,8 @@ void prepareShapesErase(EditorState &editor) {
     editor.editableVoxelSet_ =
         Session::seedShapeEraseWorkflow(editor.shapeEraseWorkflow_, editor.entityScene_);
     editor.entitySceneMode_ = true;
-    selectEditorPart(0, false);
-    setTransformMode(false);
+    selectEditorPart(editor, 0, false);
+    setTransformMode(editor, false);
     editor.sculpt_.tool_ = SculptTool::BRUSH;
     editor.eraseMode_ = false;
     IRRender::setDebugOverlay(IRRender::DebugOverlayMode::UNLIT);
@@ -456,12 +456,12 @@ bool evaluateShapeGestureCheck(const void *context, std::string &actual) {
         const auto size = editor.editableSceneSize_ + ivec3(1, -1, 0);
         ok = parts.size() == 1 &&
              partMatches(0, IRMath::roundVec3HalfUp(deriveSceneOrigin(size)), size, false) &&
-             nextPartSize() == size + ivec3(0, 0, 1) && editor.document_.dirty() &&
+             nextPartSize(editor) == size + ivec3(0, 0, 1) && editor.document_.dirty() &&
              editor.document_.pendingAction() == DocumentAction::NEW_DOCUMENT;
         break;
     }
     case Shot::NEW_GRID: {
-        const auto size = nextPartSize();
+        const auto size = nextPartSize(editor);
         const auto set = IREntity::getComponentOptional<C_VoxelSetNew>(editor.editableVoxelSet_);
         const auto floor = constructionPlane(editor.editableVoxelSet_);
         const vec3 center{
@@ -763,7 +763,7 @@ bool evaluateMotionPreviewCheck(const void *context, std::string &actual) {
     return preview.active() == check.active_ && editor.motionPlaying_ == check.playing_ &&
            preview.tick() >= check.minTick_ && preview.tick() <= check.maxTick_ && authored &&
            payload && hierarchy && mode && clone && saved && framed &&
-           !documentInteractionBlocked();
+           !documentInteractionBlocked(editor);
 }
 
 bool evaluateDocumentWorkflowCheck(const void *context, std::string &actual) {

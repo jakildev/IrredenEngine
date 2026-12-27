@@ -47,19 +47,22 @@ inline constexpr const char *kResetViewLabel = "Reset view";
 inline constexpr const char *kResetLayoutLabel = "Reset layout";
 
 IRPrefab::Text::TextSpec helpTextSpec();
-int helpTextLines(const IRPrefab::Text::TextSpec &text);
+int helpTextLines(const EditorState &editor, const IRPrefab::Text::TextSpec &text);
 IRMath::ivec2 helpPanelSize(int titleBar, int lines, const IRPrefab::Text::TextSpec &text);
-void fitToolbar(const IRPrefab::WidgetText::ThemeText &themeText);
+void fitToolbar(EditorState &editor, const IRPrefab::WidgetText::ThemeText &themeText);
 
-IRPrefab::Prefab::PrefabShapeDescription selectedShapeDescription();
+IRPrefab::Prefab::PrefabShapeDescription selectedShapeDescription(const EditorState &editor);
 bool spawnEditorShape(
-    PrimitiveShape shape, IRMath::ivec3 size, std::optional<IRMath::vec3> placement = std::nullopt
+    EditorState &editor,
+    PrimitiveShape shape,
+    IRMath::ivec3 size,
+    std::optional<IRMath::vec3> placement = std::nullopt
 );
-void recomputeJointBindPose();
-bool isRigJoint(IREntity::EntityId entity);
-bool hasRigForCompositeConversion();
-void disableJointAuthoringForLocalEdit();
-void seedDemoSkeleton();
+void recomputeJointBindPose(EditorState &editor);
+bool isRigJoint(const EditorState &editor, IREntity::EntityId entity);
+bool hasRigForCompositeConversion(const EditorState &editor);
+void disableJointAuthoringForLocalEdit(EditorState &editor);
+void seedDemoSkeleton(EditorState &editor);
 
 IRSystem::SystemId createScrubberSystem(EditorState &editor);
 IRSystem::SystemId createAnimationPlaybackSystem(EditorState &editor);

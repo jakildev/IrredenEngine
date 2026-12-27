@@ -7,62 +7,58 @@ namespace IRVoxelEditor {
 using namespace IRComponents;
 using namespace IRMath;
 
-extern EditorState g_editor;
-
-void markDocumentEdited() {
-    g_editor.arrayPreviewRefresh_ = true;
-    if (g_editor.documentsEnabled_)
-        g_editor.document_.markEdited();
+void markDocumentEdited(EditorState &editor) {
+    editor.arrayPreviewRefresh_ = true;
+    if (editor.documentsEnabled_)
+        editor.document_.markEdited();
 }
 
-bool documentInteractionBlocked() {
-    return g_editor.documentsEnabled_ &&
-           (g_editor.document_.pendingAction() != DocumentAction::NONE ||
-            g_editor.overwriteTarget_);
+bool documentInteractionBlocked(const EditorState &editor) {
+    return editor.documentsEnabled_ &&
+           (editor.document_.pendingAction() != DocumentAction::NONE || editor.overwriteTarget_);
 }
 
-bool authoringInteractionBlocked() {
-    return IRPrefab::ActionsWindow::isOpen() || g_editor.helpGuard_.blocked() ||
-           documentInteractionBlocked() || g_editor.motionPreview_.active() ||
-           g_editor.lodPreview_.active();
+bool authoringInteractionBlocked(const EditorState &editor) {
+    return IRPrefab::ActionsWindow::isOpen() || editor.helpGuard_.blocked() ||
+           documentInteractionBlocked(editor) || editor.motionPreview_.active() ||
+           editor.lodPreview_.active();
 }
 
-bool canStartEditorCameraGesture() {
-    return !authoringInteractionBlocked() &&
-           !g_editor.docks_.contains(IRPrefab::Layout::mousePositionInGuiTrixels()) &&
+bool canStartEditorCameraGesture(const EditorState &editor) {
+    return !authoringInteractionBlocked(editor) &&
+           !editor.docks_.contains(IRPrefab::Layout::mousePositionInGuiTrixels()) &&
            IRPrefab::Widget::hoveredWidget() == IREntity::kNullEntity;
 }
 
-bool pushDocumentUndo(IRPrefab::Undo::Record record) {
+bool pushDocumentUndo(EditorState &editor, IRPrefab::Undo::Record record) {
     const bool pushed = IRPrefab::Undo::push(std::move(record));
     if (pushed)
-        markDocumentEdited();
+        markDocumentEdited(editor);
     return pushed;
 }
 
-void replayDocumentUndo(bool redo) {
+void replayDocumentUndo(EditorState &editor, bool redo) {
     if (redo ? IRPrefab::Undo::redo() : IRPrefab::Undo::undo())
-        markDocumentEdited();
+        markDocumentEdited(editor);
 }
 
-void disableJointAuthoringForLocalEdit();
-void refreshLocalPartEdit();
+void disableJointAuthoringForLocalEdit(EditorState &editor);
+void refreshLocalPartEdit(EditorState &editor);
 
 // Transform mode. Gizmo handles take clicks only while it is ON. Outside it
 // GIZMO_HOVER and GIZMO_DRAG are gated off, the handles draw dimmed, and a click
 // on a handle's pixels edits the scene beneath it. The gate covers every handle:
 // a part's move and rotate gizmo and the starter rig's joint gizmos, so J-mode
 // joint placement and FK posing need it too. Toggled with G; starts OFF.
-void setTransformMode(bool on) {
+void setTransformMode(EditorState &editor, bool on) {
     if (on)
-        closeLocalPartEdit();
+        closeLocalPartEdit(editor);
     using IRSystem::System;
-    g_editor.transformMode_ = on;
-    IRSystem::getSystemParams<System<IRSystem::GIZMO_HOVER>>(g_editor.gizmoHoverSystem_)->enabled_ =
+    editor.transformMode_ = on;
+    IRSystem::getSystemParams<System<IRSystem::GIZMO_HOVER>>(editor.gizmoHoverSystem_)->enabled_ =
         on;
-    IRSystem::getSystemParams<System<IRSystem::GIZMO_DRAG>>(g_editor.gizmoDragSystem_)->enabled_ =
-        on;
-    refreshRecipeHandles(g_editor);
+    IRSystem::getSystemParams<System<IRSystem::GIZMO_DRAG>>(editor.gizmoDragSystem_)->enabled_ = on;
+    refreshRecipeHandles(editor);
 }
 
 // LOD panel widgets (lod_panel.hpp). The band sliders edit the selected part;
@@ -75,46 +71,46 @@ IRRender::LodLevel lodLevelFromSlider(IREntity::EntityId slider) {
     return static_cast<IRRender::LodLevel>(IRMath::roundHalfUp(value));
 }
 
-void syncLodBandSliders() {
-    if (g_editor.lodFineSlider_ == IREntity::kNullEntity) {
+void syncLodBandSliders(const EditorState &editor) {
+    if (editor.lodFineSlider_ == IREntity::kNullEntity) {
         return;
     }
-    const int selected = g_editor.entityScene_.selectedIndex();
+    const int selected = editor.entityScene_.selectedIndex();
     const bool hasPart = selected >= 0;
-    IRPrefab::Widget::setDisabled(g_editor.lodFineSlider_, !hasPart);
-    IRPrefab::Widget::setDisabled(g_editor.lodCoarseSlider_, !hasPart);
+    IRPrefab::Widget::setDisabled(editor.lodFineSlider_, !hasPart);
+    IRPrefab::Widget::setDisabled(editor.lodCoarseSlider_, !hasPart);
     if (!hasPart) {
         return;
     }
-    const EditorPart &part = g_editor.entityScene_.parts()[static_cast<std::size_t>(selected)];
-    IRPrefab::Widget::setSliderValue(g_editor.lodFineSlider_, static_cast<float>(part.lodMax_));
-    IRPrefab::Widget::setSliderValue(g_editor.lodCoarseSlider_, static_cast<float>(part.lodMin_));
+    const EditorPart &part = editor.entityScene_.parts()[static_cast<std::size_t>(selected)];
+    IRPrefab::Widget::setSliderValue(editor.lodFineSlider_, static_cast<float>(part.lodMax_));
+    IRPrefab::Widget::setSliderValue(editor.lodCoarseSlider_, static_cast<float>(part.lodMin_));
 }
 
 // nullopt follows the camera-zoom tier. The panel mirrors the state so a
 // hotkey and the widgets never disagree.
-void setLodTierPin(std::optional<IRRender::LodLevel> tier) {
-    g_editor.entityScene_.setTierOverride(tier);
-    if (g_editor.lodFollowCheckbox_ == IREntity::kNullEntity) {
+void setLodTierPin(EditorState &editor, std::optional<IRRender::LodLevel> tier) {
+    editor.entityScene_.setTierOverride(tier);
+    if (editor.lodFollowCheckbox_ == IREntity::kNullEntity) {
         return;
     }
-    IRPrefab::Widget::setCheckboxState(g_editor.lodFollowCheckbox_, !tier.has_value());
+    IRPrefab::Widget::setCheckboxState(editor.lodFollowCheckbox_, !tier.has_value());
     if (tier) {
-        IRPrefab::Widget::setSliderValue(g_editor.lodTierSlider_, static_cast<float>(*tier));
+        IRPrefab::Widget::setSliderValue(editor.lodTierSlider_, static_cast<float>(*tier));
     }
 }
 
 // Steps the pinned tier by @p delta (negative = finer). From follow-zoom the
 // step starts at the live zoom tier.
-void stepLodTierPin(int delta) {
+void stepLodTierPin(EditorState &editor, int delta) {
     const IRRender::LodLevel from =
-        g_editor.entityScene_.tierOverride().value_or(IRRender::getActiveLodLevel());
+        editor.entityScene_.tierOverride().value_or(IRRender::getActiveLodLevel());
     const int stepped = IRMath::clamp(
         static_cast<int>(from) + delta,
         static_cast<int>(kLodTierSliderMin),
         static_cast<int>(kLodTierSliderMax)
     );
-    setLodTierPin(static_cast<IRRender::LodLevel>(stepped));
+    setLodTierPin(editor, static_cast<IRRender::LodLevel>(stepped));
 }
 
 // Whether @p part may enter DETACHED_REVOXELIZE: the resample rotates about
@@ -139,21 +135,24 @@ IRComponents::RotationMode nextRotationMode(const EditorPart &part) {
     return IRComponents::RotationMode::GRID;
 }
 
-void syncPartModeDropdown() {
-    if (g_editor.partModeDropdown_ == IREntity::kNullEntity) {
+void syncPartModeDropdown(const EditorState &editor) {
+    if (editor.partModeDropdown_ == IREntity::kNullEntity) {
         return;
     }
-    const EditorPart *part = g_editor.entityScene_.selectedPart();
+    const EditorPart *part = editor.entityScene_.selectedPart();
     IRPrefab::Widget::setDropdownSelectedIndex(
-        g_editor.partModeDropdown_,
+        editor.partModeDropdown_,
         part != nullptr ? partModeRow(part->mode_) : 0
     );
 }
 
 void stageRotationMode(
-    IREntity::EntityId entity, IRComponents::RotationMode mode, bool persistPart = false
+    EditorState &editor,
+    IREntity::EntityId entity,
+    IRComponents::RotationMode mode,
+    bool persistPart = false
 ) {
-    IREntity::getEntityManager().stageStructuralChange([entity, mode, persistPart]() {
+    IREntity::getEntityManager().stageStructuralChange([&editor, entity, mode, persistPart]() {
         if (IREntity::entityExists(entity)) {
             IRPrefab::RotationMode::setMode(entity, mode);
             if (persistPart) {
@@ -161,14 +160,14 @@ void stageRotationMode(
                 if (auto canvas = IREntity::getComponentOptional<C_EntityCanvas>(entity)) {
                     canvasSize = canvas.value()->canvasSize_;
                 }
-                g_editor.entityScene_.setPartRenderState(entity, mode, canvasSize);
+                editor.entityScene_.setPartRenderState(entity, mode, canvasSize);
             }
         }
     });
 }
 
-void createModePreviewTwin() {
-    const EditorPart *part = g_editor.entityScene_.selectedPart();
+void createModePreviewTwin(EditorState &editor) {
+    const EditorPart *part = editor.entityScene_.selectedPart();
     if (part == nullptr || part->kind_ != EditorPartKind::VOXEL_SET) {
         return;
     }
@@ -182,128 +181,128 @@ void createModePreviewTwin() {
         C_RotationMode{RotationMode::GRID},
         C_EditorReference{}
     );
-    IREntity::setParent(preview, g_editor.entityScene_.root());
-    g_editor.entityScene_.setPreviewEntity(preview);
-    stageRotationMode(preview, nextRotationMode(*part));
+    IREntity::setParent(preview, editor.entityScene_.root());
+    editor.entityScene_.setPreviewEntity(preview);
+    stageRotationMode(editor, preview, nextRotationMode(*part));
 }
 
 // A request the part cannot take leaves its mode as it was and re-syncs the
 // dropdown to it.
-void setSelectedPartRotationMode(IRComponents::RotationMode mode) {
-    markDocumentEdited();
-    closeLocalPartEdit();
-    EditorPart *part = g_editor.entityScene_.selectedPart();
+void setSelectedPartRotationMode(EditorState &editor, IRComponents::RotationMode mode) {
+    markDocumentEdited(editor);
+    closeLocalPartEdit(editor);
+    EditorPart *part = editor.entityScene_.selectedPart();
     if (part == nullptr || part->kind_ != EditorPartKind::VOXEL_SET || part->mode_ == mode ||
         (mode == IRComponents::RotationMode::DETACHED_REVOXELIZE && !partCanRevoxelize(*part))) {
-        syncPartModeDropdown();
+        syncPartModeDropdown(editor);
         return;
     }
-    const bool refreshPreview = g_editor.entityScene_.previewEntity() != IREntity::kNullEntity;
-    g_editor.entityScene_.destroyPreview();
+    const bool refreshPreview = editor.entityScene_.previewEntity() != IREntity::kNullEntity;
+    editor.entityScene_.destroyPreview();
     part->mode_ = mode;
     if (!IRPrefab::RotationMode::ownsEntityCanvas(mode)) {
         part->canvasSize_ = IRMath::ivec2{0};
     }
-    stageRotationMode(part->entity_, mode, true);
-    syncPartModeDropdown();
+    stageRotationMode(editor, part->entity_, mode, true);
+    syncPartModeDropdown(editor);
     if (refreshPreview) {
-        createModePreviewTwin();
+        createModePreviewTwin(editor);
     }
 }
 
-void cycleSelectedPartRotationMode() {
-    const EditorPart *part = g_editor.entityScene_.selectedPart();
+void cycleSelectedPartRotationMode(EditorState &editor) {
+    const EditorPart *part = editor.entityScene_.selectedPart();
     if (part != nullptr) {
-        setSelectedPartRotationMode(nextRotationMode(*part));
+        setSelectedPartRotationMode(editor, nextRotationMode(*part));
     }
 }
 
-void toggleModePreviewTwin() {
-    if (g_editor.entityScene_.previewEntity() != IREntity::kNullEntity) {
-        g_editor.entityScene_.destroyPreview();
+void toggleModePreviewTwin(EditorState &editor) {
+    if (editor.entityScene_.previewEntity() != IREntity::kNullEntity) {
+        editor.entityScene_.destroyPreview();
         return;
     }
-    createModePreviewTwin();
+    createModePreviewTwin(editor);
 }
 
 // PART SIZE panel widgets (part_size_panel.hpp), indexed x / y / z.
 
 // Extent the next Ctrl+P voxel part is created at.
-ivec3 nextPartSize() {
-    if (g_editor.partSizePanel_ == IREntity::kNullEntity) {
-        return g_editor.editableSceneSize_;
+ivec3 nextPartSize(const EditorState &editor) {
+    if (editor.partSizePanel_ == IREntity::kNullEntity) {
+        return editor.editableSceneSize_;
     }
     return ivec3(
-        g_editor.partDimensions_[0].value(),
-        g_editor.partDimensions_[1].value(),
-        g_editor.partDimensions_[2].value()
+        editor.partDimensions_[0].value(),
+        editor.partDimensions_[1].value(),
+        editor.partDimensions_[2].value()
     );
 }
 
 // Extent of the editable voxel set; nullopt while nothing editable is selected.
-std::optional<ivec3> editableSetSize() {
-    if (g_editor.editableVoxelSet_ == IREntity::kNullEntity) {
+std::optional<ivec3> editableSetSize(const EditorState &editor) {
+    if (editor.editableVoxelSet_ == IREntity::kNullEntity) {
         return std::nullopt;
     }
-    return IREntity::getComponent<C_VoxelSetNew>(g_editor.editableVoxelSet_).size_;
+    return IREntity::getComponent<C_VoxelSetNew>(editor.editableVoxelSet_).size_;
 }
 
-void syncPartSizeReadout() {
-    if (g_editor.partSizeReadout_ == IREntity::kNullEntity) {
+void syncPartSizeReadout(const EditorState &editor) {
+    if (editor.partSizeReadout_ == IREntity::kNullEntity) {
         return;
     }
     std::string text = "Selected: none";
-    if (const std::optional<ivec3> size = editableSetSize()) {
+    if (const std::optional<ivec3> size = editableSetSize(editor)) {
         text = "Selected: " + std::to_string(size->x) + "x" + std::to_string(size->y) + "x" +
                std::to_string(size->z);
     }
-    IRPrefab::Widget::setLabelText(g_editor.partSizeReadout_, std::move(text));
+    IRPrefab::Widget::setLabelText(editor.partSizeReadout_, std::move(text));
 }
 
 // Mirror planes are seated on the editable set's own extent, so the reflection
 // applyEdit runs stays within [0, size). With nothing editable selected the
 // planes stay put until a voxel set is selected again.
-void seatEditorMirrorAxis(int axis) {
-    if (const std::optional<ivec3> size = editableSetSize()) {
-        seatMirrorAxis(g_editor.symmetry_, axis, *size);
+void seatEditorMirrorAxis(EditorState &editor, int axis) {
+    if (const std::optional<ivec3> size = editableSetSize(editor)) {
+        seatMirrorAxis(editor.symmetry_, axis, *size);
     }
 }
 
-void reseatEditorMirrorAxes() {
-    if (const std::optional<ivec3> size = editableSetSize()) {
-        seatEnabledMirrorAxes(g_editor.symmetry_, *size);
+void reseatEditorMirrorAxes(EditorState &editor) {
+    if (const std::optional<ivec3> size = editableSetSize(editor)) {
+        seatEnabledMirrorAxes(editor.symmetry_, *size);
     }
 }
 
-void clearUndoHistory() {
+void clearUndoHistory(EditorState &editor) {
     cancelPartEdits();
-    cancelSculptStroke(g_editor);
+    cancelSculptStroke(editor);
     IRPrefab::Undo::clear();
-    g_editor.pendingStroke_.clear();
-    g_editor.pendingStroke_.reserve(kUndoStrokeReserve);
-    g_editor.frameUndoContexts_.clear();
-    const int contextCount = g_editor.entitySceneMode_ ? 1 : g_editor.anim_.frameCount();
+    editor.pendingStroke_.clear();
+    editor.pendingStroke_.reserve(kUndoStrokeReserve);
+    editor.frameUndoContexts_.clear();
+    const int contextCount = editor.entitySceneMode_ ? 1 : editor.anim_.frameCount();
     for (int i = 0; i < contextCount; ++i) {
-        g_editor.frameUndoContexts_.push_back(IRPrefab::Undo::createContext());
+        editor.frameUndoContexts_.push_back(IRPrefab::Undo::createContext());
     }
-    if (!g_editor.frameUndoContexts_.empty()) {
+    if (!editor.frameUndoContexts_.empty()) {
         IRPrefab::Undo::selectContext(
-            g_editor.frameUndoContexts_[g_editor.entitySceneMode_ ? 0 : g_editor.anim_.activeFrame_]
+            editor.frameUndoContexts_[editor.entitySceneMode_ ? 0 : editor.anim_.activeFrame_]
         );
     }
 }
 
-void syncAnimationControls() {
-    if (g_editor.animationPanel_ == IREntity::kNullEntity)
+void syncAnimationControls(const EditorState &editor) {
+    if (editor.animationPanel_ == IREntity::kNullEntity)
         return;
-    IREntity::getComponent<C_WidgetPanel>(g_editor.animationPanel_).title_ =
-        g_editor.entitySceneMode_ ? "STATIC PARTS" : "ANIM";
+    IREntity::getComponent<C_WidgetPanel>(editor.animationPanel_).title_ =
+        editor.entitySceneMode_ ? "STATIC PARTS" : "ANIM";
     for (const auto widget :
-         {g_editor.scrubberSlider_,
-          g_editor.fpsSlider_,
-          g_editor.addFrameButton_,
-          g_editor.duplicateFrameButton_}) {
-        IRPrefab::Widget::setDisabled(widget, g_editor.entitySceneMode_);
+         {editor.scrubberSlider_,
+          editor.fpsSlider_,
+          editor.addFrameButton_,
+          editor.duplicateFrameButton_}) {
+        IRPrefab::Widget::setDisabled(widget, editor.entitySceneMode_);
     }
 }
 

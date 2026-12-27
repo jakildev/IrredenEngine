@@ -5,8 +5,6 @@ namespace IRVoxelEditor {
 using namespace IRComponents;
 using namespace IRMath;
 
-extern EditorState g_editor;
-
 // --- Skeletal joint authoring + FK posing -------------
 //
 // One rig per editor session: a rig-root entity carrying C_Skeleton, with
@@ -37,22 +35,22 @@ constexpr vec3 kJointSpawnLocalOffset{10.0f, 0.0f, 0.0f};
 // sun-shadow / light volume coverage ends and markers read near-black).
 constexpr vec3 kJointRigOrigin{-12.0f, 16.0f, -4.0f};
 
-void disableJointAuthoringForLocalEdit() {
-    g_editor.jointTool_.active_ = false;
+void disableJointAuthoringForLocalEdit(EditorState &editor) {
+    editor.jointTool_.active_ = false;
 }
 
-bool hasRigForCompositeConversion() {
-    return !g_editor.jointTool_.parentIdx_.empty();
+bool hasRigForCompositeConversion(const EditorState &editor) {
+    return !editor.jointTool_.parentIdx_.empty();
 }
 
 // Ensures the session's rig-root entity (the C_Skeleton owner) exists,
 // creating it at kJointRigOrigin on first use. Joints parent under it.
-IREntity::EntityId ensureRigRoot() {
-    if (g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity) {
-        g_editor.jointTool_.rigRoot_ =
+IREntity::EntityId ensureRigRoot(EditorState &editor) {
+    if (editor.jointTool_.rigRoot_ == IREntity::kNullEntity) {
+        editor.jointTool_.rigRoot_ =
             IREntity::createEntity(C_LocalTransform{kJointRigOrigin}, C_Skeleton{});
     }
-    return g_editor.jointTool_.rigRoot_;
+    return editor.jointTool_.rigRoot_;
 }
 
 // Recomputes C_Skeleton.bindPose_ from each joint's live C_LocalTransform,
@@ -61,13 +59,13 @@ IREntity::EntityId ensureRigRoot() {
 // C_WorldTransform == bindPose_[i] and IRPrefab::Skeleton::skinMatrix returns
 // identity at the bind pose. joints_ is in creation order, so a parent's bind
 // slot is always resolved before its children's.
-void recomputeJointBindPose() {
-    markDocumentEdited();
-    if (g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
+void recomputeJointBindPose(EditorState &editor) {
+    markDocumentEdited(editor);
+    if (editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
         return;
-    auto &skeleton = IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_);
+    auto &skeleton = IREntity::getComponent<C_Skeleton>(editor.jointTool_.rigRoot_);
     IR_ASSERT(
-        g_editor.jointTool_.parentIdx_.size() == skeleton.joints_.size(),
+        editor.jointTool_.parentIdx_.size() == skeleton.joints_.size(),
         "parentIdx_ / joints_ size mismatch"
     );
     const std::size_t count = skeleton.joints_.size();
@@ -75,7 +73,7 @@ void recomputeJointBindPose() {
     for (std::size_t i = 0; i < count; ++i) {
         const auto &local = IREntity::getComponent<C_LocalTransform>(skeleton.joints_[i]);
         const IRMath::SQT localSqt{local.scale_, local.rotation_, local.translation_};
-        const int parent = g_editor.jointTool_.parentIdx_[i];
+        const int parent = editor.jointTool_.parentIdx_[i];
         skeleton.bindPose_[i] =
             (parent < 0) ? localSqt : IRMath::sqtCompose(skeleton.bindPose_[parent], localSqt);
     }
@@ -83,20 +81,20 @@ void recomputeJointBindPose() {
 
 // True when `entity` is one of the session rig's joints (the drag anchor of
 // a per-joint gizmo handle). O(joints) scan — called once per drag release.
-bool isRigJoint(IREntity::EntityId entity) {
-    if (entity == IREntity::kNullEntity || g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
+bool isRigJoint(const EditorState &editor, IREntity::EntityId entity) {
+    if (entity == IREntity::kNullEntity || editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
         return false;
-    const auto &joints = IREntity::getComponent<C_Skeleton>(g_editor.jointTool_.rigRoot_).joints_;
+    const auto &joints = IREntity::getComponent<C_Skeleton>(editor.jointTool_.rigRoot_).joints_;
     return std::find(joints.begin(), joints.end(), entity) != joints.end();
 }
 
 // "Set current pose as bind": capture every joint's live local
 // transform chain into bindPose_. The posed shape becomes the new rest —
 // skin matrices return to identity and the rig's voxels relax in place.
-void setCurrentPoseAsBind() {
-    if (g_editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
+void setCurrentPoseAsBind(EditorState &editor) {
+    if (editor.jointTool_.rigRoot_ == IREntity::kNullEntity)
         return;
-    recomputeJointBindPose();
+    recomputeJointBindPose(editor);
     IR_LOG_INFO("Bind pose captured from the current pose (skin matrices -> identity).");
 }
 
@@ -105,9 +103,9 @@ void setCurrentPoseAsBind() {
 // refreshes the parallel bind pose, and makes it the new active joint. The
 // joint renders as an orange sphere and carries a translate gizmo anchored to
 // itself for placement.
-IREntity::EntityId addJointAuthored() {
-    const IREntity::EntityId rigRoot = ensureRigRoot();
-    const int parentIdx = g_editor.jointTool_.activeJointIdx_;
+IREntity::EntityId addJointAuthored(EditorState &editor) {
+    const IREntity::EntityId rigRoot = ensureRigRoot(editor);
+    const int parentIdx = editor.jointTool_.activeJointIdx_;
     const IREntity::EntityId parentEntity =
         (parentIdx < 0) ? rigRoot : IREntity::getComponent<C_Skeleton>(rigRoot).joints_[parentIdx];
 
@@ -127,14 +125,14 @@ IREntity::EntityId addJointAuthored() {
 
     auto &skeleton = IREntity::getComponent<C_Skeleton>(rigRoot);
     skeleton.joints_.push_back(joint);
-    g_editor.jointTool_.parentIdx_.push_back(parentIdx);
-    markDocumentEdited();
-    g_editor.jointTool_.activeJointIdx_ = static_cast<int>(skeleton.joints_.size()) - 1;
-    recomputeJointBindPose();
+    editor.jointTool_.parentIdx_.push_back(parentIdx);
+    markDocumentEdited(editor);
+    editor.jointTool_.activeJointIdx_ = static_cast<int>(skeleton.joints_.size()) - 1;
+    recomputeJointBindPose(editor);
 
     IR_LOG_INFO(
         "Joint added: bone {} (parent bone {})",
-        g_editor.jointTool_.activeJointIdx_,
+        editor.jointTool_.activeJointIdx_,
         parentIdx
     );
     return joint;
@@ -142,8 +140,8 @@ IREntity::EntityId addJointAuthored() {
 
 // Starts a fresh bone chain: the next B-add parents to the rig root rather
 // than chaining off the last-added joint.
-void resetJointChain() {
-    g_editor.jointTool_.activeJointIdx_ = -1;
+void resetJointChain(EditorState &editor) {
+    editor.jointTool_.activeJointIdx_ = -1;
     IR_LOG_INFO("Joint chain reset — next joint parents to the rig root.");
 }
 
@@ -155,12 +153,12 @@ void resetJointChain() {
 // nearest joint. UPDATE_JOINT_MATRICES allocates the skeleton's slot block on
 // its first tick and auto-seeds the per-voxel bone→slot indices, so
 // dragging a rotate ring on a mid-chain joint visibly bends the bar live.
-void seedDemoSkeleton() {
-    const IREntity::EntityId rigRoot = ensureRigRoot();
-    g_editor.jointTool_.activeJointIdx_ = -1;
-    addJointAuthored();
-    addJointAuthored();
-    addJointAuthored();
+void seedDemoSkeleton(EditorState &editor) {
+    const IREntity::EntityId rigRoot = ensureRigRoot(editor);
+    editor.jointTool_.activeJointIdx_ = -1;
+    addJointAuthored(editor);
+    addJointAuthored(editor);
+    addJointAuthored(editor);
 
     // Center the chain in the bar's 3×3 cross-section: the bar's local
     // coords span y,z ∈ [0..2], so lift the first joint to (10,1,1) and the
@@ -170,7 +168,7 @@ void seedDemoSkeleton() {
         auto &skeleton = IREntity::getComponent<C_Skeleton>(rigRoot);
         auto &firstLocal = IREntity::getComponent<C_LocalTransform>(skeleton.joints_[0]);
         firstLocal.translation_ = vec3(10.0f, 1.0f, 1.0f);
-        recomputeJointBindPose();
+        recomputeJointBindPose(editor);
     }
 
     // The skinned bar: local x ∈ [0..30] spans the joints at x = 10/20/30.

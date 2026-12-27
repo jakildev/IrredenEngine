@@ -78,7 +78,8 @@ void updateSculptBrush(
 
 std::size_t eraseEditorShape(EditorState &editor, const ShapePlacementProposal &proposal) {
     const auto entity = editor.editableVoxelSet_;
-    if (authoringInteractionBlocked() || entity == IREntity::kNullEntity || !isEditable(entity))
+    if (authoringInteractionBlocked(editor) || entity == IREntity::kNullEntity ||
+        !isEditable(entity))
         return 0;
     const auto canonical = editor.localEdit_.canonical(editor.entityScene_, entity);
     if (canonical == IREntity::kNullEntity)
@@ -211,7 +212,7 @@ void updateShapePlacement(EditorState &editor, bool blocked) {
             const auto pivot =
                 vec3(proposal.lower_) - anchorOffset(EntityAnchor::CENTER, proposal.size_);
             finishPartEdits();
-            const bool placed = spawnEditorShape(proposal.shape_, proposal.size_, pivot);
+            const bool placed = spawnEditorShape(editor, proposal.shape_, proposal.size_, pivot);
             panel.showStatus(placed ? "Placed / click again" : "Cannot place: see status");
         }
         draft.cancel();
@@ -278,13 +279,13 @@ void activateSculptButton(EditorState &editor, std::size_t i) {
         editor.sculpt_.showGrid_ = true;
         editor.loftTool_.active_ = false;
     } else if (i == 5) {
-        addEditorVoxelPart();
+        addEditorVoxelPart(editor);
     } else if (i == 6) {
         finishPartEdits();
-        IRVoxelEditor::replayDocumentUndo(false);
+        IRVoxelEditor::replayDocumentUndo(editor, false);
     } else if (i == 7) {
         finishPartEdits();
-        IRVoxelEditor::replayDocumentUndo(true);
+        IRVoxelEditor::replayDocumentUndo(editor, true);
     } else if (i == 8) {
         editor.sculpt_.showGrid_ = !editor.sculpt_.showGrid_;
     } else if (i == 11) {
@@ -312,7 +313,7 @@ void updateSculptToolbar(EditorState &editor) {
         editor.eraseMode_ = panel.eraseMode();
     }
     if (panel.visible() && !panel.eraseMode() && editor.localEdit_.active()) {
-        closeLocalPartEdit();
+        closeLocalPartEdit(editor);
         editor.workspace_ = Workspace::SCULPT;
         editor.shapePlacement_.cancel();
     }
@@ -331,7 +332,7 @@ void updateSculptToolbar(EditorState &editor) {
                 panel.showStatus("Select a part / use Local Edit");
         } else {
             finishPartEdits();
-            const bool spawned = spawnEditorShape(request->shape_, request->size_);
+            const bool spawned = spawnEditorShape(editor, request->shape_, request->size_);
             panel.showStatus(
                 spawned ? "Part created / Undo available" : "Not created: see status above"
             );
@@ -373,16 +374,15 @@ void updateHierarchyPanel(EditorState &editor) {
                 editor.hierarchy_.showError(result.error_);
                 IR_LOG_ERROR("Cannot restore parent: {}", result.error_);
             }
-            selectEditorPart(editor.entityScene_.selectedIndex());
+            selectEditorPart(editor, editor.entityScene_.selectedIndex());
         };
         IRVoxelEditor::pushDocumentUndo(
+            editor,
             {"REPARENT PART", [replay]() { replay(false); }, [replay]() { replay(true); }, {}}
         );
-        selectEditorPart(editor.entityScene_.selectedIndex());
+        selectEditorPart(editor, editor.entityScene_.selectedIndex());
     }
 }
-// Loft mask cell colors. Painted onto the GUI canvas by
-// IRRender::drawMaskGridOntoCanvas in the EditorLoftRender system.
 // Place voxels in the editable set wherever both loft masks agree (CSG
 // intersection). Works entirely in local voxel indices: mask[x + z*sizeX]
 // is true when the front (XZ) profile includes column x at height z, and

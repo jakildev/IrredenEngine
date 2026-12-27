@@ -8,21 +8,21 @@ using namespace IRMath;
 
 IRSystem::SystemId createScrubberSystem(EditorState &editor) {
     return IRSystem::createFrameSystem("EditorScrubberSync", [&editor]() {
-        if (IRVoxelEditor::authoringInteractionBlocked())
+        if (IRVoxelEditor::authoringInteractionBlocked(editor))
             return;
         if (editor.scrubberSlider_ == IREntity::kNullEntity)
             return;
         if (editor.entitySceneMode_)
             return;
         if (IRPrefab::Widget::wasClicked(editor.addFrameButton_))
-            IRVoxelEditor::addAnimationFrame();
+            IRVoxelEditor::addAnimationFrame(editor);
         if (IRPrefab::Widget::wasClicked(editor.duplicateFrameButton_))
-            IRVoxelEditor::duplicateAnimationFrame();
+            IRVoxelEditor::duplicateAnimationFrame(editor);
         auto &slider = IREntity::getComponent<C_WidgetSlider>(editor.scrubberSlider_);
         slider.maxValue_ = static_cast<float>(editor.anim_.frameCount() - 1);
         if (IRPrefab::Widget::isPressed(editor.scrubberSlider_)) {
             const int next = static_cast<int>(IRMath::round(slider.currentValue_));
-            IRVoxelEditor::switchToFrame(next);
+            IRVoxelEditor::switchToFrame(editor, next);
         } else {
             slider.currentValue_ = IRMath::clamp(
                 static_cast<float>(editor.anim_.activeFrame_),
@@ -33,7 +33,7 @@ IRSystem::SystemId createScrubberSystem(EditorState &editor) {
         if (editor.fpsSlider_ != IREntity::kNullEntity) {
             const float fps = IRPrefab::Widget::sliderValue(editor.fpsSlider_);
             if (fps != editor.anim_.fps_) {
-                IRVoxelEditor::markDocumentEdited();
+                IRVoxelEditor::markDocumentEdited(editor);
                 editor.anim_.fps_ = fps;
             }
         }
@@ -47,7 +47,7 @@ IRSystem::SystemId createAnimationPlaybackSystem(EditorState &editor) {
         const float dt = static_cast<float>(IRTime::deltaTime(IRTime::Events::RENDER));
         int next = 0;
         if (IRVoxelEditor::tickPlayback(editor.anim_, dt, next))
-            IRVoxelEditor::switchToFrame(next);
+            IRVoxelEditor::switchToFrame(editor, next);
     });
 }
 
@@ -57,12 +57,12 @@ IRSystem::SystemId createLodPanelSyncSystem(EditorState &editor) {
         [&editor]() {},
         [&editor]() {
             using namespace IRVoxelEditor;
-            if (authoringInteractionBlocked())
+            if (authoringInteractionBlocked(editor))
                 return;
             if (editor.lodPanel_ == IREntity::kNullEntity)
                 return;
             if (editor.suppressPartGesture_) {
-                syncLodBandSliders();
+                syncLodBandSliders(editor);
                 if (!IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::HELD) &&
                     !IRInput::checkKeyMouseButton(IRInput::kMouseButtonLeft, IRInput::PRESSED))
                     editor.suppressPartGesture_ = false;
@@ -74,12 +74,13 @@ IRSystem::SystemId createLodPanelSyncSystem(EditorState &editor) {
 
             if (IRPrefab::Widget::wasClicked(editor.lodFollowCheckbox_)) {
                 setLodTierPin(
+                    editor,
                     IRPrefab::Widget::checkboxState(editor.lodFollowCheckbox_)
                         ? std::nullopt
                         : std::optional{lodLevelFromSlider(editor.lodTierSlider_)}
                 );
             } else if (active(editor.lodTierSlider_)) {
-                setLodTierPin(lodLevelFromSlider(editor.lodTierSlider_));
+                setLodTierPin(editor, lodLevelFromSlider(editor.lodTierSlider_));
             } else if (!editor.entityScene_.tierOverride()) {
                 IRPrefab::Widget::setSliderValue(
                     editor.lodTierSlider_,
@@ -105,7 +106,7 @@ IRSystem::SystemId createLodPanelSyncSystem(EditorState &editor) {
                     fine = coarse;
             }
             editor.entityScene_.setPartBand(selected, fine, coarse);
-            syncLodBandSliders();
+            syncLodBandSliders(editor);
             if (!IRPrefab::Widget::isPressed(editor.lodFineSlider_) &&
                 !IRPrefab::Widget::isPressed(editor.lodCoarseSlider_))
                 finishPartEdits();
@@ -119,13 +120,14 @@ IRSystem::SystemId createPartSizePanelSyncSystem(EditorState &editor) {
         [&editor]() {},
         [&editor]() {
             using namespace IRVoxelEditor;
-            if (authoringInteractionBlocked() || editor.partSizePanel_ == IREntity::kNullEntity ||
+            if (authoringInteractionBlocked(editor) ||
+                editor.partSizePanel_ == IREntity::kNullEntity ||
                 !IRPrefab::Widget::isVisible(editor.partSizePanel_))
                 return;
             for (auto &dimension : editor.partDimensions_)
                 dimension.update();
             if (IRPrefab::Widget::wasClicked(editor.createSizedPart_))
-                addEditorVoxelPart();
+                addEditorVoxelPart(editor);
         }
     );
 }
@@ -136,7 +138,7 @@ IRSystem::SystemId createLayerSyncSystem(EditorState &editor) {
         [&editor]() {},
         [&editor]() {
             using namespace IRVoxelEditor;
-            if (authoringInteractionBlocked())
+            if (authoringInteractionBlocked(editor))
                 return;
             if (editor.entitySceneMode_ && editor.partsList_ != IREntity::kNullEntity &&
                 IRPrefab::Widget::wasClicked(editor.partsList_)) {
@@ -144,18 +146,21 @@ IRSystem::SystemId createLayerSyncSystem(EditorState &editor) {
                 if (selected >= 0 &&
                     selected < static_cast<int>(editor.entityScene_.parts().size()) &&
                     selected != editor.entityScene_.selectedIndex()) {
-                    selectEditorPart(selected);
+                    selectEditorPart(editor, selected);
                 }
             }
             if (editor.entitySceneMode_ && editor.partModeDropdown_ != IREntity::kNullEntity &&
                 IRPrefab::Widget::wasClicked(editor.partModeDropdown_)) {
-                setSelectedPartRotationMode(partModeFromRow(
-                    IRPrefab::Widget::dropdownSelectedIndex(editor.partModeDropdown_)
-                ));
+                setSelectedPartRotationMode(
+                    editor,
+                    partModeFromRow(
+                        IRPrefab::Widget::dropdownSelectedIndex(editor.partModeDropdown_)
+                    )
+                );
             }
             if (editor.entitySceneMode_ && editor.partRemoveButton_ != IREntity::kNullEntity &&
                 IRPrefab::Widget::wasClicked(editor.partRemoveButton_)) {
-                removeSelectedPart();
+                removeSelectedPart(editor);
             }
             if (editor.layerList_ == IREntity::kNullEntity)
                 return;
@@ -167,7 +172,7 @@ IRSystem::SystemId createLayerSyncSystem(EditorState &editor) {
             if (IRPrefab::Widget::wasClicked(editor.layerList_)) {
                 const int sel = list.selectedIndex_;
                 if (sel >= 0 && sel < static_cast<int>(layers.size())) {
-                    IRVoxelEditor::markDocumentEdited();
+                    IRVoxelEditor::markDocumentEdited(editor);
                     editor.layerManager_.setActiveLayer(layers[static_cast<std::size_t>(sel)].id_);
                 }
             }
@@ -176,9 +181,9 @@ IRSystem::SystemId createLayerSyncSystem(EditorState &editor) {
             if (editor.layerVisCheckbox_ != IREntity::kNullEntity &&
                 IRPrefab::Widget::wasClicked(editor.layerVisCheckbox_)) {
                 const std::uint8_t activeId = editor.layerManager_.activeLayerId();
-                markDocumentEdited();
+                markDocumentEdited(editor);
                 bool nowVisible = editor.layerManager_.toggleLayerVisibility(activeId);
-                applyLayerVisibility(activeId, nowVisible);
+                applyLayerVisibility(editor, activeId, nowVisible);
             }
 
             // Add button → new layer, auto-named, becomes active.
@@ -188,7 +193,7 @@ IRSystem::SystemId createLayerSyncSystem(EditorState &editor) {
                     "layer " + std::to_string(editor.layerManager_.layers().size())
                 );
                 if (id != 0) {
-                    IRVoxelEditor::markDocumentEdited();
+                    IRVoxelEditor::markDocumentEdited(editor);
                     editor.layerManager_.setActiveLayer(id);
                 }
             }
@@ -209,7 +214,7 @@ IRSystem::SystemId createLayerSyncSystem(EditorState &editor) {
                         else
                             v.deactivate();
                     });
-                    IRVoxelEditor::markDocumentEdited();
+                    IRVoxelEditor::markDocumentEdited(editor);
                     editor.layerManager_.deleteLayer(delId);
                 }
             }
@@ -260,7 +265,7 @@ IRSystem::SystemId createBakeSystem(EditorState &editor) {
         [&editor]() {},
         [&editor]() {
             using namespace IRVoxelEditor;
-            if (authoringInteractionBlocked())
+            if (authoringInteractionBlocked(editor))
                 return;
             if (editor.bakeButton_ == IREntity::kNullEntity)
                 return;
@@ -275,7 +280,7 @@ IRSystem::SystemId createBakeSystem(EditorState &editor) {
             const int idx = (sel >= 0 && sel < static_cast<int>(std::size(kBakeShapeTypes)))
                                 ? sel
                                 : kBakeDefaultShapeRow;
-            const IRPrefab::Prefab::PrefabShapeDescription shape = selectedShapeDescription();
+            const IRPrefab::Prefab::PrefabShapeDescription shape = selectedShapeDescription(editor);
 
             const float p1 = (editor.bakeParam1Slider_ != IREntity::kNullEntity)
                                  ? IRPrefab::Widget::sliderValue(editor.bakeParam1Slider_)
@@ -309,7 +314,7 @@ IRSystem::SystemId createArraySystem(EditorState &editor) {
         [&editor]() {},
         [&editor]() {
             using namespace IRVoxelEditor;
-            if (authoringInteractionBlocked())
+            if (authoringInteractionBlocked(editor))
                 return;
             using namespace IRPrefab::Widget;
             if (editor.arrayApplyButton_ == IREntity::kNullEntity)
@@ -371,9 +376,9 @@ IRSystem::SystemId createArraySystem(EditorState &editor) {
             editor.arrayPreviewEnabled_ = false;
             IREntity::getComponent<C_WidgetCheckbox>(editor.arrayPreviewToggle_).checked_ = false;
             if (radial)
-                applyRadialArray(count, radius, yaw);
+                applyRadialArray(editor, count, radius, yaw);
             else
-                applyLinearArray(count, step);
+                applyLinearArray(editor, count, step);
         }
     );
 }
@@ -394,8 +399,8 @@ IRSystem::SystemId createJointBindSyncSystem(EditorState &editor, IRSystem::Syst
             const auto *drag =
                 IRSystem::getSystemParams<IRSystem::System<IRSystem::GIZMO_DRAG>>(gizmoDragId);
             if (drag->dragHandle_ != IREntity::kNullEntity &&
-                IRVoxelEditor::isRigJoint(drag->dragAnchor_))
-                IRVoxelEditor::markDocumentEdited();
+                IRVoxelEditor::isRigJoint(editor, drag->dragAnchor_))
+                IRVoxelEditor::markDocumentEdited(editor);
             const bool releasedThisFrame =
                 editor.jointTool_.lastDragHandle_ != IREntity::kNullEntity &&
                 drag->dragHandle_ == IREntity::kNullEntity;
@@ -404,9 +409,9 @@ IRSystem::SystemId createJointBindSyncSystem(EditorState &editor, IRSystem::Syst
                 return;
             if (drag->dragKind_ != IRComponents::GizmoKind::TRANSLATE_ARROW)
                 return; // rotate rings are FK posing, not bind authoring
-            if (!IRVoxelEditor::isRigJoint(drag->dragAnchor_))
+            if (!IRVoxelEditor::isRigJoint(editor, drag->dragAnchor_))
                 return; // showcase / non-rig gizmos don't touch the rig
-            IRVoxelEditor::recomputeJointBindPose();
+            IRVoxelEditor::recomputeJointBindPose(editor);
         }
     );
 }
@@ -417,7 +422,7 @@ IRSystem::SystemId createJointTreeSyncSystem(EditorState &editor) {
         [&editor]() {},
         [&editor]() {
             using namespace IRVoxelEditor;
-            if (authoringInteractionBlocked())
+            if (authoringInteractionBlocked(editor))
                 return;
             if (editor.skeletonList_ == IREntity::kNullEntity)
                 return;
@@ -488,7 +493,7 @@ IRSystem::SystemId createJointTreeSyncSystem(EditorState &editor) {
                         sk.joints_[static_cast<std::size_t>(idx)],
                         C_JointName{newName}
                     );
-                    markDocumentEdited();
+                    markDocumentEdited(editor);
                 }
             }
 
@@ -517,9 +522,9 @@ IRSystem::SystemId createJointTreeSyncSystem(EditorState &editor) {
                             (newParentIdx < 0) ? editor.jointTool_.rigRoot_
                                                : sk.joints_[static_cast<std::size_t>(newParentIdx)];
                         IREntity::setParent(joint, newParentEntity);
-                        markDocumentEdited();
+                        markDocumentEdited(editor);
                         editor.jointTool_.parentIdx_[static_cast<std::size_t>(idx)] = newParentIdx;
-                        recomputeJointBindPose();
+                        recomputeJointBindPose(editor);
                     }
                 }
             }
