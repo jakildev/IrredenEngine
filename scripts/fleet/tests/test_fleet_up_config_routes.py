@@ -93,6 +93,20 @@ def sample_settings(sample_text):
     return settings
 
 
+def altered(value):
+    """Another value of the same kind, so one of the two differs from any default."""
+    try:
+        return str(int(value) + 1)
+    except ValueError:
+        return f"{value}x"
+
+
+def names_setting(code, name):
+    """Whether shell code spells this setting out, or a prefix it looks settings up by."""
+    return any(token == name or (token.endswith("_") and name.startswith(token))
+               for token in set(re.findall(r"\b[A-Z][A-Z0-9_]+", code)))
+
+
 def parse_env(path):
     env = {}
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -315,10 +329,16 @@ def worker_slice(model, count):
             f"echo '{body}' > \"$STATE_DIR/projections/worker.json\"\n")
 
 
+APP_IDENTITY = {
+    "FLEET_GH_APP_ID": "1", "FLEET_GH_APP_INSTALLATION_ID": "1",
+    "FLEET_GH_APP_KEY_PATH": "/dev/null",
+}
+
 DRIVES = (
     Drive("fleet-dispatcher", {
         "FLEET_SMOKE_WORKER": "0", "FLEET_EPIC_STEWARD": "1", "FLEET_DESIGN_ANSWERER": "1",
         "FLEET_CATCHUP_ON_BOOT": "1", "FLEET_DISPATCH_ROLES": "worker",
+        "FLEET_FEEDBACK_REVIEW": "1", "FLEET_TRIAGE": "1",
     }, """
 mkdir -p "$TRIGGERS_DIR"
 for role in "${ALL_DISPATCHABLE_ROLES[@]}"; do
@@ -331,19 +351,24 @@ done
         "FLEET_MODEL_FABLE": "probe-model", "FLEET_MODEL_OPUS": "probe-model",
         "FLEET_MODEL_SONNET": "probe-model", "FLEET_MODEL_MERGER": "probe-model",
         "FLEET_MODEL_OPUS_REVIEWER": "probe-model", "FLEET_MODEL_DESIGN_ANSWERER": "probe-model",
-        "FLEET_MODEL_FABLE_FALLBACK": "probe-model",
+        "FLEET_MODEL_FABLE_FALLBACK": "probe-model", "FLEET_MODEL_FEEDBACK_REVIEW": "probe-model",
         "FLEET_EFFORT_WORKER": "low", "FLEET_EFFORT_OPUS_WORKER": "low",
         "FLEET_EFFORT_OPUS_REVIEWER": "low", "FLEET_EFFORT_MERGER": "low",
         "FLEET_EFFORT_SONNET_REVIEWER": "low", "FLEET_EFFORT_SMOKE_WORKER": "low",
         "FLEET_EFFORT_EPIC_STEWARD": "low", "FLEET_EFFORT_DESIGN_ANSWERER": "low",
+        "FLEET_EFFORT_FEEDBACK_REVIEW": "low",
     }, """
 for role in "${ALL_DISPATCHABLE_ROLES[@]}"; do build_dispatch_command "$role" pane-1; done
 """),
     Drive("fleet-dispatcher", {
         "FLEET_CAP_MODE": "strict", "FLEET_CONCURRENCY_SMOKE_WORKER": "3",
         "FLEET_CONCURRENCY_EPIC_STEWARD": "3", "FLEET_CONCURRENCY_DESIGN_ANSWERER": "3",
+        "FLEET_CONCURRENCY_WORKER": "2", "FLEET_CONCURRENCY_OPUS_WORKER": "2",
+        "FLEET_CONCURRENCY_SONNET_AUTHOR": "2", "FLEET_CONCURRENCY_SONNET_REVIEWER": "2",
+        "FLEET_CONCURRENCY_OPUS_REVIEWER": "3", "FLEET_CONCURRENCY_MERGER": "3",
+        "FLEET_CONCURRENCY_TRIAGE": "3", "FLEET_CONCURRENCY_FEEDBACK_REVIEW": "3",
     }, """
-for role in worker smoke-worker epic-steward design-answerer; do
+for role in "${ALL_DISPATCHABLE_ROLES[@]}"; do
     for active in 1 4; do
         role_dispatch_capacity "$role" "$active" 5
         echo "$role with $active running may start $DISPATCH_ROLE_HEADROOM more"
@@ -365,6 +390,20 @@ echo "$CLAIM_TARGET_ERROR"
 target_dispatch_note task:engine:1 2
 touch -t 202001010000 "$(target_dispatch_count_file task:engine:1)"
 target_dispatch_count task:engine:1
+"""),
+    *(Drive("fleet-dispatcher", {name: value}, "usage_gate_status daemon\n",
+            {other: set_ for other, set_ in APP_IDENTITY.items() if other != name})
+      for name, value in APP_IDENTITY.items()),
+    Drive("fleet-dispatcher", {
+        "FLEET_DISPATCHER_USAGE_STALE_SECONDS": "10000",
+        "FLEET_DISPATCHER_RESET_GRACE_SECONDS": "10000",
+    }, """
+mkdir -p "$USAGE_DIR"
+export FLEET_USAGE_NOW=1000000
+for window in '"observed_at": 995000' '"observed_at": 990000, "resetsAt": 995000'; do
+    echo '{"rateLimitType": "five_hour", "utilization": 1, '"$window"'}' > "$USAGE_DIR/five_hour.json"
+    usage_gate_status claude
+done
 """),
     Drive("fleet-dispatcher", {"FLEET_DISPATCHER_USAGE_RETEST_SECONDS": "5000"}, """
 mkdir -p "$USAGE_DIR"
@@ -420,10 +459,7 @@ source "$PROBE_DIR/campaigns.sh"
     Drive("fleet-gh-token", {
         "FLEET_GH_APP_ID": "2", "FLEET_GH_APP_INSTALLATION_ID": "2",
         "FLEET_GH_APP_KEY_PATH": "/dev/zero",
-    }, base={
-        "FLEET_GH_APP_ID": "1", "FLEET_GH_APP_INSTALLATION_ID": "1",
-        "FLEET_GH_APP_KEY_PATH": "/dev/null",
-    }),
+    }, base=APP_IDENTITY),
 )
 
 
@@ -451,8 +487,8 @@ class SampleCoverage(Case):
         )
         return [probe.python(*run) for run in runs]
 
-    def undriven(self, drives, fleet=FLEET):
-        """The drives' settings that change nothing their program does."""
+    def driven(self, drives, fleet=FLEET):
+        """{program: settings that change what it does}, for the drives given."""
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             def observe(drive, extra):
                 return pool.submit(self.probe(drive.base | extra, fleet=fleet).drive, drive)
@@ -460,30 +496,52 @@ class SampleCoverage(Case):
             runs = [(drive, observe(drive, {}), observe(drive, {}),
                      {name: observe(drive, {name: value})
                       for name, value in drive.settings.items()}) for drive in drives]
-        for drive, first, second, _ in runs:
-            self.assertEqual(first.result(), second.result(),
+        effects = {}
+        for drive, unset, again, by_name in runs:
+            self.assertEqual(unset.result(), again.result(),
                              f"not repeatable, so it proves nothing:\n{drive.script}")
-        return {name for _, unset, _, by_name in runs
-                for name, run in by_name.items() if run.result() == unset.result()}
+            effects.setdefault(drive.program, set()).update(
+                name for name, run in by_name.items() if run.result() != unset.result())
+        return effects
 
     def unrouted(self, sample_text, drives=DRIVES, fleet=FLEET):
+        """Sample settings with no route: at all, to the dispatcher, or to a drive's program.
+
+        The dispatcher re-reads the conf by itself, so a setting it names needs
+        a route there even when fleet-up passes the same setting on. The name
+        only asks for the proof; it is never the proof.
+        """
         settings = sample_settings(sample_text)
         # The probe's own root must exist in no form the sample suggests.
         if "FLEET_ENGINE_ROOT" in settings:
             settings["FLEET_ENGINE_ROOT"] = str(self.tmp / "engine")
-        up = self.probe(settings, fleet=fleet)
-        arrived = [up.fleet_up(), up.exported(),
-                   self.probe(settings, fleet=fleet).dispatcher()]
-        missing = {name for name, value in settings.items()
-                   if not any(env.get(name) == value for env in arrived)}
-        wanted = [drive._replace(settings={name: value for name, value in drive.settings.items()
-                                           if name in missing}) for drive in drives]
-        wanted = [drive for drive in wanted if drive.settings]
-        missing -= {name for drive in wanted for name in drive.settings} - self.undriven(
-            wanted, fleet)
+
+        def arrived(environments):
+            """Settings whose value a child gets and does not get from an empty conf."""
+            unset = environments({})
+            return {name for values in (settings, {n: altered(v) for n, v in settings.items()})
+                    for env, bare in zip(environments(values), unset)
+                    for name, value in values.items()
+                    if env.get(name) == value != bare.get(name)}
+
+        def launch(values):
+            up = self.probe(values, fleet=fleet)
+            return up.fleet_up(), up.exported()
+
+        launched = arrived(launch)
+        dispatched = arrived(lambda values: [self.probe(values, fleet=fleet).dispatcher()])
+        effects = self.driven(drives, fleet)
+        code = "\n".join(
+            line for line in (fleet / "fleet-dispatcher").read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("#"))
+        named = {name for name in settings if names_setting(code, name)}
+        failed = {name for drive in drives for name in drive.settings
+                  if name not in effects[drive.program]}
+        failed |= named - dispatched - effects.get("fleet-dispatcher", set())
         unset = self.conf_reader_outputs({})
-        return [name for name in sorted(missing)
-                if self.conf_reader_outputs({name: "1"}) == unset]
+        return sorted(failed | {
+            name for name in settings.keys() - launched - dispatched - set().union(*effects.values())
+            if self.conf_reader_outputs({name: "1"}) == unset})
 
     def fleet_with(self, shell):
         """The fleet scripts, with a line added where each program loads the conf."""
@@ -503,7 +561,23 @@ class SampleCoverage(Case):
         self.assertEqual(self.unrouted(SAMPLE.read_text(encoding="utf-8")), [])
 
     def test_an_unconsumed_setting_is_named(self):
-        self.assertEqual(self.unrouted("# FLEET_SYNTHETIC=1\n"), ["FLEET_SYNTHETIC"])
+        self.assertEqual(self.unrouted("# FLEET_SYNTHETIC=1\n", ()), ["FLEET_SYNTHETIC"])
+
+    def test_a_route_to_the_scout_does_not_hide_a_lost_dispatcher_route(self):
+        fleet = self.fleet_with(":")
+        dispatcher = fleet / "fleet-dispatcher"
+        text = dispatcher.read_text(encoding="utf-8")
+        lost = {"FLEET_DISPATCHER_USAGE_STALE_SECONDS": "3600",
+                "FLEET_DISPATCHER_RESET_GRACE_SECONDS": "600"}
+        for name, default in lost.items():
+            read = f'"${{{name}:-{default}}}"'
+            self.assertEqual(text.count(read), 1)
+            text = text.replace(read, default)
+        dispatcher.write_text(text, encoding="utf-8")
+        sample = "".join(f"# {name}=1234\n" for name in lost)
+        gate = [drive for drive in DRIVES if lost.keys() <= drive.settings.keys()]
+        self.assertEqual(self.unrouted(sample, gate, fleet), sorted(lost))
+        self.assertEqual(self.unrouted(sample, gate), [])
 
     def test_only_a_setting_with_an_effect_is_routed(self):
         inert = (
