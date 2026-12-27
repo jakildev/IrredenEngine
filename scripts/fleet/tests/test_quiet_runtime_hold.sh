@@ -844,6 +844,15 @@ for reader in ("capable", "refused-signals", "lease-dropped"):
             _, was_moved, was_stranded, _ = sequence(step, fault, reader)
             moved += [f"{reader}:{kind}@{step}"] if was_moved else []
             stranded += [f"{reader}:{kind}@{step}"] if was_stranded else []
+
+# A cleanup cut short after its continue: the record stands and the runtime runs.
+sequence(0, None, "capable")
+_, first = run("record-create", "--pid", suite_pid, *WINDOW)
+quiet.enter_hold(first, [])
+shutil.rmtree(quiet.RECORDS / first)
+world.stopped = False
+_, second = run("record-create", "--pid", suite_pid, *WINDOW)
+print("stopped again", quiet.enter_hold(second, []) and world.stopped)
 print("continued inside a hold:", " ".join(moved) or "none")
 print("left stopped:", " ".join(stranded) or "none")
 PY
@@ -1171,6 +1180,8 @@ for reader in capable refused-signals lease-dropped; do
     assert_contains "$out" "$reader without a fault [False, False, True] steps enough" \
         "$reader: with no fault the second hold is quiet and nothing is left stopped"
 done
+assert_contains "$out" "stopped again True" \
+    "a runtime that runs under a recorded stop is stopped for the next hold"
 assert_contains "$out" "continued inside a hold: none" \
     "no fault lets a sweep continue the runtime inside a hold"
 assert_contains "$out" "left stopped: none" \
