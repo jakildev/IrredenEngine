@@ -1028,48 +1028,52 @@ def stop_runtimes(record: dict) -> None:
             continue
 
 
-def continue_runtime(path: Path) -> bool:
-    """Continue the runtime a window stopped for the lease at `path`; the caller has the hold lock.
+def continue_runtime(held: dict) -> bool:
+    """Continue the runtime of the stop record `held`; the caller has the hold lock.
 
     False when that runtime died while it was stopped: its session did not come
     back from the hold.
     """
-    held = read_json(path / RUNTIME_HELD_FILE)
-    if not held:
-        return True
-    alive = runtime_alive(held)
-    if alive:
-        try:
-            os.kill(int(held["pid"]), signal.SIGCONT)
-        except (OSError, ValueError):
-            alive = False
-    (path / RUNTIME_HELD_FILE).unlink(missing_ok=True)
-    return alive
+    if not runtime_alive(held):
+        return False
+    try:
+        os.kill(int(held["pid"]), signal.SIGCONT)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def let_runtime_go(path: Path) -> None:
-    """Continue the lease's stopped runtime outside its window's finish; holds the hold lock.
+    """Continue the lease's stopped runtime outside its window's finish.
 
-    A runtime that died while it was stopped is written to the window that
-    stopped it, whose report then names it: the stop record that would have
-    told the finish is gone by then. A window that is itself gone has no report.
+    The caller has the hold lock. A runtime that died while it was stopped is
+    written to the window that stopped it, whose report then names it. The stop
+    record goes last, so a cleanup that is cut short leaves the finish one of
+    the two to read. A window that is itself gone has no report.
     """
-    held = read_json(path / RUNTIME_HELD_FILE) or {}
-    if continue_runtime(path):
+    held = read_json(path / RUNTIME_HELD_FILE)
+    if not held:
         return
-    record = RECORDS / str(held.get("window") or "-")
-    if (record / "record.json").exists():
-        write_event(record, RUNTIME_GONE, path.name)
+    if not continue_runtime(held):
+        record = RECORDS / str(held.get("window") or "-")
+        if (record / "record.json").exists():
+            write_event(record, RUNTIME_GONE, path.name)
+    (path / RUNTIME_HELD_FILE).unlink(missing_ok=True)
 
 
 def release_runtimes(window: str) -> list[str]:
-    """Continue the runtimes `window` stopped; returns the tags whose runtime died stopped."""
+    """Continue the runtimes `window` stopped; the caller has the hold lock.
+
+    Returns the tags whose runtime died stopped.
+    """
     lost = []
-    with hold_lock():
-        for path in LEASES.iterdir() if LEASES.exists() else []:
-            held = read_json(path / RUNTIME_HELD_FILE)
-            if held and held.get("window") == window and not continue_runtime(path):
-                lost.append(path.name)
+    for path in LEASES.iterdir() if LEASES.exists() else []:
+        held = read_json(path / RUNTIME_HELD_FILE)
+        if not held or held.get("window") != window:
+            continue
+        if not continue_runtime(held):
+            lost.append(path.name)
+        (path / RUNTIME_HELD_FILE).unlink(missing_ok=True)
     return lost
 
 
@@ -1578,8 +1582,11 @@ def cmd_barrier(args: argparse.Namespace) -> int:
     return 75
 
 
-def coverage(record: dict, released_at: float) -> list[str]:
-    failures = []
+def uncovered_leases(record: dict, released_at: float) -> list[str]:
+    """Wait for each held lease's sample past the release; returns the tags that never got one.
+
+    It sweeps leases, so its caller does not have the hold lock.
+    """
     deadline = time.time() + 2 * float(record["settle_sample_seconds"]) + 1
     snapshot = set(record.get("snapshot", []))
     while time.time() < deadline:
@@ -1599,13 +1606,31 @@ def coverage(record: dict, released_at: float) -> list[str]:
         if not incomplete:
             break
         time.sleep(0.1)
-    failures.extend(f"{tag} uncovered" for tag in incomplete)
-    events = Path(record["path"]) / "events"
-    for entry in events.glob("*.json"):
+    return incomplete
+
+
+def reported_events(record: Path) -> list[str]:
+    """The report lines written to the window at `record`."""
+    lines = []
+    for entry in (record / "events").glob("*.json"):
         row = read_json(entry)
         if row:
             detail = f"{row.get('tag', '-')} {row.get('kind')} {row.get('detail', '')}"
-            failures.append(detail.strip())
+            lines.append(detail.strip())
+    return lines
+
+
+def close_hold(record: dict, released_at: float) -> list[str]:
+    """Release the window's runtimes; returns every cause its hold did not stay quiet."""
+    failures = [f"{tag} uncovered" for tag in uncovered_leases(record, released_at)]
+    path = Path(record["path"])
+    # Another process that lets a runtime go moves the loss from the stop record
+    # to an event, so both are read inside one hold of the lock. The events come
+    # first: a runtime works again as soon as it is released.
+    with hold_lock():
+        failures.extend(reported_events(path))
+        lost = [f"{tag} {RUNTIME_GONE}" for tag in release_runtimes(path.name)]
+    failures.extend(line for line in lost if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
         failures.append("- cap")
     if disabled_row():
@@ -1621,8 +1646,7 @@ def cmd_finish(args: argparse.Namespace) -> int:
     record["path"] = str(path)
     released_at = time.time()
     over_budget = budget_ended(record)
-    failures = coverage(record, released_at)
-    failures.extend(f"{tag} {RUNTIME_GONE}" for tag in release_runtimes(args.record))
+    failures = close_hold(record, released_at)
     if over_budget:
         failures.append(BUDGET_CAUSE)
     if args.report:
@@ -1648,7 +1672,8 @@ def cmd_refuse(args: argparse.Namespace) -> int:
         )
     if record:
         write_ledger(args.record, record, ended_at=now())
-    release_runtimes(args.record)
+    with hold_lock():
+        release_runtimes(args.record)
     shutil.rmtree(RECORDS / args.record, ignore_errors=True)
     return 0
 

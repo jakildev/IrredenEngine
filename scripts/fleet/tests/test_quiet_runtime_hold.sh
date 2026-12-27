@@ -120,6 +120,7 @@ open_case() {
     ir-acquire --quiet-lease pane create "$HOLDER_PID"
     [[ "${2:-}" == unregistered ]] || ir-acquire --quiet-lease pane runtime "$RUNTIME_PID"
     ir-acquire --quiet-session pane "$HOLDER_PID" >/dev/null 2>&1 &
+    SESSION_PID=$!
 }
 
 # session_parker — the pid that writes the lease's session row.
@@ -192,6 +193,8 @@ end_case() {
     touch "$CASE/end"
     kill "$HOLDER_PID" 2>/dev/null
     wait "$HOLDER_PID" 2>/dev/null
+    # It takes the hold lock as it ends, which makes the lock root again.
+    wait "$SESSION_PID" 2>/dev/null
 }
 
 # case_turn <name> [<switch>] [unregistered] — the call returns inside the hold.
@@ -275,6 +278,86 @@ case_lost_past_cap() {
     wait "$BENCH_PID"
     echo "$?" > "$CASE/rc"
     end_case
+}
+
+# A runtime dies stopped, and another process lets its stop go around the
+# finish: while the finish releases, or cut short before or after the loss is
+# written to the window.
+case_lost_by_another() {
+    CASE="$TMP_ROOT/lost-by-another"
+    mkdir -p "$CASE"
+    local moment
+    for moment in during-release cut-before-event cut-after-event; do
+        IR_LOCK_ROOT="$CASE/$moment" python3 - "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
+            "$moment" "$$" "$CASE/$moment.report" >"$CASE/$moment.out" 2>&1 <<'PY'
+import contextlib
+import importlib.util
+import io
+import subprocess
+import sys
+import threading
+
+helper, moment, owner_pid, report = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("quiet_window", helper)
+quiet = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(quiet)
+
+
+def run(*args):
+    sys.argv = [helper, *args]
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        status = quiet.main()
+    return status, printed.getvalue().strip()
+
+
+def let_go():
+    with quiet.hold_lock():
+        quiet.let_runtime_go(quiet.lease_path("pane"))
+
+
+class CutShort(Exception):
+    pass
+
+
+runtime = subprocess.Popen(["sleep", "60"])
+run("lease-create", "pane", "--pid", owner_pid)
+run("lease-runtime", "pane", "--pid", str(runtime.pid))
+_, window = run("record-create", "--pid", owner_pid, "--linger", "0", "--maximum", "120",
+                "--drain", "45", "--settle-cpu", ".03", "--settle-sample", "1",
+                "--settle-quiet", "4")
+# With no lease in the snapshot the finish waits for no parker's sample.
+print("held", quiet.enter_hold(window, []))
+runtime.kill()
+runtime.wait()
+
+if moment == "during-release":
+    release = quiet.release_runtimes
+
+    def release_beside_another(record):
+        other = threading.Thread(target=let_go)
+        other.start()
+        # Long enough for one that no lock keeps out.
+        other.join(2)
+        return release(record)
+
+    quiet.release_runtimes = release_beside_another
+else:
+    write = quiet.write_event
+
+    def write_cut_short(*args):
+        if moment == "cut-after-event":
+            write(*args)
+        raise CutShort
+
+    quiet.write_event = write_cut_short
+    try:
+        let_go()
+    except CutShort:
+        print("cut short")
+print("finish", run("finish", window, "0", "--report", report)[0])
+PY
+    done
 }
 
 case_holder_killed() {
@@ -449,7 +532,7 @@ case_two_windows() {
 
 CASE_PIDS=()
 for spec in "turn held" "turn switched-off off" "turn unregistered on unregistered" \
-        stale_row requester owner_killed lease_dropped runtime_lost lost_past_cap \
+        stale_row requester owner_killed lease_dropped runtime_lost lost_past_cap lost_by_another \
         holder_killed tag_reused drop_during_stop unreaped_call two_windows; do
     # shellcheck disable=SC2086
     case_$spec &
@@ -515,6 +598,18 @@ assert_eq "$(read_case lost-past-cap/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case lost-past-cap/report)" "- cap" "the cap is named"
 assert_contains "$(read_case lost-past-cap/report)" "pane runtime-gone" \
     "the lost runtime is still named by tag"
+
+echo "A runtime that dies stopped and is let go by another process around the finish"
+for moment in during-release cut-before-event cut-after-event; do
+    assert_contains "$(read_case "lost-by-another/$moment.out")" "held True" "$moment: the hold begins"
+    assert_contains "$(read_case "lost-by-another/$moment.out")" "finish 76" "$moment: the hold exits 76"
+    assert_eq "$(read_case "lost-by-another/$moment.report")" $'BREACH\npane runtime-gone' \
+        "$moment: the lost runtime is named by tag, once"
+done
+assert_contains "$(read_case lost-by-another/cut-before-event.out)" "cut short" \
+    "cut-before-event: the cleanup was cut short"
+assert_contains "$(read_case lost-by-another/cut-after-event.out)" "cut short" \
+    "cut-after-event: the cleanup was cut short"
 
 echo "A session whose holder and parker are killed while its runtime is stopped"
 assert_eq "$(read_case holder-killed/stopped-before-sweep)" "yes" "the runtime outlives them, stopped"
