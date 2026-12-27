@@ -39,19 +39,25 @@ merge.
   each of the incident's failed suites. A log that is gone says nothing. The range
   then reaches further back, and the search reads the suites on that merge itself.
 - A red on other suites is not a red reading of this break.
+- A merge can be read in several places: by a hosted run and by each host. It is
+  green only when each of its readings is. The green that bounds the range and the
+  red that ends it can be from different places, which narrows the range but names
+  nobody.
 - The range starts at the incident's first red evidence. A later red or green
   does not move it.
 - The green is looked for at most 40 merges back. Without one, the candidates
   have no lower bound and no culprit is named.
 
 **Culprit.** The merge that reads red and whose first parent passed every suite
-that fails on it. One red reading names a red commit, not the merge that made it red. In a skew pair
-the culprit is the later merge, not the pull request it collided with.
+that fails on it, both read in the same place: by hosted runs, or by one host. One
+red reading names a red commit, not the merge that made it red, and a suite can
+fail in one place only. In a skew pair the culprit is the later merge, not the
+pull request it collided with.
 
-- One candidate sits between adjacent green and red readings, so the recorded
-  readings name it.
-- Several candidates on a `fleet-tests.yml` incident are bisected: the failed
-  suites run on candidate trees (`fleet_trial_merge.read_suites`) until
+- The recorded readings name it when they hold such a pair. A host reading on the
+  incident counts for the host that signed it.
+- Any other `fleet-tests.yml` incident is bisected, with one candidate too: the
+  failed suites run on candidate trees (`fleet_trial_merge.read_suites`) until
   a merge and its first parent have both been read on this host. A suite that was
   skipped has no reading, and without a failure beside it the search stops unread.
 - A suite the tree does not have cannot fail there, which guides the bisection,
@@ -113,6 +119,11 @@ and a run stays known after its incident closes.
   has no reading. A hosted green answers all suites. A red is settled when each
   suite it failed is answered, by one green or by several. A later green for one
   suite so never hides an earlier one for another.
+- **A host green is held to every open red.** It is accepted when, for each suite
+  that any red on the incident failed, it read the suite or an earlier green has
+  answered it. The newest red does not say all that fails: an older one can name
+  another suite, and a repeat has no comment. A suite outside every host's tier, and
+  a red that names no suite, so wait for a hosted green.
 - **A post has one writer.** GitHub replaces a body whole and has no conditional
   edit, and a tracker lock covers one host. Each host therefore signs its posts
   with a random id kept beside its tracker locks and adds markers only to its own.
@@ -125,12 +136,16 @@ and a run stays known after its incident closes.
   nothing. A writer keeps its own repeats in commit order, so its last repeat for
   a suite is its newest.
 - **Another host can write during a write.** The writer reads the incident again
-  after the edit. A repeated red is then commented when the incident has come to
-  say green and no green settles it. A repeated green is commented when a red on
-  an earlier commit was told meanwhile.
+  after the edit. A repeated red that no green settles is then commented when the
+  incident has come to say green, or red on other suites. A repeated green is
+  commented when a red on an earlier commit was told meanwhile.
 - **A marker does not prove that its reading was told.** The writer can stop
   between the edit and the comment. A reading that finds its commit or run already
-  on the incident therefore asks the same questions again.
+  on the incident therefore asks the same questions again. A red with a comment of
+  its own since the last green one is told, so it is not commented a second time.
+- **A commit can have readings of several hosts.** A red is on the incident only
+  when a red on its commit names its suites. Another host's green there, on other
+  suites, does not stand for it.
 
 A host stores a red reading before it delivers it. Until the delivery, a hosted
 green on the same commit changes nothing on that host.

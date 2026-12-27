@@ -342,7 +342,72 @@ class FirstBreak(ReplayCase):
         self.assertEqual(self.candidates(), ["#6245", "#6256"])
         record([*SUITES, "test_other.py"])
         self.run_tool()
+        self.assertEqual(self.candidates(), ["#6256"])
+        self.assert_not_isolated()
+
+    def local_reading(self, number, verdict):
+        """A reading of the whole tier that this host has on record."""
+        failed, passed = ([], SUITES) if verdict == "green" else (SUITES, [])
+        master_reading._publish_record(
+            self.root / ".fleet", master_ci.ENGINE_REPO, self.sha[number], "tree", verdict,
+            list(SUITES), list(failed), 1.0, passed=list(passed))
+
+    def test_a_host_green_and_a_hosted_red_name_nobody(self):
+        """The two readings are of different places, so this host reads both merges."""
+        self.local_reading(6245, "green")
+        for on_merge in ([], ["test_registry.py"]):
+            with self.subTest(on_merge=on_merge):
+                self.suite_calls.clear()
+                self.suite_answers = {self.sha[6245]: [], self.sha[6256]: on_merge}
+                self.assertEqual(self.run_tool(), 0)
+                self.assertEqual(set(self.suite_calls), {self.sha[6245], self.sha[6256]})
+                if on_merge:
+                    self.assert_culprit(6256)
+                    self.assertIn("- Green on its first parent: fleet-host suite run\n",
+                                  self.section())
+                else:
+                    self.assert_not_isolated()
+                    self.assertIn("do not go from green to red", self.section())
+
+    def test_a_host_red_and_a_hosted_green_name_nobody(self):
+        self.local_reading(6245, "red")
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.candidates(), ["#6245"])
+        self.assert_not_isolated()
+
+    def test_a_hosted_pair_is_named_where_this_host_reads_green(self):
+        self.github.add_run(self.sha[6245], 2, "success")
+        for number in (6245, 6256):
+            self.local_reading(number, "green")
+        self.assertEqual(self.run_tool(), 0)
         self.assert_culprit(6256)
+        self.assertIn("- Green on its first parent: hosted run 2", self.section())
+        self.assertEqual(self.suite_calls, [])
+
+    def test_two_recorded_readings_of_this_host_name_the_merge(self):
+        self.local_reading(6257, "green")
+        self.local_reading(6245, "red")
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6245)
+        self.assertEqual(self.suite_calls, [])
+
+    def test_a_host_red_on_the_incident_pairs_only_with_its_own_hosts_green(self):
+        self.github.runs[self.sha[6257]]["conclusion"] = "cancelled"
+        self.local_reading(6257, "green")
+        evidence = master_ci._host_evidence("fleet-tests.yml", {
+            "commit": self.sha[6245], "failed_suites": list(SUITES)}, "red")
+        own = master_ci.writer_id(master_red.Paths().state)
+        for writer in ("f" * 12, own):
+            with self.subTest(own=writer == own):
+                self.github.comments.clear()
+                self.github.add_comment(master_ci._signed(evidence, writer))
+                self.assertEqual(self.run_tool(), 0)
+                self.github.comments.pop(0)
+                self.assertEqual(self.candidates(), ["#6245"])
+                if writer == own:
+                    self.assert_culprit(6245)
+                else:
+                    self.assert_not_isolated()
 
     def test_a_red_on_other_suites_is_not_this_break(self):
         self.github.add_run(self.sha[6245], 2, "failure", ["test_other.py"])
@@ -707,10 +772,11 @@ class Bisection(unittest.TestCase):
 
                 def read(sha, breaking=breaking, readings=readings):
                     verdict = "red" if int(sha[1:]) >= breaking else "green"
-                    readings[sha] = {"verdict": verdict, "source": sha,
-                                     "failed": {"x"} if verdict == "red" else set(),
-                                     "passed": set() if verdict == "red" else {"x"}}
-                    return readings[sha]
+                    reading = {"verdict": verdict, "source": sha,
+                               "failed": {"x"} if verdict == "red" else set(),
+                               "passed": set() if verdict == "red" else {"x"}}
+                    readings[sha] = {"host": reading}
+                    return reading
 
                 master_red.search_suites(chain[0], chain[1:], read)
                 culprit, evidence = master_red.name_culprit(chain[0], chain[1:], readings)

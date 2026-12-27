@@ -39,6 +39,8 @@ SEARCH_SECONDS = 300
 # After this many searches in a row with no usable reading, one per hour.
 SEARCH_ATTEMPTS = 3
 SEARCH_RETRY_SECONDS = 3600
+# Where a hosted run reads a merge. A host's readings are filed under its writer id.
+HOSTED = "hosted"
 SUBJECT_PR_RE = re.compile(r"\s*\(#(\d+)\)$")
 
 
@@ -101,46 +103,53 @@ def _red(failed, suites, source):
             "source": f"{source}{': ' if named else ''}{named}"}
 
 
-def recorded_reading(sha, workflow, suites, evidence, gate, fleet_root):
-    """The green or red reading already taken of one merge, or None. A green one
+def recorded_readings(sha, workflow, suites, evidence, gate, fleet_root, writer):
+    """The green and red readings already taken of one merge, by where they were
+    taken: HOSTED, or the writer id of a host (`writer` is this one). A green one
     says that every one of `suites` passed."""
+    found = {}
+
+    def add(place, reading):
+        if reading:
+            found.setdefault(place, reading)
+
     for row in evidence:
         if sha.startswith(row["commit"]):
-            source = f"hosted run {row['id']}" if row["source"] == "run" else "fleet-host reading"
-            found = _red(row["failed_suites"], suites, source)
-            if found:
-                return found
+            hosted = row["source"] == "run"
+            add(HOSTED if hosted else row["writer"], _red(
+                row["failed_suites"], suites,
+                f"hosted run {row['id']}" if hosted else "fleet-host reading"))
     if workflow == SUITE_WORKFLOW:
         record = master_reading.read_commit_record(fleet_root, master_ci.ENGINE_REPO, sha) or {}
         if record.get("verdict") == "red":
-            found = _red(record.get("failed_suites"), suites, "fleet-host reading")
-            if found:
-                return found
+            add(writer, _red(record.get("failed_suites"), suites, "fleet-host reading"))
         elif (record.get("verdict") == "green" and suites
               and suites <= master_ci.suite_names(record.get("passed_suites"))):
-            return {"verdict": "green", "passed": suites, "source": "fleet-host reading"}
+            add(writer, {"verdict": "green", "passed": suites, "source": "fleet-host reading"})
+    if HOSTED in found:
+        return found
     run = gate.master_run_at(workflow, sha)
     grade = gate.run_grade(run)
     if grade == "green":
-        if workflow == SUITE_WORKFLOW and suites and not suites <= gate.passed_suites(run["id"]):
-            return None
-        return {"verdict": "green", "passed": suites, "source": f"hosted run {run['id']}"}
-    if grade == "red":
+        if workflow != SUITE_WORKFLOW or not suites or suites <= gate.passed_suites(run["id"]):
+            add(HOSTED, {"verdict": "green", "passed": suites, "source": f"hosted run {run['id']}"})
+    elif grade == "red":
         failed = {name for name, _identity in gate.failed_suites(run["id"]) or ()} if suites else ()
-        return _red(failed, suites, f"hosted run {run['id']}")
-    return None
+        add(HOSTED, _red(failed, suites, f"hosted run {run['id']}"))
+    return found
 
 
 def candidate_range(history, read):
     """`(base, candidates oldest first, readings by sha)`: the merges after the
     newest green reading, up to the first red one. `history` is newest first
-    and starts at a merge known red. No green in it leaves `base` None."""
+    and starts at a merge known red. No green in it leaves `base` None. A merge
+    that is red in one place and green in another counts as red."""
     candidates, readings = [], {}
     for merge in history:
-        reading = read(merge["sha"])
-        if reading:
-            readings[merge["sha"]] = reading
-            if reading["verdict"] == "green":
+        found = read(merge["sha"])
+        if found:
+            readings[merge["sha"]] = found
+            if all(reading["verdict"] == "green" for reading in found.values()):
                 return merge, candidates, readings
             candidates = []
         candidates.insert(0, merge)
@@ -149,8 +158,8 @@ def candidate_range(history, read):
 
 def name_culprit(base, candidates, readings):
     """The first merge that reads red and whose first parent passed every suite
-    that fails on it. A red reading alone names a red merge, not the one that
-    made master red."""
+    that fails on it, in the same place. A red reading alone names a red merge,
+    not the one that made master red, and a suite can fail in one place only."""
     for merge, red, before in first_reds(base, candidates, readings):
         if red["failed"] <= before["passed"]:
             return merge, (red["source"], before["source"])
@@ -159,12 +168,13 @@ def name_culprit(base, candidates, readings):
 
 def first_reds(base, candidates, readings):
     """`(merge, its reading, its first parent's)` for each merge that reads red
-    after a parent that was read and is not red."""
+    in a place where its parent was read and is not red."""
     for parent, merge in zip([base, *candidates], candidates):
-        red = readings.get(merge["sha"])
-        before = readings.get(parent["sha"]) if parent else None
-        if red and before and red["verdict"] == "red" and before["verdict"] != "red":
-            yield merge, red, before
+        parents = readings.get(parent["sha"], {}) if parent else {}
+        for place, red in readings.get(merge["sha"], {}).items():
+            before = parents.get(place)
+            if before and red["verdict"] == "red" and before["verdict"] != "red":
+                yield merge, red, before
 
 
 def search_suites(base, candidates, read):
@@ -204,8 +214,9 @@ def search_due(paths, commit, now):
     return count < SEARCH_ATTEMPTS or now - last >= SEARCH_RETRY_SECONDS
 
 
-def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock):
-    """`(culprit, evidence, reason)` from the failed suites on candidate trees."""
+def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock, writer):
+    """`(culprit, evidence, reason)` from the failed suites on candidate trees,
+    all read on this host."""
     last = candidates[-1]["sha"]
     unread = "the failed suites have no usable reading on the candidates."
     if not search_due(paths, last, now):
@@ -225,11 +236,11 @@ def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock):
                 raise Unread(f"{', '.join(skipped)} skipped on {sha[:9]}")
             passed = {name for name in suites if found[name] == fleet_trial_merge.PASS}
             named = ": " + ", ".join(f"`{name}`" for name in failed) if failed else ""
-            readings[sha] = {
+            readings[sha] = {writer: {
                 "verdict": "red" if failed else "green" if len(passed) == len(suites) else "absent",
                 "failed": set(failed), "passed": passed,
-                "source": f"fleet-host suite run{named}"}
-        return readings[sha]
+                "source": f"fleet-host suite run{named}"}}
+        return readings[sha][writer]
 
     try:
         search_suites(base, candidates, read)
@@ -267,7 +278,8 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     suites = sorted(master_ci.suite_names(first["failed_suites"]))
     base, candidates, readings = candidate_range(
         first_parent_merges(paths.engine_root, first["commit"]),
-        lambda sha: recorded_reading(sha, workflow, set(suites), evidence, gate, paths.fleet),
+        lambda sha: recorded_readings(
+            sha, workflow, set(suites), evidence, gate, paths.fleet, writer),
     )
     culprit, named_by = name_culprit(base, candidates, readings)
     if culprit is None:
@@ -279,7 +291,7 @@ def update_incident(paths, row, gate, read_suites, now, clock):
             reason = "the red reading names no failed suite."
         else:
             culprit, named_by, reason = isolate_by_suites(
-                paths, base, candidates, suites, read_suites, now, clock)
+                paths, base, candidates, suites, read_suites, now, clock, writer)
         # This host may have named it from readings it no longer has.
         if (culprit is None and existing
                 and existing["culprit"] in {merge["sha"] for merge in candidates}):

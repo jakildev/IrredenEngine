@@ -309,8 +309,9 @@ and `scout-master-ci-fleet-tests.yml` alert as hosted workflow runs. A
 per-workflow mutation lock serializes the two sources from tracker lookup
 through create or comment; a dead holder is reclaimed only after the new
 holder re-reads GitHub. Evidence is ordered by commit. A host green clears the
-alert only when its tier covered every suite in the incident's newest red
-evidence, and never closes the incident; only a fixing PR does that. Repeated
+alert only when each suite that a red on the incident failed passed in its tier
+or has an earlier green, and never closes the incident; only a fixing PR does
+that. Repeated
 evidence, the culprit section and the incident's place in the election are in
 [`master-red-recovery.md`](master-red-recovery.md).
 
