@@ -1,0 +1,115 @@
+name: Editor Build
+
+# Compiles and links every editor executable with gcc 13. Linking is part of the
+# check: it finds a source missing from an editor's CMakeLists.txt and a
+# function that is declared and never defined. No editor session runs here.
+#
+# The filter is editor code only. An engine header is listed when an editor uses
+# it and the engine library, IrredenEngineTest, IRShapeDebug and IRSpriteDemo do
+# not. An engine change that breaks only an editor's call site is found by the
+# next editor change.
+#
+# There is no base filter, so a stacked pull request is compiled before it is
+# replayed onto master. `!**/*.md` stays last: no step reads markdown.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'creations/editors/**'
+      - 'engine/prefabs/irreden/render/systems/system_gizmo_hover.hpp'
+      - 'engine/prefabs/irreden/render/systems/system_widget_render_hints.hpp'
+      - 'engine/prefabs/irreden/render/widget_keycap.hpp'
+      - 'engine/render/include/irreden/render/mask_grid_painter.hpp'
+      - '.github/workflows/editor-build.yml'
+      - '!**/*.md'
+  pull_request:
+    paths:
+      - 'creations/editors/**'
+      - 'engine/prefabs/irreden/render/systems/system_gizmo_hover.hpp'
+      - 'engine/prefabs/irreden/render/systems/system_widget_render_hints.hpp'
+      - 'engine/prefabs/irreden/render/widget_keycap.hpp'
+      - 'engine/render/include/irreden/render/mask_grid_painter.hpp'
+      - '.github/workflows/editor-build.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: editor-build-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  editor-build:
+    # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      # The entry engine-tests.yml's prefab-header-compile job saves: that job
+      # compiles the engine library with the same preset, compiler and checkout
+      # path. This workflow never saves, so MAXSIZE bounds one job's directory.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Before the install, so that an unreadable manifest fails at once.
+      - name: Read the editor targets
+        id: editors
+        run: |
+          names=$(jq -er '.targets[].name' creations/editors/*/creation.json)
+          echo "Editor targets:" $names
+          echo "targets="$names >> "$GITHUB_OUTPUT"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-13 g++-13 cmake ninja-build pkg-config ccache \
+            libgl1-mesa-dev libglu1-mesa-dev xorg-dev \
+            libasound2-dev libpulse-dev libjack-jackd2-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+            libavdevice-dev libavfilter-dev
+
+      - name: Read compiler package version
+        id: compiler
+        run: echo "version=$(dpkg-query -W -f='${Version}' g++-13)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          restore-keys: |
+            ccache-prefab-header-compile-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
+
+      - name: Initialize compiler cache
+        run: |
+          ccache --zero-stats
+          ccache --show-config
+
+      - name: Configure
+        run: >-
+          cmake --preset linux-debug
+          -DIRREDEN_BUILD_TESTS=OFF
+          -DIRREDEN_BUILD_TOOLS=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build the editors
+        env:
+          TARGETS: ${{ steps.editors.outputs.targets }}
+        run: |
+          echo "Building $TARGETS on $(nproc) cores"
+          available="$RUNNER_TEMP/available-mib"
+          while sleep 1; do awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo; done > "$available" &
+          trap 'kill %1; echo "Lowest available memory: $(sort -n "$available" | head -1) MiB"' EXIT
+          time cmake --build build --target $TARGETS --parallel "$(nproc)"
+
+      - name: Report compiler cache
+        if: ${{ always() }}
+        run: ccache --show-stats --verbose
