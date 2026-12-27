@@ -14,11 +14,14 @@ decision from render visibility.
 
 ## Done means
 - [ ] `IRPerfGrid` at 100³ single-voxel entities (`voxel_pool_edge = 128`),
-  FULL mode, zoom 4, default lighting and shadows, under a continuous yaw
-  sweep, Release build, stage profiling off: mean frame ≤ 16.67 ms and p99
-  ≤ 25 ms on the M4 Max Metal reference host, recorded with
-  `scripts/perf/repeat_profile.py` and committed under `docs/perf/` with
-  binary, shader and runtime-script fingerprints.
+  with the wave frozen (`--wave-freeze`), FULL mode, zoom 4, default lighting
+  and shadows, under a continuous yaw sweep, Release build, stage profiling
+  off: mean frame ≤ 16.67 ms and p99 ≤ 25 ms on the M4 Max Metal reference
+  host, recorded with `scripts/perf/repeat_profile.py` and committed under
+  `docs/perf/` with binary, shader and runtime-script fingerprints.
+- [ ] The same control with every entity moving (no `--wave-freeze`) meets
+  the same targets of mean frame ≤ 16.67 ms and p99 ≤ 25 ms. Record and
+  commit the moving wave the same way, including all three fingerprints.
 - [x] The same population reports zero overflow drops across a 15-pose yaw
   sweep, and `scripts/perf/repeat_profile.py` rejects a sweep run that drops.
 - [ ] The nine-yaw `IRCanvasStress` capture set stays RGB-identical across
@@ -28,11 +31,13 @@ decision from render visibility.
   (`docs/perf/rotation-controls.md` fixture).
 - [ ] Zoom parity: at fixed population the zoom 1 → zoom 4 frame-time ratio
   is ≤ 1.25× at both 0° and 45° (today 1.41× / 1.33× Debug).
-- [ ] Visibility rejection is hierarchical: a region query rejects
-  off-viewport populations before per-voxel compaction, the cull readback
-  reports admitted-vs-total for it, and the unbounded-depth yaw suite
+- [ ] Visibility rejection at one million resident entities keeps the CPU
+  chunk gate (`vs1_chunk_gate`) below 0.3 ms per frame on average for each
+  frozen rotated Release arm (`docs/perf/chunk-gate-controls/README.md`).
+  Every profile report gives the admitted, tested and total chunk counts.
+  The unbounded-depth yaw suite stays green
   (`ContinuousYawViewportHasNoDepthCutoff`,
-  `StaticChunkReentersViewportAcrossFullYawTurn`) stays green.
+  `StaticChunkReentersViewportAcrossFullYawTurn`).
 - [ ] Simulation cadence is decoupled: the million control averages ≤ 1
   fixed update per rendered frame at 60 fps (today about 3), with a
   staggered-update or interpolation control documented under `docs/perf/`.
@@ -51,9 +56,10 @@ texture contract; blur, bias or inflated coverage as an edge fix; turning
 shadows off as the first lever; new projection modes.
 
 ## Current state
-Checked against master `f980aa72e` on 2026-12-23 from committed records; no
-run was taken for this update and no row verifies. Apple M4 Max, Metal,
-Release, stage profiling off, frozen wave, zoom 4:
+Checked against master `f980aa72e` on 2026-12-23. The 2026-12-27 update
+covers the two wave sweeps and the visibility ruling from committed records.
+No new run was taken. The earlier readings below used Apple M4 Max, Metal,
+Release, stage profiling off, frozen wave, zoom 4.
 
 | Million control | Mean frame ms | Source |
 |---|---:|---|
@@ -61,40 +67,55 @@ Release, stage profiling off, frozen wave, zoom 4:
 | 0° / 58.31°, 2026-12-08, overlap arm | 11.52 / 9.76 | `docs/perf/metal-frame-overlap/README.md` |
 | 45° / full-turn sweep, master `f6d489ad6` | 10.97–11.12 / 12.12–12.38 | `docs/perf/million-rotation-attribution/arm-means.json` |
 
-Rows 1 to 3: the row-1 reference is not recorded. No committed table holds
-the sweep's p99 with binary, shader and runtime-script fingerprints; #4950
-(open) owns it and the rewrite of this section from it. Its thread holds an
-uncommitted reading (2026-11-25): all-frame p99 22.07 ms on the sweep, and a
-24.07 ms mean with every entity moving. Row 2 is met: all 300 poses of the
-full-turn sweep drop nothing (`docs/perf/continuous-yaw-sweep.md`),
+Rows 1 and 2. Two Release yaw sweeps per wave on the M4 Max with stage
+profiling off give these steady-frame results, excluding the first 75 frames
+of each run (`docs/perf/million-moving-attribution/README.md` and its
+fingerprinted reports).
+
+| Wave | Mean frame ms | p99 ms | Fixed updates per frame |
+|---|---:|---:|---:|
+| Frozen | 9.76 | 12.76 | 0.58 |
+| Moving | 22.04 | 31.81 | 1.32 |
+
+The frozen wave met both limits and the moving wave exceeded both. These
+runs used a shared host without the quiet guard and predate the changes for
+#6532, #6533 and #6534. The reference and the rewrite of this section from
+it remain open under #4950.
+
+Rows 3 and 4. All 300 poses of the full-turn sweep drop nothing
+(`docs/perf/continuous-yaw-sweep.md`),
 `repeat_profile.py` fails a run whose overflow list drops an entry
 (`overflow_failure`), and hidden lane faces are rejected before the sort
-(PR #5084: at 45°, 2,364,165 candidates become 51,719 lane records). Row 3,
+(PR #5084: at 45°, 2,364,165 candidates become 51,719 lane records). Row 4,
 the nine-yaw `IRCanvasStress` identity, is a per-PR practice with no committed
-check; the owner split it from row 2 on 2026-12-24.
+check. The owner split it from the overflow check on 2026-12-24.
 
-Rows 4 to 6: neither parity ratio is measured at its fixture on current
-master; #6265 adds the matched-extent rotation arms. Rejection is a flat loop
-over 256-slot allocation chunks (`buildChunkVisibilityMask`) and a per-voxel
-GPU test, with no region query and no admitted-against-total report; both yaw
-tests are in `test/ecs/chunk_bounds_eviction_test.cpp`. Epic #6258 (7
-children, #6259–#6265, filed 2026-12-23) measures the chunk gate first, and
-#6263 rules on building the bound hierarchy (#6264).
+Rows 5 and 6. Neither parity ratio is measured at its fixture on current
+master. PR #6336 added the matched-extent rotation arms (#6265).
 
-Rows 7 to 9: static residents stop paying per-update work (PR #5073,
+Row 7. On 2026-12-25 the owner ruled out a hierarchy at one million
+entities (#6258). Across 17 runs on four frozen rotated Release arms,
+`vs1_chunk_gate` averaged 0.060 to 0.096 ms per frame, below the 0.3 ms
+limit (`docs/perf/chunk-gate-controls/README.md`). Rejection uses a flat
+loop over 256-slot allocation chunks (`buildChunkVisibilityMask`) and a
+per-voxel GPU test. Every profile report gives the admitted, tested and
+total chunk counts (#6259). Both yaw tests are in
+`test/ecs/chunk_bounds_eviction_test.cpp`.
+
+Rows 8 to 10. Static residents stop paying per-update work (PR #5073,
 `docs/design/static-residents.md`), the cadence control is documented
 (`docs/perf/fog-reveal-stagger.md`), and the 2026-12-08 reports read 0.7 and
-0.6 fixed updates per rendered frame at the two static poses; the sweep and
-moving-wave figures are uncommitted. The visual gates were not run for this
-update; `docs/design/voxel-and-sdf-rendering.md` § Current acceptance work
+0.6 fixed updates per rendered frame at the two static poses. The table above
+gives both sweep counts. The visual gates were not run for this update.
+`docs/design/voxel-and-sdf-rendering.md` § Current acceptance work
 still lists the SDF BOX extent, SDF face ownership and OpenGL validation as
-open. #2817 and #3471 are closed, #3130 is open, and no OpenGL host has run
+open. #2817, #3471 and #3130 are closed, and no OpenGL host has run
 the million control (`docs/perf/capacity-envelope/README.md`).
 
-Epics closed: #4990 and #5004 (2026-11-29) and #4952 (2026-12-07). Open: #4946
-(#4950 remains), #4997 (#5283 and #6014 remain) and #6258. The owner accepted
-the 0.5 to 1.0 ms the single sun-shadow receiver model costs under rotation
-(#5236).
+Epics #4990 and #5004 closed on 2026-11-29, #4952 on 2026-12-07 and #6258
+on 2026-12-25. Open epics are #4946 (#4950 remains) and #4997 (#5283 and
+#6014 remain). The owner accepted the 0.5 to 1.0 ms the single sun-shadow
+receiver model costs under rotation (#5236).
 
 **Campaign:** `million-entity-render` — driven per
 [`docs/agents/campaign-protocol.md`](../../agents/campaign-protocol.md);
@@ -116,3 +137,4 @@ the live worklist is
 | 2026-12-11 | #5236 / PR #5242 | rotation slowdown since `44955ae9f` attributed: #5202 adds 0.50 to 0.73 ms at 45° and 0.99 ms on the sweep, accepted by the owner; `f6d489ad6` reads 10.97–11.12 ms at 45° and 12.12–12.38 ms on the sweep |
 | 2026-12-23 | sweep; #6258 | re-checked against master `f980aa72e` from committed records; no row ticks; the reference task #4950 is still open; epic #6258 filed with 7 children to measure the chunk gate before a bound hierarchy is built |
 | 2026-12-24 | owner decision | row 2 split in two: the overflow-drops half is ticked on `docs/perf/continuous-yaw-sweep.md` and the drop check in `scripts/perf/repeat_profile.py`; the nine-yaw `IRCanvasStress` identity half is its own open row 3, and the rows after it move down by one |
+| 2026-12-27 | #6674 / #6258 | The owner’s 2026-12-25 decisions give frozen and moving waves the same frame-time limits in rows 1 and 2, shifting later rows down one. Epic #6258 closed after the measured chunk-gate cost ruled out a hierarchy (#6264 closed without code). Row 7 now sets a cost bound. |

@@ -57,8 +57,8 @@ objective targets. At 10,000 awake movers the build, the detection and the
 response target 1.76 ms an update together; with all four collision systems
 at their bars it is 4 ms. A frame that runs more updates pays for each: at
 the three per frame recorded for a million entities today
-(`docs/design/objectives/million-entity-render.md:35-37`) that is 5.3 to 12 ms
-of a 16.67 ms frame, and lag can raise the count to eight
+(the simulation cadence row in `docs/design/objectives/million-entity-render.md`)
+that is 5.3 to 12 ms of a 16.67 ms frame, and lag can raise the count to eight
 (`engine/time/CLAUDE.md:81-85`). The bar is met at this scale only once the
 update count is.
 
