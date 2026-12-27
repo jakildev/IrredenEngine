@@ -87,13 +87,13 @@ if [[ -f "$_FLEET_COMMON_SH" ]]; then
     _FLEET_UP_LOADED+=("$_FLEET_COMMON_SH")
     FLEET_WORKTREE_HEAL_AVAILABLE=1
 else
-    fleet_install_maybe_refresh() { :; }  # helper not installed yet — no-op
-    fleet_model_tag() { printf '%s' "$1"; }  # raw-id label fallback
-    fleet_surface_hash() { return 1; }  # no digest helper — re-exec disabled
     fleet_write_worktree_settings() {
         echo "fleet-up: fleet-common.sh is unavailable" >&2
         return 1
     }
+    fleet_install_maybe_refresh() { :; }  # helper not installed yet — no-op
+    fleet_model_tag() { printf '%s' "$1"; }  # raw-id label fallback
+    fleet_surface_hash() { return 1; }  # no digest helper — re-exec disabled
 fi
 unset _FLEET_COMMON_SH
 
