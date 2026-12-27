@@ -37,6 +37,9 @@ printf 'shared\n' > "$AUTH/shared.txt"
 printf 'a\n' > "$AUTH/pair-a.txt"
 printf 'b\n' > "$AUTH/pair-b.txt"
 for name in undone chance order fixup coincident; do printf 'base\n' > "$AUTH/$name.txt"; done
+RETIRED=.fleet/plans/old.md
+mkdir -p "$AUTH/.fleet/plans"
+printf 'plan\n' > "$AUTH/$RETIRED"
 git -C "$AUTH" add .
 git -C "$AUTH" commit -q -m base
 git -C "$AUTH" push -q origin master
@@ -173,6 +176,10 @@ make_top() {
             whitespace) set_line_5 "bottom  final" top-respaces-line-5 ;;
             restore-b)  set_pair "a squashed" b top-restores-pair-b ;;
             undo)       set_undone base top-restores-undone ;;
+            crlf)       awk '{ printf "%s\r\n", $0 }' "$AUTH/squashed.txt" > "$TMPROOT/crlf"
+                        cat "$TMPROOT/crlf" > "$AUTH/squashed.txt"
+                        git -C "$AUTH" add squashed.txt
+                        git -C "$AUTH" commit -q -m top-changes-line-endings ;;
         esac
         git -C "$AUTH" cherry-pick "old-middle$suffix" >/dev/null
     fi
@@ -195,6 +202,9 @@ make_top top-undone-once-matched undo -undone-once
 make_top top-orphan-revert revert
 make_top top-driver whitespace
 make_top top-default-driver whitespace
+make_top top-driver-unused none
+make_top top-default-unused none
+make_top top-line-endings crlf
 git -C "$AUTH" checkout -q -b top-empty old-middle
 git -C "$AUTH" push -q origin top-empty
 
@@ -278,6 +288,56 @@ git -C "$AUTH" push -q origin parent-coincident
 git -C "$AUTH" checkout -q -b middle-line-5 middle
 set_line_5 "parent-only value" parent-changes-line-5
 git -C "$AUTH" push -q origin middle-line-5
+
+# This middle brings the attribute itself, so only a tree the replay checks out has
+# it. The parent and each child change line 15, and the mode change keeps the file in
+# the child's file list when the child's text is dropped. The commit on a retired
+# path makes tier 0 resolve a conflict before it reaches that change.
+set_line_15() {
+    sed "15s/.*/$1/" "$AUTH/squashed.txt" > "$TMPROOT/line15"
+    cat "$TMPROOT/line15" > "$AUTH/squashed.txt"
+    git -C "$AUTH" add squashed.txt
+}
+make_replayed() {
+    git -C "$AUTH" checkout -q -b "$1" old-middle
+    if [[ "$2" != none ]]; then
+        printf 'edited\n' >> "$AUTH/$RETIRED"
+        git -C "$AUTH" add "$RETIRED"
+        [[ "$2" == skip ]] || { printf 'x\n' > "$AUTH/beside.txt"; git -C "$AUTH" add beside.txt; }
+        git -C "$AUTH" commit -q -m edits-retired-path
+    fi
+    set_line_15 "child value"
+    git -C "$AUTH" update-index --chmod=+x squashed.txt
+    git -C "$AUTH" commit -q -m top-changes-line-15
+    git -C "$AUTH" reset -q --hard
+    git -C "$AUTH" push -q origin "$1"
+}
+make_replayed top-replayed none
+make_replayed top-replayed-skip skip
+make_replayed top-replayed-continue continue
+make_replayed top-replayed-orphan none
+git -C "$AUTH" checkout -q -b middle-driver middle
+git -C "$AUTH" rm -q "$RETIRED"
+printf 'squashed.txt merge=keep=parent\n' > "$AUTH/.gitattributes"
+git -C "$AUTH" add .gitattributes
+set_line_15 "parent value"
+git -C "$AUTH" commit -q -m parent-changes-line-15
+git -C "$AUTH" push -q origin middle-driver
+git -C "$AUTH" checkout -q -b middle-line-15 middle
+set_line_15 "parent value"
+git -C "$AUTH" commit -q -m parent-changes-line-15
+git -C "$AUTH" push -q origin middle-line-15
+git -C "$AUTH" checkout -q -b middle-union middle
+printf 'squashed.txt merge=union\n' > "$AUTH/.gitattributes"
+git -C "$AUTH" add .gitattributes
+set_line_15 "parent value"
+git -C "$AUTH" commit -q -m parent-changes-line-15
+git -C "$AUTH" push -q origin middle-union
+
+# The apply backend can strip the trailing space this child adds.
+git -C "$AUTH" checkout -q -b top-spaced old-middle
+edit_shared "ends in a space "
+git -C "$AUTH" push -q origin top-spaced
 
 # The middle's branch once held the commits of `top-revert` below its own, so the
 # child's revert was in a head that a force-push took off the parent branch.
@@ -424,26 +484,57 @@ rc=0
 git -C "$AUTH" merge-tree --write-tree origin/parent-fixup origin/top-fixup >/dev/null 2>&1 || rc=$?
 assert_eq "$rc" 1 "the child conflicts with its parent, so the merger accepts it"
 
-echo "T7c: a custom merge driver that keeps the parent's side proves nothing"
-git -C "$FLEET_ENGINE_ROOT" config merge.keep-parent.driver true
+echo "T7c: no merge driver decides what a restack keeps"
+# The name with a `=` is one that `git -c` cannot set.
+for driver in keep-parent keep=parent; do
+    git config --file "$FLEET_ENGINE_ROOT/.git/config" "merge.$driver.driver" true
+done
 attributes="$FLEET_ENGINE_ROOT/.git/info/attributes"
 mkdir -p "${attributes%/*}"
-for row in "716 top-driver attribute squashed.txt" "717 top-default-driver default shared.txt"; do
-    read -r number branch source path <<< "$row"
-    if [[ "$source" == attribute ]]; then
-        echo 'squashed.txt merge=keep-parent' > "$attributes"
-    else
-        git -C "$FLEET_ENGINE_ROOT" config merge.default keep-parent
-    fi
-    slice_for "$number" "$branch" middle-line-5
+refused_unpushed() {
+    local number="$1" branch="$2" parent="$3" reason="$4" before out
+    slice_for "$number" "$branch" "$parent"
     before=$(remote_sha "$branch")
     out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
-    assert_contains "$out" "'$path' does not use git's own merge" \
-        "a driver set by $source is refused by name"
-    assert_eq "$(remote_sha "$branch")" "$before" "$branch is not pushed"
-    rm -f "$attributes"
-done
+    assert_contains "$out" "$reason" "$branch on $parent is refused"
+    assert_eq "$(remote_sha "$branch")" "$before" "$branch is not pushed onto $parent"
+}
+unproven="cannot prove that a restack keeps every child change"
+echo 'squashed.txt merge=keep-parent' > "$attributes"
+refused_unpushed 716 top-driver middle-line-5 "$unproven"
+echo 'shared.txt merge=keep-parent' > "$attributes"
+slice_for 740 top-driver-unused middle
+out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$out" "rebased onto origin/middle and pushed" \
+    "a driver on a file only the child changed does not stop the restack"
+git -C "$FLEET_ENGINE_ROOT" config merge.renormalize true
+echo '*.txt text eol=lf' > "$attributes"
+refused_unpushed 747 top-line-endings middle-line-15 "$unproven"
+git -C "$FLEET_ENGINE_ROOT" config --unset merge.renormalize
+rm -f "$attributes"
+git -C "$FLEET_ENGINE_ROOT" config merge.default keep-parent
+refused_unpushed 717 top-default-driver middle-line-5 "$unproven"
+slice_for 748 top-default-unused middle-line-15
+out=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
+assert_contains "$out" "rebased onto origin/middle-line-15 and pushed" \
+    "a default driver does not stop a restack that git's own merge handles"
 git -C "$FLEET_ENGINE_ROOT" config --unset merge.default
+refused_unpushed 741 top-replayed middle-driver "rebase onto origin/middle-driver conflicts"
+refused_unpushed 742 top-replayed-skip middle-driver "rebase onto origin/middle-driver conflicts"
+refused_unpushed 743 top-replayed-continue middle-driver "rebase onto origin/middle-driver conflicts"
+refused_unpushed 744 top-replayed middle-union "rebase onto origin/middle-union conflicts"
+
+git -C "$FLEET_ENGINE_ROOT" config rebase.backend apply
+git -C "$FLEET_ENGINE_ROOT" config apply.whitespace fix
+slice_for 745 top-spaced middle
+"$REBASE" --auto --rearm-trigger >/dev/null 2>&1 || true
+after=$(remote_sha top-spaced)
+assert_eq "$(git -C "$AUTH" merge-base origin/middle "$after")" "$(remote_sha middle)" \
+    "a host that rebases with the apply backend restacks the child"
+assert_eq "$(git -C "$AUTH" diff origin/middle "$after")" \
+    "$(git -C "$AUTH" diff old-middle top-spaced)" "and the child's whitespace is unchanged"
+git -C "$FLEET_ENGINE_ROOT" config --unset rebase.backend
+git -C "$FLEET_ENGINE_ROOT" config --unset apply.whitespace
 
 echo "T7d: git 2.38, which has no merge-tree --merge-base, can restack"
 mkdir -p "$TMPROOT/old-git"
@@ -501,5 +592,19 @@ T10=$("$REBASE" --auto --rearm-trigger 2>&1 || true)
 assert_contains "$T10" "parked for human repair" "the orphan is parked"
 assert_contains "$(cat "$GH_STUB_LOG")" "has no safe child boundary" "the orphan is told why"
 assert_eq "$(remote_sha top-orphan-revert)" "$before" "the orphan is not pushed"
+
+echo "T11: an orphan replayed onto a master that names a driver is parked"
+PARENT_HEAD=$(remote_sha middle-driver)
+git -C "$AUTH" checkout -q master
+git -C "$AUTH" merge -q --squash middle-driver >/dev/null
+git -C "$AUTH" commit -q -m squash-middle-driver
+PARENT_MERGE=$(git -C "$AUTH" rev-parse HEAD)
+git -C "$AUTH" push -q origin master
+slice_for 746 top-replayed-orphan middle-driver
+before=$(remote_sha top-replayed-orphan)
+"$REBASE" --auto --rearm-trigger >/dev/null 2>&1 || true
+assert_contains "$(cat "$GH_STUB_LOG")" "the child conflicts while replaying onto master" \
+    "the orphan is told why"
+assert_eq "$(remote_sha top-replayed-orphan)" "$before" "the orphan is not pushed"
 
 summarize
