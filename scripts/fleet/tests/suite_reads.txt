@@ -177,6 +177,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_run_res
 engine/tools/lib/quiet_window.py                                 test_ir_run_window_mode.sh
 engine/tools/lib/quiet_window.py                                 test_quiet_guard.sh
 engine/tools/lib/quiet_window.py                                 test_quiet_runtime_hold.sh
+engine/tools/lib/quiet_window.py                                 test_quiet_runtime_rows.py
 engine/tools/lib/quiet_window.py                                 test_quiet_window_windows.py
 engine/video/src/metal/video_backend.cpp                         test_lint_rules_sweeps.py
 engine/video/src/opengl/video_backend.cpp                        test_lint_rules_sweeps.py

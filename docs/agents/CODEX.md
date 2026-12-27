@@ -152,8 +152,9 @@ park that reaches its bound there, hands the model a turn, and a Codex turn
 reads above `[quiet] settle_cpu`. So the launcher names the `codex exec` process
 to its lease, and the window stops that process as its hold begins and continues
 it at the release. The session loses the length of the hold, at most `[quiet]
-max_seconds`: a command already running goes on, its output waits in the pipe,
-and a refusal written meanwhile is read at the release. `[quiet] hold_runtimes =
+max_seconds`. A running command can continue until its output fills the pipe.
+Further writes block until the runtime resumes reading at release. The runtime
+also reads any pending refusal then. `[quiet] hold_runtimes =
 "off"` in `host.toml` turns the stop off for a host. What a window certifies:
 [`engine/tools/README.md`](../../engine/tools/README.md).
 
