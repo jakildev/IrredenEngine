@@ -41,6 +41,7 @@ REBLESS_SET = ["creations/demos/fixture_demo/test/references/macos-debug/zoom4_o
                "creations/demos/fixture_demo/test/references/manifest.json",
                "docs/pr-screenshots/fixture/after.png"]
 DOCS_SET = ["docs/design/fixture-topic.md", "engine/fixture/README.md", "README.md"]
+OBJECTIVE = "docs/design/objectives/fixture-objective.md"
 
 
 def load_fixture():
@@ -153,8 +154,8 @@ class ProfileFixture(unittest.TestCase):
             for name in granted:
                 granted[name] += mc.grant(verdict, {name})[0]
         self.assertEqual(kinds, {"auto:rebless": EXPECTED_PROFILE["rebless"], "auto:docs": 2,
-                                 "auto:all": 90})
-        self.assertEqual(granted, {"rebless": 8, "docs": 2, "all": 100})
+                                 "auto:all": 89, "human": EXPECTED_PROFILE["objective"]})
+        self.assertEqual(granted, {"rebless": 8, "docs": 2, "all": 99})
 
 
 class ClassifyPaths(unittest.TestCase):
@@ -190,8 +191,8 @@ class ClassifyPaths(unittest.TestCase):
         self.assertIn("engine/render/src/trixel.cpp", v.reason)
 
     def test_docs_exclusions(self):
+        self.assertFalse(mc.is_docs_path(OBJECTIVE))
         for path in (".claude/commands/role-fixture.md", ".claude/skills/fixture/SKILL.md",
-                     "docs/design/objectives/fixture-objective.md",
                      "docs/agents/fixture-protocol.md", "docs/agents/skills/fixture.md",
                      "engine/fixture/CLAUDE.md", "CLAUDE.md",
                      "docs/design/diagram.png", "docs/design/notes.txt"):
@@ -214,6 +215,41 @@ class ClassifyPaths(unittest.TestCase):
                      "scripts/x/tests/fixture/test/references/a.png"):
             with self.subTest(path=path):
                 self.assertFalse(mc.is_rebless_path(path))
+
+
+class OwnerPaths(unittest.TestCase):
+    """A set that touches an objective file is the owner's under every class
+    list."""
+
+    def assert_owners(self, path, *sets):
+        verdict = mc.classify_paths(*sets)
+        self.assertEqual(verdict.kind, "human")
+        for enabled in ({"all"}, set(mc.KNOWN_CLASSES)):
+            self.assertEqual(mc.grant(verdict, enabled),
+                             (False, f"{path} is an objective file, which only the owner merges"))
+
+    def test_one_objective_file_holds_the_whole_set(self):
+        for paths in ([OBJECTIVE], ["engine/a.cpp", OBJECTIVE], REBLESS_SET + [OBJECTIVE],
+                      DOCS_SET + [OBJECTIVE]):
+            with self.subTest(paths=paths):
+                self.assert_owners(OBJECTIVE, paths)
+        for path in (f"{os.path.dirname(OBJECTIVE)}/README.md", "docs/design/objectives/a/b.png"):
+            with self.subTest(path=path):
+                self.assert_owners(path, ["engine/a.cpp", path])
+
+    def test_either_side_of_a_rename_holds_it(self):
+        self.assert_owners(OBJECTIVE, ["docs/design/fixture-topic.md"], [OBJECTIVE])
+        self.assert_owners(OBJECTIVE, [OBJECTIVE], ["docs/design/fixture-topic.md"])
+
+    def test_a_near_miss_and_another_rename_keep_their_class(self):
+        for paths, renamed_from, kind in (
+                (["docs/design/objectives-notes.md"], [], "auto:docs"),
+                (["docs/design/objectives.md"], [], "auto:docs"),
+                (["creations/x/docs/design/objectives/a.cpp"], [], "auto:all"),
+                (DOCS_SET, ["engine/a.cpp"], "auto:docs"),
+                (REBLESS_SET, ["docs/design/fixture-topic.md"], "auto:rebless")):
+            with self.subTest(paths=paths):
+                self.assertEqual(mc.classify_paths(paths, renamed_from).kind, kind)
 
 
 class Grant(unittest.TestCase):

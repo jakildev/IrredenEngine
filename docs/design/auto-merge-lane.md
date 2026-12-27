@@ -2,8 +2,8 @@
 
 **Status:** shipped dormant; each host's human enables classes and repos in
 `fleet-up.conf`. `rebless` and `docs` are the narrow classes; `all` is every
-path, the human's call that the fleet's approval is the merge decision for
-the lane accounts' own pull requests.
+path except objective files, the human's call that the fleet's approval is the
+merge decision for the lane accounts' own pull requests.
 
 The fleet's merge authority has exactly two holders: the human's click, and
 `scripts/fleet/fleet-automerge`, a deterministic script with a fixed
@@ -23,19 +23,20 @@ pin every arm.
 A PR's **complete** live changed-file set (`pulls/<N>/files`, paginated, and
 its count checked against `changedFiles`) classifies as the narrowest of
 `auto:rebless`, `auto:docs`, `auto:ratchet`, `auto:mixed`, `auto:all`; an
-empty set is `human` and never merges:
+empty set, or one that touches an [objective file](#objective-files), is
+`human` and never merges:
 
 | class | every path matches |
 |---|---|
 | `rebless` | `**/test/references/**` not nested inside another `test/` or `tests/` tree (a test fixture's own references), `docs/pr-screenshots/**` |
 | `docs` | `*.md`, excluding `.claude/**`, `docs/agents/**`, `docs/design/objectives/**` and every `CLAUDE.md` basename |
 | `ratchet` | registered shrink-only debt files from `scripts/ratchet_registry.py` |
-| `all` | any path: engine and creation code, tests, CI workflows, `scripts/fleet/**`, `.claude/**`, every instruction file |
+| `all` | any path except `docs/design/objectives/**`: engine and creation code, tests, CI workflows, `scripts/fleet/**`, `.claude/**`, every instruction file |
 
 A set drawing on multiple narrow classes is `auto:mixed` and needs each one
 enabled (or `all`); one path outside their union makes the set `auto:all`,
-which only `all` grants. Enabling `all` grants every non-empty set, and the
-ledger still records the narrowest class. A non-Markdown file under `docs/design/**` is
+which only `all` grants. Enabling `all` grants every non-empty set without an
+objective file, and the ledger still records the narrowest class. A non-Markdown file under `docs/design/**` is
 never `docs`. The `rebless` rule names no repo's layout, so it holds in every
 enabled repo; the `docs` exclusions are the engine's instruction tiers, so
 enabling `docs` in another repo first confirms that repo's tiers are covered.
@@ -45,6 +46,23 @@ lane's predicate, a reviewer's instructions or a CI workflow merges on the
 same approval as any other. The ledger flags those merges (`fleet-control`,
 `instructions`) and the digest calls them out; `human:hold` on a PR and the
 narrower classes are the ways to keep one for a human click.
+
+### Objective files
+
+The objectives are the owner's, so the lane never merges a pull request that
+touches a path under `docs/design/objectives/`, whatever classes are enabled
+(`owner_path_reason`). One such file, the directory's `README.md` included,
+holds the whole pull request: added, edited, deleted, or on either side of a
+rename. GitHub lists a rename once, at its new path, so the lane also reads
+`previous_filename`; the old path feeds this rule alone, never the class, the
+file count or the ledger. No conf class admits these files. The rule names no
+repository.
+
+`fleet-decisions` applies the same rule. Once the account, label, draft and
+base predicates admit a pull request, it reads the changed files, once per run,
+and lists one that touches an objective file with the merges ready for the
+owner, ahead of any red-master pause. A file list that is unreadable, or
+shorter than GitHub's count, never reads as the lane's.
 
 ## Gates (all live, all required, read immediately before the merge)
 
@@ -434,8 +452,8 @@ due the PR stays under auto-merging, and once the ledger holds its `owner`
 outcome it is ready for the owner with that reason in place of GitHub's text.
 This applies under a red master and a narrower enabled class, while a
 lane that is off, stopped or not serving the repo changes nothing. That
-reading names a PR as the lane's only under `all`, since the digest reads no
-paths; `fleet-merge-preview` is the lane's own partition. Whatever the lane's
+reading names a PR as the lane's only under `all`, since the digest does not
+compute path classes; `fleet-merge-preview` is the lane's own partition. Whatever the lane's
 state, a PR opened by another account or from a fork is listed under
 `## Outside pull requests` and counted as waiting: no fleet lane merges it.
 On GitHub, `is:pr is:merged label:fleet:auto-merged` is every merge the lane
@@ -458,7 +476,7 @@ dry-run (`fleet-merge-preview`), then sets `FLEET_AUTOMERGE_CLASSES`. A
 host widening one class at a time reads `fleet-health --since 7d` between
 steps: zero rollbacks, zero partial audits and no incomplete rollback scan.
 A host that sets `all` has made the review verdict the merge decision for
-every path at once; its checks afterwards are the digest's auto-merged
+every path except objective files at once; its checks afterwards are the digest's auto-merged
 section and the same `fleet-health` reading. The labels are
 `fleet:auto-merged` (permanent audit trail; refuses a second pass) and
 `human:hold`.

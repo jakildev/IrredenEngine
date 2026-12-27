@@ -24,7 +24,8 @@
 #
 # Enablement comes from the human-owned daemon configuration alone:
 # `FLEET_AUTOMERGE_CLASSES` in ~/.fleet/fleet-up.conf (default empty = lane
-# off; `all` admits any path), `FLEET_AUTOMERGE_REPOS` (the repo keys the lane
+# off; `all` admits any path except an objective file, under
+# docs/design/objectives/), `FLEET_AUTOMERGE_REPOS` (the repo keys the lane
 # may merge in; default `engine`), `FLEET_AUTOMERGE_AUTHORS` (the lane
 # accounts; default the repository's owner), `FLEET_AUTOMERGE_SMOKE_DEBT`
 # (`merge`, the default, or `wait`), `FLEET_AUTOMERGE_HOLD_SECS`
@@ -339,8 +340,12 @@ class Assessment:
 
 
 def pr_files(slug, number):
-    return gh_lines(["api", f"repos/{slug}/pulls/{number}/files", "--paginate",
-                     "--jq", ".[].filename"])
+    """`(files, renamed_from)`: each changed file's path, and the old path of
+    each renamed one."""
+    rows = [json.loads(line) for line in gh_lines(
+        ["api", f"repos/{slug}/pulls/{number}/files", "--paginate",
+         "--jq", ".[] | [.filename, .previous_filename] | tojson"])]
+    return [new for new, _ in rows], [old for _, old in rows if old]
 
 
 def is_pending_all_checks(item):
@@ -760,12 +765,12 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     head = view["headRefOid"]
     body = view.get("body") or ""
 
-    files = pr_files(slug, number)
+    files, renamed_from = pr_files(slug, number)
     if len(files) != int(view["changedFiles"]):
         return Assessment(number, title, "human",
                           f"changed-file count {view['changedFiles']} != listed {len(files)}",
                           False, head, body)
-    verdict = mc.classify_paths(files)
+    verdict = mc.classify_paths(files, renamed_from)
     kind = verdict.kind
 
     def refuse(reason):

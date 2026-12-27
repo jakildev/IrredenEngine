@@ -113,7 +113,16 @@ def parse(kind, argv):
 # --- pull requests ------------------------------------------------------------------
 
 def changed_files(pull, head):
-    return git("diff", "--name-only", f"{pull['base']}...{head}").splitlines()
+    """The pull request's changed-file rows. A rename is one row, at its new
+    path, with the old one in `previous_filename`."""
+    rows = []
+    for line in git("diff", "--name-status", "-M", f"{pull['base']}...{head}").splitlines():
+        status, *paths = line.split("\t")
+        row = {"filename": paths[-1]}
+        if status.startswith("R"):
+            row["previous_filename"] = paths[0]
+        rows.append(row)
+    return rows
 
 
 def rollup(state, head):
@@ -233,8 +242,7 @@ def get(state, route, query):
     if len(parts) == 3 and parts[1] in state["pulls"]:
         pull = state["pulls"][parts[1]]
         if parts[0] == "pulls" and parts[2] == "files":
-            return [{"filename": path}
-                    for path in changed_files(pull, f"refs/pull/{parts[1]}/head")]
+            return changed_files(pull, f"refs/pull/{parts[1]}/head")
         if parts[0] == "issues" and parts[2] == "events":
             return pull["events"]
         if parts[0] == "issues" and parts[2] == "comments":
@@ -285,6 +293,9 @@ JQ = {
     ".[].filename": lambda rows: [row["filename"] for row in rows],
     '.[] | select(.event == "base_ref_changed" or .label.name == "fleet:checks-red" '
     'or .label.name == "fleet:approved") | {event, created_at, label}': routing_events,
+    ".[] | [.filename, .previous_filename] | tojson":
+        lambda rows: [json.dumps([row["filename"], row.get("previous_filename")])
+                      for row in rows],
 }
 
 

@@ -5,8 +5,10 @@ of its inputs so the hermetic suite pins every arm:
 
 - `classify_paths` maps a PR's complete changed-file set to the narrowest path
   class that holds it (`auto:rebless`, `auto:docs`, `auto:mixed`, `auto:all`;
-  `human` for an empty set); `grant` says whether that class is enabled by the
-  human-owned configuration.
+  `human` for an empty set or one `owner_path_reason` holds); `grant` says
+  whether that class is enabled by the human-owned configuration.
+- `owner_path_reason` holds a set that touches an objective file for the owner,
+  under every class list. The lane and the digest both call it.
 - `author_block_reason` admits only a PR opened by a lane account from a
   branch of the repository itself. The repository is public: a pull request
   from anyone else, or from a fork, is never the lane's to merge.
@@ -49,7 +51,8 @@ SMOKE_DEBT_POLICIES = ("merge", "wait")
 
 _REFERENCES_RE = re.compile(r"(?:^|/)test/references/")
 _SCREENSHOTS_PREFIX = "docs/pr-screenshots/"
-_DOCS_EXCLUDED_PREFIXES = (".claude/", "docs/design/objectives/", "docs/agents/")
+OBJECTIVES_PREFIX = "docs/design/objectives/"
+_DOCS_EXCLUDED_PREFIXES = (".claude/", OBJECTIVES_PREFIX, "docs/agents/")
 _DOCS_EXCLUDED_BASENAME = "CLAUDE.md"
 _SMOKE_DEBT_RE = re.compile(r"fleet:needs-[a-z0-9]+-smoke")
 # A bare account, a `name[bot]` actor, or gh's `app/<slug>` spelling of an App.
@@ -58,7 +61,7 @@ _LOGIN_RE = re.compile(r"(?:app/)?[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?")
 # The trees a digest reader scans an auto-merge for: the fleet's own tooling,
 # checks and instructions, and any agent-instruction file.
 _CONTROL_PREFIXES = (".claude/", ".github/", "scripts/fleet/", "docs/agents/",
-                     "docs/design/objectives/")
+                     OBJECTIVES_PREFIX)
 _INSTRUCTION_BASENAMES = ("CLAUDE.md", "AGENTS.md")
 _TWO_SEGMENT_AREAS = ("engine", "creations", "docs", "scripts")
 MAX_AREAS = 4
@@ -244,13 +247,26 @@ class Verdict:
         return self.kind != "human"
 
 
-def classify_paths(paths):
+def owner_path_reason(touched):
+    """Why only the owner merges a change to these paths, or None. `touched`
+    holds both sides of a rename: moving an objective out of its directory
+    changes it as much as an edit does."""
+    path = next((p for p in touched if p.startswith(OBJECTIVES_PREFIX)), None)
+    return path and f"{path} is an objective file, which only the owner merges"
+
+
+def classify_paths(paths, renamed_from=()):
     """The narrowest path class that holds a complete changed-file set. `all`
     holds any path, so one path outside rebless, docs, and ratchet makes the set
-    `auto:all`; an empty set belongs to no class."""
+    `auto:all`; an empty set belongs to no class, and neither does one that
+    `owner_path_reason` holds. `renamed_from`, the old paths of its renames,
+    feeds that rule alone."""
     paths = list(paths)
     if not paths:
         return Verdict("human", "no changed files")
+    reason = owner_path_reason([*paths, *renamed_from])
+    if reason:
+        return Verdict("human", reason)
     used = set()
     for path in paths:
         if path in _ratchet_paths():
@@ -426,7 +442,7 @@ def profile_class(paths):
     paths = list(paths)
     if not paths:
         return "code"
-    if any(p.startswith("docs/design/objectives/") for p in paths):
+    if any(p.startswith(OBJECTIVES_PREFIX) for p in paths):
         return "objective"
     if any(p.startswith(".claude/") for p in paths):
         return "claude"

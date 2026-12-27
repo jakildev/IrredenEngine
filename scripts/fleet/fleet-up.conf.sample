@@ -604,8 +604,10 @@
 # malformed value enables nothing. Classes: `rebless` (reference re-blesses
 # and PR screenshots), `docs` (Markdown outside the instruction tiers),
 # `ratchet` (registered debt baselines only; also enables
-# fleet-ratchet-tighten), and `all` (every path, the fleet's own tooling, CI
-# and instructions included: the review verdict becomes the merge decision).
+# fleet-ratchet-tighten), and `all` (every path except objective files, the
+# fleet's own tooling, CI and instructions included: the review verdict
+# becomes the merge decision). No class admits a PR that touches a file under
+# docs/design/objectives/: the owner merges it, and fleet-decisions lists it.
 # Review the operator dry-run
 # (`fleet-automerge --dry-run`, or `fleet-merge-preview`) before the first
 # enablement, and grant the fleet's GitHub App "Contents: read & write"
