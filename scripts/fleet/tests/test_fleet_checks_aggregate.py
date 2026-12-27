@@ -19,6 +19,7 @@
 
 stdlib-only; no network, no live clone.
 """
+import base64
 import io
 import re
 import sys
@@ -229,6 +230,90 @@ class Verdict(unittest.TestCase):
         self.assertRegex(description, r"\+\d+ more$")
 
 
+class OwedAlwaysRun(unittest.TestCase):
+    FIRST = "2026-01-01T00:00:00Z"
+    COMMIT = "b" * 40
+    COMMITS = (
+        f"repos/{REPO}/commits?sha=master&until=2026-01-01T00%3A00%3A00Z&per_page=1"
+    )
+    LISTING = f"repos/{REPO}/contents/{agg.WORKFLOW_DIR}?ref={COMMIT}"
+    BLOB = f"repos/{REPO}/contents/.github/workflows/always.yml?ref={COMMIT}"
+
+    def pull_run(self, created=None):
+        return {
+            **wrun(10, "Filtered", suite=2),
+            "event": "pull_request",
+            "created_at": created or self.FIRST,
+        }
+
+    def api(self, historical_entries, text=None):
+        gets = {
+            self.COMMITS: [{"sha": self.COMMIT}],
+            self.LISTING: historical_entries,
+        }
+        if text is not None:
+            gets[self.BLOB] = {
+                "encoding": "base64",
+                "content": base64.b64encode(text.encode()).decode(),
+            }
+        return StubApi(gets)
+
+    def test_workflow_added_after_the_first_run_is_not_owed(self):
+        api = self.api([{
+            "type": "file",
+            "path": ".github/workflows/filtered.yml",
+        }])
+        owed = agg.owed_always_run_workflows(api.get, REPO, [self.pull_run()], ALWAYS)
+        self.assertEqual(owed, {})
+        self.assertEqual(agg.verdict([check(1, "filtered", suite=2)],
+                                     [self.pull_run()], owed)[0], "success")
+
+    def test_workflow_already_always_run_at_the_first_run_is_owed(self):
+        api = self.api([{"type": "file", "path": next(iter(ALWAYS))}], ALWAYS_YML)
+        owed = agg.owed_always_run_workflows(api.get, REPO, [self.pull_run()], ALWAYS)
+        self.assertEqual(owed, ALWAYS)
+        state, description = agg.verdict([], [self.pull_run()], owed)
+        self.assertEqual(state, "pending")
+        self.assertIn("not reported: Always", description)
+
+    def test_earliest_pull_request_run_survives_a_reopen(self):
+        api = self.api([{
+            "type": "file",
+            "path": ".github/workflows/filtered.yml",
+        }])
+        later = self.pull_run("2026-02-01T00:00:00Z")
+        owed = agg.owed_always_run_workflows(
+            api.get, REPO, [later, self.pull_run()], ALWAYS
+        )
+        self.assertEqual(owed, {})
+        self.assertEqual(api.requested[0], self.COMMITS)
+
+    def test_no_pull_request_run_fails_closed_without_history_reads(self):
+        api = StubApi({})
+        self.assertEqual(
+            agg.owed_always_run_workflows(
+                api.get, REPO, [wrun(1, "Filtered")], ALWAYS
+            ),
+            ALWAYS,
+        )
+        self.assertEqual(api.requested, [])
+
+    def test_path_filtered_at_first_run_is_not_owed(self):
+        api = self.api([{"type": "file", "path": next(iter(ALWAYS))}],
+                       "on:\n  pull_request:\n    paths: [docs/**]\n")
+        owed = agg.owed_always_run_workflows(api.get, REPO, [self.pull_run()], ALWAYS)
+        self.assertEqual(owed, {})
+
+    def test_unreadable_history_never_excuses_a_gate(self):
+        for endpoint, bad in [(self.COMMITS, []), (self.LISTING, []), (self.LISTING, [{}]),
+                              (self.BLOB, {"encoding": "base64", "content": "!!!!"})]:
+            with self.subTest(endpoint=endpoint, bad=bad):
+                api = self.api([{"type": "file", "path": next(iter(ALWAYS))}], ALWAYS_YML)
+                api.gets[endpoint] = bad
+                with self.assertRaises(agg.ApiError):
+                    agg.owed_always_run_workflows(api.get, REPO, [self.pull_run()], ALWAYS)
+
+
 class StubApi:
     """Answers only the requests it was given; anything else raises, so a
     request the test did not model can never pass silently."""
@@ -314,6 +399,36 @@ class Posting(MainCase):
         self.assertEqual(fields["context"], "all-checks")
         self.assertEqual(fields["target_url"], "https://example.invalid/run/1")
         self.assertIn("success", out)
+
+    def test_workflow_added_after_the_head_posts_success(self):
+        workflows = Path(self.root) / agg.WORKFLOW_DIR
+        (workflows / "new.yml").write_text("name: New\non: pull_request\n")
+        first = OwedAlwaysRun.FIRST
+        runs = [{**wrun(10, "Always"), "event": "pull_request", "created_at": first}]
+        gets = head(current=None, runs=runs)
+        gets[OwedAlwaysRun.COMMITS] = [{"sha": OwedAlwaysRun.COMMIT}]
+        gets[OwedAlwaysRun.LISTING] = [{
+            "type": "file",
+            "path": ".github/workflows/always.yml",
+        }]
+        api = StubApi(gets)
+        code, _, _ = self.run_main(api)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.states(api), ["success"])
+
+    def test_history_read_failure_posts_no_verdict(self):
+        runs = [{**wrun(10, "Filtered"), "event": "pull_request",
+                 "created_at": OwedAlwaysRun.FIRST}]
+        gets = head(runs=runs)
+        gets[OwedAlwaysRun.COMMITS] = [{"sha": OwedAlwaysRun.COMMIT}]
+        gets[OwedAlwaysRun.LISTING] = [{"type": "file", "path": next(iter(ALWAYS))}]
+        for endpoint in (OwedAlwaysRun.COMMITS, OwedAlwaysRun.BLOB):
+            with self.subTest(endpoint=endpoint):
+                api = StubApi(gets, fail_get=endpoint)
+                code, _, err = self.run_main(api)
+                self.assertEqual(code, 1)
+                self.assertIn("no verdict written", err)
+                self.assertEqual(api.posts, [])
 
     def test_no_write_when_unchanged(self):
         api = StubApi(head(current=("failure", "failed: linux-build"),
