@@ -5,8 +5,8 @@ How a `fleet:needs-plan` issue becomes a queue-ready task. Used by
 `role-opus-architect.md` (plans on request in a design conversation).
 
 **Who plans.** Planning runs at opus class or higher (`FLEET_ROLE_MODEL`);
-that is "The flow" below. A **mechanical** task the human or architect has
-tagged `fleet:sonnet` takes the
+that is "The flow" below. A **mechanical** task of sonnet class (a
+`fleet:sonnet` label, else `**Model:** sonnet` in the body) takes the
 [lightweight path](#lightweight-plan-for-mechanical-fleetsonnet-tasks): the
 sonnet lane light-plans and self-queues, skipping the opus+ planning pass
 and the plan review.
@@ -351,10 +351,10 @@ A task whose plan "is the issue itself" (a localized rename, a well-scoped
 doc or test change, a mechanical refactor with no design choice) skips the
 opus+ planning and plan-review passes.
 
-**Eligibility is a human/architect signal.** The issue carries
-`fleet:sonnet` on top of `fleet:needs-plan`; never self-tag to take this
-path. The dispatcher routes it to the sonnet lane
-(`fleet_task_class._plan_class`).
+**Eligibility is the issue's class** (`fleet_task_class._plan_class`): its
+`fleet:<class>` label, else the body's `**Model:**` field, is `sonnet`.
+Never set either one on a `fleet:needs-plan` issue to take this path. The
+dispatcher routes it to the sonnet lane.
 
 **[worker, sonnet class]**, for the issue the dispatch names:
 
@@ -364,10 +364,10 @@ path. The dispatcher routes it to the sonnet lane
 2. **Read the thread** (`fleet-issue view <N>`). If writing the plan needs a
    cross-system audit or a repro spike, the task is not mechanical — take
    the lint-fail branch below.
-3. **Post a thin `## Plan` comment**: `**Model:** sonnet`, a one-line Scope,
-   an Approach that is essentially "implement as described" plus the
-   concrete edit, Affected files, and Acceptance criteria naming their
-   validators.
+3. **Post a thin `## Plan` comment**: `**Model:** sonnet`, then `### Scope`
+   (one line), `### Decisions` ("implement as described" plus the concrete
+   edit), `### Affected files`, `### Acceptance criteria` (with validators).
+   Use headings: `fleet-plan-lint` does not read bold labels.
 4. **Run `fleet-plan-lint <N>`** (`--repo game` for game issues):
    - **exit 0** → remove `fleet:needs-plan` (do **not** add
      `fleet:plan-review`) and release; ingest queues it next tick. The impl
@@ -384,7 +384,7 @@ path. The dispatcher routes it to the sonnet lane
      fleet-claim planning-release <N> <your-agent-name>
      ```
 
-A `fleet:sonnet` task that turns out to need design judgment routes back to
+A sonnet-class task that turns out to need design judgment routes back to
 opus+ through the lint-fail branch or the implementing worker's
 `fleet:design-blocked`.
 

@@ -71,11 +71,19 @@ lines, prints a shot / label / kind / name / result / actual table with a
 binary exit. A binary that exits 0 with no `GUI-ASSERT` lines is
 mis-wired; the runner warns.
 
+A default shot table with no assertions fails that way: run `IRFontMaker` as
+`python3 scripts/gui-verify.py IRFontMaker -- --font-maker-test table`.
+
 ## Rotation picking participant
 
 | Target | Session | Coverage |
 |---|---|---|
 | `IRShapeDebug` | `--rotation-pick-test gui` | Eight shots at 20/0, 70/90, 160/180 and 250/270 degrees; three settled hover reads each. |
+
+These are settled hover reads: they do not exercise the presented pick query or
+its pick-depth pass. For those, run
+`python3 scripts/gui-verify.py IRShapeDebug -- --gui-test`, whose
+`presented_pick_*` shots request one, some of them at a yawed camera.
 
 Run `python3 scripts/gui-verify.py IRShapeDebug -- --rotation-pick-test gui`.
 Companion `fleet-run IRShapeDebug --rotation-pick-test sweep`, `tie`, and
