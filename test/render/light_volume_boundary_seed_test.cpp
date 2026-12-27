@@ -137,6 +137,36 @@ class LightVolumeBoundarySeedTest : public testing::Test {
 
 } // namespace
 
+TEST_F(LightVolumeBoundarySeedTest, DarkSpotLeavesOnlyTheLitSeedAndItsReach) {
+    const auto canvas = IREntity::createEntity();
+    const auto spot = makeSpotLight(vec3(0.0f), 32);
+    IREntity::getComponent<C_LightSource>(spot).intensity_ = 0.0f;
+    makeLight(vec3(1.0f, 0.0f, 0.0f), 8);
+
+    const GatherResult result = gather(canvas, nullptr);
+    EXPECT_EQ(result.eligible_, 1u);
+    EXPECT_EQ(result.maxRadius_, 8);
+    EXPECT_FALSE(result.hasSpot_);
+    ASSERT_EQ(result.count_, 1u);
+    EXPECT_EQ(seedCell(result.out_.front()), ivec3(1, 0, 0));
+    const auto domain = IRSystem::detail::lightOcclusionDomain(canvas, kGridOrigin);
+    EXPECT_EQ(domain.min_.x, -8);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, AllLightsOffLeaveNoEligibleSources) {
+    const auto canvas = IREntity::createEntity();
+    const auto light = makeLight(vec3(0.0f), 0);
+    const auto spot = makeSpotLight(vec3(1.0f), 32);
+    IREntity::getComponent<C_LightSource>(light).intensity_ = 0.0f;
+    IREntity::getComponent<C_LightSource>(spot).intensity_ = 0.0f;
+
+    const GatherResult result = gather(canvas, nullptr);
+    EXPECT_EQ(result.eligible_, 0u);
+    EXPECT_EQ(result.maxRadius_, 0);
+    EXPECT_EQ(result.count_, 0u);
+    EXPECT_TRUE(result.out_.empty());
+}
+
 // The OFF-path proof: when the clamped cell is free, passing an occlusion
 // view must produce exactly the same GPULightSource as passing none. Every
 // scene whose boundary seeds land in open space stays byte-identical.

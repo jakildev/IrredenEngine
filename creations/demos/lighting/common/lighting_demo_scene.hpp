@@ -411,7 +411,7 @@ inline constexpr vec3 kEmissiveLightPos{24.0f, 6.0f, -2.0f};
 inline void
 addLight(const char *rowName, const char *help, vec3 position, const C_LightSource &light) {
     const EntityId entity = IREntity::createEntity(C_LocalTransform{position}, light);
-    sceneState().lights_.push_back({rowName, help, entity, light.intensity_, light.radius_});
+    sceneState().lights_.push_back({rowName, help, entity, light.intensity_});
 }
 
 inline void createLights(const DemoConfig &config) {
@@ -424,7 +424,7 @@ inline void createLights(const DemoConfig &config) {
     if (config.addDirectional_) {
         addLight(
             "Directional light",
-            "Turns the sun to a new direction. Off leaves only ambient light.",
+            "Turns the sun to a new direction. Off removes direct sunlight.",
             vec3(0.0f),
             C_LightSource{
                 LightType::DIRECTIONAL,
