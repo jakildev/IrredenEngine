@@ -3,24 +3,29 @@
 
 A positive control runs one suite on two stages: the pre-fix ref and the
 working tree. `fleet-positive-control` builds the stages, runs the suite and
-reads each tally; this module answers the questions a tally cannot.
+reads each tally; this module answers the two questions a tally cannot.
 
-    scan        which paths does the ref run's output name that exist at the
-                ref but were left off its stage?
-    compare     which failing cases fail only at the ref?
-    unrepeated  which of the working tree's failing cases did a repeat of that
-                run not name again?
+    scan     which paths does the ref run's output name that exist at the ref
+             but were left off its stage?
+    compare  which failing cases fail only at the ref?
 
 Case identity
 -------------
 bash: the text after `FAIL:`, with repeated names counted. python: the test id,
 so every failing subtest of one method is one case and the count never exceeds
-`Ran N`. Stage roots and the names `mktemp` gave out are masked, because they
-differ between the two runs of an otherwise identical failure. Both are known
-exactly. No other text is masked for looking temporary: a path that merely
-resembles a temp path would lose its identity. A name that still varies is one
-that a repeat of the same run does not print again. A case that fails on both
-stages is not coverage even when the two failures differ in their reason.
+`Ran N`. A case that fails on both stages is not coverage even when the two
+failures differ in their reason.
+
+Two things in a bash name are masked, because they differ between the runs of an
+otherwise identical failure and are known exactly: the stage roots, and the
+characters `mktemp` generated. The rest of a `mktemp` name stays, with the call's
+place among those that used the same template, so that two temp files keep two
+names. No other text is masked for looking temporary.
+
+A bash name can still vary for a reason nothing here knows, so a failure only the
+working tree has may be one the ref has under another name. The two runs are then
+not comparable, and only a working tree whose every failure the ref shares gives
+a count of ref-only cases.
 
 A setUpClass or setUpModule that raises, and a module the loader could not
 import, are not cases: they hide the tests behind them. `Ran N` leaves out the
@@ -53,6 +58,9 @@ _UNITTEST_HEADER_RE = re.compile(r"^(?:FAIL|ERROR|UNEXPECTED SUCCESS): (\S+) \((
 _SETUPS = ("setUpClass", "setUpModule")
 _TEARDOWNS = ("tearDownClass", "tearDownModule")
 _FAILED_IMPORT = "unittest.loader._FailedTest"
+_LAST_X_RUN_RE = re.compile(r"(.*?)(X+)([^X]*)")
+_DEFAULT_PREFIX = "tmp."  # what `mktemp` without a template starts a name with
+_DEFAULT_TEMPLATE = _DEFAULT_PREFIX + "X" * 10
 
 
 class CompareError(Exception):
@@ -109,19 +117,64 @@ def unstaged_paths(text, roots, unstaged, stage, suite_dir):
     return hits
 
 
+def fixed_parts(made, args):
+    """The text before and after the characters that `mktemp <args>` generated in
+    `made`, or None when no argument accounts for the name."""
+    suffixes = {"", *args, *(arg.partition("=")[2] for arg in args)}
+    found = []
+    for template in (*(arg.rpartition("/")[2] for arg in args), _DEFAULT_TEMPLATE):
+        match = _LAST_X_RUN_RE.fullmatch(template)
+        if not match:
+            continue
+        head, generated, tail = match.groups()
+        rest = made[len(head) + len(generated) :]
+        if made.startswith(head) and rest.startswith(tail) and rest[len(tail) :] in suffixes:
+            found.append((head, rest))
+    # BSD's `-t <prefix>` appends the generated characters to its argument.
+    for prefix in (*args, _DEFAULT_PREFIX):
+        if prefix and made.startswith(prefix):
+            found.append((prefix, ""))
+    return max(found, key=lambda parts: len("".join(parts)), default=None)
+
+
+def made_labels(record):
+    """What stands for each name in a `mktemp` record, whose lines hold the last
+    component of a name and the arguments that made it, tab-separated."""
+    parts = {}
+    for line in record.splitlines():
+        made, *args = line.split("\t")
+        if made:
+            parts[made] = fixed_parts(made, args)
+    totals = Counter(parts.values())
+    seen = Counter()
+    labels = {}
+    for made, fixed in parts.items():
+        if fixed is None:
+            continue
+        seen[fixed] += 1
+        place = f" {seen[fixed]} of {totals[fixed]}" if totals[fixed] > 1 else ""
+        labels[made] = f"{fixed[0]}<tmp{place}>{fixed[1]}"
+    return labels
+
+
 class Volatile(NamedTuple):
     """The text known to differ between one run and another of the same suite."""
 
     stage_roots: list
-    made_names: list  # the last path component of each name `mktemp` gave out
+    made_labels: dict
 
 
 def mask(name, volatile):
     for root in volatile.stage_roots:
         name = name.replace(root, "<stage>")
-    for made in volatile.made_names:
-        name = re.sub(rf"(?<![A-Za-z0-9]){re.escape(made)}(?![A-Za-z0-9])", "<tmp>", name)
-    return name
+    if not volatile.made_labels:
+        return name
+    made = "|".join(map(re.escape, sorted(volatile.made_labels, key=len, reverse=True)))
+    return re.sub(
+        rf"(?<![A-Za-z0-9])(?:{made})(?![A-Za-z0-9])",
+        lambda match: volatile.made_labels[match.group()],
+        name,
+    )
 
 
 def bash_failures(text, volatile):
@@ -192,6 +245,7 @@ def compare(kind, old_text, new_text, old_volatile, new_volatile, old_tally, new
         old = Failures(bash_failures(old_text, old_volatile))
         new = Failures(bash_failures(new_text, new_volatile))
     only = old.cases - new.cases
+    tree_only = new.cases - old.cases
     only_count = sum(only.values())
     both = old.cases & new.cases
     if kind == "bash" and new_failed:
@@ -205,6 +259,16 @@ def compare(kind, old_text, new_text, old_volatile, new_volatile, old_tally, new
                     f"the tally counts {failed} failure(s) {where} but {named} "
                     "`FAIL: <name>` line(s) were printed"
                 )
+        if only and tree_only:
+            raise CompareError(
+                "each run has a failure the other lacks, and they may be one failure "
+                "under two names:\n"
+                + "\n".join(
+                    f"  only {where}: {name}"
+                    for where, cases in (("at the ref", only), ("on the working tree", tree_only))
+                    for name in sorted(cases.elements())
+                )
+            )
     elif kind == "bash":
         # Nothing to match against, so the tally is the authority and the
         # names are shown only when they account for it.
@@ -242,7 +306,6 @@ def compare(kind, old_text, new_text, old_volatile, new_volatile, old_tally, new
         "passed": passed,
         "only_names": sorted(only.elements()),
         "both_names": sorted(both.elements()),
-        "tree_names": sorted((new.cases - old.cases).elements()),
     }
 
 
@@ -267,14 +330,8 @@ def main(argv=None):
     for side in ("old", "new"):
         comp.add_argument(f"--{side}-output", required=True)
         comp.add_argument(f"--{side}-roots", required=True)
-        comp.add_argument(f"--{side}-made", required=True, help="names mktemp gave out")
+        comp.add_argument(f"--{side}-made", required=True, help="record of mktemp calls")
         comp.add_argument(f"--{side}-tally", required=True, type=_tally, metavar="T,F,S")
-
-    again = commands.add_parser("unrepeated", help="print each name a repeated run did not fail")
-    again.add_argument("--names", required=True, help="masked bash case names, one per line")
-    again.add_argument("--output", required=True)
-    again.add_argument("--roots", required=True)
-    again.add_argument("--made", required=True, help="names mktemp gave out")
     args = parser.parse_args(argv)
 
     if args.command == "scan":
@@ -288,20 +345,13 @@ def main(argv=None):
             print(path)
         return 0
 
-    if args.command == "unrepeated":
-        volatile = Volatile(read_masked(args.roots), read_masked(args.made))
-        repeated = bash_failures(read_output(args.output), volatile)
-        for name in (Counter(read_output(args.names).splitlines()) - repeated).elements():
-            print(name)
-        return 0
-
     try:
         result = compare(
             args.kind,
             read_output(args.old_output),
             read_output(args.new_output),
-            Volatile(read_masked(args.old_roots), read_masked(args.old_made)),
-            Volatile(read_masked(args.new_roots), read_masked(args.new_made)),
+            Volatile(read_masked(args.old_roots), made_labels(read_output(args.old_made))),
+            Volatile(read_masked(args.new_roots), made_labels(read_output(args.new_made))),
             args.old_tally,
             args.new_tally,
         )
@@ -310,7 +360,7 @@ def main(argv=None):
         return 2
     kinds = ("only", "both", "could_not_run", "tree_not_run", "skipped", "passed")
     print(*(result[kind] for kind in kinds))
-    for kind in ("only", "both", "tree"):
+    for kind in ("only", "both"):
         for name in result[f"{kind}_names"]:
             print(f"{kind} {name}")
     return 0

@@ -67,9 +67,9 @@
 #
 # A `mktemp` ahead of the real one on PATH records each name it gives out, so
 # that a failure naming one has one name in both runs. A bash suite can put other
-# text that varies into a case name (a pid, a name from another allocator). So
-# when a case fails only at <ref> and another only on the working tree, the
-# working-tree run is repeated: a name it does not print again cannot be matched.
+# text that varies into a case name (a pid, a name from another allocator), which
+# makes one failure look like two. So a control where each run has a failure the
+# other lacks is a setup failure, and its diagnostic lists both sets of names.
 #
 # Accepted bash tally forms
 # -------------------------
@@ -101,9 +101,8 @@
 #      does not test the fix
 #   2  usage error, bad ref, unsupported suite type, or a setup failure: no
 #      tally or zero cases on either stage, failures that cannot be matched by
-#      name or whose names change from run to run, a path the ref run needed
-#      left off a --minimal stage, or cases that could not run on either stage
-#      with none failing only on the old code
+#      name, a path the ref run needed left off a --minimal stage, or cases
+#      that could not run on either stage with none failing only on the old code
 
 set -euo pipefail
 
@@ -386,14 +385,16 @@ spellings_of() {
 write_roots() { spellings_of "$WORK/$1" "$WORK_AS_MADE/$1" > "$WORK/$1.roots"; }
 REAL_MKTEMP=$(command -v mktemp)
 
-# write_mktemp <file> <record> — a `mktemp` that appends the last component of
-# each name it gives out to <record>. It carries both paths itself and needs
-# nothing on PATH, since a suite can run it under an environment of its own.
+# write_mktemp <file> <record> — a `mktemp` that appends a line to <record> for
+# each name it gives out: the name's last component, then its own arguments,
+# tab-separated. It carries both paths itself and needs nothing on PATH, since a
+# suite can run it under an environment of its own.
 write_mktemp() {
     cat > "$1" <<SHIM
 #!/bin/sh
 made=\$($(printf '%q' "$REAL_MKTEMP") "\$@") || exit
-printf '%s\n' "\${made##*/}" >> $(printf '%q' "$2")
+args=\$(printf '\t%s' "\$@")
+printf '%s%s\n' "\${made##*/}" "\$args" >> $(printf '%q' "$2")
 printf '%s\n' "\$made"
 SHIM
     chmod +x "$1"
@@ -656,7 +657,8 @@ REPORT=$(python3 "$COMPARE" compare --kind "$KIND" \
     | tr -d '\r') || {
     echo "fleet-positive-control: the failing cases of the two runs cannot be matched by name." >&2
     echo "  Treat this as a setup failure, not a result: each failure has to belong to a" >&2
-    echo "  named case, and the suite should be green on the working tree first." >&2
+    echo "  named case, and the suite should be green on the working tree first. Keep text" >&2
+    echo "  that varies from run to run out of its case names." >&2
     exit 2
 }
 read -r ONLY BOTH UNRUN TREE_UNRUN SKIPPED PASSED <<< "$REPORT"
@@ -664,28 +666,6 @@ ALL_UNRUN=$((UNRUN + TREE_UNRUN))
 TOTAL=$((ONLY + BOTH + ALL_UNRUN + SKIPPED + PASSED))
 
 names_of() { sed -n "s/^$1 /        /p" <<< "$REPORT"; }
-
-# A failure with no match on the other side is a failure of its own, unless its
-# name is one that changes from run to run.
-sed -n 's/^tree //p' <<< "$REPORT" > "$WORK/tree.names"
-if [[ "$KIND" == bash && "$ONLY" -gt 0 && -s "$WORK/tree.names" ]]; then
-    echo ""
-    echo "--- repeat on $TREE_LABEL: it fails cases that $REF_LABEL does not ---"
-    run_suite "$NEW_STAGE" "$WORK/again.out" "repeated on $TREE_LABEL"
-    UNREPEATED=$(python3 "$COMPARE" unrepeated --names "$WORK/tree.names" \
-        --output "$WORK/again.out" --roots "$WORK/new.roots" --made "$WORK/again.made" | tr -d '\r')
-    if [[ -n "$UNREPEATED" ]]; then
-        echo "fleet-positive-control: a repeat of the working-tree run did not fail these cases again:" >&2
-        sed 's/^/        /' <<< "$UNREPEATED" >&2
-        echo "  These cases failed only at $REF_LABEL, and may be the same failures under" >&2
-        echo "  another name:" >&2
-        names_of only >&2
-        echo "  Treat this as a setup failure, not a result: make the suite green on the" >&2
-        echo "  working tree, or keep text that varies out of its case names." >&2
-        exit 2
-    fi
-    echo "  each of them failed again under the same name"
-fi
 
 echo ""
 echo "--- positive control result ---"

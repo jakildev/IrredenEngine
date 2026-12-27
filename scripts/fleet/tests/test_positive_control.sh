@@ -573,10 +573,8 @@ FIXTURE
 control "$NAMES_SUITE" HEAD
 assert_eq "$RC" "1" "names that differ only in a stage or temp path match"
 assert_contains "$OUT" "fails on the working tree too: 5" "... all five"
-assert_absent "$OUT" "--- repeat on" "failures that all match need no repeat"
 
-# The stage's own name, `old` or `new`, is what differs between the runs, and a
-# repeat on the same stage prints it again.
+# The stage's own name, `old` or `new`, is what differs between the runs.
 OUTSIDE_SUITE=$(new_suite test_zz_outside.sh <<FIXTURE
 $FIXTURE_HEAD
 T=\${TMPDIR:-/tmp}
@@ -586,10 +584,37 @@ summarize
 FIXTURE
 )
 control "$OUTSIDE_SUITE" HEAD
-assert_eq "$RC" "0" "names that differ in a path holding the temp root's text do not match"
-assert_contains "$OUT" "MEANINGFUL: 2 of 2 cases fail only at HEAD" "... both of them"
-assert_contains "$OUT" "        reads /mirror${TMPDIR:-/tmp}/own.old/out" "... and the result gives the full name"
-assert_contains "$OUT" "each of them failed again under the same name" "... after a repeat of the working-tree run"
+assert_eq "$RC" "2" "names that differ in a path holding the temp root's text do not match"
+for stage in "at the ref: old" "on the working tree: new"; do
+    own="own.${stage#*: }/out"
+    assert_contains "$OUT" "only ${stage%: *}: reads /mirror${TMPDIR:-/tmp}/$own" "... and the refusal gives the full name (${stage#*: })"
+    assert_contains "$OUT" "only ${stage%: *}: reads \"/srv/a\\\" b=${TMPDIR:-/tmp}/$own\"" "... the quoted one too (${stage#*: })"
+done
+
+# Two assertions, one failing on each tree, that differ only in the template or
+# the call that made the temp name.
+TEMPLATES_SUITE=$(new_suite test_zz_templates.sh <<FIXTURE
+$FIXTURE_HEAD
+DATA=\$(mktemp -d "\${TMPDIR:-/tmp}/fixture-data.XXXXXX")
+trap 'rm -rf "\$DATA"' EXIT
+ALPHA=\$(mktemp -u "\$DATA/alpha.XXXXXX")
+BETA=\$(mktemp -u "\$DATA/beta.XXXXXX")
+ONE=\$(mktemp -u)
+TWO=\$(mktemp -u)
+planted "writes \$ALPHA/out"
+planted "writes \$ONE/out"
+if [[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]]; then bad "writes \$BETA/out"; bad "writes \$TWO/out"
+else ok "writes \$BETA/out"; ok "writes \$TWO/out"; fi
+summarize
+FIXTURE
+)
+control "$TEMPLATES_SUITE" HEAD
+assert_eq "$RC" "2" "two assertions on two temp names are not one shared failure"
+assert_absent "$OUT" "VACUOUS" "... so there is no verdict"
+for only in "at the ref: writes .*/alpha\.<tmp>/out" "at the ref: writes .*/tmp\.<tmp 1 of 2>/out" \
+    "on the working tree: writes .*/beta\.<tmp>/out" "on the working tree: writes .*/tmp\.<tmp 2 of 2>/out"; do
+    assert_eq "$(grep -c "only $only" <<< "$OUT" || true)" "1" "the refusal lists: $only"
+done
 
 echo "--- a name that changes from run to run is refused, not counted ---"
 # None of these names comes from the `mktemp` on the suite's PATH.
@@ -607,20 +632,33 @@ FIXTURE
 control "$UNSTABLE_SUITE" HEAD
 assert_eq "$RC" "2" "a shared failure whose name varies is a setup failure"
 assert_absent "$OUT" "MEANINGFUL" "... and is never called coverage"
-UNREPEATED=$(sed -n '/did not fail these cases again/,/These cases failed only at/p' <<< "$OUT")
 for unstable in "writes " "asks for " "reads "; do
-    assert_contains "$UNREPEATED" "        $unstable" "the case '$unstable...' is named"
+    assert_contains "$OUT" "only at the ref: $unstable" "the case '$unstable...' is named for the ref"
+    assert_contains "$OUT" "only on the working tree: $unstable" "... and for the working tree"
 done
-assert_absent "$UNREPEATED" "fails the same way" "a case that matches is not"
+assert_absent "$OUT" "only at the ref: fails the same way" "a case that matches is not"
+
+# One assertion fails on both trees and its name varies at the ref alone.
+HALF_STABLE_SUITE=$(new_suite test_zz_half_stable.sh <<FIXTURE
+$FIXTURE_HEAD
+if [[ -f "\$SCRIPT_DIR/fleet-zz-tmp-fixed" ]]; then bad "write check (stable)"
+else bad "write check (\$\$)"; fi
+summarize
+FIXTURE
+)
+control "$HALF_STABLE_SUITE" HEAD
+assert_eq "$RC" "2" "a name that varies at the ref alone is a setup failure too"
+assert_absent "$OUT" "MEANINGFUL" "... and is never called coverage"
 
 # The comparator alone. In a name, STAGE is each run's stage root, NAME text
-# that differs between the runs, and MADE a name that mktemp gave out.
+# that differs between the runs, and MADE a name that `mktemp "made by.XXXXXX"`
+# gave out.
 COMPARE_DIR="$TMPROOT/compare"
 mkdir -p "$COMPARE_DIR"
 printf '/stage/old\n' > "$COMPARE_DIR/old.roots"
 printf '/stage/new\n' > "$COMPARE_DIR/new.roots"
-printf 'made by.x1Y2z3\n' > "$COMPARE_DIR/old.made"
-printf 'made by.p4Q5r6\n' > "$COMPARE_DIR/new.made"
+printf 'made by.x1Y2z3\t/srv/made by.XXXXXX\n' > "$COMPARE_DIR/old.made"
+printf 'made by.p4Q5r6\t/srv/made by.XXXXXX\n' > "$COMPARE_DIR/new.made"
 # compare_names <name>... — runs that each fail every one of the names.
 compare_names() {
     local name
@@ -647,7 +685,7 @@ MATCHING=(
 )
 compare_names "${MATCHING[@]}"
 for line in "${MATCHING[@]}"; do
-    line=${line//MADE/<tmp>}
+    line=${line//MADE/made by.<tmp>}
     assert_contains "$OUT" "both ${line//STAGE/<stage>}" "$line matches"
 done
 # None of these is a name mktemp gave out, whatever text it shares with one.
@@ -667,8 +705,29 @@ DISTINCT=(
 compare_names "${DISTINCT[@]}"
 for line in "${DISTINCT[@]}"; do
     kept=${line//NAME/ownaaa} kept=${kept//STAGE/<stage>}
-    assert_contains "$OUT" "only ${kept//MADE/made by.x1Y2z3}" "$line keeps its full path"
+    assert_contains "$OUT" "only at the ref: ${kept//MADE/made by.x1Y2z3}" "$line keeps its full path"
 done
+
+# label_of <name> [<mktemp argument>...] — what stands for the name in a case.
+label_of() {
+    python3 - "$SCRIPT_DIR" "$@" <<'PY' | tr -d '\r'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from fleet_control_compare import made_labels
+
+print(made_labels("\t".join(sys.argv[2:])).get(sys.argv[2], "(not masked)"))
+PY
+}
+assert_eq "$(label_of alpha.x1Y2z3 -d alpha.XXXXXX)" "alpha.<tmp>" "the template's fixed text stays"
+assert_eq "$(label_of alpha.x1Y2z3.log alpha.XXXXXX.log)" "alpha.<tmp>.log" "... after the generated characters too"
+assert_eq "$(label_of alpha.x1Y2z3.log --suffix=.log alpha.XXXXXX)" "alpha.<tmp>.log" "... and from --suffix=<text>"
+assert_eq "$(label_of alpha.x1Y2z3.log --suffix .log alpha.XXXXXX)" "alpha.<tmp>.log" "... and from --suffix <text>"
+assert_eq "$(label_of tmp.x1Y2z3a4B5 -d)" "tmp.<tmp>" "a name made without a template"
+assert_eq "$(label_of tmp.x1Y2z3a4B5 -p XXX)" "tmp.<tmp>" "... in a directory that reads like one"
+assert_eq "$(label_of alpha.x1Y2z3a4 -d -t alpha)" "alpha<tmp>" "BSD -t <prefix>"
+assert_eq "$(label_of alpha.XXXXXX.x1Y2z3a4 -t alpha.XXXXXX)" "alpha.XXXXXX<tmp>" "BSD -t <template>"
+assert_eq "$(label_of alpha.x1Y2z3 -talpha)" "(not masked)" "a name no argument accounts for"
 
 echo "--- the result separates the kinds ---"
 KINDS_SUITE=$(new_suite test_zz_kinds.py <<'FIXTURE'
