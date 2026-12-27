@@ -20,8 +20,9 @@
 #       dropped rather than blocking the lane; the next line launches
 #   T7: the per-target dispatch cap parks a target that keeps being launched
 #   T7b: the next tick after the park does not re-launch it
-#   T7c: at the cap, a target whose live labels already bar the merger is
-#       dropped without a park, and an unreadable one is kept without a park
+#   T7c: at the cap, a target whose live labels already bar the merger, or
+#       that a live claim holds, is dropped without a park, and an unreadable
+#       one is kept without a park
 #   T8: the tier-0 chain tightens ratchets, then runs fleet-automerge once per
 #       repo key before fleet-rebase, passing no class or environment override
 #   T9: a failing or absent fleet-automerge still hands the tick to
@@ -318,21 +319,27 @@ live_pr() { printf '%s\n' "$2" > "$LIVE_PR_DIR/$1"; }  # $1 = <repo name>-<N>, $
 charged() { cat "$FLEET_STATE_DIR/target-dispatch-counts/$1" 2>/dev/null || echo 0; }
 
 echo "T7c: at the cap, only a target the live labels still give the merger is parked"
-for doc in '{"state":"OPEN","labels":[{"name":"fleet:semantic-conflict"}]}' fail; do
+for doc in '{"state":"OPEN","labels":[{"name":"fleet:semantic-conflict"}]}' \
+        '{"state":"OPEN","labels":[{"name":"fleet:reviewing-linux-pool-8"}]}' fail; do
+    case "$doc" in
+        *semantic-conflict*) name=conflicted reason="live label [fleet:semantic-conflict] bars the merger" ;;
+        *reviewing*) name=held reason="live claim [fleet:reviewing-linux-pool-8] holds the target" ;;
+        *) name=unreadable reason="live target state unreadable" ;;
+    esac
     reset_state
     mkdir -p "$FLEET_STATE_DIR/target-dispatch-counts"
     echo 2 > "$FLEET_STATE_DIR/target-dispatch-counts/merge-engine-77"
     live_pr IrredenEngine-77 "$doc"
     printf 'merge:engine:77\n' > "$TRIGGER"
     out=$(tick)
-    assert_absent "$(cat "$STUB_LOG")" "--method POST" "live ${doc:0:14}: no label is added"
-    assert_absent "$out" "circuit breaker" "live ${doc:0:14}: no park is reported"
-    assert_absent "$out" "dispatching merger" "live ${doc:0:14}: nothing launches"
+    assert_absent "$(cat "$STUB_LOG")" "--method POST" "$name: no label is added"
+    assert_absent "$out" "circuit breaker" "$name: no park is reported"
+    assert_absent "$out" "dispatching merger" "$name: nothing launches"
+    assert_contains "$out" "$reason" "$name: the reason is named at the cap"
     if [[ "$doc" == fail ]]; then
         assert_eq "$(cat "$TRIGGER" 2>/dev/null)" "merge:engine:77" "an unreadable target keeps its line at the cap"
     else
-        assert_contains "$out" "live label [fleet:semantic-conflict] bars the merger" "the stale label is named at the cap"
-        [[ -e "$TRIGGER" ]] && bad "the stale line is spent at the cap" || ok "the stale line is spent at the cap"
+        [[ -e "$TRIGGER" ]] && bad "$name: the line is spent at the cap" || ok "$name: the line is spent at the cap"
     fi
 done
 rm -f "$LIVE_PR_DIR"/*

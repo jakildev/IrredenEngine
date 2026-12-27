@@ -674,7 +674,10 @@ case "${1:-} ${2:-}" in
 esac
 EOF
 chmod +x "$REAL_CLAIM_BIN/gh"
-live() { printf '%s' "${2:+$2$'\n'}" > "$LIVE_LABELS/$1"; }   # $1 = target, $2 = one label
+live() {  # $1 = target, $2... = its labels; one empty string = none
+    local target="$1"; shift
+    printf '%s' "${1:+$(printf '%s\n' "$@")$'\n'}" > "$LIVE_LABELS/$target"
+}
 live_tick() {  # $1 = role, $2 = ticks, $3 = first-pass review class
     : > "$LIVE_POSTS"
     tick "$1" "$2" PATH="$REAL_CLAIM_BIN:$PATH" FLEET_CLAIMS_DIR="$TMPROOT/live-claims" \
@@ -729,7 +732,33 @@ assert_contains "$out" "review:engine:81 under pool-1 refused (rc=4): live verdi
     "review at the cap: the stale one is refused on its live labels"
 assert_eq "$(cat "$LIVE_POSTS")" "83 fleet:needs-human" "review at the cap: only the owed one is parked"
 assert_eq "$(count_dispatches "$out")" "0" "review at the cap: nothing launches"
+for holder in fleet:reviewing-linux-pool-8 fleet:reviewing-mac-pool-1 fleet:resolving-linux-pool-8 fleet:claim-linux-pool-8; do
+    rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+    at_cap review-engine-83; live 83 fleet:changes-made "$holder"
+    write_slice sonnet-reviewer '{"candidate_prs":[{"number":83,"repo":"engine","labels":[]}]}'
+    out=$(live_tick sonnet-reviewer 1 sonnet)
+    assert_contains "$out" "review:engine:83 under pool-1 refused (rc=4): live claim [$holder] holds the target" \
+        "review at the cap: $holder is named"
+    assert_eq "$(cat "$LIVE_POSTS")" "" "review at the cap: a PR held by $holder is not parked"
+done
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+at_cap planreview-engine-85; live 85 fleet:plan-review fleet:reviewing-linux-pool-8
+write_slice opus-reviewer '{"flagged_prs":[],"plan_review":[{"number":85,"repo":"engine","labels":[]}]}'
+out=$(live_tick opus-reviewer 1 opus)
+assert_contains "$out" "planreview:engine:85 under pool-1 refused (rc=4): live claim [fleet:reviewing-linux-pool-8]" \
+    "plan review at the cap: the holder is named"
+assert_eq "$(cat "$LIVE_POSTS")" "" "plan review at the cap: a held plan is not parked"
 rm -rf "$FLEET_STATE_DIR/target-dispatch-counts" "$FLEET_STATE_DIR/dispatch"/*.json
+live 81 fleet:needs-fix "old human:re-review context"; live 84 "old fleet:plan-review context"
+write_slice sonnet-reviewer '{"candidate_prs":[{"number":81,"repo":"engine","labels":[]}]}'
+out=$(live_tick sonnet-reviewer 1 sonnet)
+assert_contains "$out" "live verdict label [fleet:needs-fix]" "a re-review name inside another label is no re-review"
+assert_eq "$(cat "$LIVE_POSTS")" "" "a re-review name inside another label: no label is written"
+write_slice opus-reviewer '{"flagged_prs":[],"plan_review":[{"number":84,"repo":"engine","labels":[]}]}'
+out=$(live_tick opus-reviewer 1 opus)
+assert_contains "$out" "required label [fleet:plan-review] is not live" "the plan-review name inside another label is not that label"
+assert_eq "$(cat "$LIVE_POSTS")" "" "the plan-review name inside another label: no label is written"
+rm -f "$FLEET_STATE_DIR/dispatch"/*.json
 
 echo "T25b5: worker refusal walks report, escalate, survive idle ticks, and clear on grant"
 STALE_REASON=$'clone stale\nroot behind\nrun fleet-up\n   git -C /tmp/x merge --ff-only origin/master   (or rerun fleet-up)'

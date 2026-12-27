@@ -1229,15 +1229,16 @@ _acquire_label_on() {
 # fetch_issue_info <issue-number>
 #   Prints tab-separated lines on stdout:
 #     state<TAB><OPEN|CLOSED>
-#     labels<TAB><space-joined-label-names>
+#     labels<TAB><space-joined-label-names>, whitespace inside a name as %20
 #     body<TAB><base64-encoded-body>
 #     complete<TAB>1
+#     document<TAB><JSON of the state and the exact label names>
 #   Body is base64-encoded so multi-line markdown survives a single
 #   `read` loop. Empty stdout means the fetch failed (issue not found,
 #   gh not on PATH, etc.) — the caller decides how to degrade. A parsed
 #   document missing a requested field still prints, with that field
-#   defaulted to empty; `complete` is emitted only when state, labels and
-#   body are all present and well-typed, so a caller that must not read an
+#   defaulted to empty; `complete` and `document` are emitted only when state,
+#   labels and body are all present and well-typed, so a caller that must not read an
 #   omitted field as "no labels" gates on it. gh's stderr is discarded
 #   unless the caller names a file in _FETCH_ISSUE_ERR.
 fetch_issue_info() {
@@ -1265,7 +1266,7 @@ state = d.get("state", "") or ""
 labels = [l.get("name", "") for l in d.get("labels", []) if isinstance(l, dict)]
 body = d.get("body", "") or ""
 print("state\t" + state)
-print("labels\t" + " ".join(labels))
+print("labels\t" + " ".join("%20".join(name.split()) for name in labels))
 print("body\t" + base64.b64encode(body.encode("utf-8")).decode("ascii"))
 raw_state, raw_labels = d.get("state"), d.get("labels")
 if (isinstance(raw_state, str) and raw_state
@@ -1274,6 +1275,8 @@ if (isinstance(raw_state, str) and raw_state
                 for l in raw_labels)
         and "body" in d and (d["body"] is None or isinstance(d["body"], str))):
     print("complete\t1")
+    print("document\t" + json.dumps(
+        {"state": raw_state, "labels": [{"name": l["name"]} for l in raw_labels]}))
 ' | tr -d '\r'
 }
 
@@ -2945,8 +2948,7 @@ _review_admission_gate() {
     [[ -n "$admit" ]] || return 0
     kind="${admit%%:*}" lane="${admit#*:}"
     if reason=$(python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "$kind" --lane "$lane" \
-            --state "$(_issue_info_field state "$info")" \
-            --labels "$(_issue_info_field labels "$info")" 2>&1); then
+            <<< "$(_issue_info_field document "$info")" 2>&1); then
         return 0
     fi
     reason="${reason//$'\r'/}"

@@ -3572,7 +3572,8 @@ TARGET_STALE_RC=4
 TARGET_UNREADABLE="live target state unreadable"
 
 # Re-judge the parsed review, plan-review or merge target on its live labels.
-# $1 = the lane launching it. Exit 0 = the work is still owed, TARGET_STALE_RC =
+# $1 = the lane launching it; $2 = 1 when the dispatch cap would park it, which a
+# live claim also refuses. Exit 0 = the work is still owed, TARGET_STALE_RC =
 # confirmed stale with the reason on stdout, anything else = not judged.
 target_admission() {
     local slug document reason noun=pr rc=0
@@ -3580,10 +3581,11 @@ target_admission() {
     slug=$(plan_repo_slug "$FLEET_TARGET_REPO")
     document=$(gh "$noun" view "$FLEET_TARGET_NUM" --repo "$slug" --json state,labels 2>/dev/null) \
         || return 1
-    local -a lane_args=()
-    [[ "$FLEET_TARGET_KIND" != review ]] || lane_args=(--lane "$1")
-    reason=$(python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "$FLEET_TARGET_KIND" \
-        ${lane_args[@]+"${lane_args[@]}"} --document <<< "$document" 2>/dev/null) || rc=$?
+    local -a rule_args=("$FLEET_TARGET_KIND")
+    [[ "$FLEET_TARGET_KIND" != review ]] || rule_args+=(--lane "$1")
+    (( ! $2 )) || rule_args+=(--parking)
+    reason=$(python3 "$FLEET_LIB_DIR/fleet_launch_admission.py" "${rule_args[@]}" \
+        <<< "$document" 2>/dev/null) || rc=$?
     printf '%s\n' "${reason//$'\r'/}"
     return "$rc"
 }
@@ -3605,8 +3607,8 @@ claim_target() {
     if (( TARGET_DISPATCH_CAP > 0 && n >= TARGET_DISPATCH_CAP )); then
         capped=1
     fi
-    # A stale target is refused before the cap can park it: its lane owes it
-    # nothing, so there is nothing to hand the human. The merger takes no claim,
+    # A stale target, or one another agent holds, is refused before the cap can
+    # park it: there is nothing to hand the human. The merger takes no claim,
     # so its targets are always judged here. A review claim judges its own live
     # labels, and only the cap acts before it.
     case "$FLEET_TARGET_KIND" in
@@ -3614,7 +3616,7 @@ claim_target() {
         review|planreview) [[ -z "$lane" ]] || judged=$capped ;;
     esac
     if (( judged )); then
-        CLAIM_TARGET_ERROR=$(target_admission "$lane") || rc=$?
+        CLAIM_TARGET_ERROR=$(target_admission "$lane" "$capped") || rc=$?
         if (( rc == TARGET_STALE_RC )); then
             [[ "$FLEET_TARGET_KIND" != merge ]] || merger_trigger_pop "$target"
             return "$rc"

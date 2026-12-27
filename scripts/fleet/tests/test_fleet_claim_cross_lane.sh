@@ -539,6 +539,17 @@ admit "$PLAN" "$T13_PR" fleet:plan-review fleet:needs-human
 assert_stale "live label [fleet:needs-human]" "plan review of a parked issue"
 admit "$PLAN" "$T13_PR" fleet:plan-review
 assert_admitted "plan review with its label live"
+for verdict in fleet:approved fleet:needs-fix fleet:has-nits; do
+    admit "$FIRST" "$T13_PR" "$verdict" "old human:re-review context"
+    assert_stale "live verdict label [$verdict] and no re-review label" \
+        "a re-review name inside another label, beside $verdict"
+done
+admit "$RECHECK" "$T13_PR" fleet:needs-fix "old fleet:needs-opus-recheck context"
+assert_stale "required label [fleet:needs-opus-recheck] is not live" "an escalation name inside another label"
+admit "$PLAN" "$T13_PR" "old fleet:plan-review context"
+assert_stale "required label [fleet:plan-review] is not live" "the plan-review name inside another label"
+admit "$FIRST" "$T13_PR" "old fleet:gated context" "old $REVIEW_LABEL context"
+assert_admitted "a skip label and the caller's own claim named inside other labels"
 admit nonsense:lane "$T13_PR"
 assert_stale "refused nonsense #$T13_PR" "a candidate with no rules"
 

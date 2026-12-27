@@ -8,20 +8,20 @@ judged the same way when it is elected and when it is launched:
   * `fleet-claim review-claim` runs the `review` / `planreview` arm on the live
     labels it has already read, before it adds a label.
   * `fleet-dispatcher` runs the `merge` arm on the live pull request, since the
-    merger lane takes no claim, and every arm before its dispatch cap parks a
-    target for the human.
+    merger lane takes no claim, and every arm with `--parking` before its
+    dispatch cap parks a target for the human.
 
-CLI: prints the reason and exits `STALE_EXIT` for a target that is confirmed
-stale. Exit 0 is the only "launch"; any other status (an incomplete document, a
-crash) means the target could not be judged, and is never evidence of
-staleness.
+CLI: reads `gh pr|issue view --json state,labels` from stdin. Prints the reason
+and exits `STALE_EXIT` for a target that is confirmed stale. Exit 0 is the only
+"launch"; any other status (an incomplete document, a crash) means the target
+could not be judged, and is never evidence of staleness.
 """
 
 import argparse
 import json
 import sys
 
-from fleet_gate_reader import REBASE_SKIP_LABEL_RE
+from fleet_gate_reader import CLAIM_PREFIXES, REBASE_SKIP_LABEL_RE
 
 STALE_EXIT = 4
 UNREADABLE_EXIT = 5
@@ -204,10 +204,24 @@ def merge_refusal(labels):
     return None
 
 
-def refusal(kind, state, labels, lane=None):
-    """Why a `kind` target is stale, or None when it may launch."""
+def park_refusal(labels):
+    """The live claim that makes a target its holder's work, so not one to park
+    for the human, or None. A launch does not ask this: the claim itself settles
+    ownership there, and can take over from a dead holder."""
+    for label in sorted(labels):
+        if label.startswith(CLAIM_PREFIXES):
+            return f"live claim [{label}] holds the target"
+    return None
+
+
+def refusal(kind, state, labels, lane=None, parking=False):
+    """Why a `kind` target is stale, or None when it may launch, or be parked
+    when `parking`."""
     if state != "OPEN":
         return f"live state is {state}"
+    held = park_refusal(labels) if parking else None
+    if held:
+        return held
     if kind == "review":
         return review_refusal(labels, lane)
     if kind == "planreview":
@@ -237,24 +251,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("kind", choices=("review", "planreview", "merge"))
     parser.add_argument("--lane", choices=(SONNET_LANE, OPUS_LANE))
-    parser.add_argument("--state")
-    parser.add_argument("--labels", help="space-separated live label names")
-    parser.add_argument("--document", action="store_true",
-                        help="read the state and labels as JSON from stdin")
+    parser.add_argument("--parking", action="store_true",
+                        help="also refuse a target that a live claim holds")
     args = parser.parse_args(argv)
     if args.kind == "review" and not args.lane:
         parser.error("review requires --lane")
-    if args.document:
-        try:
-            state, labels = read_document(sys.stdin.read())
-        except ValueError as exc:
-            print(f"live labels unreadable: {exc}")
-            return UNREADABLE_EXIT
-    elif not args.state or args.labels is None:
-        parser.error("pass --document, or --state and --labels")
-    else:
-        state, labels = args.state, set(args.labels.split())
-    reason = refusal(args.kind, state, labels, args.lane)
+    try:
+        state, labels = read_document(sys.stdin.read())
+    except ValueError as exc:
+        print(f"live labels unreadable: {exc}")
+        return UNREADABLE_EXIT
+    reason = refusal(args.kind, state, labels, args.lane, args.parking)
     if reason:
         print(reason)
         return STALE_EXIT
