@@ -396,30 +396,43 @@ cat > "$STANDIN_BIN/ir-acquire" <<'EOF'
 # Stand-in lock tool. The lease is one file, and the session parker takes no
 # TERM: it ends when the lease is gone, or with STUB_PARKER_KEEPS set only when
 # it is killed outright. STUB_PARKER_ENDS makes it end at once, and
-# STUB_PARKER_TAKES_TERM lets the first signal end it.
+# STUB_PARKER_TAKES_TERM lets the first signal end it. A call it does not
+# model is written down: the wrapper goes on without a lease when this tool
+# fails, and the run would then test nothing.
 lease="$IR_LOCK_ROOT/lease"
+lease_id=standin-lease
+refuse() { printf '%s\n' "$*" >> "$IR_LOCK_ROOT/unmodeled"; exit 2; }
 case "${1:-}" in
     --quiet-lease)
         case "${3:-}" in
             create)
-                [[ $# -eq 4 && "$4" =~ ^[0-9]+$ ]] || exit 2
+                [[ "${4:-}" =~ ^[0-9]+$ ]] || refuse "$@"
+                case "$#:${5:-}" in
+                    4:) ;;
+                    5:--print-id) echo "$lease_id" ;;
+                    *) refuse "$@" ;;
+                esac
                 echo "$4" > "$lease"
                 ;;
             drop)
-                [[ $# -eq 3 ]] || exit 2
+                [[ $# -eq 3 ]] || refuse "$@"
                 rm -f "$lease"
                 ;;
-            *) exit 2 ;;
+            *) refuse "$@" ;;
         esac
         ;;
+    --quiet-launch)
+        [[ $# -eq 3 && "$3" == "$lease_id" ]] || refuse "$@"
+        echo "$3" > "$IR_LOCK_ROOT/launched"
+        ;;
     --quiet-session)
-        [[ $# -eq 3 && "$3" =~ ^[0-9]+$ ]] || exit 2
+        [[ $# -eq 3 && "$3" =~ ^[0-9]+$ ]] || refuse "$@"
         [[ -n "${STUB_PARKER_TAKES_TERM:-}" ]] || trap '' TERM
         echo "$$" > "$IR_LOCK_ROOT/session.pid"
         [[ -z "${STUB_PARKER_ENDS:-}" ]] || exit 0
         while [[ -f "$lease" || -n "${STUB_PARKER_KEEPS:-}" ]]; do sleep 0.05; done
         ;;
-    *) exit 2 ;;
+    *) refuse "$@" ;;
 esac
 EOF
 cat > "$STANDIN_BIN/fleet-quiet-wait" <<'EOF'
@@ -482,6 +495,10 @@ run_standin() {
         sleep 0.1
         STANDIN_GROUP_LEFT=$(standin_group_running "$group")
     done
+    assert_eq "$(cat "$STANDIN_LOCKS/unmodeled" 2>/dev/null)" "" \
+        "the wrapper makes no call the stand-in lock tool does not model"
+    assert_eq "$(cat "$STANDIN_LOCKS/launched" 2>/dev/null)" "standin-lease" \
+        "the wrapper stamps its launch with the lease id the stand-in gave it"
     return "$rc"
 }
 # standin_group_running <group> — how many processes of the group still run, or
