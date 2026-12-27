@@ -37,10 +37,12 @@
 # to fight over.
 #   - PR carries fleet:approved and none of the skip labels below.
 #   - Stacked PRs (base != master): native-stack children stay on their current
-#     base. The narrow exception is an unlinked child whose parent merged in
-#     the claim→open window or through the auto-merge lane; tier-0 replays its
-#     own commits onto master, retargets, then pushes. A stacked PR whose base
-#     branch is gone goes to the LLM.
+#     base and replay only the commits they did not inherit, the constituents of
+#     a squash-merged ancestor included. A history where the inherited part
+#     cannot be proven goes to the LLM. The narrow exception is an unlinked
+#     child whose parent merged in the claim→open window or through the
+#     auto-merge lane; tier-0 replays its own commits onto master, retargets,
+#     then pushes. A stacked PR whose base branch is gone goes to the LLM.
 #   - Conflicting PRs on master: attempt the rebase anyway — it's free;
 #     an actual conflict aborts cleanly and goes to the LLM pass. The one
 #     conflict tier-0 resolves itself is a modify/delete on a retired path
@@ -761,9 +763,57 @@ park_orphaned_base() {
     return 2
 }
 
+# Stable patch ID of the net change from one commit to another. An empty change
+# has none and fails.
+net_patch_id() {
+    local wt="$1" from="$2" to="$3" id
+    id=$(git -C "$wt" diff-tree -r -p --no-renames --no-ext-diff --no-textconv \
+        "$from" "$to" 2>/dev/null | git patch-id --stable | cut -d' ' -f1) || return 1
+    [[ -n "$id" ]] || return 1
+    printf '%s\n' "$id"
+}
+
+# True when one parent-side commit makes the same net change as the child-side
+# commits first..last, which is what a squash merge of those commits leaves.
+run_was_squashed_into_parent() {
+    local wt="$1" parent="$2" head="$3" first="$4" last="$5"
+    local run_id run_path candidates commit
+
+    run_id=$(net_patch_id "$wt" "${first}^" "$last") || return 1
+    run_path=$(git -C "$wt" -c core.quotePath=false diff-tree -r --no-renames \
+        --name-only "${first}^" "$last" 2>/dev/null) || return 1
+    run_path=${run_path%%$'\n'*}
+    candidates=$(git -C "$wt" rev-list --no-merges --left-only \
+        "$parent...$head" -- ":(top,literal)$run_path" 2>/dev/null) || return 1
+    while IFS= read -r commit; do
+        [[ -n "$commit" ]] || continue
+        [[ "$(net_patch_id "$wt" "${commit}^" "$commit")" == "$run_id" ]] && return 0
+    done <<< "$candidates"
+    return 1
+}
+
+# True when merging `boundary` into the parent leaves the parent's tree as it is.
+# The exit status is read first: a conflicted merge also prints a tree.
+parent_tree_absorbs() {
+    local wt="$1" parent="$2" boundary="$3" merged parent_tree
+    merged=$(git -C "$wt" merge-tree --write-tree "$parent" "$boundary" 2>/dev/null) || return 1
+    parent_tree=$(git -C "$wt" rev-parse "${parent}^{tree}" 2>/dev/null) || return 1
+    [[ "$merged" == "$parent_tree" ]]
+}
+
+# Set NET_CHILD_BOUNDARY to the last commit the child inherited and
+# NET_CHILD_FILES to the net file set of the commits after it.
+# Returns 2 when the child has no commit of its own, 1 when no boundary is safe.
+#
+# An unmatched commit below a matched one is either a constituent of a squash
+# the parent sits on, or the child's own change, which a replay from the
+# boundary would drop. Two proofs together tell them apart. The parent-tree
+# proof alone accepts a child commit that reverts a squashed edit; the patch-ID
+# proof alone accepts a child edit that only changes whitespace.
 derive_net_child_patch() {
     local wt="$1" parent="$2" head="$3"
-    local marked line marker commit first_child="" child_started=0
+    local marked line marker commit merge_commits runs="" first last
+    local first_child="" last_unmatched="" last_match=""
 
     marked=$(git -C "$wt" rev-list --reverse --topo-order --right-only \
         --cherry-mark "$parent...$head" 2>/dev/null) || return 1
@@ -773,17 +823,31 @@ derive_net_child_patch() {
         commit=${line:1}
         case "$marker" in
             '=')
-                (( child_started == 0 )) || return 1
+                if [[ -n "$first_child" ]]; then
+                    runs+="$first_child $last_unmatched"$'\n'
+                    first_child=""
+                fi
+                last_match="$commit"
                 ;;
             '+')
-                if (( child_started == 0 )); then
-                    first_child="$commit"
-                    child_started=1
-                fi
+                [[ -n "$first_child" ]] || first_child="$commit"
+                last_unmatched="$commit"
                 ;;
             *) return 1 ;;
         esac
     done <<< "$marked"
+
+    if [[ -n "$runs" ]]; then
+        # Only a linear history makes a run of the list a range of commits.
+        merge_commits=$(git -C "$wt" rev-list --merges --max-count=1 \
+            "$parent..$head" 2>/dev/null) || return 1
+        [[ -z "$merge_commits" ]] || return 1
+        parent_tree_absorbs "$wt" "$parent" "$last_match" || return 1
+        while read -r first last; do
+            [[ -n "$first" ]] || continue
+            run_was_squashed_into_parent "$wt" "$parent" "$head" "$first" "$last" || return 1
+        done <<< "$runs"
+    fi
     [[ -n "$first_child" ]] || return 2
 
     NET_CHILD_BOUNDARY=$(git -C "$wt" rev-parse "${first_child}^" 2>/dev/null) || return 1
@@ -1169,11 +1233,19 @@ attempt_pr() {
     # compiled inputs but cannot protect documentation-only content. The
     # merge-range precondition excludes the second.
     local pre_files post_files dropped=""
+    local onto="origin/$target"
+    local -a rebase_args=("$onto")
     if [[ "$target" == "master" ]]; then
         pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
     else
+        # The boundary is proven against one parent commit, so the replay names
+        # that commit: another worktree's fetch can move the tracking ref.
         local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
-        derive_net_child_patch "$wt" "origin/$target" "$head_sha" || derive_rc=$?
+        onto=$(git -C "$wt" rev-parse "origin/$target" 2>/dev/null) || {
+            log "$repo_key#$pr: cannot resolve fetched base SHA; leaving for LLM"
+            return 1
+        }
+        derive_net_child_patch "$wt" "$onto" "$head_sha" || derive_rc=$?
         if (( derive_rc == 2 )); then
             log "$repo_key#$pr: every child commit is already present; nothing left to push — close or re-scope the PR"
             return 2
@@ -1183,9 +1255,10 @@ attempt_pr() {
             return 1
         fi
         pre_files="$NET_CHILD_FILES"
+        rebase_args=(--onto "$onto" "$NET_CHILD_BOUNDARY")
     fi
 
-    if ! git -C "$wt" rebase "origin/$target" >/dev/null 2>&1; then
+    if ! git -C "$wt" rebase "${rebase_args[@]}" >/dev/null 2>&1; then
         if ! dropped=$(take_retired_path_deletions "$wt" "$target"); then
             git -C "$wt" rebase --abort >/dev/null 2>&1 || true
             log "$repo_key#$pr: rebase onto origin/$target conflicts; leaving for LLM"
@@ -1203,7 +1276,7 @@ attempt_pr() {
     fi
 
     # The dropped paths are expected to leave the changed-file set.
-    post_files=$(git -C "$wt" diff --name-only "origin/$target..HEAD" | sort)
+    post_files=$(git -C "$wt" diff --name-only "$onto..HEAD" | sort)
     if [[ "$(comm -23 <(printf '%s\n' "$pre_files") <(printf '%s\n' "$dropped" | sort))" != "$post_files" ]]; then
         log "$repo_key#$pr: changed-file set drifted across rebase; leaving for LLM"
         return 1
