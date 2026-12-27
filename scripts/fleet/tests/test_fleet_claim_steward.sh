@@ -9,7 +9,7 @@
 # pin the steward-specific wiring: the prefix, the issue-target wording, the
 # sole-holder win/yield through the wrappers, and the TTL sweep (separate
 # third pass over open fleet:epic issues; the PR pass never sees these
-# labels).
+# labels), where another host's label waits out the cross-host backstop.
 
 set -euo pipefail
 
@@ -315,15 +315,30 @@ rm -f "$STAMP"
 sweep >/dev/null
 assert_eq "$(swept)" 1 "a label with no stamp ages out as before"
 
-echo "T10: another host's stewarding label is judged by age alone"
+echo "T10: another host's stewarding label waits out the cross-host backstop"
+ago() {
+    python3 -c "
+import datetime
+print(datetime.datetime.fromtimestamp($NOW_EPOCH - $1,
+      datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))"
+}
+PAST_TTL_AT=$(ago 3660)
+PAST_BACKSTOP_AT=$(ago 46800)
+swept_other() { grep -c -- "issue edit 71 .*--remove-label $OTHER" "$REMOVE_LOG" || true; }
+unset FLEET_CLAIM_CROSSHOST_STALE_SECS
 printf '%s\n' '{"umbrella":71,"repo":"engine","agent":"epic-steward","dispatch_id":"D1"}' \
     > "$FLEET_CLAIMS_DIR/_steward-engine-71-epic-steward.json"
-FRESH_AT="$STALE_AT" sweep >/dev/null
-if grep -q -- "issue edit 71 .*--remove-label $OTHER" "$REMOVE_LOG"; then
-    ok "a same-named local steward does not keep another host's label"
-else
-    bad "cross-host label kept (log: $(cat "$REMOVE_LOG"))"
-fi
+STALE_AT="$PAST_TTL_AT" FRESH_AT="$PAST_TTL_AT" sweep >/dev/null
+assert_eq "$(swept_other)" 0 "another host's 61-minute-old label is kept"
+assert_eq "$(swept)" 1 "this host's 61-minute-old label with no live dispatch is swept"
+FRESH_AT="$PAST_BACKSTOP_AT" sweep >/dev/null
+assert_eq "$(swept_other)" 1 \
+    "another host's 13-hour-old label is swept, despite a same-named local stamp"
+
+echo "T11: --own-host sweeps this host's dead steward label and no other host's"
+STALE_AT="$PAST_TTL_AT" FRESH_AT="$PAST_BACKSTOP_AT" CLEANUP_OWN_HOST=1 sweep >/dev/null
+assert_eq "$(swept)" 1 "--own-host sweeps this host's 61-minute-old dead label"
+assert_eq "$(swept_other)" 0 "--own-host leaves another host's 13-hour-old label"
 
 echo
 echo "================================"

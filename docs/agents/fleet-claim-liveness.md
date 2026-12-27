@@ -33,14 +33,15 @@ stretch of evidence work with no build step leans on the dispatch record.
 |---|---|---|
 | `FLEET_CLAIM_STALE_SECS` | 1800 | PR-label TTL (review/amend/resolve), `reconcile` R1, and the heartbeat window those sweeps accept |
 | `FLEET_CLAIM_STALE_SECS_ISSUES` | 7200 | issue-claim TTL and its heartbeat window |
-| `FLEET_CLAIM_CROSSHOST_STALE_SECS` | 43200 | backstop for another host's PR, planning or issue claim |
+| `FLEET_CLAIM_CROSSHOST_STALE_SECS` | 43200 | backstop for another host's PR, planning, steward or issue claim |
 | `FLEET_CLAIM_SWEPT_COOLDOWN_SECS` | 1800 | dispatcher deferral after an age-only sweep |
 
 The authoritative poller runs the full `cleanup --gh`; every follower runs
 `cleanup --gh --own-host` on the same cadence, over labels naming its own
-host, including planning. Another host’s PR, planning and issue claims can
-remain for 12 h after a crash. Recover on that host with `fleet-up` or remove
-a confirmed dead label manually. Local heartbeat, label, lock and abandon-pin
+host, including planning and steward claims. Another host’s PR, planning,
+steward and issue claims can remain for 12 h after a crash. Recover on that
+host with `fleet-up` (a steward label ages out on the host's own sweep instead)
+or remove a confirmed dead label manually. Local heartbeat, label, lock and abandon-pin
 ages exclude measured sleep on this boot. Missing boot data means wall time.
 Remote hosts cannot measure the owner's sleep and use wall time.
 

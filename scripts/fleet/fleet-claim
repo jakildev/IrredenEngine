@@ -1096,7 +1096,8 @@ _awake_age() {
     fi
 }
 
-# No local evidence can vouch for a remote owner.
+# The age limit for another host's claim label (amending, issue, reviewing,
+# resolving, planning, stewarding): no local evidence can vouch for its owner.
 _crosshost_backstop_secs() {
     echo "${FLEET_CLAIM_CROSSHOST_STALE_SECS:-43200}"
 }
@@ -4206,8 +4207,8 @@ open_issue_claim_labels() {
 # cmd_cleanup_gh <repo> [<repo> ...]
 #   Five-pass GitHub label sweep — see help text for the full contract.
 #   With CLEANUP_OWN_HOST=1 (`cleanup --gh --own-host`, the follower form the
-#   scout spawns) it runs passes 1, 2 and 4 over labels naming this host only and
-#   skips passes 3 and 5, which stay with the authoritative poller's full run.
+#   scout spawns) it runs passes 1–4 over labels naming this host only and
+#   skips pass 5, which stays with the authoritative poller's full run.
 CLEANUP_OWN_HOST=0
 cmd_cleanup_gh() {
     if ! command -v gh >/dev/null 2>&1; then
@@ -4432,7 +4433,6 @@ for issue in issues:
     # claims live on issues.
     local steward_stale_secs="${FLEET_CLAIM_STALE_SECS_STEWARD:-3600}"
     for repo in "${repos[@]}"; do
-        (( CLEANUP_OWN_HOST )) && break
         local steward_plan
         steward_plan=$(gh issue list --repo "$repo" --state open \
             --label "fleet:epic" \
@@ -4456,15 +4456,24 @@ for issue in issues:
         while IFS=$'\t' read -r issue_num label_name; do
             [[ -z "$issue_num" || -z "$label_name" ]] && continue
 
+            local steward_host
+            steward_host=$(_label_host "$label_name")
+            if (( CLEANUP_OWN_HOST )) && [[ "$steward_host" != "$this_host" ]]; then
+                continue
+            fi
+
             local added_epoch
             added_epoch=$(label_added_epoch "$repo" "$issue_num" "$label_name")
             [[ "$added_epoch" -eq 0 ]] && continue
 
             local age=$(( now - added_epoch ))
-            if [[ "$(_label_host "$label_name")" == "$this_host" ]]; then
+            local steward_ttl="$steward_stale_secs"
+            if [[ "$steward_host" == "$this_host" ]]; then
                 age=$(_awake_age "$added_epoch" "$now")
+            else
+                steward_ttl=$(_crosshost_backstop_secs)
             fi
-            [[ $age -lt $steward_stale_secs ]] && continue
+            [[ $age -lt $steward_ttl ]] && continue
             if _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" \
                     "$issue_num" "$steward_stale_secs"; then
                 echo "cleanup --gh: skipping '$label_name' on $repo issue#$issue_num — same-host owning dispatch still live (owner live: ${_OWNER_LIVE_ARM:-?})"
@@ -8051,7 +8060,8 @@ commands:
                                     default 3600s), unless the steward
                                     or design-answerer dispatch that
                                     stamped the claim still holds its
-                                    pane,
+                                    pane; another host's label waits
+                                    out the 43200s backstop,
                                 (4) stale fleet:planning-* labels off
                                     open fleet:needs-plan issues (age >
                                     FLEET_CLAIM_STALE_SECS_PLANNING,
@@ -8070,8 +8080,8 @@ commands:
                                 issues are preserved as a historical
                                 "who worked on this" record.
                                 --own-host (the scout's follower form)
-                                runs (1), (2), (4) for this host
-                                and skips (3) and (5).
+                                runs (1)-(4) for this host
+                                and skips (5).
   review-claim <pr> <agent>     atomically claim a PR for review/smoke
                                 work via a
                                 fleet:reviewing-<host>-<agent> label. With
