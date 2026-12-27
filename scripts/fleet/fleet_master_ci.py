@@ -13,8 +13,10 @@ from pathlib import Path
 
 import fleet_github
 import fleet_lane_lock
+import fleet_master_reading
 import fleet_public_text
 import fleet_trust
+from fleet_merge_class import SUITE_WORKFLOW
 
 ENGINE_REPO = "jakildev/IrredenEngine"
 TRACKER_LABEL = "fleet:master-red"
@@ -45,9 +47,12 @@ class TrackerUpdate:
         self.stale = stale
 
 
+def _fleet_root() -> Path:
+    return Path(os.environ.get("HOME") or Path.home()) / ".fleet"
+
+
 def _state_dir() -> Path:
-    home = Path(os.environ.get("HOME") or Path.home())
-    return Path(os.environ.get("FLEET_STATE_DIR") or home / ".fleet" / "state")
+    return Path(os.environ.get("FLEET_STATE_DIR") or _fleet_root() / "state")
 
 
 class _TrackerLock:
@@ -584,6 +589,15 @@ def _repeats_red_evidence(open_rows: list[dict], failed_suites, read=None) -> bo
     return told == suite_names(failed_suites)
 
 
+def _host_read_red(workflow: str, commit: str) -> bool:
+    """Whether this host read the commit red. The reading is stored before it is
+    delivered, so until then the incident does not have it."""
+    if workflow != SUITE_WORKFLOW:
+        return False
+    record = fleet_master_reading.read_commit_record(_fleet_root(), ENGINE_REPO, commit)
+    return bool(record) and record.get("verdict") == "red"
+
+
 def _upsert_tracker_unlocked(
     workflow: str,
     run: dict,
@@ -630,6 +644,10 @@ def _upsert_tracker_unlocked(
                 False,
                 stale=True,
             )
+    if conclusion == "green" and _host_read_red(workflow, str(run.get("headSha") or "")):
+        return TrackerUpdate(
+            int(open_tracker["number"]) if open_tracker else None, False, stale=True
+        )
     if conclusion == "red":
         if open_tracker is None:
             return TrackerUpdate(_create_tracker(workflow, run, details, git_root), True)

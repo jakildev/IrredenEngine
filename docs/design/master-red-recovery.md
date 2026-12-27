@@ -69,6 +69,9 @@ commented one, and a late green on an earlier commit clears nothing. The record
 is on GitHub, not in a host's state, so every host reads it and a run stays
 known after its incident closes.
 
+A host stores a red reading before it delivers it. Until the delivery, a hosted
+green on the same commit changes nothing on that host.
+
 ## Order
 
 An open, unblocked incident is the first candidate in the worker election,

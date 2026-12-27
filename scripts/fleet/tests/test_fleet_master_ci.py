@@ -455,6 +455,24 @@ class TrackerCase(unittest.TestCase):
                     self.assertTrue(late.stale)
                     self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
 
+    def test_a_hosted_green_cannot_clear_a_host_red_not_yet_delivered(self):
+        """The lane stores its red on B, then a hosted green on B arrives first."""
+        fake = FakeGitHub()
+        fake.history = "abc"
+        self.call_host(fake, self.host_reading("a" * 40, "test_one.py"))
+        undelivered = self.host_reading("b" * 40, "test_one.py")
+        reading = tracker.fleet_master_reading
+        commits = reading.reading_paths(self.root / ".fleet", tracker.ENGINE_REPO)[2]
+        reading._write_atomic(commits / f"{'b' * 40}.json", undelivered)
+        with patch.dict(tracker.os.environ, HOME=str(self.root)):
+            early = self.upsert(fake, dict(RUN, databaseId=701, headSha="b" * 40), "green")
+            self.assertEqual((early.issue, early.applied, early.stale), (900, False, True))
+            self.assertEqual([kind for kind, _body, _args in fake.sent], ["create"])
+            self.assertEqual(self.call_host(fake, undelivered).issue, 900)
+            later = self.upsert(fake, dict(RUN, databaseId=702, headSha="c" * 40), "green")
+        self.assertTrue(later.applied)
+        self.assertEqual([kind for kind, _body, _args in fake.sent], ["create", "comment"])
+
     def test_a_green_after_the_repeated_red_is_recorded(self):
         fake = FakeGitHub()
         fake.history = "abcd"
