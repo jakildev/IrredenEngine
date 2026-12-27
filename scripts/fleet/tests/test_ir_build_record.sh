@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Tests for the build record ir-build writes (engine/tools/py/ir_build_record.py)
+# against real cmake, make and a C compiler. The fixture stages its assets
+# through the repo's own irreden_bundle_assets (cmake/ir_functions.cmake), so an
+# asset edit is copied without relinking, as it is in a real demo.
+#
+# Each verdict comes from `ir_build_record.py check`, the same check the
+# verifiers make before a --no-build run.
+
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")/../../.." && pwd)
+# shellcheck source=lib_preflight.sh
+source "$(dirname "$0")/lib_preflight.sh"
+IR_BUILD="$SCRIPT_DIR/engine/tools/bin/ir-build"
+IR_RUN="$SCRIPT_DIR/engine/tools/bin/ir-run"
+IR_BUILD_RECORD="$SCRIPT_DIR/engine/tools/py/ir_build_record.py"
+
+for subject in "$IR_BUILD" "$IR_RUN" "$IR_BUILD_RECORD"; do
+    if [[ ! -f "$subject" ]]; then
+        echo "SKIP: $subject not found" >&2
+        exit 3
+    fi
+done
+
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) GENERATOR="MinGW Makefiles"; BUILD_TOOL="mingw32-make"; COMPILER="gcc" ;;
+    *)                    GENERATOR="Unix Makefiles";  BUILD_TOOL="make";         COMPILER="cc" ;;
+esac
+for tool in cmake "$BUILD_TOOL" "$COMPILER"; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "SKIP: $tool not on PATH" >&2
+        exit 3
+    fi
+done
+
+# Keeps the wrappers' lock files away from the host's live ones.
+IR_LOCK_ROOT="$(mktemp -d)/locks"
+export IR_LOCK_ROOT
+unset IRREDEN_BUILD_DIR MAKEFLAGS GNUMAKEFLAGS
+
+# shellcheck source=lib_assert.sh
+source "$(dirname "$0")/lib_assert.sh"
+
+FIXTURE="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "${FIXTURE:?}" "${IR_LOCK_ROOT%/locks}"' EXIT
+
+# git-inited so ir_worktree_root resolves here.
+git -C "$FIXTURE" init -q
+BUILD="$FIXTURE/build"
+BUILD_LOG="$FIXTURE/build.log"
+SHADER="$FIXTURE/engine/render/src/shaders/a.glsl"
+UNUSED_HEADER="$FIXTURE/engine/unused.hpp"
+OUTSIDE_ASSET="$FIXTURE/assets/shared/scene.txt"
+HOOK="$FIXTURE/hook.cmake"
+
+mkdir -p "$FIXTURE/engine/render/src/shaders" "$FIXTURE/engine/render/data" \
+    "$FIXTURE/engine/data" "$FIXTURE/assets/shared" "$FIXTURE/creations/pair"
+echo "one" > "$SHADER"
+echo "one" > "$OUTSIDE_ASSET"
+: > "$UNUSED_HEADER"
+: > "$HOOK"
+cat > "$FIXTURE/CMakeLists.txt" <<CMAKE_EOF
+cmake_minimum_required(VERSION 3.20)
+project(probe C)
+include("$SCRIPT_DIR/cmake/ir_functions.cmake")
+add_custom_target(hook COMMAND \${CMAKE_COMMAND} -P "$HOOK")
+add_subdirectory(creations/pair)
+CMAKE_EOF
+cat > "$FIXTURE/creations/pair/CMakeLists.txt" <<'CMAKE_EOF'
+foreach(name alpha beta)
+    add_executable(${name} ${name}.c)
+    irreden_bundle_assets(${name} EXTRA_DIRS ${PROJECT_SOURCE_DIR}/assets/shared shared)
+    add_dependencies(${name} hook)
+endforeach()
+CMAKE_EOF
+PROGRAM='#include <stdio.h>
+int main(void) { puts("built copy"); return 0; }'
+echo "$PROGRAM" > "$FIXTURE/creations/pair/alpha.c"
+echo "$PROGRAM" > "$FIXTURE/creations/pair/beta.c"
+
+rc=0
+cmake -S "$FIXTURE" -B "$BUILD" -G "$GENERATOR" >"$FIXTURE/configure.log" 2>&1 || rc=$?
+assert_eq "$rc" "0" "fixture configures"
+
+# build <zero|nonzero> <label> <ir-build args...>
+build() {
+    local expected="$1" label="$2" status=zero
+    shift 2
+    (cd "$FIXTURE" && "$IR_BUILD" "$@") >"$BUILD_LOG" 2>&1 || status=nonzero
+    assert_eq "$status" "$expected" "$label: ir-build exit status"
+}
+
+# verdict <target>: "current", or why the check refuses it.
+verdict() {
+    local out
+    if out="$(python3 "$IR_BUILD_RECORD" check --build-dir "$BUILD" "$1" 2>&1 | tr -d '\r')"; then
+        echo "current"
+    else
+        echo "$out"
+    fi
+}
+
+recorded() {
+    if [[ -f "$BUILD/.ir-build/records/$1.json" ]]; then echo yes; else echo no; fi
+}
+
+mtime() {
+    python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1" | tr -d '\r'
+}
+
+echo "T1: a tree without records is refused, and a cohort build records each target"
+assert_contains "$(verdict alpha)" "stale" "T1: refused before any build"
+build zero T1 --target alpha beta
+assert_eq "$(verdict alpha)" "current" "T1: alpha is current"
+assert_eq "$(verdict beta)" "current" "T1: beta is current"
+
+ALPHA_EXE="$BUILD/creations/pair/alpha"
+[[ -f "$ALPHA_EXE" ]] || ALPHA_EXE="$ALPHA_EXE.exe"
+EXE_NAME="$(basename "$ALPHA_EXE")"
+
+# edit_and_rebuild <label> <file>
+edit_and_rebuild() {
+    local label="$1" file="$2" before
+    before="$(mtime "$ALPHA_EXE")"
+    echo "// edited" >> "$file"
+    assert_contains "$(verdict alpha)" "$(basename "$file")" "$label: the edit is refused by name"
+    build zero "$label" --target alpha
+    assert_eq "$(verdict alpha)" "current" "$label: a completed build clears it"
+    assert_eq "$(mtime "$ALPHA_EXE")" "$before" "$label: the executable was not relinked"
+}
+
+echo "T2: edits that do not relink"
+edit_and_rebuild "T2 shader" "$SHADER"
+assert_eq "$(tail -1 "$BUILD/creations/pair/shaders/a.glsl")" "// edited" \
+    "T2 shader: the edit was staged"
+edit_and_rebuild "T2 unused header" "$UNUSED_HEADER"
+edit_and_rebuild "T2 directory staged from outside the creation" "$OUTSIDE_ASSET"
+
+echo "T3: a build of one target does not certify the other"
+assert_contains "$(verdict beta)" "stale" "T3: beta still needs its own build"
+build zero T3 --target=beta
+assert_eq "$(verdict beta)" "current" "T3: beta is current after it"
+
+echo "T4: an edit made while the build runs stays stale"
+echo "file(APPEND \"$UNUSED_HEADER\" \"// during\\n\")" > "$HOOK"
+build zero T4 --target alpha
+assert_contains "$(verdict alpha)" "unused.hpp" "T4: refused after the build that raced it"
+: > "$HOOK"
+build zero "T4 again" --target alpha
+assert_eq "$(verdict alpha)" "current" "T4: the next build clears it"
+
+echo "T5: a failed build certifies nothing, its finished targets included"
+echo "broken" > "$FIXTURE/creations/pair/alpha.c"
+build nonzero T5 --target alpha beta -- -k
+assert_eq "$(recorded alpha) $(recorded beta)" "no no" "T5: no record for either target"
+echo "$PROGRAM" > "$FIXTURE/creations/pair/alpha.c"
+build zero "T5 rerun" --target beta -- -k
+assert_eq "$(recorded alpha) $(recorded beta)" "no yes" "T5: a targeted rerun records its own"
+build zero "T5 repaired" --target alpha beta
+assert_eq "$(verdict alpha)" "current" "T5: alpha is current once it builds"
+
+echo "T6: native options that can exit 0 without building certify nothing"
+for option in -n -i; do
+    build zero "T6 $option" --target alpha -- "$option"
+    assert_eq "$(recorded alpha)" "no" "T6: no record after $option"
+done
+export MAKEFLAGS=n
+build zero "T6 MAKEFLAGS=n" --target alpha
+unset MAKEFLAGS
+assert_eq "$(recorded alpha)" "no" "T6: no record under MAKEFLAGS=n"
+build zero "T6 plain" --target alpha
+assert_eq "$(verdict alpha)" "current" "T6: a plain build records again"
+
+echo "T7: a target with no executable builds as before and is not recorded"
+build zero T7 --target help
+assert_eq "$(recorded help)" "no" "T7: no record"
+assert_absent "$(cat "$BUILD_LOG")" "record" "T7: and nothing said about one"
+
+echo "T8: the packaged copy is skipped by the record, the check and ir-run"
+mkdir -p "$BUILD/package/alpha"
+printf '#!/bin/sh\necho packaged copy\n' > "$BUILD/package/alpha/$EXE_NAME"
+chmod +x "$BUILD/package/alpha/$EXE_NAME"
+touch -t 200001010000 "$BUILD/package/alpha/$EXE_NAME"
+build zero T8 --target alpha
+assert_eq "$(verdict alpha)" "current" "T8: accepted beside an older packaged copy"
+for suffix in "" "/"; do
+    out="$( (cd "$FIXTURE" && "$IR_RUN" --build-dir "$BUILD$suffix" alpha) 2>&1 || true)"
+    assert_contains "$out" "built copy" "T8: ir-run --build-dir build$suffix runs the built one"
+    assert_absent "$out" "packaged copy" "T8: and not the packaged one"
+done
+
+echo "T9: a target added since the last configure is recorded after the retry"
+echo 'add_executable(gamma beta.c)' >> "$FIXTURE/creations/pair/CMakeLists.txt"
+build zero T9 --target gamma
+assert_eq "$(verdict gamma)" "current" "T9: gamma is current"
+
+echo "T10: any other duplicate is refused"
+mkdir -p "$BUILD/bin"
+cp "$ALPHA_EXE" "$BUILD/bin/$EXE_NAME"
+assert_contains "$(verdict alpha)" "more than one executable" "T10: the check refuses it"
+build zero T10 --target alpha
+assert_eq "$(recorded alpha)" "no" "T10: and the build does not record it"
+
+summarize "ir-build record tests (real cmake)"

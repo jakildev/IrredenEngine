@@ -44,13 +44,40 @@ release-early rule) ships as its own follow-up PR.
 |---|---|
 | `bin/ir-host-probe` | Print this host's JSON fingerprint. Cached at `$XDG_CACHE_HOME/irreden/host-fingerprint.json`. |
 | `bin/ir-acquire` | Acquire CPU slots, GPU, perf, or all three (`benchmark`). Releases on command exit. |
-| `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`. |
+| `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`. Records each explicitly named target it completes (§"Build records"). |
 | `bin/ir-run` | Run a built executable from its own directory; wraps `--auto-screenshot` in `ir-acquire gpu` and `--auto-profile` in `ir-acquire benchmark` — or in `gpu`, unguarded for timing, when `--counts-only` precedes the executable name. On native Windows every run takes the gpu lock (`IR_RUN_GL_EXCLUSIVE=0` opts out) — a second live GL context stalls other engine processes' shader links for minutes. |
 | `bin/ir-perf-grid` | Perf-matrix runner (`ir-perf-grid [matrix-args]`, `ir-perf-grid calibrate`, `ir-perf-grid ref`). Wraps `scripts/perf/perf_grid_matrix.sh` in `ir-acquire benchmark` and splices ref_ms + host fingerprint into `manifest.json`; each cell also records `load_ref_ms` readings taken inside the hold: `before`, the median of three back-to-back samples (kept in `before_samples`), and one `after`. `check_regression.py` grades on `before` only, and only for the host classes in `scripts/perf/README.md`. |
 | `bench/ir_ref_bench.cpp` | Deterministic IRMath hot-path mini-bench. Tuned to ~50ms on the calibration host; ref_ms above target means the host was loaded and per-cell measurements should be weighted normalized. |
 | `lib/concurrency_helpers.sh` | Sourced by `bin/ir-*`. Lock primitives + 3-layer config resolver. |
+| `py/ir_build_record.py` | Writes and checks the build records. Called by `ir-build` and imported by `scripts/verify_common.py`. |
 | `py/ir_hardware_probe.py` | Python module called by `ir-host-probe`. Linux, macOS, and Windows. |
 | `concurrency.toml` | Committed engine defaults — first layer of the three-layer config. |
+
+## Build records
+
+`ir-build --target <T>...` writes `<build>/.ir-build/records/<T>.json` when the
+whole build succeeds: when it started, the source tree and build type, and the
+executable it left. `light-verify.py`, `pipeline-verify.py` and
+`render-verify.py` refuse to run a demo whose record is missing or older than
+an input, so `--no-build` cannot grade or bless an old binary. To ask directly:
+
+```sh
+python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
+```
+
+- **A build tree with no records needs one targeted build.** `fleet-build
+  --target <T>` writes the record even when nothing needs compiling. A build
+  without `--target`, and a raw `cmake --build`, write none.
+- **A failed build records nothing**, including for the targets that finished
+  under `-- -k`. Rerun `fleet-build --target <T>` for each one you need.
+- A dry run (`-- -n`) or a native option the module does not know writes no
+  record. Neither does a target with no executable, such as `help`.
+- An edit made while the build runs is newer than its start, so the target
+  still reads as stale.
+- The check compares file times: it does not see a deleted input.
+- `<build>/package/` holds second copies of packaged executables. The records,
+  the verifiers and `ir-run` skip it. Any other second executable with the
+  target's name is refused.
 
 ## Three-layer config
 
@@ -323,6 +350,7 @@ ir-acquire --nonblock gpu -- ./tool
 scripts/fleet/tests/test_ir_acquire_concurrency.sh     # lock primitives, PID-death recovery
 scripts/fleet/tests/test_ir_host_probe_calibration.sh  # probe JSON + determinism, ir_ref_bench schema
 test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate decisions
+scripts/fleet/tests/test_ir_build_record.sh             # build records against real cmake and make
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
 scripts/fleet/tests/test_quiet_budget.sh                # guarded windows' dispatch budget, --quiet-report

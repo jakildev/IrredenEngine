@@ -31,6 +31,13 @@
 # where --target names a target added since the build dir's last configure
 # (e.g. a branch switch that add_subdirectory's a new demo).
 #
+# A successful build of explicitly named targets is recorded in the build dir
+# (engine/tools/py/ir_build_record.py): the build's start time and the
+# executable it left. The verifiers' --no-build refuses a target without a
+# current record. A failed `-- -k` build records none of its targets, the ones
+# it did build included; build those again by name. A tree built before records
+# existed needs one targeted build. Recording never changes the exit status.
+#
 # Usage:
 #   ir-build --target IRShapeDebug
 #   ir-build --release --target IRShapeDebug
@@ -54,6 +61,7 @@ while [[ -L "$SCRIPT_PATH" ]]; do SCRIPT_PATH="$(readlink "$SCRIPT_PATH")"; done
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 HELPERS="$SCRIPT_DIR/../lib/concurrency_helpers.sh"
 IR_ACQUIRE="$SCRIPT_DIR/ir-acquire"
+IR_BUILD_RECORD="$SCRIPT_DIR/../py/ir_build_record.py"
 
 if [[ ! -f "$HELPERS" ]]; then
     echo "ir-build: missing $HELPERS" >&2
@@ -113,6 +121,28 @@ done
 # Priority: $IRREDEN_BUILD_DIR > worktree default.
 WORKTREE_ROOT="$(ir_worktree_root)"
 BUILD_DIR="${IRREDEN_BUILD_DIR:-$(ir_default_build_dir "$WORKTREE_ROOT" "$BUILD_MODE")}"
+
+# --- Build record ---
+#
+# The start is taken before the configure and the build, so an input edited
+# while either runs is newer than the recorded build.
+ir_record_warn() {
+    echo "${IR_BUILD_TOOL_NAME:-ir-build}: warning: $1; --no-build verifier" \
+         "runs will refuse these targets" >&2
+}
+RECORD_START=""
+if ! RECORD_START="$(python3 "$IR_BUILD_RECORD" begin --build-dir "$BUILD_DIR" \
+        -- ${build_args[@]+"${build_args[@]}"} | tr -d '\r')"; then
+    RECORD_START=""
+    ir_record_warn "could not start a build record"
+fi
+
+ir_publish_record() {
+    [[ -n "$RECORD_START" ]] || return 0
+    python3 "$IR_BUILD_RECORD" publish --build-dir "$BUILD_DIR" \
+        --start-ns "$RECORD_START" -- ${build_args[@]+"${build_args[@]}"} ||
+        ir_record_warn "could not write the build record"
+}
 
 # --- Drop member-less static archives ---
 #
@@ -232,7 +262,10 @@ run_build() {
 
 rc=0
 run_build || rc=$?
-(( rc == 0 )) && exit 0
+if (( rc == 0 )); then
+    ir_publish_record
+    exit 0
+fi
 
 # The build failed. A target that entered the CMake tree after the build
 # dir's last generate (a branch switch that add_subdirectory's a new demo)
@@ -253,6 +286,7 @@ fi
 if [[ "$check_out" == *"Build files have been written to"* ]]; then
     echo "ir-build: build tree regenerated for a new target; retrying" >&2
     run_build
-    exit $?
+    ir_publish_record
+    exit 0
 fi
 exit "$rc"

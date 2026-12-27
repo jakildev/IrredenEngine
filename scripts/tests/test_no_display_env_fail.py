@@ -390,6 +390,7 @@ class VerifierNoDisplayTest(unittest.TestCase):
                 render_verify.verify_common, "find_exe", return_value=root / "fake"
             ), \
                     patch.object(verify_common, "display_preflight", return_value=None), \
+                    patch.object(verify_common, "require_fresh_builds"), \
                     patch.object(
                         render_verify,
                         "_capture_pass",
@@ -424,6 +425,7 @@ class VerifierNoDisplayTest(unittest.TestCase):
                         return_value=(69, NO_DISPLAY_OUTPUT, []),
                     ) as run_pass, \
                     patch.object(verify_common, "display_preflight", return_value=None), \
+                    patch.object(verify_common, "require_fresh_builds"), \
                     redirect_stdout(io.StringIO()) as captured:
                 result = light_verify.main(["--no-build"])
 

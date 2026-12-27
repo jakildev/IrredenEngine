@@ -76,6 +76,14 @@ under ``PATH/<target>/<pass>`` before the next pass clears the live screenshot
 directory. The target archive must be new and outside that live directory;
 the archive does not change reference comparisons or bless references.
 
+``--no-build`` refuses an executable that is not a current build of the tree
+its build directory was configured from (``verify_common.require_fresh_builds``).
+Every target a demo's selected passes run is checked before the first capture
+or reference write.
+
+Each summary counts the frame and crop comparisons that passed inside the
+thresholds without being identical; ``--list-differences`` names them.
+
 ``--all`` sweeps every demo whose manifest declares a ``target``, in one run
 with one aggregate tally. That is the first-class spelling of "verify the whole
 reference set": a hand-rolled shell loop over target names reports each demo
@@ -1367,18 +1375,25 @@ def _print_result_rows(rows: list[dict[str, Any]], *, header: bool) -> bool:
     return header
 
 
+def _differing_passes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The frame and crop rows that passed without matching exactly."""
+    return [row for row in rows if row["kind"] in ("frame", "crop")
+            and verify_common.differs_within_tolerance(row.get("result"))]
+
+
 def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                 backend: str, target: str, demo_dir: Path) -> dict[str, Any]:
     """Build, capture, and gate one target; return its tally.
 
     ``{target, demo, rc, checked, failed, skipped, host_closed, timed_out,
-    lock_failed}``.
+    lock_failed, differing}``.
     ``rc`` is what a single-target run exits with (0 pass, 1 fail/crash/no
     verdict, 2 no references); the counts are what ``--all`` aggregates.
     ``host_closed`` counts capture passes the host closed on both attempts,
     ``timed_out`` passes stopped for running too long, and ``lock_failed``
     passes whose gpu lock was never granted — none has a verdict, so they are
-    neither checks nor failures, and all fail the run. Everything a
+    neither checks nor failures, and all fail the run. ``differing`` counts
+    passing comparisons that are not identical. Everything a
     single-target run prints is printed here — ``main`` adds output only when
     it is sweeping.
     """
@@ -1430,6 +1445,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                 "checked": checked, "failed": failed, "skipped": skipped,
                 "host_closed": host_closed, "timed_out": timed_out,
                 "lock_failed": lock_failed, "rows": rows or [],
+                "differing": len(_differing_passes(rows or [])),
                 "recordable": recordable}
 
     print(
@@ -1450,13 +1466,15 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         return tally(verify_common.EXIT_ENV_FAIL)
 
     if not args.no_build:
-        verify_common.run(["fleet-build", "--target", target], cwd=worktree,
-                          env={**os.environ, "IRREDEN_BUILD_DIR": str(build_dir.resolve())})
+        verify_common.build_target(target, worktree, build_dir)
         for extra in extra_runs:
             pass_target = extra.get("target") or target
             if pass_target != target:
-                verify_common.run(["fleet-build", "--target", pass_target], cwd=worktree,
-                                  env={**os.environ, "IRREDEN_BUILD_DIR": str(build_dir.resolve())})
+                verify_common.build_target(pass_target, worktree, build_dir)
+    launched = [e.get("target") or target for e in extra_runs]
+    if run_default:
+        launched.insert(0, target)
+    verify_common.require_fresh_builds(build_dir, launched)
 
     exe = verify_common.find_exe(build_dir, target, demo_name)
     shots_dir = exe.parent / screenshot_subdir
@@ -1614,6 +1632,9 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             structural=structural_block,
             structural_only=structural_only,
         )
+        # An extra pass's labels carry its name; the default pass's do not.
+        for row in default_rows:
+            row["qualified_label"] = f"default:{row['label']}"
         rows.extend(default_rows)
         header_printed = _print_result_rows(default_rows, header=header_printed)
 
@@ -1717,6 +1738,12 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     no_verdict = bool(crashes or host_closed or timed_out or lock_failed)
 
     print()
+    verify_common.report_differences(
+        "[render-verify] ",
+        [f"{target} {row.get('qualified_label', row['label'])}: "
+         f"match={row['result']['match_pct']}% max_delta={row['result']['max_delta']}"
+         for row in _differing_passes(rows)],
+        getattr(args, "list_differences", False))
     skip_note = f" ({len(skipped)} skipped — references pending)" if skipped else ""
     if all_pass and not no_verdict:
         print(f"[render-verify] all {checked} checks PASS{skip_note}")
@@ -1810,7 +1837,8 @@ def _print_sweep_summary(results: list[dict[str, Any]]) -> None:
     scope_note = f", {len(out_of_scope)} out of scope" if out_of_scope else ""
     print(f"[render-verify] total: {total} checks across {len(results)} demos, "
           f"{failed} FAIL, {skipped} skipped{closed_note}{timed_note}"
-          f"{locked_note}{scope_note}")
+          f"{locked_note}{scope_note}, "
+          f"{sum(r.get('differing', 0) for r in results)} passing but not identical")
     if timed:
         print(f"[render-verify] {len(timed)} demo(s) had a capture pass time "
               f"out: {', '.join(timed)} — stopped by the watchdog or the "
@@ -1855,7 +1883,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="Run exactly one named manifest extra_runs pass for a "
                          "single target; skips the default and sibling passes.")
     ap.add_argument("--build-dir", default=None,
-                    help="CMake build dir (default: <repo>/build).")
+                    help="CMake build dir (default: $IRREDEN_BUILD_DIR, else <repo>/build).")
     ap.add_argument("--warmup", type=int, default=None,
                     help="Warmup frames before the first shot (default: 10, or "
                          "manifest['warmup'] if set; CLI value always wins).")
@@ -1866,7 +1894,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true",
                     help="Skip the --update-references confirmation prompt.")
     ap.add_argument("--no-build", action="store_true",
-                    help="Skip `fleet-build`; assume the target is already built.")
+                    help="Skip `fleet-build`; refuse an executable that is not a "
+                         "current build.")
+    ap.add_argument("--list-differences", action="store_true",
+                    help="Name each frame and crop that passed without being identical.")
     ap.add_argument("--json-out", type=Path, default=None, metavar="PATH",
                     help="Write the run's per-row result record as JSON.")
     ap.add_argument("--capture-dir", type=Path, default=None, metavar="PATH",
@@ -1922,7 +1953,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     worktree = verify_common.detect_worktree_root(Path.cwd())
-    build_dir = Path(args.build_dir) if args.build_dir else worktree / "build"
+    build_dir = verify_common.resolve_build_dir(args.build_dir, worktree)
     backend = verify_common.detect_backend(build_dir)
 
     if args.record_control:

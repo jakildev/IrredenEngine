@@ -7,8 +7,8 @@ holds that list as the list of record and derives the real importer set from
 the source, so a script that grows a dependency the workflow does not install
 fails here instead of on a bare host.
 
-Population includes the harness scripts, its tests, and the perf modules
-those tests exercise. Perf modules imported after a ``sys.path`` insert
+Population includes the harness scripts, its tests, the build record module
+and the perf modules those tests exercise. Modules imported after a ``sys.path`` insert
 must be in the population, so their imports are checked as local source
 rather than classified as third-party packages.
 
@@ -74,6 +74,7 @@ _NEVER_ELIGIBLE = frozenset({
 
 _POPULATION_GLOBS = ("scripts/*.py", "scripts/tests/*.py")
 _POPULATION_FILES = (
+    "engine/tools/py/ir_build_record.py",
     "scripts/fleet/fleet_codex_doctor.py",
     "scripts/fleet/fleet_github.py",
     "scripts/fleet/lint_rules_commands.py",
@@ -118,6 +119,8 @@ def _local_top_level_names(root: Path, files: list[Path]) -> set[str]:
     scripts = root / "scripts"
     names = {path.stem for path in files}
     for path in files:
+        if not path.is_relative_to(scripts):
+            continue
         relative = path.relative_to(scripts)
         if len(relative.parts) > 1:
             names.add(relative.parts[0])
@@ -258,6 +261,13 @@ class ContractMutationControlTest(unittest.TestCase):
 
     def test_hierarchy_build_probe_cannot_hide_a_third_party_import(self):
         target = "scripts/perf/sun_hierarchy_build_probe.py"
+        _append(self.root / target, "import numpy")
+        violations = check_contract(self.root)
+        self.assertTrue(any(v.startswith("(b)") and target in v and "numpy" in v
+                            for v in violations), violations)
+
+    def test_build_record_cannot_hide_a_third_party_import(self):
+        target = "engine/tools/py/ir_build_record.py"
         _append(self.root / target, "import numpy")
         violations = check_contract(self.root)
         self.assertTrue(any(v.startswith("(b)") and target in v and "numpy" in v

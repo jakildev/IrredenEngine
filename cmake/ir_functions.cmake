@@ -391,10 +391,16 @@ endfunction()
 # `<target>Assets` custom target carrying the directory/script copies and wires
 # the <target> -> <target>Assets dependency; the layout matches the
 # hand-written per-demo blocks byte-for-byte.
+#
+# Configure also writes <build>/.ir-build/staged/<target>.txt: the caller's
+# source directory, then one line per SCRIPTS file and EXTRA_DIRS source.
+# engine/tools/py/ir_build_record.py reads it to find inputs that live outside
+# the creation's own directory.
 function(irreden_bundle_assets target)
     cmake_parse_arguments(IRBA "" "" "SCRIPTS;EXTRA_DIRS" ${ARGN})
 
     set(_exedir "$<TARGET_FILE_DIR:${target}>")
+    set(_staged "${CMAKE_CURRENT_SOURCE_DIR}")
 
     irreden_stage_runtime_dlls(${target})
 
@@ -431,6 +437,7 @@ function(irreden_bundle_assets target)
             list(APPEND _asset_cmds
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${_src} ${_exedir}/scripts/${_name})
+            list(APPEND _staged "${_src}")
         endforeach()
     endif()
 
@@ -450,8 +457,16 @@ function(irreden_bundle_assets target)
             list(APPEND _asset_cmds
                 COMMAND ${CMAKE_COMMAND} -E copy_directory
                     ${_ed_src} ${_exedir}/${_ed_dst})
+            # The copy runs in the binary directory, so a relative source is
+            # relative to that.
+            get_filename_component(_ed_abs "${_ed_src}" ABSOLUTE
+                BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+            list(APPEND _staged "${_ed_abs}")
         endforeach()
     endif()
+
+    list(JOIN _staged "\n" _staged)
+    file(WRITE "${CMAKE_BINARY_DIR}/.ir-build/staged/${target}.txt" "${_staged}\n")
 
     add_custom_target(${target}Assets ${_asset_cmds})
     add_dependencies(${target} ${target}Assets)
