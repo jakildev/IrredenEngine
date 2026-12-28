@@ -4137,17 +4137,38 @@ class SuiteThatHangs(SuiteCase):
         self.assertEqual(self.started, [])
 
     def test_a_rerun_after_the_trial_stops_the_merge(self):
-        for name, conclusion, reason in (
-                ("green", "success", f"no reading on record answers for {SLOW_SUITE} any more"),
-                ("running", None, self.UNREAD)):
+        unanswered = f"no reading on record answers for {SLOW_SUITE} any more"
+        withdrawn = f"hosted run 610 no longer confirms that {SLOW_SUITE} hangs on {MASTER_TIP[:9]}"
+        for name, conclusion, passed_before, reason in (
+                ("green", "success", False, unanswered),
+                ("running", None, False, self.UNREAD),
+                ("green, the trial tree passed", "success", True, withdrawn),
+                ("cancelled, the trial tree passed", "cancelled", True, withdrawn),
+                ("running, the trial tree passed", None, True, self.UNREAD)):
             for run, merge_calls, over in (
                     (self.auto_with_change_after_the_trial, 0, {}),
                     (self.auto_with_change_at_the_stack_refusal, 1, {"stack": True})):
                 with self.subTest(name, merge_calls=merge_calls):
+                    if passed_before:
+                        lane.fleet_trial_merge._record_suite(
+                            self.home / ".fleet", SLUG, MASTER_TIP, HEAD_A, SLOW_SUITE, "pass")
                     self.heads(self.tip_run(), **over)
                     rerun = self.tip_run(conclusion=conclusion, failed=None)
                     self.assert_stale(run(lambda rerun=rerun, over=over: self.heads(rerun, **over)),
                                       merge_calls, reason)
+
+    def test_another_hosted_run_on_the_tip_is_not_the_one_the_merge_cites(self):
+        self.heads(self.tip_run())
+        other = self.master_run(MASTER_TIP, "failure", f"{SLOW_SUITE}@?", self.TIP_RUN + 1)
+        self.assert_stale(self.auto_with_change_after_the_trial(lambda: self.heads(other)), 0,
+                          "hosted run 610 no longer confirms")
+
+    def test_a_confirmed_hang_merges_though_the_trial_tree_passed_before(self):
+        lane.fleet_trial_merge._record_suite(
+            self.home / ".fleet", SLUG, MASTER_TIP, HEAD_A, SLOW_SUITE, "pass")
+        self.heads(self.tip_run())
+        self.auto()
+        self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
 
     def test_a_rerun_before_the_delivery_tells_the_incident_nothing(self):
         self.heads(self.tip_run())

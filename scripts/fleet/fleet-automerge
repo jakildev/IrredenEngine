@@ -1771,6 +1771,11 @@ def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
         unanswered = again.trial.get("missing_suites")
         if unanswered:
             return f"no reading on record answers for {', '.join(unanswered)} any more"
+        # A trial tree that passed the suite leaves nothing unanswered above.
+        confirmed = again.trial.get("timed_out_suites") or {}
+        for suite, run in (assessment.trial.get("timed_out_suites") or {}).items():
+            if confirmed.get(suite) != run:
+                return f"{run} no longer confirms that {suite} hangs on {tip[:9]}"
         stale = stale_trial_reason(slug, tip)
     except GhError as exc:
         return f"unreadable: {exc}"
