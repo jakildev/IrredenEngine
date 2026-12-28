@@ -102,6 +102,12 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   build directory change: an output with other hard links, as `ccache` can make,
   is replaced by a copy, so those keep their times. It also starts in a later second than the last output,
   which can delay a build by up to a second when one follows another at once.
+- **A new file can make a build compile more than make would.** An `#include`
+  may now find it before the file it found last time, so every object that
+  includes a file of that name is compiled again. CMake runs again too, because
+  a glob may list the file. A new file that nothing includes compiles nothing.
+- **A build that generates a header after it compiled a file which may include
+  it is not recorded.** `ir-build` names the output; build the target again.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.
   Delete it and build the target twice: such a file counts as an input too, so
@@ -468,6 +474,8 @@ test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate de
 scripts/fleet/tests/test_ir_build_record.sh             # build records against real cmake and make
 scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would miss reach the executable
 scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a failed, raw or unknown earlier build
+scripts/fleet/tests/test_ir_build_new_files.sh          # a new file an include or a glob would now find
+scripts/fleet/tests/test_ir_build_generated_files.sh    # the same for headers the build itself generates
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
