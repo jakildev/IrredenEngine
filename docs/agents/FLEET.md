@@ -56,7 +56,7 @@ one account collide unless one forces `FLEET_TEST_HOST`.
 
 Claim liveness is heartbeat- and dispatch-derived and judged only on the
 owning host: 30 min TTL for PR labels, 2 h for issue claims, a 12 h backstop
-for another host's PR, planning or issue claim, and a 30 min `fleet:sweep-cooldown`
+for another host's PR, planning, steward or issue claim, and a 30 min `fleet:sweep-cooldown`
 after an age-only sweep ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
 
 ### Who takes the claim

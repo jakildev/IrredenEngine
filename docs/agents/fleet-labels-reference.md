@@ -167,8 +167,8 @@ never orphan replay that could erase resumed ownership. Issue claims are unchang
 `cleanup --gh` sweeps transient claims after their TTL (30 min for review/amend/resolve;
 `FLEET_CLAIM_STALE_SECS_PLANNING` for planning), or after a missing/mismatched same-host
 liveness marker exceeds `FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS` (120 s), and replays orphans.
-A past-TTL `fleet:amending-*` or `fleet:claim-*` label survives while its owner is live, and
-another host's until a 12 h backstop ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
+A past-TTL `fleet:amending-*`, `fleet:claim-*` or `fleet:stewarding-*` label survives while live;
+another host's stays until a 12 h backstop ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
 Reviewer projections skip `fleet:amending-*`; worker feedback/conflict tiers skip
 `fleet:reviewing-*` and each other's mutation claims. The live precheck and both
 confirmation reads arbitrate the symmetric excluded-prefix union; same-agent

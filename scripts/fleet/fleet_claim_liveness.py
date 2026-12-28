@@ -15,7 +15,7 @@ Verdicts are data, not errors:
                      the caller may apply its short orphan grace.
 
 Every input is host-local — heartbeats, dispatch records, reservations, the
-amend snapshot, the FS claim lock, the steward stamp — so a label naming another host is always
+amend snapshot, the FS claim lock, a steward stamp — so a label naming another host is always
 ``CANNOT VOUCH``: only the owning host can judge its own claims. A pane's
 branch or HEAD is never an input; a detached worktree is judged exactly like
 one on a feature branch.
@@ -34,9 +34,10 @@ Arms, first match wins:
         for reviewing)                                       → 0
   (iii-p) planning, reviewing or resolving without that exact
         dispatch record                                      → 1
-  (iii-s) stewarding: the claim's stamp names this umbrella and
-        a dispatch id that is still the pane's current one, and
-        a live record puts the owner in a steward-claiming role → 0,
+  (iii-s) stewarding: the label carries this umbrella and the tag
+        of the pane's current dispatch id, and a live record puts
+        the owner in a steward-claiming role; a label without
+        a token needs a stamp file naming that id instead    → 0,
         otherwise                                            → 1
   (iii′) the owner's abandon pin names this item: the dispatcher
         holds the pane for one resume of it                  → 0
@@ -57,18 +58,21 @@ stamped id that matches no dispatch, so past its grace it needs the dispatch
 record, a reservation, or the pane's current id being absent.
 
 A steward dispatch carries no target, so the record alone cannot tie it to an
-umbrella: the stamp ``steward-claim`` writes does. The id comparison is what
+umbrella: the label, which carries both, does. The tag comparison is what
 keeps a later steward pass in the same pane from vouching for an umbrella an
-earlier pass left claimed.
+earlier pass left claimed. A label an older fleet-claim named has neither; that
+version wrote the umbrella and the dispatch id to a stamp file.
 
 A superseded id is proof of death only for an amend: a task claim legitimately
 outlives its first dispatch (abandon retry, reservation resume), so arm (iv)
 never fires for ``fleet:claim-*``.
 """
 
+import hashlib
 import json
 import os
 import re
+import string
 import sys
 import time
 
@@ -97,13 +101,19 @@ _DISPATCH_ONLY = frozenset({"planning", "reviewing", "resolving"})
 # answerer on the umbrella whose proposal it answers.
 STEWARD_CLAIM_ROLES = frozenset({"epic-steward", "design-answerer"})
 
+# What ends a stewarding label and names one claim: its umbrella, the claiming
+# dispatch's tag, then five characters for the claim's number on its host.
+# keep in sync with fleet-claim's STEWARD_LABEL_RE
+_CLAIM_TOKEN_RE = re.compile(r"\.([0-9]+)-([0-9a-z]{5})[0-9a-z]{5}$")
+
 _TARGET_RE = re.compile(r"^([a-z-]+):([a-z]+):(\d+)(?::|$)")
 
 
 def parse_claim_label(label):
     """``(kind, host, agent)`` for a claim label understood by this
     predicate, else None. The host is one of HOSTS; the agent is everything
-    after it and may itself contain dashes."""
+    after it, less a stewarding label's claim token, and may itself contain
+    dashes."""
     for kind in (*_DISPATCH_KINDS, "stewarding"):
         prefix = f"fleet:{kind}-"
         if not label.startswith(prefix):
@@ -111,9 +121,24 @@ def parse_claim_label(label):
         rest = label[len(prefix):]
         for host in HOSTS:
             if rest.startswith(host + "-") and len(rest) > len(host) + 1:
-                return kind, host, rest[len(host) + 1:]
+                agent = rest[len(host) + 1:]
+                if kind == "stewarding":
+                    agent = _CLAIM_TOKEN_RE.sub("", agent)
+                return kind, host, agent
         return None
     return None
+
+
+def dispatch_tag(dispatch_id):
+    """The five characters that stand for a dispatch in a stewarding label,
+    whose length limit leaves no room for the id."""
+    digits = string.digits + string.ascii_lowercase
+    value = int(hashlib.sha256(dispatch_id.encode("utf-8")).hexdigest(), 16)
+    tag = ""
+    for _ in range(5):
+        value, digit = divmod(value, len(digits))
+        tag += digits[digit]
+    return tag
 
 
 def claim_slug(ns, number):
@@ -176,18 +201,26 @@ def _target_names_item(target, kinds, ns, number):
 
 
 def steward_stamp_path(claims_dir, agent, ns, number):
-    """keep in sync with fleet-claim's _steward_stamp_path"""
+    """keep in sync with fleet-claim's _steward_label_is_ours"""
     return os.path.join(claims_dir, f"_steward-{ns}-{number}-{agent}.json")
 
 
-def _steward_verdict(agent, ns, number, dirs):
-    stamp = _read_json(steward_stamp_path(dirs["claims"], agent, ns, number))
-    stamped = stamp.get("dispatch_id")
-    if (stamp.get("agent") != agent or stamp.get("repo") != ns
-            or stamp.get("umbrella") != number
-            or not isinstance(stamped, str) or not stamped):
-        return CANNOT_VOUCH, {"arm": "no-stamp", "agent": agent}
-    if _current_dispatch(dirs, agent) != stamped:
+def _steward_verdict(label, agent, ns, number, dirs):
+    current = _current_dispatch(dirs, agent)
+    token = _CLAIM_TOKEN_RE.search(label)
+    if token:
+        if int(token.group(1)) != number:
+            return CANNOT_VOUCH, {"arm": "other-umbrella", "agent": agent}
+        same = dispatch_tag(current) == token.group(2)
+    else:
+        stamp = _read_json(steward_stamp_path(dirs["claims"], agent, ns, number))
+        stamped = stamp.get("dispatch_id")
+        if (stamp.get("agent") != agent or stamp.get("repo") != ns
+                or stamp.get("umbrella") != number
+                or not isinstance(stamped, str) or not stamped):
+            return CANNOT_VOUCH, {"arm": "no-stamp", "agent": agent}
+        same = current == stamped
+    if not current or not same:
         return CANNOT_VOUCH, {"arm": "identity-mismatch", "agent": agent}
     for rec in _dispatch_records(os.path.join(dirs["state"], "dispatch"), agent):
         if rec.get("role") in STEWARD_CLAIM_ROLES:
@@ -251,7 +284,7 @@ def verdict(label, ns, number, *, this_host, ttl, now, dirs,
         return CANNOT_VOUCH, {"arm": "cross-host", "host": host}
     number = int(number)
     if kind == "stewarding":
-        return _steward_verdict(agent, ns, number, dirs)
+        return _steward_verdict(label, agent, ns, number, dirs)
 
     stamped = ""
     if kind == "amending":
@@ -304,7 +337,8 @@ def _dirs_from_env():
             for key, (var, sub) in _DIR_ENV.items()}
 
 
-_USAGE = ("usage: fleet_claim_liveness.py verdict <label> <ns> <number> <host> <ttl-secs>\n"
+_USAGE = ("usage: fleet_claim_liveness.py dispatch-tag <dispatch-id>\n"
+          "       fleet_claim_liveness.py verdict <label> <ns> <number> <host> <ttl-secs>\n"
           "  [--heartbeats-dir D] [--state-dir D] [--reservations-dir D]\n"
           "  [--amend-snapshots-dir D] [--claims-dir D] [--now EPOCH]")
 
@@ -316,10 +350,15 @@ def main(argv):
     error (exit != 0, nothing printed) can never read as a verdict. An empty
     field prints as ``-``: tab is IFS whitespace, so bash's ``read`` would
     merge an empty field into its neighbour. Directory flags override the same
-    FLEET_* variables fleet-claim reads."""
+    FLEET_* variables fleet-claim reads.
+
+    ``dispatch-tag`` prints ``dispatch_tag`` of an id, which may be empty."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(newline="\n")
     args = list(argv[1:])
+    if len(args) == 2 and args[0] == "dispatch-tag":
+        print(dispatch_tag(args[1]))
+        return 0
     if len(args) < 6 or args[0] != "verdict":
         print(_USAGE, file=sys.stderr)
         return 2
