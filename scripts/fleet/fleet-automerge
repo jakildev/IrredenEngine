@@ -143,12 +143,6 @@ SUITE_WORKFLOW_PATH = f"{fleet_gate_reader.WORKFLOW_DIR}/{mc.SUITE_WORKFLOW}"
 # The job a failed suite turns red. A failure of any other job would not be
 # itemized by suite, so nothing on this host could supersede it.
 SUITE_JOB = "fleet-tests"
-# run_all.sh's identity for a suite that changed the checkout. The runner stops
-# there, so its list says nothing about the suites after it.
-SUITE_LIST_CUT_SHORT = "host-worktree-mutation"
-# run_all.sh's identity for a suite that failed `--check-reads` alone. No
-# reading on this host runs that check, so none can vouch for such a suite.
-UNDECLARED_READ = "undeclared-read-"
 VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,headRefName,mergeable,headRefOid,"
                "labels,"
                "reviews,statusCheckRollup,changedFiles,url,author,isCrossRepository,"
@@ -402,21 +396,41 @@ def failed_suite_run(rollup):
     return int(runs.pop())
 
 
-def host_suites(paths, slug, commit, suites, *, take, head=None):
+def host_suites(paths, slug, commit, suites, *, take, head=None, hosted=None):
     """`{suite: pass | fail | skip | absent}` on `commit`, or on `head` merged
     onto it, read on this host. Without `take`, only what a record already answers.
-    GhError when a suite has no usable reading."""
-    if not take:
-        return fleet_trial_merge.known_suites(paths.fleet, slug, commit, suites, head=head)
+    A hang on `commit` itself is a failure when its hosted run fails the suite
+    too: `hosted` is the HostedSuites to ask, or a new one is. GhError when a
+    suite has no usable reading."""
+    if head:
+        fails = None
+    else:
+        fails = (hosted or fleet_gate_reader.HostedSuites(slug, commit)).fails
     try:
+        if not take:
+            return fleet_trial_merge.known_suites(paths.fleet, slug, commit, suites, head=head,
+                                                  hosted=fails)
         fixture = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
         source = "" if fixture else fleet_master_reading.origin_url(paths.engine_root)
         reference = None if fixture else fleet_master_reading.reference_repository(
             paths.engine_root)
         return fleet_trial_merge.read_suites(slug, commit, suites, source, paths.fleet,
-                                             head=head, reference_repo=reference)
+                                             head=head, hosted=fails,
+                                             reference_repo=reference)
     except (fleet_master_reading.MasterReadingError, fleet_trial_merge.TrialMergeError,
-            OSError, TimeoutError, subprocess.SubprocessError, ValueError) as exc:
+            fleet_gate_reader.Unreadable, OSError, TimeoutError, subprocess.SubprocessError,
+            ValueError) as exc:
+        raise GhError(f"host suite reading: {exc}") from exc
+
+
+def tip_timeouts(paths, slug, tip, suites):
+    """`{suite: hosted run}` for each of `suites` whose failure on master's `tip`
+    is a hang here that the hosted run confirms, asked of GitHub at this moment.
+    GhError when it no longer does."""
+    try:
+        return fleet_trial_merge.agreed_timeouts(
+            paths.fleet, slug, tip, suites, fleet_gate_reader.HostedSuites(slug, tip).fails)
+    except (fleet_trial_merge.TrialMergeError, fleet_gate_reader.Unreadable) as exc:
         raise GhError(f"host suite reading: {exc}") from exc
 
 
@@ -437,9 +451,10 @@ def superseded_suite_run(paths, slug, head, run_id, *, take):
         named = reader.listed_suites(run_id)
         if named is None:
             return None, f"run {run_id} has no well-formed list of failed suites"
-        if any(identity == SUITE_LIST_CUT_SHORT for _suite, identity in named):
+        if any(identity == fleet_gate_reader.SUITE_LIST_CUT_SHORT for _suite, identity in named):
             return None, f"run {run_id} stopped before it read every suite"
-        unread = sorted(suite for suite, identity in named if identity.startswith(UNDECLARED_READ))
+        unread = sorted(suite for suite, identity in named
+                        if identity.startswith(fleet_gate_reader.UNDECLARED_READ))
         if unread:
             return None, (f"{', '.join(unread)} opened undeclared files, "
                           "which no host reading checks")
@@ -698,14 +713,30 @@ def _post_trial_comment(paths, slug, number, head, tip, failed, collision,
     marker.write_text(f"head={head}\ntip={tip}\n", encoding="utf-8")
 
 
-def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip):
+def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip, through):
     """`(added, shared, missing)` for a usable trial `result`: the suites the
     trial fails and must not, the ones master's tip fails too, and the ones no
     record answers when `take` is off. `named` joins the trial's suites.
-    Without `against_tip` every failure is the head's to answer for."""
+    Without `against_tip` every failure is the head's to answer for.
+
+    A named suite that the tip's hosted run fails is read on the tip first, and
+    so is one it may still fail while an incident of `through` is open. A suite
+    the tip fails needs no run on the trial tree, where a hang has no hosted
+    run to confirm it."""
     failed = {str(name) for name in result.get("failed_suites") or []}
     if result["verdict"] == "red" and not failed:
         raise GhError("the red trial names no failed suite")
+    hosted = fleet_gate_reader.HostedSuites(slug, tip)
+    shared = set()
+    if named and against_tip:
+        try:
+            first = [name for name in named
+                     if hosted.fails(name) or (through and hosted.unfinished())]
+        except fleet_gate_reader.Unreadable as exc:
+            raise GhError(f"hosted suite run on {tip[:9]}: {exc}") from exc
+        at_tip = host_suites(paths, slug, tip, first, take=take, hosted=hosted) if first else {}
+        shared = {name for name, value in at_tip.items() if value == fleet_trial_merge.FAIL}
+    named = [name for name in named if name not in shared]
     readings = host_suites(paths, slug, tip, named, take=take, head=head) if named else {}
     for value, why in ((fleet_trial_merge.ABSENT, "is not in the trial tree"),
                        (fleet_trial_merge.SKIP, "is skipped on the trial tree")):
@@ -714,12 +745,14 @@ def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip):
             raise GhError(f"{', '.join(names)} {why}")
     failed |= {name for name, value in readings.items() if value == fleet_trial_merge.FAIL}
     missing = [name for name in named if name not in readings]
-    if not (failed and against_tip):
+    if not against_tip:
         return sorted(failed), [], missing
-    at_tip = host_suites(paths, slug, tip, sorted(failed), take=take)
-    shared = sorted(name for name in failed if at_tip.get(name) == fleet_trial_merge.FAIL)
+    failed -= shared
+    at_tip = (host_suites(paths, slug, tip, sorted(failed), take=take, hosted=hosted)
+              if failed else {})
+    fails_too = {name for name in failed if at_tip.get(name) == fleet_trial_merge.FAIL}
     missing += sorted(failed - set(at_tip))
-    return sorted(set(at_tip) - set(shared)), shared, missing
+    return sorted(set(at_tip) - fails_too), sorted(shared | fails_too), missing
 
 
 def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
@@ -763,13 +796,14 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
                 "elapsed_seconds": 0.0,
                 "error": f"{type(exc).__name__}: {exc}",
             }
-    added, shared, missing = [], [], []
+    added, shared, missing, timed_out = [], [], [], {}
     if result.get("verdict") in {"green", "red"}:
         try:
             added, shared, missing = compare_trial(
                 paths, slug, head, tip, result, named, take=take,
-                against_tip=not closes_incident,
+                against_tip=not closes_incident, through=through,
             )
+            timed_out = tip_timeouts(paths, slug, tip, shared)
         except GhError as exc:
             result = dict(result, verdict="unread", error=str(exc))
     if take:
@@ -786,23 +820,26 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
     if verdict == "not-applicable" and (named or through):
         return result, "trial: the merged tree has no fast tier to vouch for this head", False
     if missing:
+        result["missing_suites"] = missing
         return result, f"trial: no reading yet of {', '.join(missing)}", not added
+    labels = {name: fleet_trial_merge.timeout_label(name, timed_out.get(name)) for name in shared}
     if shared:
         undelivered = deliver_tip_failures(
             paths, slug, tip, shared, through) if take else []
         if not added and not through:
             return result, (
-                f"master {tip[:9]} fails {', '.join(shared)} without this head"
+                f"master {tip[:9]} fails {', '.join(labels.values())} without this head"
             ), False
         if not added and undelivered:
             return result, (
-                f"master {tip[:9]} fails {', '.join(undelivered)}, "
+                f"master {tip[:9]} fails {', '.join(labels[name] for name in undelivered)}, "
                 "and the suite incident does not have all of that yet"
             ), False
     if verdict == "not-applicable" or (verdict in {"green", "red"} and not added):
         tree = str(result.get("tree") or "?")[:9]
         result["shared_suites"] = shared
-        also = f"; master {tip[:9]} fails {', '.join(shared)} too" if shared else ""
+        result["timed_out_suites"] = timed_out
+        also = f"; master {tip[:9]} fails {', '.join(labels.values())} too" if shared else ""
         if take:
             _post_trial_status(
                 paths, slug, head, "success",
@@ -1077,8 +1114,12 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
                + (", auto-rereview kept fleet:approved" if provenance.get("rereview_run") else "")
                + ", " + checks_text(superseded) + (f", {computed}" if computed else "")
                + (f", {trial_summary}" if trial_summary else ""))
-    merged_through = {"incidents": list(through),
-                      "suites": (trial or {}).get("shared_suites") or []} if through else None
+    merged_through = None
+    if through:
+        merged_through = {"incidents": list(through),
+                          "suites": (trial or {}).get("shared_suites") or []}
+        if (trial or {}).get("timed_out_suites"):
+            merged_through["timed_out"] = trial["timed_out_suites"]
     return Assessment(number, title, kind, summary, True, head, body, provenance,
                       mc.summarize_paths(files), computed, trial, view["headRefName"],
                       superseded, merged_through)
@@ -1107,13 +1148,20 @@ def checks_text(superseded):
             f"({superseded['base_reading']})")
 
 
+def shared_text(through):
+    """The suites of a `merged_through` record, each hang with its hosted run."""
+    timed_out = through.get("timed_out") or {}
+    return ", ".join(fleet_trial_merge.timeout_label(name, timed_out.get(name))
+                     for name in through.get("suites") or [])
+
+
 def audit_comment(assessment, hold_secs):
     p = assessment.provenance
     readings = ""
     if assessment.superseded or assessment.through:
-        shared = (assessment.through or {}).get("suites") or []
+        shared = shared_text(assessment.through or {})
         readings = (f", trial tree {str(assessment.trial.get('tree') or '?')[:9]} "
-                    + (f"fails only {', '.join(shared)}, as master's tip does" if shared
+                    + (f"adds no failure to master's tip, which fails {shared}" if shared
                        else "passes"))
     if assessment.through:
         numbers = ", ".join(f"#{n}" for n in assessment.through["incidents"])
@@ -1720,6 +1768,9 @@ def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
         if shared and live != told:
             return ("the open suite incidents changed, and what is open now may lack "
                     f"{', '.join(shared)}")
+        unanswered = again.trial.get("missing_suites")
+        if unanswered:
+            return f"no reading on record answers for {', '.join(unanswered)} any more"
         stale = stale_trial_reason(slug, tip)
     except GhError as exc:
         return f"unreadable: {exc}"
@@ -1746,6 +1797,9 @@ def merge_one(paths, slug, assessment, hold_secs, refusal):
         return "stale"
     if assessment.computed:
         log(f"PR #{assessment.number}: {assessment.computed}")
+    if assessment.through and assessment.through.get("timed_out"):
+        log(f"PR #{assessment.number}: master {assessment.trial['tip'][:9]} fails "
+            f"{shared_text(assessment.through)}")
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
         f.write(assessment.body)
         body_path = f.name
@@ -1852,7 +1906,8 @@ def deliver_tip_failures(paths, slug, tip, suites, through):
     open the tier reading is taken first and delivers its own failures. The
     others go as a reading of just those suites, which never becomes the tip's
     tier record. The open incident itself is asked what it has: a local receipt
-    may name one that has since been closed and replaced."""
+    may name one that has since been closed and replaced. GhError when a hang
+    among them is no longer confirmed by the hosted run."""
     answered = set()
     if not through:
         before = fleet_master_reading.read_commit_record(paths.fleet, slug, tip) or {}
@@ -1863,6 +1918,7 @@ def deliver_tip_failures(paths, slug, tip, suites, through):
     rest = [name for name in suites if name not in answered]
     if not rest:
         return []
+    tip_timeouts(paths, slug, tip, rest)
     reading = {"commit": tip, "verdict": "red", "suites": rest, "failed_suites": rest,
                "named_only": True,
                "attempted_at": f"{dt.datetime.now(dt.timezone.utc):%Y-%m-%dT%H:%M:%SZ}"}

@@ -279,6 +279,34 @@ class FirstBreak(ReplayCase):
             self.assertEqual(self.run_tool(), 0)
         self.assert_culprit(6245)
 
+    def record_suites(self, readings):
+        for number, answers in readings.items():
+            for name in SUITES:
+                master_red.fleet_trial_merge._record_suite(
+                    self.root / ".fleet", master_ci.ENGINE_REPO, self.sha[number], None, name,
+                    answers.get(name, "pass"))
+
+    def test_a_hang_names_the_culprit_when_the_hosted_run_fails_the_suite_too(self):
+        """Two candidates: the suite passes on the first and hangs on the second,
+        where the red hosted run names it."""
+        self.record_suites({6245: {}, 6256: {SUITES[0]: "timeout"}})
+        hosted = self.github.runs[self.sha[6256]]
+        with patch.object(self, "read_suites", None), \
+                patch.object(master_reading, "_run_process", side_effect=AssertionError), \
+                patch.object(master_reading, "origin_url", lambda _root: "unused"), \
+                patch.object(master_reading, "reference_repository", lambda _root: None):
+            for conclusion, failed in (("cancelled", SUITES), ("failure", SUITES[1:])):
+                hosted.update(conclusion=conclusion, failed=list(failed))
+                self.assertEqual(self.run_tool(), 0)
+                self.assert_not_isolated()
+            self.assertEqual(self.candidates(), ["#6245", "#6256"])
+            hosted.update(conclusion="failure", failed=list(SUITES))
+            self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6256)
+        self.assertIn(f"- Red on that merge: fleet-host suite run: `{SUITES[0]}` (timed out on "
+                      "this host, and hosted run 3 fails it too)\n", self.section())
+        self.assertIn("- Green on its first parent: fleet-host suite run\n", self.section())
+
     def test_a_search_reads_in_its_own_clone(self):
         self.script_suites()
         used = []
@@ -1063,6 +1091,57 @@ class Revert(ReplayCase):
                 self.tick()
         self.assertEqual(calls[4:], [sorted(SUITES)[1]])
         self.assertEqual(self.github.writes, ["create"])
+
+    def hang(self, *where):
+        """The failed suite hangs on master's tip, and on the reverted tree when
+        `where` has it. Returns the commits a suite was started on."""
+        trial = master_red.fleet_trial_merge
+        started, read = [], trial._read_suite
+
+        def hung(clone, suite, *args):
+            commit = self.git("rev-parse", "HEAD", cwd=clone)
+            started.append("tip" if commit == self.sha[6245] else "reverted")
+            return trial.TIMEOUT if started[-1] in where else read(clone, suite, *args)
+        patcher = patch.object(trial, "_read_suite", hung)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return started
+
+    def test_a_hang_on_the_tip_the_hosted_run_confirms(self):
+        started = self.hang("tip")
+        self.tick()
+        self.assertEqual((self.github.writes, started), (["create"], ["tip", "reverted"]))
+        pr, = self.github.pulls
+        self.assertIn(f"- `{SUITES[0]}` (timed out on this host, and hosted run 2 fails it too) "
+                      "fail → pass\n", pr["body"])
+
+    def test_a_hang_on_the_tip_no_hosted_run_confirms(self):
+        started = self.hang("tip")
+        run = self.github.runs[self.sha[6245]]
+        run["conclusion"] = "cancelled"
+        for minutes, runs in ((61, 1), (120, 1), (122, 2)):
+            self.tick(minutes, status=1)
+            self.assertEqual((self.github.writes, started), ([], ["tip"] * runs), minutes)
+        run["conclusion"] = "failure"
+        self.tick(123)
+        self.assertEqual((self.github.writes, started), (["create"], ["tip"] * 2 + ["reverted"]))
+
+    def test_a_hosted_rerun_during_the_trial_opens_nothing(self):
+        self.hang("tip")
+        check = master_red.check_readings
+
+        def rerun(*args):
+            self.github.runs[self.sha[6245]].update(status="in_progress", conclusion=None)
+            return check(*args)
+
+        with patch.object(master_red, "check_readings", rerun):
+            self.tick(status=1)
+        self.assertEqual(self.github.writes, [])
+
+    def test_a_hang_on_the_reverted_tree(self):
+        self.hang("tip", "reverted")
+        self.tick(status=1)
+        self.assertEqual(self.github.writes, [])
 
     def test_rejected_revert_stays_closed_even_on_new_tip(self):
         self.tick()

@@ -203,6 +203,7 @@ def read_suites_on_host(paths, commit, suites, seconds):
         return fleet_trial_merge.read_suites(
             master_ci.ENGINE_REPO, commit, suites,
             master_reading.origin_url(paths.engine_root), paths.fleet,
+            hosted=fleet_gate_reader.HostedSuites(REPO, commit).fails,
             deadline_seconds=seconds,
             reference_repo=master_reading.reference_repository(paths.engine_root),
             clone=paths.clone,
@@ -210,6 +211,19 @@ def read_suites_on_host(paths, commit, suites, seconds):
     except (fleet_trial_merge.TrialMergeError, master_reading.MasterReadingError,
             OSError, ValueError, subprocess.SubprocessError) as exc:
         raise Unread(str(exc)) from exc
+
+
+def suite_labels(records, commit, suites, failed):
+    """`{suite: its label}` for `suites`, a hang among the ones that `failed` on
+    `commit` with the hosted run that fails it too, asked of GitHub at this
+    moment. Unread when none does any more."""
+    try:
+        agreed = fleet_trial_merge.agreed_timeouts(
+            records, REPO, commit, failed, fleet_gate_reader.HostedSuites(REPO, commit).fails)
+    except fleet_trial_merge.TrialMergeError as exc:
+        raise Unread(str(exc)) from exc
+    return {name: fleet_trial_merge.timeout_label(f"`{name}`", agreed.get(name))
+            for name in suites}
 
 
 def search_due(paths, commit, now):
@@ -241,7 +255,8 @@ def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock, 
             if skipped and not failed:
                 raise Unread(f"{', '.join(skipped)} skipped on {sha[:9]}")
             passed = {name for name in suites if found[name] == fleet_trial_merge.PASS}
-            named = ": " + ", ".join(f"`{name}`" for name in failed) if failed else ""
+            labels = suite_labels(paths.fleet, sha, failed, failed)
+            named = ": " + ", ".join(labels.values()) if failed else ""
             readings[sha] = {writer: {
                 "verdict": "red" if failed else "green" if len(passed) == len(suites) else "absent",
                 "failed": set(failed), "passed": passed,
@@ -358,10 +373,11 @@ def pending_fix(number, pr):
     return None
 
 
-def trial_reading(source, records, commit, suites):
+def trial_reading(source, records, commit, suites, hosted=None):
     try:
         return fleet_trial_merge.read_suites(
             REPO, commit, suites, str(source), records, clone=source.parent / "trial",
+            hosted=hosted,
             deadline_seconds=SEARCH_SECONDS)
     except (fleet_trial_merge.TrialMergeError, master_reading.MasterReadingError,
             ValueError, subprocess.SubprocessError) as exc:
@@ -414,13 +430,16 @@ def try_revert(paths, number, culprit, suites, evidence, scratch):
     head = _git(source, "rev-parse", "HEAD").strip()
     # Resume only this incident's paired trial, never an unrelated tip reading.
     records = paths.pending / "trials" / str(number) / head
-    before = trial_reading(source, records, tip, suites)
+    before = trial_reading(source, records, tip, suites,
+                           hosted=fleet_gate_reader.HostedSuites(REPO, tip).fails)
     after = trial_reading(source, records, head, suites)
     reason = check_readings(suites, before, after)
     if reason:
         return reason
+    failed = [name for name in suites if before[name] == fleet_trial_merge.FAIL]
+    labels = suite_labels(records, tip, suites, failed)
     readings = "\n".join([*evidence, "", f"Master `{tip}` → revert `{head}`", "",
-                          *(f"- `{name}` {before[name]} → {after[name]}" for name in suites)])
+                          *(f"- {labels[name]} {before[name]} → {after[name]}" for name in suites)])
     body = f"Reverts {REPO}#{pr}\nCloses #{number}\n\n{readings}\n"
     master_ci._public_text(body, root)
     # A fix can land, new evidence arrive or the owner disable proposals

@@ -3896,8 +3896,8 @@ class MergeThroughIncident(SuiteCase):
         self.assertEqual(self.told, [(900, MASTER_TIP, [SUITE_A])])
         self.assertEqual([row["state"] for row in self.state()["statuses"]], ["success"])
         (comment,) = self.state()["pulls"]["10"]["comments"]
-        self.assertIn(f"trial tree 777777777 fails only {SUITE_A}, as master's tip does, "
-                      "merged through suite incident #900", comment)
+        self.assertIn("trial tree 777777777 adds no failure to master's tip, which fails "
+                      f"{SUITE_A}, merged through suite incident #900", comment)
 
     def test_a_trial_failing_one_suite_more_is_refused_by_that_suite(self):
         self.incident(SUITE_A, SUITE_B)
@@ -4037,6 +4037,199 @@ class MergeThroughIncident(SuiteCase):
         self.refused("trial unread: runner did not produce a usable reading: "
                      "test_new.sh (wrote into the profile directory)")
         self.assertNotIn("statuses", self.state())
+
+
+class SuiteThatHangs(SuiteCase):
+    """The slow suite hangs on master's tip and on the trial tree. The host's
+    timeout is a failure only while the tip's hosted run fails that suite too."""
+
+    TIP_RUN = 610
+    PAIR = f"{HEAD_A}:{MASTER_TIP}"
+    LABEL = f"{SLOW_SUITE} (timed out on this host, and hosted run 610 fails it too)"
+    UNREAD = (f"trial unread: host suite reading: no usable reading of {SLOW_SUITE} on "
+              f"{MASTER_TIP[:9]}: it timed out on this host")
+
+    def setUp(self):
+        super().setUp()
+        self.started = []
+        record = lane.fleet_trial_merge._record_suite
+
+        def recorded(root, slug, commit, head, suite, value):
+            self.started.append((f"{head}:{commit}" if head else commit, suite))
+            record(root, slug, commit, head, suite, value)
+
+        for target, name, stub in (
+                (lane.fleet_trial_merge, "_record_suite", recorded),
+                (lane.fleet_master_reading, "_utc_now", lambda: self.clock)):
+            patch = mock.patch.object(target, name, stub)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.at(0)
+        self.hang()
+
+    def at(self, seconds):
+        stamp = lane.dt.datetime(2026, 10, 20, 12) + lane.dt.timedelta(seconds=seconds)
+        self.clock = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def hang(self, tip="timeout", merged="timeout"):
+        self.trial(suites={MASTER_TIP: {SLOW_SUITE: tip}, self.PAIR: {SLOW_SUITE: merged}})
+
+    def tip_run(self, failed=f"{SLOW_SUITE}@?", conclusion="failure"):
+        return self.master_run(MASTER_TIP, conclusion, failed, self.TIP_RUN)
+
+    def heads(self, *tip_runs, incident=900, **over):
+        self.set_heads({"10": self.red_head(**over)}, self.head_run(failed=f"{SLOW_SUITE}@1"),
+                       self.master_run(failed=f"{SLOW_SUITE}@2"), *tip_runs,
+                       master_red=[incident] if incident else [],
+                       tracker_bodies={"900": SUITE_INCIDENT} if incident else {})
+
+    def merged(self):
+        (merge,) = self.events("merge")
+        return merge["merged_through"]
+
+    def test_a_hang_the_hosted_run_confirms_merges_through_the_incident(self):
+        self.heads(self.tip_run())
+        err = self.auto()
+        self.assertNotIn("refused", err)
+        self.assertIn(f"PR #10: master {MASTER_TIP[:9]} fails {self.LABEL}", err)
+        self.assertEqual(self.merged(), {"incidents": [900], "suites": [SLOW_SUITE],
+                                         "timed_out": {SLOW_SUITE: "hosted run 610"}})
+        self.assertEqual(self.started, [(MASTER_TIP, SLOW_SUITE)])
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+        (comment,) = self.state()["pulls"]["10"]["comments"]
+        self.assertIn(f"which fails {self.LABEL}, merged through suite incident #900", comment)
+
+    def test_a_merge_left_in_flight_keeps_the_hosted_run(self):
+        self.heads(self.tip_run(), stack=True, **{"async": "pending"})
+        self.env["FLEET_AUTOMERGE_ASYNC_WAIT_SECS"] = "0"
+        self.auto()
+        (pending,) = self.events("merge-pending")
+        self.assertIn(self.LABEL, lane.audit_comment(lane.recorded_assessment(pending), 0))
+
+    def test_a_hang_no_hosted_run_confirms_refuses_and_blames_nobody(self):
+        cases = {
+            "no hosted run": (),
+            "cancelled": (self.tip_run(conclusion="cancelled", failed=None),),
+            "green": (self.tip_run(conclusion="success", failed=None),),
+            "another suite": (self.tip_run(f"{SUITE_A}@5"),),
+            "malformed": (self.tip_run(f"{SLOW_SUITE}@? <b>"),),
+            "an undeclared read": (self.tip_run(f"{SLOW_SUITE}@undeclared-read-5"),),
+            "a changed checkout": (self.tip_run(f"{SLOW_SUITE}@host-worktree-mutation"),),
+        }
+        for merged in ("timeout", "fail"):
+            for name, runs in cases.items():
+                with self.subTest(name, merged=merged):
+                    self.hang(merged=merged)
+                    self.heads(*runs)
+                    self.refused(f"trial unread: host suite reading: no usable reading of "
+                                 f"{SLOW_SUITE}", "it timed out on this host")
+                    self.assertNotIn("statuses", self.state())
+                    self.assertEqual(self.told, [])
+                    for record in (self.home / ".fleet" / "trial-merge").glob("*/suites/*"):
+                        record.unlink()
+
+    def test_an_unreadable_hosted_run_is_not_a_disagreement(self):
+        self.heads(self.tip_run())
+        with mock.patch.object(lane.fleet_gate_reader.HostedSuites, "_run",
+                               side_effect=lane.fleet_gate_reader.Unreadable("HTTP 502")):
+            err = self.refused("trial unread: ", "HTTP 502")
+        self.assertNotIn("no hosted run", err)
+        self.assertEqual(self.started, [])
+
+    def test_a_rerun_after_the_trial_stops_the_merge(self):
+        for name, conclusion, reason in (
+                ("green", "success", f"no reading on record answers for {SLOW_SUITE} any more"),
+                ("running", None, self.UNREAD)):
+            for run, merge_calls, over in (
+                    (self.auto_with_change_after_the_trial, 0, {}),
+                    (self.auto_with_change_at_the_stack_refusal, 1, {"stack": True})):
+                with self.subTest(name, merge_calls=merge_calls):
+                    self.heads(self.tip_run(), **over)
+                    rerun = self.tip_run(conclusion=conclusion, failed=None)
+                    self.assert_stale(run(lambda rerun=rerun, over=over: self.heads(rerun, **over)),
+                                      merge_calls, reason)
+
+    def test_a_rerun_before_the_delivery_tells_the_incident_nothing(self):
+        self.heads(self.tip_run())
+        stale = lane.stale_trial_reason
+
+        def rerun_then_read(*args):
+            self.heads(self.tip_run(conclusion="success", failed=None))
+            return stale(*args)
+
+        with mock.patch.object(lane, "stale_trial_reason", rerun_then_read):
+            self.refused("it timed out on this host")
+        self.assertEqual(self.told, [])
+        self.assertNotIn("statuses", self.state())
+
+    def test_a_hang_is_not_run_again_within_the_hour(self):
+        for name, runs, where in (("no hosted run", (), self.PAIR),
+                                  ("an unfinished one", (self.tip_run(None, None),), MASTER_TIP)):
+            with self.subTest(name):
+                for seconds, started in ((0, 1), (3599, 0), (3600, 1), (3601, 0)):
+                    self.at(seconds)
+                    self.heads(*runs)
+                    self.started.clear()
+                    self.refused("it timed out on this host")
+                    self.assertEqual(self.started, [(where, SLOW_SUITE)] * started, seconds)
+
+    def test_a_hosted_run_that_finishes_confirms_the_hang_on_record(self):
+        self.heads(self.tip_run(None, None))
+        self.refused(self.UNREAD)
+        self.assertEqual(self.started, [(MASTER_TIP, SLOW_SUITE)])
+        # An agreed timeout does not expire either.
+        self.at(100_000)
+        self.heads(self.tip_run())
+        self.auto()
+        self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
+        self.assertEqual(len(self.started), 1)
+
+    def test_the_trial_tree_is_read_first_unless_the_tip_may_fail_the_suite(self):
+        for name, incident, runs, first in (
+                ("named", 900, (self.tip_run(),), MASTER_TIP),
+                ("named, no incident", None, (self.tip_run(),), MASTER_TIP),
+                ("unfinished, no incident", None, (self.tip_run(None, None),), self.PAIR),
+                ("not named", 900, (self.tip_run(f"{SUITE_A}@5"),), self.PAIR)):
+            with self.subTest(name):
+                self.hang(tip="pass", merged="pass")
+                self.started.clear()
+                self.heads(*runs, incident=incident)
+                self.auto()
+                self.assertEqual(self.started[0], (first, SLOW_SUITE))
+                self.assertIn((self.PAIR, SLOW_SUITE), self.started)
+                self.assertEqual(self.events("merge")[-1].get("merged_through"),
+                                 {"incidents": [900], "suites": []} if incident else None)
+                for record in (self.home / ".fleet" / "trial-merge").glob("*/suites/*"):
+                    record.unlink()
+
+    def test_the_fix_still_has_to_pass_the_suite(self):
+        self.heads(self.tip_run(), closes=[900])
+        self.refused(f"no usable reading of {SLOW_SUITE} on {HEAD_A[:9]} on {MASTER_TIP[:9]}")
+        self.hang(merged="pass")
+        self.at(3600)
+        self.auto()
+        self.assertEqual(len(self.events("merge")), 1)
+        self.assertEqual(self.started, [(self.PAIR, SLOW_SUITE)] * 2)
+
+    def test_with_no_incident_the_hang_opens_one(self):
+        self.reading_fixture.write_text(json.dumps(
+            {"default": {"verdict": "green", "suites": self.TIER}}), encoding="utf-8")
+        self.heads(self.tip_run(), incident=None)
+        self.refused(f"master {MASTER_TIP[:9]} fails {self.LABEL} without this head")
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+
+    def test_a_dry_run_judges_the_record_and_writes_nothing(self):
+        self.heads(self.tip_run())
+        with mock.patch.object(lane, "merge_one", return_value="failed"):
+            self.auto()
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn(f"master {MASTER_TIP[:9]} fails {self.LABEL} too", dry.stdout)
+        self.assertIn("1 would merge", dry.stdout)
+        self.heads(self.tip_run(None, None))
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn(self.UNREAD, dry.stdout)
+        self.assertIn("0 would merge", dry.stdout)
+        self.assertEqual(len(self.started), 1)
 
 
 class TipBrokenWithNoIncident(SuiteCase):

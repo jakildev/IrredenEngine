@@ -22,6 +22,12 @@ DEFAULT_PR_TYPES = owed_workflows.DEFAULT_PR_TYPES
 WORKFLOW_DIR = owed_workflows.WORKFLOW_DIR
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
+# run_all.sh's identity for a suite that changed the checkout. The runner stops
+# there, so its list says nothing about the suites after it.
+SUITE_LIST_CUT_SHORT = "host-worktree-mutation"
+# run_all.sh's identity for a suite that failed `--check-reads` alone. No
+# reading on this host runs that check, so none can vouch for such a suite.
+UNDECLARED_READ = "undeclared-read-"
 # run_all.sh in a job log, whose lines lead with a time: its closing count of
 # passed suites, and its line for each one.
 PASSED_TALLY_RE = re.compile(
@@ -1073,6 +1079,53 @@ class GateReader:
                 return [], "head has only inherited failures"
             return [], "head has no failed run"
         return stale, ""
+
+
+class HostedSuites:
+    """What master's hosted suite run on exactly one commit says of its suites,
+    read once. An answer is never carried from another commit. Unreadable when
+    GitHub gives none."""
+
+    PATH = f"{WORKFLOW_DIR}/{fleet_merge_class.SUITE_WORKFLOW}"
+
+    def __init__(self, slug, commit):
+        self.commit = commit
+        self.reader = GateReader(slug)
+        self.failing = None
+
+    def _run(self):
+        self.reader.load_branch()
+        return self.reader.master_run_at(self.PATH, self.commit)
+
+    def _failing(self):
+        run = self._run()
+        if self.reader.run_grade(run) != "red":
+            return {}
+        return {
+            suite: f"hosted run {run['id']}"
+            for suite, identity in self.reader.listed_suites(run["id"]) or ()
+            if identity != SUITE_LIST_CUT_SHORT and not identity.startswith(UNDECLARED_READ)
+        }
+
+    @staticmethod
+    def _answer(read):
+        try:
+            return read()
+        except (LookupError, TypeError, ValueError, AttributeError) as exc:
+            raise Unreadable(f"hosted suite run: {type(exc).__name__}: {exc}") from exc
+
+    def fails(self, suite):
+        """`hosted run <id>` when that completed red run says the suite failed,
+        else None. A suite it names only for an undeclared read or a changed
+        checkout did not fail."""
+        if self.failing is None:
+            self.failing = self._answer(self._failing)
+        return self.failing.get(suite)
+
+    def unfinished(self):
+        """Whether the commit has a run that has not completed yet."""
+        run = self._answer(self._run)
+        return run is not None and run.get("status") != "completed"
 
 
 def carried_by_source(carried):

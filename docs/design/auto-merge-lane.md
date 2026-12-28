@@ -420,7 +420,7 @@ when all of these hold:
 4. The trial of the head on `master`'s tip passes the fast tier and each named
    suite. A named suite outside the tier is run on the trial tree as well. One
    the runner skips has not passed, though the runner exits 0: the trial is
-   unread.
+   unread. So is one that hangs there.
 5. The `all-checks` verdict, computed as gate 4 computes a pending one but with
    that run counted as passed, is `success`.
 
@@ -441,6 +441,25 @@ reading. A tree's full reading does answer for the suites it lists as passed or
 failed; one it skipped, or a record that lists no passes, is read by name. A
 failure counts only when a second run repeats it.
 
+**A suite that hangs.** A named suite gets at most 180 seconds
+(`SUITE_LIMIT_SECONDS`) of the 300-second budget, so its runner can still report
+the timeout. A busy host makes a healthy suite slow, so a timeout that only the
+host saw is no reading. It is a failure when `master`'s hosted run on that exact
+commit is completed, red, and names the suite in a well-formed list. A name given
+only for an undeclared read or a changed checkout does not count. A hosted run is
+never taken from another commit, so a hang on a trial tree is always unread.
+
+- The record says `timeout`, never `fail`. The hosted run is asked each time the
+  record is used, the delivery to the incident and the last read before the merge
+  request included. A rerun that starts or turns green therefore stops the merge.
+- A recorded timeout costs no run for an hour (`TIMEOUT_RETRY_SECONDS`). It turns
+  into a failure as soon as the hosted run confirms it. After the hour an
+  unconfirmed one is run once more; a confirmed one is not. One suite on one tree
+  so costs at most one 180-second run an hour.
+- A run that had less than 180 seconds says nothing when it times out, and is not
+  recorded. The repeat of a plain failure does count, whatever time it had.
+- A hosted run that cannot be read refuses as unreadable, not as a disagreement.
+
 ### Merging through a suite incident
 
 While every open `fleet:master-red` incident is for `fleet-tests.yml`, by the
@@ -450,6 +469,14 @@ suites the trial fails on the tip itself and refuses for any that pass there,
 naming them; the collision search and the comment cover those suites alone.
 Condition 4 above then reads: passes each named suite, or the tip fails it too.
 A PR that closes any open incident is judged as before, on a green trial.
+
+A hang on the tip that the hosted run confirms is such a failure (§ Superseded
+suite run). On the trial tree nothing can confirm it, so the lane reads the tip
+first for each named suite that the tip's hosted run fails, and for every named
+suite while that run is unfinished and an incident is open. One the tip fails is
+shared, and is not run on the trial tree. The log line, the trial status and the
+audit comment then say that the suite timed out on the host, and name the hosted
+run.
 
 The trial vouches for suites and nothing else, so an incident for any other
 workflow, or one whose workflow cannot be read, holds every merge but its own
@@ -536,7 +563,8 @@ Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `files`, `areas`, `flags`, `trial_tree`, `trial_duration`; `branch` for
 synchronous merges; `superseded_run` with `run`, `suites`, `base` and
 `base_reading` when a suite run was superseded; `merged_through` with
-`incidents` and the `suites` the tip fails too when an incident was open),
+`incidents` and the `suites` the tip fails too when an incident was open, plus
+`timed_out`, the hosted run for each of them that hung on the host),
 `branch-settled` (`repo`, `pr`, `head`, `branch`, `reason`, and the current
 `tip` when it moved), `merge-pending` (the `merge` fields less `merge_sha` and
 `branch`, plus the request `uuid`), `audit-complete` (`steps`, `nit_closed`),

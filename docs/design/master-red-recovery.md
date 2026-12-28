@@ -65,6 +65,12 @@ pull request it collided with.
   but it did not pass either. When a merge adds a suite that fails, no culprit is
   named. The section says on which merge the suites first fail and which of them
   its first parent does not have.
+- A suite that hangs on a candidate is this host's failure when the hosted run on
+  that commit names the suite too, and unread otherwise
+  ([limit, record and retry](auto-merge-lane.md#superseded-suite-run)). Both
+  readings of the pair are still this host's own. The section says that the suite
+  timed out and names the hosted run. A hang on a candidate whose hosted run was
+  cancelled leaves the culprit unnamed.
 - Several candidates on any other workflow stay unresolved. No other workflow
   can be read on the host in bounded time.
 
@@ -151,6 +157,10 @@ and a run stays known after its incident closes.
   with the newest comment. The comment names its own ones apart, and only those are
   evidence for a culprit.
 
+A shared failure that the merge lane posts can be such a confirmed hang. The hosted
+run is asked again right before the post, but a post is not withdrawn: a rerun that
+turns green later leaves it as this host's red. A green on a later commit settles it.
+
 A host stores a red reading before it delivers it. Until the delivery, a hosted
 green on the same commit changes nothing on that host.
 
@@ -185,6 +195,10 @@ suites. A new tip starts a new trial on both trees.
 
 - At least one suite must fail on the tip. Every suite must pass on the
   reverted tree or be absent there because the revert removed it.
+- A suite that hangs on the tip fails there when the tip's hosted run names it too.
+  The stored result stays a timeout, so each pass asks the hosted run again, and the
+  pull request's body names that run. No hosted run reads the reverted tree, so a
+  hang there leaves the trial unread.
 - A skip on either tree prevents a proposal. An unreadable trial waits for
   the next pass. The incident gets one comment per refusal reason.
 - The tool checks for changed evidence, a moving tip and competing fixes
