@@ -97,6 +97,10 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
   empty; fix at the producer, never a suppression).
 - **MSYS rewrites a `<rev>:.<path>` argument as a Windows path list**; spell a
   dotted path `git -C <root> show "<rev>:./<path>"` (`./` is cwd-relative).
+- **MSYS converts a path only when it is a whole argument.** One written into
+  `python3 -c` source reaches native Python as `/tmp/…`; pass it in `sys.argv`.
+- **A suite raises a quiet-window record through `tests/lib_quiet_record.sh`**,
+  which adds the owner token: a bare Bash pid reads as a dead owner on Windows.
 - **A pid file a Python daemon writes holds a Windows pid on native Windows**
   (`os.getpid()`), which bash's `kill` / `kill -0` (MSYS pids) cannot see.
   Probe or stop it natively (`fleet_stop_windows_scouts` in `fleet-common.sh`,

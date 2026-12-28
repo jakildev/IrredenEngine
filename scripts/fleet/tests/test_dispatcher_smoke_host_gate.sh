@@ -29,6 +29,8 @@ DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/tests/lib_assert.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/tests/lib_quiet_record.sh"
 
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
@@ -245,9 +247,7 @@ echo "T11: a quiet-window request defers dispatch without consuming the trigger"
 export IR_LOCK_ROOT="$TMPROOT/locks"
 mkdir -p "$IR_LOCK_ROOT"
 test_holder_pid="$BASHPID"
-record=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$test_holder_pid" --owner benchmark --linger 0 --maximum 30 --drain 10 \
-    --settle-cpu .25 --settle-sample .05)
+record=$(create_quiet_record "$test_holder_pid" --owner benchmark --linger 0 --maximum 30 --drain 10)
 write_slice "$WINDOWS"
 out=$(tick windows)
 assert_absent "$out" "dispatching smoke-worker" "quiet window grants no pane"

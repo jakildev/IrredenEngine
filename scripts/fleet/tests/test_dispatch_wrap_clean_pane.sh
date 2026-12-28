@@ -18,6 +18,8 @@ unset FLEET_PLAN_ISSUE FLEET_DISPATCH_TARGET FLEET_DISPATCH_KIND \
 
 # shellcheck source=scripts/fleet/tests/lib_assert.sh
 source "$(dirname "$0")/lib_assert.sh"
+# shellcheck source=scripts/fleet/tests/lib_quiet_record.sh
+source "$(dirname "$0")/lib_quiet_record.sh"
 TMPROOT=""; cleanup(){ [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
 trap cleanup EXIT
 TMPROOT=$(mktemp -d)
@@ -32,8 +34,10 @@ BIN="$TMPROOT/bin"; mkdir -p "$BIN"
 for tool in claude codex fleet-claude-stream tmux; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/$tool"
 done
-ln -s "$SCRIPT_DIR/../../engine/tools/bin/ir-acquire" "$BIN/ir-acquire"
-ln -s "$SCRIPT_DIR/fleet-quiet-wait" "$BIN/fleet-quiet-wait"
+# MSYS2's `ln -s` copies, and a copied ir-acquire cannot find its library.
+for tool in "$SCRIPT_DIR/../../engine/tools/bin/ir-acquire" "$SCRIPT_DIR/fleet-quiet-wait"; do
+  printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$tool" > "$BIN/${tool##*/}"
+done
 export IR_LOCK_ROOT="$TMPROOT/locks"
 export IR_QUIET_SETTLE_SAMPLE=.05 IR_QUIET_SETTLE_CPU=.25
 export FLEET_RESERVATIONS_DIR="$TMPROOT/reservations"
@@ -462,9 +466,7 @@ rm -rf "$WT/.nested" "$FLEET_STATE_DIR/launch-gate/pool-6"
 
 echo "T15: the wrap parks its lease before printing the launch decision"
 reset_pane
-record=$(python3 "$SCRIPT_DIR/../../engine/tools/lib/quiet_window.py" record-create \
-  --pid "$$" --owner foreign --linger 0 --maximum 10 --drain 3 \
-  --settle-cpu .25 --settle-sample .05)
+record=$(create_quiet_record "$$" --owner foreign --linger 0 --maximum 10 --drain 3)
 write_record worker claude "" pool-4
 launch_bare sonnet high worker "" live >"$TMPROOT/quiet-launch.out" &
 quiet_wrap_pid=$!
