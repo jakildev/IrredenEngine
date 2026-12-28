@@ -1470,6 +1470,18 @@ class SessionParkers(Env):
         self.row(self.parker, session=True, start_time=1)
         self.assert_missing()
 
+    def test_unstamped_row_does_not_vouch_for_its_pid(self):
+        """Without a start stamp the pid may name another live process."""
+        self.row(self.parker, session=True, start_time=0)
+        self.assertEqual(self.read(), (["unread"], []))
+        self.row(self.process(), session=True)
+        self.assertEqual(self.read(), (["running"], []))
+
+    def test_unstamped_row_of_an_ended_parker_warns(self):
+        self.row(self.parker, session=True, start_time=0)
+        self.end(self.parker)
+        self.assert_missing()
+
     def test_row_of_an_earlier_lease_on_the_tag_is_not_the_parker(self):
         self.lease(id="next-lease")
         self.assert_missing()
@@ -1507,9 +1519,11 @@ class SessionParkers(Env):
         self.assertEqual(self.read(), (["unleased"], []))
 
     def test_unreadable_lease_is_listed_and_not_called_missing(self):
-        (self.quiet.lease_path("dispatch-1") / "lease.json").write_text("{")
-        states, warned = self.read()
-        self.assertEqual((states, warned), (["unread"], []))
+        damaged = json.dumps({key: value for key, value in self.meta.items() if key != "id"})
+        for text in ("{", damaged):
+            with self.subTest(text=text):
+                (self.quiet.lease_path("dispatch-1") / "lease.json").write_text(text)
+                self.assertEqual(self.read(), (["unread"], []))
 
     def test_record_without_a_wrapper_reads_no_lease(self):
         self.dispatch(wrapper_pid=0)

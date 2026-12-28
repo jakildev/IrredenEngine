@@ -233,10 +233,11 @@ drain limit and settling rules unchanged.
   reads leases by the same rule.
 - A session parker outlives a read that fails. It ends when its lease is gone
   or carries another id, or when its dispatch ends, and tries anything it could
-  not read again at the next poll. While the fault lasts its row reads busy and
-  its coverage stays at the last good sample. One failed poll inside a hold is
-  bridged: the retry interval is sampled too, and the hold stays covered when
-  that sample and the next good poll's are quiet. A second failure in a row, a
+  not read, or read damaged, again at the next poll. While the fault lasts its
+  row reads busy and its coverage stays at the last good sample. One failed poll
+  inside a hold is bridged: the retry interval is sampled too, the CPU used
+  while a read hung is judged as a sample of its own, and the hold stays covered
+  when these and the next good poll's sample are quiet. A second failure in a row, a
   read that hung for longer than one sample, or a window both requested and held
   during the miss leaves `<tag> uncovered`; the dispatch's next hold is covered
   again. A dispatch whose session parker has ended all the same gets no other:

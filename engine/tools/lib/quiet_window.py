@@ -644,28 +644,28 @@ def ended_park_cpu(
     )
 
 
-def sample_cores(
-    holder: int,
-    excluded: set[int],
-    duration: float,
-    runtime_roots: tuple[Path, ...] = (),
-    parks: dict[int, Path] | None = None,
-) -> tuple[float, float, float]:
-    """Cores the holder's tree used over `duration`, and when the sample began and ended.
+# `settled_snapshot`'s totals, parents and park totals.
+Snapshot = tuple[dict[int, float], dict[int, int], dict[int, float]]
 
-    `parks` maps the root pid of each excluded park to its row. A root that is
-    gone by the end of the sample is removed from it.
-    """
-    parks = {} if parks is None else parks
-    before, before_parents, seen = settled_snapshot(holder, excluded, runtime_roots, parks)
-    started = time.time()
-    time.sleep(duration)
-    after, after_parents, _ = settled_snapshot(holder, excluded, runtime_roots, parks)
-    finished = time.time()
+
+class Trail:
+    """What links one sample of a tree to the next."""
+
+    def __init__(self) -> None:
+        # The last snapshot of the latest sample; None when that sample failed.
+        self.end: Snapshot | None = None
+        # CPU seconds the tree used between the two latest samples.
+        self.gap_cpu = 0.0
+
+
+def cpu_used(begin: Snapshot, end: Snapshot, parks: dict[int, Path]) -> float:
+    """CPU seconds the tree used from one snapshot to a later one."""
+    before, before_parents, seen = begin
+    after, after_parents, _ = end
     if platform.system() != "Windows":
         # A process missing from the table can still have a readable total
         # while its runtime is stopped and cannot reap it.
-        after.update(cpu_times(before.keys() - after.keys()))
+        after = {**after, **cpu_times(before.keys() - after.keys())}
     used = sum(max(0.0, value - before.get(pid, 0.0)) for pid, value in after.items())
     if platform.system() != "Windows":
         # A child that was visible in the first snapshot and reaped before the
@@ -678,8 +678,37 @@ def sample_cores(
         )
         parked = ended_park_cpu(parks, seen, before, before_parents, after, after_parents)
         used = max(0.0, used - reaped_seen - parked)
-    for root in [root for root in parks if root not in after_parents]:
+    return used
+
+
+def sample_cores(
+    holder: int,
+    excluded: set[int],
+    duration: float,
+    runtime_roots: tuple[Path, ...] = (),
+    parks: dict[int, Path] | None = None,
+    trail: Trail | None = None,
+) -> tuple[float, float, float]:
+    """Cores the holder's tree used over `duration`, and when the sample began and ended.
+
+    `parks` maps the root pid of each excluded park to its row. A root that is
+    gone by the end of the sample is removed from it. `trail` receives what the
+    tree used since the previous sample that was given it.
+    """
+    parks = {} if parks is None else parks
+    trail = Trail() if trail is None else trail
+    previous, trail.end, trail.gap_cpu = trail.end, None, 0.0
+    begin = settled_snapshot(holder, excluded, runtime_roots, parks)
+    started = time.time()
+    if previous:
+        trail.gap_cpu = cpu_used(previous, begin, parks)
+    time.sleep(duration)
+    end = settled_snapshot(holder, excluded, runtime_roots, parks)
+    finished = time.time()
+    used = cpu_used(begin, end, parks)
+    for root in [root for root in parks if root not in end[1]]:
         del parks[root]
+    trail.end = end
     return used / max(finished - started, 0.001), started, finished
 
 
@@ -1646,7 +1675,7 @@ def bind_parker(
 ) -> Path | None:
     """The row directory of the lease `meta` describes, created; None when that lease is gone.
 
-    With `read_present` as `read`, a lease that cannot be read raises instead.
+    With a `read` that raises, a lease that cannot be read raises instead.
 
     Reading `meta` again after the directory exists proves which lease holds it.
     The directory goes away with its lease and no writer recreates it, so a row
@@ -1729,15 +1758,38 @@ def retry_unread(
     return None
 
 
+def read_session_lease(file: Path, bound: dict | None = None) -> dict | None:
+    """The lease in `file`; None only when it is gone.
+
+    OSError or ValueError for one that cannot be read or is damaged, so that
+    neither passes for a replaced lease. So does one that carries the id of
+    `bound` and differs from it.
+    """
+    meta = read_present(file)
+    if meta is None:
+        return None
+    if not (
+        isinstance(meta.get("id"), str) and meta["id"]
+        and meta.get("tag") == file.parent.name
+        and isinstance(meta.get("owner_token"), str)
+        and type(meta.get("holder_pid")) is int and meta["holder_pid"] > 0
+        and type(meta.get("created_at")) in (int, float)
+    ):
+        raise ValueError(f"{file}: not a whole lease")
+    if bound and meta["id"] == bound["id"] and meta != bound:
+        raise ValueError(f"{file}: differs from the lease of the same id")
+    return meta
+
+
 def session_lease(path: Path) -> dict | None:
     """The lease a session parker binds to; None when the lease of its dispatch is gone.
 
     The dispatch exports the id of its lease beside its tag, so a start that
     outlasts the lease does not bind to the one that took the tag.
     """
-    meta = read_present(path / "lease.json")
+    meta = read_session_lease(path / "lease.json")
     own = os.environ.get("FLEET_QUIET_LEASE_ID", "")
-    if meta and own and os.environ.get("IR_QUIET_OWNER") == path.name and meta.get("id") != own:
+    if meta and own and os.environ.get("IR_QUIET_OWNER") == path.name and meta["id"] != own:
         return None
     return meta
 
@@ -1768,9 +1820,10 @@ def cmd_park(args: argparse.Namespace) -> int:
     A session parker outlives a read that fails: only a lease that is gone or
     replaced, or its launcher's end, ends it. A poll that fails publishes busy
     and leaves the coverage at the last good sample. Inside a hold its retry
-    interval is sampled like any other, and the hold stays covered when that
-    interval and the next poll's sample are both quiet. After more than
-    `BRIDGED_POLLS` failures in a row it does not.
+    interval is sampled like any other, and the time each read took is judged as
+    a sample of its own. The hold stays covered when all of these and the next
+    poll's sample are quiet. After more than `BRIDGED_POLLS` failures in a row it
+    does not.
     """
     path = lease_path(args.tag)
     session = getattr(args, "session", False)
@@ -1813,15 +1866,16 @@ def cmd_park(args: argparse.Namespace) -> int:
         "call_root": call_root,
         "start_time": process_start(os.getpid(), str(os.getpid())) or 0,
     }
+    read_lease = functools.partial(read_session_lease, bound=meta) if session else read_json
     if session:
-        rows = retry_unread(launcher, lambda: bind_parker(path, meta, read_present))
+        rows = retry_unread(launcher, lambda: bind_parker(path, meta, read_lease))
     else:
         rows = bind_parker(path, meta)
     if rows is None:
         return 0
     parker_path = rows / f"{os.getpid()}.json"
     parks: dict[int, Path] = {}
-    read_lease = read_present if session else read_json
+    trail = Trail()
     failed = 0
     sample = threshold = sampled_through = 0.0
     windows: set[str] = set()
@@ -1908,27 +1962,27 @@ def cmd_park(args: argparse.Namespace) -> int:
                     sample,
                     runtime_roots,
                     parks=parks,
+                    trail=trail,
                 )
             except (OSError, ValueError, subprocess.SubprocessError):
                 measured = False
                 cores, started, finished = threshold, time.time(), time.time()
-            # A read that hung before it failed leaves time that no sample saw.
-            if (failed or retried) and started - sampled_through > sample:
-                state.pop("held_since", None)
+            intervals = [(cores, started, finished)]
+            if (failed or retried) and "held_since" in state:
+                # The hold's last sample ended before the read, and nothing has
+                # sampled the tree since. A read may not outlast one sample.
+                if started - sampled_through > sample:
+                    state.pop("held_since")
+                intervals.insert(0, (trail.gap_cpu / max(sample, 0.001), sampled_through, started))
             sampled_through = finished
-            if cores < threshold:
-                if not failed:
-                    if state["state"] != "parked":
-                        state["quiet_since"] = started
-                    state["state"] = "parked"
-                    state.setdefault("held_since", started)
-            else:
+            busy = [interval for interval in intervals if not interval[0] < threshold]
+            for used, begun, ended in busy:
                 # Settling always restarts. Only hold coverage may bridge a spike.
                 exempt = (
-                    measured and math.isfinite(cores)
-                    and launch_overlap(path, meta, started, finished)
+                    measured and math.isfinite(used)
+                    and launch_overlap(path, meta, begun, ended)
                 )
-                detail = f"{cores:.3f} {started:.6f}-{finished:.6f}"
+                detail = f"{used:.3f} {begun:.6f}-{ended:.6f}"
                 exempted = False
                 try:
                     exempted = exempt and record_exemption(args.tag, detail)
@@ -1940,8 +1994,14 @@ def cmd_park(args: argparse.Namespace) -> int:
                         raise
                 if not exempted:
                     state.pop("held_since", None)
+            if busy:
                 state["state"] = "busy"
                 state["quiet_since"] = finished
+            elif not failed:
+                if state["state"] != "parked":
+                    state["quiet_since"] = started
+                state["state"] = "parked"
+                state.setdefault("held_since", started)
             if not failed:
                 state["covered_through"] = finished
             write_parker(parker_path, state)

@@ -9,6 +9,7 @@ import errno
 import importlib.util
 import io
 import itertools
+import json
 import os
 import sys
 import tempfile
@@ -39,6 +40,7 @@ class SessionFaults(unittest.TestCase):
         self.work = []
         self.dead = set()
         self.armed = {}
+        self.damaged = []
         self.fired = []
         self.rows_at_fault = []
         self.on_fault = lambda: None
@@ -91,7 +93,18 @@ class SessionFaults(unittest.TestCase):
         self.on_fault()
         raise OSError(errno.EIO, "injected")
 
+    def damage(self, count, **changes):
+        """The next `count` reads of the lease find it changed; None removes a field."""
+        whole = self.q.read_json(self.lease / LEASE)
+        text = json.dumps({key: value for key, value in {**whole, **changes}.items()
+                           if value is not None})
+        self.damaged = [text] * count
+
     def opened(self, path, *args, **kwargs):
+        if path.name == LEASE and not args and self.damaged:
+            self.fired.append(self.clock)
+            self.rows_at_fault.append(len(self.rows))
+            return io.StringIO(self.damaged.pop())
         if path.name in (LEASE, RECORD) and not args:
             self.fault(path.name)
         return self.real_open(path, *args, **kwargs)
@@ -252,6 +265,62 @@ class SessionFaults(unittest.TestCase):
         self.one_hold(LEASE)
         self.assertEqual(self.reports, [["BREACH", "pane uncovered"]])
 
+    def stall(self, seconds, *work):
+        """The failing read takes `seconds`; each (from, to, cores) of `work` runs inside it."""
+        self.work += [(self.clock + begun, self.clock + ended, cores)
+                      for begun, ended, cores in work]
+        self.advance(seconds)
+
+    def test_a_short_stall_is_bridged(self):
+        for kind in (LEASE, LISTING, RECORD):
+            with self.fresh(kind):
+                self.on_fault = lambda: self.stall(.5)
+                self.one_hold(kind)
+                self.assertEqual(self.reports, [["GUARDED"]])
+
+    def test_work_inside_the_failed_read_is_named(self):
+        for kind in (LEASE, LISTING, RECORD):
+            with self.fresh(kind):
+                self.on_fault = lambda: self.stall(.5, (0, .5, 1))
+                self.one_hold(kind)
+                self.assertEqual(self.reports[0][:2], ["BREACH", "pane uncovered"])
+                self.assertRegex(self.reports[0][2], r"^pane busy 0\.5")
+                self.assertEqual(self.rows[self.rows_at_fault[0] + 2]["state"], "parked")
+
+    def test_work_before_the_poll_after_the_retry_is_named(self):
+        """The good poll's own reads can be slow as well."""
+        sweep = self.q.release_ended_holds
+
+        def slow():
+            sweep()
+            if self.fired and self.clock > self.fired[0] + .9 and not self.slowed:
+                self.slowed = True
+                self.stall(.5, (0, .5, 1))
+
+        self.slowed = False
+        with patch.object(self.q, "release_ended_holds", slow):
+            self.one_hold(LEASE)
+        self.assertTrue(self.slowed)
+        self.assertEqual(self.reports[0][:2], ["BREACH", "pane uncovered"])
+        self.assertRegex(self.reports[0][2], r"^pane busy 0\.5")
+
+    def test_a_damaged_lease_is_not_a_replaced_one(self):
+        changes = [{"id": None}, {"id": ""}, {"id": 7}, {"created_at": 1.0}]
+        changes += [{"id": "next", **damage} for damage in (
+            {"tag": "other"}, {"holder_pid": None}, {"holder_pid": "42"}, {"holder_pid": 0},
+            {"owner_token": None}, {"created_at": None})]
+        for change in changes:
+            with self.fresh(change):
+                self.request()
+                self.at(BARRIER, self.hold)
+                self.at(FAULT, lambda change=change: self.damage(1, **change))
+                self.at(RELEASE, self.end_hold)
+                self.at(1100.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), 1)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
+                self.assertEqual(self.reports, [["GUARDED"]])
+
     def test_a_window_that_began_in_the_miss_is_not_covered(self):
         def replace_window():
             self.run_cmd("refuse", "hold")
@@ -277,19 +346,28 @@ class SessionFaults(unittest.TestCase):
                 self.assertEqual(len(self.fired), count)
                 self.assertGreaterEqual(self.ended_at, 1100.0)
 
+    def test_a_damaged_first_read_is_tried_again(self):
+        self.damage(2, id=None)
+        self.at(1100.0, self.drop)
+        self.assertEqual(self.park(), 0)
+        self.assertEqual(len(self.fired), 2)
+        self.assertGreaterEqual(self.ended_at, 1100.0)
+
     def test_a_failed_read_while_it_binds_is_tried_again(self):
         mkdir = Path.mkdir
+        for name, begin in (("failed", lambda: self.arm(LEASE, 1)),
+                            ("damaged", lambda: self.damage(1, id=None))):
+            with self.fresh(name):
+                def bind(path, *args, begin=begin, **kwargs):
+                    if path.name == "parkers" and not self.fired:
+                        begin()
+                    return mkdir(path, *args, **kwargs)
 
-        def bind(path, *args, **kwargs):
-            if path.name == "parkers" and not self.fired:
-                self.arm(LEASE, 1)
-            return mkdir(path, *args, **kwargs)
-
-        self.at(1100.0, self.drop)
-        with patch.object(Path, "mkdir", bind):
-            self.assertEqual(self.park(), 0)
-        self.assertEqual(len(self.fired), 1)
-        self.assertGreaterEqual(self.ended_at, 1100.0)
+                self.at(1100.0, self.drop)
+                with patch.object(Path, "mkdir", bind):
+                    self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), 1)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
 
     def test_it_does_not_start_on_another_dispatchs_lease(self):
         os.environ["FLEET_QUIET_LEASE_ID"] = self.q.read_json(self.lease / LEASE)["id"]

@@ -38,7 +38,8 @@ a stretch of autonomous running:
     holds a lease that a session parker samples for its whole life, and
     nothing starts a second one. A live lease without it warns with the pane
     and the time: every hold reads that lease uncovered until the dispatch
-    ends. A lease that could not be read is listed and does not warn.
+    ends. A lease that could not be read, or whose session row does not say
+    which process wrote it, is listed and does not warn.
   * Standing alerts, empty-exit streaks / stand-down backoffs, and the
     iterations running right now. A red master workflow (the scout's
     `scout-master-ci-*` alerts) renders with its sha, run age and URL and
@@ -1017,16 +1018,21 @@ def session_parker_state(quiet, record):
     The lease is the one its wrapper holds and created after the launch: an
     older one is a leftover whose holder pid was used again. A row counts only
     as a session row of that lease id whose writer still runs, by pid and start
-    stamp. Raises quiet.IncompletePoll where a lease or a writer cannot be read.
+    stamp. Raises where a lease cannot be read or is damaged, and where the only
+    live session row has no start stamp: its pid may name another process.
     """
     for path in quiet.admission_entries(quiet.LEASES):
-        meta = quiet.admission_row(path / "lease.json", "holder_pid")
-        if (not meta or int(meta["holder_pid"]) != record["wrapper_pid"]
-                or float(meta.get("created_at", 0)) < record["dispatched_epoch"]
-                or not quiet.pid_alive(record["wrapper_pid"], str(meta.get("owner_token", "")))):
+        meta = quiet.read_session_lease(path / "lease.json")
+        if (not meta or meta["holder_pid"] != record["wrapper_pid"]
+                or meta["created_at"] < record["dispatched_epoch"]
+                or not quiet.pid_alive(record["wrapper_pid"], meta["owner_token"])):
             continue
-        if any(row.get("session") for row in quiet.live_parkers(path, meta, admission=True)):
+        writers = [row for row in quiet.live_parkers(path, meta, admission=True)
+                   if row.get("session")]
+        if any(int(row.get("start_time", 0)) for row in writers):
             return "running"
+        if writers:
+            raise quiet.IncompletePoll(f"{path}: the session row has no start stamp")
         age = now_utc().timestamp() - float(meta["created_at"])
         return "starting" if age < SESSION_PARKER_GRACE_S else "missing"
     return "unleased"
