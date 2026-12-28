@@ -423,6 +423,16 @@ class GateReader:
             self.master_by_sha[key] = max(runs, key=_run_order, default=None)
         return self.master_by_sha[key]
 
+    def newest_master_runs(self, path):
+        """`{sha: its newest run}` of `path` on master, unfinished ones included,
+        from one listing: every run in it has the state of the same moment. A
+        commit older than the listing is not in it."""
+        name = path.rsplit("/", 1)[-1]
+        body = gh_api(
+            f"repos/{self.slug}/actions/workflows/{name}/runs?branch={self.branch}&per_page=100")
+        runs = sorted((body or {}).get("workflow_runs") or [], key=_run_order)
+        return {run["head_sha"]: run for run in runs}
+
     def run_grade(self, run):
         """Green, red, skipped, or None when a master run has no grade."""
         if not run or run.get("status") != "completed":
@@ -1092,24 +1102,26 @@ class HostedSuites:
         self.commit = commit
         self.reader = GateReader(slug)
         self.failing = None
+        self.seen = None
 
     def _run(self):
         self.reader.load_branch()
         return self.reader.master_run_at(self.PATH, self.commit)
 
     def _failing(self):
-        """The run is read again after its list, so that its state is the last
-        thing read: a rerun can start while the list is read."""
+        """A failed run is read again after its jobs and its list, so that its
+        state is the last thing read: a rerun can start in between."""
         run = self._run()
-        if self.reader.run_grade(run) != "red":
+        self.seen = self._state(run)
+        if not run or run.get("status") != "completed" or run.get("conclusion") not in FAILED:
             return {}
-        failing = {
+        failing = {} if not self.reader.known_started(run) else {
             suite: f"hosted run {run['id']}"
             for suite, identity in self.reader.listed_suites(run["id"]) or ()
             if identity != SUITE_LIST_CUT_SHORT and not identity.startswith(UNDECLARED_READ)
         }
         self.reader.master_by_sha.clear()
-        if self._state(self._run()) != self._state(run):
+        if self._state(self._run()) != self.seen:
             raise Unreadable(f"hosted run {run['id']} changed while its suites were read")
         return failing
 
@@ -1131,6 +1143,20 @@ class HostedSuites:
         if self.failing is None:
             self.failing = self._answer(self._failing)
         return self.failing.get(suite)
+
+    @classmethod
+    def check_together(cls, answered):
+        """Unreadable unless what each of `answered` said still holds at one
+        moment. Each has read the runs of its own commit only, so the first can
+        change while the last is read; one listing then has to show them all."""
+        if len(answered) < 2:
+            return
+        reader = answered[0].reader
+        newest = cls._answer(lambda: reader.newest_master_runs(cls.PATH))
+        for hosted in answered:
+            if cls._state(newest.get(hosted.commit)) != hosted.seen:
+                raise Unreadable(f"the hosted run on {hosted.commit[:9]} changed while another "
+                                 "commit's was read, or is no longer among the newest")
 
     def unfinished(self):
         """Whether the commit has a run that has not completed yet."""

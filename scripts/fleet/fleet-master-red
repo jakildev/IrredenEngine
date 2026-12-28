@@ -226,15 +226,23 @@ def suite_labels(records, commit, suites, failed):
             for name in suites}
 
 
-def confirm_hangs(commit, text):
-    """Ask GitHub again, right before a write that repeats `text`, for each hosted
-    run on `commit` that `text` says confirms a hang. Unread unless each still
-    does."""
-    cited = fleet_trial_merge.labelled_timeouts(text)
-    hosted = fleet_gate_reader.HostedSuites(REPO, commit)
-    for name, run in cited.items():
-        if hosted.fails(name) != run:
-            raise Unread(f"{run} no longer confirms that {name} hangs on {commit[:9]}")
+def confirm_hangs(*texts):
+    """Ask GitHub again, right before a write that repeats each text of the
+    `(commit, text)` pairs, for every hosted run that one of them says confirms a
+    hang on its commit. Unread unless they all still do at one moment."""
+    cited = {}
+    for commit, text in texts:
+        cited.setdefault(commit, set()).update(fleet_trial_merge.labelled_timeouts(text).items())
+    answered = []
+    for commit, hangs in cited.items():
+        if not hangs:
+            continue
+        hosted = fleet_gate_reader.HostedSuites(REPO, commit)
+        for name, run in sorted(hangs):
+            if hosted.fails(name) != run:
+                raise Unread(f"{run} no longer confirms that {name} hangs on {commit[:9]}")
+        answered.append(hosted)
+    fleet_gate_reader.HostedSuites.check_together(answered)
 
 
 def search_due(paths, commit, now):
@@ -339,7 +347,7 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     })
     if not master_ci.put_culprit_section(
             number, body, paths.engine_root, writer,
-            confirm=lambda: named_by and confirm_hangs(culprit["sha"], "\n".join(named_by))):
+            confirm=lambda: named_by and confirm_hangs((culprit["sha"], "\n".join(named_by)))):
         return False
     log(f"#{number}: " + (f"culprit {culprit['sha'][:9]}" if culprit
                           else f"{len(candidates)} candidate(s), not isolated"))
@@ -472,8 +480,7 @@ def try_revert(paths, number, culprit, suites, evidence, scratch):
         return reason
 
     def confirm():
-        confirm_hangs(sha, "\n".join(evidence))
-        confirm_hangs(tip, "\n".join(labels.values()))
+        confirm_hangs((sha, "\n".join(evidence)), (tip, "\n".join(labels.values())))
 
     confirm()
     branch = f"fleet/revert-{pr}-{number}-{head[:12]}"

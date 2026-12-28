@@ -167,6 +167,7 @@ def suite_run_read(state, path):
         done = r["conclusion"] is not None
         return {"id": r["id"], "head_sha": r["sha"], "conclusion": r["conclusion"],
                 "status": "completed" if done else "in_progress",
+                "run_attempt": r.get("attempt", 1),
                 "created_at": r.get("created_at", "2026-10-20T09:00:00Z"),
                 "path": ".github/workflows/fleet-tests.yml"}
     if not parts: return {"default_branch": "master"}
@@ -4048,6 +4049,8 @@ class SuiteThatHangs(SuiteCase):
     LABEL = f"{SLOW_SUITE} (timed out on this host, and hosted run 610 fails it too)"
     UNREAD = (f"trial unread: host suite reading: no usable reading of {SLOW_SUITE} on "
               f"{MASTER_TIP[:9]}: it timed out on this host")
+    UNTOLD = (f"master {MASTER_TIP[:9]} now fails {SLOW_SUITE} too, which this run has told no "
+              "incident")
 
     def setUp(self):
         super().setUp()
@@ -4073,6 +4076,11 @@ class SuiteThatHangs(SuiteCase):
 
     def hang(self, tip="timeout", merged="timeout"):
         self.trial(suites={MASTER_TIP: {SLOW_SUITE: tip}, self.PAIR: {SLOW_SUITE: merged}})
+
+    def hang_on_record_with_a_trial_pass(self):
+        for head, value in ((None, "timeout"), (HEAD_A, "pass")):
+            lane.fleet_trial_merge._record_suite(
+                self.home / ".fleet", SLUG, MASTER_TIP, head, SLOW_SUITE, value)
 
     def tip_run(self, failed=f"{SLOW_SUITE}@?", conclusion="failure"):
         return self.master_run(MASTER_TIP, conclusion, failed, self.TIP_RUN)
@@ -4158,27 +4166,51 @@ class SuiteThatHangs(SuiteCase):
                                       merge_calls, reason)
 
     def test_a_rerun_while_the_tip_is_looked_up_at_the_merge_stops_it(self):
-        """The hosted run turns green as the last lookup of master's tip returns,
-        at each of the two merge requests."""
+        """The hosted run turns green, or red on a hang the trial counted for
+        nothing, as the last lookup of master's tip returns, at each of the two
+        merge requests."""
         stale = lane.stale_trial_reason
-        for request, merge_calls, over in ((2, 0, {}), (3, 1, {"stack": True})):
-            with self.subTest(merge_calls=merge_calls):
-                self.heads(self.tip_run(), **over)
-                lookups = []
+        red, green = self.tip_run(), self.tip_run(conclusion="success", failed=None)
+        for before, after, told, reason in (
+                (green, red, [], self.UNTOLD),
+                (red, green, [(900, MASTER_TIP, [SLOW_SUITE])],
+                 self.UNREAD.removeprefix("trial unread: "))):
+            for request, merge_calls, over in ((2, 0, {}), (3, 1, {"stack": True})):
+                with self.subTest(before=before["conclusion"], merge_calls=merge_calls):
+                    self.hang_on_record_with_a_trial_pass()
+                    self.heads(before, **over)
+                    lookups = []
 
-                def looked_up(*args, request=request, over=over, lookups=lookups):
-                    answer = stale(*args)
-                    lookups.append(answer)
-                    if len(lookups) == request:
-                        calls = self.gh_log.read_text()
-                        self.heads(self.tip_run(conclusion="success", failed=None), **over)
-                        self.gh_log.write_text(calls)
-                    return answer
+                    def looked_up(*args, request=request, after=after, over=over,
+                                  lookups=lookups):
+                        answer = stale(*args)
+                        lookups.append(answer)
+                        if len(lookups) == request:
+                            calls = self.gh_log.read_text()
+                            self.heads(after, **over)
+                            self.gh_log.write_text(calls)
+                        return answer
 
-                with mock.patch.object(lane, "stale_trial_reason", looked_up):
-                    err = self.auto()
-                self.assert_stale(err, merge_calls, self.UNREAD.removeprefix("trial unread: "))
-                self.assertEqual(lookups, [None] * request)
+                    with mock.patch.object(lane, "stale_trial_reason", looked_up):
+                        err = self.auto()
+                    self.assert_stale(err, merge_calls, reason)
+                    self.assertEqual(lookups, [None] * request)
+                    self.assertEqual(self.told, told)
+
+    def test_a_run_that_changes_while_its_jobs_are_read_gives_no_answer(self):
+        self.heads(self.tip_run())
+        started = lane.fleet_gate_reader.GateReader.known_started
+
+        def rerun(reader, run):
+            started(reader, run)
+            self.heads(self.tip_run(None, None))
+            return False
+
+        hosted = lane.fleet_gate_reader.HostedSuites(SLUG, MASTER_TIP)
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(lane.fleet_gate_reader.GateReader, "known_started", rerun), \
+                self.assertRaisesRegex(lane.fleet_gate_reader.Unreadable, "run 610 changed"):
+            hosted.fails(SLOW_SUITE)
 
     def test_the_hosted_run_is_the_last_thing_read_before_each_write(self):
         hosted = (f"api repos/{SLUG}/actions/workflows/fleet-tests.yml/runs"
@@ -4231,15 +4263,11 @@ class SuiteThatHangs(SuiteCase):
                 (self.auto_with_change_after_the_trial, 0, {}),
                 (self.auto_with_change_at_the_stack_refusal, 1, {"stack": True})):
             with self.subTest(merge_calls=merge_calls):
-                for commit, head, value in ((MASTER_TIP, None, "timeout"),
-                                            (MASTER_TIP, HEAD_A, "pass")):
-                    lane.fleet_trial_merge._record_suite(
-                        self.home / ".fleet", SLUG, commit, head, SLOW_SUITE, value)
+                self.hang_on_record_with_a_trial_pass()
                 self.heads(self.tip_run(conclusion="success", failed=None), **over)
                 self.assert_stale(
                     run(lambda over=over: self.heads(self.tip_run(), **over)), merge_calls,
-                    f"master {MASTER_TIP[:9]} now fails {SLOW_SUITE} too, which this run has "
-                    "told no incident")
+                    self.UNTOLD)
                 self.assertEqual(self.told, [])
         self.auto()
         self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
@@ -4349,6 +4377,10 @@ class SuiteThatHangs(SuiteCase):
                     record.unlink()
 
     def test_the_fix_still_has_to_pass_the_suite(self):
+        """And it merges once it does, whatever hang the tip has on record."""
+        lane.fleet_trial_merge._record_suite(
+            self.home / ".fleet", SLUG, MASTER_TIP, None, SLOW_SUITE, "timeout")
+        self.started.clear()
         self.heads(self.tip_run(), closes=[900])
         self.refused(f"no usable reading of {SLOW_SUITE} on {HEAD_A[:9]} on {MASTER_TIP[:9]}")
         self.hang(merged="pass")

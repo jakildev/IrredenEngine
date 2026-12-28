@@ -510,6 +510,18 @@ def agreed_timeouts(
     return agreed
 
 
+def known_failures(
+    fleet_root: Path, repository: str, commit: str, suites: list[str], hosted,
+) -> dict[str, str | None]:
+    """`{suite: the hosted run that confirms its hang, or None for a plain
+    failure}` for each of `suites` that the records fail on `commit`. A timeout
+    `hosted` does not answer for is no failure, and is left out."""
+    known = _recorded_suites(fleet_root, repository, commit, suites, None)
+    answers = {name: hosted(name) if value == TIMEOUT else None
+               for name, value in known.items() if value in (FAIL, TIMEOUT)}
+    return {name: run for name, run in answers.items() if run or known[name] == FAIL}
+
+
 def timeout_label(suite: str, run: str | None) -> str:
     """`suite`, with where its failure comes from when it hung here and the
     hosted `run` fails it too."""

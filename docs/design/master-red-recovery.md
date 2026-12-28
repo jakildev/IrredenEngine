@@ -201,9 +201,12 @@ suites. A new tip starts a new trial on both trees.
   The stored result stays a timeout, so each pass asks the hosted run again, and the
   pull request's body names that run. Each hosted run the body names for a hang, on
   the culprit or on the tip, is asked again before the push and before the pull
-  request is opened. When one no longer agrees, nothing is opened. A branch that was
-  pushed by then stays, and the next pass on the same tip uses it. No hosted run
-  reads the reverted tree, so a hang there leaves the trial unread.
+  request is opened. Two commits are two reads, and the first run can change during
+  the second, so one listing of `master`'s newest 100 runs then has to show both
+  unchanged. When one no longer agrees, or is older than that listing, nothing is
+  opened. A branch that was pushed by then stays, and the next pass on the same tip
+  uses it. No hosted run reads the reverted tree, so a hang there leaves the trial
+  unread.
 - A skip on either tree prevents a proposal. An unreadable trial waits for
   the next pass. The incident gets one comment per refusal reason.
 - The tool checks for changed evidence, a moving tip and competing fixes

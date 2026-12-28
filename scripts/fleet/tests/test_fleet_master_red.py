@@ -126,9 +126,11 @@ class FakeGitHub:
         if path == f"issues/{INCIDENT}/comments":
             return self.comments
         if path.startswith("actions/workflows/"):
-            sha = query.split("head_sha=")[1].split("&")[0]
-            run = self.runs.get(sha)
-            return {"workflow_runs": [run] if run else []}
+            rows = [{**run, "head_sha": sha} for sha, run in self.runs.items()]
+            if "head_sha=" in query:
+                sha = query.split("head_sha=")[1].split("&")[0]
+                rows = [row for row in rows if row["head_sha"] == sha]
+            return {"workflow_runs": rows}
         if path.startswith("actions/runs/"):
             run = self._run_by_id(int(path.split("/")[2]))
             jobs = [{"id": run["id"], "name": "fleet-tests", "conclusion": run["conclusion"],
@@ -235,7 +237,7 @@ class ReplayCase(unittest.TestCase):
         with patch.object(self, "github", noted):
             self.assertEqual(run(), 0)
         return [(" ".join(call.split()[:2]),
-                 before.split("head_sha=")[1].split("&")[0] if "/runs?" in before else before)
+                 before.split("head_sha=")[1].split("&")[0] if "head_sha=" in before else before)
                 for before, call in zip(calls, calls[1:])
                 if call.startswith(("issue ", "pr create", "api --method"))]
 
@@ -1307,7 +1309,9 @@ class Revert(ReplayCase):
 
         self.assertEqual(self.last_reads(tick), [("pr create", self.sha[6245])])
 
-    def test_a_revert_repeats_no_hang_the_culprits_hosted_run_withdrew(self):
+    def hung_culprit(self):
+        """A later merge is master's tip, and the culprit's evidence is a hang that
+        hosted run 2 confirms. Returns that run and the evidence."""
         self.change(6300, "pass", "test_other.py")
         self.git("fetch", "-q", "origin", cwd=self.root / "engine")
         row, run = self.github.comments[0], self.github.runs[self.sha[6245]]
@@ -1315,6 +1319,69 @@ class Revert(ReplayCase):
         row["body"] = row["body"].replace(f"hosted run 2: `{SUITES[0]}`",
                                           f"fleet-host suite run: {label}")
         self.assertIn(label, row["body"])
+        return run, label
+
+    def test_a_revert_that_cites_two_hosted_runs_opens_while_both_agree_at_once(self):
+        """Either run starts again right after any one GitHub call between the push
+        and the pull request, or is too old for the listing that shows both."""
+        culprit, label = self.hung_culprit()
+        self.github.add_run(self.sha[6300], 3, "failure", SUITES[:1])
+        tip = self.github.runs[self.sha[6300]]
+        trial = master_red.fleet_trial_merge
+        read = trial._read_suite
+
+        def hung(clone, suite, *args):
+            at_tip = self.git("rev-parse", "HEAD", cwd=clone) == self.sha[6300]
+            return trial.TIMEOUT if at_tip else read(clone, suite, *args)
+
+        git, github = master_red._git, self.github
+        calls, change = [], [None, 0]
+
+        def pushed(root, *args, **kwargs):
+            answer = git(root, *args, **kwargs)
+            if args[0] == "push":
+                calls.append("push")
+            return answer
+
+        def noted(args, **kwargs):
+            answer = github(args, **kwargs)
+            if calls:
+                calls.append(" ".join(args))
+                if len(calls) - 1 == change[1]:
+                    change[0].update(status="in_progress", conclusion=None)
+            return answer
+
+        with patch.object(master_red, "update_incident"), \
+                patch.object(trial, "_read_suite", hung), \
+                patch.object(master_red, "_git", pushed), patch.object(self, "github", noted):
+            minutes, at = 61, 0
+            for run in (culprit, tip):
+                at = 0
+                while True:
+                    at += 1
+                    calls.clear()
+                    change[:] = run, at
+                    self.tick(minutes, status=1)
+                    self.assertEqual(github.writes, [], calls)
+                    run.update(status="completed", conclusion="failure")
+                    minutes += 1
+                    if "head_sha" not in calls[-1] and "/runs?" in calls[-1]:
+                        break
+            self.assertGreater(at, 2)
+            calls.clear()
+            change[:] = None, 0
+            row = github.runs.pop(self.sha[6245])
+            self.assertEqual(row, culprit)
+            self.tick(minutes, status=1)
+            self.assertEqual(github.writes, [])
+            github.runs[self.sha[6245]] = row
+            self.tick(minutes + 1)
+        self.assertEqual(github.writes, ["create"])
+        self.assertIn(label, github.pulls[0]["body"])
+        self.assertIn("hosted run 3 fails it too", github.pulls[0]["body"])
+
+    def test_a_revert_repeats_no_hang_the_culprits_hosted_run_withdrew(self):
+        run, label = self.hung_culprit()
         with patch.object(master_red, "update_incident"):
             run["conclusion"] = "cancelled"
             self.tick(status=1)
