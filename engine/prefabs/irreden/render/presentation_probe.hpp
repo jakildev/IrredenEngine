@@ -3,6 +3,7 @@
 
 #include <irreden/ir_command.hpp>
 #include <irreden/ir_input.hpp>
+#include <irreden/ir_profile.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_video.hpp>
@@ -61,6 +62,13 @@ inline void report(const char *name, bool pass, const std::string &actual) {
     const GuiTest::Assertion assertion = GuiTest::predicate(probePredicate, &context, name);
     const GuiTest::LatchState latch;
     GuiTest::evaluate(latch, 0, "help_probe", &assertion, 1);
+}
+
+// The probe's only intentional exit. scripts/gui-verify.py fails a --help-probe
+// run that never logs this line, however many assertions passed before it ended.
+inline void finishProbe() {
+    IR_LOG_INFO("HELP-PROBE-COMPLETE");
+    IRWindow::closeWindow();
 }
 
 inline bool rectInsideCanvas(const GuiRect &rect) {
@@ -375,7 +383,7 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
                 );
             }
             if (state->hoverRow_ < 0) {
-                IRWindow::closeWindow();
+                finishProbe();
             } else {
                 state->requiredSource_ = SettingsMenu::rowWidget(state->hoverRow_);
                 IRInput::injectMouseMove(SettingsMenu::rowWidgetScreenPx(state->hoverRow_));
@@ -384,7 +392,7 @@ inline IRSystem::SystemId createProbeSystem(int warmupFrames, bool settingsExpec
         }
         if (step == 11 && state->hoverRow_ >= 0) {
             reportHoverShowsHelp(*state);
-            IRWindow::closeWindow();
+            finishProbe();
         }
     });
 }

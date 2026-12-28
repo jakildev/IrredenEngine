@@ -627,6 +627,63 @@ TEST(CameraZoomCanvasPlacement, ACameraFollowingCanvasPlacesFromTheFrame) {
     );
 }
 
+// A canvas texel wider than one framebuffer pixel leaves the gather quad a
+// whole-pixel share of a fractional pan. Both policies place that share the
+// same way wherever the pan lands on whole framebuffer pixels: right for +x,
+// and down for +y, which is negative in the quad's Y-up framebuffer.
+TEST(CameraZoomCanvasPlacement, SnappedPlacementMatchesTheUncarriedFrame) {
+    const C_TrixelCanvasRenderBehavior behavior = canvasBehavior(true, true);
+    int movedOnBothAxes = 0;
+    for (const float zoom : {2.0f, 4.0f, 8.0f}) {
+        for (int density = 1; density < static_cast<int>(zoom); density *= 2) {
+            const vec2 canvasZoom(zoom / static_cast<float>(density));
+            const int pixelsPerIsoRow = static_cast<int>(zoom);
+            for (const float cell : {0.0f, 17.0f, -5.0f}) {
+                for (int pixel = 0; pixel < pixelsPerIsoRow; ++pixel) {
+                    const vec2 camera(cell + static_cast<float>(pixel) / zoom);
+                    const IRMath::CameraRasterPhase frame{
+                        dvec2(camera),
+                        IRMath::cameraZoomPitch(vec2(zoom)),
+                        dvec2(0.0)
+                    };
+                    const vec2 snapped = TrixelToFramebuffer::canvasGatherTranslation(
+                        nullptr,
+                        behavior,
+                        camera,
+                        canvasZoom,
+                        density
+                    );
+                    SCOPED_TRACE(
+                        testing::Message()
+                        << "zoom=" << zoom << " density=" << density << " camera=" << camera.x
+                    );
+                    EXPECT_EQ(
+                        snapped,
+                        TrixelToFramebuffer::canvasGatherTranslation(
+                            &frame,
+                            behavior,
+                            camera,
+                            canvasZoom,
+                            density
+                        )
+                    );
+                    const int texelRows = pixelsPerIsoRow / density;
+                    EXPECT_EQ(snapped, vec2(2.0f, -1.0f) * static_cast<float>(pixel % texelRows));
+                    EXPECT_EQ(
+                        snapped,
+                        TrixelToFramebuffer::snappedGatherTranslation(
+                            camera * static_cast<float>(density),
+                            canvasZoom
+                        )
+                    );
+                    movedOnBothAxes += snapped.x != 0.0f && snapped.y != 0.0f ? 1 : 0;
+                }
+            }
+        }
+    }
+    EXPECT_GT(movedOnBothAxes, 0);
+}
+
 // A parity offset moves that one canvas's content by a fixed number of iso
 // units and nothing else: the shared whole offset stays the camera's.
 TEST(CameraZoomCanvasPlacement, AParityOffsetShiftsOnlyItsOwnCanvas) {

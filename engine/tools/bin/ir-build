@@ -295,7 +295,15 @@ done
 if [[ -n "$user_jobs" ]]; then
     JOBS="$user_jobs"
 else
-    JOBS="$(ir_per_build_max)"
+    WANT_JOBS="$(ir_per_build_max)"
+    read -r JOBS FREE_SLOTS <<< "$(ir_fit_build_jobs "$WANT_JOBS")"
+    if (( FREE_SLOTS < JOBS )); then
+        echo "ir-build: $FREE_SLOTS of $(ir_cpu_budget) CPU slots are free; waiting for $JOBS" \
+            "(other builds hold the rest; gives up after $(ir_queue_timeout)s)" >&2
+    elif (( JOBS < WANT_JOBS )); then
+        echo "ir-build: $WANT_JOBS jobs wanted, $FREE_SLOTS CPU slots are free;" \
+            "building with $JOBS (-j<N> asks for an exact count)" >&2
+    fi
 fi
 
 # Hand off to ir-acquire so the lock is held for exactly the cmake --build

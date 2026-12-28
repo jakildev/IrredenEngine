@@ -704,7 +704,9 @@ stage_new() {
     jobs="$(build_share)"
     drop_unfinished_configure
     say "building IRLauncher in $TREE with $jobs jobs (log: $LOG)"
-    build=(env IRREDEN_BUILD_DIR="$ROOT/$TREE" IR_BUILD_JOBS="$jobs" "$IR_BUILD" --target IRLauncher)
+    # An explicit -j: ir-build narrows a build that names none to the free
+    # slots, and this one waits for its whole share.
+    build=(env IRREDEN_BUILD_DIR="$ROOT/$TREE" "$IR_BUILD" --target IRLauncher -j"$jobs")
     if (( IN_WORKER )); then
         "${build[@]}" > "$LOG" 2>&1 || rc=$?
     else

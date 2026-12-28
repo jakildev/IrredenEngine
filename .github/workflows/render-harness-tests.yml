@@ -19,8 +19,8 @@ name: Render Harness Tests
 # that tree has its own workflow. scripts/perf/compare_perf_runs.py is named
 # individually: test_occlusion_fire_verify.py feeds synthetic reports through
 # its `parse_report`, so a change to that parser is a change to a subject here.
-# scripts/dev/shape-rotate-jitter-sweep is named for the same reason: its gates
-# are tested by test_shape_rotate_jitter_sweep.py. The two path lists are
+# The two scripts/dev jitter sweeps are named for the same reason: both are
+# driven by test_shape_rotate_jitter_sweep.py. The two path lists are
 # duplicated because GitHub Actions does not support YAML anchors — keep them in sync;
 # scripts/fleet/tests/test_workflow_paths_sync.sh (#2929) ratchets that they do,
 # for this workflow as for every other path-filtered one.
@@ -45,6 +45,7 @@ on:
       - 'scripts/*.py'
       - 'creations/editors/voxel_editor/sessions.hpp'
       - 'creations/editors/voxel_editor/test/session_matrix.json'
+      - 'scripts/dev/canvas-stress-rotate-jitter-sweep'
       - 'scripts/dev/shape-rotate-jitter-sweep'
       - 'scripts/perf/compare_perf_runs.py'
       - 'scripts/perf/sun_query_probe.py'
@@ -103,6 +104,7 @@ on:
       - 'scripts/*.py'
       - 'creations/editors/voxel_editor/sessions.hpp'
       - 'creations/editors/voxel_editor/test/session_matrix.json'
+      - 'scripts/dev/canvas-stress-rotate-jitter-sweep'
       - 'scripts/dev/shape-rotate-jitter-sweep'
       - 'scripts/perf/compare_perf_runs.py'
       - 'scripts/perf/sun_query_probe.py'

@@ -333,7 +333,8 @@ def process_parents(runtime_roots: tuple[Path, ...] = ()) -> dict[int, int]:
         parents = {}
         for pid in pids[:count]:
             info = ProcBsdInfo()
-            size = libproc.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+            # Include zombies until their CPU transfers to the reaping parent.
+            size = libproc.proc_pidinfo(pid, 3, 1, ctypes.byref(info), ctypes.sizeof(info))
             if size == ctypes.sizeof(info):
                 parents[int(info.pid)] = int(info.ppid)
         return parents
@@ -568,23 +569,34 @@ def settled_snapshot(
     excluded: set[int],
     runtime_roots: tuple[Path, ...],
     parks: dict[int, Path],
-) -> tuple[dict[int, float], dict[int, int]]:
-    """A snapshot in which no park was reaped between the process table and the CPU reads."""
+) -> tuple[dict[int, float], dict[int, int], dict[int, float]]:
+    """Keep the holder and park totals on the same side of a reap."""
     while True:
         values, parents = tree_snapshot(holder, excluded, runtime_roots)
-        if all(pid_alive(root) for root in parks if root in parents):
-            return values, parents
+        seen = park_cpu(holder, parents, parks)
+        if seen is not None:
+            return values, parents, seen
 
 
-def park_cpu(holder: int, parents: dict[int, int], parks: dict[int, Path]) -> dict[int, float]:
-    """The CPU used so far by each park that runs inside the holder's tree."""
+def park_cpu(
+    holder: int, parents: dict[int, int], parks: dict[int, Path]
+) -> dict[int, float] | None:
+    """A missing process may have handed its CPU to an already-read ancestor."""
+    # Windows never folds a child's CPU into its parent.
+    if not parks or platform.system() == "Windows":
+        return {}
     children = child_lists(parents)
     members = descendants(holder, children)
-    return {
-        root: sum(cpu_times(descendants(root, children)).values())
-        for root in parks
-        if root in members
-    }
+    seen = {}
+    for root in parks.keys() & members:
+        pids = descendants(root, children)
+        times = cpu_times(pids)
+        # A child read before its parent may already be in the parent's
+        # total. Retry only on a reap, never for a live but unreadable pid.
+        if any(not pid_alive(pid) for pid in pids):
+            return None
+        seen[root] = sum(times.values())
+    return seen
 
 
 def ended_park_cpu(
@@ -631,16 +643,14 @@ def sample_cores(
     gone by the end of the sample is removed from it.
     """
     parks = {} if parks is None else parks
-    before, before_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
-    seen = park_cpu(holder, before_parents, parks)
+    before, before_parents, seen = settled_snapshot(holder, excluded, runtime_roots, parks)
     started = time.time()
     time.sleep(duration)
-    after, after_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
+    after, after_parents, _ = settled_snapshot(holder, excluded, runtime_roots, parks)
     finished = time.time()
     if platform.system() != "Windows":
-        # A stopped runtime reaps nothing: a call that exits under it keeps its
-        # own total, with those of the children it reaped, while the macOS
-        # process table no longer lists it.
+        # A process missing from the table can still have a readable total
+        # while its runtime is stopped and cannot reap it.
         after.update(cpu_times(before.keys() - after.keys()))
     used = sum(max(0.0, value - before.get(pid, 0.0)) for pid, value in after.items())
     if platform.system() != "Windows":

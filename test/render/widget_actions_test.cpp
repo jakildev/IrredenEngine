@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "../common/env_var.hpp"
+
 #include <irreden/command/command_manager.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/input/input_manager.hpp>
@@ -18,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // Controls bound to actions, and the Actions window, driven headlessly through
@@ -124,6 +127,40 @@ class WidgetActionsTest : public testing::Test {
 
 constexpr IRCommand::KeyChord kK{IRInput::kKeyButtonK, IRInput::kModifierNone};
 constexpr IRCommand::KeyChord kJ{IRInput::kKeyButtonJ, IRInput::kModifierNone};
+
+// A local parser, so no case latches a flag into IREngine::args() for the rest
+// of the binary.
+bool preferencesAllowedFor(std::vector<std::string> tokens) {
+    IRArgs::Parser parser(nullptr, IRArgs::Common::ENGINE);
+    std::vector<char *> argv;
+    for (std::string &token : tokens) {
+        argv.push_back(token.data());
+    }
+    parser.parse(static_cast<int>(argv.size()), argv.data());
+    return IRPrefab::ActionsWindow::detail::userPreferencesAllowedFor(parser);
+}
+
+// A caller may hold it as a plain callback, which a defaulted parameter breaks.
+static_assert(
+    std::is_same_v<decltype(&IRPrefab::ActionsWindow::userPreferencesAllowed), bool (*)()>
+);
+
+TEST(WidgetActionsPreferencesTest, ScriptedRunsSkipThePersonsKeymap) {
+    const IRTest::ScopedEnv preferences(IRCommand::kPreferencesDirEnv, nullptr);
+
+    EXPECT_TRUE(preferencesAllowedFor({"prog"}));
+    EXPECT_FALSE(preferencesAllowedFor({"prog", "--auto-screenshot", "10"}));
+    EXPECT_FALSE(preferencesAllowedFor({"prog", "--auto-screenshot", "10", "--help-probe"}));
+    EXPECT_FALSE(preferencesAllowedFor({"prog", "--auto-record", "10"}));
+    EXPECT_TRUE(preferencesAllowedFor({"prog", "--auto-record-realtime"}));
+    EXPECT_TRUE(preferencesAllowedFor({"prog", "--auto-profile", "10"}));
+}
+
+TEST(WidgetActionsPreferencesTest, AnExplicitPreferencesDirOptsAScriptedRunIn) {
+    const IRTest::ScopedEnv preferences(IRCommand::kPreferencesDirEnv, "unused-preferences-dir");
+
+    EXPECT_TRUE(preferencesAllowedFor({"prog", "--auto-screenshot", "10", "--help-probe"}));
+}
 
 TEST_F(WidgetActionsTest, BadgeFollowsTheResolvedChord) {
     registerCounter("test.tool", {kK});

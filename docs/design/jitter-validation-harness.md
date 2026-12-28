@@ -62,7 +62,7 @@ bash scripts/dev/shape-rotate-jitter-sweep [build_dir] [shapes] [zoom] [steps]
 #   zoom       sweep zoom                 (default: 8)
 #   steps      shots over one 360° turn   (default: 360 → 1°/step)
 # Env: SPIN_RATE (deg/s, 30) · MAX_JITTER (gate for both paths; unset: sdf 4.0, voxel 5.0) · RENDER (sdf|voxel|both, sdf)
-#      LOG_DIR (existing folder for the per-run logs, /tmp)
+#      LOG_DIR (existing folder for the per-run logs and crop lists, /tmp)
 ```
 
 It drives `IRShapeDebug --spin-shape <name> --pivot-origin`, which spawns a
@@ -231,13 +231,17 @@ behaviour, not the harness, is what differs between backends.
    ```bash
    python3 scripts/render-jitter-metric.py <crops...> --roi X,Y,W,H --diff-out heat.png
    ```
+   `--image-list <file>` in place of the crops reads their paths from a file,
+   one per line. The sweeps pass them that way, because a full sweep's paths
+   are longer than the command line native Windows accepts.
 
 The metric has a stdlib unittest (`scripts/tests/test_render_jitter_metric.py`)
 that proves the discrimination on synthetic frames — smooth motion scores
 near-zero, a crawling pattern scores an order of magnitude higher — so the
 metric's core claim is guarded without a GL/Metal context. The sweep's gates have
 their own (`scripts/tests/test_shape_rotate_jitter_sweep.py`), which drives the
-real script on synthetic crops.
+real script on synthetic crops. That suite also tests how the canvas_stress sweep
+below hands its frames to the metric.
 
 ## canvas_stress (mixed DETACHED + GRID): `scripts/dev/canvas-stress-rotate-jitter-sweep`
 
@@ -258,6 +262,7 @@ bash scripts/dev/canvas-stress-rotate-jitter-sweep [build_dir] [from_rad] [to_ra
 #   to_rad     sweep end camera yaw, RADIANS   (default: 0.2618 = 15°)
 #   steps      sweep shots from→to             (default: 36 → ~0.42°/step)
 # Env: WARMUP (settle frames, 60) · MAX_JITTER (gate, 4.0) · ROI_FRAC (central ROI, 0.5)
+#      LOG_DIR (existing folder for the run log and frame list, /tmp)
 ```
 
 It drives `IRCanvasStress --sweep-yaw <from> <to> <steps> --no-spin
