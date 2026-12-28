@@ -15,12 +15,14 @@ HERE = Path(__file__).resolve().parent
 ENGINE = Path(os.environ.get("FLEET_ENGINE_ROOT") or HERE.parent.parent).resolve()
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ENGINE / "scripts"))
+import fleet_checks_red  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import ratchet_registry  # noqa: E402
 
 BRANCH = "fleet/ratchet-tighten"
 TITLE = "build: tighten ratchet baselines"
+GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED", "NEUTRAL")
 REPO = "jakildev/IrredenEngine"
 FLAT_CHECKS = (
     ("python3", "scripts/lint_include_layering.py"),
@@ -94,12 +96,12 @@ def refresh_reason(pr, master_oid):
         return "conflicting after master moved"
     if pr.get("mergeable") != "MERGEABLE":
         return None
-    rollup = pr.get("statusCheckRollup") or []
-    for row in rollup:
+    rollup = pr.get("statusCheckRollup")
+    if fleet_checks_red.checks_running(rollup):
+        return None
+    for row in fleet_merge_class.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS):
         if row.get("__typename") == "CheckRun":
-            if row.get("status") != "COMPLETED":
-                return None
-            if row.get("conclusion") not in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+            if row.get("conclusion") not in GREEN_CONCLUSIONS:
                 return f"check {row.get('name') or '?'} failed after master moved"
         elif row.get("__typename") == "StatusContext":
             if row.get("state") == "PENDING":
