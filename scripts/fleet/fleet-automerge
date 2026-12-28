@@ -341,7 +341,7 @@ class Assessment:
         # incidents the PR merges through, as the ledger records them.
         self.superseded = superseded
         self.through = through
-        # The comparison of the green suite run with the tip, as recorded.
+        # What the freshness check let the head through on (suite_freshness).
         self.fresh = fresh
         # When the comparison's and the trial's shared budget ends.
         self.deadline = deadline
@@ -975,9 +975,12 @@ def hold_for_suite_run(paths, slug, number, branch, row, reason):
 
 def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, deadline,
                     red_run=False):
-    """`(row, reason, passed)`: whether the head's own green suite run already
+    """`(basis, reason, passed)`: whether the head's own green suite run already
     tested each change master has made, up to `tip`, to a path the PR changes.
-    Without `take` only a comparison on record answers. `red_run` says the
+    `basis` says what the answer rests on: the comparison's row, or which case
+    needed none. Two answers rest on the same evidence only when it is equal.
+    Without `take` only a comparison on record answers, and a green run with
+    none passes on a basis no answer taken with `take` has. `red_run` says the
     head's failed suite run is superseded: with no green run and no hold on the
     PR, the trial answers for that head. GhError when it cannot be told, or an
     answer that lets the head through comes past `deadline`."""
@@ -1013,21 +1016,23 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run, 
     if not covered:
         if take:
             records.clear_hold(number)
-        return None, "", True
+        return "no covered path", "", True
     run = green_suite_run(reader, head, branch)
     if run is None:
         hold = records.hold(number)
         if hold:
             return None, ("waits for a green suite run of its own: head "
                           f"{hold['head'][:9]} was held because {hold['reason']}"), False
-        if red_run or not (suite_runs(reader, head, branch)
-                           or suite_run_owed(slug, reader, head, workflows)):
-            return None, "", True
+        if red_run:
+            return "no green run, its failed one superseded", "", True
+        if not (suite_runs(reader, head, branch)
+                or suite_run_owed(slug, reader, head, workflows)):
+            return "no run owed", "", True
         return None, f"head {head[:9]} has no green suite run", False
     row = freshness.read_reading(paths.fleet, slug, number, head, tip, run, covered)
     if row is None:
         if not take:
-            return None, "suite run not compared with master", True
+            return "green run not compared", "suite run not compared with master", True
         row = compare_suite_run(paths, slug, number, head, tip, run, reader, covered,
                                 seconds_left(deadline))
         # A log GitHub does not serve yet may name the commit on the next read.
@@ -1983,7 +1988,7 @@ def stale_trial_refusal(paths, slug, assessment, enablement, now, workflows):
             return ("the failed suite run changed, and the trial may not answer for what it "
                     "says now")
         if again.fresh != assessment.fresh:
-            return "the green suite run changed since it was compared with master"
+            return "the green suite run changed since the head was let through"
         shared = assessment.trial.get("shared_suites")
         told, live = ((x.through or {}).get("incidents") for x in (assessment, again))
         if shared and live != told:

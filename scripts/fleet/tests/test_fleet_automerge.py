@@ -17,6 +17,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -4615,12 +4616,12 @@ class SupersededSuiteRun(SuiteCase):
         self.refused(self.TODAY, f"does not fail {SUITE_B} (host reading)")
         self.assertEqual(self.trials_taken(), [])
 
-    def held_for_a_suite_run(self, *runs):
+    def held_for_a_suite_run(self, *runs, **over):
         """A covered change whose newest suite run fails as its base does."""
         self.write_conf("FLEET_AUTOMERGE_CLASSES=all\n")
         self.trial()
         self.set_heads(
-            {"10": self.red_head(files=[TrialMergeGate.WRAP])}, *runs, self.head_run(),
+            {"10": self.red_head(files=[TrialMergeGate.WRAP], **over)}, *runs, self.head_run(),
             self.master_run(), workflow_files=[*ComputedAllChecks.FILES, workflow_file(
                 "fleet-tests.yml", TrialMergeGate.SUITE_YML)])
 
@@ -4650,6 +4651,54 @@ class SupersededSuiteRun(SuiteCase):
             self.held_for_a_suite_run(green)
             self.refused("suite run 650 tested master 222222222", "changed by #6793")
         self.assertEqual(read.call_args.args[1:3], (LATER_COMMIT, MASTER_TIP))
+
+    def test_no_change_in_what_let_a_head_through_reaches_a_merge_request(self):
+        """Each way the freshness check lets a head through, changed into each
+        other one before either merge request. Unchanged, the head merges."""
+        def green(id_, **over):
+            return {"id": id_, "sha": HEAD_A, "base": LATER_COMMIT, "conclusion": "success",
+                    "created_at": "2026-10-20T08:00:00Z", **over}
+
+        def superseded(*runs):
+            return lambda: self.held_for_a_suite_run(*runs, stack=True)
+
+        def checks_green(*runs):
+            def change():
+                self.held_for_a_suite_run(stack=True)
+                files = self.state()["workflow_files"]
+                lint = {"id": 640, "sha": HEAD_A, "base": TESTED_BASE, "conclusion": "success",
+                        "path": ".github/workflows/fixture-lint.yml"}
+                self.set_heads({"10": eligible_pr(10, HEAD_A, files=[TrialMergeGate.WRAP],
+                                                  stack=True)},
+                               lint, *runs, workflow_files=files,
+                               history_workflow_files=[workflow_file("fixture-lint.yml", "x")])
+            return change
+
+        ways = {"superseded, no green run": superseded(),
+                "superseded, a green run": superseded(green(650)),
+                "superseded, that run again": superseded(green(650, attempt=2)),
+                "superseded, another green run": superseded(green(651)),
+                "no run owed": checks_green(),
+                "a green run": checks_green(green(650))}
+        moments = ((self.auto_with_change_after_the_trial, 0),
+                   (self.auto_with_change_at_the_stack_refusal, 1))
+        with mock.patch.object(lane.fleet_master_reading, "origin_url", return_value="x"), \
+                mock.patch.object(lane.fleet_master_reading, "reference_repository",
+                                  return_value=None), \
+                mock.patch.object(lane.freshness, "read_changes", return_value=[]):
+            for (first, before), (then, after) in itertools.product(ways.items(), repeat=2):
+                for run, merge_calls in moments:
+                    with self.subTest(first=first, then=then, merge_calls=merge_calls):
+                        rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
+                        rmtree(self.state_dir)
+                        self.state_dir.mkdir()
+                        self.ledger.unlink(missing_ok=True)
+                        before()
+                        err = run(after)
+                        if first == then:
+                            self.assertEqual(len(self.events("merge")), 1, err)
+                        else:
+                            self.assert_stale(err, merge_calls, "")
 
     RUN_CHANGED = "the failed suite run changed"
 

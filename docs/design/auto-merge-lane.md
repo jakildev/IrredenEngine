@@ -437,11 +437,12 @@ such command starts, answers on record included; the next run starts a new count
 and reuses what is on record. A command that has started runs to its end.
 
 A comparison is kept per pull request, head and tip and holds for one attempt of
-one run. The assessment right before each merge request makes it again, so a
-moved tip or a new run refuses there. The check has no switch of its own: it runs whenever
-the trial does. A head that touches no covered path, or that the workflow never
-owed a run, is not compared. One that owes a run and has no green one refuses,
-unless its failed run is superseded.
+one run. The assessment right before each merge request must rest on the same
+evidence: a moved tip, another run, or a green run where there was none refuses
+there, and the next lane run compares it. The check has no switch of its own: it
+runs whenever the trial does. A head that touches no covered path, or that the
+workflow never owed a run, is not compared. One that owes a run and has no green
+one refuses, unless its failed run is superseded.
 
 **The hold.** A refusal is recorded in
 `$FLEET_STATE_DIR/suite-freshness/<owner_repo>.<pr>.hold.json` and outlives the
