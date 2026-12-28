@@ -1491,6 +1491,94 @@ class Revert(ReplayCase):
         self.assertEqual(self.github.writes, ["create"])
         self.assertNotIn("timed out", self.github.pulls[0]["body"])
 
+    def during_the_push(self, change):
+        """A patch that calls `change()` right after the branch is pushed."""
+        git = master_red._git
+
+        def pushed(root, *args, **kwargs):
+            answer = git(root, *args, **kwargs)
+            if args[0] == "push":
+                change()
+            return answer
+
+        return patch.object(master_red, "_git", pushed)
+
+    def test_a_section_another_host_edits_during_the_push_opens_nothing(self):
+        """The culprit stays the same and hosted run 2 still names the suite."""
+        _run, label = self.hung_culprit()
+        row = self.github.comments[0]
+        row["body"] = re.sub("writer=[^ ]+", "writer=feedfacecafe", row["body"])
+
+        def edited():
+            row["body"] = row["body"].replace(label, f"`{SUITES[0]}`")
+
+        with self.during_the_push(edited):
+            self.tick()
+        self.assertEqual(self.github.writes, [])
+        pushed = self.git("branch", "--list", "fleet/*")
+        self.assertTrue(pushed)
+        self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertNotIn("timed out", self.github.pulls[0]["body"])
+        self.assertEqual(self.git("branch", "--list", "fleet/*"), pushed)
+
+    def test_nothing_the_trial_was_judged_by_may_change_during_the_push(self):
+        fix = {"number": 33, "title": "fix", "state": "open", "branch": "fix",
+               "labels": [{"name": "fleet:approved"}]}
+        self.github.closed[33] = [INCIDENT]
+        ledger = self.ledger.read_text(encoding="utf-8")
+        rollback = json.dumps(dict(self.event, event="rollback")) + "\n"
+        section = self.github.comments[0]
+        body = section["body"]
+        changes = {
+            "incident closed": (lambda: self.issue.update(state="closed"),
+                                lambda: self.issue.update(state="open"), []),
+            "another failure told": (
+                lambda: self.github.add_comment(master_ci._evidence(
+                    "fleet-tests.yml", {"databaseId": 3, "headSha": self.sha[6245], "url": "url"},
+                    {"failed_suites": ["test_other.py"]}, "red")),
+                lambda: self.github.comments.pop(), []),
+            "section gone": (self.github.comments.clear,
+                             lambda: self.github.comments.append(section), []),
+            "section signed by another host": (
+                lambda: section.update(body=re.sub("writer=[^ ]+", "writer=feedfacecafe", body)),
+                lambda: section.update(body=body), []),
+            "merge rolled back": (
+                lambda: self.ledger.write_text(ledger + rollback, encoding="utf-8"),
+                lambda: self.ledger.write_text(ledger, encoding="utf-8"), []),
+            "proposals disabled": (
+                lambda: self.conf.write_text("FLEET_MASTER_RED_REVERT_MINS=0", encoding="utf-8"),
+                lambda: self.conf.write_text("", encoding="utf-8"), []),
+            "fix approved": (lambda: self.github.pulls.append(fix),
+                             self.github.pulls.clear, ["comment"]),
+            "tip moved": (lambda: self.merge(6300), lambda: None, []),
+        }
+        for minutes, (name, (change, restore, writes)) in enumerate(changes.items(), 61):
+            with self.subTest(name), self.during_the_push(change):
+                self.tick(minutes)
+                self.assertEqual(self.github.writes, writes)
+            restore()
+            self.github.writes.clear()
+        self.tick(70)
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_the_hosted_run_is_the_same_before_and_after_the_last_read_of_the_section(self):
+        self.hang("tip")
+        github, calls = self.github, []
+
+        def noted(args, **kwargs):
+            calls.append(" ".join(args))
+            return github(args, **kwargs)
+
+        with patch.object(self, "github", noted):
+            self.tick()
+        self.assertEqual(github.writes, ["create"])
+        last = max(at for at, call in enumerate(calls) if f"/{INCIDENT}/comments" in call)
+        create = max(at for at, call in enumerate(calls) if call.startswith("pr create"))
+        self.assertEqual(create, last + 2, calls[last:])
+        for around in (calls[:last], calls[last:create]):
+            self.assertTrue(any(f"head_sha={self.sha[6245]}" in call for call in around))
+
     def test_a_hang_on_the_reverted_tree(self):
         self.hang("tip", "reverted")
         self.tick(status=1)

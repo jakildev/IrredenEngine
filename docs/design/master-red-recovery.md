@@ -208,16 +208,19 @@ suites. A new tip starts a new trial on both trees.
   unchanged. When one no longer agrees or is older than that listing, or another
   reading has replaced a hang in this host's records, nothing is opened. A section
   that another host wrote cites that host's readings, so only the hosted run is
-  asked about its hang, and a section whose readings changed during the trial opens
-  nothing on that pass. A branch that was
-  pushed by then stays, and the next pass on the same tip uses it. No hosted run
-  reads the reverted tree, so a hang there leaves the trial unread.
+  asked about its hang. No hosted run reads the reverted tree, so a hang there
+  leaves the trial unread.
 - A skip on either tree prevents a proposal. An unreadable trial waits for
   the next pass. The incident gets one comment per refusal reason.
-- The tool checks for changed evidence, a moving tip and competing fixes
-  again before pushing. Review still matters because an intermittent
-  failure can disappear between runs. Another workflow's incident can hold
-  the proposal at the ordinary merge gate.
+- Everything the trial was judged by is read again before the push and before the
+  pull request is opened: the tip, the merge ledger, competing fixes, the incident
+  and the culprit section, which has to be the same text by the same writer. The
+  hosted runs a hang rests on are read before all of that and once more after it, so
+  it all held at one moment. When something changed, nothing is opened on that pass.
+  A branch that was pushed by then stays, and the next pass on the same tip uses it.
+  GitHub has no conditional write, so a change after the last read is not seen.
+  Review still matters because an intermittent failure can disappear between runs.
+  Another workflow's incident can hold the proposal at the ordinary merge gate.
 
 The proposing host records the branch and readings under
 `state/master-red-reverts/` before asking GitHub to open the pull request.

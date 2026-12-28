@@ -238,12 +238,15 @@ def check_records(records, commit, cited):
                      "on this host")
 
 
-def confirm_hangs(*texts):
+def confirm_hangs(*texts, between=lambda: None):
     """Ask GitHub again, right before a write that repeats each text of the
     `(records, commit, text)` triples, for every hosted run that one of them says
     confirms a hang on its commit. Unread unless they all still do at one moment,
     and each is still a hang in its `records`. `records` is None for a text of
-    another host, whose readings this one does not have."""
+    another host, whose readings this one does not have.
+
+    Returns `between()`, which reads whatever else the write rests on. The runs
+    are read before it and again after it, so all of it held at one moment."""
     cited = {}
     for records, commit, text in texts:
         cited.setdefault((records, commit), set()).update(
@@ -257,11 +260,13 @@ def confirm_hangs(*texts):
             if hosted.fails(name) != run:
                 raise Unread(f"{run} no longer confirms that {name} hangs on {commit[:9]}")
         answered.append(hosted)
+    answer = between()
     fleet_gate_reader.HostedSuites.check_together(answered)
     for (records, commit), hangs in cited.items():
         if records:
             check_records(records, commit,
                           {name: fleet_trial_merge.TIMEOUT for name, _run in hangs})
+    return answer
 
 
 def search_due(paths, commit, now):
@@ -449,8 +454,9 @@ def current_tip(root):
     return _git(root, "rev-parse", "refs/remotes/origin/master").strip()
 
 
-def try_revert(paths, number, culprit, suites, evidence, scratch):
+def try_revert(paths, number, culprit, suites, post, scratch):
     root = paths.engine_root
+    evidence = master_ci.culprit_readings(post)
     pr, sha = culprit["pr"], culprit["sha"]
     tip = current_tip(root)
     source = scratch / "source"
@@ -486,33 +492,40 @@ def try_revert(paths, number, culprit, suites, evidence, scratch):
                           *(f"- {labels[name]} {before[name]} → {after[name]}" for name in suites)])
     body = f"Reverts {REPO}#{pr}\nCloses #{number}\n\n{readings}\n"
     master_ci._public_text(body, root)
-    # A fix can land, new evidence arrive or the owner disable proposals
-    # while the suites run. None of those changes is covered by this trial.
-    issue = master_ci._json(["api", f"repos/{REPO}/issues/{number}"])
-    comments, events = master_ci.read_incident(issue)
     writer = master_ci.writer_id(paths.state)
-    post = master_ci.standing_culprit_post(comments, writer)
-    if (issue["state"] != "open" or not post or post["culprit"] != sha
-            or master_ci.culprit_readings(post) != evidence
-            or incident_suites(events) != suites or not lane_merge(paths, culprit)
-            or not due(paths, issue, now_seconds()) or current_tip(root) != tip):
-        return None
-    reason = pending_fix(number, pr)
-    if reason:
-        return reason
+
+    def standing():
+        """`(whether all that the proposal was judged by still holds, the reason to
+        post when only an open fix stops it)`. The section is read last: another
+        host can be its writer."""
+        same = current_tip(root) == tip and lane_merge(paths, culprit)
+        fix = pending_fix(number, pr)
+        issue = master_ci._json(["api", f"repos/{REPO}/issues/{number}"])
+        comments, events = master_ci.read_incident(issue)
+        same = (same and issue["state"] == "open" and due(paths, issue, now_seconds())
+                and incident_suites(events) == suites
+                and master_ci.standing_culprit_post(comments, writer) == post)
+        return bool(same and not fix), (fix if same else None)
 
     def confirm():
-        confirm_hangs((paths.fleet if post["writer"] == writer else None, sha,
-                       "\n".join(evidence)),
-                      (records, tip, "\n".join(labels.values())))
+        return confirm_hangs(
+            (paths.fleet if post["writer"] == writer else None, sha, "\n".join(evidence)),
+            (records, tip, "\n".join(labels.values())), between=standing)
 
-    confirm()
+    # A fix can land, new evidence arrive or the owner disable proposals while
+    # the suites run. None of those changes is covered by this trial.
+    stands, reason = confirm()
+    if not stands:
+        return reason
     branch = f"fleet/revert-{pr}-{number}-{head[:12]}"
     url = _git(root, "remote", "get-url", "origin").strip()
     _git(source, "push", url, f"HEAD:refs/heads/{branch}")
-    # A push takes seconds. The branch of a stopped proposal stays: the next
-    # pass on this tip makes the same commit and pushes it again.
-    confirm()
+    # A push takes seconds, so everything is read again. The branch of a stopped
+    # proposal stays: the next pass on this tip makes the same commit and pushes
+    # it again.
+    stands, reason = confirm()
+    if not stands:
+        return reason
     # Record the intent before the request. A lost create response must
     # still leave the eventual merge or closure discoverable.
     master_reading._write_atomic(paths.pending / f"{number}-{pr}-{head}.json", {
@@ -563,7 +576,7 @@ def propose(paths, row, now):
             reason = pending_fix(number, culprit["pr"])
             if not reason:
                 with tempfile.TemporaryDirectory() as temp:
-                    reason = try_revert(paths, number, culprit, suites, evidence, Path(temp))
+                    reason = try_revert(paths, number, culprit, suites, post, Path(temp))
     if reason:
         body = f"No automatic revert proposed because {reason}"
         if not any(comment["body"].strip() == body and master_ci.fleet_trust.from_fleet(comment)

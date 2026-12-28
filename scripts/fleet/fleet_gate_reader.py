@@ -1148,15 +1148,20 @@ class HostedSuites:
     def check_together(cls, answered):
         """Unreadable unless what each of `answered` said still holds at one
         moment. Each has read the runs of its own commit only, so the first can
-        change while the last is read; one listing then has to show them all."""
-        if len(answered) < 2:
+        change while the last is read, or while the caller reads something else;
+        one listing then has to show them all."""
+        if not answered:
             return
         reader = answered[0].reader
-        newest = cls._answer(lambda: reader.newest_master_runs(cls.PATH))
+        if len(answered) == 1:
+            reader.master_by_sha.clear()
+            newest = {answered[0].commit: cls._answer(answered[0]._run)}
+        else:
+            newest = cls._answer(lambda: reader.newest_master_runs(cls.PATH))
         for hosted in answered:
             if cls._state(newest.get(hosted.commit)) != hosted.seen:
-                raise Unreadable(f"the hosted run on {hosted.commit[:9]} changed while another "
-                                 "commit's was read, or is no longer among the newest")
+                raise Unreadable(f"the hosted run on {hosted.commit[:9]} changed during the last "
+                                 "reads, or is no longer among the newest")
 
     def unfinished(self):
         """Whether the commit has a run that has not completed yet."""
