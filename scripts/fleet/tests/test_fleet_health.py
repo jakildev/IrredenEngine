@@ -1382,10 +1382,12 @@ def _epoch(iso):
 class SessionParkers(Env):
     """A live dispatch, its lease, and real processes as the writers of its rows."""
 
+    HELPER = SUBJECT.parents[2] / "engine/tools/lib/quiet_window.py"
     PANE_WARNING = "pane %6 (worker): no session parker at "
 
     def setUp(self):
         super().setUp()
+        self.assertEqual(fleet_health.QUIET_WINDOW, self.HELPER)
         self.quiet = fleet_health.load_quiet_window()
         self.launched = int(time.time()) - 600
         self.wrapper = self.process()
