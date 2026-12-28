@@ -189,7 +189,7 @@ LABELS=(
     # fleet:merge-hold-<comment id> is dynamic too: `fleet-merge-hold set` adds
     # it. A release takes it off that PR and leaves the name in the repository's
     # label list. The release of a reading leaves
-    # fleet:merge-hold-<comment id>.<head>.<random> on.
+    # fleet:merge-hold-<comment id>.<head> on.
 )
 
 # `gh label list` defaults to --limit 30. The engine repo already has

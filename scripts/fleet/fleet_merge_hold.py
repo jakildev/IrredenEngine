@@ -33,12 +33,12 @@ page, or a number that is no record here) is reported and stays.
 
 A reading is good for one head, and a push can land between any check and any
 write. So its release never leaves the pull request without a label: it first
-adds `fleet:merge-hold-<id>.<head>.<nonce>`, and only then removes the labels of
-that hold it had read. The merge lane admits such a label for the head it names
-and refuses it for every other, so the hold is back in force by itself when a
-new head arrives, and that head needs its own reading. The nonce makes every
-such name new. Whoever removes a label has therefore added a later one, and the
-latest is always on, whatever the order of two releases.
+adds `fleet:merge-hold-<id>.<head>`, and only then removes `fleet:merge-hold-<id>`.
+The merge lane admits a head that one of these labels names and refuses every
+other, so the hold is back in force by itself when a new head arrives, and that
+head needs its own reading. No release removes a label that names a head, not
+even one for an older head. So no late, repeated or concurrent release can undo
+another, and only a withdrawal takes such a label off.
 
 A label is never enough to let a head pass, because anyone who can label can
 write that name. `passes` is the one rule for that: the receipt for exactly this
@@ -76,7 +76,7 @@ import fleet_label_guard  # noqa: E402
 import fleet_public_text  # noqa: E402
 import fleet_trust  # noqa: E402
 from fleet_gate_reader import Unreadable, gh_api, gh_api_list  # noqa: E402
-from fleet_merge_class import MERGE_HOLD_HEAD_CHARS, hold_names_head  # noqa: E402
+from fleet_merge_class import MERGE_HOLD_HEAD_CHARS, hold_name, holds_naming  # noqa: E402
 from fleet_merge_class import MERGE_HOLD_LABEL as LABEL  # noqa: E402
 
 PROG = "fleet-merge-hold"
@@ -101,7 +101,6 @@ _REF_RE = re.compile(r"(?:(?P<repo>[A-Za-z0-9][\w.-]*(?:/[A-Za-z0-9][\w.-]*)?)?#
 _SLUG_RE = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 _COMMENT_RE = re.compile(r"(?:.*#issuecomment-)?(\d+)")
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
-_LABEL_RE = re.compile(rf"{LABEL}-(\d+)(\.[0-9a-f.]+)?")
 
 
 class Refused(Exception):
@@ -126,8 +125,8 @@ class Hold:
         return self.labels[0]
 
     def names(self, head):
-        """Whether each of its labels is bound to `head`; no proof of a reading."""
-        return all(hold_names_head(label, head) for label in self.labels)
+        """Whether its labels let `head` pass by name; no proof of a reading."""
+        return holds_naming(self.labels, head) == set(self.labels)
 
 
 def is_hold(label):
@@ -136,8 +135,8 @@ def is_hold(label):
 
 def record_id(label):
     """The comment id a hold's label names, or None."""
-    match = _LABEL_RE.fullmatch(label)
-    return int(match.group(1)) if match else None
+    name = hold_name(label)
+    return name and name[0]
 
 
 def _marker(pattern, row):
@@ -203,7 +202,7 @@ def fetch_holds(repo, number, labels):
         row = rows.get(record_id(name)) or {}
         record = parse_record(row)
         # Only a reading is released for one head.
-        if record is None or ("." in name and record["kind"] != READING):
+        if record is None or (hold_name(name)[1] and record["kind"] != READING):
             holds.append(Hold(BARE, (name,)))
         else:
             by_record.setdefault(row["id"], (row, record, []))[2].append(name)
@@ -379,25 +378,32 @@ def remove(repo, number, hold, why, check=None):
         if check:
             check(hold)
         was_on |= _remove_label(repo, number, label)
-    if not was_on:
-        return "it was already off"
+    return _announce(repo, number, hold, why, "removed") if was_on else "it was already off"
+
+
+def _announce(repo, number, hold, why, done):
+    """Post that `hold` is released; `done`, with what went wrong if it did."""
     try:
         _post(repo, number, release_body(hold.label, why), once=True)
     except Refused as exc:
-        return f"removed, but {exc}"
-    return "removed"
+        return f"{done}, but {exc}"
+    return done
 
 
 def remove_met(repo, number, hold, why):
     """Release a hold because its condition is met. An issue can open again after
     any earlier read, so an item is read once more right before the removal. A
     reading releases only the head it was judged on, and the lane reads its proof
-    again: see the module docstring for why the new label goes on first, and is
-    never one that is on already."""
+    again: see the module docstring for why the new label goes on first, and why
+    the labels that name a head stay."""
     if hold.record["kind"] == READING:
         head = hold.head[:MERGE_HOLD_HEAD_CHARS]
-        _add_label(repo, number, f"{LABEL}-{hold.comment}.{head}.{secrets.token_hex(3)}")
-        return remove(repo, number, hold, f"{why} ({head}); a new head needs its own")
+        _add_label(repo, number, f"{LABEL}-{hold.comment}.{head}")
+        for label in hold.labels:
+            if not hold_name(label)[1]:
+                _remove_label(repo, number, label)
+        return _announce(repo, number, hold, f"{why} ({head}); a new head needs its own",
+                         f"the head {head} may merge")
     return remove(repo, number, hold, why, check=_still_met)
 
 

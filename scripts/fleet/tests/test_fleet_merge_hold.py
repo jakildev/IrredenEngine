@@ -6,7 +6,6 @@ cases call it in process; one runs the installed command over a PATH `gh`.
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import unquote
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
@@ -364,8 +364,7 @@ class PutBack(HoldCase):
                     before = len(gh.writes())
                     self.assertIn("lifted", hold.lift(REPO, 10, label))
                     self.assertIsNone(self.refused())
-                    made = re.sub(r"\.[0-9a-f]{6}\b", ".N", "\n".join(gh.writes()[before:]))
-                    seen.append((waits, found, made))
+                    seen.append((waits, found, gh.writes()[before:]))
             self.assertEqual(seen[0], seen[1])
             self.assertEqual(seen[1][1][0], hold.MET)
 
@@ -724,8 +723,45 @@ class Reading(HoldCase):
                     self.post_reading(NEW)
                     self.run_ok("release", "10")
                     self.assertIsNone(self.refused())
-                    self.assertIn("blocked by label", self.refused(OLD))
-                    self.assertEqual(len(self.held()), 1)
+                    self.assertIn("blocked by label", self.refused("c" * 40))
+                    self.assert_no_release_removed_a_bound_label()
+
+    def assert_no_release_removed_a_bound_label(self):
+        self.assertEqual([call for call in gh.writes() if "-X DELETE" in call
+                          and hold.hold_name(unquote(call.rpartition("/")[2]))[1]], [])
+
+    def test_a_release_run_again_or_twice_at_once_leaves_a_new_head_held(self):
+        """The first release stops at each of its calls, or a second one for the
+        same head runs whole before it."""
+        again = self.RELEASES["command"]
+        for name, release in self.RELEASES.items():
+            for broken, meanwhile in ((True, lambda: None), (False, lambda: again(None)),
+                                      (True, lambda: again(None))):
+                for before in self.interleave(release, meanwhile, broken):
+                    with self.subTest(release=name, broken=broken, before=before):
+                        again(None)
+                        self.assertIsNone(self.refused())
+                        self.assert_no_release_removed_a_bound_label()
+                        self.push(NEW)
+                        self.assertIn("blocked by label", self.refused() or "")
+                        self.run_refused("release", "10", says="older head")
+
+    def test_each_head_that_was_read_keeps_its_label(self):
+        waiting, = self.held()
+        for head in (OLD, NEW):
+            self.push(head)
+            self.post_reading(head)
+            self.run_ok("release", "10")
+        both = [f"{waiting}.{head[:12]}" for head in (OLD, NEW)]
+        self.assertEqual(self.held(), both)
+        self.assertIsNone(self.refused(OLD))
+        self.assertIsNone(self.refused(NEW))
+        self.assertIn("blocked by label", self.refused("c" * 40))
+        self.put_on(waiting)
+        for head in (OLD, NEW):
+            self.assertIn(f"blocked by label {waiting}", self.refused(head))
+        self.run_ok("release", "10", "--withdraw")
+        self.assertEqual(self.held(), [])
 
     def test_two_releases_at_once_never_let_an_unread_head_pass(self):
         """The second release is for a newer head, or for the old one again
@@ -781,15 +817,15 @@ class Reading(HoldCase):
         self.run_ok("release", "10")
         self.assertIsNone(self.refused())
         self.run_refused("release", "10", "--withdraw", says="name one with --hold")
-        for label in self.held():
-            self.run_ok("release", "10", "--withdraw", "--hold", label)
+        for record in sorted(set(map(hold.record_id, self.held()))):
+            self.run_ok("release", "10", "--withdraw", "--hold", str(record))
         self.assertEqual(self.held(), [])
 
     def test_a_label_bound_to_a_head_needs_the_record_of_a_reading(self):
         self.run_ok("release", "10", "--withdraw")
         self.set_hold("owner")
         owner, = self.held()
-        forged = f"{owner}.{OLD[:12]}.123456"
+        forged = f"{owner}.{OLD[:12]}"
         self.put_on(forged)
         self.assertIn(f"blocked by label {owner}", self.refused())
         self.assertIn(f"{forged} has no record", self.run_ok("show", "10"))
@@ -799,7 +835,7 @@ class Reading(HoldCase):
         """Leave one label on, bound to the current head as a release would
         write it, for the record with this id. No release ran."""
         record = record or hold.record_id(self.held()[0])
-        bound = f"{hold.LABEL}-{record}.{OLD[:12]}.123456"
+        bound = f"{hold.LABEL}-{record}.{OLD[:12]}"
 
         def change(state):
             for name in self.held():

@@ -780,8 +780,8 @@ records = {
     612: {"kind": "reading", "what": "never read"},
     613: {"kind": "owner", "what": "bound by hand"},
 }
-this_head = "." + "aaaaaaaaa101" + ".0c1d2e"
-bound = {608: this_head, 609: "." + "b" * 12 + ".0c1d2e", 612: this_head, 613: this_head}
+this_head = "." + "aaaaaaaaa101"
+bound = {608: this_head, 609: "." + "b" * 12, 612: this_head, 613: this_head}
 receipts = {608: "aaaaaaaaa1010000000000000000000000000000", 609: "b" * 40}
 for number, record in records.items():
     label = f"fleet:merge-hold-{number}{bound.get(number, '')}"

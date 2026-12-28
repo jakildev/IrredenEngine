@@ -55,13 +55,14 @@ MASTER_RED_LABEL = "fleet:master-red"
 # The merge-only hold (fleet_merge_hold.py): this name when a person applies it,
 # and `<this>-<record id>` for each hold the tool sets. Only the lane refuses
 # them; no other skip set does, so review, amend and rebase work go on. A hold
-# whose reading is posted carries `<this>-<record id>.<head>.<nonce>` instead,
-# which refuses every head but the one it names. For that head the name proves
-# nothing: fleet_merge_hold.block_reason reads the record behind it.
+# whose reading is posted carries `<this>-<record id>.<head>` instead, one for
+# each head that has a reading, and refuses every head none of them names. For
+# such a head the names prove nothing: fleet_merge_hold.block_reason reads the
+# record behind them.
 MERGE_HOLD_LABEL = "fleet:merge-hold"
 MERGE_HOLD_HEAD_CHARS = 12
-_HEAD_BOUND_HOLD_RE = re.compile(
-    rf"{MERGE_HOLD_LABEL}-\d+\.([0-9a-f]{{{MERGE_HOLD_HEAD_CHARS}}})\.[0-9a-f]+")
+_HOLD_NAME_RE = re.compile(
+    rf"{MERGE_HOLD_LABEL}-(\d+)(?:\.([0-9a-f]{{{MERGE_HOLD_HEAD_CHARS}}}))?")
 SMOKE_DEBT_POLICIES = ("merge", "wait")
 MASTER_RED_POLICIES = ("through", "hold")
 # The one workflow whose failures are itemized by suite and can be read again
@@ -535,10 +536,20 @@ def covers(label):
     return label in BLOCKING_EXACT or label.startswith(BLOCKING_PREFIXES)
 
 
-def hold_names_head(label, head):
-    """True when `label` is a merge hold that names `head`."""
-    bound = _HEAD_BOUND_HOLD_RE.fullmatch(label)
-    return bool(bound) and str(head or "").startswith(bound[1])
+def hold_name(label):
+    """`(record id, head prefix or None)` of a merge hold's label, or None."""
+    match = _HOLD_NAME_RE.fullmatch(label)
+    return (int(match[1]), match[2]) if match else None
+
+
+def holds_naming(labels, head):
+    """The merge-hold labels that do not refuse `head` by their names: every
+    label of a hold that has one for `head` and none that names no head."""
+    named = {label: name for label in labels if (name := hold_name(label))}
+    here = {record for record, bound in named.values()
+            if bound and str(head or "").startswith(bound)}
+    waiting = {record for record, bound in named.values() if not bound}
+    return {label for label, (record, _) in named.items() if record in here - waiting}
 
 
 def label_block_reason(labels, smoke_waits=False, head=None):
@@ -550,8 +561,9 @@ def label_block_reason(labels, smoke_waits=False, head=None):
     names = [str(x) for x in labels]
     if REQUIRED_LABEL not in names:
         return f"missing {REQUIRED_LABEL}"
+    admitted = {REQUIRED_LABEL} | holds_naming(names, head)
     for name in sorted(names):
-        if name == REQUIRED_LABEL or hold_names_head(name, head):
+        if name in admitted:
             continue
         if name in BLOCKING_EXACT:
             return f"blocked by label {name}"

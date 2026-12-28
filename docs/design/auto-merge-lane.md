@@ -237,10 +237,13 @@ Around them:
 
 - **The label of a released reading says which head it was taken on.** A push can
   land between any check and any write, so this release never leaves the PR
-  without a label. It first adds
-  `fleet:merge-hold-<id>.<first 12 of the head>.<random>`, then removes the labels
-  of that hold it had read. A new head is held again by itself until it has a
-  reading of its own. The label stays on the merged PR.
+  without a label. It first adds `fleet:merge-hold-<id>.<first 12 of the head>`,
+  then removes `fleet:merge-hold-<id>`. A new head is held again by itself until
+  it has a reading of its own. No release removes a label that names a head, so
+  one that is late, run again or beside another cannot leave the PR bare. The
+  hold admits each head it has such a label for, by rule 2, and none while
+  `fleet:merge-hold-<id>` is on. The labels stay on the merged PR; `--withdraw`
+  takes them all off.
 - **A lifted hold restores nothing.** The lane reads every other gate again.
 - **An owner step that names `human:baseline-raise` keeps the approval.** Until
   the owner applies that label, R12 does not send the PR back for a red

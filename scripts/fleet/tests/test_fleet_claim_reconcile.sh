@@ -488,7 +488,7 @@ evidence = gh.comment(state, key, "Frame time: 4 ms.")
 gh.comment(state, key, "<!-- fleet-merge-hold-reading %s -->" % json.dumps(
     {"v": 1, "hold": int(label.rsplit("-", 1)[1]), "head": HEAD, "evidence": evidence}))
 gh.label_off(state, key, label)
-gh.label_on(state, key, f"{label}.{HEAD[:12]}.0c1d2e")
+gh.label_on(state, key, f"{label}.{HEAD[:12]}")
 gh.save(state)
 json.dump([{"number": int(k.split("#")[1]), "headRefName": "topic", "body": "", "title": "t",
             "labels": [{"name": n} for n in v["labels"]]}
@@ -508,10 +508,9 @@ print(" ".join("%s:%s" % (f["target"], names[(f["apply"] or {}).get("type")])
                for f in sorted(found, key=lambda f: f["target"])))
 PY
 }
-# hold_writes: every mutation in order, the random end of a label name as N.
+# hold_writes: every mutation in order.
 hold_writes() {
-    sed -n -e 's/\(merge-hold-[0-9]*\.[0-9a-f]\{12\}\)\.[0-9a-f]\{6\}/\1.N/g' \
-        -e 's/^WRITE //p' "$HOLD_GH_LOG" | tr '\n' ' '
+    sed -n 's/^WRITE //p' "$HOLD_GH_LOG" | tr '\n' ' '
 }
 assert_same() {
     if [[ "$1" == "$2" ]]; then ok "$3"; else bad "$3 (got: $1; want: $2)"; fi
@@ -535,7 +534,7 @@ lift_calls() {
 }
 # bind_call <PR>: the label that lets only the head of the PR's reading merge.
 bind_call() {
-    printf 'api -X POST repos/jakildev/IrredenEngine/issues/%s/labels -f labels[]=%s.%s.N ' \
+    printf 'api -X POST repos/jakildev/IrredenEngine/issues/%s/labels -f labels[]=%s.%s ' \
         "$1" "$(hold_label "$1" 1 | sed 's/%3A/:/')" aaaaaaaaaaaa
 }
 

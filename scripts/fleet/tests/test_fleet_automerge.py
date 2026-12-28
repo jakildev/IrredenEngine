@@ -3583,7 +3583,7 @@ class MergeHold(AutomergeCase):
 
         def released_for_the_next_head(*args):
             result = refusal(*args)
-            self.set_label(f"{self.LABEL}-7.{HEAD_B[:12]}.0c1d2e")
+            self.set_label(f"{self.LABEL}-7.{HEAD_B[:12]}")
             return result
 
         with mock.patch.object(lane, "stale_trial_refusal", released_for_the_next_head):
