@@ -62,10 +62,12 @@ class BuildTree(unittest.TestCase):
         self.assertIn("checked=3 failed=0", output)
 
     def test_mixed_tree(self):
+        demo = self.fixture("demos/a/IRDemo")
+        editor = self.fixture("editors/b/IRDemo")
         output = self.reports(
             {
-                self.fixture("demos/a/IRDemo"): (1, "-- U @rpath/libdirect.dylib"),
-                self.fixture("editors/b/IRDemo"): (
+                demo: (1, "-- U @rpath/libdirect.dylib"),
+                editor: (
                     1,
                     "-- R /lib/root.dylib\n-- U @loader_path/libleaf.dylib",
                 ),
@@ -77,8 +79,8 @@ class BuildTree(unittest.TestCase):
         )
         self.assertIn("checked=5 failed=4", output)
         for path, reason in (
-            ("demos/a/IRDemo", "@rpath/libdirect.dylib"),
-            ("editors/b/IRDemo", "@loader_path/libleaf.dylib"),
+            (str(demo), "@rpath/libdirect.dylib"),
+            (str(editor), "@loader_path/libleaf.dylib"),
             ("IRConflict", "libx.dylib"),
             ("IRTool", "otool failed"),
         ):
@@ -133,3 +135,7 @@ class BuildTree(unittest.TestCase):
         self.assertIn("@loader_path/libleaf.dylib", self.run_scan(1))
         (self.root / "libroot.dylib").unlink()
         self.assertIn("@rpath/libroot.dylib", self.run_scan(1))
+
+
+if __name__ == "__main__":
+    unittest.main()
