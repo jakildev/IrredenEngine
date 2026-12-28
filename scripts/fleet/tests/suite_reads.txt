@@ -199,6 +199,7 @@ engine/tools/lib/quiet_window.py                                 test_quiet_guar
 engine/tools/lib/quiet_window.py                                 test_quiet_runtime_hold.sh
 engine/tools/lib/quiet_window.py                                 test_quiet_window_windows.py
 engine/tools/py/ir_build_record.py                               test_fleet_codex.py
+engine/tools/py/ir_build_record.py                               test_fleet_plan_lint.sh
 engine/tools/py/ir_build_record.py                               test_ir_build_dir_resolution.sh
 engine/tools/py/ir_build_record.py                               test_ir_build_memberless_archive.sh
 engine/tools/py/ir_build_record.py                               test_ir_build_stale_target_real_cmake.sh

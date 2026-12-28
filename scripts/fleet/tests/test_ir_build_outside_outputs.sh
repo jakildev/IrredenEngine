@@ -95,6 +95,11 @@ verdict() {
     python3 "$IR_BUILD_RECORD" check --build-dir "$BUILD" "$1" 2>&1 | tr -d '\r' || true
 }
 
+# The check needs a target of a creation, which `other` is not.
+recorded() {
+    if [[ -f "$BUILD/.ir-build/records/$1.json" ]]; then echo yes; else echo no; fi
+}
+
 mtime() {
     python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1" | tr -d '\r'
 }
@@ -117,7 +122,7 @@ expect_untouched() {
     assert_eq "$(mtime "$OUTPUT") $(mtime "$OBJECT")" "$before" "$1: no output is changed"
     assert_contains "$(cat "$BUILD_LOG")" "delete each and build the target twice: $NAMED" \
         "$1: the output is named"
-    assert_contains "$(verdict other)" "other: stale" "$1: that build is not recorded"
+    assert_eq "$(recorded other)" "no" "$1: that build is not recorded"
     build "$1, the target" "$2"
     assert_contains "$(verdict "$2")" "$2: stale" "$1: nor is one of the target"
     rm "$OUTPUT"
@@ -168,5 +173,73 @@ if [[ -L "$BINARY/away" ]]; then
     rm "$AWAY/made.c"
 fi
 expect_untouched "no settled" plain second
+
+# A hard link outside the build directory shares its times with the output.
+EXE="$BINARY/plain"
+[[ -f "$EXE" ]] || EXE="$EXE.exe"
+
+# share <file>: gives it a second name in $ALIASES, or fails where links are copies.
+share() {
+    ln "$1" "$ALIASES/$(basename "$1")"
+    [[ "$1" -ef "$ALIASES/$(basename "$1")" ]]
+}
+
+# expect_aliases_kept <label> <command...>: once the command has put the outputs
+# in doubt, a build of something else is recorded and changes no other name of
+# them. The next one brings the target up to date.
+expect_aliases_kept() {
+    local label="$1" name before
+    shift
+    ALIASES="$(mktemp -d "$FIXTURE/aliases.XXXXXX")"
+    share "$OBJECT" && share "$EXE" || { echo "  note: no hard links here, $label not run"; return 0; }
+    "$@"
+    before="$(for name in "$ALIASES"/*; do mtime "$name"; done)"
+    build "$label" other
+    assert_eq "$(for name in "$ALIASES"/*; do mtime "$name"; done)" "$before" \
+        "$label: the other names keep their times"
+    assert_eq "$(recorded other)" "yes" "$label: that build is recorded"
+    assert_eq "$(mtime "$OBJECT")" "1000000000" "$label: the output itself is made old"
+    assert_eq "$("$EXE" | tr -d '\r')" "second" "$label: the program still runs"
+    build "$label, the target" plain
+    assert_contains "$(verdict plain)" "plain: current" "$label: the target is accepted"
+    assert_eq "$("$EXE" | tr -d '\r')" "$PRINTED" "$label: and holds the edit"
+}
+
+date_ahead() { python3 -c 'import os, sys, time
+for path in sys.argv[1:]: os.utime(path, (time.time() + 9000,) * 2)' "$@"; }
+
+hide_main_edit() {
+    python3 - "$SOURCE/main.c" "$OBJECT" <<'PY_EOF'
+import os
+import sys
+
+path, output = sys.argv[1:]
+with open(path, encoding="utf-8") as stream:
+    text = stream.read()
+with open(path, "w", encoding="utf-8") as stream:
+    stream.write(text.replace("puts(note);", 'puts("third");'))
+os.utime(output)
+written = os.stat(output).st_mtime_ns
+os.utime(path, ns=(written, written))
+PY_EOF
+}
+
+# The rule outside the build directory would keep any of these from being recorded.
+rm -f "$BUILD/.ir-build/settled"
+sed -i.bak 's|^set(plain_made .*|set(plain_made ${CMAKE_CURRENT_BINARY_DIR}/made_here.c)|
+s|^set(linked_made .*|set(linked_made ${CMAKE_CURRENT_BINARY_DIR}/made_there.c)|' "$SOURCE/CMakeLists.txt"
+rm "$SOURCE/CMakeLists.txt.bak" "$SOURCE/made.c"
+rm -f "$AWAY/made.c"
+build "outputs inside" plain
+# What a build interrupted while it copied a read-only output leaves. Windows
+# does not let such a file be deleted.
+UNSHARED="$BUILD/.ir-build/unshared"
+[[ "$GENERATOR" == MinGW* ]] || install -m 444 /dev/null "$UNSHARED"
+PRINTED=second
+expect_aliases_kept "hard links, no settled" rm "$BUILD/.ir-build/settled"
+expect_aliases_kept "hard links, dated in the future" date_ahead "$OBJECT" "$EXE"
+PRINTED=third
+expect_aliases_kept "hard links, a hidden edit" hide_main_edit
+assert_eq "$([[ -e "$UNSHARED" ]] && echo left || echo gone)" "gone" "hard links: no copy is left over"
 
 summarize "ir-build outside output tests (real cmake)"

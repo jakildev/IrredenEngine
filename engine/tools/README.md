@@ -99,7 +99,8 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   its file compiled, a link moved to an older file and, on macOS, an edit in the
   second of the last write. Each build therefore first makes old every output
   whose input changed unseen since the last build started. Only files in the
-  build directory change. It also starts in a later second than the last output,
+  build directory change: an output with other hard links, as `ccache` can make,
+  is replaced by a copy, so those keep their times. It also starts in a later second than the last output,
   which can delay a build by up to a second when one follows another at once.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.

@@ -25,9 +25,11 @@ directory holds the start that this has been done up to. In a tree without it
 nothing shows what the outputs were made from, so every one is made old, and
 each target is built in full once.
 
-Only files in the build directory are ever changed. When an output that lies
-elsewhere, also by a link, would have to be made old, ``begin`` raises
-``OutsideOutput``: that build gets no record, and the next one looks again.
+Only files in the build directory are ever changed. A hard link shares its times
+with every other name of the file, so such an output is replaced by a copy first.
+When an output that lies elsewhere, also by a symbolic link, would have to be
+made old, ``begin`` raises ``OutsideOutput``: that build gets no record, and the
+next one looks again.
 
 Any build can run any target's staging recipes: a default build does, and so
 does a target that depends on another. ``begin`` therefore sets every record of
@@ -502,7 +504,18 @@ def _make_old(build_dir: Path, outputs: list[Path]) -> None:
     if outside:
         raise OutsideOutput(outside)
     for output in outputs:
+        if output.stat().st_nlink > 1:
+            _unshare(build_dir, output)
         os.utime(output, ns=(_OLDEST_NS, _OLDEST_NS))
+
+
+def _unshare(build_dir: Path, output: Path) -> None:
+    """Put a copy in the place of ``output``, whose other hard links may lie anywhere."""
+    copy = build_dir / STATE_DIR / "unshared"
+    # An interrupted build may have left one that cannot be written to.
+    copy.unlink(missing_ok=True)
+    shutil.copy2(output, copy)
+    os.replace(copy, output.resolve())
 
 
 def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: list[_Rule],
