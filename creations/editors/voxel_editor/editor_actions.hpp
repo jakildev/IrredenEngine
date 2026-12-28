@@ -151,7 +151,6 @@ inline std::string adoptedCommandSection(std::string_view name) {
     struct Prefix {
         std::string_view name_;
         const char *section_;
-        const char *description_;
     };
     static constexpr Prefix kSections[] = {
         {"UNDO", "HISTORY"},

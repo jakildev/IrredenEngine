@@ -88,8 +88,8 @@ vec2 resolveWorkspaceAim(const EditorState &editor, vec2 point) {
         return point;
     IREntity::EntityId widget = IREntity::kNullEntity;
     const auto kind = static_cast<Session::WorkspaceAim>(static_cast<int>(point.y));
-    if (kind == Session::WorkspaceAim::GRID_FIELD)
-        widget = editor.partDimensions_[0].widgets()[1];
+    if (kind <= Session::WorkspaceAim::GRID_PLUS)
+        widget = editor.partDimensions_[0].widgets()[static_cast<std::size_t>(kind)];
     else if (kind == Session::WorkspaceAim::PALETTE_TITLE)
         widget = editor.paletteUi_.panel();
     else if (kind == Session::WorkspaceAim::PALETTE_SWATCH)
@@ -332,6 +332,17 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
     case Check::RELEASE:
         ok = ok && count == 0;
         break;
+    case Check::GRID_MINUS:
+    case Check::GRID_FIELD:
+    case Check::GRID_PLUS: {
+        const auto text = IRPrefab::HoverHelp::currentText();
+        actual = text;
+        const auto &action = check == Check::GRID_MINUS  ? kPartSizeDecreaseActions[0]
+                             : check == Check::GRID_PLUS ? kPartSizeIncreaseActions[0]
+                                                         : kPartSizeFocusActions[0];
+        ok = ok && text == action.description_;
+        break;
+    }
     case Check::SAVE_LAYOUT:
     case Check::RESTORED:
     case Check::MOVE_DOCK:
