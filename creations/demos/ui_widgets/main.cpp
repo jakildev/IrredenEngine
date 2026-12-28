@@ -5,9 +5,6 @@
 // image's placeholder. `--auto-screenshot` runs the GUI-test shot table, so one
 // capture serves render-verify (the references and the image-widget probe
 // metric) and gui-verify (the image and number-field assertions).
-// `--native-text` draws every widget's text in the built-in font at 12 px and
-// captures the one `native_widget_sample` shot instead; so does any run whose
-// config sets `gui_font` (`--config-preset configs/native_text.lua`).
 
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_system.hpp>
@@ -19,6 +16,7 @@
 #include <irreden/ir_math.hpp>
 
 // Systems
+#include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
@@ -51,8 +49,7 @@
 
 #include <irreden/render/gui_layout_audit.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
-#include <irreden/render/text.hpp>
-#include <irreden/render/text_default.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/render/widget_theme.hpp>
 
@@ -80,7 +77,6 @@ IREntity::EntityId g_sliderBrightness = IREntity::kNullEntity;
 IREntity::EntityId g_checkboxMusic = IREntity::kNullEntity;
 IREntity::EntityId g_checkboxWireframe = IREntity::kNullEntity;
 
-// T-177 follow-up widgets.
 IREntity::EntityId g_list = IREntity::kNullEntity;
 IREntity::EntityId g_dropdown = IREntity::kNullEntity;
 IREntity::EntityId g_radioLow = IREntity::kNullEntity;
@@ -103,15 +99,15 @@ IREntity::EntityId g_image = IREntity::kNullEntity;
 IREntity::EntityId g_imageMissing = IREntity::kNullEntity;
 std::string g_imagePath = kImageProbePath;
 
-bool g_nativeText = false;
-constexpr int kNativeTextSizePx = 12;
-
 int g_clickCount = 0;
 int g_resetCount = 0;
 int g_digitCommandCount = 0;
 bool g_panelEnabled = true;
 
 namespace {
+constexpr IRPrefab::Presentation::Options kPresentationOptions{
+    .widgets_ = IRPrefab::Presentation::WidgetOwner::CREATION
+};
 constexpr IRMath::ivec2 kNumberFieldScreen(424, 176);
 
 constexpr IRVideo::GuiInputEvent kFocusedEvents[] = {
@@ -154,7 +150,7 @@ constexpr IRVideo::GuiInputEvent kCancelledEvents[] = {
 };
 
 constexpr IRVideo::GuiTestShot kShots[] = {
-    {{1.0f, IRMath::vec2(0.0f), 0.0f, "widgets_idle"}, nullptr, 0},
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "default_view"}, nullptr, 0},
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "widgets_after_settle"}, nullptr, 0},
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "widgets_followup"}, nullptr, 0},
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "number_field_focused"},
@@ -166,10 +162,6 @@ constexpr IRVideo::GuiTestShot kShots[] = {
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "number_field_cancelled"},
      kCancelledEvents,
      static_cast<int>(std::size(kCancelledEvents))},
-};
-
-constexpr IRVideo::GuiTestShot kNativeShots[] = {
-    {{1.0f, IRMath::vec2(0.0f), 0.0f, "native_widget_sample"}, nullptr, 0},
 };
 
 struct ExpectedState {
@@ -276,7 +268,7 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         g_guiLatch,
         shotIndex,
         isCaptureFrame,
-        (g_nativeText ? kNativeShots : kShots)[shotIndex].render_.label_,
+        kShots[shotIndex].render_.label_,
         assertions,
         count
     );
@@ -299,20 +291,10 @@ int main(int argc, char **argv) {
         IRWidgetsDemo::kImageProbePath
     );
     IREngine::args().flag(
-        "--native-text",
-        "Draw widget text in the built-in font at 12 px and capture native_widget_sample"
-    );
-    IREngine::args().flag(
         IRPrefab::GuiAudit::kLayoutCheckFlag,
         IRPrefab::GuiAudit::kLayoutCheckFlagHelp
     );
     IREngine::init(argc, argv);
-    if (IREngine::args().getFlag("--native-text")) {
-        const IRRender::FontId builtin = IRPrefab::Text::builtinFont();
-        IR_ASSERT(builtin != IRRender::kInvalidFontId, "--native-text needs the bundled font");
-        IRPrefab::Text::setDefault(builtin, IRWidgetsDemo::kNativeTextSizePx);
-    }
-    IRWidgetsDemo::g_nativeText = IRPrefab::Text::defaultFont() != IRRender::kInvalidFontId;
     IRWidgetsDemo::g_guiLatch.layoutCheck_ =
         IREngine::args().getFlag(IRPrefab::GuiAudit::kLayoutCheckFlag);
     IRWidgetsDemo::g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
@@ -320,11 +302,15 @@ int main(int argc, char **argv) {
     initSystems();
     initCommands();
     initEntities();
+    IRPrefab::Presentation::applyDefaultView(IRWidgetsDemo::kShots[0].render_);
     IREngine::gameLoop();
     return 0;
 }
 
 void initSystems() {
+    namespace Presentation = IRPrefab::Presentation;
+    using IRWidgetsDemo::kPresentationOptions;
+
     // INPUT pipeline — hover test then widget state machine then
     // per-kind apply followers, before any system that consumes the
     // result on the same frame.
@@ -345,6 +331,7 @@ void initSystems() {
              IRComponents::WidgetKind::SCROLL}
         )
     );
+    inputPipeline.splice(inputPipeline.end(), Presentation::inputSystems(kPresentationOptions));
     IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
 
     // UPDATE pipeline — per-frame creation logic that polls widget
@@ -402,7 +389,7 @@ void initSystems() {
         std::snprintf(
             buf,
             sizeof(buf),
-            "RESETS %d  LIST %d  DD %d  Q %d  TXT %s",
+            "Resets %d   List row %d   Difficulty %d   Quality %d   Text %s",
             IRWidgetsDemo::g_resetCount,
             IRPrefab::Widget::listSelectedIndex(IRWidgetsDemo::g_list),
             IRPrefab::Widget::dropdownSelectedIndex(IRWidgetsDemo::g_dropdown),
@@ -447,64 +434,62 @@ void initSystems() {
              IRComponents::WidgetKind::DROPDOWN}
         )
     );
-    if (IRWidgetsDemo::g_nativeText) {
-        renderPipeline.splice(
-            renderPipeline.end(),
-            IRPrefab::Pipeline::present(
-                {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}}
-            )
-        );
-    } else {
-        renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
-    }
+    renderPipeline.splice(renderPipeline.end(), Presentation::renderSystems(kPresentationOptions));
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
+    );
 
     if (IRWidgetsDemo::g_autoWarmupFrames > 0) {
         IRVideo::GuiTestConfig config{};
         config.warmupFrames_ = IRWidgetsDemo::g_autoWarmupFrames;
         config.settleFrames_ = 3;
-        if (IRWidgetsDemo::g_nativeText) {
-            config.shots_ = IRWidgetsDemo::kNativeShots;
-            config.numShots_ = static_cast<int>(std::size(IRWidgetsDemo::kNativeShots));
-        } else {
-            config.shots_ = IRWidgetsDemo::kShots;
-            config.numShots_ = static_cast<int>(std::size(IRWidgetsDemo::kShots));
-        }
+        config.shots_ = IRWidgetsDemo::kShots;
+        config.numShots_ = static_cast<int>(std::size(IRWidgetsDemo::kShots));
         config.onAssertFrame_ = &IRWidgetsDemo::onGuiAssertFrame;
         renderPipeline.push_back(IRVideo::createGuiTestSystem(config));
     }
 
+    Presentation::appendProbeIfRequested(renderPipeline, kPresentationOptions);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
 void initCommands() {
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
-    IRCommand::createCommand(IRInput::KEY_MOUSE, IRInput::PRESSED, IRInput::kKeyButton9, []() {
-        ++IRWidgetsDemo::g_digitCommandCount;
-    });
+    IRPrefab::Presentation::registerCommands(IRWidgetsDemo::kPresentationOptions);
+    if (IRWidgetsDemo::g_autoWarmupFrames > 0) {
+        IRCommand::createCommand(
+            IRInput::KEY_MOUSE,
+            IRInput::PRESSED,
+            IRInput::kKeyButton9,
+            []() { ++IRWidgetsDemo::g_digitCommandCount; },
+            IRInput::kModifierNone,
+            IRInput::kModifierNone,
+            "COUNT DIGIT",
+            "Count a press of 9 that reaches the command layer"
+        );
+    }
 }
 
 void initEntities() {
+    using IRComponents::C_HitBox2DGui;
     using IRMath::ivec2;
+    namespace HoverHelp = IRPrefab::HoverHelp;
 
     // The GUI canvas with the default game resolution (1280x720) at
-    // gui_scale=1 measures 640x720 trixels — the panel must fit inside
-    // that. Two-column layout: Phase 0 widgets on the left, T-177
-    // follow-ups on the right.
+    // gui_scale=1 measures 640x720 trixels, so the panel must fit inside it.
     const ivec2 panelPos(20, 30);
     const ivec2 panelSize(600, 660);
     IRWidgetsDemo::g_panel = IRPrefab::Widget::makePanel(panelPos, panelSize, "TRIXEL UI WIDGETS");
 
-    IRWidgetsDemo::g_titleLabel = IRPrefab::Widget::makeLabel(
-        ivec2(panelPos.x + 12, panelPos.y + 36),
-        "PHASE 0 + T-177 PRIMITIVE SET"
-    );
+    IRWidgetsDemo::g_titleLabel =
+        IRPrefab::Widget::makeLabel(ivec2(panelPos.x + 12, panelPos.y + 36), "One of every widget");
     IRWidgetsDemo::g_statusLabel = IRPrefab::Widget::makeLabel(
         ivec2(panelPos.x + 12, panelPos.y + 56),
-        "RESETS 0  LIST -1  DD 0  Q 0  TXT HELLO"
+        "Resets 0   List row 0   Difficulty 1   Quality 1   Text HELLO"
     );
 
-    // ---- Left column (Phase 0 widgets) -----------------------------------
     const int leftX = panelPos.x + 12;
 
     const int btnRowY = panelPos.y + 88;
@@ -518,12 +503,15 @@ void initEntities() {
         ivec2(btnW, btnH),
         "RESET"
     );
-    IRWidgetsDemo::g_buttonDisabled = IRPrefab::Widget::makeButton(
-        ivec2(leftX + 2 * (btnW + btnGap), btnRowY),
-        ivec2(btnW, btnH),
-        "DISABLED"
-    );
+    const ivec2 disabledPos(leftX + 2 * (btnW + btnGap), btnRowY);
+    const ivec2 buttonSize(btnW, btnH);
+    IRWidgetsDemo::g_buttonDisabled =
+        IRPrefab::Widget::makeButton(disabledPos, buttonSize, "DISABLED");
     IRPrefab::Widget::setDisabled(IRWidgetsDemo::g_buttonDisabled, true);
+    // The hover strip skips disabled widgets, so a hit region carries this sentence.
+    const auto disabledHelp = IRPrefab::Widget::makeHitRegion(disabledPos, buttonSize);
+    IRPrefab::Widget::setCoversBelow(disabledHelp, true);
+    HoverHelp::set(disabledHelp, "This button stays disabled and ignores clicks.");
 
     const int slW = 268;
     const int slH = 30;
@@ -567,7 +555,6 @@ void initEntities() {
         false
     );
 
-    // ---- Right column (T-177 follow-up widgets) --------------------------
     const int rightX = panelPos.x + 296;
     const int rightW = 290;
 
@@ -634,7 +621,6 @@ void initEntities() {
         /*initialScroll*/ 200
     );
 
-    // ---- Image widgets (left column, below the Phase 0 set) --------------
     IRPrefab::Widget::makeLabel(IRWidgetsDemo::kImagePos - ivec2(0, 20), "IMAGE");
     IRPrefab::Widget::makeLabel(IRWidgetsDemo::kImageMissingPos - ivec2(0, 20), "MISSING");
     IRWidgetsDemo::g_image = IRPrefab::Widget::makeImage(
@@ -647,4 +633,46 @@ void initEntities() {
         IRWidgetsDemo::kImageSize,
         IRWidgetsDemo::kImageMissingPath
     );
+
+    IREntity::setComponent(IRWidgetsDemo::g_image, C_HitBox2DGui{IRWidgetsDemo::kImageSize});
+    IREntity::setComponent(IRWidgetsDemo::g_imageMissing, C_HitBox2DGui{IRWidgetsDemo::kImageSize});
+
+    HoverHelp::set(IRWidgetsDemo::g_buttonEnable, "Enable or disable Reset, Volume and Music.");
+    HoverHelp::set(
+        IRWidgetsDemo::g_buttonReset,
+        "Restore the example controls to their reset values."
+    );
+    HoverHelp::set(
+        IRWidgetsDemo::g_sliderVolume,
+        "Drag to change the volume shown in the number field."
+    );
+    HoverHelp::set(
+        IRWidgetsDemo::g_numberFieldVolume,
+        "Enter a volume from 1 to 64 to update the slider."
+    );
+    HoverHelp::set(
+        IRWidgetsDemo::g_sliderBrightness,
+        "Drag to change the brightness slider value."
+    );
+    HoverHelp::set(IRWidgetsDemo::g_checkboxMusic, "Toggle the example music setting.");
+    HoverHelp::set(IRWidgetsDemo::g_checkboxWireframe, "Toggle the example wireframe setting.");
+    HoverHelp::set(IRWidgetsDemo::g_list, "Choose a color row to change the list selection.");
+    HoverHelp::set(IRWidgetsDemo::g_dropdown, "Open the dropdown to choose a difficulty.");
+    HoverHelp::set(IRWidgetsDemo::g_radioLow, "Select low quality.");
+    HoverHelp::set(IRWidgetsDemo::g_radioMed, "Select medium quality.");
+    HoverHelp::set(IRWidgetsDemo::g_radioHigh, "Select high quality.");
+    HoverHelp::set(IRWidgetsDemo::g_textInput, "Edit the text echoed in the status row.");
+    HoverHelp::set(
+        IRWidgetsDemo::g_scroll,
+        "Drag the thumb to change the horizontal scroll position."
+    );
+    HoverHelp::set(
+        IRWidgetsDemo::g_image,
+        "This image shows the filtered color pattern from a loaded PNG."
+    );
+    HoverHelp::set(
+        IRWidgetsDemo::g_imageMissing,
+        "This hatch shows what appears when an image cannot load."
+    );
+    HoverHelp::setProbeTarget(IRWidgetsDemo::g_sliderVolume);
 }

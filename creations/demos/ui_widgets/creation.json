@@ -7,12 +7,12 @@
     "ui"
   ],
   "kind": "demo",
-  "thumbnail": "test/references/macos-debug/widgets_idle.png",
+  "thumbnail": "test/references/macos-debug/default_view.png",
   "targets": [
     {
       "name": "IRUIWidgetsDemo",
       "display": "UI widgets demo",
-      "description": "Shows the interactive trixel GUI widget set and image states.",
+      "description": "Try one of every trixel widget in one panel. Drag a slider, type in the volume field, or open the difficulty dropdown. Hover over any control for a sentence about what it does.",
       "presets": [
         {
           "name": "Interactive",
@@ -28,5 +28,9 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/ui_widgets/main.cpp", "note": "one of every widget, built with the IRPrefab::Widget::make* factories"},
+    {"path": "engine/prefabs/irreden/render/widgets.hpp", "note": "the widget factories and polling calls"}
+  ]
 }
