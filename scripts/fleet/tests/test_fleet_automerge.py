@@ -4138,8 +4138,7 @@ class SuiteThatHangs(SuiteCase):
 
     def test_a_rerun_after_the_trial_stops_the_merge(self):
         unanswered = f"no reading on record answers for {SLOW_SUITE} any more"
-        withdrawn = (f"what confirms that {SLOW_SUITE} hangs on {MASTER_TIP[:9]} changed from "
-                     "hosted run 610 to None")
+        withdrawn = self.UNREAD.removeprefix("trial unread: ")
         for name, conclusion, passed_before, reason in (
                 ("green", "success", False, unanswered),
                 ("running", None, False, self.UNREAD),
@@ -4157,6 +4156,68 @@ class SuiteThatHangs(SuiteCase):
                     rerun = self.tip_run(conclusion=conclusion, failed=None)
                     self.assert_stale(run(lambda rerun=rerun, over=over: self.heads(rerun, **over)),
                                       merge_calls, reason)
+
+    def test_a_rerun_while_the_tip_is_looked_up_at_the_merge_stops_it(self):
+        """The hosted run turns green as the last lookup of master's tip returns,
+        at each of the two merge requests."""
+        stale = lane.stale_trial_reason
+        for request, merge_calls, over in ((2, 0, {}), (3, 1, {"stack": True})):
+            with self.subTest(merge_calls=merge_calls):
+                self.heads(self.tip_run(), **over)
+                lookups = []
+
+                def looked_up(*args, request=request, over=over, lookups=lookups):
+                    answer = stale(*args)
+                    lookups.append(answer)
+                    if len(lookups) == request:
+                        calls = self.gh_log.read_text()
+                        self.heads(self.tip_run(conclusion="success", failed=None), **over)
+                        self.gh_log.write_text(calls)
+                    return answer
+
+                with mock.patch.object(lane, "stale_trial_reason", looked_up):
+                    err = self.auto()
+                self.assert_stale(err, merge_calls, self.UNREAD.removeprefix("trial unread: "))
+                self.assertEqual(lookups, [None] * request)
+
+    def test_the_hosted_run_is_the_last_thing_read_before_each_write(self):
+        hosted = (f"api repos/{SLUG}/actions/workflows/fleet-tests.yml/runs"
+                  f"?branch=master&head_sha={MASTER_TIP}&per_page=100")
+        ci = lane.fleet_master_ci
+        for over, writes in (({}, ["incident", "api -X POST", "pr merge"]),
+                             ({"stack": True}, ["pr merge", "api -X PUT"])):
+            with self.subTest(writes), contextlib.ExitStack() as patches:
+                calls = []
+                for owner, name, label in ((sys.modules[__name__], "run_stub", None),
+                                           (ci, "_trackers", "read the trackers"),
+                                           (ci, "_comments", "read the incident"),
+                                           (ci, "_send_body", "incident")):
+                    def noted(*args, answer=getattr(owner, name), label=label, **kwargs):
+                        calls.append(label or " ".join(args[0]))
+                        return answer(*args, **kwargs)
+                    patches.enter_context(mock.patch.object(owner, name, noted))
+                self.heads(self.tip_run(), **over)
+                self.auto()
+                merged = next(i for i, call in enumerate(calls) if call.startswith(writes[-1]))
+                at = [i for i, call in enumerate(calls[:merged + 1])
+                      if call.startswith(("incident", "api -X", "pr merge", "pr comment"))]
+                self.assertEqual([next(kind for kind in writes if calls[i].startswith(kind))
+                                  for i in at], writes)
+                self.assertEqual([calls[i - 1] for i in at], [hosted] * len(at))
+
+    def test_a_rerun_while_the_hosted_list_is_read_confirms_nothing(self):
+        self.heads(self.tip_run())
+        listed = lane.fleet_gate_reader.GateReader.listed_suites
+
+        def rerun(reader, run_id):
+            answer = listed(reader, run_id)
+            if run_id == self.TIP_RUN:
+                self.heads(self.tip_run(None, None))
+            return answer
+
+        with mock.patch.object(lane.fleet_gate_reader.GateReader, "listed_suites", rerun):
+            self.refused("hosted run 610 changed while its suites were read")
+        self.assertEqual((self.told, self.started), ([], []))
 
     def test_another_hosted_run_on_the_tip_is_not_the_one_the_merge_cites(self):
         self.heads(self.tip_run())
@@ -4241,7 +4302,7 @@ class SuiteThatHangs(SuiteCase):
         for name, rerun, reason in (
                 ("green", self.tip_run(conclusion="success", failed=None),
                  "it timed out on this host"),
-                ("another run", other, f"another hosted run fails {SLOW_SUITE}")):
+                ("another run", other, "changed from hosted run 610 to hosted run 611")):
             with self.subTest(name):
                 self.heads(self.tip_run())
                 self.refused_when_the_tracker_read_ends_with(rerun, reason=reason)

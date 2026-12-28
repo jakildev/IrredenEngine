@@ -450,14 +450,20 @@ only for an undeclared read or a changed checkout does not count. A hosted run i
 never taken from another commit, so a hang on a trial tree is always unread.
 
 - The record says `timeout`, never `fail`. The hosted run is asked each time the
-  record is used, the delivery to the incident and the last read before the merge
-  request included. A rerun that starts or turns green therefore stops the merge,
-  even when an earlier run on the trial tree passed the suite. One that turns red
-  after the trial stops it too: the next run tells the incident first.
+  record is used, and once more before each write that rests on it: the incident's
+  post, the trial status, each merge request. That is the last read before the
+  write, and the run's own state is the last part of it. A rerun that starts or
+  turns green therefore stops the merge, even when an earlier run on the trial tree
+  passed the suite. One that turns red after the trial stops it too: the next run
+  tells the incident first. GitHub has no conditional write, so a rerun between the
+  last read and the write is not seen.
 - A recorded timeout costs no run for an hour (`TIMEOUT_RETRY_SECONDS`). It turns
   into a failure as soon as the hosted run confirms it. After the hour an
   unconfirmed one is run once more; a confirmed one is not. One suite on one tree
-  so costs at most one 180-second run an hour.
+  so costs at most one 180-second run an hour, whichever tool reads it: the lane
+  and the culprit search hold different locks, so each suite on a tree has a lock
+  of its own. A second reader waits for the first inside its own budget, then uses
+  its record.
 - A run that had less than 180 seconds says nothing when it times out, and is not
   recorded. The repeat of a plain failure does count, whatever time it had.
 - A hosted run that cannot be read refuses as unreadable, not as a disagreement.

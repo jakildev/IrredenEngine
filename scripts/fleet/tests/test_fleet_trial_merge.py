@@ -417,6 +417,39 @@ class TrialMergeCase(unittest.TestCase):
             self.assertEqual(self.suites(tip, ["test_outside.sh"]), {"test_outside.sh": "pass"})
         self.assertEqual(self.on_record(tip), "pass")
 
+    def test_a_suite_another_reader_runs_is_not_started(self):
+        """A second reader takes the record of the first, and gives up when its
+        own deadline comes first."""
+        _head, tip = self.skewed_pair()
+
+        def held():
+            return trial._reading_lock(self.fleet, "example/repo", tip, None, "test_outside.sh", 0)
+
+        with held(), self.assertRaisesRegex(trial.TrialMergeError, "another run on this host"):
+            self.suites(tip, ["test_outside.sh"], deadline_seconds=3, clock=lambda: 0.0)
+        for value, answer in (("pass", "pass"), ("timeout", None)):
+            with self.subTest(value):
+                trial._suite_record_path(self.fleet, "example/repo", tip, None,
+                                         "test_outside.sh").unlink(missing_ok=True)
+                lock = held()
+                lock.__enter__()
+
+                def recorded(*args, value=value, lock=lock, prepare=trial._prepare):
+                    clone = prepare(*args)
+                    trial._record_suite(
+                        self.fleet, "example/repo", tip, None, "test_outside.sh", value)
+                    lock.__exit__()
+                    return clone
+
+                with patch.object(trial, "_prepare", recorded):
+                    if answer:
+                        self.assertEqual(self.suites(tip, ["test_outside.sh"]),
+                                         {"test_outside.sh": answer})
+                    else:
+                        with self.assertRaisesRegex(trial.TrialMergeError, "it timed out"):
+                            self.suites(tip, ["test_outside.sh"])
+        self.assertEqual(self.runs(), 0)
+
     def test_a_hang_that_had_less_than_the_limit_says_nothing(self):
         _head, tip = self.skewed_pair()
         for _attempt in range(2):

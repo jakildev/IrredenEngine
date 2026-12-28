@@ -11,12 +11,14 @@ import datetime as dt
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import time
 import urllib.parse
 from pathlib import Path
 
+import fleet_master_ci
 import fleet_master_reading as reading
 
 DEFAULT_DEADLINE_SECONDS = 300
@@ -422,6 +424,13 @@ def _timeout_stands(fleet_root, repository, commit, head, suite):
         return False
 
 
+def _reading_lock(fleet_root, repository, commit, head, suite, wait_seconds):
+    """One reader of a suite on a tree at a time, whichever tool it runs for."""
+    record = _suite_record_path(fleet_root, repository, commit, head, suite)
+    return fleet_master_ci.tool_lock(
+        f"{record.parent.parent.name}.{record.stem}", Path(fleet_root) / "state", wait_seconds)
+
+
 def _where(commit, head):
     return f"{head[:9]} on {commit[:9]}" if head else commit[:9]
 
@@ -455,6 +464,19 @@ def _recorded_suites(fleet_root, repository, commit, suites, head):
         known.update(dict.fromkeys(tier.get("passed_suites") or [], PASS))
         known.update(dict.fromkeys(tier.get("failed_suites") or [], FAIL))
     return {name: known[name] for name in suites if name in known}
+
+
+def _on_record(fleet_root, repository, commit, suite, hosted, head):
+    """What the records answer for `suite`, or None when it has to be run.
+    TrialMergeError while a timeout that `hosted` does not answer for is too
+    recent for another run."""
+    value = _recorded_suites(fleet_root, repository, commit, [suite], head).get(suite)
+    try:
+        return value and _settled(suite, value, hosted, commit, head)
+    except TrialMergeError:
+        if _timeout_stands(fleet_root, repository, commit, head, suite):
+            raise
+        return None
 
 
 def known_suites(
@@ -494,6 +516,12 @@ def timeout_label(suite: str, run: str | None) -> str:
     return f"{suite} (timed out on this host, and {run} fails it too)" if run else suite
 
 
+def labelled_timeouts(text: str) -> dict[str, str]:
+    """`{suite: run}` for each `timeout_label` of a suite in backticks in `text`."""
+    return dict(re.findall(
+        r"`([^`]+)` \(timed out on this host, and (hosted run \d+) fails it too\)", text))
+
+
 def read_suites(
     repository: str,
     commit: str,
@@ -515,18 +543,17 @@ def read_suites(
     usable reading; the ones read before it are kept for the next call. `clone`
     is a caller's own checkout to read in, instead of the merge lane's.
     `hosted` is as in `known_suites`. A timeout it does not answer for is run
-    again once TIMEOUT_RETRY_SECONDS have passed, and costs no run before."""
-    known = _recorded_suites(fleet_root, repository, commit, suites, head)
-    for name, value in list(known.items()):
-        try:
-            known[name] = _settled(name, value, hosted, commit, head)
-        except TrialMergeError:
-            if _timeout_stands(fleet_root, repository, commit, head, name):
-                raise
-            del known[name]
+    again once TIMEOUT_RETRY_SECONDS have passed, and costs no run before. A
+    suite that another reader is running is waited for, inside the deadline, and
+    its record then answers here too."""
+    def on_record(name):
+        return _on_record(fleet_root, repository, commit, name, hosted, head)
+
+    known = {name: value for name in suites if (value := on_record(name))}
     missing = [name for name in suites if name not in known]
     if not missing:
         return known
+    deadline = clock() + deadline_seconds
     fixture_path = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
     if fixture_path:
         fixture = json.loads(Path(fixture_path).read_text(encoding="utf-8"))
@@ -535,7 +562,6 @@ def read_suites(
         def read(suite):
             return str(rows.get(suite))
     else:
-        deadline = clock() + deadline_seconds
         child_env = _child_env(env)
         clone = _prepare(
             repository, head, commit, origin_url, fleet_root, deadline, child_env,
@@ -548,10 +574,16 @@ def read_suites(
         def read(suite):
             return _read_suite(clone, suite, deadline, child_env, runner, clock)
     for suite in missing:
-        value = read(suite)
-        if value not in (*SUITE_READINGS, TIMEOUT):
-            raise TrialMergeError(
-                f"no usable reading of {suite} on {_where(commit, head)}: {value}")
-        _record_suite(fleet_root, repository, commit, head, suite, value)
-        known[suite] = _settled(suite, value, hosted, commit, head)
+        unusable = f"no usable reading of {suite} on {_where(commit, head)}"
+        try:
+            with _reading_lock(fleet_root, repository, commit, head, suite, deadline - clock()):
+                known[suite] = on_record(suite)
+                if known[suite] is None:
+                    value = read(suite)
+                    if value not in (*SUITE_READINGS, TIMEOUT):
+                        raise TrialMergeError(f"{unusable}: {value}")
+                    _record_suite(fleet_root, repository, commit, head, suite, value)
+                    known[suite] = _settled(suite, value, hosted, commit, head)
+        except fleet_master_ci.LockHeld as exc:
+            raise TrialMergeError(f"{unusable}: another run on this host still reads it") from exc
     return known

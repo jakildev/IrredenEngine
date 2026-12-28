@@ -434,6 +434,16 @@ def tip_timeouts(paths, slug, tip, suites):
         raise GhError(f"host suite reading: {exc}") from exc
 
 
+def confirm_timeouts(paths, slug, tip, suites, cited):
+    """Ask GitHub again, right before a write that cites `cited`, the answer
+    `tip_timeouts` gave before. GhError unless it is still the same."""
+    now = tip_timeouts(paths, slug, tip, suites)
+    for suite in sorted({**cited, **now}):
+        if cited.get(suite) != now.get(suite):
+            raise GhError(f"what confirms that {suite} hangs on {tip[:9]} changed from "
+                          f"{cited.get(suite)} to {now.get(suite)}")
+
+
 def superseded_suite_run(paths, slug, head, run_id, *, take):
     """`(evidence, "")` when `run_id` is the newest suite run on `head` and
     each suite it names also fails at the base it tested; `(None, why)`
@@ -843,9 +853,7 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         if take:
             # An incident that already had every failure was not written to, so
             # nothing has asked the hosted run since the comparison.
-            if timed_out and tip_timeouts(paths, slug, tip, shared) != timed_out:
-                raise GhError(f"another hosted run fails {', '.join(timed_out)} on "
-                              f"{tip[:9]} now")
+            confirm_timeouts(paths, slug, tip, shared, timed_out)
             _post_trial_status(
                 paths, slug, head, "success",
                 f"trial tree {tree} adds no failure to master{also}" if shared
@@ -1752,8 +1760,9 @@ def record_refusal(paths, slug, assessment, error):
 def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
     """Why the assessment's trial no longer answers for a merge, or None. A
     merge request pins the head alone, so everything else the trial was
-    compared with is read again here. The incidents of a head that shares no
-    failure with the tip are updated to the ones open now."""
+    compared with is read again here, and what confirms a hang on the tip after
+    everything else. The incidents of a head that shares no failure with the tip
+    are updated to the ones open now."""
     if not assessment.trial:
         return None
     tip = assessment.trial["tip"]
@@ -1777,22 +1786,24 @@ def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
         if unanswered:
             return f"no reading on record answers for {', '.join(unanswered)} any more"
         # Where the trial tree passed the suite, nothing above is missing when a
-        # hosted rerun starts or stops confirming the tip's hang.
+        # hosted rerun starts confirming the tip's hang.
         untold = sorted(set(again.trial.get("shared_suites") or []) - set(shared or []))
         if untold:
             return (f"master {tip[:9]} now fails {', '.join(untold)} too, which this run has "
                     "told no incident")
-        cited, current = (x.trial.get("timed_out_suites") or {} for x in (assessment, again))
-        for suite in sorted({**cited, **current}):
-            if cited.get(suite) != current.get(suite):
-                return (f"what confirms that {suite} hangs on {tip[:9]} changed from "
-                        f"{cited.get(suite)} to {current.get(suite)}")
         stale = stale_trial_reason(slug, tip)
     except GhError as exc:
         return f"unreadable: {exc}"
-    if stale is None and not shared:
+    if stale:
+        return stale
+    try:
+        confirm_timeouts(paths, slug, tip, shared or [],
+                         assessment.trial.get("timed_out_suites") or {})
+    except GhError as exc:
+        return str(exc)
+    if not shared:
         assessment.through = again.through
-    return stale
+    return None
 
 
 def merge_one(paths, slug, assessment, hold_secs, refusal):

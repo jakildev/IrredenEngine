@@ -222,6 +222,23 @@ class ReplayCase(unittest.TestCase):
         self.assertIn("<!-- fleet-master-red culprit=none -->", self.section())
         self.assertIn("The culprit is not isolated yet", self.section())
 
+    def last_reads(self, run):
+        """`run()` with GitHub's calls noted: for each write, its first two words
+        and the commit whose hosted runs were listed right before it, or that
+        call when it was another one."""
+        github, calls = self.github, []
+
+        def noted(args, **kwargs):
+            calls.append(" ".join(args))
+            return github(args, **kwargs)
+
+        with patch.object(self, "github", noted):
+            self.assertEqual(run(), 0)
+        return [(" ".join(call.split()[:2]),
+                 before.split("head_sha=")[1].split("&")[0] if "/runs?" in before else before)
+                for before, call in zip(calls, calls[1:])
+                if call.startswith(("issue ", "pr create", "api --method"))]
+
     def candidates(self):
         return [line.split()[1] for line in self.section().split("Candidates, ")[1].splitlines()
                 if line.startswith("- ")]
@@ -330,6 +347,88 @@ class FirstBreak(ReplayCase):
             self.assertEqual(self.run_tool(), 0)
         self.assertEqual(asked, [self.sha[6256], self.sha[6245]])
         self.assert_not_isolated()
+
+    def hung_candidate(self):
+        """The suite passes on the first candidate and hangs on the second, with
+        no reader but the records. Returns the hosted run that fails it there."""
+        self.record_suites({6245: {}, 6256: {SUITES[0]: "timeout"}})
+        for patcher in (patch.object(self, "read_suites", None),
+                        patch.object(master_reading, "_run_process", side_effect=AssertionError),
+                        patch.object(master_reading, "origin_url", lambda _root: "unused"),
+                        patch.object(master_reading, "reference_repository", lambda _root: None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return self.github.runs[self.sha[6256]]
+
+    def test_a_hosted_rerun_while_the_thread_is_read_posts_no_culprit(self):
+        run, read, reads = self.hung_candidate(), master_ci._comments, []
+
+        def rerun(number):
+            answer = read(number)
+            reads.append(number)
+            if len(reads) == 2:
+                run.update(status="in_progress", conclusion=None)
+            return answer
+
+        with patch.object(master_ci, "_comments", rerun):
+            self.assertEqual(self.run_tool(), 1)
+        self.assertEqual((len(reads), self.github.writes), (2, []))
+        run.update(status="completed", conclusion="failure")
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6256)
+
+    def test_the_hosted_run_is_the_last_thing_read_before_the_section_is_written(self):
+        self.hung_candidate()
+        self.assertEqual(self.last_reads(self.run_tool), [("issue comment", self.sha[6256])])
+        self.github.comments[0]["body"] = self.section().replace(
+            f"culprit={self.sha[6256]}", "culprit=none")
+        self.assertEqual(self.last_reads(self.run_tool), [("api --method", self.sha[6256])])
+        self.assert_culprit(6256)
+
+    def test_the_lane_and_the_search_start_an_expired_hang_once(self):
+        """The two tools hold different locks, and share the record of a suite."""
+        loader = importlib.machinery.SourceFileLoader(
+            "fleet_automerge", str(FLEET / "fleet-automerge"))
+        spec = importlib.util.spec_from_loader("fleet_automerge", loader)
+        lane = importlib.util.module_from_spec(spec)
+        loader.exec_module(lane)
+        trial, tip = master_red.fleet_trial_merge, self.sha[6256]
+        self.github.runs[tip]["conclusion"] = "cancelled"
+        with patch.object(master_reading, "_utc_now", lambda: "2026-12-24T01:00:00Z"):
+            self.record_suites({6256: {SUITES[0]: "timeout"}})
+        started, second, answers = [], threading.Event(), []
+
+        def hung(_clone, suite, *_args):
+            started.append(suite)
+            if len(started) == 2:
+                second.set()
+            second.wait(1)
+            return trial.TIMEOUT
+
+        def lane_reads():
+            lane.host_suites(lane.Paths(), master_red.REPO, tip, [SUITES[0]], take=True)
+
+        def search_reads():
+            master_red.read_suites_on_host(master_red.Paths(), tip, [SUITES[0]], 60)
+
+        def reads(reader):
+            try:
+                reader()
+            except (lane.GhError, master_red.Unread) as exc:
+                answers.append(str(exc))
+
+        with patch.object(master_ci.fleet_github, "run", self.github), \
+                patch.object(trial, "_read_suite", hung), \
+                patch.object(master_reading, "origin_url", lambda _root: str(self.origin)), \
+                patch.object(master_reading, "_utc_now", lambda: "2026-12-24T02:00:00Z"):
+            threads = [threading.Thread(target=reads, args=(reader,))
+                       for reader in (lane_reads, search_reads)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(started, [SUITES[0]])
+        self.assertEqual(["it timed out on this host" in answer for answer in answers], [True] * 2)
 
     def test_a_search_reads_in_its_own_clone(self):
         self.script_suites()
@@ -1177,6 +1276,53 @@ class Revert(ReplayCase):
             self.tick(status=1)
         self.assertEqual((len(calls), self.github.writes), (2, []))
         self.assertEqual(self.git("branch", "--list", "fleet/*"), "")
+
+    def test_a_hosted_rerun_during_the_push_opens_nothing(self):
+        self.hang("tip")
+        run, git = self.github.runs[self.sha[6245]], master_red._git
+
+        def rerun(root, *args, **kwargs):
+            answer = git(root, *args, **kwargs)
+            if args[0] == "push":
+                run.update(status="in_progress", conclusion=None)
+            return answer
+
+        with patch.object(master_red, "_git", rerun):
+            self.tick(status=1)
+        self.assertEqual(self.github.writes, [])
+        self.assertEqual(list((self.root / ".fleet/state/master-red-reverts").glob("*.json")), [])
+        pushed = self.git("branch", "--list", "fleet/*")
+        self.assertTrue(pushed)
+        run.update(status="completed", conclusion="failure")
+        self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertEqual(self.git("branch", "--list", "fleet/*"), pushed)
+
+    def test_the_hosted_run_is_the_last_thing_read_before_the_revert_opens(self):
+        self.hang("tip")
+
+        def tick():
+            self.tick()
+            return 0
+
+        self.assertEqual(self.last_reads(tick), [("pr create", self.sha[6245])])
+
+    def test_a_revert_repeats_no_hang_the_culprits_hosted_run_withdrew(self):
+        self.change(6300, "pass", "test_other.py")
+        self.git("fetch", "-q", "origin", cwd=self.root / "engine")
+        row, run = self.github.comments[0], self.github.runs[self.sha[6245]]
+        label = f"`{SUITES[0]}` (timed out on this host, and hosted run 2 fails it too)"
+        row["body"] = row["body"].replace(f"hosted run 2: `{SUITES[0]}`",
+                                          f"fleet-host suite run: {label}")
+        self.assertIn(label, row["body"])
+        with patch.object(master_red, "update_incident"):
+            run["conclusion"] = "cancelled"
+            self.tick(status=1)
+            self.assertEqual(self.github.writes, [])
+            run["conclusion"] = "failure"
+            self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertIn(label, self.github.pulls[0]["body"])
 
     def test_a_hang_on_the_reverted_tree(self):
         self.hang("tip", "reverted")

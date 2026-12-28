@@ -149,9 +149,9 @@ class _TrackerLock:
             self.handle = None
 
 
-def tool_lock(tool: str, state_dir: Path) -> _TrackerLock:
-    """One run of `tool` on this host at a time. Raises LockHeld without waiting."""
-    return _TrackerLock(tool, state_dir, 0)
+def tool_lock(tool: str, state_dir: Path, wait_seconds: float = 0) -> _TrackerLock:
+    """One run of `tool` on this host at a time. Raises LockHeld after `wait_seconds`."""
+    return _TrackerLock(tool, state_dir, wait_seconds)
 
 
 def alert_path(alerts_dir: Path, workflow: str) -> Path:
@@ -712,8 +712,11 @@ def standing_culprit_post(comments: list[dict], writer: str) -> dict | None:
     return posts[0] if posts else None
 
 
-def put_culprit_section(number: int, body: str, git_root: Path, writer: str) -> bool:
+def put_culprit_section(
+    number: int, body: str, git_root: Path, writer: str, confirm=lambda: None
+) -> bool:
     """Publish the section, as `writer`. False when nothing is to be written.
+    `confirm` is as in `apply_host_reading`.
 
     GitHub has no conditional edit or delete, so a section is edited and deleted
     only by its writer: anyone else would act on a body that may have changed
@@ -726,10 +729,12 @@ def put_culprit_section(number: int, body: str, git_root: Path, writer: str) -> 
     if standing and standing["writer"] == writer:
         if _plain(standing["body"]) == _plain(body):
             return False
+        confirm()
         _edit_post(standing, body, git_root)
     elif standing and (standing["culprit"] or CULPRIT_MARKER_RE.match(body)[1] == "none"):
         return False
     else:
+        confirm()
         _comment(number, body, git_root)
     standing_culprit_post(_comments(number), writer)
     return True

@@ -1098,14 +1098,24 @@ class HostedSuites:
         return self.reader.master_run_at(self.PATH, self.commit)
 
     def _failing(self):
+        """The run is read again after its list, so that its state is the last
+        thing read: a rerun can start while the list is read."""
         run = self._run()
         if self.reader.run_grade(run) != "red":
             return {}
-        return {
+        failing = {
             suite: f"hosted run {run['id']}"
             for suite, identity in self.reader.listed_suites(run["id"]) or ()
             if identity != SUITE_LIST_CUT_SHORT and not identity.startswith(UNDECLARED_READ)
         }
+        self.reader.master_by_sha.clear()
+        if self._state(self._run()) != self._state(run):
+            raise Unreadable(f"hosted run {run['id']} changed while its suites were read")
+        return failing
+
+    @staticmethod
+    def _state(run):
+        return run and [run.get(key) for key in ("id", "run_attempt", "status", "conclusion")]
 
     @staticmethod
     def _answer(read):
