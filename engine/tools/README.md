@@ -231,6 +231,16 @@ drain limit and settling rules unchanged.
   that was already running in that session wakes and works, the hold ends exit 76
   with the lease named. While a window is open, `ir-acquire --quiet-status`
   reads leases by the same rule.
+- A session parker outlives a read that fails. It ends when its lease is gone
+  or carries another id, or when its dispatch ends, and tries anything it could
+  not read again at the next poll. While the fault lasts its row reads busy and
+  its coverage stays at the last good sample. One failed poll inside a hold is
+  bridged: the retry interval is sampled too, and the hold stays covered when
+  that sample and the next good poll's are quiet. A second failure in a row, a
+  read that hung for longer than one sample, or a window both requested and held
+  during the miss leaves `<tag> uncovered`; the dispatch's next hold is covered
+  again. A dispatch whose session parker has ended all the same gets no other:
+  `fleet-health` warns with its pane and the time.
 - A park that is killed and re-entered with nothing run between leaves the hold
   `GUARDED`. Other busy samples cause `BREACH` with
   `<tag> busy <cores> <from>-<to>`. A lease without continuous coverage

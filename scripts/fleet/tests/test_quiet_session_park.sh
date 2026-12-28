@@ -42,6 +42,48 @@ while time.process_time() < 1.5:
     pass
 PY
 
+# A session parker started with this directory on its path fails a read of its
+# lease file, or a listing of the records, as often as <case>/fault-<name> says.
+mkdir -p "$TMP_ROOT/faulty"
+cat > "$TMP_ROOT/faulty/sitecustomize.py" <<'PY'
+import errno
+import os
+import pathlib
+import sys
+
+if "--session" in sys.orig_argv:
+    root = os.environ["FAULT_ROOT"]
+    real_open, real_iterdir = pathlib.Path.open, pathlib.Path.iterdir
+
+    def fault(name):
+        left = os.path.join(root, f"fault-{name}")
+        try:
+            with open(left, encoding="utf-8") as handle:
+                count = int(handle.read())
+        except FileNotFoundError:
+            return
+        if count > 1:
+            with open(left, "w", encoding="utf-8") as handle:
+                handle.write(f"{count - 1}\n")
+        else:
+            os.unlink(left)
+        with open(os.path.join(root, f"fired-{name}"), "a", encoding="utf-8") as handle:
+            handle.write("fired\n")
+        raise OSError(errno.EIO, "injected")
+
+    def faulty_open(path, *args, **kwargs):
+        if path.name == "lease.json":
+            fault("lease")
+        return real_open(path, *args, **kwargs)
+
+    def faulty_iterdir(path):
+        if path.name == "records":
+            fault("records")
+        return real_iterdir(path)
+
+    pathlib.Path.open, pathlib.Path.iterdir = faulty_open, faulty_iterdir
+PY
+
 cat > "$TMP_ROOT/runtime.py" <<'PY'
 """The stand-in runtime: one command per stdin line, ends with its input."""
 import os
@@ -162,7 +204,9 @@ open_case() {
     HOLDER_PID=$!
     exec 3>"$CASE/commands"
     ir-acquire --quiet-lease pane create "$HOLDER_PID"
-    ir-acquire --quiet-session pane "$HOLDER_PID" >/dev/null 2>&1 3>&- &
+    FAULT_ROOT="$CASE" PYTHONPATH="${PARKER_PYTHONPATH:-}" \
+        ir-acquire --quiet-session pane "$HOLDER_PID" >/dev/null 2>&1 3>&- &
+    SESSION_PID=$!
 }
 
 record_open() { compgen -G "$IR_LOCK_ROOT/quiet/records/*/record.json" >/dev/null; }
@@ -177,10 +221,14 @@ request_hold() {
 
 hold_settled() { [[ -f "$CASE/held" ]] || ! kill -0 "$BENCH_PID" 2>/dev/null; }
 
-close_case() {
+end_hold() {
     touch "$CASE/release"
     wait "$BENCH_PID"
     echo "$?" > "$CASE/rc"
+}
+
+close_case() {
+    end_hold
     exec 3>&-
     wait "$HOLDER_PID" 2>/dev/null
 }
@@ -354,6 +402,52 @@ PY
     close_case
 }
 
+HOLDS_RUNTIMES=$(python3 -c 'import signal; print(hasattr(signal, "SIGSTOP"))' | tr -d '\r')
+
+# A host that stops no runtime has nothing to read here.
+runtime_stopped() {
+    [[ "$HOLDS_RUNTIMES" == True ]] || return 0
+    [[ "$(ps -o stat= -p "$RUNTIME_PID" 2>/dev/null)" == *T* ]]
+}
+
+fault_count() { grep -c . "$CASE/fired-$1" 2>/dev/null; }
+faults_spent() { [[ ! -e "$CASE/fault-$1" && "$(fault_count "$1")" == "$2" ]]; }
+
+# case_faulty_read <lease|records> <count> — that many polls in a row fail inside a hold.
+case_faulty_read() {
+    local after
+    export IR_QUIET_SETTLE_QUIET=4
+    PARKER_PYTHONPATH="$TMP_ROOT/faulty"
+    open_case "faulty-$1-$2"
+    sleep 600 3>&- &
+    RUNTIME_PID=$!
+    ir-acquire --quiet-lease pane runtime "$RUNTIME_PID"
+    request_hold
+    wait_until 60 hold_settled
+    sleep 1.5
+    runtime_stopped && echo yes > "$CASE/stopped-before"
+    echo "$2" > "$CASE/fault.new"
+    mv "$CASE/fault.new" "$CASE/fault-$1"
+    wait_until 20 faults_spent "$1" "$2" && echo yes > "$CASE/injected"
+    after=$(python3 -c 'import time; print(time.time())' | tr -d '\r')
+    wait_until 15 rows_say \
+        "[row['state'] for row in rows if row['covered_through'] > $after] == ['parked']" &&
+        echo yes > "$CASE/resumed"
+    session_gone || echo yes > "$CASE/alive"
+    runtime_stopped && echo yes > "$CASE/stopped-after"
+    if (( $2 > 1 )); then
+        end_hold
+        mv "$CASE/report" "$CASE/first-report"
+        rm -f "$CASE/held" "$CASE/release"
+        request_hold
+        wait_until 60 hold_settled
+        sleep 1.5
+    fi
+    close_case
+    kill -KILL "$RUNTIME_PID"
+    wait 2>/dev/null
+}
+
 # An ir-acquire whose owner token read lasts until <case>/release appears.
 mkdir -p "$TMP_ROOT/slow-token/bin" "$TMP_ROOT/slow-token/lib"
 cp "$REPO_ROOT/engine/tools/bin/ir-acquire" "$TMP_ROOT/slow-token/bin/"
@@ -394,7 +488,8 @@ case_term_in_token_read() {
 CASE_PIDS=()
 for spec in reentered heavy_bound killed_then_work "work_beside_end bound" \
         "work_beside_end kill" waiting waiting_then_work waiting_then_call \
-        between_calls short_quiet recycled_row term_in_token_read; do
+        between_calls short_quiet recycled_row term_in_token_read \
+        "faulty_read lease 1" "faulty_read records 1" "faulty_read lease 2"; do
     # shellcheck disable=SC2086
     case_$spec &
     CASE_PIDS+=("$!")
@@ -490,6 +585,25 @@ assert_refused short-quiet
 echo "A leftover row whose pid names another live process"
 assert_eq "$(read_case recycled-row/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case recycled-row/report)" "pane busy" "work under that process is sampled"
+
+for read in lease records; do
+    echo "One failed read of the $read in a session parker inside a hold"
+    assert_eq "$(read_case "faulty-$read-1/injected")" "yes" "$read: the read failed once"
+    assert_eq "$(read_case "faulty-$read-1/stopped-before")" "yes" "$read: the runtime was stopped before it"
+    assert_eq "$(read_case "faulty-$read-1/alive")" "yes" "$read: the same parker is alive after it"
+    assert_eq "$(read_case "faulty-$read-1/resumed")" "yes" "$read: sampling resumes"
+    assert_eq "$(read_case "faulty-$read-1/stopped-after")" "yes" "$read: the runtime stays stopped until the release"
+    assert_eq "$(read_case "faulty-$read-1/rc")" "0" "$read: the hold exits 0"
+    assert_eq "$(read_case "faulty-$read-1/report")" "GUARDED" "$read: the hold reads GUARDED"
+done
+
+echo "Two failed reads in a row in a session parker inside a hold"
+assert_eq "$(read_case faulty-lease-2/injected)" "yes" "two polls in a row failed"
+assert_eq "$(read_case faulty-lease-2/alive)" "yes" "the same parker is alive after them"
+assert_eq "$(read_case faulty-lease-2/stopped-after)" "yes" "the runtime stays stopped until the release"
+assert_contains "$(read_case faulty-lease-2/first-report)" "BREACH" "the hold reads BREACH"
+assert_contains "$(read_case faulty-lease-2/first-report)" "pane uncovered" "the lease is named uncovered"
+assert_eq "$(read_case faulty-lease-2/report)" "GUARDED" "a later hold of the same dispatch reads GUARDED"
 
 echo "A stop signal that lands while the session parker reads its owner token"
 assert_eq "$(read_case term-in-token-read/was-reading)" "yes" "the signal was sent inside the read"
