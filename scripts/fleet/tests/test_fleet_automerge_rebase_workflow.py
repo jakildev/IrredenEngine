@@ -255,10 +255,33 @@ class SuiteFreshness(LanePair):
         self.write_workflow([text, *BASE_LINES[1:]])
         self.commit_and_push(f"{text} (#77)", "master")
 
-    def test_two_refreshes_then_the_owner(self):
+    def setUp(self):
+        super().setUp()
         slice_file = self.state_dir / "projections" / "merger.json"
         slice_file.parent.mkdir(parents=True, exist_ok=True)
         slice_file.write_text('{"prs": []}', encoding="utf-8")
+
+    def test_a_retargeted_head_that_holds_master_gets_a_new_run(self):
+        old_parent = self.remote_head()
+        self.git(self.author, "checkout", "-q", BRANCH)
+        with mock.patch.dict(self.env, {"GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}):
+            self.write_workflow([*BASE_LINES[:-1], "the child's last line"])
+            self.commit_and_push("child edit", BRANCH)
+        held = self.remote_head()
+        self.assertIn("which is not a commit of master", self.judge(old_parent, 1))
+        out = self.rebase()
+        new = self.remote_head()
+        self.assertNotEqual(new, held, out)
+        self.assertIn("suite-freshness refresh admitted", out)
+        self.assertEqual(self.git(self.remote, "diff", held, new), "")
+        self.assertEqual(self.git(self.remote, "rev-list", "--count", f"master..{new}"), "2")
+        pushes = json.loads(next((self.state_dir / "suite-freshness").glob(
+            "*.pushes.json")).read_text(encoding="utf-8"))
+        self.assertEqual([row["from"] for row in pushes["pushes"]], [held])
+        self.judge(self.remote_head("master"), 2)
+        self.assertEqual(self.events("merge")[0]["head"], new)
+
+    def test_two_refreshes_then_the_owner(self):
         base = self.remote_head("master")
         for turn in (1, 2):
             self.move_master(f"master {turn}")

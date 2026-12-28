@@ -155,26 +155,29 @@ def _read_json(path):
     return row
 
 
-def reading_path(fleet_root, repository, head, tip):
+def reading_path(fleet_root, repository, number, head, tip):
     key = repository.replace("/", "_")
-    return Path(fleet_root) / "trial-merge" / key / "suite-freshness" / f"{head}.{tip}.json"
+    return (Path(fleet_root) / "trial-merge" / key / "suite-freshness"
+            / f"{number}.{head}.{tip}.json")
 
 
-def read_reading(fleet_root, repository, head, tip, run, paths):
-    """The recorded comparison of `head`'s run with `tip`, or None when there is
-    none for this attempt of this run and these paths."""
+def read_reading(fleet_root, repository, number, head, tip, run, paths):
+    """The recorded comparison of `head`'s run with `tip` for pull request
+    `number`, or None when there is none for this attempt of this run and these
+    paths. Two pull requests can share a head, and a run tests only one."""
     try:
-        row = _read_json(reading_path(fleet_root, repository, head, tip))
+        row = _read_json(reading_path(fleet_root, repository, number, head, tip))
     except FreshnessError:
         return None
-    if row is None or (row.get("run"), row.get("attempt"), row.get("paths")) != (
-            run["id"], run.get("run_attempt", 1), paths):
+    if row is None or (row.get("pr"), row.get("run"), row.get("attempt"), row.get("paths")) != (
+            number, run["id"], run.get("run_attempt", 1), paths):
         return None
     return row
 
 
 def write_reading(fleet_root, repository, row):
-    reading._write_atomic(reading_path(fleet_root, repository, row["head"], row["tip"]), row)
+    reading._write_atomic(
+        reading_path(fleet_root, repository, row["pr"], row["head"], row["tip"]), row)
 
 
 class Records:

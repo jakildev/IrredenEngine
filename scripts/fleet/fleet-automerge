@@ -324,7 +324,7 @@ def append_event(path, **fields):
 class Assessment:
     def __init__(self, number, title, kind, reason, eligible, head=None, body="",
                  provenance=None, touched=None, computed=None, trial=None, branch=None,
-                 superseded=None, through=None, fresh=None):
+                 superseded=None, through=None, fresh=None, deadline=None):
         self.number = number
         self.title = title
         self.kind = kind
@@ -343,6 +343,8 @@ class Assessment:
         self.through = through
         # The comparison of the green suite run with the tip, as recorded.
         self.fresh = fresh
+        # When the comparison's and the trial's shared budget ends.
+        self.deadline = deadline
 
     @property
     def class_name(self):
@@ -732,7 +734,7 @@ def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip):
 
 
 def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
-               closes_incident=False, spent=0.0):
+               closes_incident=False, deadline):
     """`(reading, reason, passed)` of `head` merged onto `tip`. `named` are the
     suites of a superseded run, which the trial must pass whether or not they
     are in the fast tier; `through` are the suite incidents the PR would merge
@@ -740,12 +742,11 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
     With no incident open such a suite still refuses, but never as the head's
     own failure: the tip's failure is delivered, which opens the incident. The PR
     merges through an incident only once that has every failure they share. A PR
-    that `closes_incident` has to pass every suite, whatever the tip does. `spent`
-    seconds of the trial's budget are already used."""
+    that `closes_incident` has to pass every suite, whatever the tip does. Past
+    `deadline` no reading passes, a recorded one included."""
     if slug != fleet_master_reading.ENGINE_REPO:
         return None, "trial: not applicable (repository has no fleet fast tier)", True
     result = None
-    budget = max(1.0, fleet_trial_merge.DEFAULT_DEADLINE_SECONDS - spent)
     if not take:
         result = fleet_trial_merge.read_trial(paths.fleet, slug, head, tip)
         if result is None:
@@ -758,8 +759,8 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
                 paths.engine_root
             )
             result = fleet_trial_merge.take_trial(
-                slug, head, tip, source, paths.fleet, deadline_seconds=budget,
-                reference_repo=reference,
+                slug, head, tip, source, paths.fleet,
+                deadline_seconds=seconds_left(deadline), reference_repo=reference,
             )
         except (fleet_master_reading.MasterReadingError, OSError, TimeoutError,
                 fleet_trial_merge.TrialMergeError) as exc:
@@ -783,6 +784,11 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
                 against_tip=not closes_incident,
             )
         except GhError as exc:
+            result = dict(result, verdict="unread", error=str(exc))
+    if result.get("verdict") != "unread":
+        try:
+            seconds_left(deadline)
+        except TimeoutError as exc:
             result = dict(result, verdict="unread", error=str(exc))
     if take:
         stale = stale_trial_reason(slug, tip)
@@ -836,13 +842,12 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         collision = known.get("pr")
         collision_error = None
         if take and not collision_commit and not fails_on_base:
-            elapsed = float(result.get("elapsed_seconds") or 0)
             try:
                 source = fleet_master_reading.origin_url(paths.engine_root)
                 reference = fleet_master_reading.reference_repository(paths.engine_root)
                 collision_commit = fleet_trial_merge.find_collision(
                     slug, head, tip, failed, source, paths.fleet,
-                    deadline_seconds=max(1, budget - elapsed),
+                    deadline_seconds=max(1, deadline - time.monotonic()),
                     reference_repo=reference,
                 )
                 fails_on_base = collision_commit is None
@@ -880,17 +885,29 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
     return result, f"trial unread: {result.get('error') or 'no usable reading'}", False
 
 
-def suite_runs(reader, head):
-    """The suite workflow's pull-request runs on `head`."""
+def seconds_left(deadline):
+    """What is left of the comparison's and the trial's shared budget.
+    TimeoutError when nothing is."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError(
+            f"no answer within {fleet_trial_merge.DEFAULT_DEADLINE_SECONDS}s")
+    return left
+
+
+def suite_runs(reader, head, branch):
+    """The suite workflow's pull-request runs on `head` from `branch`. A second
+    branch at the same commit has runs of its own."""
     return [run for run in reader.all_runs(head)
             if run.get("event") == "pull_request"
+            and run.get("head_branch") in (None, branch)
             and str(run.get("path") or "").split("@", 1)[0] == SUITE_WORKFLOW_PATH]
 
 
-def green_suite_run(reader, head):
-    """The newest suite run on `head` that passed, or None. A failed run after it
-    does not replace it."""
-    return max((run for run in suite_runs(reader, head)
+def green_suite_run(reader, head, branch):
+    """The newest suite run on `head` from `branch` that passed, or None. A failed
+    run after it does not replace it."""
+    return max((run for run in suite_runs(reader, head, branch)
                 if run.get("status") == "completed" and run.get("conclusion") == "success"),
                key=lambda run: (run.get("created_at") or "", run["id"]), default=None)
 
@@ -907,15 +924,17 @@ def suite_run_owed(slug, reader, head, workflows):
 def compare_suite_run(paths, slug, number, head, tip, run, reader, covered, deadline_seconds):
     """The recorded form of what green suite run `run` tested, against `tip`.
     `why` says why the run cannot answer for the tip at all, "" when it can."""
-    row = {"head": head, "tip": tip, "run": run["id"], "attempt": run.get("run_attempt", 1),
-           "paths": covered, "base": None, "shared": [], "why": "", "refresh": False}
+    row = {"pr": number, "head": head, "tip": tip, "run": run["id"],
+           "attempt": run.get("run_attempt", 1), "paths": covered, "base": None, "shared": [],
+           "why": "", "refresh": False}
     checkout = reader.run_checkout(run)
     if checkout is None:
         return {**row, "why": f"suite run {run['id']} names no commit it tested"}
-    if checkout["head"] != head or checkout["pull"] not in (None, number):
-        return {**row, "why": f"suite run {run['id']} tested {checkout['head'][:9]}"
-                              + (f" of #{checkout['pull']}" if checkout["pull"] else "")
-                              + ", not this head"}
+    if checkout["pull"] is None:
+        return {**row, "why": f"suite run {run['id']} names no pull request it tested"}
+    if (checkout["head"], checkout["pull"]) != (head, number):
+        return {**row, "why": f"suite run {run['id']} tested {checkout['head'][:9]} "
+                              f"of #{checkout['pull']}, not this head"}
     row["base"] = checkout["base"]
     changes = freshness.read_changes(
         slug, checkout["base"], tip, fleet_master_reading.origin_url(paths.engine_root),
@@ -954,12 +973,14 @@ def hold_for_suite_run(paths, slug, number, branch, row, reason):
     return f"owner: {owner}" if owner else "waiting for a refresh by fleet-rebase"
 
 
-def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, red_run=False):
+def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, deadline,
+                    red_run=False):
     """`(row, reason, passed)`: whether the head's own green suite run already
     tested each change master has made, up to `tip`, to a path the PR changes.
     Without `take` only a comparison on record answers. `red_run` says the
     head's failed suite run is superseded: with no green run and no hold on the
-    PR, the trial answers for that head. GhError when it cannot be told."""
+    PR, the trial answers for that head. GhError when it cannot be told, or an
+    answer that lets the head through comes past `deadline`."""
     if slug != fleet_master_reading.ENGINE_REPO:
         return None, "", True
 
@@ -969,7 +990,10 @@ def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, red_run
                 paths.state, paths.alerts, slug, "suite-freshness", unread, logger=log,
                 channel="suite-freshness", detail=detail)
     try:
-        answer = _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run)
+        answer = _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run,
+                                  deadline)
+        if answer[2]:
+            seconds_left(deadline)
     except (freshness.FreshnessError, fleet_gate_reader.Unreadable, checks_aggregate.ApiError,
             fleet_master_reading.MasterReadingError, GhError, OSError,
             subprocess.SubprocessError, LookupError, TypeError, ValueError) as exc:
@@ -980,11 +1004,9 @@ def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, red_run
     return answer
 
 
-def _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run):
-    number, head = view["number"], view["headRefOid"]
+def _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run, deadline):
+    number, head, branch = view["number"], view["headRefOid"], view["headRefName"]
     reader = fleet_gate_reader.GateReader(slug)
-    limit = fleet_trial_merge.DEFAULT_DEADLINE_SECONDS
-    started = time.monotonic()
     records = freshness.Records(paths.state, slug)
     workflow = workflows().texts.get(SUITE_WORKFLOW_PATH)
     covered = freshness.covered_paths(workflow, changed) if workflow is not None else []
@@ -992,24 +1014,22 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run):
         if take:
             records.clear_hold(number)
         return None, "", True
-    run = green_suite_run(reader, head)
+    run = green_suite_run(reader, head, branch)
     if run is None:
         hold = records.hold(number)
         if hold:
             return None, ("waits for a green suite run of its own: head "
                           f"{hold['head'][:9]} was held because {hold['reason']}"), False
-        if red_run or not (suite_runs(reader, head)
+        if red_run or not (suite_runs(reader, head, branch)
                            or suite_run_owed(slug, reader, head, workflows)):
             return None, "", True
         return None, f"head {head[:9]} has no green suite run", False
-    row = freshness.read_reading(paths.fleet, slug, head, tip, run, covered)
+    row = freshness.read_reading(paths.fleet, slug, number, head, tip, run, covered)
     if row is None:
         if not take:
             return None, "suite run not compared with master", True
         row = compare_suite_run(paths, slug, number, head, tip, run, reader, covered,
-                                limit - (time.monotonic() - started))
-        if time.monotonic() - started >= limit:
-            raise TimeoutError(f"no answer within {limit}s")
+                                seconds_left(deadline))
         # A log GitHub does not serve yet may name the commit on the next read.
         if row["base"]:
             freshness.write_reading(paths.fleet, slug, row)
@@ -1019,8 +1039,7 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run):
                   f"changes to {freshness.describe(row['shared'])}")
     if reason:
         if take:
-            reason += "; " + hold_for_suite_run(
-                paths, slug, number, view["headRefName"], row, reason)
+            reason += "; " + hold_for_suite_run(paths, slug, number, branch, row, reason)
         return row, reason, False
     if take:
         records.clear_hold(number)
@@ -1139,9 +1158,10 @@ def once(read):
 
 
 def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *,
-           paths=None, take_trial=False, tip_reader=None, held_head=None):
+           paths=None, take_trial=False, tip_reader=None, held_head=None, deadline=None):
     """Judge one candidate. `held_head` is a head the lane will not try to
-    merge: it is judged from the readings on record and takes no trial."""
+    merge: it is judged from the readings on record and takes no trial.
+    `deadline` is that of an earlier assessment this one repeats."""
     view = gh_json(["pr", "view", str(number), "--repo", slug, "--json", VIEW_FIELDS])
     missing = [f for f in ("state", "isDraft", "baseRefName", "headRefName", "mergeable",
                            "headRefOid", "labels",
@@ -1242,17 +1262,18 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
             return refuse("trial merge paths are unavailable")
         tip = ((tip_reader or (lambda: master_tip(slug)))()
                if slug == fleet_master_reading.ENGINE_REPO else "")
-        started = time.monotonic()
+        if deadline is None:
+            deadline = time.monotonic() + fleet_trial_merge.DEFAULT_DEADLINE_SECONDS
         fresh, fresh_summary, fresh_passed = suite_freshness(
             paths, slug, view, [*files, *renamed_from], tip, workflows, take=take_trial,
-            red_run=superseded is not None)
+            deadline=deadline, red_run=superseded is not None)
         if not fresh_passed:
             return refuse(fresh_summary)
         trial, trial_summary, trial_passed = trial_gate(
             paths, slug, number, head, tip, take=take_trial,
             named=superseded["suites"] if superseded else (), through=through,
             closes_incident=bool(trackers) and not through,
-            spent=time.monotonic() - started,
+            deadline=deadline,
         )
         if not trial_passed:
             return Assessment(number, title, kind, trial_summary, False, head, body,
@@ -1267,7 +1288,7 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
                       "suites": (trial or {}).get("shared_suites") or []} if through else None
     return Assessment(number, title, kind, summary, True, head, body, provenance,
                       mc.summarize_paths(files), computed, trial, view["headRefName"],
-                      superseded, merged_through, fresh)
+                      superseded, merged_through, fresh, deadline)
 
 
 def candidates(slug):
@@ -1929,7 +1950,8 @@ def stale_trial_refusal(paths, slug, assessment, enablement, now, workflows):
     tip = assessment.trial["tip"]
     try:
         again = assess(slug, assessment.number, enablement, now, lambda: open_master_red(slug),
-                       workflows, paths=paths, tip_reader=lambda: tip)
+                       workflows, paths=paths, tip_reader=lambda: tip,
+                       deadline=assessment.deadline)
         if again.head and again.head != assessment.head:
             return f"the head moved from {assessment.head[:9]} to {again.head[:9]}"
         if not again.eligible:

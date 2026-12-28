@@ -153,7 +153,8 @@ def listing(state, argv):
 def suite_run_read(state, path):
     """GateReader's reads of the suite workflow, over `state["suite_runs"]`:
     rows of id, sha, base (the commit its checkout merged into), conclusion and
-    failed (its annotation's text, None for no annotation). `log` replaces the
+    failed (its annotation's text, None for no annotation). Its checkout names
+    `pull`, by default the first pull request at the sha. `log` replaces the
     checkout's log, None for one GitHub no longer has. One job per run."""
     route, _, query = path.partition("?")
     parts = route.split("/")[3:]
@@ -171,7 +172,7 @@ def suite_run_read(state, path):
                 "status": "completed" if done else "in_progress",
                 "created_at": r.get("created_at", "2026-10-20T09:00:00Z"),
                 "event": r.get("event", "pull_request" if r.get("base") else "push"),
-                "run_attempt": r.get("attempt", 1),
+                "run_attempt": r.get("attempt", 1), "head_branch": r.get("branch"),
                 "path": r.get("path", ".github/workflows/fleet-tests.yml")}
     if not parts: return {"default_branch": "master"}
     if parts == ["actions", "runs"] and set(params) == {"head_sha"}:
@@ -196,7 +197,10 @@ def suite_run_read(state, path):
         r = run_of(parts[2])
         if state.get("fail_read") == "logs": die("gh: Bad Gateway (HTTP 502)", 1)
         if "log" in r: return die("gh: Gone (HTTP 410)", 1) if r["log"] is None else r["log"]
-        return "HEAD is now at 1234567 Merge %s into %s\n" % (r["sha"], r["base"])
+        pull = r.get("pull") or next(
+            (n for n, rec in state["pulls"].items() if rec["head"] == r["sha"]), None)
+        return ("Note: switching to 'refs/remotes/pull/%s/merge'.\n" % pull if pull else "") \
+            + "HEAD is now at 1234567 Merge %s into %s\n" % (r["sha"], r["base"])
     if parts[:1] == ["compare"] and parts[1].endswith("...master"):
         later = state.get("later_commits", [])
         return {"status": "ahead", "total_commits": len(later),
@@ -3262,7 +3266,8 @@ class TrialMergeGate(AutomergeCase):
             for index in range(3):
                 head = ("a" if index % 2 == 0 else "b") * 40
                 result, _, passed = lane.trial_gate(
-                    paths, SLUG, 10, head, MASTER_TIP, take=True
+                    paths, SLUG, 10, head, MASTER_TIP, take=True,
+                    deadline=lane.time.monotonic() + 300,
                 )
                 self.assertFalse(passed)
                 self.assertEqual(result["unread_count"], index + 1)
@@ -3596,11 +3601,13 @@ class TrialMergeGate(AutomergeCase):
     def test_evidence_that_does_not_answer_for_the_head_merges_nothing(self):
         files = self.lease_pair({"docs/agents/mine.md": "y\n"})
         merge = "HEAD is now at 1234567 Merge {} into {}\n"
-        other = merge.format("9" * 40, self.lease_base)
+        pull = "Note: switching to 'refs/remotes/pull/{}/merge'.\n"
+        other = pull.format(10) + merge.format("9" * 40, self.lease_base)
         own = merge.format(self.lease_head, self.lease_base)
-        cases = (("another head", {"log": other}, "tested 999999999, not this head", False),
-                 ("another pull request", {"log": "refs/remotes/pull/11/merge\n" + own},
+        cases = (("another head", {"log": other}, "tested 999999999 of #10, not this head", False),
+                 ("another pull request", {"log": pull.format(11) + own},
                   "of #11, not this head", False),
+                 ("no pull request", {"log": own}, "names no pull request it tested", False),
                  ("no merge line", {"log": "nothing\n"}, "names no commit it tested", False),
                  ("no log", {"log": None}, "names no commit it tested", False),
                  ("a base off master", {"base": self.lease_head},
@@ -3617,9 +3624,94 @@ class TrialMergeGate(AutomergeCase):
         rmtree(self.home / ".fleet" / "trial-merge")
         self.lease_state(self.lease_run(event="workflow_dispatch"), files=files)
         self.assertIn("waits for a green suite run of its own", self.lease_auto())
-        self.lease_state(self.lease_run(log="refs/remotes/pull/10/merge\n" + own), files=files)
+        self.lease_state(self.lease_run(log=pull.format(10) + own), files=files)
         self.lease_auto(merged=1)
         self.assertEqual((self.lease_holds(), self.freshness_alert()), ([], ""))
+
+    def test_a_run_answers_only_for_the_pull_request_it_tested(self):
+        files = self.lease_pair({"docs/agents/mine.md": "y\n"})
+        run = self.lease_run(pull=10)
+
+        def both(*runs, **first):
+            self.lease_state(*runs, files=files, extra={}, **first)
+            state = self.state()
+            state["pulls"]["11"] = eligible_pr(
+                11, self.lease_head, files=list(files), branch="feat/second")
+            self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+        # #10 is held at the merge request, so its comparison is on record.
+        both(run)
+        with mock.patch.object(lane, "stale_merge_reason", return_value="fixture"):
+            err = self.lease_auto()
+        self.assertIn("PR #10: refused at the merge request: fixture", err)
+        self.assertIn(f"PR #11: refused: suite run 800 tested {self.lease_head[:9]} of #10", err)
+        both(run, labels=["fleet:needs-fix"])
+        self.assertIn("PR #11: refused: suite run 800 tested", self.lease_auto())
+
+        # A run that says its branch is not #11's at all, then #11's own.
+        run["branch"] = "feat/pr-10"
+        both(run, labels=["fleet:needs-fix"])
+        self.assertIn("PR #11: refused: ", self.lease_auto())
+        own = self.lease_run(id_=799, pull=11, branch="feat/second",
+                             created_at="2026-10-20T08:00:00Z")
+        both(run, own, labels=["fleet:needs-fix"])
+        self.lease_auto(merged=1)
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["pr"], 11)
+
+    def test_answers_on_record_do_not_outlive_the_deadline(self):
+        files = self.lease_pair({"docs/agents/mine.md": "y\n"})
+        clock, real = [0.0], lane.time.monotonic
+        green, stale_trial = lane.green_suite_run, lane.stale_trial_reason
+
+        def lookup(*args):
+            clock[0] += late["comparison"]
+            return green(*args)
+
+        def tip_read(*args):
+            clock[0] += late["trial"]
+            return stale_trial(*args)
+
+        late = {"comparison": 0, "trial": 0}
+        with mock.patch.object(lane, "green_suite_run", lookup), \
+                mock.patch.object(lane, "stale_trial_reason", tip_read), \
+                mock.patch.object(lane, "time", mock.Mock(
+                    monotonic=lambda: real() + clock[0], sleep=lane.time.sleep)):
+            self.lease_state(self.lease_run(), files=files)
+            with mock.patch.object(lane, "stale_merge_reason", return_value="fixture"):
+                self.assertIn("refused at the merge request: fixture", self.lease_auto())
+            for slow, why in (("comparison", "refused: unreadable: suite run not compared with "
+                                             "master: TimeoutError: no answer within 300s"),
+                              ("trial", "refused at the merge request: unreadable: suite run not "
+                                        "compared with master: TimeoutError")):
+                with self.subTest(slow):
+                    late.update(comparison=0, trial=0)
+                    late[slow] = 301
+                    self.lease_state(self.lease_run(), files=files)
+                    self.assertIn(why, self.lease_auto())
+            late.update(comparison=0, trial=0)
+            self.lease_state(self.lease_run(), files=files)
+            self.lease_auto(merged=1)
+
+    def test_a_trial_past_the_deadline_is_unread(self):
+        self.lease_pair({"docs/agents/mine.md": "y\n"})
+        self.lease_state(self.lease_run())
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(fleet_github, "run", run_stub), \
+                contextlib.redirect_stderr(io.StringIO()):
+            paths = lane.Paths()
+            for left, passes in ((300, True), (-1, False)):
+                result, reason, passed = lane.trial_gate(
+                    paths, SLUG, 10, self.lease_head, self.lease_tip, take=True,
+                    deadline=lane.time.monotonic() + left)
+                self.assertEqual(passed, passes, reason)
+            self.assertIn("no answer within 300s", reason)
+            _, reason, passed = lane.trial_gate(
+                paths, SLUG, 10, self.lease_head, self.lease_tip, take=False,
+                deadline=lane.time.monotonic() - 1)
+        self.assertFalse(passed)
+        self.assertIn("trial unread: no answer within 300s", reason)
+        self.assertEqual(result["verdict"], "unread")
 
     def test_an_unread_comparison_refuses_and_alerts_on_the_third(self):
         files = self.lease_pair({"docs/agents/mine.md": "y\n"})

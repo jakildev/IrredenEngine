@@ -58,7 +58,8 @@
 #   - A PR fleet-automerge holds because master changed a path the PR changes
 #     too after the PR's green suite run (fleet_suite_freshness.py) is refreshed
 #     within that same one-a-pass allowance, memo and bound, ahead of the stale
-#     heads. At most two such refreshes are made for one PR, whatever its head.
+#     heads. At most two such refreshes are made for one PR, whatever its head. A
+#     head that already holds master gets the same commits under new names.
 #   - A PR whose merge GitHub refused because the fleet's App lacks the
 #     `workflows` permission (the hold record fleet-automerge writes) is
 #     rebased when master changed one of its workflow files since it branched:
@@ -1236,10 +1237,16 @@ attempt_pr() {
         }
     fi
 
-    # Already up to date? Nothing to do.
-    if git -C "$wt" merge-base --is-ancestor "origin/$target" "origin/$head" 2>/dev/null; then
-        log "$repo_key#$pr: already based on origin/$target; nothing to do"
-        return 0
+    # Already up to date? Nothing to do, unless the caller needs a new head: a
+    # rerun repeats the merge the old run tested, and only a push starts one on
+    # the base of now.
+    local already_current=0
+    if git -C "$wt" merge-base --is-ancestor "origin/$target" "$head_sha" 2>/dev/null; then
+        if (( ! ${NEEDS_NEW_HEAD:-0} )); then
+            log "$repo_key#$pr: already based on origin/$target; nothing to do"
+            return 0
+        fi
+        already_current=1
     fi
 
     # Anchor everything to the SHA we just fetched. The remote-tracking
@@ -1274,6 +1281,7 @@ attempt_pr() {
     local pre_files post_files dropped=""
     local onto="origin/$target"
     local -a rebase_args=("$onto")
+    (( already_current )) && rebase_args=(--force-rebase "$onto")
     if [[ "$target" == "master" ]]; then
         pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
     else
@@ -1318,6 +1326,12 @@ attempt_pr() {
     post_files=$(git -C "$wt" diff --name-only "$onto..HEAD" | sort)
     if [[ "$(comm -23 <(printf '%s\n' "$pre_files") <(printf '%s\n' "$dropped" | sort))" != "$post_files" ]]; then
         log "$repo_key#$pr: changed-file set drifted across rebase; leaving for LLM"
+        return 1
+    fi
+
+    # Commits written again within the second they were made keep their names.
+    if [[ "$(git -C "$wt" rev-parse HEAD)" == "$head_sha" ]]; then
+        log "$repo_key#$pr: the rebase made no new head; nothing pushed"
         return 1
     fi
 
@@ -1490,9 +1504,11 @@ refresh_one_held_head() {
         fi
         admitted=0
         BEFORE_PUSH=intend_freshness_push
+        NEEDS_NEW_HEAD=1
         admit_refresh engine "$pr" "$head" "$head_sha" "$master_sha" suite-freshness \
             || admitted=$?
         BEFORE_PUSH=""
+        NEEDS_NEW_HEAD=0
         (( admitted == 1 )) && continue
         defer_tier0 "$FRESHNESS_RETRY_SECONDS"
         if (( admitted == 0 && ! DRY_RUN )); then

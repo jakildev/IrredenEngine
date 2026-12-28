@@ -449,6 +449,9 @@ serve. It shares everything above with them: one refresh a pass, the memo per
   branch. A child, or an unreadable list, stops the push and drops the memo, so
   the next pass looks again. The stale-check refresh and the workflow branch
   update make this check too.
+- A head that already holds `master`, as after a retarget, is rebased in place:
+  the same changes under new commit names. A rerun would repeat the merge the old
+  run tested, so only a push gets a run on the base of now.
 - At most two refreshes are pushed for one pull request, counted over all its
   heads in `suite-freshness/<owner_repo>.<pr>.pushes.json`. The push is recorded
   before it is made. After a crash the next pass reads the branch: still at the

@@ -410,11 +410,13 @@ when `master` later changes a file the pull request changes too, with both runs
 green. Before the trial, the engine lane asks whether the head's green run
 already tested every such change:
 
-1. The run is the newest `pull_request` run of `fleet-tests.yml` on the head
-   that passed. A failed run after it does not replace it.
-2. Its checkout line names the head and the `master` commit it merged, and its
-   pull request must be this one. The merge base is not used: it can be older
-   than what the run tested.
+1. The run is the newest `pull_request` run of `fleet-tests.yml` on the head,
+   from the pull request's branch, that passed. A failed run after it does not
+   replace it.
+2. Its checkout log must name this pull request, the head, and the `master`
+   commit it merged. A log that names no pull request does not count: two can
+   share a head. The merge base is not used: it can be older than what the run
+   tested.
 3. The pull request's changed paths, both names of a rename, are cut to those
    the suite workflow reads: its detector's filter in `master`'s own text, and
    the trees whose every file runs all suites.
@@ -427,12 +429,14 @@ path refuses the head without a trial. The reason names each path and the pull
 request, or for a direct push the commit, that changed it. A tested commit that
 is not on `master`'s first-parent line, as after a retarget, refuses the same
 way. A comparison that cannot be read refuses for this run; three in a row write
-the `suite-freshness-unread-<repository>` alert. The comparison and the trial
-share the trial's 300 seconds.
+the `suite-freshness-unread-<repository>` alert. The comparison, the trial and
+the assessment right before the merge request share the trial's 300 seconds. Past
+them nothing merges, answers on record included; the next run starts a new count
+and reuses what is on record.
 
-A comparison is kept per head and tip and holds for one attempt of one run. The
-assessment right before each merge request makes it again, so a moved tip or a
-new run refuses there. The check has no switch of its own: it runs whenever
+A comparison is kept per pull request, head and tip and holds for one attempt of
+one run. The assessment right before each merge request makes it again, so a
+moved tip or a new run refuses there. The check has no switch of its own: it runs whenever
 the trial does. A head that touches no covered path, or that the workflow never
 owed a run, is not compared. One that owes a run and has no green one refuses,
 unless its failed run is superseded.
@@ -458,7 +462,7 @@ lists each held pull request that no refresh will free, with its move:
 | open child pull requests | rebase and push the whole stack together; the lane never pushes a parent under its children |
 | refreshed 2 times already | update the branch, wait for its suite run, and merge by hand |
 | 3 refreshes failed | rebase the branch by hand; the update conflicts or changes the file set |
-| push the branch to get a new suite run | push it; the run names no commit, or another head |
+| push the branch to get a new suite run | push it; the run names no commit or no pull request, or another head or pull request |
 
 A green run on the pushed head that answers for the tip also ends the hold by
 itself, and the lane merges.
