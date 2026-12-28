@@ -225,6 +225,7 @@ scripts/ratchet_registry.py                                      test_digest_tic
 scripts/ratchet_registry.py                                      test_fleet_automerge_rebase_workflow.py
 scripts/ratchet_registry.py                                      test_fleet_merge_class.py
 scripts/ratchet_registry.py                                      test_fleet_ratchet_tighten.py
+scripts/ratchet_registry.py                                      test_fleet_up_config_routes.py
 scripts/tests/run_all.sh                                         test_suite_annotation_producers.py
 scripts/tighten_prefab_header_baseline.py                        test_prefab_header_compile_target.sh
 scripts/verify_common.py                                         test_fleet_plan_lint.sh

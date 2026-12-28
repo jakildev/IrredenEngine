@@ -157,7 +157,6 @@
 # FLEET_CONCURRENCY_WORKER=4         # unified worker lane (any model class)
 # FLEET_CONCURRENCY_SONNET_REVIEWER=4
 # FLEET_CONCURRENCY_OPUS_REVIEWER=1
-# FLEET_CONCURRENCY_QUEUE_MANAGER=1
 # FLEET_CONCURRENCY_MERGER=1
 # FLEET_CONCURRENCY_SMOKE_WORKER=1   # concurrent cap for the smoke-only worker role
 # FLEET_CONCURRENCY_EPIC_STEWARD=1   # concurrent cap for the epic-steward role
@@ -391,7 +390,9 @@
 # The authoritative scout starts at most one full master sweep per interval;
 # fleet-render-watch owns ~/.fleet/render-watch/{worktree,build}, fills the
 # render control cache, and refreshes one fleet:needs-human tracker for red
-# rows. The lane is off unless FLEET_RENDER_WATCH=1.
+# rows. The lane is off unless FLEET_RENDER_WATCH=1. fleet-up hands these to
+# the scout as it launches it, so a change applies at the next fleet start.
+# `fleet-health` shows whether the lane is on and when it last ran.
 #
 # FLEET_RENDER_WATCH=1
 # FLEET_RENDER_WATCH_INTERVAL_SECS=21600
