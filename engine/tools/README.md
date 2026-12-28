@@ -104,9 +104,9 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   which can delay a build by up to a second when one follows another at once.
 - **A new file can make a build compile more than make would.** An `#include`
   may now find it before the file it found last time, or `__has_include` may now
-  find it at all, so every object that looks for a file of that name is compiled
-  again. CMake runs again too, because
-  a glob may list the file. A new file that nothing includes compiles nothing.
+  find it at all, so every object is compiled again whose sources or options have
+  a file of that name in quotes or brackets. CMake runs again too, because a glob
+  may list the file. A new file that nothing names compiles nothing.
 - **A build that writes a header after it compiled a file which looks for it is
   not recorded**, whether the header is new or has new content. `ir-build` names
   the output; build the target again.
@@ -478,6 +478,7 @@ scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would
 scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a failed, raw or unknown earlier build
 scripts/fleet/tests/test_ir_build_new_files.sh          # a new file an include or a glob would now find
 scripts/fleet/tests/test_ir_build_generated_files.sh    # the same for headers the build itself generates
+scripts/fleet/tests/test_ir_build_asked_headers.sh      # the same however a source asks whether a header exists
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts

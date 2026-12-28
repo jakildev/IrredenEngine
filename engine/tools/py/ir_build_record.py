@@ -31,8 +31,11 @@ shows what the outputs were made from, so every one is made old, and each target
 is built in full once.
 
 A new file matters to a compile only if it has a name the compile looked for: that
-of a file it read, or one that such a file asks for with ``__has_include``. That is
-the test: it can remake an object that would come out the same, never the reverse.
+of a file it read, or one that stands in quotes or brackets in such a file or in the
+compile's options, as the operand of an ``__has_include`` does. Directives are not
+told apart from other text, which would take a preprocessor. So the test can remake
+an object that would come out the same, never the reverse. Where the preprocessor
+puts the name together, it can be any.
 
 A build also writes files that its own compiles read, and may do so too late.
 ``settled`` therefore lists the build directory as well. An object is out of date
@@ -75,8 +78,9 @@ from the source tree to an output is still an input itself.
 
 The check compares file times. It does not see a deleted input, or one whose
 modification time is older than the build because it was restored or came with
-the file. A build does see the latter. Neither looks for new files among the
-compiler's own headers, or for a framework or library found by name. A header that
+the file. A build does see the latter. Neither sees a new header in the source tree
+whose suffix is not one of ``_CODE_SUFFIXES``, a new file among the compiler's own
+headers, or a framework or library found by name. A header that
 is rewritten while a file that includes it compiles goes unseen too: only a missing
 dependency between the two lets that happen.
 
@@ -118,6 +122,8 @@ PACKAGE_DIR = "package"
 # ir-run's own search depth, so both see the same set of executables.
 MAX_EXE_DEPTH = 8
 
+_ON_WINDOWS = os.name == "nt" or sys.platform in ("msys", "cygwin")
+
 _TARGET_RE = re.compile(r"[A-Za-z0-9_.+-]+")
 
 # Native build-tool options that leave a zero exit status meaning "every named
@@ -131,8 +137,8 @@ _SAFE_NATIVE_RE = re.compile(
 
 _CODE_SUFFIXES = frozenset({
     ".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp",
-    ".tpp", ".inc", ".def", ".rc", ".glsl", ".vert", ".frag", ".comp", ".geom", ".metal",
-    ".hlsl", ".lua", ".json", ".cmake", ".in",
+    ".tpp", ".tcc", ".txx", ".inc", ".def", ".rc", ".glsl", ".vert", ".frag", ".comp",
+    ".geom", ".metal", ".hlsl", ".lua", ".json", ".cmake", ".in",
 })
 _CMAKE_LISTS = "CMakeLists.txt"
 _SHARED_CODE_DIRS = ("engine", "cmake", "tools")
@@ -149,23 +155,28 @@ _MAKE_ESCAPE_RE = re.compile(r"\\([ #])|\$(\$)")
 _DEPFILE_ROW_RE = re.compile(r'^  "([^"]*)" "([^"]+)" "[^"]*" "([^"]+)"', re.MULTILINE)
 _DEPFILE_WORD_RE = re.compile(r"(?:\\[ #\\]|[^\s])+")
 _DEPFILE_ESCAPE_RE = re.compile(r"\\([ #\\])|\$(\$)")
+_FLAGS_FILE = "flags.make"
 # A directory the compiler searches, on its command line or in a response file.
 _SEARCH_RE = re.compile(
     r'(?:^|\s)-(?:I|isystem|iquote|idirafter)\s*("[^"]*"|(?:\\ |[^\s"])+)', re.MULTILINE)
-# A line that can ask whether a file exists, which no list of what a compile read
-# shows, that can name one for such a line, or that includes one by way of "..".
-_ASKING_RE = re.compile(
-    rb'^[ \t]*#[ \t]*(?:(?:el)?if\b[^\n]*|define[ \t]+\w+[ \t]+[<"][^\n]*'
-    rb'|(?:include(?:_next)?|import|embed)[ \t]*[<"][^\n]*\.\.[^\n]*)', re.MULTILINE)
-# A condition has no other use for a quoted or bracketed operand, so this also
-# finds one that a macro hands on to __has_include.
-_ASKED_RE = re.compile(rb'[(\w][ \t]*(?:"([^"\n]+)"|<([^<>"\n]+)>)')
-_COMPUTED_RE = re.compile(rb'\b__has_(?:include(?:_next)?|embed)[ \t]*\([ \t]*[^<"\s]')
-_CONTINUED_RE = re.compile(rb'\\\r?\n')
+# What an #include or __has_include is given, wherever it is written: directly, in
+# a macro, or on the command line, where a backslash can come before the quote.
+_OPERAND_NAME_RE = re.compile(rb'[<"/\\]([^<>"/\\\n]+)(?=[>"\\])')
+_SPELLED_RE = rb'[<"]((?:[^<>"\n]*[/\\])?[ \t]*%s)[ \t]*\\?[>"]'
+# White space to the preprocessor.
+_GAP_RE = rb'(?:\s|/\*.*?\*/|//[^\n]*\n)*'
+_ASKERS = (b"__has_include", b"__has_include_next", b"__has_embed")
+_WORD_RE = re.compile(rb"\w+")
+_DEFINITION_RE = re.compile(
+    rb"(?:(?:#|%%:|\?\?=)%s\bdefine\b%s|-D[\s\"'\\]*)(\w+)(\([^)\n]*\))?([^\n]*)"
+    % (_GAP_RE, _GAP_RE), re.DOTALL)
+_CONTINUED_RE = re.compile(rb'(?:\\|\?\?/)[ \t]*\r?\n')
 # Stands for a computed name, which can be any.
 _ANY_NAME = "*"
 _CMAKE_DEPENDS_RE = re.compile(r"set\(CMAKE_MAKEFILE_DEPENDS\n(.*?)\n  \)", re.DOTALL)
-_SKIPPED_DIRS = frozenset({"docs", "save_files", "__pycache__"})
+# Rewritten by every compile and too many to read again; no digest means changed.
+_COMPILE_OUTPUTS = (".o", ".obj", ".d")
+_SKIPPED_DIRS = frozenset({"save_files", "__pycache__"})
 # More links than any system follows for one path; ends a link that names itself.
 _MAX_LINKS = 64
 _SECOND_NS = 1_000_000_000
@@ -281,7 +292,7 @@ def _is_executable(path: Path, windows: bool) -> bool:
 
 
 def find_executables(build_dir: Path, target: str,
-                     windows: bool = os.name == "nt" or sys.platform in ("msys", "cygwin"),
+                     windows: bool = _ON_WINDOWS,
                      ) -> list[Path]:
     """Every file ``ir-run`` could launch as ``target``, sorted.
 
@@ -496,6 +507,8 @@ class _Rule:
     depfile: Path | None = None
     # What it compiles. No search leads to it, unlike the rest of the depfile.
     source: str = ""
+    # Where the makefiles keep the options of the compile.
+    rule_dir: Path | None = None
 
 
 def _listed_rule_dirs(build_dir: Path) -> list[Path]:
@@ -570,7 +583,7 @@ def _read_rules(build_dir: Path, binary: Path, rule_dir: Path) -> list[_Rule]:
                               for word in header.groups())
         if name not in rules:
             output = build_dir / name
-            rules[name] = _Rule(output, binary, [], [], *compiled.get(output, (None, "")))
+            rules[name] = _Rule(output, binary, [], [], *compiled.get(output, (None, "")), rule_dir)
         rule = rules[name]
         if prerequisite:
             rule.prerequisites.append(build_dir / prerequisite)
@@ -767,7 +780,6 @@ class _Compiles:
         self.rules = [rule for rule in rules if rule.depfile and rule.depfile.is_file()]
         self._inputs: dict[Path, frozenset[str]] = {}
         self._joined: dict[Path, dict[str, str]] = {}
-        self._probes: dict[str, frozenset[str]] = {}
 
     def inputs(self, rule: _Rule) -> frozenset[str]:
         found = self._inputs.get(rule.output)
@@ -782,53 +794,103 @@ class _Compiles:
     def every_input(self) -> set[str]:
         return set().union(*map(self.inputs, self.rules))
 
-    def probes(self, path: str) -> frozenset[str]:
-        """The names ``path`` may ask for without reading the file, as it spells them."""
-        found = self._probes.get(path)
-        if found is None:
+    def _texts(self) -> dict[str, bytes]:
+        """Each file a compile read and each list of its options, continued lines joined."""
+        options = {path for rule in self.rules for path in _option_files(rule.rule_dir)}
+        texts = {}
+        for path in self.every_input() | options:
             try:
                 with open(path, "rb") as stream:
-                    content = stream.read()
+                    texts[path] = _CONTINUED_RE.sub(b"", stream.read())
             except OSError:
-                content = b""
-            lines = _ASKING_RE.findall(_CONTINUED_RE.sub(b" ", content))
-            asked = {os.fsdecode(quoted or bracketed).strip()
-                     for line in lines for quoted, bracketed in _ASKED_RE.findall(line)}
-            if any(map(_COMPUTED_RE.search, lines)):
-                asked.add(_ANY_NAME)
-            found = self._probes[path] = frozenset(asked)
+                continue
+        return texts
+
+    def asking(self, names: set[str]) -> dict[str, set[str]]:
+        """The files that may ask for one of ``names``, and how each spells it.
+
+        Where in a file an operand stands is not looked at: whatever hands it to
+        the preprocessor, the text of its name has to be there. The exception is
+        a name the preprocessor computes, for which a file asks for any name.
+        """
+        found: dict[str, set[str]] = {}
+        texts = self._texts()
+        for path, text in texts.items():
+            for operand in set(_OPERAND_NAME_RE.findall(text)):
+                if os.fsdecode(operand).strip().lower() in names:
+                    spelled = _SPELLED_RE % re.escape(operand)
+                    found.setdefault(path, set()).update(
+                        os.fsdecode(whole).replace("\\", "/").strip()
+                        for whole in re.findall(spelled, text))
+        for path in self._computing(texts):
+            found.setdefault(path, set()).add(_ANY_NAME)
         return found
+
+    @staticmethod
+    def _computing(texts: dict[str, bytes]) -> Iterator[str]:
+        """The files that ask for a name the preprocessor puts together.
+
+        A macro that hands its parameter on asks for nothing by itself. Where it
+        is used counts, as for __has_include. A macro that an option defines may be
+        used under any name, so that one always counts.
+        """
+        askers = set(_ASKERS)
+        added = askers
+        while added:
+            defined = {definition[1] for text in texts.values()
+                       if any(map(text.__contains__, added))
+                       for definition in _DEFINITION_RE.finditer(text)
+                       if not added.isdisjoint(_WORD_RE.findall(definition[3]))}
+            added = defined - askers
+            askers |= added
+        call_re = re.compile(rb"\b(?:%s)\b%s\(%s(?:(\w+)|[^\w<\"\s/])"
+                             % (b"|".join(askers), _GAP_RE, _GAP_RE), re.DOTALL)
+        for path, text in texts.items():
+            if not any(map(text.__contains__, askers)):
+                continue
+            calls = {call.start(): call[1] for call in call_re.finditer(text)}
+            for definition in _DEFINITION_RE.finditer(text) if calls else ():
+                own, end = definition.start(1), definition.end()
+                parameters = (b"__VA_ARGS__", *_WORD_RE.findall(definition[2] or b""))
+                for start in [start for start, name in calls.items()
+                              if start == own or own < start < end and name in parameters]:
+                    del calls[start]
+            if calls or os.path.basename(path) == _FLAGS_FILE:
+                yield path
 
     def seeking(self, names: set[str]) -> Iterator[tuple[_Rule, set[str]]]:
         """Each compile that looked for one of ``names``, and the spellings it used."""
-        named = {}
-        probing = {}
-        for path in self.every_input():
-            if _name(path) in names:
-                named[path] = {path}
-            spelled = {probe for probe in self.probes(path)
-                       if probe == _ANY_NAME or _name(probe) in names}
-            if spelled:
-                probing[path] = spelled
+        named = {path: {path} for path in self.every_input() if _name(path) in names}
+        asking = self.asking(names)
         for rule in self.rules:
             inputs = self.inputs(rule)
             # No search leads to the source itself.
             found = set().union(*(named[path] for path in inputs & named.keys()
                                   if path != rule.source),
-                                *(probing[path] for path in inputs & probing.keys()))
+                                *(asking[path] for path in inputs & asking.keys()))
+            options = set().union(*(asking.get(path, ()) for path in _option_files(rule.rule_dir)))
+            # What an option gives a macro is asked for only by a computed name.
+            if _ANY_NAME in found | options:
+                found |= options
             if found:
                 yield rule, found
 
 
-def _search_dirs(rule_dir: Path) -> set[Path]:
-    """Where the compiles of one target look for an ``#include``.
+@functools.cache
+def _option_files(rule_dir: Path) -> tuple[str, ...]:
+    """Where the makefiles keep the options of one target's compiles.
 
-    Generators for Windows keep the list in a response file.
+    Generators for Windows keep the list of searched directories in a response file.
     """
+    return (str(rule_dir / _FLAGS_FILE), *map(str, rule_dir.glob("includes_*.rsp")))
+
+
+def _search_dirs(rule_dir: Path) -> set[Path]:
+    """Where the compiles of one target look for an ``#include``."""
     found = set()
-    for listing in (rule_dir / "flags.make", *rule_dir.glob("includes_*.rsp")):
+    for listing in _option_files(rule_dir):
         try:
-            text = listing.read_text(encoding="utf-8", errors="replace")
+            text = Path(listing).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         found.update(word.strip('"').replace("\\ ", " ") for word in _SEARCH_RE.findall(text))
@@ -853,8 +915,10 @@ def _entries(directory: str, build_dir: str,
     """Every file a search below ``directory`` can find, by the path it would use.
 
     Unlike ``_walk`` it names a file once for each link that leads to it, and
-    leaves none out for its kind.
+    leaves none out for its kind or its place: a target may search any directory,
+    CMake's own among them.
     """
+    own = os.path.join(build_dir, STATE_DIR)
     real = os.path.realpath(directory)
     if real in above or (above and real == build_dir):
         return
@@ -865,7 +929,7 @@ def _entries(directory: str, build_dir: str,
     for entry in entries:
         if not entry.is_dir():
             yield entry
-        elif entry.name not in ("CMakeFiles", STATE_DIR, ".git"):
+        elif entry.path != own:
             yield from _entries(entry.path, build_dir, (*above, real))
 
 
@@ -874,7 +938,7 @@ def _names(directory: Path, build_dir: Path) -> Iterator[Path]:
 
 
 def _made(build_dir: Path, before: _Settled | None) -> dict[str, _Made]:
-    """The files in the build directory, except those CMake and make keep for themselves.
+    """The files in the build directory, except those this module keeps there.
 
     A digest is taken only of what was written since ``before``: a file that each
     build writes again has one from the second build on.
@@ -892,7 +956,8 @@ def _made(build_dir: Path, before: _Settled | None) -> dict[str, _Made]:
             last = before.made.get(name) if before else None
             if last and last.is_as(made):
                 made = last
-            elif before and stat.S_ISREG(info.st_mode) and info.st_size <= _MAX_DIGESTED:
+            elif (before and stat.S_ISREG(info.st_mode) and info.st_size <= _MAX_DIGESTED
+                  and not name.endswith(_COMPILE_OUTPUTS)):
                 made = _Made(made.mtime_ns, made.ctime_ns,
                              hashlib.blake2b(Path(name).read_bytes()).hexdigest())
         except OSError:
@@ -942,12 +1007,21 @@ def _outdated(compiles: _Compiles, targets: list[tuple[Path, Path, Path]],
     for path in new:
         by_name.setdefault(_name(path), []).append(path)
     new_ids = {path: _file_id(path) for path in new}
-    above = {path: {path, *map(str, Path(path).parents)} for path in new}
-    exposed = {path for path in new if not above[path].isdisjoint(before.exposed)}
+    above = {path: set(map(str, Path(path).parents)) for path in new}
+    exposed = {path for path in new
+               if path in before.exposed or not above[path].isdisjoint(before.exposed)}
     searched = {rule_dir: {str(path.resolve()) for path in _search_dirs(rule_dir)}
                 for _, _, rule_dir in targets}
     parents = {path: os.path.dirname(path) for path in ids}
     resolved = {parent: os.path.realpath(parent) for parent in set(parents.values())}
+
+    @functools.cache
+    def origins(path: str, spelling: str) -> tuple[frozenset[str], str]:
+        """The directories below which ``spelling`` may lead to ``path``, and its plain form."""
+        plain = os.path.normpath(spelling)
+        sought = os.path.join(os.sep, plain).lower()
+        return (frozenset(place for place in above[path]
+                          if sought.endswith(path[len(place.rstrip(os.sep)):].lower())), plain)
 
     def may_find(path: str, spelling: str, places: set[str]) -> bool:
         """Whether a search of ``places`` for ``spelling`` may come upon ``path``.
@@ -958,24 +1032,21 @@ def _outdated(compiles: _Compiles, targets: list[tuple[Path, Path, Path]],
         """
         if path in exposed:
             return True
-        within = above[path] & places
         if spelling == _ANY_NAME:
-            return bool(within)
-        sought = f"/{Path(spelling).as_posix()}".lower()
-        return (any(sought.endswith(f"/{Path(path).relative_to(place).as_posix()}".lower())
-                    for place in within)
-                or any(os.path.normpath(os.path.join(place, spelling)) == path
-                       for place in places))
+            return not above[path].isdisjoint(places)
+        below, plain = origins(path, spelling)
+        if not below.isdisjoint(places):
+            return True
+        if not plain.startswith(os.pardir):
+            return plain == path
+        return any(os.path.normpath(os.path.join(place, plain)) == path for place in places)
 
     for rule, spellings in compiles.seeking(set(by_name)):
         if output_ns[rule.output] == _OLDEST_NS:
             continue
         inputs = compiles.inputs(rule)
         read = {ids[path] for path in inputs}
-        places = {resolved[parents[path]] for path in inputs}
-        for rule_dir, directories in searched.items():
-            if rule.output.is_relative_to(rule_dir):
-                places |= directories
+        places = searched[rule.rule_dir].union(resolved[parents[path]] for path in inputs)
         if any(new_ids[path] not in read and may_find(path, spelling, places)
                for spelling in spellings
                for path in (new if spelling == _ANY_NAME else by_name[_name(spelling)])):
@@ -1083,9 +1154,16 @@ def _follow(path: Path) -> tuple[list[Path], Path]:
     return links, here
 
 
-def _is_code_input(name: str) -> bool:
-    suffix = os.path.splitext(name)[1].lower()
-    return not name.startswith(".") and (suffix in _CODE_SUFFIXES or name == _CMAKE_LISTS)
+def _is_code_input(path: Path) -> bool:
+    """Whether a compile or CMake may read ``path``.
+
+    A name without a suffix can be a header's, as in the standard library, or
+    that of a script, which can be run.
+    """
+    if path.name.startswith("."):
+        return False
+    return (path.suffix.lower() in _CODE_SUFFIXES or path.name == _CMAKE_LISTS
+            or (not path.suffix and not _is_executable(path, _ON_WINDOWS)))
 
 
 def _walk(root: Path, build_dir: Path, *, code_only: bool) -> Iterator[Path]:
@@ -1116,7 +1194,7 @@ def _walk(root: Path, build_dir: Path, *, code_only: bool) -> Iterator[Path]:
                 dirs[:] = [d for d in dirs
                            if _is_walked(Path(d))
                            and not (d == "references" and here.name == "test")]
-                files = [name for name in files if _is_code_input(name)]
+                files = [name for name in files if _is_code_input(here / name)]
             linked = [here / name for name in (*dirs, *files) if (here / name).is_symlink()]
             pending += linked
             yield from (here / name for name in files if here / name not in linked)
