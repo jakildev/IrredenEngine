@@ -20,13 +20,13 @@ import io
 import json
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from shutil import rmtree, which
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -3497,8 +3497,8 @@ class TrialMergeGate(AutomergeCase):
             archive = subprocess.run(["git", "archive", tree], cwd=self.lease_repo,
                                      capture_output=True, check=True).stdout
             subprocess.run(["tar", "-xf", "-", "-C", out], input=archive, check=True)
-            return subprocess.run(["bash", self.SESSION], cwd=out, capture_output=True,
-                                  check=False).returncode == 0
+            return subprocess.run([which("bash") or "bash", self.SESSION], cwd=out,
+                                  capture_output=True, check=False).returncode == 0
 
     def test_the_lease_id_pair_waits_for_a_run_on_the_combination(self):
         self.lease_pair()
@@ -3608,13 +3608,13 @@ class TrialMergeGate(AutomergeCase):
                  ("a base nobody has", {"base": "9" * 40}, "which is not a commit of master", True))
         for name, over, why, refresh in cases:
             with self.subTest(name):
-                shutil.rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
+                rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
                 self.lease_state(self.lease_run(**over), files=files)
                 self.assertIn(why, self.lease_auto())
                 (hold,) = self.lease_holds()
                 self.assertEqual(hold["refresh"], refresh)
                 self.assertEqual("push the branch" in self.freshness_alert(), not refresh)
-        shutil.rmtree(self.home / ".fleet" / "trial-merge")
+        rmtree(self.home / ".fleet" / "trial-merge")
         self.lease_state(self.lease_run(event="workflow_dispatch"), files=files)
         self.assertIn("waits for a green suite run of its own", self.lease_auto())
         self.lease_state(self.lease_run(log="refs/remotes/pull/10/merge\n" + own), files=files)
@@ -3701,8 +3701,8 @@ class TrialMergeGate(AutomergeCase):
                 self.lease_state(self.lease_run(), files=files)
                 with mock.patch.object(lane, "_post_trial_status", posted):
                     self.assertIn(f"refused at the merge request: {why}", self.lease_auto())
-                shutil.rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
-                shutil.rmtree(self.state_dir / "trial-merge-status", ignore_errors=True)
+                rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
+                rmtree(self.state_dir / "trial-merge-status", ignore_errors=True)
 
         # A stack member's asynchronous request is made after a second look.
         gh = lane.gh

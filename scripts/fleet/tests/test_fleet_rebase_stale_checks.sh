@@ -590,14 +590,16 @@ held_pass() {  # a newer master, nothing outstanding, and a hold for head $1
 }
 
 hold_head() {
-    python3 - "$SCRIPT_DIR" "$FLEET_STATE_DIR" "$1" <<'PYEOF'
-import sys
-sys.path.insert(0, sys.argv[1])
-import fleet_suite_freshness as freshness
-freshness.Records(sys.argv[2], "jakildev/IrredenEngine").write_hold({
-    "repo": "jakildev/IrredenEngine", "pr": 20, "head": sys.argv[3], "refresh": True,
-    "owner": "", "reason": "fixture"})
-PYEOF
+    mkdir -p "$FLEET_STATE_DIR/suite-freshness"
+    jq -n --arg head "$1" '{repo: "jakildev/IrredenEngine", pr: 20, head: $head, refresh: true,
+        owner: "", reason: "fixture", since: "2026-01-01T00:00:00Z"}' \
+        > "$FLEET_STATE_DIR/suite-freshness/jakildev_IrredenEngine.20.hold.json"
+}
+
+intend_push() {  # $1 = the head the push replaces
+    python3 "$SCRIPT_DIR/fleet_suite_freshness.py" intend --state-dir "$FLEET_STATE_DIR" \
+        --repo jakildev/IrredenEngine --pr 20 --from "$1" --to "$held_one" \
+        || bad "an intended push is recorded"
 }
 
 push_count() { jq -r '.pushes | length' "$pushes" 2>/dev/null | tr -d '\r' || true; }
@@ -670,13 +672,11 @@ assert_eq "$(push_count)" 1 "a withheld refresh is not counted"
 
 # A run killed between its push and the record: the push is in the file already.
 held_pass
-python3 "$SCRIPT_DIR/fleet_suite_freshness.py" intend --state-dir "$FLEET_STATE_DIR" \
-    --repo jakildev/IrredenEngine --pr 20 --from "$held_one" --to "$held_one"
+intend_push "$held_one"
 $REBASE --auto --dry-run >/dev/null 2>&1
 assert_eq "$(jq -r '.pending.from' "$pushes" | tr -d '\r')" "$held_one" \
     "a dry run settles nothing"
-python3 "$SCRIPT_DIR/fleet_suite_freshness.py" intend --state-dir "$FLEET_STATE_DIR" \
-    --repo jakildev/IrredenEngine --pr 20 --from "$held_before" --to "$held_one"
+intend_push "$held_before"
 killed=$($REBASE --auto 2>&1)
 assert_eq "$(push_count)" 2 "a push whose run died before recording it is counted"
 assert_held_unmoved "$held_one" "so the pull request has had its two refreshes"
@@ -684,10 +684,9 @@ assert_contains "$killed" "engine#20: suite-freshness refresh waits: refreshed 2
     "the third one is the owner's"
 
 # An intended push that never landed leaves the count alone.
-jq -c --arg head "$held_one" \
-    '.pushes |= .[:1] | .pending = {from: $head, to: "never-landed", at: "x"}' \
-    "$pushes" > "$pushes.new"
-mv "$pushes.new" "$pushes"
+jq -nc --arg first "$held_before" --arg head "$held_one" \
+    '{pushes: [{from: $first, to: $head, at: "x"}],
+      pending: {from: $head, to: "never-landed", at: "x"}}' > "$pushes"
 two=$($REBASE --auto 2>&1)
 held_two=$(remote_head feature-held)
 [[ "$held_two" != "$held_one" ]] && ok "a push that never landed costs no refresh" || bad "no second refresh: $two"
