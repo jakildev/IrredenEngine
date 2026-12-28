@@ -36,16 +36,11 @@
 # the before/after patch-ids differ even though the child's own change is
 # byte-identical, and the mechanical rebase strips fleet:approved.
 #
-# The child's pre-retarget base is recovered structurally instead of from
-# persisted cross-event state:
-#   * AFTER is the child replayed directly onto the current base, so the child's
-#     own commit count is N = commits in BASE_SHA..AFTER.
-#   * BEFORE's own base is therefore BEFORE~N — the commit just under BEFORE's
-#     top N commits, which is the old parent tip whatever it was.
-#   Diffing each tip against its *own* base yields the child's net diff on both
-#   sides, which patch-id-compares equal for a mechanical rebase and unequal for
-#   a real edit — with no dependence on the parent's commits still existing, and
-#   no edited-event marker racing the synchronize handler.
+# BEFORE~N (N commits replayed on the pushed base) can be a squashed
+# parent or a dropped PR commit. Excluding that prefix is safe only if
+# merging it into the pushed base adds nothing, even when upstream edited
+# another part of the same file. The event tip may have advanced since
+# the replay and cannot establish what the push actually contains.
 
 set -uo pipefail
 
@@ -121,6 +116,13 @@ rereview() {
   exit 0
 }
 
+unique_merge_base() {
+  local bases
+  bases=$(git merge-base --all "$1" "$2") || return 1
+  [[ -n "$bases" && "$bases" != *$'\n'* ]] || return 1
+  echo "$bases"
+}
+
 # A fast-forward can include merges of the base. BEFORE..AFTER would
 # attribute upstream changes to the PR.
 git merge-base --is-ancestor "$BEFORE" "$AFTER"
@@ -130,10 +132,19 @@ case $? in
     NEW_BASE=$(git merge-base "$BASE_SHA" "$AFTER") || rereview
     ;;
   1)
-    NEW_BASE=$BASE_SHA
-    N=$(git rev-list --count "$BASE_SHA..$AFTER") || rereview
+    NEW_BASE=$(unique_merge_base "$BASE_SHA" "$AFTER") || rereview
+    FORK=$(unique_merge_base "$NEW_BASE" "$BEFORE") || rereview
+    N=$(git rev-list --count "$NEW_BASE..$AFTER") || rereview
     [ "$N" -gt 0 ] || rereview
     OLD_BASE=$(git rev-parse --verify --quiet "${BEFORE}~${N}^{commit}") || rereview
+    if [[ "$OLD_BASE" != "$FORK" ]]; then
+      # Between FORK and BEFORE, the candidate shares the same unique
+      # merge base with NEW_BASE. Older or divergent candidates prove nothing.
+      git merge-base --is-ancestor "$FORK" "$OLD_BASE" || rereview
+      MERGED_TREE=$(git merge-tree --write-tree "$NEW_BASE" "$OLD_BASE") || rereview
+      BASE_TREE=$(git rev-parse --verify "${NEW_BASE}^{tree}") || rereview
+      [[ "$MERGED_TREE" == "$BASE_TREE" ]] || rereview
+    fi
     ;;
   *) rereview ;;
 esac

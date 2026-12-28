@@ -727,6 +727,57 @@ class Transport(unittest.TestCase):
             self.assertIn(str(codex.ROOT / "scripts/fleet/fleet-quiet-wait"),
                           hook["command"])
 
+    def test_launch_names_the_codex_process_to_its_quiet_lease(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            worktree = root / ".claude/worktrees/pool-1"
+            args = SimpleNamespace(prepare=False, check=False, doctor=False,
+                                   role="epic-steward", model="gpt-6.3-astra",
+                                   effort="medium", mode="live",
+                                   resume="", interactive=False, print_launch=False)
+            order = []
+
+            def launch(*_args, **_kwargs):
+                order.append("launch")
+                return Mock(pid=4242, stdout=iter(['{"type":"turn.completed"}\n']),
+                            wait=Mock(return_value=0), poll=Mock(return_value=0))
+
+            def register(*_args, **_kwargs):
+                order.append("register")
+                return Mock(returncode=0)
+
+            def launched(env):
+                del order[:]
+                with patch.object(codex.Path, "cwd", return_value=worktree), \
+                        patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
+                        patch.object(codex, "prepare"), patch.object(codex, "probe"), \
+                        patch.object(codex, "prompt", return_value="batch prompt"), \
+                        patch.object(codex.shutil, "which", return_value="codex"), \
+                        patch.object(codex.subprocess, "Popen", side_effect=launch), \
+                        patch.object(codex.subprocess, "run", side_effect=register) as run, \
+                        patch.dict(codex.os.environ,
+                                   dict(env, FLEET_STATE_DIR=str(root / "state")), clear=True):
+                    self.assertEqual(codex.run(args), 0)
+                return run
+
+            run = launched({"IR_QUIET_OWNER": "pool 1", "IR_LOCK_ROOT": str(root / "locks")})
+            self.assertEqual(order, ["launch", "register"])
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[1:], [str(codex.ROOT / "engine/tools/lib/quiet_window.py"),
+                                        "lease-runtime", "pool 1", "--pid", "4242"])
+            self.assertTrue((codex.ROOT / "engine/tools/lib/quiet_window.py").is_file())
+            for env in ({}, {"IR_QUIET_OWNER": "pool 1"}, {"IR_LOCK_ROOT": str(root / "locks")}):
+                self.assertEqual(launched(env).call_count, 0, env)
+
+            def refused(*_args, **_kwargs):
+                raise OSError("no interpreter")
+
+            with patch.object(codex.subprocess, "run", side_effect=refused), \
+                    patch.dict(codex.os.environ,
+                               {"IR_QUIET_OWNER": "pool 1", "IR_LOCK_ROOT": "/locks"},
+                               clear=True):
+                codex.register_quiet_runtime(4242)
+
     def test_quiet_hook_is_absent_without_owner_or_for_interactive_launch(self):
         with patch.dict(codex.os.environ, {}, clear=True):
             ownerless = codex.command("gpt-6-astra", "xhigh", "/work", ["/work"], "task")

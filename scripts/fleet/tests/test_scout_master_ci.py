@@ -15,6 +15,7 @@ The tick harness and the `fleet_github.run` seam are shared with
 test_scout_degraded_fetch; every mocked miss raises rather than reaching `gh`.
 """
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -136,6 +137,30 @@ class TestAlertLifecycle(_MasterCiCase):
         update = _mod.fleet_master_ci.TrackerUpdate(None, False)
         self.tick({"ci.yml": _done(_run_json("success"))}, tracker_result=update)
         self.assertFalse(self.alert_path("ci.yml").exists())
+
+    def test_a_new_incident_wakes_the_merger_on_an_idle_fleet_and_again_later(self):
+        trigger = Path(self.tmp.name) / "triggers" / "merger"
+        seen = Path(self.tmp.name) / "seen-hashes" / "merger"
+
+        def tick(conclusion):
+            with patch.object(_mod.fleet_master_ci, "upsert_tracker", return_value=900):
+                self._tick(self.tmp.name, [], degraded=False, spawns=[], logs=self.logs,
+                           master_ci=(_FakeGh({"ci.yml": _done(_run_json(conclusion))}),
+                                      ["ci.yml"]),
+                           projectors={"merger": _mod.project_merger})
+
+        tick("success")
+        self.assertFalse(trigger.exists())
+        self.age_marker()
+        tick("failure")
+        self.assertTrue(trigger.exists())
+        trigger.unlink()
+        tick("failure")
+        self.assertFalse(trigger.exists())
+        due = seen.stat().st_mtime - _mod.ROLE_TRIGGER_REARM_SECONDS - 5
+        os.utime(seen, (due, due))
+        tick("failure")
+        self.assertTrue(trigger.exists())
 
     def test_an_older_green_that_was_not_applied_keeps_the_alert(self):
         self.tick({"ci.yml": _done(_run_json("failure"))})

@@ -405,9 +405,11 @@
 # fleet agent forgets to pass --timeout for a GUI/demo executable and
 # leaves a stuck process behind after the iteration ends.
 #
-# Unset (or 0) preserves the historic exec-the-binary behavior.
-# Per-call override: pass `--timeout N` for any N, or `--timeout 0` to
-# opt out for a specific run (e.g. interactive demo session).
+# Unset or 0 leaves ordinary ir-run launches unbounded. With
+# FLEET_UNATTENDED=1, a launch with no effective auto-exit flag gets a
+# 60-second watchdog unless a positive budget applies.
+# Per-call override: pass `--timeout N`. Zero skips the configured default
+# and still allows the unattended fallback.
 #
 # Recommended for fleet hosts: 300 (5 min) — long enough for legit
 # screenshot harnesses + integration tests, short enough to prevent
@@ -648,6 +650,9 @@
 # `hold`: only a PR that closes the incident merges. A lane with the trial off
 # merges nothing through an incident.
 # FLEET_AUTOMERGE_MASTER_RED="through"
+# After this many minutes of a red master, propose a tested revert of a
+# proven lane merge for ordinary review. Zero disables new proposals.
+# FLEET_MASTER_RED_REVERT_MINS=60
 
 # --- Mixed Claude / Codex workers (opt in after host preflight) --------------
 # These settings are read/exported by fleet-dispatcher. Restart the dispatcher

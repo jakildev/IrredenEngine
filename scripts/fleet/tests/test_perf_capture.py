@@ -32,6 +32,7 @@ if missing:
     raise SystemExit(3)
 sys.path.insert(0, str(FLEET))
 
+import fleet_launch_admission  # noqa: E402
 import fleet_perf_capture as capture_module  # noqa: E402
 from fleet_perf_capture import (  # noqa: E402
     LABEL,
@@ -1594,12 +1595,12 @@ class LaneParkMatrixTests(unittest.TestCase):
         for set_name in (
             "_TASK_QUEUE_PARK_LABELS",
             "WORKER_SKIP_LABELS",
-            "REVIEW_SKIP_LABELS",
             "SEMANTIC_CONFLICT_EXCLUDE_LABELS",
-            "_MERGER_PROJECTION_SKIP_LABELS",
         ):
             start = scout.index(set_name)
             self.assertIn(LABEL, scout[start : start + 3000], set_name)
+        self.assertIn(LABEL, fleet_launch_admission.REVIEW_SKIP_LABELS)
+        self.assertIn(LABEL, fleet_launch_admission.MERGER_PROJECTION_SKIP_LABELS)
         self.assertIn(
             "fleet_gate_reader.py\" skip-regex",
             (ROOT / "scripts/fleet/fleet-rebase").read_text(),

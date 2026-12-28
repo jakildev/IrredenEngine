@@ -37,6 +37,7 @@ of its inputs so the hermetic suite pins every arm:
 issue; it exists for the checked-in fixture and never grants a merge.
 """
 
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -46,6 +47,8 @@ ALL_CLASS = "all"
 KNOWN_CLASSES = ("rebless", "docs", "ratchet", ALL_CLASS)
 KNOWN_REPOS = ("engine", "game")
 DEFAULT_REPOS = frozenset({"engine"})
+REVERT_BRANCH = re.compile(r"fleet/revert-\d+-(\d+)-[0-9a-f]{12}")
+REVERT_TITLE_PREFIX = 'Revert "'
 REQUIRED_LABEL = "fleet:approved"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 MASTER_RED_LABEL = "fleet:master-red"
@@ -109,7 +112,7 @@ WORKFLOW_RELEASE_EVENT = "workflow-hold-released"
 OWNER_OUTCOME = "owner"
 
 # Exact labels that refuse a grant. The first group mirrors
-# fleet-state-scout::_MERGER_PROJECTION_SKIP_LABELS, the second
+# fleet_launch_admission::MERGER_PROJECTION_SKIP_LABELS, the second
 # fleet-rebase::SKIP_LABEL_RE, the third the lane's own holds; the drift test
 # in tests/test_fleet_merge_class.py reads both sources and fails when either
 # gains a label this set lacks.
@@ -366,6 +369,34 @@ def author_block_reason(login, cross_repository, authors):
     return None
 
 
+def read_ledger(path, *, strict=False):
+    events = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    if strict:
+                        raise
+                    continue
+                if isinstance(entry, dict) and entry.get("event"):
+                    events.append(entry)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        if strict:
+            raise
+    return events
+
+
+def reverts(body, slug, pr):
+    return bool(re.search(rf"Reverts {re.escape(slug)}#{pr}(?!\d)", body))
+
+
 def closing_numbers(pr, slug):
     """The issues of `slug` a PR record's `closingIssuesReferences` closes on
     merge; a reference into another repository is not one of them."""
@@ -521,6 +552,7 @@ class Enablement:
     smoke_waits: bool = False       # the lane leaves a PR alone while smoke is owed
     trial_enabled: bool = True      # the lane reads the head merged onto master's tip
     master_red_through: bool = False  # a suite incident holds only a PR that adds a failure
+    revert_minutes: int = 0
 
     @property
     def enabled(self):
@@ -613,8 +645,11 @@ def read_enablement(conf_path):
         problems.append("FLEET_AUTOMERGE_MASTER_RED is malformed (not one quoted or bare word)")
     elif red_raw not in MASTER_RED_POLICIES:
         problems.append(f"FLEET_AUTOMERGE_MASTER_RED is not through or hold: {red_raw!r}")
+    minutes = values.get("FLEET_MASTER_RED_REVERT_MINS", "60")
+    if not minutes or not minutes.isascii() or not minutes.isdecimal():
+        problems.append("FLEET_MASTER_RED_REVERT_MINS must be whole, non-negative minutes")
     if problems:
         return Enablement(frozenset(), 0, tuple(problems))
     return Enablement(frozenset(classes), hold, (), frozenset(repos) or DEFAULT_REPOS,
                       frozenset(authors), smoke_raw == "wait", trial_raw != "off",
-                      red_raw == "through")
+                      red_raw == "through", int(minutes))

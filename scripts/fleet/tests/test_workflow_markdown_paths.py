@@ -6,6 +6,9 @@ committed lists the way GitHub documents them: patterns are read in order, the
 last one to match a file decides it, and one admitted file starts the workflow.
 https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet
 
+Editor Build has the same shape, reads no markdown, and starts for editor code
+only.
+
 stdlib-only; reads the workflow files and committed creation manifests.
 """
 
@@ -23,6 +26,7 @@ from fleet_test_subjects import paths_list  # noqa: E402
 from lint_creation_manifests import creation_dirs  # noqa: E402
 
 ENGINE = "engine-tests.yml"
+EDITOR = "editor-build.yml"
 HEADER = "header-checks.yml"
 PERF = "perf-gate.yml"
 EVENTS = ("push", "pull_request")
@@ -37,6 +41,7 @@ CREATION_MANIFEST_LINT_STEP = (
 
 # The tracked markdown a step of each workflow reads, and what reads it.
 READ_MARKDOWN = {
+    EDITOR: set(),
     ENGINE: {
         # lint_creation_manifests.py: a manifest's `docs` entry must be tracked.
         "creations/editors/font_maker/README.md",
@@ -68,6 +73,21 @@ def claude_md(directory):
     return f"{directory}/CLAUDE.md"
 
 
+EDITORS_GLOB = "creations/editors/**"
+# The engine headers only the editors' own build compiles in use. Joined so that
+# fleet_test_subjects.py does not register them: only their names are used.
+EDITOR_ONLY_HEADERS = ["/".join(("engine", *parts)) for parts in (
+    ("prefabs/irreden/render/systems", "system_gizmo_hover.hpp"),
+    ("prefabs/irreden/render/systems", "system_widget_render_hints.hpp"),
+    ("prefabs/irreden/render", "widget_keycap.hpp"),
+    ("render/include/irreden/render", "mask_grid_painter.hpp"),
+)]
+EDITOR_CODE = [
+    "creations/editors/new/main.cpp",
+    "creations/editors/new/panels/new_panel.hpp",
+    "creations/editors/new/CMakeLists.txt",
+]
+
 # (changed files, the workflows they start)
 ROWS = [
     ([claude_md("engine/render")], set()),
@@ -79,6 +99,12 @@ ROWS = [
     ([claude_md("engine/render"), "engine/render/new.cpp"], {ENGINE, PERF}),
     (["creations/demos/new/main.cpp", claude_md("creations/demos")], {ENGINE}),
     (["scripts/perf/new.py", "scripts/perf/new.md"], {PERF}),
+    *(([path], {EDITOR, ENGINE}) for path in EDITOR_CODE),
+    *(([path], {EDITOR, ENGINE, PERF}) for path in EDITOR_ONLY_HEADERS),
+    (["engine/prefabs/irreden/render/new.hpp"], {ENGINE, PERF}),
+    (["creations/editors/new/README.md"], set()),
+    ([claude_md("creations/editors/new")], set()),
+    (["creations/editors/new/README.md", "creations/editors/new/main.cpp"], {EDITOR, ENGINE}),
     (["docs/design/new.md"], set()),
     (["scripts/fleet/new.py"], set()),
     *(([path], {name}) for name, paths in READ_MARKDOWN.items() for path in sorted(paths)),
@@ -173,11 +199,22 @@ class Mutations(unittest.TestCase):
         return f"      - '{pattern}'\n"
 
     def test_without_the_negated_pattern_the_markdown_rows_fail(self):
-        for name, directory in ((ENGINE, "engine/render"), (ENGINE, "creations/demos"),
+        for name, directory in ((EDITOR, "creations/editors/new"),
+                                (ENGINE, "engine/render"), (ENGINE, "creations/demos"),
                                 (PERF, "engine/render")):
             wrong = wrong_rows(name, workflow_text(name).replace(self.entry(NEGATED), ""))
             for event in EVENTS:
                 self.assertIn((event, [claude_md(directory)]), wrong, name)
+
+    def test_an_editor_entry_removed_fails_its_rows(self):
+        rows_of = {EDITORS_GLOB: [changed for changed, expected in ROWS
+                                  if EDITOR in expected and changed[0] not in EDITOR_ONLY_HEADERS],
+                   **{path: [[path]] for path in EDITOR_ONLY_HEADERS}}
+        for pattern, rows in rows_of.items():
+            with self.subTest(pattern=pattern):
+                text = workflow_text(EDITOR).replace(self.entry(pattern), "")
+                self.assertEqual(wrong_rows(EDITOR, text),
+                                 [(event, changed) for event in EVENTS for changed in rows])
 
     def test_a_read_file_dropped_or_listed_before_the_negation_fails(self):
         for name, paths in READ_MARKDOWN.items():

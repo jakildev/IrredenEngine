@@ -184,8 +184,7 @@ def rel(path):
     return path.relative_to(PERF).as_posix()
 
 
-def verify(run):
-    report, where = run.report, f"{run.key} {run.arm}"
+def verify(report, manifest, where):
     gate = report.witness.chunk_gate
     if report.entity_count < 1_000_000:
         raise SystemExit(f"{where}: not a million-entity scene")
@@ -195,37 +194,48 @@ def verify(run):
         raise SystemExit(f"{where}: overflow entries dropped or not witnessed")
     if not report.steady_frame_times_ms():
         raise SystemExit(f"{where}: no steady frame series")
-    if run.manifest is not None:
-        record = run.manifest["runs"][0]
-        if run.manifest["build_type"] != "Release" or not record["clean"] or record["exit_code"]:
+    if manifest is not None:
+        record = manifest["runs"][0]
+        if manifest["build_type"] != "Release" or not record["clean"] or record["exit_code"]:
             raise SystemExit(f"{where}: manifest is not a clean Release run")
+
+
+def load_verified_report(path, where, with_manifest):
+    report = parse_report(path, path.parent.parent.name)
+    manifest = json.loads(path.with_name("manifest.json").read_text()) if with_manifest else None
+    verify(report, manifest, where)
+    return report, manifest
 
 
 def load_runs():
     runs = []
     for run_set in SETS:
         root = (HERE / run_set.root).resolve()
+        manifests = []
         for arm, case in run_set.cases.items():
             for round_ in run_set.rounds:
-                folder = root / case / f"round-{round_}"
-                manifest = (
-                    json.loads((folder / "manifest.json").read_text())
-                    if run_set.manifest else None
-                )
                 key = f"{run_set.key}{round_}" if len(run_set.rounds) > 1 else run_set.key
-                run = Run(key, arm, run_set, folder / "run-1.txt",
-                          parse_report(folder / "run-1.txt", case), manifest)
+                where = f"{key} {arm}"
+                path = root / case / f"round-{round_}" / "run-1.txt"
+                report, manifest = load_verified_report(path, where, run_set.manifest)
+                run = Run(key, arm, run_set, path, report, manifest)
+                if manifest is not None:
+                    manifests.append(manifest)
                 if run_set.off_twin:
-                    twin = root / case.replace("-on-", "-off-") / f"round-{round_}" / "run-1.txt"
-                    run.off, run.off_path = parse_report(twin, twin.parent.parent.name), twin
-                verify(run)
+                    run.off_path = (
+                        root / case.replace("-on-", "-off-") / f"round-{round_}" / "run-1.txt"
+                    )
+                    run.off, off_manifest = load_verified_report(
+                        run.off_path, f"{where} (profiling off)", with_manifest=True
+                    )
+                    manifests.append(off_manifest)
                 runs.append(run)
         if run_set.matrix:
             selected = chunk_gate_controls.cases(["release"], "on")
             chunk_gate_controls.verify_reports(chunk_gate_controls.load_reports(root, selected))
         if run_set.manifest:
             for field in ("binary_sha256", "shader_sha256", "runtime_scripts_sha256"):
-                found = {r.manifest[field] for r in runs if r.run_set is run_set}
+                found = {manifest[field] for manifest in manifests}
                 if len(found) != 1:
                     raise SystemExit(f"{run_set.key}: {len(found)} values of {field}")
     return runs

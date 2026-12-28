@@ -121,8 +121,8 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
   compare git's own output there) first; ship the escape shapes (`..`-relative,
   `..`-embedded-absolute, allowlist-prefix rides like `/tmp/../…`) as
   hermetic cases with the guard.
-- **Worktree scoping is assignment-derived, not cwd-derived.** `fleet-up` bakes
-  `FLEET_ASSIGNED_WORKTREE` into each generated `settings.local.json`; when set,
+- **Worktree scoping is assignment-derived, not cwd-derived.** The settings
+  generator bakes `FLEET_ASSIGNED_WORKTREE` into each `settings.local.json`; when set,
   `fleet-guard-worktree-edit` and `fleet-edit` allow a mutation only inside that
   worktree (engine or game, by basename) or an allowlist mirroring the settings'
   `additionalDirectories` (extend both together); unset means legacy cwd-derived
@@ -130,7 +130,7 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
   unset: off). Mutating git wrappers call `fleet-assert-worktree`; scout, ingest,
   claim and rebase run unasserted from the main clone by design.
 - **Config-file generators preserve hand-edits under every emitted key**
-  (`fleet-up`'s `write_worktree_settings`); a new key extends the
+  (`fleet_worktree_settings.py`); a new key extends the
   preservation logic and its test in the same change.
 - **`fleet-up`'s bootstrap heredoc cannot import**: inline the constant or
   predicate, name the canonical copy in a `keep in sync` comment, and ship a

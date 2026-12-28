@@ -68,9 +68,9 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   spike"). Ingest stamps every approved, non-skip task up front, with its
   model label and `fleet:blocked` where a predecessor is open.
 - `fleet:master-red` — **master-CI scout and auto-merge host reader**, on the
-  single open incident for an engine workflow. Either source comments red and
-  green evidence; only a fixing PR closes it. It is approved, no-plan work
-  elected before ordinary tasks but after conflict and feedback work.
+  single open incident for an engine workflow. Only a fixing PR closes it. It
+  is approved, no-plan work, elected before all other work
+  ([evidence, culprit and order](../design/master-red-recovery.md)).
 - `fleet:fable` / `fleet:opus` / `fleet:sonnet` — **ingest**, from the
   `**Model:**` field (opus when absent). The dispatcher launches each iteration
   with its task's class and `fleet-claim` exact-matches it. A reviewer may add
@@ -120,7 +120,7 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   the planning claim), **tier-0** (an approved child orphaned from a merged
   parent cannot be repaired), **reconcile R12** (a PR's later red head), or **dispatcher** at
   the per-target cap. Keeps `human:approved`; ingest, both planning projections, `fleet-claim
-  planning-claim`, and (on a PR) the merger's own skip sets skip it too.
+  claim` / `stack` / `planning-claim`, and (on a PR) the merger's own skip sets skip it too.
 - `fleet:needs-perf-capture` — **human/architect**, on an engine issue or PR with one authorized JSON capture fence. It parks every lane; the no-model macOS daemon removes only this label after a clean, fully posted report. Body edits require reapplication; one disturbed attempt retries.
 - `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references #N, so the scope landed elsewhere. Set with a comment citing the PR; ingest skips it; the human closes after verifying coverage.
 - `fleet:coding-improvement` — **anyone**, only for a validator-shaped
@@ -154,7 +154,7 @@ two complete live label reads with no contender; the POST never grants ownership
 | `fleet:claim-<host>-<agent>` | PR | `fleet-claim pr-claim <pr> <agent>` — persistent ownership across interactive sessions | `pr-release <pr> <agent>` explicitly hands it back; no TTL, heartbeat or dispatch expiry |
 | `fleet:claim-<host>-<agent>` | issue | `fleet-claim claim` (after the per-host `mkdir` lock under `~/.fleet/claims/`) | retained through the PR lifecycle and on the closed issue as the record of who worked it; `release` clears it and `fleet:in-progress` only when no live PR backs the claim and no other host's claim is live. Behind a `fleet:wip` PR, reconcile R7/R2 do not count a label naming this host with a known agent that no FS claim, reservation or live dispatch record vouches for (a dead pane's label); foreign-host and `-unknown` labels always count |
 | `fleet:reviewing-<host>-<agent>` | PR (issue for plan review) | `review-claim` — reviewers and smoke runs | `review-release --require-verdict` after a verdict; plain `review-release` for no-verdict exits, smoke, plan review; the orphan sweep covers both PRs and plan-review issues |
-| `fleet:amending-<host>-<agent>` | PR | `amending-claim` — the single mutex for every feedback path | `amending-release` at the terminal step |
+| `fleet:amending-<host>-<agent>` | PR | `amending-claim` — the single mutex for every feedback path | `amending-release` at the terminal step, which clears an answered verdict tier first |
 | `fleet:resolving-<host>-<agent>` | PR | `resolving-claim` — semantic-conflict resolution | `resolving-release` |
 | `fleet:planning-<host>-<agent>` | issue | `planning-claim` — the dispatcher before a plan dispatch, or the architect | `planning-release` after `plan-propose`; `fleet-dispatch-wrap` when a resume discards the assignment |
 
@@ -199,8 +199,8 @@ their read-decide-act under a per-PR lock beside the record
 then the caller fails closed; a holder older than 10 min is stolen as
 crashed) and owned (a resumed stale holder releases nothing, stamps nothing,
 issues no removal, and fails). A removal already out cannot be recalled, so
-the sweep declares its label in an intent file beside the lock on entry, and
-while that writer is alive every claim on the PR refuses — the label's own
+a sweep, release or tier clear declares it in an intent file that lasts as long as
+its lock, and while that writer is alive every claim refuses — the label's own
 agent included, since a claimant on another host sees only the GitHub label
 set and could take a second hold nothing local can revoke — and every other
 sweep skips the label. Nothing is ever re-added from local state; a dead
@@ -260,9 +260,9 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
 Protocol: [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md).
 
 - `human:needs-fix` / `human:blocker` — **human**; the top feedback tier.
-  The worker claims (`amending-claim`), then either AMENDs (remove it, add
-  `fleet:human-amending`, drop `fleet:approved`, fix, push, swap to
-  `fleet:changes-made`) or ESCALATEs (file the follow-up, swap to
+  The worker claims (`amending-claim`), then either AMENDs (add
+  `fleet:human-amending`, drop `fleet:approved`, fix, push, swap that to
+  `fleet:changes-made`; the release removes the tier) or ESCALATEs (file the follow-up, swap to
   `fleet:human-deferred` + `fleet:changes-made` in one call, keep
   `fleet:approved`). Re-adding `human:needs-fix` forces AMEND.
 - `fleet:human-amending` — "hold merge, fixes pending."
@@ -333,7 +333,7 @@ Protocol: [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md).
   `fleet:resolving-*`, no design park, no live `fleet:reviewing-*` or
   `fleet:amending-*` (the lane force-pushes; both namespaces are disjoint,
   so each is excluded explicitly); stacked children defer to their base. Counts as one opus
-  item in the class election, ranked ahead of feedback and task pickup.
+  item in the class election, ranked ahead of feedback and ordinary tasks.
 - `fleet:needs-gl-host` / `fleet:needs-macos-host` — issue and PR. **Human/architect** signal
   (GL scout backstop, precision-first: an explicit Linux / Windows / OpenGL need or a
   `src/opengl/` file, never `.glsl` or `src/metal/`) naming the host (GL 4.5, or macOS) the

@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import ctypes.wintypes
+import errno
 import functools
 import json
 import math
@@ -13,12 +15,19 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 ROOT = Path(os.environ["IR_LOCK_ROOT"]) / "quiet"
 RECORDS = ROOT / "records"
@@ -26,6 +35,16 @@ LEASES = ROOT / "leases"
 DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
 LEDGER = ROOT / "ledger"
+HOLD_LOCK = ROOT / "hold.lock"
+# Stops no process could undo before their lease went or named another runtime.
+STOPS = ROOT / "stops"
+RUNTIME_FILE = "runtime.json"
+RUNTIME_HELD_FILE = "runtime-held.json"
+# The report line of a runtime that died while a window had it stopped.
+RUNTIME_GONE = "runtime-gone"
+# A held runtime is stopped with a signal no process can ignore; native Windows
+# has none, and a lease there keeps a runtime that is only sampled.
+HOLDS_RUNTIMES = fcntl is not None and hasattr(signal, "SIGSTOP")
 REQUIRED_RECORD_FIELDS = frozenset(
     {"pid", "phase", "requested_at", "linger_seconds", "max_seconds"}
 )
@@ -98,7 +117,43 @@ def read_json(path: Path) -> dict | None:
         with path.open(encoding="utf-8") as handle:
             value = json.load(handle)
         return value if isinstance(value, dict) else None
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+    except (OSError, ValueError):
+        return None
+
+
+def read_present(path: Path) -> dict | None:
+    """As `read_json`, where a file that is absent and one that cannot be read differ.
+
+    None only when nothing is at `path`; OSError or ValueError otherwise.
+    """
+    try:
+        with path.open(encoding="utf-8") as handle:
+            value = json.load(handle)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: not an object")
+    return value
+
+
+def absent(path: Path) -> bool:
+    """Nothing is at `path`; False where that cannot be told."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def listed(directory: Path) -> list[Path] | None:
+    """The entries of `directory`, none when it is not there; None when it cannot be listed."""
+    try:
+        return sorted(directory.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError:
         return None
 
 
@@ -381,14 +436,23 @@ def windows_process_start(pid: int) -> int | None:
 
 
 def process_start(pid: int, owner_token: str = "") -> int | None:
-    """An opaque start stamp, comparable only with another from this host; None if unreadable."""
+    """An opaque start stamp, comparable only with another from this host.
+
+    None if unreadable, and for a process that has ended.
+    """
     if os.name == "nt":
         return windows_process_start(windows_native_pid(pid, owner_token))
     system = platform.system()
     if system == "Linux":
         try:
             stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-            return int(stat[stat.rfind(")") + 2 :].split()[19])
+            fields = stat[stat.rfind(")") + 2 :].split()
+            # An ended process keeps its entry, stamp included, until its
+            # parent collects it, and a signal sent to it still succeeds.
+            # macOS already gives such a process no stamp.
+            if fields[0] in ("Z", "X"):
+                return None
+            return int(fields[19])
         except (OSError, ValueError, IndexError):
             return None
     if system == "Darwin":
@@ -399,6 +463,33 @@ def process_start(pid: int, owner_token: str = "") -> int | None:
             return None
         return int(info.start_tvsec) * 1_000_000 + int(info.start_tvusec)
     return None
+
+
+def process_ended(pid: int) -> bool:
+    """Whether `pid` names no running process: none, or one that has ended and is not yet collected.
+
+    False for a process this one may not read, as another user's or one outside
+    its sandbox: that is not known to have ended.
+    """
+    if not pid_alive(pid):
+        return True
+    system = platform.system()
+    if os.name != "nt" and system == "Linux":
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            return stat[stat.rfind(")") + 2 :].split()[0] in ("Z", "X")
+        except FileNotFoundError:
+            # Gone since the probe, or an entry hidden from this user.
+            return not pid_alive(pid)
+        except (OSError, IndexError):
+            return False
+    if os.name != "nt" and system == "Darwin":
+        info = ProcBsdInfo()
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        ctypes.set_errno(0)
+        size = libproc.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+        return size != ctypes.sizeof(info) and ctypes.get_errno() == errno.ESRCH
+    return False
 
 
 def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | None:
@@ -412,6 +503,11 @@ def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | No
     stamp = process_start(pid, owner_token)
     own = process_start(os.getpid())
     if stamp is not None and own is not None and stamp > own:
+        return None
+    # Where stamps are read, a launcher without one has ended and only waits to
+    # be collected; pinned by its pid alone it would be followed to whatever
+    # takes that pid. Windows cannot always map a launcher's pid to a stamp.
+    if stamp is None and own is not None and os.name != "nt":
         return None
     return pid, owner_token, stamp
 
@@ -541,6 +637,11 @@ def sample_cores(
     time.sleep(duration)
     after, after_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
     finished = time.time()
+    if platform.system() != "Windows":
+        # A stopped runtime reaps nothing: a call that exits under it keeps its
+        # own total, with those of the children it reaped, while the macOS
+        # process table no longer lists it.
+        after.update(cpu_times(before.keys() - after.keys()))
     used = sum(max(0.0, value - before.get(pid, 0.0)) for pid, value in after.items())
     if platform.system() != "Windows":
         # A child that was visible in the first snapshot and reaped before the
@@ -562,22 +663,55 @@ def lease_path(tag: str) -> Path:
     return LEASES / tag
 
 
-def discard_lease(path: Path) -> None:
-    """Move the lease aside in one step, then delete it.
+@contextlib.contextmanager
+def hold_lock() -> Iterator[None]:
+    """Serialize a window's entry to its hold with every stop and continue of a runtime.
+
+    `cmd_enable` and `budget_spans` take it as well, so the budget a request
+    is admitted by is read before the switch goes or after its open time is
+    final.
+
+    The kernel drops the lock with its process, so a killed helper leaves none.
+    It is not re-entrant: `lease_rows` takes it, to dispose of a lease and to
+    undo a stop, so no caller that holds it may sweep leases or read a budget.
+    Where no runtime is ever stopped it is a no-op.
+    """
+    if not HOLDS_RUNTIMES:
+        yield
+        return
+    ROOT.mkdir(parents=True, exist_ok=True)
+    with HOLD_LOCK.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def discard_lease(path: Path, meta: dict | None = None) -> None:
+    """Continue the lease's stopped runtime, move the lease aside in one step, delete it.
+
+    With `meta`, only while the lease at `path` is still the one it describes.
+    The stop is recorded inside the lease, so one disposed of with a stop still
+    standing would leave its runtime with nothing that knows to continue it. A
+    stop this process cannot undo is kept outside the lease instead; one it can
+    neither undo nor keep leaves the lease in place for the next sweep.
 
     The rename leaves no moment at which a parker's row write can land in a
     half-deleted lease. Windows refuses it while a file inside is held open, so
     the in-place delete covers a rename that never lands.
     """
     dropped = DROPPED / uuid.uuid4().hex
-    try:
-        DROPPED.mkdir(parents=True, exist_ok=True)
-        replace_retrying_sharing_violation(str(path), dropped)
-    except FileNotFoundError:
-        return
-    except OSError:
-        shutil.rmtree(path, ignore_errors=True)
-        return
+    with hold_lock():
+        if meta is not None and read_json(path / "lease.json") != meta:
+            return
+        if not let_runtime_go(path) and not keep_stop(path):
+            return
+        try:
+            DROPPED.mkdir(parents=True, exist_ok=True)
+            replace_retrying_sharing_violation(str(path), dropped)
+        except FileNotFoundError:
+            return
+        except OSError:
+            shutil.rmtree(path, ignore_errors=True)
+            return
     shutil.rmtree(dropped, ignore_errors=True)
 
 
@@ -652,7 +786,15 @@ def lease_state(parkers: list[dict], quiet_seconds: float = math.inf) -> str:
 
 
 def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
-    """Every live lease with its rows and its state under `quiet_seconds`."""
+    """Every live lease with its rows and its state under `quiet_seconds`.
+
+    The sweep also undoes each stop that outlived its window. Every status
+    read, park and barrier on the host sweeps, with the switch on or off, so a
+    stopped runtime waits on no one process: its window's owner can be killed,
+    and its own session parker can be gone. The rows do not depend on it: a
+    reader that cannot take the hold lock, which is opened for writing, leaves
+    every stop and every dead holder's lease to one that can.
+    """
     rows = []
     for path in LEASES.iterdir() if LEASES.exists() else []:
         meta = read_json(path / "lease.json")
@@ -661,12 +803,14 @@ def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
         if not pid_alive(
             int(meta.get("holder_pid", 0)), str(meta.get("owner_token", ""))
         ):
-            discard_lease(path)
+            with contextlib.suppress(OSError):
+                discard_lease(path, meta)
             continue
         parkers = live_parkers(path, meta)
         meta["state"] = lease_state(parkers, quiet_seconds)
         meta["parkers"] = parkers
         rows.append(meta)
+    release_ended_holds()
     return rows
 
 
@@ -716,23 +860,54 @@ def write_ledger(record_id: str, row: dict, ended_at: float | None = None) -> No
         print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
 
 
-def record_rows(owner: str | None = None) -> list[dict]:
-    rows = []
+def retire_record(path: Path) -> bool:
+    """Take the record at `path` out of force; False while its `record.json` may still be read.
+
+    A finish reads that file again inside the hold lock and releases stops only
+    while it is there. So its removal is what ends a window whose owner has
+    ended, and no window is admitted after it until then.
+    """
+    try:
+        (path / "record.json").unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    shutil.rmtree(path, ignore_errors=True)
+    return True
+
+
+def scan_records(owner: str | None = None) -> tuple[list[dict], list[Path]]:
+    """Every window's row, and the records that are there and could not be read.
+
+    An unread record may be a window that holds, so a reader that would begin a
+    hold or continue a runtime does neither while there is one. A record whose
+    owner has ended and that could not be retired is still a row: its window
+    holds until the record is gone.
+    """
+    rows: list[dict] = []
+    paths = listed(RECORDS)
+    unread = [RECORDS] if paths is None else []
     stamp = now()
-    for path in RECORDS.iterdir() if RECORDS.exists() else []:
-        row = read_json(path / "record.json")
-        if not row:
+    for path in paths or []:
+        try:
+            row = read_present(path / "record.json")
+        except (OSError, ValueError):
+            unread.append(path)
+            continue
+        if row is None:
             continue
         if not REQUIRED_RECORD_FIELDS.issubset(row):
-            shutil.rmtree(path, ignore_errors=True)
+            if not retire_record(path):
+                unread.append(path)
             continue
         row["path"] = str(path)
         phase = row.get("phase")
         alive = pid_alive(int(row.get("pid", 0)), str(row.get("owner_token", "")))
         if phase != "released" and not alive:
             write_ledger(path.name, row, ended_at=stamp)
-            shutil.rmtree(path, ignore_errors=True)
-            continue
+            if retire_record(path):
+                continue
         phase_started_at = None
         if phase == "waiting":
             phase_started_at = row["requested_at"]
@@ -757,11 +932,23 @@ def record_rows(owner: str | None = None) -> list[dict]:
         if owner and row.get("owner") == owner and row["state"] == "linger":
             continue
         rows.append(row)
-    return rows
+    return rows, unread
+
+
+def record_rows(owner: str | None = None) -> list[dict]:
+    return scan_records(owner)[0]
 
 
 def disabled_row() -> dict | None:
     return read_json(DISABLED)
+
+
+def switch_off() -> bool | None:
+    """Whether the host's switch is off; None when its file is there and cannot be read."""
+    try:
+        return read_present(DISABLED) is not None
+    except (OSError, ValueError):
+        return None
 
 
 def seconds_value(text: str) -> float | None:
@@ -806,12 +993,16 @@ def ledger_entries() -> dict[Path, dict]:
 def closed_spans(period: float, stamp: float) -> list[tuple[float, float]]:
     """When guarded windows kept the gate closed in the trailing period, merged.
 
+    The switch is read before the entries: `cmd_enable` writes its entry before
+    it removes the switch, so a read outside the hold lock sees one of the two.
+
     Entries are read before records: a record writes its entry after itself and
     its end before it goes, so an entry that is still open on a second read
     after its record is gone was left by a helper that keeps no ledger. It ends
     now. Entries that ended before the period are removed.
     """
     floor = stamp - period
+    disabled = disabled_row()
     entries = ledger_entries()
     rows = {Path(row["path"]).name: row for row in record_rows()}
     spans = [span for row in rows.values() for span in gate_intervals(row, stamp)]
@@ -834,7 +1025,6 @@ def closed_spans(period: float, stamp: float) -> list[tuple[float, float]]:
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
-    disabled = disabled_row()
     if disabled:
         holes.append((float(disabled["at"]), math.inf))
     closed = subtract_spans(merge_spans(spans), holes)
@@ -843,6 +1033,18 @@ def closed_spans(period: float, stamp: float) -> list[tuple[float, float]]:
 
 def spent_seconds(spans: list[tuple[float, float]]) -> float:
     return sum(end - start for start, end in spans)
+
+
+def budget_spans(period: float) -> tuple[float, list[tuple[float, float]]]:
+    """The time now, and `closed_spans` for the period up to it, for a caller that decides by them.
+
+    Read inside the hold lock: `cmd_enable` writes the switch's open time
+    twice, around the removal, and a read between the two would count the open
+    time only up to the first. Where the lock is a no-op that read can happen.
+    """
+    with hold_lock():
+        stamp = now()
+        return stamp, closed_spans(period, stamp)
 
 
 def frees_in(
@@ -881,6 +1083,30 @@ def write_report(path: str, outcome: str, causes: list[str]) -> None:
 
 
 BUDGET_CAUSE = "- budget"
+# The report line of a finish whose record was swept before it released: its
+# owner had ended, and what other processes wrote to the record went with it.
+OWNER_GONE_CAUSE = "- owner-gone"
+# The report line of a finish that could not read its record. The hold cannot
+# be told quiet, and the stops recorded then may be another window's.
+RECORD_UNREAD_CAUSE = "- record-unread"
+# The report lines of a finish that could not read every event or exempt sample
+# written to its window, and of one that left a recorded stop it could not read, or whose
+# loss it could not write.
+EVENTS_UNREAD_CAUSE = "- events-unread"
+STOPS_UNSETTLED_CAUSE = "- stops-unsettled"
+# The report line of a finish whose last sweep of the leases failed before it
+# had seen every held lease covered.
+LEASES_UNREAD_CAUSE = "- leases-unread"
+# The report line of a finish that could not mark its record released, and what
+# one prints when the report itself could not be written.
+RELEASE_UNWRITTEN_CAUSE = "- release-unwritten"
+REPORT_UNWRITTEN_CAUSE = "- report-unwritten"
+# The report line of a finish that could not read the host's switch, and so
+# cannot say the windows were on for the whole hold.
+SWITCH_UNREAD_CAUSE = "- switch-unread"
+# The host's switch was off at some moment of the hold. A window is told so in
+# its events before the switch goes, since nothing else outlasts it.
+DISABLED_CAUSE = "- disabled"
 
 
 def status_payload(owner: str | None) -> dict:
@@ -902,15 +1128,18 @@ def status_payload(owner: str | None) -> dict:
     }
 
 
+def write_event(record: Path, kind: str, tag: str, detail: str = "") -> None:
+    """Add one line to the report of the window at `record`."""
+    events = record / "events"
+    events.mkdir(parents=True, exist_ok=True)
+    name = f"{time.time_ns()}-{uuid.uuid4().hex}.json"
+    atomic_json(events / name, {"kind": kind, "tag": tag, "detail": detail, "at": now()})
+
+
 def event(kind: str, tag: str, detail: str = "") -> None:
-    stamp = now()
     for record in record_rows():
-        if record.get("phase") != "held":
-            continue
-        events = Path(record["path"]) / "events"
-        events.mkdir(parents=True, exist_ok=True)
-        name = f"{time.time_ns()}-{uuid.uuid4().hex}.json"
-        atomic_json(events / name, {"kind": kind, "tag": tag, "detail": detail, "at": stamp})
+        if record.get("phase") == "held":
+            write_event(Path(record["path"]), kind, tag, detail)
 
 
 def cmd_lease_create(args: argparse.Namespace) -> int:
@@ -975,6 +1204,257 @@ def cmd_lease_drop(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_lease_runtime(args: argparse.Namespace) -> int:
+    """Name the process a held window stops for the lease.
+
+    It is the one whose own work no hook gates: a model runtime takes a turn
+    whenever a call it waits on returns. The row carries the lease id, so it is
+    never read as the runtime of a lease that took the tag later.
+    """
+    path = lease_path(args.tag)
+    meta = read_json(path / "lease.json")
+    # A process with no readable start stamp has ended, and a row without one
+    # would match whatever takes its pid.
+    start_time = process_start(args.pid)
+    if not meta or not HOLDS_RUNTIMES or start_time is None:
+        return 0
+    row = {"lease": meta.get("id", ""), "pid": args.pid, "start_time": start_time}
+    try:
+        replace_json(path / RUNTIME_FILE, row)
+    except FileNotFoundError:
+        pass
+    return 0
+
+
+def runtime_alive(row: dict) -> bool:
+    pid = int(row.get("pid", 0))
+    return pid_alive(pid) and process_start(pid) == row.get("start_time")
+
+
+def stops_runtimes(record: dict) -> bool:
+    """Whether a hold of `record` stops the other leases' runtimes: the host can, its switch on."""
+    return HOLDS_RUNTIMES and record.get("hold_runtimes") != "off"
+
+
+def stop_runtimes(record: dict) -> None:
+    """Stop every lease's registered runtime for the hold of `record`; the caller has the hold lock.
+
+    The lease that asked for the window keeps its runtime: its benchmark writes
+    to it. Each stop is written to the lease before it is sent, so one whose
+    window never releases it is still found and undone. It names no window:
+    every recorded stop belongs to the window that holds, so taking over one that
+    an earlier window left pending is no write, and cannot fail.
+    """
+    if not stops_runtimes(record):
+        return
+    for path in LEASES.iterdir() if LEASES.exists() else []:
+        meta = read_json(path / "lease.json")
+        row = read_json(path / RUNTIME_FILE)
+        if not meta or not row or row.get("lease") != meta.get("id"):
+            continue
+        if meta.get("tag") == record.get("owner") or not runtime_alive(row):
+            continue
+        stop = path / RUNTIME_HELD_FILE
+        held = read_json(stop) or {}
+        pending = all(held.get(key) == row.get(key) for key in ("pid", "start_time"))
+        if not pending:
+            # A stop already here names a process the lease registered before
+            # this one, and the lease has room for one.
+            if not keep_stop(path):
+                continue
+            try:
+                replace_json(stop, {**row, "tag": path.name})
+            except OSError:
+                continue
+        try:
+            # A pending stop is sent again: a cleanup cut short may have
+            # continued its runtime.
+            os.kill(int(row["pid"]), signal.SIGSTOP)
+        except OSError:
+            if not pending:
+                # Nothing was stopped, so no record is left for a reader to undo.
+                stop.unlink(missing_ok=True)
+
+
+CONTINUED, GONE, UNDELIVERED = "continued", "gone", "undelivered"
+
+
+def continue_runtime(held: dict | None) -> str:
+    """Continue the runtime of the stop record `held`; the caller has the hold lock.
+
+    GONE when that runtime died while it was stopped, or its pid names another
+    process now: its session did not come back from the hold. UNDELIVERED when
+    it still runs and this process may not read or signal it, as a reader in a
+    sandbox or under another user may not, and when the record itself could not
+    be read (None). The stop is then another reader's to undo, and its record
+    must stay.
+    """
+    if held is None:
+        return UNDELIVERED
+    try:
+        pid = int(held["pid"])
+    except (KeyError, TypeError, ValueError):
+        return GONE
+    start_time = process_start(pid)
+    if start_time is None:
+        return GONE if process_ended(pid) else UNDELIVERED
+    if start_time != held.get("start_time"):
+        return GONE
+    try:
+        os.kill(pid, signal.SIGCONT)
+    except ProcessLookupError:
+        return GONE
+    except OSError:
+        return UNDELIVERED
+    return CONTINUED
+
+
+def all_stops() -> tuple[list[Path], bool]:
+    """Every stop on the host, and whether each place that can hold one was read.
+
+    A stop is in its lease, or kept apart when the lease could not carry it. A
+    lease whose stop cannot be told absent is listed as having one.
+    """
+    leases, kept = listed(LEASES), listed(STOPS)
+    stops = [
+        lease / RUNTIME_HELD_FILE
+        for lease in leases or []
+        if not absent(lease / RUNTIME_HELD_FILE)
+    ]
+    stops += [stop for stop in kept or [] if stop.suffix == ".json"]
+    return stops, leases is not None and kept is not None
+
+
+def recorded_stops() -> list[Path]:
+    return all_stops()[0]
+
+
+def settle_stop(stop: Path) -> bool:
+    """Continue the runtime of the stop recorded at `stop` outside a window's finish.
+
+    The caller has the hold lock. True once the record is gone; False, with the
+    record left where it is, when this process could not reach the runtime, or
+    could not write its loss or remove the record. A runtime that died while it
+    was stopped is written to the window that has not released its hold, whose
+    report then names it. The stop record goes last, so a cleanup that is cut
+    short leaves the finish one of the two to read. With no such window there is
+    no report.
+    """
+    held = read_json(stop)
+    outcome = continue_runtime(held)
+    if outcome == UNDELIVERED:
+        return absent(stop)
+    if outcome == GONE:
+        tag = str(held.get("tag", "-"))
+        rows, unread = scan_records()
+        if unread:
+            return False
+        for row in rows:
+            if row["phase"] != "held" or not stops_runtimes(row):
+                continue
+            try:
+                note_loss(Path(row["path"]), tag)
+            except OSError:
+                return False
+    try:
+        stop.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+def let_runtime_go(path: Path) -> bool:
+    """`settle_stop` for the stop the lease at `path` carries; True when it carries none."""
+    return settle_stop(path / RUNTIME_HELD_FILE)
+
+
+def keep_stop(path: Path) -> bool:
+    """Move the stop of the lease at `path` where every sweep still finds it.
+
+    The caller has the hold lock. False when it could not be moved; it is then
+    still in the lease. A stop that cannot be examined is taken to be there: a
+    lease removed over one would take its runtime's only record with it.
+    """
+    stop = path / RUNTIME_HELD_FILE
+    if absent(stop):
+        return True
+    try:
+        STOPS.mkdir(parents=True, exist_ok=True)
+        os.replace(stop, STOPS / f"{uuid.uuid4().hex}.json")
+    except FileNotFoundError:
+        return absent(stop)
+    except OSError:
+        return False
+    return True
+
+
+def release_runtimes(record: dict) -> tuple[list[str], bool]:
+    """Continue every stopped runtime at the end of the hold of `record`, which carries its `path`.
+
+    The caller has the hold lock. Returns the tags whose runtime died stopped,
+    and whether every recorded stop was settled. A runtime this process may not
+    signal keeps its stop, for the next sweep of a reader that can, and counts
+    as settled: it still runs. One whose stop could not be read, or whose loss
+    could not be written to the window, does not, and neither does one whose
+    stop could not be removed: that stop stays for a finish run again. The loss
+    is written before the stop goes, so a finish cut short between the two
+    leaves the next one something to read. A window that never held, or whose
+    hold stops nothing, has no stop to release: each belongs to another window,
+    or to the next sweep.
+    """
+    lost: list[str] = []
+    if record.get("phase") != "held" or not stops_runtimes(record):
+        return lost, True
+    stops, settled = all_stops()
+    for stop in stops:
+        held = read_json(stop)
+        if held is None:
+            settled = settled and absent(stop)
+            continue
+        outcome = continue_runtime(held)
+        if outcome == UNDELIVERED:
+            continue
+        if outcome == GONE:
+            tag = str(held.get("tag", "-"))
+            lost.append(tag)
+            try:
+                note_loss(Path(record["path"]), tag)
+            except OSError:
+                settled = False
+                continue
+        try:
+            stop.unlink(missing_ok=True)
+        except OSError:
+            settled = False
+    return lost, settled
+
+
+def release_ended_holds() -> None:
+    """Continue every stopped runtime, unless a window that stops runtimes holds.
+
+    A window's owner does this when its command ends; an owner that was killed
+    never does. The sweep undoes no stop inside a hold, whichever window or lease
+    it came from: its runtime would work under the measurement. A reader that
+    cannot take the lock undoes none, and its caller goes on.
+    """
+    if not recorded_stops():
+        return
+    with contextlib.suppress(OSError), hold_lock():
+        # Read inside the lock: a window marks itself held and stops its
+        # runtimes within one hold of it.
+        rows, unread = scan_records()
+        if disabled_row():
+            # The switch lets every runtime go at once, told or not; `cmd_enable`
+            # is what refuses to go on where a window could not be told.
+            note_switch(rows, unread)
+        elif unread or any(row["state"] == "held" and stops_runtimes(row) for row in rows):
+            return
+        for stop in recorded_stops():
+            settle_stop(stop)
+        with contextlib.suppress(OSError):
+            STOPS.rmdir()
+
+
 def excluded_roots(
     path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path]
 ) -> set[int]:
@@ -996,17 +1476,37 @@ def excluded_roots(
     return roots | set(parks)
 
 
+def lineage(pid: int, parents: dict[int, int]) -> set[int]:
+    """`pid` and every process above it in `parents`."""
+    seen: set[int] = set()
+    while pid > 0 and pid not in seen:
+        seen.add(pid)
+        pid = parents.get(pid, 0)
+    return seen
+
+
+def proven_lineage(pid: int, parents: dict[int, int]) -> set[int] | None:
+    """`pid` and every process above it; None where `parents` breaks off before a root.
+
+    A root is pid 1, or a process whose parent is 0. A table can lack a row: an
+    unprivileged reader gets none for another user's process, and a single read
+    can fail. Nothing is known about what is above the gap.
+    """
+    seen: set[int] = set()
+    while pid > 1:
+        if pid in seen or pid not in parents:
+            return None
+        seen.add(pid)
+        pid = parents[pid]
+    return seen or None
+
+
 def is_ancestor(pid: int, runtime_roots: tuple[Path, ...]) -> bool:
     try:
         parents = process_parents(runtime_roots)
     except (OSError, ValueError, subprocess.SubprocessError):
         parents = {}
-    cursor = os.getppid()
-    ancestors = set()
-    while cursor > 0 and cursor not in ancestors:
-        ancestors.add(cursor)
-        cursor = parents.get(cursor, 0)
-    return pid in ancestors
+    return pid in lineage(os.getppid(), parents)
 
 
 def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, ...]) -> int:
@@ -1150,6 +1650,10 @@ def cmd_park(args: argparse.Namespace) -> int:
                 {"state": "off"} if session and not any_record() else status_payload(args.tag)
             )
             closed = payload["state"] in CLOSED_STATES
+            # With no record the sweep was skipped, and a stop can outlive the
+            # last record.
+            if session:
+                release_ended_holds()
             if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
                 return PARK_DEADLINE
             if follow_call and closed:
@@ -1224,6 +1728,11 @@ def cmd_park(args: argparse.Namespace) -> int:
                 # killed, so it stays while the park is still being tracked.
                 drop_rows(path, meta, keep=tuple(parks.values()))
     finally:
+        # A session with no parker is uncovered; it is not left stopped as well.
+        if session:
+            with hold_lock():
+                if read_json(path / "lease.json") == meta:
+                    let_runtime_go(path)
         try:
             parker_path.unlink()
         except FileNotFoundError:
@@ -1256,6 +1765,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
         spent = left = None
         if budget is not None and period is not None:
+            # Outside the hold lock, which is opened for writing: a status
+            # read needs no write access to the lock root.
             spent = spent_seconds(closed_spans(period, now()))
             left = max(0.0, budget - spent)
         payload.update(
@@ -1293,21 +1804,54 @@ def cmd_disable(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_enable(_: argparse.Namespace) -> int:
-    """The gate was open under the switch, so that time is taken out of what windows spent."""
-    disabled = disabled_row()
-    if disabled and (ledger_entries() or record_rows()):
-        try:
-            atomic_json(
-                LEDGER / f"switch-{uuid.uuid4().hex}.json",
-                {"disabled_at": disabled["at"], "enabled_at": now()},
-            )
-        except OSError as error:
-            print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
+def credit_open_time(entry: Path, disabled: dict) -> None:
+    """Write at `entry` that the gate was open from the switch's start until now."""
     try:
-        DISABLED.unlink()
-    except FileNotFoundError:
-        pass
+        atomic_json(entry, {"disabled_at": disabled["at"], "enabled_at": now()})
+    except OSError as error:
+        print(f"ir-acquire: quiet budget entry not written: {error}", file=sys.stderr)
+
+
+def cmd_enable(_: argparse.Namespace) -> int:
+    """Put the switch back on; 1, with the switch left off, where a holding window was not told.
+
+    The gate was open under the switch, so that time is taken out of what
+    windows spent. A hold the switch was off in is not a quiet one, and its
+    window learns that from its events alone once the switch is on again.
+    """
+    try:
+        # A window begins its hold, and a sweep lets runtimes go, inside this
+        # lock: no window holds under the switch between the telling and the
+        # removal without having been told.
+        with hold_lock():
+            if switch_off() is False:
+                return 0
+            rows, unread = scan_records()
+            if not note_switch(rows, unread):
+                print(
+                    "ir-acquire: quiet switch left off: a window that holds could not be told",
+                    file=sys.stderr,
+                )
+                return 1
+            # The gate is open until the switch is removed, so the open time
+            # ends there: the wait for the lock, the telling and the entry's own
+            # write are part of it. The entry is written twice. Before the
+            # removal, so that an enable cut short between the two leaves the
+            # time up to here credited; left behind by a removal that fails, it
+            # adds nothing while the switch is off. And after it, with the moment
+            # the switch went. `budget_spans` reads inside this lock, so no
+            # budget is counted between the two.
+            disabled = disabled_row()
+            entry = None
+            if disabled and (ledger_entries() or rows):
+                entry = LEDGER / f"switch-{uuid.uuid4().hex}.json"
+                credit_open_time(entry, disabled)
+            DISABLED.unlink(missing_ok=True)
+            if entry:
+                credit_open_time(entry, disabled)
+    except OSError as error:
+        print(f"ir-acquire: quiet switch left off: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -1324,6 +1868,8 @@ def cmd_record_create(args: argparse.Namespace) -> int:
         return 0
     limits = {}
     settle = {} if args.settle_quiet is None else {"settle_quiet_seconds": args.settle_quiet}
+    if args.hold_runtimes is not None:
+        settle["hold_runtimes"] = args.hold_runtimes
     if args.budget is not None:
         budget, period = seconds_value(args.budget), seconds_value(args.budget_period)
         if budget is None or period is None:
@@ -1334,10 +1880,13 @@ def cmd_record_create(args: argparse.Namespace) -> int:
             )
             return 2
         if args.owner and any(row["tag"] == args.owner for row in lease_rows()):
-            stamp = now()
-            spans = closed_spans(period, stamp)
+            stamp, spans = budget_spans(period)
             left = budget - spent_seconds(spans)
             if left <= 0:
+                # The wait for the lock can outlast the read above.
+                if switch_off():
+                    print("disabled")
+                    return 0
                 print_budget_refusal(spans, budget, period, stamp)
                 if args.report and Path(args.report).parent.is_dir():
                     write_report(args.report, "REFUSED", [BUDGET_CAUSE])
@@ -1373,8 +1922,14 @@ def cmd_record_create(args: argparse.Namespace) -> int:
 
 
 def update_record(record_id: str, **values: object) -> dict:
+    """Write `values` to the record and its ledger entry; returns the record.
+
+    FileNotFoundError when the record is gone. One that is there and cannot be
+    read raises what its read raised: it has not been swept, and a caller must
+    not take it for one that has.
+    """
     path = RECORDS / record_id / "record.json"
-    record = read_json(path)
+    record = read_present(path)
     if not record:
         raise FileNotFoundError(record_id)
     record.update(values)
@@ -1387,15 +1942,189 @@ def budget_ended(record: dict) -> bool:
     return now() >= float(record.get("budget_ends_at", math.inf))
 
 
-def refuse_ended_budget(record: dict) -> int:
-    period, stamp = float(record["budget_period_seconds"]), now()
-    print_budget_refusal(
-        closed_spans(period, stamp), float(record["budget_seconds"]), period, stamp
-    )
+def refuse_unless_off(causes: list[str]) -> int:
+    """The barrier's exit code where it begins no hold: 77 with the switch off, else 75 and why.
+
+    Under the switch the command runs unguarded, so nothing is refused. Finding
+    the causes sweeps the leases and can wait for the hold lock, so the caller
+    finds them first and the switch is read here, after the last of them.
+    """
+    off = switch_off()
+    if off:
+        return 77
+    for cause in ["the quiet switch could not be read"] * (off is None) + causes:
+        print(f"ir-acquire: QUIET-REFUSED {cause}", file=sys.stderr)
     return 75
 
 
+def refuse_ended_budget(record: dict, causes: list[str] | None = None) -> int:
+    """`refuse_unless_off` for a window whose budget has ended, with the budget's own line."""
+    period = float(record["budget_period_seconds"])
+    stamp, spans = budget_spans(period)
+    code = refuse_unless_off(causes or [])
+    if code == 75:
+        print_budget_refusal(spans, float(record["budget_seconds"]), period, stamp)
+    return code
+
+
+def holding_window(record_id: str, own: dict) -> str | None:
+    """What keeps the window of `own` from its hold, as its refusal reads; None when nothing does.
+
+    Another window that has not released its hold, where one of the two stops
+    runtimes. One past its cap counts too: its command still runs, and its
+    session's runtime must not be stopped under it. So does one whose owner has
+    ended while its record could not be retired. Two holds that stop nothing
+    overlap: two benchmarks with a CPU slot each reach the barrier together and
+    queue for the exclusive locks after it. A record that could not be read
+    counts as a window that stops runtimes, on a host where one can.
+    """
+    rows, unread = scan_records()
+    for row in rows:
+        if row["phase"] != "held" or Path(row["path"]).name == record_id:
+            continue
+        if stops_runtimes(own) or stops_runtimes(row):
+            return f"window pid={row['pid']} owner={row.get('owner') or '-'} still holds"
+    if unread and HOLDS_RUNTIMES:
+        return f"window record {unread[0].name} could not be read"
+    return None
+
+
+def requester_stops(record: dict) -> list[Path]:
+    """The stops an earlier window left on the runtime of the session that asked for `record`.
+
+    One is in the session's lease, or under `quiet/stops/` with the lease's tag
+    once that lease was disposed of: a command the runtime had already started
+    keeps the tag. A kept stop whose tag a later lease has taken is left out
+    only when the requester's whole line of parents is known and the stop names
+    none of them. Where that cannot be proven, or the stop itself cannot be
+    read, it counts: a hold that begins with its own runtime stopped waits on
+    it. None where the kept stops cannot be listed.
+    """
+    owner = record.get("owner")
+    if not owner:
+        return []
+    lease = lease_path(str(owner))
+    stops = [] if absent(lease / RUNTIME_HELD_FILE) else [lease / RUNTIME_HELD_FILE]
+    kept = listed(STOPS)
+    if kept is None:
+        return None
+    later = (read_json(lease / "lease.json") or {}).get("id")
+    above = requester_lineage(record) if kept and later is not None else None
+    for stop in kept:
+        if stop.suffix != ".json":
+            continue
+        held = read_json(stop)
+        if held is not None:
+            if held.get("tag") != owner:
+                continue
+            if above is not None and held.get("lease") != later and held.get("pid") not in above:
+                continue
+        stops.append(stop)
+    return stops
+
+
+def requester_lineage(record: dict) -> set[int] | None:
+    """The process that asked for `record` and every one above it; None where that is not proven."""
+    try:
+        return proven_lineage(int(record.get("pid", 0)), process_parents())
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+
+
+class SwitchedOff(Exception):
+    """The quiet switch was read off while a hold was beginning."""
+
+
+def no_hold_under(off: bool | None) -> bool:
+    """False for a switch that could not be read; raises `SwitchedOff` for one read off."""
+    if off:
+        raise SwitchedOff
+    return False
+
+
+def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) -> bool:
+    """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
+
+    False while `holding_window` names a cause, while the record cannot be
+    read, and while the requester's own runtime is stopped and this process
+    cannot continue it: its benchmark writes to that runtime, and would wait on
+    it inside the hold. False as well once `deadline` has passed and while the
+    switch cannot be read: `cmd_barrier` then ends by its own checks. A switch
+    read off raises `SwitchedOff`, since a False would have the caller ask
+    again, and a later answer can differ: the caller ends disabled, whatever
+    the deadline.
+
+    The hold begins at `held_at`, the stamp taken after every read that can
+    refuse it; that stamp is what `deadline` bounds. The switch takes no lock,
+    so it is read three times: before the stamp, once the record reads held,
+    and after the last stop. A switch that went off before the second read
+    stops no runtime, and one that went off before the third has every stop
+    undone; the record then stays held with nothing stopped, for the caller's
+    refusal to retire. Off after the third, it is a switch turned off inside a
+    hold.
+    """
+    # Read before the lock wait: a lease that works during the wait is then
+    # uncovered at the release.
+    barrier_at = time.time()
+    with hold_lock():
+        try:
+            record = read_present(RECORDS / record_id / "record.json")
+        except (OSError, ValueError):
+            return False
+        if record is None:
+            raise FileNotFoundError(record_id)
+        if holding_window(record_id, record):
+            return False
+        own = requester_stops(record)
+        if own is None or not all([settle_stop(stop) for stop in own]):
+            return False
+        # The wait for this lock and the reads inside it can outlast what the
+        # caller checked before them, so both are read again, the time last.
+        off = switch_off()
+        if off is not False:
+            return no_hold_under(off)
+        held_at = now()
+        if held_at >= deadline:
+            return False
+        # The record reads held before any runtime stops: a session parker lets
+        # a stopped runtime go when its window is not held.
+        held = update_record(
+            record_id, phase="held", barrier_at=barrier_at, held_at=held_at, snapshot=snapshot
+        )
+        off = switch_off()
+        if off is not False:
+            return no_hold_under(off)
+        stop_runtimes(held)
+        off = switch_off()
+        if off is not False:
+            release_runtimes({**held, "path": str(RECORDS / record_id)})
+            return no_hold_under(off)
+    return True
+
+
+def refusal_causes(record_id: str, record: dict) -> list[str]:
+    """What still keeps the window of `record` from its hold, a line for each."""
+    causes = []
+    for row in lease_rows(settle_quiet(record)):
+        if row["state"] != "parked":
+            age = int(now() - float(row["created_at"]))
+            causes.append(f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s")
+    holder = holding_window(record_id, record)
+    if holder:
+        causes.append(holder)
+    own = requester_stops(record)
+    if own is None:
+        causes.append(f"{record['owner']} stops kept outside the leases could not be listed")
+    elif own:
+        causes.append(
+            f"{record['owner']} runtime still stopped by an earlier window, and not continued"
+            " from here"
+        )
+    return causes
+
+
 def cmd_barrier(args: argparse.Namespace) -> int:
+    """Hold the window of `args.record`: 0 once it holds, 75 refused, 77 with the switch off."""
     record = read_json(RECORDS / args.record / "record.json") or {}
     if budget_ended(record):
         return refuse_ended_budget(record)
@@ -1409,37 +2138,37 @@ def cmd_barrier(args: argparse.Namespace) -> int:
         if disabled_row():
             return 77
         leases = lease_rows(settle_quiet(record))
-        if all(row["state"] == "parked" for row in leases):
-            barrier_at = time.time()
-            update_record(
-                args.record,
-                phase="held",
-                barrier_at=barrier_at,
-                held_at=now(),
-                snapshot=[row["tag"] for row in leases],
-            )
-            return 0
+        parked = all(row["state"] == "parked" for row in leases)
+        try:
+            if parked and enter_hold(args.record, [row["tag"] for row in leases], deadline):
+                return 0
+        except SwitchedOff:
+            return 77
         time.sleep(0.1)
-    for row in lease_rows(settle_quiet(record)):
-        if row["state"] != "parked":
-            age = int(now() - float(row["created_at"]))
-            detail = f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s"
-            print(
-                f"ir-acquire: QUIET-REFUSED {detail}",
-                file=sys.stderr,
-            )
+    causes = refusal_causes(args.record, record)
     if budget_ended(record):
-        return refuse_ended_budget(record)
-    return 75
+        return refuse_ended_budget(record, causes)
+    return refuse_unless_off(causes)
 
 
-def coverage(record: dict, released_at: float) -> list[str]:
-    failures = []
+def uncovered_leases(record: dict, released_at: float) -> list[str]:
+    """Wait for each held lease's sample past the release; returns a line per lease without one.
+
+    A sweep that fails is tried again until the wait ends, since a later one
+    that reads is the whole evidence. When the last one failed, that is a line
+    too. It sweeps leases, so its caller does not have the hold lock.
+    """
     deadline = time.time() + 2 * float(record["settle_sample_seconds"]) + 1
     snapshot = set(record.get("snapshot", []))
+    incomplete, unread = list(snapshot), False
     while time.time() < deadline:
-        by_tag = {row["tag"]: row for row in lease_rows()}
-        incomplete = []
+        try:
+            by_tag = {row["tag"]: row for row in lease_rows()}
+        except OSError:
+            unread = True
+            time.sleep(0.1)
+            continue
+        incomplete, unread = [], False
         for tag in snapshot:
             row = by_tag.get(tag)
             parkers = row.get("parkers", []) if row else []
@@ -1453,41 +2182,173 @@ def coverage(record: dict, released_at: float) -> list[str]:
         if not incomplete:
             break
         time.sleep(0.1)
-    failures.extend(f"{tag} uncovered" for tag in incomplete)
-    events = Path(record["path"]) / "events"
-    for entry in events.glob("*.json"):
-        row = read_json(entry)
+    return [f"{tag} uncovered" for tag in incomplete] + [LEASES_UNREAD_CAUSE] * unread
+
+
+def read_entries(directory: Path) -> tuple[list[dict], bool]:
+    """The rows written to `directory`, in order, and whether every one was read."""
+    entries = listed(directory)
+    rows, complete = [], entries is not None
+    for entry in entries or []:
+        if entry.suffix != ".json":
+            continue
+        try:
+            row = read_present(entry)
+        except (OSError, ValueError):
+            complete = False
+            continue
         if row:
-            detail = f"{row.get('tag', '-')} {row.get('kind')} {row.get('detail', '')}"
-            failures.append(detail.strip())
+            rows.append(row)
+    return rows, complete
+
+
+def window_events(record: Path) -> tuple[list[str], bool]:
+    """The report lines written to the window at `record`, and whether every one was read."""
+    rows, complete = read_entries(record / "events")
+    lines = [
+        f"{row.get('tag', '-')} {row.get('kind')} {row.get('detail', '')}".strip() for row in rows
+    ]
+    return lines, complete
+
+
+def window_exemptions(record: Path) -> tuple[list[str], bool]:
+    """As `window_events`, for the busy samples the window's hold let pass."""
+    rows, complete = read_entries(record / "exemptions")
+    return [f"{row.get('tag', '-')} exempt {row.get('detail', '')}" for row in rows], complete
+
+
+def reported_events(record: Path) -> list[str]:
+    return window_events(record)[0]
+
+
+def note_loss(window: Path, tag: str) -> None:
+    """Write to the window at `window`, once, that the runtime of `tag` died stopped.
+
+    A cleanup cut short after this write leaves the stop for the next reader,
+    which must not write the loss again.
+    """
+    if f"{tag} {RUNTIME_GONE}" not in reported_events(window):
+        write_event(window, RUNTIME_GONE, tag)
+
+
+def note_switch(rows: list[dict], unread: list[Path]) -> bool:
+    """Tell every window that holds, once, that the switch is off; False where one was not told.
+
+    Calls run and stopped runtimes are let go while the switch is off, and the
+    switch itself is gone once it is on again. A record that cannot be read may
+    be a window that holds, so it is told as well. The caller has the hold lock:
+    a window begins its hold inside it.
+    """
+    told = RECORDS not in unread
+    windows = [Path(row["path"]) for row in rows if row.get("phase") == "held"]
+    for window in windows + [path for path in unread if path != RECORDS]:
+        try:
+            if DISABLED_CAUSE not in reported_events(window):
+                write_event(window, "disabled", "-")
+        except OSError:
+            told = False
+    return told
+
+
+def own_record(path: Path) -> tuple[dict | None, str]:
+    """The record of the window at `path` for its own finish; else None and the cause to report."""
+    try:
+        return read_present(path / "record.json"), OWNER_GONE_CAUSE
+    except (OSError, ValueError):
+        return None, RECORD_UNREAD_CAUSE
+
+
+def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
+    """Release the window's runtimes; returns every cause its hold did not stay quiet.
+
+    And whether the hold is closed. It is not where the record could not be
+    read inside the lock, or a recorded stop was left unsettled: the record
+    then has to stay held, for a finish run again or the sweep after the
+    owner's end to settle what this one could not. No step that fails escapes:
+    each is a cause, so the finish always has a report to write. A failed sweep
+    of the leases does not keep the runtimes stopped, which the release below
+    settles by its own reads.
+    """
+    # Read before the events as well as after them: a switch put back on between
+    # the two reads has told this window in its events before it went.
+    switch = [switch_off()]
+    failures = uncovered_leases(record, released_at)
+    path = Path(record["path"])
+    lost: list[str] = []
+    closed = False
+    try:
+        # Another process that lets a runtime go moves the loss from the stop
+        # record to an event, so both are read inside one hold of the lock. The
+        # events come first: a runtime works again as soon as it is released.
+        with hold_lock():
+            lines, complete = window_events(path)
+            failures.extend(dict.fromkeys(lines))
+            if not complete:
+                failures.append(EVENTS_UNREAD_CAUSE)
+            # The wait for coverage ran outside the lock. An owner that ended
+            # during it has had its record swept, with the events written to it,
+            # and the stops recorded now may be a later window's.
+            current, cause = own_record(path)
+            if current is None:
+                failures.append(cause)
+            else:
+                lost, closed = release_runtimes({**current, "path": str(path)})
+                if not closed:
+                    failures.append(STOPS_UNSETTLED_CAUSE)
+    except OSError:
+        failures.append(STOPS_UNSETTLED_CAUSE)
+    gone = [f"{tag} {RUNTIME_GONE}" for tag in dict.fromkeys(lost)]
+    failures.extend(line for line in gone if line not in failures)
     if released_at - float(record["barrier_at"]) >= float(record["max_seconds"]):
         failures.append("- cap")
-    if disabled_row():
-        failures.append("- disabled")
-    return failures
+    switch.append(switch_off())
+    if None in switch:
+        failures.append(SWITCH_UNREAD_CAUSE)
+    if True in switch and DISABLED_CAUSE not in failures:
+        failures.append(DISABLED_CAUSE)
+    return failures, closed
 
 
 def cmd_finish(args: argparse.Namespace) -> int:
+    """Close the hold of a command that ran, and report whether it stayed quiet.
+
+    A finish that has no record to read, or cannot read it, reports a breach
+    and releases nothing: the record stays as it is, and its stops wait for a
+    finish run again or for the sweep that follows the owner's end. The record
+    reads released only once its hold was closed.
+    """
     path = RECORDS / args.record
-    record = read_json(path / "record.json")
-    if not record:
-        return args.command_exit
-    record["path"] = str(path)
-    released_at = time.time()
-    over_budget = budget_ended(record)
-    failures = coverage(record, released_at)
-    if over_budget:
-        failures.append(BUDGET_CAUSE)
+    record, cause = own_record(path)
+    closed = False
+    if record is None:
+        failures = [cause]
+    else:
+        record["path"] = str(path)
+        released_at = time.time()
+        over_budget = budget_ended(record)
+        failures, closed = close_hold(record, released_at)
+        if over_budget:
+            failures.append(BUDGET_CAUSE)
+    # Read before the release: a released record can be swept at once.
+    exemptions, complete = window_exemptions(path)
+    if not complete and EVENTS_UNREAD_CAUSE not in failures:
+        failures.append(EVENTS_UNREAD_CAUSE)
+    if closed:
+        try:
+            update_record(args.record, phase="released", released_at=now())
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            failures.append(RELEASE_UNWRITTEN_CAUSE)
     if args.report:
-        exemptions = []
-        for entry in sorted((path / "exemptions").glob("*.json")):
-            observation = read_json(entry)
-            if observation:
-                exemptions.append(f"{observation['tag']} exempt {observation['detail']}")
-        write_report(args.report, "BREACH" if failures else "GUARDED", failures + exemptions)
+        try:
+            write_report(
+                args.report, "BREACH" if failures else "GUARDED", failures + exemptions
+            )
+        except OSError:
+            failures.append(REPORT_UNWRITTEN_CAUSE)
     for failure in failures:
         print(f"ir-acquire: QUIET-BREACH {failure}", file=sys.stderr)
-    update_record(args.record, phase="released", released_at=now())
     if args.command_exit != 0:
         return args.command_exit
     return 76 if failures else 0
@@ -1497,16 +2358,29 @@ def cmd_refuse(args: argparse.Namespace) -> int:
     """End a record whose command never ran.
 
     A refusal creates no directory for its report: the caller's own output
-    directory would then exist before the retry that creates it.
+    directory would then exist before the retry that creates it. A record that
+    cannot be read, or whose hold left a recorded stop unsettled, stays where
+    it is: its window may hold, and the sweep after its owner's end settles it.
     """
-    record = read_json(RECORDS / args.record / "record.json")
+    path = RECORDS / args.record
+    record, cause = own_record(path)
     if args.report and Path(args.report).parent.is_dir():
         write_report(
             args.report, "REFUSED", [BUDGET_CAUSE] if record and budget_ended(record) else []
         )
+    ended = record is not None or cause == OWNER_GONE_CAUSE
     if record:
         write_ledger(args.record, record, ended_at=now())
-    shutil.rmtree(RECORDS / args.record, ignore_errors=True)
+        with hold_lock():
+            # Read again inside the lock: a record swept since may have been
+            # followed by a window whose stops these now are.
+            current, cause = own_record(path)
+            if current is None:
+                ended = cause == OWNER_GONE_CAUSE
+            else:
+                ended = release_runtimes({**current, "path": str(path)})[1]
+    if ended:
+        retire_record(path)
     return 0
 
 
@@ -1526,6 +2400,11 @@ def parser() -> argparse.ArgumentParser:
     lease_drop = sub.add_parser("lease-drop")
     lease_drop.add_argument("tag")
     lease_drop.set_defaults(func=cmd_lease_drop)
+    lease_runtime = sub.add_parser("lease-runtime")
+    lease_runtime.add_argument("tag")
+    lease_runtime.add_argument("--pid", type=int, required=True,
+                               help="the process a held window stops and then continues")
+    lease_runtime.set_defaults(func=cmd_lease_runtime)
     park = sub.add_parser("park")
     park.add_argument("tag")
     park.add_argument("--measurement-root", type=int, default=0)
@@ -1571,6 +2450,8 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--settle-sample", type=float, required=True)
     create.add_argument("--settle-quiet", type=float,
                         help="seconds of quiet that pass a lease with no held call")
+    create.add_argument("--hold-runtimes", choices=("on", "off"),
+                        help="whether the hold stops each lease's registered runtime")
     create.add_argument("--budget", help="seconds of closed dispatch per --budget-period")
     create.add_argument("--budget-period", default="")
     create.add_argument("--report", help="where a budget refusal is written")

@@ -13,6 +13,7 @@
 #include <irreden/utility/path_utils.hpp>
 
 #include <irreden/render/camera.hpp>
+#include <irreden/render/canvas_gather.hpp>
 #include <irreden/render/shape_receiver_bindings.hpp>
 #include <irreden/render/systems/system_lighting_to_trixel.hpp>
 #include <irreden/render/systems/system_trixel_glitch.hpp>
@@ -309,7 +310,6 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         auto &frameData = IREntity::getComponent<C_FrameDataTrixelToFramebuffer>("mainFramebuffer");
         vec2 framebufferResolution = vec2(framebuffer.getResolutionPlusBuffer());
         const int effectiveSubdivisions = IRRender::getVoxelRenderEffectiveSubdivisions();
-        const IRRender::SubdivisionMode renderMode = IRRender::getSubdivisionMode();
         auto renderBehavior = IREntity::getComponentOptional<C_TrixelCanvasRenderBehavior>(entity);
         const C_TrixelCanvasRenderBehavior behavior =
             renderBehavior.has_value() ? (*renderBehavior.value()) : C_TrixelCanvasRenderBehavior{};
@@ -319,24 +319,21 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
                 ? IRRender::getCameraZoom()
                 : (zoomLevel.has_value() ? (*zoomLevel.value()).zoom_ : vec2(1.0f));
 
-        const int canvasDensity =
-            behavior.applyRenderSubdivisions_ && renderMode != IRRender::SubdivisionMode::NONE
-                ? effectiveSubdivisions
-                : 1;
-        frameData.frameData_.canvasZoomLevel_ = baseCanvasZoom / vec2(canvasDensity);
-
-        const vec2 canvasCameraIso =
-            behavior.useCameraPositionIso_ ? IRRender::getEffectiveCameraIso() : vec2(0.0f);
-        const vec2 parityOffsetIso = vec2(behavior.parityOffsetIsoX_, behavior.parityOffsetIsoY_);
-        frameData.frameData_.cameraTrixelOffset_ =
-            (canvasCameraIso + parityOffsetIso) * vec2(canvasDensity);
-        const vec2 gatherTranslation = canvasGatherTranslation(
-            continuousPlacement_ ? &zoomFrame_ : nullptr,
+        const ivec2 logicalCanvasSize =
+            IRPrefab::CanvasCoverage::logicalSize(entity, triangleCanvasTextures.size_);
+        const vec2 textureSize = vec2(triangleCanvasTextures.size_);
+        const auto gather = IRRender::canvasGather(
             behavior,
-            canvasCameraIso,
-            frameData.frameData_.canvasZoomLevel_,
-            canvasDensity
+            continuousPlacement_ ? &zoomFrame_ : nullptr,
+            behavior.useCameraPositionIso_ ? IRRender::getEffectiveCameraIso() : vec2(0.0f),
+            baseCanvasZoom,
+            effectiveSubdivisions,
+            framebufferResolution,
+            textureSize,
+            vec2(logicalCanvasSize)
         );
+        frameData.frameData_.canvasZoomLevel_ = gather.canvasZoom_;
+        frameData.frameData_.cameraTrixelOffset_ = gather.cameraOffset_;
         frameData.frameData_.textureOffset_ = vec2(0);
         frameData.frameData_.distanceOffset_ = 0;
         frameData.frameData_.scatterFbResolution_.w = 0.0f;
@@ -361,18 +358,11 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             behavior.useCameraPositionIso_ && behavior.useCameraZoom_,
             triangleCanvasTextures.renderedSampleLayout_
         );
-        const ivec2 logicalCanvasSize =
-            IRPrefab::CanvasCoverage::logicalSize(entity, triangleCanvasTextures.size_);
-        const vec2 textureSize = vec2(triangleCanvasTextures.size_);
-        const vec2 backingScale = textureSize / vec2(logicalCanvasSize);
-        const vec2 gatherCenter = framebufferResolution * 0.5f + gatherTranslation;
-        const vec2 gatherExtent =
-            framebufferResolution * frameData.frameData_.canvasZoomLevel_ * backingScale;
         placeGatherQuad(
             frameData.frameData_,
             framebufferResolution,
-            gatherCenter,
-            gatherExtent,
+            gather.center_,
+            gather.extent_,
             textureSize
         );
 
@@ -382,13 +372,11 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             frameData.frameData_.effectiveSubdivisionsForHover_ = vec2(1.0f);
             frameData.frameData_.showHoverHighlight_ = 0.0f;
         } else {
-            // The raw canvas texel, not the triangle-lattice index: the gather
-            // gates hover on `floor(displayOrigin)`, so every fragment that
-            // displays this texel — and only those — reports its id.
-            const ivec2 hoverSubdiv = IRRender::mouseCanvasTexelWorld();
-            const float subdiv = static_cast<float>(effectiveSubdivisions);
-            frameData.frameData_.mouseHoveredTriangleIndex_ = vec2(hoverSubdiv) / vec2(subdiv);
-            frameData.frameData_.effectiveSubdivisionsForHover_ = vec2(subdiv, 0.0f);
+            frameData.frameData_.mouseHoveredTriangleIndex_ = IRRender::gatherFragmentCenter(
+                IRRender::mouseMainFramebufferPixel(),
+                framebufferResolution.y
+            );
+            frameData.frameData_.effectiveSubdivisionsForHover_ = vec2(effectiveSubdivisions, 0.0f);
             frameData.frameData_.showHoverHighlight_ =
                 (IRRender::isHoveredTrixelVisible() ? 1.0f : 0.0f);
         }
@@ -438,8 +426,8 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
             placeGatherQuad(
                 frameData.frameData_,
                 framebufferResolution,
-                gatherCenter,
-                gatherExtent,
+                gather.center_,
+                gather.extent_,
                 textureSize
             );
         }
@@ -1316,23 +1304,12 @@ template <> struct System<TRIXEL_TO_FRAMEBUFFER> {
         const vec2 &canvasZoomLevel,
         int canvasDensity
     ) {
-        const vec2 parityOffsetIso = vec2(behavior.parityOffsetIsoX_, behavior.parityOffsetIsoY_);
-        if (zoomFrame != nullptr && behavior.useCameraPositionIso_ && behavior.useCameraZoom_) {
-            const vec2 displayTranslation(
-                IRMath::cameraRasterGatherTranslation(
-                    *zoomFrame,
-                    canvasCameraIso * static_cast<float>(canvasDensity),
-                    parityOffsetIso,
-                    canvasDensity
-                )
-            );
-            // Canvas texel Y decreases as the fragment's framebuffer Y increases.
-            // The final screen residual uses the output backend's separate convention.
-            return displayTranslation * vec2(1.0f, -IRPlatform::kIsoToScreenSign.y);
-        }
-        return snappedGatherTranslation(
-            (canvasCameraIso + parityOffsetIso) * vec2(canvasDensity),
-            canvasZoomLevel
+        return IRRender::gatherTranslation(
+            behavior.useCameraPositionIso_ && behavior.useCameraZoom_ ? zoomFrame : nullptr,
+            canvasCameraIso,
+            vec2(behavior.parityOffsetIsoX_, behavior.parityOffsetIsoY_),
+            canvasZoomLevel,
+            canvasDensity
         );
     }
 };

@@ -41,27 +41,15 @@ adjusts `.y`, never `.x`, and is byte-identical to CPU
 > `mouseTrixelPositionWorld()` for its other consumers; hover does not
 > consume it.
 
-- **Every texture read — color, depth, tier-id and the hover entity id —
-  samples the RAW origin.** Both vertex twins
-  build **identical** V-flipped `TexCoords` (`vec2(aPos.x, -aPos.y) + 0.5 +
-  textureOffset/size` — the GL spelling dates to 2023), and Metal's clip-Y
-  negate is cancelled by its own negate in the `framebuffer_to_screen` blit,
-  so both backends interpolate the same canvas position for the same final
-  screen pixel. The raw sample lands on the correct trixel row on both.
-- **The hover COMPARE is raw too.** The CPU supplies the cursor's raw canvas
-  texel through `IRRender::mouseCanvasTexelWorld()` — `floor` of the raw
-  canvas coordinate, a sibling of `mouseTrixelPositionWorld()` with the same
-  frame alignment and no lattice shift — and both gathers gate on
-  `floor(displayOrigin) == that`. The hovered fragment set is then exactly
-  the fragments that display the cursor's texel; they all read that texel's
-  id, so the existing `depth <= hoveredDepth; write` sequence is benign and
-  the buffer stays non-atomic. Form shipped: the raw-index gate (not the
-  single-writer `gl_FragCoord == cursor pixel` form) — hover only runs on the
-  main canvas, which is always `RECTANGULAR` (`displayOrigin == originRaw`;
-  private `LOCAL_TRIANGLES` canvases and the GUI canvas composite with hover
-  disabled), and
-  the `_row_above_occupied` fixture reads the voxel under the cursor on every
-  frame under both `SubdivisionMode::NONE` and `FULL`.
+- **Every texture read and the hover comparison use the raw canvas map.**
+  The CPU supplies the centre of the cursor's framebuffer pixel. Both gathers
+  apply [the pixel map](trixel-gather-sampling.md) to that centre and to the
+  fragment position, then compare the two floors before clamping. Evaluating
+  both in the shader keeps them on the same side of a texel boundary even
+  when the CPU and GPU round the multiply and add differently.
+  All fragments displaying the cursor's texel participate in the highlight
+  and read the same id. Private local-triangle canvases and the GUI canvas
+  composite with hover disabled.
 - **Why the compare could not stay shifted.** `trixelFramebufferSamplePosition`
   decrements `origin.y` for exactly one diagonal-half of every raw texel, so
   the fragment set with `floor(originShifted) == T` is the non-shifting half
@@ -157,10 +145,9 @@ must not be treated as clean baselines.
   gathers (raw `displayOrigin` / `sampleCoord` for every texture read and the
   hover compare; no `originShifted`). One program serves the main,
   background, GUI, and detached entity-canvas composite paths on each backend.
-- `ir_render.cpp` — `mouseCanvasTexelWorld()` (the hover index) beside
-  `mouseTrixelPositionWorld()` (the lattice index, other consumers);
-  `system_trixel_to_framebuffer.hpp` feeds the former into
-  `mouseHoveredTriangleIndex_`.
+- `system_trixel_to_framebuffer.hpp` uploads the cursor fragment centre in
+  `mouseHoveredTriangleIndex_`. The public `mouseCanvasTexelWorld()` query
+  evaluates the map separately on the CPU.
 - `creations/demos/shape_debug/gui_test/hover_pick_fixtures.cpp` — the
   `hover_parity_*` fixture (`--gui-test`): the isolated-voxel pair
   distinguishes a raw id read from a

@@ -6,25 +6,37 @@
   "shots": [
     "layout_zoom1",
     "layout_zoom2",
+    "panned",
+    "quarter_turn",
     "default_view"
   ],
   "structural_only": [
     "layout_zoom1",
     "layout_zoom2",
+    "panned",
+    "quarter_turn",
     "default_view"
   ],
   "structural": {
     "layout_zoom1": [
-      {"metric": "clip", "roi": [1184, 632, 160, 128], "roi_at": [2560, 1440], "min_occupancy": 0.26, "max_edge_touch_frac": 0.0},
-      {"metric": "clip", "roi": [1204, 666, 28, 30], "roi_at": [2560, 1440], "bg": "238,153,153", "max_edge_touch_frac": 0.0}
+      {"metric": "clip", "roi": [1216, 632, 160, 128], "roi_at": [2560, 1440], "min_occupancy": 0.26, "max_edge_touch_frac": 0.0},
+      {"metric": "clip", "roi": [1328, 666, 28, 30], "roi_at": [2560, 1440], "bg": "238,153,153", "max_edge_touch_frac": 0.0}
     ],
     "layout_zoom2": [
-      {"metric": "clip", "roi": [1120, 592, 256, 192], "roi_at": [2560, 1440], "min_occupancy": 0.1125, "max_edge_touch_frac": 0.0},
+      {"metric": "clip", "roi": [1184, 592, 256, 192], "roi_at": [2560, 1440], "min_occupancy": 0.1125, "max_edge_touch_frac": 0.0},
+      {"metric": "clip", "roi": [1392, 644, 24, 28], "roi_at": [2560, 1440], "bg": "238,153,153", "max_edge_touch_frac": 0.0}
+    ],
+    "panned": [
+      {"metric": "clip", "roi": [1344, 712, 256, 192], "roi_at": [2560, 1440], "min_occupancy": 0.1125, "max_edge_touch_frac": 0.0},
+      {"metric": "clip", "roi": [1552, 764, 24, 28], "roi_at": [2560, 1440], "bg": "238,153,153", "max_edge_touch_frac": 0.0}
+    ],
+    "quarter_turn": [
+      {"metric": "clip", "roi": [1064, 632, 304, 152], "roi_at": [2560, 1440], "min_occupancy": 0.1125, "max_edge_touch_frac": 0.0},
       {"metric": "clip", "roi": [1144, 644, 24, 28], "roi_at": [2560, 1440], "bg": "238,153,153", "max_edge_touch_frac": 0.0}
     ],
     "default_view": [
-      {"metric": "clip", "roi": [1120, 592, 256, 192], "roi_at": [2560, 1440], "min_occupancy": 0.1125, "max_edge_touch_frac": 0.0},
-      {"metric": "clip", "roi": [1144, 644, 24, 28], "roi_at": [2560, 1440], "bg": "238,153,153", "max_edge_touch_frac": 0.0}
+      {"metric": "clip", "roi": [1184, 592, 256, 192], "roi_at": [2560, 1440], "min_occupancy": 0.1125, "max_edge_touch_frac": 0.0},
+      {"metric": "clip", "roi": [1392, 644, 24, 28], "roi_at": [2560, 1440], "bg": "238,153,153", "max_edge_touch_frac": 0.0}
     ]
   },
   "notes": "Two sprites animate, so every shot is gated structurally. The first gate of a shot takes the screen box of the six sprites and the marker voxel, which must stay clear of its own border and too full for any one of them to be missing. The second takes the overlap of the blend pair with its blended color as bg, so a border pixel of any other color fails: red without the half-alpha sprite, gray without the red one, white when the draw replaces instead of blending. default_view is the plain-launch pose."

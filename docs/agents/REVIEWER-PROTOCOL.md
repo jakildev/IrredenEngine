@@ -264,7 +264,19 @@ label-swap commands"), which posts a plain comment review. An interactive
 human runs `gh pr review <N> --comment --body-file .review-body.md`
 (`--repo <game-repo>` for game PRs). Never `--approve` / `--request-changes`:
 all fleet agents share one GitHub account and GitHub rejects formal reviews on
-your own PRs. Always a clear verdict line.
+your own PRs.
+
+**Every `--submit` body**, a diff-only or re-review confirmation included,
+needs these, or it exits 2:
+
+- one `**Verdict:** approve` or `**Verdict:** needs-fix` line that reads as
+  the edge. `needs-fix` is always `verdict-needs-fix`. For `approve`, the
+  first match decides: a line starting `Opus recheck required:` is
+  `verdict-needs-opus-recheck`, with or without nits; a non-empty `### Nits`
+  is `verdict-approve-nits`; otherwise `verdict-approve`;
+- this dispatch's `fleet-review` marker (§ "Verdict label-swap commands");
+- a `🤖 Reviewed by <model> (review-pr skill)` footer. A runtime signature
+  ([`CODEX.md`](CODEX.md)) goes above it.
 
 **Review class.** A first pass runs at the class the dispatcher assigned,
 visible to the session as `FLEET_ROLE_MODEL` (`sonnet`, `opus`, `fable`).

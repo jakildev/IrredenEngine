@@ -31,6 +31,7 @@ DISCOVERY_RE = re.compile(
 ANNOTATION_RE = re.compile(
     r"^::error title=%s::(.*)$" % re.escape(fleet_gate_reader.SUITES_ANNOTATION_TITLE), re.M)
 FAILING_SUITE = "import sys\nsys.exit('boom')\n"
+SKIPPED_SUITE = "import sys\nprint('SKIP: no subject', file=sys.stderr)\nsys.exit(3)\n"
 
 
 def run_commands(workflow):
@@ -101,6 +102,25 @@ def published_suites(runner_text):
     return None if split is None else {token.partition("@")[0] for token in split[0]}
 
 
+def passed_suites(runner_text, skipping, tallies=1):
+    """The suites fleet_gate_reader reads as passed from the job log of a green
+    run of a runner with one passing suite and the `skipping` ones."""
+    with tempfile.TemporaryDirectory() as tmp:
+        runner = Path(tmp) / "run_all.sh"
+        runner.write_text(runner_text, encoding="utf-8")
+        (Path(tmp) / "test_fine.py").write_text("", encoding="utf-8")
+        for name in skipping:
+            (Path(tmp) / name).write_text(SKIPPED_SUITE, encoding="utf-8")
+        ran = subprocess.run([shutil.which("bash") or "bash", str(runner)],
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
+    if ran.returncode != 0:
+        raise AssertionError(f"exit {ran.returncode}: {ran.stdout}{ran.stderr}")
+    log = "".join(f"2026-12-27T10:27:20.2780668Z {line}\n" for line in ran.stdout.splitlines())
+    with mock.patch.object(fleet_gate_reader, "gh_api", lambda _path: {"jobs": [{"id": 1}]}), \
+            mock.patch.object(fleet_gate_reader, "gh_api_text", lambda _path: log * tallies):
+        return fleet_gate_reader.GateReader("o/r").passed_suites(1)
+
+
 class SuiteAnnotationProducers(unittest.TestCase):
     def setUp(self):
         self.workflows = {path.name: path.read_text(encoding="utf-8")
@@ -123,6 +143,16 @@ class SuiteAnnotationProducers(unittest.TestCase):
                 mute = re.sub(r'^\s*echo "::error title=.*\n', "", text, flags=re.M)
                 self.assertNotEqual(mute, text)
                 self.assertIsNone(published_suites(mute))
+
+    def test_the_fleet_runner_says_which_suites_a_green_run_passed(self):
+        text = (REPO / "scripts/fleet/tests/run_all.sh").read_text(encoding="utf-8")
+        names = {"test_absent.py", "test_other.py"}
+        self.assertEqual(passed_suites(text, names), {"test_fine.py"})
+        self.assertEqual(passed_suites(text, ()), {"test_fine.py"})
+        self.assertEqual(passed_suites(text, names, tallies=2), set())
+        mute = text.replace("printf 'PASS  %s%s\\n'", "printf 'FINE  %s%s\\n'")
+        self.assertNotEqual(mute, text)
+        self.assertEqual(passed_suites(mute, names), set())
 
     def test_no_workflow_bypasses_a_runner(self):
         self.assertEqual(bypasses(self.workflows), [])

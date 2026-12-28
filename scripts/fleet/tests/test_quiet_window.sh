@@ -445,7 +445,7 @@ OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
 assert_contains "$OUT" '"state": "off"' "a killed requester is reaped to off"
 
 RECORD=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$BASHPID" --owner linger-edge --linger .5 --maximum 10 --drain 1 \
+    --pid "$TEST_PID" --owner linger-edge --linger .5 --maximum 10 --drain 1 \
     --settle-cpu .25 --settle-sample .05)
 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" barrier "$RECORD"
 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" finish "$RECORD" 0

@@ -359,6 +359,15 @@ ir_quiet_settle_quiet() {
     _ir_config quiet settle_quiet_seconds IR_QUIET_SETTLE_QUIET
 }
 
+# Whether a hold stops each lease's registered runtime: the raw `[quiet]
+# hold_runtimes` value, `on` when no layer sets it. Only `on` and `off` are
+# valid; the benchmark path refuses anything else.
+ir_quiet_hold_runtimes() {
+    local v
+    v="$(_ir_config quiet hold_runtimes IR_QUIET_HOLD_RUNTIMES)"
+    echo "${v:-on}"
+}
+
 # The configured guard for an unflagged `ir-acquire benchmark`: the raw
 # `[quiet] guard` value, `off` when no layer sets it. Only `on` and `off` are
 # valid; the benchmark path refuses anything else.
@@ -387,6 +396,10 @@ ir_quiet_lease_create() {
 
 ir_quiet_lease_drop() {
     python3 "$IR_QUIET_HELPER" lease-drop "$1"
+}
+
+ir_quiet_lease_runtime() {
+    python3 "$IR_QUIET_HELPER" lease-runtime "$1" --pid "$2"
 }
 
 # The parker reads its own runtime's process table on Windows, so it is told

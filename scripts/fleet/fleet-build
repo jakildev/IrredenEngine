@@ -41,15 +41,25 @@ IR_BUILD="$SCRIPT_DIR/../../engine/tools/bin/ir-build"
 args=("$@")
 new_args=()
 detach=0
-passthrough=0
+target_seen=0
 i=0
 while (( i < ${#args[@]} )); do
     arg="${args[i]}"
-    if [[ "$arg" == "--" ]]; then
-        passthrough=1
-        new_args+=("$arg")
-        i=$(( i + 1 ))
-    elif [[ "$arg" == "--detach" ]] && (( ! passthrough )); then
+    case "$arg" in
+        --)
+            new_args+=("${args[@]:i}")
+            break
+            ;;
+        --target|-t|--target=*|-t=*)
+            if (( target_seen )); then
+                echo "fleet-build: use a single target selector." >&2
+                echo "Usage: fleet-build [--detach] --target <target> [<target> ...] [-- <native options>]" >&2
+                exit 2
+            fi
+            target_seen=1
+            ;;
+    esac
+    if [[ "$arg" == "--detach" ]]; then
         detach=1
         i=$(( i + 1 ))
     elif [[ ("$arg" == "--target" || "$arg" == "-t") && "${args[i+1]:-}" == "format" ]]; then

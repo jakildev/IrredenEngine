@@ -70,12 +70,13 @@ exit 0
 TMUXEOF
 printf '#!/usr/bin/env bash\nexit 1\n' > "$BIN/pgrep"
 printf '#!/usr/bin/env bash\nexit 99\n' > "$BIN/fleet-claim"
-cat > "$BIN/gh" <<'WAITGH'
+# Only the merger's live reads of its target are answered: no wait, open, no labels.
+cat > "$BIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
 [[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] && { echo '[]'; exit 0; }
-exit 99
-WAITGH
-chmod +x "$BIN/gh"
+[[ "$*" == "pr view 77 --repo jakildev/IrredenEngine --json state,labels" ]] || exit 99
+echo '{"state":"OPEN","labels":[]}'
+GHEOF
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/codex"
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"

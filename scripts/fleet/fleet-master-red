@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""Name the merge that broke master on each open fleet:master-red incident.
+
+    fleet-master-red --auto [--repo engine|game|owner/name]
+
+Tier-0: no LLM, idempotent. The dispatcher runs it after fleet-automerge in
+the merger tick's background chain. For each open incident it reads master's
+first-parent merges between the last green and the first red reading, isolates
+the culprit where two readings allow it, and keeps one comment up to date.
+For a persistent failure it proposes a tested revert and follows up on the PR.
+Contract: docs/design/master-red-recovery.md.
+
+Source of truth: scripts/fleet/fleet-master-red in the engine repo.
+Installed to ~/bin/fleet-master-red by scripts/fleet/install.sh.
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import fleet_gate_reader  # noqa: E402
+import fleet_master_ci as master_ci  # noqa: E402
+import fleet_master_reading as master_reading  # noqa: E402
+import fleet_merge_class as mc  # noqa: E402
+import fleet_trial_merge  # noqa: E402
+from fleet_merge_class import SUITE_WORKFLOW  # noqa: E402
+from fleet_runtime import REPO_SLUGS  # noqa: E402
+
+REPO = master_ci.ENGINE_REPO
+PROG = "fleet-master-red"
+GIT_TIMEOUT = 60
+# How far behind the first red the last green is looked for.
+WALK_LIMIT = 40
+SEARCH_SECONDS = 300
+# After this many searches in a row with no usable reading, one per hour.
+SEARCH_ATTEMPTS = 3
+SEARCH_RETRY_SECONDS = 3600
+# Where a hosted run reads a merge. A host's readings are filed under its writer id.
+HOSTED = "hosted"
+SUBJECT_PR_RE = re.compile(r"\s*\(#(\d+)\)$")
+
+
+class Paths:
+    def __init__(self):
+        self.fleet = Path(os.environ.get("HOME") or Path.home()) / ".fleet"
+        self.engine_root = Path(
+            os.environ.get("FLEET_ENGINE_ROOT") or self.fleet.parent / "src" / "IrredenEngine"
+        )
+        self.state = Path(os.environ.get("FLEET_STATE_DIR") or self.fleet / "state")
+        self.alerts = Path(os.environ.get("FLEET_ALERTS_DIR") or self.fleet / "alerts")
+        self.pending = self.state / "master-red-reverts"
+        # A search and the merge lane must never reset one another's checkout.
+        self.clone = self.fleet / "master-red" / "clone"
+
+
+class Unread(RuntimeError):
+    """A git or suite reading that could not be taken."""
+
+
+def log(message):
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"[{stamp} {PROG}] {message}", file=sys.stderr, flush=True)
+
+
+def _git(root, *args, env=None):
+    try:
+        done = subprocess.run(["git", "-C", str(root), *args], env=env, capture_output=True,
+                              text=True, errors="replace", timeout=GIT_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unread(f"git {args[0]}: {type(exc).__name__}: {exc}") from exc
+    if done.returncode:
+        raise Unread(f"git {args[0]}: exit {done.returncode}: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def first_parent_merges(root, commit):
+    """Up to WALK_LIMIT merges ending at `commit`, newest first."""
+    _git(root, "fetch", "--quiet", "origin", "master")
+    out = _git(root, "rev-list", "--first-parent", f"--max-count={WALK_LIMIT}",
+               "--no-commit-header", "--format=%H%x09%s", commit)
+    merges = []
+    for line in out.splitlines():
+        sha, _, subject = line.partition("\t")
+        number = SUBJECT_PR_RE.search(subject)
+        merges.append({
+            "sha": sha,
+            "pr": int(number.group(1)) if number else None,
+            "title": SUBJECT_PR_RE.sub("", subject),
+        })
+    return merges
+
+
+def _red(failed, suites, source):
+    """A red reading, or None when it does not show this incident's failure."""
+    failed = master_ci.suite_names(failed)
+    if suites and not failed & suites:
+        return None
+    named = ", ".join(f"`{name}`" for name in sorted(failed & suites))
+    return {"verdict": "red", "failed": failed & suites,
+            "source": f"{source}{': ' if named else ''}{named}"}
+
+
+def recorded_readings(sha, workflow, suites, evidence, gate, fleet_root, writer):
+    """The green and red readings already taken of one merge, by where they were
+    taken: HOSTED, or the writer id of a host (`writer` is this one). A green one
+    says that every one of `suites` passed."""
+    found = {}
+
+    def add(place, reading):
+        if reading:
+            found.setdefault(place, reading)
+
+    for row in evidence:
+        if sha.startswith(row["commit"]):
+            hosted = row["source"] == "run"
+            add(HOSTED if hosted else row["writer"], _red(
+                row["own_suites"], suites,
+                f"hosted run {row['id']}" if hosted else "fleet-host reading"))
+    if workflow == SUITE_WORKFLOW:
+        record = master_reading.read_commit_record(fleet_root, master_ci.ENGINE_REPO, sha) or {}
+        if record.get("verdict") == "red":
+            add(writer, _red(record.get("failed_suites"), suites, "fleet-host reading"))
+        elif (record.get("verdict") == "green" and suites
+              and suites <= master_ci.suite_names(record.get("passed_suites"))):
+            add(writer, {"verdict": "green", "passed": suites, "source": "fleet-host reading"})
+    if HOSTED in found:
+        return found
+    run = gate.master_run_at(workflow, sha)
+    grade = gate.run_grade(run)
+    if grade == "green":
+        if workflow != SUITE_WORKFLOW or not suites or suites <= gate.passed_suites(run["id"]):
+            add(HOSTED, {"verdict": "green", "passed": suites, "source": f"hosted run {run['id']}"})
+    elif grade == "red":
+        failed = {name for name, _identity in gate.failed_suites(run["id"]) or ()} if suites else ()
+        add(HOSTED, _red(failed, suites, f"hosted run {run['id']}"))
+    return found
+
+
+def candidate_range(history, read):
+    """`(base, candidates oldest first, readings by sha)`: the merges after the
+    newest green reading, up to the first red one. `history` is newest first
+    and starts at a merge known red. No green in it leaves `base` None. A merge
+    that is red in one place and green in another counts as red."""
+    candidates, readings = [], {}
+    for merge in history:
+        found = read(merge["sha"])
+        if found:
+            readings[merge["sha"]] = found
+            if all(reading["verdict"] == "green" for reading in found.values()):
+                return merge, candidates, readings
+            candidates = []
+        candidates.insert(0, merge)
+    return None, candidates, readings
+
+
+def name_culprit(base, candidates, readings):
+    """The first merge that reads red and whose first parent passed every suite
+    that fails on it, in the same place. A red reading alone names a red merge,
+    not the one that made master red, and a suite can fail in one place only."""
+    for merge, red, before in first_reds(base, candidates, readings):
+        if red["failed"] <= before["passed"]:
+            return merge, (red["source"], before["source"])
+    return None, None
+
+
+def first_reds(base, candidates, readings):
+    """`(merge, its reading, its first parent's)` for each merge that reads red
+    in a place where its parent was read and is not red."""
+    for parent, merge in zip([base, *candidates], candidates):
+        parents = readings.get(parent["sha"], {}) if parent else {}
+        for place, red in readings.get(merge["sha"], {}).items():
+            before = parents.get(place)
+            if before and red["verdict"] == "red" and before["verdict"] != "red":
+                yield merge, red, before
+
+
+def search_suites(base, candidates, read):
+    """Bisect for the first candidate `read` finds red, then read its first
+    parent, so both readings of the pair come from this host."""
+    chain = [base, *candidates]
+    low, high = 1, len(chain) - 1
+    while low < high:
+        middle = (low + high) // 2
+        if read(chain[middle]["sha"])["verdict"] == "red":
+            high = middle
+        else:
+            low = middle + 1
+    read(chain[low]["sha"])
+    read(chain[low - 1]["sha"])
+
+
+def read_suites_on_host(paths, commit, suites, seconds):
+    try:
+        return fleet_trial_merge.read_suites(
+            master_ci.ENGINE_REPO, commit, suites,
+            master_reading.origin_url(paths.engine_root), paths.fleet,
+            deadline_seconds=seconds,
+            reference_repo=master_reading.reference_repository(paths.engine_root),
+            clone=paths.clone,
+        )
+    except (fleet_trial_merge.TrialMergeError, master_reading.MasterReadingError,
+            OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise Unread(str(exc)) from exc
+
+
+def search_due(paths, commit, now):
+    """False while a search of this range that keeps coming back unread waits
+    for its next hourly try."""
+    count, last = master_reading.unread_streak(
+        paths.state, master_ci.ENGINE_REPO, commit, channel=PROG)
+    return count < SEARCH_ATTEMPTS or now - last >= SEARCH_RETRY_SECONDS
+
+
+def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock, writer):
+    """`(culprit, evidence, reason)` from the failed suites on candidate trees,
+    all read on this host."""
+    last = candidates[-1]["sha"]
+    unread = "the failed suites have no usable reading on the candidates."
+    if not search_due(paths, last, now):
+        return None, None, unread
+    readings = {}
+    deadline = clock() + SEARCH_SECONDS
+
+    def read(sha):
+        if sha not in readings:
+            left = deadline - clock()
+            if left <= 0:
+                raise Unread("the search deadline expired")
+            found = read_suites(sha, suites, left)
+            failed = [name for name in suites if found[name] == fleet_trial_merge.FAIL]
+            skipped = [name for name in suites if found[name] == fleet_trial_merge.SKIP]
+            if skipped and not failed:
+                raise Unread(f"{', '.join(skipped)} skipped on {sha[:9]}")
+            passed = {name for name in suites if found[name] == fleet_trial_merge.PASS}
+            named = ": " + ", ".join(f"`{name}`" for name in failed) if failed else ""
+            readings[sha] = {writer: {
+                "verdict": "red" if failed else "green" if len(passed) == len(suites) else "absent",
+                "failed": set(failed), "passed": passed,
+                "source": f"fleet-host suite run{named}"}}
+        return readings[sha][writer]
+
+    try:
+        search_suites(base, candidates, read)
+        missed = False
+    except Unread as exc:
+        missed = True
+        log(f"suite search unread: {exc}")
+    master_reading.update_unread_streak(
+        paths.state, paths.alerts, master_ci.ENGINE_REPO, last, missed,
+        logger=log, channel=PROG)
+    if missed:
+        return None, None, unread
+    culprit, evidence = name_culprit(base, candidates, readings)
+    reason = "the failed suites do not go from green to red between two candidates on this host."
+    for merge, red, before in first_reds(base, candidates, readings):
+        new = ", ".join(f"`{name}`" for name in sorted(red["failed"] - before["passed"]))
+        reason = (f"the suites first fail on {master_ci.merge_label(merge)}, but its first "
+                  f"parent does not have {new}, so no reading shows a pass there.")
+    return culprit, evidence, reason
+
+
+def update_incident(paths, row, gate, read_suites, now, clock):
+    """Bring one incident's section up to date. Returns True on a write."""
+    number, workflow = int(row["issue"]["number"]), row["workflow"]
+    comments, events = master_ci.read_incident(row["issue"])
+    writer = master_ci.writer_id(paths.state)
+    existing = master_ci.standing_culprit_post(comments, writer)
+    if existing and existing["culprit"] and existing["writer"] != writer:
+        return False
+    evidence = [event for event in events if event["conclusion"] == "red" and event["commit"]
+                and not event["repeat"]]
+    if not evidence:
+        raise Unread("the incident names no red commit")
+    first = evidence[0]
+    suites = sorted(master_ci.suite_names(first["failed_suites"]))
+    base, candidates, readings = candidate_range(
+        first_parent_merges(paths.engine_root, first["commit"]),
+        lambda sha: recorded_readings(
+            sha, workflow, set(suites), evidence, gate, paths.fleet, writer),
+    )
+    culprit, named_by = name_culprit(base, candidates, readings)
+    if culprit is None:
+        if base is None:
+            reason = f"none of the last {WALK_LIMIT} merges before the red has a green reading."
+        elif workflow != SUITE_WORKFLOW:
+            reason = f"`{workflow}` has no suites to read on the candidates."
+        elif not suites:
+            reason = "the red reading names no failed suite."
+        else:
+            culprit, named_by, reason = isolate_by_suites(
+                paths, base, candidates, suites, read_suites, now, clock, writer)
+        # This host may have named it from readings it no longer has.
+        if (culprit is None and existing
+                and existing["culprit"] in {merge["sha"] for merge in candidates}):
+            return False
+    else:
+        reason = None
+    body = master_ci.culprit_section({
+        "base": base, "candidates": candidates, "culprit": culprit,
+        "evidence": named_by, "reason": reason,
+    })
+    if not master_ci.put_culprit_section(number, body, paths.engine_root, writer):
+        return False
+    log(f"#{number}: " + (f"culprit {culprit['sha'][:9]}" if culprit
+                          else f"{len(candidates)} candidate(s), not isolated"))
+    return True
+
+
+def incident_suites(events):
+    return sorted({
+        suite for event in events if event["conclusion"] == "red"
+        for suite in master_ci.suite_names(event["failed_suites"])
+        if not master_ci._answered(events, event["commit"], [suite])
+    })
+
+
+def lane_merge(paths, culprit):
+    """True for this host's live merge, None for another host's, False otherwise."""
+    try:
+        ledger = mc.read_ledger(paths.fleet / "logs/automerge-audit.log", strict=True)
+    except ValueError as exc:
+        raise Unread("the lane ledger is incomplete") from exc
+    events = [row for row in ledger
+              if row.get("repo") == REPO and row.get("pr") == culprit["pr"]
+              and row["event"] in ("merge", "rollback")]
+    if not events:
+        labels = master_ci._json(["api", f"repos/{REPO}/issues/{culprit['pr']}"])["labels"]
+        if any(label["name"] == "fleet:auto-merged" for label in labels):
+            return None
+    return (any(row["event"] == "merge" and row.get("merge_sha") == culprit["sha"]
+                for row in events)
+            and not any(row["event"] == "rollback" for row in events))
+
+
+def closing_issues(pr):
+    row = master_ci._json(["pr", "view", str(pr), "--repo", REPO,
+                           "--json", "closingIssuesReferences"])
+    return mc.closing_numbers(row, REPO)
+
+
+def pending_fix(number, pr):
+    for row in master_ci._rest_list(f"repos/{REPO}/pulls?state=open&per_page=100"):
+        if (row["title"].startswith(mc.REVERT_TITLE_PREFIX)
+                and mc.reverts(row.get("body") or "", REPO, pr)):
+            return f"a revert of #{pr} is already open."
+        if (any(label["name"] == mc.REQUIRED_LABEL for label in row["labels"])
+                and number in closing_issues(row["number"])):
+            return f"an approved fix for #{number} is open."
+    return None
+
+
+def trial_reading(source, records, commit, suites):
+    try:
+        return fleet_trial_merge.read_suites(
+            REPO, commit, suites, str(source), records, clone=source.parent / "trial",
+            deadline_seconds=SEARCH_SECONDS)
+    except (fleet_trial_merge.TrialMergeError, master_reading.MasterReadingError,
+            ValueError, subprocess.SubprocessError) as exc:
+        raise Unread(str(exc)) from exc
+
+
+def check_readings(suites, before, after):
+    for where, reading in (("master's tip", before), ("the reverted tree", after)):
+        skipped = [name for name in suites if reading[name] == fleet_trial_merge.SKIP]
+        if skipped:
+            return f"{', '.join(skipped)} skipped on {where}."
+    if fleet_trial_merge.FAIL not in before.values():
+        return ("the failed suites pass on master's tip on this host, "
+                "so a revert cannot be shown to fix them.")
+    remaining = [name for name in suites if after[name] not in
+                 (fleet_trial_merge.PASS, fleet_trial_merge.ABSENT)]
+    if remaining:
+        return f"{', '.join(remaining)} still fail on the reverted tree."
+    return None
+
+
+def current_tip(root):
+    _git(root, "fetch", "--quiet", "--no-write-fetch-head", "origin",
+         "refs/heads/master:refs/remotes/origin/master")
+    return _git(root, "rev-parse", "refs/remotes/origin/master").strip()
+
+
+def try_revert(paths, number, culprit, suites, evidence, scratch):
+    root = paths.engine_root
+    pr, sha = culprit["pr"], culprit["sha"]
+    tip = current_tip(root)
+    source = scratch / "source"
+    _git(root, "clone", "--quiet", "--shared", "--no-checkout", str(root), str(source))
+    _git(source, "checkout", "--detach", tip)
+    _git(source, "merge-base", "--is-ancestor", sha, tip)
+    subject = _git(source, "show", "-s", "--format=%s", sha).strip()
+    title = f'{mc.REVERT_TITLE_PREFIX}{subject}"'
+    master_ci._public_text(title, root)
+    try:
+        _git(source, "revert", "--no-commit", sha)
+    except Unread:
+        if _git(source, "ls-files", "--unmerged"):
+            return f"reverting #{pr} conflicts with master's tip."
+        raise
+    if not _git(source, "diff", "--cached", "--name-only"):
+        return "the revert makes no change to master's tip."
+    date = _git(source, "show", "-s", "--format=%cI", tip).strip()
+    _git(source, "commit", "-m", title,
+         env={**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date})
+    head = _git(source, "rev-parse", "HEAD").strip()
+    # Resume only this incident's paired trial, never an unrelated tip reading.
+    records = paths.pending / "trials" / str(number) / head
+    before = trial_reading(source, records, tip, suites)
+    after = trial_reading(source, records, head, suites)
+    reason = check_readings(suites, before, after)
+    if reason:
+        return reason
+    readings = "\n".join([*evidence, "", f"Master `{tip}` → revert `{head}`", "",
+                          *(f"- `{name}` {before[name]} → {after[name]}" for name in suites)])
+    body = f"Reverts {REPO}#{pr}\nCloses #{number}\n\n{readings}\n"
+    master_ci._public_text(body, root)
+    # A fix can land, new evidence arrive or the owner disable proposals
+    # while the suites run. None of those changes is covered by this trial.
+    issue = master_ci._json(["api", f"repos/{REPO}/issues/{number}"])
+    comments, events = master_ci.read_incident(issue)
+    post = master_ci.standing_culprit_post(comments, master_ci.writer_id(paths.state))
+    if (issue["state"] != "open" or not post or post["culprit"] != sha
+            or incident_suites(events) != suites or not lane_merge(paths, culprit)
+            or not due(paths, issue, now_seconds()) or current_tip(root) != tip):
+        return None
+    reason = pending_fix(number, pr)
+    if reason:
+        return reason
+    branch = f"fleet/revert-{pr}-{number}-{head[:12]}"
+    url = _git(root, "remote", "get-url", "origin").strip()
+    _git(source, "push", url, f"HEAD:refs/heads/{branch}")
+    # Record the intent before the request. A lost create response must
+    # still leave the eventual merge or closure discoverable.
+    master_reading._write_atomic(paths.pending / f"{number}-{pr}-{head}.json", {
+        "branch": branch, "incident": number, "pr": pr, "readings": readings})
+    master_ci._send_body(["pr", "create", "--repo", REPO, "--base", "master",
+                          "--head", branch, "--title", title], body, root)
+    return None
+
+
+def now_seconds():
+    return float(os.environ.get("FLEET_MASTER_RED_NOW") or time.time())
+
+
+def due(paths, issue, now):
+    minutes = mc.read_enablement(paths.fleet / "fleet-up.conf").revert_minutes
+    if not minutes:
+        return False
+    opened = dt.datetime.fromisoformat(issue["created_at"].replace("Z", "+00:00")).timestamp()
+    return now > opened + minutes * 60
+
+
+def propose(paths, row, now):
+    issue = row["issue"]
+    if not due(paths, issue, now):
+        return
+    number = issue["number"]
+    comments, events = master_ci.read_incident(issue)
+    post = master_ci.standing_culprit_post(comments, master_ci.writer_id(paths.state))
+    suites = incident_suites(events)
+    sha = post and post["culprit"]
+    evidence = master_ci.culprit_readings(post)
+    if not evidence:
+        reason = "no single culprit has a red reading and a green first parent."
+    elif row["workflow"] != SUITE_WORKFLOW or not suites:
+        reason = "there are no failed suites to verify on this host."
+    else:
+        subject = _git(paths.engine_root, "show", "-s", "--format=%s", sha).strip()
+        match = SUBJECT_PR_RE.search(subject)
+        culprit = {"sha": sha, "pr": int(match[1]) if match else None}
+        if (paths.pending / f"{number}-{culprit['pr']}.closed").exists():
+            return
+        local = lane_merge(paths, culprit) if match else False
+        if local is None:
+            return
+        if not local:
+            reason = "the lane ledger lacks this merge or already records its rollback."
+        else:
+            reason = pending_fix(number, culprit["pr"])
+            if not reason:
+                with tempfile.TemporaryDirectory() as temp:
+                    reason = try_revert(paths, number, culprit, suites, evidence, Path(temp))
+    if reason:
+        body = f"No automatic revert proposed because {reason}"
+        if not any(comment["body"].strip() == body and master_ci.fleet_trust.from_fleet(comment)
+                   for comment in comments):
+            master_ci.post_public_comment(number, body, paths.engine_root)
+
+
+def restore_issues(paths, record, revert):
+    marker = f"<!-- fleet-master-red restored-by={revert} -->"
+    for number in sorted(closing_issues(record["pr"])):
+        if any(marker in row["body"] and master_ci.fleet_trust.from_fleet(row)
+               for row in master_ci._comments(number)):
+            continue
+        issue = master_ci._json(["api", f"repos/{REPO}/issues/{number}"])
+        labels = [label["name"] for label in issue["labels"]
+                  if label["name"] == "fleet:in-progress"
+                  or label["name"].startswith("fleet:claim-")]
+        if issue["state"] == "closed" and labels:
+            master_ci._run(["issue", "edit", str(number), "--repo", REPO,
+                            "--remove-label", ",".join(labels)])
+        if issue["state"] == "closed":
+            master_ci._run(["issue", "reopen", str(number), "--repo", REPO])
+        master_ci.post_public_comment(
+            number, f"{marker}\n#{revert} reverted #{record['pr']}.\n\n{record['readings']}",
+            paths.engine_root)
+
+
+def settle_proposals(paths):
+    for path in paths.pending.glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            branch, incident = record["branch"], record["incident"]
+            pr = record["pr"]
+            if (not isinstance(incident, int) or not isinstance(pr, int)
+                    or not mc.REVERT_BRANCH.fullmatch(branch)
+                    or not isinstance(record["readings"], str)):
+                raise ValueError("invalid proposal fields")
+        except (ValueError, KeyError, TypeError) as exc:
+            log(f"invalid revert record {path}: {exc}")
+            path.replace(path.with_suffix(".invalid"))
+            continue
+        rows = master_ci._rest_list(
+            f"repos/{REPO}/pulls?state=all&base=master&head={REPO.split('/')[0]}:{branch}&per_page=100")
+        for row in rows:
+            if not mc.reverts(row.get("body") or "", REPO, record["pr"]):
+                continue
+            if row["merged_at"]:
+                restore_issues(paths, record, row["number"])
+            elif row["state"] == "open":
+                issue = master_ci._json(["api", f"repos/{REPO}/issues/{incident}"])
+                if issue["state"] == "open":
+                    break
+                comment = f"Closing this revert because incident #{incident} has closed."
+                master_ci._public_text(comment, paths.engine_root)
+                master_ci._run(["pr", "close", str(row["number"]), "--repo", REPO,
+                                "--comment", comment])
+            path.replace(paths.pending / f"{incident}-{pr}.closed")
+            break
+
+
+def _update_all(paths, read_suites, now, clock):
+    try:
+        incidents = master_ci.open_incidents()
+    except master_ci.MasterCiError as exc:
+        log(f"incident list unreadable: {exc}")
+        return 1
+    if not any(row["workflow"] == SUITE_WORKFLOW for row in incidents):
+        master_reading.update_unread_streak(
+            paths.state, paths.alerts, master_ci.ENGINE_REPO, "", False, channel=PROG)
+    gate = fleet_gate_reader.GateReader(master_ci.ENGINE_REPO)
+    failed = 0
+    try:
+        settle_proposals(paths)
+        settled = True
+    except (OSError, master_ci.MasterCiError) as exc:
+        failed = 1
+        settled = False
+        log(f"revert follow-up unread: {exc}")
+    for row in incidents:
+        try:
+            gate.load_branch()
+            update_incident(paths, row, gate, read_suites, now, clock)
+            if settled:
+                propose(paths, row, now)
+        except (Unread, OSError, master_ci.MasterCiError,
+                fleet_gate_reader.Unreadable) as exc:
+            failed = 1
+            log(f"#{row['issue'].get('number')}: not updated: {exc}")
+    return failed
+
+
+def run_auto(paths, read_suites=None, now=None, clock=time.monotonic):
+    now = now_seconds() if now is None else now
+    if read_suites is None:
+        def read_suites(commit, suites, seconds):
+            return read_suites_on_host(paths, commit, suites, seconds)
+    try:
+        with master_ci.tool_lock(PROG, paths.state):
+            return _update_all(paths, read_suites, now, clock)
+    except master_ci.LockHeld:
+        log("another run holds the search clone; standing down")
+        return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog=PROG, description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--auto", action="store_true", required=True,
+                        help="update culprit sections, propose tested reverts and follow them up")
+    parser.add_argument("--repo", default="engine", help="engine | game | owner/name")
+    args = parser.parse_args(argv)
+    slug = args.repo if "/" in args.repo else REPO_SLUGS.get(args.repo)
+    if not slug:
+        parser.error(f"--repo must be engine, game or owner/name (got {args.repo!r})")
+    if slug != master_ci.ENGINE_REPO:
+        log(f"{slug} has no master-CI incidents; nothing to do")
+        return 0
+    return run_auto(Paths())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

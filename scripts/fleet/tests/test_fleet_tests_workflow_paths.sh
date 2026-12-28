@@ -216,7 +216,11 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/perf/sun_depth_slab_capture.py'
     'scripts/perf/sun_depth_slab_timing.py'
     'scripts/presentation-verify.py'
+    'scripts/gui-verify.py'
+    'scripts/light-verify.py'
+    'scripts/pipeline-verify.py'
     'scripts/render-verify.py'
+    'scripts/verify_common.py'
     'test/catalog/fixtures/root/docs/design/x.md'
 )
 

@@ -147,7 +147,8 @@ class DemoPresentationLintTest(unittest.TestCase):
                 self.assertNotIn(f"{rule}=", met.stdout)
             cases = {
                 "R3": (main, "Presentation::registerCommands();", ""),
-                "R5": (main, "HoverHelp::set();", ""),
+                "R5": (main, main.read_text(),
+                       self.without_help_or_settings(main.read_text())),
                 "R6": (main, 'Settings::registerBool(a, b, c, "described, clearly");',
                        "Settings::registerBool(a, b, c);"),
                 "R7": (config, 'gui_font_size = 12',
@@ -172,19 +173,57 @@ class DemoPresentationLintTest(unittest.TestCase):
             source = source.replace("Presentation::registerCommands();",
                                     "// Presentation::registerCommands();")
             source = source.replace("HoverHelp::set();", "// HoverHelp::set();")
+            source = source.replace("Settings::register", "0; // Settings::register")
+            source = source.replace("IRSettings.register", "0; // IRSettings.register")
             main.write_text(source)
             self.initialize_baseline(root)
             listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
             self.assertIn("R3=", listed.stdout)
             self.assertIn("R5=", listed.stdout)
 
+    def test_r5_is_met_by_a_described_settings_row_alone(self) -> None:
+        for name, call in (
+            ("main.cpp", 'Settings::registerBool(a, b, c, "described, clearly");'),
+            ("helper.lua", 'IRSettings.registerFloat(a, b, c, d, e, "described, clearly")'),
+        ):
+            with self.subTest(source=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                manifest = self.fixture(root)
+                main = manifest.parent / "main.cpp"
+                main.write_text(self.without_help_or_settings(main.read_text()))
+                with (manifest.parent / name).open("a") as source:
+                    source.write(call + "\n")
+                subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+                self.initialize_baseline(root)
+                listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+                self.assertEqual(listed.returncode, 0, listed.stderr)
+                self.assertNotIn("R5=", listed.stdout)
+
+    def test_r5_is_unmet_without_help_or_a_described_row(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root)
+            main = manifest.parent / "main.cpp"
+            main.write_text(self.without_help_or_settings(main.read_text())
+                            + "Settings::registerBool(a, b, c);\n")
+            self.initialize_baseline(root)
+            listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+            self.assertIn("R5=1", listed.stdout)
+
+    @staticmethod
+    def without_help_or_settings(source: str) -> str:
+        return "".join(
+            line for line in source.splitlines(keepends=True)
+            if "HoverHelp::" not in line and "Settings" not in line
+        )
+
     def test_lua_masking_is_stable_across_source_order(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest = self.fixture(root)
             main = manifest.parent / "main.cpp"
-            main.write_text(main.read_text().replace("Presentation::registerCommands();\n", "")
-                            .replace("HoverHelp::set();\n", ""))
+            main.write_text(self.without_help_or_settings(main.read_text())
+                            .replace("Presentation::registerCommands();\n", ""))
             helper = manifest.parent / "helper.lua"
             helper.write_text(
                 "-- don't move the camera here\n"
@@ -205,12 +244,13 @@ class DemoPresentationLintTest(unittest.TestCase):
             root = Path(temporary)
             manifest = self.fixture(root)
             main = manifest.parent / "main.cpp"
-            main.write_text(main.read_text().replace("HoverHelp::set();\n", "")
+            main.write_text(self.without_help_or_settings(main.read_text())
                             .replace("SCREEN_TEXT;\n", ""))
             helper = manifest.parent / "helper.lua"
             helper.write_text(
                 "-- IRGui.setHelp(entity, 'commented')\n"
                 "-- IRSettings.registerBool(a, b, c)\n"
+                "-- IRSettings.registerBool(a, b, c, 'commented')\n"
                 "-- SCREEN_TEXT\n"
                 "--[[ IRGui.setHelp(entity, 'long comment') ]]\n"
                 "local text = [=[ IRGui.setHelp(entity, 'long string') SCREEN_TEXT ]=]\n"

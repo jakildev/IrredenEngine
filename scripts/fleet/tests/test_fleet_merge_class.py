@@ -5,7 +5,6 @@ the touched-path summary, and the historical 100-PR profile fixture."""
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -19,10 +18,10 @@ if not (ROOT / "fleet_merge_class.py").is_file():
     sys.exit(3)
 sys.path.insert(0, str(ROOT))
 import fleet_gate_reader  # noqa: E402
+import fleet_launch_admission as admission  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "merge_class_profile.json"
-SCOUT = ROOT / "fleet-state-scout"
 
 # The eight-row profile of the fixture's 100 PRs: the 100 most recently
 # CREATED engine PRs that had merged by 2026-10-13T18:17Z (gh pr list's
@@ -623,22 +622,6 @@ class RereviewState(unittest.TestCase):
                 self.assertIsNone(mc.rereview_state(name, "queued", None))
 
 
-def scout_frozenset(name):
-    text = SCOUT.read_text(encoding="utf-8")
-    m = re.search(rf"^{name} = frozenset\(\{{(.*?)\}}\)", text, re.S | re.M)
-    if not m:
-        raise AssertionError(f"{name} not found in {SCOUT}")
-    return re.findall(r'"([^"]+)"', m.group(1))
-
-
-def scout_tuple(name):
-    text = SCOUT.read_text(encoding="utf-8")
-    m = re.search(rf"^{name} = \((.*?)\)", text, re.S | re.M)
-    if not m:
-        raise AssertionError(f"{name} not found in {SCOUT}")
-    return re.findall(r'"([^"]+)"', m.group(1))
-
-
 def rebase_skip_tokens():
     return fleet_gate_reader.REBASE_SKIP_LABEL_RE.pattern.split("|")
 
@@ -647,15 +630,14 @@ class ParkSetDrift(unittest.TestCase):
     """The lane's predicate stays a superset of both existing merger park sets."""
 
     def test_scout_projection_skip_labels_are_covered(self):
-        labels = scout_frozenset("_MERGER_PROJECTION_SKIP_LABELS")
+        labels = admission.MERGER_PROJECTION_SKIP_LABELS
         self.assertGreaterEqual(len(labels), 10)
         for label in labels:
             with self.subTest(label=label):
                 self.assertTrue(mc.covers(label), f"{label} would not refuse an auto-merge")
 
     def test_scout_llm_skip_set_is_covered(self):
-        for label in scout_frozenset("_MERGER_LLM_SKIP_LABELS") + scout_tuple(
-                "_MERGER_LLM_SKIP_PREFIXES"):
+        for label in (*admission.MERGER_LLM_SKIP_LABELS, *admission.MERGER_LLM_SKIP_PREFIXES):
             with self.subTest(label=label):
                 self.assertTrue(mc.covers(label))
 
@@ -827,6 +809,18 @@ class Enablement(unittest.TestCase):
                 self.assertFalse(en.enabled)
                 self.assertFalse(en.master_red_through)
                 self.assertTrue(any("MASTER_RED" in problem for problem in en.problems))
+
+    def test_revert_minutes(self):
+        key = "FLEET_MASTER_RED_REVERT_MINS"
+        self.assertEqual(self.read("").revert_minutes, 60)
+        self.assertIn(f"# {key}=60", (ROOT / "fleet-up.conf.sample").read_text(encoding="utf-8"))
+        for value in ("0", "15", '"120"'):
+            self.assertEqual(self.read(f"{key}={value}").revert_minutes, int(value.strip('"')))
+        for value in ("", "-1", "1.5", "ten", '"10'):
+            result = self.read(f"FLEET_AUTOMERGE_CLASSES=all\n{key}={value}")
+            self.assertFalse(result.enabled)
+            self.assertEqual(result.revert_minutes, 0)
+            self.assertIn(key, result.problems[0])
 
     def test_the_sample_lists_both_policies(self):
         sample = (ROOT / "fleet-up.conf.sample").read_text(encoding="utf-8")

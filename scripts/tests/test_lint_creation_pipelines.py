@@ -74,6 +74,37 @@ class CreationPipelineLint(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("suite_stages 1, budget 0", result.stdout)
 
+    def test_suite_stage_system_create_fails(self) -> None:
+        self.write(
+            "creations/demos/fixture/main.cpp",
+            "auto id = IRSystem::System<IRSystem::TRIXEL_TO_FRAMEBUFFER>\n"
+            "    ::create();\n",
+        )
+        self.track()
+        result = self.run_lint()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("suite_stages 1, budget 0", result.stdout)
+
+    def test_unqualified_suite_stage_fails(self) -> None:
+        self.write(
+            "creations/demos/fixture/main.cpp",
+            "using namespace IRSystem;\n"
+            "auto id = createSystem<TRIXEL_TO_FRAMEBUFFER>();\n",
+        )
+        self.track()
+        result = self.run_lint()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("suite_stages 1, budget 0", result.stdout)
+
+    def test_suite_stage_static_helper_passes(self) -> None:
+        self.write(
+            "creations/demos/fixture/main.cpp",
+            "auto value = IRSystem::System<IRSystem::TRIXEL_TO_FRAMEBUFFER>::someStaticHelper();\n",
+        )
+        self.track()
+        result = self.run_lint()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_stage_population_comes_from_the_registry(self) -> None:
         self.write(
             "creations/demos/fixture/main.cpp",

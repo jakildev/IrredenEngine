@@ -12,7 +12,8 @@
 # no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
 # check rollup with every check SUCCESS or SKIPPED (a pending `all-checks`
 # status is replaced by the verdict fleet_checks_aggregate computes from the
-# head's live checks, as the last gate; one failed suite run is superseded when
+# head's live checks and always-run gates at its first pull_request run,
+# as the last gate; one failed suite run is superseded when
 # every suite it names also fails at the base it tested and passes on the trial
 # tree), a passing pull_request run on the head of every workflow it owes
 # (fleet_owed_workflows: the long workflows skip a stacked pull request, so a
@@ -84,7 +85,6 @@ import base64
 import datetime as dt
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -135,7 +135,7 @@ AUDIT_COMMENT_PREFIX = "Auto-merged (class="
 AUDIT_STEPS = ("label", "comment", "nit-close")
 MAX_AUDIT_ATTEMPTS = 3
 MAX_MERGE_REFUSALS = 3
-REVERT_TITLE_PREFIX = 'Revert "'
+REVERT_TITLE_PREFIX = mc.REVERT_TITLE_PREFIX
 # GitHub search returns at most 1000 results, however far `--limit` reaches.
 REVERT_SCAN_LIMIT = 1000
 GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
@@ -301,23 +301,7 @@ def gh_lines(args):
 
 # --- ledger ------------------------------------------------------------------------------
 
-def read_ledger(path):
-    events = []
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(entry, dict) and entry.get("event"):
-                    events.append(entry)
-    except OSError:
-        pass
-    return events
+read_ledger = mc.read_ledger
 
 
 def append_event(path, **fields):
@@ -572,6 +556,9 @@ def computed_all_checks(slug, number, head, workflows, owed, superseded_run=None
             raise GhError("master's workflow files name no always-run workflow")
         statuses = checks_aggregate.commit_statuses(api, slug, head)
         check_runs, workflow_runs = checks_aggregate.head_runs(api, slug, head)
+        always_run = checks_aggregate.owed_always_run_workflows(
+            api.get, slug, workflow_runs, always_run
+        )
         # Last, so a push during any read above is seen.
         live = gh_json(["pr", "view", str(number), "--repo", slug, "--json", "headRefOid"],
                        timeout=checks_aggregate.API_TIMEOUT_SECONDS)["headRefOid"]
@@ -1043,6 +1030,9 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     closes = mc.closing_numbers(view, slug)
     trackers = master_red()
     if slug == fleet_master_reading.ENGINE_REPO:
+        revert = mc.REVERT_BRANCH.fullmatch(view["headRefName"])
+        if revert and int(revert[1]) not in trackers:
+            return refuse(f"revert incident #{revert[1]} is no longer open")
         through, reason = mc.master_red_gate(trackers, closes, enablement)
     else:
         through, reason = (), mc.master_red_block_reason(trackers, closes)
@@ -2048,7 +2038,7 @@ def reconcile(paths, slug):
             continue
         body = str(r.get("body") or "")
         for pr, merge in sorted(pending.items()):
-            if re.search(rf"Reverts {re.escape(slug)}#{pr}(?!\d)", body):
+            if mc.reverts(body, slug, pr):
                 append_event(paths.ledger, event="rollback", repo=slug, pr=pr,
                              revert_pr=int(r["number"]), merge_sha=merge.get("merge_sha"),
                              revert_merge_sha=(r.get("mergeCommit") or {}).get("oid"))

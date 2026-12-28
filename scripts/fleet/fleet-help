@@ -381,6 +381,11 @@ Parallel-agent fleet (tmux + Claude)
                                  owner); --reconcile records revert PRs in
                                  the audit ledger (docs/agents/FLEET.md
                                  "Who merges")
+  fleet-master-red --auto [--repo engine|game|owner/name]
+                                 daemon-only, after fleet-automerge: names the
+                                 merge that broke master in one comment on
+                                 each open fleet:master-red incident and
+                                 proposes tested reverts of lane merges
   fleet-ratchet-tighten          daemon-only master ratchet pass; while the
                                  ratchet class is enabled, runs every registered
                                  check and opens one lowers-only baseline PR
@@ -460,7 +465,9 @@ Parallel-agent fleet (tmux + Claude)
   fleet-pr-clear-feedback-labels <N> [--repo …] [--labels …]
                                  idempotently strip feedback labels from a PR
                                  (skips absent labels; one --remove-label per
-                                 present label so partial failure can't strand)
+                                 present label so partial failure can't strand;
+                                 without --labels, a verdict tier that a live
+                                 amend claim has not answered stays on)
   fleet-pr-claim-feedback <N> <agent> [--repo <slug>]
                                  claim-first entry into feedback handling:
                                  atomic amending-claim then detached checkout,

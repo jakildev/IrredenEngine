@@ -145,7 +145,16 @@ hook that reaches it is killed and **its call runs**, so the registration states
 `timeout=600` and the hook command passes `--park-seconds 540`. A window still
 open at that bound refuses the call with the `PreToolUse` deny document: the
 model reads that the call was not run, and the same call issued again waits
-again. A held call the model cancels never runs. What a window certifies:
+again. A held call the model cancels never runs.
+
+The hook gates a call, not the runtime. A call that returns inside a hold, or a
+park that reaches its bound there, hands the model a turn, and a Codex turn
+reads above `[quiet] settle_cpu`. So the launcher names the `codex exec` process
+to its lease, and the window stops that process as its hold begins and continues
+it at the release. The session loses the length of the hold, at most `[quiet]
+max_seconds`: a command already running goes on, its output waits in the pipe,
+and a refusal written meanwhile is read at the release. `[quiet] hold_runtimes =
+"off"` in `host.toml` turns the stop off for a host. What a window certifies:
 [`engine/tools/README.md`](../../engine/tools/README.md).
 
 ## Command guards

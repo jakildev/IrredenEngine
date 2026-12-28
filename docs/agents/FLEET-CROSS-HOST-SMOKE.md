@@ -28,12 +28,14 @@ reviewer lanes off (§ "Satellite host profile" below).
 
 ## Reviewer side: tagging
 
-After setting a verdict on an engine PR, decide from paths alone
-(`gh pr diff <N> --name-only`). Tag when the PR is not in a needs-fix /
-WIP state and the diff touches `engine/render/`,
-`engine/prefabs/irreden/render/`, any `*.glsl` / `*.metal`, anything under
+After setting a verdict on an engine PR, decide from paths
+(`gh pr diff <N> --name-only`), reading hunks only for a `CMakeLists.txt`.
+Tag when the PR is not in a needs-fix / WIP state and the diff touches
+`engine/render/`, `engine/prefabs/irreden/render/`, any `*.glsl` / `*.metal`, anything under
 `engine/render/src/shaders/`, `engine/system/**` (platform-conditional
-blocks), or any `CMakeLists.txt` / `CMakePresets.json`. Skip game-repo
+blocks), any `CMakePresets.json`, or a `CMakeLists.txt` hunk that can affect
+how a shipped target compiles, links or selects a platform. A hunk that only
+registers tests or defines test-only targets does not count. Skip game-repo
 PRs (the game reviewer mirror tags those from its own path set),
 non-render engine PRs, and PRs already carrying the label (tagging is
 idempotent across the sonnet pass and the opus recheck).

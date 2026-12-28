@@ -1,11 +1,16 @@
 #include <gtest/gtest.h>
 #include <irreden/ir_math.hpp>
 
-// Tests for viewport/resolution/inverse-projection helpers in ir_math.hpp that
-// have no existing coverage.  Platform-dependent helpers (pos3DtoPos2DScreen,
-// screenDeltaToIsoDelta, isoDeltaToScreenDelta, ortho) are excluded.
-
 namespace {
+
+TEST(ScreenProjection, MatchesIsoDeltaOffAxis) {
+    const IRMath::vec3 world(-4, 1, 2);
+    const IRMath::vec2 step(8, 4);
+    EXPECT_EQ(
+        IRMath::pos3DtoPos2DScreen(world, step),
+        IRMath::isoDeltaToScreenDelta(IRMath::pos3DtoPos2DIso(world), step)
+    );
+}
 
 constexpr float kTolerance = 1e-5f;
 

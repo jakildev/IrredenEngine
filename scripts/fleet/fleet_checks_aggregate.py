@@ -18,7 +18,9 @@ The verdict, read on the newest check run per check name:
 An always-run workflow is one whose pull_request trigger fires on every head
 push: no paths / branches filter and no types list narrower than GitHub's
 default. The set is derived from the workflow files under `--root` (the
-default branch's checkout), so a path-filtered workflow that never started on
+default branch's checkout). A missing always-run workflow counts only if it
+was already always-run at the head's earliest pull_request run. Without such
+a run the full set counts. A path-filtered workflow that never started on
 a head is not counted, with one exception: a workflow whose trigger is limited
 to pull requests aimed at master, on a head an open pull request aimed at master
 owes it for (`fleet_owed_workflows`). An owed set that cannot be computed is
@@ -39,11 +41,13 @@ the default branch's workflow files.
 """
 
 import argparse
+import base64
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 import fleet_github
 import fleet_owed_workflows as owed_workflows
@@ -155,6 +159,71 @@ def always_run_workflows(root):
     pull request head."""
     return {path: workflow_name(text) or path for path, text in workflow_texts(root).items()
             if path != OWN_WORKFLOW and runs_on_every_pr(text)}
+
+
+def owed_always_run_workflows(get, repo, workflow_runs, always_run, branch="master"):
+    """The tip's always-run workflows that this head owes.
+
+    A missing workflow is owed only when it was already always-run on the
+    default branch at the head's earliest pull-request run. Existing runs are
+    never removed from the verdict, and absent history fails closed.
+    """
+    run_paths = {_workflow_path(run) for run in workflow_runs}
+    missing = set(always_run) - run_paths
+    if not missing:
+        return always_run
+    first_run = min(
+        (
+            run["created_at"]
+            for run in workflow_runs
+            if run.get("event") == "pull_request" and run.get("created_at")
+        ),
+        default=None,
+    )
+    if first_run is None:
+        return always_run
+
+    encoded_branch = quote(branch, safe="")
+    encoded_time = quote(first_run, safe="")
+    commits = get(
+        f"repos/{repo}/commits?sha={encoded_branch}&until={encoded_time}&per_page=1"
+    )
+    if not isinstance(commits, list) or not commits:
+        raise ApiError("master commit at the head's first pull-request run is unreadable")
+    commit = commits[0].get("sha") if isinstance(commits[0], dict) else None
+    if not isinstance(commit, str) or not SHA_RE.fullmatch(commit):
+        raise ApiError("invalid historical master commit sha")
+
+    listing = get(f"repos/{repo}/contents/{WORKFLOW_DIR}?ref={commit}")
+    if not isinstance(listing, list) or not listing:
+        raise ApiError(f"workflow file listing at {commit[:9]} is unreadable or empty")
+    entries = set()
+    for entry in listing:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("path"), str)
+                or not entry["path"].startswith(f"{WORKFLOW_DIR}/") or not entry.get("type")):
+            raise ApiError(f"malformed workflow listing at {commit[:9]}")
+        if entry["type"] == "file":
+            entries.add(entry["path"])
+    if not entries:
+        raise ApiError(f"no workflow files listed at {commit[:9]}")
+    owed = dict(always_run)
+    for path in sorted(missing):
+        if path not in entries:
+            owed.pop(path, None)
+            continue
+        blob = get(f"repos/{repo}/contents/{path}?ref={commit}")
+        if not isinstance(blob, dict) or blob.get("encoding") != "base64":
+            raise ApiError(f"workflow file {path} at {commit[:9]} is unreadable")
+        try:
+            content = blob["content"]
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("empty workflow")
+            text = base64.b64decode("".join(content.split()), validate=True).decode("utf-8")
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+            raise ApiError(f"workflow file {path} at {commit[:9]} is unreadable") from exc
+        if not runs_on_every_pr(text):
+            owed.pop(path, None)
+    return owed
 
 
 # ----------------------------------------------------------------------
@@ -310,7 +379,9 @@ def reconcile(api, repo, sha, root, target_url=None):
         current = ("pending", "recomputing")
         write_status(api, repo, sha, *current, target_url)
     check_runs, workflow_runs = head_runs(api, repo, sha)
-    always_run = always_run_workflows(root)
+    always_run = owed_always_run_workflows(
+        api.get, repo, workflow_runs, always_run_workflows(root)
+    )
     computed = verdict(check_runs, workflow_runs, always_run, statuses)
     # Only a head that would pass is asked what it owes: this runs once per
     # completed workflow, and the answer takes three reads or more.

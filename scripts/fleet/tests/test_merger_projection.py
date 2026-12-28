@@ -19,20 +19,28 @@ This harness locks in the behavior:
   - Where the auto-merge lane takes every approved PR of a repo, a PR it
     can merge is merger work: its appearance and its merge both flip the
     hash, and the lane's own account and label rules decide the row.
+  - An open master-red incident is a row with no PR at all: the chain names
+    its culprit.
   - Skip-labels (wip, blocker, etc.) drop a PR from the projection
     entirely so the merger isn't woken to find nothing to do.
   - A pending cross-host smoke label never hides a conflict: the human
     merges without waiting for smoke, so an approved conflicting PR is
     merger work whatever smoke it still owes.
   - The slice's `merger_candidates` names every PR tier-0 could hand to
-    the LLM pass as a `merge:<repo>:<N>` target.
+    the LLM pass as a `merge:<repo>:<N>` target, and `merger_held` every PR
+    that only a claim or an interrupted review keeps out of that table.
 """
 import importlib.machinery
 import importlib.util
+import itertools
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from fleet_decline import CLAIMS  # noqa: E402
 
 _SCRIPT = Path(__file__).parent.parent / "fleet-state-scout"
 _loader = importlib.machinery.SourceFileLoader("fleet_state_scout", str(_SCRIPT))
@@ -314,6 +322,51 @@ class MergeReadyChurnDoesNotArm(unittest.TestCase):
         out = slice_merger(_state([_pr(101, labels=["fleet:approved"])]))
         self.assertEqual([pr["number"] for pr in out["prs"]], [101])
         self.assertEqual(out["merger_candidates"], [])
+
+
+class MasterRedIncidentWake(unittest.TestCase):
+    """An open incident wakes tier-0 with no PR to act on: the culprit search
+    runs in the merger's background chain and nowhere else."""
+
+    ROW = {"repo": "engine", "issue": 900, "signal": "master-red"}
+
+    def state(self, incidents=(), **sections):
+        state = _state([])
+        state["master_red_incidents"] = list(incidents)
+        state["repos"]["engine"]["tasks"] = {
+            name: [{"issue": f"#{number}", "master_red": red} for number, red in rows]
+            for name, rows in sections.items()}
+        return state
+
+    def test_either_record_of_the_incident_is_the_same_row(self):
+        for state in (self.state([900]), self.state(open=[(900, True)]),
+                      self.state(in_progress=[(900, True)]),
+                      self.state([900], open=[(900, True)])):
+            self.assertEqual(project_merger(state), [self.ROW])
+
+    def test_revert_outlives_closed_incident_until_settled(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(
+                _mod.os.environ, {"FLEET_STATE_DIR": root}):
+            record = Path(root) / "master-red-reverts" / "abc.json"
+            record.parent.mkdir()
+            record.touch()
+            state = self.state()
+            state["master_red_reverts"] = _mod.pending_reverts()
+            self.assertEqual(project_merger(state), [
+                {"repo": "engine", "signal": "master-red-revert", "revert": "abc"}])
+            record.rename(record.with_suffix(".closed"))
+            state["master_red_reverts"] = _mod.pending_reverts()
+            self.assertEqual(project_merger(state), [])
+
+    def test_any_other_task_is_not_a_row(self):
+        self.assertEqual(project_merger(self.state(open=[(901, False)])), [])
+
+    def test_it_stands_beside_the_pr_rows(self):
+        state = self.state([900])
+        state["repos"]["engine"]["prs"] = [
+            _pr(101, labels=["fleet:approved"], mergeable="CONFLICTING")]
+        self.assertEqual({row["signal"] for row in project_merger(state)},
+                         {"master-red", "needs-resolve"})
 
 
 LANE = {"engine": {"authors": ["owner"], "smoke_waits": False}}
@@ -902,6 +955,47 @@ class MergerCandidates(unittest.TestCase):
         # An unrecognised state the slice would otherwise drop still rides
         # `prs` when it is a candidate.
         self.assertEqual([pr["number"] for pr in out["prs"]], [99])
+
+
+class MergerHeld(unittest.TestCase):
+    """`merger_held` is what tier-0 waits for: a PR is there exactly while
+    ending its claims and its interrupted review would make it a candidate."""
+
+    BASES = ("master", "claude/parent")
+    MERGEABLE = ("CONFLICTING", "UNKNOWN", "MERGEABLE")
+    LABELS = ([], ["fleet:approved"], ["fleet:changes-made"], ["fleet:needs-fix"],
+              ["fleet:semantic-conflict"], ["fleet:approved", "fleet:gated"])
+
+    @staticmethod
+    def _slice(labels, pinned=False, **fields):
+        pr = _pr(101, labels=labels, **fields)
+        if pinned:
+            pr["pending_fleet_review"] = {"head": "a" * 40}
+        out = slice_merger(_state([pr]))
+        return ([c["number"] for c in out["merger_candidates"]], out["merger_held"])
+
+    def test_a_barred_pr_is_held_exactly_when_the_free_one_is_a_candidate(self):
+        seen = set()
+        claims = [[]] + [[f"{prefix}mac-pool-2"] for prefix in CLAIMS]
+        for base, mergeable, labels, claim, pinned in itertools.product(
+                self.BASES, self.MERGEABLE, self.LABELS, claims, (False, True)):
+            fields = {"base": base, "mergeable": mergeable}
+            free, _ = self._slice(labels, **fields)
+            candidates, held = self._slice(labels + claim, pinned, **fields)
+            with self.subTest(labels=labels + claim, pinned=pinned, **fields):
+                if free and not candidates:
+                    self.assertEqual(held, [{"repo": "engine", "number": 101}])
+                else:
+                    self.assertEqual(held, [])
+                self.assertFalse(pinned and candidates)
+                seen.add((bool(candidates), bool(held)))
+        self.assertEqual(seen, {(True, False), (False, True), (False, False)})
+
+    def test_a_claim_moves_the_pr_from_one_table_to_the_other(self):
+        fields = {"mergeable": "UNKNOWN"}
+        self.assertEqual(self._slice([], **fields), ([101], []))
+        self.assertEqual(self._slice(["fleet:amending-mac-pool-2"], **fields),
+                         ([], [{"repo": "engine", "number": 101}]))
 
 
 class ReduceChecks(unittest.TestCase):

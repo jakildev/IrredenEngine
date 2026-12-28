@@ -41,6 +41,7 @@ on:
       - Dependency Pins
       - Duplicate Functions
       - Engine Tests
+      - Editor Build
       - Fleet Tests
       - Format Check
       - GLSL Front End

@@ -1877,7 +1877,7 @@ def _print_sweep_summary(results: list[dict[str, Any]]) -> None:
               f"total above.", file=sys.stderr)
 
 
-def main(argv: list[str] | None = None) -> int:
+def argument_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--target", default="IRShapeDebug",
                     help="CMake target to build and run (default: IRShapeDebug).")
@@ -1931,7 +1931,11 @@ def main(argv: list[str] | None = None) -> int:
                          "`--demo-arg --occlusion-cull` checks the voxel "
                          "occlusion cull renders bit-identical to the cull-off "
                          "baseline (#1294 child 3/3).")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = argument_parser().parse_args(argv)
 
     if args.extra_run is not None:
         incompatible = []

@@ -28,7 +28,7 @@
 # remaining on its own: this script re-reads at most UNKNOWN_REFRESH_BUDGET
 # such rows per run over REST (`pulls/<N>`, which also kicks the
 # computation) and targets only one that comes back CONFLICTING; a row
-# still UNKNOWN, or over budget, is logged and skipped, with a retry
+# still UNKNOWN, unreadable, or over budget, is logged and skipped, with a retry
 # deadline so tier-0 re-reads it once GitHub has had its grace.
 #
 # Eligibility for the rebase pass (deliberately conservative — tier-0 must
@@ -86,8 +86,9 @@
 #                         per merger launch and keeps the trigger while any
 #                         remain
 # This script writes target lines only when llm_remaining > 0.
-# Cooldown and UNKNOWN deferrals persist their next eligibility epoch in
-# state/merger-retry-at; the dispatcher wakes tier-0 once at that deadline.
+# Cooldown, UNKNOWN and held-candidate (the slice's `merger_held`) deferrals
+# persist their next eligibility epoch in state/merger-retry-at; the dispatcher
+# wakes tier-0 once at that deadline.
 #
 # Usage:
 #   fleet-rebase --auto [--rearm-trigger] [--dry-run]
@@ -188,17 +189,8 @@ emit_llm_targets() {
 # Wake tier-0 again in $1 seconds unless an earlier deadline is already
 # pending. Used where this run could not evaluate the slice itself.
 defer_tier0() {
-    local at pending="$STATE_DIR/merger-retry-at" existing
     (( REARM )) || return 0
-    at=$(( $(date +%s) + $1 ))
-    existing=$(cat "$pending" 2>/dev/null || true)
-    if [[ "$existing" =~ ^[0-9]+$ ]] && (( existing <= at )); then
-        return 0
-    fi
-    mkdir -p "$STATE_DIR"
-    _retry_tmp=$(mktemp "$STATE_DIR/.merger-retry.XXXXXX")
-    printf '%s\n' "$at" > "$_retry_tmp"
-    mv "$_retry_tmp" "$pending"
+    fleet_defer_tier0 "$STATE_DIR" "$1"
 }
 
 # fleet:merger-cooldown's meaning under the dispatcher: "the LLM pass just
@@ -206,6 +198,7 @@ defer_tier0() {
 # the PR's updatedAt, which the label add bumps.
 MERGER_COOLDOWN_SECONDS="${FLEET_MERGER_COOLDOWN_SECONDS:-600}"
 export FLEET_MERGER_COOLDOWN_SECONDS="$MERGER_COOLDOWN_SECONDS"
+export FLEET_MERGER_HELD_RETRY_SECONDS
 
 # UNKNOWN rows re-read per run, and the grace GitHub gets before a
 # still-UNKNOWN row is re-read.
@@ -1613,6 +1606,7 @@ skip_re = re.compile(os.environ["FLEET_REBASE_SKIP_RE"])
 cooldown_secs = int(os.environ.get("FLEET_MERGER_COOLDOWN_SECONDS", "600"))
 UNKNOWN_GRACE_SECS = int(os.environ.get("FLEET_REBASE_UNKNOWN_GRACE_SECONDS", "300"))
 now = datetime.datetime.now(datetime.timezone.utc)
+HELD_RETRY_SECS = int(os.environ["FLEET_MERGER_HELD_RETRY_SECONDS"])
 retry_deadlines = []
 
 
@@ -1655,6 +1649,9 @@ try:
         data = json.load(f)
 except Exception:
     sys.exit(0)
+
+if data.get("merger_held"):
+    retry_deadlines.append(int(now.timestamp()) + HELD_RETRY_SECS)
 
 seen_heads = set()
 for pr in data.get("prs", []):
@@ -1783,6 +1780,7 @@ for line in "${PR_LINES[@]:-}"; do
             UNKNOWN_REFRESHES_LEFT=$((UNKNOWN_REFRESHES_LEFT - 1))
             if ! _resolved=$(refresh_unknown "$repo_key" "$pr"); then
                 log "$repo_key#$pr: mergeable UNKNOWN; refresh failed — skipped, not counted"
+                note_retry_at $(( $(date +%s) + UNKNOWN_GRACE_SECONDS ))
                 continue
             fi
             case "$_resolved" in

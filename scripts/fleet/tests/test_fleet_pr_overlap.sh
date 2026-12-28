@@ -34,10 +34,10 @@
 #      a park chain one remove behind self is sequenced and named, while an
 #      direct and PR-hop dependency chains are named, while an unparked link,
 #      an unsequenced second closer, or a dependency cycle that never reaches
-#      self still blocks; moved closing and Blocked by references exit 2;
+#      self still blocks; changed chains are regraded;
 #      a competitor stacked on a sequenced one is sequenced up the whole
 #      stack, while one stacked on an unsequenced or cross-repository head
-#      still blocks and a base that moves mid-run exits 2
+#      still blocks and a retargeted child is regraded
 #   13 the missing-subject guard skips with exit 3 and no tally
 #   14 a conflict the competitor already has with the base the head carries
 #      is a base-conflict row, overlap, exit 1; a head that adds a conflict,
@@ -47,7 +47,7 @@
 #      a conflicting competitor without fleet:approved, from the self PR's
 #      body or from --body-file before the PR exists; an approved competitor,
 #      an ordinary or closed issue, and a foreign ref still block; moved
-#      issue or approval inputs and unreadable issues exit 2
+#      inputs trigger a regrade and unreadable issues exit 2
 
 set -uo pipefail
 
@@ -60,331 +60,7 @@ if [[ ! -x "$SUBJECT" ]]; then
 fi
 source "$(dirname "$0")/lib_assert.sh"
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/test-pr-overlap.XXXXXX")
-TMP=$(cd "$TMP" && pwd)
-trap 'rm -rf "$TMP"' EXIT
-
-ORIGIN="$TMP/origin.git"
-WORK="$TMP/work"
-SLUG="example/sandbox"
-GH_STUB_DIR="$TMP/gh-fixtures"
-mkdir -p "$GH_STUB_DIR" "$TMP/bin"
-
-# --- gh stub (fails closed) -------------------------------------------------
-
-cat > "$TMP/bin/gh" << 'EOF'
-#!/usr/bin/env python3
-import json
-import os
-import sys
-
-FIX = os.environ["GH_STUB_DIR"]
-SLUG = os.environ["GH_STUB_SLUG"]
-DEFAULT_LIMIT = 30
-
-# Transcribed from `gh pr list --help` / `gh api --help`: flag -> takes a value.
-PR_LIST_FLAGS = {
-    "--app": True, "-a": True, "--assignee": True, "-A": True, "--author": True,
-    "-B": True, "--base": True, "-d": False, "--draft": False, "-H": True, "--head": True,
-    "-q": True, "--jq": True, "--json": True, "-l": True, "--label": True,
-    "-L": True, "--limit": True, "-S": True, "--search": True, "-s": True, "--state": True,
-    "-t": True, "--template": True, "-w": False, "--web": False, "-R": True, "--repo": True,
-}
-API_FLAGS = {
-    "--cache": True, "-F": True, "--field": True, "-H": True, "--header": True,
-    "--hostname": True, "-i": False, "--include": False, "--input": True, "-q": True,
-    "--jq": True, "-X": True, "--method": True, "--paginate": False, "-p": True,
-    "--preview": True, "-f": True, "--raw-field": True, "--silent": False,
-    "--slurp": False, "-t": True, "--template": True, "--verbose": False,
-}
-# Transcribed from `gh issue view --help`.
-ISSUE_VIEW_FLAGS = {
-    "-c": False, "--comments": False, "-q": True, "--jq": True, "--json": True,
-    "-t": True, "--template": True, "-w": False, "--web": False, "-R": True, "--repo": True,
-}
-ISSUE_VIEW_JSON_FIELDS = set(
-    "assignees author body closed closedAt closedByPullRequestsReferences comments "
-    "createdAt id isPinned labels milestone number projectCards projectItems "
-    "reactionGroups state stateReason title updatedAt url".split()
-)
-PR_LIST_JSON_FIELDS = set(
-    "additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles "
-    "closed closedAt closingIssuesReferences comments commits createdAt deletions files "
-    "fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id "
-    "isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit "
-    "mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit "
-    "projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state "
-    "statusCheckRollup title updatedAt url".split()
-)
-
-
-def parse(argv, spec, command):
-    opts = {}
-    positional = []
-    i = 0
-    while i < len(argv):
-        arg = argv[i]
-        if arg.startswith("-"):
-            name, eq, value = arg.partition("=")
-            if name not in spec:
-                print(f"unknown flag: {name}\n\nUsage:  gh {command} [flags]", file=sys.stderr)
-                sys.exit(1)
-            if spec[name]:
-                if not eq:
-                    i += 1
-                    if i >= len(argv):
-                        print(f"flag needs an argument: {name}", file=sys.stderr)
-                        sys.exit(1)
-                    value = argv[i]
-                opts.setdefault(name, []).append(value)
-            else:
-                opts[name] = [True]
-        else:
-            positional.append(arg)
-        i += 1
-    return opts, positional
-
-
-def bump_counter(name="calls"):
-    path = os.path.join(FIX, name)
-    count = int(open(path).read()) if os.path.exists(path) else 0
-    count += 1
-    with open(path, "w") as handle:
-        handle.write(str(count))
-    return count
-
-
-def fixture_rows(call):
-    numbered = os.path.join(FIX, f"prs.{call}.json")
-    path = numbered if os.path.exists(numbered) else os.path.join(FIX, "prs.json")
-    with open(path) as handle:
-        return json.load(handle)
-
-
-def pr_list(argv):
-    opts, positional = parse(argv, PR_LIST_FLAGS, "pr list")
-    if positional:
-        print(f"gh stub: pr list takes no positional argument: {positional}", file=sys.stderr)
-        sys.exit(99)
-    repo = (opts.get("--repo") or opts.get("-R") or [None])[-1]
-    if repo != SLUG:
-        print(f"gh stub: unexpected repo {repo!r}", file=sys.stderr)
-        sys.exit(99)
-    for fields in opts.get("--json", []):
-        for field in fields.split(","):
-            if field not in PR_LIST_JSON_FIELDS:
-                print(f'Unknown JSON field: "{field}"', file=sys.stderr)
-                sys.exit(1)
-    limit = int((opts.get("--limit") or opts.get("-L") or [DEFAULT_LIMIT])[-1])
-    if limit < 1:
-        print("invalid limit: " + str(limit), file=sys.stderr)
-        sys.exit(1)
-    rows = sorted(fixture_rows(bump_counter()), key=lambda row: -row["number"])
-    json.dump(rows[:limit], sys.stdout)
-
-
-def issue_view(argv):
-    opts, positional = parse(argv, ISSUE_VIEW_FLAGS, "issue view")
-    if len(positional) != 1 or not positional[0].isdigit():
-        print(f"gh stub: issue view takes one issue number: {positional}", file=sys.stderr)
-        sys.exit(99)
-    repo = (opts.get("--repo") or opts.get("-R") or [None])[-1]
-    if repo != SLUG:
-        print(f"gh stub: unexpected repo {repo!r}", file=sys.stderr)
-        sys.exit(99)
-    fields = [f for value in opts.get("--json", []) for f in value.split(",")]
-    if not fields or set(opts) - {"--json", "--repo", "-R"}:
-        print(f"gh stub: unmodelled issue view shape: {argv}", file=sys.stderr)
-        sys.exit(99)
-    for field in fields:
-        if field not in ISSUE_VIEW_JSON_FIELDS:
-            print(f'Unknown JSON field: "{field}"', file=sys.stderr)
-            sys.exit(1)
-    call = bump_counter("issue-calls")
-    numbered = os.path.join(FIX, f"issues.{call}.json")
-    path = numbered if os.path.exists(numbered) else os.path.join(FIX, "issues.json")
-    if not os.path.exists(path):
-        print("gh stub: no issue fixture", file=sys.stderr)
-        sys.exit(99)
-    with open(path) as handle:
-        issues = {str(issue["number"]): issue for issue in json.load(handle)}
-    number = positional[0]
-    if number not in issues:
-        print(
-            f"GraphQL: Could not resolve to an issue or pull request with the number of {number}.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    json.dump({f: issues[number][f] for f in fields if f in issues[number]}, sys.stdout)
-
-
-def rest_issue(number):
-    """`api repos/<slug>/issues/<n> --paginate`: the REST row that carries the
-    author association, from rest-issues.json; a number it lacks is a 502."""
-    path = os.path.join(FIX, "rest-issues.json")
-    known = json.load(open(path)) if os.path.exists(path) else {}
-    if number not in known:
-        print("gh: Bad Gateway (HTTP 502)", file=sys.stderr)
-        sys.exit(1)
-    json.dump({"number": int(number), "user": {"login": "someone-else", "type": "User"},
-               "author_association": known[number]}, sys.stdout)
-
-
-def api(argv):
-    prefix = f"repos/{SLUG}/issues/"
-    if len(argv) == 2 and argv[0].startswith(prefix) and argv[1] == "--paginate" \
-            and argv[0][len(prefix):].isdigit():
-        rest_issue(argv[0][len(prefix):])
-        return
-    if not argv or argv[0] != "graphql":
-        print(f"gh stub: unexpected invocation: api {argv}", file=sys.stderr)
-        sys.exit(99)
-    opts, positional = parse(argv[1:], API_FLAGS, "api")
-    if positional:
-        print(f"gh stub: api graphql takes no positional argument: {positional}", file=sys.stderr)
-        sys.exit(99)
-    raw = opts.get("-f", []) + opts.get("--raw-field", [])
-    query = [value for value in raw if value.startswith("query=")]
-    if len(query) != 1 or "totalCount" not in query[0]:
-        print(f"gh stub: unmodelled graphql query: {raw}", file=sys.stderr)
-        sys.exit(99)
-    override = os.path.join(FIX, "totalcount")
-    calls = os.path.join(FIX, "calls")
-    call = int(open(calls).read()) if os.path.exists(calls) else 1
-    total = int(open(override).read()) if os.path.exists(override) else len(fixture_rows(call))
-    json.dump({"data": {"repository": {"pullRequests": {"totalCount": total}}}}, sys.stdout)
-
-
-argv = sys.argv[1:]
-if argv[:2] == ["pr", "list"]:
-    pr_list(argv[2:])
-elif argv[:2] == ["issue", "view"]:
-    issue_view(argv[2:])
-elif argv[:1] == ["api"]:
-    api(argv[1:])
-else:
-    print(f"gh stub: unexpected invocation: {' '.join(argv)}", file=sys.stderr)
-    sys.exit(99)
-EOF
-chmod +x "$TMP/bin/gh"
-
-# --- sandbox helpers --------------------------------------------------------
-
-g() { git -C "$WORK" "$@"; }
-oid() { g rev-parse "$1"; }
-
-# Replace line <n> of <file> (under $WORK) with <text>.
-edit_line() {
-    local file="$WORK/$1" n="$2" text="$3"
-    awk -v n="$n" -v t="$text" 'NR == n { print t; next } { print }' "$file" > "$file.tmp"
-    mv "$file.tmp" "$file"
-}
-
-write_file() { mkdir -p "$(dirname "$WORK/$1")"; printf '%s\n' "$2" > "$WORK/$1"; }
-numbered_file() { seq 1 30 | sed "s/^/$1 line /"; }
-
-branch_from() { g checkout -q -B "$1" "$2"; }
-commit_all() { g add -A; g commit -q -m "$1"; }
-
-# Push <branch> to origin as itself and as refs/pull/<N>/head.
-publish_pr() {
-    local n="$1" branch="$2"
-    g push -q origin "refs/heads/$branch:refs/heads/$branch" "refs/heads/$branch:refs/pull/$n/head"
-}
-
-# pr_row <N> <headRefName> <baseRefName> <isCrossRepository> <changedFiles|-> <path>...
-# headRefOid comes from origin's refs/pull/<N>/head unless PR_ROW_OID is set.
-pr_row() {
-    local n="$1" head="$2" base="$3" cross="$4" changed="$5"
-    shift 5
-    local head_oid="${PR_ROW_OID:-$(git -C "$ORIGIN" rev-parse "refs/pull/$n/head")}"
-    local body="${PR_ROW_BODY_JSON:-\"\"}"
-    local labels="${PR_ROW_LABELS_JSON:-[]}"
-    [[ "$changed" == "-" ]] && changed=$#
-    local files="" path
-    for path in "$@"; do
-        files+="${files:+,}{\"path\":\"$path\"}"
-    done
-    printf '{"number":%s,"title":"pr %s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","isCrossRepository":%s,"changedFiles":%s,"files":[%s],"body":%s,"labels":%s}' \
-        "$n" "$n" "$head" "$head_oid" "$base" "$cross" "$changed" "$files" "$body" "$labels"
-}
-
-# pr_json <file> <row>... — writes a JSON array of the given rows.
-pr_json() {
-    local file="$1"
-    shift
-    local body="" row
-    for row in "$@"; do
-        body+="${body:+,}$row"
-    done
-    printf '[%s]\n' "$body" > "$file"
-}
-
-reset_stub() {
-    rm -f "$GH_STUB_DIR"/prs*.json "$GH_STUB_DIR"/issues*.json \
-        "$GH_STUB_DIR/calls" "$GH_STUB_DIR/issue-calls" "$GH_STUB_DIR/totalcount" \
-        "$GH_STUB_DIR/rest-issues.json"
-}
-
-# issue_row <N> <OPEN|CLOSED> [label]... — one `gh issue view` record.
-issue_row() {
-    local n="$1" state="$2" labels="" label
-    shift 2
-    for label in "$@"; do
-        labels+="${labels:+,}{\"name\":\"$label\"}"
-    done
-    local body="${ISSUE_ROW_BODY_JSON:-\"\"}"
-    printf '{"number":%s,"state":"%s","labels":[%s],"body":%s%s}' \
-        "$n" "$state" "$labels" "$body" \
-        "${ISSUE_ROW_AUTHOR:+,\"author\":{\"login\":\"$ISSUE_ROW_AUTHOR\",\"is_bot\":false\}}"
-}
-
-# stub_fixtures <prs-file> <issues-file> — a fresh stub serving both files to every call.
-stub_fixtures() {
-    reset_stub
-    cp "$1" "$GH_STUB_DIR/prs.json"
-    cp "$2" "$GH_STUB_DIR/issues.json"
-}
-
-# run_tool [args] — runs the subject inside the sandbox clone; OUT/ERR/RC.
-run_tool() {
-    OUT=$(cd "$WORK" && PATH="$TMP/bin:$PATH" GH_STUB_DIR="$GH_STUB_DIR" GH_STUB_SLUG="$SLUG" \
-        "$SUBJECT" "$@" 2> "$TMP/err.txt")
-    RC=$?
-    ERR=$(cat "$TMP/err.txt")
-}
-
-# run_tool_style <default|diff3|zdiff3> [args] — run_tool under a host merge.conflictStyle.
-run_tool_style() {
-    local style="$1"
-    shift
-    if [[ "$style" == "default" ]]; then
-        run_tool "$@"
-    else
-        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.conflictStyle GIT_CONFIG_VALUE_0="$style" \
-            run_tool "$@"
-    fi
-}
-
-assert_rc() { assert_eq "$RC" "$1" "$2 (rc)"; }
-verdict_line() { printf '%s\n' "$OUT" | tail -n 1; }
-row_count() { printf '%s\n' "$OUT" | grep -c '^#' || true; }
-
-# --- sandbox -----------------------------------------------------------------
-
-git init -q --bare -b master "$ORIGIN"
-git clone -q "$ORIGIN" "$WORK" 2>/dev/null
-g config user.email sandbox@example.invalid
-g config user.name sandbox
-g config remote.origin.url "https://github.com/$SLUG.git"
-g config "url.$ORIGIN.insteadOf" "https://github.com/$SLUG.git"
-
-write_file src/y.txt "$(numbered_file y)"
-write_file src/z.txt "$(numbered_file z)"
-write_file docs/agents/VALIDATION.md "$(numbered_file x)"
-commit_all base
-g push -q origin HEAD:master
-MASTER=$(oid master)
+source "$(dirname "$0")/lib_pr_overlap.sh"
 
 echo "=== 1: the two-file shape: far-apart first regions, adjacent second regions ==="
 branch_from feature-1 master
@@ -674,25 +350,25 @@ assert_rc 1 "T8 the omitted flag proceeds"
 echo "=== 9: snapshot coherence ==="
 ISSUE_9=4981
 g checkout -q feature-3
-pr_json "$TMP/prs-9a.json" "$(PR_ROW_OID=$(oid pr-104) pr_row 103 pr-103 master false - src/y.txt)"
+pr_json "$TMP/prs-9a.json" "$(PR_ROW_OID=0123456789abcdef0123456789abcdef01234567 pr_row 103 pr-103 master false - src/y.txt)"
 run_tool --pr-json "$TMP/prs-9a.json"
 assert_rc 2 "T9a a head that differs from the snapshot exits 2"
-assert_contains "$ERR" "#103 head moved during the run ($(oid pr-104) → $(oid pr-103)); re-run" "T9a the error names both OIDs"
+assert_contains "$ERR" "#103 head moved during the run (missing 0123456789abcdef0123456789abcdef01234567)" "T9a the error names the missing OID"
 assert_absent "$OUT" "VERDICT:" "T9a no verdict"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(pr_row 103 pr-103 master false - src/y.txt)" "$(pr_row 102 pr-102 master false - docs/agents/VALIDATION.md)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(pr_row 103 pr-103 master false - src/y.txt)" "$(PR_ROW_OID=$(oid pr-104) pr_row 102 pr-102 master false - docs/agents/VALIDATION.md)"
+pr_json "$GH_STUB_DIR/prs.json" "$(pr_row 103 pr-103 master false - src/y.txt)" "$(PR_ROW_OID=$(oid pr-104) pr_row 102 pr-102 master false - docs/agents/VALIDATION.md)"
 run_tool
-assert_rc 2 "T9b a non-overlapping PR amended mid-run exits 2"
-assert_contains "$ERR" "#102 $(oid pr-102) → $(oid pr-104)" "T9b the delta names the amended head"
-assert_absent "$OUT" "VERDICT:" "T9b no verdict"
+assert_rc 1 "T9b unrelated amendment"
+assert_eq "$(verdict_line)" "VERDICT: overlap" "T9b final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "2" "T9b snapshot count"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(pr_row 103 pr-103 master false - src/y.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(pr_row 103 pr-103 master false - src/y.txt)" "$(pr_row 102 pr-102 master false - docs/agents/VALIDATION.md)"
+pr_json "$GH_STUB_DIR/prs.json" "$(pr_row 103 pr-103 master false - src/y.txt)" "$(pr_row 102 pr-102 master false - docs/agents/VALIDATION.md)"
 run_tool
-assert_rc 2 "T9c a PR opened mid-run exits 2"
-assert_contains "$ERR" "+#102" "T9c the delta names the new PR"
-assert_absent "$OUT" "VERDICT:" "T9c no verdict"
+assert_rc 1 "T9c unrelated open"
+assert_eq "$(verdict_line)" "VERDICT: overlap" "T9c final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "2" "T9c snapshot count"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.json" "$(pr_row 103 pr-103 master false - src/y.txt)"
 run_tool
@@ -701,44 +377,44 @@ assert_eq "$(verdict_line)" "VERDICT: overlap" "T9d verdict overlap"
 assert_eq "$(cat "$GH_STUB_DIR/calls")" "2" "T9d the run took exactly two pr list snapshots"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(pr_row 103 pr-103 master false - src/y.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(PR_ROW_BODY_JSON='"changed"' pr_row 103 pr-103 master false - src/y.txt)"
+pr_json "$GH_STUB_DIR/prs.json" "$(PR_ROW_BODY_JSON='"changed"' pr_row 103 pr-103 master false - src/y.txt)"
 run_tool
 assert_rc 1 "T9e an irrelevant body edit mid-run proceeds"
 assert_eq "$(verdict_line)" "VERDICT: overlap" "T9e irrelevant body edit keeps the verdict"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(pr_row 103 pr-103 master false - src/y.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(PR_ROW_LABELS_JSON='[{"name":"fleet:claim-mac-pool-6"}]' pr_row 103 pr-103 master false - src/y.txt)"
+pr_json "$GH_STUB_DIR/prs.json" "$(PR_ROW_LABELS_JSON='[{"name":"fleet:claim-mac-pool-6"}]' pr_row 103 pr-103 master false - src/y.txt)"
 run_tool
 assert_rc 1 "T9f an irrelevant label edit mid-run proceeds"
 assert_eq "$(verdict_line)" "VERDICT: overlap" "T9f irrelevant label edit keeps the verdict"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(pr_row 103 pr-103 master false - src/y.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 103 pr-103 master false - src/y.txt)"
+pr_json "$GH_STUB_DIR/prs.json" "$(PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 103 pr-103 master false - src/y.txt)"
 run_tool
-assert_rc 2 "T9g an awaiting-infra label edit mid-run exits 2"
-assert_contains "$ERR" "#103 fleet:awaiting-infra changed" "T9g the delta names the PR and label"
-assert_absent "$OUT" "VERDICT:" "T9g no verdict"
+assert_rc 1 "T9g label without a gate"
+assert_eq "$(verdict_line)" "VERDICT: overlap" "T9g final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "2" "T9g snapshot count"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(pr_row 103 pr-103 master false - src/y.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(PR_ROW_BODY_JSON="\"Parked-until: #${ISSUE_9}\"" pr_row 103 pr-103 master false - src/y.txt)"
+pr_json "$GH_STUB_DIR/prs.json" "$(PR_ROW_BODY_JSON="\"Parked-until: #${ISSUE_9}\"" pr_row 103 pr-103 master false - src/y.txt)"
 run_tool
-assert_rc 2 "T9h a Parked-until edit mid-run exits 2"
-assert_contains "$ERR" "#103 Parked-until references changed" "T9h the delta names the PR"
-assert_absent "$OUT" "VERDICT:" "T9h no verdict"
+assert_rc 1 "T9h inactive park"
+assert_eq "$(verdict_line)" "VERDICT: overlap" "T9h final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "2" "T9h snapshot count"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(pr_row 103 pr-103 master false - src/y.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(pr_row 103 pr-103 stack-base false - src/y.txt)"
+pr_json "$GH_STUB_DIR/prs.json" "$(pr_row 103 pr-103 stack-base false - src/y.txt)"
 run_tool
-assert_rc 2 "T9i a base edit mid-run exits 2"
-assert_contains "$ERR" "#103 base changed (master → stack-base)" "T9i the delta names the PR and base"
-assert_absent "$OUT" "VERDICT:" "T9i no verdict"
+assert_rc 1 "T9i retargeted competitor"
+assert_eq "$(verdict_line)" "VERDICT: overlap" "T9i final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "3" "T9i snapshot count"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(pr_row 103 pr-103 master false - src/y.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(PR_ROW_BODY_JSON="\"Closes #${ISSUE_9}\"" pr_row 103 pr-103 master false - src/y.txt)"
+pr_json "$GH_STUB_DIR/prs.json" "$(PR_ROW_BODY_JSON="\"Closes #${ISSUE_9}\"" pr_row 103 pr-103 master false - src/y.txt)"
 run_tool --self-pr 103
-assert_rc 2 "T9j a self closing-reference edit mid-run exits 2"
-assert_contains "$ERR" "#103 closing references changed" "T9j the delta names the self PR"
-assert_absent "$OUT" "VERDICT:" "T9j no verdict"
+assert_rc 0 "T9j changed self closing set"
+assert_eq "$(verdict_line)" "VERDICT: clean" "T9j final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "3" "T9j snapshot count"
 
 echo "=== 10: a stacked sibling's own delta excludes paths inherited from the shared base ==="
 branch_from stack-base master
@@ -962,11 +638,11 @@ reset_stub
 cp "$ISSUES_12" "$GH_STUB_DIR/issues.json"
 pr_json "$GH_STUB_DIR/prs.1.json" "$SELF_12" "$PARKED_LINK_12" "$LINK_405"
 NO_CLOSE_405="$(PR_ROW_BODY_JSON="\"Parked-until: #${EXTRA_ISSUE_12}, #${BACKING_ISSUE_12}\"" PR_ROW_LABELS_JSON='[{"name":"fleet:awaiting-infra"}]' pr_row 405 pr-405 master false - src/z.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$SELF_12" "$PARKED_LINK_12" "$NO_CLOSE_405"
+pr_json "$GH_STUB_DIR/prs.json" "$SELF_12" "$PARKED_LINK_12" "$NO_CLOSE_405"
 run_tool
-assert_rc 2 "T12l a competitor's closing-reference edit mid-run exits 2"
-assert_contains "$ERR" "#405 closing references changed" "T12l the delta names the link PR"
-assert_absent "$OUT" "VERDICT:" "T12l no verdict"
+assert_rc 3 "T12l broken closing chain"
+assert_eq "$(verdict_line)" "VERDICT: block" "T12l final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "3" "T12l snapshot count"
 
 DIRECT_ISSUES_12="$TMP/issues-12m.json"
 pr_json "$DIRECT_ISSUES_12" \
@@ -992,7 +668,9 @@ assert_rc 3 "T12m an outside account's issue sequences nothing"
 assert_contains "$OUT" "#402 src/y.txt conflicts" "T12m the competitor of an outside account's chain still conflicts"
 stub_fixtures "$TMP/prs-12m.json" "$AUTHORED_ISSUES_12"
 run_tool
-assert_rc 3 "T12m an issue whose author cannot be read sequences nothing"
+assert_rc 2 "T12m exhausted association lookup is ungraded"
+assert_contains "$ERR" "api repos/$SLUG/issues/$DIRECT_ISSUE_12" "T12m names the REST call"
+assert_absent "$OUT" "VERDICT:" "T12m no verdict on transport failure"
 stub_fixtures "$TMP/prs-12m.json" "$AUTHORED_ISSUES_12"
 printf '{"%s":"COLLABORATOR"}' "$DIRECT_ISSUE_12" > "$GH_STUB_DIR/rest-issues.json"
 run_tool
@@ -1024,14 +702,15 @@ assert_contains "$OUT" "#402 src/y.txt conflicts" "T12o the cycle does not manuf
 
 reset_stub
 pr_json "$GH_STUB_DIR/prs.json" "$SELF_12" "$DIRECT_PARK_12"
-cp "$DIRECT_ISSUES_12" "$GH_STUB_DIR/issues.json"
-pr_json "$GH_STUB_DIR/issues.4.json" \
+cp "$DIRECT_ISSUES_12" "$GH_STUB_DIR/issues.2.json"
+pr_json "$GH_STUB_DIR/issues.json" \
+    "$(issue_row "$WRONG_ISSUE_12" OPEN)" \
     "$(issue_row "$BACKING_ISSUE_12" OPEN)" \
     "$(ISSUE_ROW_BODY_JSON="\"**Blocked by:** #${WRONG_ISSUE_12}\"" issue_row "$DIRECT_ISSUE_12" OPEN)"
 run_tool
-assert_rc 2 "T12p a Blocked by edit mid-run exits 2"
-assert_contains "$ERR" "issue #5734 Blocked by references changed" "T12p the moved issue input is named"
-assert_absent "$OUT" "VERDICT:" "T12p no verdict on moved input"
+assert_rc 3 "T12p changed blocker"
+assert_eq "$(verdict_line)" "VERDICT: block" "T12p final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "3" "T12p snapshot count"
 
 MERGED_PR_12=5135
 MERGED_ISSUES_12="$TMP/issues-12q.json"
@@ -1135,11 +814,11 @@ reset_stub
 cp "$ISSUES_12" "$GH_STUB_DIR/issues.json"
 pr_json "$GH_STUB_DIR/prs.1.json" "$SELF_12" "$SEQUENCED_12" "$CHILD_407"
 RETARGETED_407="$(PR_ROW_BODY_JSON="\"Closes #${LINK_ISSUE_12}\"" pr_row 407 pr-407 master false - src/y.txt src/z.txt)"
-pr_json "$GH_STUB_DIR/prs.2.json" "$SELF_12" "$SEQUENCED_12" "$RETARGETED_407"
+pr_json "$GH_STUB_DIR/prs.json" "$SELF_12" "$SEQUENCED_12" "$RETARGETED_407"
 run_tool
-assert_rc 2 "T12z a stacked child's base edit mid-run exits 2"
-assert_contains "$ERR" "#407 base changed (pr-402 → master)" "T12z the delta names the child and its bases"
-assert_absent "$OUT" "VERDICT:" "T12z no verdict"
+assert_rc 3 "T12z retargeted child"
+assert_eq "$(verdict_line)" "VERDICT: block" "T12z final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "3" "T12z snapshot count"
 
 # 14 and 15 sit above 13 so the missing-subject guard stays the suite's last section.
 echo "=== 14: a conflict the competitor already has with the base the head carries ==="
@@ -1534,29 +1213,30 @@ assert_eq "$(verdict_line)" "VERDICT: overlap" "T15i overlap outranks sequenced"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15"
 pr_json "$GH_STUB_DIR/issues.1.json" "$(issue_row "$RED_15" OPEN fleet:master-red)"
-pr_json "$GH_STUB_DIR/issues.2.json" "$(issue_row "$RED_15" OPEN)"
+pr_json "$GH_STUB_DIR/issues.json" "$(issue_row "$RED_15" OPEN)"
 run_tool
-assert_rc 2 "T15j master-red removed mid-run exits 2"
-assert_contains "$ERR" "issue #${RED_15} fleet:master-red changed" "T15j the delta names the issue and label"
-assert_absent "$OUT" "VERDICT:" "T15j no verdict"
+assert_rc 3 "T15j removed priority"
+assert_eq "$(verdict_line)" "VERDICT: block" "T15j final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "3" "T15j snapshot count"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15"
 pr_json "$GH_STUB_DIR/issues.1.json" "$(issue_row "$RED_15" OPEN fleet:master-red)"
-pr_json "$GH_STUB_DIR/issues.2.json" "$(issue_row "$RED_15" CLOSED fleet:master-red)"
+pr_json "$GH_STUB_DIR/issues.json" "$(issue_row "$RED_15" CLOSED fleet:master-red)"
 run_tool
-assert_rc 2 "T15k the issue closed mid-run exits 2"
-assert_contains "$ERR" "issue #${RED_15} state changed (OPEN → CLOSED)" "T15k the delta names the state change"
+assert_rc 3 "T15k closed incident"
+assert_eq "$(verdict_line)" "VERDICT: block" "T15k final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "3" "T15k snapshot count"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(self_15 "Closes #${RED_15}")" "$UNFINISHED_15"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(self_15 "Closes #${RED_15}")" "$APPROVED_602_15"
+pr_json "$GH_STUB_DIR/prs.json" "$(self_15 "Closes #${RED_15}")" "$APPROVED_602_15"
 cp "$ISSUES_15" "$GH_STUB_DIR/issues.json"
 run_tool
-assert_rc 2 "T15l a competitor approved mid-run exits 2"
-assert_contains "$ERR" "#602 fleet:approved changed" "T15l the delta names the PR and label"
-assert_absent "$OUT" "VERDICT:" "T15l no verdict"
+assert_rc 3 "T15l approved competitor"
+assert_eq "$(verdict_line)" "VERDICT: block" "T15l final grade"
+assert_eq "$(cat "$GH_STUB_DIR/calls")" "3" "T15l snapshot count"
 reset_stub
 pr_json "$GH_STUB_DIR/prs.1.json" "$(self_15 "Closes #${ORDINARY_15}")" "$UNFINISHED_15"
-pr_json "$GH_STUB_DIR/prs.2.json" "$(self_15 "Closes #${ORDINARY_15}")" "$APPROVED_602_15"
+pr_json "$GH_STUB_DIR/prs.json" "$(self_15 "Closes #${ORDINARY_15}")" "$APPROVED_602_15"
 cp "$ISSUES_15" "$GH_STUB_DIR/issues.json"
 run_tool
 assert_rc 3 "T15m an approval edge in a run without master-red priority is not a moved input"

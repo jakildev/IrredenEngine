@@ -305,6 +305,8 @@ FLEET_REBASE_SRC="$SCRIPT_DIR/fleet-rebase"
 FLEET_REBASE_DEST="$HOME/bin/fleet-rebase"
 FLEET_AUTOMERGE_SRC="$SCRIPT_DIR/fleet-automerge"
 FLEET_AUTOMERGE_DEST="$HOME/bin/fleet-automerge"
+FLEET_MASTER_RED_SRC="$SCRIPT_DIR/fleet-master-red"
+FLEET_MASTER_RED_DEST="$HOME/bin/fleet-master-red"
 FLEET_RATCHET_TIGHTEN_SRC="$SCRIPT_DIR/fleet-ratchet-tighten"
 FLEET_RATCHET_TIGHTEN_DEST="$HOME/bin/fleet-ratchet-tighten"
 FLEET_MERGE_PREVIEW_SRC="$SCRIPT_DIR/fleet-merge-preview"
@@ -344,7 +346,7 @@ for src in "$FLEET_UP_SRC" "$FLEET_DOWN_SRC" "$FLEET_CLAIM_SRC" "$FLEET_COMMON_S
     fi
 done
 
-for src in "$FLEET_RATCHET_TIGHTEN_SRC"; do
+for src in "$FLEET_RATCHET_TIGHTEN_SRC" "$FLEET_MASTER_RED_SRC"; do
     if [[ -f "$src" && ! -x "$src" ]]; then
         chmod +x "$src"
     fi
@@ -700,6 +702,11 @@ fi
 if [[ -f "$FLEET_AUTOMERGE_SRC" ]]; then
     ln -sf "$FLEET_AUTOMERGE_SRC" "$FLEET_AUTOMERGE_DEST"
     echo "symlinked $FLEET_AUTOMERGE_DEST -> $FLEET_AUTOMERGE_SRC"
+fi
+
+if [[ -f "$FLEET_MASTER_RED_SRC" ]]; then
+    ln -sf "$FLEET_MASTER_RED_SRC" "$FLEET_MASTER_RED_DEST"
+    echo "symlinked $FLEET_MASTER_RED_DEST -> $FLEET_MASTER_RED_SRC"
 fi
 
 if [[ -f "$FLEET_RATCHET_TIGHTEN_SRC" ]]; then

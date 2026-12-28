@@ -30,6 +30,7 @@ EXEMPT = {
     ("fleet-stalled-sweep", "stamp_pr"): (1, "fixed text and idle days"),
     ("fleet-claim", "gh_release_label"): (2, "label-only edits send no text"),
     ("fleet-claim", "_amend_label_remove_fenced"): (1, "label-only edit sends no text"),
+    ("fleet-claim", "_amend_tier_remove"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_mark_sweep_cooldown"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_clear_sweep_cooldown"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_sweep_stale_prefix_holders"): (1, "label-only edits send no text"),
@@ -58,7 +59,6 @@ EXEMPT = {
     ("fleet-transition", "<module>"): (1, "label-only edit sends no text"),
     ("fleet-triage-sweep", "<module>"): (8, "tool-generated engine triage state"),
     ("fleet-up", "file_stuck_task_issue"): (1, "tool-generated engine task state"),
-    ("fleet-up", "write_worktree_settings"): (1, "shell template text is not executed here"),
     ("fleet-ratchet-tighten", "main"): (1, "fixed repository-owned tightening PR body"),
 }
 

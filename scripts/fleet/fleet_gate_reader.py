@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 
+import fleet_checks_aggregate
 import fleet_github
 import fleet_merge_class
 import fleet_not_started
@@ -21,6 +22,11 @@ DEFAULT_PR_TYPES = owed_workflows.DEFAULT_PR_TYPES
 WORKFLOW_DIR = owed_workflows.WORKFLOW_DIR
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
+# run_all.sh in a job log, whose lines lead with a time: its closing count of
+# passed suites, and its line for each one.
+PASSED_TALLY_RE = re.compile(
+    r"^\S+ run_all\.sh: \d+ suite\(s\) .*?\b(\d+) passed\b", re.MULTILINE)
+PASSED_SUITE_RE = re.compile(r"^\S+ PASS  (\S+)", re.MULTILINE)
 SUITE_TOKEN_RE = re.compile(r"[A-Za-z0-9][\w.-]*(?:@[\w?.-]*)?")
 MASTER_WALK_LIMIT = 20
 # Master commits searched on each side of a base for its graded neighbours: one
@@ -288,10 +294,12 @@ class GateReader:
         self.commits = {}
         self.push_filters = {}
         self.suites = {}
+        self.passed = {}
         self.malformed_suites = set()
         self.started = {}
         self.unread_starts = set()
         self.not_started = {}
+        self.owed = {}
 
     def load(self):
         if self.gates is not None:
@@ -671,6 +679,24 @@ class GateReader:
         self.suites[run_id] = found
         return found
 
+    def passed_suites(self, run_id):
+        """The suites a run's log says passed; none when no log gives them all.
+        A run succeeds with suites that were skipped or that its tree does not
+        have, and annotates only failed ones."""
+        if run_id not in self.passed:
+            found = set()
+            for job in self.run_jobs(run_id):
+                try:
+                    text = gh_api_text(f"repos/{self.slug}/actions/jobs/{job['id']}/logs")
+                except Gone:
+                    continue
+                tally = PASSED_TALLY_RE.findall(text)
+                names = PASSED_SUITE_RE.findall(text)
+                if len(tally) == 1 and int(tally[0]) == len(names):
+                    found.update(names)
+            self.passed[run_id] = found
+        return self.passed[run_id]
+
     def own_failures(self, head_run, master_run):
         head = self.failed_suites(head_run["id"])
         master = self.failed_suites(master_run["id"])
@@ -708,6 +734,22 @@ class GateReader:
                 f"repos/{self.slug}/actions/runs?head_sha={sha}", key="workflow_runs"
             )
         return self.head_runs[sha]
+
+    def owed_gates(self, sha):
+        if sha not in self.owed:
+            self.load()
+            try:
+                owed = fleet_checks_aggregate.owed_always_run_workflows(
+                    gh_api,
+                    self.slug,
+                    self.all_runs(sha),
+                    {path: path for path in self.gates},
+                    self.branch,
+                )
+            except fleet_checks_aggregate.ApiError as exc:
+                raise Unreadable(str(exc)) from exc
+            self.owed[sha] = set(owed)
+        return self.owed[sha]
 
     def in_flight(self, sha):
         return any(run.get("status") in {"queued", "in_progress"}
@@ -860,7 +902,7 @@ class GateReader:
         carried = {}
         seen = {sha}
         source = sha
-        wanted = self.unfinished(sha).union(self.gates)
+        wanted = self.unfinished(sha).union(self.owed_gates(sha))
         for _ in range(CARRY_HOPS):
             if all(path in latest for path in wanted):
                 break
@@ -914,12 +956,13 @@ class GateReader:
         latest = self.readings(sha)
         short = sha[:9]
         carried = self.carry_missing(sha, latest)
+        owed = self.owed_gates(sha)
         awaiting = [
             self.unread_gate_line(sha, path)
-            for path in self.gates
+            for path in sorted(owed)
             if path not in latest
         ]
-        for path in self.gates:
+        for path in owed:
             if path not in latest:
                 master = self.master_run(path)
                 if master is not None:
@@ -936,7 +979,7 @@ class GateReader:
             holds += [
                 f"{path} is still running on head {short} and no carried head "
                 "finished it — nothing to trigger"
-                for path in sorted(self.unfinished(sha) - set(latest) - set(self.gates))
+                for path in sorted(self.unfinished(sha) - set(latest) - owed)
             ]
         head_not_started = False
         for path, run in sorted(latest.items()):
@@ -1098,7 +1141,7 @@ def stranded_state(reader, pr):
         run.get("path", "").split("@", 1)[0]
         for run in runs
     }
-    missing = [path for path in reader.gates if path not in run_paths]
+    missing = [path for path in sorted(reader.owed_gates(sha)) if path not in run_paths]
     if not missing:
         return unbuilt_state(reader, pr)
     if any(run.get("status") != "completed" for run in runs):

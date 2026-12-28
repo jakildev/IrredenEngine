@@ -812,7 +812,7 @@ TEST(CameraZoomSpriteAnchor, AnchorFollowsTheFractionalStep) {
     const vec2 anchorPlusZ =
         SpritesToScreen::screenAnchor(world + IRMath::vec3(0, 0, 1), viewport, camera, step);
     const float signY = IRPlatform::kGfx.screenYDirection_;
-    EXPECT_NEAR(anchorPlusY.x - anchor.x, -step.x, 1e-3f);
+    EXPECT_NEAR(anchorPlusY.x - anchor.x, step.x, 1e-3f);
     EXPECT_NEAR(anchorPlusY.y - anchor.y, -step.y * signY, 1e-3f);
     EXPECT_NEAR(anchorPlusZ.x - anchor.x, 0.0f, 1e-3f);
     EXPECT_NEAR(anchorPlusZ.y - anchor.y, 2.0f * step.y * signY, 1e-3f);

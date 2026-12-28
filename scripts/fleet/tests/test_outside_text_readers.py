@@ -111,6 +111,10 @@ READS = {
            "trusted account opened, which one of the reads settles; ref_resolves keeps "
            "a number only; ledger reads only is_steward_ledger rows"),
     "fleet-jobs": (2, "no fetch: its own --json, named to its flag parser"),
+    "fleet-master-red": (
+        4, "lane_merge reads labels only. try_revert rechecks an incident that "
+           "open_incidents screened with opened_by_fleet. restore_issues reads state "
+           "and labels only. settle_proposals reads state only"),
     "fleet-migrate-plan-files": (1, "is_steward_ledger and from_fleet"),
     "fleet-nit-close-for-pr": (1, "acts only on an issue the owner or a bot opened"),
     "fleet-perf-capture": (
@@ -172,7 +176,7 @@ READS = {
     "fleet_guard_bash.py": (
         2, "no fetch: the endpoint patterns its thread-read rule refuses"),
     "fleet_master_ci.py": (
-        2, "a tracker counts only when opened_by_fleet; its comments keep from_fleet rows"),
+        3, "a tracker counts only when opened_by_fleet; its comments keep from_fleet rows"),
     "fleet_pr_stamp.py": (
         1, "_pr_fields takes its field list as an argument; its callers ask for a pull "
            "request's labels, draft state and head only"),
