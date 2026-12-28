@@ -21,6 +21,7 @@ static void registerEditorAction(
     spec.id_ = row.id_;
     spec.label_ = row.label_;
     spec.section_ = row.section_;
+    spec.description_ = row.description_;
     if (shortcut)
         spec.defaultChords_ = {
             {static_cast<IRInput::KeyMouseButtons>(IRInput::kKeyButton0 + shortcut),

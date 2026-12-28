@@ -303,7 +303,7 @@ IRSystem::SystemId createBakeSystem(EditorState &editor) {
                 }
             );
             commitStroke(editor, true);
-            IR_LOG_INFO("Bake: shape {} P1={:.1f} P2={:.1f}", idx, p1, p2);
+            IR_LOG_INFO("Bake: shape {} size={:.1f} second size={:.1f}", idx, p1, p2);
         }
     );
 }

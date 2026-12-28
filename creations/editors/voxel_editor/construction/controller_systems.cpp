@@ -27,18 +27,6 @@ static void updateSwatchSelection(const std::vector<IREntity::EntityId> &swatche
 } // namespace
 
 RenderControllerSystems createRenderControllerSystems(EditorState &editor) {
-    // Hover-help render: draws the most-specific hovered widget's help text into
-    // the HELP panel. Registered last among the GUI renders so the text lands
-    // over the HELP panel background; reuses the batched GUI-text path.
-    struct HelpRenderParams {
-        C_TriangleCanvasTextures *canvas_ = nullptr;
-        IRPrefab::Text::TextSpec text_;
-        std::vector<IRRender::GlyphDrawCommand> textCmds_;
-        // The text metrics `lines_` was measured under.
-        ivec2 measuredCell_{0};
-        int lines_ = 1;
-        ivec2 textPos_{0};
-    };
     auto dockRenderSystem = IRSystem::createFrameSystem(
         "EditorDockBackdrop",
         []() {},
@@ -52,73 +40,22 @@ RenderControllerSystems createRenderControllerSystems(EditorState &editor) {
             editor.docks_.draw(canvas);
         }
     );
-    auto helpRenderData = std::make_unique<HelpRenderParams>();
-    auto *hrp = helpRenderData.get();
-    auto helpRenderSystem = IRSystem::createFrameSystem(
-        "EditorHelpRender",
-        [hrp, &editor]() {
-            hrp->text_ = IRPrefab::Text::resolve(IRVoxelEditor::helpTextSpec());
-            const ivec2 cell(
-                IRPrefab::Text::advance(hrp->text_),
-                IRPrefab::Text::lineHeight(hrp->text_)
+    auto helpRenderSystem =
+        IRSystem::createFrameSystem("EditorHelpRender", [&editor, lastHint = ""]() mutable {
+            const bool blocked = editor.helpGuard_.blocked();
+            editor.shortcutHints_.draw(
+                IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui")),
+                blocked || documentInteractionBlocked(editor)
             );
-            if (cell != hrp->measuredCell_) {
-                hrp->measuredCell_ = cell;
-                hrp->lines_ = IRVoxelEditor::helpTextLines(editor, hrp->text_);
+            const char *hint = blocked ? ""
+                               : editor.shortcutHints_.lastBadgeCount() > 0
+                                   ? kShortcutBadgeHelp
+                                   : kWorkspaceGuides[static_cast<int>(editor.workspace_)];
+            if (hint != lastHint) {
+                IRPrefab::HoverHelp::setIdleHint(hint);
+                lastHint = hint;
             }
-            const auto helpPanel = editor.helpPanel_;
-            const auto &theme = IRPrefab::Widget::defaultTheme();
-            const int titleBar = IRPrefab::WidgetText::panelTitleBarHeight(
-                IREntity::getComponent<IRComponents::C_WidgetPanel>(helpPanel),
-                theme,
-                IRPrefab::Widget::detail::resolveThemeText(theme)
-            );
-            IREntity::getComponent<C_Widget>(helpPanel).size_ =
-                IRVoxelEditor::helpPanelSize(titleBar, hrp->lines_, hrp->text_);
-            hrp->textPos_ =
-                IRVoxelEditor::kHelpPanelPos + ivec2(IRVoxelEditor::kHelpTextInsetX, titleBar);
-            hrp->canvas_ =
-                &IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui"));
-        },
-        [hrp, &editor]() {
-            if (hrp->canvas_)
-                editor.shortcutHints_.draw(
-                    *hrp->canvas_,
-                    IRPrefab::HelpOverlay::isVisible() ||
-                        IRVoxelEditor::documentInteractionBlocked(editor)
-                );
-            if (hrp->canvas_ == nullptr || !IRPrefab::Widget::isVisible(editor.helpPanel_))
-                return;
-            const char *help = nullptr;
-            int bestArea = 0;
-            for (const auto &entry : editor.helpEntries_) {
-                if (!IRPrefab::Widget::isVisible(entry.widget_))
-                    continue;
-                auto hitbox = IREntity::getComponentOptional<C_HitBox2DGui>(entry.widget_);
-                if (!hitbox.has_value() || !(*hitbox)->hovered_)
-                    continue;
-                const int area = (*hitbox)->size_.x * (*hitbox)->size_.y;
-                if (help == nullptr || area < bestArea) {
-                    bestArea = area;
-                    help = entry.text_;
-                }
-            }
-            const char *shown =
-                help != nullptr
-                    ? help
-                    : IRVoxelEditor::kWorkspaceGuides[static_cast<int>(editor.workspace_)];
-            if (editor.shortcutHints_.lastBadgeCount() > 0)
-                shown = IRVoxelEditor::kShortcutBadgeHelp;
-            IRPrefab::WidgetText::queue(
-                hrp->textCmds_,
-                {.text_ = shown, .pos_ = hrp->textPos_, .spec_ = &hrp->text_},
-                hrp->canvas_->size_,
-                Color{187, 211, 233, 255}
-            );
-            IRPrefab::GuiText::dispatchGuiText(hrp->textCmds_);
-        }
-    );
-    IRSystem::setSystemParams(helpRenderSystem, std::move(helpRenderData));
+        });
     return {dockRenderSystem, helpRenderSystem};
 }
 

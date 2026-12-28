@@ -6,39 +6,6 @@ namespace IRVoxelEditor {
 using namespace IRComponents;
 using namespace IRMath;
 
-// Hover help (#: editor F-series). The EditorHelpRender system draws the help
-// text of whatever panel/control the cursor is over into the Quick help panel,
-// sized to the longest help text. editor.helpEntries_ maps a widget to its
-// one-line help and is populated in initEntities once the widgets exist; the
-// smallest hovered hitbox wins so a control reads more specifically than the
-// panel under it.
-IRPrefab::Text::TextSpec helpTextSpec() {
-    IRPrefab::Text::TextSpec spec;
-    spec.font_ = IRPrefab::Widget::defaultTheme().font_;
-    spec.sizePx_ = kHelpTextSizePx;
-    spec.wrapWidth_ = kHelpPanelWidth - 2 * kHelpTextInsetX;
-    return spec;
-}
-
-// Lines the longest help text wraps to under `text`.
-int helpTextLines(const EditorState &editor, const IRPrefab::Text::TextSpec &text) {
-    int lines = IRPrefab::Text::measure(kShortcutBadgeHelp, text).lineCount_;
-    for (const char *guide : kWorkspaceGuides)
-        lines = IRMath::max(lines, IRPrefab::Text::measure(guide, text).lineCount_);
-    for (const auto &entry : editor.helpEntries_)
-        lines = IRMath::max(lines, IRPrefab::Text::measure(entry.text_, text).lineCount_);
-    return lines;
-}
-
-// The help panel holds its title bar over `lines` lines of `text`.
-ivec2 helpPanelSize(int titleBar, int lines, const IRPrefab::Text::TextSpec &text) {
-    return {
-        kHelpPanelWidth,
-        titleBar + IRPrefab::Text::blockHeight(lines, text) +
-            2 * IRPrefab::Widget::defaultTheme().padding_
-    };
-}
-
 // A toolbar button holding one line of `label` in `text`: the theme padding
 // above and below it, twice that either side.
 ivec2 toolbarButtonSize(std::string_view label, const IRPrefab::Text::TextSpec &text) {

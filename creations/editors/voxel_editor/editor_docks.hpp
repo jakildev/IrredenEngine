@@ -3,6 +3,7 @@
 
 #include "editor_typography.hpp"
 
+#include <irreden/render/hover_help.hpp>
 #include <irreden/render/layout.hpp>
 #include <irreden/render/trixel_rect.hpp>
 #include <irreden/render/widget_text_layout.hpp>
@@ -26,6 +27,10 @@ enum class DockSide { LEFT, RIGHT, FLOATING };
 class EditorDocks {
     using Id = IREntity::EntityId;
     using Point = IRMath::ivec2;
+    static Point dockArea(Point canvas) {
+        canvas.y = IRMath::max(0, canvas.y - IRSystem::kHoverHelpStripHeightPx);
+        return canvas;
+    }
     struct Slot {
         DockSide side_;
         Point point_;
@@ -426,7 +431,7 @@ class EditorDocks {
         m_pointerOwned = false;
         if (m_path.empty())
             return false;
-        const Point canvas = IRPrefab::Layout::guiCanvasSize();
+        const Point canvas = dockArea(IRPrefab::Layout::guiCanvasSize());
         if (m_canvas != canvas) {
             m_canvas = canvas;
             m_dirty = true;
@@ -570,9 +575,10 @@ class EditorDocks {
     void draw(IRComponents::C_TriangleCanvasTextures &canvas) {
         // A native resize may render without INPUT. Keep the dock backdrop,
         // widgets and clips on the same canvas before drawing any controls.
-        if (!m_path.empty() && canvas.size_ != m_canvas) {
+        const Point area = dockArea(canvas.size_);
+        if (!m_path.empty() && area != m_canvas) {
             restoreClipped();
-            m_canvas = canvas.size_;
+            m_canvas = area;
             arrange();
             clip();
         }

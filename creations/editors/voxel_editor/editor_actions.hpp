@@ -21,51 +21,125 @@ struct EditorActionRow {
     const char *id_;
     const char *label_;
     const char *section_;
+    const char *description_;
 };
 
 // One row per sculpt toolbar button, in button order.
 inline constexpr std::array<EditorActionRow, 12> kSculptToolbarActions{{
-    {"editor.tool.add", "BRUSH TOOL", "TOOLS"},
-    {"editor.tool.erase", "ERASE TOOL", "TOOLS"},
-    {"editor.tool.paint", "RECOLOR TOOL", "TOOLS"},
-    {"editor.tool.box", "BOX TOOL", "TOOLS"},
-    {"editor.tool.line", "LINE TOOL", "TOOLS"},
-    {"editor.part.new_voxel", "NEW VOXEL PART", "PARTS"},
-    {"editor.toolbar.undo", "TOOLBAR UNDO", "HISTORY"},
-    {"editor.toolbar.redo", "TOOLBAR REDO", "HISTORY"},
-    {"editor.view.grid", "TOGGLE GRID", "VIEW"},
-    {"editor.tool.bucket", "BUCKET TOOL", "TOOLS"},
-    {"editor.tool.picker", "COLOR PICKER TOOL", "TOOLS"},
-    {"editor.tool.shapes", "SHAPES TOOL", "TOOLS"},
+    {"editor.tool.add", "BRUSH TOOL", "TOOLS", "Drag across the floor or a face to add voxels."},
+    {"editor.tool.erase", "ERASE TOOL", "TOOLS", "Drag over voxels to remove them."},
+    {"editor.tool.paint",
+     "RECOLOR TOOL",
+     "TOOLS",
+     "Drag over occupied voxels to apply the active color."},
+    {"editor.tool.box",
+     "BOX TOOL",
+     "TOOLS",
+     "Drag between two cells to fill a box in the current part."},
+    {"editor.tool.line",
+     "LINE TOOL",
+     "TOOLS",
+     "Drag between two cells to draw a line, or lock the horizontal axes to draw vertically."},
+    {"editor.part.new_voxel",
+     "NEW VOXEL PART",
+     "PARTS",
+     "Create an empty part using the New Grid Size dimensions."},
+    {"editor.toolbar.undo", "TOOLBAR UNDO", "HISTORY", "Undo the last edit."},
+    {"editor.toolbar.redo", "TOOLBAR REDO", "HISTORY", "Redo the last undone edit."},
+    {"editor.view.grid", "TOGGLE GRID", "VIEW", "Show or hide the construction grid."},
+    {"editor.tool.bucket",
+     "BUCKET TOOL",
+     "TOOLS",
+     "Click inside a closed outline to fill it on one plane."},
+    {"editor.tool.picker",
+     "COLOR PICKER TOOL",
+     "TOOLS",
+     "Sample a visible voxel and use its color to recolor voxels."},
+    {"editor.tool.shapes",
+     "SHAPES TOOL",
+     "TOOLS",
+     "Draw a new part or erase a shape from the selected part."},
 }};
 
 // One row per workspace tab, in `Workspace` order.
 inline constexpr std::array<EditorActionRow, 5> kWorkspaceActions{{
-    {"editor.workspace.sculpt", "SCULPT WORKSPACE", "WORKSPACES"},
-    {"editor.workspace.assemble", "ASSEMBLE WORKSPACE", "WORKSPACES"},
-    {"editor.workspace.generate", "GENERATE WORKSPACE", "WORKSPACES"},
-    {"editor.workspace.animate", "ANIMATE WORKSPACE", "WORKSPACES"},
-    {"editor.workspace.all", "ALL WORKSPACES", "WORKSPACES"},
+    {"editor.workspace.sculpt",
+     "SCULPT WORKSPACE",
+     "WORKSPACES",
+     "Sculpt voxels and edit colors and layers."},
+    {"editor.workspace.assemble",
+     "ASSEMBLE WORKSPACE",
+     "WORKSPACES",
+     "Arrange parts, set parents and adjust levels of detail."},
+    {"editor.workspace.generate",
+     "GENERATE WORKSPACE",
+     "WORKSPACES",
+     "Build parts from shapes and recipes."},
+    {"editor.workspace.animate",
+     "ANIMATE WORKSPACE",
+     "WORKSPACES",
+     "Edit frames, pose joints and preview motion."},
+    {"editor.workspace.all",
+     "ALL WORKSPACES",
+     "WORKSPACES",
+     "Show tools from all four workspaces together."},
 }};
 
-inline constexpr EditorActionRow kLocalEditAction{"editor.part.local_edit", "LOCAL EDIT", "PARTS"};
-inline constexpr EditorActionRow kFocusAction{"editor.view.focus", "FOCUS WORK AREA", "VIEW"};
+inline constexpr EditorActionRow kLocalEditAction{
+    "editor.part.local_edit",
+    "LOCAL EDIT",
+    "PARTS",
+    "Switch between editing the selected part in isolation and viewing the assembly."
+};
+inline constexpr EditorActionRow kFocusAction{
+    "editor.view.focus",
+    "FOCUS WORK AREA",
+    "VIEW",
+    "Fit the selected part or local canvas into the available view."
+};
 
 // Grid extent fields, indexed x / y / z: focus or step by one cell.
 inline constexpr std::array<EditorActionRow, 3> kPartSizeFocusActions{{
-    {"editor.part_size.width.focus", "FOCUS PART WIDTH", "PART SIZE"},
-    {"editor.part_size.height.focus", "FOCUS PART HEIGHT", "PART SIZE"},
-    {"editor.part_size.depth.focus", "FOCUS PART DEPTH", "PART SIZE"},
+    {"editor.part_size.width.focus",
+     "FOCUS PART WIDTH",
+     "PART SIZE",
+     "Focus the new grid length (X) field."},
+    {"editor.part_size.height.focus",
+     "FOCUS PART HEIGHT",
+     "PART SIZE",
+     "Focus the new grid width (Y) field."},
+    {"editor.part_size.depth.focus",
+     "FOCUS PART DEPTH",
+     "PART SIZE",
+     "Focus the new grid height (Z) field."},
 }};
 inline constexpr std::array<EditorActionRow, 3> kPartSizeIncreaseActions{{
-    {"editor.part_size.width.increase", "PART WIDTH +1", "PART SIZE"},
-    {"editor.part_size.height.increase", "PART HEIGHT +1", "PART SIZE"},
-    {"editor.part_size.depth.increase", "PART DEPTH +1", "PART SIZE"},
+    {"editor.part_size.width.increase",
+     "PART WIDTH +1",
+     "PART SIZE",
+     "Increase the new grid length (X) by one cell."},
+    {"editor.part_size.height.increase",
+     "PART HEIGHT +1",
+     "PART SIZE",
+     "Increase the new grid width (Y) by one cell."},
+    {"editor.part_size.depth.increase",
+     "PART DEPTH +1",
+     "PART SIZE",
+     "Increase the new grid height (Z) by one cell."},
 }};
 inline constexpr std::array<EditorActionRow, 3> kPartSizeDecreaseActions{{
-    {"editor.part_size.width.decrease", "PART WIDTH -1", "PART SIZE"},
-    {"editor.part_size.height.decrease", "PART HEIGHT -1", "PART SIZE"},
-    {"editor.part_size.depth.decrease", "PART DEPTH -1", "PART SIZE"},
+    {"editor.part_size.width.decrease",
+     "PART WIDTH -1",
+     "PART SIZE",
+     "Decrease the new grid length (X) by one cell."},
+    {"editor.part_size.height.decrease",
+     "PART HEIGHT -1",
+     "PART SIZE",
+     "Decrease the new grid width (Y) by one cell."},
+    {"editor.part_size.depth.decrease",
+     "PART DEPTH -1",
+     "PART SIZE",
+     "Decrease the new grid height (Z) by one cell."},
 }};
 
 inline IRMath::ivec2 actionsWindowOrigin() {
@@ -77,6 +151,7 @@ inline std::string adoptedCommandSection(std::string_view name) {
     struct Prefix {
         std::string_view name_;
         const char *section_;
+        const char *description_;
     };
     static constexpr Prefix kSections[] = {
         {"UNDO", "HISTORY"},

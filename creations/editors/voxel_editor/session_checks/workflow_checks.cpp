@@ -2,6 +2,7 @@
 
 #include "../document/document.hpp"
 #include "../editor_operations.hpp"
+#include "../panels/panels.hpp"
 
 #include <irreden/voxel/components/component_joint_name.hpp>
 
@@ -285,6 +286,7 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
     case Check::HELP:
         ok = ok && IRPrefab::HelpOverlay::isVisible() &&
              IRPrefab::HelpOverlay::lastGlyphCommandCount() > 0 &&
+             IRPrefab::HoverHelp::state().idleHint_.empty() &&
              evaluateChordOverlayRows(context, actual);
         break;
     case Check::HELP_BLOCKS:
@@ -309,7 +311,7 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
     case Check::HINTS: {
         std::vector<IRPrefab::GuiRect> seen;
         const IRPrefab::GuiRect canvas{{0, 0}, IRPrefab::Layout::guiCanvasSize()};
-        ok = ok && count >= 7;
+        ok = ok && count >= 7 && IRPrefab::HoverHelp::currentText().ends_with(kShortcutBadgeHelp);
         for (int button : {0, 1, 2, 9, 10, 11, 4}) {
             const auto badge = editor.shortcutHints_.lastBadge(editor.sculpt_.buttons_[button]);
             if (!badge || !IRPrefab::contains(canvas, *badge)) {
