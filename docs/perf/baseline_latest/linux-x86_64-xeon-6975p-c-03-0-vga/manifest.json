@@ -3,10 +3,10 @@
   "matrix": "quick",
   "frames": 60,
   "demo_args": [],
-  "git_sha": "f61bb4d7a",
+  "git_sha": "2b3e61297",
   "git_dirty": false,
-  "run_name": "f61bb4d7a-ci",
-  "started_at": "2026-12-27T08:17:14Z",
+  "run_name": "2b3e61297-ci",
+  "started_at": "2026-12-28T22:52:24Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -18,13 +18,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 70.2,
+        "before": 70.31,
         "before_samples": [
-          70.2,
-          70.208,
-          70.14
+          70.478,
+          70.201,
+          70.31
         ],
-        "after": 70.164
+        "after": 69.862
       }
     },
     {
@@ -37,13 +37,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 69.88,
+        "before": 69.834,
         "before_samples": [
-          69.88,
-          69.863,
-          69.883
+          69.781,
+          69.834,
+          69.992
         ],
-        "after": 69.953
+        "after": 69.936
       }
     },
     {
@@ -56,13 +56,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 69.821,
+        "before": 69.901,
         "before_samples": [
-          69.8,
-          69.935,
-          69.821
+          69.82,
+          70.099,
+          69.901
         ],
-        "after": 69.951
+        "after": 69.875
       }
     },
     {
@@ -75,13 +75,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 69.791,
+        "before": 69.85,
         "before_samples": [
-          69.791,
-          69.805,
-          69.702
+          69.85,
+          70.097,
+          69.809
         ],
-        "after": 69.875
+        "after": 69.869
       }
     },
     {
@@ -96,13 +96,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 69.711,
+        "before": 69.871,
         "before_samples": [
-          69.729,
-          69.711,
-          69.697
+          69.88,
+          69.782,
+          69.871
         ],
-        "after": 70.186
+        "after": 70.126
       }
     },
     {
@@ -117,13 +117,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 69.755,
+        "before": 69.855,
         "before_samples": [
-          69.755,
-          69.732,
-          69.851
+          70.062,
+          69.821,
+          69.855
         ],
-        "after": 69.773
+        "after": 69.987
       }
     },
     {
@@ -138,13 +138,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 69.744,
+        "before": 69.877,
         "before_samples": [
-          69.72,
-          69.744,
-          69.783
+          69.877,
+          69.862,
+          69.938
         ],
-        "after": 69.811
+        "after": 70.012
       }
     },
     {
@@ -159,19 +159,19 @@
       "status": "ok",
       "report": "target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 69.884,
+        "before": 69.896,
         "before_samples": [
-          70.021,
-          69.884,
-          69.776
+          69.779,
+          69.896,
+          70.178
         ],
-        "after": 70.015
+        "after": 69.918
       }
     }
   ],
-  "finished_at": "2026-12-27T08:20:22Z",
+  "finished_at": "2026-12-28T22:55:34Z",
   "calibration": {
-    "ref_ms": 70.306,
+    "ref_ms": 70.42,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-xeon-6975p-c-03-0-vga",
     "host_fingerprint": {
@@ -193,7 +193,7 @@
       },
       "slug": "linux-x86_64-xeon-6975p-c-03-0-vga"
     },
-    "math_sha": "2682cd053223e7415d6f6b3c42ebb1f324e39586"
+    "math_sha": "a89807616d6af8505872540109c145f44f2a9123"
   },
   "supplemental_frames": {
     "grid_16": 60,
