@@ -379,6 +379,30 @@ class FirstBreak(ReplayCase):
         self.assertEqual(self.run_tool(), 0)
         self.assert_culprit(6256)
 
+    def names_nobody_when_replaced_after(self, owner, name, last):
+        """Another reader replaces the hang with a pass as call `last` of `name`
+        returns, though the hosted run still fails the suite."""
+        self.hung_candidate()
+        read, reads = getattr(owner, name), []
+
+        def replaced(*args):
+            answer = read(*args)
+            reads.append(name)
+            if len(reads) == last:
+                self.record_suites({6256: {}})
+            return answer
+
+        with patch.object(owner, name, replaced):
+            self.run_tool()
+        self.assertEqual(len(reads), last)
+        self.assertNotIn(f"culprit={self.sha[6256]}", str(self.github.comments))
+
+    def test_a_hang_replaced_during_the_search_names_nobody(self):
+        self.names_nobody_when_replaced_after(master_red, "search_suites", 1)
+
+    def test_a_hang_replaced_while_the_thread_is_read_names_nobody(self):
+        self.names_nobody_when_replaced_after(master_ci, "_comments", 2)
+
     def test_the_hosted_run_is_the_last_thing_read_before_the_section_is_written(self):
         self.hung_candidate()
         self.assertEqual(self.last_reads(self.run_tool), [("issue comment", self.sha[6256])])
@@ -1390,6 +1414,19 @@ class Revert(ReplayCase):
             self.tick(62)
         self.assertEqual(self.github.writes, ["create"])
         self.assertIn(label, self.github.pulls[0]["body"])
+
+    def test_a_revert_repeats_no_hang_replaced_on_record(self):
+        self.hung_culprit()
+        root = self.root / ".fleet"
+        with patch.object(master_red, "update_incident"):
+            master_red.fleet_trial_merge._record_suite(
+                root, master_red.REPO, self.sha[6245], None, SUITES[0], "pass")
+            self.tick(status=1)
+            self.assertEqual(self.github.writes, [])
+            master_red.fleet_trial_merge._record_suite(
+                root, master_red.REPO, self.sha[6245], None, SUITES[0], "timeout")
+            self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
 
     def test_a_hang_on_the_reverted_tree(self):
         self.hang("tip", "reverted")

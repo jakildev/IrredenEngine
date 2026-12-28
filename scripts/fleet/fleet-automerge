@@ -434,28 +434,39 @@ def tip_timeouts(paths, slug, tip, suites):
         raise GhError(f"host suite reading: {exc}") from exc
 
 
-def confirm_tip_failures(paths, slug, tip, trial, compared):
-    """Ask GitHub again, right before a write that rests on `trial`, what fails
-    on master's `tip`. GhError unless that is still exactly the trial's shared
-    suites, each hang confirmed by the run the trial cites. `compared` are the
-    suites that would be shared if the tip failed them: a rerun can confirm a
-    hang that the trial counted for nothing."""
-    shared, cited = trial["shared_suites"], trial["timed_out_suites"]
+def tip_answers_for(hosted, name, through):
+    """Whether a named suite is judged on master's tip before the trial tree: its
+    hosted run fails it, or may still, while an incident of `through` is open."""
+    return bool(hosted.fails(name) or (through and hosted.unfinished()))
+
+
+def confirm_tip_failures(paths, slug, tip, shared, cited, compared=(), through=()):
+    """Ask again, right before a write that rests on them, whether master's `tip`
+    still fails each of the `shared` suites, each hang confirmed by the run that
+    `cited` has for it. GhError when anything differs, a record that another
+    reader replaced included. So does a suite of `compared`, the named ones the
+    trial was judged by, that a new comparison would count as shared too. The
+    records are read after GitHub's last answer."""
     hosted = fleet_gate_reader.HostedSuites(slug, tip)
     try:
+        joining = {name for name in compared
+                   if name not in shared and tip_answers_for(hosted, name, through)}
         fleet_trial_merge.agreed_timeouts(paths.fleet, slug, tip, shared, hosted.fails)
         now = fleet_trial_merge.known_failures(
-            paths.fleet, slug, tip, sorted({*shared, *compared}), hosted.fails)
+            paths.fleet, slug, tip, sorted({*shared, *joining}), hosted.fails)
     except (fleet_trial_merge.TrialMergeError, fleet_gate_reader.Unreadable) as exc:
         raise GhError(f"host suite reading: {exc}") from exc
-    untold = sorted(set(now) - set(shared))
+    gone = sorted(set(shared) - set(now))
+    if gone:
+        raise GhError(f"master {tip[:9]} no longer fails {', '.join(gone)} on this host")
+    untold = sorted(joining & set(now))
     if untold:
         raise GhError(f"master {tip[:9]} now fails {', '.join(untold)} too, which this run has "
                       "told no incident")
-    for suite, run in now.items():
-        if run != cited.get(suite):
+    for suite in shared:
+        if now[suite] != cited.get(suite):
             raise GhError(f"what confirms that {suite} hangs on {tip[:9]} changed from "
-                          f"{cited.get(suite)} to {run}")
+                          f"{cited.get(suite)} to {now[suite]}")
 
 
 def superseded_suite_run(paths, slug, head, run_id, *, take):
@@ -754,8 +765,7 @@ def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip, t
     shared = set()
     if named and against_tip:
         try:
-            first = [name for name in named
-                     if hosted.fails(name) or (through and hosted.unfinished())]
+            first = [name for name in named if tip_answers_for(hosted, name, through)]
         except fleet_gate_reader.Unreadable as exc:
             raise GhError(f"hosted suite run on {tip[:9]}: {exc}") from exc
         at_tip = host_suites(paths, slug, tip, first, take=take, hosted=hosted) if first else {}
@@ -849,7 +859,7 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
     labels = {name: fleet_trial_merge.timeout_label(name, timed_out.get(name)) for name in shared}
     if shared:
         undelivered = deliver_tip_failures(
-            paths, slug, tip, shared, through) if take else []
+            paths, slug, tip, shared, timed_out, through) if take else []
         if not added and not through:
             return result, (
                 f"master {tip[:9]} fails {', '.join(labels.values())} without this head"
@@ -868,7 +878,8 @@ def trial_gate(paths, slug, number, head, tip, *, take, named=(), through=(),
         if take:
             # An incident that already had every failure was not written to, so
             # nothing has asked the hosted run since the comparison.
-            confirm_tip_failures(paths, slug, tip, result, result["compared_suites"])
+            confirm_tip_failures(paths, slug, tip, shared, timed_out,
+                                 result["compared_suites"], through)
             _post_trial_status(
                 paths, slug, head, "success",
                 f"trial tree {tree} adds no failure to master{also}" if shared
@@ -1808,8 +1819,9 @@ def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
     try:
         # Last, over the suites the new comparison covers: the ones shared now
         # are not all that a rerun can add.
-        confirm_tip_failures(paths, slug, tip, assessment.trial,
-                             again.trial.get("compared_suites") or [])
+        confirm_tip_failures(paths, slug, tip, shared or [],
+                             assessment.trial.get("timed_out_suites") or {},
+                             again.trial.get("compared_suites") or [], live or [])
     except GhError as exc:
         return str(exc)
     if not shared:
@@ -1935,15 +1947,15 @@ def _resolve_merge_sha(slug, event):
     return str((detail.get("mergeCommit") or {}).get("oid") or "") or None
 
 
-def deliver_tip_failures(paths, slug, tip, suites, through):
+def deliver_tip_failures(paths, slug, tip, suites, timed_out, through):
     """Open or extend the suite incident for `suites`, which fail on master's
     `tip`, and return the ones no incident of `through` has. With no incident
     open the tier reading is taken first and delivers its own failures. The
     others go as a reading of just those suites, which never becomes the tip's
     tier record. The open incident itself is asked what it has: a local receipt
-    may name one that has since been closed and replaced. GhError, and nothing
-    written, when a hang among them is not confirmed by the hosted run at the
-    moment of the write."""
+    may name one that has since been closed and replaced. `timed_out` names the
+    hosted run that confirms each hang among them. GhError, and nothing written,
+    when the tip does not fail one of them just so at the moment of the write."""
     answered = set()
     if not through:
         before = fleet_master_reading.read_commit_record(paths.fleet, slug, tip) or {}
@@ -1962,7 +1974,7 @@ def deliver_tip_failures(paths, slug, tip, suites, through):
         issue = fleet_master_ci.apply_host_reading(
             mc.SUITE_WORKFLOW, reading, paths.engine_root, paths.alerts, logger=log,
             state_dir=paths.state,
-            confirm=lambda: tip_timeouts(paths, slug, tip, rest)).issue
+            confirm=lambda: confirm_tip_failures(paths, slug, tip, rest, timed_out)).issue
     except (OSError, fleet_master_ci.MasterCiError) as exc:
         why = exc
     failures = fleet_master_reading.update_unread_streak(

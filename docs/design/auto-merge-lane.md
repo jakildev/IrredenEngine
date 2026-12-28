@@ -459,6 +459,12 @@ never taken from another commit, so a hang on a trial tree is always unread.
   tip, not only the ones that were shared. The next run tells the incident first.
   GitHub has no conditional write, so a rerun between the last read and the write
   is not seen.
+- The host's own records are read after GitHub's last answer. Another reader can
+  replace a hang with a pass once its hosted run is withdrawn, so a shared failure
+  that is no longer on record, or not for the same hosted run, stops the write. A
+  failure of the tip that was not shared stops it only when a new comparison would
+  share it. One whose hosted run does not name the suite says nothing about a head
+  that passes it on the trial tree.
 - A recorded timeout costs no run for an hour (`TIMEOUT_RETRY_SECONDS`). It turns
   into a failure as soon as the hosted run confirms it. After the hour an
   unconfirmed one is run once more; a confirmed one is not. One suite on one tree

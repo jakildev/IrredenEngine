@@ -216,25 +216,36 @@ def read_suites_on_host(paths, commit, suites, seconds):
 def suite_labels(records, commit, suites, failed):
     """`{suite: its label}` for `suites`, a hang among the ones that `failed` on
     `commit` with the hosted run that fails it too, asked of GitHub at this
-    moment. Unread when none does any more."""
+    moment. Unread when none does any more, or when another reader has replaced a
+    failure on record."""
     try:
         agreed = fleet_trial_merge.agreed_timeouts(
             records, REPO, commit, failed, fleet_gate_reader.HostedSuites(REPO, commit).fails)
     except fleet_trial_merge.TrialMergeError as exc:
         raise Unread(str(exc)) from exc
+    check_records(records, commit, failed)
     return {name: fleet_trial_merge.timeout_label(f"`{name}`", agreed.get(name))
             for name in suites}
 
 
+def check_records(records, commit, failed):
+    """Unread when `records` now answer otherwise for a suite that `failed`."""
+    replaced = fleet_trial_merge.replaced_failures(records, REPO, commit, failed)
+    if replaced:
+        raise Unread(f"{', '.join(replaced)} no longer fails on {commit[:9]} on this host")
+
+
 def confirm_hangs(*texts):
     """Ask GitHub again, right before a write that repeats each text of the
-    `(commit, text)` pairs, for every hosted run that one of them says confirms a
-    hang on its commit. Unread unless they all still do at one moment."""
+    `(records, commit, text)` triples, for every hosted run that one of them says
+    confirms a hang on its commit. Unread unless they all still do at one moment,
+    and no hang has been replaced in its `records` since."""
     cited = {}
-    for commit, text in texts:
-        cited.setdefault(commit, set()).update(fleet_trial_merge.labelled_timeouts(text).items())
+    for records, commit, text in texts:
+        cited.setdefault((records, commit), set()).update(
+            fleet_trial_merge.labelled_timeouts(text).items())
     answered = []
-    for commit, hangs in cited.items():
+    for (_records, commit), hangs in cited.items():
         if not hangs:
             continue
         hosted = fleet_gate_reader.HostedSuites(REPO, commit)
@@ -243,6 +254,8 @@ def confirm_hangs(*texts):
                 raise Unread(f"{run} no longer confirms that {name} hangs on {commit[:9]}")
         answered.append(hosted)
     fleet_gate_reader.HostedSuites.check_together(answered)
+    for (records, commit), hangs in cited.items():
+        check_records(records, commit, [name for name, _run in hangs])
 
 
 def search_due(paths, commit, now):
@@ -347,7 +360,8 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     })
     if not master_ci.put_culprit_section(
             number, body, paths.engine_root, writer,
-            confirm=lambda: named_by and confirm_hangs((culprit["sha"], "\n".join(named_by)))):
+            confirm=lambda: named_by and confirm_hangs(
+                (paths.fleet, culprit["sha"], "\n".join(named_by)))):
         return False
     log(f"#{number}: " + (f"culprit {culprit['sha'][:9]}" if culprit
                           else f"{len(candidates)} candidate(s), not isolated"))
@@ -480,7 +494,8 @@ def try_revert(paths, number, culprit, suites, evidence, scratch):
         return reason
 
     def confirm():
-        confirm_hangs((sha, "\n".join(evidence)), (tip, "\n".join(labels.values())))
+        confirm_hangs((paths.fleet, sha, "\n".join(evidence)),
+                      (records, tip, "\n".join(labels.values())))
 
     confirm()
     branch = f"fleet/revert-{pr}-{number}-{head[:12]}"

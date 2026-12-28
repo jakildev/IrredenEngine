@@ -4051,6 +4051,7 @@ class SuiteThatHangs(SuiteCase):
               f"{MASTER_TIP[:9]}: it timed out on this host")
     UNTOLD = (f"master {MASTER_TIP[:9]} now fails {SLOW_SUITE} too, which this run has told no "
               "incident")
+    GONE = f"master {MASTER_TIP[:9]} no longer fails {SLOW_SUITE} on this host"
 
     def setUp(self):
         super().setUp()
@@ -4077,10 +4078,13 @@ class SuiteThatHangs(SuiteCase):
     def hang(self, tip="timeout", merged="timeout"):
         self.trial(suites={MASTER_TIP: {SLOW_SUITE: tip}, self.PAIR: {SLOW_SUITE: merged}})
 
+    def on_record(self, value, head=None):
+        lane.fleet_trial_merge._record_suite(
+            self.home / ".fleet", SLUG, MASTER_TIP, head, SLOW_SUITE, value)
+
     def hang_on_record_with_a_trial_pass(self):
-        for head, value in ((None, "timeout"), (HEAD_A, "pass")):
-            lane.fleet_trial_merge._record_suite(
-                self.home / ".fleet", SLUG, MASTER_TIP, head, SLOW_SUITE, value)
+        self.on_record("timeout")
+        self.on_record("pass", HEAD_A)
 
     def tip_run(self, failed=f"{SLOW_SUITE}@?", conclusion="failure"):
         return self.master_run(MASTER_TIP, conclusion, failed, self.TIP_RUN)
@@ -4166,28 +4170,34 @@ class SuiteThatHangs(SuiteCase):
                                       merge_calls, reason)
 
     def test_a_rerun_while_the_tip_is_looked_up_at_the_merge_stops_it(self):
-        """The hosted run turns green, or red on a hang the trial counted for
-        nothing, as the last lookup of master's tip returns, at each of the two
-        merge requests."""
+        """The hosted run turns green, or stops being green on a failure the trial
+        counted for nothing, or another reader replaces the hang on record, as the last lookup
+        of master's tip returns, at each of the two merge requests."""
         stale = lane.stale_trial_reason
         red, green = self.tip_run(), self.tip_run(conclusion="success", failed=None)
-        for before, after, told, reason in (
-                (green, red, [], self.UNTOLD),
-                (red, green, [(900, MASTER_TIP, [SLOW_SUITE])],
-                 self.UNREAD.removeprefix("trial unread: "))):
+        delivered = [(900, MASTER_TIP, [SLOW_SUITE])]
+        for before, after, record, told, reason in (
+                (green, red, "timeout", [], self.UNTOLD),
+                (green, self.tip_run(None, None), "fail", [], self.UNTOLD),
+                (red, green, "timeout", delivered, self.UNREAD.removeprefix("trial unread: ")),
+                (red, green, "pass", delivered, self.GONE),
+                (red, red, "pass", delivered, self.GONE),
+                (red, red, "fail", delivered, f"what confirms that {SLOW_SUITE} hangs")):
             for request, merge_calls, over in ((2, 0, {}), (3, 1, {"stack": True})):
-                with self.subTest(before=before["conclusion"], merge_calls=merge_calls):
+                with self.subTest(before=before["conclusion"], after=after["conclusion"],
+                                  record=record, merge_calls=merge_calls):
                     self.hang_on_record_with_a_trial_pass()
                     self.heads(before, **over)
                     lookups = []
 
-                    def looked_up(*args, request=request, after=after, over=over,
-                                  lookups=lookups):
+                    def looked_up(*args, request=request, after=after, record=record,
+                                  over=over, lookups=lookups):
                         answer = stale(*args)
                         lookups.append(answer)
                         if len(lookups) == request:
                             calls = self.gh_log.read_text()
                             self.heads(after, **over)
+                            self.on_record(record)
                             self.gh_log.write_text(calls)
                         return answer
 
@@ -4196,6 +4206,25 @@ class SuiteThatHangs(SuiteCase):
                     self.assert_stale(err, merge_calls, reason)
                     self.assertEqual(lookups, [None] * request)
                     self.assertEqual(self.told, told)
+
+    def test_a_tip_failure_the_trial_was_not_judged_by_holds_nothing(self):
+        """The tip has a failure on record, its hosted run does not name the
+        suite, and the trial tree passes it. The merge rests on that pass."""
+        for name, incident, conclusion, over in (
+                ("green", 900, "success", {}),
+                ("green, a stack", 900, "success", {"stack": True}),
+                ("green, no incident", None, "success", {}),
+                ("unfinished, no incident", None, None, {})):
+            with self.subTest(name):
+                self.on_record("fail")
+                self.on_record("pass", HEAD_A)
+                self.heads(self.tip_run(conclusion=conclusion, failed=None),
+                           incident=incident, **over)
+                self.auto()
+                self.assertEqual(self.events("merge")[-1].get("merged_through"),
+                                 {"incidents": [900], "suites": []} if incident else None)
+                self.assertEqual(self.told, [])
+                self.ledger.unlink()
 
     def test_a_run_that_changes_while_its_jobs_are_read_gives_no_answer(self):
         self.heads(self.tip_run())
@@ -4295,9 +4324,11 @@ class SuiteThatHangs(SuiteCase):
         self.assertEqual(self.told, [])
         self.assertNotIn("statuses", self.state())
 
-    def refused_when_the_tracker_read_ends_with(self, *tip_runs, incident=900, reason):
-        """The hosted runs become `tip_runs` right after the delivery has read
-        the incident, or the tracker list when there is none."""
+    def refused_when_the_tracker_read_ends_with(self, *tip_runs, incident=900, record="timeout",
+                                                reason):
+        """The hosted runs become `tip_runs`, and the tip's reading `record`, right
+        after the delivery has read the incident, or the tracker list when there is
+        none."""
         ci = lane.fleet_master_ci
         last = "_comments" if incident else "_trackers"
         read = getattr(ci, last)
@@ -4305,6 +4336,7 @@ class SuiteThatHangs(SuiteCase):
         def changed(*args):
             answer = read(*args)
             self.heads(*tip_runs, incident=incident)
+            self.on_record(record)
             return answer
 
         with mock.patch.object(ci, last, changed):
@@ -4315,11 +4347,18 @@ class SuiteThatHangs(SuiteCase):
         self.reading_fixture.write_text(json.dumps(
             {"default": {"verdict": "green", "suites": self.TIER}}), encoding="utf-8")
         green = self.tip_run(conclusion="success", failed=None)
-        for incident in (900, None):
-            with self.subTest(incident=incident):
+        other = self.master_run(MASTER_TIP, "failure", f"{SLOW_SUITE}@?", self.TIP_RUN + 1)
+        for incident, rerun, record, reason in (
+                (incident, *change) for incident in (900, None) for change in (
+                    (green, "timeout", "it timed out on this host"),
+                    (green, "pass", self.GONE),
+                    (self.tip_run(), "pass", self.GONE),
+                    (other, "timeout", "changed from hosted run 610 to hosted run 611"))):
+            with self.subTest(incident=incident, record=record, reason=reason):
+                self.on_record("timeout")
                 self.heads(self.tip_run(), incident=incident)
                 self.refused_when_the_tracker_read_ends_with(
-                    green, incident=incident, reason="it timed out on this host")
+                    rerun, incident=incident, record=record, reason=reason)
                 self.assertEqual(self.told, [])
                 self.assertEqual(self.gh_calls("issue create"), [])
 
@@ -4329,13 +4368,16 @@ class SuiteThatHangs(SuiteCase):
         with mock.patch.object(lane, "_post_trial_status", side_effect=lane.GhError("no answer")):
             self.refused("no answer")
         self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
-        for name, rerun, reason in (
-                ("green", self.tip_run(conclusion="success", failed=None),
+        for name, rerun, record, reason in (
+                ("green", self.tip_run(conclusion="success", failed=None), "timeout",
                  "it timed out on this host"),
-                ("another run", other, "changed from hosted run 610 to hosted run 611")):
+                ("another run", other, "timeout",
+                 "changed from hosted run 610 to hosted run 611"),
+                ("a replaced record", self.tip_run(), "pass", self.GONE)):
             with self.subTest(name):
+                self.on_record("timeout")
                 self.heads(self.tip_run())
-                self.refused_when_the_tracker_read_ends_with(rerun, reason=reason)
+                self.refused_when_the_tracker_read_ends_with(rerun, record=record, reason=reason)
                 self.assertEqual(len(self.told), 1)
 
     def test_a_hang_is_not_run_again_within_the_hour(self):
