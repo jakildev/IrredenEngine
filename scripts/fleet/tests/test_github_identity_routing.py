@@ -405,7 +405,7 @@ main
                     poll.assert_not_called()
             self.sample(identity, "graphql")
 
-    def test_unusable_quota_timing_leaves_the_app_gate_on_its_defaults(self):
+    def test_app_gate_reads_quota_timing_as_the_dispatcher_does(self):
         scout = self.scout()
         stale, grace = ("FLEET_DISPATCHER_USAGE_STALE_SECONDS",
                         "FLEET_DISPATCHER_RESET_GRACE_SECONDS")
@@ -414,7 +414,11 @@ main
                 ({stale: "", grace: ""}, (3600, 600)),
                 ({stale: "1h", grace: "600s"}, (3600, 600)),
                 ({stale: "-1", grace: "-1"}, (3600, 600)),
-                ({stale: "1234", grace: "0"}, (1234, 0))):
+                ({stale: "1234", grace: "0"}, (1234, 0)),
+                ({stale: "+7200", grace: "+900"}, (7200, 600)),
+                ({stale: " 7200 ", grace: " 900 "}, (7200, 600)),
+                ({stale: "7_200", grace: "9_00"}, (7200, 600)),
+                ({stale: "0900", grace: "0900"}, (900, 900))):
             env = {**self.env, "FLEET_GH_IDENTITY": "app", **settings}
             with self.subTest(settings=settings), \
                     patch.dict(os.environ, env, clear=True), \

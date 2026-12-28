@@ -83,10 +83,20 @@ def quota_threshold(rate_type):
     return 0.90
 
 
-def gate_seconds(name, default):
-    """A whole number of seconds from the environment; blank or malformed is the default."""
+def gate_seconds(name, default, *, digits_only=False):
+    """Nonnegative whole seconds from the environment; anything else is the default.
+
+    The dispatcher reads the stale window with int(), so "+7200" and " 7200 "
+    count there, and its reset grace as bare digits (`digits_only`).
+    """
     value = os.environ.get(name, "")
-    return int(value) if re.fullmatch(r"[0-9]+", value) else default
+    if digits_only and not re.fullmatch(r"[0-9]+", value):
+        return default
+    try:
+        seconds = int(value)
+    except ValueError:
+        return default
+    return seconds if seconds >= 0 else default
 
 
 def quota_gate(usage_dir, identity, threshold_for=quota_threshold, *, now=None, stale_s=3600,

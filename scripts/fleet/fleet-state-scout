@@ -7099,7 +7099,7 @@ def tick_once():
         gate = quota_gate(USAGE_DIR, "app",
                           stale_s=gate_seconds("FLEET_DISPATCHER_USAGE_STALE_SECONDS", 3600),
                           reset_grace_s=gate_seconds(
-                              "FLEET_DISPATCHER_RESET_GRACE_SECONDS", 600))
+                              "FLEET_DISPATCHER_RESET_GRACE_SECONDS", 600, digits_only=True))
         if gate["state"] == "closed":
             _spawn_failed("github-quota", "; ".join(gate["reasons"]),
                           "daemon GitHub quota closed: " + "; ".join(gate["reasons"]))
