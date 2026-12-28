@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Stateless particles",
-  "description": "Stateless particle emitters rendered through the lit trixel pipeline.",
+  "description": "A field of 64 lit fountains shows how the GPU draws particles by computing each position from time and emitter settings. Open Settings to change gravity or launch speed and watch the whole field respond.",
   "group": "render/particles",
   "tags": [
     "render",
@@ -12,7 +12,6 @@
     {
       "name": "IRStatelessParticles",
       "display": "Stateless particles",
-      "description": "Displays stateless particle emitters with voxel lighting.",
       "presets": [
         {
           "name": "Interactive",
@@ -28,5 +27,9 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {"path": "creations/demos/stateless_particles/main.cpp", "note": "64 emitters and the two settings"},
+    {"path": "engine/prefabs/irreden/render/components/component_stateless_particle_emitters.hpp", "note": "the emitter set"}
+  ]
 }
