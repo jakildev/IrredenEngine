@@ -63,6 +63,23 @@ function(_irreden_list_source_files out_var root)
     set(${out_var} "${listed_files}" PARENT_SCOPE)
 endfunction()
 
+# Rewrites a line-list ratchet baseline to hold the rows in ARGN, sorted, under
+# the file's own leading comment lines. With no rows the comment lines are the
+# whole file: a newline after an empty list is a blank line at end of file,
+# which `git diff --check` rejects.
+function(_irreden_write_ratchet_rows baseline_path)
+    set(header "")
+    if(EXISTS "${baseline_path}")
+        file(READ "${baseline_path}" baseline_text)
+        string(REGEX MATCH "^(#[^\n]*\n)+" header "${baseline_text}")
+    endif()
+    set(rows ${ARGN})
+    list(SORT rows)
+    list(TRANSFORM rows APPEND "\n")
+    string(CONCAT body ${rows})
+    file(WRITE "${baseline_path}" "${header}${body}")
+endfunction()
+
 # `INCLUDE_RENDER_BACKENDS` keeps the generated / vendored graphics sources that
 # the style tools skip.
 #
