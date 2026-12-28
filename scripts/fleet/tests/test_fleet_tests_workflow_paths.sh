@@ -200,6 +200,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/shader_parity_audit.py'
     'scripts/package-smoke.py'
     'scripts/perf/README.md'
+    'scripts/perf/capture_evidence.py'
     'scripts/perf/chunk_gate_controls.py'
     'scripts/perf/build_input_census.py'
     'scripts/perf/prefab_header_scope.py'
