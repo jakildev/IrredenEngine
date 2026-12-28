@@ -93,6 +93,7 @@ _RELEASE_RE = re.compile(r"<!-- fleet-merge-hold-release (\{.*\}) -->")
 _REF_RE = re.compile(r"(?:(?P<repo>[A-Za-z0-9][\w.-]*(?:/[A-Za-z0-9][\w.-]*)?)?#)?(?P<n>[1-9]\d*)")
 _SLUG_RE = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 _COMMENT_RE = re.compile(r"(?:.*#issuecomment-)?(\d+)")
+_SHA_RE = re.compile(r"[0-9a-f]{40}")
 _LABEL_RE = re.compile(rf"{LABEL}-(\d+)(\.[0-9a-f.]+)?")
 
 
@@ -159,6 +160,20 @@ def parse_record(row):
     else:
         valid = found.get("kind") in (READING, OWNER) and _text(found.get("what"))
     return found if valid else None
+
+
+def _positive_int(value):
+    return type(value) is int and value > 0
+
+
+def parse_receipt(row):
+    """The receipt of a reading in a REST comment row, or None."""
+    found = _marker(_RECEIPT_RE, row)
+    if (not found or not all(_positive_int(found.get(key)) for key in ("v", "hold", "evidence"))
+            or found["v"] != VERSION
+            or not _SHA_RE.fullmatch(str(found.get("head")))):
+        return None
+    return found
 
 
 def _terms(record):
@@ -249,11 +264,11 @@ def is_evidence(row):
 def reading_state(hold, head, comments):
     """`(state, why)` of a reading condition."""
     evidence = {row.get("id") for row in comments if is_evidence(row)}
-    receipts = [r for row in comments if (r := _marker(_RECEIPT_RE, row))
-                and r.get("hold") == hold.comment]
-    if any(r.get("head") == head and r.get("evidence") in evidence for r in receipts):
+    receipts = [r for row in comments if (r := parse_receipt(row))
+                and r["hold"] == hold.comment]
+    if any(r["head"] == head and r["evidence"] in evidence for r in receipts):
         return MET, "its reading is posted for the current head"
-    if any(r.get("head") == head for r in receipts):
+    if any(r["head"] == head for r in receipts):
         return WAITING, "its receipt names evidence that is not on the pull request"
     return WAITING, ("its reading is for an older head" if receipts else "no reading is posted")
 

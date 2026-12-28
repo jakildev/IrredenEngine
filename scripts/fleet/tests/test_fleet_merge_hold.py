@@ -426,7 +426,7 @@ class Trust(HoldCase):
         self.set_hold("reading")
         bound_to = hold.record_id(self.held()[0])
         mine = self.edit(lambda state: gh.comment(state, PR, "Frame time: 4 ms."))
-        theirs = self.forge("Frame time: 1 ms.")
+        theirs = hold.record_id(self.forge("Frame time: 1 ms."))
 
         def receipt(evidence, head=OLD, bound=bound_to):
             return hold.receipt_body({"v": 1, "hold": bound, "head": head,
@@ -630,6 +630,19 @@ class Reading(HoldCase):
                 self.forge(receipt(head, evidence), login=login)
                 self.assert_held_by(bound, says)
         self.post_reading(OLD)
+        self.assertIsNone(self.refused())
+
+    def test_a_receipt_of_another_shape_is_none(self):
+        bound = self.bind_by_hand()
+        good = {"v": 1, "hold": hold.record_id(bound), "head": OLD,
+                "evidence": int(self.evidence)}
+        for field, values in gh.MALFORMED_RECEIPT.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self.forge(hold.receipt_body({**good, field: value}, "a frame time"),
+                               login=gh.FLEET)
+                    self.assert_held_by(bound, "no reading is posted")
+        self.forge(hold.receipt_body(good, "a frame time"), login=gh.FLEET)
         self.assertIsNone(self.refused())
 
     def test_evidence_that_is_deleted_holds_the_head_again(self):

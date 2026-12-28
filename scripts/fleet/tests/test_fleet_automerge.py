@@ -3566,9 +3566,22 @@ class MergeHold(AutomergeCase):
         self.set_label()
         self.assertEqual(self.lane_pass()[0], 1)
 
+    @staticmethod
+    def with_receipt(comments, field, value):
+        """`comments` with one field of the posted receipt set to `value`."""
+        import fleet_merge_hold
+        changed = []
+        for row in comments:
+            receipt = fleet_merge_hold.parse_receipt(row)
+            changed.append(row if receipt is None else {
+                **row, "body": fleet_merge_hold.receipt_body({**receipt, field: value}, "x")})
+        assert changed != comments
+        return changed
+
     def bound_labels(self):
         """What a hold label bound to HEAD_A can have behind it that is no
         proof: `(case, label, hold_events, hold_comments, says)`."""
+        import lib_merge_hold_gh as gh
         self.assertEqual(self.hold_tool("set", "10", "--reason", "it goes second",
                                         *self.CONDITIONS["reading"])[0], 0)
         self.release("reading")
@@ -3583,6 +3596,9 @@ class MergeHold(AutomergeCase):
             ("nothing", [], [], "has no record"),
             ("no receipt", events, comments[:1], "no reading is posted"),
             ("no evidence", events, [comments[0], *comments[2:]], "names evidence"),
+            *((f"receipt {field} {value!r}", events, self.with_receipt(comments, field, value),
+               "no reading is posted")
+              for field, values in gh.MALFORMED_RECEIPT.items() for value in values),
             ("an owner step", events, owner, "has no record"),
             ("put back", again, comments, "taken off and put back"),
             ("no application", [], comments, "does not show yet"))

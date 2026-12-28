@@ -30,6 +30,9 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 FLEET = "jakildev"
 STAMP = "2026-10-20T10:00:00Z"
+# Values of a receipt's fields that make it no receipt.
+MALFORMED_RECEIPT = {"v": (2, "1", True, None), "hold": ("101", [101], None),
+                     "head": ("a" * 12, ["a" * 40], None), "evidence": ([103], "103", True, None)}
 
 
 def item(pull=True, state="open", merged_at=None, head="a" * 40, labels=(), **extra):
