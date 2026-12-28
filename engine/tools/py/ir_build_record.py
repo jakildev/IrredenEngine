@@ -189,11 +189,14 @@ _GIVES_OPTIONS_RE = re.compile(
 _SEARCH_OPTION_RE = re.compile(
     r"-(?:I|F|isystem|iquote|idirafter|cxx-isystem|iframework(?!withsysroot)"
     r"|(?P<prefixed>iwithprefix(?:before)?)|(?P<prefix>iprefix))(?P<value>.*)", re.DOTALL)
+# Says only which part of the compiler, or which processor, the next word is for.
+_PASSING_ON_RE = re.compile(r"-X(?:clang|preprocessor|arch_\w+)")
 # The options that leave a search as the others describe it. Any other may name a
 # directory, or a file that does.
 _IDLE_OPTION_RE = re.compile(
     r"-(?:[cosSEvwx]|[OgmM].*|W(?![pal],).*|f(?!module|plugin|pass-plugin|build-session).*"
     r"|std=.*|stdlib=.*|arch|isysroot|-sysroot(?:=.*)?|include|imacros|pthread|pipe|ansi"
+    r"|include-pch|emit-pch"
     r"|pedantic(?:-errors)?|nostdinc(?:\+\+)?|nostdlibinc|target|-target=.*"
     r"|Qunused-arguments)", re.DOTALL)
 _SYSTEM_ROOT_RE = re.compile(r"\.sdk(?:/|$)")
@@ -1279,7 +1282,7 @@ class _Reading:
 
     def _take_options(self, words: list[tuple[str, bool]]) -> None:
         """Take in options; those with ``True`` belong to this compile alone."""
-        following = iter(words)
+        following = iter([each for each in words if not _PASSING_ON_RE.fullmatch(each[0])])
         after_unknown = False
         for word, own in following:
             was_unknown, after_unknown = after_unknown, False
