@@ -95,11 +95,10 @@ the runtime animation state; the animation system writes back into
 
 ### v1 depth model
 
-Each sprite reads `C_PositionGlobal3D` (auto-added on every entity).
-`APPLY_POSITION_OFFSET` has already folded any modifier-driven offset
-into globalPos earlier in the UPDATE tick, so depth =
-`roundHalfUp(pos3DtoDistance(global))`, matching the raster-cell depth used by
-the trixel pipeline. Sort order is back-to-front; alpha blending requires it.
+Sprites sort back-to-front within each atlas by
+`roundHalfUp(orthographicDepth(world, basis))`. The position comes from
+`C_WorldTransform::translation_`. The same camera basis places the anchor
+and orders the sprites, including between cardinal angles.
 
 ### Anchor
 
@@ -112,8 +111,11 @@ bottom-left on every backend:
 - `{0.0, 0.0}` — bottom-left.
 - `{0.0, 1.0}` — top-left.
 
-Quad origin, in viewport pixels =
-`isoProject(global.pos_) - vec2(anchor.x, originAnchorY) * size *
+The anchor in viewport pixels is `viewport / 2 + isoDeltaToScreenDelta(
+projectOrthographic(world, basis) + effectiveCameraIso, step)`. Unless
+`screenPixelSmooth_` is set, it snaps to the framebuffer's game-pixel grid.
+
+The quad origin is `anchorScreen - vec2(anchor.x, originAnchorY) * size *
 outputScaleFactor`, where `originAnchorY` is `anchor.y` when viewport Y points
 up and `1 - anchor.y` when viewport Y points down. The offset uses the
 on-screen size (§"Size"), so the anchor stays on the same point of the quad at

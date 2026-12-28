@@ -25,7 +25,7 @@ with zoom, so a zoom that draws the voxel wider than the sprite reads
     python3 scripts/render-sprite-orientation-metric.py <capture.png>...
 
 The captures land in ``build/creations/demos/sprite_demo/save_files/screenshots``.
-A run appends to that directory, so name the run's own captures: the three with
+A run appends to that directory, so name the run's own captures: the five with
 the highest index.
 
 Exit 0 with ``RESULT=PASS`` only when at least one capture was given and every
