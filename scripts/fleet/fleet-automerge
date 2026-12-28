@@ -1798,12 +1798,13 @@ def late_refusal(paths, slug, assessment, enablement, now, workflows):
     """Why the assessment no longer admits a merge, or None. The labels are read
     last, trial or no trial, so a hold or a withdrawn approval that arrived since
     the assessment stops the request. They are judged for the assessed head, the
-    one the request pins, whatever the head is by now."""
-    reason = stale_trial_refusal(paths, slug, assessment, enablement, now, workflows)
-    if reason:
-        return reason
+    one the request pins, whatever the head is by now. That one read is all that
+    comes after the hosted run a hang rests on."""
     proven = set()
     while True:
+        reason = stale_trial_refusal(paths, slug, assessment, enablement, now, workflows)
+        if reason:
+            return reason
         try:
             view = gh_json(["pr", "view", str(assessment.number), "--repo", slug,
                             "--json", "labels"])
@@ -1814,7 +1815,7 @@ def late_refusal(paths, slug, assessment, enablement, now, workflows):
         holds = set(filter(fleet_merge_hold.is_hold, labels))
         if reason or holds <= proven:
             return reason
-        # The proof takes reads of its own, so the labels are read again after it.
+        # The proof takes reads of its own, so everything is read again after it.
         reason = hold_refusal(slug, assessment.number, labels, assessment.head)
         if reason:
             return reason

@@ -4587,14 +4587,22 @@ class SuiteThatHangs(SuiteCase):
                 self.assertRaisesRegex(lane.fleet_gate_reader.Unreadable, "run 610 changed"):
             hosted.fails(SLOW_SUITE)
 
-    def test_the_hosted_run_is_the_last_thing_read_before_each_write(self):
+    def test_the_hosted_run_is_read_right_before_each_write_but_for_a_merges_labels(self):
+        """Also when a merge hold has to be proven, which takes reads of its own."""
+        labels = f"pr view 10 --repo {SLUG} --json labels"
+        bound = ["fleet:approved", f"fleet:merge-hold-7.{HEAD_A[:12]}"]
         hosted = (f"api repos/{SLUG}/actions/workflows/fleet-tests.yml/runs"
                   f"?branch=master&head_sha={MASTER_TIP}&per_page=100")
         ci = lane.fleet_master_ci
         for over, writes in (({}, ["incident", "api -X POST", "pr merge"]),
-                             ({"stack": True}, ["pr merge", "api -X PUT"])):
-            with self.subTest(writes), contextlib.ExitStack() as patches:
+                             ({"stack": True}, ["pr merge", "api -X PUT"]),
+                             ({"labels": bound}, ["pr merge"]),
+                             ({"labels": bound, "stack": True}, ["pr merge", "api -X PUT"])):
+            with self.subTest(over=over), contextlib.ExitStack() as patches:
                 calls = []
+                patches.enter_context(mock.patch.object(
+                    lane.fleet_merge_hold, "block_reason",
+                    lambda *_args, calls=calls: calls.append("read the hold's proof")))
                 for owner, name, label in ((sys.modules[__name__], "run_stub", None),
                                            (ci, "_trackers", "read the trackers"),
                                            (ci, "_comments", "read the incident"),
@@ -4612,7 +4620,9 @@ class SuiteThatHangs(SuiteCase):
                       if call.startswith(("incident", "api -X", "pr merge", "pr comment"))]
                 self.assertEqual([next(kind for kind in writes if calls[i].startswith(kind))
                                   for i in at], writes)
-                self.assertEqual([calls[i - 1] for i in at], [hosted] * len(at))
+                merges = [i for i in at if calls[i].startswith(("pr merge", "api -X PUT"))]
+                self.assertEqual([calls[i - 1] for i in merges], [labels] * len(merges))
+                self.assertEqual([calls[i - 1 - (i in merges)] for i in at], [hosted] * len(at))
 
     def test_a_rerun_while_the_hosted_list_is_read_confirms_nothing(self):
         self.heads(self.tip_run())

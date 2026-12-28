@@ -535,14 +535,16 @@ never taken from another commit, so a hang on a trial tree is always unread.
 - The record says `timeout`, never `fail`. The hosted run is asked each time the
   record is used, and once more before each write that rests on it: the incident's
   post, the trial status, each merge request. That is the last read before the
-  write, and the run's own state is the last part of it. A rerun that starts or
+  write, and the run's own state is the last part of it. Before a merge request
+  one read follows it, that of the labels (§ Merge holds): a merge over a hold
+  costs more than one that cites a run which has just restarted. A rerun that starts or
   turns green therefore stops the merge, even when an earlier run on the trial tree
   passed the suite. One that turns red after the trial stops it too, up to the
   merge request: the last read covers every named suite the trial compared with the
   tip, not only the ones that were shared. The next run tells the incident first.
-  GitHub has no conditional write, so a rerun between the last read and the write
-  is not seen.
-- The host's own records are read after GitHub's last answer. Another reader can
+  GitHub has no conditional write, so a rerun between the last read of the run and
+  the write is not seen.
+- The host's own records are read right after the hosted run's state. Another reader can
   replace a hang with a pass once its hosted run is withdrawn, so a shared failure
   that is no longer on record, or not for the same hosted run, stops the write. A
   failure of the tip that was not shared stops it only when a new comparison would
