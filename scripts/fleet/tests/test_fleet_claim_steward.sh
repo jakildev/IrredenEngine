@@ -340,6 +340,43 @@ out=$(_new_steward_label "fleet:stewarding-windows-pool-100" 123456 2>&1) || rc=
 [[ "$rc" -ne 0 && "$out" == *"50 characters"* ]] \
     && ok "a longer name is refused with the reason" || bad "a 51-character name: exit $rc, $out"
 
+# The claim numbers: made by many at once, with the clock set back, after a caller
+# that died before it deleted the lower numbers, and with the directory lost.
+serials="$FLEET_STATE_DIR/steward-claim-serial"
+mkdir -p "$serials"
+serial_value() { find "$serials" -type f | sed 's|.*/||' | sort -n | tail -1; }
+for (( i = 0; i < 12; i++ )); do
+    ( for (( j = 0; j < 8; j++ )); do _next_steward_serial; done ) > "$TMPROOT/serials-$i" &
+done
+wait
+assert_eq "$(cat "$TMPROOT"/serials-* | sort -u | wc -l | tr -d ' ')" 96 "96 numbers made by 12 callers at once all differ"
+# Two other callers run whole between this one's choice of a number and its file.
+number_beside_two_others() (
+    python3() {
+        OTHER="$2" command python3 -c 'import os, subprocess, sys
+create = os.open
+def late(*args):
+    os.open = create
+    for _ in range(2):
+        subprocess.run([sys.executable, "-c", os.environ["OTHER"], sys.argv[1]], check=True)
+    return create(*args)
+os.open = late
+'"$2" "${@:3}"
+    }
+    _next_steward_serial
+)
+assert_eq "$(number_beside_two_others | sort -u | wc -l | tr -d ' ')" 3 \
+    "a number that others took and deleted meanwhile is not given out again"
+: > "$serials/$(( $(serial_value) + 1000 ))"
+before=$(serial_value)
+_next_steward_serial >/dev/null || true
+assert_eq "$(find "$serials" -type f | sed 's|.*/||')" "$((before + 1))" \
+    "the next number follows the highest one, though it is ahead of the clock, and only it is kept"
+rm -rf "$serials"
+_next_steward_serial >/dev/null || true
+(( $(serial_value) > (NOW_EPOCH - 60) * 1000 )) \
+    && ok "a lost directory starts again at the time" || bad "restarted at $(serial_value)"
+
 echo "== every order of claims, releases and sweeps by one pane =="
 
 # GitHub as state, for umbrella 70: a file per label that is on, and per label
@@ -630,6 +667,32 @@ hub_reset
 hub_label "$MINE" 46800
 ( sweep_own ) >/dev/null 2>&1
 assert_eq "$(hub_mine)" 0 "a sweep removes a stale one"
+# legacy_claim <dispatch> [<current-dispatch>]: a 13-hour-old claim that an older
+# fleet-claim made for that dispatch. The pane's live dispatch is <current-dispatch>.
+legacy_claim() {
+    hub_reset
+    hub_label "$MINE" 46800
+    printf '{"umbrella":70,"repo":"engine","agent":"epic-steward","dispatch_id":"%s"}\n' "$1" \
+        > "$CLAIMS_DIR/_steward-engine-70-epic-steward.json"
+    printf '%s\n' "${2:-$1}" > "$FLEET_STATE_DIR/dispatch-current/epic-steward"
+    steward_record epic-steward
+}
+legacy_claim D1
+( sweep_own ) >/dev/null 2>&1
+hub_on "$MINE" && ok "a sweep keeps the one its live dispatch holds" || bad "a sweep took a live claim without a token"
+( hub_release D2 ) >/dev/null 2>&1
+( FLEET_DISPATCH_ID=D2 cmd_steward_claim 70 epic-steward ) >/dev/null 2>&1 && bad "a claim was won over a live one"
+hub_on "$MINE" && ok "another dispatch's release and claim leave it" || bad "another dispatch took it"
+( hub_release D1 ) >/dev/null 2>&1
+assert_eq "$(hub_mine)" 0 "its own dispatch releases it"
+legacy_claim D1
+( hub_claim D1 ) >/dev/null 2>&1
+hub_on "$MINE" && bad "the old label is still on" || ok "its own dispatch can claim again"
+assert_eq "$(<"$HUB/claim-rc") $(hub_mine)" "0 1" "and holds the umbrella by the new label"
+legacy_claim D1 D2
+( sweep_own ) >/dev/null 2>&1
+assert_eq "$(hub_mine)" 0 "a sweep removes the one of an ended dispatch"
+rm -f "$CLAIMS_DIR"/_steward-*
 
 echo "T18: a command of an ended dispatch, or of none, leaves the pane's live claim"
 hub_reset
@@ -648,7 +711,24 @@ assert_eq "$(hub_mine)" 0 "its own dispatch still releases it"
   cmd_steward_claim 70 epic-steward; cmd_steward_release 70 epic-steward ) >/dev/null 2>&1
 assert_eq "$? $(hub_mine)" "0 0" "a session with no dispatch id claims and releases its own"
 
-echo "T19: two umbrellas of one dispatch, both claimed at the same moment"
+echo "T19: a late removal and a new claim by one dispatch, with the clock set back between"
+hub_reset
+(
+    # Every clock read returns the same millisecond.
+    python3() {
+        [[ "$1" == -c && "$2" == *time_ns* ]] || { command python3 "$@"; return; }
+        command python3 -c "import time; time.time_ns = lambda: 1766000000000000000
+$2" "${@:3}"
+    }
+    hub_claim D1
+    LATE_NTH=1 hub_release D1
+    hub_claim D1
+    hub_land
+) >/dev/null 2>&1
+[[ -e "$HUB/late" ]] || bad "no removal was late"
+assert_eq "$(<"$HUB/claim-rc") $(hub_mine)" "0 1" "the new claim keeps its label"
+
+echo "T20: two umbrellas of one dispatch, both claimed at the same moment"
 # Every token this shell makes ends in the same characters.
 python3() {
     local out rc=0

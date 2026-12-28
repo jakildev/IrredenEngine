@@ -15,7 +15,7 @@ label at any age. What vouches for an owner depends on the lane:
 | `fleet:reviewing-*` | a `review`, `smoke`, `planreview` or `verdict-replay` record names the owner on this item |
 | `fleet:resolving-*` | a `conflict` record names the owner on this item |
 | `fleet:planning-*` | a `plan` record names the owner on this item |
-| `fleet:stewarding-*` | the label names this umbrella and the tag of the pane's current dispatch, whose record shows an epic-steward or design-answerer |
+| `fleet:stewarding-*` | the label names this umbrella and the tag of the pane's current dispatch, whose record shows an epic-steward or design-answerer (a label without a token: its stamp, `$CLAIMS_DIR/_steward-<ns>-<N>-<agent>.json`, names that dispatch) |
 
 A record exists only while its pane is occupied, so a dead dispatch stops
 vouching at once and the label ages out on its TTL.
@@ -56,9 +56,11 @@ GitHub removes a label by name only, and a removal can land after its client gav
 up on it. So every steward claim posts a label of its own,
 `fleet:stewarding-<host>-<agent>.<umbrella>-<token>`, and a late or replayed
 removal can only hit the claim it was issued for. The token starts with the
-claiming dispatch's tag: `steward-release` takes only its own dispatch's labels,
-and `steward-claim` is refused over a label of the pane's live dispatch. A leftover of an ended dispatch
-goes with the pane's next claim or the sweep. Removing one deletes the repository
+claiming dispatch's tag and ends in the host's next claim number
+(`~/.fleet/state/steward-claim-serial`), so no name repeats when the clock steps
+back. `steward-release` takes only its own dispatch's labels, and `steward-claim`
+is refused over a label of the pane's live dispatch. A leftover of an ended
+dispatch goes with the pane's next claim or the sweep. Removing one deletes the repository
 label: `gh label delete <label>`.
 
 ## Why an amending claim's marker is the dispatch, not the heartbeat

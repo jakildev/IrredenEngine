@@ -420,23 +420,53 @@ EOF
 STEWARD_LABEL_RE='^fleet:stewarding-(mac|linux|windows)-.+\.([0-9]+)-[0-9a-z]{10}$'
 
 # _new_steward_label <fleet:stewarding-host-agent> <umbrella>
-#   The token ends in the time in milliseconds, which repeats after 16 hours: one
-#   dispatch never makes the same name twice.
+#   The token ends in this host's next claim number, so a name is never made twice,
+#   whatever the clock does.
 _new_steward_label() {
-    local stem stamp
+    local stem serial
     stem=$(_steward_label_stem "$1" "$2") || return 1
-    stamp=$(python3 -c '
-import string, time
-digits = string.digits + string.ascii_lowercase
-now = time.time_ns() // 10**6
-print("".join(digits[now // 36**place % 36] for place in (4, 3, 2, 1, 0)))
-' | tr -d '\r')
-    [[ "$stamp" =~ ^[0-9a-z]{5}$ ]] || return 1
-    if (( ${#stem} + ${#stamp} > 50 )); then
-        echo "fleet-claim: '$stem$stamp' is over GitHub's 50 characters for a label; claim under a shorter agent name" >&2
+    serial=$(_next_steward_serial) || return 1
+    [[ "$serial" =~ ^[0-9a-z]{5}$ ]] || return 1
+    if (( ${#stem} + ${#serial} > 50 )); then
+        echo "fleet-claim: '$stem$serial' is over GitHub's 50 characters for a label; claim under a shorter agent name" >&2
         return 1
     fi
-    printf '%s%s\n' "$stem" "$stamp"
+    printf '%s%s\n' "$stem" "$serial"
+}
+
+# _next_steward_serial
+#   This host's next steward claim number, as five base-36 characters. The highest
+#   file name in the directory is the last number given out. A number counts as
+#   taken once its file is created and no higher one exists, and only then are the
+#   lower files deleted, so callers at the same moment, or one that dies here,
+#   cannot make a number come back. The first number is the time in milliseconds,
+#   so a lost directory starts again above the old numbers.
+#   Deliberately outside $CLAIMS_DIR, which fleet-down's clear-all wipes.
+_next_steward_serial() {
+    python3 -c '
+import os, string, sys, time
+root = sys.argv[1]
+os.makedirs(root, exist_ok=True)
+def taken():
+    return [int(name) for name in os.listdir(root) if name.isdigit()]
+while True:
+    number = max(taken(), default=time.time_ns() // 10**6) + 1
+    try:
+        os.close(os.open(os.path.join(root, str(number)), os.O_CREAT | os.O_EXCL))
+    except FileExistsError:
+        continue
+    used = taken()
+    if max(used) == number:
+        break
+for old in used:
+    if old < number:
+        try:
+            os.unlink(os.path.join(root, str(old)))
+        except FileNotFoundError:
+            pass
+digits = string.digits + string.ascii_lowercase
+print("".join(digits[number // 36**place % 36] for place in (4, 3, 2, 1, 0)))
+' "${FLEET_STATE_DIR:-$HOME/.fleet/state}/steward-claim-serial" | tr -d '\r'
 }
 
 # _steward_label_stem <fleet:stewarding-host-agent> <umbrella>
@@ -450,6 +480,17 @@ _steward_label_stem() {
         return 1
     fi
     printf '%s.%s-%s\n' "$1" "$2" "$tag"
+}
+
+# _steward_label_is_ours <label> <stem> <umbrella> <agent>
+#   Whether the calling dispatch made this steward claim. An older fleet-claim
+#   put no token in the label and wrote its dispatch id to a stamp file instead.
+#   keep in sync with fleet_claim_liveness.py steward_stamp_path
+_steward_label_is_ours() {
+    [[ "$1" == "$2"* ]] && return 0
+    [[ ! "$1" =~ $STEWARD_LABEL_RE && -n "${FLEET_DISPATCH_ID:-}" ]] || return 1
+    grep -qsF "\"dispatch_id\":\"$FLEET_DISPATCH_ID\"" \
+        "$CLAIMS_DIR/_steward-$(_ns_of_repo "$(repo_from_ns)")-$3-$4.json"
 }
 
 # _remove_claim_label <repo> <issue-or-pr> <label>
@@ -1076,7 +1117,8 @@ sys.exit(1 if foreign else 0)
 #   never vouches alone). <ns> is engine|game, <number> the PR or issue the
 #   label is on, and <ttl-secs> the CALLING sweep's TTL — the window the
 #   heartbeat must fall in. Planning, reviewing and resolving are vouched for
-#   only by their exact live dispatch record, stewarding by its label's tag.
+#   only by their exact live dispatch record, stewarding by its label's tag, or
+#   by its stamp file if an older fleet-claim named it.
 #
 #     0  LIVE          — the owner is working; never sweep.
 #     1  CANNOT VOUCH  — fall through to the caller's age rule. Also what a
@@ -3197,7 +3239,7 @@ _cmd_pr_label_release() {
         fi
         while IFS= read -r label; do
             [[ -n "$label" ]] || continue
-            if [[ "$label" != "$stem"* ]]; then
+            if ! _steward_label_is_ours "$label" "$stem" "$pr" "$agent"; then
                 echo "${cmd_name}: left '$label' on $repo ${target_word}#$pr; another dispatch of this pane claimed it" >&2
                 continue
             fi
@@ -3593,7 +3635,7 @@ cmd_steward_claim() {
         held=$(_own_steward_labels "$repo" "$umbrella" "$agent") || return 1
         while IFS= read -r label; do
             [[ -n "$label" ]] || continue
-            if [[ "$label" != "$stem"* ]] \
+            if ! _steward_label_is_ours "$label" "$stem" "$umbrella" "$agent" \
                     && _claim_owner_live "$label" "$(_ns_of_repo "$repo")" "$umbrella" 0; then
                 echo "steward-claim: '$label' on issue#$umbrella belongs to this pane's live dispatch (refusing)" >&2
                 return 1

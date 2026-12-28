@@ -15,7 +15,7 @@ Verdicts are data, not errors:
                      the caller may apply its short orphan grace.
 
 Every input is host-local — heartbeats, dispatch records, reservations, the
-amend snapshot, the FS claim lock — so a label naming another host is always
+amend snapshot, the FS claim lock, a steward stamp — so a label naming another host is always
 ``CANNOT VOUCH``: only the owning host can judge its own claims. A pane's
 branch or HEAD is never an input; a detached worktree is judged exactly like
 one on a feature branch.
@@ -36,7 +36,8 @@ Arms, first match wins:
         dispatch record                                      → 1
   (iii-s) stewarding: the label carries this umbrella and the tag
         of the pane's current dispatch id, and a live record puts
-        the owner in a steward-claiming role                 → 0,
+        the owner in a steward-claiming role; a label without
+        a token needs a stamp file naming that id instead    → 0,
         otherwise                                            → 1
   (iii′) the owner's abandon pin names this item: the dispatcher
         holds the pane for one resume of it                  → 0
@@ -59,7 +60,8 @@ record, a reservation, or the pane's current id being absent.
 A steward dispatch carries no target, so the record alone cannot tie it to an
 umbrella: the label, which carries both, does. The tag comparison is what
 keeps a later steward pass in the same pane from vouching for an umbrella an
-earlier pass left claimed.
+earlier pass left claimed. A label an older fleet-claim named has neither; that
+version wrote the umbrella and the dispatch id to a stamp file.
 
 A superseded id is proof of death only for an amend: a task claim legitimately
 outlives its first dispatch (abandon retry, reservation resume), so arm (iv)
@@ -100,7 +102,7 @@ _DISPATCH_ONLY = frozenset({"planning", "reviewing", "resolving"})
 STEWARD_CLAIM_ROLES = frozenset({"epic-steward", "design-answerer"})
 
 # What ends a stewarding label and names one claim: its umbrella, the claiming
-# dispatch's tag, then five characters for the time.
+# dispatch's tag, then five characters for the claim's number on its host.
 # keep in sync with fleet-claim's STEWARD_LABEL_RE
 _CLAIM_TOKEN_RE = re.compile(r"\.([0-9]+)-([0-9a-z]{5})[0-9a-z]{5}$")
 
@@ -198,12 +200,27 @@ def _target_names_item(target, kinds, ns, number):
     return bool(m and m.group(1) in kinds and m.group(2) == ns and int(m.group(3)) == number)
 
 
-def _steward_verdict(label, agent, number, dirs):
-    token = _CLAIM_TOKEN_RE.search(label)
-    if not token or int(token.group(1)) != number:
-        return CANNOT_VOUCH, {"arm": "no-token", "agent": agent}
+def steward_stamp_path(claims_dir, agent, ns, number):
+    """keep in sync with fleet-claim's _steward_label_is_ours"""
+    return os.path.join(claims_dir, f"_steward-{ns}-{number}-{agent}.json")
+
+
+def _steward_verdict(label, agent, ns, number, dirs):
     current = _current_dispatch(dirs, agent)
-    if not current or dispatch_tag(current) != token.group(2):
+    token = _CLAIM_TOKEN_RE.search(label)
+    if token:
+        if int(token.group(1)) != number:
+            return CANNOT_VOUCH, {"arm": "other-umbrella", "agent": agent}
+        same = dispatch_tag(current) == token.group(2)
+    else:
+        stamp = _read_json(steward_stamp_path(dirs["claims"], agent, ns, number))
+        stamped = stamp.get("dispatch_id")
+        if (stamp.get("agent") != agent or stamp.get("repo") != ns
+                or stamp.get("umbrella") != number
+                or not isinstance(stamped, str) or not stamped):
+            return CANNOT_VOUCH, {"arm": "no-stamp", "agent": agent}
+        same = current == stamped
+    if not current or not same:
         return CANNOT_VOUCH, {"arm": "identity-mismatch", "agent": agent}
     for rec in _dispatch_records(os.path.join(dirs["state"], "dispatch"), agent):
         if rec.get("role") in STEWARD_CLAIM_ROLES:
@@ -267,7 +284,7 @@ def verdict(label, ns, number, *, this_host, ttl, now, dirs,
         return CANNOT_VOUCH, {"arm": "cross-host", "host": host}
     number = int(number)
     if kind == "stewarding":
-        return _steward_verdict(label, agent, number, dirs)
+        return _steward_verdict(label, agent, ns, number, dirs)
 
     stamped = ""
     if kind == "amending":
