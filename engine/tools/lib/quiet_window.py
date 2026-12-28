@@ -23,11 +23,13 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import IO
 
 try:
     import fcntl
 except ImportError:
     fcntl = None
+    import msvcrt
 
 ROOT = Path(os.environ["IR_LOCK_ROOT"]) / "quiet"
 RECORDS = ROOT / "records"
@@ -68,6 +70,7 @@ LEDGER_LAYOUTS = (
 MSYS_PS_TIMEOUT_SECONDS = 5.0
 REPLACE_ATTEMPTS = 20
 REPLACE_BACKOFF_SECONDS = 0.025
+LOCK_RETRY_SECONDS = 0.025
 
 
 def now() -> float:
@@ -684,15 +687,36 @@ def hold_lock() -> Iterator[None]:
     The kernel drops the lock with its process, so a killed helper leaves none.
     It is not re-entrant: `lease_rows` takes it, to dispose of a lease and to
     undo a stop, so no caller that holds it may sweep leases or read a budget.
-    Where no runtime is ever stopped it is a no-op.
     """
-    if not HOLDS_RUNTIMES:
-        yield
-        return
     ROOT.mkdir(parents=True, exist_ok=True)
     with HOLD_LOCK.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
+        if fcntl is not None:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+            return
+        lock_first_byte(handle)
+        try:
+            yield
+        finally:
+            # Windows does not say when it drops the lock of a closed file.
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def lock_first_byte(handle: IO[str]) -> None:
+    """Wait until this handle alone has the first byte of its file, on native Windows.
+
+    The byte is locked from the file position, and need not exist. The runtime's
+    own blocking mode gives up after ten tries, so the wait is here. A byte that
+    another handle has is refused with EACCES; any other error is a fault.
+    """
+    handle.seek(0)
+    while True:
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except PermissionError:
+            time.sleep(LOCK_RETRY_SECONDS)
 
 
 def discard_lease(path: Path, meta: dict | None = None) -> None:
@@ -1050,7 +1074,7 @@ def budget_spans(period: float) -> tuple[float, list[tuple[float, float]]]:
 
     Read inside the hold lock: `cmd_enable` writes the switch's open time
     twice, around the removal, and a read between the two would count the open
-    time only up to the first. Where the lock is a no-op that read can happen.
+    time only up to the first.
     """
     with hold_lock():
         stamp = now()

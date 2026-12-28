@@ -3,7 +3,7 @@
 
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
 reaped-child, overlapping-hold, ended-park, launcher-pin, lease-binding,
-quiet-time, proven-lineage and record-scan cases run on every host; the
+quiet-time, proven-lineage, hold-lock and record-scan cases run on every host; the
 ended-process cases read a Linux stat line and run everywhere but native
 Windows, and their macOS twins read libproc there; the classes gated on native
 Windows drive real MSYS processes.
@@ -1154,6 +1154,75 @@ class ProvenLineageTest(unittest.TestCase):
             self.assertIsNone(self.helper.requester_lineage({"pid": os.getpid()}))
 
 
+class HoldLockTest(unittest.TestCase):
+    """The hold lock keeps every other helper out, and outlasts no holder."""
+
+    TAKER = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("quiet_window", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+print("asking", flush=True)
+with helper.hold_lock():
+    print("taken", flush=True)
+    time.sleep(float(sys.argv[2]))
+"""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+
+    def taker(self, hold):
+        """A process that says it asks for the lock, says it has it, and keeps it `hold` s."""
+        child = subprocess.Popen(
+            [sys.executable, "-c", self.TAKER, str(HELPER_PATH), str(hold)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        # Ends a child that never says its line, and with it the read of that line.
+        bound = threading.Timer(60, child.kill)
+        bound.start()
+
+        def end():
+            bound.cancel()
+            child.kill()
+            child.wait()
+            child.stdout.close()
+
+        self.addCleanup(end)
+        self.assertEqual(child.stdout.readline().strip(), "asking")
+        return child
+
+    def test_a_killed_holder_leaves_the_lock_to_the_process_that_waits_for_it(self):
+        holder = self.taker(hold=60)
+        self.assertEqual(holder.stdout.readline().strip(), "taken")
+        waiter = self.taker(hold=0)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            waiter.wait(1)
+        self.assertIsNone(holder.poll())
+        holder.kill()
+        holder.wait()
+        self.assertEqual(waiter.wait(10), 0)
+        self.assertEqual(waiter.stdout.readline().strip(), "taken")
+        self.assertTrue(self.helper.HOLD_LOCK.exists())
+
+    def test_a_body_that_raises_leaves_the_lock_free(self):
+        with self.assertRaises(ZeroDivisionError), self.helper.hold_lock():
+            raise ZeroDivisionError
+        self.assertEqual(self.taker(hold=0).wait(10), 0)
+
+    def test_a_lock_that_fails_for_another_reason_than_a_holder_is_not_waited_for(self):
+        module, name = (
+            (self.helper.msvcrt, "locking") if os.name == "nt" else (self.helper.fcntl, "flock")
+        )
+        entered = []
+        with mock.patch.object(module, name, side_effect=OSError(5, "Input/output error")):
+            with self.assertRaises(OSError), self.helper.hold_lock():
+                entered.append(True)
+        self.assertEqual(entered, [])
+
+
 class RecordScanTest(unittest.TestCase):
     """A record that is there and cannot be read, or removed, is not one that is gone."""
 
@@ -1176,27 +1245,36 @@ class RecordScanTest(unittest.TestCase):
         return self.helper.RECORDS / printed.getvalue().strip()
 
     def failing(self, name, target):
-        """`Path.<name>` raising EIO for `target` only."""
+        """`Path.<name>` raising EIO for `target` only.
+
+        MSYS2's native Python lists a directory with one separator and joins
+        with the other, and its paths compare by that spelling.
+        """
         real = getattr(Path, name)
 
         def call(path, *args, **kwargs):
-            if path == target:
+            if path.parts == target.parts:
                 raise OSError(5, "Input/output error")
             return real(path, *args, **kwargs)
 
         return mock.patch.object(Path, name, call)
 
+    def scanned(self):
+        """`scan_records`, with the unread records by name."""
+        rows, unread = self.helper.scan_records()
+        return rows, [path.name for path in unread]
+
     def test_a_record_that_cannot_be_read_is_reported_and_is_no_row(self):
         record = self.open_record()
         with self.failing("open", record / "record.json"):
-            self.assertEqual(self.helper.scan_records(), ([], [record]))
+            self.assertEqual(self.scanned(), ([], [record.name]))
         rows, unread = self.helper.scan_records()
         self.assertEqual(([row["state"] for row in rows], unread), (["waiting"], []))
 
     def test_a_record_that_does_not_parse_is_reported(self):
         record = self.open_record()
         (record / "record.json").write_text("{", encoding="utf-8")
-        self.assertEqual(self.helper.scan_records(), ([], [record]))
+        self.assertEqual(self.scanned(), ([], [record.name]))
 
     def test_a_directory_with_no_record_is_neither(self):
         (self.helper.RECORDS / "being-made").mkdir(parents=True)
@@ -1598,8 +1676,6 @@ class RecordScanTest(unittest.TestCase):
         return waited, returned["read"], printed.getvalue()
 
     def test_a_request_between_the_removal_and_the_final_entry_is_held_to_the_final_one(self):
-        if not self.helper.HOLDS_RUNTIMES:
-            self.skipTest("the hold lock is a no-op where no runtime is stopped")
         waited, returned, printed = self.between_the_removal_and_the_final_entry(
             ["record-create", "--pid", str(os.getpid()), "--owner-token", self.token,
              "--owner", "pane", "--budget", "5", "--budget-period", "1000", *self.WINDOW],
@@ -1649,8 +1725,9 @@ class RecordScanTest(unittest.TestCase):
         return path
 
     def test_a_status_names_a_window_that_holds_where_the_lock_cannot_be_opened(self):
+        # The sweep undoes a stop beside a hold that stops nothing.
         if not self.helper.HOLDS_RUNTIMES:
-            self.skipTest("the hold lock is a no-op where no runtime is stopped")
+            self.skipTest("this host stops no runtime")
         self.switch_clock()
         self.assertEqual(self.enable(), 0)
         stop = self.lease("pane", os.getpid()) / self.helper.RUNTIME_HELD_FILE
@@ -1663,8 +1740,6 @@ class RecordScanTest(unittest.TestCase):
         self.assertTrue(stop.exists())
 
     def test_a_sweep_that_cannot_open_the_lock_leaves_its_cleanup_to_one_that_can(self):
-        if not self.helper.HOLDS_RUNTIMES:
-            self.skipTest("the hold lock is a no-op where no runtime is stopped")
         ended = self.lease("ended", 0)
         stop = self.helper.STOPS / "kept.json"
         self.helper.atomic_json(
@@ -1804,8 +1879,6 @@ class RecordScanTest(unittest.TestCase):
             if meanwhile is None:
                 running.start()
             else:
-                if not self.helper.HOLDS_RUNTIMES:
-                    self.skipTest("the hold lock is a no-op where no runtime is stopped")
                 holding = threading.Thread(target=holder)
                 holding.start()
                 self.assertTrue(taken.wait(30))
@@ -1920,6 +1993,9 @@ class RecordScanTest(unittest.TestCase):
         self.assertEqual((returned, stops, self.phase(record)), ([77], [], "draining"))
 
     def test_a_barrier_refused_beside_another_window_ends_disabled_once_the_switch_is_off(self):
+        # Two holds that stop nothing overlap, so neither refuses the other.
+        if not self.helper.HOLDS_RUNTIMES:
+            self.skipTest("this host stops no runtime")
         for switch, expected in (("on", 75), ("off", 77)):
             with self.subTest(switch=switch):
                 clock = self.clock_at(100.0)
