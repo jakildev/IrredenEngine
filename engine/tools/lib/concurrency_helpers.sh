@@ -302,6 +302,34 @@ ir_per_build_max() {
     fi
 }
 
+# ir_fit_build_jobs <want> — echoes "<jobs> <free>": the slot count a build
+# that named no -j should ask for, and the slots free at this reading.
+#
+# A cpu request is all or nothing. One wider than the free slots waits for
+# every slot it names to be free at the same moment, and on a host whose
+# budget is spread over narrower builds that moment may not come before the
+# queue timeout. <jobs> is the widest count free now, from <want> down to a
+# floor of 2: pooled builds already ask for that little, and requests that
+# narrow are granted in turn on a busy host. With fewer than the floor free
+# <jobs> is the floor, and the acquire waits for it. The reading holds no
+# gate: a slot taken between it and the acquire only makes the acquire wait
+# for <jobs>.
+ir_fit_build_jobs() {
+    local want="$1" budget floor=2 free=0 i jobs
+    budget="$(ir_cpu_budget)"
+    (( want <= budget )) || want=$budget
+    (( floor <= want )) || floor=$want
+    for (( i = 1; i <= budget; i++ )); do
+        if _ir_lock_free "$IR_LOCK_ROOT/cpu/slot-$i"; then
+            free=$(( free + 1 ))
+        fi
+    done
+    jobs=$want
+    (( jobs <= free )) || jobs=$free
+    (( jobs >= floor )) || jobs=$floor
+    echo "$jobs $free"
+}
+
 ir_gpu_exclusive() {
     local v
     v="$(_ir_config gpu exclusive IR_GPU_EXCLUSIVE)"
@@ -360,12 +388,9 @@ ir_quiet_settle_quiet() {
 }
 
 # Whether a hold stops each lease's registered runtime: the raw `[quiet]
-# hold_runtimes` value, `on` when no layer sets it. Only `on` and `off` are
-# valid; the benchmark path refuses anything else.
+# hold_runtimes` value. The benchmark path accepts only `on` and `off`.
 ir_quiet_hold_runtimes() {
-    local v
-    v="$(_ir_config quiet hold_runtimes IR_QUIET_HOLD_RUNTIMES)"
-    echo "${v:-on}"
+    _ir_config quiet hold_runtimes IR_QUIET_HOLD_RUNTIMES
 }
 
 # The configured guard for an unflagged `ir-acquire benchmark`: the raw
@@ -483,7 +508,12 @@ _ir_quiet_defer_nonbenchmark() {
 _ir_pid_alive() {
     local pid="$1"
     [[ -n "$pid" ]] || return 1
-    kill -0 "$pid" 2>/dev/null
+    kill -0 "$pid" 2>/dev/null && return 0
+    # A sandbox can deny the probe for a live holder outside it. Keep
+    # command substitution off the common path when polling CPU slots.
+    local diagnostic
+    diagnostic=$(LC_ALL=C kill -0 "$pid" 2>&1) && return 0
+    [[ "$diagnostic" == *"Operation not permitted"* ]]
 }
 
 # On native Windows two Cygwin runtimes (MSYS2's and Git for Windows') reach
@@ -1292,6 +1322,13 @@ _ir_lock_holder_info() {
     printf ')'
 }
 
+_ir_suite_holder_info() {
+    local dir="$1" now="$2"
+    _ir_lock_rec_read "$dir/owner" || return 1
+    _ir_read_line "$dir/command"
+    _IR_SUITE_INFO="pid=$_IR_REC_PID command=${_IR_LINE:-starting} age=$((now - ${_IR_REC_NONCE%%.*}))s"
+}
+
 # Print human-readable lock state. Used by ir-acquire --info.
 ir_print_lock_state() {
     ir_sweep_stale
@@ -1314,6 +1351,13 @@ ir_print_lock_state() {
     [[ -d "$IR_LOCK_ROOT/perf/lock" ]] && perf_holder="$(_ir_lock_holder "$IR_LOCK_ROOT/perf/lock" || echo "?")"
 
     echo "cpu budget: $budget ($in_use in use, $(( budget - in_use )) free)"
+    local suite now
+    now=$(date +%s)
+    for suite in "$IR_LOCK_ROOT"/suites/[0-9]*; do
+        _ir_lock_free "$suite" && continue
+        _ir_suite_holder_info "$suite" "$now" || continue
+        echo "suite slot-${suite##*/} lock: held by $_IR_SUITE_INFO"
+    done
     # A held gate stalls every CPU acquisition on the host; free prints nothing.
     local gate="$IR_LOCK_ROOT/cpu/walk" gate_holder
     if [[ -d "$gate" ]] && gate_holder="$(_ir_lock_holder "$gate")"; then
@@ -1329,4 +1373,35 @@ ir_print_lock_state() {
     else
         echo "perf lock: free"
     fi
+}
+
+# One probe, stamped for the caller. The caller sleeps between probes so
+# signals and a disappearing work queue can interrupt the wait.
+ir_suite_probe() {
+    local pid="$1" label="$2" slots bound cores token dir i now holders=""
+    slots=$(_ir_config suites slots IR_SUITE_SLOTS)
+    bound=$(_ir_config suites wait_seconds IR_SUITE_WAIT)
+    if [[ "$slots" == auto ]]; then
+        cores=$(ir_cpu_count)
+        slots=$((cores > 1 ? cores / 2 : 1))
+    fi
+    [[ "$slots" =~ ^(0|[1-9][0-9]*)$ && "$bound" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+    if [[ "$slots" == 0 ]]; then echo off; return 0; fi
+    mkdir -p "$IR_LOCK_ROOT/suites" || return 1
+    [[ -w "$IR_LOCK_ROOT/suites" ]] || return 1
+    token=$(ir_owner_token_for_pid "$pid")
+    now=$(date +%s)
+    for ((i=0; i<slots; i++)); do
+        dir="$IR_LOCK_ROOT/suites/$i"
+        if _ir_try_lock "$dir" "$pid" "$token"; then
+            # No contender can take over while the new owner lives.
+            rm -f "$dir"/reap.*
+            printf '%s\n' "$label" > "$dir/command"
+            echo held
+            return 0
+        fi
+        _ir_suite_holder_info "$dir" "$now" || return 1
+        holders+=" $_IR_SUITE_INFO"
+    done
+    echo "busy $bound$holders"
 }

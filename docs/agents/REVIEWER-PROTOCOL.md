@@ -134,6 +134,18 @@ lane squash-merges it on the next merger tick with no human click, so grade
 it as if your approval were the merge. `verdict-approve-nits`
 holds it (`fleet:has-nits` refuses the lane) until the nits are cleared.
 
+When the change is right and only its merge has to wait, approve it under a
+merge hold. While you still hold the review claim and before
+`fleet-review-verdict --submit`, so the lane never sees the approval alone, run
+`fleet-merge-hold set <N> --reason "<why>"` with exactly one condition:
+`--after-merge <PR>`, `--after-close <issue>`, `--reading "<what>"` or
+`--owner-step "<what>"`. A PR that waits only for the owner's
+`human:baseline-raise` is approved with
+`--owner-step "apply human:baseline-raise"`. If you can name no condition, such
+as a wish to see the change run for a while, there is nothing to wait for:
+approve it, or send it back. Never use `fleet:needs-human` for this, which
+stops every lane, or `human:hold`, which is the owner's.
+
 A send-back is always `verdict-needs-fix` — there is no severity-specific
 edge (the severity verdict was retired in #3077: no lane consumed it).
 When the approach itself is wrong, add `fleet:fable` so the fix dispatches

@@ -52,6 +52,11 @@ out=$(IR_LOCK_ROOT="$TMP_ROOT/args-locks" IR_QUIET_HOLD_RUNTIMES=maybe \
     ir-acquire --quiet-guard benchmark -- true 2>&1)
 assert_eq "$?" "2" "a switch that is neither on nor off exits 2"
 assert_contains "$out" "hold_runtimes must be on or off, got 'maybe'" "the refusal names the value"
+printf '[quiet]\nhold_runtimes = "sometimes"\n' > "$TMP_ROOT/host.toml"
+out=$(IR_LOCK_ROOT="$TMP_ROOT/args-locks" IR_HOST_TOML="$TMP_ROOT/host.toml" \
+    ir-acquire --quiet-guard benchmark -- true 2>&1)
+assert_eq "$?" "2" "an invalid host switch exits 2"
+assert_contains "$out" "hold_runtimes must be on or off, got 'sometimes'" "the refusal names the host value"
 IR_LOCK_ROOT="$TMP_ROOT/args-locks" ir-acquire --quiet-lease absent runtime "$$"
 assert_eq "$?" "0" "a runtime named to no lease is not an error"
 
@@ -345,6 +350,16 @@ case_runtime_lost() {
 }
 
 stop_record_gone() { [[ ! -e "$IR_LOCK_ROOT/quiet/leases/pane/runtime-held.json" ]]; }
+
+case_live_past_cap() {
+    export IR_QUIET_MAX=20
+    open_case live-past-cap
+    request_hold
+    call_returns
+    wait_until 60 test -f "$CASE/turn-done" && kill -0 "$BENCH_PID" 2>/dev/null \
+        && echo yes > "$CASE/turn-before-release"
+    close_case
+}
 
 # The window passes its cap with its command still running, so the session
 # parker lets the stop go, and finds the runtime dead, before the finish.
@@ -1439,7 +1454,7 @@ CASE_PIDS=()
 for spec in "turn held" "turn switched-off off" "turn unregistered on unregistered" \
         stale_row requester owner_killed orphaned_stop orphan_readers undelivered every_step lease_dropped \
         switch_flip \
-        runtime_lost lost_past_cap lost_by_another \
+        runtime_lost live_past_cap lost_past_cap lost_by_another \
         holder_killed tag_reused drop_during_stop unreaped_call two_windows leases_unlisted; do
     # shellcheck disable=SC2086
     case_$spec &
@@ -1778,6 +1793,13 @@ assert_eq "$(read_case runtime-lost/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case runtime-lost/report)" "pane runtime-gone" "the lost runtime is named by tag"
 assert_contains "$(read_case runtime-lost/bench.out)" "QUIET-BREACH pane runtime-gone" \
     "the loss is printed with the breach"
+
+echo "A live runtime under a window that passes its cap"
+assert_eq "$(read_case live-past-cap/stopped-inside)" "yes" "the live runtime was stopped"
+assert_eq "$(read_case live-past-cap/turn-inside)" "" "it took no turn during the hold"
+assert_eq "$(read_case live-past-cap/turn-before-release)" "yes" "it finished its turn before benchmark release"
+assert_eq "$(read_case live-past-cap/rc)" "76" "the capped benchmark exits 76"
+assert_contains "$(read_case live-past-cap/report)" "- cap" "the live runtime's report names the cap"
 
 echo "A runtime that dies stopped under a window that then passes its cap"
 assert_eq "$(read_case lost-past-cap/stopped-inside)" "yes" "the runtime was stopped inside the hold"

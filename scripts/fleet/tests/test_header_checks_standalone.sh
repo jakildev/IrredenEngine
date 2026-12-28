@@ -93,6 +93,8 @@
 #     a consumer or was deleted                       UPDATE_RATCHET_BASELINES
 #     deletes its line and no other byte
 #   - a consumer-list entry not on its own line    → exit 1, names it
+#   - tightening each line-list baseline            → outgrown rows go, the
+#     comment lines stay, an emptied list ends without a blank line
 #   - a consumerless component with no entry        → exit 1, outgrown entries
 #     beside it or not
 #   - a missing PROJECT_ROOT                        → exit 1 (usage guard)
@@ -895,6 +897,56 @@ common_empty_out=$(run_checker "$COMMON_EMPTY")
 common_empty_rc=$?
 assert_eq "1" "$common_empty_rc" "a common/ scope with 0 files exits 1 (scope guard)"
 assert_contains "$common_empty_out" "scanned 0 files" "empty-scope failure says it scanned nothing"
+
+# --- tightening a line-list baseline keeps its comment lines, byte for byte --
+# Each fixture list starts with one live row and one outgrown row. The live row
+# stays in the first pass and leaves in the second, once its offender is gone.
+assert_baseline_bytes() {
+    local file="$1" expected="$2" label="$3"
+    if printf '%s' "$expected" | cmp -s - "$file"; then
+        ok "$label"
+    else
+        bad "$label"
+        od -c "$file" | tail -8
+    fi
+}
+
+LIST_HEADER='# first line; with [brackets], "quotes" and a $sign
+# second line
+'
+check_list_tightening() {
+    local name="$1" check="$2" baseline="$3" live_row="$4" stale_row="$5" remove_offender="$6"
+    local root="$TMPROOT/tighten-$name"
+    make_fixture "$root"
+    write_comment_lines "$root/engine/include/irreden/dead.hpp" "//" 11
+    echo '#include <irreden/nonexistent.hpp>' > "$root/engine/include/irreden/unresolved.hpp"
+    printf '%s%s\n%s\n' "$LIST_HEADER" "$stale_row" "$live_row" > "$root/cmake/$baseline"
+    git -C "$root" add -A
+    cmake -DPROJECT_ROOT="$root" -DUPDATE_RATCHET_BASELINES=ON \
+        -P "$root/cmake/$check" >/dev/null 2>&1
+    assert_eq "0" "$?" "tightening $baseline exits 0"
+    assert_baseline_bytes "$root/cmake/$baseline" "$LIST_HEADER$live_row"$'\n' \
+        "tightening $baseline drops the outgrown row and nothing else"
+    "$remove_offender" "$root"
+    git -C "$root" add -A
+    cmake -DPROJECT_ROOT="$root" -DUPDATE_RATCHET_BASELINES=ON \
+        -P "$root/cmake/$check" >/dev/null 2>&1
+    assert_eq "0" "$?" "emptying $baseline exits 0"
+    assert_baseline_bytes "$root/cmake/$baseline" "$LIST_HEADER" \
+        "an emptied $baseline is its comment lines, with no blank line after them"
+}
+remove_dead_file() { rm "$1/engine/include/irreden/dead.hpp"; }
+remove_unresolved_include() { rm "$1/engine/include/irreden/unresolved.hpp"; }
+remove_common_offender() { rm "$1/engine/prefabs/irreden/common/baselined.hpp"; }
+check_list_tightening commented run_commented_file_check.cmake commented_file_baseline.txt \
+    'engine/include/irreden/dead.hpp' 'engine/include/irreden/gone.hpp' remove_dead_file
+check_list_tightening include run_include_resolution_check.cmake include_resolution_baseline.txt \
+    'engine/include/irreden/unresolved.hpp:irreden/nonexistent.hpp' \
+    'engine/include/irreden/gone.hpp:irreden/nonexistent.hpp' remove_unresolved_include
+check_list_tightening common run_common_cross_domain_include_check.cmake \
+    common_cross_domain_include_baseline.txt \
+    'engine/prefabs/irreden/common/baselined.hpp 2' \
+    'engine/prefabs/irreden/common/gone.hpp 1' remove_common_offender
 
 # --- an undeclared component needs an explicit save decision ----------------
 SAVE_MISSING_DECISION="$TMPROOT/save-missing-decision"

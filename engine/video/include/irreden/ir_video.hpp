@@ -53,6 +53,8 @@ bool isRecording();
 /// the main thread while a stop's async finalize is still running (the
 /// window @c isRecording alone cannot distinguish from idle).
 RecordingState recordingState();
+/// False without a VideoManager, so capture pacing is answerable before one
+/// exists.
 bool isAudioInputArmed();
 std::int64_t capturedUpdateTicks();
 /// Last error string set by FFmpeg.

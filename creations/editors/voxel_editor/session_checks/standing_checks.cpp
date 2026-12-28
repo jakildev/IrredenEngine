@@ -1,5 +1,6 @@
 #include "session_checks.hpp"
 
+#include "../editor_actions.hpp"
 #include "../editor_operations.hpp"
 
 #include <irreden/ir_platform.hpp>
@@ -353,6 +354,16 @@ bool evaluateChordOverlayRows(const void *context, std::string &actual) {
     if (text.empty()) {
         actual = "overlay text is empty — never opened, or HELP_OVERLAY is not registered";
         return false;
+    }
+
+    for (std::size_t i = 0; i < kSculptButtons.size(); ++i) {
+        if (!kSculptButtons[i].shortcutNumber_)
+            continue;
+        const std::string prefix = std::string(kSculptToolbarActions[i].label_) + " - ";
+        if (text.find(prefix) == std::string::npos) {
+            actual = "missing tool description for " + std::string(kSculptToolbarActions[i].label_);
+            return false;
+        }
     }
 
     const IRPrefab::GuiRect canvas{{0, 0}, IRPrefab::Layout::guiCanvasSize()};

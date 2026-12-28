@@ -50,7 +50,7 @@ RecordingState recordingState() {
 }
 
 bool isAudioInputArmed() {
-    return getVideoManager().isAudioInputArmed();
+    return g_videoManager != nullptr && g_videoManager->isAudioInputArmed();
 }
 
 void setEncodedFrameObserver(EncodedFrameObserver observer) {

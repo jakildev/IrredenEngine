@@ -7,6 +7,7 @@
 
 #include <irreden/ir_command.hpp>
 #include <irreden/render/actions_window.hpp>
+#include <irreden/render/hover_help_state.hpp>
 #include <irreden/render/widget_actions.hpp>
 #include <irreden/render/widgets.hpp>
 
@@ -21,6 +22,7 @@ static void registerEditorAction(
     spec.id_ = row.id_;
     spec.label_ = row.label_;
     spec.section_ = row.section_;
+    spec.description_ = row.description_;
     if (shortcut)
         spec.defaultChords_ = {
             {static_cast<IRInput::KeyMouseButtons>(IRInput::kKeyButton0 + shortcut),
@@ -117,9 +119,14 @@ void bindEditorActionWidgets(EditorState &editor) {
     for (int axis = 0; axis < kPartSizeAxisCount; ++axis) {
         const auto index = static_cast<std::size_t>(axis);
         const auto widgets = editor.partDimensions_[index].widgets();
-        IRPrefab::Widget::bindAction(widgets[0], kPartSizeDecreaseActions[index].id_);
-        IRPrefab::Widget::bindAction(widgets[1], kPartSizeFocusActions[index].id_);
-        IRPrefab::Widget::bindAction(widgets[2], kPartSizeIncreaseActions[index].id_);
+        const auto bind = [](IREntity::EntityId widget, const EditorActionRow &action) {
+            IRPrefab::Widget::bindAction(widget, action.id_);
+            // The panel's explicit help takes precedence over action fallback.
+            IRPrefab::HoverHelp::set(widget, action.description_);
+        };
+        bind(widgets[0], kPartSizeDecreaseActions[index]);
+        bind(widgets[1], kPartSizeFocusActions[index]);
+        bind(widgets[2], kPartSizeIncreaseActions[index]);
     }
     for (const auto &[widget, id] : IRPrefab::Widget::actionWidgets())
         editor.shortcutHints_.add(widget, "");

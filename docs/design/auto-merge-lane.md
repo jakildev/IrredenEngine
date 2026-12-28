@@ -45,7 +45,8 @@ enabling `docs` in another repo first confirms that repo's tiers are covered.
 lane's predicate, a reviewer's instructions or a CI workflow merges on the
 same approval as any other. The ledger flags those merges (`fleet-control`,
 `instructions`) and the digest calls them out; `human:hold` on a PR and the
-narrower classes are the ways to keep one for a human click.
+narrower classes are the ways to keep one for a human click. A PR that has to
+wait for one named thing takes a merge hold (§ Merge holds).
 
 ### Objective files
 
@@ -84,7 +85,7 @@ shorter than GitHub's count, never reads as the lane's.
    own holds (`fleet:has-nits`, `fleet:needs-opus-recheck`,
    `fleet:changes-made`, `fleet:awaiting-upstream-review`,
    `fleet:human-amending`, `fleet:stalled`, `fleet:merger-cooldown`,
-   `fleet:sweep-cooldown`, `fleet:auto-merged`). A drift test fails when
+   `fleet:sweep-cooldown`, `fleet:merge-hold*`, `fleet:auto-merged`). A drift test fails when
    either existing park set gains a label the predicate lacks.
    `fleet:human-deferred` does not block. Smoke debt (`fleet:needs-*-smoke`)
    does not block either, the ledger rule of
@@ -163,13 +164,95 @@ shorter than GitHub's count, never reads as the lane's.
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
 10. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
-   `human:hold` on the PR (covered by gate 3; never removed by an agent).
+   `human:hold` on the PR (covered by gate 3). A dispatched session neither
+   sets nor removes that label: `fleet_label_guard.py` refuses the write in the
+   `gh` shim, both launchers and the REST fallback, and with it any write that
+   does not show which labels it changes.
 
 A missing, empty or unreadable field refuses. A refusal is logged with the
 decisive reason and the class; `--dry-run` prints the same partition for the
 whole merge queue and writes nothing. The candidate read walks every page of
 the open-PR list, so no queue length hides an approved PR; an unreadable list
 merges nothing and exits 1.
+
+### Merge holds
+
+A merge hold keeps an approved PR from merging and stops nothing else: its
+label is in the lane's predicate and in no other skip set. `fleet-merge-hold
+set` posts one comment with the reason and exactly one condition, then adds
+the label `fleet:merge-hold-<id of that comment>`; the module docstring of
+`fleet_merge_hold.py` has the record format.
+
+| Condition | Met when | Who lifts it |
+|---|---|---|
+| `--after-merge <PR>` | that PR merged; closing it unmerged never counts | reconcile R17 |
+| `--after-close <issue>` | that issue closed | R17 |
+| `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
+| `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done`, with `--hold <id>` when two wait |
+
+Five rules:
+
+1. **A hold is its label and the record that label names.**
+   `fleet:merge-hold-<id>` means what record `<id>` says, however often and
+   whenever it went on. Nothing is read from the PR's event list, or from the
+   time or order of label writes: GitHub gives a label on a PR no application to
+   bind to, and that list can lag behind the labels.
+2. **Letting a head pass takes proof that is on the PR.** Only the head-bound
+   label of a reading can admit a head, only the head it names, and only while
+   the record, a receipt for exactly that head and the evidence it names are
+   there, each from a fleet account: anyone can comment on a public PR. They are
+   read at the assessment and before each merge request. What is missing or
+   unreadable holds. The digest uses the same rule (`passes` in
+   `fleet_merge_hold.py`); the scout reads the name alone, and only to wake the
+   merger.
+3. **Lifting takes proof read at the write:** the PR merged, the issue closed, or
+   a receipt for the current head. An owner step is lifted by the owner's command
+   and by nothing else, because every fleet session posts under the owner's login
+   and no comment can stand for the owner's word. A label that was put back is
+   judged by this rule again. The PR or issue is read once more as the last call
+   before the label comes off, after any work on other holds.
+4. **A label alone is enough to hold.** Every `fleet:merge-hold` label refuses
+   every head unless rule 2 admits it. One with no valid record, such as the bare
+   name a person can pick in the web page, names no condition: it blocks, R17
+   flags it, and only a withdrawal takes it off. R17 also flags a condition that
+   can no longer be met.
+5. **A release writes to the labels of its own PR and to nothing else.** It takes
+   off only the hold it read, because GitHub removes a label by name and each hold
+   has its own. The name stays in the repository's label list: deleting it there
+   would take it off every item that carries it.
+
+Four limits, from how labels work on GitHub:
+
+- A hold label that is taken off by hand is off. Sessions use the tool.
+- GitHub's merge request pins the head and no label, so a hold that lands after
+  the lane's last label read is too late. That read comes right before each merge
+  request, with trials on or off. Set the hold before the approval.
+- GitHub's label removal takes no condition. An issue that opens again after that
+  last read counts as opened after the release, which no hold covers.
+- Every rule is judged on what GitHub answers at the read. A comment list that is
+  behind keeps a hold on. A label list that is behind can miss a hold set a moment
+  ago. A deleted receipt or evidence comment counts until the list shows it gone.
+
+Around them:
+
+- **The label of a released reading says which head it was taken on.** A push can
+  land between any check and any write, so this release never leaves the PR
+  without a label. It first adds `fleet:merge-hold-<id>.<first 12 of the head>`,
+  then removes `fleet:merge-hold-<id>`. A new head is held again by itself until
+  it has a reading of its own. No release removes a label that names a head, so
+  one that is late, run again or beside another cannot leave the PR bare. The
+  hold admits each head it has such a label for, by rule 2, and none while
+  `fleet:merge-hold-<id>` is on. The labels stay on the merged PR; `--withdraw`
+  takes them all off.
+- **A lifted hold restores nothing.** The lane reads every other gate again.
+- **An owner step that names `human:baseline-raise` keeps the approval.** Until
+  the owner applies that label, R12 does not send the PR back for a red
+  `baseline-edits`. Any other failure of its own still does.
+
+`fleet-decisions` lists an owner step under Decisions with its reason and age,
+the other holds on one status line, and no held PR in a merge queue. A reason
+or condition that names a private repository is refused on a public PR; use
+`--reading` with wording that can be published.
 
 ## Enablement
 
@@ -676,6 +759,7 @@ has the lane's gates as its only merge guard.
 branch update), `fleet-dispatcher`
 (merger tick), `fleet-digest-tick`, `fleet-decisions`, `fleet-health`,
 `fleet-labels` / `fleet-state-machine.json`, `.claude/settings.json` and
-`fleet_codex_policy.py` (denials), `docs/agents/FLEET.md` § Who merges,
+`fleet_codex_policy.py` (denials), `fleet_merge_hold.py` and
+`fleet-claim reconcile` R17 (merge holds), `docs/agents/FLEET.md` § Who merges,
 `REVIEWER-PROTOCOL.md` (approval is the merge decision for an enabled class),
 `CODEX.md` (adapter boundary), `CLAUDE-BASELINE.md` (hard rule).

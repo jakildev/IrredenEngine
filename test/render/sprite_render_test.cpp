@@ -234,12 +234,10 @@ struct ZoomRaster {
 // the canvas vertex where a unit voxel's three drawn faces meet: the main
 // canvas's X1 origin plus the voxel's iso position at the raster density,
 // carried back through the gather's pixel-to-canvas map and out of the
-// framebuffer's extra-pixel margin. The camera sits at iso zero.
-//
-// @p worldPos must project to iso x = 0. The framebuffer's horizontal
-// direction is not modelled, and the screen centre column is the one it
-// cannot move.
-IRMath::vec2 voxelFaceVertexScreen(IRMath::vec3 worldPos, ZoomRaster raster) {
+// framebuffer's extra-pixel margin.
+IRMath::vec2 voxelFaceVertexScreen(
+    IRMath::vec3 worldPos, ZoomRaster raster, IRMath::vec2 camera = IRMath::vec2(0.0f)
+) {
     using IRMath::ivec2;
     using IRMath::vec2;
     const ivec2 framebufferSize = kPlacementGameResolution + IRConstants::kSizeExtraPixelBuffer;
@@ -251,7 +249,7 @@ IRMath::vec2 voxelFaceVertexScreen(IRMath::vec3 worldPos, ZoomRaster raster) {
     const vec2 gatherTranslation = TrixelToFramebufferSystem::canvasGatherTranslation(
         nullptr,
         IRComponents::C_TrixelCanvasRenderBehavior{},
-        vec2(0.0f),
+        camera,
         canvasZoom,
         raster.density_
     );
@@ -265,9 +263,9 @@ IRMath::vec2 voxelFaceVertexScreen(IRMath::vec3 worldPos, ZoomRaster raster) {
     );
 
     const vec2 iso = IRMath::pos3DtoPos2DIso(worldPos);
-    EXPECT_EQ(iso.x, 0.0f);
-    const vec2 canvasPoint =
-        vec2(IRMath::trixelOriginOffsetX1(canvasSize)) + iso * static_cast<float>(raster.density_);
+    const float density = static_cast<float>(raster.density_);
+    const vec2 canvasPoint = vec2(IRMath::trixelOriginOffsetX1(canvasSize)) +
+                             IRMath::floor(camera * density) + iso * density;
     // Inverse of the gather fragment's `canvasPositionFromPixel`; framebuffer
     // rows count up, canvas rows count down.
     const vec2 framebufferPixel =
@@ -287,12 +285,107 @@ IRMath::vec2 spriteAnchorScreen(IRMath::vec3 worldPos, ZoomRaster raster) {
     );
 }
 
+TEST(SpritesToScreenAnchor, FollowsContinuousCameraYaw) {
+    const IRMath::vec3 world(-4, 3, 2);
+    const IRMath::vec2 camera(20, 30);
+    const IRMath::vec2 viewport(kPlacementGameResolution);
+    const IRMath::vec2 step(8, 4);
+    for (const float yaw : {IRMath::kHalfPi, IRMath::kPi / 6.0f}) {
+        SCOPED_TRACE(yaw);
+        const auto basis =
+            IRMath::orthographicViewBasis(IRMath::quatAxisAngle(IRMath::vec3(0, 0, 1), yaw));
+        const auto expected =
+            viewport * 0.5f +
+            IRMath::isoDeltaToScreenDelta(IRMath::pos3DtoPos2DIsoYawed(world, yaw) + camera, step);
+        const auto actual =
+            SpritesToScreenSystem::screenAnchor(world, viewport, camera, step, basis);
+        EXPECT_NEAR(actual.x, expected.x, 1e-4f);
+        EXPECT_NEAR(actual.y, expected.y, 1e-4f);
+    }
+}
+
+TEST(SpritesToScreenSort, HalfTurnReversesDrawOrder) {
+    SpritesToScreenSystem system;
+    const IRComponents::C_Sprite sprite{1, IRMath::vec2(16)};
+    IRComponents::C_WorldTransform world;
+    for (const float yaw : {0.0f, IRMath::kPi}) {
+        SCOPED_TRACE(yaw);
+        system.placement_.basis_ =
+            IRMath::orthographicViewBasis(IRMath::quatAxisAngle(IRMath::vec3(0, 0, 1), yaw));
+        system.entries_.clear();
+        world.translation_ = IRMath::vec3(4, 4, 2);
+        system.tick(sprite, world);
+        world.translation_ = IRMath::vec3(0, 0, 2);
+        system.tick(sprite, world);
+        ASSERT_EQ(system.entries_.size(), 2u);
+        const auto &a = system.entries_[0];
+        const auto &b = system.entries_[1];
+        EXPECT_EQ(SpritesToScreenSystem::entryLess(a, b), yaw == 0.0f);
+        EXPECT_EQ(SpritesToScreenSystem::entryLess(b, a), yaw != 0.0f);
+    }
+}
+
 // The sprite path and the voxel path reach the screen through different
 // arithmetic: a sprite's anchor from the triangle step, a voxel's faces from
 // its canvas texel and the gather quad. A default-anchor sprite stands on the
 // voxel at its world position only while the two agree, and the world origin
 // stays on the screen centre at every zoom only while neither carries a
 // zoom-dependent offset.
+TEST(SpritesToScreenAnchor, MatchesOffAxisVoxelAfterPan) {
+    const IRMath::vec3 world(-4, 0, 2);
+    const IRMath::vec2 camera(20, 30);
+    const IRMath::vec2 step = IRMath::calcTriangleStepSizeScreen(IRMath::vec2(2), IRMath::ivec2(1));
+    EXPECT_EQ(
+        SpritesToScreenSystem::screenAnchor(
+            world,
+            IRMath::vec2(kPlacementGameResolution),
+            camera,
+            step
+        ),
+        voxelFaceVertexScreen(world, ZoomRaster{2.0f, 2}, camera)
+    );
+}
+
+TEST(SpritesToScreenAnchor, TracksVoxelThroughFractionalPan) {
+    using IRMath::ivec2;
+    using IRMath::vec2;
+    const IRMath::vec3 world(-4, 0, 2);
+    SpritesToScreenSystem::Placement placement;
+    IRComponents::C_Sprite sprite;
+    for (const int zoom : {1, 2, 4}) {
+        const ZoomRaster raster{float(zoom), zoom};
+        for (const int scale : {1, 2, 3}) {
+            placement.viewport_ = vec2(kPlacementGameResolution * scale);
+            for (int i = -64; i <= 64; ++i) {
+                SCOPED_TRACE(
+                    testing::Message() << "zoom=" << zoom << " scale=" << scale << " pan=" << i
+                );
+                const vec2 camera = vec2(i, -i) / 64.0f;
+                placement.cameraIso_ = camera;
+                placement.setGrid(vec2(zoom), ivec2(scale), nullptr);
+                const vec2 residual(
+                    IRMath::cameraSubPixelOffsets(camera, vec2(zoom), ivec2(scale))
+                        .screenPxResidual_
+                );
+                const vec2 vertex =
+                    voxelFaceVertexScreen(world, raster, camera) * float(scale) + residual;
+                sprite.screenPixelSmooth_ = false;
+                ASSERT_EQ(vec2(placement.quad(world, sprite)), vertex);
+                sprite.screenPixelSmooth_ = true;
+                EXPECT_EQ(
+                    vec2(placement.quad(world, sprite)),
+                    SpritesToScreenSystem::screenAnchor(
+                        world,
+                        placement.viewport_,
+                        camera,
+                        placement.stepSize_
+                    )
+                );
+            }
+        }
+    }
+}
+
 TEST(SpritesToScreenAnchor, MatchesVoxelFaceVertexAtZoomOneAndTwo) {
     const IRMath::vec3 worldOrigin{0.0f, 0.0f, 0.0f};
     const IRMath::vec3 belowOrigin{0.0f, 0.0f, 2.0f};

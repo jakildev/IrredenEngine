@@ -120,7 +120,7 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   the planning claim), **tier-0** (an approved child orphaned from a merged
   parent cannot be repaired), **reconcile R12** (a PR's later red head), or **dispatcher** at
   the per-target cap. Keeps `human:approved`; ingest, both planning projections, `fleet-claim
-  claim` / `stack` / `planning-claim`, and (on a PR) the merger's own skip sets skip it too.
+  claim` / `stack` / `planning-claim`, and (on a PR) the merger's own skip sets skip it too. Not for a PR whose merge alone waits: that is a merge hold.
 - `fleet:needs-perf-capture` — **human/architect**, on an engine issue or PR with one authorized JSON capture fence. It parks every lane; the no-model macOS daemon removes only this label after a clean, fully posted report. Body edits require reapplication; one disturbed attempt retries.
 - `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references #N, so the scope landed elsewhere. Set with a comment citing the PR; ingest skips it; the human closes after verifying coverage.
 - `fleet:coding-improvement` — **anyone**, only for a validator-shaped
@@ -167,8 +167,8 @@ never orphan replay that could erase resumed ownership. Issue claims are unchang
 `cleanup --gh` sweeps transient claims after their TTL (30 min for review/amend/resolve;
 `FLEET_CLAIM_STALE_SECS_PLANNING` for planning), or after a missing/mismatched same-host
 liveness marker exceeds `FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS` (120 s), and replays orphans.
-A past-TTL `fleet:amending-*` or `fleet:claim-*` label survives while its owner is live, and
-another host's until a 12 h backstop ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
+A past-TTL `fleet:amending-*`, `fleet:claim-*` or `fleet:stewarding-*` label survives while live;
+another host's stays until a 12 h backstop ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
 Reviewer projections skip `fleet:amending-*`; worker feedback/conflict tiers skip
 `fleet:reviewing-*` and each other's mutation claims. The live precheck and both
 confirmation reads arbitrate the symmetric excluded-prefix union; same-agent
@@ -239,15 +239,15 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
   MERGEABLE again. No lane touches it while the upstream is unapproved.
 - `human:re-review` — **human** pushed commits and wants a re-review;
   cleared by the verdict edge.
-- `human:hold` — **human**: `fleet-automerge` never merges it; agents never remove it ([lane](../design/auto-merge-lane.md)).
+- `human:hold` — **human**: `fleet-automerge` never merges it. The fleet's `gh` launchers refuse a dispatched session's write to it; agents use the next label.
+- `fleet:merge-hold-<comment id>` — **any fleet session**, through `fleet-merge-hold set <PR> --reason <why>` with one of `--after-merge`, `--after-close`, `--reading` or `--owner-step`: only the merge waits, and review, amend, conflict and rebase work go on. Use it in place of `fleet:needs-human`, which stops every lane, when the PR itself is done. Never by hand: a label with no record, `fleet:merge-hold` alone included, blocks and is flagged. R17 lifts a met hold; for a reading it leaves `fleet:merge-hold-<comment id>.<head>`, which lets only that head merge. The owner releases an owner step ([lane](../design/auto-merge-lane.md#merge-holds)).
 - `human:baseline-raise` — **repository owner**: permits baseline growth; agents never apply or remove it, and Fleet holds until `baseline-edits` is current.
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
 - `fleet:checks-red` — **reconcile R12** compared an approved master-based engine PR's red head with the
   master base that run tested (ungraded: the graded runs around it), then handed an own failure, or one unread for 4 h, to
   `fleet:needs-fix` (first) or `fleet:needs-human` (later). Inherited, never-started, stale: not routed. A stack child keeps `fleet:approved`.
-- `fleet:merger-cooldown` — **merger** touched the PR; skip until the next
-  iteration.
+- `fleet:merger-cooldown` — **merger** touched the PR; skip until the next iteration.
 - `fleet:sweep-cooldown` — **`fleet-claim cleanup --gh`** removed the PR's
   `fleet:amending-*` / `fleet:resolving-*` claim on age alone, without proof its
   owner was dead. The **dispatcher** withholds the PR's `feedback` / `conflict`
@@ -417,7 +417,8 @@ opus+-only resume tier has a class to dispatch), R10 (remove this host's `fleet:
 label whose owner is dead or unvouched past the TTL, through `cleanup --gh`'s locked sweep),
 R12 (hand off an approved engine PR's own red checks, on the host whose master-CI watch is
 fresh), R13 (close a queued issue whose worker decline and branch match name one merged PR),
-R14 (drop a PR's host pin under a feedback tier applied after it), and R15 (mark ready a
-fleet-labelled draft without `fleet:wip` / `human:wip`; failing repairs join the drift tracker).
+R14 (drop a PR's host pin under a feedback tier applied after it), R15 (mark ready a
+fleet-labelled draft without `fleet:wip` / `human:wip`; failing repairs join the drift tracker) and
+R17 (lift a met `fleet:merge-hold-*`, flag one nothing can lift).
 R2 (same claim reading on a wip PR), R6, R11 (a same-repo `Blocked by:` ref that 404s) and R16 (an open
 issue a merged PR `Refs`; a green incident) are flag-only. Runs at `fleet-up` boot and queue-manager edges.

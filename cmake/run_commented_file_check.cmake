@@ -146,10 +146,5 @@ if(commented_failures)
 endif()
 
 if(UPDATE_RATCHET_BASELINES)
-    list(SORT commented_offenders)
-    string(JOIN "\n" tightened_body ${commented_offenders})
-    file(WRITE "${commented_file_baseline_path}"
-        "# Fully commented-out source files tolerated by run_commented_file_check.cmake.\n"
-        "# One repo-relative path per line. The list may only shrink.\n"
-        "${tightened_body}\n")
+    _irreden_write_ratchet_rows("${commented_file_baseline_path}" ${commented_offenders})
 endif()

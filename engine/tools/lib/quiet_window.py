@@ -23,11 +23,13 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import IO
 
 try:
     import fcntl
 except ImportError:
     fcntl = None
+    import msvcrt
 
 ROOT = Path(os.environ["IR_LOCK_ROOT"]) / "quiet"
 RECORDS = ROOT / "records"
@@ -68,6 +70,7 @@ LEDGER_LAYOUTS = (
 MSYS_PS_TIMEOUT_SECONDS = 5.0
 REPLACE_ATTEMPTS = 20
 REPLACE_BACKOFF_SECONDS = 0.025
+LOCK_RETRY_SECONDS = 0.025
 
 
 def now() -> float:
@@ -168,16 +171,23 @@ def owner_token_root(owner_token: str) -> str:
     return match.group(1) if match else ""
 
 
-def windows_native_alive(pid: int) -> bool:
-    kernel32 = ctypes.windll.kernel32
-    handle = kernel32.OpenProcess(0x1000, False, pid)
+def windows_native_alive(pid: int, *, strict: bool = False) -> bool:
+    library = kernel32()
+    handle = library.OpenProcess(0x1000, False, pid)
     if not handle:
+        # ERROR_INVALID_PARAMETER is the result for a PID that no longer exists.
+        if strict and ctypes.get_last_error() != 87:
+            raise ctypes.WinError(ctypes.get_last_error())
         return False
     try:
         code = ctypes.c_ulong()
-        return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+        if not library.GetExitCodeProcess(handle, ctypes.byref(code)):
+            if strict:
+                raise ctypes.WinError(ctypes.get_last_error())
+            return False
+        return code.value == 259
     finally:
-        kernel32.CloseHandle(handle)
+        library.CloseHandle(handle)
 
 
 def windows_pid_alive(pid: int, owner_token: str = "") -> bool:
@@ -242,6 +252,8 @@ def kernel32():
         function.argtypes = [handle, ctypes.POINTER(ProcessEntry32W)]
     library.OpenProcess.restype = handle
     library.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.wintypes.BOOL, ctypes.c_uint32]
+    library.GetExitCodeProcess.argtypes = [handle, ctypes.POINTER(ctypes.c_ulong)]
+    library.GetExitCodeProcess.restype = ctypes.wintypes.BOOL
     library.GetProcessTimes.restype = ctypes.wintypes.BOOL
     library.GetProcessTimes.argtypes = [handle] + [ctypes.POINTER(ctypes.c_uint64)] * 4
     library.CloseHandle.restype = ctypes.wintypes.BOOL
@@ -333,7 +345,8 @@ def process_parents(runtime_roots: tuple[Path, ...] = ()) -> dict[int, int]:
         parents = {}
         for pid in pids[:count]:
             info = ProcBsdInfo()
-            size = libproc.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+            # Include zombies until their CPU transfers to the reaping parent.
+            size = libproc.proc_pidinfo(pid, 3, 1, ctypes.byref(info), ctypes.sizeof(info))
             if size == ctypes.sizeof(info):
                 parents[int(info.pid)] = int(info.ppid)
         return parents
@@ -568,23 +581,34 @@ def settled_snapshot(
     excluded: set[int],
     runtime_roots: tuple[Path, ...],
     parks: dict[int, Path],
-) -> tuple[dict[int, float], dict[int, int]]:
-    """A snapshot in which no park was reaped between the process table and the CPU reads."""
+) -> tuple[dict[int, float], dict[int, int], dict[int, float]]:
+    """Keep the holder and park totals on the same side of a reap."""
     while True:
         values, parents = tree_snapshot(holder, excluded, runtime_roots)
-        if all(pid_alive(root) for root in parks if root in parents):
-            return values, parents
+        seen = park_cpu(holder, parents, parks)
+        if seen is not None:
+            return values, parents, seen
 
 
-def park_cpu(holder: int, parents: dict[int, int], parks: dict[int, Path]) -> dict[int, float]:
-    """The CPU used so far by each park that runs inside the holder's tree."""
+def park_cpu(
+    holder: int, parents: dict[int, int], parks: dict[int, Path]
+) -> dict[int, float] | None:
+    """A missing process may have handed its CPU to an already-read ancestor."""
+    # Windows never folds a child's CPU into its parent.
+    if not parks or platform.system() == "Windows":
+        return {}
     children = child_lists(parents)
     members = descendants(holder, children)
-    return {
-        root: sum(cpu_times(descendants(root, children)).values())
-        for root in parks
-        if root in members
-    }
+    seen = {}
+    for root in parks.keys() & members:
+        pids = descendants(root, children)
+        times = cpu_times(pids)
+        # A child read before its parent may already be in the parent's
+        # total. Retry only on a reap, never for a live but unreadable pid.
+        if any(not pid_alive(pid) for pid in pids):
+            return None
+        seen[root] = sum(times.values())
+    return seen
 
 
 def ended_park_cpu(
@@ -631,16 +655,14 @@ def sample_cores(
     gone by the end of the sample is removed from it.
     """
     parks = {} if parks is None else parks
-    before, before_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
-    seen = park_cpu(holder, before_parents, parks)
+    before, before_parents, seen = settled_snapshot(holder, excluded, runtime_roots, parks)
     started = time.time()
     time.sleep(duration)
-    after, after_parents = settled_snapshot(holder, excluded, runtime_roots, parks)
+    after, after_parents, _ = settled_snapshot(holder, excluded, runtime_roots, parks)
     finished = time.time()
     if platform.system() != "Windows":
-        # A stopped runtime reaps nothing: a call that exits under it keeps its
-        # own total, with those of the children it reaped, while the macOS
-        # process table no longer lists it.
+        # A process missing from the table can still have a readable total
+        # while its runtime is stopped and cannot reap it.
         after.update(cpu_times(before.keys() - after.keys()))
     used = sum(max(0.0, value - before.get(pid, 0.0)) for pid, value in after.items())
     if platform.system() != "Windows":
@@ -674,15 +696,36 @@ def hold_lock() -> Iterator[None]:
     The kernel drops the lock with its process, so a killed helper leaves none.
     It is not re-entrant: `lease_rows` takes it, to dispose of a lease and to
     undo a stop, so no caller that holds it may sweep leases or read a budget.
-    Where no runtime is ever stopped it is a no-op.
     """
-    if not HOLDS_RUNTIMES:
-        yield
-        return
     ROOT.mkdir(parents=True, exist_ok=True)
     with HOLD_LOCK.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
+        if fcntl is not None:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+            return
+        lock_first_byte(handle)
+        try:
+            yield
+        finally:
+            # Windows does not say when it drops the lock of a closed file.
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def lock_first_byte(handle: IO[str]) -> None:
+    """Wait until this handle alone has the first byte of its file, on native Windows.
+
+    The byte is locked from the file position, and need not exist. The runtime's
+    own blocking mode gives up after ten tries, so the wait is here. A byte that
+    another handle has is refused with EACCES; any other error is a fault.
+    """
+    handle.seek(0)
+    while True:
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except PermissionError:
+            time.sleep(LOCK_RETRY_SECONDS)
 
 
 def discard_lease(path: Path, meta: dict | None = None) -> None:
@@ -715,14 +758,65 @@ def discard_lease(path: Path, meta: dict | None = None) -> None:
     shutil.rmtree(dropped, ignore_errors=True)
 
 
-def parker_alive(row: dict) -> bool:
+class IncompletePoll(Exception):
+    """A missing observation that a fresh poll can recover."""
+
+
+def admission_entries(directory: Path) -> list[Path]:
+    entries = listed(directory)
+    if entries is None:
+        raise IncompletePoll(f"{directory} could not be listed")
+    return entries
+
+
+def admission_row(path: Path, pid_key: str) -> dict | None:
+    try:
+        row = read_present(path)
+        if row is None:
+            return None
+        if int(row[pid_key]) <= 0:
+            raise ValueError("invalid pid")
+        if pid_key == "pid":
+            int(row.get("start_time", 0))
+        if pid_key == "holder_pid" and row.get("tag") != path.parent.name:
+            raise ValueError("invalid lease tag")
+        return row
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise IncompletePoll(f"{path} could not be read: {error}") from error
+
+
+def observed_alive(pid: int, token: str, source: Path | None) -> bool:
+    if source is None:
+        return pid_alive(pid, token)
+    try:
+        if os.name == "nt":
+            return windows_native_alive(windows_native_pid(pid, token), strict=True)
+        alive = pid_alive(pid, token)
+        if alive is None:
+            raise IncompletePoll(f"{source} pid={pid} liveness unknown")
+        return alive
+    except (OSError, OverflowError) as error:
+        raise IncompletePoll(f"{source} pid={pid} liveness unknown: {error}") from error
+
+
+def parker_alive(row: dict, *, source: Path | None = None) -> bool:
     """The row's writer is still running: a pid recycled to another process is not."""
     pid = int(row.get("pid", 0))
     owner_token = str(row.get("owner_token", ""))
-    if not pid_alive(pid, owner_token):
+    if not observed_alive(pid, owner_token, source):
         return False
     start_time = int(row.get("start_time", 0))
-    return not start_time or process_start(pid, owner_token) == start_time
+    if not start_time:
+        return True
+    actual = process_start(pid, owner_token)
+    if actual is None and source is not None:
+        if os.name == "nt":
+            ended = not observed_alive(pid, owner_token, source)
+        else:
+            ended = process_ended(pid)
+        if not ended:
+            raise IncompletePoll(f"{source} pid={pid} start time could not be read")
+    return actual == start_time
 
 
 def parker_dir(path: Path, meta: dict) -> Path:
@@ -734,11 +828,15 @@ def parker_dir(path: Path, meta: dict) -> Path:
     return path / "parkers" / str(meta.get("id", ""))
 
 
-def live_parkers(path: Path, meta: dict) -> list[dict]:
+def live_parkers(path: Path, meta: dict, *, admission: bool = False) -> list[dict]:
     rows = []
-    for entry in parker_dir(path, meta).glob("*.json"):
-        row = read_json(entry)
-        if row and parker_alive(row):
+    directory = parker_dir(path, meta)
+    entries = admission_entries(directory) if admission else directory.glob("*.json")
+    for entry in entries:
+        if entry.suffix != ".json":
+            continue
+        row = admission_row(entry, "pid") if admission else read_json(entry)
+        if row and parker_alive(row, source=entry if admission else None):
             rows.append(row)
     return rows
 
@@ -785,7 +883,7 @@ def lease_state(parkers: list[dict], quiet_seconds: float = math.inf) -> str:
     return "parked" if waits and all(row.get("state") == "parked" for row in parkers) else "busy"
 
 
-def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
+def lease_rows(quiet_seconds: float = math.inf, *, admission: bool = False) -> list[dict]:
     """Every live lease with its rows and its state under `quiet_seconds`.
 
     The sweep also undoes each stop that outlived its window. Every status
@@ -796,17 +894,23 @@ def lease_rows(quiet_seconds: float = math.inf) -> list[dict]:
     every stop and every dead holder's lease to one that can.
     """
     rows = []
-    for path in LEASES.iterdir() if LEASES.exists() else []:
-        meta = read_json(path / "lease.json")
+    if admission:
+        paths = admission_entries(LEASES)
+    else:
+        paths = LEASES.iterdir() if LEASES.exists() else []
+    for path in paths:
+        file = path / "lease.json"
+        meta = admission_row(file, "holder_pid") if admission else read_json(file)
         if not meta:
             continue
-        if not pid_alive(
-            int(meta.get("holder_pid", 0)), str(meta.get("owner_token", ""))
+        if not observed_alive(
+            int(meta.get("holder_pid", 0)), str(meta.get("owner_token", "")),
+            file if admission else None,
         ):
             with contextlib.suppress(OSError):
                 discard_lease(path, meta)
             continue
-        parkers = live_parkers(path, meta)
+        parkers = live_parkers(path, meta, admission=admission)
         meta["state"] = lease_state(parkers, quiet_seconds)
         meta["parkers"] = parkers
         rows.append(meta)
@@ -1040,7 +1144,7 @@ def budget_spans(period: float) -> tuple[float, list[tuple[float, float]]]:
 
     Read inside the hold lock: `cmd_enable` writes the switch's open time
     twice, around the removal, and a read between the two would count the open
-    time only up to the first. Where the lock is a no-op that read can happen.
+    time only up to the first.
     """
     with hold_lock():
         stamp = now()
@@ -1128,18 +1232,30 @@ def status_payload(owner: str | None) -> dict:
     }
 
 
-def write_event(record: Path, kind: str, tag: str, detail: str = "") -> None:
+def write_event(
+    record: Path, kind: str, tag: str, detail: str = "", *, uncertain_at: float | None = None
+) -> None:
     """Add one line to the report of the window at `record`."""
     events = record / "events"
-    events.mkdir(parents=True, exist_ok=True)
     name = f"{time.time_ns()}-{uuid.uuid4().hex}.json"
-    atomic_json(events / name, {"kind": kind, "tag": tag, "detail": detail, "at": now()})
+    row = {"kind": kind, "tag": tag, "detail": detail, "at": now()}
+    if uncertain_at is not None:
+        row["uncertain_at"] = uncertain_at
+    # A sweep may already have retired the window. Never recreate it.
+    with contextlib.suppress(FileNotFoundError):
+        events.mkdir(exist_ok=True)
+        replace_json(events / name, row)
 
 
 def event(kind: str, tag: str, detail: str = "") -> None:
-    for record in record_rows():
+    stamp = now()
+    rows, unread = scan_records()
+    for record in rows:
         if record.get("phase") == "held":
             write_event(Path(record["path"]), kind, tag, detail)
+    for path in unread:
+        if path != RECORDS:
+            write_event(path, kind, tag, detail, uncertain_at=stamp)
 
 
 def cmd_lease_create(args: argparse.Namespace) -> int:
@@ -1879,7 +1995,21 @@ def cmd_record_create(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        if args.owner and any(row["tag"] == args.owner for row in lease_rows()):
+        try:
+            file = lease_path(args.owner) / "lease.json"
+            meta = admission_row(file, "holder_pid") if args.owner else None
+            leased = meta and observed_alive(
+                int(meta["holder_pid"]), str(meta.get("owner_token", "")), file
+            )
+        except IncompletePoll as error:
+            if switch_off():
+                print("disabled")
+                return 0
+            print(f"ir-acquire: QUIET-REFUSED {error}", file=sys.stderr)
+            if args.report and Path(args.report).parent.is_dir():
+                write_report(args.report, "REFUSED", [])
+            return 75
+        if leased:
             stamp, spans = budget_spans(period)
             left = budget - spent_seconds(spans)
             if left <= 0:
@@ -1921,15 +2051,42 @@ def cmd_record_create(args: argparse.Namespace) -> int:
     return 0
 
 
-def update_record(record_id: str, **values: object) -> dict:
+class InvalidRecord(OSError):
+    """A barrier read failure, distinct from a failed write or stop."""
+
+
+def barrier_record(record_id: str) -> dict:
+    path = RECORDS / record_id / "record.json"
+    try:
+        row = read_present(path)
+        if not row or not REQUIRED_RECORD_FIELDS.issubset(row):
+            raise ValueError("missing record or fields")
+        if int(row["pid"]) <= 0 or row["phase"] not in ("waiting", "draining"):
+            raise ValueError("invalid owner or phase")
+        fields = [
+            "requested_at", "linger_seconds", "drain_seconds", "max_seconds",
+            "settle_sample_seconds", "settle_cpu",
+        ]
+        if "budget_ends_at" in row:
+            fields.extend(("budget_ends_at", "budget_period_seconds", "budget_seconds"))
+        if "settle_quiet_seconds" in row:
+            fields.append("settle_quiet_seconds")
+        for key in fields:
+            if not math.isfinite(float(row[key])):
+                raise ValueError(key)
+        return row
+    except (OSError, KeyError, TypeError, ValueError, OverflowError) as error:
+        raise InvalidRecord(f"{path} could not be read: {error}") from error
+
+
+def update_record(record_id: str, *, admission: bool = False, **values: object) -> dict:
     """Write `values` to the record and its ledger entry; returns the record.
 
-    FileNotFoundError when the record is gone. One that is there and cannot be
-    read raises what its read raised: it has not been swept, and a caller must
-    not take it for one that has.
+    Admission reads raise InvalidRecord. Cleanup distinguishes a missing
+    record (FileNotFoundError) from one whose read failed and must be retried.
     """
     path = RECORDS / record_id / "record.json"
-    record = read_present(path)
+    record = barrier_record(record_id) if admission else read_present(path)
     if not record:
         raise FileNotFoundError(record_id)
     record.update(values)
@@ -1979,6 +2136,8 @@ def holding_window(record_id: str, own: dict) -> str | None:
     counts as a window that stops runtimes, on a host where one can.
     """
     rows, unread = scan_records()
+    if RECORDS / record_id in unread:
+        raise InvalidRecord(f"window record {record_id} could not be read")
     for row in rows:
         if row["phase"] != "held" or Path(row["path"]).name == record_id:
             continue
@@ -2045,8 +2204,8 @@ def no_hold_under(off: bool | None) -> bool:
 def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) -> bool:
     """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
 
-    False while `holding_window` names a cause, while the record cannot be
-    read, and while the requester's own runtime is stopped and this process
+    An unreadable record raises `InvalidRecord`. False while `holding_window`
+    names a cause or the requester's own runtime is stopped and this process
     cannot continue it: its benchmark writes to that runtime, and would wait on
     it inside the hold. False as well once `deadline` has passed and while the
     switch cannot be read: `cmd_barrier` then ends by its own checks. A switch
@@ -2067,12 +2226,7 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
     # uncovered at the release.
     barrier_at = time.time()
     with hold_lock():
-        try:
-            record = read_present(RECORDS / record_id / "record.json")
-        except (OSError, ValueError):
-            return False
-        if record is None:
-            raise FileNotFoundError(record_id)
+        record = barrier_record(record_id)
         if holding_window(record_id, record):
             return False
         own = requester_stops(record)
@@ -2089,7 +2243,8 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         # The record reads held before any runtime stops: a session parker lets
         # a stopped runtime go when its window is not held.
         held = update_record(
-            record_id, phase="held", barrier_at=barrier_at, held_at=held_at, snapshot=snapshot
+            record_id, admission=True, phase="held", barrier_at=barrier_at,
+            held_at=held_at, snapshot=snapshot,
         )
         off = switch_off()
         if off is not False:
@@ -2105,7 +2260,11 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
 def refusal_causes(record_id: str, record: dict) -> list[str]:
     """What still keeps the window of `record` from its hold, a line for each."""
     causes = []
-    for row in lease_rows(settle_quiet(record)):
+    try:
+        leases = lease_rows(settle_quiet(record), admission=True)
+    except IncompletePoll as error:
+        return [str(error)]
+    for row in leases:
         if row["state"] != "parked":
             age = int(now() - float(row["created_at"]))
             causes.append(f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s")
@@ -2125,27 +2284,38 @@ def refusal_causes(record_id: str, record: dict) -> list[str]:
 
 def cmd_barrier(args: argparse.Namespace) -> int:
     """Hold the window of `args.record`: 0 once it holds, 75 refused, 77 with the switch off."""
-    record = read_json(RECORDS / args.record / "record.json") or {}
+    try:
+        return drain_window(args.record)
+    except InvalidRecord as error:
+        return refuse_unless_off([str(error)])
+
+
+def drain_window(record_id: str) -> int:
+    record = barrier_record(record_id)
     if budget_ended(record):
         return refuse_ended_budget(record)
     draining_at = now()
-    record = update_record(args.record, phase="draining", draining_at=draining_at)
+    record = update_record(record_id, admission=True, phase="draining", draining_at=draining_at)
     deadline = min(
         draining_at + min(float(record["drain_seconds"]), float(record["max_seconds"])),
         float(record.get("budget_ends_at", math.inf)),
     )
+    incomplete = None
     while now() < deadline:
         if disabled_row():
             return 77
-        leases = lease_rows(settle_quiet(record))
-        parked = all(row["state"] == "parked" for row in leases)
         try:
-            if parked and enter_hold(args.record, [row["tag"] for row in leases], deadline):
+            leases = lease_rows(settle_quiet(record), admission=True)
+            incomplete = None
+            parked = all(row["state"] == "parked" for row in leases)
+            if parked and enter_hold(record_id, [row["tag"] for row in leases], deadline):
                 return 0
+        except IncompletePoll as error:
+            incomplete = str(error)
         except SwitchedOff:
             return 77
         time.sleep(0.1)
-    causes = refusal_causes(args.record, record)
+    causes = [incomplete] if incomplete else refusal_causes(record_id, record)
     if budget_ended(record):
         return refuse_ended_budget(record, causes)
     return refuse_unless_off(causes)
@@ -2205,6 +2375,13 @@ def read_entries(directory: Path) -> tuple[list[dict], bool]:
 def window_events(record: Path) -> tuple[list[str], bool]:
     """The report lines written to the window at `record`, and whether every one was read."""
     rows, complete = read_entries(record / "events")
+    if any("uncertain_at" in row for row in rows):
+        window, _ = own_record(record)
+        if window is None:
+            complete = False
+        else:
+            held_at = float(window.get("held_at", math.inf))
+            rows = [row for row in rows if row.get("uncertain_at", math.inf) >= held_at]
     lines = [
         f"{row.get('tag', '-')} {row.get('kind')} {row.get('detail', '')}".strip() for row in rows
     ]

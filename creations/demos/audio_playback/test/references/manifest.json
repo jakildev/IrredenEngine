@@ -1,0 +1,14 @@
+{
+  "demo": "audio_playback",
+  "target": "IRAudioPlayback",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": ["default_view"],
+  "structural_only": ["default_view"],
+  "structural": {
+    "default_view": [
+      {"metric": "clip", "roi": [1120, 568, 320, 312], "roi_at": [2560, 1440], "min_occupancy": 0.4, "max_edge_touch_frac": 0.05}
+    ]
+  },
+  "notes": "The panel's status line carries the music position, so the shot is gated structurally: the ROI is the cube's screen box, which must stay filled and clear of its own border."
+}

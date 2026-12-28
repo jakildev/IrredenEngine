@@ -211,6 +211,8 @@ void initEntities(EditorState &editor) {
         editor.panelTitleFont_
     );
     editor.palettePanel_ = editor.paletteUi_.panel();
+    // Equal z orders break ties by archetype traversal, which attaching hover help can change.
+    IREntity::getComponent<C_Widget>(editor.palettePanel_).zOrder_ = -1;
     editor.paletteSwatches_.assign(
         editor.paletteUi_.swatches().begin(),
         editor.paletteUi_.swatches().end()
@@ -231,8 +233,11 @@ void initEntities(EditorState &editor) {
         IRVoxelEditor::kAnimPanelPos,
         IRVoxelEditor::kAnimPanelSize,
         "ANIM",
-        editor.panelTitleFont_
+        editor.panelTitleFont_,
+        true,
+        -1
     );
+    IREntity::setComponent(editor.animationPanel_, C_HitBox2DGui{kAnimPanelSize});
     editor.scrubberSlider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kScrubberSliderGeometry.pos_,
         IRVoxelEditor::kScrubberSliderGeometry.size_,
@@ -542,7 +547,7 @@ void initEntities(EditorState &editor) {
 
     editor.docks_.collect("grid", editor.partSizePanel_, IRVoxelEditor::DockSide::LEFT, dockBefore);
     dockBefore = editor.docks_.before();
-    // Shape list selects the SDF primitive; P1/P2 sliders set the primary and
+    // Shape list selects the SDF primitive; size sliders set the primary and
     // secondary params; BAKE writes DENSE voxels into the active entity.
     // List itemHeight is one glyph row + 2-trixel gap so the 6 shape rows
     // don't touch (itemHeight == glyph height made adjacent rows overlap). The
@@ -553,7 +558,9 @@ void initEntities(EditorState &editor) {
         kBakePanelPos,
         kBakePanelSize,
         "BAKE",
-        editor.panelTitleFont_
+        editor.panelTitleFont_,
+        true,
+        -1
     );
     IREntity::setComponent(editor.bakePanel_, IRComponents::C_HitBox2DGui{kBakePanelSize});
     editor.bakeShapeList_ = IRPrefab::Widget::makeList(
@@ -566,7 +573,7 @@ void initEntities(EditorState &editor) {
     editor.bakeParam1Slider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kBakeParam1SliderGeometry.pos_,
         IRVoxelEditor::kBakeParam1SliderGeometry.size_,
-        "P1",
+        "Size",
         IRVoxelEditor::kBakeParamSliderMin,
         IRVoxelEditor::kBakeParamSliderMax,
         IRVoxelEditor::kBakeParam1Default
@@ -574,7 +581,7 @@ void initEntities(EditorState &editor) {
     editor.bakeParam2Slider_ = IRPrefab::Widget::makeSlider(
         IRVoxelEditor::kBakeParam2SliderGeometry.pos_,
         IRVoxelEditor::kBakeParam2SliderGeometry.size_,
-        "P2",
+        "Size 2",
         IRVoxelEditor::kBakeParamSliderMin,
         IRVoxelEditor::kBakeParamSliderMax,
         IRVoxelEditor::kBakeParam2Default
@@ -601,7 +608,9 @@ void initEntities(EditorState &editor) {
         IRVoxelEditor::kBonePanelPos,
         IRVoxelEditor::kBonePanelSize,
         "BONE",
-        editor.panelTitleFont_
+        editor.panelTitleFont_,
+        true,
+        -1
     );
     IREntity::setComponent(
         editor.bonePaint_.bonePanel_,
@@ -682,54 +691,47 @@ void initEntities(EditorState &editor) {
     editor.docks_
         .collect("skeleton", editor.skeletonPanel_, IRVoxelEditor::DockSide::LEFT, dockBefore);
     dockBefore = editor.docks_.before();
-    // Hover-help panel shows the help text of
-    // whatever panel/control is hovered (drawn by the EditorHelpRender system).
-    editor.helpPanel_ = IRVoxelEditor::makeEditorPanel(
-        IRVoxelEditor::kHelpPanelPos,
-        {IRVoxelEditor::kHelpPanelWidth, 0},
-        "Quick help",
-        editor.panelTitleFont_
-    );
-    editor.helpEntries_ = {
-        {editor.palettePanel_,
-         "Palette starts with 16 named colors. Edit/Add use hex RGB; Load/Save use .gpl. Existing "
-         "voxels keep their colors."},
-        {editor.animationPanel_, "ANIM: single voxel assets only; entity parts are static."},
-        {editor.addFrameButton_, "ADD: blank frame (Shift+A). Single voxel assets only."},
-        {editor.duplicateFrameButton_, "DUP: copy frame (Shift+D). Single voxel assets only."},
-        {editor.scrubberSlider_, "FRAME: scrub single-asset frames (Left/Right)."},
-        {editor.fpsSlider_, "FPS: animation playback speed (1-30)."},
-        {editor.layerPanel_, "LAYERS: edit-layer stack. Keys K [ ] H also work."},
-        {editor.layerList_, "LAYERS: click a layer row to make it active."},
-        {editor.layerVisCheckbox_, "VISIBLE: toggle the active layer's visibility (H)."},
-        {editor.layerAddBtn_, "ADD: create a new edit layer."},
-        {editor.layerDelBtn_, "DEL: remove the active edit layer."},
-        {editor.partsPanel_, "PARTS: Ctrl+P adds voxels; Ctrl+Shift+P adds an SDF; Tab selects."},
-        {editor.partsList_, "PARTS: select the voxel set or shape edited in place."},
-        {editor.lodPanel_, "LOD: the selected part's tier band and the tier preview."},
-        {editor.lodFineSlider_, "FINE: finest tier (0..4) the selected part exists at."},
-        {editor.lodCoarseSlider_, "COARSE: coarsest tier the selected part exists at."},
-        {editor.lodTierSlider_, "TIER: preview the parts at a tier (, and . step it)."},
-        {editor.lodFollowCheckbox_, "FOLLOW ZOOM: preview the camera zoom's own tier."},
-        {editor.arrayPanel_,
-         "Copy the selected part (not its children). Preview shows the new copies; Apply keeps the "
-         "source. Undo removes the copies."},
-        {editor.arrayApplyButton_, "APPLY: create the configured part array as one undo."},
-        {editor.partModeDropdown_,
-         "MODE: preview GRID, DETACHED, or DETACHED REVOXELIZE (M cycles)."},
-        {editor.partSizePanel_, "Set whole-cell dimensions for File > New or Create Part."},
-        {editor.createSizedPart_, "Create an empty voxel part at these grid dimensions."},
-        {editor.bakePanel_, "BAKE: pick a shape, set P1/P2, then BAKE the active entity."},
-        {editor.bakeShapeList_, "SHAPE: choose the SDF primitive to voxelize."},
-        {editor.bakeParam1Slider_, "P1: primary shape parameter (size / radius)."},
-        {editor.bakeParam2Slider_, "P2: secondary shape parameter."},
-        {editor.bakeButton_, "BAKE: voxelize the selected shape into the active entity."},
-        {editor.bonePaint_.bonePanel_, "BONE: click a swatch to pick a bone; N toggles paint."},
-        {editor.skeletonPanel_, "SKELETON: click a joint to select it; REN/PAR edit it."},
-        {editor.skeletonList_, "JOINTS: click a row to select that joint as active bone."},
-        {editor.jointRenameBtn_, "REN: rename the selected joint to the text at left."},
-        {editor.jointReparentBtn_, "PAR: reparent selected joint to the index at left."},
-    };
+    using IRPrefab::HoverHelp::set;
+    set(editor.palettePanel_,
+        "Palette starts with 16 named colors. Edit/Add use hex RGB; Load/Save use .gpl. Existing "
+        "voxels keep their colors.");
+    set(editor.animationPanel_, "ANIM: single voxel assets only; entity parts are static.");
+    set(editor.addFrameButton_, "Add a blank frame to a single voxel asset.");
+    set(editor.duplicateFrameButton_, "Duplicate the current frame of a single voxel asset.");
+    set(editor.scrubberSlider_, "Scrub through the frames of a single voxel asset.");
+    set(editor.fpsSlider_, "FPS: animation playback speed (1-30).");
+    set(editor.layerPanel_, "Select, add, remove or hide edit layers.");
+    set(editor.layerList_, "LAYERS: click a layer row to make it active.");
+    set(editor.layerVisCheckbox_, "Show or hide the active layer.");
+    set(editor.layerAddBtn_, "ADD: create a new edit layer.");
+    set(editor.layerDelBtn_, "DEL: remove the active edit layer.");
+    set(editor.partsPanel_, "Add a voxel part or a shape, or select a part to edit.");
+    set(editor.partsList_, "PARTS: select the voxel set or shape edited in place.");
+    set(editor.lodPanel_, "LOD: the selected part's tier band and the tier preview.");
+    set(editor.lodFineSlider_, "FINE: finest tier (0..4) the selected part exists at.");
+    set(editor.lodCoarseSlider_, "COARSE: coarsest tier the selected part exists at.");
+    set(editor.lodTierSlider_, "Preview the parts at the chosen tier.");
+    set(editor.lodFollowCheckbox_, "FOLLOW ZOOM: preview the camera zoom's own tier.");
+    set(editor.arrayPanel_,
+        "Copy the selected part (not its children). Preview shows the new copies; Apply keeps the "
+        "source. Undo removes the copies.");
+    set(editor.arrayApplyButton_, "APPLY: create the configured part array as one undo.");
+    set(editor.partModeDropdown_,
+        "Preview the part in Grid, Detached or Detached Revoxelize mode.");
+    set(editor.partSizePanel_, "Set whole-cell dimensions for File > New or Create Part.");
+    set(editor.createSizedPart_, "Create an empty voxel part at these grid dimensions.");
+    set(editor.bakePanel_,
+        "Choose a shape and adjust its dimensions before baking it into the active entity.");
+    set(editor.bakeShapeList_, "SHAPE: choose the SDF primitive to voxelize.");
+    set(editor.bakeParam1Slider_, "Set the main size or radius of the shape.");
+    set(editor.bakeParam2Slider_, "Set the second dimension for shapes that use it.");
+    set(editor.bakeButton_, "BAKE: voxelize the selected shape into the active entity.");
+    set(editor.bonePaint_.bonePanel_, "Click a swatch to choose the bone to paint.");
+    set(editor.skeletonPanel_, "SKELETON: click a joint to select it; REN/PAR edit it.");
+    set(editor.skeletonList_, "JOINTS: click a row to select that joint as active bone.");
+    set(editor.jointRenameBtn_, "REN: rename the selected joint to the text at left.");
+    set(editor.jointReparentBtn_, "PAR: reparent selected joint to the index at left.");
+    IRPrefab::HoverHelp::setProbeTarget(editor.layerAddBtn_);
 
     // Fill-mode status label. Updated each frame
     // by placeEraseSystem to show the active mode (BOX / LINE / FACE) and which
@@ -751,7 +753,6 @@ void initEntities(EditorState &editor) {
             i == 3 ? IRComponents::WidgetFont{} : toolbarFont
         );
         editor.sculpt_.buttons_.push_back(button);
-        editor.helpEntries_.push_back({button, tool.help_});
     }
 
     editor.helpGuard_.create();
@@ -810,9 +811,7 @@ void initEntities(EditorState &editor) {
         toolbarFont
     );
     IRVoxelEditor::fitToolbar(editor, IRPrefab::WidgetText::latticeThemeText());
-    editor.helpEntries_.push_back(
-        {editor.resetLayoutButton_, "Restore the default panel slots and save the layout."}
-    );
+    set(editor.resetLayoutButton_, "Restore the default panel slots and save the layout.");
     IRVoxelEditor::bindEditorActionWidgets(editor);
     editor.documentStatusLabel_ = IRPrefab::Widget::makeLabel(
         ivec2(4, 88),
@@ -879,10 +878,10 @@ void initEntities(EditorState &editor) {
         IRVoxelEditor::DockSide::RIGHT,
         dockBefore
     );
-    editor.helpEntries_.push_back(
-        {editor.hierarchy_.panel(),
-         "PARENT: attach parts while preserving world pose; ROOT detaches."}
-    );
+    IREntity::getComponent<C_Widget>(editor.hierarchy_.panel()).zOrder_ = -1;
+    IREntity::setComponent(editor.hierarchy_.panel(), C_HitBox2DGui{kHierarchyPanelSize});
+    set(editor.hierarchy_.panel(),
+        "PARENT: attach parts while preserving world pose; ROOT detaches.");
 
     const bool modePreviewSession =
         editor.sessionId_ == IRVoxelEditor::Session::Id::MODE_PREVIEW ||

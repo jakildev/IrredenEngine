@@ -14,19 +14,17 @@ local sheet = ir.sprite.loadSheet("test_sprites", ASSET_DIR)
 local anchorSheet = ir.sprite.loadSheet("test_anchor", ASSET_DIR)
 
 -- The voxel reference at the same world position makes the default
--- bottom-center anchor visible in both screenshot layouts. Sprites draw over
+-- bottom-center anchor visible in every capture. Sprites draw over
 -- voxels, so at both screenshot zooms no other sprite's quad may reach the
 -- anchor sprite's box or the voxel's footprint under it: a quad over the
 -- voxel hides part of the reference. A sprite's size is in game pixels and
 -- does not follow camera zoom, while the offsets between sprites grow with
 -- it, so zoom 1 is the tight case.
-local anchorSprite = ir.sprite.create(anchorSheet, 0.0, 0.0, 2.0)
+local anchorSprite = ir.sprite.create(anchorSheet, -4.0, 0.0, 2.0)
 IRGui.setHelp(anchorSprite, "Anchor sprite: its bottom center sits on the voxel's world position.")
 
 -- Three animated sprites, one per loop mode.
--- Sprite A: LOOP — spins through all 4 frames indefinitely. Keep it on the
--- x = y column: the sprite pass draws iso x mirrored against the voxel canvas,
--- so only there does the help probe's aim at its world position land on it.
+-- Sprite A: LOOP — spins through all 4 frames indefinitely.
 local spriteA = ir.sprite.create(sheet, 12.0, 12.0, 2.0)
 ir.sprite.playAnimation(spriteA, sheet, "spin", ir.sprite.LOOP, 1.0)
 IRGui.setHelp(spriteA, "Looping sprite: plays the four colors in order, again and again.")

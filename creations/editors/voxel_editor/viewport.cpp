@@ -258,7 +258,7 @@ void updateViewportScroll(EditorState &editor, RotateParams &state) {
         buttonNavigating || IRPrefab::Widget::hoveredWidget() != IREntity::kNullEntity ||
         (editor.documentsEnabled_ && editor.documentPanel_.containsCursor(mouse)) ||
         editor.hierarchy_.containsCursor(mouse) || cursorOverPartSizePanel(editor) ||
-        cursorOverModuleUi(editor) || widgetContainsCursor(editor.helpPanel_, mouse);
+        cursorOverModuleUi(editor);
     // GLFW scroll offsets have no gesture-end phase. Retain a single pivot
     // across samples and retire its marker when the stream goes quiet.
     if (blocked || now - state.lastScroll_ > IRTime::MilliSeconds(180)) {

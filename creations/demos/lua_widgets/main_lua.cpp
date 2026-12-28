@@ -11,8 +11,10 @@
 #include <irreden/update/systems/system_lifetime.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
 #include <irreden/render/systems/system_sync_viewport_subjects.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_viewport_to_framebuffer.hpp>
 #include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/systems/system_text_to_trixel.hpp>
@@ -68,6 +70,7 @@ int main(int argc, char **argv) {
     }
     IRPrefab::Undo::registerUndoCommands();
     initSystems();
+    IRPrefab::Text::registerTextScaleSetting();
     IREngine::runScript("main.lua");
     IRPrefab::ActionsWindow::attachUserKeymap("lua_widgets");
     IREngine::gameLoop();
@@ -86,7 +89,9 @@ void registerLuaBindings() {
 }
 
 void initSystems() {
-    IRPrefab::Widget::makeGuiHoverState();
+    using enum IRComponents::WidgetKind;
+    namespace Presentation = IRPrefab::Presentation;
+    constexpr Presentation::Options presentation{.widgets_ = Presentation::WidgetOwner::CREATION};
     std::list<IRSystem::SystemId> inputPipeline = {
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
         IRSystem::createSystem<IRSystem::ENTITY_HOVER_DETECT>(),
@@ -94,15 +99,10 @@ void initSystems() {
     inputPipeline.splice(
         inputPipeline.end(),
         IRPrefab::Widget::inputSystems(
-            {IRComponents::WidgetKind::LIST,
-             IRComponents::WidgetKind::SLIDER,
-             IRComponents::WidgetKind::CHECKBOX,
-             IRComponents::WidgetKind::DROPDOWN,
-             IRComponents::WidgetKind::RADIO,
-             IRComponents::WidgetKind::NUMBER_FIELD,
-             IRComponents::WidgetKind::BUTTON}
+            {LIST, SLIDER, CHECKBOX, DROPDOWN, RADIO, NUMBER_FIELD, BUTTON}
         )
     );
+    inputPipeline.splice(inputPipeline.end(), Presentation::inputSystems(presentation));
     inputPipeline.insert(
         inputPipeline.end(),
         {IRSystem::System<IRSystem::WIDGET_SYNC_ACTION_HINTS>::create(),
@@ -128,21 +128,14 @@ void initSystems() {
     );
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
-        {IRComponents::WidgetKind::PANEL,
-         IRComponents::WidgetKind::LABEL,
-         IRComponents::WidgetKind::BUTTON,
-         IRComponents::WidgetKind::SLIDER,
-         IRComponents::WidgetKind::CHECKBOX,
-         IRComponents::WidgetKind::RADIO,
-         IRComponents::WidgetKind::NUMBER_FIELD,
-         IRComponents::WidgetKind::LIST,
-         IRComponents::WidgetKind::DROPDOWN}
+        {PANEL, LABEL, BUTTON, SLIDER, CHECKBOX, RADIO, NUMBER_FIELD, LIST, DROPDOWN}
     );
     widgetRenderSystems.insert(
         std::prev(widgetRenderSystems.end()),
         IRSystem::System<IRSystem::WIDGET_RENDER_HINTS>::create()
     );
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
+    renderPipeline.splice(renderPipeline.end(), Presentation::renderSystems(presentation));
     renderPipeline.splice(
         renderPipeline.end(),
         IRPrefab::Pipeline::present(
@@ -152,11 +145,15 @@ void initSystems() {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::VIEWPORT_TO_FRAMEBUFFER>());
     renderPipeline.splice(
         renderPipeline.end(),
-        IRPrefab::Pipeline::present({.omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER}})
+        IRPrefab::Pipeline::present(
+            {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()},
+             .omit_ = {IRSystem::TRIXEL_TO_FRAMEBUFFER}}
+        )
     );
     IRLuaWidgets::appendGuiTestSystem(
         renderPipeline,
         IREngine::args().autoScreenshotWarmupFrames()
     );
+    Presentation::appendProbeIfRequested(renderPipeline, presentation);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }

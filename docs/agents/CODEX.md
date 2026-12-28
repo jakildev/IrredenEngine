@@ -120,11 +120,9 @@ References:
 
 The benchmark quiet window is off by default (`[quiet] guard` in
 `engine/tools/concurrency.toml`); an unflagged `ir-acquire benchmark` raises
-none and reports `QUIET=unguarded`. Only a capture run at the owner's cue, by
-the human or the architect session running it, guards its one command with
-`ir-acquire --quiet-guard benchmark` or an `IR_QUIET_GUARD=on` prefix, never
-exported into a session; a dispatched session never turns it on by its own
-judgment. `ir-acquire --quiet-disable [reason]` is the host kill switch over
+none and reports `QUIET=unguarded`. Capture ownership and the guarded-evidence
+contract live in [`VALIDATION-PERF.md` § Timing captures](VALIDATION-PERF.md#timing-captures).
+`ir-acquire --quiet-disable [reason]` is the host kill switch over
 both. The hook below parks a session only while such a window is open.
 
 Non-interactive launches with `IR_QUIET_OWNER` set add a matcher-less
@@ -152,8 +150,9 @@ park that reaches its bound there, hands the model a turn, and a Codex turn
 reads above `[quiet] settle_cpu`. So the launcher names the `codex exec` process
 to its lease, and the window stops that process as its hold begins and continues
 it at the release. The session loses the length of the hold, at most `[quiet]
-max_seconds`: a command already running goes on, its output waits in the pipe,
-and a refusal written meanwhile is read at the release. `[quiet] hold_runtimes =
+max_seconds`. A running command can continue until its output fills the pipe.
+Further writes block until the runtime resumes reading at release. The runtime
+also reads any pending refusal then. `[quiet] hold_runtimes =
 "off"` in `host.toml` turns the stop off for a host. What a window certifies:
 [`engine/tools/README.md`](../../engine/tools/README.md).
 

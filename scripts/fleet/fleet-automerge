@@ -104,6 +104,7 @@ import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
+import fleet_merge_hold  # noqa: E402
 import fleet_owed_workflows as owed_workflows  # noqa: E402
 import fleet_review_replay  # noqa: E402
 import fleet_trial_merge  # noqa: E402
@@ -1079,7 +1080,8 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     if reason:
         return refuse(reason)
     labels = [lab.get("name") for lab in view["labels"] if isinstance(lab, dict)]
-    reason = mc.label_block_reason(labels, enablement.smoke_waits)
+    reason = (mc.label_block_reason(labels, enablement.smoke_waits, head)
+              or hold_refusal(slug, number, labels, head))
     if reason:
         return refuse(reason)
     checks_reason = check_block_reason(view["statusCheckRollup"])
@@ -1783,7 +1785,43 @@ def record_refusal(paths, slug, assessment, error):
         sync_alert(paths, slug)
 
 
-def stale_merge_reason(paths, slug, assessment, enablement, now, workflows):
+def hold_refusal(slug, number, labels, head):
+    """Why a merge hold among `labels` refuses `head`, or None. The label
+    predicate admits a hold bound to `head` by its name; this reads its proof."""
+    try:
+        return fleet_merge_hold.block_reason(slug, number, labels, head)
+    except fleet_gate_reader.Unreadable as exc:
+        return f"the merge hold is unreadable: {exc}"
+
+
+def late_refusal(paths, slug, assessment, enablement, now, workflows):
+    """Why the assessment no longer admits a merge, or None. The labels are read
+    last, trial or no trial, so a hold or a withdrawn approval that arrived since
+    the assessment stops the request. They are judged for the assessed head, the
+    one the request pins, whatever the head is by now."""
+    reason = stale_trial_refusal(paths, slug, assessment, enablement, now, workflows)
+    if reason:
+        return reason
+    proven = set()
+    while True:
+        try:
+            view = gh_json(["pr", "view", str(assessment.number), "--repo", slug,
+                            "--json", "labels"])
+        except GhError as exc:
+            return f"unreadable: {exc}"
+        labels = [lab.get("name") for lab in view.get("labels") or ()]
+        reason = mc.label_block_reason(labels, enablement.smoke_waits, assessment.head)
+        holds = set(filter(fleet_merge_hold.is_hold, labels))
+        if reason or holds <= proven:
+            return reason
+        # The proof takes reads of its own, so the labels are read again after it.
+        reason = hold_refusal(slug, assessment.number, labels, assessment.head)
+        if reason:
+            return reason
+        proven |= holds
+
+
+def stale_trial_refusal(paths, slug, assessment, enablement, now, workflows):
     """Why the assessment's trial no longer answers for a merge, or None. A
     merge request pins the head alone, so everything else the trial was
     compared with is read again here, and what the tip fails after everything
@@ -2337,7 +2375,7 @@ def mode_auto(paths, slug):
                                                             if a.kind != "human" else ""))
                 continue
             outcome = merge_one(paths, slug, a, en.hold_secs,
-                                lambda: stale_merge_reason(paths, slug, a, en, now, workflows))
+                                lambda: late_refusal(paths, slug, a, en, now, workflows))
             if outcome in ("merged", "pending"):
                 merged = int(outcome == "merged")
                 if a.through and a.through.get("timed_out"):

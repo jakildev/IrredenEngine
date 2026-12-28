@@ -27,6 +27,20 @@
         "full_zoom4_origin",
         "full_zoom8_origin"
       ]
+    },
+    {
+      "name": "default_view",
+      "target": "IRStatelessParticles",
+      "demo_args": [],
+      "warmup": 600,
+      "capture_offset": -1,
+      "shots": ["default_view"],
+      "structural_only": ["default_view"],
+      "structural": {
+        "default_view": [
+          {"metric": "clip", "min_occupancy": 0.015, "max_edge_touch_frac": 0.0}
+        ]
+      }
     }
   ]
 }

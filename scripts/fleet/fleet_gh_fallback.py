@@ -73,6 +73,7 @@ import urllib.parse
 from pathlib import Path
 
 import fleet_github
+import fleet_label_guard
 import fleet_runtime
 import fleet_trust
 from fleet_github_identity import current_identity, quota_path, read_quota
@@ -257,14 +258,14 @@ def _timeout():
 
 def _api(args, payload=None):
     """Run `gh api <args>`; returns (rc, stdout bytes, stderr bytes)."""
-    cmd = fleet_github.argv(["api", *args])
-    if payload is not None:
-        cmd += ["--input", "-"]
+    body = None if payload is None else json.dumps(payload).encode()
+    cmd = fleet_github.argv(["api", *args, *(() if body is None else ("--input", "-"))],
+                            stdin=body)
     try:
         proc = subprocess.run(
             cmd,
-            input=json.dumps(payload).encode() if payload is not None else None,
-            stdin=None if payload is not None else subprocess.DEVNULL,
+            input=body,
+            stdin=None if body is not None else subprocess.DEVNULL,
             capture_output=True,
             timeout=_timeout(),
         )
@@ -682,9 +683,11 @@ def translate(argv):
 
     Raises Unmodeled when the shape is not modeled — before any REST call for
     an argument-level shape, after read-only calls for a data-dependent one
-    (a comment count or page, or a list page) — and RestFailed when a REST
-    call fails.
+    (a comment count or page, or a list page) — RestFailed when a REST call
+    fails, and LabelRefused before any REST call for one a dispatched session
+    may not make.
     """
+    fleet_label_guard.require(argv)
     call = parse_call(list(argv))
     return _HANDLERS[call.verb](call)
 
@@ -699,6 +702,9 @@ def _run_rest(argv):
         return EXIT_UNMODELED
     except RestFailed as e:
         sys.stderr.buffer.write(e.stderr)
+        return EXIT_REST_FAILED
+    except fleet_label_guard.LabelRefused as e:
+        print(e, file=sys.stderr)
         return EXIT_REST_FAILED
     # Bytes, not print(): native-Windows text mode would turn \n into \r\n.
     sys.stdout.buffer.write(out)

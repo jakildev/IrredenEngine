@@ -59,13 +59,62 @@ template <> struct System<SPRITE_TO_SCREEN> {
     std::vector<IRRender::SpriteRenderEntry> entries_;
     std::vector<IRRender::GpuSpriteInstance> gpuScratch_;
     std::vector<Group> groups_;
-    /// Cached at beginTick so per-sprite ticks don't repeat the lookup or
-    /// the screen-residual call. `gameGridOrigin_` is the screen
-    /// position of the framebuffer's game-pixel grid origin — sprites with
-    /// `screenPixelSmooth_ = false` snap their anchor to this grid so they
-    /// stay pixel-locked to the world the trixel composite paints.
-    vec2 gameGridOrigin_{0.0f};
-    vec2 scaleFactor_{1.0f};
+
+    /// Drawing and pointer hit testing each snapshot the camera once per tick.
+    struct Placement {
+        OrthographicViewBasis basis_{};
+        vec2 viewport_{};
+        vec2 cameraIso_{};
+        vec2 stepSize_{};
+        vec2 gameGridOrigin_{};
+        vec2 gridCorrection_{};
+        vec2 outputScale_{1.0f};
+
+        void capture() {
+            basis_ = orthographicViewBasis(IRRender::getViewRotation());
+            viewport_ = vec2(IRRender::getViewport());
+            cameraIso_ = IRRender::getEffectiveCameraIso();
+            const vec2 zoom = IRRender::getCameraZoom();
+            setGrid(
+                zoom,
+                IRRender::getOutputScaleFactor(),
+                IRPrefab::Camera::zoomFrame(cameraIso_, zoom)
+            );
+        }
+
+        void setGrid(vec2 zoom, ivec2 scale, const CameraRasterPhase *frame) {
+            stepSize_ = calcTriangleStepSizeScreen(zoom, scale);
+            outputScale_ = vec2(scale);
+            if (frame != nullptr) {
+                gameGridOrigin_ =
+                    viewport_ * 0.5f + vec2(cameraRasterScreenResidual(*frame, scale));
+                gridCorrection_ = vec2(0.0f);
+                return;
+            }
+            // The canvas floors the camera fraction before the sprite rounds its world position.
+            const auto offsets = cameraSubPixelOffsets(cameraIso_, zoom, scale);
+            gameGridOrigin_ = viewport_ * 0.5f + vec2(offsets.screenPxResidual_);
+            gridCorrection_ = vec2(offsets.framebufferGamePxOffset_) * outputScale_ +
+                              vec2(offsets.screenPxResidual_) -
+                              isoDeltaToScreenDelta(IRMath::fract(cameraIso_), stepSize_);
+        }
+
+        vec4 quad(vec3 world, const IRComponents::C_Sprite &sprite) const {
+            vec2 anchor = screenAnchor(world, viewport_, cameraIso_, stepSize_, basis_);
+            if (!sprite.screenPixelSmooth_) {
+                anchor = snapToGameGrid(anchor + gridCorrection_, gameGridOrigin_, outputScale_);
+            }
+            return quadScreenRect(
+                anchor,
+                sprite.size_,
+                sprite.anchor_,
+                outputScale_,
+                IRPlatform::kGfx.screenYDirection_
+            );
+        }
+    };
+
+    Placement placement_{};
 
     void tick(
         const IRComponents::C_Sprite &sprite, const IRComponents::C_WorldTransform &worldTransform
@@ -87,7 +136,7 @@ template <> struct System<SPRITE_TO_SCREEN> {
         const vec3 worldPos = worldTransform.translation_;
         IRRender::SpriteRenderEntry entry{};
         entry.textureHandle_ = sprite.textureHandle_;
-        entry.isoDepth_ = roundHalfUp(pos3DtoDistance(worldPos));
+        entry.isoDepth_ = roundHalfUp(orthographicDepth(worldPos, placement_.basis_));
         entry.uvRect_ = sprite.uvRect_;
         entry.tintRgba_ = vec4(
             static_cast<float>(sprite.tint_.red_) / 255.0f,
@@ -95,17 +144,7 @@ template <> struct System<SPRITE_TO_SCREEN> {
             static_cast<float>(sprite.tint_.blue_) / 255.0f,
             static_cast<float>(sprite.tint_.alpha_) / 255.0f
         );
-        const vec2 anchor = computeScreenAnchor(worldPos);
-        const vec2 snappedAnchor = sprite.screenPixelSmooth_
-                                       ? anchor
-                                       : snapToGameGrid(anchor, gameGridOrigin_, scaleFactor_);
-        const vec4 quad = quadScreenRect(
-            snappedAnchor,
-            sprite.size_,
-            sprite.anchor_,
-            scaleFactor_,
-            IRPlatform::kGfx.screenYDirection_
-        );
+        const vec4 quad = placement_.quad(worldPos, sprite);
         entry.screenPos_ = vec2(quad.x, quad.y);
         entry.size_ = vec2(quad.z, quad.w);
         entries_.push_back(entry);
@@ -114,19 +153,7 @@ template <> struct System<SPRITE_TO_SCREEN> {
     void beginTick() {
         entries_.clear();
         groups_.clear();
-        // Mirror the framebuffer-to-screen blit so sprites that opt out of
-        // `screenPixelSmooth_` land on the same game-pixel grid as the
-        // trixel composite. One call per frame; the per-sprite snap is a
-        // round/mul.
-        const ivec2 scaleFactor = IRRender::getOutputScaleFactor();
-        const ivec2 screenResidual = IRPrefab::Camera::screenResidual(
-            IRRender::getEffectiveCameraIso(),
-            IRRender::getCameraZoom(),
-            scaleFactor
-        );
-        const vec2 viewport = vec2(IRRender::getViewport());
-        gameGridOrigin_ = viewport * 0.5f + vec2(screenResidual);
-        scaleFactor_ = vec2(scaleFactor);
+        placement_.capture();
     }
 
     void endTick() {
@@ -262,30 +289,24 @@ template <> struct System<SPRITE_TO_SCREEN> {
         return gridOrigin + IRMath::floor(deltaCells + vec2(0.5f)) * cellPx;
     }
 
-    /// Anchor-point screen position, before `quadScreenRect` offsets it to
-    /// the quad origin. Sprites share the same iso → screen transform as the
-    /// trixel composite: iso delta from the EFFECTIVE camera (the one the
-    /// composite places world content with), scaled by the per-trixel step
-    /// size, with the same X-flip that `pos3DtoPos2DScreen` encodes for
-    /// world-space points. @p stepSize is the only zoom input, so the anchor
-    /// follows the world at any zoom while the quad's size never sees the
-    /// zoom at all.
+    /// The main canvas adds the effective camera offset in view space.
+    /// Zoom changes the anchor's displacement but leaves the quad size alone.
+    static vec2 screenAnchor(
+        vec3 worldPos,
+        vec2 viewport,
+        vec2 cameraIso,
+        vec2 stepSize,
+        const OrthographicViewBasis &basis
+    ) {
+        const vec2 iso = projectOrthographic(worldPos, basis) + cameraIso;
+        return viewport * 0.5f + isoDeltaToScreenDelta(iso, stepSize);
+    }
+
     static vec2 screenAnchor(vec3 worldPos, vec2 viewport, vec2 cameraIso, vec2 stepSize) {
-        const vec2 isoDelta = pos3DtoPos2DIso(worldPos) - cameraIso;
-        const vec2 screenSign = vec2(-1.0f, IRPlatform::kGfx.screenYDirection_);
-        return viewport * 0.5f + isoDelta * stepSize * screenSign;
+        return screenAnchor(worldPos, viewport, cameraIso, stepSize, OrthographicViewBasis{});
     }
 
   private:
-    static vec2 computeScreenAnchor(vec3 worldPos) {
-        return screenAnchor(
-            worldPos,
-            vec2(IRRender::getViewport()),
-            IRRender::getEffectiveCameraIso(),
-            IRRender::getTriangleStepSizeScreen()
-        );
-    }
-
     void packGroupToScratch(const Group &g) {
         gpuScratch_.resize(g.count_);
         for (std::size_t i = 0; i < g.count_; ++i) {

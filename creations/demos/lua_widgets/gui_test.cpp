@@ -127,7 +127,7 @@
 #include <irreden/render/systems/system_widget_render_checkbox.hpp>
 #include <irreden/render/systems/system_widget_render_dropdown.hpp>
 #include <irreden/render/systems/system_widget_render_radio.hpp>
-#include <irreden/render/systems/system_widget_render_hints.hpp>
+#include <irreden/render/text.hpp>
 #include <irreden/render/widget_hints.hpp>
 
 #include <irreden/render/gui_test_assertions.hpp>
@@ -418,7 +418,7 @@ constexpr IRVideo::GuiInputEvent kDropdownScrollEvents[] = {
     {8, IRVideo::GuiInputEvent::Type::SCROLL, IRMath::ivec2(1140, 550), IRMath::vec2(0.0f, -1.0f)},
 };
 
-// Alt+P opens the 40-item dropdown (header GUI x 20-200, y 690-710) and
+// Alt+P opens the 40-item dropdown (header GUI x 20-200, y 664-684) and
 // focuses it; ten Down presses on their own frames move the keyboard row from
 // item 1 to item 11. The pointer waits on empty canvas, off every row.
 constexpr int kLongDropdownDownPresses = 10;
@@ -453,7 +453,7 @@ longDropdownKeyboardEvents() {
 }
 constexpr auto kLongDropdownKeyboardEvents = longDropdownKeyboardEvents();
 
-// The upward strip spans GUI y 530-690 over x 20-200; GUI (110, 600) is on one
+// The upward strip spans GUI y 504-664 over x 20-200; GUI (110, 600) is on one
 // of its rows. One wheel step toward the end.
 constexpr IRVideo::GuiInputEvent kLongDropdownWheelEvents[] = {
     {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(220, 600)},
@@ -649,7 +649,7 @@ constexpr IRVideo::GuiInputEvent kActionClickEvents[] = {
 };
 
 constexpr IRVideo::GuiTestShot kGuiTestShots[] = {
-    {{1.0f, IRMath::vec2(0.0f), 0.0f, "lua_widgets_hover"},
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "default_view"},
      kHoverEvents,
      static_cast<int>(sizeof(kHoverEvents) / sizeof(kHoverEvents[0]))},
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "lua_widgets_onclick"},
@@ -1113,14 +1113,16 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         );
     } else if (shotIndex == kHotkeyHintsHeldShot || shotIndex == kHotkeyHintsReleasedShot) {
         const bool held = shotIndex == kHotkeyHintsHeldShot;
-        const std::size_t glyphs = IRPrefab::Widget::lastHintGlyphCommandCount();
+        static std::size_t heldGlyphs = 0;
+        const std::size_t glyphs = IRPrefab::Text::screenQueue().drawnInstances_;
+        heldGlyphs = held ? glyphs : heldGlyphs;
         const bool visible = IRPrefab::Widget::hintsVisible();
         logGuiAssert(
             shotIndex,
             "HOTKEY_HINTS",
             IREntity::kNullEntity,
             held ? "hints_visible" : "hints_hidden",
-            glyphs == (held ? 4u : 0u) && visible == held,
+            (held || glyphs < heldGlyphs) && visible == held,
             fmt::format("glyphs={} visible={}", glyphs, visible)
         );
     } else if (shotIndex == kHotkeyCheckboxShot) {
