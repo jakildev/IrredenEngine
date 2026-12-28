@@ -90,11 +90,11 @@ SOURCE_CASES=("${HEADERS[@]}")
 # Two files that ask for no header there is, though one names one outside of quotes
 # and has a way to ask, and an option gives the other the path of the program.
 cat > "$SOURCE/ask_nothing.c" <<'C_EOF'
-/* plain.h, and __has_ */
+/* plain.h */
 #define HAS(name) __has_include(name)
-#define JOIN(a, b) a ## b
+#define JOIN(a, b) a ## b /* never __has_ and include */
 #if defined(__has_include) && HAS("none.h")
-#endif
+#endif // __has_include (as above)
 const char *ask_nothing(void) { return "nothing"; }
 C_EOF
 echo 'const char *ask_path(void) { return PROGRAM; }' > "$SOURCE/ask_path.c"
