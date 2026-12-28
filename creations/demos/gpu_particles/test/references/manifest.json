@@ -22,6 +22,19 @@
         "2"
       ],
       "shots": ["full_fit_field", "full_zoom1_origin", "full_zoom2_origin"]
+    },
+    {
+      "name": "default_view",
+      "target": "IRGpuParticles",
+      "demo_args": [],
+      "capture_offset": -1,
+      "shots": ["default_view"],
+      "structural_only": ["default_view"],
+      "structural": {
+        "default_view": [
+          {"metric": "clip", "min_occupancy": 0.005, "max_edge_touch_frac": 0.0}
+        ]
+      }
     }
   ]
 }
