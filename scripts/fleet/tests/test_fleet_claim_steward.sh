@@ -73,9 +73,10 @@ FLEET_CLAIM_LIB=1 source "$FLEET_CLAIM"
 P="fleet:stewarding-mac-"
 MINE="${P}epic-steward"
 OTHER="fleet:stewarding-linux-epic-steward"
-# The labels of one claim each.
-MINE_CLAIM="$MINE.0a1b2c3d4"
-OTHER_CLAIM="$OTHER.5e6f7g8h9"
+# The labels of one claim each. A token starts with its dispatch's tag: xsrzf for
+# D1, rov5l for D2.
+MINE_CLAIM="$MINE.xsrzf0a1b"
+OTHER_CLAIM="$OTHER.xsrzf5e6f"
 
 echo "== steward-claim / steward-release wrappers (gh stub) =="
 
@@ -148,13 +149,13 @@ case "$out" in
 esac
 
 echo "T4: steward-release removes the label"
-STUB_HOLDERS="$MINE_CLAIM $OTHER_CLAIM ${MINE}2.0a1b2c3d4"
+STUB_HOLDERS="$MINE_CLAIM $OTHER_CLAIM ${MINE}2.xsrzf0a1b $MINE.rov5l0a1b"
 : > "$REMOVE_LOG"
 rc=0
-cmd_steward_release 1661 epic-steward >/dev/null 2>&1 || rc=$?
+FLEET_DISPATCH_ID=D1 cmd_steward_release 1661 epic-steward >/dev/null 2>&1 || rc=$?
 assert_exit "$rc" 0 "release exits 0"
 assert_eq "$(cat "$REMOVE_LOG")" "label delete $MINE_CLAIM --repo jakildev/IrredenEngine --yes" \
-    "release removed its own claim's label and no other agent's"
+    "release removed its own claim's label and no other agent's or dispatch's"
 STUB_HOLDERS=""
 
 echo "T5: _claim_decision geometry holds for the stewarding prefix"
@@ -271,38 +272,13 @@ else
 fi
 unset FLEET_CLAIM_STALE_SECS_STEWARD
 
-echo "T8: steward-claim stamps its dispatch, steward-release removes the stamp"
-STAMP="$FLEET_CLAIMS_DIR/_steward-engine-70-epic-steward.json"
-claim_stub() {
-    case "${1:-} ${2:-}" in
-        api*) printf '[[{"name":"%s"}]]\n' "${FLEET_CLAIM_CANDIDATE:-$MINE}" ;;
-        *)    return 0 ;;
-    esac
-}
-eval "sweep_$(declare -f gh)"
-gh() { claim_stub "$@"; }
-FLEET_DISPATCH_ID=D1
-cmd_steward_claim 70 epic-steward >/dev/null 2>&1 || bad "steward-claim 70 failed"
-assert_eq "$(cat "$STAMP" 2>/dev/null)" \
-    '{"umbrella":70,"repo":"engine","agent":"epic-steward","dispatch_id":"D1"}' \
-    "the stamp names the umbrella, repository, agent and dispatch"
-cmd_steward_release 70 epic-steward >/dev/null 2>&1
-[[ ! -e "$STAMP" ]] && ok "release removed the stamp" || bad "release left the stamp"
-cmd_steward_claim 70 epic-steward >/dev/null 2>&1 || bad "second steward-claim 70 failed"
-unset FLEET_DISPATCH_ID
-cmd_steward_claim 70 epic-steward >/dev/null 2>&1 || bad "id-less steward-claim 70 failed"
-[[ ! -e "$STAMP" ]] && ok "an id-less claim drops an earlier pass's stamp" \
-    || bad "an id-less claim left an earlier pass's stamp"
-
 echo "T9: a live stewardship survives the TTL; an ended or later one does not"
-gh() { sweep_gh "$@"; }
 sweep() { : > "$REMOVE_LOG"; cmd_cleanup_gh "jakildev/IrredenEngine" 2>&1; }
 swept() { grep -cE -- "(label delete|--remove-label) $MINE_CLAIM( |\$)" "$REMOVE_LOG" || true; }
 steward_record() {
     printf '{"role":"%s","pane":"%%2","agent":"epic-steward"}\n' "$1" \
         > "$FLEET_STATE_DIR/dispatch/pane-2.json"
 }
-printf '%s\n' '{"umbrella":70,"repo":"engine","agent":"epic-steward","dispatch_id":"D1"}' > "$STAMP"
 printf 'D1\n' > "$FLEET_STATE_DIR/dispatch-current/epic-steward"
 steward_record epic-steward
 out=$(sweep)
@@ -319,9 +295,6 @@ rm -f "$FLEET_STATE_DIR/dispatch/pane-2.json"
 sweep >/dev/null
 assert_eq "$(swept)" 1 "an ended dispatch does not keep it"
 steward_record epic-steward
-rm -f "$STAMP"
-sweep >/dev/null
-assert_eq "$(swept)" 1 "a label with no stamp ages out as before"
 
 echo "T10: another host's stewarding label waits out the cross-host backstop"
 ago() {
@@ -334,14 +307,15 @@ PAST_TTL_AT=$(ago 3660)
 PAST_BACKSTOP_AT=$(ago 46800)
 swept_other() { grep -cE -- "(label delete|--remove-label) $OTHER_CLAIM( |\$)" "$REMOVE_LOG" || true; }
 unset FLEET_CLAIM_CROSSHOST_STALE_SECS
-printf '%s\n' '{"umbrella":71,"repo":"engine","agent":"epic-steward","dispatch_id":"D1"}' \
-    > "$FLEET_CLAIMS_DIR/_steward-engine-71-epic-steward.json"
+rm -f "$FLEET_STATE_DIR/dispatch/pane-2.json"
 STALE_AT="$PAST_TTL_AT" FRESH_AT="$PAST_TTL_AT" sweep >/dev/null
 assert_eq "$(swept_other)" 0 "another host's 61-minute-old label is kept"
 assert_eq "$(swept)" 1 "this host's 61-minute-old label with no live dispatch is swept"
+steward_record epic-steward
 FRESH_AT="$PAST_BACKSTOP_AT" sweep >/dev/null
+rm -f "$FLEET_STATE_DIR/dispatch/pane-2.json"
 assert_eq "$(swept_other)" 1 \
-    "another host's 13-hour-old label is swept, despite a same-named local stamp"
+    "another host's 13-hour-old label is swept, despite a live local dispatch with its tag"
 
 echo "T11: --own-host sweeps this host's dead steward label and no other host's"
 STALE_AT="$PAST_TTL_AT" FRESH_AT="$PAST_BACKSTOP_AT" CLEANUP_OWN_HOST=1 sweep >/dev/null
@@ -379,13 +353,12 @@ hub_init() {
     HOST_STATE="$HUB-mac/state"
     HOST_CLAIMS="$HUB-mac/claims"
     CLAIMS_DIR="$HOST_CLAIMS"
-    STAMP="$HOST_CLAIMS/_steward-engine-70-epic-steward.json"
     export FLEET_STATE_DIR="$HOST_STATE" FLEET_ORPHANS_DIR="$HUB-mac/orphans"
     mkdir -p "$HOST_CLAIMS" "$HOST_STATE/dispatch" "$HOST_STATE/dispatch-current"
     hub_reset
 }
 hub_reset() {
-    rm -rf "$HUB" "$FLEET_ORPHANS_DIR" "$STAMP" "$FLEET_STATE_DIR/dispatch/pane-2.json"
+    rm -rf "$HUB" "$FLEET_ORPHANS_DIR" "$FLEET_STATE_DIR/dispatch/pane-2.json"
     mkdir -p "$HUB/on" "$HUB/events" "$FLEET_ORPHANS_DIR"
     echo 0 > "$HUB/steps"
     echo 0 > "$HUB/removals"
@@ -403,7 +376,7 @@ hub_leftover() {
     local f
     hub_claim D1 >/dev/null 2>&1
     for f in "$HUB"/on/*; do hub_label "fleet:${f##*/}" 46800; done
-    rm -f "$HUB/claim-rc" "$FLEET_STATE_DIR/dispatch/pane-2.json"
+    rm -f "$HUB/claim-rc" "$HUB/claim-on" "$FLEET_STATE_DIR/dispatch/pane-2.json"
     echo 0 > "$HUB/steps"
     echo 0 > "$HUB/removals"
 }
@@ -485,9 +458,16 @@ hub_claim() {
     printf '%s\n' "$FLEET_DISPATCH_ID" > "$FLEET_STATE_DIR/dispatch-current/epic-steward"
     steward_record epic-steward
     cmd_steward_claim 70 epic-steward || rc=$?
+    find "$HUB/on" -name "${MINE#fleet:}*" > "$HUB/claim-on"
     echo "$rc" > "$HUB/claim-rc"
 }
-hub_release() { cmd_steward_release 70 epic-steward; }
+# The next two are commands of dispatch D1, which may have ended by then.
+hub_release() { FLEET_DISPATCH_ID="${1:-D1}" cmd_steward_release 70 epic-steward; }
+late_claim()  { FLEET_DISPATCH_ID=D1 cmd_steward_claim 70 epic-steward; }
+# The pane's claim was won and its label is on, and no other of the pane's.
+hub_held() {
+    [[ "$(<"$HUB/claim-rc")" == 0 && "$(hub_mine)" == 1 && -e "$(<"$HUB/claim-on")" ]]
+}
 # A claim that meets another host's label, which goes before its first removal.
 RIVAL="fleet:stewarding-windows-epic-steward.0a1b2c3d4"
 rival_leaves() { rm -f "$HUB/on/${RIVAL#fleet:}"; }
@@ -504,9 +484,10 @@ sweep_other() {
 }
 # every_order <first> <second>: <second> runs whole before each gh call of
 # <first>, until <first> has no such call. Prints the orders in which the claim
-# was not won with exactly one label on, and how many orders ran.
+# was won but its label is not the one on, how many orders ran, and in how many
+# the claim was refused.
 every_order() {
-    local first="$1" second="$2" k wrong="" ran=0
+    local first="$1" second="$2" k wrong="" ran=0 refused=0
     hub_init "$first-$second"
     for (( k = 1; k <= 60; k++ )); do
         hub_reset
@@ -515,9 +496,13 @@ every_order() {
         [[ "$first" != hub_claim && ! -e "$HUB/claim-rc" ]] && break
         [[ "$first" == hub_claim && "$k" -gt "$(<"$HUB/steps")" ]] && break
         ran=$((ran + 1))
-        [[ "$(<"$HUB/claim-rc")" == 0 && "$(hub_mine)" == 1 ]] || wrong+=" $k"
+        if [[ "$(<"$HUB/claim-rc")" != 0 ]]; then
+            refused=$((refused + 1))
+        elif ! hub_held; then
+            wrong+=" $k"
+        fi
     done
-    printf '%s|%s\n' "$wrong" "$ran"
+    printf '%s|%s|%s\n' "$wrong" "$ran" "$refused"
 }
 # every_death <actor>: it dies at each gh call, then a sweep and a claim run.
 # Prints the deaths after which the claim was not won, and how many there were.
@@ -531,7 +516,7 @@ every_death() {
         [[ -e "$HUB/died" ]] || break
         ran=$((ran + 1))
         ( sweep_own; hub_claim D3 ) >/dev/null 2>&1
-        [[ "$(<"$HUB/claim-rc")" == 0 && "$(hub_mine)" == 1 ]] || stuck+=" $k"
+        hub_held || stuck+=" $k"
     done
     printf '%s|%s\n' "$stuck" "$ran"
 }
@@ -566,7 +551,8 @@ every_late() {
     printf '%s|%s\n' "$lost" "$won"
 }
 
-ORDERS=(sweep_own-hub_claim sweep_other-hub_claim hub_claim-sweep_own hub_claim-sweep_other)
+ORDERS=(sweep_own-hub_claim sweep_other-hub_claim hub_claim-sweep_own hub_claim-sweep_other
+    hub_release-hub_claim hub_claim-hub_release late_claim-hub_claim hub_claim-late_claim)
 LATE_ACTORS=(sweep_own sweep_other hub_claim hub_release contended_claim)
 for order in "${ORDERS[@]}"; do
     every_order "${order%-*}" "${order#*-}" > "$TMPROOT/$order" &
@@ -575,12 +561,15 @@ for actor in sweep_own hub_claim; do every_death "$actor" > "$TMPROOT/death-$act
 for actor in "${LATE_ACTORS[@]}"; do every_late "$actor" > "$TMPROOT/late-$actor" & done
 wait
 
-echo "T13: a claim beside a sweep is won with its own label on, in every order"
+echo "T13: a won claim keeps its label beside a sweep or an ended dispatch's command"
 for order in "${ORDERS[@]}"; do
     what="${order#*-} before each call of ${order%-*}"
-    IFS='|' read -r wrong ran < "$TMPROOT/$order"
+    IFS='|' read -r wrong ran refused < "$TMPROOT/$order"
     assert_eq "$wrong" "" "$what ($ran orders)"
-    (( ran > 2 )) || bad "$what: only $ran orders ran"
+    (( ran > 1 && refused < ran )) || bad "$what: $ran orders ran, $refused refused"
+    # Two claims at once may cost the live one a refusal; nothing else may.
+    [[ "$order" == hub_claim-late_claim || "$refused" -eq 0 ]] \
+        || bad "$what: the claim was refused in $refused orders"
 done
 
 echo "T14: a removal that lands after its client gave up never takes a later claim"
@@ -614,12 +603,12 @@ esac
 ( REMOVALS_FAIL=1; hub_claim ) >/dev/null 2>&1
 assert_eq "$(<"$HUB/claim-rc")" 1 "a claim that cannot clear a leftover label is refused"
 assert_eq "$(queued)" 0 "neither queues a removal"
-( REMOVALS_FAIL=1; hub_release ) >/dev/null 2>&1 || true
+( REMOVALS_FAIL=1; hub_release D1 ) >/dev/null 2>&1 || true
 assert_eq "$(queued)" 1 "a failed release queues its claim's label"
 ( hub_claim ) >/dev/null 2>&1
 cleanup_as_linux >/dev/null 2>&1
 assert_eq "$(queued) $(hub_mine)" "0 1" "the replay ends and leaves the pane's next claim"
-( REMOVALS_FAIL=1; hub_release ) >/dev/null 2>&1 || true
+( REMOVALS_FAIL=1; hub_release D2 ) >/dev/null 2>&1 || true
 cleanup_as_linux >/dev/null 2>&1
 assert_eq "$(queued) $(hub_mine)" "0 0" "the replay removes a label that is still on"
 
@@ -637,6 +626,23 @@ hub_reset
 hub_label "$MINE" 46800
 ( sweep_own ) >/dev/null 2>&1
 assert_eq "$(hub_mine)" 0 "a sweep removes a stale one"
+
+echo "T18: a command of an ended dispatch, or of none, leaves the pane's live claim"
+hub_reset
+( hub_claim D1; hub_release D1; hub_claim D2 ) >/dev/null 2>&1
+rc=0
+( hub_release D1 ) >/dev/null 2>&1 || rc=$?
+hub_held && ok "a retried release (exit $rc)" || bad "a retried release took the newer claim"
+( late_claim ) >/dev/null 2>&1 && bad "a retried claim was won over the live one"
+hub_held && ok "a retried claim is refused" || bad "a retried claim took the newer claim"
+( cmd_steward_claim 70 epic-steward ) >/dev/null 2>&1 && bad "a claim with no dispatch was won"
+( cmd_steward_release 70 epic-steward ) >/dev/null 2>&1 || true
+hub_held && ok "a claim and a release with no dispatch id" || bad "a command with no dispatch id took it"
+( hub_release D2 ) >/dev/null 2>&1
+assert_eq "$(hub_mine)" 0 "its own dispatch still releases it"
+( unset FLEET_DISPATCH_ID; rm -f "$FLEET_STATE_DIR/dispatch/pane-2.json"
+  cmd_steward_claim 70 epic-steward; cmd_steward_release 70 epic-steward ) >/dev/null 2>&1
+assert_eq "$? $(hub_mine)" "0 0" "a session with no dispatch id claims and releases its own"
 
 echo
 echo "================================"

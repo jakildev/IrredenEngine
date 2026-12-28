@@ -68,12 +68,6 @@ class _Fixture:
         (Path(self.dirs["amend_snapshots"]) / f"{pr}.json").write_text(json.dumps(
             {"pr": pr, "agent": agent, "dispatch_id": dispatch_id, "acquired_epoch": epoch}))
 
-    def steward_stamp(self, number, agent, dispatch_id, ns="engine", override=None):
-        rec = {"umbrella": number, "repo": ns, "agent": agent,
-               "dispatch_id": dispatch_id, **(override or {})}
-        Path(lv.steward_stamp_path(self.dirs["claims"], agent, ns, number)).write_text(
-            json.dumps(rec))
-
     def verdict(self, label, number, ns="engine", ttl=TTL, host=HOST):
         return lv.verdict(label, ns, number, this_host=host, ttl=ttl, now=NOW,
                           dirs=self.dirs)
@@ -324,15 +318,15 @@ class ReviewAndResolveVerdicts(unittest.TestCase):
 
 
 class StewardVerdicts(unittest.TestCase):
-    """fleet:stewarding-*: the claim's stamp, the pane's current id and a live
-    record in a steward-claiming role must all agree."""
+    """fleet:stewarding-*: the dispatch tag in the label, the pane's current id
+    and a live record in a steward-claiming role must all agree."""
 
-    LABEL = "fleet:stewarding-mac-pool-9.0a1b2c3d4"
+    # xsrzf is the tag of D1.
+    LABEL = "fleet:stewarding-mac-pool-9.xsrzf0a1b"
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.fx = _Fixture(self._tmp.name)
-        self.fx.steward_stamp(70, "pool-9", "D1")
         self.fx.current("pool-9", "D1")
         self.fx.dispatch(2, "pool-9", "", role="epic-steward")
 
@@ -343,7 +337,7 @@ class StewardVerdicts(unittest.TestCase):
         code, detail = self.fx.verdict(label, number, ns=ns)
         self.assertEqual((code, detail["arm"]), (lv.CANNOT_VOUCH, arm))
 
-    def test_matching_stamp_id_and_record_is_live(self):
+    def test_matching_tag_id_and_record_is_live(self):
         code, detail = self.fx.verdict(self.LABEL, 70)
         self.assertEqual((code, detail["arm"]), (lv.LIVE, "steward-dispatch"))
 
@@ -360,8 +354,8 @@ class StewardVerdicts(unittest.TestCase):
         self.assertEqual(self.fx.verdict(self.LABEL, 70)[0], lv.LIVE)
 
     def test_one_pass_holds_two_umbrellas(self):
-        self.fx.steward_stamp(45, "pool-9", "D1", ns="game")
-        self.assertEqual(self.fx.verdict(self.LABEL, 45, ns="game")[0], lv.LIVE)
+        other = "fleet:stewarding-mac-pool-9.xsrzf9z8y"
+        self.assertEqual(self.fx.verdict(other, 45, ns="game")[0], lv.LIVE)
         self.assertEqual(self.fx.verdict(self.LABEL, 70)[0], lv.LIVE)
 
     def test_a_later_steward_pass_in_the_pane_does_not_vouch(self):
@@ -382,24 +376,19 @@ class StewardVerdicts(unittest.TestCase):
         self.fx.dispatch(3, "pool-8", "", role="epic-steward")
         self.assert_dead("no-dispatch")
 
-    def test_another_item_repo_or_host_does_not_vouch(self):
-        self.assert_dead("no-stamp", number=71)
-        self.assert_dead("no-stamp", ns="game")
-        self.assert_dead("cross-host", label="fleet:stewarding-linux-pool-9")
+    def test_another_host_does_not_vouch(self):
+        self.assert_dead("cross-host", label="fleet:stewarding-linux-pool-9.xsrzf0a1b")
 
-    def test_a_malformed_or_missing_stamp_does_not_vouch(self):
-        path = Path(lv.steward_stamp_path(self.fx.dirs["claims"], "pool-9", "engine", 70))
-        for override in ({"dispatch_id": ""}, {"dispatch_id": None}, {"umbrella": 71},
-                         {"repo": "game"}, {"agent": "pool-8"}):
-            with self.subTest(override=override):
-                self.fx.steward_stamp(70, "pool-9", "D1", override=override)
-                self.assert_dead("no-stamp")
-        for text in ("", "70\n", "[]", '{"umbrella":70'):
-            with self.subTest(text=text):
-                path.write_text(text)
-                self.assert_dead("no-stamp")
-        path.unlink()
-        self.assert_dead("no-stamp")
+    def test_a_label_without_a_whole_token_does_not_vouch(self):
+        self.assert_dead("no-token", label="fleet:stewarding-mac-pool-9")
+        self.fx.dispatch(2, "pool-9.xsrzf", "", role="epic-steward")
+        self.fx.current("pool-9.xsrzf", "D1")
+        self.assert_dead("no-token", label="fleet:stewarding-mac-pool-9.xsrzf")
+
+    def test_a_claim_without_a_dispatch_id_does_not_vouch(self):
+        self.fx.current("pool-9", "")
+        self.assert_dead("identity-mismatch",
+                         label=f"fleet:stewarding-mac-pool-9.{lv.dispatch_tag('')}0a1b")
 
 
 class AmendingVerdicts(unittest.TestCase):
