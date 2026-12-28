@@ -1705,16 +1705,26 @@ def async_wait_secs():
     return int(raw) if raw.isdigit() else ASYNC_WAIT_SECS
 
 
+class MergeWithheld(Exception):
+    """A merge command was kept from starting."""
+
+
 def request_merge(args, payload, suffix, refused):
     """`gh <args> <file holding payload>`: its (rc, out, err), or None with
     nothing sent when `refused()`. Every merge request goes through here, and
     only the launch may come after `refused`: whatever else ran in between
-    could outlast what it checked."""
+    could outlast what it checked. Resolving and counting the command are such
+    steps, so `fleet_github.run` is the one to ask."""
+    def before_launch():
+        if refused():
+            raise MergeWithheld
     with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False, encoding="utf-8") as f:
         f.write(payload)
         path = f.name
     try:
-        return None if refused() else gh([*args, path])
+        return gh([*args, path], before_launch=before_launch)
+    except MergeWithheld:
+        return None
     finally:
         os.unlink(path)
 

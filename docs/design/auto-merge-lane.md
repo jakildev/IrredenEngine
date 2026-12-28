@@ -432,8 +432,9 @@ way. A comparison that cannot be read refuses for this run; three in a row write
 the `suite-freshness-unread-<repository>` alert. The comparison, the trial and
 the assessment right before the merge request share the trial's 300 seconds. The
 time is checked again as the last step before each merge command starts, with the
-request's file already written. Past the limit no such command starts, answers on
-record included; the next run starts a new count and reuses what is on record.
+request's file written and the `gh` command found and counted. Past the limit no
+such command starts, answers on record included; the next run starts a new count
+and reuses what is on record. A command that has started runs to its end.
 
 A comparison is kept per pull request, head and tip and holds for one attempt of
 one run. The assessment right before each merge request makes it again, so a

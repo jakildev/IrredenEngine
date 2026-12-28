@@ -630,8 +630,10 @@ exit 0
 '''
 
 
-def run_stub(args, **_):
+def run_stub(args, before_launch=None, **_):
     """`fleet_github.run`, answered by the stub source in this process."""
+    if before_launch is not None:
+        before_launch()
     out, err, rc = io.StringIO(), io.StringIO(), 0
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
             mock.patch.object(sys, "argv", ["gh", *args]):
@@ -3727,19 +3729,21 @@ class TrialMergeGate(AutomergeCase):
                     self.assertEqual(self.events("merge-failed"), [])
 
     def test_no_step_of_a_merge_can_carry_a_request_past_the_deadline(self):
-        """Each call `merge_one` makes, in turn, takes the clock past the
-        deadline. The run is direct, with GitHub and the records stubbed."""
+        """Each call `merge_one` makes up to a process launch, in turn, takes
+        the clock past the deadline. The run is direct, with the launch and the
+        lane's records stubbed and the GitHub CLI calls counted, as in the
+        fleet."""
         def merge(stack, slow_call):
             clock, calls, sent = [0.0], [0], []
 
-            def gh(args, **_kwargs):
-                sent.append((args[0], clock[0]))
-                if stack and args[0] == "pr":
-                    return 1, "", lane.STACK_REFUSAL
-                return (1, "", "HTTP 500") if stack else (0, "", "")
+            def launch(command, **_kwargs):
+                verb = command[command.index(real) + 1]
+                sent.append((verb, clock[0]))
+                err = "" if not stack else lane.STACK_REFUSAL if verb == "pr" else "HTTP 500"
+                return subprocess.CompletedProcess(command, int(stack), "", err)
 
             def on_call(frame, event, _arg):
-                if event not in ("call", "c_call") or frame.f_code is gh.__code__:
+                if event not in ("call", "c_call") or frame.f_code is launch.__code__:
                     return
                 calls[0] += 1
                 if calls[0] == slow_call:
@@ -3747,7 +3751,8 @@ class TrialMergeGate(AutomergeCase):
 
             assessment = lane.Assessment(10, "t", "k", "", True, head=HEAD_A, body="b",
                                          computed="computed", deadline=300.0)
-            with mock.patch.object(lane, "gh", gh), \
+            with mock.patch.object(fleet_github.subprocess, "run", launch), \
+                    mock.patch.object(fleet_github.random, "randrange", lambda _n: 0), \
                     mock.patch.object(lane, "record_merge", lambda *_a: None), \
                     mock.patch.object(lane, "record_refusal", lambda *_a: None), \
                     mock.patch.object(lane, "log", lambda _message: None), \
@@ -3761,12 +3766,26 @@ class TrialMergeGate(AutomergeCase):
             return outcome, sent, calls[0]
 
         with tempfile.TemporaryDirectory() as root, \
+                tempfile.TemporaryDirectory() as fleet, \
                 mock.patch.object(tempfile, "tempdir", root):
+            events = Path(fleet) / "events"
+            real = str(Path(fleet) / ("gh.exe" if os.name == "nt" else "gh"))
+            Path(real).touch(mode=0o755)
+            counted = mock.patch.dict(os.environ, {
+                "PATH": fleet, "FLEET_GH_ACCOUNTING": "1", "FLEET_GH_REAL": real,
+                "FLEET_GH_LAUNCHER": str(Path(fleet) / "launcher"),
+                "FLEET_GH_EVENT_ROOT": str(events)})
+            counted.start()
+            self.addCleanup(counted.stop)
             paths = types.SimpleNamespace(kill_switch=Path(root) / "absent")
             for stack, requests, end in ((False, ["pr"], "merged"),
                                          (True, ["pr", "api"], "failed")):
+                # The first run also imports and compiles what later ones reuse.
+                merge(stack, None)
+                rmtree(events)
                 outcome, sent, total = merge(stack, None)
                 self.assertEqual((outcome, [verb for verb, _ in sent]), (end, requests))
+                self.assertEqual(len(list(events.rglob("*.json"))), len(requests))
                 stale = 0
                 for slow_call in range(1, total + 1):
                     outcome, sent, _ = merge(stack, slow_call)
