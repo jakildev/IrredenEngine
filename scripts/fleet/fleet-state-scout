@@ -4444,7 +4444,8 @@ def _automerge_takes(lane, pr, labels):
     if fleet_merge_class.author_block_reason(pr.get("author"), pr.get("isCrossRepository"),
                                              frozenset(lane["authors"])):
         return False
-    return fleet_merge_class.label_block_reason(labels, lane["smoke_waits"]) is None
+    return fleet_merge_class.label_block_reason(labels, lane["smoke_waits"],
+                                                pr.get("headRefOid")) is None
 
 
 def pending_reverts():

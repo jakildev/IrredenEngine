@@ -22,6 +22,7 @@ if not SUBJECT.is_file():
     sys.exit(3)
 sys.path[:0] = [str(ROOT), str(TESTS)]
 import fleet_github  # noqa: E402
+import fleet_merge_class  # noqa: E402
 import fleet_merge_hold as hold  # noqa: E402
 import lib_merge_hold_gh as gh  # noqa: E402
 
@@ -69,6 +70,12 @@ class HoldCase(unittest.TestCase):
     def held(self):
         """The hold labels on the pull request."""
         return [name for name in self.row()["labels"] if hold.is_hold(name)]
+
+    def refused(self, head=None):
+        """Why the merge lane's label predicate refuses `head`, by default the
+        current one."""
+        row = self.row()
+        return fleet_merge_class.label_block_reason(row["labels"], head=head or row["head"])
 
     @staticmethod
     def delete_calls(label):
@@ -233,8 +240,12 @@ class Release(HoldCase):
                 label, = self.held()
                 before = len(gh.writes())
                 self.run_ok("release", "10")
-                self.assertEqual(gh.writes()[before:], [*self.delete_calls(label), COMMENT])
-                self.assertEqual(self.row()["labels"], ["fleet:approved"])
+                made, left = gh.writes()[before:], self.held()
+                if kind == "reading":
+                    self.assertEqual(made.pop(0), f"api -X POST repos/{REPO}/issues/10/labels "
+                                     f"-f labels[]={left.pop()}")
+                self.assertEqual(made, [*self.delete_calls(label), COMMENT])
+                self.assertEqual((left, self.refused()), ([], None))
 
     def test_an_owner_step_is_released_only_as_done(self):
         self.set_hold("owner")
@@ -454,38 +465,124 @@ class Reading(HoldCase):
                 self.run_refused("reading", "10", "--evidence", evidence, "--head", head,
                                  says=says)
 
-    def test_a_push_during_the_release_keeps_the_hold(self):
-        """A push before each GitHub call of a release, by the command and by
-        reconcile. From the removal on it is a push to a PR that is not held."""
-        label, = self.held()
-        for release in (lambda: gh.tool(hold, "release", "10")[0],
-                        lambda: hold.lift(REPO, 10, label)):
-            at, kept = 0, []
-            while True:
-                self.edit(lambda state: (state["items"].pop(PR), state.update(next=100)))
-                self.edit(lambda state: state["items"].update(
-                    {PR: gh.item(labels=["fleet:approved"], head=OLD)}))
-                self.set_hold("reading")
-                evidence = self.edit(lambda state: gh.comment(state, PR, "Frame time: 4 ms."))
-                self.run_ok("reading", "10", "--evidence", str(evidence), "--head", OLD)
-                calls = []
+    def push(self, head):
+        self.edit(lambda state: state["items"][PR].update(head=head))
 
-                def run(args, *rest, calls=calls, at=at, **kwargs):
-                    calls.append(args)
-                    if len(calls) == at + 1:
-                        self.edit(lambda state: state["items"][PR].update(head=NEW))
-                    return gh.run(args, *rest, **kwargs)
-                with mock.patch.object(fleet_github, "run", run):
-                    try:
-                        release()
-                    except hold.Refused:
-                        pass
-                if len(calls) <= at:
-                    break
-                kept.append(bool(self.held()))
-                at += 1
-            removal = next(i for i, call in enumerate(calls) if "DELETE" in call)
-            self.assertEqual(kept, [i < removal for i in range(len(calls))])
+    def post_reading(self, head):
+        self.run_ok("reading", "10", "--evidence", self.evidence, "--head", head)
+
+    def interleave(self, release, meanwhile, broken=False):
+        """Run `release` once per GitHub call it makes, with `meanwhile` run
+        whole before that call; yields after each. `broken` fails every later
+        call of the release."""
+        at = 0
+        while True:
+            self.setUp()
+            self.post_reading(OLD)
+            calls = []
+
+            def run(args, *rest, calls=calls, at=at, **kwargs):
+                calls.append(args)
+                if len(calls) == at + 1:
+                    with mock.patch.object(fleet_github, "run", gh.run):
+                        meanwhile()
+                elif len(calls) > at and broken:
+                    return subprocess.CompletedProcess(args, 1, "", "gh: (HTTP 502)")
+                return gh.run(args, *rest, **kwargs)
+            label, = self.held()
+            with mock.patch.object(fleet_github, "run", run):
+                try:
+                    release(label)
+                except (hold.Refused, hold.Unreadable):
+                    pass
+            if len(calls) <= at:
+                self.assertGreater(at, 6)
+                return
+            yield calls[at]
+            at += 1
+
+    RELEASES = {"command": lambda _label: gh.tool(hold, "release", "10"),
+                "reconcile": lambda label: hold.lift(REPO, 10, label)}
+
+    def test_a_push_at_any_point_of_a_release_leaves_the_new_head_held(self):
+        for name, release in self.RELEASES.items():
+            for before in self.interleave(release, lambda: self.push(NEW)):
+                with self.subTest(release=name, before=before):
+                    self.assertIn("blocked by label", self.refused() or "")
+                    self.run_refused("release", "10", says="older head")
+                    self.post_reading(NEW)
+                    self.run_ok("release", "10")
+                    self.assertIsNone(self.refused())
+                    self.assertIn("blocked by label", self.refused(OLD))
+                    self.assertEqual(len(self.held()), 1)
+
+    def test_two_releases_at_once_never_let_an_unread_head_pass(self):
+        """The second release is for a newer head, or for the old one again
+        after the branch was put back."""
+        def newer():
+            self.push(NEW)
+            self.post_reading(NEW)
+            gh.tool(hold, "release", "10")
+
+        def back():
+            newer()
+            self.push(OLD)
+            gh.tool(hold, "release", "10")
+        for meanwhile in (newer, back):
+            for broken in (False, True):
+                for before in self.interleave(self.RELEASES["command"], meanwhile, broken):
+                    with self.subTest(meanwhile=meanwhile.__name__, broken=broken, before=before):
+                        self.assertTrue(self.held())
+                        self.assertIn("blocked by label", self.refused("c" * 40))
+                        if self.refused():
+                            self.run_ok("release", "10")
+                        self.assertIsNone(self.refused())
+
+    def test_a_label_that_does_not_go_on_leaves_the_hold(self):
+        for how in ("fail", "lost"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.post_reading(OLD)
+                label, = self.held()
+                self.edit(lambda state, how=how: state.update({how: ["api -X POST"]}))
+                self.assertEqual(gh.tool(hold, "release", "10")[0], 1)
+                self.assertIn(label, self.held())
+                self.assertIn(f"blocked by label {label}", self.refused())
+                self.edit(lambda state, how=how: state.update({how: []}))
+                self.run_ok("release", "10")
+                self.assertIsNone(self.refused())
+                self.assertEqual(len(self.held()), 1)
+
+    def test_a_released_reading_makes_way_for_another_hold(self):
+        self.post_reading(OLD)
+        self.run_ok("release", "10")
+        passed, = self.held()
+        self.run_refused("release", "10", says="is not held")
+        self.set_hold("reading")
+        newer = next(name for name in self.held() if name != passed)
+        self.assertIn(f"blocked by label {newer}", self.refused())
+        self.push(NEW)
+        self.run_refused("reading", "10", "--evidence", self.evidence, "--head", NEW,
+                         says="name one with --hold")
+        for label in (passed, newer):
+            self.run_ok("reading", "10", "--evidence", self.evidence, "--head", NEW,
+                        "--hold", str(hold.record_id(label)))
+        self.run_ok("release", "10")
+        self.assertIsNone(self.refused())
+        self.run_refused("release", "10", "--withdraw", says="name one with --hold")
+        for label in self.held():
+            self.run_ok("release", "10", "--withdraw", "--hold", label)
+        self.assertEqual(self.held(), [])
+
+    def test_a_label_bound_to_a_head_needs_the_record_of_a_reading(self):
+        self.run_ok("release", "10", "--withdraw")
+        self.set_hold("owner")
+        owner, = self.held()
+        forged = f"{owner}.{OLD[:12]}.123456"
+        self.put_on(forged)
+        self.assertIn(f"blocked by label {owner}", self.refused())
+        self.assertIn(f"{forged} has no record", self.run_ok("show", "10"))
+        self.run_refused("release", "10", says="stays held")
 
     def test_a_push_after_the_reading_makes_it_stale(self):
         self.run_ok("reading", "10", "--evidence",

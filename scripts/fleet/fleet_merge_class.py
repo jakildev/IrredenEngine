@@ -54,8 +54,13 @@ REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 MASTER_RED_LABEL = "fleet:master-red"
 # The merge-only hold (fleet_merge_hold.py): this name when a person applies it,
 # and `<this>-<record id>` for each hold the tool sets. Only the lane refuses
-# them; no other skip set does, so review, amend and rebase work go on.
+# them; no other skip set does, so review, amend and rebase work go on. A hold
+# whose reading is posted carries `<this>-<record id>.<head>.<nonce>` instead,
+# which refuses every head but the one it names.
 MERGE_HOLD_LABEL = "fleet:merge-hold"
+MERGE_HOLD_HEAD_CHARS = 12
+_HEAD_BOUND_HOLD_RE = re.compile(
+    rf"{MERGE_HOLD_LABEL}-\d+\.([0-9a-f]{{{MERGE_HOLD_HEAD_CHARS}}})\.[0-9a-f]+")
 SMOKE_DEBT_POLICIES = ("merge", "wait")
 MASTER_RED_POLICIES = ("through", "hold")
 # The one workflow whose failures are itemized by suite and can be read again
@@ -529,15 +534,23 @@ def covers(label):
     return label in BLOCKING_EXACT or label.startswith(BLOCKING_PREFIXES)
 
 
-def label_block_reason(labels, smoke_waits=False):
-    """None when the label set admits a grant, else the first refusing reason.
+def hold_admits(label, head):
+    """True when `label` is a merge hold whose reading was taken on `head`."""
+    bound = _HEAD_BOUND_HOLD_RE.fullmatch(label)
+    return bool(bound) and str(head or "").startswith(bound[1])
+
+
+def label_block_reason(labels, smoke_waits=False, head=None):
+    """None when the label set admits a grant of `head`, else the first refusing
+    reason. `head` is the commit the merge would pin; without it a merge hold
+    bound to a head refuses like any other.
     A `fleet:needs-<host>-smoke` label is debt that rides onto the merged PR
     unless `smoke_waits`, the lane's opt-in to leave such a PR alone."""
     names = [str(x) for x in labels]
     if REQUIRED_LABEL not in names:
         return f"missing {REQUIRED_LABEL}"
     for name in sorted(names):
-        if name == REQUIRED_LABEL:
+        if name == REQUIRED_LABEL or hold_admits(name, head):
             continue
         if name in BLOCKING_EXACT:
             return f"blocked by label {name}"

@@ -31,8 +31,8 @@
 #     reservation, but leaves the fresh claim alone
 #   - contradictory design labels collapse to the most-recently-applied
 #   - a `mac` reconcile only ever removes fleet:claim-mac-* labels
-#   - R17 lifts a merge hold whose condition is met, puts back one that is off
-#     without a release, and leaves or flags the rest
+#   - R17 lifts a merge hold whose condition is met, a reading for its own head
+#     only, and leaves or flags the rest
 
 set -euo pipefail
 
@@ -502,7 +502,11 @@ print(" ".join("%s:%s" % (f["target"], names[(f["apply"] or {}).get("type")])
                for f in sorted(found, key=lambda f: f["target"])))
 PY
 }
-hold_writes() { sed -n 's/^WRITE //p' "$HOLD_GH_LOG" | tr '\n' ' '; }
+# hold_writes: every mutation in order, the random end of a label name as N.
+hold_writes() {
+    sed -n -e 's/\(merge-hold-[0-9]*\.[0-9a-f]\{12\}\)\.[0-9a-f]\{6\}/\1.N/g' \
+        -e 's/^WRITE //p' "$HOLD_GH_LOG" | tr '\n' ' '
+}
 assert_same() {
     if [[ "$1" == "$2" ]]; then ok "$3"; else bad "$3 (got: $1; want: $2)"; fi
 }
@@ -525,6 +529,11 @@ lift_calls() {
     printf 'api -X DELETE repos/jakildev/IrredenEngine/labels/%s ' "$label"
     comment_call "$1"
 }
+# bind_call <PR>: the label that lets only the head of the PR's reading merge.
+bind_call() {
+    printf 'api -X POST repos/jakildev/IrredenEngine/issues/%s/labels -f labels[]=%s.%s.N ' \
+        "$1" "$(hold_label "$1" 1 | sed 's/%3A/:/')" aaaaaaaaaaaa
+}
 
 hold_fixture
 HOLD_OUT=$(hold_reconcile)
@@ -539,8 +548,8 @@ for n in 709 710; do
 done
 
 hold_reconcile --apply >/dev/null
-assert_same "$(hold_writes)" "$(lift_calls 701; lift_calls 705; lift_calls 707; lift_calls 715; lift_calls 719 2)" \
-    "R17 --apply lifts exactly the met holds, and of two on one PR only the met one"
+assert_same "$(hold_writes)" "$(lift_calls 701; lift_calls 705; lift_calls 707; bind_call 715; lift_calls 715; lift_calls 719 2)" \
+    "R17 --apply lifts exactly the met holds, of two on one PR only the met one, and a reading for its head"
 
 # The five are released, and a dependency that merges or closes later is met on
 # the next pass. The PR list is read again from the changed labels.
@@ -565,6 +574,16 @@ assert_same "$(hold_writes)" "$(lift_calls 700; lift_calls 704; lift_calls 719)"
 : > "$HOLD_GH_LOG"
 hold_reconcile --apply >/dev/null
 assert_same "$(hold_writes)" "" "a repeat R17 pass over released holds writes nothing"
+# The PR whose reading was read gets a new head, with no reading of its own.
+python3 - <<'PY'
+import json, os
+path = os.environ["HOLD_GH_STATE"]
+state = json.load(open(path))
+state["items"]["jakildev/IrredenEngine#715"]["head"] = "b" * 40
+json.dump(state, open(path, "w"))
+PY
+hold_reconcile --apply >/dev/null
+assert_same "$(hold_writes)" "" "R17 leaves a released reading's hold on the next head until that head is read"
 python3 - "$FLEET_STATE_DIR/drift-persistence.json" <<'PY' && ok "a hold nothing can lift accrues to the drift tracker; a waiting one does not" || bad "R17 drift accrual wrong"
 import json, sys
 keys = {int(k.rsplit(":", 1)[1]) for k in json.load(open(sys.argv[1])) if k.startswith("R17:")}

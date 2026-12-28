@@ -447,6 +447,13 @@ class AutoMergeLaneWake(unittest.TestCase):
         self.assertEqual(_signals(free), {("engine", 1): "auto-merge"})
         self.assertNotEqual(_hash(held), _hash(free))
 
+    def test_a_merge_hold_bound_to_a_head_withdraws_the_row_of_any_other(self):
+        pr = _ready(1, labels=["fleet:approved", f"fleet:merge-hold-7.{'a' * 12}.0c1d2e"])
+        for head, rows in (("a" * 40, {("engine", 1): "auto-merge"}), ("b" * 40, {})):
+            with self.subTest(head=head):
+                self.assertEqual(_signals(_lane_state([{**pr, "headRefOid": head}])), rows)
+        self.assertEqual(_signals(_lane_state([pr])), {})
+
     def test_a_merge_hold_leaves_conflict_and_rebase_work_alone(self):
         for over in ({"mergeable": "CONFLICTING"},
                      {"mergeable": "CONFLICTING", "labels": []},

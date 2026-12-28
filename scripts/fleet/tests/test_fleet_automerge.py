@@ -3514,6 +3514,53 @@ class MergeHold(AutomergeCase):
         self.assert_refused(f"blocked by label {held[0]}")
         self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
 
+    def test_a_push_right_before_a_read_hold_comes_off_needs_a_reading_of_its_own(self):
+        """The reading is of HEAD_A, and HEAD_B is the head from right before
+        the first removal of a label on."""
+        import lib_merge_hold_gh as gh
+        status, err, _ = self.hold_tool("set", "10", "--reason", "it goes second",
+                                        *self.CONDITIONS["reading"])
+        self.assertEqual(status, 0, err)
+        run, pushed = gh.run, []
+
+        def push_then_run(args, *rest, **kwargs):
+            if "DELETE" in args and not pushed:
+                pushed.append(args)
+                state = gh.load()
+                state["items"][f"{SLUG}#10"]["head"] = HEAD_B
+                gh.save(state)
+            return run(args, *rest, **kwargs)
+
+        with mock.patch.object(gh, "run", push_then_run):
+            self.release("reading")
+        self.assertEqual(len(pushed), 1)
+        held = [name for name in self.state()["pulls"]["10"]["labels"]
+                if name.startswith(self.LABEL)]
+        self.set_state({"10": eligible_pr(10, HEAD_B, labels=["fleet:approved", *held])})
+        self.assert_refused(f"blocked by label {self.LABEL}")
+        self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+        status, err, _ = self.hold_tool("reading", "10", "--evidence", "103", "--head", HEAD_B)
+        self.assertEqual(status, 0, err)
+        self.assert_refused(f"blocked by label {self.LABEL}")
+        status, err, _ = self.hold_tool("release", "10")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.lane_pass()[0], 1)
+
+    def test_a_merge_hold_released_for_another_head_refuses_the_request(self):
+        """A push and its reading land between the assessment and the request:
+        the labels then admit HEAD_B, and the request would pin HEAD_A."""
+        refusal = lane.stale_trial_refusal
+
+        def released_for_the_next_head(*args):
+            result = refusal(*args)
+            self.set_label(f"{self.LABEL}-7.{HEAD_B[:12]}.0c1d2e")
+            return result
+
+        with mock.patch.object(lane, "stale_trial_refusal", released_for_the_next_head):
+            self.assert_no_merge_while_held()
+        self.set_label(f"{self.LABEL}-7.{HEAD_A[:12]}.0c1d2e")
+        self.assertEqual(self.lane_pass()[0], 1)
+
     def test_a_merge_hold_added_during_the_trial_refuses_the_merge(self):
         trial_gate = lane.trial_gate
 

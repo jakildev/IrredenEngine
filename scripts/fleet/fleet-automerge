@@ -1003,7 +1003,7 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     if reason:
         return refuse(reason)
     labels = [lab.get("name") for lab in view["labels"] if isinstance(lab, dict)]
-    reason = mc.label_block_reason(labels, enablement.smoke_waits)
+    reason = mc.label_block_reason(labels, enablement.smoke_waits, head)
     if reason:
         return refuse(reason)
     checks_reason = check_block_reason(view["statusCheckRollup"])
@@ -1699,7 +1699,8 @@ def record_refusal(paths, slug, assessment, error):
 def late_refusal(paths, slug, assessment, enablement, now, workflows):
     """Why the assessment no longer admits a merge, or None. The labels are read
     last, trial or no trial, so a hold or a withdrawn approval that arrived since
-    the assessment stops the request."""
+    the assessment stops the request. They are judged for the assessed head, the
+    one the request pins, whatever the head is by now."""
     reason = stale_trial_refusal(paths, slug, assessment, enablement, now, workflows)
     if reason:
         return reason
@@ -1709,7 +1710,7 @@ def late_refusal(paths, slug, assessment, enablement, now, workflows):
     except GhError as exc:
         return f"unreadable: {exc}"
     return mc.label_block_reason([lab.get("name") for lab in view.get("labels") or ()],
-                                 enablement.smoke_waits)
+                                 enablement.smoke_waits, assessment.head)
 
 
 def stale_trial_refusal(paths, slug, assessment, enablement, now, workflows):

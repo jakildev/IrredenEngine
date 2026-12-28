@@ -775,9 +775,12 @@ records = {
     605: {"kind": "close", "repo": "o/other", "number": 611},
     606: "unreadable",
     607: "no hold",
+    608: {"kind": "reading", "what": "read on this head"},
+    609: {"kind": "reading", "what": "read on another head"},
 }
+bound = {608: "." + "aaaaaaaaa101" + ".0c1d2e", 609: "." + "b" * 12 + ".0c1d2e"}
 for number, record in records.items():
-    label = f"fleet:merge-hold-{number}"
+    label = f"fleet:merge-hold-{number}{bound.get(number, '')}"
     labels = ["fleet:approved"] + [label] * (record != "no hold")
     prs.append({"number": number, "title": f"fleet: held {number}", "url": "u",
                 "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
@@ -809,16 +812,19 @@ for classes in "" all; do
     out=$(GH_STUB_ENGINE_PRS="$TMP/hold-prs.json" GH_STUB_ENGINE_ISSUES="$TMP/hold-issues.json" run_decisions --repo=engine > /dev/null; cat "$TMP/out.txt")
     decisions=$(hold_section "$out" "## Decisions")
     assert_contains "$decisions" "engine PR #601  fleet: held 601  [merge hold waits for the owner: apply human:baseline-raise; reason: the baseline moves first; 3d old; when done: fleet-merge-hold release 601 --repo engine --owner-done --hold 601]" "lane '$classes': an owner-step hold is a decision with its step, reason and age"
-    for number in 602 603 604 605 606; do
+    for number in 602 603 604 605 606 608 609; do
         assert_absent "$decisions" "#$number" "lane '$classes': hold $number asks the owner for nothing"
     done
     queues=$(printf '%s\n' "$out" | awk '/^## /{p = index($0, "## Merge queue") == 1} p')
     assert_contains "$queues" "engine PR #607" "lane '$classes': the PR with no hold is in a merge queue"
-    for number in 601 602 603 604 605 606; do
+    assert_contains "$queues" "engine PR #608" "lane '$classes': a PR whose reading is for its current head is in a merge queue"
+    for number in 601 602 603 604 605 606 609; do
         assert_absent "$queues" "#$number" "lane '$classes': held PR $number is in no merge queue"
     done
     assert_eq "$(grep -c "merge holds (" "$TMP/out.txt")" "1" "lane '$classes': the other holds are on one status line"
-    assert_contains "$(hold_section "$out" "## Status")" "merge holds (5): engine PR #602 waits for #610 to merge; engine PR #603 waits for a posted reading: a frame time; engine PR #604 names no valid condition (bare); engine PR #605 waits for o/other#611 to close; engine PR #606 is unreadable (" "lane '$classes': the status line names each PR and what it waits for"
+    assert_contains "$(hold_section "$out" "## Status")" "merge holds (6): engine PR #602 waits for #610 to merge; engine PR #603 waits for a posted reading: a frame time; engine PR #604 names no valid condition (bare); engine PR #605 waits for o/other#611 to close; engine PR #606 is unreadable (" "lane '$classes': the status line names each PR and what it waits for"
+    assert_contains "$(hold_section "$out" "## Status")" "engine PR #609 waits for a posted reading: read on another head" "lane '$classes': a reading of an older head is waited for again"
+    assert_absent "$(hold_section "$out" "## Status")" "PR #608" "lane '$classes': a hold that lets the current head merge is not listed"
 done
 rm -f "$HOLD_CONF"
 
