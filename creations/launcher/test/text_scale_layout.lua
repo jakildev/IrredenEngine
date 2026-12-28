@@ -239,6 +239,29 @@ local function checkSettings(d, what)
     above(s.close.y + s.close.h, s.roots.more.y, what .. " worktree heading")
     above(s.roots.more.y + s.roots.more.h, s.roots.top, what .. " worktree rows")
     holds(s.roots.buttonW, "DROP", 0, what)
+
+    expect(L.checkoutRows(0).roots, s.roots, what .. " no checkout leaves the worktrees where they are")
+    for count = 1, 5 do
+        local c = L.checkoutRows(count)
+        local label = string.format("%s %d checkout(s)", what, count)
+        expect(c.rows, math.min(count, 3), label .. " at most three rows")
+        above(s.close.y + s.close.h, c.title.y, label .. " heading")
+        above(c.title.y + L.bodyH, c.top, label .. " first row")
+        above(math.min(L.width("Switch"), d.w - 20), c.switch.w, label .. " 'Switch'")
+        above(L.bodyH, c.dropdown.dy, label .. " caption over its controls")
+        above(c.switch.dy + c.switch.h, c.step, label .. " row")
+        local last = c.top + (c.rows - 1) * c.step
+        local leaf = { x = d.x, y = d.y, w = d.w, h = math.huge }
+        inside({ x = c.x, y = last + c.dropdown.dy, w = c.dropdown.w, h = c.dropdown.h }, leaf,
+            label .. " dropdown")
+        inside({ x = c.x + c.switch.dx, y = last + c.switch.dy, w = c.switch.w, h = c.switch.h }, leaf,
+            label .. " button")
+        assert(c.switch.dx > c.dropdown.w or c.switch.dy >= c.dropdown.dy + c.dropdown.h,
+            label .. " dropdown and button apart")
+        above(last + c.step, c.roots.more.y, label .. " worktree heading")
+        above(c.roots.more.y + c.roots.more.h, c.roots.top, label .. " worktree rows")
+        expect(c.roots.top - c.roots.title.y, s.roots.top - s.roots.title.y, label .. " worktree block moves whole")
+    end
 end
 
 local function checkAssets(a, what)

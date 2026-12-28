@@ -21,6 +21,14 @@
 # executable open while it is replaced, and the script then execs itself, so
 # the supervisor and the copy it opens come from one source.
 #
+# A nested checkout is a creations/<name> directory with a repository of its
+# own. A Dock launch fast-forwards each one on the branch it is on, under the
+# rules of the source refresh, and build-launcher/checkouts tells the launcher
+# what it found. Exit code 87 with build-launcher/checkout-request means: put
+# that nested checkout on that branch, run again. This script is the only
+# thing that runs git; the launcher only names a checkout and a branch, and
+# both must be ones this script lists itself.
+#
 # A Dock launch opens the installed copy first and then refreshes the source,
 # builds and stages an update in a background worker. The launcher reads the
 # worker's progress from build-launcher/launch-status. A launcher that closes
@@ -71,6 +79,8 @@ IR_BUILD="$SCRIPT_DIR/ir-build"
 # ir-run's 75 and 76, and the signal range from 128 up; IRLauncher's
 # main_lua.cpp returns the same value.
 UPDATE_REQUESTED_EXIT=86
+# The launcher's "switch a nested checkout" exit code, with the same care.
+CHECKOUT_SWITCH_EXIT=87
 
 # Root-relative names: the script runs with cwd = $ROOT, and the launcher
 # opens the update log through its root-relative editor tool.
@@ -84,6 +94,13 @@ STATUS="$TREE/launch-status"
 STAGED="$TREE/staged"
 WORKER_STOP="$TREE/worker.stop"
 WORKER_MERGING="$TREE/worker.merging"
+CHECKOUTS="$TREE/checkouts"
+REQUEST="$TREE/checkout-request"
+REQUEST_MAX=1024
+SWITCH_NOTICE_FILE="$TREE/checkout-notice"
+# The branches a checkout offers in the launcher; every branch stays valid in
+# a request.
+CHECKOUT_OPTIONS_MAX=24
 APP="$HOME/Applications/Irreden.app"
 APP_ID="dev.jakil.irreden.launcher"
 APP_MARKER="Contents/Resources/irreden-launcher-owner"
@@ -339,10 +356,10 @@ quiet_git() {
     git -c gc.auto=0 -c maintenance.auto=false "$@"
 }
 
-# fast_forward <ref> — a signal during the checkout would leave the user's
-# tree half updated, so stop_jobs waits while $WORKER_MERGING exists. Each
-# side writes its own file before it reads the other's, so either this sees
-# the stop or stop_jobs sees the merge.
+# fast_forward <ref> [<dir>] — a signal during the checkout would leave the
+# user's tree half updated, so stop_jobs waits while $WORKER_MERGING exists.
+# Each side writes its own file before it reads the other's, so either this
+# sees the stop or stop_jobs sees the merge.
 fast_forward() {
     local rc=0
     : > "$WORKER_MERGING"
@@ -350,9 +367,18 @@ fast_forward() {
         rm -f "$WORKER_MERGING"
         return 1
     fi
-    quiet_git merge --ff-only "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
+    quiet_git -C "${2:-.}" merge --ff-only "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
     rm -f "$WORKER_MERGING"
     return "$rc"
+}
+
+# fetch_origin [<dir>] — never prompts and never waits on a dead remote.
+fetch_origin() {
+    env GIT_TERMINAL_PROMPT=0 \
+        GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
+        git -C "${1:-.}" -c credential.interactive=never -c http.lowSpeedLimit=1 \
+            -c http.lowSpeedTime=15 -c gc.auto=0 -c maintenance.auto=false \
+            fetch origin >> "$LAUNCH_LOG" 2>&1
 }
 
 # refresh_source — sets REFRESH (unchanged, advanced, skipped) and
@@ -371,11 +397,7 @@ refresh_source() {
         return 0
     fi
     before="$(source_revision)"
-    if ! env GIT_TERMINAL_PROMPT=0 \
-            GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
-            git -c credential.interactive=never -c http.lowSpeedLimit=1 \
-                -c http.lowSpeedTime=15 -c gc.auto=0 -c maintenance.auto=false \
-                fetch origin >> "$LAUNCH_LOG" 2>&1; then
+    if ! fetch_origin; then
         skip_refresh "fetch failed; continuing offline"
         return 0
     fi
@@ -395,6 +417,255 @@ refresh_source() {
         fi
         REFRESH="advanced"
     fi
+}
+
+# --- Nested checkouts -----------------------------------------------------------
+
+# nested_checkouts — one name per line: every creations/<name> that is a real
+# directory holding a repository of its own. A worktree's `.git` is a file,
+# so a worktree is not one. This rule is the only source of a name; nothing
+# the launcher or a setting says adds one.
+nested_checkouts() {
+    local dir name
+    [[ -d creations && ! -L creations ]] || return 0
+    for dir in creations/*/; do
+        dir="${dir%/}"
+        name="${dir#creations/}"
+        [[ -d "$dir" && ! -L "$dir" && -d "$dir/.git" && ! -L "$dir/.git" ]] || continue
+        case "$name" in
+            *$'\n'*|*=*) continue ;;
+        esac
+        printf '%s\n' "$name"
+    done
+    return 0
+}
+
+# tree_is_clean <dir> — no local change and no untracked file. A status that
+# cannot be read is not clean.
+tree_is_clean() {
+    local changes
+    changes="$(git -C "$1" --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null)" || return 1
+    [[ -z "$changes" ]]
+}
+
+branch_in() {
+    git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null || true
+}
+
+revision_in() {
+    git -C "$1" rev-parse HEAD 2>/dev/null || true
+}
+
+# nested_branches <name> — every local branch and every origin branch by its
+# short name, once each: the current branch, then local branches, then
+# origin's, each group newest first. A name git would read as an option is
+# left out.
+nested_branches() {
+    local dir="creations/$1"
+    {
+        branch_in "$dir"
+        git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname)' refs/heads 2>/dev/null \
+            | sed 's|^refs/heads/||'
+        git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname)' \
+            refs/remotes/origin 2>/dev/null | sed 's|^refs/remotes/origin/||' | grep -vx 'HEAD'
+    } | awk 'NF && !/^-/ && !seen[$0]++' || true
+}
+
+skip_nested() {
+    NESTED_RESULT="skipped"
+    NESTED_WHY="$1"
+}
+
+# refresh_nested <name> — follows the branch the checkout is on: fetches, and
+# fast-forwards to origin's branch of the same name when the tree is clean
+# and origin is strictly ahead. Sets NESTED_RESULT (current, advanced,
+# skipped) and NESTED_WHY.
+refresh_nested() {
+    local dir="creations/$1" branch before
+    NESTED_RESULT="current" NESTED_WHY=""
+    if ! tree_is_clean "$dir"; then
+        skip_nested "checkout has local changes"
+        return 0
+    fi
+    if ! git -C "$dir" remote get-url origin >/dev/null 2>&1; then
+        skip_nested "checkout has no origin remote"
+        return 0
+    fi
+    branch="$(branch_in "$dir")"
+    before="$(revision_in "$dir")"
+    if ! fetch_origin "$dir"; then
+        skip_nested "fetch failed; continuing offline"
+        return 0
+    fi
+    if [[ -z "$branch" ]]; then
+        skip_nested "checkout is not on a branch"
+        return 0
+    fi
+    if ! git -C "$dir" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+        skip_nested "branch is not on origin"
+        return 0
+    fi
+    if ! tree_is_clean "$dir" || [[ "$(branch_in "$dir")" != "$branch" ]] || \
+            [[ "$(revision_in "$dir")" != "$before" ]]; then
+        skip_nested "checkout changed during fetch"
+        return 0
+    fi
+    if git -C "$dir" merge-base --is-ancestor "refs/remotes/origin/$branch" HEAD 2>/dev/null; then
+        if [[ "$before" != "$(git -C "$dir" rev-parse "refs/remotes/origin/$branch")" ]]; then
+            NESTED_WHY="branch has commits origin lacks"
+        fi
+        return 0
+    fi
+    if ! git -C "$dir" merge-base --is-ancestor HEAD "refs/remotes/origin/$branch" 2>/dev/null; then
+        skip_nested "local and remote history are not fast-forward compatible"
+        return 0
+    fi
+    if ! fast_forward "refs/remotes/origin/$branch" "$dir"; then
+        skip_nested "fast-forward failed"
+        return 0
+    fi
+    NESTED_RESULT="advanced"
+}
+
+# What the last refresh found, by index; a checkout with no entry is unknown.
+NESTED_NAMES=()
+NESTED_RESULTS=()
+NESTED_WHYS=()
+# Why a checkout this session has not refreshed is unknown; empty while a
+# refresh is on its way.
+UNCHECKED_WHY=""
+# The outcome of the last switch request, shown once by the launcher.
+SWITCH_NOTICE=""
+
+# write_checkouts — the file IR_SUPERVISOR_CHECKOUTS names. One writer at a
+# time: the worker while it runs, else the supervisor.
+write_checkouts() {
+    local name result why i
+    if ! {
+        {
+            [[ -z "$SWITCH_NOTICE" ]] || printf 'notice=%s\n' "$SWITCH_NOTICE"
+            while IFS= read -r name; do
+                result="unknown" why="$UNCHECKED_WHY"
+                for (( i = 0; i < ${#NESTED_NAMES[@]}; i++ )); do
+                    if [[ "${NESTED_NAMES[$i]}" == "$name" ]]; then
+                        result="${NESTED_RESULTS[$i]}" why="${NESTED_WHYS[$i]}"
+                    fi
+                done
+                printf 'checkout=%s\nbranch=%s\nrevision=%s\nstate=%s\nreason=%s\n' "$name" \
+                    "$(branch_in "creations/$name")" "$(revision_in "creations/$name")" \
+                    "$result" "$why"
+                nested_branches "$name" | head -n "$CHECKOUT_OPTIONS_MAX" | sed 's/^/option=/'
+            done < <(nested_checkouts)
+        } > "$CHECKOUTS.tmp" && mv -f "$CHECKOUTS.tmp" "$CHECKOUTS"
+    }; then
+        say "could not write $CHECKOUTS"
+    fi
+    return 0
+}
+
+# refresh_checkouts — the worker's pass over every nested checkout.
+refresh_checkouts() {
+    local name dir before
+    while IFS= read -r name; do
+        [[ ! -e "$WORKER_STOP" ]] || return 0
+        dir="creations/$name"
+        before="$(revision_in "$dir")"
+        refresh_nested "$name"
+        NESTED_NAMES+=("$name")
+        NESTED_RESULTS+=("$NESTED_RESULT")
+        NESTED_WHYS+=("$NESTED_WHY")
+        record "nested checkout=$name result=$NESTED_RESULT branch=$(branch_in "$dir")" \
+            "before=${before:-unknown} after=$(revision_in "$dir") reason=${NESTED_WHY:-none}"
+        write_checkouts
+    done < <(nested_checkouts)
+    return 0
+}
+
+# read_request — sets REQUEST_NAME and REQUEST_BRANCH from $REQUEST, which
+# must be exactly the two lines the launcher writes.
+read_request() {
+    local first="" second="" extra="" size
+    REQUEST_NAME="" REQUEST_BRANCH=""
+    [[ -f "$REQUEST" && ! -L "$REQUEST" ]] || return 1
+    size="$(wc -c < "$REQUEST" | tr -d ' ')"
+    (( size <= REQUEST_MAX )) || return 1
+    {
+        IFS= read -r first || return 1
+        IFS= read -r second || return 1
+        IFS= read -r extra || true
+    } < "$REQUEST"
+    [[ -z "$extra" && "$first" == checkout=?* && "$second" == branch=?* ]] || return 1
+    REQUEST_NAME="${first#checkout=}"
+    REQUEST_BRANCH="${second#branch=}"
+}
+
+# note_switch <text> — the outcome the next launcher shows. It survives the
+# exec in `reopen` as a file.
+note_switch() {
+    SWITCH_NOTICE="$1"
+    record "switch $1"
+    { printf '%s\n' "$1" > "$SWITCH_NOTICE_FILE"; } 2>/dev/null || true
+}
+
+# switch_checkout — applies $REQUEST. The request is untrusted: its text only
+# selects among the names and branches this script lists, and the listed
+# copy is what reaches git and the log. Nothing is forced, discarded or
+# stashed, and a branch is created only to track origin's branch of that
+# name. git ignores INT and TERM for the switch: stopped halfway it would
+# leave the tree between two branches.
+switch_checkout() {
+    local name="" branch="" candidate dir rc=0
+    local -a switch
+    if ! read_request; then
+        rm -f "$REQUEST"
+        note_switch "ignored a branch switch request that could not be read"
+        return 0
+    fi
+    rm -f "$REQUEST"
+    while IFS= read -r candidate; do
+        [[ "$candidate" != "$REQUEST_NAME" ]] || name="$candidate"
+    done < <(nested_checkouts)
+    if [[ -z "$name" ]]; then
+        note_switch "refused a branch switch: the request names no nested checkout"
+        return 0
+    fi
+    dir="creations/$name"
+    while IFS= read -r candidate; do
+        [[ "$candidate" != "$REQUEST_BRANCH" ]] || branch="$candidate"
+    done < <(nested_branches "$name")
+    if [[ -z "$branch" ]]; then
+        note_switch "refused a branch switch: $name has no such branch"
+        return 0
+    fi
+    if [[ "$(branch_in "$dir")" == "$branch" ]]; then
+        note_switch "$name is already on $branch"
+        return 0
+    fi
+    if ! tree_is_clean "$dir"; then
+        note_switch "refused to switch $name to $branch: the checkout has local changes"
+        return 0
+    fi
+    switch=(git -c gc.auto=0 -c maintenance.auto=false -C "$dir" switch --no-guess)
+    if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
+        switch+=("$branch")
+    else
+        switch+=(--create "$branch" --track "refs/remotes/origin/$branch")
+    fi
+    ( trap '' INT TERM; exec "${switch[@]}" ) >> "$LAUNCH_LOG" 2>&1 || rc=$?
+    if (( rc != 0 )); then
+        note_switch "could not switch $name to $branch (git exit $rc); see $LAUNCH_LOG"
+        return 0
+    fi
+    note_switch "switched $name to $branch"
+}
+
+# take_switch_notice — the outcome a switch left for this process.
+take_switch_notice() {
+    SWITCH_NOTICE=""
+    [[ -f "$SWITCH_NOTICE_FILE" ]] || return 0
+    { IFS= read -r SWITCH_NOTICE; } < "$SWITCH_NOTICE_FILE" 2>/dev/null || true
+    rm -f "$SWITCH_NOTICE_FILE"
+    return 0
 }
 
 # update_blocker — why this checkout must not be built for a launch nobody
@@ -799,6 +1070,7 @@ background_update() {
     local blocker
     worker_begin
     worker_refresh
+    refresh_checkouts
     if [[ -n "$SOURCE_REVISION" && "$INSTALLED_REVISION" == "$SOURCE_REVISION" ]]; then
         record "decision update=no $(revisions) reason=the installed copy matches the source"
         if [[ "$REFRESH" == "skipped" ]]; then
@@ -929,6 +1201,15 @@ open_launcher() {
     elif (( behind )); then
         args+=(--update-failed "$LAUNCH_LOG")
     fi
+    UNCHECKED_WHY=""
+    if (( failed )); then
+        UNCHECKED_WHY="not checked: the launcher update failed"
+    elif (( ! DOCK )); then
+        UNCHECKED_WHY="not checked: a terminal launch does not fetch"
+    fi
+    NESTED_NAMES=() NESTED_RESULTS=() NESTED_WHYS=()
+    rm -f "$REQUEST"
+    write_checkouts
     if (( ! failed )); then
         if (( DOCK )); then
             write_status checking
@@ -940,7 +1221,8 @@ open_launcher() {
             record "decision update=no $(revisions) reason=nothing newer to build"
         fi
     fi
-    run=(env IR_SUPERVISOR_STATUS="$STATUS"
+    run=(env IR_SUPERVISOR_STATUS="$STATUS" IR_SUPERVISOR_CHECKOUTS="$CHECKOUTS"
+        IR_SUPERVISOR_REQUEST="$REQUEST"
         "$IR_RUN" --build-dir "$INST/$LIVE" IRLauncher "${args[@]}")
     if (( DOCK )); then
         run=(env IR_BUILD_JOBS="$(window_build_jobs)" "${run[@]}")
@@ -954,14 +1236,30 @@ open_launcher() {
     wait "$CHILD" || LAUNCHER_RC=$?
     CHILD=""
     record "exit code=$LAUNCHER_RC"
+    # One session shows a switch's outcome; the worker has its own copy.
+    SWITCH_NOTICE=""
 }
 
 # end_session — the launcher has closed with LAUNCHER_RC. Sets NEXT: `exit`,
-# `reopen` (a new copy is live) or `retry` (the old copy, after a failed
-# update).
+# `reopen` (a new copy is live, or a nested checkout was switched) or `retry`
+# (the old copy, after a failed update). A switch exit without a request file
+# is an ordinary failed exit, so a launcher that only returns the code cannot
+# reopen without end.
 end_session() {
     local rc=0 waited=0
     NEXT="exit"
+    if (( LAUNCHER_RC == CHECKOUT_SWITCH_EXIT )) && [[ -e "$REQUEST" ]]; then
+        if job_alive "$WORKER"; then
+            stop_jobs
+            record "outcome state=cancelled reason=a branch switch was requested"
+        fi
+        reap_worker
+        read_staged
+        [[ -z "$PENDING" ]] || commit_staged || true
+        switch_checkout
+        NEXT="reopen"
+        return 0
+    fi
     if job_alive "$WORKER"; then
         if (( LAUNCHER_RC == UPDATE_REQUESTED_EXIT || (LAUNCHER_RC != 0 && ! REOPENED) )); then
             attend_worker "$UPDATE_TEXT" || { LAUNCHER_RC=0; return 0; }
@@ -1008,7 +1306,8 @@ reopen() {
     (( ! DOCK )) || flags+=(--app-supervise)
     # Carried across the exec, or a launcher that fails at startup would
     # rebuild and reopen without end.
-    (( LAUNCHER_RC == 0 || LAUNCHER_RC == UPDATE_REQUESTED_EXIT )) || flags+=(--reopened)
+    (( LAUNCHER_RC == 0 || LAUNCHER_RC == UPDATE_REQUESTED_EXIT || \
+        (LAUNCHER_RC == CHECKOUT_SWITCH_EXIT && ${#SWITCH_NOTICE} > 0) )) || flags+=(--reopened)
     release_lock
     exec "$SCRIPT_PATH" ${flags[@]+"${flags[@]}"}
 }
@@ -1019,6 +1318,7 @@ supervise() {
     acquire_lock
     start_log
     recover
+    take_switch_notice
     if [[ -n "$PENDING" ]]; then
         commit_staged || failed=1
     fi

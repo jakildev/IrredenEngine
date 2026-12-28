@@ -580,8 +580,9 @@ session are kept. How a session ends:
 | exits 0 | staged | commit; the next launch is new |
 | exits 0 | running | cancel; compiled objects stay |
 | fails | staged or running | finish, commit, reopen once |
+| exits 87 with a request | any | cancel a running update, commit a staged one, switch the branch, reopen |
 
-The last row is how a broken installed copy is replaced from the Dock. "Once"
+The "fails" row is how a broken installed copy is replaced from the Dock. "Once"
 survives the `exec` as an internal flag. A staged copy whose supervisor was
 interrupted is kept by recovery and committed by the next launch.
 
@@ -604,6 +605,50 @@ argument because an older copy exits on an unknown argument and ignores an
 unknown variable. A copy that is behind also gets `--update-failed` with the
 launch log, the one message an older copy can show; a copy that reads the
 status file shows that instead.
+
+**A nested checkout follows the branch it is on, and the supervisor is the
+only process that runs git in it.** A nested checkout is a `creations/<name>`
+that is a real directory holding a real `.git` directory: a private creation
+with a repository of its own, which the engine checkout ignores. That rule is
+the only source of a name; a worktree (whose `.git` is a file), a symlink and
+a deeper path are not nested checkouts. After the engine's own refresh, the
+Dock worker fetches each one and fast-forwards it to origin's branch of the
+same name. No pin is stored: the branch that is checked out is the branch
+followed. The checkout is left exactly as it was, with the reason reported,
+when it has a modified or untracked file, is on no branch, is on a branch
+origin lacks, has commits origin lacks, has history that is not a
+fast-forward, or cannot be fetched. None of those changes the engine refresh
+or the launch. The engine checkout keeps its own default-branch rule and is
+never switched.
+
+The launcher reads the result from the file `IR_SUPERVISOR_CHECKOUTS` names
+(`build-launcher/checkouts`), in the status file's `key=value` form and
+replaced atomically. A `checkout=<name>` line opens a record, followed by
+`branch`, `revision`, `state` (`unknown`, `current`, `advanced`, `skipped`),
+`reason`, and one `option=<branch>` line per branch it can be switched to:
+the current branch, then local branches, then origin's, each newest first, 24
+at most. A `notice=` line ahead of the first record is the outcome of the
+last switch request and is written for one session. Settings lists each
+record with its state, a dropdown of its options and a Switch button; a
+skip, an advance and a notice are also logged in the window. When a record's
+revision or branch changes after the first read, the launcher scans the
+catalog again, since the checkout now holds other manifests.
+
+**Switching a branch is a request the launcher writes and the supervisor
+checks.** `IRLauncher.requestCheckoutSwitch(name, branch)` writes two lines,
+`checkout=<name>` and `branch=<branch>`, to the file `IR_SUPERVISOR_REQUEST`
+names (`build-launcher/checkout-request`), closes the window, and `main`
+returns `kCheckoutSwitchExit` (87). The supervisor treats the file as
+untrusted text. It must be exactly those two lines and at most 1024 bytes,
+and it only selects: the name must equal one this script discovers and the
+branch one it lists for that checkout, and the script's own copy of each is
+what reaches git and the log. The switch is `git switch --no-guess`, with
+`--create … --track` only for a branch origin has and the checkout lacks.
+Nothing is forced, stashed or discarded, so a checkout with local changes is
+refused. Every refusal becomes the next session's notice. Exit 87 with no
+request file is an ordinary failed exit, so a copy that returns 87 for
+another reason cannot reopen without end. A terminal `ir-launcher` writes the
+checkouts file and honours a switch but fetches nothing.
 
 **The launcher build takes a fixed share.** It asks for 4 CPU slots, at most
 half the budget and at least 1, unless `IR_BUILD_JOBS` or `per_build_max` is
@@ -877,7 +922,8 @@ constructors.
   other run uses `IR_LAUNCHER_ROOT`.
 
 Rejected: a free-form root path or `--root` (D4's reason); trusting a stored
-root as a path; arbitrary nested checkouts such as `creations/game`;
+root as a path; arbitrary nested checkouts as roots (D6 refreshes and switches
+the ones under `creations/`, which the base catalog already lists);
 auto-scanning `~/src`; catalog paths relative to the active root (they would
 break thumbnails, favourites and cross-root identity); rebinding the catalog
 or the widgets on every switch; a root passed with each Lua tool request.
@@ -1009,7 +1055,7 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
 | `IRRender` | `viewportSubjectOversize(id)` | `engine/script` |
 | `IRGui` | `focus(id)` queues keyboard focus for a live value widget at the next widget-input frame | `engine/prefabs/irreden/render` |
 | `IRLayout` | `SizeMode`, `makeRow`, `makeColumn`, `makeLeaf`, `buildSplitters`, `setRoot`, `leafRect`, `revision`, `serialize`, `deserialize` | `engine/prefabs/irreden/render` |
-| `IRLauncher` | `requestUpdate()` (launcher-local, `--supervised` only, D6); `selectRoot(id)` → nil or the refusal, `spawnBaseTool{ tool, path [, editor] }` (D7-v2) | `creations/launcher` |
+| `IRLauncher` | `requestUpdate()` (launcher-local, `--supervised` only, D6); `supervisorCheckouts()` → the checkouts file's text or nil, `requestCheckoutSwitch(name, branch)` → `ok, reason` (only when the supervisor names a request file, D6); `selectRoot(id)` → nil or the refusal, `spawnBaseTool{ tool, path [, editor] }` (D7-v2) | `creations/launcher` |
 
 ## Validators
 
@@ -1170,6 +1216,19 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     Build leave no process and no lock. A signal during the fast-forward
     leaves `git status` clean. `launch.log` and `launch-status` hold the
     fields above for a skipped refresh, an update and a failed update.
+  - **Nested checkouts** (POSIX). A clean nested checkout behind origin is
+    fast-forwarded, on origin's default branch and on another branch, with
+    both revisions in `launch.log` and `state=advanced` in the checkouts
+    file. A modified file, an untracked file, a branch origin lacks, a
+    detached HEAD and diverged history each leave it byte-identical and
+    `skipped` with the reason. A nested fetch that fails leaves the engine
+    refresh and the launcher update as they were. Exit 87 with a valid
+    request switches the branch and reopens once; a branch only origin has
+    becomes a tracking branch. A name that is not discovered, a path, an
+    unlisted branch, an option, a malformed or oversized request and a
+    checkout with local changes change nothing and leave a notice. A
+    terminal launch switches but does not fetch. With no nested checkout the
+    file is empty.
   - **No leftovers.** After the script exits, no pid it logged is alive.
   - **Pass-through.** Any other exit code ends the loop with that code and no
     build. `--update` alone runs one update and exits non-zero on a failed
@@ -1199,7 +1258,14 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   (Run hands off to `IRLuaWidgetsDemo --auto-screenshot 3` and shows its
   verdict), `asset_preview` (selecting a `.vxs` shows a viewport whose
   entity-id readback names the loaded entity), `image_widget` (a known PNG
-  resamples to the expected texel colours at four probe points).
+  resamples to the expected texel colours at four probe points),
+  `checkout_switch` (over a committed checkouts file, Settings lists the
+  nested checkout and its branch; Switch on the branch it is on asks for
+  nothing; choosing another branch asks for that checkout and branch).
+- `fleet-luajit creations/launcher/test/checkouts.lua` — the checkouts file
+  parser (unknown keys, several records, no file), the state text, which
+  option is a switch, and one catalog rescan per moved revision or branch
+  and none on the first read.
 - D7-v2, direct: `IrredenEngineTest --gtest_filter='CatalogScanTest.*:LuaCatalogTest.*'`
   over a temporary base with one live worktree and a symlinked worktree, a
   marker-less one, a symlinked marker, one without `creations/`, and one

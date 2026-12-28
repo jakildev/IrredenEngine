@@ -1,0 +1,8 @@
+checkout=fixture_nested
+branch=main
+revision=3333333333333333333333333333333333333333
+state=skipped
+reason=checkout has local changes
+option=main
+option=feature/demo
+option=release

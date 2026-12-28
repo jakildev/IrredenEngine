@@ -1,0 +1,124 @@
+-- The supervisor's nested checkouts: the `key=value` file `ir-launcher` names
+-- in IR_SUPERVISOR_CHECKOUTS, what changed between two reads of it, and the
+-- text of the Settings rows. A nested checkout is a creations/<name> directory
+-- with a repository of its own. Only the supervisor runs git: this module
+-- reads its report and picks the branch a switch request names.
+
+local M = {}
+
+local POLL_SECONDS = 1
+local PHRASES = {
+    unknown = "Checking",
+    current = "Up to date",
+    advanced = "Updated",
+    skipped = "Not updated",
+}
+local FIELDS = { branch = true, revision = true, state = true, reason = true }
+
+-- A `checkout=` line opens a record; a `notice=` line ahead of the first one
+-- is the outcome of the last switch request. Unknown keys are ignored, so a
+-- newer supervisor can add one.
+function M.parse(text)
+    local parsed = { notice = "", records = {} }
+    local record
+    for line in (text or ""):gmatch("[^\r\n]+") do
+        local key, value = line:match("^([%w_]+)=(.*)$")
+        if key == "checkout" then
+            record = { id = value, branch = "", revision = "", state = "unknown", reason = "", options = {} }
+            parsed.records[#parsed.records + 1] = record
+        elseif key == "option" and record then
+            record.options[#record.options + 1] = value
+        elseif key == "notice" and not record then
+            parsed.notice = value
+        elseif record and FIELDS[key] then
+            record[key] = value
+        end
+    end
+    return parsed
+end
+
+-- What the last refresh did with @p record, as one line.
+function M.describe(record)
+    local phrase = PHRASES[record.state] or PHRASES.unknown
+    if record.state == "advanced" then
+        return phrase .. " to " .. record.revision:sub(1, 7)
+    end
+    if record.reason == "" then
+        return phrase
+    end
+    if record.state == "skipped" then
+        return phrase .. ": " .. record.reason
+    end
+    if record.state == "current" then
+        return phrase .. ", " .. record.reason
+    end
+    return record.reason:sub(1, 1):upper() .. record.reason:sub(2)
+end
+
+-- The index among @p record's options of the branch it is on, or 0 when it is
+-- on none of them (a detached HEAD).
+function M.currentOption(record)
+    for index, option in ipairs(record.options) do
+        if option == record.branch then
+            return index
+        end
+    end
+    return 0
+end
+
+-- Whether option @p index names a branch @p record is not already on.
+function M.canSwitch(record, index)
+    local option = record.options[index]
+    return option ~= nil and option ~= record.branch
+end
+
+function M.new()
+    return { text = nil, polledAt = nil, records = {}, byId = {}, notice = "" }
+end
+
+-- Reads the file through @p read at most once a second, or on every call with
+-- @p every. Returns nil when its text is unchanged, else what the change
+-- calls for: `rescan` when a checkout's files moved (a revision or branch
+-- changed, or a checkout came or went) since the read before, and `lines`
+-- for the log. The first read never asks for a rescan: the catalog is read
+-- after it.
+function M.poll(self, now, every, read)
+    if not every and self.polledAt and now - self.polledAt < POLL_SECONDS then
+        return nil
+    end
+    self.polledAt = now
+    local text = read()
+    if not text or text == self.text then
+        return nil
+    end
+    local first = self.text == nil
+    self.text = text
+    local parsed = M.parse(text)
+    local change = { rescan = false, lines = {} }
+    if parsed.notice ~= "" and parsed.notice ~= self.notice then
+        change.lines[#change.lines + 1] = "CHECKOUT " .. parsed.notice
+    end
+    self.notice = parsed.notice
+    local byId = {}
+    for _, record in ipairs(parsed.records) do
+        byId[record.id] = record
+        local old = self.byId[record.id]
+        local moved = not old or old.revision ~= record.revision or old.branch ~= record.branch
+        if moved and not first then
+            change.rescan = true
+        end
+        local told = record.state == "skipped" or record.state == "advanced"
+        if told and (moved or old.state ~= record.state or old.reason ~= record.reason) then
+            change.lines[#change.lines + 1] = "CHECKOUT " .. record.id .. ": " .. M.describe(record)
+        end
+    end
+    for id in pairs(self.byId) do
+        if not byId[id] then
+            change.rescan = true
+        end
+    end
+    self.records, self.byId = parsed.records, byId
+    return change
+end
+
+return M

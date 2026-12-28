@@ -13,6 +13,7 @@ fleet-luajit creations/launcher/test/catalog_scroll.lua
 fleet-luajit creations/launcher/test/text_scale_layout.lua
 fleet-luajit creations/launcher/test/launch_descriptor.lua
 fleet-luajit creations/launcher/test/update_status.lua
+fleet-luajit creations/launcher/test/checkouts.lua
 fleet-luajit creations/launcher/test/source_rows.lua
 fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
@@ -24,8 +25,8 @@ bash scripts/fleet/tests/run_all.sh --only ir_launcher
 ```
 
 Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
-`settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`, and
-`dockspace_roundtrip` (`session_shots.hpp`) take the fixture
+`settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`,
+`checkout_switch`, and `dockspace_roundtrip` (`session_shots.hpp`) take the fixture
 `--catalog-root`; `multi_root` takes none and generates its own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
 on PATH first, or an `ir-run` that knows `--result-file`. `layout_close` then
 `layout_reopen` prove the panel sizes survive a close: run them back to back,
@@ -50,6 +51,8 @@ which otherwise follows the display; a layout change passes every session at bot
   destroy-and-empty helper for a zone's widget ids.
 - `scripts/update_status.lua` — turns the status file `IR_SUPERVISOR_STATUS`
   names, or `--update-failed` without one, into the header row.
+- `scripts/checkouts.lua` — the nested checkouts `IR_SUPERVISOR_CHECKOUTS`
+  reports: the Settings rows, the log lines, and when to rescan.
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;
@@ -75,7 +78,9 @@ which otherwise follows the display; a layout change passes every session at bot
 - **A close stores the panel layout and nothing else** (`IRLauncher.onClose`).
   Saving on each drag would turn Revert into a no-op; calling `settings.save`
   at close would commit edits the Settings panel has not saved.
-- **The update exit code is 86** in both `main_lua.cpp` and `ir-launcher`.
+- **The update exit code is 86 and the branch-switch exit code is 87**, each in
+  both `main_lua.cpp` and `ir-launcher`. The launcher never runs git: it writes
+  the request file and the supervisor checks it against its own lists.
 - **Every creation action re-selects its root first** (`app.confirmRoot`):
   process work follows the active root, while every catalog path stays
   base-relative. A new action that skips it runs in whatever root is active.

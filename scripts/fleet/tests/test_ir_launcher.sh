@@ -21,7 +21,9 @@
 # next code from the fixture's codes file. "hold[N]" waits for a release file
 # and exits N; "settle[N]" waits until the background update has settled, writes a setting
 # and exits N; "build" starts a Build in its own process group, as the real
-# launcher does, and holds.
+# launcher does, and holds; "switch[N]" writes the fixture's request file where
+# the supervisor reads a branch switch and exits N. A prefix composes with the
+# ones after it in that order: settle, build, hold, switch.
 # The shipped script reads none of the stubs' configuration.
 
 set -uo pipefail
@@ -157,12 +159,14 @@ while [[ $# -gt 0 ]]; do
 done
 mkdir -p save_files
 [[ -f save_files/launcher.irkv ]] || echo "written-by-$ver" > save_files/launcher.irkv
+echo "$(date +%s) $$ env n=$n checkouts=${IR_SUPERVISOR_CHECKOUTS:-none} request=${IR_SUPERVISOR_REQUEST:-none}" >> "$F/events.log"
 if [[ "$code" == settle* ]]; then
     i=0
     while grep -qE '^state=(checking|updating)$' ../../launch-status && (( i < 1200 )); do
         sleep 0.05; i=$(( i + 1 ))
     done
     cp ../../launch-status "$F/settled"
+    cp ../../checkouts "$F/checkouts-settled-$n" 2>/dev/null
     echo "set-in-launch-$n" > save_files/session
     code="${code#settle}"
     code="${code:-0}"
@@ -181,6 +185,11 @@ if [[ "$code" == hold* ]]; then
     while [[ ! -e "$F/launcher-release" ]] && (( i < 1200 )); do sleep 0.05; i=$(( i + 1 )); done
     code="${code#hold}"
     code="${code:-0}"
+fi
+if [[ "$code" == switch* ]]; then
+    cp "$F/request" ../../checkout-request
+    code="${code#switch}"
+    code="${code:-87}"
 fi
 echo "$(date +%s) $$ exit n=$n code=$code" >> "$F/events.log"
 exit "$code"
@@ -498,6 +507,65 @@ dock_fixture() {
     : > "$STUB_FIX/events.log"
     rm -f "$LAUNCH_LOG" "$STATUS"
 }
+
+# add_nested <name> — a checkout of its own at $N under the fixture's
+# creations/, on branch main with an origin at $N_REMOTE, and ignored by the
+# fixture checkout as a private creation is.
+add_nested() {
+    N="$R/creations/$1"
+    N_REMOTE="$TMP/$(basename "$R").$1.remote.git"
+    N_WORK="$TMP/$(basename "$R").$1.remote-work"
+    mkdir -p "$N" "$R/.git/info"
+    echo 'creations/' >> "$R/.git/info/exclude"
+    git -C "$N" init -q
+    git -C "$N" config user.name fixture
+    git -C "$N" config user.email fixture@example.invalid
+    git -C "$N" symbolic-ref HEAD refs/heads/main
+    echo "nested A" > "$N/content"
+    git -C "$N" add content
+    git -C "$N" commit -qm "nested A"
+    git init -q --bare "$N_REMOTE"
+    git -C "$N" remote add origin "$N_REMOTE"
+    git -C "$N" push -q -u origin main
+    git --git-dir="$N_REMOTE" symbolic-ref HEAD refs/heads/main
+    git clone -q "$N_REMOTE" "$N_WORK"
+    git -C "$N_WORK" config user.name fixture
+    git -C "$N_WORK" config user.email fixture@example.invalid
+}
+# advance_nested <branch> <text> — a new commit on origin's <branch>, which
+# is created from main when origin has none.
+advance_nested() {
+    git -C "$N_WORK" fetch -q origin
+    if git -C "$N_WORK" show-ref --verify --quiet "refs/remotes/origin/$1"; then
+        git -C "$N_WORK" checkout -q -B "$1" "origin/$1"
+    else
+        git -C "$N_WORK" checkout -q -B "$1" origin/main
+    fi
+    echo "$2" > "$N_WORK/content"
+    git -C "$N_WORK" commit -qam "$2"
+    git -C "$N_WORK" push -q origin "$1"
+}
+nested_head() { git -C "$N" rev-parse HEAD; }
+nested_branch() { git -C "$N" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '(detached)'; }
+origin_head() { git --git-dir="$N_REMOTE" rev-parse "refs/heads/$1"; }
+# Everything a refresh or a switch could change in the nested checkout.
+nested_state() {
+    printf 'branch %s\n' "$(nested_branch)"
+    printf 'head %s\n' "$(nested_head)"
+    printf 'index %s\n' "$(git -C "$N" write-tree)"
+    git -C "$N" status --porcelain=v1 --untracked-files=all
+    git -C "$N" for-each-ref --format='ref %(refname) %(objectname)' refs/heads
+    (cd "$N" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)
+}
+# checkout_field <file> <key> — the first value of <key> in a checkouts file.
+checkout_field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+# dock_session <codes…> — one Dock session to its end; sets RC.
+dock_session() {
+    set_codes "$@"
+    rm -f "$STUB_FIX"/checkouts-settled-*
+    launch --app-supervise
+}
+launches() { cat "$STUB_FIX/launches"; }
 
 # --- T0: usage ---------------------------------------------------------------
 echo "T0: usage"
@@ -1303,6 +1371,196 @@ dock_source_moves() {
     assert_eq "$RC" "0" "a tree whose configure was cut short is configured again"
 }
 
+# --- T16: nested checkouts --------------------------------------------------------------
+
+# nested_skips <label> <reason> — a session leaves the checkout as it was and
+# reports why.
+nested_skips() {
+    local before
+    before=$(nested_state)
+    dock_session settle
+    assert_eq "$RC" "0" "$1: the session ends normally"
+    assert_eq "$(nested_state)" "$before" "$1: the checkout is byte-identical"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-1" state) $(checkout_field "$STUB_FIX/checkouts-settled-1" reason)" \
+        "skipped $2" "$1: the window is told it was skipped and why"
+    assert_contains "$(grep ' nested checkout=inner ' "$LAUNCH_LOG" | tail -n 1)" \
+        "result=skipped branch=$(git -C "$N" symbolic-ref --quiet --short HEAD 2>/dev/null) before=$(nested_head) after=$(nested_head) reason=$2" \
+        "$1: the log names the reason and both revisions"
+}
+
+nested_refresh() {
+    echo "T16: a nested checkout follows the branch it is on"
+    local old line
+    dock_fixture nested
+    add_nested inner
+    old=$(nested_head)
+    advance_nested main "nested B"
+    dock_session settle
+    assert_eq "$RC" "0" "the session ends normally"
+    assert_eq "$(nested_head)" "$(origin_head main)" "a clean checkout behind origin is fast-forwarded"
+    assert_eq "$(cat "$N/content")" "nested B" "its files are origin's"
+    line=$(grep ' nested checkout=inner ' "$LAUNCH_LOG" | tail -n 1)
+    assert_contains "$line" "result=advanced branch=main before=$old after=$(origin_head main) reason=none" \
+        "the log names the checkout, branch and both revisions"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-1" checkout) $(checkout_field "$STUB_FIX/checkouts-settled-1" state) $(checkout_field "$STUB_FIX/checkouts-settled-1" revision)" \
+        "inner advanced $(origin_head main)" "the window is told the checkout advanced, and to what"
+    assert_contains "$(grep ' env n=1 ' "$STUB_FIX/events.log")" \
+        "checkouts=build-launcher/checkouts request=build-launcher/checkout-request" \
+        "the launcher is given the checkouts file and the request file"
+    assert_contains "$(cat "$STUB_FIX/checkouts-settled-1")" "option=main" "the branch is offered"
+
+    dock_session settle
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-1" state)" "current" "a checkout at origin's revision reads current"
+
+    git -C "$N" switch -q -c feature
+    git -C "$N" push -q -u origin feature
+    old=$(nested_head)
+    advance_nested feature "nested C"
+    dock_session settle
+    assert_eq "$(nested_branch) $(nested_head)" "feature $(origin_head feature)" \
+        "a branch other than origin's default is followed the same way"
+    assert_contains "$(grep ' nested checkout=inner ' "$LAUNCH_LOG" | tail -n 1)" \
+        "result=advanced branch=feature before=$old after=$(origin_head feature)" "and logged"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-1" branch) $(checkout_field "$STUB_FIX/checkouts-settled-1" state)" \
+        "feature advanced" "and reported"
+
+    advance_nested feature "nested D"
+    echo "edited" >> "$N/content"
+    nested_skips "a modified file" "checkout has local changes"
+    git -C "$N" checkout -q -- content
+    echo "new" > "$N/untracked"
+    nested_skips "an untracked file" "checkout has local changes"
+    rm -f "$N/untracked"
+    git -C "$N" switch -q -c local-only
+    nested_skips "a branch origin lacks" "branch is not on origin"
+    git -C "$N" switch -q --detach
+    nested_skips "a detached HEAD" "checkout is not on a branch"
+    git -C "$N" switch -q feature
+    git -C "$N" commit -q --allow-empty -m "local work"
+    nested_skips "diverged history" "local and remote history are not fast-forward compatible"
+
+    git -C "$N" switch -q main
+    git -C "$N" commit -q --allow-empty -m "ahead of origin"
+    old=$(nested_state)
+    dock_session settle
+    assert_eq "$(nested_state)" "$old" "a branch ahead of origin is left alone"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-1" state) $(checkout_field "$STUB_FIX/checkouts-settled-1" reason)" \
+        "current branch has commits origin lacks" "and reads current, with the reason"
+}
+
+nested_offline() {
+    echo "T16: a nested fetch that fails changes nothing else"
+    local before
+    dock_fixture nested-offline
+    add_nested inner
+    git -C "$N" remote set-url origin "$TMP/missing-nested-remote"
+    advance_remote "revision B"
+    before=$(nested_state)
+    dock_session settle
+    assert_eq "$RC" "0" "the session ends normally"
+    assert_eq "$(nested_state)" "$before" "the checkout is byte-identical"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-1" state) $(checkout_field "$STUB_FIX/checkouts-settled-1" reason)" \
+        "skipped fetch failed; continuing offline" "the window is told the fetch failed"
+    assert_log_fields "the engine refresh" advanced yes ready
+    assert_eq "$(status_field "$STUB_FIX/settled" state)" "ready" "the launcher's own update still completes"
+    assert_eq "$(cat "$INST/$(current)/scripts/version")" "v2" "and is installed at quit"
+}
+
+nested_none() {
+    echo "T16: a checkout with no nested checkout"
+    dock_fixture nested-none
+    mkdir -p "$R/creations/plain" "$R/creations/worktree" "$R/.git/info"
+    echo "gitdir: elsewhere" > "$R/creations/worktree/.git"
+    echo 'creations/' >> "$R/.git/info/exclude"
+    dock_session settle
+    assert_eq "$RC" "0" "the session ends normally"
+    [[ -f "$R/build-launcher/checkouts" && ! -s "$R/build-launcher/checkouts" ]] \
+        && ok "the checkouts file is written empty" || bad "checkouts: $(cat "$R/build-launcher/checkouts" 2>&1)"
+    assert_absent "$(cat "$LAUNCH_LOG")" " nested checkout=" "a plain directory and a worktree are not nested checkouts"
+}
+
+# switch_request <text> — what the stub launcher asks the supervisor for.
+switch_request() { printf '%b' "$1" > "$STUB_FIX/request"; }
+# switch_refused <label> <notice> — the request changes nothing and the next
+# window is told why.
+switch_refused() {
+    local before
+    before=$(nested_state)
+    dock_session switch settle
+    assert_eq "$RC $(launches)" "0 2" "$1: the launcher reopens once"
+    assert_eq "$(nested_state)" "$before" "$1: the checkout is byte-identical"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-2" notice)" "$2" "$1: the next window is told why"
+    [[ ! -e "$R/build-launcher/checkout-request" ]] && ok "$1: the request is consumed" \
+        || bad "$1: the request file is still there"
+}
+
+nested_switch() {
+    echo "T16: the launcher switches a nested checkout's branch"
+    local before
+    dock_fixture nested-switch
+    add_nested inner
+    advance_nested feature "feature work"
+    git -C "$N" fetch -q origin
+    git -C "$N" branch -q --track feature origin/feature
+    advance_nested remote-only "remote work"
+
+    switch_request 'checkout=inner\nbranch=feature\n'
+    dock_session switch settle
+    assert_eq "$RC $(launches)" "0 2" "a switch reopens the launcher once and ends with its code"
+    assert_eq "$(nested_branch) $(cat "$N/content")" "feature feature work" "the checkout is on the branch asked for"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-2" notice)" "switched inner to feature" \
+        "the next window is told the switch happened"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-2" branch)" "feature" "and reads the new branch"
+    assert_contains "$(cat "$LAUNCH_LOG")" " switch switched inner to feature" "the switch is logged"
+    assert_absent "$(nth_launch 2)" "--update-failed" "the reopened launcher shows no failure"
+    dock_session settle
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-1" notice)" "" "the outcome is shown by one session only"
+
+    switch_request 'checkout=inner\nbranch=remote-only\n'
+    dock_session settleswitch settle
+    assert_eq "$(nested_branch) $(nested_head)" "remote-only $(origin_head remote-only)" \
+        "a branch only origin has is checked out"
+    assert_eq "$(git -C "$N" rev-parse --abbrev-ref 'remote-only@{upstream}')" "origin/remote-only" \
+        "as a local branch that tracks it"
+
+    switch_request 'checkout=ghost\nbranch=main\n'
+    switch_refused "an undiscovered checkout" "refused a branch switch: the request names no nested checkout"
+    switch_request 'checkout=../creations/inner\nbranch=main\n'
+    switch_refused "a path for a name" "refused a branch switch: the request names no nested checkout"
+    switch_request 'checkout=inner\nbranch=nowhere\n'
+    switch_refused "an unlisted branch" "refused a branch switch: inner has no such branch"
+    switch_request 'checkout=inner\nbranch=--orphan\n'
+    switch_refused "an option for a branch" "refused a branch switch: inner has no such branch"
+    switch_request 'checkout=inner\nbranch=remote-only\n'
+    switch_refused "the branch it is on" "inner is already on remote-only"
+    switch_request 'checkout=inner\n'
+    switch_refused "a request with one line" "ignored a branch switch request that could not be read"
+    switch_request 'checkout=inner\nbranch=main\nbranch=feature\n'
+    switch_refused "a request with three lines" "ignored a branch switch request that could not be read"
+    switch_request "checkout=inner\\nbranch=$(printf 'x%.0s' $(seq 1 1100))\\n"
+    switch_refused "an oversized request" "ignored a branch switch request that could not be read"
+    echo "new" > "$N/untracked"
+    switch_request 'checkout=inner\nbranch=main\n'
+    switch_refused "a checkout with local changes" \
+        "refused to switch inner to main: the checkout has local changes"
+    rm -f "$N/untracked"
+
+    before=$(nested_state)
+    dock_session 87
+    assert_eq "$RC $(launches)" "87 1" "exit 87 with no request is an ordinary failed exit"
+    assert_eq "$(nested_state)" "$before" "and switches nothing"
+
+    advance_nested main "main moved"
+    switch_request 'checkout=inner\nbranch=main\n'
+    set_codes switch 0
+    rm -f "$STUB_FIX/uname-darwin"
+    launch
+    assert_eq "$RC $(launches)" "0 2" "a terminal launch honours a switch"
+    assert_eq "$(nested_branch) $(cat "$N/content")" "main nested A" "and does not fetch or fast-forward"
+    assert_eq "$(checkout_field "$R/build-launcher/checkouts" state) $(checkout_field "$R/build-launcher/checkouts" reason)" \
+        "unknown not checked: a terminal launch does not fetch" "which the window is told"
+}
+
 case "$("$REAL_UNAME" -s)" in
     MINGW*|MSYS*|CYGWIN*) echo "T14: skipped on native Windows" ;;
     *)
@@ -1318,6 +1576,10 @@ case "$("$REAL_UNAME" -s)" in
         dock_log_and_status
         dock_build_share
         dock_source_moves
+        nested_refresh
+        nested_offline
+        nested_none
+        nested_switch
         ;;
 esac
 

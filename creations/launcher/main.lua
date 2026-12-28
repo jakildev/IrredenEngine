@@ -18,6 +18,7 @@ local logPanel = require("log_panel")
 local settingsModule = require("settings")
 local assetsModule = require("assets")
 local updateStatus = require("update_status")
+local checkouts = require("checkouts")
 local WidgetList = require("widget_list")
 
 local SMALL = IRText.Size.SMALL
@@ -88,6 +89,7 @@ app.tree = catalogView.new(app)
 app.tree.collapsed = app.settings.collapsed
 app.details = details.new(app)
 app.updateStatus = updateStatus.new(IRLauncher.updateFailedLog())
+app.checkouts = checkouts.new()
 app.assetBrowser = assetsModule.new(app)
 
 local fraction = function(value, minPx, maxPx)
@@ -556,6 +558,21 @@ function app.closeSettings()
     app.refreshDetails()
 end
 
+-- Asks the supervisor to put nested checkout @p record on option @p index.
+-- The window closes; the supervisor switches and opens the launcher again.
+function app.switchCheckout(record, index)
+    local what = "CHECKOUT " .. record.id
+    if not checkouts.canSwitch(record, index) then
+        app.log(what .. ": choose a branch it is not on")
+        return
+    end
+    if busy(what) or app.pendingRun then return end
+    local branch = record.options[index]
+    settingsModule.save(app.settings)
+    local ok, reason = IRLauncher.requestCheckoutSwitch(record.id, branch)
+    app.log(what .. (ok and ": switching to " .. branch or ": " .. tostring(reason)))
+end
+
 function app.revertSettings()
     app.discoveredRoots = app.discover()
     settingsModule.load(app.settings, app.discoveredRoots)
@@ -661,6 +678,29 @@ local function pollUpdateStatus()
     return true
 end
 
+-- A nested checkout the supervisor moved holds other manifests, so the
+-- catalog is read again; a move during the startup scan waits for its end.
+local function pollCheckouts()
+    local change = checkouts.poll(app.checkouts, IRLauncher.startupSeconds(),
+        IRLauncher.scripted(), IRLauncher.supervisorCheckouts)
+    if not change then
+        return
+    end
+    for _, line in ipairs(change.lines) do
+        app.log(line)
+    end
+    if change.rescan then
+        if app.loading then
+            app.rescanAfterStartup = true
+        else
+            app.rescan()
+        end
+    end
+    if app.settings.open then
+        settingsModule.show(app, app.settings)
+    end
+end
+
 local function fitWindow(metricsChanged)
     local width, height = IRLauncher.fitWindow(L.dockTop)
     if height <= L.dockTop or width <= 0 then return end
@@ -668,6 +708,7 @@ local function fitWindow(metricsChanged)
     buildHeader(width)
 end
 pollUpdateStatus()
+pollCheckouts()
 fitWindow()
 
 -- Keyboard: / focuses the filter, Enter runs the selected target's preset, B
@@ -794,6 +835,7 @@ IRSystem.insertSystemBefore(IRTime.RENDER, IRSystem.registerSystem({
 local function poll()
     if app.loading then app.pollStartup() end
     if pollUpdateStatus() then buildHeader(L.header.w) end
+    pollCheckouts()
     local tool = app.tool
     if tool then
         local lines = tool.handle:poll()
@@ -903,6 +945,10 @@ function app.pollStartup()
     if ok then
         app.applyCatalog(catalog)
         finishStartup()
+        if app.rescanAfterStartup then
+            app.rescanAfterStartup = nil
+            app.rescan()
+        end
     else
         app.log("Catalog scan failed - " .. tostring(catalog))
         app.refreshDetails()

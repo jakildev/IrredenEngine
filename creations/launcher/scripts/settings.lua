@@ -5,8 +5,10 @@
 -- fixed table, never a command; a stored name that is not found on PATH
 -- falls back to the first entry that is. Stored roots are only a wish list:
 -- load keeps the ones fresh discovery still reports, and the base `.` is
--- always configured.
+-- always configured. The panel also lists the supervisor's nested checkouts,
+-- which are the supervisor's state and never stored here.
 
+local Checkouts = require("checkouts")
 local L = require("launcher_layout")
 local WidgetList = require("widget_list")
 
@@ -227,7 +229,7 @@ end
 -- One ADD / DROP row per discovered worktree; the base is always configured
 -- and has no row. Absent when the catalog is a `--catalog-root` fixture or no
 -- worktree is discovered.
-local function showWorktrees(app, settings)
+local function showWorktrees(app, settings, r)
     local worktrees = {}
     for _, root in ipairs(app.discoveredRoots) do
         if root ~= BASE_ROOT then
@@ -237,7 +239,6 @@ local function showWorktrees(app, settings)
     if #worktrees == 0 then
         return
     end
-    local r = L.settings.roots
     local pages = math.ceil(#worktrees / r.rows)
     settings.rootsPage = (settings.rootsPage or 0) % pages
     local first = settings.rootsPage * r.rows
@@ -259,6 +260,43 @@ local function showWorktrees(app, settings)
                 app.toggleRoot(root)
             end, SMALL)))
         add(settings, IRGui.makeLabel(r.x + r.labelDx, y + 6, L.fit(root, L.details.w - r.labelDx - 20), nil, SMALL))
+    end
+end
+
+-- One row per nested checkout the supervisor reports: what its last refresh
+-- did, its branches with the one it is on selected, and the button that asks
+-- the supervisor to switch. The button exists only under a supervisor that
+-- takes the request. Absent when no checkout is reported.
+local function showCheckouts(app, settings, c)
+    local records, shown = app.checkouts.records, {}
+    if c.rows == 0 then
+        return
+    end
+    local title = c.rows < #records and string.format("Nested checkouts %d of %d", c.rows, #records)
+        or "Nested checkouts"
+    add(settings, IRGui.makeLabel(c.title.x, c.title.y,
+        L.pick({ title, "Checkouts" }, c.title.w), L.section, SMALL))
+    for slot = 1, c.rows do
+        local record = records[slot]
+        local y = c.top + (slot - 1) * c.step
+        add(settings, IRGui.makeLabel(c.x, y,
+            L.fit(record.id .. "  " .. Checkouts.describe(record), c.title.w), nil, SMALL))
+        if #record.options > 0 then
+            local d, s = c.dropdown, c.switch
+            local dropdown = add(settings, WidgetList.mark("checkout" .. slot - 1,
+                IRGui.makeDropdown(c.x, y + d.dy, d.w, d.h, L.dropdownItems(record.options, d.w),
+                    Checkouts.currentOption(record), d.h, SMALL)))
+            if IRLauncher.requestCheckoutSwitch then
+                add(settings, WidgetList.mark("checkoutSwitch" .. slot - 1,
+                    IRGui.makeButton(c.x + s.dx, y + s.dy, s.w, s.h, "Switch", function()
+                        app.switchCheckout(record, IRGui.dropdownSelected(dropdown))
+                    end, SMALL)))
+            end
+        end
+        shown[#shown + 1] = string.format("%s:%s:%d", record.id, record.branch, #record.options)
+    end
+    if IRTest then
+        IRTest.report("checkouts", table.concat(shown, "|"))
     end
 end
 
@@ -288,7 +326,9 @@ function M.show(app, settings)
     settings.favouritesLabel = add(settings, IRGui.makeLabel(L.settings.favourites.x,
         L.settings.favourites.y, "", nil, SMALL))
     M.refreshFavourites(settings)
-    showWorktrees(app, settings)
+    local checkoutRows = L.checkoutRows(#app.checkouts.records)
+    showCheckouts(app, settings, checkoutRows)
+    showWorktrees(app, settings, checkoutRows.roots)
     local function button(name, r, text, fn)
         add(settings, WidgetList.mark(name, IRGui.makeButton(r.x, r.y, r.w, r.h, text, fn, SMALL)))
     end
