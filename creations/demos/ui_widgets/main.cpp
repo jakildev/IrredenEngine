@@ -16,7 +16,6 @@
 #include <irreden/ir_math.hpp>
 
 // Systems
-#include <irreden/input/components/component_hitbox_2d_gui.hpp>
 #include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
@@ -35,6 +34,7 @@
 #include <irreden/render/systems/system_widget_apply_number_field.hpp>
 #include <irreden/render/systems/system_widget_apply_scroll.hpp>
 #include <irreden/render/systems/system_widget_render_panel.hpp>
+#include <irreden/render/systems/system_widget_render_hints.hpp>
 #include <irreden/render/systems/system_widget_render_image.hpp>
 #include <irreden/render/systems/system_widget_render_label.hpp>
 #include <irreden/render/systems/system_widget_render_button.hpp>
@@ -417,23 +417,25 @@ void initSystems() {
         }
     );
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
-    renderPipeline.splice(
-        renderPipeline.end(),
-        IRPrefab::Widget::renderSystems(
-            {IRComponents::WidgetKind::PANEL,
-             IRComponents::WidgetKind::IMAGE,
-             IRComponents::WidgetKind::LABEL,
-             IRComponents::WidgetKind::BUTTON,
-             IRComponents::WidgetKind::SLIDER,
-             IRComponents::WidgetKind::CHECKBOX,
-             IRComponents::WidgetKind::LIST,
-             IRComponents::WidgetKind::RADIO,
-             IRComponents::WidgetKind::TEXT_INPUT,
-             IRComponents::WidgetKind::NUMBER_FIELD,
-             IRComponents::WidgetKind::SCROLL,
-             IRComponents::WidgetKind::DROPDOWN}
-        )
+    auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
+        {IRComponents::WidgetKind::PANEL,
+         IRComponents::WidgetKind::IMAGE,
+         IRComponents::WidgetKind::LABEL,
+         IRComponents::WidgetKind::BUTTON,
+         IRComponents::WidgetKind::SLIDER,
+         IRComponents::WidgetKind::CHECKBOX,
+         IRComponents::WidgetKind::LIST,
+         IRComponents::WidgetKind::RADIO,
+         IRComponents::WidgetKind::TEXT_INPUT,
+         IRComponents::WidgetKind::NUMBER_FIELD,
+         IRComponents::WidgetKind::SCROLL,
+         IRComponents::WidgetKind::DROPDOWN}
     );
+    widgetRenderSystems.insert(
+        std::prev(widgetRenderSystems.end()),
+        IRSystem::System<IRSystem::WIDGET_RENDER_HINTS>::create()
+    );
+    renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
     renderPipeline.splice(renderPipeline.end(), Presentation::renderSystems(kPresentationOptions));
     renderPipeline.splice(
         renderPipeline.end(),
@@ -473,7 +475,6 @@ void initCommands() {
 }
 
 void initEntities() {
-    using IRComponents::C_HitBox2DGui;
     using IRMath::ivec2;
     namespace HoverHelp = IRPrefab::HoverHelp;
 
@@ -508,9 +509,13 @@ void initEntities() {
     IRWidgetsDemo::g_buttonDisabled =
         IRPrefab::Widget::makeButton(disabledPos, buttonSize, "DISABLED");
     IRPrefab::Widget::setDisabled(IRWidgetsDemo::g_buttonDisabled, true);
-    // The hover strip skips disabled widgets, so a hit region carries this sentence.
-    const auto disabledHelp = IRPrefab::Widget::makeHitRegion(disabledPos, buttonSize);
-    IRPrefab::Widget::setCoversBelow(disabledHelp, true);
+    // Hit regions provide hover help without adding invisible Tab stops.
+    const auto makeHelpRegion = [](ivec2 pos, ivec2 size) {
+        const auto region = IRPrefab::Widget::makeHitRegion(pos, size);
+        IRPrefab::Widget::setCoversBelow(region, true);
+        return region;
+    };
+    const auto disabledHelp = makeHelpRegion(disabledPos, buttonSize);
     HoverHelp::set(disabledHelp, "This button stays disabled and ignores clicks.");
 
     const int slW = 268;
@@ -634,9 +639,6 @@ void initEntities() {
         IRWidgetsDemo::kImageMissingPath
     );
 
-    IREntity::setComponent(IRWidgetsDemo::g_image, C_HitBox2DGui{IRWidgetsDemo::kImageSize});
-    IREntity::setComponent(IRWidgetsDemo::g_imageMissing, C_HitBox2DGui{IRWidgetsDemo::kImageSize});
-
     HoverHelp::set(IRWidgetsDemo::g_buttonEnable, "Enable or disable Reset, Volume and Music.");
     HoverHelp::set(
         IRWidgetsDemo::g_buttonReset,
@@ -667,11 +669,11 @@ void initEntities() {
         "Drag the thumb to change the horizontal scroll position."
     );
     HoverHelp::set(
-        IRWidgetsDemo::g_image,
+        makeHelpRegion(IRWidgetsDemo::kImagePos, IRWidgetsDemo::kImageSize),
         "This image shows the filtered color pattern from a loaded PNG."
     );
     HoverHelp::set(
-        IRWidgetsDemo::g_imageMissing,
+        makeHelpRegion(IRWidgetsDemo::kImageMissingPos, IRWidgetsDemo::kImageSize),
         "This hatch shows what appears when an image cannot load."
     );
     HoverHelp::setProbeTarget(IRWidgetsDemo::g_sliderVolume);
