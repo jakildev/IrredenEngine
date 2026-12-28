@@ -360,12 +360,9 @@ ir_quiet_settle_quiet() {
 }
 
 # Whether a hold stops each lease's registered runtime: the raw `[quiet]
-# hold_runtimes` value, `on` when no layer sets it. Only `on` and `off` are
-# valid; the benchmark path refuses anything else.
+# hold_runtimes` value. The benchmark path accepts only `on` and `off`.
 ir_quiet_hold_runtimes() {
-    local v
-    v="$(_ir_config quiet hold_runtimes IR_QUIET_HOLD_RUNTIMES)"
-    echo "${v:-on}"
+    _ir_config quiet hold_runtimes IR_QUIET_HOLD_RUNTIMES
 }
 
 # The configured guard for an unflagged `ir-acquire benchmark`: the raw

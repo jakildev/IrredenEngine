@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -727,6 +728,19 @@ class Transport(unittest.TestCase):
             self.assertIn(str(codex.ROOT / "scripts/fleet/fleet-quiet-wait"),
                           hook["command"])
 
+    @unittest.skipIf(os.name == "nt", "native Windows does not register runtimes")
+    def test_quiet_helper_records_the_registered_runtime(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+                os.environ, IR_LOCK_ROOT=temp, IR_QUIET_OWNER="pane"):
+            helper = codex.ROOT / "engine/tools/lib/quiet_window.py"
+            subprocess.run([sys.executable, str(helper), "lease-create", "pane",
+                            "--pid", str(os.getpid())], check=True)
+            codex.register_quiet_runtime(os.getpid())
+            lease = Path(temp) / "quiet/leases/pane"
+            row = json.loads((lease / "runtime.json").read_text())
+            self.assertEqual(row["pid"], os.getpid())
+            self.assertEqual(row["lease"], json.loads((lease / "lease.json").read_text())["id"])
+
     def test_launch_names_the_codex_process_to_its_quiet_lease(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -737,9 +751,13 @@ class Transport(unittest.TestCase):
                                    resume="", interactive=False, print_launch=False)
             order = []
 
+            def output():
+                order.append("read")
+                yield '{"type":"turn.completed"}\n'
+
             def launch(*_args, **_kwargs):
                 order.append("launch")
-                return Mock(pid=4242, stdout=iter(['{"type":"turn.completed"}\n']),
+                return Mock(pid=4242, stdout=output(),
                             wait=Mock(return_value=0), poll=Mock(return_value=0))
 
             def register(*_args, **_kwargs):
@@ -761,7 +779,7 @@ class Transport(unittest.TestCase):
                 return run
 
             run = launched({"IR_QUIET_OWNER": "pool 1", "IR_LOCK_ROOT": str(root / "locks")})
-            self.assertEqual(order, ["launch", "register"])
+            self.assertEqual(order, ["launch", "register", "read"])
             argv = run.call_args.args[0]
             self.assertEqual(argv[1:], [str(codex.ROOT / "engine/tools/lib/quiet_window.py"),
                                         "lease-runtime", "pool 1", "--pid", "4242"])
