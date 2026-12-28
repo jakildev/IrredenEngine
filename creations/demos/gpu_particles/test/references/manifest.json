@@ -27,6 +27,7 @@
       "name": "default_view",
       "target": "IRGpuParticles",
       "demo_args": [],
+      "warmup": 1500,
       "capture_offset": -1,
       "shots": ["default_view"],
       "structural_only": ["default_view"],
