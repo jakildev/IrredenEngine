@@ -24,6 +24,9 @@
 # of identical content and binary rows stay quiet; unreadable comparison inputs
 # refuse before any push.
 #
+# Part 5 — a failed push: a transport failure, a push that landed although git
+# reported failure, and a lost race are told apart by the remote head.
+#
 # Hermetic: part 1 `git init`s two sandbox repos (a "main clone" whose toplevel
 # lacks the /.claude/worktrees/ segment, and a worktree-shaped one) and drives
 # the real wrapper; part 2 adds a local bare repo as `origin` so the FF pushes
@@ -609,5 +612,124 @@ assert_eq "$rc" "1" "an unfetchable base ref refuses"
 assert_contains "$out" "could not refresh base ref no-such-base" "refusal names the base ref"
 assert_absent "$out" "PUSH_EXECUTION_MARKER" "the refusal never invokes git push"
 assert_absent "$(sed -n '3p' "$PO_SENTINEL")" "consumed" "the sentinel stays unconsumed"
+
+# ----------------------------------------------------------------------
+# Part 5 — a failed push is explained from the remote head, not assumed.
+# ----------------------------------------------------------------------
+
+FAIL_ORIGIN="$TMPROOT/fail-origin.git"
+FAIL_WT="$TMPROOT/eng5/.claude/worktrees/worker-6"
+FAIL_OTHER="$TMPROOT/fail-other"
+FAIL_SENTINEL="$FAIL_WT/.git/fleet-amend-ref"
+git init -q --bare "$FAIL_ORIGIN"
+mkdir -p "$(dirname "$FAIL_WT")"
+git clone -q "$FAIL_ORIGIN" "$FAIL_WT" 2>/dev/null
+git -C "$FAIL_WT" config user.email f@f
+git -C "$FAIL_WT" config user.name f
+echo root > "$FAIL_WT/f.txt"
+git -C "$FAIL_WT" add f.txt
+git -C "$FAIL_WT" commit -qm "failed-push root"
+FAIL_ROOT=$(git -C "$FAIL_WT" rev-parse HEAD)
+
+# A push shim: BEFORE_PUSH moves the remote ahead of the real push; AFTER_PUSH
+# reports failure for a push that reached the remote.
+FAIL_SHIM_DIR="$TMPROOT/fail-shim"
+mkdir -p "$FAIL_SHIM_DIR"
+cat > "$FAIL_SHIM_DIR/git" <<'SHIM'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "push" ]]; then
+    [[ -z "${BEFORE_PUSH:-}" ]] || bash -c "$BEFORE_PUSH" >/dev/null 2>&1
+    if [[ -n "${AFTER_PUSH:-}" ]]; then
+        "$REAL_GIT" "$@"
+        exit 1
+    fi
+fi
+exec "$REAL_GIT" "$@"
+SHIM
+chmod +x "$FAIL_SHIM_DIR/git"
+
+# fail_setup <branch> <ff|rewrite>: push <branch>, then commit on top of it or
+# replace its tip, with a sentinel taken at the pushed tip.
+fail_setup() {
+    local branch="$1" shape="$2"
+    git -C "$FAIL_WT" checkout -q --detach "$FAIL_ROOT"
+    git -C "$FAIL_WT" commit -q --allow-empty -m "$branch remote tip"
+    git -C "$FAIL_WT" push -q origin "HEAD:refs/heads/$branch"
+    FAIL_TIP=$(git -C "$FAIL_WT" rev-parse HEAD)
+    printf '%s\n%s\n' "$branch" "$FAIL_TIP" > "$FAIL_SENTINEL"
+    if [[ "$shape" == ff ]]; then
+        git -C "$FAIL_WT" commit -q --allow-empty -m "$branch follow-up"
+    else
+        git -C "$FAIL_WT" commit -q --amend --allow-empty -m "$branch rewrite"
+    fi
+    FAIL_HEAD=$(git -C "$FAIL_WT" rev-parse HEAD)
+}
+
+# fail_push [env-assignments...] -- [wrapper args...]
+fail_push() {
+    local -a assignments=()
+    while [[ $# -gt 0 && "$1" != "--" ]]; do assignments+=("$1"); shift; done
+    shift
+    ( cd "$FAIL_WT" && env PATH="$FAIL_SHIM_DIR:$PATH" REAL_GIT="$REAL_GIT" \
+        ${assignments[@]+"${assignments[@]}"} "$WRAPPER" "$@" >"$TMPROOT/fail-out" 2>&1; echo "$?" )
+}
+
+remote_head() { git -C "$FAIL_ORIGIN" rev-parse "refs/heads/$1"; }
+
+assert_transport_report() {  # $1 = case, $2 = exit code, $3 = branch
+    local out
+    out=$(cat "$TMPROOT/fail-out")
+    assert_eq "$2" "1" "$1: exits 1"
+    assert_contains "$out" "commit is still local" "$1: says the commit is still local"
+    assert_absent "$out" "another agent pushed" "$1: blames no other agent"
+    assert_absent "$out" "remote rejected" "$1: claims no remote rejection"
+    assert_eq "$(remote_head "$3")" "$FAIL_TIP" "$1: the remote is unchanged"
+    assert_absent "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "$1: the sentinel stays unspent"
+    assert_eq "$(git -C "$FAIL_WT" rev-parse HEAD)" "$FAIL_HEAD" "$1: HEAD still holds the commit"
+}
+
+for shape in ff rewrite continue; do
+    echo "unreachable push URL ($shape): a transport failure is reported as one"
+    args=()
+    if [[ "$shape" == continue ]]; then
+        fail_setup "down-$shape" ff
+        args=(--continue)
+    else
+        fail_setup "down-$shape" "$shape"
+    fi
+    git -C "$FAIL_WT" config remote.origin.pushurl "$TMPROOT/no-such-remote.git"
+    rc=$(fail_push -- ${args[@]+"${args[@]}"})
+    git -C "$FAIL_WT" config --unset remote.origin.pushurl
+    assert_transport_report "$shape push to an unreachable URL" "$rc" "down-$shape"
+    rc=$(fail_push -- ${args[@]+"${args[@]}"})
+    assert_eq "$rc" "0" "$shape: the same command succeeds once the remote is back"
+    assert_eq "$(remote_head "down-$shape")" "$FAIL_HEAD" "$shape: and lands the commit"
+done
+
+echo "remote unreadable for the fetch and the push alike"
+fail_setup dark rewrite
+git -C "$FAIL_WT" config remote.origin.url "$TMPROOT/no-such-remote.git"
+rc=$(fail_push --)
+git -C "$FAIL_WT" config remote.origin.url "$FAIL_ORIGIN"
+assert_transport_report "unreadable remote" "$rc" dark
+
+for shape in ff rewrite; do
+    echo "push lands but reports failure ($shape)"
+    fail_setup "landed-$shape" "$shape"
+    rc=$(fail_push AFTER_PUSH=1 --)
+    assert_eq "$rc" "0" "$shape: a landed push is a success"
+    assert_contains "$(cat "$TMPROOT/fail-out")" "the push landed" "$shape: says it landed despite the failure"
+    assert_contains "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "$shape: the sentinel is spent"
+    assert_eq "$(remote_head "landed-$shape")" "$FAIL_HEAD" "$shape: the remote holds HEAD"
+done
+
+echo "another agent pushes between the fetch and a fast-forward push"
+fail_setup raced ff
+git clone -q "$FAIL_ORIGIN" "$FAIL_OTHER" 2>/dev/null
+rc=$(fail_push "BEFORE_PUSH=git -C '$FAIL_OTHER' checkout -q --detach origin/raced && git -C '$FAIL_OTHER' -c user.name=o -c user.email=o@o commit -q --allow-empty -m theirs && git -C '$FAIL_OTHER' push -q origin HEAD:raced" --)
+assert_eq "$rc" "1" "a lost fast-forward race exits 1"
+assert_contains "$(cat "$TMPROOT/fail-out")" "another agent pushed" "a moved branch is reported as moved"
+assert_eq "$(remote_head raced)" "$(git -C "$FAIL_OTHER" rev-parse HEAD)" "their commit survives"
+assert_absent "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "the sentinel stays unspent"
 
 summarize "fleet-pr-amend-push tests"

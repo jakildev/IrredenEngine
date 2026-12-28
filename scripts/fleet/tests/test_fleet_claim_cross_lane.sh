@@ -41,6 +41,31 @@ set -euo pipefail
 source "$CLAIM_RACE_LIB"
 source "$CLAIM_RACE_LABEL_LIB"
 
+# CLAIM_TARGETS=<dir>: labels are kept per repository and number instead of in
+# one set; <dir>/<owner>_<repo>/<n>.fail makes every read of that target fail
+# with the file's text.
+if [[ -n "${CLAIM_TARGETS:-}" ]]; then
+    slug="" number=""
+    case "${1:-}" in
+        issue)
+            number="${3:-}"
+            for (( i = 4; i <= $#; i++ )); do
+                [[ "${!i}" != "--repo" ]] || { j=$((i + 1)); slug="${!j}"; }
+            done
+            ;;
+        api)
+            slug="${2#repos/}" number="${2#*/issues/}"
+            slug="${slug%%/issues/*}" number="${number%%/*}"
+            ;;
+    esac
+    CLAIM_STATE="$CLAIM_TARGETS/${slug//\//_}/$number"
+    mkdir -p "$CLAIM_STATE"
+    if [[ -f "$CLAIM_STATE.fail" ]]; then
+        cat "$CLAIM_STATE.fail" >&2
+        exit 1
+    fi
+fi
+
 emit_labels() {
     race_labels_emit_json "$CLAIM_STATE"
     printf '\n'
@@ -135,6 +160,10 @@ case "${1:-} ${2:-}" in
         race_labels_remove "$CLAIM_STATE" "$remove"
         ;;
     "api "*)
+        if [[ "${2:-}" == */events ]]; then
+            echo "${CLAIM_ADDED_AT:-}"
+            exit 0
+        fi
         posted=""
         while [[ $# -gt 0 ]]; do
             case "$1" in
@@ -615,5 +644,99 @@ for (( call = 1; call <= T15_CALLS; call++ )); do
     assert_exit "$ADMIT_RC" 0 "an incumbent ignores a verdict before call $call"
 done
 unset CLAIM_BASE_LABEL CLAIM_CALLS
+
+echo "T16 fix: one agent holds one review claim at a time"
+export CLAIM_TARGETS="$TMPROOT/targets" CLAIM_BASE_LABEL=""
+MARKER="$FLEET_CLAIMS_DIR/_prlabel-reviewing-poolB"
+VERDICT_MARKER="$FLEET_CLAIMS_DIR/_review-verdict-poolB"
+ENGINE_TARGETS="$CLAIM_TARGETS/jakildev_IrredenEngine"
+GAME_TARGETS="$CLAIM_TARGETS/jakildev_irreden"
+held_labels() { race_labels_list "$1"; }
+fresh_targets() {
+    rm -rf "$CLAIM_TARGETS" "$MARKER" "$VERDICT_MARKER"
+    : > "$CLAIM_POST_LOG"
+}
+# second_claim <claim-args...>
+second_claim() {
+    : > "$CLAIM_POST_LOG"
+    SECOND_RC=0
+    "$FLEET_CLAIM" "$@" >"$TMPROOT/t16.out" 2>&1 || SECOND_RC=$?
+}
+assert_refused_keeping_5001() {  # $1 = case name
+    assert_exit "$SECOND_RC" 1 "$1: refused"
+    assert_eq "$(wc -l < "$CLAIM_POST_LOG" | tr -d ' ')" "0" "$1: no POST"
+    assert_eq "$(cat "$MARKER")" "5001" "$1: the first claim keeps its marker"
+}
+
+fresh_targets
+"$FLEET_CLAIM" review-claim 5001 poolB >/dev/null 2>&1
+printf '5001\n' > "$VERDICT_MARKER"
+second_claim review-claim 5002 poolB
+assert_refused_keeping_5001 "a second number"
+assert_contains "$(cat "$TMPROOT/t16.out")" "fleet-claim review-release 5001 poolB" \
+    "the refusal names the release command"
+assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" "the first label survives"
+assert_eq "$(cat "$VERDICT_MARKER" 2>/dev/null)" "5001" "the first verdict marker survives"
+
+second_claim review-claim 5001 poolB
+assert_exit "$SECOND_RC" 0 "the held number is still re-claimed"
+
+echo "T16b: a release of another number leaves the held claim's markers"
+printf '5001\n' > "$VERDICT_MARKER"
+"$FLEET_CLAIM" review-release 5002 poolB >/dev/null 2>&1 || true
+assert_eq "$(cat "$MARKER" 2>/dev/null)" "5001" "the liveness marker stays"
+assert_eq "$(cat "$VERDICT_MARKER" 2>/dev/null)" "5001" "the verdict marker stays"
+"$FLEET_CLAIM" review-release 5001 poolB >/dev/null 2>&1
+[[ ! -e "$MARKER" && ! -e "$VERDICT_MARKER" ]] \
+    && ok "releasing the held number removes both" \
+    || bad "releasing the held number left a marker"
+
+echo "T16c: a claim held in the other repository refuses too"
+fresh_targets
+"$FLEET_CLAIM" --repo game review-claim 5001 poolB >/dev/null 2>&1
+second_claim review-claim 5002 poolB
+assert_refused_keeping_5001 "a game claim, then an engine one"
+assert_contains "$(cat "$TMPROOT/t16.out")" "fleet-claim --repo game review-release 5001 poolB" \
+    "the refusal names the game release"
+
+echo "T16d: a marker whose label is gone is stale"
+fresh_targets
+printf '5001\n' > "$MARKER"
+second_claim review-claim 5002 poolB
+assert_exit "$SECOND_RC" 0 "the stale marker is overwritten"
+assert_eq "$(cat "$MARKER")" "5002" "and now names the new claim"
+
+echo "T16e: a repository this host cannot see holds nothing; other failed reads refuse"
+for unseen in "gh: Not Found (HTTP 404)" "gh: Resource not accessible by integration (HTTP 403)"; do
+    fresh_targets
+    printf '5001\n' > "$MARKER"
+    mkdir -p "$GAME_TARGETS"
+    echo "$unseen" > "$GAME_TARGETS/5001.fail"
+    second_claim review-claim 5002 poolB
+    assert_exit "$SECOND_RC" 0 "unseen repository ($unseen): claimed"
+done
+for broken in "gh: Server Error (HTTP 502)" "gh: API rate limit exceeded (HTTP 403)"; do
+    fresh_targets
+    printf '5001\n' > "$MARKER"
+    mkdir -p "$ENGINE_TARGETS"
+    echo "$broken" > "$ENGINE_TARGETS/5001.fail"
+    second_claim review-claim 5002 poolB
+    assert_refused_keeping_5001 "unreadable held claim ($broken)"
+done
+echo "T16f: the sweep reaches a claim on a target no open list holds"
+# The stub lists no open PR, as for a merged one a smoke run still claims.
+sweep_reviews() {  # $1 = when the label was added
+    CLAIM_ADDED_AT="$1" "$FLEET_CLAIM" cleanup --gh --repo jakildev/IrredenEngine \
+        >"$TMPROOT/t16f.out" 2>&1 || true
+}
+fresh_targets
+"$FLEET_CLAIM" review-claim 5001 poolB >/dev/null 2>&1
+sweep_reviews "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" "a claim inside its TTL is kept"
+sweep_reviews 2026-01-01T00:00:00Z
+assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "" "a claim past its TTL is removed"
+second_claim review-claim 5002 poolB
+assert_exit "$SECOND_RC" 0 "so the refusal ends and the agent claims again"
+unset CLAIM_TARGETS CLAIM_BASE_LABEL
 
 summarize "fleet-claim cross-lane mutex"

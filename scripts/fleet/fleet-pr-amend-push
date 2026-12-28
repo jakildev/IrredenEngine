@@ -45,7 +45,8 @@
 #                origin/<head-ref>)
 #
 # Exit status:
-#   0  push succeeded; sentinel marked consumed
+#   0  push succeeded (or landed despite git reporting a failure); sentinel
+#      marked consumed
 #   1  sentinel missing or already consumed, push failed, or git in a
 #      bad state
 #   2  usage error
@@ -142,6 +143,25 @@ mark_consumed() {
     if [[ -n "$pr_base_ref" && -n "$old_merge_base" ]]; then
         printf '%s\n%s\n' "$pr_base_ref" "$old_merge_base" >>"$sentinel"
     fi
+}
+
+# settle_failed_push <expected-remote-tip> — explain a failed push from the
+# remote head as it is now, never from git's stderr. 0: the push landed anyway.
+settle_failed_push() {
+    local expected="$1" listing now
+    if listing=$(git ls-remote origin "refs/heads/$head_ref" 2>/dev/null); then
+        now=${listing%%[[:space:]]*}
+        if [[ "$now" == "$(git rev-parse HEAD)" ]]; then
+            echo "fleet-pr-amend-push: git reported a failure, but origin/$head_ref is at HEAD: the push landed." >&2
+            return 0
+        fi
+        if [[ -n "$expected" && "$now" != "$expected" ]]; then
+            echo "fleet-pr-amend-push: push REFUSED — origin/$head_ref moved since you checked out (another agent pushed). Do NOT force past this: re-run fleet-pr-checkout-detached to re-base on their commit, re-apply your amendment, then push again." >&2
+            return 1
+        fi
+    fi
+    echo "fleet-pr-amend-push: push FAILED — origin/$head_ref was not seen to move. Your commit is still local: fix the error above and re-run the same command. Do NOT re-run fleet-pr-checkout-detached, which would discard it." >&2
+    return 1
 }
 
 warn_net_removed() {
@@ -284,8 +304,7 @@ if [[ "$continue_mode" -eq 1 ]]; then
         exit 1
     fi
     if ! git push origin "HEAD:$head_ref"; then
-        echo "fleet-pr-amend-push --continue: fast-forward push failed (remote rejected)." >&2
-        exit 1
+        settle_failed_push "$remote_tip" || exit 1
     fi
     mark_consumed
     printf 'fleet-pr-amend-push: --continue fast-forwarded origin/%s (no force needed)\n' "$head_ref"
@@ -304,8 +323,7 @@ git fetch origin "$head_ref" >/dev/null 2>&1 || true
 remote_tip=$(git rev-parse "origin/$head_ref" 2>/dev/null || echo "")
 if [[ -n "$remote_tip" ]] && git merge-base --is-ancestor "$remote_tip" HEAD 2>/dev/null; then
     if ! git push origin "HEAD:$head_ref"; then
-        echo "fleet-pr-amend-push: fast-forward push failed (remote rejected)." >&2
-        exit 1
+        settle_failed_push "$remote_tip" || exit 1
     fi
     mark_consumed
     printf 'fleet-pr-amend-push: fast-forwarded origin/%s (no force needed)\n' "$head_ref"
@@ -328,8 +346,7 @@ else
     lease="--force-with-lease"
 fi
 if ! git push "$lease" origin "HEAD:$head_ref"; then
-    echo "fleet-pr-amend-push: push REFUSED — origin/$head_ref moved since you checked out (another agent pushed). Do NOT force past this: re-run fleet-pr-checkout-detached to re-base on their commit, re-apply your amendment, then push again." >&2
-    exit 1
+    settle_failed_push "${base_sha:-$remote_tip}" || exit 1
 fi
 
 # Spend the sentinel so subsequent commit-and-push in this worktree

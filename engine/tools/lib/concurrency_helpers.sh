@@ -1298,13 +1298,15 @@ ir_sweep_stale() {
     done
 }
 
-# _ir_lock_holder_info <lockdir> — print the holder age and, where ps supports
-# it, the command line. A missing command is intentionally not an error: the
-# MSYS2 ps implementation does not accept -o. The age comes from the owner
-# record's nonce, which a transfer replaces; an older copy's lock has only
-# `acquired_at`.
+# _ir_lock_holder_info <lockdir> <pid> [with-command] — print the holder age
+# and, where ps supports it, the command line (with-command 0 leaves it out), on
+# one line with a long command's middle elided. A missing command is
+# intentionally not an error: the MSYS2 ps implementation does not accept -o.
+# The age comes from the owner record's nonce, which a transfer replaces; an
+# older copy's lock has only `acquired_at`.
 _ir_lock_holder_info() {
-    local lockdir="$1" holder="$2" acquired_at="" now age=0 command_line=""
+    local lockdir="$1" holder="$2" with_command="${3:-1}"
+    local acquired_at="" now age=0 command_line=""
     if _ir_lock_rec_read "$lockdir/owner"; then
         acquired_at="${_IR_REC_NONCE%%.*}"
     else
@@ -1316,10 +1318,27 @@ _ir_lock_holder_info() {
             age=$(( now - acquired_at ))
         fi
     fi
-    command_line="$(ps -o command= -p "$holder" 2>/dev/null || true)"
+    if [[ "$with_command" == 1 ]]; then
+        command_line="$(ps -o command= -p "$holder" 2>/dev/null || true)"
+        command_line="${command_line//[$'\n\r\t']/ }"
+        # The program being run sits at the end of a launch script.
+        if (( ${#command_line} > 200 )); then
+            command_line="${command_line:0:80} ... ${command_line: -115}"
+        fi
+    fi
     printf 'pid %s (age %ss' "$holder" "$age"
     [[ -n "$command_line" ]] && printf ', command: %s' "$command_line"
     printf ')'
+}
+
+# _ir_print_holder_line <lock-name> <lockdir> <pid> — one `held by` line. A
+# pid's command is printed on its first line only, tracked in the caller's
+# _ir_shown.
+_ir_print_holder_line() {
+    local with_command=1
+    [[ "$_ir_shown" != *" $3 "* ]] || with_command=0
+    _ir_shown+="$3 "
+    echo "$1: held by $(_ir_lock_holder_info "$2" "$3" "$with_command")"
 }
 
 _ir_suite_holder_info() {
@@ -1334,14 +1353,14 @@ ir_print_lock_state() {
     ir_sweep_stale
     local budget
     budget="$(ir_cpu_budget)"
-    local in_use=0
+    local in_use=0 _ir_shown=" "
     local i
     for (( i=1; i<=budget; i++ )); do
         local slot="$IR_LOCK_ROOT/cpu/slot-$i"
         if [[ -d "$slot" ]]; then
             local h
             h="$(_ir_lock_holder "$slot" || echo "?")"
-            echo "cpu slot-$i lock: held by $(_ir_lock_holder_info "$slot" "$h")"
+            _ir_print_holder_line "cpu slot-$i lock" "$slot" "$h"
             in_use=$(( in_use + 1 ))
         fi
     done
@@ -1361,15 +1380,15 @@ ir_print_lock_state() {
     # A held gate stalls every CPU acquisition on the host; free prints nothing.
     local gate="$IR_LOCK_ROOT/cpu/walk" gate_holder
     if [[ -d "$gate" ]] && gate_holder="$(_ir_lock_holder "$gate")"; then
-        echo "cpu walk gate: held by $(_ir_lock_holder_info "$gate" "$gate_holder")"
+        _ir_print_holder_line "cpu walk gate" "$gate" "$gate_holder"
     fi
     if [[ -n "$gpu_holder" ]]; then
-        echo "gpu lock: held by $(_ir_lock_holder_info "$IR_LOCK_ROOT/gpu/lock" "$gpu_holder")"
+        _ir_print_holder_line "gpu lock" "$IR_LOCK_ROOT/gpu/lock" "$gpu_holder"
     else
         echo "gpu lock: free"
     fi
     if [[ -n "$perf_holder" ]]; then
-        echo "perf lock: held by $(_ir_lock_holder_info "$IR_LOCK_ROOT/perf/lock" "$perf_holder")"
+        _ir_print_holder_line "perf lock" "$IR_LOCK_ROOT/perf/lock" "$perf_holder"
     else
         echo "perf lock: free"
     fi

@@ -12,6 +12,11 @@
 # case that fails in both says nothing about the fix, and a control that could
 # not read a file it needed is a setup failure, never a number.
 #
+# A python suite whose first run dies at module import with ImportError,
+# ModuleNotFoundError, AttributeError or NameError, and whose second run passes,
+# is meaningful: the suite needs something only the fix provides. No case ran at
+# <ref>, so the result quotes the exception and gives no per-case count.
+#
 # Each stage is its own git repository: HEAD detached at the commit, a
 # populated index, no remote, objects borrowed read-only from this clone. The
 # suite runs with its own staged directory as cwd, as tests/run_all.sh does, so
@@ -98,13 +103,15 @@
 #
 # Exit status:
 #   75 suite slot wait expired before either stage ran
-#   0  control is meaningful — at least one case fails only on the old code
+#   0  control is meaningful — at least one case fails only on the old code, or
+#      a python suite cannot be imported there and passes on the working tree
 #   1  control is VACUOUS — no case fails only on the old code, so the suite
 #      does not test the fix
 #   2  usage error, bad ref, unsupported suite type, or a setup failure: no
 #      tally or zero cases on either stage, failures that cannot be matched by
-#      name, a path the ref run needed left off a --minimal stage, or cases
-#      that could not run on either stage with none failing only on the old code
+#      name, a path the ref run needed left off a --minimal stage, cases
+#      that could not run on either stage with none failing only on the old code,
+#      or an import abort at <ref> whose working-tree run does not pass
 
 set -euo pipefail
 
@@ -644,9 +651,16 @@ note_profile_writes "$WORK/old.out" "at $REF_LABEL"
 # Ahead of the tally: an aborted run has none, and the missing path is the more
 # useful diagnosis. Again after it: an own-tally suite can exit 0 with failures.
 [[ "$RC" -eq 0 ]] || refuse_unstaged
-read_tally "$WORK/old.out"
-[[ "$F" -eq 0 ]] || refuse_unstaged
-OLD_TALLY="$T,$F,$S"
+IMPORT_ABORT=""
+if [[ "$KIND" == python && "$RC" -eq 1 ]]; then
+    IMPORT_ABORT=$(python3 "$COMPARE" import-abort --output "$WORK/old.out" \
+        --roots "$WORK/old.roots" --suite "$(basename "$TEST_FILE")" | tr -d '\r')
+fi
+if [[ -z "$IMPORT_ABORT" ]]; then
+    read_tally "$WORK/old.out"
+    [[ "$F" -eq 0 ]] || refuse_unstaged
+    OLD_TALLY="$T,$F,$S"
+fi
 
 stage_commit "$NEW_STAGE" "$HEAD_FULL"
 write_roots new
@@ -668,6 +682,28 @@ run_suite "$NEW_STAGE" "$WORK/new.out" "on $TREE_LABEL"
 if [[ "$RC" -eq 0 ]]; then tail -1 "$WORK/new.out"; else cat "$WORK/new.out"; fi
 note_profile_writes "$WORK/new.out" "on $TREE_LABEL"
 read_tally "$WORK/new.out"
+
+if [[ -n "$IMPORT_ABORT" ]]; then
+    echo ""
+    echo "--- positive control result ---"
+    echo "  could not be imported at $REF_LABEL:"
+    echo "        $IMPORT_ABORT"
+    if (( RC != 0 || F != 0 || T <= S )); then
+        echo ""
+        echo "fleet-positive-control: the working tree does not pass, so the import abort at" >&2
+        echo "  $REF_LABEL shows nothing. Treat this as a setup failure, not a result." >&2
+        exit 2
+    fi
+    echo "  on the working tree: $T case(s), $S skipped, none failing"
+    echo ""
+    echo "MEANINGFUL: the suite could not be imported at $REF_LABEL. No per-case count."
+    echo ""
+    echo "For the PR body's test plan:"
+    echo "- [x] **Positive control**: \`$TEST_REL\` could not be imported at the pre-fix"
+    echo "      \`$REF\` (\`$REF_SHA\`): \`$IMPORT_ABORT\`."
+    echo "      It passes on $TREE_LABEL. No per-case count: no case ran at the ref."
+    exit 0
+fi
 
 REPORT=$(python3 "$COMPARE" compare --kind "$KIND" \
     --old-output "$WORK/old.out" --old-roots "$WORK/old.roots" --old-tally "$OLD_TALLY" \

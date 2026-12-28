@@ -360,6 +360,29 @@ class RemedyExecutes(LintCase):
         self.git("checkout", "-q", "master")
         self.assertExit(self.lint_base(), 2)
 
+    def lint_named(self, head, *source):
+        return self.run_lint(*(source or ("--base", "master")), "--head", head,
+                             "--title", "docs: fixture", "--body-file", self.body,
+                             cwd=self.repo)
+
+    def test_head_lints_a_branch_that_is_not_checked_out(self):
+        in_place = self.lint_base()
+        self.git("checkout", "-q", "master")
+        named = self.lint_named("feature")
+        self.assertExit(named, 1)
+        self.assertEqual(named.stdout, in_place.stdout)
+
+    def test_unresolvable_head_is_exit_two(self):
+        result = self.lint_named("no-such-ref")
+        self.assertExit(result, 2)
+        self.assertIn("cannot resolve --head 'no-such-ref'", result.stderr)
+
+    def test_head_without_base_is_exit_two(self):
+        result = self.lint_named("feature", "--messages-file",
+                                 self.write("messages.json", json.dumps(["docs: x"])))
+        self.assertExit(result, 2)
+        self.assertIn("--head is only valid with --base", result.stderr)
+
 
 class WorkflowShape(unittest.TestCase):
     def setUp(self):

@@ -1394,7 +1394,7 @@ _fetch_live_labels() {
     local repo="$1" target="$2" candidate="$3" labels_json normalized
     if ! labels_json=$(FLEET_CLAIM_CANDIDATE="$candidate" \
             gh api "repos/${repo}/issues/${target}/labels?per_page=100" \
-            --paginate --slurp 2>/dev/null); then
+            --paginate --slurp 2>"${_FETCH_LABELS_ERR:-/dev/null}"); then
         echo "fleet-claim: fresh label GET failed on $repo#$target" >&2
         return 1
     fi
@@ -3218,7 +3218,15 @@ _cmd_pr_label_release() {
 
     # Drop the same-host liveness marker (paired with the claim-side write).
     case "$prefix" in
-        fleet:reviewing-|fleet:resolving-|fleet:planning-)
+        fleet:reviewing-)
+            # The marker vouches for one claim, so releasing another number
+            # leaves it.
+            local _held_marker="$CLAIMS_DIR/_prlabel-reviewing-${agent}"
+            if [[ "$(cat "$_held_marker" 2>/dev/null)" == "$pr" ]]; then
+                rm -f "$_held_marker" 2>/dev/null || true
+            fi
+            ;;
+        fleet:resolving-|fleet:planning-)
             local _tag="${prefix#fleet:}"; _tag="${_tag%-}"
             rm -f "$CLAIMS_DIR/_prlabel-${_tag}-${agent}" 2>/dev/null || true
             ;;
@@ -3317,8 +3325,45 @@ _review_admission_gate() {
     return 1
 }
 
+# _refuse_second_review_claim <target> <agent>
+#   The sweep reads one reviewing marker per agent, so a claim on a second
+#   number would leave the first label without one. Refuses while the marker's
+#   number still carries the agent's label in either repository. A repository
+#   this host cannot see holds nothing; any other failed read refuses.
+_refuse_second_review_claim() {
+    local target="$1" agent="$2"
+    local marker="$CLAIMS_DIR/_prlabel-reviewing-$2"
+    [[ "$target" =~ ^[0-9]+$ && -f "$marker" ]] || return 0
+    local held label ns repo labels err_file release rc=0
+    held=$(tr -d '\r\n' < "$marker" 2>/dev/null) || return 0
+    [[ "$held" =~ ^[0-9]+$ && "$held" != "$target" ]] || return 0
+    label="fleet:reviewing-$(derive_host)-${agent}"
+    err_file=$(mktemp "${TMPDIR:-/tmp}/fleet-claim-held.XXXXXX") || return 1
+    for ns in engine game; do
+        repo=$(REPO_NS="$ns" repo_from_ns)
+        if ! labels=$(_FETCH_LABELS_ERR="$err_file" \
+                _fetch_live_labels "$repo" "$held" "$label" 2>/dev/null); then
+            grep -qE 'HTTP 404|Resource not accessible' "$err_file" && continue
+            echo "fleet-claim review-claim: refused #$target for $agent: could not read whether it still holds $repo#$held" >&2
+            sed 's/^/    /' "$err_file" >&2
+            rc=1
+            break
+        fi
+        if grep -qxF -- "$label" <<< "$labels"; then
+            release="fleet-claim review-release $held $agent"
+            [[ "$ns" == engine ]] || release="fleet-claim --repo $ns review-release $held $agent"
+            echo "fleet-claim review-claim: refused #$target for $agent: it still holds the review claim on $repo#$held. Release it first: $release" >&2
+            rc=1
+            break
+        fi
+    done
+    rm -f "$err_file"
+    return "$rc"
+}
+
 cmd_review_claim() {
     local rc=0
+    _refuse_second_review_claim "${1:-}" "${2:-unknown}" || return 1
     _cross_lane_precheck "fleet:reviewing-" "review-claim" "${1:-}" "${2:-unknown}" || rc=$?
     if [[ "$rc" -eq 3 ]]; then
         _confirm_incumbent_claim "fleet:reviewing-" "review-claim" "${1:-}" "${2:-unknown}"
@@ -3357,9 +3402,11 @@ cmd_review_release() {
         fi
     fi
 
-    local rc=0
+    local rc=0 verdict_marker="$CLAIMS_DIR/_review-verdict-${agent}"
     _cmd_pr_label_release "fleet:reviewing-" "review-release" "$pr" "$agent" || rc=$?
-    rm -f "$CLAIMS_DIR/_review-verdict-${agent}" 2>/dev/null || true
+    if [[ "$(cat "$verdict_marker" 2>/dev/null)" == "$pr" ]]; then
+        rm -f "$verdict_marker" 2>/dev/null || true
+    fi
     return "$rc"
 }
 cmd_resolving_claim() {
@@ -4421,6 +4468,23 @@ for issue in issues:
             print(f"issue\t{n}\t{name}")
 ' 2>/dev/null | tr -d '\r' || echo "")
         label_sweep_plan+=$'\n'"$plan_review_issues"
+
+        # Both lists hold open targets only, and smoke runs claim merged PRs.
+        # A claim a marker on this host still names is swept wherever its
+        # target is, or it refuses that agent's review claims with no end.
+        local marker marked marked_label
+        for marker in "$CLAIMS_DIR"/_prlabel-reviewing-*; do
+            [[ -f "$marker" ]] || continue
+            marked=$(tr -d '\r\n' < "$marker" 2>/dev/null) || continue
+            [[ "$marked" =~ ^[0-9]+$ ]] || continue
+            marked_label="fleet:reviewing-${this_host}-${marker##*/_prlabel-reviewing-}"
+            grep -qxF -e $'PR\t'"$marked"$'\t'"$marked_label" \
+                -e $'issue\t'"$marked"$'\t'"$marked_label" <<< "$label_sweep_plan" && continue
+            if _fetch_live_labels "$repo" "$marked" "$marked_label" 2>/dev/null \
+                    | grep -qxF -- "$marked_label"; then
+                label_sweep_plan+=$'\n'$'PR\t'"$marked"$'\t'"$marked_label"
+            fi
+        done
 
         [[ -z "$label_sweep_plan" ]] && continue
 
@@ -8288,7 +8352,9 @@ commands:
                                 fleet:reviewing-<host>-<agent> label. With
                                 FLEET_CLAIM_ADMIT=<review|planreview>:<lane>
                                 it is refused when the live labels no longer
-                                give that lane the work.
+                                give that lane the work. Also refused while
+                                the agent still holds a review claim on
+                                another number; release that one first.
   review-release <pr> <agent> [--require-verdict]
                                 release a review claim; normal reviewer
                                 completion requires the verdict guard.
