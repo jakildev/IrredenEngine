@@ -452,7 +452,8 @@ never taken from another commit, so a hang on a trial tree is always unread.
 - The record says `timeout`, never `fail`. The hosted run is asked each time the
   record is used, the delivery to the incident and the last read before the merge
   request included. A rerun that starts or turns green therefore stops the merge,
-  even when an earlier run on the trial tree passed the suite.
+  even when an earlier run on the trial tree passed the suite. One that turns red
+  after the trial stops it too: the next run tells the incident first.
 - A recorded timeout costs no run for an hour (`TIMEOUT_RETRY_SECONDS`). It turns
   into a failure as soon as the hosted run confirms it. After the hour an
   unconfirmed one is run once more; a confirmed one is not. One suite on one tree

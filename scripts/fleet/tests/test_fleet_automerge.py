@@ -4138,7 +4138,8 @@ class SuiteThatHangs(SuiteCase):
 
     def test_a_rerun_after_the_trial_stops_the_merge(self):
         unanswered = f"no reading on record answers for {SLOW_SUITE} any more"
-        withdrawn = f"hosted run 610 no longer confirms that {SLOW_SUITE} hangs on {MASTER_TIP[:9]}"
+        withdrawn = (f"what confirms that {SLOW_SUITE} hangs on {MASTER_TIP[:9]} changed from "
+                     "hosted run 610 to None")
         for name, conclusion, passed_before, reason in (
                 ("green", "success", False, unanswered),
                 ("running", None, False, self.UNREAD),
@@ -4161,7 +4162,27 @@ class SuiteThatHangs(SuiteCase):
         self.heads(self.tip_run())
         other = self.master_run(MASTER_TIP, "failure", f"{SLOW_SUITE}@?", self.TIP_RUN + 1)
         self.assert_stale(self.auto_with_change_after_the_trial(lambda: self.heads(other)), 0,
-                          "hosted run 610 no longer confirms")
+                          f"what confirms that {SLOW_SUITE} hangs on {MASTER_TIP[:9]} changed "
+                          "from hosted run 610 to hosted run 611")
+
+    def test_a_rerun_that_confirms_the_hang_after_the_trial_waits_for_the_delivery(self):
+        for run, merge_calls, over in (
+                (self.auto_with_change_after_the_trial, 0, {}),
+                (self.auto_with_change_at_the_stack_refusal, 1, {"stack": True})):
+            with self.subTest(merge_calls=merge_calls):
+                for commit, head, value in ((MASTER_TIP, None, "timeout"),
+                                            (MASTER_TIP, HEAD_A, "pass")):
+                    lane.fleet_trial_merge._record_suite(
+                        self.home / ".fleet", SLUG, commit, head, SLOW_SUITE, value)
+                self.heads(self.tip_run(conclusion="success", failed=None), **over)
+                self.assert_stale(
+                    run(lambda over=over: self.heads(self.tip_run(), **over)), merge_calls,
+                    f"master {MASTER_TIP[:9]} now fails {SLOW_SUITE} too, which this run has "
+                    "told no incident")
+                self.assertEqual(self.told, [])
+        self.auto()
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+        self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
 
     def test_a_confirmed_hang_merges_though_the_trial_tree_passed_before(self):
         lane.fleet_trial_merge._record_suite(
@@ -4182,6 +4203,49 @@ class SuiteThatHangs(SuiteCase):
             self.refused("it timed out on this host")
         self.assertEqual(self.told, [])
         self.assertNotIn("statuses", self.state())
+
+    def refused_when_the_tracker_read_ends_with(self, *tip_runs, incident=900, reason):
+        """The hosted runs become `tip_runs` right after the delivery has read
+        the incident, or the tracker list when there is none."""
+        ci = lane.fleet_master_ci
+        last = "_comments" if incident else "_trackers"
+        read = getattr(ci, last)
+
+        def changed(*args):
+            answer = read(*args)
+            self.heads(*tip_runs, incident=incident)
+            return answer
+
+        with mock.patch.object(ci, last, changed):
+            self.refused(reason)
+        self.assertNotIn("statuses", self.state())
+
+    def test_a_rerun_while_the_incident_is_read_tells_it_nothing(self):
+        self.reading_fixture.write_text(json.dumps(
+            {"default": {"verdict": "green", "suites": self.TIER}}), encoding="utf-8")
+        green = self.tip_run(conclusion="success", failed=None)
+        for incident in (900, None):
+            with self.subTest(incident=incident):
+                self.heads(self.tip_run(), incident=incident)
+                self.refused_when_the_tracker_read_ends_with(
+                    green, incident=incident, reason="it timed out on this host")
+                self.assertEqual(self.told, [])
+                self.assertEqual(self.gh_calls("issue create"), [])
+
+    def test_a_rerun_while_a_told_incident_is_read_posts_no_status(self):
+        other = self.master_run(MASTER_TIP, "failure", f"{SLOW_SUITE}@?", self.TIP_RUN + 1)
+        self.heads(self.tip_run())
+        with mock.patch.object(lane, "_post_trial_status", side_effect=lane.GhError("no answer")):
+            self.refused("no answer")
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+        for name, rerun, reason in (
+                ("green", self.tip_run(conclusion="success", failed=None),
+                 "it timed out on this host"),
+                ("another run", other, f"another hosted run fails {SLOW_SUITE}")):
+            with self.subTest(name):
+                self.heads(self.tip_run())
+                self.refused_when_the_tracker_read_ends_with(rerun, reason=reason)
+                self.assertEqual(len(self.told), 1)
 
     def test_a_hang_is_not_run_again_within_the_hour(self):
         for name, runs, where in (("no hosted run", (), self.PAIR),

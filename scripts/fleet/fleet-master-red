@@ -255,16 +255,19 @@ def isolate_by_suites(paths, base, candidates, suites, read_suites, now, clock, 
             if skipped and not failed:
                 raise Unread(f"{', '.join(skipped)} skipped on {sha[:9]}")
             passed = {name for name in suites if found[name] == fleet_trial_merge.PASS}
-            labels = suite_labels(paths.fleet, sha, failed, failed)
-            named = ": " + ", ".join(labels.values()) if failed else ""
             readings[sha] = {writer: {
                 "verdict": "red" if failed else "green" if len(passed) == len(suites) else "absent",
-                "failed": set(failed), "passed": passed,
-                "source": f"fleet-host suite run{named}"}}
+                "failed": set(failed), "passed": passed}}
         return readings[sha][writer]
 
     try:
         search_suites(base, candidates, read)
+        # Last: a hosted run can change while the search runs the other suites.
+        for sha, found in readings.items():
+            failed = sorted(found[writer]["failed"])
+            labels = suite_labels(paths.fleet, sha, failed, failed)
+            found[writer]["source"] = ("fleet-host suite run" + (": " if failed else "")
+                                       + ", ".join(labels.values()))
         missed = False
     except Unread as exc:
         missed = True
@@ -454,6 +457,8 @@ def try_revert(paths, number, culprit, suites, evidence, scratch):
     reason = pending_fix(number, pr)
     if reason:
         return reason
+    if suite_labels(records, tip, suites, failed) != labels:
+        return None
     branch = f"fleet/revert-{pr}-{number}-{head[:12]}"
     url = _git(root, "remote", "get-url", "origin").strip()
     _git(source, "push", url, f"HEAD:refs/heads/{branch}")

@@ -307,6 +307,30 @@ class FirstBreak(ReplayCase):
                       "this host, and hosted run 3 fails it too)\n", self.section())
         self.assertIn("- Green on its first parent: fleet-host suite run\n", self.section())
 
+    def test_a_hosted_rerun_during_the_search_names_nobody(self):
+        """The hosted run that confirms the hang starts again while the search
+        reads the first parent."""
+        self.record_suites({6245: {}, 6256: {SUITES[0]: "timeout"}})
+        read = master_red.fleet_trial_merge.read_suites
+
+        def rerun(repository, commit, *args, **kwargs):
+            answer = read(repository, commit, *args, **kwargs)
+            if commit == self.sha[6245] and self.sha[6256] in asked:
+                self.github.runs[self.sha[6256]].update(status="in_progress", conclusion=None)
+            asked.append(commit)
+            return answer
+
+        asked = []
+        with patch.object(self, "read_suites", None), \
+                patch.object(master_red.fleet_trial_merge, "read_suites", rerun), \
+                patch.object(master_red, "search_suites", lambda _base, candidates, reader: [
+                    reader(merge["sha"]) for merge in reversed(candidates)]), \
+                patch.object(master_reading, "origin_url", lambda _root: "unused"), \
+                patch.object(master_reading, "reference_repository", lambda _root: None):
+            self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(asked, [self.sha[6256], self.sha[6245]])
+        self.assert_not_isolated()
+
     def test_a_search_reads_in_its_own_clone(self):
         self.script_suites()
         used = []
@@ -1137,6 +1161,22 @@ class Revert(ReplayCase):
         with patch.object(master_red, "check_readings", rerun):
             self.tick(status=1)
         self.assertEqual(self.github.writes, [])
+
+    def test_a_hosted_rerun_during_the_last_reads_opens_nothing(self):
+        self.hang("tip")
+        pending = master_red.pending_fix
+        calls = []
+
+        def rerun(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                self.github.runs[self.sha[6245]].update(status="in_progress", conclusion=None)
+            return pending(*args)
+
+        with patch.object(master_red, "pending_fix", rerun):
+            self.tick(status=1)
+        self.assertEqual((len(calls), self.github.writes), (2, []))
+        self.assertEqual(self.git("branch", "--list", "fleet/*"), "")
 
     def test_a_hang_on_the_reverted_tree(self):
         self.hang("tip", "reverted")

@@ -158,7 +158,8 @@ and a run stays known after its incident closes.
   evidence for a culprit.
 
 A shared failure that the merge lane posts can be such a confirmed hang. The hosted
-run is asked again right before the post, but a post is not withdrawn: a rerun that
+run is asked again right before the post, after the incident has been read, and
+nothing is posted when it no longer agrees. A post is not withdrawn: a rerun that
 turns green later leaves it as this host's red. A green on a later commit settles it.
 
 A host stores a red reading before it delivers it. Until the delivery, a hosted

@@ -736,13 +736,14 @@ def put_culprit_section(number: int, body: str, git_root: Path, writer: str) -> 
 
 
 def _record_repeat(
-    issue: dict, comments: list[dict], commit: str, marker: str, git_root: Path, writer: str
+    issue: dict, comments: list[dict], commit: str, marker: str, git_root: Path, writer: str,
+    confirm=lambda: None,
 ) -> list[dict]:
     """Add a repeated reading of `commit` to this writer's own newest post on
     the incident, so every host reads which commits and runs were read. An edit
     replaces a whole body, so a post has one writer; a writer with none here
-    makes one. Returns the incident's events after the write, because another
-    host can write meanwhile."""
+    makes one. `confirm` is as in `apply_host_reading`. Returns the incident's
+    events after the write, because another host can write meanwhile."""
     number = int(issue["number"])
     own = [post for post in _posts(issue, comments)
            if writer in WRITER_MARKER_RE.findall(str(post.get("body") or ""))]
@@ -759,8 +760,10 @@ def _record_repeat(
             later = row["marker"]
         body = (body.replace(later, f"{marker}\n\n{later}", 1) if later
                 else f"{body}\n\n{marker}")
+        confirm()
         _edit_post(own[-1], f"{body}\n", git_root)
     else:
+        confirm()
         _comment(number, _signed(
             f"{marker}\n\nThis fleet host records here its readings that repeat what "
             "this incident already says.", writer), git_root)
@@ -1014,6 +1017,7 @@ def _upsert_host_unlocked(
     git_root: Path,
     writer: str,
     logger=None,
+    confirm=lambda: None,
 ) -> TrackerUpdate:
     trackers = _trackers(workflow)
     open_trackers = [issue for issue in trackers if issue.get("state") == "open"]
@@ -1063,6 +1067,7 @@ def _upsert_host_unlocked(
         reading = dict(reading, suites=lacks, failed_suites=lacks)
     if verdict == "red":
         if open_tracker is None:
+            confirm()
             return TrackerUpdate(_create_host_tracker(workflow, reading, git_root, writer), True)
         number = int(open_tracker["number"])
         suites = reading.get("failed_suites")
@@ -1074,10 +1079,11 @@ def _upsert_host_unlocked(
             if _repeats_red_evidence(_news(open_rows), suites, _suites_read(reading)):
                 standing = _standing_of_red(_record_repeat(
                     open_tracker, open_comments, commit,
-                    _repeat_marker(f"host={commit}", "red", suites), git_root, writer),
+                    _repeat_marker(f"host={commit}", "red", suites), git_root, writer, confirm),
                     commit, commit, suites)
         if standing != UNTOLD:
             return TrackerUpdate(number, False, stale=standing == SETTLED)
+        confirm()
         _comment(number, _signed(_host_evidence(workflow, reading, "red"), writer), git_root)
         return TrackerUpdate(number, True)
     if verdict != "green" or open_tracker is None:
@@ -1099,10 +1105,11 @@ def _upsert_host_unlocked(
             return TrackerUpdate(number, False)
         if not _reads_red(_record_repeat(
                 open_tracker, open_comments, commit,
-                _repeat_marker(f"host={commit}", "green", required), git_root, writer)):
+                _repeat_marker(f"host={commit}", "green", required), git_root, writer, confirm)):
             return TrackerUpdate(number, False)
         # A red was told during the write, so the green is held to it.
-        return _upsert_host_unlocked(workflow, reading, git_root, writer, logger)
+        return _upsert_host_unlocked(workflow, reading, git_root, writer, logger, confirm)
+    confirm()
     _comment(number, _signed(
         _host_evidence(workflow, reading, "green", required), writer), git_root)
     return TrackerUpdate(number, True)
@@ -1117,15 +1124,21 @@ def apply_host_reading(
     *,
     state_dir: Path | None = None,
     lock_wait_seconds: float = LOCK_WAIT_SECONDS,
+    confirm=lambda: None,
 ) -> TrackerUpdate:
     """Apply a host reading and keep the shared master-red alert in step. A
     commit's reading is applied once, whichever incident has it. A `named_only`
     one, which read just the suites it lists, is held against the open incident
-    alone: it adds those that incident lacks on the commit, or opens one."""
+    alone: it adds those that incident lacks on the commit, or opens one.
+
+    `confirm()` is called right before each write to the incident, after the
+    reads that lead to it. It raises when the reading no longer holds, which
+    stops the write and is the caller's to handle."""
     state_dir = state_dir or _state_dir()
     with _TrackerLock(workflow, state_dir, lock_wait_seconds):
         update = _upsert_host_unlocked(
-            workflow, reading, git_root, writer_id(state_dir), logger=logger)
+            workflow, reading, git_root, writer_id(state_dir), logger=logger,
+            confirm=confirm)
         path = alert_path(alerts_dir, workflow)
         if reading.get("verdict") == "red" and update.issue is not None and not update.stale:
             run = {
