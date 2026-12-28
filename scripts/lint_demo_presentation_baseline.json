@@ -23,15 +23,6 @@
     "R5": 1,
     "R8": 1
   },
-  "IRStatelessParticles": {
-    "R2": 1,
-    "R3": 1,
-    "R5": 1,
-    "R6": 1,
-    "R8": 1,
-    "R9": 1,
-    "R10": 1
-  },
   "IRVoxelEditor": {
     "R4": 7
   }
