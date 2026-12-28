@@ -52,7 +52,8 @@ def gh_json(argv):
 
 def enabled():
     conf = Path.home() / ".fleet" / "fleet-up.conf"
-    return "ratchet" in fleet_merge_class.read_enablement(conf).classes
+    classes = fleet_merge_class.read_enablement(conf).classes
+    return bool(classes & {"ratchet", fleet_merge_class.ALL_CLASS})
 
 
 def existing_pr():
