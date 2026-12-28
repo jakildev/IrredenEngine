@@ -23,6 +23,15 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # A pin change can remove versioned dylibs still needed by untouched creations.
+    # Override cached shared defaults without changing an embedding project's cache.
+    set(BUILD_SHARED_LIBS OFF)
+    if(PROJECT_IS_TOP_LEVEL)
+        set(BUILD_SHARED_LIBS OFF CACHE BOOL "Link fetched dependencies statically on macOS" FORCE)
+    endif()
+endif()
+
 # Default FetchContent deps to static on Linux so creation executables are
 # self-contained (no LD_LIBRARY_PATH tweaks or POST_BUILD .so copying).
 # FORCE is required because subprojects like easy_profiler do their own
