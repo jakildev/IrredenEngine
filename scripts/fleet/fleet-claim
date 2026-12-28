@@ -409,47 +409,56 @@ EOF
     echo "fleet-claim: WARN gh remove-label failed for '$label' on $repo#$issue; wrote sentinel $sentinel" >&2
 }
 
-# A steward claim's label carries a token of its own,
-# fleet:stewarding-<host>-<agent>.<token>, and no later claim has that name.
-# GitHub removes a label by name only, and a removal whose client timed out can
-# still land minutes later; with one name per claim it can only hit the claim it
-# was issued for. The token starts with the claiming dispatch's five-character
-# tag, so the label itself says whose claim it is.
+# A steward claim's label ends in a token of its own,
+# fleet:stewarding-<host>-<agent>.<umbrella>-<token>, and no other claim has that
+# name. GitHub removes a label by name only, and a removal whose client timed out
+# can still land minutes later; with one name per claim it can only hit the claim
+# it was issued for. The umbrella is in the name because deleting a label takes it
+# off every issue that carries it. The token starts with the claiming dispatch's
+# five-character tag, so the label itself says whose claim it is.
 # keep in sync with fleet_claim_liveness.py _CLAIM_TOKEN_RE
-STEWARD_LABEL_RE='^fleet:stewarding-(mac|linux|windows)-.+\.[0-9a-z]{9}$'
+STEWARD_LABEL_RE='^fleet:stewarding-(mac|linux|windows)-.+\.([0-9]+)-[0-9a-z]{10}$'
 
-# _new_steward_label <fleet:stewarding-host-agent>
-#   GitHub allows 50 characters in a label name, which the longest agent name on
-#   the longest host name fills with a nine-character token.
+# _new_steward_label <fleet:stewarding-host-agent> <umbrella>
+#   The token ends in the time in milliseconds, which repeats after 16 hours: one
+#   dispatch never makes the same name twice.
 _new_steward_label() {
-    local tag nonce
-    tag=$(_steward_dispatch_tag) || return 1
-    nonce=$(python3 -c '
-import secrets, string
-print("".join(secrets.choice(string.digits + string.ascii_lowercase) for _ in range(4)))
+    local stem stamp
+    stem=$(_steward_label_stem "$1" "$2") || return 1
+    stamp=$(python3 -c '
+import string, time
+digits = string.digits + string.ascii_lowercase
+now = time.time_ns() // 10**6
+print("".join(digits[now // 36**place % 36] for place in (4, 3, 2, 1, 0)))
 ' | tr -d '\r')
-    [[ "$nonce" =~ ^[0-9a-z]{4}$ ]] || return 1
-    printf '%s.%s%s\n' "$1" "$tag" "$nonce"
+    [[ "$stamp" =~ ^[0-9a-z]{5}$ ]] || return 1
+    if (( ${#stem} + ${#stamp} > 50 )); then
+        echo "fleet-claim: '$stem$stamp' is over GitHub's 50 characters for a label; claim under a shorter agent name" >&2
+        return 1
+    fi
+    printf '%s%s\n' "$stem" "$stamp"
 }
 
-# The tag of the calling dispatch; callers without a dispatch id share one.
-_steward_dispatch_tag() {
+# _steward_label_stem <fleet:stewarding-host-agent> <umbrella>
+#   What the labels of the calling dispatch's claims on this umbrella start with.
+#   Callers without a dispatch id share one tag.
+_steward_label_stem() {
     local tag
     tag=$(python3 "$FLEET_LIB_DIR/fleet_claim_liveness.py" dispatch-tag "${FLEET_DISPATCH_ID:-}" | tr -d '\r')
     if ! [[ "$tag" =~ ^[0-9a-z]{5}$ ]]; then
         echo "fleet-claim: could not work out the claim tag of this dispatch" >&2
         return 1
     fi
-    printf '%s\n' "$tag"
+    printf '%s.%s-%s\n' "$1" "$2" "$tag"
 }
 
 # _remove_claim_label <repo> <issue-or-pr> <label>
-#   One removal attempt. A steward label exists for one claim on one umbrella,
-#   so it is deleted from the repository, which also takes it off the umbrella;
-#   one that is already gone counts as removed.
+#   One removal attempt. A steward label that names this umbrella is on no other
+#   one, so it is deleted from the repository, which also takes it off the
+#   umbrella; one that is already gone counts as removed.
 _remove_claim_label() {
     local err
-    if [[ "$3" =~ $STEWARD_LABEL_RE ]]; then
+    if [[ "$3" =~ $STEWARD_LABEL_RE && "${BASH_REMATCH[2]}" == "$2" ]]; then
         err=$(gh label delete "$3" --repo "$1" --yes 2>&1) || [[ "$err" == *"HTTP 404"* ]]
     else
         gh issue edit "$2" --repo "$1" --remove-label "$3" >/dev/null 2>&1
@@ -1450,7 +1459,7 @@ _acquire_label_on() {
     for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
         attempts_made=$attempt
         # Every attempt, since an earlier one's own removal can still land.
-        if [[ "$prefix" == "fleet:stewarding-" ]] && ! label=$(_new_steward_label "$base"); then
+        if [[ "$prefix" == "fleet:stewarding-" ]] && ! label=$(_new_steward_label "$base" "$target"); then
             echo "fleet-claim: could not make a label name for a steward claim on $repo#$target" >&2
             return 1
         fi
@@ -3180,15 +3189,15 @@ _cmd_pr_label_release() {
     if [[ "$prefix" == "fleet:stewarding-" ]]; then
         # A release can be retried after its dispatch ended and the pane claimed
         # again, so it takes only the labels of the dispatch that calls it.
-        local held tag rc=0
-        tag=$(_steward_dispatch_tag) || return 1
+        local held stem rc=0
+        stem=$(_steward_label_stem "$label" "$pr") || return 1
         if ! held=$(_own_steward_labels "$repo" "$pr" "$agent"); then
             echo "${cmd_name}: could not read the labels of $repo ${target_word}#$pr; this host's sweep removes the claim once it is past the steward TTL" >&2
             return 1
         fi
         while IFS= read -r label; do
             [[ -n "$label" ]] || continue
-            if [[ "$label" != "${prefix}${host}-${agent}.${tag}"* ]]; then
+            if [[ "$label" != "$stem"* ]]; then
                 echo "${cmd_name}: left '$label' on $repo ${target_word}#$pr; another dispatch of this pane claimed it" >&2
                 continue
             fi
@@ -3577,14 +3586,14 @@ _amend_clear_tiers() {
 # pane's live dispatch is no leftover to anyone else: a claim retried after its
 # own dispatch ended is refused.
 cmd_steward_claim() {
-    local umbrella="${1:-}" agent="${2:-unknown}" repo held label tag
+    local umbrella="${1:-}" agent="${2:-unknown}" repo held label stem
     repo=$(repo_from_ns)
     if [[ "$umbrella" =~ ^[0-9]+$ && -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
-        tag=$(_steward_dispatch_tag) || return 1
+        stem=$(_steward_label_stem "fleet:stewarding-$(derive_host)-$agent" "$umbrella") || return 1
         held=$(_own_steward_labels "$repo" "$umbrella" "$agent") || return 1
         while IFS= read -r label; do
             [[ -n "$label" ]] || continue
-            if [[ "$label" != "fleet:stewarding-$(derive_host)-${agent}.${tag}"* ]] \
+            if [[ "$label" != "$stem"* ]] \
                     && _claim_owner_live "$label" "$(_ns_of_repo "$repo")" "$umbrella" 0; then
                 echo "steward-claim: '$label' on issue#$umbrella belongs to this pane's live dispatch (refusing)" >&2
                 return 1
@@ -8252,7 +8261,7 @@ commands:
   steward-claim <umbrella-issue> <agent>
                                 atomically claim an epic UMBRELLA ISSUE
                                 for a stewardship session via a
-                                fleet:stewarding-<host>-<agent>.<token>
+                                fleet:stewarding-<host>-<agent>.<umbrella>-<token>
                                 label, named anew for every claim
                                 (per-epic mutex for the epic-steward
                                 role; swept by cleanup --gh after

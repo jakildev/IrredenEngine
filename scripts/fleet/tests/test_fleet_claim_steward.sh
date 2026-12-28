@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for the epic-steward claim class: steward-claim /
-# steward-release on an umbrella ISSUE via a fleet:stewarding-<host>-<agent>.<token>
+# steward-release on an umbrella ISSUE via a fleet:stewarding-<host>-<agent>.<umbrella>-<token>
 # label named anew for every claim, and the cleanup --gh third pass that sweeps stale stewarding labels
 # off open fleet:epic issues after FLEET_CLAIM_STALE_SECS_STEWARD.
 #
@@ -75,8 +75,8 @@ MINE="${P}epic-steward"
 OTHER="fleet:stewarding-linux-epic-steward"
 # The labels of one claim each. A token starts with its dispatch's tag: xsrzf for
 # D1, rov5l for D2.
-MINE_CLAIM="$MINE.xsrzf0a1b"
-OTHER_CLAIM="$OTHER.xsrzf5e6f"
+MINE_CLAIM="$MINE.70-xsrzf0a1b2"
+OTHER_CLAIM="$OTHER.71-xsrzf5e6f7"
 
 echo "== steward-claim / steward-release wrappers (gh stub) =="
 
@@ -133,7 +133,7 @@ STUB_HOLDERS="$OTHER_CLAIM"
 rc=0
 cmd_steward_claim 1661 epic-steward >/dev/null 2>&1 || rc=$?
 assert_exit "$rc" 1 "persistent stewarding holder → exit 1 (never a co-win)"
-if grep -qE -- "^label delete $MINE\.[0-9a-z]{9} " "$REMOVE_LOG"; then
+if grep -qE -- "^label delete $MINE\.1661-[0-9a-z]{10} " "$REMOVE_LOG"; then
     ok "losing claimant self-removed its stewarding label"
 else
     bad "losing claimant did not self-remove (log: $(cat "$REMOVE_LOG"))"
@@ -149,13 +149,13 @@ case "$out" in
 esac
 
 echo "T4: steward-release removes the label"
-STUB_HOLDERS="$MINE_CLAIM $OTHER_CLAIM ${MINE}2.xsrzf0a1b $MINE.rov5l0a1b"
+STUB_HOLDERS="$MINE_CLAIM $OTHER_CLAIM ${MINE}2.70-xsrzf0a1b2 $MINE.70-rov5l0a1b2 $MINE.71-xsrzf0a1b2"
 : > "$REMOVE_LOG"
 rc=0
-FLEET_DISPATCH_ID=D1 cmd_steward_release 1661 epic-steward >/dev/null 2>&1 || rc=$?
+FLEET_DISPATCH_ID=D1 cmd_steward_release 70 epic-steward >/dev/null 2>&1 || rc=$?
 assert_exit "$rc" 0 "release exits 0"
 assert_eq "$(cat "$REMOVE_LOG")" "label delete $MINE_CLAIM --repo jakildev/IrredenEngine --yes" \
-    "release removed its own claim's label and no other agent's or dispatch's"
+    "release removed its own claim's label and no other agent's, dispatch's or umbrella's"
 STUB_HOLDERS=""
 
 echo "T5: _claim_decision geometry holds for the stewarding prefix"
@@ -323,9 +323,9 @@ assert_eq "$(swept)" 1 "--own-host sweeps this host's 61-minute-old dead label"
 assert_eq "$(swept_other)" 0 "--own-host leaves another host's 13-hour-old label"
 
 echo "T12: every claim has a label name of its own, which the liveness check reads"
-first=$(_new_steward_label "$MINE") || first=""
-second=$(_new_steward_label "$MINE") || second=""
-[[ "$first" != "$second" && "$first" =~ ^$MINE\.[0-9a-z]{9}$ ]] \
+first=$(_new_steward_label "$MINE" 70) || first=""
+second=$(_new_steward_label "$MINE" 70) || second=""
+[[ "$first" != "$second" && "$first" =~ ^$MINE\.70-[0-9a-z]{10}$ ]] \
     && ok "two claims by one agent have two names" || bad "claim names '$first' and '$second'"
 assert_eq "$(python3 -c '
 import sys
@@ -333,8 +333,12 @@ sys.path.insert(0, sys.argv[1])
 from fleet_claim_liveness import parse_claim_label
 print(*parse_claim_label(sys.argv[2]) or ())' "$SCRIPT_DIR" "$first" | tr -d '\r')" \
     "stewarding mac epic-steward" "the liveness check reads the agent without the token"
-longest=$(_new_steward_label "fleet:stewarding-windows-design-answerer") || longest=""
-assert_eq "${#longest}" 50 "the longest host and agent fit GitHub's 50 characters"
+longest=$(_new_steward_label "fleet:stewarding-windows-pool-10" 123456) || longest=""
+assert_eq "${#longest}" 50 "a pool pane on the longest host fits GitHub's 50 characters"
+rc=0
+out=$(_new_steward_label "fleet:stewarding-windows-pool-100" 123456 2>&1) || rc=$?
+[[ "$rc" -ne 0 && "$out" == *"50 characters"* ]] \
+    && ok "a longer name is refused with the reason" || bad "a 51-character name: exit $rc, $out"
 
 echo "== every order of claims, releases and sweeps by one pane =="
 
@@ -469,7 +473,7 @@ hub_held() {
     [[ "$(<"$HUB/claim-rc")" == 0 && "$(hub_mine)" == 1 && -e "$(<"$HUB/claim-on")" ]]
 }
 # A claim that meets another host's label, which goes before its first removal.
-RIVAL="fleet:stewarding-windows-epic-steward.0a1b2c3d4"
+RIVAL="fleet:stewarding-windows-pool-2.70-0a1b2c3d4e"
 rival_leaves() { rm -f "$HUB/on/${RIVAL#fleet:}"; }
 contended_claim() {
     rm -f "$HUB"/on/*
@@ -643,6 +647,65 @@ assert_eq "$(hub_mine)" 0 "its own dispatch still releases it"
 ( unset FLEET_DISPATCH_ID; rm -f "$FLEET_STATE_DIR/dispatch/pane-2.json"
   cmd_steward_claim 70 epic-steward; cmd_steward_release 70 epic-steward ) >/dev/null 2>&1
 assert_eq "$? $(hub_mine)" "0 0" "a session with no dispatch id claims and releases its own"
+
+echo "T19: two umbrellas of one dispatch, both claimed at the same moment"
+# Every token this shell makes ends in the same characters.
+python3() {
+    local out rc=0
+    out=$(command python3 "$@") || rc=$?
+    [[ "$1" == -c && "$out" =~ ^[0-9a-z]{4,5}$ ]] && out="${out//?/a}"
+    [[ -z "$out" ]] || printf '%s\n' "$out"
+    return "$rc"
+}
+# GitHub with two umbrellas: a directory for each, with a file per label on it.
+gh() {
+    local umbrella="" a found=1
+    [[ "$*" =~ issues/([0-9]+)/ || "$*" =~ ^issue\ edit\ ([0-9]+)\  ]] && umbrella="${BASH_REMATCH[1]}"
+    case "$*" in
+        "api "*"/labels --method POST"*)
+            for a in "$@"; do [[ "$a" == labels\[\]=* ]] && : > "$TWO/$umbrella/${a#labels[]=fleet:}"; done ;;
+        "api "*"/labels?"*) printf '[%s]\n' "$(two_list "$umbrella")" ;;
+        "api "*"/events"*)
+            [[ "$umbrella" == 70 ]] && hub_stamp "$(( $(date +%s) - 7200 ))" || hub_stamp "$(date +%s)" ;;
+        "issue edit "*) for a in "$@"; do :; done; rm -f "$TWO/$umbrella/${a#fleet:}" ;;
+        "label delete "*)
+            for a in 70 71; do
+                [[ -e "$TWO/$a/${3#fleet:}" ]] && found=0
+                rm -f "$TWO/$a/${3#fleet:}"
+            done
+            (( found == 0 )) || { echo "HTTP 404: Not Found" >&2; return 1; } ;;
+        "issue list "*"--label fleet:epic"*)
+            [[ "$*" == *IrredenEngine* ]] && printf '[{"number":70,"labels":%s},{"number":71,"labels":%s}]\n' \
+                "$(two_list 70)" "$(two_list 71)" ;;
+        *" list "*) echo "[]" ;;
+    esac
+    return 0
+}
+two_list() { HUB="$TWO/list-$1" hub_list; }
+two_on() { echo "$(find "$TWO/70" -type f | wc -l | tr -d ' ') $(find "$TWO/71" -type f | wc -l | tr -d ' ')"; }
+two_claims() {
+    rm -rf "$TWO"
+    mkdir -p "$TWO/70" "$TWO/71" "$TWO/list-70" "$TWO/list-71"
+    ln -s ../70 "$TWO/list-70/on"
+    ln -s ../71 "$TWO/list-71/on"
+    printf 'D1\n' > "$FLEET_STATE_DIR/dispatch-current/epic-steward"
+    steward_record epic-steward
+    ( export FLEET_DISPATCH_ID=D1
+      cmd_steward_claim 70 epic-steward && cmd_steward_claim 71 epic-steward ) >/dev/null 2>&1
+}
+TWO="$TMPROOT/two"
+two_claims && assert_eq "$(two_on)" "1 1" "both are won" || bad "a claim was refused"
+( FLEET_DISPATCH_ID=D1 cmd_steward_release 70 epic-steward ) >/dev/null 2>&1
+assert_eq "$(two_on)" "0 1" "a release of one leaves the other"
+two_claims || bad "a claim was refused"
+rm -f "$FLEET_STATE_DIR/dispatch/pane-2.json"
+( sweep_own ) >/dev/null 2>&1
+assert_eq "$(two_on)" "0 1" "a sweep of one leaves the other"
+two_claims || bad "a claim was refused"
+rm -f "$TWO"/70/*
+cp "$TWO"/71/* "$TWO/70/"
+( FLEET_DISPATCH_ID=D1 cmd_steward_claim 70 epic-steward ) >/dev/null 2>&1 || bad "the claim over a copied label was refused"
+assert_eq "$(two_on)" "1 1" "a claim that clears a label copied from the other leaves the other"
 
 echo
 echo "================================"

@@ -318,11 +318,11 @@ class ReviewAndResolveVerdicts(unittest.TestCase):
 
 
 class StewardVerdicts(unittest.TestCase):
-    """fleet:stewarding-*: the dispatch tag in the label, the pane's current id
+    """fleet:stewarding-*: the umbrella and dispatch tag in the label, the pane's current id
     and a live record in a steward-claiming role must all agree."""
 
     # xsrzf is the tag of D1.
-    LABEL = "fleet:stewarding-mac-pool-9.xsrzf0a1b"
+    LABEL = "fleet:stewarding-mac-pool-9.70-xsrzf0a1b2"
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -345,7 +345,7 @@ class StewardVerdicts(unittest.TestCase):
         for label, agent in (("fleet:stewarding-mac-pool-9", "pool-9"),
                              (self.LABEL, "pool-9"),
                              ("fleet:stewarding-mac-pool-9.short", "pool-9.short"),
-                             ("fleet:amending-mac-pool-9.0a1b2c3d4", "pool-9.0a1b2c3d4")):
+                             ("fleet:amending-mac-pool-9.70-0a1b2c3d4e", "pool-9.70-0a1b2c3d4e")):
             with self.subTest(label=label):
                 self.assertEqual(lv.parse_claim_label(label)[2], agent)
 
@@ -354,7 +354,7 @@ class StewardVerdicts(unittest.TestCase):
         self.assertEqual(self.fx.verdict(self.LABEL, 70)[0], lv.LIVE)
 
     def test_one_pass_holds_two_umbrellas(self):
-        other = "fleet:stewarding-mac-pool-9.xsrzf9z8y"
+        other = "fleet:stewarding-mac-pool-9.45-xsrzf0a1b2"
         self.assertEqual(self.fx.verdict(other, 45, ns="game")[0], lv.LIVE)
         self.assertEqual(self.fx.verdict(self.LABEL, 70)[0], lv.LIVE)
 
@@ -377,18 +377,21 @@ class StewardVerdicts(unittest.TestCase):
         self.assert_dead("no-dispatch")
 
     def test_another_host_does_not_vouch(self):
-        self.assert_dead("cross-host", label="fleet:stewarding-linux-pool-9.xsrzf0a1b")
+        self.assert_dead("cross-host", label="fleet:stewarding-linux-pool-9.70-xsrzf0a1b2")
+
+    def test_a_label_of_another_umbrella_does_not_vouch(self):
+        self.assert_dead("no-token", number=71)
 
     def test_a_label_without_a_whole_token_does_not_vouch(self):
         self.assert_dead("no-token", label="fleet:stewarding-mac-pool-9")
-        self.fx.dispatch(2, "pool-9.xsrzf", "", role="epic-steward")
-        self.fx.current("pool-9.xsrzf", "D1")
-        self.assert_dead("no-token", label="fleet:stewarding-mac-pool-9.xsrzf")
+        self.fx.dispatch(2, "pool-9.70-xsrzf", "", role="epic-steward")
+        self.fx.current("pool-9.70-xsrzf", "D1")
+        self.assert_dead("no-token", label="fleet:stewarding-mac-pool-9.70-xsrzf")
 
     def test_a_claim_without_a_dispatch_id_does_not_vouch(self):
         self.fx.current("pool-9", "")
         self.assert_dead("identity-mismatch",
-                         label=f"fleet:stewarding-mac-pool-9.{lv.dispatch_tag('')}0a1b")
+                         label=f"fleet:stewarding-mac-pool-9.70-{lv.dispatch_tag('')}0a1b2")
 
 
 class AmendingVerdicts(unittest.TestCase):

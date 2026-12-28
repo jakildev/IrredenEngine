@@ -34,9 +34,9 @@ Arms, first match wins:
         for reviewing)                                       → 0
   (iii-p) planning, reviewing or resolving without that exact
         dispatch record                                      → 1
-  (iii-s) stewarding: the label carries the tag of the pane's
-        current dispatch id, and a live record puts the owner
-        in a steward-claiming role                           → 0,
+  (iii-s) stewarding: the label carries this umbrella and the tag
+        of the pane's current dispatch id, and a live record puts
+        the owner in a steward-claiming role                 → 0,
         otherwise                                            → 1
   (iii′) the owner's abandon pin names this item: the dispatcher
         holds the pane for one resume of it                  → 0
@@ -57,7 +57,7 @@ stamped id that matches no dispatch, so past its grace it needs the dispatch
 record, a reservation, or the pane's current id being absent.
 
 A steward dispatch carries no target, so the record alone cannot tie it to an
-umbrella: the dispatch tag in the label does. The tag comparison is what
+umbrella: the label, which carries both, does. The tag comparison is what
 keeps a later steward pass in the same pane from vouching for an umbrella an
 earlier pass left claimed.
 
@@ -99,10 +99,10 @@ _DISPATCH_ONLY = frozenset({"planning", "reviewing", "resolving"})
 # answerer on the umbrella whose proposal it answers.
 STEWARD_CLAIM_ROLES = frozenset({"epic-steward", "design-answerer"})
 
-# The token that ends a stewarding label and names one claim: the claiming
-# dispatch's tag, then four random characters.
+# What ends a stewarding label and names one claim: its umbrella, the claiming
+# dispatch's tag, then five characters for the time.
 # keep in sync with fleet-claim's STEWARD_LABEL_RE
-_CLAIM_TOKEN_RE = re.compile(r"\.([0-9a-z]{5})[0-9a-z]{4}$")
+_CLAIM_TOKEN_RE = re.compile(r"\.([0-9]+)-([0-9a-z]{5})[0-9a-z]{5}$")
 
 _TARGET_RE = re.compile(r"^([a-z-]+):([a-z]+):(\d+)(?::|$)")
 
@@ -198,12 +198,12 @@ def _target_names_item(target, kinds, ns, number):
     return bool(m and m.group(1) in kinds and m.group(2) == ns and int(m.group(3)) == number)
 
 
-def _steward_verdict(label, agent, dirs):
+def _steward_verdict(label, agent, number, dirs):
     token = _CLAIM_TOKEN_RE.search(label)
-    if not token:
+    if not token or int(token.group(1)) != number:
         return CANNOT_VOUCH, {"arm": "no-token", "agent": agent}
     current = _current_dispatch(dirs, agent)
-    if not current or dispatch_tag(current) != token.group(1):
+    if not current or dispatch_tag(current) != token.group(2):
         return CANNOT_VOUCH, {"arm": "identity-mismatch", "agent": agent}
     for rec in _dispatch_records(os.path.join(dirs["state"], "dispatch"), agent):
         if rec.get("role") in STEWARD_CLAIM_ROLES:
@@ -267,7 +267,7 @@ def verdict(label, ns, number, *, this_host, ttl, now, dirs,
         return CANNOT_VOUCH, {"arm": "cross-host", "host": host}
     number = int(number)
     if kind == "stewarding":
-        return _steward_verdict(label, agent, dirs)
+        return _steward_verdict(label, agent, number, dirs)
 
     stamped = ""
     if kind == "amending":
