@@ -192,8 +192,7 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 
 - **Each hold has a label name of its own.** GitHub removes a label by name, so
   under one shared name a session that lifts one hold could take off a newer
-  one it never read. A release can take off only the hold it read, and the
-  labels and the head alone say whether a PR is held.
+  one it never read. A release can take off only the hold it read.
 - **A label that was taken off and put back is flagged**, so it does not lift
   on a condition that was met long ago.
 - **Only the fleet's own comments count** as records, receipts or evidence:
@@ -204,10 +203,15 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 - **A reading is good for one head, and its label says which.** A push can land
   between any check and any write, so this release never leaves the PR without a
   label. It first adds `fleet:merge-hold-<id>.<first 12 of the head>.<random>`,
-  then removes the labels of that hold it had read. The lane's predicate admits
-  such a label only for the head the merge request pins. A new head is held
-  again by itself until it has a reading of its own. The label stays on the
-  merged PR.
+  then removes the labels of that hold it had read. Such a label refuses every
+  head but the one it names, so a new head is held again by itself until it has
+  a reading of its own. The label stays on the merged PR.
+- **A label's name never lets a head pass.** For the head it names, the lane also
+  reads the record, the receipt for exactly that head, its evidence and the
+  label's one application, at the assessment and before each merge request. What
+  is missing, invalid or unreadable there keeps the PR held. The digest uses the
+  same rule (`passes` in `fleet_merge_hold.py`); the scout reads the name alone,
+  and only to wake the merger.
 - **An owner step has no automatic release.** Every fleet session posts under
   the owner's login, so no comment can stand for the owner's word.
 - **A lifted hold restores nothing.** The lane reads every other gate again.

@@ -72,10 +72,13 @@ class HoldCase(unittest.TestCase):
         return [name for name in self.row()["labels"] if hold.is_hold(name)]
 
     def refused(self, head=None):
-        """Why the merge lane's label predicate refuses `head`, by default the
+        """Why the merge lane's two hold gates refuse `head`, by default the
         current one."""
         row = self.row()
-        return fleet_merge_class.label_block_reason(row["labels"], head=head or row["head"])
+        head = head or row["head"]
+        with mock.patch.object(fleet_github, "run", gh.run):
+            return (fleet_merge_class.label_block_reason(row["labels"], head=head)
+                    or hold.block_reason(REPO, 10, row["labels"], head))
 
     @staticmethod
     def delete_calls(label):
@@ -583,6 +586,79 @@ class Reading(HoldCase):
         self.assertIn(f"blocked by label {owner}", self.refused())
         self.assertIn(f"{forged} has no record", self.run_ok("show", "10"))
         self.run_refused("release", "10", says="stays held")
+
+    def bind_by_hand(self, record=None):
+        """Leave one label on, bound to the current head as a release would
+        write it, for the record with this id. No release ran."""
+        record = record or hold.record_id(self.held()[0])
+        bound = f"{hold.LABEL}-{record}.{OLD[:12]}.123456"
+
+        def change(state):
+            for name in self.held():
+                gh.label_off(state, PR, name)
+            gh.label_on(state, PR, bound)
+        self.edit(change)
+        return bound
+
+    def assert_held_by(self, bound, says):
+        self.assertIsNone(fleet_merge_class.label_block_reason(self.row()["labels"], head=OLD))
+        self.assertIn(f"blocked by label {bound}: ", self.refused())
+        self.assertIn(says, self.refused())
+        self.assertIn(says, self.run_ok("show", "10"))
+        self.run_refused("release", "10", says=says)
+
+    def test_a_bound_label_alone_lets_nothing_pass(self):
+        self.assert_held_by(self.bind_by_hand(record=999), "has no record")
+        for kind in ("owner", "merge"):
+            with self.subTest(kind=kind):
+                HoldCase.setUp(self)
+                self.set_hold(kind)
+                self.assert_held_by(self.bind_by_hand(), "has no record")
+
+    def test_a_bound_label_passes_only_with_a_valid_receipt_for_that_head(self):
+        bound = self.bind_by_hand()
+        self.assert_held_by(bound, "no reading is posted")
+
+        def receipt(head, evidence):
+            return hold.receipt_body({"v": 1, "hold": hold.record_id(bound), "head": head,
+                                      "evidence": evidence}, "a frame time")
+        for login, head, evidence, says in (
+                ("stranger", OLD, int(self.evidence), "no reading is posted"),
+                (gh.FLEET, OLD[:12] + "f" * 28, int(self.evidence), "for an older head"),
+                (gh.FLEET, OLD, 999, "names evidence")):
+            with self.subTest(says=says):
+                self.forge(receipt(head, evidence), login=login)
+                self.assert_held_by(bound, says)
+        self.post_reading(OLD)
+        self.assertIsNone(self.refused())
+
+    def test_evidence_that_is_deleted_holds_the_head_again(self):
+        self.post_reading(OLD)
+        self.run_ok("release", "10")
+        self.assertIsNone(self.refused())
+        self.edit(lambda state: state["items"][PR].update(comments=[
+            row for row in state["items"][PR]["comments"] if str(row["id"]) != self.evidence]))
+        self.assert_held_by(self.held()[0], "names evidence")
+
+    def test_a_bound_label_put_back_does_not_inherit_its_release(self):
+        self.post_reading(OLD)
+        self.run_ok("release", "10")
+        bound, = self.held()
+        self.edit(lambda state: (gh.label_off(state, PR, bound), gh.label_on(state, PR, bound)))
+        self.assert_held_by(bound, "taken off and put back")
+
+    def test_a_bound_label_waits_for_records_that_are_not_readable_yet(self):
+        self.post_reading(OLD)
+        self.edit(lambda state: gh.lag(state, PR))
+        self.run_ok("release", "10")
+        self.assert_held_by(self.held()[0], "does not show yet when")
+        self.edit(lambda state: state["items"][PR].pop("stale"))
+        self.assertIsNone(self.refused())
+        for kind in ("comments", "events"):
+            with self.subTest(unreadable=kind):
+                self.edit(lambda state, kind=kind: state.update(fail=[f"issues/10/{kind}"]))
+                with self.assertRaises(hold.Unreadable):
+                    self.refused()
 
     def test_a_push_after_the_reading_makes_it_stale(self):
         self.run_ok("reading", "10", "--evidence",

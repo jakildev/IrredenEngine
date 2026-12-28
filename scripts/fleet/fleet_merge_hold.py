@@ -16,8 +16,8 @@ condition:
 
 Every hold has a label name of its own because GitHub removes a label by name
 and by nothing else. A release can therefore take off only the hold it read: a
-hold set meanwhile has another name and stays on. So the label alone says
-whether a pull request is held, and no history is needed to trust it.
+hold set meanwhile has another name and stays on. So a label is enough to hold
+a pull request, and no history is needed for that.
 
 The record is posted before the label. A `set` that stops between the two holds
 nothing and says so, and a numbered label that is on always has its record.
@@ -35,6 +35,12 @@ and refuses it for every other, so the hold is back in force by itself when a
 new head arrives, and that head needs its own reading. The nonce makes every
 such name new. Whoever removes a label has therefore added a later one, and the
 latest is always on, whatever the order of two releases.
+
+A label is never enough to let a head pass, because anyone who can label can
+write that name. `passes` is the one rule for that: the receipt for exactly this
+head and its evidence are on the pull request, and the label went on once. The
+lane asks `block_reason` before each merge request, and the digest and this tool
+use the same rule. The label's own text only spares the scout a read.
 
 `fleet-claim reconcile` R17 lifts a hold whose condition GitHub shows as met. It
 never lifts an owner step: every fleet session shares the owner's login, so no
@@ -63,7 +69,7 @@ import fleet_label_guard  # noqa: E402
 import fleet_public_text  # noqa: E402
 import fleet_trust  # noqa: E402
 from fleet_gate_reader import Unreadable, gh_api, gh_api_list  # noqa: E402
-from fleet_merge_class import MERGE_HOLD_HEAD_CHARS, hold_admits  # noqa: E402
+from fleet_merge_class import MERGE_HOLD_HEAD_CHARS, hold_names_head  # noqa: E402
 from fleet_merge_class import MERGE_HOLD_LABEL as LABEL  # noqa: E402
 
 PROG = "fleet-merge-hold"
@@ -102,14 +108,15 @@ class Hold:
     comment: int | None = None
     since: str = ""      # when its record was posted
     head: str = ""       # the head `assess` judged it on
+    listed: bool = True  # whether the history shows each head-bound label going on
 
     @property
     def label(self):
         return self.labels[0]
 
-    def admits(self, head):
-        """Whether its labels let `head` merge."""
-        return all(hold_admits(label, head) for label in self.labels)
+    def names(self, head):
+        """Whether each of its labels is bound to `head`; no proof of a reading."""
+        return all(hold_names_head(label, head) for label in self.labels)
 
 
 def is_hold(label):
@@ -178,9 +185,9 @@ def fetch_holds(repo, number, labels):
         else:
             by_record.setdefault(row["id"], (row, record, []))[2].append(name)
     for number, (row, record, own) in by_record.items():
-        first = f"{LABEL}-{number}"
-        state = REAPPLIED if first in own and applied.count(first) > 1 else ACTIVE
-        holds.append(Hold(state, tuple(own), record, number, row.get("created_at") or ""))
+        state = REAPPLIED if any(applied.count(name) > 1 for name in own) else ACTIVE
+        holds.append(Hold(state, tuple(own), record, number, row.get("created_at") or "",
+                          listed=all(name in applied for name in own if "." in name)))
     return holds, comments
 
 
@@ -261,6 +268,21 @@ def condition(hold, head, comments):
     return WAITING, "only the owner releases it"
 
 
+def passes(hold, head, comments):
+    """Whether `hold` is a released reading that lets `head` merge."""
+    return (hold.state == ACTIVE and hold.names(head) and hold.listed
+            and reading_state(hold, head, comments)[0] == MET)
+
+
+def block_reason(repo, number, labels, head):
+    """Why the holds among `labels` keep `head` from merging, or None."""
+    holds, comments = fetch_holds(repo, number, labels)
+    for hold in holds:
+        if not passes(hold, head, comments):
+            return f"blocked by label {hold.label}: {judge(hold, head, comments)[1]}"
+    return None
+
+
 def comments_of(repo, number):
     return gh_api_list(f"repos/{repo}/issues/{number}/comments", max_pages=MAX_PAGES)
 
@@ -276,9 +298,12 @@ def judge(hold, head, comments):
                         f"use `{PROG} set`")
     if hold.state == REAPPLIED:
         return BROKEN, f"{hold.label} was taken off and put back"
-    if hold.admits(head):
+    if passes(hold, head, comments):
         return PASSED, "its reading is posted, and the current head may merge"
-    return condition(hold, head, comments)
+    state, why = condition(hold, head, comments)
+    if state == MET and hold.names(head):
+        return WAITING, f"GitHub does not show yet when {hold.label} went on"
+    return state, why
 
 
 def assess(repo, number):
@@ -481,8 +506,9 @@ def cmd_set(args, repo):
     if pull.get("state") != "open":
         raise Refused(f"{repo}#{args.pr} is not open")
     passed = set()
-    for hold in fetch_holds(repo, args.pr, labels_of(pull))[0]:
-        if hold.state == ACTIVE and hold.admits(pull["head"]["sha"]):
+    holds, comments = fetch_holds(repo, args.pr, labels_of(pull))
+    for hold in holds:
+        if passes(hold, pull["head"]["sha"], comments):
             passed.add(hold.comment)
             continue
         if hold.state != ACTIVE:

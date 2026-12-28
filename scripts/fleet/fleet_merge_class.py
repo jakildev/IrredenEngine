@@ -56,7 +56,8 @@ MASTER_RED_LABEL = "fleet:master-red"
 # and `<this>-<record id>` for each hold the tool sets. Only the lane refuses
 # them; no other skip set does, so review, amend and rebase work go on. A hold
 # whose reading is posted carries `<this>-<record id>.<head>.<nonce>` instead,
-# which refuses every head but the one it names.
+# which refuses every head but the one it names. For that head the name proves
+# nothing: fleet_merge_hold.block_reason reads the record behind it.
 MERGE_HOLD_LABEL = "fleet:merge-hold"
 MERGE_HOLD_HEAD_CHARS = 12
 _HEAD_BOUND_HOLD_RE = re.compile(
@@ -534,8 +535,8 @@ def covers(label):
     return label in BLOCKING_EXACT or label.startswith(BLOCKING_PREFIXES)
 
 
-def hold_admits(label, head):
-    """True when `label` is a merge hold whose reading was taken on `head`."""
+def hold_names_head(label, head):
+    """True when `label` is a merge hold that names `head`."""
     bound = _HEAD_BOUND_HOLD_RE.fullmatch(label)
     return bool(bound) and str(head or "").startswith(bound[1])
 
@@ -550,7 +551,7 @@ def label_block_reason(labels, smoke_waits=False, head=None):
     if REQUIRED_LABEL not in names:
         return f"missing {REQUIRED_LABEL}"
     for name in sorted(names):
-        if name == REQUIRED_LABEL or hold_admits(name, head):
+        if name == REQUIRED_LABEL or hold_names_head(name, head):
             continue
         if name in BLOCKING_EXACT:
             return f"blocked by label {name}"
