@@ -39,8 +39,8 @@
 # executable it left. The verifiers' --no-build refuses a target without a
 # current record. A failed or interrupted build, whatever it was asked for,
 # leaves the build dir with no records, because it may have staged part of any
-# target; build the ones you need again by name. So does a build that generated
-# a header after it compiled a file which may include it. In a tree built before
+# target; build the ones you need again by name. So does a build that wrote a
+# header after it compiled a file which looks for it. In a tree built before
 # records existed, the first build of each target compiles it in full. Recording
 # never changes the exit status.
 #

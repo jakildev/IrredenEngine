@@ -103,11 +103,13 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   is replaced by a copy, so those keep their times. It also starts in a later second than the last output,
   which can delay a build by up to a second when one follows another at once.
 - **A new file can make a build compile more than make would.** An `#include`
-  may now find it before the file it found last time, so every object that
-  includes a file of that name is compiled again. CMake runs again too, because
+  may now find it before the file it found last time, or `__has_include` may now
+  find it at all, so every object that looks for a file of that name is compiled
+  again. CMake runs again too, because
   a glob may list the file. A new file that nothing includes compiles nothing.
-- **A build that generates a header after it compiled a file which may include
-  it is not recorded.** `ir-build` names the output; build the target again.
+- **A build that writes a header after it compiled a file which looks for it is
+  not recorded**, whether the header is new or has new content. `ir-build` names
+  the output; build the target again.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.
   Delete it and build the target twice: such a file counts as an input too, so

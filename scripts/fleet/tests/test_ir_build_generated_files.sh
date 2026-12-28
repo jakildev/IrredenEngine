@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A header that a build generates after it compiled a file which would include it
 # leaves that build without a record, and the next one brings the header in. A
-# first build, in which every generated file is new, is recorded at once
+# first build, in which every generated file is new, is recorded at once when each
+# header came first
 # (engine/tools/py/ir_build_record.py, publish). Runs real cmake, make and a C
 # compiler.
 
@@ -113,5 +114,127 @@ add_custom_command(TARGET late POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_di
 CMAKE_EOF
 echo '// a reason to link again' >> "$SOURCE/main.c"
 expect_late_header "a header written after the compile" "front-ruled"
+
+# From here on the program asks for headers that no earlier compile found.
+mkdir -p "$SOURCE/linked"
+cat > "$SOURCE/main.c" <<'C_EOF'
+#include <stdio.h>
+#include <made.h>
+#include "configured.h"
+#include <ruled.h>
+#include "asks.h"
+#define HAS(name) __has_include(name)
+#if HAS(<handed/on.h>)
+#include <handed/on.h>
+#else
+#define HANDED "no-handed"
+#endif
+#include "computed.h"
+#if __has_include(<through.h>)
+#include <through.h>
+#else
+#define THROUGH "no-through"
+#endif
+int main(void) {
+    puts(MADE); puts(CONFIGURED); puts(RULED);
+    puts(ASKED); puts(HANDED); puts(NAMED_TEXT); puts(THROUGH);
+    return 0;
+}
+C_EOF
+cat > "$SOURCE/asks.h" <<'C_EOF'
+#if defined(__has_include) && \
+    __has_include(<asked.h>)
+#include <asked.h>
+#else
+#define ASKED "no-asked"
+#endif
+C_EOF
+echo '#define NAMED_TEXT "no-computed"' > "$SOURCE/computed.h"
+cat >> "$SOURCE/CMakeLists.txt" <<'CMAKE_EOF'
+target_compile_definitions(late PRIVATE "NAMED=<named.h>")
+target_include_directories(late PRIVATE linked)
+CMAKE_EOF
+sleep 1.1
+expect_held "a program that asks for headers nothing has written" "no-asked"
+assert_contains "$(late_holds)" "no-handed" "it holds each fallback"
+
+# expect_withheld <label> <text>: the build that writes the header after the
+# compile is not recorded, and the next one brings the header in.
+expect_withheld() {
+    echo '// a reason to link again' >> "$SOURCE/main.c"
+    sleep 1.1
+    build zero "$1" --target late
+    assert_contains "$(verdict)" "no completed build" "$1: not recorded"
+    assert_contains "$(cat "$BUILD_LOG")" "build the target again" "$1: and says what to do"
+    build zero "$1, the next build" --target late
+    assert_eq "$(verdict)" "current" "$1, the next build: recorded"
+    assert_contains "$(late_holds)" "$2" "$1, the next build: holds the header"
+}
+# write_after <command> <parked file> <header>: copies the header after each link.
+write_after() {
+    echo "add_custom_command(TARGET late POST_BUILD COMMAND \${CMAKE_COMMAND} -E $1" \
+        "\${CMAKE_CURRENT_SOURCE_DIR}/parked/$2 \${gen}/$3)" >> "$SOURCE/CMakeLists.txt"
+}
+echo '#define ASKED "yes-asked"' > "$SOURCE/parked/asked.text"
+echo '#define HANDED "yes-handed"' > "$SOURCE/parked/handed.text"
+echo '#define NAMED_TEXT "yes-named"' > "$SOURCE/parked/named.text"
+echo '#define THROUGH "yes-through"' > "$SOURCE/parked/through.text"
+mkdir -p "$BINARY/gen/handed"
+# `copy` writes its output at every link, so only its content settles.
+write_after copy asked.text asked.h
+expect_withheld "a header an included file asks for" "yes-asked"
+write_after copy_if_different handed.text handed/on.h
+expect_withheld "a header asked for through a macro" "yes-handed"
+
+# The search finds it by a link from the source tree, not where it lies.
+if ln -s "$BINARY/elsewhere/through.h" "$SOURCE/linked/through.h" 2>/dev/null &&
+        [[ -L "$SOURCE/linked/through.h" ]]; then
+    mkdir -p "$BINARY/elsewhere"
+    write_after copy_if_different through.text ../elsewhere/through.h
+    expect_withheld "a header that a link leads to" "yes-through"
+fi
+
+# The compile reads the header, and the same build then writes another content.
+echo '#define ASKED "again-asked"' > "$SOURCE/parked/asked.text"
+expect_withheld "a header written again after the compile" "again-asked"
+
+# A copy that keeps an old time is no older for the compile that missed it.
+rm "$BINARY/gen/asked.h"
+sed -i.bak '/asked.text/d' "$SOURCE/CMakeLists.txt"
+sleep 1.1
+expect_held "the header is gone again" "no-asked"
+touch -t 200101010000 "$SOURCE/parked/asked.text"
+cat > "$SOURCE/keep_time.cmake" <<'CMAKE_EOF'
+file(COPY "${IN}" DESTINATION "${OUT}.dir")
+get_filename_component(name "${IN}" NAME)
+file(RENAME "${OUT}.dir/${name}" "${OUT}")
+CMAKE_EOF
+cat >> "$SOURCE/CMakeLists.txt" <<'CMAKE_EOF'
+add_custom_command(TARGET late POST_BUILD COMMAND ${CMAKE_COMMAND}
+    -D IN=${CMAKE_CURRENT_SOURCE_DIR}/parked/asked.text -D OUT=${gen}/asked.h
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/keep_time.cmake)
+CMAKE_EOF
+expect_withheld "a header that keeps an old time" "again-asked"
+
+# Last, as a computed name can be that of any file and so covers the cases above.
+cat > "$SOURCE/computed.h" <<'C_EOF'
+#if __has_include(NAMED)
+#include NAMED
+#else
+#define NAMED_TEXT "no-named"
+#endif
+C_EOF
+sleep 1.1
+expect_held "a source that asks for a computed name" "no-named"
+write_after copy_if_different named.text named.h
+expect_withheld "a header asked for by a computed name" "yes-named"
+
+# In a fresh tree all of them are missing at the compile, as in a clean build.
+rm -r "$BUILD"
+build zero "a first build that writes headers too late" --target late
+assert_contains "$(verdict)" "no completed build" "a first build that writes headers too late: not recorded"
+build zero "the second build" --target late
+assert_eq "$(verdict)" "current" "the second build: recorded"
+assert_contains "$(late_holds)" "again-asked" "the second build holds them"
 
 summarize "ir-build generated file tests (real cmake)"

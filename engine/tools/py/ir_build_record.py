@@ -30,10 +30,16 @@ searches, as they were when the last build started. In a tree without it nothing
 shows what the outputs were made from, so every one is made old, and each target
 is built in full once.
 
-A new file takes an input's place only if it has the name of one, so that is the
-test: it can remake an object that would come out the same, never the reverse. A
-header that a build itself generates may appear after an object was compiled
-without it. ``publish`` looks for those, and then records nothing.
+A new file matters to a compile only if it has a name the compile looked for: that
+of a file it read, or one that such a file asks for with ``__has_include``. That is
+the test: it can remake an object that would come out the same, never the reverse.
+
+A build also writes files that its own compiles read, and may do so too late.
+``settled`` therefore lists the build directory as well. An object is out of date
+when a file it looked for has appeared there since, and it did not read that file,
+or when one it did read has been given other content after the object was written.
+``publish`` looks for both, and then records nothing. The next ``begin`` makes those
+objects old.
 
 Only files in the build directory are ever changed. A hard link shares its times
 with every other name of the file, so such an output is replaced by a copy first.
@@ -70,7 +76,9 @@ from the source tree to an output is still an input itself.
 The check compares file times. It does not see a deleted input, or one whose
 modification time is older than the build because it was restored or came with
 the file. A build does see the latter. Neither looks for new files among the
-compiler's own headers, or for a framework or library found by name.
+compiler's own headers, or for a framework or library found by name. A header that
+is rewritten while a file that includes it compiles goes unseen too: only a missing
+dependency between the two lets that happen.
 
 Usage:
     ir_build_record.py begin   --build-dir DIR
@@ -85,6 +93,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import json
 import os
 import re
@@ -143,13 +152,25 @@ _DEPFILE_ESCAPE_RE = re.compile(r"\\([ #\\])|\$(\$)")
 # A directory the compiler searches, on its command line or in a response file.
 _SEARCH_RE = re.compile(
     r'(?:^|\s)-(?:I|isystem|iquote|idirafter)\s*("[^"]*"|(?:\\ |[^\s"])+)', re.MULTILINE)
-# A file the source only asks for, which no list of what it read names.
-_PROBE_RE = re.compile(r'__has_include(?:_next)?\s*\(\s*[<"]([^>"]+)[>"]')
+# A line that can ask whether a file exists, which no list of what a compile read
+# shows, that can name one for such a line, or that includes one by way of "..".
+_ASKING_RE = re.compile(
+    rb'^[ \t]*#[ \t]*(?:(?:el)?if\b[^\n]*|define[ \t]+\w+[ \t]+[<"][^\n]*'
+    rb'|(?:include(?:_next)?|import|embed)[ \t]*[<"][^\n]*\.\.[^\n]*)', re.MULTILINE)
+# A condition has no other use for a quoted or bracketed operand, so this also
+# finds one that a macro hands on to __has_include.
+_ASKED_RE = re.compile(rb'[(\w][ \t]*(?:"([^"\n]+)"|<([^<>"\n]+)>)')
+_COMPUTED_RE = re.compile(rb'\b__has_(?:include(?:_next)?|embed)[ \t]*\([ \t]*[^<"\s]')
+_CONTINUED_RE = re.compile(rb'\\\r?\n')
+# Stands for a computed name, which can be any.
+_ANY_NAME = "*"
 _CMAKE_DEPENDS_RE = re.compile(r"set\(CMAKE_MAKEFILE_DEPENDS\n(.*?)\n  \)", re.DOTALL)
 _SKIPPED_DIRS = frozenset({"docs", "save_files", "__pycache__"})
 # More links than any system follows for one path; ends a link that names itself.
 _MAX_LINKS = 64
 _SECOND_NS = 1_000_000_000
+# A larger file is taken for changed whenever it was written.
+_MAX_DIGESTED = 1 << 20
 # Older than any source. Zero can read as a missing file.
 _OLDEST_NS = _SECOND_NS
 
@@ -294,21 +315,43 @@ def _discard_held(build_dir: Path) -> None:
 
 
 @dataclass(frozen=True)
+class _Made:
+    """A file in the build directory, as a build found it."""
+
+    mtime_ns: int
+    # Unlike the other time, this one moves when a file is put there by a rename
+    # or by a copy that keeps its age.
+    ctime_ns: int
+    # Of its content. Empty for a file no build is known to have written.
+    digest: str = ""
+
+    def is_as(self, other: _Made) -> bool:
+        return ((self.mtime_ns, self.ctime_ns) == (other.mtime_ns, other.ctime_ns)
+                or (self.digest != "" and self.digest == other.digest))
+
+
+@dataclass(frozen=True)
 class _Settled:
     """What the last build whose start was settled found."""
 
     start_ns: int
     # The directories it listed in full: a file it does not name there is new.
     roots: frozenset[str]
-    # The modification time of each file.
+    # The modification time of each file outside the build directory.
     files: dict[str, int]
+    # The files in it.
+    made: dict[str, _Made]
+    # Where in it links from outside lead, whether or not anything is there.
+    exposed: frozenset[str]
 
 
 def _load_settled(build_dir: Path) -> _Settled | None:
     try:
         state = json.loads(_settled_path(build_dir).read_text(encoding="utf-8"))
-        return _Settled(int(state["start_ns"]), frozenset(state["roots"]), dict(state["files"]))
-    except (OSError, ValueError, KeyError, TypeError):
+        return _Settled(int(state["start_ns"]), frozenset(state["roots"]), dict(state["files"]),
+                        {path: _Made(*made) for path, made in state["made"].items()},
+                        frozenset(state["exposed"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -316,7 +359,9 @@ def _store_settled(build_dir: Path, settled: _Settled) -> None:
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=build_dir / STATE_DIR,
                                      prefix="settled.", delete=False) as stream:
         json.dump({"start_ns": settled.start_ns, "roots": sorted(settled.roots),
-                   "files": settled.files}, stream)
+                   "files": settled.files, "exposed": sorted(settled.exposed),
+                   "made": {path: (made.mtime_ns, made.ctime_ns, made.digest)
+                            for path, made in settled.made.items()}}, stream)
     os.replace(stream.name, _settled_path(build_dir))
 
 
@@ -348,9 +393,16 @@ def begin(build_dir: Path) -> int:
         start_ns = os.stat(stream.name).st_mtime_ns
     os.replace(stream.name, _generation_path(build_dir))
     # After the wait, so an edit that the scan misses is one that make sees.
-    scan = _Scan(_load_settled(build_dir))
-    _make_old(build_dir, [*unusable, *_unproven(build_dir, targets, rules, scan, written_s)])
-    _store_settled(build_dir, _Settled(start_ns, frozenset(scan.roots), scan.files))
+    before = _load_settled(build_dir)
+    scan = _Scan(before, build_dir)
+    made = _made(build_dir, before)
+    aged = [*unusable, *_unproven(build_dir, targets, rules, scan, made, written_s)]
+    _make_old(build_dir, aged)
+    for path in {str(output) for output in aged} & made.keys():
+        info = os.stat(path)
+        made[path] = _Made(info.st_mtime_ns, info.st_ctime_ns, made[path].digest)
+    _store_settled(build_dir, _Settled(start_ns, frozenset(scan.roots), scan.files, made,
+                                       frozenset(scan.exposed)))
     return start_ns
 
 
@@ -369,8 +421,8 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
     late = _compiled_too_early(build_dir)
     if late:
         _discard_held(build_dir)
-        return [f"{late[0]} was compiled before this build generated a header that it may "
-                "include; no build record written, build the target again"]
+        return [f"{late[0]} may have been compiled before this build wrote a header that it "
+                "looks for; no build record written, build the target again"]
     _records_dir(build_dir).mkdir(parents=True, exist_ok=True)
     for held in _held_dir(build_dir).glob("*.json"):
         if held.stem not in targets:
@@ -582,14 +634,17 @@ def _unshare(build_dir: Path, output: Path) -> None:
 class _Scan:
     """The files there are now, compared with those the last settled build found."""
 
-    def __init__(self, before: _Settled | None) -> None:
+    def __init__(self, before: _Settled | None, build_dir: Path) -> None:
         self.before = before
+        self.build_dir = build_dir
         self.roots: set[str] = set()
         self.files: dict[str, int] = {}
         self.changed: dict[str, os.stat_result] = {}
         # Where a compile or CMake searches: the new files, and the changed links.
         self.new: set[str] = set()
         self.moved_links: set[str] = set()
+        # Where links lead into the build directory.
+        self.exposed: set[str] = set()
 
     def look(self, paths: Iterator[Path], root: str = "", *, searched: bool = False) -> bool:
         """Take in ``paths``, and return whether one is new or changed.
@@ -604,9 +659,13 @@ class _Scan:
         for path in paths:
             try:
                 info = path.lstat()
-                # A link to nothing is no file to anyone who opens it.
-                if stat.S_ISLNK(info.st_mode) and not path.exists():
-                    continue
+                if stat.S_ISLNK(info.st_mode):
+                    end = Path(os.path.realpath(path))
+                    if end.is_relative_to(self.build_dir):
+                        self.exposed.add(str(end))
+                    # A link to nothing is no file to anyone who opens it.
+                    if not end.exists():
+                        continue
             except OSError:
                 continue
             name = str(path)
@@ -629,7 +688,7 @@ class _Scan:
 
 
 def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: list[_Rule],
-              scan: _Scan, written_s: int) -> Iterator[Path]:
+              scan: _Scan, made: dict[str, _Made], written_s: int) -> Iterator[Path]:
     """Each output that make would keep although it may lack an input's latest content.
 
     A changed file is left to make when it is of a later second than
@@ -641,16 +700,12 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
               if not path.is_relative_to(build_dir) for path in _opened(path, build_dir))
     for root in roots:
         scan.look(_walk(root, build_dir, code_only=True), f"code {root}", searched=True)
-    searched = _searched(targets)
-    for directory in _outermost(searched):
+    for directory in _outermost(_searched(targets)):
         if not directory.is_relative_to(build_dir) and not _reached(directory, roots):
             scan.look(_names(directory, build_dir), f"names {directory}", searched=True)
     restaged = {source: scan.look(_walk(source, build_dir, code_only=False), f"all {source}")
                 for source in {source for rule in rules for source in rule.staged}}
     names = _new_names(scan, build_dir)
-    probing = set(_probing(scan, names))
-    generated = _generated(build_dir, searched)
-    scan.files.update(generated)
     if scan.before is None:
         yield from (rule.output for rule in rules)
         return
@@ -658,17 +713,14 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
     # By file number: a compiler may spell a path in another case.
     unseen = {(info.st_dev, info.st_ino) for info in scan.changed.values()
               if stat.S_ISLNK(info.st_mode) or info.st_mtime_ns // _SECOND_NS <= written_s}
-    unseen |= probing
 
     @functools.cache
     def is_unseen(path: str) -> bool:
         return any((info.st_dev, info.st_ino) in unseen
                    for info in map(_lstat, _opened(Path(path), build_dir)) if info)
 
-    @functools.cache
-    def is_replaced(path: str) -> bool:
-        return _name(path) in names
-
+    compiles = _Compiles(rules)
+    seeking = {rule.output for rule, _ in compiles.seeking(names)} if names else set()
     if scan.new and _configured(build_dir).is_file():
         yield _configured(build_dir)
     for rule in rules:
@@ -677,11 +729,11 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
         elif unseen or names:
             if rule.depfile is not None and not rule.depfile.is_file():
                 yield rule.output
-            elif (any(is_unseen(str(path)) for path in rule.prerequisites)
-                    or any((is_replaced(path) and path != rule.source) or is_unseen(path)
-                           for path in _depfile_inputs(rule))):
+            elif (rule.output in seeking
+                    or any(is_unseen(str(path)) for path in rule.prerequisites)
+                    or any(map(is_unseen, compiles.inputs(rule)))):
                 yield rule.output
-    yield from _compiled_before(rules, targets, _new_files(generated, scan.before))
+    yield from _outdated(compiles, targets, scan.before, made)
 
 
 def _lstat(path: Path) -> os.stat_result | None:
@@ -705,19 +757,67 @@ def _new_names(scan: _Scan, build_dir: Path) -> set[str]:
     return names
 
 
-def _probing(scan: _Scan, names: set[str]) -> Iterator[tuple[int, int]]:
-    """The file number of each source that asks whether a file of ``names`` exists."""
-    for path in scan.files if names else ():
-        if not _is_code_input(os.path.basename(path)):
-            continue
-        try:
-            with open(path, encoding="utf-8", errors="replace") as stream:
-                text = stream.read()
-                info = os.fstat(stream.fileno())
-        except OSError:
-            continue
-        if any(_name(probe) in names for probe in _PROBE_RE.findall(text)):
-            yield info.st_dev, info.st_ino
+class _Compiles:
+    """What each compile read, and which files it looked for by name.
+
+    Most compiles of a tree read the same files, so each is looked at once.
+    """
+
+    def __init__(self, rules: list[_Rule]) -> None:
+        self.rules = [rule for rule in rules if rule.depfile and rule.depfile.is_file()]
+        self._inputs: dict[Path, frozenset[str]] = {}
+        self._joined: dict[Path, dict[str, str]] = {}
+        self._probes: dict[str, frozenset[str]] = {}
+
+    def inputs(self, rule: _Rule) -> frozenset[str]:
+        found = self._inputs.get(rule.output)
+        if found is None:
+            joined = self._joined.setdefault(rule.binary, {})
+            words = _depfile_words(rule)
+            for word in words - joined.keys():
+                joined[word] = os.path.join(rule.binary, word)
+            found = self._inputs[rule.output] = frozenset(map(joined.__getitem__, words))
+        return found
+
+    def every_input(self) -> set[str]:
+        return set().union(*map(self.inputs, self.rules))
+
+    def probes(self, path: str) -> frozenset[str]:
+        """The names ``path`` may ask for without reading the file, as it spells them."""
+        found = self._probes.get(path)
+        if found is None:
+            try:
+                with open(path, "rb") as stream:
+                    content = stream.read()
+            except OSError:
+                content = b""
+            lines = _ASKING_RE.findall(_CONTINUED_RE.sub(b" ", content))
+            asked = {os.fsdecode(quoted or bracketed).strip()
+                     for line in lines for quoted, bracketed in _ASKED_RE.findall(line)}
+            if any(map(_COMPUTED_RE.search, lines)):
+                asked.add(_ANY_NAME)
+            found = self._probes[path] = frozenset(asked)
+        return found
+
+    def seeking(self, names: set[str]) -> Iterator[tuple[_Rule, set[str]]]:
+        """Each compile that looked for one of ``names``, and the spellings it used."""
+        named = {}
+        probing = {}
+        for path in self.every_input():
+            if _name(path) in names:
+                named[path] = {path}
+            spelled = {probe for probe in self.probes(path)
+                       if probe == _ANY_NAME or _name(probe) in names}
+            if spelled:
+                probing[path] = spelled
+        for rule in self.rules:
+            inputs = self.inputs(rule)
+            # No search leads to the source itself.
+            found = set().union(*(named[path] for path in inputs & named.keys()
+                                  if path != rule.source),
+                                *(probing[path] for path in inputs & probing.keys()))
+            if found:
+                yield rule, found
 
 
 def _search_dirs(rule_dir: Path) -> set[Path]:
@@ -748,14 +848,15 @@ def _outermost(directories: set[Path]) -> list[Path]:
     return kept
 
 
-def _names(directory: Path, build_dir: Path, above: tuple[str, ...] = ()) -> Iterator[Path]:
+def _entries(directory: str, build_dir: str,
+             above: tuple[str, ...] = ()) -> Iterator[os.DirEntry[str]]:
     """Every file a search below ``directory`` can find, by the path it would use.
 
     Unlike ``_walk`` it names a file once for each link that leads to it, and
     leaves none out for its kind.
     """
     real = os.path.realpath(directory)
-    if real in above or (above and Path(real) == build_dir):
+    if real in above or (above and real == build_dir):
         return
     try:
         entries = list(os.scandir(directory))
@@ -763,69 +864,132 @@ def _names(directory: Path, build_dir: Path, above: tuple[str, ...] = ()) -> Ite
         return
     for entry in entries:
         if not entry.is_dir():
-            yield Path(entry.path)
+            yield entry
         elif entry.name not in ("CMakeFiles", STATE_DIR, ".git"):
-            yield from _names(Path(entry.path), build_dir, (*above, real))
+            yield from _entries(entry.path, build_dir, (*above, real))
 
 
-def _generated(build_dir: Path, searched: set[Path]) -> dict[str, int]:
-    """The files that a compile can find in the build directory, and their times."""
+def _names(directory: Path, build_dir: Path) -> Iterator[Path]:
+    return (Path(entry.path) for entry in _entries(str(directory), str(build_dir)))
+
+
+def _made(build_dir: Path, before: _Settled | None) -> dict[str, _Made]:
+    """The files in the build directory, except those CMake and make keep for themselves.
+
+    A digest is taken only of what was written since ``before``: a file that each
+    build writes again has one from the second build on.
+    """
     found = {}
-    for directory in _outermost({path for path in searched if path.is_relative_to(build_dir)}):
-        for path in _names(directory, build_dir):
-            info = _lstat(path)
-            if info:
-                found[str(path)] = info.st_mtime_ns
+    for entry in _entries(str(build_dir), str(build_dir)):
+        name = entry.path
+        try:
+            # On Windows an entry's own times can lag behind the file's.
+            info = os.stat(name) if os.name == "nt" else entry.stat()
+            modified_ns = info.st_mtime_ns
+            if entry.is_symlink():
+                modified_ns = max(modified_ns, os.lstat(name).st_mtime_ns)
+            made = _Made(modified_ns, info.st_ctime_ns)
+            last = before.made.get(name) if before else None
+            if last and last.is_as(made):
+                made = last
+            elif before and stat.S_ISREG(info.st_mode) and info.st_size <= _MAX_DIGESTED:
+                made = _Made(made.mtime_ns, made.ctime_ns,
+                             hashlib.blake2b(Path(name).read_bytes()).hexdigest())
+        except OSError:
+            continue
+        found[name] = made
     return found
 
 
-def _new_files(files: dict[str, int], before: _Settled) -> dict[str, int]:
-    return {path: time_ns for path, time_ns in files.items() if path not in before.files}
+def _file_id(path: str) -> tuple[int, int] | None:
+    """What two paths to one file share, however each is spelled or linked."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
 
 
-def _compiled_before(rules: list[_Rule], targets: list[tuple[Path, Path, Path]],
-                     generated: dict[str, int]) -> list[Path]:
-    """Each output compiled before a file of ``generated`` that it would now include.
+def _outdated(compiles: _Compiles, targets: list[tuple[Path, Path, Path]],
+              before: _Settled, made: dict[str, _Made]) -> Iterator[Path]:
+    """Each output compiled without what the build directory has held since ``before``.
 
-    Only a build writes there, so the times show which came first, and most
-    such files come first on purpose. A file its compile does not look for is
-    left out: demos may each generate a header of one name.
+    A new file counts whenever it was written. No time tells whether a compile
+    looked before it was there, as an object is dated by its end. One that came
+    first is normally among the files the compile read. An output that was made
+    old, and that no build has remade, is left out: make will do it anyway.
     """
-    if not generated:
-        return []
-    named: dict[str, list[str]] = {}
-    for path in generated:
-        named.setdefault(_name(path), []).append(path)
-    searched = {rule_dir: {path.resolve() for path in _search_dirs(rule_dir)}
+    new = {path for path in made if path not in before.made}
+    rewritten = {path for path in made if path not in new
+                 and not made[path].is_as(before.made[path])}
+    if not new and not rewritten:
+        return
+    ids = {path: _file_id(path) for path in compiles.every_input()}
+    written_ns = {_file_id(path): max(made[path].mtime_ns, made[path].ctime_ns)
+                  for path in rewritten}
+    late_inputs = {path: written_ns[ids[path]] for path in ids if ids[path] in written_ns}
+    output_ns = {rule.output: rule.output.stat().st_mtime_ns for rule in compiles.rules}
+    for rule in compiles.rules if late_inputs else ():
+        if output_ns[rule.output] == _OLDEST_NS:
+            continue
+        if any(late_inputs[path] >= output_ns[rule.output]
+               for path in compiles.inputs(rule) & late_inputs.keys()):
+            yield rule.output
+
+    if not new:
+        return
+    by_name: dict[str, list[str]] = {}
+    for path in new:
+        by_name.setdefault(_name(path), []).append(path)
+    new_ids = {path: _file_id(path) for path in new}
+    above = {path: {path, *map(str, Path(path).parents)} for path in new}
+    exposed = {path for path in new if not above[path].isdisjoint(before.exposed)}
+    searched = {rule_dir: {str(path.resolve()) for path in _search_dirs(rule_dir)}
                 for _, _, rule_dir in targets}
-    found = []
-    for rule in rules:
-        if rule.depfile is None or not rule.depfile.is_file():
+    parents = {path: os.path.dirname(path) for path in ids}
+    resolved = {parent: os.path.realpath(parent) for parent in set(parents.values())}
+
+    def may_find(path: str, spelling: str, places: set[str]) -> bool:
+        """Whether a search of ``places`` for ``spelling`` may come upon ``path``.
+
+        Demos may each generate a header of one name, and find only their own.
+        ``spelling`` is the whole path of a file that was read: what the source
+        calls it is then an end of that.
+        """
+        if path in exposed:
+            return True
+        within = above[path] & places
+        if spelling == _ANY_NAME:
+            return bool(within)
+        sought = f"/{Path(spelling).as_posix()}".lower()
+        return (any(sought.endswith(f"/{Path(path).relative_to(place).as_posix()}".lower())
+                    for place in within)
+                or any(os.path.normpath(os.path.join(place, spelling)) == path
+                       for place in places))
+
+    for rule, spellings in compiles.seeking(set(by_name)):
+        if output_ns[rule.output] == _OLDEST_NS:
             continue
-        inputs = {path for path in _depfile_inputs(rule) if path != rule.source}
-        rivals = [Path(path) for name in named.keys() & set(map(_name, inputs))
-                  for path in named[name] if path not in inputs]
-        written_ns = rule.output.stat().st_mtime_ns
-        rivals = [path for path in rivals if generated[str(path)] >= written_ns]
-        if not rivals:
-            continue
-        places = {Path(path).parent.resolve() for path in inputs}
+        inputs = compiles.inputs(rule)
+        read = {ids[path] for path in inputs}
+        places = {resolved[parents[path]] for path in inputs}
         for rule_dir, directories in searched.items():
             if rule.output.is_relative_to(rule_dir):
                 places |= directories
-        if any(rival.is_relative_to(place) for rival in rivals for place in places):
-            found.append(rule.output)
-    return found
+        if any(new_ids[path] not in read and may_find(path, spelling, places)
+               for spelling in spellings
+               for path in (new if spelling == _ANY_NAME else by_name[_name(spelling)])):
+            yield rule.output
 
 
 def _compiled_too_early(build_dir: Path) -> list[Path]:
-    """The outputs this build compiled before it generated a file they would include."""
-    settled = _load_settled(build_dir)
-    if settled is None:
+    """The outputs this build may have compiled before it wrote a file they look for."""
+    before = _load_settled(build_dir)
+    if before is None:
         return []
     targets = list(_with_sources(_present_rule_dirs(build_dir)))
-    generated = _new_files(_generated(build_dir, _searched(targets)), settled)
-    return _compiled_before(_rules(build_dir, targets), targets, generated) if generated else []
+    compiles = _Compiles(_rules(build_dir, targets))
+    return list(_outdated(compiles, targets, before, _made(build_dir, before)))
 
 
 def _source_roots(build_dir: Path, targets: list[tuple[Path, Path, Path]]) -> list[Path]:
@@ -848,21 +1012,19 @@ def _is_walked(relative: Path) -> bool:
     return not any(part.startswith(".") or part in _SKIPPED_DIRS for part in relative.parts)
 
 
-def _depfile_inputs(rule: _Rule) -> Iterator[str]:
+def _depfile_words(rule: _Rule) -> set[str]:
     """What the compiler or tool read to make the output, by the names it used.
 
     Text, as the depfiles of a large tree list millions of names, mostly the same.
     """
     if rule.depfile is None:
-        return
+        return set()
     text = rule.depfile.read_text(encoding="utf-8", errors="replace")
     # The output comes first, and its colon is the only one before a space.
     listed = re.split(r":\s", text.replace("\\\n", " "), maxsplit=1)[-1]
     if "\\" not in listed and "$" not in listed:
-        names = listed.split()
-    else:
-        names = [_DEPFILE_ESCAPE_RE.sub(r"\1\2", word) for word in _DEPFILE_WORD_RE.findall(listed)]
-    yield from (os.path.join(rule.binary, name) for name in names)
+        return set(listed.split())
+    return {_DEPFILE_ESCAPE_RE.sub(r"\1\2", word) for word in _DEPFILE_WORD_RE.findall(listed)}
 
 
 @dataclass(frozen=True)
