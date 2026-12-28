@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -1420,7 +1421,7 @@ class SessionParkers(Env):
             "dispatched_epoch": self.launched, "wrapper_pid": self.wrapper.pid, **values}))
 
     def lease(self, tag="dispatch-1", **values):
-        meta = {"id": f"{tag}-lease", "tag": tag, "holder_pid": self.wrapper.pid,
+        meta = {"id": uuid.uuid4().hex, "tag": tag, "holder_pid": self.wrapper.pid,
                 "owner_token": "", "created_at": self.launched + 1.5, **values}
         self.quiet.atomic_json(self.quiet.lease_path(tag) / "lease.json", meta)
         return meta
@@ -1483,7 +1484,7 @@ class SessionParkers(Env):
         self.assert_missing()
 
     def test_row_of_an_earlier_lease_on_the_tag_is_not_the_parker(self):
-        self.lease(id="next-lease")
+        self.lease()
         self.assert_missing()
 
     def test_report_leaves_the_lease_and_its_rows_alone(self):
@@ -1519,8 +1520,8 @@ class SessionParkers(Env):
         self.assertEqual(self.read(), (["unleased"], []))
 
     def test_unreadable_lease_is_listed_and_not_called_missing(self):
-        damaged = json.dumps({key: value for key, value in self.meta.items() if key != "id"})
-        for text in ("{", damaged):
+        damaged = [json.dumps({**self.meta, "id": value}) for value in (None, self.meta["id"][:-1])]
+        for text in ("{", *damaged):
             with self.subTest(text=text):
                 (self.quiet.lease_path("dispatch-1") / "lease.json").write_text(text)
                 self.assertEqual(self.read(), (["unread"], []))

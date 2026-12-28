@@ -1728,6 +1728,9 @@ UNREAD_ERRORS = (OSError, ValueError, IncompletePoll)
 
 CLOSED_STATES = frozenset({"off", "expired", "disabled"})
 
+# The form `cmd_lease_create` gives an id.
+LEASE_ID = re.compile(r"[0-9a-f]{32}")
+
 
 def session_payload(tag: str) -> dict:
     """`status_payload` for a session parker; raises where a window's record cannot be read.
@@ -1763,13 +1766,14 @@ def read_session_lease(file: Path, bound: dict | None = None) -> dict | None:
 
     OSError or ValueError for one that cannot be read or is damaged, so that
     neither passes for a replaced lease. So does one that carries the id of
-    `bound` and differs from it.
+    `bound` and differs from it, and one other than `bound` that a second read
+    does not confirm: damage can leave an id that has the right form.
     """
     meta = read_present(file)
     if meta is None:
         return None
     if not (
-        isinstance(meta.get("id"), str) and meta["id"]
+        isinstance(meta.get("id"), str) and LEASE_ID.fullmatch(meta["id"])
         and meta.get("tag") == file.parent.name
         and isinstance(meta.get("owner_token"), str)
         and type(meta.get("holder_pid")) is int and meta["holder_pid"] > 0
@@ -1778,6 +1782,8 @@ def read_session_lease(file: Path, bound: dict | None = None) -> dict | None:
         raise ValueError(f"{file}: not a whole lease")
     if bound and meta["id"] == bound["id"] and meta != bound:
         raise ValueError(f"{file}: differs from the lease of the same id")
+    if meta != bound and read_present(file) != meta:
+        raise ValueError(f"{file}: two reads differ")
     return meta
 
 

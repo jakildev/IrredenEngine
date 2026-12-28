@@ -100,6 +100,12 @@ class SessionFaults(unittest.TestCase):
                            if value is not None})
         self.damaged = [text] * count
 
+    def damaged_ids(self):
+        """Ids one damaged read can show in place of the lease's; the last has the right form."""
+        whole = self.q.read_json(self.lease / LEASE)["id"]
+        return [whole[:-1], whole + "0", "A" + whole[1:], "g" + whole[1:], whole + "\n",
+                whole[:-1] + ("1" if whole.endswith("0") else "0")]
+
     def opened(self, path, *args, **kwargs):
         if path.name == LEASE and not args and self.damaged:
             self.fired.append(self.clock)
@@ -306,7 +312,8 @@ class SessionFaults(unittest.TestCase):
 
     def test_a_damaged_lease_is_not_a_replaced_one(self):
         changes = [{"id": None}, {"id": ""}, {"id": 7}, {"created_at": 1.0}]
-        changes += [{"id": "next", **damage} for damage in (
+        changes += [{"id": damaged} for damaged in self.damaged_ids()]
+        changes += [{"id": "f" * 32, **damage} for damage in (
             {"tag": "other"}, {"holder_pid": None}, {"holder_pid": "42"}, {"holder_pid": 0},
             {"owner_token": None}, {"created_at": None})]
         for change in changes:
@@ -347,16 +354,32 @@ class SessionFaults(unittest.TestCase):
                 self.assertGreaterEqual(self.ended_at, 1100.0)
 
     def test_a_damaged_first_read_is_tried_again(self):
-        self.damage(2, id=None)
-        self.at(1100.0, self.drop)
-        self.assertEqual(self.park(), 0)
-        self.assertEqual(len(self.fired), 2)
-        self.assertGreaterEqual(self.ended_at, 1100.0)
+        """With and without the id its dispatch exports, which a damaged one differs from.
+
+        An id of the wrong form is refused however often it is read.
+        """
+        last = len(self.damaged_ids()) - 1
+        cases = [(exported, *case) for exported in (False, True)
+                 for case in ((2, None), *((2, nth) for nth in range(last)), (1, last))]
+        for exported, count, nth in cases:
+            with self.fresh((exported, count, nth)):
+                if exported:
+                    os.environ["FLEET_QUIET_LEASE_ID"] = self.q.read_json(self.lease / LEASE)["id"]
+                    os.environ["IR_QUIET_OWNER"] = "pane"
+                self.damage(count, id=None if nth is None else self.damaged_ids()[nth])
+                self.at(1100.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), count)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
 
     def test_a_failed_read_while_it_binds_is_tried_again(self):
         mkdir = Path.mkdir
-        for name, begin in (("failed", lambda: self.arm(LEASE, 1)),
-                            ("damaged", lambda: self.damage(1, id=None))):
+        begins = [("failed", lambda: self.arm(LEASE, 1)),
+                  ("no id", lambda: self.damage(1, id=None))]
+        begins += [(f"damaged id {nth}",
+                    lambda nth=nth: self.damage(1, id=self.damaged_ids()[nth]))
+                   for nth in range(len(self.damaged_ids()))]
+        for name, begin in begins:
             with self.fresh(name):
                 def bind(path, *args, begin=begin, **kwargs):
                     if path.name == "parkers" and not self.fired:
