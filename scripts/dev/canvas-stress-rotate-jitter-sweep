@@ -51,6 +51,8 @@
 #   WARMUP      settle frames before the sweep starts    (default: 60)
 #   MAX_JITTER  gate on jitter_score                     (default: see below)
 #   ROI_FRAC    central ROI as a fraction of the frame   (default: 0.5)
+#   LOG_DIR     existing folder for the run log and
+#               frame list                               (default: /tmp)
 #
 # Repo tooling — cmake + python3 stdlib only. Long enough (build + sweep + per-
 # frame scoring) to launch in the background and read on completion. Self-
@@ -73,6 +75,7 @@ WARMUP="${WARMUP:-60}"
 # baseline for the measured numbers.
 MAX_JITTER="${MAX_JITTER:-4.0}"
 ROI_FRAC="${ROI_FRAC:-0.5}"
+LOG_DIR="${LOG_DIR:-/tmp}"
 
 EXE_DIR="$BUILD_DIR/creations/demos/canvas_stress"
 SS_DIR="$EXE_DIR/save_files/screenshots"
@@ -92,14 +95,15 @@ mkdir -p "$SS_DIR"
 find "$SS_DIR" -maxdepth 1 -type f -name '*.png' -delete
 
 echo "[2/3] sweep: camera yaw ${FROM}->${TO} rad across $STEPS shots (entities frozen, --no-spin), warmup=$WARMUP gate=max_jitter=$MAX_JITTER"
-LOG="/tmp/canvas-stress-jitter-sweep.log"
+LOG="$LOG_DIR/canvas-stress-jitter-sweep.log"
 "$FLEET_RUN" --build-dir "$BUILD_DIR" IRCanvasStress --sweep-yaw "$FROM" "$TO" "$STEPS" \
     --no-spin --auto-screenshot "$WARMUP" >"$LOG" 2>&1 \
-    || { echo "  RUN FAILED (see $LOG)"; tail -5 "$LOG"; exit 1; }
+    || { echo "  RUN FAILED (see $LOG)"; tail -n 5 -- "$LOG"; exit 1; }
 
 echo "[3/3] scoring central ${ROI_FRAC} ROI ..."
-SS_DIR="$SS_DIR" METRIC="$METRIC" MAX_JITTER="$MAX_JITTER" ROI_FRAC="$ROI_FRAC" python3 - <<'PY'
-import glob, json, os, struct, subprocess, sys
+SS_DIR="$SS_DIR" METRIC="$METRIC" MAX_JITTER="$MAX_JITTER" ROI_FRAC="$ROI_FRAC" \
+    LOG_DIR="$LOG_DIR" python3 - <<'PY'
+import glob, json, os, struct, subprocess, sys, tempfile
 ss, metric = os.environ["SS_DIR"], os.environ["METRIC"]
 # Full frames in capture order = yaw order (screenshot_NNNNNN.png, no per-shot
 # crop — unlike shape_debug's centred --spin-shape crops). The metric ROI-scopes
@@ -115,9 +119,23 @@ frac = float(os.environ["ROI_FRAC"])
 rw, rh = int(w * frac), int(h * frac)
 rx, ry = (w - rw) // 2, (h - rh) // 2
 roi = f"{rx},{ry},{rw},{rh}"
-out = subprocess.run(
-    [sys.executable, metric, *frames, "--roi", roi, "--max-jitter", os.environ["MAX_JITTER"]],
-    capture_output=True, text=True)
+# The frames go to the metric in a list file: a fine sweep's paths are longer than
+# the command line native Windows accepts. The metric reads it in this encoding.
+# Its folder is this run's own, because another sweep may share LOG_DIR.
+try:
+    with tempfile.TemporaryDirectory(prefix="jitter-sweep-", dir=os.environ["LOG_DIR"]) as td:
+        frame_list = os.path.join(td, "frames.txt")
+        with open(frame_list, "w", encoding=sys.getfilesystemencoding(),
+                  errors=sys.getfilesystemencodeerrors()) as fh:
+            fh.writelines(f"{frame}\n" for frame in frames)
+        # One argument, so a LOG_DIR that starts with a dash is not read as an option.
+        out = subprocess.run(
+            [sys.executable, metric, f"--image-list={frame_list}", "--roi", roi,
+             "--max-jitter", os.environ["MAX_JITTER"]],
+            capture_output=True, text=True)
+except OSError as err:
+    print(f"  METRIC ERROR (not started): {str(err)[:160]}")
+    sys.exit(1)
 # The metric prints a JSON object on success and {"error": ...} (exit 2) on an
 # I/O / format / empty-interior failure. Report either gracefully.
 try:
