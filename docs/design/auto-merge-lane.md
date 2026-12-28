@@ -209,7 +209,8 @@ Five rules:
    a receipt for the current head. An owner step is lifted by the owner's command
    and by nothing else, because every fleet session posts under the owner's login
    and no comment can stand for the owner's word. A label that was put back is
-   judged by this rule again.
+   judged by this rule again. The PR or issue is read once more as the last call
+   before the label comes off, after any work on other holds.
 4. **A label alone is enough to hold.** Every `fleet:merge-hold` label refuses
    every head unless rule 2 admits it. One with no valid record, such as the bare
    name a person can pick in the web page, names no condition: it blocks, R17
@@ -220,12 +221,14 @@ Five rules:
    has its own. The name stays in the repository's label list: deleting it there
    would take it off every item that carries it.
 
-Three limits, from how labels work on GitHub:
+Four limits, from how labels work on GitHub:
 
 - A hold label that is taken off by hand is off. Sessions use the tool.
 - GitHub's merge request pins the head and no label, so a hold that lands after
   the lane's last label read is too late. That read comes right before each merge
   request, with trials on or off. Set the hold before the approval.
+- GitHub's label removal takes no condition. An issue that opens again after that
+  last read counts as opened after the release, which no hold covers.
 - Every rule is judged on what GitHub answers at the read. A comment list that is
   behind keeps a hold on. A label list that is behind can miss a hold set a moment
   ago. A deleted receipt or evidence comment counts until the list shows it gone.

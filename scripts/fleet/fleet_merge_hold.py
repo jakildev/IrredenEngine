@@ -46,9 +46,12 @@ head and its evidence are on the pull request. The lane asks `block_reason`
 before each merge request, and the digest and this tool use the same rule. The
 label's own text only spares the scout a read.
 
-`fleet-claim reconcile` R17 lifts a hold whose condition GitHub shows as met. It
-never lifts an owner step: every fleet session shares the owner's login, so no
-comment can stand for the owner's word. Whatever cannot be read stays held.
+`fleet-claim reconcile` R17 lifts a hold whose condition GitHub shows as met. The
+item of a `merge` or `close` hold is read once more as the last call before the
+label comes off. An issue that opens again after that read is one that opened
+again after the release, which no hold covers. R17 never lifts an owner step:
+every fleet session shares the owner's login, so no comment can stand for the
+owner's word. Whatever cannot be read stays held.
 
 `fleet-merge-hold` is the command. `python3 fleet_merge_hold.py apply` is
 reconcile's apply arm: it reads one finding on stdin and re-reads everything
@@ -103,6 +106,10 @@ _LABEL_RE = re.compile(rf"{LABEL}-(\d+)(\.[0-9a-f.]+)?")
 
 class Refused(Exception):
     """The command wrote nothing, or left the hold as it was."""
+
+
+class Unmet(Refused):
+    """The condition is not met at the removal, so the hold stays on."""
 
 
 @dataclass(frozen=True)
@@ -352,10 +359,27 @@ def _add_label(repo, number, label):
     return _confirm(repo, number, label)
 
 
-def remove(repo, number, hold, why):
-    """Release `hold`, and only it. Returns what happened. The comment follows
+def _still_met(hold):
+    """Read the item `hold` waits for again; Unmet unless its condition is met."""
+    try:
+        state, why = item_state(hold.record,
+                                read_item(hold.record["repo"], hold.record["number"]))
+    except Unreadable as exc:
+        raise Unmet(str(exc)) from exc
+    if state != MET:
+        raise Unmet(why)
+
+
+def remove(repo, number, hold, why, check=None):
+    """Release `hold`, and only it. Returns what happened. `check` is the last
+    call before each removal and raises to keep the label on. The comment follows
     the removal, so none says that a hold is off while it is on."""
-    if not any([_remove_label(repo, number, label) for label in hold.labels]):
+    was_on = False
+    for label in hold.labels:
+        if check:
+            check(hold)
+        was_on |= _remove_label(repo, number, label)
+    if not was_on:
         return "it was already off"
     try:
         _post(repo, number, release_body(hold.label, why), once=True)
@@ -365,14 +389,16 @@ def remove(repo, number, hold, why):
 
 
 def remove_met(repo, number, hold, why):
-    """Release a hold because its condition is met. A reading releases only the
-    head it was judged on: see the module docstring for why the new label goes
-    on first, and is never one that is on already."""
+    """Release a hold because its condition is met. An issue can open again after
+    any earlier read, so an item is read once more right before the removal. A
+    reading releases only the head it was judged on, and the lane reads its proof
+    again: see the module docstring for why the new label goes on first, and is
+    never one that is on already."""
     if hold.record["kind"] == READING:
         head = hold.head[:MERGE_HOLD_HEAD_CHARS]
         _add_label(repo, number, f"{LABEL}-{hold.comment}.{head}.{secrets.token_hex(3)}")
-        why = f"{why} ({head}); a new head needs its own"
-    return remove(repo, number, hold, why)
+        return remove(repo, number, hold, f"{why} ({head}); a new head needs its own")
+    return remove(repo, number, hold, why, check=_still_met)
 
 
 def lift(repo, number, label):
@@ -383,7 +409,11 @@ def lift(repo, number, label):
         if label in hold.labels:
             if state != MET:
                 raise Refused(f"{name} stays held: {why}")
-            return f"lifted the merge hold on {name} ({why}): {remove_met(repo, number, hold, why)}"
+            try:
+                done = remove_met(repo, number, hold, why)
+            except Unmet as exc:
+                raise Refused(f"{name} stays held: {exc}") from exc
+            return f"lifted the merge hold on {name} ({why}): {done}"
     raise Refused(f"{name} does not carry {label} any more")
 
 
@@ -628,14 +658,20 @@ def cmd_release(args, repo):
     by_word = "the owner's step is done" if args.owner_done else args.withdraw and "withdrawn"
     if by_word and len(chosen) > 1:
         raise Refused(ambiguous(repo, args.pr, [hold for hold, _, _ in chosen]))
-    lines = []
+    lines, stays = [], []
     for hold, _, why in chosen:
-        done = (remove(repo, args.pr, hold, by_word) if by_word
-                else remove_met(repo, args.pr, hold, why))
+        try:
+            done = (remove(repo, args.pr, hold, by_word) if by_word
+                    else remove_met(repo, args.pr, hold, why))
+        except Unmet as exc:
+            stays.append(str(exc))
+            continue
         lines.append(f"{by_word or why}: {done}")
-    rest = [row for row in waiting if row not in chosen]
-    if rest:
-        lines.append(f"still held: {reasons(rest)}")
+    stays += [row[2] for row in waiting if row not in chosen]
+    if not lines:
+        raise Refused(f"{repo}#{args.pr} stays held: {'; '.join(stays)}")
+    if stays:
+        lines.append(f"still held: {'; '.join(stays)}")
     return f"{repo}#{args.pr}: {'; '.join(lines)}"
 
 

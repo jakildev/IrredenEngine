@@ -508,6 +508,115 @@ class Interleaved(HoldCase):
                     self.assertTrue(kinds)
 
 
+class Reopened(HoldCase):
+    """A condition that stops being met while a release is at work."""
+
+    def both(self, *kinds):
+        """Hold the pull request for each of `kinds`, all met; their labels."""
+        self.setUp()
+        labels = []
+        for kind in kinds:
+            record = {"v": 1, "kind": kind, "reason": "x", "repo": REPO,
+                      "number": 20 if kind == "merge" else 30, "what": "x"}
+            labels.append(self.forge(hold.record_body(record, REPO), login=gh.FLEET))
+            self.put_on(labels[-1])
+        for kind in kinds:
+            self.meet(kind)
+        return labels
+
+    def reopen(self):
+        self.edit(lambda state: state["items"][f"{REPO}#30"].update(state="open"))
+
+    def releases(self, kinds, fail=False):
+        """Release by the command and by reconcile, once per GitHub call either
+        makes, with the issue opened again before that call, or unreadable from
+        there on. Yields `(the close hold's label, call number, calls, output,
+        names for a subtest)`."""
+        def command(_label):
+            return "".join(map(str, gh.tool(hold, "release", "10")))
+
+        def reconcile(label):
+            try:
+                return hold.lift(REPO, 10, label)
+            except (hold.Refused, hold.Unreadable) as exc:
+                return str(exc)
+        for release in (command, reconcile):
+            at = 0
+            while True:
+                label = self.both(*kinds)[kinds.index("close")]
+                calls = []
+
+                def run(args, *rest, calls=calls, at=at, **kwargs):
+                    calls.append(" ".join(args))
+                    if len(calls) == at + 1:
+                        if fail:
+                            self.edit(lambda state: state["fail"].append("issues/30"))
+                        else:
+                            self.reopen()
+                    return gh.run(args, *rest, **kwargs)
+                with mock.patch.object(fleet_github, "run", run):
+                    said = release(label)
+                if len(calls) <= at:
+                    self.assertGreater(at, 4)
+                    break
+                yield label, at, calls, said, {"release": release.__name__, "kinds": kinds,
+                                               "before": calls[at]}
+                at += 1
+
+    PAIRS = (("close",), ("merge", "close"), ("close", "merge"), ("reading", "close"),
+             ("close", "reading"))
+
+    def test_an_issue_opened_again_before_the_removal_keeps_its_hold(self):
+        """Only the removal itself can come too late: GitHub puts no condition
+        on it."""
+        for kinds in self.PAIRS:
+            for label, at, calls, _said, names in self.releases(kinds):
+                delete = self.delete_call(label)
+                with self.subTest(**names):
+                    if delete in calls[:at + 1]:
+                        self.assertNotIn(label, self.held())
+                        continue
+                    self.assertNotIn(delete, calls)
+                    self.assertIn(label, self.held())
+                    self.assertIn("blocked by label", self.refused())
+
+    def test_an_issue_that_cannot_be_read_again_keeps_its_hold(self):
+        for label, at, calls, said, names in self.releases(("merge", "close"), fail=True):
+            with self.subTest(**names):
+                if self.delete_call(label) not in calls[:at + 1]:
+                    self.assertIn(label, self.held())
+                    self.assertIn("HTTP 502", said)
+
+    def test_the_command_names_what_it_released_and_what_stays(self):
+        merge, close = self.both("merge", "close")
+        real = gh.run
+
+        def run(args, *rest, **kwargs):
+            if " ".join(args) == self.delete_call(merge):
+                self.reopen()
+            return real(args, *rest, **kwargs)
+        with mock.patch.object(fleet_github, "run", run):
+            said = self.run_ok("release", "10")
+        self.assertIn("#20 merged: removed; still held: #30 is open", said)
+        self.assertEqual(self.held(), [close])
+        self.run_refused("release", "10", says="stays held: #30 is open")
+
+    def test_two_labels_of_one_record_are_each_checked(self):
+        label, = self.both("close")
+        twin = label.replace("hold-", "hold-0")
+        self.put_on(twin)
+        first, second = sorted((label, twin))
+
+        def run(args, *rest, **kwargs):
+            done = gh.run(args, *rest, **kwargs)
+            if " ".join(args) == self.delete_call(first):
+                self.reopen()
+            return done
+        with mock.patch.object(fleet_github, "run", run):
+            status, _out, err = gh.tool(hold, "release", "10")
+        self.assertEqual((status, self.held()), (1, [second]), err)
+
+
 class Trust(HoldCase):
     def test_an_outside_record_does_not_explain_a_label(self):
         self.meet("merge")
