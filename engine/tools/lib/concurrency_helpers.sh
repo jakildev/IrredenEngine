@@ -1292,6 +1292,13 @@ _ir_lock_holder_info() {
     printf ')'
 }
 
+_ir_suite_holder_info() {
+    local dir="$1" now="$2"
+    _ir_lock_rec_read "$dir/owner" || return 1
+    _ir_read_line "$dir/command"
+    _IR_SUITE_INFO="pid=$_IR_REC_PID command=${_IR_LINE:-starting} age=$((now - ${_IR_REC_NONCE%%.*}))s"
+}
+
 # Print human-readable lock state. Used by ir-acquire --info.
 ir_print_lock_state() {
     ir_sweep_stale
@@ -1314,6 +1321,13 @@ ir_print_lock_state() {
     [[ -d "$IR_LOCK_ROOT/perf/lock" ]] && perf_holder="$(_ir_lock_holder "$IR_LOCK_ROOT/perf/lock" || echo "?")"
 
     echo "cpu budget: $budget ($in_use in use, $(( budget - in_use )) free)"
+    local suite now
+    now=$(date +%s)
+    for suite in "$IR_LOCK_ROOT"/suites/[0-9]*; do
+        _ir_lock_free "$suite" && continue
+        _ir_suite_holder_info "$suite" "$now" || continue
+        echo "suite slot-${suite##*/} lock: held by $_IR_SUITE_INFO"
+    done
     # A held gate stalls every CPU acquisition on the host; free prints nothing.
     local gate="$IR_LOCK_ROOT/cpu/walk" gate_holder
     if [[ -d "$gate" ]] && gate_holder="$(_ir_lock_holder "$gate")"; then
@@ -1355,9 +1369,8 @@ ir_suite_probe() {
             echo held
             return 0
         fi
-        _ir_lock_rec_read "$dir/owner" || return 1
-        _ir_read_line "$dir/command"
-        holders+=" pid=$_IR_REC_PID command=${_IR_LINE:-starting} age=$((now - ${_IR_REC_NONCE%%.*}))s"
+        _ir_suite_holder_info "$dir" "$now" || return 1
+        holders+=" $_IR_SUITE_INFO"
     done
     echo "busy $bound$holders"
 }

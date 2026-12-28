@@ -85,6 +85,8 @@ export IR_SUITE_SLOTS=1 IR_SUITE_WAIT=1
 : > "$EVENTS"
 TAG=owner GATE="$tmp/closed" "${direct[@]}" > "$tmp/out" 2>&1 & owner=$!
 await_line "$EVENTS" '+ owner' || bad 'direct owner started'
+info=$(bash engine/tools/bin/ir-acquire --info) || bad 'read live slot'
+assert_contains "$info" "suite slot-0 lock: held by pid=$owner command=$tests/test_probe.sh age=" 'info identifies the live suite'
 for kind in run direct control; do
     case "$kind" in
         run) cmd=("${run[@]}") ;;
@@ -110,6 +112,8 @@ kill -KILL "$owner" 2>/dev/null
 wait "$owner" 2>/dev/null
 wait "$waiter"
 assert_eq "$?" 0 'waiter reclaims killed holder'
+info=$(bash engine/tools/bin/ir-acquire --info) || bad 'read stale slot'
+assert_absent "$info" 'suite slot-' 'info ignores the exited successor'
 assert_absent "$(cat "$EVENTS")" '+ cancel' 'cancelled waiter never launched a fixture'
 TAG=nested IR_SUITE_WAIT=1 "${run[@]}" > "$tmp/nested" 2>&1
 assert_eq "$?" 0 'nested run reuses slot'
