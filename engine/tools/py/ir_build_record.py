@@ -39,6 +39,12 @@ that has the pieces from which a ``##`` could make an ``__has_include``. So the 
 can remake an object that would come out the same. It keeps a stale one only if the name
 comes from a macro that the compiler itself defines.
 
+A file in the build directory matters only if the compile may look where it lies. Its
+whole command says where that is, with the options of its target and of its source
+file, the files of options it names, and the environment. A command that has any option
+in it whose effect is not known here may look anywhere, and so may a name that the
+preprocessor puts together.
+
 A build also writes files that its own compiles read, and may do so too late.
 ``settled`` therefore lists the build directory as well. An object is out of date
 when a file it looked for has appeared there since, and it did not read that file,
@@ -82,9 +88,10 @@ The check compares file times. It does not see a deleted input, or one whose
 modification time is older than the build because it was restored or came with
 the file. A build does see the latter. Neither sees a new header in the source tree
 whose suffix is not one of ``_CODE_SUFFIXES``, a new file among the compiler's own
-headers, or a framework or library found by name. A header that
-is rewritten while a file that includes it compiles goes unseen too: only a missing
-dependency between the two lets that happen.
+headers or a system's own frameworks, or a library found by name. Nor do they see a
+directory outside the build directory that only the compiler, its configuration or a
+script that starts it knows of. A header that is rewritten while a file that includes
+it compiles goes unseen too: only a missing dependency between the two lets that happen.
 
 Usage:
     ir_build_record.py begin   --build-dir DIR
@@ -110,7 +117,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -160,10 +167,42 @@ _DEPFILE_ESCAPE_RE = re.compile(r"\\([ #\\])|\$(\$)")
 _FLAGS_FILE = "flags.make"
 # What a linker read, where CMake has it say so.
 _LINK_DEPFILE = "link.d"
-# A directory the compiler searches, on its command line or in a response file.
-_SEARCH_RE = re.compile(
-    r'(?:^|\s)-(?:I|isystem|iquote|idirafter)\s*("[^"]*"|(?:\\ |[^\s"])+)', re.MULTILINE)
-_SEARCH_IN_OPTIONS_RE = re.compile(_SEARCH_RE.pattern.encode(), re.MULTILINE)
+# A directory the compiler searches, as an options file lists it.
+_SEARCH_IN_OPTIONS_RE = re.compile(
+    rb'(?:^|\s)-(?:I|isystem|iquote|idirafter)\s*("[^"]*"|(?:\\ |[^\s"])+)', re.MULTILINE)
+_VARIABLE_RE = re.compile(r"^(\w+) = ?(.*)$", re.MULTILINE)
+_REFERENCE_RE = re.compile(r"\$\((\w+)\)")
+_SHELL_WORD_RE = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])+""")
+# A quoted part of a word, or a character that a backslash keeps from the shell. On
+# Windows a backslash before any other character separates directories.
+_SHELL_QUOTE_RE = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\([\\"' ()<>#;&|$`*])""")
+# What makes of a command more than one program with its arguments.
+_SHELL_RE = re.compile(r"[|;&<>]")
+# This the shell replaces in double quotes too.
+_EXPANDED_RE = re.compile(r"(?<!\\)[$`]")
+_CHANGE_DIRECTORY_RE = re.compile(r"""cd (?:/d )?(?:"[^"]*"|(?:\\.|[^\s"\\])+) && """)
+_LAUNCHERS = frozenset({"ccache", "sccache", "distcc"})
+# What a script needs in it to give the compiler another place to search.
+_GIVES_OPTIONS_RE = re.compile(
+    rb"(?<![\w-])-(?:[IFBX]|i[a-z]|Wp|-(?:include|config|sysroot|embed))"
+    rb"|(?:^|[\s\"'])@[\w./$]|INCLUDE|CPATH|_OPTIONS", re.MULTILINE)
+_SEARCH_OPTION_RE = re.compile(
+    r"-(?:I|F|isystem|iquote|idirafter|cxx-isystem|iframework(?!withsysroot)"
+    r"|(?P<prefixed>iwithprefix(?:before)?)|(?P<prefix>iprefix))(?P<value>.*)", re.DOTALL)
+# The options that leave a search as the others describe it. Any other may name a
+# directory, or a file that does.
+_IDLE_OPTION_RE = re.compile(
+    r"-(?:[cosSEvwx]|[OgmM].*|W(?![pal],).*|f(?!module|plugin|pass-plugin|build-session).*"
+    r"|std=.*|stdlib=.*|arch|isysroot|-sysroot(?:=.*)?|include|imacros|pthread|pipe|ansi"
+    r"|pedantic(?:-errors)?|nostdinc(?:\+\+)?|nostdlibinc|target|-target=.*"
+    r"|Qunused-arguments)", re.DOTALL)
+_SYSTEM_ROOT_RE = re.compile(r"\.sdk(?:/|$)")
+_ABSOLUTE_RE = re.compile(r"/|\b[A-Za-z]:[/\\]")
+# Lists of directories that a compiler searches as well.
+_SEARCH_VARIABLES = ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH",
+                     "OBJCPLUS_INCLUDE_PATH")
+# These can change any option of a compile.
+_OPTION_VARIABLES = ("CCC_OVERRIDE_OPTIONS", "CCC_ADD_ARGS", "GCC_EXEC_PREFIX", "COMPILER_PATH")
 # What an #include or __has_include is given, wherever it is written: directly, in
 # a macro, or on the command line, where a backslash can come before the quote.
 _OPERAND_NAME_RE = re.compile(rb'[<"/\\]([^<>"/\\\n]+)(?=[>"\\])')
@@ -205,6 +244,10 @@ _UNDERSCORE_MACRO = b"__USER_LABEL_PREFIX__"
 # Stands for a computed name, which can be any.
 _ANY_NAME = "*"
 _CMAKE_DEPENDS_RE = re.compile(r"set\(CMAKE_MAKEFILE_DEPENDS\n(.*?)\n  \)", re.DOTALL)
+# How a library of objects begins.
+_ARCHIVE_MAGIC = b"!<arch>"
+# What make keeps of the depfiles.
+_KEPT_DEPFILES = ("compiler_depend.internal", "compiler_depend.make")
 # Rewritten by every compile and too many to read again; no digest means changed.
 _COMPILE_OUTPUTS = (".o", ".obj", ".d")
 _SKIPPED_DIRS = frozenset({"save_files", "__pycache__"})
@@ -423,7 +466,9 @@ def begin(build_dir: Path) -> int:
     if _records_dir(build_dir).exists():
         os.replace(_records_dir(build_dir), _held_dir(build_dir))
     targets = list(_with_sources(_present_rule_dirs(build_dir)))
-    rules = _rules(build_dir, targets)
+    all_rules = _rules(build_dir, targets)
+    rules = _existing(all_rules)
+    commands = _Commands(all_rules)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=state,
                                      prefix="generation.", delete=False) as stream:
         stream.write(secrets.token_hex(16))
@@ -438,7 +483,7 @@ def begin(build_dir: Path) -> int:
     before = _load_settled(build_dir)
     scan = _Scan(before, build_dir)
     made = _made(build_dir, before)
-    aged = [*unusable, *_unproven(build_dir, targets, rules, scan, made, written_s)]
+    aged = [*unusable, *_unproven(build_dir, targets, rules, commands, scan, made, written_s)]
     _make_old(build_dir, aged)
     for path in {str(output) for output in aged} & made.keys():
         info = os.stat(path)
@@ -538,8 +583,10 @@ class _Rule:
     depfile: Path | None = None
     # What it compiles. No search leads to it, unlike the rest of the depfile.
     source: str = ""
-    # Where the makefiles keep the options of the compile.
+    # Where the makefiles keep the options that a target's compiles share.
     rule_dir: Path | None = None
+    # The commands that make it, if it has a depfile.
+    recipe: list[str] = field(default_factory=list)
 
 
 def _listed_rule_dirs(build_dir: Path) -> list[Path]:
@@ -581,11 +628,14 @@ def _with_sources(rule_dirs: list[Path]) -> Iterator[tuple[Path, Path, Path]]:
 
 
 def _rules(build_dir: Path, targets: list[tuple[Path, Path, Path]]) -> list[_Rule]:
-    """The rule of every output there is."""
-    return [rule for rule in (*_configure_rules(build_dir),
-                              *(rule for _, binary, rule_dir in targets
-                                for rule in _read_rules(build_dir, binary, rule_dir)))
-            if rule.output.is_file()]
+    """The rule of every output, whether or not it is there."""
+    return [*_configure_rules(build_dir),
+            *(rule for _, binary, rule_dir in targets
+              for rule in _read_rules(build_dir, binary, rule_dir))]
+
+
+def _existing(rules: list[_Rule]) -> list[_Rule]:
+    return [rule for rule in rules if rule.output.is_file()]
 
 
 def _read_rules(build_dir: Path, binary: Path, rule_dir: Path) -> list[_Rule]:
@@ -601,6 +651,9 @@ def _read_rules(build_dir: Path, binary: Path, rule_dir: Path) -> list[_Rule]:
     text = (rule_dir / "build.make").read_text(encoding="utf-8", errors="replace")
     for line in text.splitlines():
         if line.startswith("\t"):
+            # One that make does not show is a progress message.
+            if rule and rule.depfile and not line.startswith("\t@"):
+                rule.recipe.append(line[1:])
             command = _STAGE_COMMAND_RE.search(line) if rule else None
             if rule and command:
                 rule.staged.extend(binary / word.strip('"').replace("\\ ", " ")
@@ -690,16 +743,30 @@ class _Scan:
         # Where links lead into the build directory.
         self.exposed: set[str] = set()
 
+    def _is_since(self, info: os.stat_result) -> bool:
+        """Whether something was changed, or put where it is, after the last build started."""
+        return (self.before is not None
+                and max(info.st_mtime_ns, info.st_ctime_ns) > self.before.start_ns)
+
     def look(self, paths: Iterator[Path], root: str = "", *, searched: bool = False) -> bool:
         """Take in ``paths``, and return whether one is new or changed.
 
         ``root`` names a complete listing. A file missing from the last listing
-        of the same root is new, whatever its time; elsewhere only its time tells.
+        of the same root is new, whatever its time; elsewhere only times tell, and
+        where a compile searches also those of the directories above it.
         """
         before = self.before
         listed = before is not None and root in before.roots
         self.roots.update([root] if root else [])
         found = False
+        top = Path(root.partition(" ")[2])
+
+        @functools.cache
+        def is_changed(directory: Path) -> bool:
+            return (self._is_since(directory.stat())
+                    or directory != top and directory != directory.parent
+                    and is_changed(directory.parent))
+
         for path in paths:
             try:
                 info = path.lstat()
@@ -718,7 +785,8 @@ class _Scan:
                 continue
             known_ns = before.files.get(name)
             if known_ns is None:
-                if not listed and info.st_mtime_ns <= before.start_ns:
+                if not (listed or info.st_mtime_ns > before.start_ns
+                        or searched and (self._is_since(info) or is_changed(path.parent))):
                     continue
                 if searched:
                     self.new.add(name)
@@ -732,7 +800,8 @@ class _Scan:
 
 
 def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: list[_Rule],
-              scan: _Scan, made: dict[str, _Made], written_s: int) -> Iterator[Path]:
+              commands: _Commands, scan: _Scan, made: dict[str, _Made],
+              written_s: int) -> Iterator[Path]:
     """Each output that make would keep although it may lack an input's latest content.
 
     A changed file is left to make when it is of a later second than
@@ -744,7 +813,7 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
               if not path.is_relative_to(build_dir) for path in _opened(path, build_dir))
     for root in roots:
         scan.look(_walk(root, build_dir, code_only=True), f"code {root}", searched=True)
-    for directory in _outermost(_searched(targets)):
+    for directory in _outermost(commands.searched()):
         if not directory.is_relative_to(build_dir) and not _reached(directory, roots):
             scan.look(_names(directory, build_dir), f"names {directory}", searched=True)
     restaged = {source: scan.look(_walk(source, build_dir, code_only=False), f"all {source}")
@@ -763,7 +832,7 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
         return any((info.st_dev, info.st_ino) in unseen
                    for info in map(_lstat, _opened(Path(path), build_dir)) if info)
 
-    compiles = _Compiles(rules)
+    compiles = _Compiles(rules, commands)
     seeking = {rule.output for rule, _ in compiles.seeking(names)} if names else set()
     if scan.new and _configured(build_dir).is_file():
         yield _configured(build_dir)
@@ -777,7 +846,7 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
                     or any(is_unseen(str(path)) for path in rule.prerequisites)
                     or any(map(is_unseen, compiles.inputs(rule)))):
                 yield rule.output
-    yield from _outdated(compiles, targets, scan.before, made)
+    yield from _outdated(compiles, scan.before, made)
 
 
 def _lstat(path: Path) -> os.stat_result | None:
@@ -968,8 +1037,9 @@ class _Compiles:
     Most compiles of a tree read the same files, so each is looked at once.
     """
 
-    def __init__(self, rules: list[_Rule]) -> None:
+    def __init__(self, rules: list[_Rule], commands: _Commands) -> None:
         self.rules = [rule for rule in rules if rule.depfile and rule.depfile.is_file()]
+        self.commands = commands
         self._inputs: dict[Path, frozenset[str]] = {}
         self._joined: dict[Path, dict[str, str]] = {}
 
@@ -995,9 +1065,12 @@ class _Compiles:
         """
         # A linker lists what it read as well, but looks for no header.
         rules = [rule for rule in self.rules if rule.depfile.name != _LINK_DEPFILE]
+        searches = {rule.output: self.commands.search(rule) for rule in rules}
         inputs = set().union(*map(self.inputs, rules))
         sources = _read_texts(inputs)
-        options = _read_texts({path for rule in rules for path in _option_files(rule.rule_dir)})
+        options = _read_texts({str(rule.rule_dir / _FLAGS_FILE) for rule in rules})
+        options |= {definitions: os.fsencode(definitions) for search in searches.values()
+                    if (definitions := search.definitions)}
         spelled = {path: spellings for path, text in (sources | options).items()
                    if (spellings := _spellings(text, names))}
         for path in inputs:
@@ -1010,7 +1083,7 @@ class _Compiles:
         can_join = functools.cache(askers.can_join)
         for rule in rules:
             read = self.inputs(rule)
-            given = _option_files(rule.rule_dir)
+            given = (str(rule.rule_dir / _FLAGS_FILE), searches[rule.output].definitions)
             found = set().union(*(spelled[path] for path in read & spelled.keys()))
             # No search leads to the source itself.
             found.update(path for path in read & spelled.keys()
@@ -1053,30 +1126,223 @@ def _spellings(text: bytes, names: set[str]) -> set[str]:
             for whole in re.findall(_SPELLED_RE % re.escape(operand), text)}
 
 
-@functools.cache
-def _option_files(rule_dir: Path) -> tuple[str, ...]:
-    """Where the makefiles keep the options of one target's compiles.
+@dataclass(frozen=True)
+class _Search:
+    """Where the command of one compile has it look for an ``#include``."""
 
-    Generators for Windows keep the list of searched directories in a response file.
+    # Real paths, whether or not anything is there.
+    places: frozenset[str]
+    # Whether it may look in other places of the build directory too.
+    anywhere: bool
+    # The macros that only this command defines, one option a line.
+    definitions: str
+    # Those of ``places`` that hold frameworks.
+    frameworks: frozenset[str]
+
+
+class _Commands:
+    """Where each compile looks for a file, as its whole command says.
+
+    A place can come from an option of the target or of one source, a file of
+    options, or the environment. A command that has anything else in it than the
+    options known here may look anywhere in the build directory. Another tool than a
+    compiler looks only where the same options say.
     """
-    return (str(rule_dir / _FLAGS_FILE), *map(str, rule_dir.glob("includes_*.rsp")))
+
+    def __init__(self, rules: list[_Rule]) -> None:
+        self.rules = [rule for rule in rules if rule.depfile and rule.rule_dir
+                      and rule.depfile.name != _LINK_DEPFILE]
+        self._searches: dict[Path, _Search] = {}
+        self._variables: dict[Path, dict[str, str]] = {}
+        self._words: dict[tuple[Path, str], list[str]] = {}
+        self._real = functools.cache(os.path.realpath)
+        self.is_file = functools.cache(os.path.isfile)
+        self.is_dir = functools.cache(os.path.isdir)
+        self.keeps_options = functools.cache(_keeps_options)
+
+    def search(self, rule: _Rule) -> _Search:
+        found = self._searches.get(rule.output)
+        if found is None:
+            found = self._searches[rule.output] = self._read(rule)
+        return found
+
+    def searched(self) -> set[Path]:
+        """Every directory that a compile searches, but for the frameworks of a system."""
+        return {Path(place) for search in map(self.search, self.rules)
+                for place in search.places
+                if place not in search.frameworks or not _SYSTEM_ROOT_RE.search(place)}
+
+    def _read(self, rule: _Rule) -> _Search:
+        reading = _Reading(self, str(rule.binary), is_compile=bool(rule.source))
+        for line in rule.recipe:
+            reading.take(rule.rule_dir, _CHANGE_DIRECTORY_RE.sub("", line, count=1))
+        reading.take_environment()
+        return _Search(frozenset(map(self._real, reading.places)),
+                       bool(rule.source) and (reading.anywhere or not rule.recipe),
+                       "\n".join(reading.definitions),
+                       frozenset(map(self._real, reading.frameworks)))
+
+    def variables(self, rule_dir: Path) -> dict[str, str]:
+        """What the makefiles of one target define."""
+        found = self._variables.get(rule_dir)
+        if found is None:
+            found = self._variables[rule_dir] = {}
+            for name in ("build.make", _FLAGS_FILE):
+                try:
+                    text = (rule_dir / name).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                found.update(_VARIABLE_RE.findall(text))
+        return found
+
+    def shared_words(self, rule_dir: Path, name: str) -> list[str] | None:
+        """The words that a variable of the makefiles stands for."""
+        words = self._words.get((rule_dir, name))
+        if words is None:
+            text = self.variables(rule_dir).get(name)
+            if text is None:
+                return None
+            words = self._words[rule_dir, name] = _SHELL_WORD_RE.findall(text)
+        return words
 
 
-def _search_dirs(rule_dir: Path) -> set[Path]:
-    """Where the compiles of one target look for an ``#include``."""
-    found = set()
-    for listing in _option_files(rule_dir):
+def _keeps_options(path: str, is_compiler: bool) -> bool:
+    """Whether the program ``path`` gives a compile no place to search of its own.
+
+    A compiler that is a script may be written to add some.
+    """
+    try:
+        with open(path, "rb") as stream:
+            text = stream.read(_MAX_DIGESTED)
+    except OSError:
+        return False
+    if text.startswith(_PROGRAM_MAGIC):
+        return is_compiler or Path(path).stem.lower() in _LAUNCHERS
+    return not _GIVES_OPTIONS_RE.search(text)
+
+
+class _Reading:
+    """The words of one compile's commands, taken in one after the other."""
+
+    def __init__(self, commands: _Commands, binary: str, *, is_compile: bool) -> None:
+        self.commands = commands
+        self.is_compile = is_compile
+        self.binary = binary
+        self.places: set[str] = set()
+        self.frameworks: set[str] = set()
+        self.anywhere = False
+        self.definitions: list[str] = []
+        self._prefix = ""
+        self._opened: set[str] = set()
+
+    def take(self, rule_dir: Path, line: str) -> None:
+        words: list[tuple[str, bool]] = []
+        for word in _SHELL_WORD_RE.findall(line):
+            reference = _REFERENCE_RE.fullmatch(word)
+            shared = self.commands.shared_words(rule_dir, reference[1]) if reference else None
+            words += [(each, False) for each in shared] if shared is not None else [(word, True)]
+        plain = []
+        for word, own in words:
+            # Make reads this before the shell does.
+            word = word.replace("$$", "$").replace("\\#", "#")
+            if _SHELL_RE.search(_SHELL_QUOTE_RE.sub("", word)) or _EXPANDED_RE.search(word):
+                self.anywhere = True
+            plain.append((_unquoted(word), own))
+        count = next((at for at, (word, _) in enumerate(plain) if word.startswith("-")), len(plain))
+        self._take_programs([word for word, _ in plain[:count]])
+        self._take_options(plain[count:])
+
+    def take_environment(self) -> None:
+        for name in _SEARCH_VARIABLES:
+            listed = os.environ.get(name)
+            # An empty entry is the directory where the compile runs.
+            for place in listed.split(os.pathsep) if listed else ():
+                self.places.add(os.path.join(self.binary, place))
+        if any(map(os.environ.get, _OPTION_VARIABLES)):
+            self.anywhere = True
+
+    def _take_programs(self, words: list[str]) -> None:
+        """Take in the compiler, and before it what starts it, with its arguments."""
+        for at, word in enumerate(words):
+            is_path = "/" in word or "\\" in word
+            is_compiler = at == len(words) - 1
+            if is_path:
+                path = os.path.join(self.binary, word)
+            elif at == 0 or is_compiler:
+                path = shutil.which(word) or ""
+            else:
+                continue
+            if not is_compiler and at > 0 and not os.access(path, os.X_OK):
+                continue
+            if not self.commands.keeps_options(path, is_compiler):
+                self.anywhere = True
+
+    def _take_options(self, words: list[tuple[str, bool]]) -> None:
+        """Take in options; those with ``True`` belong to this compile alone."""
+        following = iter(words)
+        after_unknown = False
+        for word, own in following:
+            was_unknown, after_unknown = after_unknown, False
+            option = _SEARCH_OPTION_RE.fullmatch(word)
+            if option:
+                self._take_place(option, option["value"] or next(following, ("", own))[0])
+            elif word.startswith(("-D", "-U")):
+                name = word[2:] or next(following, ("", own))[0]
+                if own and word.startswith("-D"):
+                    self.definitions.append(f"-D{name}")
+            elif word.startswith("@"):
+                self._take_file(word[1:])
+            elif word.startswith("--config"):
+                self.anywhere = True
+                self._take_file(word.partition("=")[2] or next(following, ("", own))[0])
+            elif word.startswith("-") and not _IDLE_OPTION_RE.fullmatch(word):
+                after_unknown = self.anywhere = True
+                self._take_directory(word)
+            elif was_unknown:
+                self._take_directory(word)
+
+    def _take_place(self, option: re.Match[str], value: str) -> None:
+        if option["prefix"]:
+            self._prefix = value
+            return
+        if option["prefixed"]:
+            self.anywhere = self.anywhere or not self._prefix
+            value = self._prefix + value
+        place = os.path.join(self.binary, value)
+        # A name below the system root, or a file that lists headers.
+        if value.startswith(("=", "$")) or self.commands.is_file(place):
+            self.anywhere = True
+        self.places.add(place)
+        if option[0].startswith(("-F", "-iframework")):
+            self.frameworks.add(place)
+
+    def _take_directory(self, word: str) -> None:
+        """Take in the directory that ends an option which is not known here."""
+        for found in _ABSOLUTE_RE.finditer(word) if self.is_compile else ():
+            if self.commands.is_dir(word[found.start():]):
+                self.places.add(word[found.start():])
+                return
+
+    def _take_file(self, name: str) -> None:
+        """Take in a file of options, which the compiler reads in place of its name."""
+        path = os.path.join(self.binary, name)
+        if path in self._opened:
+            return
+        self._opened.add(path)
         try:
-            text = Path(listing).read_text(encoding="utf-8", errors="replace")
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
         except OSError:
-            continue
-        found.update(word.strip('"').replace("\\ ", " ") for word in _SEARCH_RE.findall(text))
-    return {Path(name) for name in found}
+            self.anywhere = True
+            return
+        self._take_options([(_unquoted(word), True) for word in _SHELL_WORD_RE.findall(text)])
 
 
-def _searched(targets: list[tuple[Path, Path, Path]]) -> set[Path]:
-    named = {path for _, _, rule_dir in targets for path in _search_dirs(rule_dir)}
-    return {path.resolve() for path in named}
+def _unquoted(word: str) -> str:
+    """A word of a command as the program gets it."""
+    if not any(map(word.__contains__, "\"'\\")):
+        return word
+    return _SHELL_QUOTE_RE.sub(
+        lambda found: (found[1] or found[3] or re.sub(r'\\(["\\$`])', r"\1", found[2] or "")), word)
 
 
 def _outermost(directories: set[Path]) -> list[Path]:
@@ -1152,8 +1418,23 @@ def _file_id(path: str) -> tuple[int, int] | None:
     return info.st_dev, info.st_ino
 
 
-def _outdated(compiles: _Compiles, targets: list[tuple[Path, Path, Path]],
-              before: _Settled, made: dict[str, _Made]) -> Iterator[Path]:
+def _may_be_header(path: str) -> bool:
+    """Whether a file in the build directory can be what a computed name leads to.
+
+    What a compile, a link or make itself writes is not, and each build may add some.
+    """
+    if path.endswith((*_COMPILE_OUTPUTS, *_KEPT_DEPFILES)):
+        return False
+    try:
+        with open(path, "rb") as stream:
+            return not stream.read(len(_ARCHIVE_MAGIC)).startswith(
+                (*_PROGRAM_MAGIC, _ARCHIVE_MAGIC))
+    except OSError:
+        return True
+
+
+def _outdated(compiles: _Compiles, before: _Settled,
+              made: dict[str, _Made]) -> Iterator[Path]:
     """Each output compiled without what the build directory has held since ``before``.
 
     A new file counts whenever it was written. No time tells whether a compile
@@ -1187,10 +1468,12 @@ def _outdated(compiles: _Compiles, targets: list[tuple[Path, Path, Path]],
     above = {path: set(map(str, Path(path).parents)) for path in new}
     exposed = {path for path in new
                if path in before.exposed or not above[path].isdisjoint(before.exposed)}
-    searched = {rule_dir: {str(path.resolve()) for path in _search_dirs(rule_dir)}
-                for _, _, rule_dir in targets}
     parents = {path: os.path.dirname(path) for path in ids}
     resolved = {parent: os.path.realpath(parent) for parent in set(parents.values())}
+
+    @functools.cache
+    def headers() -> list[str]:
+        return [path for path in new if _may_be_header(path)]
 
     @functools.cache
     def origins(path: str, spelling: str) -> tuple[frozenset[str], str]:
@@ -1200,17 +1483,19 @@ def _outdated(compiles: _Compiles, targets: list[tuple[Path, Path, Path]],
         return (frozenset(place for place in above[path]
                           if sought.endswith(path[len(place.rstrip(os.sep)):].lower())), plain)
 
-    def may_find(path: str, spelling: str, places: set[str]) -> bool:
-        """Whether a search of ``places`` for ``spelling`` may come upon ``path``.
+    def may_find(path: str, spelling: str, search: _Search, places: set[str]) -> bool:
+        """Whether a compile that looks for ``spelling`` may come upon ``path``.
 
         Demos may each generate a header of one name, and find only their own.
         ``spelling`` is the whole path of a file that was read: what the source
         calls it is then an end of that.
         """
-        if path in exposed:
+        # A computed name can lead out of every directory that is searched.
+        if path in exposed or search.anywhere or spelling == _ANY_NAME:
             return True
-        if spelling == _ANY_NAME:
-            return not above[path].isdisjoint(places)
+        # A framework keeps its headers further down than their names say.
+        if not above[path].isdisjoint(search.frameworks):
+            return True
         below, plain = origins(path, spelling)
         if not below.isdisjoint(places):
             return True
@@ -1223,10 +1508,11 @@ def _outdated(compiles: _Compiles, targets: list[tuple[Path, Path, Path]],
             continue
         inputs = compiles.inputs(rule)
         read = {ids[path] for path in inputs}
-        places = searched[rule.rule_dir].union(resolved[parents[path]] for path in inputs)
-        if any(new_ids[path] not in read and may_find(path, spelling, places)
+        search = compiles.commands.search(rule)
+        places = search.places.union(resolved[parents[path]] for path in inputs)
+        if any(new_ids[path] not in read and may_find(path, spelling, search, places)
                for spelling in spellings
-               for path in (new if spelling == _ANY_NAME else by_name[_name(spelling)])):
+               for path in (headers() if spelling == _ANY_NAME else by_name[_name(spelling)])):
             yield rule.output
 
 
@@ -1236,8 +1522,9 @@ def _compiled_too_early(build_dir: Path) -> list[Path]:
     if before is None:
         return []
     targets = list(_with_sources(_present_rule_dirs(build_dir)))
-    compiles = _Compiles(_rules(build_dir, targets))
-    return list(_outdated(compiles, targets, before, _made(build_dir, before)))
+    rules = _rules(build_dir, targets)
+    compiles = _Compiles(_existing(rules), _Commands(rules))
+    return list(_outdated(compiles, before, _made(build_dir, before)))
 
 
 def _source_roots(build_dir: Path, targets: list[tuple[Path, Path, Path]]) -> list[Path]:

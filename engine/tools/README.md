@@ -107,11 +107,14 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   find it at all, so every object is compiled again whose sources or options have
   a file of that name in quotes or brackets. Where macros put together the name
   that is asked for, or the `__has_include` itself, any new file in a searched
-  directory counts. CMake runs again too, because a glob may list the file. A new
+  directory, or anywhere in the build directory, counts. CMake runs again too, because a glob may list the file. A new
   file that nothing can ask for compiles nothing.
 - **A build that writes a header after it compiled a file which looks for it is
   not recorded**, whether the header is new or has new content. `ir-build` names
-  the output; build the target again.
+  the output; build the target again. Where a file looks is read from its whole
+  compile command, options of a single source and `CPATH` included. A command
+  with an option the module does not know counts as looking anywhere in the
+  build directory.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.
   Delete it and build the target twice: such a file counts as an input too, so
@@ -481,6 +484,7 @@ scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a faile
 scripts/fleet/tests/test_ir_build_new_files.sh          # a new file an include or a glob would now find
 scripts/fleet/tests/test_ir_build_generated_files.sh    # the same for headers the build itself generates
 scripts/fleet/tests/test_ir_build_asked_headers.sh      # the same however a source asks whether a header exists
+scripts/fleet/tests/test_ir_build_searched_places.sh    # the same however a compile is told where to look
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts

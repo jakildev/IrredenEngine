@@ -125,7 +125,7 @@ add_library(asked STATIC ask_option.c)
 target_include_directories(asked PRIVATE ${gen})
 target_compile_options(asked PRIVATE "-DASKED_BY_OPTION=__has_include(<option.h>)")
 add_executable(late main.c ${asks})
-# A computed name can be that of any file in a searched directory; here is none.
+# No option of this target names the directory: the path is in a definition.
 add_library(unsearched STATIC ask_whole.c)
 target_compile_definitions(unsearched PRIVATE
     "WHOLE_PATH=\"${CMAKE_CURRENT_BINARY_DIR}/whole/whole.h\"")
