@@ -344,6 +344,24 @@ class LabelPredicate(unittest.TestCase):
                 self.assertEqual(mc.label_block_reason(["fleet:approved", label]),
                                  f"blocked by label {label}")
 
+    def test_a_merge_hold_bound_to_a_head_refuses_every_other_head(self):
+        head, other = "a1" * 20, "b2" * 20
+        bound = f"fleet:merge-hold-7.{head[:12]}"
+        older = f"fleet:merge-hold-7.{'c' * 12}"
+        for labels in ([bound], [bound, older], [bound, f"fleet:merge-hold-8.{head[:12]}"]):
+            with self.subTest(labels=labels):
+                self.assertIsNone(mc.label_block_reason(["fleet:approved", *labels], head=head))
+        for labels, on in (([bound], other), ([bound], None), ([bound], ""), ([bound], head[:9]),
+                           ([bound, "fleet:merge-hold-7"], head),
+                           ([bound, f"fleet:merge-hold-8.{other[:12]}"], head),
+                           (["fleet:merge-hold-7"], head), (["fleet:merge-hold"], head),
+                           ([f"fleet:merge-hold-7.{head[:7]}"], head),
+                           ([f"{bound}.0c1d2e"], head), ([bound, older], other),
+                           ([f"fleet:merge-hold-.{head[:12]}"], head)):
+            with self.subTest(labels=labels, on=on):
+                self.assertIn("blocked by label fleet:merge-hold", mc.label_block_reason(
+                    ["fleet:approved", *labels], head=on) or "")
+
     def test_human_hold_and_human_approved_refuse(self):
         for label in ("human:hold", "human:approved", "human:owned"):
             with self.subTest(label=label):

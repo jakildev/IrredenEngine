@@ -47,6 +47,11 @@ which can lack a fix master already has, and tier-0 replays a child whose
 parent merged only while the child carries `fleet:approved`. The same holds
 for a head retargeted since its checks failed: they ran on the old base.
 
+A red `baseline-edits` answer waits for the owner, not the author, while an
+active merge hold names `human:baseline-raise` as the owner's step and the label
+is not on (`owner_baseline_step`). It is then no failure of the head's own; any
+other failure still is.
+
 Nothing is routed while the head cannot be judged or already has an owner
 (`wait_reason`), or while tier-0 will refresh the branch because every failed
 run is stale (`fleet_gate_reader.classify_pr`).
@@ -77,6 +82,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_baseline_status  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_master_ci  # noqa: E402
+import fleet_merge_hold  # noqa: E402
 import fleet_review_replay  # noqa: E402
 import fleet_review_transaction  # noqa: E402
 import fleet_trust  # noqa: E402
@@ -118,6 +124,8 @@ LIVE_FIELDS = "number,state,headRefOid,headRefName,baseRefName,mergeable,labels,
 GH_TIMEOUT = 60
 
 _RUN_URL_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+_BASELINE_STEP_RE = re.compile(
+    rf"(?<![\w:-]){re.escape(fleet_baseline_status.OWNER_LABEL)}(?![\w:-])")
 _ROUTE_RE = re.compile(r"<!-- fleet-checks-red (\{.*\}) -->")
 _NAME_RE = re.compile(r"""^name:\s*(['"]?)(.+?)\1\s*(?:#.*)?$""")
 
@@ -468,6 +476,22 @@ def label_names(obj):
     return out
 
 
+def owner_baseline_step(live, labels):
+    """Why a current red `baseline-edits` answer is the owner's to clear, or
+    "". A hold that could not be read may say so, and nothing is written on it."""
+    if (not any(map(fleet_merge_hold.is_hold, labels))
+            or fleet_baseline_status.OWNER_LABEL in labels):
+        return ""
+    holds = live.get("_merge_holds")
+    if holds is None:
+        return "its merge hold could not be read"
+    if any(hold.state == fleet_merge_hold.ACTIVE
+           and hold.record["kind"] == fleet_merge_hold.OWNER
+           and _BASELINE_STEP_RE.search(hold.record["what"]) for hold in holds):
+        return f"its merge hold waits for the owner's {fleet_baseline_status.OWNER_LABEL}"
+    return ""
+
+
 def signature(live, master_red, by_name, issue_by_file=None):
     """What a write depends on; the apply arm writes only while it holds.
     `live` carries its suite readings (`attach_suite_readings`). `overdue` is
@@ -490,6 +514,9 @@ def signature(live, master_red, by_name, issue_by_file=None):
             baseline_reading = fleet_baseline_status.Reading(
                 "held", "baseline-edits rules are unreadable"
             )
+        waits = baseline_reading.state == "red" and owner_baseline_step(live, labels)
+        if waits:
+            baseline_reading = fleet_baseline_status.Reading("held", waits)
         if baseline_reading.state != "red":
             rollup = [
                 node
@@ -833,6 +860,10 @@ def live_read(repo, number):
     else:
         ref = _gh_json(["api", f"repos/{repo}/git/ref/heads/{quote(base, safe='')}"])
         found["_baseline_base_tip"] = ((ref or {}).get("object") or {}).get("sha")
+    try:
+        found["_merge_holds"], _ = fleet_merge_hold.fetch_holds(repo, number, label_names(found))
+    except (Unreadable, KeyError, TypeError):
+        found["_merge_holds"] = None
     return found
 
 
