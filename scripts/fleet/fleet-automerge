@@ -1835,9 +1835,6 @@ def merge_one(paths, slug, assessment, hold_secs, refusal):
         return "stale"
     if assessment.computed:
         log(f"PR #{assessment.number}: {assessment.computed}")
-    if assessment.through and assessment.through.get("timed_out"):
-        log(f"PR #{assessment.number}: master {assessment.trial['tip'][:9]} fails "
-            f"{shared_text(assessment.through)}")
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
         f.write(assessment.body)
         body_path = f.name
@@ -2331,6 +2328,9 @@ def mode_auto(paths, slug):
                                 lambda: stale_merge_reason(paths, slug, a, en, now, workflows))
             if outcome in ("merged", "pending"):
                 merged = int(outcome == "merged")
+                if a.through and a.through.get("timed_out"):
+                    log(f"PR #{number}: master {a.trial['tip'][:9]} fails "
+                        f"{shared_text(a.through)}")
                 break
             if outcome == "stale" and paths.kill_switch.exists():
                 break

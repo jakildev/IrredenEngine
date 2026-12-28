@@ -4225,8 +4225,10 @@ class SuiteThatHangs(SuiteCase):
                                            (ci, "_comments", "read the incident"),
                                            (ci, "_send_body", "incident")):
                     def noted(*args, answer=getattr(owner, name), label=label, **kwargs):
+                        # Once it returns: a write can ask for a last check itself.
+                        found = answer(*args, **kwargs)
                         calls.append(label or " ".join(args[0]))
-                        return answer(*args, **kwargs)
+                        return found
                     patches.enter_context(mock.patch.object(owner, name, noted))
                 self.heads(self.tip_run(), **over)
                 self.auto()
