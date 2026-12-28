@@ -100,7 +100,19 @@ case "$*" in
     *) echo "unexpected test claim: $*" >&2; exit 99 ;;
 esac
 CLAIMEOF
-printf '#!/usr/bin/env bash\n[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] || exit 99\necho "[]"\n' > "$STUB_BIN/gh"
+cat > "$STUB_BIN/gh" <<'PY'
+#!/usr/bin/env python3
+import re
+import sys
+
+ENDPOINT = r"repos/[^/]+/[^/]+/issues/101/comments\?per_page=100"
+args = sys.argv[1:]
+if len(args) != 3 or args[0] != "api" or args[2] != "--paginate" \
+        or not re.fullmatch(ENDPOINT, args[1]):
+    sys.exit(f"unexpected test gh call: {args}")
+print("[]")
+PY
+printf '@python3 "%%~dp0gh" %%*\r\n' > "$STUB_BIN/gh.bat"
 chmod +x "$STUB_BIN/fleet-claim" "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$REPO_ROOT/engine/tools/bin:$PATH"
 unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
