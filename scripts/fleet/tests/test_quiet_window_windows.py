@@ -527,13 +527,16 @@ class DarwinEndedProcessTest(unittest.TestCase):
 
     def test_a_killed_child_has_ended_before_and_after_it_is_collected(self):
         child = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(child.wait)
         child.kill()
         deadline = time.monotonic() + 10
         while self.helper.process_start(child.pid) is not None and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertIsNone(self.helper.process_start(child.pid))
         self.assertTrue(self.helper.process_ended(child.pid))
+        self.assertEqual(self.helper.process_parents().get(child.pid), os.getpid())
         child.wait()
+        self.assertNotIn(child.pid, self.helper.process_parents())
         self.assertTrue(self.helper.process_ended(child.pid))
 
     def test_a_process_of_another_user_is_not_known_to_have_ended(self):
@@ -618,6 +621,50 @@ class EndedParkTest(unittest.TestCase):
                     mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
                 cores = helper.sample_cores(HOLDER, {self.PARK}, 1.0, parks=parks)[0]
             return cores, parks
+
+    def sample_during_reap(self, missing, *, alive=False):
+        """The process disappears on its CPU read, after the holder was sampled."""
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            parks = {self.PARK: Path(temp) / "60.json"}
+            parents = {self.PARK: HOLDER}
+            if missing != self.PARK:
+                parents[missing] = self.PARK
+            totals = {HOLDER: 1.0, self.PARK: 0.0, missing: 2.0}
+
+            attempts = 0
+
+            def read(pid):
+                nonlocal attempts
+                if pid == missing:
+                    attempts += 1
+                    self.assertEqual(attempts, 1, "retried an unreadable pid")
+                    if not alive:
+                        totals[parents.pop(pid)] += totals.pop(pid)
+                    raise ProcessLookupError(pid)
+                return totals[pid]
+
+            def finish(_):
+                parents.clear()
+                totals[HOLDER] = 3.5
+
+            with mock.patch.object(helper.platform, "system", return_value="Darwin"), \
+                    mock.patch.object(helper, "process_parents",
+                                      side_effect=lambda _: parents.copy()), \
+                    mock.patch.object(helper, "pid_alive", side_effect=totals.__contains__), \
+                    mock.patch.object(helper, "cpu_time", side_effect=read), \
+                    mock.patch.object(helper.time, "sleep", side_effect=finish), \
+                    mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
+                return helper.sample_cores(HOLDER, {self.PARK}, 1.0, parks=parks)[0]
+
+    def test_park_reaped_before_its_cpu_read(self):
+        self.assertEqual(self.sample_during_reap(self.PARK), 0.5)
+
+    def test_inner_process_reaped_before_its_cpu_read(self):
+        self.assertEqual(self.sample_during_reap(61), 0.5)
+
+    def test_live_unreadable_park_gets_no_credit(self):
+        self.assertEqual(self.sample_during_reap(self.PARK, alive=True), 2.5)
 
     def test_a_park_that_ended_by_itself_is_not_work(self):
         cores, parks = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
