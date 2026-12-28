@@ -8,6 +8,7 @@ For fleet tests, [allow for the slot wait and retry on exit 75](FLEET-RUNTIME.md
 | Validator | Proves | Run | CI |
 |---|---|---|---|
 | Build | the touched target compiles on this host's preset | `fleet-build --target <target>` (`ir-build` canonical; see BUILD.md) | perf-gate.yml builds the perf demos; editor-build.yml compiles and links the editors with gcc 13 when editor code changes, stacked pull requests included |
+| macOS build tree | direct and transitive imports of built creations resolve without launching | `python3 scripts/check_macos_dylibs.py --build-dir build` on macOS. Require a positive count and zero failures. [Migration and two-pin check](VALIDATION-PACKAGING.md#macos-build-tree) | render-harness-tests.yml runs report fixtures. Native Mach-O case on macOS only |
 | Unit tests | engine behaviour under `test/`, `LuaIntrinsicParity` (codegen/EVAL) | `ctest --test-dir build -R <pattern>` after building `IrredenEngineTest` | engine-tests.yml (`ctest --preset linux-default-tests`) on engine, creations, test, tools and cmake changes |
 | Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` or `IRLuaCreationHostFixture` | engine-tests.yml (fixture only) |
 | Whitespace | no added whitespace errors | `git diff --check origin/<base>...HEAD` | required whitespace.yml |
