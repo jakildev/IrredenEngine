@@ -430,9 +430,10 @@ request, or for a direct push the commit, that changed it. A tested commit that
 is not on `master`'s first-parent line, as after a retarget, refuses the same
 way. A comparison that cannot be read refuses for this run; three in a row write
 the `suite-freshness-unread-<repository>` alert. The comparison, the trial and
-the assessment right before the merge request share the trial's 300 seconds. Past
-them nothing merges, answers on record included; the next run starts a new count
-and reuses what is on record.
+the assessment right before the merge request share the trial's 300 seconds. The
+time is checked again after that assessment's last read, before each request. Past
+the limit no merge is requested, answers on record included; the next run starts a
+new count and reuses what is on record.
 
 A comparison is kept per pull request, head and tip and holds for one attempt of
 one run. The assessment right before each merge request makes it again, so a
@@ -486,8 +487,9 @@ nothing else. That assessment reads every candidate gate, the failed suite run,
 the open suite incidents and, last, the tip. Any of them that
 changed against the trial or cannot be read refuses the head for this run, with
 no `merge-failed` and no count toward the refusal hold, and the next assessment
-starts over. The kill switch is read after all of it, before each request of any
-head, so a stop set during those reads still counts. Once GitHub has accepted an
+starts over. The kill switch and the 300 seconds are checked after all of it,
+before each request of any head, so a stop set during those reads still counts,
+and so does the time they took. Once GitHub has accepted an
 asynchronous request, the lane cannot hold it back.
 `FLEET_AUTOMERGE_TRIAL=on` is the default; `off` skips this gate. A repository
 without the fast-tier manifest keeps its existing merge behavior.

@@ -3694,6 +3694,37 @@ class TrialMergeGate(AutomergeCase):
             self.lease_state(self.lease_run(), files=files)
             self.lease_auto(merged=1)
 
+    def test_the_last_read_before_a_merge_request_can_spend_the_deadline(self):
+        files = self.lease_pair({"docs/agents/mine.md": "y\n"})
+        clock, reads, real = [0.0], [0], lane.time.monotonic
+        stale_trial = lane.stale_trial_reason
+
+        def tip_read(*args):
+            answer = stale_trial(*args)
+            reads[0] += 1
+            if reads[0] == slow_read:
+                clock[0] += spent
+            return answer
+
+        # The trial reads the tip once, and each merge request once before it.
+        for name, stack, slow_read, requests in (
+                ("synchronous", False, 2, (0, 0)), ("asynchronous", True, 3, (1, 0))):
+            for spent in (301, 0):
+                with self.subTest(name, spent=spent):
+                    clock[0], reads[0] = 0.0, 0
+                    self.lease_state(self.lease_run(), files=files, stack=stack)
+                    with mock.patch.object(lane, "stale_trial_reason", tip_read), \
+                            mock.patch.object(lane, "time", mock.Mock(
+                                monotonic=lambda: real() + clock[0], sleep=lane.time.sleep)):
+                        err = self.run_in_process("--auto", "--repo", SLUG).stderr
+                    self.assertEqual(reads[0], slow_read, err)
+                    self.assertEqual(self.state().get("merges", 0), int(not spent), err)
+                    made = (len(self.gh_calls("pr merge")), len(self.gh_calls(ASYNC_PUT)))
+                    self.assertEqual(made, requests if spent else (1, int(stack)), err)
+                    self.assertEqual("refused at the merge request: no answer within 300s" in err,
+                                     bool(spent), err)
+                    self.assertEqual(self.events("merge-failed"), [])
+
     def test_a_trial_past_the_deadline_is_unread(self):
         self.lease_pair({"docs/agents/mine.md": "y\n"})
         self.lease_state(self.lease_run())

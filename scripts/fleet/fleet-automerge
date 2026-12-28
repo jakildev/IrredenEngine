@@ -1978,13 +1978,20 @@ def stale_trial_refusal(paths, slug, assessment, enablement, now, workflows):
 def merge_one(paths, slug, assessment, hold_secs, refusal):
     """This run's one merge attempt: "merged", "pending" (an asynchronous
     merge still in flight), "failed", or "stale" (`refusal()`, asked right
-    before each merge request, gave a reason, or the kill switch was set, so
-    nothing more was requested and no refusal by GitHub is counted)."""
+    before each merge request, gave a reason, the kill switch was set, or the
+    assessment's deadline had passed, so nothing more was requested and no
+    refusal by GitHub is counted)."""
     def refused():
         reason = refusal()
-        # Read last, so a stop set while `refusal` was reading is seen.
+        # Both after `refusal`, whose own reads take time: a stop set during
+        # them is seen, and they can use up the last of the budget.
         if paths.kill_switch.exists():
             reason = "kill switch set since the assessment began"
+        elif not reason and assessment.deadline is not None:
+            try:
+                seconds_left(assessment.deadline)
+            except TimeoutError as exc:
+                reason = str(exc)
         if reason:
             log(f"PR #{assessment.number}: refused at the merge request: {reason}")
         return bool(reason)
