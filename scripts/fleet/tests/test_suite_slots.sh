@@ -115,6 +115,24 @@ assert_eq "$?" 0 'waiter reclaims killed holder'
 info=$(bash engine/tools/bin/ir-acquire --info) || bad 'read stale slot'
 assert_absent "$info" 'suite slot-' 'info ignores the exited successor'
 assert_absent "$(cat "$EVENTS")" '+ cancel' 'cancelled waiter never launched a fixture'
+# Use a private contender fixture so a stolen slot cannot block later cases.
+if (
+    source engine/tools/lib/concurrency_helpers.sh
+    _ir_try_lock "$tmp/denied" "$$" || exit 1
+    kill() { echo "kill: ($$) - Operation not permitted" >&2; return 1; }
+    ! _ir_try_lock "$tmp/denied"
+); then ok 'sandbox denial preserves live holder'
+else bad 'sandbox denial preserves live holder'; fi
+
+mkdir -p "$IR_LOCK_ROOT/suites"
+chmod a-w "$IR_LOCK_ROOT/suites"
+if [[ ! -w "$IR_LOCK_ROOT/suites" ]]; then
+    TAG=readonly IR_SUITE_WAIT=1 "${run[@]}" > "$tmp/readonly" 2>&1
+    assert_eq "$?" 0 'read-only pool with stale owner fails open'
+    assert_contains "$(cat "$tmp/readonly")" 'warning: suite slot' 'read-only pool warns'
+    assert_contains "$(cat "$EVENTS")" '+ readonly' 'read-only pool runs fixture'
+fi
+chmod u+w "$IR_LOCK_ROOT/suites"
 TAG=nested IR_SUITE_WAIT=1 "${run[@]}" > "$tmp/nested" 2>&1
 assert_eq "$?" 0 'nested run reuses slot'
 assert_contains "$(cat "$EVENTS")" '+ child' 'nested fixture ran'

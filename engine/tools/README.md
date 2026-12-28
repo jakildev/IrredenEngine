@@ -73,6 +73,9 @@ holder PIDs, commands and ages on the first wait and at least once a minute.
 The pool is independent of CPU slots and benchmark quiet windows.
 `[suites] slots` (`IR_SUITE_SLOTS`) defaults to half the online cores,
 rounded down with a minimum of one. Zero disables it, including on hosted CI.
+Master and trial-merge readings also set zero for their serial suite runs.
+Their deadline covers the entire reading, including any confirmation runs,
+so each reading can run one suite alongside a full pool.
 `wait_seconds` (`IR_SUITE_WAIT`) defaults to 240. Expiry returns 75 before
 any suite runs. Tool errors warn and allow the run through.
 

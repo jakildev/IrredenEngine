@@ -483,7 +483,12 @@ _ir_quiet_defer_nonbenchmark() {
 _ir_pid_alive() {
     local pid="$1"
     [[ -n "$pid" ]] || return 1
-    kill -0 "$pid" 2>/dev/null
+    kill -0 "$pid" 2>/dev/null && return 0
+    # A sandbox can deny the probe for a live holder outside it. Keep
+    # command substitution off the common path when polling CPU slots.
+    local diagnostic
+    diagnostic=$(LC_ALL=C kill -0 "$pid" 2>&1) && return 0
+    [[ "$diagnostic" == *"Operation not permitted"* ]]
 }
 
 # On native Windows two Cygwin runtimes (MSYS2's and Git for Windows') reach
@@ -1357,7 +1362,8 @@ ir_suite_probe() {
     fi
     [[ "$slots" =~ ^(0|[1-9][0-9]*)$ && "$bound" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
     if [[ "$slots" == 0 ]]; then echo off; return 0; fi
-    mkdir -p "$IR_LOCK_ROOT/suites"
+    mkdir -p "$IR_LOCK_ROOT/suites" || return 1
+    [[ -w "$IR_LOCK_ROOT/suites" ]] || return 1
     token=$(ir_owner_token_for_pid "$pid")
     now=$(date +%s)
     for ((i=0; i<slots; i++)); do
