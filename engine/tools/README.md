@@ -316,12 +316,11 @@ Guarded windows share a **budget of closed dispatch**: `[quiet] budget_seconds`
   resets the budget.
 - A request's budget is read inside the lock `--quiet-enable` holds while it
   removes the switch, so a request admitted as the switch goes on counts the
-  whole time it was off. On native Windows that lock is a no-op: a request that
-  lands inside an enable counts the time up to the enable's first ledger write.
-  `--quiet-status` counts outside that lock; read inside an enable, it shows the
-  same early count until the enable ends. It needs no write access to the lock
-  root: where its sweep cannot take the lock, it still reports the window and
-  leaves every stop and every dead holder's lease to a reader that can.
+  whole time it was off. Every host has that lock, native Windows included.
+  `--quiet-status` counts outside it: read inside an enable, it counts the time
+  only up to the enable's first ledger write. It needs no write access to the
+  lock root: where its sweep cannot take the lock, it still reports the window
+  and leaves every stop and every dead holder's lease to a reader that can.
 
 `ir-acquire --quiet-report <file> benchmark -- <cmd>` writes the verdict to a
 file, as env `IR_QUIET_REPORT_FILE` does: `GUARDED`, `UNGUARDED`, `REFUSED` or
