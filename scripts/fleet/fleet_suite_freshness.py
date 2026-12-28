@@ -163,16 +163,20 @@ def reading_path(fleet_root, repository, number, head, tip):
 
 def read_reading(fleet_root, repository, number, head, tip, run, paths):
     """The recorded comparison of `head`'s run with `tip` for pull request
-    `number`, or None when there is none for this attempt of this run and these
-    paths. Two pull requests can share a head, and a run tests only one."""
+    `number`, or None when there is none for this attempt of this run that
+    answers for `paths`. One that found no change to more paths does. Two pull
+    requests can share a head, and a run tests only one."""
     try:
         row = _read_json(reading_path(fleet_root, repository, number, head, tip))
     except FreshnessError:
         return None
-    if row is None or (row.get("pr"), row.get("run"), row.get("attempt"), row.get("paths")) != (
-            number, run["id"], run.get("run_attempt", 1), paths):
+    if row is None or (row.get("pr"), row.get("run"), row.get("attempt")) != (
+            number, run["id"], run.get("run_attempt", 1)):
         return None
-    return row
+    compared = row.get("paths")
+    if compared == paths or (not row.get("shared") and set(paths) <= set(compared or ())):
+        return row
+    return None
 
 
 def write_reading(fleet_root, repository, row):

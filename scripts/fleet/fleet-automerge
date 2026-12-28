@@ -956,11 +956,11 @@ def suite_run_owed(slug, reader, head, workflows):
         checks_aggregate.GhApi().get, slug, reader.all_runs(head), always))
 
 
-def compare_suite_run(paths, slug, number, head, tip, run, reader, covered, deadline_seconds):
+def compare_suite_run(paths, slug, number, head, tip, run, reader, compared, deadline_seconds):
     """The recorded form of what green suite run `run` tested, against `tip`.
     `why` says why the run cannot answer for the tip at all, "" when it can."""
     row = {"pr": number, "head": head, "tip": tip, "run": run["id"],
-           "attempt": run.get("run_attempt", 1), "paths": covered, "base": None, "shared": [],
+           "attempt": run.get("run_attempt", 1), "paths": compared, "base": None, "shared": [],
            "why": "", "refresh": False}
     checkout = reader.run_checkout(run)
     if checkout is None:
@@ -978,7 +978,7 @@ def compare_suite_run(paths, slug, number, head, tip, run, reader, covered, dead
     if changes is None:
         return {**row, "refresh": True, "why": f"suite run {run['id']} tested "
                 f"{checkout['base'][:9]}, which is not a commit of master"}
-    return {**row, "shared": freshness.shared_changes(changes, covered)}
+    return {**row, "shared": freshness.shared_changes(changes, compared)}
 
 
 def hold_for_suite_run(paths, slug, number, branch, row, reason):
@@ -1004,8 +1004,12 @@ def hold_for_suite_run(paths, slug, number, branch, row, reason):
         owner = f"{freshness.MAX_FAILURES} refreshes failed: update the branch yourself"
     records.write_hold({
         "repo": slug, "pr": number, "head": row["head"], "tip": row["tip"], "run": row["run"],
-        "base": row["base"], "refresh": refresh, "owner": owner, "reason": reason})
+        "base": row["base"], "paths": row["paths"], "refresh": refresh, "owner": owner,
+        "reason": reason})
     return f"owner: {owner}" if owner else "waiting for a refresh by fleet-rebase"
+
+
+NO_COVERED_PATH = "no covered path"
 
 
 def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, deadline,
@@ -1048,15 +1052,14 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, supersede
     records = freshness.Records(paths.state, slug)
     workflow = workflows.texts.get(SUITE_WORKFLOW_PATH)
     covered = freshness.covered_paths(workflow, changed) if workflow is not None else []
-    if not covered:
-        if take:
-            records.clear_hold(number)
-        return "no covered path", "", True
+    # The suite workflow runs on every pull request, whatever its paths.
     run, newest, why = judged_suite_runs(suite_runs(reader, head, branch), superseded)
     if why:
         return None, f"head {head[:9]}: {why}", False
+    hold = records.hold(number)
+    if not covered and not hold:
+        return NO_COVERED_PATH, "", True
     if run is None:
-        hold = records.hold(number)
         if hold:
             return None, ("waits for a green suite run of its own: head "
                           f"{hold['head'][:9]} was held because {hold['reason']}"), False
@@ -1065,11 +1068,14 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, supersede
         if not suite_run_owed(slug, reader, head, workflows):
             return "no run owed", "", True
         return None, f"head {head[:9]} has no green suite run", False
-    row = freshness.read_reading(paths.fleet, slug, number, head, tip, run, covered)
+    # A path stays compared while the hold lasts, also when the tip's detector
+    # no longer covers it: only a run that tested the change ends the hold.
+    compared = sorted({*covered, *(set(hold["paths"] if hold else ()) & set(changed))})
+    row = freshness.read_reading(paths.fleet, slug, number, head, tip, run, compared)
     if row is None:
         if not take:
             return "green run not compared", "suite run not compared with master", True
-        row = compare_suite_run(paths, slug, number, head, tip, run, reader, covered,
+        row = compare_suite_run(paths, slug, number, head, tip, run, reader, compared,
                                 seconds_left(deadline))
         # A log GitHub does not serve yet may name the commit on the next read.
         if row["base"]:
@@ -1084,7 +1090,8 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, supersede
         return row, reason, False
     if take:
         records.clear_hold(number)
-    return row, "", True
+    # Without the hold, the look before the merge request compares no path here.
+    return row if covered else NO_COVERED_PATH, "", True
 
 
 def sync_freshness_alert(paths, slug, numbers):

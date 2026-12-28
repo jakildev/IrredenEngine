@@ -447,15 +447,18 @@ there, and the next lane run compares it. That assessment reads the pull request
 then the head's suite runs, then the tip, each once and last. What GitHub shows
 only after its own last read is not seen. The check has no switch of its own: it
 runs whenever the trial does. A head that touches no covered path, or that the
-workflow never owed a run, is not compared. One that owes a run and has no green
-one refuses, unless its failed run is superseded.
+workflow never owed a run, is not compared, but its runs are judged all the same:
+the workflow starts for every pull request. A head that touches a covered path,
+owes a run and has no green one refuses, unless its failed run is superseded.
 
 **The hold.** A refusal is recorded in
 `$FLEET_STATE_DIR/suite-freshness/<owner_repo>.<pr>.hold.json` and outlives the
 head. The pull request then owes a green run of its own: a refreshed head whose
 run fails is not merged as a superseded run (§ Superseded suite run), whatever
 `master` fails. Such a run cannot show whether the shared change broke the
-suite. The hold ends when a green run answers for the tip, or at the merge.
+suite. The hold names the paths that were compared, and those stay compared while
+the pull request changes them, also when the tip's detector no longer covers them.
+It ends when a green run answers for the tip, or at the merge.
 
 **The refresh.** `fleet-rebase` answers a hold with a branch update, under the
 bounds of

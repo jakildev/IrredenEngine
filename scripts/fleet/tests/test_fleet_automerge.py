@@ -1555,6 +1555,8 @@ class OwedWorkflows(AutomergeCase):
         self.merged()
 
     def test_a_repository_that_defers_nothing_reads_no_runs(self):
+        # The trial's own check of the suite runs reads them for every head.
+        self.write_conf("FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_TRIAL=off\n")
         self.head([self.LINT], workflow_files=self.FILES[:1])
         self.merged()
         self.assertEqual(self.gh_calls(f"api repos/{SLUG}/actions/runs"), [])
@@ -3611,9 +3613,37 @@ class TrialMergeGate(AutomergeCase):
                 err = self.lease_auto()
                 self.assertIn("PR #9: refused: head bbbbbbbbb: the newest suite run 801", err)
                 self.assertIn(held, err)
-            with self.subTest("a tip that does not cover it", stack=stack):
+            with self.subTest("a tip that does not cover it, and no hold", stack=stack):
+                lane.freshness.Records(self.state_dir, SLUG).clear_hold(10)
                 state([covering], stack, workflow_files_at={})
                 self.lease_auto(merged=1)
+
+    def test_a_change_of_coverage_does_not_end_a_hold(self):
+        """The suite workflow drops the shared path after the hold: only a run
+        that tested the change ends it, and the lane merges in that same run."""
+        dropped = self.SUITE_YML.replace("              - 'scripts/**'\n", "")
+        shared = "scripts/mine.sh"
+        for name, files in (("no covered path is left", [shared]),
+                            ("another covered path is left", ["docs/agents/mine.md", shared])):
+            with self.subTest(name):
+                self.lease_pair({path: "y\n" for path in files})
+                moved = self.lease_commit("move it (#6796)", {shared: "\n"})
+                tip = self.lease_commit("cover less (#6797)", {"docs/agents/less.md": "x\n"})
+                self.lease_state(self.lease_run(), files=files, tip=moved)
+                self.assertIn(f"{shared}: changed by #6796", self.lease_auto())
+                less = {"workflow_files": [workflow_file("fleet-tests.yml", dropped)]}
+                for _ in range(2):
+                    self.lease_state(self.lease_run(), files=files, tip=tip, extra=less)
+                    self.assertIn(f"{shared}: changed by #6796", self.lease_auto())
+                    (hold,) = self.lease_holds()
+                    self.assertEqual((hold["refresh"], hold["tip"]), (True, tip))
+                self.lease_git("checkout", "head-side")
+                self.lease_git("rebase", "-X", "theirs", tip)
+                refreshed = self.lease_git("rev-parse", "HEAD")
+                self.lease_state(self.lease_run(tip, 801, refreshed), head=refreshed,
+                                 files=files, tip=tip, extra=less)
+                self.lease_auto(merged=1)
+                self.assertEqual(self.lease_holds(), [])
 
     def test_a_rename_a_reverted_edit_and_a_direct_push_each_count(self):
         self.lease_pair()
@@ -4661,29 +4691,35 @@ class SupersededSuiteRun(SuiteCase):
         self.refused(self.TODAY, f"does not fail {SUITE_B} (host reading)")
         self.assertEqual(self.trials_taken(), [])
 
-    def held_for_a_suite_run(self, *runs, **over):
-        """A covered change whose newest suite run fails as its base does."""
+    UNCOVERED = "engine/fixture.txt"
+
+    def held_for_a_suite_run(self, *runs, files=(TrialMergeGate.WRAP,), **over):
+        """A change to `files` whose newest suite run fails as its base does."""
         self.write_conf("FLEET_AUTOMERGE_CLASSES=all\n")
         self.trial()
         self.set_heads(
-            {"10": self.red_head(files=[TrialMergeGate.WRAP], **over)}, *runs, self.head_run(),
+            {"10": self.red_head(files=list(files), **over)}, *runs, self.head_run(),
             self.master_run(), workflow_files=[*ComputedAllChecks.FILES, workflow_file(
                 "fleet-tests.yml", TrialMergeGate.SUITE_YML)])
 
     def test_a_held_pull_request_needs_its_own_green_run(self):
         records = lane.freshness.Records(self.state_dir, SLUG)
-        records.write_hold({"repo": SLUG, "pr": 10, "head": HEAD_B, "tip": MASTER_TIP,
-                            "refresh": True, "owner": "", "reason": "master moved x"})
-        for _ in range(2):
-            self.held_for_a_suite_run()
-            self.refused(f"waits for a green suite run of its own: head {HEAD_B[:9]} was held "
-                         "because master moved x")
-        self.assertIsNotNone(records.hold(10))
-        records.clear_hold(10)
-        self.held_for_a_suite_run()
-        self.auto()
-        (merge,) = self.events("merge")
-        self.assertEqual(merge["superseded_run"]["run"], SUITE_RUN)
+        for path in (TrialMergeGate.WRAP, self.UNCOVERED):
+            with self.subTest(path):
+                records.write_hold({"repo": SLUG, "pr": 10, "head": HEAD_B, "tip": MASTER_TIP,
+                                    "paths": [path], "refresh": True, "owner": "",
+                                    "reason": "master moved x"})
+                for _ in range(2):
+                    self.held_for_a_suite_run(files=[path])
+                    self.refused("waits for a green suite run of its own: head "
+                                 f"{HEAD_B[:9]} was held because master moved x")
+                self.assertIsNotNone(records.hold(10))
+                records.clear_hold(10)
+                self.held_for_a_suite_run(files=[path])
+                self.auto()
+                (merge,) = self.events("merge")
+                self.assertEqual(merge["superseded_run"]["run"], SUITE_RUN)
+                self.ledger.unlink()
 
     def test_a_failed_run_does_not_hide_what_the_green_one_before_it_missed(self):
         green = {"id": 650, "sha": HEAD_A, "base": LATER_COMMIT, "conclusion": "success",
@@ -4752,11 +4788,11 @@ class SupersededSuiteRun(SuiteCase):
                  "created_at": "2026-10-20T08:00:00Z"}
         later = {**green, "id": 805, "created_at": "2026-10-20T10:00:00Z"}
 
-        def checks_green(*runs):
+        def checks_green(*runs, path=TrialMergeGate.WRAP):
             self.held_for_a_suite_run(stack=True)
             files = self.state()["workflow_files"]
             self.set_heads(
-                {"10": eligible_pr(10, HEAD_A, files=[TrialMergeGate.WRAP], stack=True)},
+                {"10": eligible_pr(10, HEAD_A, files=[path], stack=True)},
                 {**green, "id": 640, "path": ".github/workflows/fixture-lint.yml"}, *runs,
                 workflow_files=files,
                 history_workflow_files=[workflow_file("fixture-lint.yml", "x")])
@@ -4764,7 +4800,11 @@ class SupersededSuiteRun(SuiteCase):
         ways = {"superseded, no green run": lambda: self.held_for_a_suite_run(stack=True),
                 "superseded, a green run": lambda: self.held_for_a_suite_run(green, stack=True),
                 "no run owed": checks_green,
-                "a green run": lambda: checks_green(green)}
+                "a green run": lambda: checks_green(green),
+                "no covered path": lambda: checks_green(green, path=self.UNCOVERED),
+                "no covered path, no run": lambda: checks_green(path=self.UNCOVERED),
+                "superseded, no covered path": lambda: self.held_for_a_suite_run(
+                    files=[self.UNCOVERED], stack=True)}
         changes = {"nothing": (None, ""),
                    "unfinished": ({**later, "conclusion": None}, "suite run 805 is not finished"),
                    "failed": ({**later, "conclusion": "failure", "failed": f"{SUITE_A}@11"},
@@ -4794,6 +4834,10 @@ class SupersededSuiteRun(SuiteCase):
                     ways.items(), changes.items()):
                 if name.startswith("a rerun") and not way.startswith("superseded"):
                     continue
+                if name == "green" and way == "superseded, no covered path":
+                    continue  # the gate for superseded runs answers for that change
+                # A green run has nothing to answer for where no path is compared.
+                merges = not run or (name == "green" and "no covered path" in way)
                 # The first look lets the head through; each request has one more.
                 for last, merge_calls in ((2, 0), (3, 1)):
                     with self.subTest(way=way, then=name, merge_calls=merge_calls):
@@ -4804,7 +4848,7 @@ class SupersededSuiteRun(SuiteCase):
                         read[0] = 0
                         before()
                         err = self.auto()
-                        if run:
+                        if not merges:
                             self.assertEqual(read[0], last, err)
                             self.assert_stale(err, merge_calls, "")
                             self.assertIn(why, err)
