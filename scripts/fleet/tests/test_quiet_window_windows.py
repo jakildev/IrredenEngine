@@ -1720,7 +1720,8 @@ class RecordScanTest(unittest.TestCase):
 
     def lease(self, tag, holder):
         path = self.helper.lease_path(tag)
-        meta = {"id": tag, "tag": tag, "holder_pid": holder, "owner_token": self.token}
+        meta = {"id": tag, "tag": tag, "holder_pid": holder, "owner_token": self.token,
+                "created_at": self.helper.now()}
         self.helper.atomic_json(path / "lease.json", meta)
         return path
 
@@ -1890,6 +1891,158 @@ class RecordScanTest(unittest.TestCase):
             running.join(30)
         return returned, [stop["phase"] for stop in stops], said.getvalue()
 
+    def test_first_failed_record_open_refuses_even_if_the_next_read_works(self):
+        record = self.open_record()
+        original = Path.open
+        failed = []
+
+        def read(path, *args, **kwargs):
+            if path == record / "record.json" and not failed:
+                failed.append(path)
+                raise OSError(5, "injected")
+            return original(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", read):
+            codes, stops, said = self.barrier(record)
+        self.assertEqual((codes, stops), ([75], []))
+        self.assertIn("QUIET-REFUSED", said)
+        self.assertIn(record.name, said)
+        self.assertNotIn("Traceback", said)
+        self.assertEqual(self.phase(record), "waiting")
+
+    def test_barrier_refuses_missing_or_malformed_records_and_obeys_the_switch(self):
+        record = self.open_record()
+        path = record / "record.json"
+        for data in (None, "{", "{}"):
+            with self.subTest(data=data):
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_text(data, encoding="utf-8")
+                codes, stops, said = self.barrier(record)
+                self.assertEqual((codes, stops), ([75], []))
+                self.assertIn(record.name, said)
+                self.assertNotIn("Traceback", said)
+        self.disable()
+        self.assertEqual(self.barrier(record), ([77], [], ""))
+
+    def test_incomplete_polls_are_discarded_until_a_complete_snapshot_or_deadline(self):
+        helper = self.helper
+        clock = self.clock_at(100.0)
+        lease = self.lease("pane", os.getpid())
+        directory = lease / "parkers" / "pane"
+        writer = {"pid": os.getpid(), "owner_token": self.token}
+        helper.atomic_json(directory / "parked.json", dict(writer, state="parked"))
+        busy = directory / "busy.json"
+        for fault, target in (
+            ("iterdir", helper.LEASES), ("open", lease / "lease.json"),
+            ("iterdir", directory), ("open", busy), ("identity", busy),
+        ):
+            for persistent in (False, True):
+                with self.subTest(fault=fault, path=target.name, persistent=persistent):
+                    record = self.open_record()
+                    helper.atomic_json(busy, dict(writer, state="busy", start_time=42))
+                    polls = []
+                    failure = (
+                        mock.patch.object(helper, "process_start", return_value=None)
+                        if fault == "identity" else self.failing(fault, target)
+                    )
+
+                    def advance(_):
+                        polls.append(self.phase(record))
+                        clock[0] += 1
+                        if not persistent and len(polls) == 1:
+                            failure.stop()
+                            busy.unlink()
+
+                    with mock.patch.object(helper.time, "sleep", advance):
+                        failure.start()
+                        try:
+                            codes, stops, said = self.barrier(record)
+                        finally:
+                            failure.stop()
+                    final = helper.read_json(record / "record.json")
+                    self.assertTrue(helper.retire_record(record))
+                    if persistent:
+                        self.assertEqual(polls, ["draining"] * 5)
+                        self.assertEqual((codes, stops), ([75], []))
+                        self.assertIn("QUIET-REFUSED", said)
+                        self.assertIn(str(target), said)
+                    else:
+                        self.assertEqual(polls, ["draining"])
+                        self.assertEqual((codes, stops), ([0], ["held"]))
+                        self.assertEqual(final["snapshot"], ["pane"])
+
+    def test_a_failed_lease_directory_stat_cannot_hide_a_busy_lease(self):
+        helper = self.helper
+        lease = self.lease("pane", os.getpid())
+        record = self.open_record()
+        clock = self.clock_at(100.0)
+        exists = Path.exists
+        with (
+            mock.patch.object(Path, "exists", lambda path: path != helper.LEASES and exists(path)),
+            self.failing("stat", helper.LEASES),
+            mock.patch.object(helper.time, "sleep", lambda _: clock.__setitem__(0, 106.0)),
+        ):
+            codes, stops, said = self.barrier(record)
+        self.assertEqual((codes, stops), ([75], []))
+        self.assertIn(lease.name, said)
+
+    def request_with_zero_budget(self, owner):
+        args = self.helper.parser().parse_args([
+            "record-create", "--pid", str(os.getpid()), "--owner", owner,
+            "--budget", "0", "--budget-period", "60", *self.WINDOW,
+        ])
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()) as said,
+        ):
+            return args.func(args), said.getvalue(), output.getvalue()
+
+    def test_budget_requires_a_readable_requester_lease(self):
+        lease = self.lease("pane", os.getpid())
+        self.assertEqual(self.request_with_zero_budget("pane")[0], 75)
+        with self.failing("open", lease / "lease.json"):
+            code, said, _ = self.request_with_zero_budget("pane")
+            self.assertEqual(code, 75)
+            self.assertIn(str(lease / "lease.json"), said)
+            self.assertEqual(self.helper.listed(self.helper.RECORDS), [])
+            self.assertEqual(self.request_with_zero_budget("absent")[0], 0)
+
+    def test_budget_distinguishes_a_dead_holder_from_an_unknown_one(self):
+        helper = self.helper
+        lease = self.lease("pane", os.getpid())
+        probe = "windows_native_alive" if os.name == "nt" else "pid_alive"
+        with mock.patch.object(helper, probe, side_effect=OSError(5, "injected")):
+            code, said, _ = self.request_with_zero_budget("pane")
+            self.assertEqual(code, 75)
+            self.assertIn(str(lease / "lease.json"), said)
+            self.assertEqual(helper.listed(helper.RECORDS), [])
+            self.disable()
+            self.assertEqual(self.request_with_zero_budget("pane"), (0, "", "disabled\n"))
+        helper.DISABLED.unlink()
+        with mock.patch.object(helper, probe, return_value=False):
+            self.assertEqual(self.request_with_zero_budget("pane")[0], 0)
+
+    def test_findings_survive_an_unreadable_hold_but_do_not_follow_a_waiter(self):
+        helper = self.helper
+        clock = self.clock_at(time.time())
+        report = helper.ROOT / "report"
+        for kind in ("busy", "lease-dropped"):
+            with self.subTest(kind=kind):
+                held, waiting = self.open_record(), self.open_record()
+                self.hold(held)
+                with (
+                    self.failing("open", held / "record.json"),
+                    self.failing("open", waiting / "record.json"),
+                ):
+                    helper.event(kind, "pane", "sample")
+                outcome = self.finish(held, report)
+                clock[0] += 1
+                self.hold(waiting)
+                self.assertEqual(self.finish(waiting, report), (0, ["GUARDED", ""]))
+                self.assertEqual(outcome, (76, ["BREACH", f"pane {kind} sample"]))
+
     def test_a_barrier_that_gets_the_lock_inside_its_deadline_holds(self):
         clock = self.clock_at(100.0)
         record = self.open_record()
@@ -2022,7 +2175,7 @@ class RecordScanTest(unittest.TestCase):
         self.hold(self.open_record())
         record = self.open_record()
         self.helper.update_record(record.name, **budget)
-        past = lambda *_: clock[0] >= 106.0  # noqa: E731
+        past = lambda *_, **kw: clock[0] >= 106.0  # noqa: E731
         with (
             self.before(name, self.disable, past),
             mock.patch.object(self.helper, "enter_hold", return_value=False),

@@ -324,10 +324,13 @@ case "$verb" in
             python3 "$IR_QUIET_HELPER" barrier "$quiet_record"
             barrier_status=$?
             set -e
-            if (( barrier_status == 75 )); then
+            if (( barrier_status != 0 && barrier_status != 77 )); then
+                if (( barrier_status != 75 )); then
+                    echo "ir-acquire: QUIET-REFUSED unexpected barrier status $barrier_status" >&2
+                fi
                 refuse_args=("$quiet_record")
                 [[ -n "$quiet_report" ]] && refuse_args+=(--report "$quiet_report")
-                python3 "$IR_QUIET_HELPER" refuse "${refuse_args[@]}"
+                python3 "$IR_QUIET_HELPER" refuse "${refuse_args[@]}" || echo "ir-acquire: refusal cleanup failed" >&2
                 exit 75
             fi
             if (( barrier_status == 77 )); then
