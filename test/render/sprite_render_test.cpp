@@ -346,6 +346,46 @@ TEST(SpritesToScreenAnchor, MatchesOffAxisVoxelAfterPan) {
     );
 }
 
+TEST(SpritesToScreenAnchor, TracksVoxelThroughFractionalPan) {
+    using IRMath::ivec2;
+    using IRMath::vec2;
+    const IRMath::vec3 world(-4, 0, 2);
+    SpritesToScreenSystem::Placement placement;
+    IRComponents::C_Sprite sprite;
+    for (const int zoom : {1, 2, 4}) {
+        const ZoomRaster raster{float(zoom), zoom};
+        for (const int scale : {1, 2, 3}) {
+            placement.viewport_ = vec2(kPlacementGameResolution * scale);
+            for (int i = -64; i <= 64; ++i) {
+                SCOPED_TRACE(
+                    testing::Message() << "zoom=" << zoom << " scale=" << scale << " pan=" << i
+                );
+                const vec2 camera = vec2(i, -i) / 64.0f;
+                placement.cameraIso_ = camera;
+                placement.setGrid(vec2(zoom), ivec2(scale), nullptr);
+                const vec2 residual(
+                    IRMath::cameraSubPixelOffsets(camera, vec2(zoom), ivec2(scale))
+                        .screenPxResidual_
+                );
+                const vec2 vertex =
+                    voxelFaceVertexScreen(world, raster, camera) * float(scale) + residual;
+                sprite.screenPixelSmooth_ = false;
+                ASSERT_EQ(vec2(placement.quad(world, sprite)), vertex);
+                sprite.screenPixelSmooth_ = true;
+                EXPECT_EQ(
+                    vec2(placement.quad(world, sprite)),
+                    SpritesToScreenSystem::screenAnchor(
+                        world,
+                        placement.viewport_,
+                        camera,
+                        placement.stepSize_
+                    )
+                );
+            }
+        }
+    }
+}
+
 TEST(SpritesToScreenAnchor, MatchesVoxelFaceVertexAtZoomOneAndTwo) {
     const IRMath::vec3 worldOrigin{0.0f, 0.0f, 0.0f};
     const IRMath::vec3 belowOrigin{0.0f, 0.0f, 2.0f};

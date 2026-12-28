@@ -67,24 +67,42 @@ template <> struct System<SPRITE_TO_SCREEN> {
         vec2 cameraIso_{};
         vec2 stepSize_{};
         vec2 gameGridOrigin_{};
+        vec2 gridCorrection_{};
         vec2 outputScale_{1.0f};
 
         void capture() {
             basis_ = orthographicViewBasis(IRRender::getViewRotation());
             viewport_ = vec2(IRRender::getViewport());
             cameraIso_ = IRRender::getEffectiveCameraIso();
-            stepSize_ = IRRender::getTriangleStepSizeScreen();
-            const ivec2 scale = IRRender::getOutputScaleFactor();
+            const vec2 zoom = IRRender::getCameraZoom();
+            setGrid(
+                zoom,
+                IRRender::getOutputScaleFactor(),
+                IRPrefab::Camera::zoomFrame(cameraIso_, zoom)
+            );
+        }
+
+        void setGrid(vec2 zoom, ivec2 scale, const CameraRasterPhase *frame) {
+            stepSize_ = calcTriangleStepSizeScreen(zoom, scale);
             outputScale_ = vec2(scale);
-            const ivec2 residual =
-                IRPrefab::Camera::screenResidual(cameraIso_, IRRender::getCameraZoom(), scale);
-            gameGridOrigin_ = viewport_ * 0.5f + vec2(residual);
+            if (frame != nullptr) {
+                gameGridOrigin_ =
+                    viewport_ * 0.5f + vec2(cameraRasterScreenResidual(*frame, scale));
+                gridCorrection_ = vec2(0.0f);
+                return;
+            }
+            // The canvas floors the camera fraction before the sprite rounds its world position.
+            const auto offsets = cameraSubPixelOffsets(cameraIso_, zoom, scale);
+            gameGridOrigin_ = viewport_ * 0.5f + vec2(offsets.screenPxResidual_);
+            gridCorrection_ = vec2(offsets.framebufferGamePxOffset_) * outputScale_ +
+                              vec2(offsets.screenPxResidual_) -
+                              isoDeltaToScreenDelta(IRMath::fract(cameraIso_), stepSize_);
         }
 
         vec4 quad(vec3 world, const IRComponents::C_Sprite &sprite) const {
             vec2 anchor = screenAnchor(world, viewport_, cameraIso_, stepSize_, basis_);
             if (!sprite.screenPixelSmooth_) {
-                anchor = snapToGameGrid(anchor, gameGridOrigin_, outputScale_);
+                anchor = snapToGameGrid(anchor + gridCorrection_, gameGridOrigin_, outputScale_);
             }
             return quadScreenRect(
                 anchor,
