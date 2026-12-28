@@ -70,8 +70,9 @@ pull request it collided with.
   ([limit, record and retry](auto-merge-lane.md#superseded-suite-run)). Both
   readings of the pair are still this host's own. The section says that the suite
   timed out and names the hosted run, which is asked again after the thread has
-  been read, right before the section is written. A hang that another reader has
-  since replaced with a pass in this host's records names nobody. A hang on a
+  been read, right before the section is written. When another reader has since
+  replaced the hang in this host's records, with a pass or a plain failure, that
+  search names nobody and the next one reads the new record. A hang on a
   candidate whose hosted run was cancelled leaves the culprit unnamed.
 - Several candidates on any other workflow stay unresolved. No other workflow
   can be read on the host in bounded time.
@@ -204,8 +205,11 @@ suites. A new tip starts a new trial on both trees.
   the culprit or on the tip, is asked again before the push and before the pull
   request is opened. Two commits are two reads, and the first run can change during
   the second, so one listing of `master`'s newest 100 runs then has to show both
-  unchanged. When one no longer agrees or is older than that listing, or a pass has
-  replaced a hang in this host's records, nothing is opened. A branch that was
+  unchanged. When one no longer agrees or is older than that listing, or another
+  reading has replaced a hang in this host's records, nothing is opened. A section
+  that another host wrote cites that host's readings, so only the hosted run is
+  asked about its hang, and a section whose readings changed during the trial opens
+  nothing on that pass. A branch that was
   pushed by then stays, and the next pass on the same tip uses it. No hosted run
   reads the reverted tree, so a hang there leaves the trial unread.
 - A skip on either tree prevents a proposal. An unreadable trial waits for

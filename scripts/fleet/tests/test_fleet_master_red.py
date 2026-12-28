@@ -11,6 +11,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -379,29 +380,42 @@ class FirstBreak(ReplayCase):
         self.assertEqual(self.run_tool(), 0)
         self.assert_culprit(6256)
 
-    def names_nobody_when_replaced_after(self, owner, name, last):
-        """Another reader replaces the hang with a pass as call `last` of `name`
-        returns, though the hosted run still fails the suite."""
+    def cites_no_hang_replaced_after(self, owner, name, last, named=()):
+        """Another reader replaces the hang with a pass or a plain failure as call
+        `last` of `name` returns, though the hosted run still fails the suite. That
+        pass names the culprit only for a reading in `named`, and it and the next
+        one cite the plain failure, not the hang."""
         self.hung_candidate()
-        read, reads = getattr(owner, name), []
+        read = getattr(owner, name)
+        for value in ("pass", "fail"):
+            self.record_suites({6256: {SUITES[0]: "timeout"}})
+            self.github.comments.clear()
+            reads = []
 
-        def replaced(*args):
-            answer = read(*args)
-            reads.append(name)
-            if len(reads) == last:
-                self.record_suites({6256: {}})
-            return answer
+            def replaced(*args, value=value, reads=reads):
+                answer = read(*args)
+                reads.append(name)
+                if len(reads) == last:
+                    self.record_suites({6256: {SUITES[0]: value}})
+                return answer
 
-        with patch.object(owner, name, replaced):
-            self.run_tool()
-        self.assertEqual(len(reads), last)
-        self.assertNotIn(f"culprit={self.sha[6256]}", str(self.github.comments))
+            with self.subTest(value=value):
+                with patch.object(owner, name, replaced):
+                    self.run_tool()
+                self.assertEqual(len(reads), last)
+                posted = str(self.github.comments)
+                self.assertEqual(f"culprit={self.sha[6256]}" in posted, value in named)
+                self.assertNotIn("timed out", posted)
+        self.run_tool()
+        self.assert_culprit(6256)
+        self.assertIn(f"- Red on that merge: fleet-host suite run: `{SUITES[0]}`\n",
+                      self.section())
 
-    def test_a_hang_replaced_during_the_search_names_nobody(self):
-        self.names_nobody_when_replaced_after(master_red, "search_suites", 1)
+    def test_a_hang_replaced_during_the_search_is_not_cited(self):
+        self.cites_no_hang_replaced_after(master_red, "search_suites", 1, named=("fail",))
 
-    def test_a_hang_replaced_while_the_thread_is_read_names_nobody(self):
-        self.names_nobody_when_replaced_after(master_ci, "_comments", 2)
+    def test_a_hang_replaced_while_the_thread_is_read_is_not_cited(self):
+        self.cites_no_hang_replaced_after(master_ci, "_comments", 2)
 
     def test_the_hosted_run_is_the_last_thing_read_before_the_section_is_written(self):
         self.hung_candidate()
@@ -1415,18 +1429,67 @@ class Revert(ReplayCase):
         self.assertEqual(self.github.writes, ["create"])
         self.assertIn(label, self.github.pulls[0]["body"])
 
+    def record_culprit(self, value):
+        master_red.fleet_trial_merge._record_suite(
+            self.root / ".fleet", master_red.REPO, self.sha[6245], None, SUITES[0], value)
+
     def test_a_revert_repeats_no_hang_replaced_on_record(self):
         self.hung_culprit()
-        root = self.root / ".fleet"
         with patch.object(master_red, "update_incident"):
-            master_red.fleet_trial_merge._record_suite(
-                root, master_red.REPO, self.sha[6245], None, SUITES[0], "pass")
-            self.tick(status=1)
-            self.assertEqual(self.github.writes, [])
-            master_red.fleet_trial_merge._record_suite(
-                root, master_red.REPO, self.sha[6245], None, SUITES[0], "timeout")
-            self.tick(62)
+            for minutes, value in ((61, "pass"), (62, "fail")):
+                self.record_culprit(value)
+                self.tick(minutes, status=1)
+                self.assertEqual(self.github.writes, [], value)
+            self.record_culprit("timeout")
+            self.tick(63)
         self.assertEqual(self.github.writes, ["create"])
+
+    def test_a_hang_replaced_during_the_push_opens_nothing(self):
+        self.hung_culprit()
+        git = master_red._git
+        with patch.object(master_red, "update_incident"):
+            for minutes, value in ((61, "pass"), (62, "fail")):
+                self.record_culprit("timeout")
+
+                def replaced(root, *args, value=value, **kwargs):
+                    answer = git(root, *args, **kwargs)
+                    if args[0] == "push":
+                        self.record_culprit(value)
+                    return answer
+
+                with patch.object(master_red, "_git", replaced):
+                    self.tick(minutes, status=1)
+                self.assertEqual(self.github.writes, [], value)
+                self.assertTrue(self.git("branch", "--list", "fleet/*"))
+
+    def test_a_revert_repeats_another_hosts_hang_whatever_this_host_read(self):
+        """The section is another host's, so its hang is in that host's records."""
+        _run, label = self.hung_culprit()
+        row = self.github.comments[0]
+        row["body"], count = re.subn("writer=[^ ]+", "writer=feedfacecafe", row["body"])
+        self.assertEqual(count, 1)
+        self.record_culprit("fail")
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertIn(label, self.github.pulls[0]["body"])
+
+    def test_a_revert_repeats_no_evidence_the_section_dropped_during_the_trial(self):
+        """Another host's section names the same culprit by a plain failure once the
+        suites have run here."""
+        _run, label = self.hung_culprit()
+        row, check = self.github.comments[0], master_red.check_readings
+        row["body"] = re.sub("writer=[^ ]+", "writer=feedfacecafe", row["body"])
+
+        def edited(*args):
+            row["body"] = row["body"].replace(label, f"`{SUITES[0]}`")
+            return check(*args)
+
+        with patch.object(master_red, "check_readings", edited):
+            self.tick()
+        self.assertEqual(self.github.writes, [])
+        self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertNotIn("timed out", self.github.pulls[0]["body"])
 
     def test_a_hang_on_the_reverted_tree(self):
         self.hang("tip", "reverted")

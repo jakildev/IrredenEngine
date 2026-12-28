@@ -523,12 +523,13 @@ def known_failures(
 
 
 def replaced_failures(
-    fleet_root: Path, repository: str, commit: str, suites: list[str],
+    fleet_root: Path, repository: str, commit: str, cited: dict[str, str],
 ) -> list[str]:
-    """Those of `suites`, once read as failed on `commit`, that the records now
-    answer otherwise. One without a record is not among them."""
-    known = _recorded_suites(fleet_root, repository, commit, suites, None)
-    return sorted(name for name, value in known.items() if value not in (FAIL, TIMEOUT))
+    """The suites of `cited`, `{suite: FAIL or TIMEOUT}` as a text says of
+    `commit`, that the records now answer otherwise. A hang that became a plain
+    failure is among them; a suite without a record is not."""
+    known = _recorded_suites(fleet_root, repository, commit, list(cited), None)
+    return sorted(name for name, value in known.items() if value != cited[name])
 
 
 def timeout_label(suite: str, run: str | None) -> str:
