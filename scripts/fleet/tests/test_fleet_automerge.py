@@ -3614,7 +3614,7 @@ class TrialMergeGate(AutomergeCase):
                 self.assertIn("PR #9: refused: head bbbbbbbbb: the newest suite run 801", err)
                 self.assertIn(held, err)
             with self.subTest("a tip that does not cover it, and no hold", stack=stack):
-                lane.freshness.Records(self.state_dir, SLUG).clear_hold(10)
+                lane.freshness.Records(self.state_dir, SLUG).forget(10)
                 state([covering], stack, workflow_files_at={})
                 self.lease_auto(merged=1)
 
@@ -3644,6 +3644,63 @@ class TrialMergeGate(AutomergeCase):
                                  files=files, tip=tip, extra=less)
                 self.lease_auto(merged=1)
                 self.assertEqual(self.lease_holds(), [])
+
+    def test_a_hold_answered_by_one_run_is_not_answered_by_another(self):
+        """The workflow drops the held path, a run on the refreshed head answers
+        the hold, and a newer green run from before the held change shows up at
+        the last look. It stops that request and is compared in the next run."""
+        dropped = self.SUITE_YML.replace("              - 'scripts/**'\n", "")
+        shared = "scripts/mine.sh"
+        self.lease_pair({shared: "y\n"})
+        moved = self.lease_commit("move it (#6796)", {shared: "\n"})
+        tip = self.lease_commit("cover less (#6797)", {"docs/agents/less.md": "x\n"})
+        less = {"workflow_files": [workflow_file("fleet-tests.yml", dropped)]}
+        records = lane.freshness.Records(self.state_dir, SLUG)
+        old_head = self.lease_head
+        self.lease_git("checkout", "head-side")
+        self.lease_git("rebase", "-X", "theirs", tip)
+        refreshed = self.lease_git("rev-parse", "HEAD")
+        later = {"id_": 805, "sha": refreshed, "created_at": "2026-10-20T10:00:00Z"}
+        answering = self.lease_run(tip, 801, refreshed)
+        held = f"{shared}: changed by #6796 ({moved[:9]})"
+        cases = (("no other run", [answering], True, True),
+                 ("one from before the change", [answering, self.lease_run(**later)],
+                  False, False),
+                 ("one that tested the change", [answering, self.lease_run(tip, **later)],
+                  False, True),
+                 ("a rerun", [{**answering, "attempt": 2}], False, True))
+        for stack, (name, runs, merges, next_merges) in itertools.product((False, True), cases):
+            with self.subTest(name, stack=stack):
+                records.forget(10)
+                rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
+                rmtree(self.state_dir / "trial-merge-status", ignore_errors=True)
+                self.lease_state(self.lease_run(sha=old_head), head=old_head, files=[shared],
+                                 tip=moved)
+                self.assertIn(held, self.lease_auto())
+
+                def show(shown, stack=stack):
+                    self.lease_state(*shown, head=refreshed, files=[shared], tip=tip,
+                                     extra=less, stack=stack)
+                show([answering])
+                # Right before the last look: after the trial, or for a stack
+                # member after GitHub refused the synchronous merge.
+                seam = "gh" if stack else "_post_trial_status"
+                real = getattr(lane, seam)
+
+                def then_shown(*args, runs=runs, stack=stack, real=real, **kwargs):
+                    answer = real(*args, **kwargs)
+                    if not stack or args[0][:2] == ["pr", "merge"]:
+                        show(runs)
+                    return answer
+                with mock.patch.object(lane, seam, then_shown):
+                    err = self.lease_auto(merged=int(merges))
+                if not merges:
+                    self.assertIn("refused at the merge request: the green suite run changed", err)
+                    err = self.lease_auto(merged=int(next_merges))
+                if not next_merges:
+                    self.assertIn(held, err)
+                self.assertEqual([hold["refresh"] for hold in self.lease_holds()],
+                                 [] if next_merges else [True])
 
     def test_a_rename_a_reverted_edit_and_a_direct_push_each_count(self):
         self.lease_pair()
@@ -4714,7 +4771,8 @@ class SupersededSuiteRun(SuiteCase):
                     self.refused("waits for a green suite run of its own: head "
                                  f"{HEAD_B[:9]} was held because master moved x")
                 self.assertIsNotNone(records.hold(10))
-                records.clear_hold(10)
+                # A run on a head the branch has left answered it.
+                records.answer_hold(10, HEAD_B)
                 self.held_for_a_suite_run(files=[path])
                 self.auto()
                 (merge,) = self.events("merge")

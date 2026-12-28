@@ -448,8 +448,10 @@ then the head's suite runs, then the tip, each once and last. What GitHub shows
 only after its own last read is not seen. The check has no switch of its own: it
 runs whenever the trial does. A head that touches no covered path, or that the
 workflow never owed a run, is not compared, but its runs are judged all the same:
-the workflow starts for every pull request. A head that touches a covered path,
-owes a run and has no green one refuses, unless its failed run is superseded.
+the workflow starts for every pull request. A green run that appears late changes
+nothing for a head with no covered path and no hold. A head that touches a covered
+path, owes a run and has no green one refuses, unless its failed run is
+superseded.
 
 **The hold.** A refusal is recorded in
 `$FLEET_STATE_DIR/suite-freshness/<owner_repo>.<pr>.hold.json` and outlives the
@@ -458,7 +460,10 @@ run fails is not merged as a superseded run (§ Superseded suite run), whatever
 `master` fails. Such a run cannot show whether the shared change broke the
 suite. The hold names the paths that were compared, and those stay compared while
 the pull request changes them, also when the tip's detector no longer covers them.
-It ends when a green run answers for the tip, or at the merge.
+A green run that answers for the tip answers the hold for its head. The file then
+asks for nothing, but its paths stay compared for that head until the merge: a
+newer green run from before the shared change, or a later change to those paths,
+holds the head again. A hold answered on an earlier head is over.
 
 **The refresh.** `fleet-rebase` answers a hold with a branch update, under the
 bounds of
@@ -476,8 +481,8 @@ lists each held pull request that no refresh will free, with its move:
 | 3 refreshes failed | rebase the branch by hand; the update conflicts or changes the file set |
 | push the branch to get a new suite run | push it; the run names no commit or no pull request, or another head or pull request |
 
-A green run on the pushed head that answers for the tip also ends the hold by
-itself, and the lane merges.
+A green run on the pushed head that answers for the tip also answers the hold, and
+the lane merges.
 
 **The limit.** Two pull requests that share no file can still break a suite
 together, for example a changed function and a new caller elsewhere. This check

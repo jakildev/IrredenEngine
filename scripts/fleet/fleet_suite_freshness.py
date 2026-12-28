@@ -11,7 +11,9 @@ waits for a new run:
   <state>/suite-freshness/<owner_repo>.<pr>.pushes.json   written by fleet-rebase
 
 A hold outlives the head it was written for: the pull request owes a green run
-of its own until fleet-automerge removes the file. The pushes file counts the
+of its own. A run that answers it is recorded in the hold as `answered: <head>`,
+and the hold's paths stay compared for that head; a hold answered on an earlier
+head is over. The merge removes the file. The pushes file counts the
 refreshes tier-0 made for holds, over every head the pull request has had.
 
     fleet_suite_freshness.py requests --state-dir DIR --repo SLUG [--dry-run]
@@ -216,11 +218,22 @@ class Records:
             reading._write_atomic(self.hold_path(row["pr"]), row)
         return row
 
-    def clear_hold(self, number):
-        self.hold_path(number).unlink(missing_ok=True)
+    def hold_on(self, number, head):
+        """The hold whose paths `head` is compared on, open or answered by a run
+        on this very head, or None."""
+        row = self.hold(number)
+        return row if row and row.get("answered") in (None, head) else None
+
+    def answer_hold(self, number, head):
+        """Record that a run on `head` answers the hold on it, if there is one.
+        It asks for nothing more, and every later look at `head` compares what
+        this one did."""
+        row = self.hold_on(number, head)
+        if row:
+            self.write_hold({**row, "answered": head, "refresh": False, "owner": ""})
 
     def forget(self, number):
-        self.clear_hold(number)
+        self.hold_path(number).unlink(missing_ok=True)
         self.pushes_path(number).unlink(missing_ok=True)
 
     def pushes(self, number):

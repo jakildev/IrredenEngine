@@ -1009,9 +1009,6 @@ def hold_for_suite_run(paths, slug, number, branch, row, reason):
     return f"owner: {owner}" if owner else "waiting for a refresh by fleet-rebase"
 
 
-NO_COVERED_PATH = "no covered path"
-
-
 def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, deadline,
                     superseded=None):
     """`(basis, reason, passed)`: whether the head's own green suite run already
@@ -1056,9 +1053,9 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, supersede
     run, newest, why = judged_suite_runs(suite_runs(reader, head, branch), superseded)
     if why:
         return None, f"head {head[:9]}: {why}", False
-    hold = records.hold(number)
+    hold = records.hold_on(number, head)
     if not covered and not hold:
-        return NO_COVERED_PATH, "", True
+        return "no covered path", "", True
     if run is None:
         if hold:
             return None, ("waits for a green suite run of its own: head "
@@ -1068,8 +1065,8 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, supersede
         if not suite_run_owed(slug, reader, head, workflows):
             return "no run owed", "", True
         return None, f"head {head[:9]} has no green suite run", False
-    # A path stays compared while the hold lasts, also when the tip's detector
-    # no longer covers it: only a run that tested the change ends the hold.
+    # A held path stays compared, also when the tip's detector no longer covers
+    # it: only a run that tested the change answers the hold.
     compared = sorted({*covered, *(set(hold["paths"] if hold else ()) & set(changed))})
     row = freshness.read_reading(paths.fleet, slug, number, head, tip, run, compared)
     if row is None:
@@ -1089,9 +1086,10 @@ def _suite_freshness(paths, slug, view, changed, tip, workflows, take, supersede
             reason += "; " + hold_for_suite_run(paths, slug, number, branch, row, reason)
         return row, reason, False
     if take:
-        records.clear_hold(number)
-    # Without the hold, the look before the merge request compares no path here.
-    return row if covered else NO_COVERED_PATH, "", True
+        # Kept, not removed: the look before the merge request has to compare
+        # the same paths, and so does the next run if that look refuses.
+        records.answer_hold(number, head)
+    return row, "", True
 
 
 def sync_freshness_alert(paths, slug, numbers):

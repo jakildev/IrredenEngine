@@ -144,6 +144,23 @@ class Requests(RecordCase):
         self.hold(number=6)
         self.assertEqual(self.ask(), ([(5, "b", A)], []))
 
+    def test_an_answered_hold_asks_nothing_and_stands_for_its_head_alone(self):
+        self.records.answer_hold(5, A)
+        self.assertEqual(self.records.holds(), {})
+        for held in (A, B):
+            with self.subTest(held=held):
+                self.hold(head=held, owner="push it", paths=["x"])
+                self.assertEqual(self.records.hold_on(5, A)["paths"], ["x"])
+                self.records.answer_hold(5, A)
+                self.assertEqual(self.ask(), ([], []))
+                answered = self.records.hold_on(5, A)
+                self.assertEqual((answered["paths"], answered["owner"]), (["x"], ""))
+                self.assertIsNone(self.records.hold_on(5, B))
+                self.records.answer_hold(5, B)
+                self.assertEqual(self.records.hold_on(5, A), answered)
+                self.hold()
+                self.assertIsNotNone(self.records.hold_on(5, B))
+
     def test_a_hold_that_asks_nothing_of_this_head_is_silent(self):
         self.hold()
         self.assertEqual(self.ask(head=B), ([], []))
