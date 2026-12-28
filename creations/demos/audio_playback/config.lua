@@ -1,11 +1,10 @@
--- Minimal config for the audio_playback demo. The window stays small; the
--- demo exists to exercise the IRAudio file-playback substrate, not to
--- render a particular scene.
+-- audio_playback config. gui_scale=1 at 1280x720 leaves the GUI canvas room
+-- for the help panel above the audio panel.
 config = {
-    init_window_width = 640,
-    init_window_height = 360,
-    game_resolution_width = 640,
-    game_resolution_height = 360,
+    init_window_width = 1280,
+    init_window_height = 720,
+    game_resolution_width = 1280,
+    game_resolution_height = 720,
     fit_mode = "stretch",
     fullscreen = false,
     monitor_index = -1,
@@ -29,5 +28,7 @@ config = {
     start_recording_on_first_key_press = false,
     profiling_enabled = false,
     gui_scale = 1,
+    gui_font = "builtin",
+    gui_font_size = 12,
     hovered_trixel_visible = false,
 }
