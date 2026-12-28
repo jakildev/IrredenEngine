@@ -85,12 +85,6 @@
       ]
     },
     {
-      "name": "c_voxel_visibility_compact",
-      "stages": [
-        {"glsl": "c_voxel_visibility_compact.glsl", "args": []}
-      ]
-    },
-    {
       "name": "c_voxel_winner_count",
       "stages": [
         {"glsl": "c_voxel_winner_count.glsl", "args": []}

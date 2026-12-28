@@ -565,8 +565,11 @@ deleted last because generation is whole-program and `ir_iso_common.metal` has
   `c_` stem in `twins` only while both dialect files exist and the stem has no
   generated-program row. These entries record backend-specific or deferred
   compute implementations without turning every ordinary compute pair into an
-  exception. The current tree has 3 compute-twin entries, 52 `ir_` twins and
-  31 generated programs.
+  exception. The current tree has 4 compute-twin entries, 52 `ir_` twins and
+  30 generated programs. Both visibility compact kernels keep Metal writers.
+  At one slice per voxel, Metal packs 32 voxels into each cardinal group.
+  The GLSL writer schedules one group per voxel, so translating it alone
+  overdispatches the Metal depth, election and colour passes.
 - **Where the text lives.** In the build directory, never in the tree.
   `ir_glsl_to_msl` (`engine/render/tools/glsl_to_msl.cpp`: glslang, then
   SPIRV-Cross, both fetched and built only on a Metal configure) writes
