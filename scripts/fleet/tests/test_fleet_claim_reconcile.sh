@@ -489,6 +489,8 @@ gh.comment(state, key, "<!-- fleet-merge-hold-reading %s -->" % json.dumps(
     {"v": 1, "hold": int(label.rsplit("-", 1)[1]), "head": HEAD, "evidence": evidence}))
 gh.label_off(state, key, label)
 gh.label_on(state, key, f"{label}.{HEAD[:12]}")
+for number, field, value in ((733, "v", True), (734, "v", 1.0), (735, "number", 721.0)):
+    pr(number, {**waits("merge", 721), field: value})  # met, but its record is not one
 gh.save(state)
 json.dump([{"number": int(k.split("#")[1]), "headRefName": "topic", "body": "", "title": "t",
             "labels": [{"name": n} for n in v["labels"]]}
@@ -515,7 +517,7 @@ hold_writes() {
 assert_same() {
     if [[ "$1" == "$2" ]]; then ok "$3"; else bad "$3 (got: $1; want: $2)"; fi
 }
-want_first="701:lift 702:flag 703:flag 705:lift 706:flag 707:lift 712:flag 713:flag 714:flag 715:lift 718:lift 719:lift"
+want_first="701:lift 702:flag 703:flag 705:lift 706:flag 707:lift 712:flag 713:flag 714:flag 715:lift 718:lift 719:lift 733:flag 734:flag 735:flag"
 comment_call() { printf 'pr comment %s --repo jakildev/IrredenEngine --body-file - ' "$1"; }
 # hold_label <PR> <n>: the n-th record of a fixture PR, as its label.
 hold_label() {
@@ -590,7 +592,7 @@ assert_same "$(hold_writes)" "" "R17 leaves a released reading's hold on the nex
 python3 - "$FLEET_STATE_DIR/drift-persistence.json" <<'PY' && ok "a hold nothing can lift accrues to the drift tracker; a waiting one does not" || bad "R17 drift accrual wrong"
 import json, sys
 keys = {int(k.rsplit(":", 1)[1]) for k in json.load(open(sys.argv[1])) if k.startswith("R17:")}
-assert {702, 703, 706, 712, 713, 714} <= keys, keys
+assert {702, 703, 706, 712, 713, 714, 733, 734, 735} <= keys, keys
 assert not keys & {708, 709, 710, 711, 716, 717, 718, 730, 731, 732}, keys
 PY
 

@@ -3592,6 +3592,16 @@ class MergeHold(AutomergeCase):
         self.assertEqual(self.lane_pass()[0], 1)
 
     @staticmethod
+    def with_record(comments, field, value):
+        """`comments` with one field of the hold's record set to `value`."""
+        import fleet_merge_hold
+        marker = json.dumps(fleet_merge_hold.parse_record(comments[0]), sort_keys=True)
+        body = comments[0]["body"]
+        assert marker in body
+        bad = json.dumps({**json.loads(marker), field: value}, sort_keys=True)
+        return [{**comments[0], "body": body.replace(marker, bad)}, *comments[1:]]
+
+    @staticmethod
     def with_receipt(comments, field, value):
         """`comments` with one field of the posted receipt set to `value`."""
         import fleet_merge_hold
@@ -3622,6 +3632,9 @@ class MergeHold(AutomergeCase):
             *((f"receipt {field} {value!r}", self.with_receipt(comments, field, value),
                "no reading is posted")
               for field, values in gh.MALFORMED_RECEIPT.items() for value in values),
+            *((f"record {field} {value!r}", self.with_record(comments, field, value),
+               "has no record")
+              for field, values in gh.MALFORMED_WORDS.items() for value in values),
             ("an owner step", owner, "has no record"))
 
     def test_a_bound_merge_hold_without_its_proof_makes_no_merge_call(self):

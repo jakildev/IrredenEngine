@@ -32,8 +32,15 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 FLEET = "jakildev"
 STAMP = "2026-10-20T10:00:00Z"
+# Values of a record's fields that make it no record: of any, of one that waits
+# for words, and of one that waits for an item.
+MALFORMED_VERSION = (2, "1", True, 1.0, None)
+MALFORMED_WORDS = {"v": MALFORMED_VERSION, "reason": (" ", ["x"], None),
+                   "kind": ("later", ["reading"], None), "what": (" ", ["x"], None)}
+MALFORMED_ITEM = {"v": MALFORMED_VERSION, "number": (True, 20.0, "20", 0, None),
+                  "repo": ("o", ["o/r"], None)}
 # Values of a receipt's fields that make it no receipt.
-MALFORMED_RECEIPT = {"v": (2, "1", True, None), "hold": ("101", [101], None),
+MALFORMED_RECEIPT = {"v": MALFORMED_VERSION, "hold": ("101", [101], None),
                      "head": ("a" * 12, ["a" * 40], None), "evidence": ([102], "102", True, None)}
 
 

@@ -210,8 +210,9 @@ def _values_of(key, pairs, document):
     return bool(found or inside), found + [s for value in inside for s in _leaves(value)]
 
 
-def _segments(endpoint):
-    """`(path after the repository, query pairs)` of a REST endpoint, decoded."""
+def _route(endpoint):
+    """`(path segments, query pairs)` of an endpoint, decoded. gh takes a path
+    or a full URL, and `api/v3` is the REST root of an Enterprise host."""
     path, _, query = endpoint.partition("#")[0].partition("?")
     path = re.sub(r"^https?://[^/]+", "", path, flags=re.IGNORECASE)
     parts = []
@@ -224,17 +225,26 @@ def _segments(endpoint):
             parts.append(part)
     if parts[:2] == ["api", "v3"]:
         parts = parts[2:]
+    return parts, parse_qsl(query, keep_blank_values=True)
+
+
+def _is_graphql(parts):
+    return "/".join(parts).lower() in ("graphql", "api/graphql")
+
+
+def _in_repository(parts):
+    """The segments of a REST path after its repository; none outside one."""
     skip = {"repos": 3, "repositories": 2}.get(parts[0].lower() if parts else "", len(parts))
-    return parts[skip:], parse_qsl(query, keep_blank_values=True)
+    return parts[skip:]
 
 
 def _api_writes(rest, stdin):
     """Whether a `gh api` call writes the owner's label; `_Unread` when it
     writes labels it does not show."""
     positionals, flags = _parse(rest, API_VALUE_FLAGS)
-    endpoint = positionals[0] if positionals else ""
-    if endpoint.strip("/").lower() == "graphql":
-        pairs, document = _payload(flags, (), stdin)
+    route, query = _route(positionals[0] if positionals else "")
+    if _is_graphql(route):
+        pairs, document = _payload(flags, query, stdin)
         text = "\n".join([*(part for pair in pairs for part in pair), *_leaves(document)])
         if re.search(r"\bmutation\b", text) and GRAPHQL_LABEL_WRITE.search(text):
             raise _Unread("a GraphQL label mutation names labels by id")
@@ -247,7 +257,7 @@ def _api_writes(rest, stdin):
         name, _, text = (value or "").partition(":")
         if flag in ("-H", "--header") and name.strip().lower() == "x-http-method-override":
             method = text.strip().upper()
-    path, query = _segments(endpoint)
+    path = _in_repository(route)
     if method in ("GET", "HEAD") or not path:
         return False
     kind = path[0].lower()

@@ -203,6 +203,8 @@ printf '{"labels":["fleet:has-nits"]}' > "$GUARD_DIR/other.json"
 printf '{"body":"text about human:hold"}' > "$GUARD_DIR/body.json"
 printf '{"query":"mutation($a:ID!){addLabelsToLabelable(input:{labelableId:$a,labelIds:[\\"L1\\"]}){clientMutationId}}"}' > "$GUARD_DIR/graphql.json"
 printf 'human:hold' > "$GUARD_DIR/label.txt"
+GQL_REMOVE='query=mutation{removeLabelsFromLabelable(input:{labelableId:"x",labelIds:["L1"]}){clientMutationId}}'
+GQL_READ='query=query{repository(owner:"o",name:"r"){labels(first:9){nodes{name}}}}'
 
 # guard_run <launcher> <runtime|owner> <stdin-file|-> -- <gh args>: sets RC,
 # ERR and REACHED (how many times the real gh ran).
@@ -285,7 +287,14 @@ refused - "an issue edit that replaces the label set" -- api -X PATCH "$I" --inp
 refused - "a payload that cannot be read" -- api -X POST "$I/labels" --input "$GUARD_DIR/absent.json"
 refused - "a GraphQL label mutation by id" -- api graphql --input "$GUARD_DIR/graphql.json"
 refused - "a GraphQL label mutation by query field" \
-    -- api graphql -f 'query=mutation{removeLabelsFromLabelable(input:{labelableId:"x",labelIds:["L1"]}){clientMutationId}}'
+    -- api graphql -f "$GQL_REMOVE"
+for url in https://api.github.com/graphql HTTPS://API.GITHUB.COM/graphql/ "https://api.github.com/graphql?a=1#b" \
+           https://api.github.com//%67raphql https://ghe.example/api/graphql /graphql "graphql?a=1"; do
+    refused - "a GraphQL label mutation by query field to $url" -- api "$url" -f "$GQL_REMOVE"
+    refused - "a GraphQL label mutation by input file to $url"  -- api "$url" --input "$GUARD_DIR/graphql.json"
+done
+refused "$GUARD_DIR/graphql.json" "a GraphQL label mutation by stdin to a full URL" \
+    -- api https://api.github.com/graphql --input -
 
 allowed - "an unrelated label"           -- pr edit 5 "${R[@]}" --add-label fleet:has-nits --remove-label fleet:wip
 allowed - "text that names the label"    -- pr edit 5 "${R[@]}" --body "waits for human:hold"
@@ -296,7 +305,8 @@ allowed - "an unrelated REST delete"     -- api -X DELETE "$I/labels/fleet%3Awip
 allowed - "an unrelated REST add"        -- api -X POST "$I/labels" --input "$GUARD_DIR/other.json"
 allowed "$GUARD_DIR/other.json" "an unrelated REST add by stdin" -- api -X POST "$I/labels" --input -
 allowed - "an issue body edit"           -- api -X PATCH "$I" --input "$GUARD_DIR/body.json"
-allowed - "a GraphQL query of labels"    -- api graphql -f 'query=query{repository(owner:"o",name:"r"){labels(first:9){nodes{name}}}}'
+allowed - "a GraphQL query of labels"    -- api graphql -f "$GQL_READ"
+allowed - "a GraphQL query of labels by full URL" -- api https://api.github.com/graphql -f "$GQL_READ"
 allowed - "creating the catalog entry"   -- label create human:hold "${R[@]}" --color ededed
 
 for how in shell accounted python; do

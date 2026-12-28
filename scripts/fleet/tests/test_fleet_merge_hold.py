@@ -647,6 +647,27 @@ class Trust(HoldCase):
         self.forge(receipt(mine), login=gh.FLEET)
         self.run_ok("release", "10")
 
+    def test_a_record_of_another_shape_is_none(self):
+        """Its condition is met, and the hold is reported and stays."""
+        self.meet("merge")
+        item = {"v": 1, "kind": "merge", "repo": REPO, "number": 20, "reason": "x"}
+        words = {"v": 1, "kind": "reading", "what": "a frame time", "reason": "x"}
+        for good, malformed in ((item, gh.MALFORMED_ITEM), (words, gh.MALFORMED_WORDS)):
+            body = hold.record_body(good, REPO)
+            marker = json.dumps(good, sort_keys=True)
+            self.assertIn(marker, body)
+            for field, values in malformed.items():
+                for value in values:
+                    with self.subTest(kind=good["kind"], field=field, value=value):
+                        self.edit(lambda state: state["items"][PR].update(labels=[]))
+                        bad = json.dumps({**good, field: value}, sort_keys=True)
+                        label = self.forge(body.replace(marker, bad), login=gh.FLEET)
+                        self.put_on(label)
+                        self.run_refused("release", "10", says="has no record")
+                        with self.assertRaisesRegex(hold.Refused, "has no record"):
+                            hold.lift(REPO, 10, label)
+                        self.assertEqual(self.held(), [label])
+
     def test_a_quoted_record_is_not_one(self):
         body = hold.record_body({"v": 1, "kind": "owner", "what": "x", "reason": "x"}, REPO)
         self.put_on(self.forge("> " + body, login=gh.FLEET))

@@ -158,28 +158,33 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def _positive_int(value):
+    return type(value) is int and value > 0
+
+
+def _this_version(found):
+    """JSON `true` and `1.0` equal 1 in Python, and are not the version."""
+    return _positive_int(found.get("v")) and found["v"] == VERSION
+
+
 def parse_record(row):
     """The hold record in a REST comment row, or None."""
     found = _marker(_RECORD_RE, row)
-    if not found or found.get("v") != VERSION or not _text(found.get("reason")):
+    if not found or not _this_version(found) or not _text(found.get("reason")):
         return None
     if found.get("kind") in ITEM_KINDS:
-        valid = (isinstance(found.get("number"), int) and _text(found.get("repo"))
+        valid = (_positive_int(found.get("number")) and _text(found.get("repo"))
                  and _SLUG_RE.fullmatch(found["repo"]))
     else:
         valid = found.get("kind") in (READING, OWNER) and _text(found.get("what"))
     return found if valid else None
 
 
-def _positive_int(value):
-    return type(value) is int and value > 0
-
-
 def parse_receipt(row):
     """The receipt of a reading in a REST comment row, or None."""
     found = _marker(_RECEIPT_RE, row)
-    if (not found or not all(_positive_int(found.get(key)) for key in ("v", "hold", "evidence"))
-            or found["v"] != VERSION
+    if (not found or not _this_version(found)
+            or not all(_positive_int(found.get(key)) for key in ("hold", "evidence"))
             or not _SHA_RE.fullmatch(str(found.get("head")))):
         return None
     return found
