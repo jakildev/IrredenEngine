@@ -29,6 +29,8 @@ DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/tests/lib_assert.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/tests/lib_quiet_record.sh"
 
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
@@ -98,7 +100,19 @@ case "$*" in
     *) echo "unexpected test claim: $*" >&2; exit 99 ;;
 esac
 CLAIMEOF
-printf '#!/usr/bin/env bash\n[[ "$*" == "api repos/"*"/comments?per_page=100 --paginate" ]] || exit 99\necho "[]"\n' > "$STUB_BIN/gh"
+cat > "$STUB_BIN/gh" <<'PY'
+#!/usr/bin/env python3
+import re
+import sys
+
+ENDPOINT = r"repos/[^/]+/[^/]+/issues/101/comments\?per_page=100"
+args = sys.argv[1:]
+if len(args) != 3 or args[0] != "api" or args[2] != "--paginate" \
+        or not re.fullmatch(ENDPOINT, args[1]):
+    sys.exit(f"unexpected test gh call: {args}")
+print("[]")
+PY
+printf '@python3 "%%~dp0gh" %%*\r\n' > "$STUB_BIN/gh.bat"
 chmod +x "$STUB_BIN/fleet-claim" "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$REPO_ROOT/engine/tools/bin:$PATH"
 unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
@@ -245,9 +259,7 @@ echo "T11: a quiet-window request defers dispatch without consuming the trigger"
 export IR_LOCK_ROOT="$TMPROOT/locks"
 mkdir -p "$IR_LOCK_ROOT"
 test_holder_pid="$BASHPID"
-record=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$test_holder_pid" --owner benchmark --linger 0 --maximum 30 --drain 10 \
-    --settle-cpu .25 --settle-sample .05)
+record=$(create_quiet_record "$test_holder_pid" --owner benchmark --linger 0 --maximum 30 --drain 10)
 write_slice "$WINDOWS"
 out=$(tick windows)
 assert_absent "$out" "dispatching smoke-worker" "quiet window grants no pane"

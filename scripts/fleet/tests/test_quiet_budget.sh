@@ -10,6 +10,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
 # shellcheck source=lib_assert.sh
 source "$SCRIPT_DIR/lib_assert.sh"
+# shellcheck source=lib_quiet_record.sh
+source "$SCRIPT_DIR/lib_quiet_record.sh"
 
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/quiet-budget.XXXXXX")
 export IR_HOST_TOML="$TMP_ROOT/no-host.toml"
@@ -52,9 +54,8 @@ at() {
 
 # create <now> <owner> [pid] — raise a window; its id on stdout.
 create() {
-    at "$1" record-create --pid "${3:-$$}" --owner "$2" --linger 30 --maximum "$MAXIMUM" \
-        --drain 600 --settle-cpu 0.25 --settle-sample 0.05 \
-        --budget "$BUDGET" --budget-period "$PERIOD" | tr -d '\r'
+    IR_QUIET_NOW="$1" create_quiet_record "${3:-$$}" --owner "$2" --linger 30 \
+        --maximum "$MAXIMUM" --drain 600 --budget "$BUDGET" --budget-period "$PERIOD"
 }
 
 # spend <from> <seconds> — a window that closed the gate for that long.
@@ -172,10 +173,11 @@ at 1000400 refuse "$TWO"
 assert_eq "$(field 1000500 budget_spent_seconds)" "400" "the union still reads after both end"
 
 fresh dead
-sh -c 'exit 0' &
+sleep 300 &
 DEAD=$!
-wait "$DEAD"
 create 1000000 gone "$DEAD" >/dev/null
+kill "$DEAD"
+wait "$DEAD" 2>/dev/null
 assert_eq "$(field 1000250 budget_spent_seconds)" "250" \
     "a window whose holder died while waiting is charged until a reader clears it"
 assert_eq "$(count "$IR_LOCK_ROOT/quiet/records")" "0" "the reader leaves no live record"

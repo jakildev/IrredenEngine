@@ -6,6 +6,7 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
 source "$SCRIPT_DIR/lib_assert.sh"
+source "$SCRIPT_DIR/lib_quiet_record.sh"
 
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/quiet-window.XXXXXX")
 HELPERS="$REPO_ROOT/engine/tools/lib/concurrency_helpers.sh"
@@ -24,13 +25,16 @@ export FLEET_CONF=/dev/null
 export IR_QUIET_GUARD=on
 export IR_HOST_TOML="$TMP_ROOT/no-host.toml"
 export IR_QUIET_LINGER=0
-export IR_QUIET_MAX=10
+# The cap ends a request that still waits for its locks, so it outlasts the
+# lock queue of a slow host; the cap case sets its own.
+export IR_QUIET_MAX=60
 export IR_QUIET_DRAIN=1
 export IR_QUIET_SETTLE_CPU=0.25
 export IR_QUIET_SETTLE_SAMPLE=0.05
 export PATH="$REPO_ROOT/engine/tools/bin:$REPO_ROOT/scripts/fleet:$PATH"
 IR_ACQUIRE="$REPO_ROOT/engine/tools/bin/ir-acquire"
 HOLDER_PID=""
+SIBLING_PIDS=()
 PARK_PID=""
 BENCH_PID=""
 BUILD_PID=""
@@ -39,7 +43,17 @@ HOG_MARKER="$TMP_ROOT/hog"
 HOG_START="$TMP_ROOT/hog.start"
 HOG_END="$TMP_ROOT/hog.end"
 
+stop_siblings() {
+    local pid
+    for pid in ${SIBLING_PIDS[@]+"${SIBLING_PIDS[@]}"}; do
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
+    SIBLING_PIDS=()
+}
+
 cleanup() {
+    stop_siblings
     [[ -n "$PARK_PID" ]] && kill "$PARK_PID" 2>/dev/null || true
     [[ -n "$BENCH_PID" ]] && kill "$BENCH_PID" 2>/dev/null || true
     [[ -n "$BUILD_PID" ]] && kill "$BUILD_PID" 2>/dev/null || true
@@ -88,12 +102,16 @@ PY
 
 wait_for_file() {
     local path="$1"
-    for _attempt in $(seq 1 100); do
-        [[ -s "$path" ]] && return 0
+    for _attempt in $(seq 1 1000); do
+        [[ -e "$path" ]] && return 0
         sleep 0.02
     done
     return 1
 }
+
+# A benchmark command that hands back the gpu lock, creates $1, and holds its
+# window until $2 exists.
+HOLD_WITHOUT_GPU='"$IR_ACQUIRE_TOOL" --lease-release "$IR_RUN_LOCK_TOKEN"; touch "$1"; while [[ ! -e "$2" ]]; do sleep .05; done'
 
 # Only the barrier child sees the fault. Refusal and sweep use the real files.
 mkdir -p "$TMP_ROOT/inject"
@@ -198,8 +216,10 @@ touch "$HOG_MARKER"
 wait_for_file "$HOG_START"
 REPORT="$TMP_ROOT/guarded.report"
 IR_QUIET_DRAIN=3 IR_QUIET_REPORT_FILE="$REPORT" "$IR_ACQUIRE" benchmark -- \
-    python3 -c "import pathlib,time; pathlib.Path('$TMP_ROOT/guarded.start').write_text(str(time.time()))
-while not pathlib.Path('$TMP_ROOT/guarded.release').exists(): time.sleep(.05)" \
+    python3 -c 'import pathlib,sys,time
+started, release = map(pathlib.Path, sys.argv[1:])
+started.write_text(str(time.time()))
+while not release.exists(): time.sleep(.05)' "$TMP_ROOT/guarded.start" "$TMP_ROOT/guarded.release" \
     >"$TMP_ROOT/guarded.out" 2>&1 &
 BENCH_PID=$!
 for _attempt in $(seq 1 40); do
@@ -300,23 +320,39 @@ kill "$HOLDER_PID" 2>/dev/null || true
 wait "$HOLDER_PID" 2>/dev/null || true
 HOLDER_PID=""
 
-# A requester's own lease is sampled too. A sibling hog outside ir-acquire's
+# A requester's own lease is sampled too. Sibling work outside ir-acquire's
 # measurement subtree refuses, while work inside the command is excluded.
+# One short sample of one busy process can read idle on a loaded host, so the
+# siblings together exceed the threshold many times over and the sample is long.
+requester_benchmark() {
+    IR_QUIET_DRAIN=5 IR_QUIET_SETTLE_CPU=.25 IR_QUIET_SETTLE_SAMPLE=.5 IR_QUIET_OWNER=requester \
+        bash -c 'export IR_QUIET_MEASURE_ROOT=$$; "$1" benchmark -- touch "$2"' \
+        _ "$IR_ACQUIRE" "$1" 2>&1
+}
 "$IR_ACQUIRE" --quiet-lease requester create "$BASHPID"
-python3 -c 'x=0
-while True: x=(x+1)%1000003' &
-HOLDER_PID=$!
-REPORT="$TMP_ROOT/self-refused.report"
-OUT=$(IR_QUIET_DRAIN=3 IR_QUIET_SETTLE_CPU=.5 IR_QUIET_OWNER=requester IR_QUIET_REPORT_FILE="$REPORT" \
-    bash -c 'export IR_QUIET_MEASURE_ROOT=$$; "$1" benchmark -- touch "$2"' \
-    _ "$IR_ACQUIRE" "$TMP_ROOT/self-ran" 2>&1)
+OUT=$(requester_benchmark "$TMP_ROOT/self-idle-ran")
+assert_eq "$?" "0" "a requester with no sibling work is admitted (control)"
+assert_contains "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/self-idle-ran" \
+    "the admitted requester command runs (control)"
+for sibling in 1 2 3 4; do
+    python3 -c 'import pathlib,sys
+pathlib.Path(sys.argv[1]).write_text("running")
+x=0
+while True: x=(x+1)%1000003' "$TMP_ROOT/sibling-$sibling.running" &
+    SIBLING_PIDS+=("$!")
+done
+for _attempt in $(seq 1 500); do
+    RUNNING=$(find "$TMP_ROOT" -maxdepth 1 -name 'sibling-*.running' -size +0 | wc -l | tr -d ' ')
+    (( RUNNING == ${#SIBLING_PIDS[@]} )) && break
+    sleep 0.02
+done
+assert_eq "$RUNNING" "${#SIBLING_PIDS[@]}" "every requester sibling is running"
+OUT=$(requester_benchmark "$TMP_ROOT/self-ran")
 RC=$?
 assert_eq "$RC" "75" "requester sibling work refuses its own benchmark"
 assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/self-ran" \
     "refused requester command never runs"
-kill "$HOLDER_PID" 2>/dev/null || true
-wait "$HOLDER_PID" 2>/dev/null || true
-HOLDER_PID=""
+stop_siblings
 "$IR_ACQUIRE" --quiet-lease requester drop
 REPORT="$TMP_ROOT/self-guarded.report"
 OUT=$(IR_QUIET_REPORT_FILE="$REPORT" bash -c '
@@ -328,16 +364,12 @@ OUT=$(IR_QUIET_REPORT_FILE="$REPORT" bash -c '
     rc=$?
     "$1" --quiet-lease "$tag" drop
     exit "$rc"
-' _ "$IR_ACQUIRE" 'import os,time
-pids=[]
-for _ in range(4):
-    pid=os.fork()
-    if pid == 0:
-        end=time.time()+.7; x=0
-        while time.time()<end: x=(x+1)%1000003
-        os._exit(0)
-    pids.append(pid)
-for pid in pids: os.waitpid(pid, 0)' 2>&1)
+' _ "$IR_ACQUIRE" 'import subprocess,sys
+work="""import time
+end=time.time()+.7; x=0
+while time.time()<end: x=(x+1)%1000003"""
+workers=[subprocess.Popen([sys.executable, "-c", work]) for _ in range(4)]
+sys.exit(max(worker.wait() for worker in workers))' 2>&1)
 RC=$?
 assert_eq "$RC" "0" "work inside the measurement subtree remains guarded"
 assert_eq "$(head -1 "$REPORT")" "GUARDED" "measurement-subtree control is guarded"
@@ -346,7 +378,8 @@ sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease busy-session create "$HOLDER_PID"
 REPORT="$TMP_ROOT/refused.report"
-IR_QUIET_DRAIN=2 IR_QUIET_REPORT_FILE="$REPORT" "$IR_ACQUIRE" benchmark -- \
+# The drain outlasts the three acquires below on a host where each takes seconds.
+IR_QUIET_DRAIN=9 IR_QUIET_REPORT_FILE="$REPORT" "$IR_ACQUIRE" benchmark -- \
     touch "$TMP_ROOT/ran" >"$TMP_ROOT/refused.out" 2>&1 &
 BENCH_PID=$!
 for _attempt in $(seq 1 100); do
@@ -464,13 +497,11 @@ HOLDER_PID=$!
 # The request is stamped a minute in the past, so its queue time exceeds both
 # bounds while the bounds stay far above the process starts of a loaded host.
 RECORD=$(IR_QUIET_NOW=$(( $(date +%s) - 60 )) \
-    python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$$" --owner delayed --linger 0 --maximum 30 --drain 30 \
-    --settle-cpu .25 --settle-sample .05)
+    create_quiet_record "$$" --owner delayed --linger 0 --maximum 30 --drain 30)
 PARKERS=$(parker_dir delayed-drain)
 mkdir -p "$PARKERS"
-printf '{"pid":%s,"state":"parked","quiet_since":0,"covered_through":9999999999}\n' \
-    "$HOLDER_PID" > "$PARKERS/$HOLDER_PID.json"
+printf '{"pid":%s,"owner_token":"%s","state":"parked","quiet_since":0,"covered_through":9999999999}\n' \
+    "$HOLDER_PID" "$(owner_token "$HOLDER_PID")" > "$PARKERS/$HOLDER_PID.json"
 OUT=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" barrier "$RECORD" 2>&1)
 RC=$?
 assert_eq "$RC" "0" "lock-queue time does not consume the drain deadline"
@@ -485,27 +516,25 @@ wait "$HOLDER_PID" 2>/dev/null || true
 HOLDER_PID=""
 
 TEST_PID="$BASHPID"
-RECORD=$(IR_QUIET_NOW=100 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
-    record-create --pid "$TEST_PID" --owner edge --linger 0 --maximum 1 \
-    --drain 1 --settle-cpu .25 --settle-sample .05)
+RECORD=$(IR_QUIET_NOW=100 \
+    create_quiet_record "$TEST_PID" --owner edge --linger 0 --maximum 1 --drain 1)
 OUT=$(IR_QUIET_NOW=102 "$IR_ACQUIRE" --quiet-status --json 2>&1)
 assert_contains "$OUT" '"state": "expired"' "past the stamped cap the window is expired"
 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" refuse "$RECORD"
 
-sleep 30 &
+# A shell that stays a shell: its token is read as soon as it starts.
+( while :; do sleep 1; done ) &
 HOLDER_PID=$!
-RECORD=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$HOLDER_PID" --owner doomed --linger 0 --maximum 10 --drain 1 \
-    --settle-cpu .25 --settle-sample .05)
+RECORD=$(create_quiet_record "$HOLDER_PID" --owner doomed --linger 0 --maximum 10 --drain 1)
+OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
+assert_contains "$OUT" '"state": "waiting"' "a live requester holds the gate closed"
 kill -9 "$HOLDER_PID" 2>/dev/null || true
 wait "$HOLDER_PID" 2>/dev/null || true
 HOLDER_PID=""
 OUT=$("$IR_ACQUIRE" --quiet-status --json 2>&1)
 assert_contains "$OUT" '"state": "off"' "a killed requester is reaped to off"
 
-RECORD=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$TEST_PID" --owner linger-edge --linger .5 --maximum 10 --drain 1 \
-    --settle-cpu .25 --settle-sample .05)
+RECORD=$(create_quiet_record "$TEST_PID" --owner linger-edge --linger .5 --maximum 10 --drain 1)
 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" barrier "$RECORD"
 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" finish "$RECORD" 0
 RELEASED_AT=$(python3 - "$IR_LOCK_ROOT/quiet/records/$RECORD/record.json" <<'PY'
@@ -578,12 +607,14 @@ wait "$HOLDER_PID" 2>/dev/null || true
 HOLDER_PID=""
 
 # A queued gpu waiter keeps its contention budget while a benchmark window is
-# held, and can wait longer than that budget in wall time before it runs.
+# held, and can wait longer than that budget in wall time before it runs. The
+# gpu lock is free when the window closes, so none of the budget goes on the
+# benchmark's own cleanup.
 sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease gpu-waiter create "$HOLDER_PID"
-"$IR_ACQUIRE" benchmark -- sh -c \
-    "touch '$TMP_ROOT/gpu-window.started'; while [ ! -f '$TMP_ROOT/gpu-window.release' ]; do sleep .05; done" \
+"$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
+    _ "$TMP_ROOT/gpu-window.started" "$TMP_ROOT/gpu-window.release" \
     >"$TMP_ROOT/gpu-bench.out" 2>&1 &
 BENCH_PID=$!
 for _attempt in $(seq 1 100); do
@@ -637,8 +668,7 @@ IR_QUIET_OWNER=budget-waiter IR_QUEUE_TIMEOUT=4 "$IR_ACQUIRE" gpu -- \
     touch "$TMP_ROOT/budget-waiter.ran" >"$TMP_ROOT/budget-waiter.out" 2>&1 &
 BUILD_PID=$!
 sleep 2.2
-"$IR_ACQUIRE" benchmark -- bash -c \
-    '"$IR_ACQUIRE_TOOL" --lease-release "$IR_RUN_LOCK_TOKEN"; touch "$1"; while [[ ! -e "$2" ]]; do sleep .05; done' \
+"$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
     _ "$TMP_ROOT/budget-window.released" "$TMP_ROOT/budget-window.exit" \
     >"$TMP_ROOT/budget-benchmark.out" 2>&1 &
 BENCH_PID=$!
@@ -734,9 +764,11 @@ sleep 30 & holder_a=$!
 sleep 30 & holder_b=$!
 "$IR_ACQUIRE" --quiet-lease requester-a create "$holder_a"
 "$IR_ACQUIRE" --quiet-lease requester-b create "$holder_b"
+# Each drain outlasts the other requester's cleanup and park.
 (
-    IR_QUIET_OWNER=requester-a IR_QUIET_DRAIN=2 "$IR_ACQUIRE" benchmark -- \
-        python3 -c "import pathlib,time; pathlib.Path('$TMP_ROOT/a.start').write_text(str(time.time())); time.sleep(.3); pathlib.Path('$TMP_ROOT/a.end').write_text(str(time.time()))"
+    IR_QUIET_OWNER=requester-a IR_QUIET_DRAIN=10 "$IR_ACQUIRE" benchmark -- \
+        python3 -c 'import pathlib,sys,time; time.sleep(.3); pathlib.Path(sys.argv[1]).write_text(str(time.time()))' \
+        "$TMP_ROOT/a.end"
     a_rc=$?
     IR_QUIET_OWNER=requester-a fleet-quiet-wait
     exit "$a_rc"
@@ -746,8 +778,9 @@ for _attempt in $(seq 1 100); do
     [[ "$OUT" == *'"state": "draining"'* || "$OUT" == *'"state": "held"'* ]] && break
     sleep .02
 done
-IR_QUIET_OWNER=requester-b IR_QUIET_DRAIN=2 "$IR_ACQUIRE" benchmark -- \
-    python3 -c "import pathlib,time; pathlib.Path('$TMP_ROOT/b.start').write_text(str(time.time())); pathlib.Path('$TMP_ROOT/b.end').write_text(str(time.time()))" \
+IR_QUIET_OWNER=requester-b IR_QUIET_DRAIN=10 "$IR_ACQUIRE" benchmark -- \
+    python3 -c 'import pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text(str(time.time()))' \
+    "$TMP_ROOT/b.start" \
     >"$TMP_ROOT/b.out" 2>&1 & b_pid=$!
 wait "$b_pid"; b_rc=$?
 wait "$a_pid"; a_rc=$?
