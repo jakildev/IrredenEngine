@@ -3639,11 +3639,11 @@ class TrialMergeGate(AutomergeCase):
                 11, self.lease_head, files=list(files), branch="feat/second")
             self.state_file.write_text(json.dumps(state), encoding="utf-8")
 
-        # #10 is held at the merge request, so its comparison is on record.
+        # #10 is stopped at the merge request, so its comparison is on record.
         both(run)
-        with mock.patch.object(lane, "stale_merge_reason", return_value="fixture"):
+        with mock.patch.object(lane, "merge_one", return_value="stale") as asked:
             err = self.lease_auto()
-        self.assertIn("PR #10: refused at the merge request: fixture", err)
+        self.assertEqual([call.args[2].number for call in asked.call_args_list], [10])
         self.assertIn(f"PR #11: refused: suite run 800 tested {self.lease_head[:9]} of #10", err)
         both(run, labels=["fleet:needs-fix"])
         self.assertIn("PR #11: refused: suite run 800 tested", self.lease_auto())
@@ -3678,8 +3678,9 @@ class TrialMergeGate(AutomergeCase):
                 mock.patch.object(lane, "time", mock.Mock(
                     monotonic=lambda: real() + clock[0], sleep=lane.time.sleep)):
             self.lease_state(self.lease_run(), files=files)
-            with mock.patch.object(lane, "stale_merge_reason", return_value="fixture"):
-                self.assertIn("refused at the merge request: fixture", self.lease_auto())
+            with mock.patch.object(lane, "merge_one", return_value="stale") as asked:
+                self.lease_auto()
+            asked.assert_called_once()
             for slow, why in (("comparison", "refused: unreadable: suite run not compared with "
                                              "master: TimeoutError: no answer within 300s"),
                               ("trial", "refused at the merge request: unreadable: suite run not "
