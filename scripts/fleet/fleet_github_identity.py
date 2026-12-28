@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -80,6 +81,12 @@ def quota_threshold(rate_type):
         except (KeyError, ValueError):
             pass
     return 0.90
+
+
+def gate_seconds(name, default):
+    """A whole number of seconds from the environment; blank or malformed is the default."""
+    value = os.environ.get(name, "")
+    return int(value) if re.fullmatch(r"[0-9]+", value) else default
 
 
 def quota_gate(usage_dir, identity, threshold_for=quota_threshold, *, now=None, stale_s=3600,

@@ -81,7 +81,13 @@ from fleet_gated_self_config import is_gated_self_config as _is_gated_self_confi
 # drift; it's mkdir'd in main() and the fetchers rely on that default cache_dir.
 from fleet_gh_poll import DEFAULT_CACHE_DIR as ETAG_DIR
 from fleet_gh_poll import cache_entry_path, conditional_get, last_rate_limit
-from fleet_github_identity import current_identity, quota_gate, quota_path, user_environment
+from fleet_github_identity import (
+    current_identity,
+    gate_seconds,
+    quota_gate,
+    quota_path,
+    user_environment,
+)
 from fleet_issue_fields import body_required_host as _body_required_host
 from fleet_issue_fields import host_field_keys as _host_field_keys
 from fleet_issue_fields import host_field_words as _host_field_words
@@ -7091,10 +7097,9 @@ def tick_once():
     sample_github_rate_limit()
     if fleet_gh_fallback.gh_identity() == "app":
         gate = quota_gate(USAGE_DIR, "app",
-                          stale_s=int(os.environ.get(
-                              "FLEET_DISPATCHER_USAGE_STALE_SECONDS", "3600")),
-                          reset_grace_s=int(os.environ.get(
-                              "FLEET_DISPATCHER_RESET_GRACE_SECONDS", "600")))
+                          stale_s=gate_seconds("FLEET_DISPATCHER_USAGE_STALE_SECONDS", 3600),
+                          reset_grace_s=gate_seconds(
+                              "FLEET_DISPATCHER_RESET_GRACE_SECONDS", 600))
         if gate["state"] == "closed":
             _spawn_failed("github-quota", "; ".join(gate["reasons"]),
                           "daemon GitHub quota closed: " + "; ".join(gate["reasons"]))

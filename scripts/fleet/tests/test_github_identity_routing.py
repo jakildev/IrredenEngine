@@ -405,6 +405,30 @@ main
                     poll.assert_not_called()
             self.sample(identity, "graphql")
 
+    def test_unusable_quota_timing_leaves_the_app_gate_on_its_defaults(self):
+        scout = self.scout()
+        stale, grace = ("FLEET_DISPATCHER_USAGE_STALE_SECONDS",
+                        "FLEET_DISPATCHER_RESET_GRACE_SECONDS")
+        for settings, expected in (
+                ({}, (3600, 600)),
+                ({stale: "", grace: ""}, (3600, 600)),
+                ({stale: "1h", grace: "600s"}, (3600, 600)),
+                ({stale: "-1", grace: "-1"}, (3600, 600)),
+                ({stale: "1234", grace: "0"}, (1234, 0))):
+            env = {**self.env, "FLEET_GH_IDENTITY": "app", **settings}
+            with self.subTest(settings=settings), \
+                    patch.dict(os.environ, env, clear=True), \
+                    patch.object(scout, "_refresh_gh_token", return_value=True), \
+                    patch.object(scout, "sample_github_rate_limit"), \
+                    patch.object(scout, "_spawn_ok"), \
+                    patch.object(scout, "quota_gate", wraps=scout.quota_gate) as gate, \
+                    patch.object(scout, "build_state",
+                                 side_effect=RuntimeError("poll reached")):
+                with self.assertRaisesRegex(RuntimeError, "poll reached"):
+                    scout.tick_once()
+                self.assertEqual((gate.call_args.kwargs["stale_s"],
+                                  gate.call_args.kwargs["reset_grace_s"]), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

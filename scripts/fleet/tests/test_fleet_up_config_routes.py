@@ -273,6 +273,10 @@ class ScoutLaunch(Case):
         env = self.probe(GATE_SETTINGS).fleet_up()
         self.assertEqual({k: env.get(k) for k in GATE_SETTINGS}, GATE_SETTINGS)
 
+    def test_a_blank_setting_reaches_the_scout_blank(self):
+        env = self.probe(dict.fromkeys(GATE_SETTINGS, "")).fleet_up()
+        self.assertEqual({k: env.get(k) for k in GATE_SETTINGS}, dict.fromkeys(GATE_SETTINGS, ""))
+
     def test_caller_environment_wins_over_the_conf(self):
         caller = {"FLEET_RENDER_WATCH": "0"}
         env = self.probe(WATCH_SETTINGS, caller).fleet_up()
