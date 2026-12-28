@@ -105,8 +105,10 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 - **A new file can make a build compile more than make would.** An `#include`
   may now find it before the file it found last time, or `__has_include` may now
   find it at all, so every object is compiled again whose sources or options have
-  a file of that name in quotes or brackets. CMake runs again too, because a glob
-  may list the file. A new file that nothing names compiles nothing.
+  a file of that name in quotes or brackets. Where macros put together the name
+  that is asked for, or the `__has_include` itself, any new file in a searched
+  directory counts. CMake runs again too, because a glob may list the file. A new
+  file that nothing can ask for compiles nothing.
 - **A build that writes a header after it compiled a file which looks for it is
   not recorded**, whether the header is new or has new content. `ir-build` names
   the output; build the target again.

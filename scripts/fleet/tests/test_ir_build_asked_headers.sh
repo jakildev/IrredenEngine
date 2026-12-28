@@ -47,6 +47,27 @@ ask joined joined.h '#if __has_include /* a */ (WHOLE)' '#define WHOLE <PART_ONE
 ask handed_joined handed_joined.h '#if HAS(WHOLE)' \
     $'#define HAS(name) __has_include(name)\n#define WHOLE <PART_TWO.h>'
 ask renamed renamed.h '#if HAS(WHOLE)' $'#define HAS __has_include\n#define WHOLE <PART_THREE.h>'
+# No text shows these names, nor that some of them ask. A macro that asks in one
+# file counts as one in all, so each case has a name of its own for what it tests.
+ask pasted pasted.h '#if PAIR(__has_in,clude)(WHOLE)' \
+    $'#define PAIR(a, b) a ## b\n#define PART pasted\n#define WHOLE <PART.h>'
+ask pasted_body pasted_body.h '#if ASKED' \
+    $'#define PART pasted_body\n#define WHOLE <PART.h>\n#define ASKED __has_ %:%: include(WHOLE)'
+ask pasted_macro pasted_macro.h '#if JOIN(PRO,BE)(WHOLE)' \
+    $'#define JOIN(a, b) a ## b\n#define PROBE(name) __has_include(name)
+#define PART pasted_macro\n#define WHOLE <PART.h>'
+ask pasted_option pasted_option.h '#if JOIN(FIRST,SECOND)(WHOLE)' \
+    $'#define PASTE(a, b) a ## b\n#define JOIN(a, b) PASTE(a, b)
+#define PART pasted_option\n#define WHOLE <PART.h>'
+ask leaf leaf.h '#if HAS(<PART.h>)' $'#define HAS(name) __has_include(name)\n#define PART leaf'
+ask second second.h '#if EITHER("none.h", WHOLE)' \
+    $'#define EITHER(a, b) (__has_include(a) || __has_include(b))
+#define PART second\n#define WHOLE <PART.h>'
+ask given given.h '#if USE(HAS, WHOLE)' \
+    $'#define USE(macro, name) macro(name)\n#define HAS(name) __has_include(name)
+#define PART given\n#define WHOLE <PART.h>'
+ask opened opened.h '#if __has_include OPEN WHOLE )' \
+    $'#define OPEN (\n#define PART opened\n#define WHOLE <PART.h>'
 ask option option.h '#if ASKED_BY_OPTION'
 ask bare bare '#if __has_include(<bare>)'
 ask above ../above/above.h '#if __has_include("../above/above.h")'
@@ -66,11 +87,14 @@ ask new_bare new_bare '#if __has_include(<new_bare>)'
 ask new_docs docs/new_docs.h '#if __has_include(<docs/new_docs.h>)'
 SOURCE_CASES=("${HEADERS[@]}")
 
-# Two files that ask for nothing, though one names a header outside of quotes and
-# defines a way to ask, and an option gives the other the path of the program.
+# Two files that ask for no header there is, though one names one outside of quotes
+# and has a way to ask, and an option gives the other the path of the program.
 cat > "$SOURCE/ask_nothing.c" <<'C_EOF'
-/* plain.h */
+/* plain.h, and __has_ */
 #define HAS(name) __has_include(name)
+#define JOIN(a, b) a ## b
+#if defined(__has_include) && HAS("none.h")
+#endif
 const char *ask_nothing(void) { return "nothing"; }
 C_EOF
 echo 'const char *ask_path(void) { return PROGRAM; }' > "$SOURCE/ask_path.c"
@@ -93,7 +117,10 @@ file(MAKE_DIRECTORY ${gen} ${own} ${git} ${CMAKE_CURRENT_BINARY_DIR}/above
     ${CMAKE_CURRENT_BINARY_DIR}/whole)
 # An option that asks counts for every compile of its target.
 list(REMOVE_ITEM asks ${CMAKE_CURRENT_SOURCE_DIR}/ask_option.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/ask_whole.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/ask_whole.c ${CMAKE_CURRENT_SOURCE_DIR}/ask_pasted_option.c)
+add_library(pieces STATIC ask_pasted_option.c)
+target_include_directories(pieces PRIVATE ${gen})
+target_compile_definitions(pieces PRIVATE FIRST=__has_in SECOND=clude)
 add_library(asked STATIC ask_option.c)
 target_include_directories(asked PRIVATE ${gen})
 target_compile_options(asked PRIVATE "-DASKED_BY_OPTION=__has_include(<option.h>)")
@@ -102,7 +129,7 @@ add_executable(late main.c ${asks})
 add_library(unsearched STATIC ask_whole.c)
 target_compile_definitions(unsearched PRIVATE
     "WHOLE_PATH=\"${CMAKE_CURRENT_BINARY_DIR}/whole/whole.h\"")
-target_link_libraries(late asked unsearched)
+target_link_libraries(late asked unsearched pieces)
 target_include_directories(late PRIVATE ${gen} ${own} ${git} inc)
 target_compile_definitions(late PRIVATE PART_ONE=joined PART_TWO=handed_joined
     PART_THREE=renamed "HANDED_OPTION=<handed_option.h>")

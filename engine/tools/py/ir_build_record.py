@@ -32,10 +32,12 @@ is built in full once.
 
 A new file matters to a compile only if it has a name the compile looked for: that
 of a file it read, or one that stands in quotes or brackets in such a file or in the
-compile's options, as the operand of an ``__has_include`` does. Directives are not
-told apart from other text, which would take a preprocessor. So the test can remake
-an object that would come out the same, never the reverse. Where the preprocessor
-puts the name together, it can be any.
+compile's options, as the operand of an ``__has_include`` does. Where the preprocessor
+puts the name together, it can be any. That is assumed of each ``#if``, and of each
+macro one may use, unless every name it asks for is plainly there, and of each compile
+that has the pieces from which a ``##`` could make an ``__has_include``. So the test
+can remake an object that would come out the same. It keeps a stale one only if the name
+comes from a macro that the compiler itself defines.
 
 A build also writes files that its own compiles read, and may do so too late.
 ``settled`` therefore lists the build directory as well. An object is out of date
@@ -156,21 +158,50 @@ _DEPFILE_ROW_RE = re.compile(r'^  "([^"]*)" "([^"]+)" "[^"]*" "([^"]+)"', re.MUL
 _DEPFILE_WORD_RE = re.compile(r"(?:\\[ #\\]|[^\s])+")
 _DEPFILE_ESCAPE_RE = re.compile(r"\\([ #\\])|\$(\$)")
 _FLAGS_FILE = "flags.make"
+# What a linker read, where CMake has it say so.
+_LINK_DEPFILE = "link.d"
 # A directory the compiler searches, on its command line or in a response file.
 _SEARCH_RE = re.compile(
     r'(?:^|\s)-(?:I|isystem|iquote|idirafter)\s*("[^"]*"|(?:\\ |[^\s"])+)', re.MULTILINE)
+_SEARCH_IN_OPTIONS_RE = re.compile(_SEARCH_RE.pattern.encode(), re.MULTILINE)
 # What an #include or __has_include is given, wherever it is written: directly, in
 # a macro, or on the command line, where a backslash can come before the quote.
 _OPERAND_NAME_RE = re.compile(rb'[<"/\\]([^<>"/\\\n]+)(?=[>"\\])')
 _SPELLED_RE = rb'[<"]((?:[^<>"\n]*[/\\])?[ \t]*%s)[ \t]*\\?[>"]'
-# White space to the preprocessor.
-_GAP_RE = rb'(?:\s|/\*.*?\*/|//[^\n]*\n)*'
-_ASKERS = (b"__has_include", b"__has_include_next", b"__has_embed")
-_WORD_RE = re.compile(rb"\w+")
-_DEFINITION_RE = re.compile(
-    rb"(?:(?:#|%%:|\?\?=)%s\bdefine\b%s|-D[\s\"'\\]*)(\w+)(\([^)\n]*\))?([^\n]*)"
-    % (_GAP_RE, _GAP_RE), re.DOTALL)
 _CONTINUED_RE = re.compile(rb'(?:\\|\?\?/)[ \t]*\r?\n')
+_ASKERS = frozenset({b"__has_include", b"__has_include_next", b"__has_embed"})
+_WORD_RE = re.compile(rb"\w+")
+_HASH_RE = re.compile(rb"#|%:|\?\?=")
+# From the first # of a line to its end, or further where a comment may hold that end.
+_DIRECTIVE_RE = re.compile(
+    rb"^([^\n]*?)((?:#|%:|\?\?=)(?:/\*.*?\*/|[^\n])*)", re.DOTALL | re.MULTILINE)
+# What can stand before a directive besides a comment, a byte order mark included.
+_BLANKS = b" \t\v\f\r\xef\xbb\xbf"
+# A match may have started inside a comment. So what holds the end of one is taken
+# for neither a string nor a comment.
+_QUOTED_RE = rb'"(?:\\.|(?!\*/)[^"\\\n])*"' rb"|'(?:\\.|[^'\\\n])'"
+_LEXEME_RE = re.compile(
+    rb"(%s)|//(?![^\n]*\*/)[^\n]*|/\*.*?\*/" % _QUOTED_RE, re.DOTALL)
+_WORD_OR_QUOTED_RE = re.compile(rb"%s|(\w+)" % _QUOTED_RE)
+_DEFINITION_RE = re.compile(
+    rb"(?:#|%:|\?\?=)\s*define\s+(\w+)(\([^()\n]*\))?((?:(?!\*/)[^\n])*)\n?")
+# One that neither asks nor defines anything.
+_IDLE_RE = re.compile(
+    rb"(?:#|%:|\?\?=)\s*(?:include|include_next|import|pragma|error|warning|line)\b(?:(?!\*/).)*",
+    re.DOTALL)
+_LATER_RE = re.compile(rb"(?:#|%:|\?\?=)\s*(?:if|elif|define)")
+_MACRO_NAME_RE = re.compile(rb"\bdefine(?:\s|/\*.*?\*/)+(\w+)", re.DOTALL)
+_OPTION_NAME_RE = re.compile(rb"[-/]D[\s\"'\\]*(\w+)")
+_PASTE_RE = re.compile(rb"(?:#|\?\?=){2}|%:%:")
+# Comes before a name that is only defined or asked about.
+_MENTION_RE = re.compile(rb"\b(?:defined\s*\(?|define|undef|(?:el)?ifn?def)\s*\Z")
+_ARGUMENT_RE = rb'\\?"[^"\n]*"|<[^>\n]*>|\w+'
+_ARGUMENTS_RE = re.compile(
+    rb"\s*\(\s*((?:%s)(?:\s*,\s*(?:%s))*)\s*\)" % (_ARGUMENT_RE, _ARGUMENT_RE))
+# How a program begins, which a rule can list as read when it runs it.
+_PROGRAM_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+# This macro stands for an underscore on some systems, and no file says so.
+_UNDERSCORE_MACRO = b"__USER_LABEL_PREFIX__"
 # Stands for a computed name, which can be any.
 _ANY_NAME = "*"
 _CMAKE_DEPENDS_RE = re.compile(r"set\(CMAKE_MAKEFILE_DEPENDS\n(.*?)\n  \)", re.DOTALL)
@@ -770,6 +801,167 @@ def _new_names(scan: _Scan, build_dir: Path) -> set[str]:
     return names
 
 
+def _directives(text: bytes) -> list[bytes]:
+    """The lines of ``text`` that may be directives, without most comments."""
+    def without_comment(found: re.Match[bytes]) -> bytes:
+        lines = found[0].split(b"\n")
+        # Not a comment if it began in a string, and then these are directives.
+        if found[1] or any(map(_HASH_RE.search, lines[1:])):
+            return found[0]
+        return b" "
+
+    directives = []
+    for before, directive in _DIRECTIVE_RE.findall(text):
+        if before.strip(_BLANKS) and b"*/" not in before and b"*/" not in directive:
+            continue
+        if b"/" in directive:
+            directive = _LEXEME_RE.sub(without_comment, directive)
+            earlier, end, rest = directive.partition(b"*/")
+            # The rest of a comment that began on an earlier line.
+            if end and not any(map(earlier.__contains__, (b"/*", b'"', b"'"))):
+                directive = rest.lstrip()
+        directives.append(directive)
+    return directives
+
+
+@dataclass(frozen=True)
+class _Macro:
+    """A definition in a source file."""
+
+    name: bytes
+    # None for a macro that takes no arguments.
+    parameters: frozenset[bytes] | None
+    body: bytes
+
+
+class _Askers:
+    """The macros by which some files ask whether a header exists.
+
+    Only an #if can ask, with the names on its line and what those are defined
+    as. A name that is not plainly there makes a file ask for any. So does each use
+    of a macro that this cannot follow.
+    """
+
+    def __init__(self, sources: dict[str, bytes], options: dict[str, bytes]) -> None:
+        self.options = options
+        self.macros: list[_Macro] = []
+        # What the directives of each file say, other than definitions.
+        self.uses: dict[str, list[bytes]] = {}
+        # The words each file can give a ##, which itself is one of them.
+        self.words: dict[str, set[bytes]] = {}
+        self.defined = {name for text in sources.values() for name in _MACRO_NAME_RE.findall(text)}
+        for path, text in sources.items():
+            self._read(path, _directives(text))
+        for path, text in options.items():
+            self.defined.update(_OPTION_NAME_RE.findall(text))
+            self.words[path] = set(_WORD_RE.findall(_SEARCH_IN_OPTIONS_RE.sub(b" ", text)))
+            if _PASTE_RE.search(text):
+                self.words[path].add(b"##")
+        # Those that ask for what they are given, and those that may ask for any name.
+        self.handing = set(_ASKERS)
+        self.joining: set[bytes] = set()
+        self._follow()
+        self._parts = {name[start:end] for name in self.handing | self.joining
+                       for start in range(len(name)) for end in range(start + 1, len(name) + 1)}
+        self._parts = (self._parts - self.handing - self.joining) | {b"##"}
+
+    def _read(self, path: str, directives: list[bytes]) -> None:
+        uses = self.uses[path] = []
+        words = self.words[path] = set()
+        for directive in directives:
+            # One in a comment can come before the real one of the same line.
+            alone = not _LATER_RE.search(directive, 1)
+            if alone and _IDLE_RE.fullmatch(directive):
+                continue
+            definition = _DEFINITION_RE.fullmatch(directive) if alone else None
+            if definition:
+                name, listed, body = definition.groups()
+                parameters = None if listed is None else frozenset(
+                    (b"__VA_ARGS__", *_WORD_RE.findall(listed)))
+                self.macros.append(_Macro(name, parameters, body))
+                words.update(set(_WORD_OR_QUOTED_RE.findall(body)) - (parameters or frozenset()))
+            else:
+                uses.append(directive)
+                words.update(_WORD_OR_QUOTED_RE.findall(directive))
+            if _PASTE_RE.search(directive):
+                words.add(b"##")
+        if _UNDERSCORE_MACRO in words:
+            words.add(b"_")
+
+    def _follow(self) -> None:
+        """Find every macro whose use asks, through others too."""
+        size = -1
+        while size != len(self.handing) + len(self.joining):
+            size = len(self.handing) + len(self.joining)
+            names = self.handing | self.joining
+            for macro in self.macros:
+                if names.isdisjoint(_WORD_RE.findall(macro.body)):
+                    continue
+                for given in self._asked(macro.body, macro):
+                    (self.handing if given else self.joining).add(macro.name)
+
+    def _asked(self, text: bytes, macro: _Macro | None) -> Iterator[bool]:
+        """Whether ``macro`` is given the name, for each name ``text`` asks for but does not say."""
+        for found in _WORD_OR_QUOTED_RE.finditer(text):
+            name = found[1]
+            if name not in self.handing and name not in self.joining:
+                continue
+            if _MENTION_RE.search(text[max(0, found.start() - 64):found.start()]):
+                continue
+            call = _ARGUMENTS_RE.match(text, found.end())
+            if name in self.joining:
+                yield False
+            elif not call:
+                # Another name for this one, if there is nothing else to it.
+                yield (macro is not None and macro.parameters is None
+                       and not text[found.end():].strip())
+            else:
+                for argument in re.findall(_ARGUMENT_RE, call[1]):
+                    if macro and macro.parameters and argument in macro.parameters:
+                        yield True
+                    elif not self._is_plain(argument, macro, direct=name in _ASKERS):
+                        yield False
+
+    def _is_plain(self, argument: bytes, macro: _Macro | None, *, direct: bool) -> bool:
+        """Whether ``argument`` is the name of a header as it stands."""
+        if not argument.startswith(b"<"):
+            return argument.endswith(b'"')
+        if direct and macro is None:
+            return True
+        # Elsewhere the name is a row of words, and each can be a macro.
+        words = set(_WORD_RE.findall(argument))
+        return (words.isdisjoint(self.defined)
+                and (macro is None or words.isdisjoint(macro.parameters or ())))
+
+    def asking_any(self) -> Iterator[str]:
+        """The files that make a compile ask for any name."""
+        names = self.handing | self.joining
+        for path, text in self.options.items():
+            if any(map(text.__contains__, names)):
+                yield path
+        for path, directives in self.uses.items():
+            if not names.isdisjoint(self.words[path]) and any(
+                    True for directive in directives for _ in self._asked(directive, None)):
+                yield path
+
+    def parts(self, path: str) -> set[bytes]:
+        """The words of a file that a ## may put together to one that asks."""
+        return self.words.get(path, set()) & self._parts
+
+    def can_join(self, parts: frozenset[bytes]) -> bool:
+        """Whether ``parts`` are enough to put together the name of one that asks."""
+        if b"##" not in parts:
+            return False
+        for name in self.handing | self.joining:
+            reached = {0}
+            for end in range(1, len(name) + 1):
+                if any(name[start:end] in parts for start in reached):
+                    reached.add(end)
+            if len(name) in reached:
+                return True
+        return False
+
+
 class _Compiles:
     """What each compile read, and which files it looked for by name.
 
@@ -794,86 +986,71 @@ class _Compiles:
     def every_input(self) -> set[str]:
         return set().union(*map(self.inputs, self.rules))
 
-    def _texts(self) -> dict[str, bytes]:
-        """Each file a compile read and each list of its options, continued lines joined."""
-        options = {path for rule in self.rules for path in _option_files(rule.rule_dir)}
-        texts = {}
-        for path in self.every_input() | options:
-            try:
-                with open(path, "rb") as stream:
-                    texts[path] = _CONTINUED_RE.sub(b"", stream.read())
-            except OSError:
-                continue
-        return texts
-
-    def asking(self, names: set[str]) -> dict[str, set[str]]:
-        """The files that may ask for one of ``names``, and how each spells it.
-
-        Where in a file an operand stands is not looked at: whatever hands it to
-        the preprocessor, the text of its name has to be there. The exception is
-        a name the preprocessor computes, for which a file asks for any name.
-        """
-        found: dict[str, set[str]] = {}
-        texts = self._texts()
-        for path, text in texts.items():
-            for operand in set(_OPERAND_NAME_RE.findall(text)):
-                if os.fsdecode(operand).strip().lower() in names:
-                    spelled = _SPELLED_RE % re.escape(operand)
-                    found.setdefault(path, set()).update(
-                        os.fsdecode(whole).replace("\\", "/").strip()
-                        for whole in re.findall(spelled, text))
-        for path in self._computing(texts):
-            found.setdefault(path, set()).add(_ANY_NAME)
-        return found
-
-    @staticmethod
-    def _computing(texts: dict[str, bytes]) -> Iterator[str]:
-        """The files that ask for a name the preprocessor puts together.
-
-        A macro that hands its parameter on asks for nothing by itself. Where it
-        is used counts, as for __has_include. A macro that an option defines may be
-        used under any name, so that one always counts.
-        """
-        askers = set(_ASKERS)
-        added = askers
-        while added:
-            defined = {definition[1] for text in texts.values()
-                       if any(map(text.__contains__, added))
-                       for definition in _DEFINITION_RE.finditer(text)
-                       if not added.isdisjoint(_WORD_RE.findall(definition[3]))}
-            added = defined - askers
-            askers |= added
-        call_re = re.compile(rb"\b(?:%s)\b%s\(%s(?:(\w+)|[^\w<\"\s/])"
-                             % (b"|".join(askers), _GAP_RE, _GAP_RE), re.DOTALL)
-        for path, text in texts.items():
-            if not any(map(text.__contains__, askers)):
-                continue
-            calls = {call.start(): call[1] for call in call_re.finditer(text)}
-            for definition in _DEFINITION_RE.finditer(text) if calls else ():
-                own, end = definition.start(1), definition.end()
-                parameters = (b"__VA_ARGS__", *_WORD_RE.findall(definition[2] or b""))
-                for start in [start for start, name in calls.items()
-                              if start == own or own < start < end and name in parameters]:
-                    del calls[start]
-            if calls or os.path.basename(path) == _FLAGS_FILE:
-                yield path
-
     def seeking(self, names: set[str]) -> Iterator[tuple[_Rule, set[str]]]:
-        """Each compile that looked for one of ``names``, and the spellings it used."""
-        named = {path: {path} for path in self.every_input() if _name(path) in names}
-        asking = self.asking(names)
-        for rule in self.rules:
-            inputs = self.inputs(rule)
+        """Each compile that may have looked for one of ``names``, and the spellings it used.
+
+        Where in a file a name stands is not looked at: whatever hands it to the
+        preprocessor, its text has to be there. The exception is a name the
+        preprocessor puts together, for which a file asks for any name.
+        """
+        # A linker lists what it read as well, but looks for no header.
+        rules = [rule for rule in self.rules if rule.depfile.name != _LINK_DEPFILE]
+        inputs = set().union(*map(self.inputs, rules))
+        sources = _read_texts(inputs)
+        options = _read_texts({path for rule in rules for path in _option_files(rule.rule_dir)})
+        spelled = {path: spellings for path, text in (sources | options).items()
+                   if (spellings := _spellings(text, names))}
+        for path in inputs:
+            if _name(path) in names:
+                spelled.setdefault(path, set())
+        askers = _Askers(sources, options)
+        for path in askers.asking_any():
+            spelled.setdefault(path, set()).add(_ANY_NAME)
+        parts = {path: found for path in sources | options if (found := askers.parts(path))}
+        can_join = functools.cache(askers.can_join)
+        for rule in rules:
+            read = self.inputs(rule)
+            given = _option_files(rule.rule_dir)
+            found = set().union(*(spelled[path] for path in read & spelled.keys()))
             # No search leads to the source itself.
-            found = set().union(*(named[path] for path in inputs & named.keys()
-                                  if path != rule.source),
-                                *(asking[path] for path in inputs & asking.keys()))
-            options = set().union(*(asking.get(path, ()) for path in _option_files(rule.rule_dir)))
+            found.update(path for path in read & spelled.keys()
+                         if path != rule.source and _name(path) in names)
+            options_found = set().union(*(spelled.get(path, ()) for path in given))
+            if can_join(frozenset().union(*(parts[path] for path in read & parts.keys()),
+                                          *(parts.get(path, ()) for path in given))):
+                found.add(_ANY_NAME)
             # What an option gives a macro is asked for only by a computed name.
-            if _ANY_NAME in found | options:
-                found |= options
+            if _ANY_NAME in found | options_found:
+                found |= options_found
             if found:
                 yield rule, found
+
+
+def _read_texts(paths: set[str]) -> dict[str, bytes]:
+    """The content of each file a preprocessor can read, continued lines joined.
+
+    A rule that runs CMake lists what that read as well.
+    """
+    texts = {}
+    for path in paths:
+        if path.endswith((".cmake", _CMAKE_LISTS)):
+            continue
+        try:
+            with open(path, "rb") as stream:
+                text = stream.read()
+        except OSError:
+            continue
+        if not text.startswith(_PROGRAM_MAGIC):
+            texts[path] = _CONTINUED_RE.sub(b"", text)
+    return texts
+
+
+def _spellings(text: bytes, names: set[str]) -> set[str]:
+    """How ``text`` spells each of ``names`` that it has in quotes or brackets."""
+    return {os.fsdecode(whole).replace("\\", "/").strip()
+            for operand in set(_OPERAND_NAME_RE.findall(text))
+            if os.fsdecode(operand).strip().lower() in names
+            for whole in re.findall(_SPELLED_RE % re.escape(operand), text)}
 
 
 @functools.cache
