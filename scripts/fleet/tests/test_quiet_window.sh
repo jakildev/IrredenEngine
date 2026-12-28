@@ -95,6 +95,65 @@ wait_for_file() {
     return 1
 }
 
+# Only the barrier child sees the fault. Refusal and sweep use the real files.
+mkdir -p "$TMP_ROOT/inject"
+cat > "$TMP_ROOT/inject/sitecustomize.py" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+if sys.argv[1:2] == ["barrier"]:
+    fault = os.environ["BARRIER_FAULT"]
+    leases = Path(os.environ["IR_LOCK_ROOT"]) / "quiet" / "leases"
+    lease = leases / "pane"
+    rows = lease / "parkers" / "one"
+    rows.mkdir(parents=True)
+    owner = {"owner_token": str(os.getpid())}
+    (lease / "lease.json").write_text(json.dumps(dict(
+        owner, tag="pane", id="one", holder_pid=os.getpid(), created_at=0)))
+    for state in ("busy", "parked"):
+        (rows / (state + ".json")).write_text(json.dumps(dict(
+            owner, pid=os.getpid(), state=state)))
+
+    original_open, original_replace, original_list = Path.open, os.replace, Path.iterdir
+
+    def read(path, *args, **kwargs):
+        if fault == "exit" and path.name == "record.json":
+            raise SystemExit(1)
+        if path.name == fault:
+            raise OSError(5, "injected read", str(path))
+        return original_open(path, *args, **kwargs)
+
+    def replace(source, dest):
+        if fault == "write" and Path(dest).name == "record.json":
+            raise OSError(5, "injected write", str(dest))
+        return original_replace(source, dest)
+
+    def entries(path):
+        if fault == "leases" and path == leases:
+            raise OSError(5, "injected listing", str(path))
+        return original_list(path)
+
+    Path.open, os.replace, Path.iterdir = read, replace, entries
+PY
+for fault in exit write leases lease.json busy.json; do
+    root="$TMP_ROOT/fault-$fault"
+    mkdir -p "$root"
+    OUT=$(IR_LOCK_ROOT="$root" PYTHONPATH="$TMP_ROOT/inject" BARRIER_FAULT="$fault" \
+        IR_QUIET_REPORT_FILE="$root/report" "$IR_ACQUIRE" benchmark -- touch "$root/ran" 2>&1)
+    RC=$?
+    assert_eq "$RC" 75 "$fault refuses the benchmark"
+    assert_contains "$OUT" "QUIET-REFUSED" "$fault names a refusal"
+    case "$fault" in
+        exit|write) assert_contains "$OUT" "barrier status 1" "$fault reports the child status" ;;
+        *) assert_contains "$OUT" "$fault" "$fault names the incomplete poll" ;;
+    esac
+    assert_eq "$(head -1 "$root/report" 2>/dev/null)" REFUSED "$fault reports REFUSED"
+    assert_eq "$(test -e "$root/ran" && echo ran)" "" "$fault leaves the command unrun"
+    assert_eq "$(find "$root/quiet/records" -name record.json)" "" "$fault retires the record"
+done
+
 OUT=$("$IR_ACQUIRE" --quiet-status 2>&1)
 RC=$?
 assert_eq "$RC" "1" "an empty lock root is not gated"

@@ -161,6 +161,13 @@ undone at once. A barrier that has seen the switch off ends there and does not
 ask again, so a switch turned back on a moment later stops nothing twice. Every
 refusal, a spent budget's and one beside another window's hold included, reads
 the switch last, once its causes are known: off, the call runs unguarded.
+The barrier retries an incomplete lease or parker scan until the original
+drain deadline. It refuses immediately if it cannot read its own record.
+Only exit 0 admits a guarded command. Exit 77 means the switch is off.
+Any other unexpected status is printed and treated as refusal (exit 75)
+before the command starts. A finding written while a window record cannot
+be read counts against that window only from the start of its hold.
+
 Where neither hold stops one (native Windows, or
 `hold_runtimes = "off"`), two benchmarks with a CPU slot each pass the barrier
 together and queue on the exclusive locks after it. Exit 76
@@ -306,7 +313,9 @@ Guarded windows share a **budget of closed dispatch**: `[quiet] budget_seconds`
 - A requester whose `IR_QUIET_OWNER` names a live lease is refused when none is
   left: exit 75, `REFUSED` with the cause `- budget`, no lock, no window, and one
   stderr line marked `QUIET-BUDGET` with the seconds until some frees. Seconds
-  free as they leave the period. A requester with no lease is never refused.
+  free as they leave the period. An absent or dead requester lease is exempt.
+  If the named lease or its liveness cannot be read, the request is refused
+  before a window opens. Other leases and their parkers do not decide eligibility.
 - A leased requester's window ends when its budget does, at a time fixed when it
   is admitted: the gate opens and parked sessions resume. A call that has not
   reached the hold by then exits 75 as above; a hold still running reads `BREACH`
