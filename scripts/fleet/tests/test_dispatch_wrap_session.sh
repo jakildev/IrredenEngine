@@ -237,6 +237,18 @@ out=$(cd "$WT" && FLEET_DISPATCH_PRINT_LAUNCH=1 "$WRAP" pane-3 sonnet high worke
 _dc_first=$(cat "$DC" 2>/dev/null || true)
 assert_eq "$(sidecar_dispatch_id "$SIDECAR")" "$_dc_first" "fresh: sidecar stores the same id (what a resume inherits)"
 
+# The dispatch record names the temp dir inventory of this launch; a resume can
+# only keep it when the sidecar carries it on.
+sidecar_inventory() { python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('scratch_inventory'))" "$1" 2>/dev/null | tr -d '\r'; }
+assert_eq "$(sidecar_inventory "$SIDECAR")" "" "fresh: no record, no inventory in the sidecar"
+rm -f "$SIDECAR"
+mkdir -p "$FLEET_STATE_DIR/dispatch"
+printf '{"role":"worker","pane":"%%3","runtime":"claude","agent":"worker-1","wrapper_pid":0,"scratch_inventory":"0123456789abcdef0123456789abcdef"}\n' \
+    > "$FLEET_STATE_DIR/dispatch/pane-3.json"
+(cd "$WT" && FLEET_DISPATCH_PRINT_LAUNCH=1 "$WRAP" pane-3 sonnet high worker "" live >/dev/null 2>&1)
+assert_eq "$(sidecar_inventory "$SIDECAR")" "0123456789abcdef0123456789abcdef" "fresh: the sidecar carries the record's inventory"
+rm -f "$FLEET_STATE_DIR/dispatch/pane-3.json"
+
 # The geometry this guards: a worker iteration dies mid-amend (its sidecar
 # survives the hard kill), then a REVIEWER dispatch lands in the same pane —
 # the shape that renews the pane heartbeat and would keep a dead claim alive.

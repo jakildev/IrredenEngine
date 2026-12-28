@@ -149,7 +149,16 @@ fleet workflow.
   or a tracked file, and re-runs each item's checks immediately before its
   `--apply` deletion. It writes
   nothing while finding items and deletes whole directories first, so it runs
-  on a full disk; `fleet-clean --help` lists every rule.
+  on a full disk; `fleet-clean --help` lists every rule. The main clone's
+  `build/` and `build-launcher/` stay at any age. `--temp-only` limits a run to
+  the named temp dirs and keeps whatever appeared in them during a running
+  dispatch; the dispatcher runs it hourly where `FLEET_AUTO_CLEAN=1`.
+- **`fleet_host_disk.py`** — free space on the clones' and the temp dir's
+  volumes against `FLEET_DISK_MIN_GIB`, for `fleet-health`,
+  `fleet-gate-status` and the dispatcher, which launches nothing under it.
+- **`fleet_dispatch_scratch.py`** — the inventory of the temp dir taken before
+  each launch, and from it the entries that appeared during a running
+  dispatch. Its docstring is the contract.
 - **`fleet-edit`** — exact string replacement CLI (Python3). Takes a
   target file, an old-text file, and a new-text file; replaces exactly
   one occurrence (or all with `--replace-all`). Use for tasks that need

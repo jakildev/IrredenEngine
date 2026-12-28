@@ -693,10 +693,13 @@ else
     fi
     if (( _resume_role )); then
         [[ "$FLEET_RUNTIME" == codex ]] && SESSION_ID=""
+        _scratch_inventory=$(sed -n 's/.*"scratch_inventory":"\([^"]*\)".*/\1/p' \
+            "$DISPATCH_DIR/$PANE_KEY.json" 2>/dev/null | head -n 1) || _scratch_inventory=""
         _sidecar_tmp=$(mktemp "$SESSIONS_DIR/.session.XXXXXX")
-        printf '{"session_id":"%s","role":"%s","model":"%s","effort":"%s","runtime":"%s","target":"%s","class":"%s","dispatch_id":"%s","created_epoch":%s}\n' \
-            "$SESSION_ID" "$ROLE" "$MODEL" "$EFFORT" "$FLEET_RUNTIME" "${FLEET_DISPATCH_TARGET:-}" "$FLEET_ROLE_MODEL" "$DISPATCH_ID" "$(date +%s)" > "$_sidecar_tmp"
+        printf '{"session_id":"%s","role":"%s","model":"%s","effort":"%s","runtime":"%s","target":"%s","class":"%s","dispatch_id":"%s","scratch_inventory":"%s","created_epoch":%s}\n' \
+            "$SESSION_ID" "$ROLE" "$MODEL" "$EFFORT" "$FLEET_RUNTIME" "${FLEET_DISPATCH_TARGET:-}" "$FLEET_ROLE_MODEL" "$DISPATCH_ID" "$_scratch_inventory" "$(date +%s)" > "$_sidecar_tmp"
         mv -f "$_sidecar_tmp" "$SIDECAR"
+        unset _scratch_inventory
     fi
 fi
 

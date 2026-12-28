@@ -70,6 +70,7 @@ fleet-gate-status — read-only view of fleet-dispatcher gating.
 
 Reports:
   • host load and launch gate
+  • free disk on the clones' and the temp dir's volumes, and the launch floor
   • benchmark quiet window and host-wide switch
   • fleet-wide usage gate (5h / 7d / etc. rate-limit thresholds)
   • GitHub API quota (core / graphql / search pools, gated at 90%; search is
@@ -148,6 +149,7 @@ if command -v ir-acquire >/dev/null 2>&1; then
     QUIET_WINDOW_JSON=$(ir-acquire --quiet-status --json 2>/dev/null || true)
 fi
 export QUIET_WINDOW_JSON
+export FLEET_DISK_MIN_GIB="${FLEET_DISK_MIN_GIB:-}"
 
 # Pass through any per-type / global override env vars that fleet-dispatcher
 # reads, so threshold lookup matches the dispatcher's view.
@@ -169,11 +171,13 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.environ["FLEET_LIB_DIR"])
 import fleet_github
+import fleet_host_disk
 import fleet_host_load
 from fleet_github_identity import LANES, quota_gate, user_environment
 from fleet_usage_retest import format_age, retest_status
 
 usage_dir = pathlib.Path(os.environ["USAGE_DIR"])
+disk = fleet_host_disk.report(os.environ.get("FLEET_DISK_MIN_GIB"))
 host_load = fleet_host_load.report(usage_dir.parent, int(time.time()))
 ratelimit_dir = pathlib.Path(os.environ["RATE_LIMIT_DIR"])
 stale_s = int(os.environ.get("USAGE_STALE_SECONDS", "3600"))
@@ -510,6 +514,7 @@ if emit_json:
     out = {
         "gate": gate_state,
         "host_load": host_load,
+        "disk": disk,
         "quiet_window": quiet_window,
         "breaching": breaches,
         "scoped_breaching": scoped_breaches,
@@ -557,6 +562,9 @@ else:
 print()
 
 print(fleet_host_load.describe(host_load))
+print(fleet_host_disk.describe(disk))
+for cause in fleet_host_disk.shortfalls(disk):
+    print(f"  launches held: {cause}")
 quiet_state = quiet_window.get("state", "off")
 quiet_record = quiet_window.get("record") or {}
 quiet_switch = quiet_window.get("switch") or {}

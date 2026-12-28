@@ -16,6 +16,15 @@ export FLEET_RESERVATIONS_DIR="$root/reservations" FLEET_SESSIONS_DIR="$root/ses
 export FLEET_DISPATCHER_NOW_FILE="$root/now" FLEET_DISPATCH_MIN_GAP_SECONDS=0
 export FLEET_LOAD_CORES=14 FLEET_LOAD_OFFERED=14 FLEET_CONCURRENCY_EPIC_STEWARD=3
 export FLEET_RUNTIMES=claude BOOT_FANOUT_WINDOW_SECONDS=0
+export FLEET_DISK_READINGS_FILE="$root/disk" FLEET_DISK_TEMP_ROOT="$root/agents/tmp"
+unset FLEET_DISK_MIN_GIB
+gib=$((1 << 30))
+disk() { printf '{"clones": %s, "temp": %s}\n' "$1" "$2" > "$root/disk"; }
+roomy="[$((40 * gib)), $((100 * gib))]"
+at_floor="[$((32 * gib)), $((100 * gib))]"
+below="[$((32 * gib - 1)), $((100 * gib))]"
+disk "$roomy" "$roomy"
+mkdir -p "$root/agents/tmp"
 export PATH="$root/bin:$PATH"
 mkdir -p "$root/bin" "$root/state/dispatch" "$root/state/triggers" "$root/state/projections"
 touch "$root/conf"
@@ -111,4 +120,104 @@ rm -f "$record"
 mkdir "$record"
 tick 3560 40
 launches "record I/O failure fails open"
-summarize "dispatcher load gate"
+# --- The disk gate, with the load gate admitting ---------------------------------
+rm -rf "$record"
+: > "$root/conf"
+disk_alert="$root/alerts/dispatcher-disk"
+disk "$at_floor" "$at_floor"
+tick 5000 0
+launches "both volumes exactly at the floor"
+disk "$roomy" "$below"
+tick 5001 0
+holds "the temp volume one byte below the floor"
+assert_contains "$out" "disk gate closed:temp volume ($(cd "$root/agents/tmp" && pwd -P)) has" "the cause is named on the first tick"
+[[ ! -e "$disk_alert" ]] && ok "no alert on the first tick" || bad "alert on the first tick"
+assert_contains "$("$dispatcher" --gate-status disk 2>&1)" "closed:temp volume" "disk scope"
+disk "$below" "$roomy"
+tick 5002 0
+holds "the clones' volume one byte below the floor"
+assert_contains "$out" "disk gate closed:clones volume" "the clones' volume is named"
+disk "$roomy" null
+tick 5003 0
+holds "an unreadable volume"
+assert_contains "$out" "cannot read the volume" "an unreadable volume is named"
+disk "$roomy" "$below"
+tick 5004 40
+tick 5104 40 1
+holds "no refill of the load floor below the disk floor"
+rm -f "$record"
+echo FLEET_DISK_MIN_GIB=0 > "$root/conf"
+tick 5200 0
+launches "a floor of 0 disables the hold"
+echo FLEET_DISK_MIN_GIB=lots > "$root/conf"
+tick 5201 0
+holds "a floor that is no number"
+assert_contains "$out" "FLEET_DISK_MIN_GIB is not a number" "the bad setting is named"
+echo FLEET_DISK_MIN_GIB=40 > "$root/conf"
+disk "$roomy" "$roomy"
+tick 5202 0
+launches "the floor is the configured one (at)"
+echo FLEET_DISK_MIN_GIB=41 > "$root/conf"
+tick 5203 0
+holds "the floor is the configured one (above)"
+: > "$root/conf"
+
+# Nine ticks of one process: closed for five, open for one, closed for three.
+cat > "$root/disk-hook" <<HOOK
+#!/usr/bin/env bash
+low='{"clones": $roomy, "temp": $below}'
+: > "$trigger"
+[[ -e "$disk_alert" ]] && echo "\$1 alert" >> "$root/seen" || echo "\$1 none" >> "$root/seen"
+case "\$1" in
+    1) echo "\$low" > "$root/disk" ;;
+    4) echo marker >> "$disk_alert" ;;
+    6) cp "$disk_alert" "$root/alert-copy"
+       cp "$root/sent" "$root/sent-closed"
+       echo '{"clones": $roomy, "temp": $roomy}' > "$root/disk" ;;
+    7) cp "$root/sent" "$root/sent-open"
+       echo "\$low" > "$root/disk" ;;
+esac
+HOOK
+chmod +x "$root/disk-hook"
+rm -f "$root/seen"
+FLEET_DISPATCHER_TEST_TICK_HOOK="$root/disk-hook" tick 6000 0 2 9
+assert_eq "$(<"$root/sent-closed")" "" "nothing is launched over five closed ticks"
+assert_eq "$(tr '\n' ' ' < "$root/seen")" \
+    "1 none 2 none 3 none 4 alert 5 alert 6 alert 7 none 8 none 9 none " \
+    "the alert appears at the third closed tick, and a pass clears it and the count"
+assert_contains "$(<"$root/alert-copy")" marker "the alert is written once, not on every tick"
+assert_contains "$(<"$root/sent-open")" launched "the first open tick launches"
+assert_eq "$(grep -c 'WARNING: disk gate' <<<"$out")" 2 "one warning per closed stretch"
+assert_eq "$(grep -c 'disk gate closed:.*holding every launch' <<<"$out")" 2 "one closing line per stretch"
+assert_contains "$out" "disk gate re-opened" "the re-opening is logged"
+[[ -s "$disk_alert" ]] && ok "a second stretch alerts again" || bad "no alert on the second stretch"
+disk "$roomy" "$roomy"
+assert_eq "$("$dispatcher" --gate-status disk 2>&1)" open "the disk scope reads the host now"
+[[ -s "$disk_alert" ]] && ok "and leaves the daemon's alert alone" || bad "a status query cleared the alert"
+[[ -f "$trigger" ]] && ok "the closed stretch keeps the trigger" || bad "trigger lost"
+
+# --- The scratch inventory of a launch -------------------------------------------
+disk "$roomy" "$roomy"
+launch_record="$root/state/dispatch/pane-1.json"
+inventory_id() { sed -n 's/.*"scratch_inventory":"\([^"]*\)".*/\1/p' "$launch_record"; }
+mkdir "$root/agents/tmp/before"
+tick 7000 0 0
+id=$(inventory_id)
+[[ -n "$id" ]] && ok "a launch's record names an inventory" || bad "no inventory in the record"
+assert_contains "$(cat "$root/state/scratch-inventory/$id.json" 2>/dev/null)" '"before"' "the inventory lists the temp dir"
+assert_contains "$(cat "$root/state/scratch-inventory/$id.json" 2>/dev/null)" '"taken": 7000' "and when it was taken"
+mkdir -p "$root/sessions"
+first=0123456789abcdef0123456789abcdef
+printf '{"session_id":"s1","role":"epic-steward","runtime":"claude","scratch_inventory":"%s"}\n' "$first" \
+    > "$root/sessions/pool-1.session.json"
+tick 7001 0 0
+assert_eq "$(inventory_id)" "$first" "a resume keeps the inventory of its first launch"
+echo '{"session_id":"s1","role":"epic-steward","runtime":"claude"}' > "$root/sessions/pool-1.session.json"
+tick 7002 0 0
+assert_eq "$(inventory_id)" "" "a resume whose first inventory is unknown names none"
+printf '{"session_id":"s1","role":"worker","runtime":"claude","scratch_inventory":"%s"}\n' "$first" \
+    > "$root/sessions/pool-1.session.json"
+tick 7003 0 0
+[[ -n "$(inventory_id)" && "$(inventory_id)" != "$first" ]] \
+    && ok "another role's sidecar is not resumed: a new inventory" || bad "took another role's inventory"
+summarize "dispatcher load and disk gates"

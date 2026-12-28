@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# The unattended temp cleanup: fleet-clean --temp-only, the running dispatches'
+# scratch it keeps, and the dispatcher's schedule for it.
+#
+# No fixture can set a change time back, so everything old is made first and the
+# subject's clock is pinned two days past that moment. A dispatch is a record
+# under the state dir plus the inventory the real helper takes; `began` sets
+# the start the inventory carries.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$(dirname "$0")/lib_preflight.sh"
+source "$(dirname "$0")/lib_assert.sh"
+CLEAN="$SCRIPT_DIR/fleet-clean"
+DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
+HELPER="$SCRIPT_DIR/fleet_dispatch_scratch.py"
+for subject in "$CLEAN" "$DISPATCHER"; do
+    [[ -f "$subject" ]] || { echo "SKIP: $subject absent" >&2; exit 3; }
+done
+
+root=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$root"; [[ -z "${holder:-}" ]] || kill "$holder" 2>/dev/null' EXIT
+export HOME="$root/home" FLEET_ENGINE_ROOT="$root/src/IrredenEngine"
+export FLEET_STATE_DIR="$root/state" FLEET_ALERTS_DIR="$root/alerts" FLEET_CONF="$root/conf"
+export FLEET_SESSIONS_DIR="$root/sessions"
+export FLEET_DISPATCHER_NOW_FILE="$root/now"
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
+export GIT_CONFIG_NOSYSTEM=1
+unset FLEET_GAME_ROOT FLEET_CLAIMS_DIR FLEET_RESERVATIONS_DIR FLEET_HEARTBEATS_DIR FLEET_CLEAN_TEMP_ROOT \
+    FLEET_AUTO_CLEAN FLEET_AUTO_CLEAN_DAYS
+ENGINE="$FLEET_ENGINE_ROOT"
+TS="$root/agents/tmp"
+RECORDS="$FLEET_STATE_DIR/dispatch"
+mkdir -p "$HOME/.fleet" "$RECORDS" "$FLEET_SESSIONS_DIR" "$ENGINE" "$TS"
+touch "$FLEET_CONF"
+
+git init -q --bare -b master "$root/origin.git"
+git clone -q "$root/origin.git" "$ENGINE" 2>/dev/null
+printf 'build*/\n.claude/worktrees/\n' > "$ENGINE/.gitignore"
+git -C "$ENGINE" add .gitignore
+git -C "$ENGINE" -c commit.gpgsign=false commit -q -m init
+git -C "$ENGINE" push -q origin master
+
+exists() { [[ -e "$1" ]] && ok "$2" || { bad "$2"; printf '%s\n' "$out" | sed 's/^/        /'; }; }
+gone() { [[ ! -e "$1" ]] && ok "$2" || { bad "$2"; printf '%s\n' "$out" | sed 's/^/        /'; }; }
+cmake_build() { mkdir -p "$1"; echo cache > "$1/CMakeCache.txt"; }
+
+# began <agent> <epoch> — a running dispatch whose inventory is what the temp
+# dir holds now.
+began() {
+    local id
+    id=$(python3 "$HELPER" take --root "$TS" --now "$2" | tr -d '\r')
+    printf '{"role":"worker","pane":"%%1","agent":"%s","scratch_inventory":"%s"}\n' "$1" "$id" \
+        > "$RECORDS/$1.json"
+}
+ended() { rm -f "$RECORDS/$1.json"; }
+clean() {
+    FLEET_CLEAN_NOW="$LATER" bash "$CLEAN" --temp-only --temp-scratch "$TS" --days "${DAYS:-1}" "$@" >"$root/out" 2>&1
+    rc=$?
+    out=$(tr -d '\r' < "$root/out")
+}
+
+NOW=$(date +%s)
+LATER=$((NOW + 2 * 86400))
+
+# --- What existed before any dispatch ------------------------------------------
+mkdir -p "$TS/old-peer" "$TS/shared"
+echo x > "$TS/old-peer/f"
+cmake_build "$TS/fleet-pool-9/build"
+cmake_build "$TS/shared/session/build"
+cmake_build "$ENGINE/build-other"
+mkdir -p "$HOME/.fleet/husk"
+cmake_build "$HOME/.fleet/husk/build"
+git -C "$ENGINE" worktree add -q --detach "$TS/wt-old"
+git -C "$ENGINE" worktree add -q --detach "$root/leak"
+cmake_build "$root/leak/build"
+
+echo "T1: scope and age"
+DAYS=3 clean
+assert_absent "$out" "temp-scratch  " "T1 the age is the caller's: nothing is 3 days old"
+clean
+assert_contains "$out" "$TS/old-peer  (untouched 1d+)" "T1 at one day the same entry is reclaimable"
+assert_contains "$out" "$TS/wt-old  (registered in" "T1 a stale registered worktree in the temp dir is reclaimable"
+assert_absent "$out" "build-other" "T1 the clone's own builds are not looked at"
+assert_absent "$out" "husk" "T1 ~/.fleet is not looked at"
+assert_absent "$out" "$root/leak" "T1 a worktree outside the temp dir is not looked at"
+assert_absent "$out" "prune" "T1 no worktree registry is pruned"
+
+echo "T2: a running dispatch's scratch"
+sleep 1
+began pool-9 "$(date +%s)"
+sleep 1
+cmake_build "$TS/p6-anything/deep/build"
+echo x > "$TS/p6-anything/f"
+git -C "$ENGINE" worktree add -q --detach "$TS/wt-during"
+cmake_build "$TS/fleet-pool-9/build-late"
+cmake_build "$TS/shared/session/build-late"
+clean
+assert_eq "$rc" 0 "T2 the dry run exits 0"
+assert_contains "$out" "$TS/p6-anything  (appeared during the running dispatch on pool-9)" "T2 the mark names the pane"
+clean --apply
+assert_eq "$rc" 0 "T2 apply exits 0"
+gone "$TS/old-peer" "T2 an equally stale entry older than the dispatch goes"
+gone "$TS/wt-old" "T2 a stale worktree older than the dispatch goes"
+assert_absent "$(git -C "$ENGINE" worktree list)" "wt-old" "T2 and its registration with it"
+exists "$TS/p6-anything/deep/build/CMakeCache.txt" "T2 the running dispatch's entry and its nested build stay"
+exists "$TS/wt-during/.gitignore" "T2 a worktree the running dispatch made stays"
+exists "$TS/fleet-pool-9/build-late/CMakeCache.txt" "T2 its build in the pane's older scratch dir stays"
+exists "$TS/shared/session/build-late/CMakeCache.txt" "T2 its build in an older shared dir stays"
+gone "$TS/shared/session/build" "T2 a build in the shared dir from before the dispatch goes"
+exists "$ENGINE/build-other/CMakeCache.txt" "T2 apply leaves the clone's builds alone"
+exists "$HOME/.fleet/husk/build/CMakeCache.txt" "T2 apply leaves ~/.fleet alone"
+exists "$root/leak/build/CMakeCache.txt" "T2 apply leaves other worktrees alone"
+assert_eq "$(find "$TS" -name '.fleet-clean-aside*')" "" "T2 no aside dir is left"
+
+echo "T3: the mark, not the age"
+mkdir -p "$TS/replaced"
+sleep 1
+began pool-8 "$((NOW + 1))"
+mkdir "$TS/by-pool-8" "$root/keep"
+mv "$TS/replaced" "$root/keep/"
+mkdir "$TS/replaced"
+sed -i.bak "s/\"taken\": [0-9]*/\"taken\": $((LATER - 60))/" "$FLEET_STATE_DIR"/scratch-inventory/*.json
+rm -f "$FLEET_STATE_DIR"/scratch-inventory/*.bak
+clean --apply
+exists "$TS/by-pool-8" "T3 an entry past the age stays while its dispatch runs"
+exists "$TS/p6-anything/f" "T3 with two dispatches running each one's scratch stays"
+exists "$TS/replaced" "T3 an entry replaced since the inventory counts as new"
+gone "$TS/shared" "T3 the entry both inventories know goes"
+ended pool-8
+clean --apply
+assert_eq "$rc" 0 "T3 apply after one dispatch ended exits 0"
+exists "$TS/p6-anything/f" "T3 the other dispatch's scratch still stays"
+
+echo "T4: unknown ownership deletes nothing"
+mkdir "$TS/stale-4"
+refuses() {
+    clean --apply
+    assert_eq "$rc" 3 "T4 $1: exit 3"
+    assert_contains "$out" "$2" "T4 $1: the reason is named"
+    exists "$TS/stale-4" "T4 $1: nothing is deleted"
+}
+cp "$RECORDS/pool-9.json" "$root/good.json"
+echo '{"role":"worker","pane":"%1","agent":"pool-9"}' > "$RECORDS/pool-9.json"
+refuses "a record with no inventory" "has no scratch inventory"
+echo '{"role":"wor' > "$RECORDS/pool-9.json"
+refuses "a half-written record" "is unreadable"
+cp "$root/good.json" "$RECORDS/pool-9.json"
+mkdir "$root/away"
+mv "$FLEET_STATE_DIR"/scratch-inventory/*.json "$root/away/"
+refuses "a missing inventory" "is missing"
+for f in "$root/away"/*.json; do echo '[' > "$FLEET_STATE_DIR/scratch-inventory/${f##*/}"; done
+refuses "an unreadable inventory" "is unreadable"
+for f in "$root/away"/*.json; do
+    sed 's/"root": "[^"]*"/"root": "\/elsewhere"/' "$f" > "$FLEET_STATE_DIR/scratch-inventory/${f##*/}"
+done
+refuses "an inventory of another dir" "is of another directory"
+cp "$root/away"/*.json "$FLEET_STATE_DIR/scratch-inventory/"
+
+echo "T5: changes between discovery and deletion"
+ended pool-9
+mkdir "$TS/race-swap" "$TS/race-launch" "$TS/race-plain"
+began pool-7 "$((NOW - 10))"
+mv "$RECORDS/pool-7.json" "$root/pool-7.json"
+python3 - "$root/pool-7.json" "$FLEET_STATE_DIR/scratch-inventory" <<'PY'
+import json, pathlib, sys
+record = json.loads(pathlib.Path(sys.argv[1]).read_text())
+path = pathlib.Path(sys.argv[2]) / (record["scratch_inventory"] + ".json")
+data = json.loads(path.read_text())
+del data["entries"]["race-launch"]
+data["taken"] = 4102444800
+path.write_text(json.dumps(data))
+PY
+cat > "$root/hook.sh" <<HOOK
+case "\$1" in
+    */race-swap) mv "$TS/race-swap" "$root/keep/"; mkdir "$TS/race-swap" ;;
+    */race-launch) cp "$root/pool-7.json" "$RECORDS/pool-7.json" ;;
+esac
+HOOK
+FLEET_CLEAN_APPLY_HOOK="$root/hook.sh" clean --apply
+assert_eq "$rc" 0 "T5 skips are not failures"
+exists "$TS/race-swap" "T5 an entry replaced after discovery stays"
+assert_contains "$out" "race-swap (changed since discovery: replaced since discovery)" "T5 and says why"
+exists "$TS/race-launch" "T5 an entry of a resume published after discovery stays"
+assert_contains "$out" "race-launch (changed since discovery: appeared during the running dispatch on pool-7)" "T5 and says why"
+gone "$TS/race-plain" "T5 the untouched entry goes"
+rm -f "$RECORDS/pool-7.json"
+
+# A launch published between the move and the check after it: the wrapped git
+# that moves a worktree publishes the record.
+git -C "$ENGINE" worktree add -q --detach "$TS/race-move"
+python3 - "$root/pool-7.json" "$FLEET_STATE_DIR/scratch-inventory" <<'PY'
+import json, pathlib, sys
+record = json.loads(pathlib.Path(sys.argv[1]).read_text())
+path = pathlib.Path(sys.argv[2]) / (record["scratch_inventory"] + ".json")
+data = json.loads(path.read_text())
+data["entries"].pop("race-move", None)
+path.write_text(json.dumps(data))
+PY
+clean
+mkdir "$root/bin"
+real_git=$(command -v git)
+cat > "$root/bin/git" <<GIT
+#!/usr/bin/env bash
+"$real_git" "\$@"
+status=\$?
+[[ "\$*" == *"worktree move"*race-move*fleet-clean-aside* ]] && cp "$root/pool-7.json" "$RECORDS/pool-7.json"
+exit \$status
+GIT
+chmod +x "$root/bin/git"
+PATH="$root/bin:$PATH" clean --apply
+exists "$RECORDS/pool-7.json" "T5 the launch was published during the move"
+exists "$TS/race-move/.gitignore" "T5 a move a launch overtook is undone"
+assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/race-move " "T5 and the worktree is registered where it was"
+rm -f "$RECORDS/pool-7.json"
+
+echo "T6: inventories are retired with their last reference"
+rm -f "$FLEET_STATE_DIR"/scratch-inventory/*.json
+began pool-1 "$NOW"; began pool-2 "$NOW"; began pool-3 "$NOW"
+id_of() { sed -n 's/.*"scratch_inventory":"\([^"]*\)".*/\1/p' "$1"; }
+first=$(id_of "$RECORDS/pool-1.json") second=$(id_of "$RECORDS/pool-2.json") third=$(id_of "$RECORDS/pool-3.json")
+printf '{"session_id":"s","scratch_inventory":"%s"}\n' "$second" > "$FLEET_SESSIONS_DIR/pool-2.session.json"
+ended pool-2
+ended pool-3
+python3 "$HELPER" retire
+exists "$FLEET_STATE_DIR/scratch-inventory/$first.json" "T6 a running dispatch's inventory stays"
+exists "$FLEET_STATE_DIR/scratch-inventory/$second.json" "T6 an interrupted session's inventory stays for its resume"
+gone "$FLEET_STATE_DIR/scratch-inventory/$third.json" "T6 one nothing names goes"
+mode=$(stat -c %a "$FLEET_STATE_DIR/scratch-inventory/$first.json" 2>/dev/null \
+    || stat -f %Lp "$FLEET_STATE_DIR/scratch-inventory/$first.json")
+case "${OSTYPE:-}" in
+    msys*|cygwin*) ;;
+    *) assert_eq "$mode" 600 "T6 an inventory is private" ;;
+esac
+ended pool-1
+rm -f "$FLEET_SESSIONS_DIR/pool-2.session.json"
+
+echo "T7: the dispatcher's schedule"
+export FLEET_DISK_TEMP_ROOT="$TS"
+# Every pass runs with both volumes under the floor.
+export FLEET_DISK_READINGS_FILE="$root/disk"
+echo '{"clones": [1, 100], "temp": [1, 100]}' > "$root/disk"
+tick() { log=$("$DISPATCHER" --auto-clean-tick "$@" 2>&1 | tr -d '\r'); out="$log"; }
+passes() { grep -c 'auto clean: reclaimed' <<<"$log"; }
+assert_contains "$("$DISPATCHER" --gate-status disk 2>/dev/null)" "closed:" "T7 the disk gate is closed throughout"
+stale() { rm -rf "$TS/due"; mkdir "$TS/due"; }
+stale
+echo "$LATER" > "$root/now"
+tick
+exists "$TS/due" "T7 off by default: nothing is removed"
+assert_eq "$log" "" "T7 off by default: nothing is logged"
+echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
+echo "$((NOW + 3600))" > "$root/now"
+tick
+exists "$TS/due" "T7 an entry younger than the default day stays"
+assert_eq "$(passes)" 1 "T7 the first tick of a process runs a pass"
+echo "$LATER" > "$root/now"
+cat > "$root/tick-hook" <<HOOK
+#!/usr/bin/env bash
+case "\$1" in
+    3) echo "$((LATER + 3599))" > "$root/now" ;;
+    4) echo "$((LATER + 3600))" > "$root/now" ;;
+esac
+HOOK
+chmod +x "$root/tick-hook"
+FLEET_DISPATCHER_TEST_TICK_HOOK="$root/tick-hook" tick 3
+gone "$TS/due" "T7 a due pass removes the stale entry under a closed disk gate"
+assert_eq "$(passes)" 1 "T7 no second pass within the hour"
+echo "$LATER" > "$root/now"
+FLEET_DISPATCHER_TEST_TICK_HOOK="$root/tick-hook" tick 4
+assert_eq "$(passes)" 2 "T7 the next pass is due at the hour"
+stale
+echo "$LATER" > "$root/now"
+printf 'FLEET_AUTO_CLEAN=1\nFLEET_AUTO_CLEAN_DAYS=3\n' > "$FLEET_CONF"
+tick
+exists "$TS/due" "T7 the configured age moves the boundary"
+echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
+echo dry-run > "$FLEET_STATE_DIR/dispatch-mode"
+tick
+exists "$TS/due" "T7 a dry-run fleet never cleans"
+rm -f "$FLEET_STATE_DIR/dispatch-mode"
+sleep 300 &
+holder=$!
+(source "$SCRIPT_DIR/fleet-common.sh"; fleet_pid_lock_acquire "$FLEET_STATE_DIR/auto-clean/lock.d" "$holder")
+tick
+exists "$TS/due" "T7 a pass does not overlap a running one"
+assert_contains "$log" "previous pass is still running" "T7 and says so"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; holder=""
+echo '{"role":"worker","pane":"%1","agent":"pool-5"}' > "$RECORDS/pool-5.json"
+tick
+exists "$TS/due" "T7 a dispatch with no inventory holds the pass"
+assert_contains "$log" "auto clean: nothing deleted" "T7 and the log says so"
+tick
+gone "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T7 two held passes raise no alert"
+tick
+assert_contains "$(cat "$FLEET_ALERTS_DIR/dispatcher-auto-clean" 2>/dev/null)" "nothing in 3 passes" "T7 the third one does"
+assert_contains "$log" "WARNING: auto clean deleted nothing in 3 passes" "T7 and warns"
+tick
+assert_absent "$log" "WARNING" "T7 the fourth warns no more"
+ended pool-5
+printf 'FLEET_AUTO_CLEAN=1\nFLEET_AUTO_CLEAN_DAYS=soon\n' > "$FLEET_CONF"
+tick
+assert_contains "$log" "WARNING: auto clean failed (exit 2)" "T7 a refused age is a reported failure"
+exists "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T7 with an alert"
+echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
+tick
+gone "$TS/due" "T7 the pass runs again once the age is right"
+gone "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T7 and clears the alert"
+(unset FLEET_DISK_TEMP_ROOT; "$DISPATCHER" --auto-clean-tick >/dev/null 2>&1)
+assert_eq "$?" 2 "T7 the test hook refuses the live temp dir"
+
+summarize "fleet-clean temp-only tests"

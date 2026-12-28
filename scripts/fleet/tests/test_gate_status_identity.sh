@@ -22,6 +22,7 @@ SCOUT="$SCRIPT_DIR/fleet-state-scout"
 
 TMPROOT=$(mktemp -d)
 source "$(dirname "$0")/lib_hermetic.sh"
+unset FLEET_DISK_MIN_GIB
 hermetic_poison_gh_env "$TMPROOT"
 cleanup() { [[ -n "${TMPROOT:-}" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; return 0; }
 trap cleanup EXIT
@@ -168,5 +169,14 @@ json=$(GATE_UNCONFIGURED=1 status --json)
 assert_eq "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["host_load"]["gate"])' "$json")" \
     closed "JSON names load hold"
 assert_eq "$(cat "$FLEET_STATE_DIR/host-load.json")" "$before" "no record mutation"
+
+export FLEET_DISK_READINGS_FILE="$FLEET_STATE_DIR/disk-readings.json"
+echo '{"clones": [107374182400, 214748364800], "temp": [1073741824, 214748364800]}' > "$FLEET_DISK_READINGS_FILE"
+out=$(GATE_UNCONFIGURED=1 status)
+assert_contains "$out" "Disk: clones 100.0 GiB free (50% used); temp 1.0 GiB free" "text prints both volumes"
+assert_contains "$out" "launches held: temp volume" "text names the volume under the floor"
+json=$(GATE_UNCONFIGURED=1 status --json)
+assert_eq "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["disk"]["temp"]["free_bytes"])' "$json")" \
+    1073741824 "JSON carries the disk reading"
 
 summarize "fleet-gate-status identity labelling"

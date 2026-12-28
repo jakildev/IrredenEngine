@@ -19,7 +19,7 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
-export FLEET_LOAD_AVG=0
+export FLEET_LOAD_AVG=0 FLEET_DISK_MIN_GIB=0
 DISPATCHER="$SCRIPT_DIR/fleet-dispatcher"
 
 if [[ ! -e "$DISPATCHER" ]]; then
