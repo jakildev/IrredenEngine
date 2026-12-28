@@ -10,6 +10,8 @@ budget = "auto"
 
 # Per ir-build invocation cap. Auto = budget / max(workers, 1) so N parallel
 # fleet workers each get budget/N cores without manual math.
+# A build that names no -j and finds fewer slots free takes the free count,
+# never under 2 (ir_fit_build_jobs).
 per_build_max = "auto"
 
 [gpu]

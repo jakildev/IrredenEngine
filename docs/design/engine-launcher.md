@@ -608,9 +608,12 @@ status file shows that instead.
 **The launcher build takes a fixed share.** It asks for 4 CPU slots, at most
 half the budget and at least 1, unless `IR_BUILD_JOBS` or `per_build_max` is
 set. Four is the measured size: it was granted beside live fleet builds and
-rebuilt a two-month-old tree in about three minutes. A Dock launcher's
-environment caps its own Builds at the rest of the budget, or a Build pressed
-in the window would wait for the background update.
+rebuilt a two-month-old tree in about three minutes. The supervisor passes
+the share as an explicit `-j`, so `ir-build` waits for exactly that many
+slots. A Dock launcher's environment caps its own Builds at the rest of the
+budget, or a Build pressed in the window would wait for the background
+update. Such a Build names no `-j`, so `ir-build` starts it with the slots
+that are free, never under 2, when other builds hold part of that rest.
 
 **Nothing outlives the supervisor.** The launcher, the worker, each build and
 the notice run in process groups of their own. On SIGINT, SIGTERM and cancel

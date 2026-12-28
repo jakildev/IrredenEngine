@@ -302,6 +302,34 @@ ir_per_build_max() {
     fi
 }
 
+# ir_fit_build_jobs <want> — echoes "<jobs> <free>": the slot count a build
+# that named no -j should ask for, and the slots free at this reading.
+#
+# A cpu request is all or nothing. One wider than the free slots waits for
+# every slot it names to be free at the same moment, and on a host whose
+# budget is spread over narrower builds that moment may not come before the
+# queue timeout. <jobs> is the widest count free now, from <want> down to a
+# floor of 2: pooled builds already ask for that little, and requests that
+# narrow are granted in turn on a busy host. With fewer than the floor free
+# <jobs> is the floor, and the acquire waits for it. The reading holds no
+# gate: a slot taken between it and the acquire only makes the acquire wait
+# for <jobs>.
+ir_fit_build_jobs() {
+    local want="$1" budget floor=2 free=0 i jobs
+    budget="$(ir_cpu_budget)"
+    (( want <= budget )) || want=$budget
+    (( floor <= want )) || floor=$want
+    for (( i = 1; i <= budget; i++ )); do
+        if _ir_lock_free "$IR_LOCK_ROOT/cpu/slot-$i"; then
+            free=$(( free + 1 ))
+        fi
+    done
+    jobs=$want
+    (( jobs <= free )) || jobs=$free
+    (( jobs >= floor )) || jobs=$floor
+    echo "$jobs $free"
+}
+
 ir_gpu_exclusive() {
     local v
     v="$(_ir_config gpu exclusive IR_GPU_EXCLUSIVE)"
