@@ -75,24 +75,6 @@ assert_eq "$stub_rc" "0" "--info succeeds when ps rejects -o"
 assert_contains "$stub_info" "gpu lock: held by pid $holder_pid (age " "fallback keeps holder pid and age"
 assert_absent "$stub_info" "command:" "fallback omits unavailable command"
 
-# The non-negative regex above also matches the `age 0s` an unreadable
-# acquisition time falls back to.
-sleep 2
-aged_info="$(IR_LOCK_ROOT="$LOCK_ROOT" "$ACQUIRE" --info)"
-if grep -Eq "gpu lock: held by pid $holder_pid \\(age [1-9][0-9]*s" <<<"$aged_info"; then
-    ok "--info reports a non-zero age for a hold at least 2 s old"
-else
-    bad "--info reports a non-zero age for a hold at least 2 s old"
-    printf '        info: %s\n' "$aged_info"
-fi
-
-sleep 30 & gate_pid=$!
-IR_LOCK_ROOT="$LOCK_ROOT" bash -c 'source "$1"; _ir_try_lock "$IR_LOCK_ROOT/cpu/walk" "$2" ""' \
-    _ "$REPO_ROOT/engine/tools/lib/concurrency_helpers.sh" "$gate_pid"
-gate_info="$(IR_LOCK_ROOT="$LOCK_ROOT" "$ACQUIRE" --info)"
-assert_contains "$gate_info" "cpu walk gate: held by pid $gate_pid" "--info names the walk-gate holder"
-assert_contains "$gate_info" "gpu lock: held by pid $holder_pid" "a held gate leaves the gpu line unchanged"
-
 # A holder of several slots runs one command, and that command is often a whole
 # launch script with the program at its end.
 SLOT_ROOT="$LOCK_ROOT/slots-root"
@@ -129,5 +111,23 @@ assert_contains "$command_line" "run_the_build MARKER_TOKEN)" \
 assert_eq "$(awk 'length > 300' <<<"$slot_info" | wc -l | tr -d ' ')" "0" \
     "no line of --info is longer than 300 characters"
 assert_contains "$slot_info" "cpu budget: 4 (3 in use, 1 free)" "the budget line is unchanged"
+
+# The non-negative regex above also matches the `age 0s` an unreadable
+# acquisition time falls back to.
+sleep 2
+aged_info="$(IR_LOCK_ROOT="$LOCK_ROOT" "$ACQUIRE" --info)"
+if grep -Eq "gpu lock: held by pid $holder_pid \\(age [1-9][0-9]*s" <<<"$aged_info"; then
+    ok "--info reports a non-zero age for a hold at least 2 s old"
+else
+    bad "--info reports a non-zero age for a hold at least 2 s old"
+    printf '        info: %s\n' "$aged_info"
+fi
+
+sleep 30 & gate_pid=$!
+IR_LOCK_ROOT="$LOCK_ROOT" bash -c 'source "$1"; _ir_try_lock "$IR_LOCK_ROOT/cpu/walk" "$2" ""' \
+    _ "$REPO_ROOT/engine/tools/lib/concurrency_helpers.sh" "$gate_pid"
+gate_info="$(IR_LOCK_ROOT="$LOCK_ROOT" "$ACQUIRE" --info)"
+assert_contains "$gate_info" "cpu walk gate: held by pid $gate_pid" "--info names the walk-gate holder"
+assert_contains "$gate_info" "gpu lock: held by pid $holder_pid" "a held gate leaves the gpu line unchanged"
 
 summarize "ir-acquire info tests"

@@ -1298,6 +1298,16 @@ ir_sweep_stale() {
     done
 }
 
+# _ir_print_holder_line <lock-name> <lockdir> <pid> — one `held by` line. A
+# pid's command is printed on its first line only, tracked in the caller's
+# _ir_shown.
+_ir_print_holder_line() {
+    local with_command=1
+    [[ "$_ir_shown" != *" $3 "* ]] || with_command=0
+    _ir_shown+="$3 "
+    echo "$1: held by $(_ir_lock_holder_info "$2" "$3" "$with_command")"
+}
+
 # _ir_lock_holder_info <lockdir> <pid> [with-command] — print the holder age
 # and, where ps supports it, the command line (with-command 0 leaves it out), on
 # one line with a long command's middle elided. A missing command is
@@ -1329,16 +1339,6 @@ _ir_lock_holder_info() {
     printf 'pid %s (age %ss' "$holder" "$age"
     [[ -n "$command_line" ]] && printf ', command: %s' "$command_line"
     printf ')'
-}
-
-# _ir_print_holder_line <lock-name> <lockdir> <pid> — one `held by` line. A
-# pid's command is printed on its first line only, tracked in the caller's
-# _ir_shown.
-_ir_print_holder_line() {
-    local with_command=1
-    [[ "$_ir_shown" != *" $3 "* ]] || with_command=0
-    _ir_shown+="$3 "
-    echo "$1: held by $(_ir_lock_holder_info "$2" "$3" "$with_command")"
 }
 
 _ir_suite_holder_info() {

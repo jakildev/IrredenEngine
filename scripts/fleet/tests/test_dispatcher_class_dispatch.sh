@@ -697,6 +697,9 @@ live_tick() {  # $1 = role, $2 = ticks, $3 = first-pass review class
         FLEET_TEST_HOST=mac FLEET_CLAIM_NO_SLEEP=1 FLEET_RUNTIMES=claude \
         FLEET_REVIEW_FIRST_PASS_CLASS="$3"
 }
+# Stands for the pane's last review session releasing its claim. A claim left
+# unreleased refuses the pane's next review claim.
+session_over() { rm -f "$TMPROOT/live-claims/_prlabel-reviewing-pool-1"; }
 for first_pass in sonnet opus; do
     live 81 fleet:needs-fix; live 82 fleet:needs-opus-recheck; live 83 ""
     write_slice sonnet-reviewer '{"candidate_prs":[
@@ -713,6 +716,15 @@ for first_pass in sonnet opus; do
     assert_eq "$(cat "$TMPROOT/live-claims/_prlabel-reviewing-pool-1" 2>/dev/null)" "83" \
         "$first_pass first pass: the launched pane owns the claim"
 done
+live 86 ""
+write_slice sonnet-reviewer '{"candidate_prs":[{"number":86,"repo":"engine","labels":[]}]}'
+out=$(live_tick sonnet-reviewer 1 sonnet)
+assert_contains "$out" "review:engine:86 under pool-1 refused (rc=1): fleet-claim review-claim: refused #86 for pool-1: it still holds the review claim on" \
+    "a claim the last session left refuses like any refused claim"
+assert_contains "$out" "fleet-claim review-release 83 pool-1" \
+    "a claim the last session left: the log names the release command"
+assert_eq "$(count_dispatches "$out")" "0" "a claim the last session left: nothing launches"
+session_over
 live 81 fleet:needs-fix; live 82 fleet:needs-opus-recheck; live 84 ""; live 85 fleet:plan-review
 write_slice opus-reviewer '{"flagged_prs":[{"number":81,"repo":"engine","labels":[]},{"number":82,"repo":"engine","labels":[]}],
  "plan_review":[{"number":84,"repo":"engine","labels":[]},{"number":85,"repo":"engine","labels":[]}]}'
@@ -721,6 +733,7 @@ assert_eq "$(grep -c 'opus-reviewer: claim of review:engine:81 .*required label 
     "recheck lane: one line names the missing escalation"
 assert_contains "$out" "target=review:engine:82]" "recheck lane: the owed recheck launches"
 rm -f "$FLEET_STATE_DIR/dispatch"/*.json
+session_over
 write_slice opus-reviewer '{"flagged_prs":[],
  "plan_review":[{"number":84,"repo":"engine","labels":[]},{"number":85,"repo":"engine","labels":[]}]}'
 out=$(live_tick opus-reviewer 1 opus)
@@ -732,12 +745,14 @@ mkdir -p "$FLEET_STATE_DIR/target-dispatch-counts"
 at_cap() { printf 9 > "$FLEET_STATE_DIR/target-dispatch-counts/$1"; }
 rm -f "$FLEET_STATE_DIR/dispatch"/*.json
 at_cap planreview-engine-84; at_cap planreview-engine-85; live 85 fleet:plan-review
+session_over
 out=$(live_tick opus-reviewer 1 opus)
 assert_contains "$out" "planreview:engine:84 under pool-1 refused (rc=4): required label [fleet:plan-review] is not live" \
     "plan review at the cap: the stale one is refused on its live labels"
 assert_eq "$(cat "$LIVE_POSTS")" "85 fleet:needs-human" "plan review at the cap: only the live one is parked"
 rm -f "$FLEET_STATE_DIR/dispatch"/*.json
 at_cap review-engine-81; at_cap review-engine-83; live 81 fleet:needs-fix; live 83 ""
+session_over
 write_slice sonnet-reviewer '{"candidate_prs":[
   {"number":81,"repo":"engine","labels":[]},{"number":83,"repo":"engine","labels":[]}]}'
 out=$(live_tick sonnet-reviewer 1 sonnet)
@@ -781,6 +796,7 @@ write_slice opus-reviewer '{"flagged_prs":[],"plan_review":[{"number":87,"repo":
 waited() {  # $1 = lane, $2 = kind, $3 = number, $4 = the target's one label, $5... = its labels from the wait check on
     local lane="$1" kind="$2" label="$4"; num="$3"; shift 4
     rm -rf "$FLEET_STATE_DIR/target-dispatch-counts" "$FLEET_STATE_DIR/dispatch"/*.json
+    session_over
     live "$num" "$label"; live "$num.wait" "$@"
     jq -cn --arg date "$(date -u +%FT%TZ)" --arg lane "$lane" --arg label "$label" --arg line "$kind:engine:$num" \
         '[{id:1,user:{login:"jakildev"},created_at:$date,body:"declined: \($lane)/opus @mac-pool-2 [wait-run 9] hold\nfleet-wait \([$line,[$label | select(. != "")]] | tojson)"}]' \
