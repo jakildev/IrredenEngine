@@ -1705,21 +1705,33 @@ def async_wait_secs():
     return int(raw) if raw.isdigit() else ASYNC_WAIT_SECS
 
 
-def merge_async(slug, assessment):
+def request_merge(args, payload, suffix, refused):
+    """`gh <args> <file holding payload>`: its (rc, out, err), or None with
+    nothing sent when `refused()`. Every merge request goes through here, and
+    only the launch may come after `refused`: whatever else ran in between
+    could outlast what it checked."""
+    with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False, encoding="utf-8") as f:
+        f.write(payload)
+        path = f.name
+    try:
+        return None if refused() else gh([*args, path])
+    finally:
+        os.unlink(path)
+
+
+def merge_async(slug, assessment, refused):
     """Request a squash of the classified head through the asynchronous merge
     endpoint and wait for that request's result. Returns ("merged", merge commit),
-    ("failed", message) or ("pending", request uuid or "")."""
+    ("failed", message), ("pending", request uuid or "") or ("stale", "") when
+    `refused()` kept the request back."""
     request = {"sha": assessment.head, **ASYNC_OPTIONS,
                "commit_title": squash_subject(assessment), "commit_message": assessment.body}
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
-        json.dump(request, f)
-        request_path = f.name
-    try:
-        rc, out, err = gh(["api", "-X", "PUT",
-                           f"repos/{slug}/pulls/{assessment.number}/merge-async",
-                           "--input", request_path])
-    finally:
-        os.unlink(request_path)
+    sent = request_merge(["api", "-X", "PUT",
+                          f"repos/{slug}/pulls/{assessment.number}/merge-async", "--input"],
+                         json.dumps(request), ".json", refused)
+    if sent is None:
+        return "stale", ""
+    rc, out, err = sent
     try:
         data = json.loads(out)
     except ValueError:
@@ -1984,7 +1996,8 @@ def merge_one(paths, slug, assessment, hold_secs, refusal):
     def refused():
         reason = refusal()
         # Both after `refusal`, whose own reads take time: a stop set during
-        # them is seen, and they can use up the last of the budget.
+        # them is seen, and they can use up the last of the budget. The clock
+        # is read last.
         if paths.kill_switch.exists():
             reason = "kill switch set since the assessment began"
         elif not reason and assessment.deadline is not None:
@@ -1996,27 +2009,23 @@ def merge_one(paths, slug, assessment, hold_secs, refusal):
             log(f"PR #{assessment.number}: refused at the merge request: {reason}")
         return bool(reason)
 
-    if refused():
-        return "stale"
     if assessment.computed:
         log(f"PR #{assessment.number}: {assessment.computed}")
-    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
-        f.write(assessment.body)
-        body_path = f.name
-    try:
-        rc, _, err = gh(["pr", "merge", str(assessment.number), "--repo", slug, "--squash",
-                         "--match-head-commit", assessment.head,
-                         "--subject", squash_subject(assessment), "--body-file", body_path])
-    finally:
-        os.unlink(body_path)
+    sent = request_merge(["pr", "merge", str(assessment.number), "--repo", slug, "--squash",
+                          "--match-head-commit", assessment.head,
+                          "--subject", squash_subject(assessment), "--body-file"],
+                         assessment.body, ".md", refused)
+    if sent is None:
+        return "stale"
+    rc, _, err = sent
     merge_sha = None
     synchronous = True
     if rc != 0 and STACK_REFUSAL in err:
         synchronous = False
-        if refused():
+        log(f"PR #{assessment.number}: a stack member; it needs the asynchronous endpoint")
+        status, detail = merge_async(slug, assessment, refused)
+        if status == "stale":
             return "stale"
-        log(f"PR #{assessment.number}: a stack member; merging through the asynchronous endpoint")
-        status, detail = merge_async(slug, assessment)
         if status == "pending":
             append_event(paths.ledger, event="merge-pending", repo=slug, pr=assessment.number,
                          uuid=detail, **merge_fields(assessment, hold_secs))

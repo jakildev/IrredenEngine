@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from shutil import rmtree, which
@@ -3724,6 +3725,57 @@ class TrialMergeGate(AutomergeCase):
                     self.assertEqual("refused at the merge request: no answer within 300s" in err,
                                      bool(spent), err)
                     self.assertEqual(self.events("merge-failed"), [])
+
+    def test_no_step_of_a_merge_can_carry_a_request_past_the_deadline(self):
+        """Each call `merge_one` makes, in turn, takes the clock past the
+        deadline. The run is direct, with GitHub and the records stubbed."""
+        def merge(stack, slow_call):
+            clock, calls, sent = [0.0], [0], []
+
+            def gh(args, **_kwargs):
+                sent.append((args[0], clock[0]))
+                if stack and args[0] == "pr":
+                    return 1, "", lane.STACK_REFUSAL
+                return (1, "", "HTTP 500") if stack else (0, "", "")
+
+            def on_call(frame, event, _arg):
+                if event not in ("call", "c_call") or frame.f_code is gh.__code__:
+                    return
+                calls[0] += 1
+                if calls[0] == slow_call:
+                    clock[0] = 301.0
+
+            assessment = lane.Assessment(10, "t", "k", "", True, head=HEAD_A, body="b",
+                                         computed="computed", deadline=300.0)
+            with mock.patch.object(lane, "gh", gh), \
+                    mock.patch.object(lane, "record_merge", lambda *_a: None), \
+                    mock.patch.object(lane, "record_refusal", lambda *_a: None), \
+                    mock.patch.object(lane, "log", lambda _message: None), \
+                    mock.patch.object(lane, "time", types.SimpleNamespace(
+                        monotonic=lambda: clock[0])):
+                sys.setprofile(on_call)
+                try:
+                    outcome = lane.merge_one(paths, SLUG, assessment, 0, lambda: None)
+                finally:
+                    sys.setprofile(None)
+            return outcome, sent, calls[0]
+
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.object(tempfile, "tempdir", root):
+            paths = types.SimpleNamespace(kill_switch=Path(root) / "absent")
+            for stack, requests, end in ((False, ["pr"], "merged"),
+                                         (True, ["pr", "api"], "failed")):
+                outcome, sent, total = merge(stack, None)
+                self.assertEqual((outcome, [verb for verb, _ in sent]), (end, requests))
+                stale = 0
+                for slow_call in range(1, total + 1):
+                    outcome, sent, _ = merge(stack, slow_call)
+                    self.assertEqual([at for _, at in sent if at > 300], [],
+                                     f"stack={stack}: call {slow_call} of {total}")
+                    self.assertEqual(outcome, end if len(sent) == len(requests) else "stale")
+                    stale += outcome == "stale"
+                self.assertGreater(stale, 10 * len(requests))
+            self.assertEqual(os.listdir(root), [])
 
     def test_a_trial_past_the_deadline_is_unread(self):
         self.lease_pair({"docs/agents/mine.md": "y\n"})
