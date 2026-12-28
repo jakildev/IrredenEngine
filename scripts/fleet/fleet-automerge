@@ -157,21 +157,19 @@ VIEW_FIELDS = ("number,title,body,state,isDraft,baseRefName,headRefName,mergeabl
                "labels,"
                "reviews,statusCheckRollup,changedFiles,url,author,isCrossRepository,"
                "closingIssuesReferences")
-# Master's commit and its workflow files in one answer, so the always-run and
-# owed sets are exactly that commit's.
+# A commit and its workflow files in one answer, so what is read from them is
+# exactly that commit's.
 WORKFLOW_FILES_QUERY = """
-query($owner: String!, $name: String!) {
+query($owner: String!, $name: String!, $at: String!) {
   repository(owner: $owner, name: $name) {
-    ref(qualifiedName: "refs/heads/master") {
-      target {
-        oid
-        ... on Commit {
-          file(path: "%s") {
-            object { ... on Tree { entries {
-              name
-              object { ... on Blob { text isTruncated } }
-            } } }
-          }
+    object(expression: $at) {
+      oid
+      ... on Commit {
+        file(path: "%s") {
+          object { ... on Tree { entries {
+            name
+            object { ... on Blob { text isTruncated } }
+          } } }
         }
       }
     }
@@ -480,7 +478,8 @@ def superseded_suite_run(paths, slug, head, run_id, *, take):
     own = [suite for suite in suites if suite not in failing]
     if own:
         return None, f"its base {base[:9]} does not fail {', '.join(own)} ({source})"
-    return {"run": run_id, "suites": suites, "base": base, "base_reading": source}, ""
+    return {"run": run_id, "attempt": newest.get("run_attempt", 1), "suites": suites,
+            "base": base, "base_reading": source}, ""
 
 
 class MasterWorkflows(NamedTuple):
@@ -491,13 +490,14 @@ class MasterWorkflows(NamedTuple):
     texts: dict
 
 
-def master_workflows(slug):
-    """Read from the API because a local checkout may lag master."""
+def master_workflows(slug, at="refs/heads/master"):
+    """The workflow files at `at`, a commit or master's ref. Read from the API
+    because a local checkout may lag master."""
     owner, name = slug.split("/", 1)
     answer = gh_json(["api", "graphql", "-f", f"query={WORKFLOW_FILES_QUERY}",
-                      "-f", f"owner={owner}", "-f", f"name={name}"],
+                      "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"at={at}"],
                      encoding="utf-8", timeout=checks_aggregate.API_TIMEOUT_SECONDS)
-    target = answer["data"]["repository"]["ref"]["target"]
+    target = answer["data"]["repository"]["object"]
     entries = target["file"]["object"]["entries"]
     if not entries:
         raise GhError("master's workflow file listing is empty")
@@ -516,6 +516,29 @@ def master_workflows(slug):
                 f.write(blob["text"].encode("utf-8"))
         return MasterWorkflows(target["oid"], checks_aggregate.always_run_workflows(root),
                                checks_aggregate.workflow_texts(root))
+
+
+class LaneWorkflows:
+    """Master's workflow files over one lane run: called, the newest read so
+    far; `at(commit)`, those of that commit. Reading a tip replaces the newest,
+    so a later assessment judges by that tip's files throughout."""
+
+    def __init__(self, slug):
+        self.slug = slug
+        self.newest = None
+
+    def __call__(self):
+        if self.newest is None:
+            self.newest = master_workflows(self.slug)
+        return self.newest
+
+    def at(self, commit):
+        if self.newest is None or self.newest.commit != commit:
+            read = master_workflows(self.slug, commit)
+            if read.commit != commit:
+                raise GhError(f"workflow files read at {read.commit[:9]}, not {commit[:9]}")
+            self.newest = read
+        return self.newest
 
 
 def owed_reading(slug, view, files, workflows):
@@ -904,18 +927,30 @@ def suite_runs(reader, head, branch):
             and str(run.get("path") or "").split("@", 1)[0] == SUITE_WORKFLOW_PATH]
 
 
-def green_suite_run(reader, head, branch):
-    """The newest suite run on `head` from `branch` that passed, or None. A failed
-    run after it does not replace it."""
-    return max((run for run in suite_runs(reader, head, branch)
-                if run.get("status") == "completed" and run.get("conclusion") == "success"),
-               key=lambda run: (run.get("created_at") or "", run["id"]), default=None)
+def judged_suite_runs(runs, superseded):
+    """`(green, newest, why)` over one listing of a head's suite runs: the newest
+    that passed, the newest of all, and why the listing lets no head through, ""
+    when it may. The pull request's own checks were read earlier and may lack a
+    run listed here, so none is passed over: each has to be finished, and the
+    newest has to be green or the very attempt `superseded` vouches for."""
+    ordered = sorted(runs, key=lambda run: (run.get("created_at") or "", run["id"]))
+    green = next((run for run in reversed(ordered) if run.get("status") == "completed"
+                  and run.get("conclusion") == "success"), None)
+    newest = ordered[-1] if ordered else None
+    unfinished = [run["id"] for run in ordered if run.get("status") != "completed"]
+    if unfinished:
+        return green, newest, f"suite run {unfinished[-1]} is not finished"
+    if newest is not green and (superseded is None or (superseded["run"], superseded["attempt"])
+                                != (newest["id"], newest.get("run_attempt", 1))):
+        return green, newest, (f"the newest suite run {newest['id']} ended in "
+                               f"{newest.get('conclusion') or '?'}")
+    return green, newest, ""
 
 
 def suite_run_owed(slug, reader, head, workflows):
     """Whether `head` has to have a suite run: false when the workflow did not
     yet run on every pull request at the head's first run."""
-    always = {path: name for path, name in workflows().always_run.items()
+    always = {path: name for path, name in workflows.always_run.items()
               if path == SUITE_WORKFLOW_PATH}
     return bool(always) and bool(checks_aggregate.owed_always_run_workflows(
         checks_aggregate.GhApi().get, slug, reader.all_runs(head), always))
@@ -974,16 +1009,16 @@ def hold_for_suite_run(paths, slug, number, branch, row, reason):
 
 
 def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, deadline,
-                    red_run=False):
+                    superseded=None):
     """`(basis, reason, passed)`: whether the head's own green suite run already
     tested each change master has made, up to `tip`, to a path the PR changes.
     `basis` says what the answer rests on: the comparison's row, or which case
     needed none. Two answers rest on the same evidence only when it is equal.
     Without `take` only a comparison on record answers, and a green run with
-    none passes on a basis no answer taken with `take` has. `red_run` says the
-    head's failed suite run is superseded: with no green run and no hold on the
-    PR, the trial answers for that head. GhError when it cannot be told, or an
-    answer that lets the head through comes past `deadline`."""
+    none passes on a basis no answer taken with `take` has. `superseded` is the
+    evidence that excuses the head's failed suite run: with no green run and no
+    hold on the PR, the trial answers for that head. GhError when it cannot be
+    told, or an answer that lets the head through comes past `deadline`."""
     if slug != fleet_master_reading.ENGINE_REPO:
         return None, "", True
 
@@ -993,8 +1028,8 @@ def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, deadlin
                 paths.state, paths.alerts, slug, "suite-freshness", unread, logger=log,
                 channel="suite-freshness", detail=detail)
     try:
-        answer = _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run,
-                                  deadline)
+        answer = _suite_freshness(paths, slug, view, changed, tip, workflows.at(tip), take,
+                                  superseded, deadline)
         if answer[2]:
             seconds_left(deadline)
     except (freshness.FreshnessError, fleet_gate_reader.Unreadable, checks_aggregate.ApiError,
@@ -1007,26 +1042,27 @@ def suite_freshness(paths, slug, view, changed, tip, workflows, *, take, deadlin
     return answer
 
 
-def _suite_freshness(paths, slug, view, changed, tip, workflows, take, red_run, deadline):
+def _suite_freshness(paths, slug, view, changed, tip, workflows, take, superseded, deadline):
     number, head, branch = view["number"], view["headRefOid"], view["headRefName"]
     reader = fleet_gate_reader.GateReader(slug)
     records = freshness.Records(paths.state, slug)
-    workflow = workflows().texts.get(SUITE_WORKFLOW_PATH)
+    workflow = workflows.texts.get(SUITE_WORKFLOW_PATH)
     covered = freshness.covered_paths(workflow, changed) if workflow is not None else []
     if not covered:
         if take:
             records.clear_hold(number)
         return "no covered path", "", True
-    run = green_suite_run(reader, head, branch)
+    run, newest, why = judged_suite_runs(suite_runs(reader, head, branch), superseded)
+    if why:
+        return None, f"head {head[:9]}: {why}", False
     if run is None:
         hold = records.hold(number)
         if hold:
             return None, ("waits for a green suite run of its own: head "
                           f"{hold['head'][:9]} was held because {hold['reason']}"), False
-        if red_run:
+        if newest is not None:
             return "no green run, its failed one superseded", "", True
-        if not (suite_runs(reader, head, branch)
-                or suite_run_owed(slug, reader, head, workflows)):
+        if not suite_run_owed(slug, reader, head, workflows):
             return "no run owed", "", True
         return None, f"head {head[:9]} has no green suite run", False
     row = freshness.read_reading(paths.fleet, slug, number, head, tip, run, covered)
@@ -1271,7 +1307,7 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
             deadline = time.monotonic() + fleet_trial_merge.DEFAULT_DEADLINE_SECONDS
         fresh, fresh_summary, fresh_passed = suite_freshness(
             paths, slug, view, [*files, *renamed_from], tip, workflows, take=take_trial,
-            deadline=deadline, red_run=superseded is not None)
+            deadline=deadline, superseded=superseded)
         if not fresh_passed:
             return refuse(fresh_summary)
         trial, trial_summary, trial_passed = trial_gate(
@@ -2400,7 +2436,7 @@ def mode_dry_run(paths, slug):
     if reading_hold:
         print(f"  master-reading hold: {reading_hold.reason}")
     master_red = once(lambda: open_master_red(slug))
-    workflows = once(lambda: master_workflows(slug))
+    workflows = LaneWorkflows(slug)
     tip_reader = once(lambda: master_tip(slug))
     for number in numbers:
         try:
@@ -2479,7 +2515,7 @@ def mode_auto(paths, slug):
             del latches[number]
         merged = 0
         master_red = once(lambda: open_master_red(slug))
-        workflows = once(lambda: master_workflows(slug))
+        workflows = LaneWorkflows(slug)
         for number in numbers:
             if number in in_flight:
                 log(f"PR #{number}: refused: asynchronous merge in flight")

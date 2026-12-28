@@ -412,14 +412,18 @@ already tested every such change:
 
 1. The run is the newest `pull_request` run of `fleet-tests.yml` on the head,
    from the pull request's branch, that passed. A failed run after it does not
-   replace it.
+   replace it. Every run on the head is judged from the same listing: one that is
+   not finished refuses, and so does a newest run that did not pass, unless it is
+   the very attempt § Superseded suite run excuses. The pull request's own checks
+   were read earlier and may not show that run yet.
 2. Its checkout log must name this pull request, the head, and the `master`
    commit it merged. A log that names no pull request does not count: two can
    share a head. The merge base is not used: it can be older than what the run
    tested.
 3. The pull request's changed paths, both names of a rename, are cut to those
-   the suite workflow reads: its detector's filter in `master`'s own text, and
-   the trees whose every file runs all suites.
+   the suite workflow reads: its detector's filter in the workflow file of the
+   tip itself, and the trees whose every file runs all suites. A copy read
+   earlier in the lane run does not count for a later tip.
 4. Each first-parent commit of `master` after that tested commit, up to and with
    the tip, is read for the paths it touched. A change that a later commit
    reverts still counts.
@@ -439,7 +443,9 @@ and reuses what is on record. A command that has started runs to its end.
 A comparison is kept per pull request, head and tip and holds for one attempt of
 one run. The assessment right before each merge request must rest on the same
 evidence: a moved tip, another run, or a green run where there was none refuses
-there, and the next lane run compares it. The check has no switch of its own: it
+there, and the next lane run compares it. That assessment reads the pull request,
+then the head's suite runs, then the tip, each once and last. What GitHub shows
+only after its own last read is not seen. The check has no switch of its own: it
 runs whenever the trial does. A head that touches no covered path, or that the
 workflow never owed a run, is not compared. One that owes a run and has no green
 one refuses, unless its failed run is superseded.

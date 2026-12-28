@@ -118,11 +118,11 @@ def opt(argv, name):
         return argv[argv.index(name) + 1]
     return None
 
-WORKFLOW_QUERY = """query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) { ref(qualifiedName: "refs/heads/master") {
-    target { oid ... on Commit { file(path: ".github/workflows") {
+WORKFLOW_QUERY = """query($owner: String!, $name: String!, $at: String!) {
+  repository(owner: $owner, name: $name) { object(expression: $at) {
+    oid ... on Commit { file(path: ".github/workflows") {
       object { ... on Tree { entries { name object { ... on Blob { text isTruncated } } } } }
-    } } } } } }"""
+    } } } } }"""
 
 def listing(state, argv):
     """One page of a head's REST listing: the combined status, its check runs,
@@ -210,8 +210,10 @@ def suite_run_read(state, path):
     die("unmodeled suite read " + path)
 
 def workflow_files(state, argv):
+    """The files at master's ref, read on commit 555..., or at one commit:
+    `state["workflow_files_at"]` holds those of a commit that differ."""
     fields = dict(argv[i + 1].split("=", 1) for i in range(2, len(argv), 2) if argv[i] == "-f")
-    if len(fields) != (len(argv) - 2) / 2 or set(fields) != {"query", "owner", "name"} \
+    if len(fields) != (len(argv) - 2) / 2 or set(fields) != {"query", "owner", "name", "at"} \
             or fields["query"].split() != WORKFLOW_QUERY.split() \
             or fields["owner"] + "/" + fields["name"] != state["repo"]:
         die("unmodeled query " + " ".join(argv))
@@ -223,8 +225,11 @@ def workflow_files(state, argv):
         if isinstance(answer, dict) and answer.get("errors"):
             die("gh: " + answer["errors"][0]["message"], 1)
         return
-    print(json.dumps({"data": {"repository": {"ref": {"target": {
-        "oid": "5" * 40, "file": {"object": {"entries": state["workflow_files"]}}}}}}}))
+    at = fields["at"]
+    entries = state.get("workflow_files_at", {}).get(at, state["workflow_files"])
+    print(json.dumps({"data": {"repository": {"object": {
+        "oid": "5" * 40 if at == "refs/heads/master" else at,
+        "file": {"object": {"entries": entries}}}}}}))
 
 def historical_workflows(state, argv):
     path, _, query = argv[1].partition("?")
@@ -1330,8 +1335,8 @@ class ComputedAllChecks(AutomergeCase):
     def test_a_malformed_graphql_answer_refuses_its_own_head_only(self):
         """Each answer is an HTTP 200. What a head owes is read from the same
         files, so both PRs are refused; the run still reaches the second."""
-        def ref(value):
-            return {"data": {"repository": {"ref": value}}}
+        def commit(value):
+            return {"data": {"repository": {"object": value}}}
 
         error = {"message": "Something went wrong"}
         for answer, fragment in (
@@ -1341,10 +1346,10 @@ class ComputedAllChecks(AutomergeCase):
                 ([], "not computed: TypeError"),
                 ({"data": None}, "not computed: TypeError"),
                 ({"data": {"repository": None}}, "not computed: TypeError"),
-                (ref(None), "not computed: TypeError"),
-                (ref({}), "not computed: KeyError"),
-                (ref({"target": {"oid": "5" * 40}}), "not computed: KeyError"),
-                (ref({"target": {"oid": "5" * 40, "file": None}}), "not computed: TypeError")):
+                (commit(None), "not computed: TypeError"),
+                (commit({}), "not computed: KeyError"),
+                (commit({"oid": "5" * 40}), "not computed: KeyError"),
+                (commit({"oid": "5" * 40, "file": None}), "not computed: TypeError")):
             with self.subTest(answer=answer):
                 self.head(extra={"graphql_answer": answer})
                 self.refused(fragment)
@@ -1428,14 +1433,16 @@ class ComputedAllChecks(AutomergeCase):
 
     def test_an_uncomputable_head_does_not_end_the_run(self):
         """A row the module cannot read refuses its own head only; the workflow
-        files are read once for both."""
+        files are read once for both, and once at the tip the second goes onto."""
         self.set_state({"10": self.stale_pr(check_runs=[{"id": 1}]),
                         "11": self.stale_pr(11, HEAD_B)}, workflow_files=self.FILES)
         result = self.run_in_process("--auto", "--repo", SLUG)
         self.assertIn("PR #10: refused: unreadable: all-checks not computed: KeyError",
                       result.stderr)
         self.assertEqual([e["pr"] for e in self.events("merge")], [11])
-        self.assertEqual(len(self.gh_calls("api graphql")), 1)
+        self.assertEqual([call.rsplit(" at=", 1)[1].strip()
+                          for call in self.gh_log.read_text(encoding="utf-8").splitlines()
+                          if " at=" in call], ["refs/heads/master", MASTER_TIP])
 
     def test_a_held_head_stays_quiet(self):
         self.head(merge_fail="GraphQL: Resource not accessible by integration (mergePullRequest)")
@@ -3570,6 +3577,44 @@ class TrialMergeGate(AutomergeCase):
                 self.assertEqual(len(runs.read_text().splitlines()), 1)
                 self.assertEqual(self.lease_holds(), [])
 
+    def test_the_detector_is_the_pinned_tips_own(self):
+        """Master starts to cover a file and edits it, after the lane first
+        read the workflow files: in this run, or for an earlier candidate."""
+        note = "notes/shared.txt"
+        self.lease_pair()
+        body = "one\n\n\n\n\n\ntwo{}\n"
+        base = self.lease_commit("add the notes", {note: body.format("")})
+        self.lease_git("checkout", "-b", "notes-side")
+        self.lease_head = self.lease_commit("the head's", {note: "head " + body.format("")})
+        self.lease_git("checkout", "master")
+        covering = self.lease_commit("cover the notes (#6795)", {note: body.format(" more")})
+        old = [workflow_file("fleet-tests.yml", self.SUITE_YML)]
+        new = [workflow_file("fleet-tests.yml", self.SUITE_YML + "              - 'notes/**'\n")]
+
+        def state(tips, stack, **extra):
+            self.lease_state(self.lease_run(base), files=[note], stack=stack, extra={
+                "workflow_files": old, "workflow_files_at": {covering: new},
+                "master_tips": tips, **extra})
+
+        held = f"{note}: changed by #6795 ({covering[:9]});"
+        for stack in (False, True):
+            with self.subTest("the first candidate", stack=stack):
+                state([covering], stack)
+                self.assertIn(held, self.lease_auto())
+            with self.subTest("a later candidate", stack=stack):
+                state([base, covering], stack)
+                pulls = self.state()
+                pulls["pulls"]["9"] = eligible_pr(9, HEAD_B, files=["scripts/fleet/fleet-mine"])
+                pulls["suite_runs"].append(
+                    self.lease_run(base, 801, HEAD_B, conclusion="failure"))
+                self.state_file.write_text(json.dumps(pulls), encoding="utf-8")
+                err = self.lease_auto()
+                self.assertIn("PR #9: refused: head bbbbbbbbb: the newest suite run 801", err)
+                self.assertIn(held, err)
+            with self.subTest("a tip that does not cover it", stack=stack):
+                state([covering], stack, workflow_files_at={})
+                self.lease_auto(merged=1)
+
     def test_a_rename_a_reverted_edit_and_a_direct_push_each_count(self):
         self.lease_pair()
         moved = "scripts/fleet/fleet-old-name"
@@ -3666,18 +3711,18 @@ class TrialMergeGate(AutomergeCase):
     def test_answers_on_record_do_not_outlive_the_deadline(self):
         files = self.lease_pair({"docs/agents/mine.md": "y\n"})
         clock, real = [0.0], lane.time.monotonic
-        green, stale_trial = lane.green_suite_run, lane.stale_trial_reason
+        runs, stale_trial = lane.suite_runs, lane.stale_trial_reason
 
         def lookup(*args):
             clock[0] += late["comparison"]
-            return green(*args)
+            return runs(*args)
 
         def tip_read(*args):
             clock[0] += late["trial"]
             return stale_trial(*args)
 
         late = {"comparison": 0, "trial": 0}
-        with mock.patch.object(lane, "green_suite_run", lookup), \
+        with mock.patch.object(lane, "suite_runs", lookup), \
                 mock.patch.object(lane, "stale_trial_reason", tip_read), \
                 mock.patch.object(lane, "time", mock.Mock(
                     monotonic=lambda: real() + clock[0], sleep=lane.time.sleep)):
@@ -4482,8 +4527,8 @@ class SupersededSuiteRun(SuiteCase):
         (merge,) = self.events("merge")
         self.assertEqual((merge["pr"], merge["head"]), (10, HEAD_A))
         self.assertEqual(merge["superseded_run"], {
-            "run": SUITE_RUN, "suites": [SUITE_A, SUITE_B], "base": TESTED_BASE,
-            "base_reading": "hosted run 600"})
+            "run": SUITE_RUN, "attempt": 1, "suites": [SUITE_A, SUITE_B],
+            "base": TESTED_BASE, "base_reading": "hosted run 600"})
         self.assertEqual(merge["trial_tree"], "7" * 40)
         self.assertNotIn("merged_through", merge)
         (comment,) = self.state()["pulls"]["10"]["comments"]
@@ -4699,6 +4744,72 @@ class SupersededSuiteRun(SuiteCase):
                             self.assertEqual(len(self.events("merge")), 1, err)
                         else:
                             self.assert_stale(err, merge_calls, "")
+
+    def test_a_run_the_pull_requests_checks_did_not_show_yet_stops_a_merge_request(self):
+        """A run GitHub lists only after the last look at the pull request, for
+        each way a head is let through and before either merge request."""
+        green = {"id": 650, "sha": HEAD_A, "base": LATER_COMMIT, "conclusion": "success",
+                 "created_at": "2026-10-20T08:00:00Z"}
+        later = {**green, "id": 805, "created_at": "2026-10-20T10:00:00Z"}
+
+        def checks_green(*runs):
+            self.held_for_a_suite_run(stack=True)
+            files = self.state()["workflow_files"]
+            self.set_heads(
+                {"10": eligible_pr(10, HEAD_A, files=[TrialMergeGate.WRAP], stack=True)},
+                {**green, "id": 640, "path": ".github/workflows/fixture-lint.yml"}, *runs,
+                workflow_files=files,
+                history_workflow_files=[workflow_file("fixture-lint.yml", "x")])
+
+        ways = {"superseded, no green run": lambda: self.held_for_a_suite_run(stack=True),
+                "superseded, a green run": lambda: self.held_for_a_suite_run(green, stack=True),
+                "no run owed": checks_green,
+                "a green run": lambda: checks_green(green)}
+        changes = {"nothing": (None, ""),
+                   "unfinished": ({**later, "conclusion": None}, "suite run 805 is not finished"),
+                   "failed": ({**later, "conclusion": "failure", "failed": f"{SUITE_A}@11"},
+                              "the newest suite run 805 ended in failure"),
+                   "cancelled": ({**later, "conclusion": "cancelled"},
+                                 "the newest suite run 805 ended in cancelled"),
+                   "green": (later, "the green suite run changed"),
+                   "a rerun of the failed run": (self.head_run(attempt=2),
+                                                 f"the newest suite run {SUITE_RUN} ended in")}
+        read, freshness = [0], lane.suite_freshness
+
+        def listed_late(*args, **kwargs):
+            read[0] += 1
+            if read[0] == last and run:
+                state = self.state()
+                state["suite_runs"] = [row for row in state["suite_runs"]
+                                       if row["id"] != run["id"]] + [run]
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+            return freshness(*args, **kwargs)
+
+        with mock.patch.object(lane.fleet_master_reading, "origin_url", return_value="x"), \
+                mock.patch.object(lane.fleet_master_reading, "reference_repository",
+                                  return_value=None), \
+                mock.patch.object(lane.freshness, "read_changes", return_value=[]), \
+                mock.patch.object(lane, "suite_freshness", listed_late):
+            for (way, before), (name, (run, why)) in itertools.product(
+                    ways.items(), changes.items()):
+                if name.startswith("a rerun") and not way.startswith("superseded"):
+                    continue
+                # The first look lets the head through; each request has one more.
+                for last, merge_calls in ((2, 0), (3, 1)):
+                    with self.subTest(way=way, then=name, merge_calls=merge_calls):
+                        rmtree(self.home / ".fleet" / "trial-merge", ignore_errors=True)
+                        rmtree(self.state_dir)
+                        self.state_dir.mkdir()
+                        self.ledger.unlink(missing_ok=True)
+                        read[0] = 0
+                        before()
+                        err = self.auto()
+                        if run:
+                            self.assertEqual(read[0], last, err)
+                            self.assert_stale(err, merge_calls, "")
+                            self.assertIn(why, err)
+                        else:
+                            self.assertEqual(len(self.events("merge")), 1, err)
 
     RUN_CHANGED = "the failed suite run changed"
 
