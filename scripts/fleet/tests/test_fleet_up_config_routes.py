@@ -26,8 +26,9 @@ FLEET = Path(__file__).resolve().parents[1]
 SAMPLE = FLEET / "fleet-up.conf.sample"
 BASH = shutil.which("bash") or "bash"
 
+# Fills its line: the sample's prose also writes `NAME=1` at the start of one.
 ASSIGNMENT = re.compile(
-    r"""^\s*#?\s*([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|(\S*))""")
+    r"""^\s*#?\s*([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|(\S*))\s*(?:#.*)?$""")
 
 WATCH_SETTINGS = {
     "FLEET_RENDER_WATCH": "1",
@@ -401,7 +402,8 @@ target_dispatch_count task:engine:1
 mkdir -p "$USAGE_DIR"
 export FLEET_USAGE_NOW=1000000
 for window in '"observed_at": 995000' '"observed_at": 990000, "resetsAt": 995000'; do
-    echo '{"rateLimitType": "five_hour", "utilization": 1, '"$window"'}' > "$USAGE_DIR/five_hour.json"
+    echo '{"rateLimitType": "five_hour", "utilization": 1, '"$window"'}' \\
+        > "$USAGE_DIR/five_hour.json"
     usage_gate_status claude
 done
 """),
@@ -538,10 +540,10 @@ class SampleCoverage(Case):
         failed = {name for drive in drives for name in drive.settings
                   if name not in effects[drive.program]}
         failed |= named - dispatched - effects.get("fleet-dispatcher", set())
+        unproven = settings.keys() - launched - dispatched - set().union(*effects.values())
         unset = self.conf_reader_outputs({})
         return sorted(failed | {
-            name for name in settings.keys() - launched - dispatched - set().union(*effects.values())
-            if self.conf_reader_outputs({name: "1"}) == unset})
+            name for name in unproven if self.conf_reader_outputs({name: "1"}) == unset})
 
     def fleet_with(self, shell):
         """The fleet scripts, with a line added where each program loads the conf."""
@@ -559,6 +561,12 @@ class SampleCoverage(Case):
 
     def test_every_sample_setting_has_a_route(self):
         self.assertEqual(self.unrouted(SAMPLE.read_text(encoding="utf-8")), [])
+
+    def test_only_an_assignment_that_fills_its_line_is_a_setting(self):
+        self.assertEqual(sample_settings(
+            "# FLEET_A=1\nFLEET_B='x y'  # note\n# FLEET_C=\n"
+            "# FLEET_PROSE=1, a launch gets a\n# FLEET_PROSE=0 skips it\n"),
+            {"FLEET_A": "1", "FLEET_B": "x y", "FLEET_C": "probe"})
 
     def test_an_unconsumed_setting_is_named(self):
         self.assertEqual(self.unrouted("# FLEET_SYNTHETIC=1\n", ()), ["FLEET_SYNTHETIC"])
