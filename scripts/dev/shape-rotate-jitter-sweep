@@ -92,12 +92,11 @@ run_one() {
     "$FLEET_RUN" --build-dir "$BUILD_DIR" IRShapeDebug --spin-shape "$shape" $voxel --pivot-origin \
         --spin-yaw "$RATE" --auto-screenshot "$STEPS" --zoom "$ZOOM" \
         >"$log" 2>&1 \
-        || { echo "  $shape/$path: RUN FAILED (see $log)"; tail -3 "$log"; worst_rc=1; return; }
+        || { echo "  $shape/$path: RUN FAILED (see $log)"; tail -n 3 -- "$log"; worst_rc=1; return; }
 
     SS_DIR="$SS_DIR" METRIC="$METRIC" GATE="$gate" \
-        CROP_LIST="$LOG_DIR/jitter-sweep-${shape}-${path}.frames" \
-        SHAPE="$shape" RPATH="$path" python3 - <<'PY'
-import glob, json, os, struct, subprocess, sys
+        LOG_DIR="$LOG_DIR" SHAPE="$shape" RPATH="$path" python3 - <<'PY'
+import glob, json, os, struct, subprocess, sys, tempfile
 ss, metric = os.environ["SS_DIR"], os.environ["METRIC"]
 crops = sorted(glob.glob(os.path.join(ss, "screenshot_*__crop_center.png")))
 shape, rpath = os.environ["SHAPE"], os.environ["RPATH"]
@@ -114,15 +113,18 @@ with open(crops[0], "rb") as fh:
 roi = f"{w // 4},{h // 4},{w // 2},{h // 2}"
 # The crops go to the metric in a list file: a full sweep's paths are longer than
 # the command line native Windows accepts. The metric reads it in this encoding.
-crop_list = os.environ["CROP_LIST"]
+# Its folder is this row's own, because another sweep may share LOG_DIR.
 try:
-    with open(crop_list, "w", encoding=sys.getfilesystemencoding(),
-              errors=sys.getfilesystemencodeerrors()) as fh:
-        fh.writelines(f"{crop}\n" for crop in crops)
-    out = subprocess.run(
-        [sys.executable, metric, "--image-list", crop_list, "--roi", roi,
-         "--max-jitter", os.environ["GATE"]],
-        capture_output=True, text=True)
+    with tempfile.TemporaryDirectory(prefix="jitter-sweep-", dir=os.environ["LOG_DIR"]) as td:
+        crop_list = os.path.join(td, "crops.txt")
+        with open(crop_list, "w", encoding=sys.getfilesystemencoding(),
+                  errors=sys.getfilesystemencodeerrors()) as fh:
+            fh.writelines(f"{crop}\n" for crop in crops)
+        # One argument, so a LOG_DIR that starts with a dash is not read as an option.
+        out = subprocess.run(
+            [sys.executable, metric, f"--image-list={crop_list}", "--roi", roi,
+             "--max-jitter", os.environ["GATE"]],
+            capture_output=True, text=True)
 except OSError as err:
     print(f"  {shape:<13}{rpath:<7}METRIC ERROR (not started): {str(err)[:120]}")
     sys.exit(1)

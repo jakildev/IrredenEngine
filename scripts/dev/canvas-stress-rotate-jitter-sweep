@@ -98,12 +98,12 @@ echo "[2/3] sweep: camera yaw ${FROM}->${TO} rad across $STEPS shots (entities f
 LOG="$LOG_DIR/canvas-stress-jitter-sweep.log"
 "$FLEET_RUN" --build-dir "$BUILD_DIR" IRCanvasStress --sweep-yaw "$FROM" "$TO" "$STEPS" \
     --no-spin --auto-screenshot "$WARMUP" >"$LOG" 2>&1 \
-    || { echo "  RUN FAILED (see $LOG)"; tail -5 "$LOG"; exit 1; }
+    || { echo "  RUN FAILED (see $LOG)"; tail -n 5 -- "$LOG"; exit 1; }
 
 echo "[3/3] scoring central ${ROI_FRAC} ROI ..."
 SS_DIR="$SS_DIR" METRIC="$METRIC" MAX_JITTER="$MAX_JITTER" ROI_FRAC="$ROI_FRAC" \
-    FRAME_LIST="$LOG_DIR/canvas-stress-jitter-sweep.frames" python3 - <<'PY'
-import glob, json, os, struct, subprocess, sys
+    LOG_DIR="$LOG_DIR" python3 - <<'PY'
+import glob, json, os, struct, subprocess, sys, tempfile
 ss, metric = os.environ["SS_DIR"], os.environ["METRIC"]
 # Full frames in capture order = yaw order (screenshot_NNNNNN.png, no per-shot
 # crop — unlike shape_debug's centred --spin-shape crops). The metric ROI-scopes
@@ -121,15 +121,18 @@ rx, ry = (w - rw) // 2, (h - rh) // 2
 roi = f"{rx},{ry},{rw},{rh}"
 # The frames go to the metric in a list file: a fine sweep's paths are longer than
 # the command line native Windows accepts. The metric reads it in this encoding.
-frame_list = os.environ["FRAME_LIST"]
+# Its folder is this run's own, because another sweep may share LOG_DIR.
 try:
-    with open(frame_list, "w", encoding=sys.getfilesystemencoding(),
-              errors=sys.getfilesystemencodeerrors()) as fh:
-        fh.writelines(f"{frame}\n" for frame in frames)
-    out = subprocess.run(
-        [sys.executable, metric, "--image-list", frame_list, "--roi", roi,
-         "--max-jitter", os.environ["MAX_JITTER"]],
-        capture_output=True, text=True)
+    with tempfile.TemporaryDirectory(prefix="jitter-sweep-", dir=os.environ["LOG_DIR"]) as td:
+        frame_list = os.path.join(td, "frames.txt")
+        with open(frame_list, "w", encoding=sys.getfilesystemencoding(),
+                  errors=sys.getfilesystemencodeerrors()) as fh:
+            fh.writelines(f"{frame}\n" for frame in frames)
+        # One argument, so a LOG_DIR that starts with a dash is not read as an option.
+        out = subprocess.run(
+            [sys.executable, metric, f"--image-list={frame_list}", "--roi", roi,
+             "--max-jitter", os.environ["MAX_JITTER"]],
+            capture_output=True, text=True)
 except OSError as err:
     print(f"  METRIC ERROR (not started): {str(err)[:160]}")
     sys.exit(1)

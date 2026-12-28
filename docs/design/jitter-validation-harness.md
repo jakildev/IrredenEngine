@@ -240,7 +240,8 @@ that proves the discrimination on synthetic frames — smooth motion scores
 near-zero, a crawling pattern scores an order of magnitude higher — so the
 metric's core claim is guarded without a GL/Metal context. The sweep's gates have
 their own (`scripts/tests/test_shape_rotate_jitter_sweep.py`), which drives the
-real script on synthetic crops.
+real script on synthetic crops. That suite also tests how the canvas_stress sweep
+below hands its frames to the metric.
 
 ## canvas_stress (mixed DETACHED + GRID): `scripts/dev/canvas-stress-rotate-jitter-sweep`
 
