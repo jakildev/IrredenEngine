@@ -245,6 +245,7 @@ jobs:
       - name: Run fleet tool tests
         if: steps.suites.outputs.mode != 'none'
         env:
+          IR_SUITE_SLOTS: 0
           MODE: ${{ steps.suites.outputs.mode }}
           CHOSEN: ${{ runner.temp }}/suites.txt
         run: |

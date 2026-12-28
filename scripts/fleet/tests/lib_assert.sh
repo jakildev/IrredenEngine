@@ -23,6 +23,15 @@
 # guard). A suite that resolves a fleet-* wrapper before it gets here sources
 # lib_preflight.sh directly as well.
 
+if [[ -z "${IR_SUITE_HELD:-}" && "${IR_SUITE_SLOTS:-}" != 0 ]]; then
+    _suite_launcher="$(dirname "${BASH_SOURCE[0]}")/../suite_slots.sh"
+    if [[ -f "$_suite_launcher" ]]; then
+        source "$_suite_launcher"
+        fleet_suite_enter
+    fi
+    unset _suite_launcher
+fi
+
 PASS=0
 FAIL=0
 

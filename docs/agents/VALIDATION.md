@@ -3,6 +3,8 @@
 Index of repository validators. Acceptance criteria name one here or on an area
 page; PR evidence records each run. A criterion without one is not done.
 
+For fleet tests, [allow for the slot wait and retry on exit 75](FLEET-RUNTIME.md#long-running-jobs).
+
 | Validator | Proves | Run | CI |
 |---|---|---|---|
 | Build | the touched target compiles on this host's preset | `fleet-build --target <target>` (`ir-build` canonical; see BUILD.md) | perf-gate.yml builds the perf demos; editor-build.yml compiles and links the editors with gcc 13 when editor code changes, stacked pull requests included |

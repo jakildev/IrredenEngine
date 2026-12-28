@@ -78,6 +78,7 @@
 # "EVIDENCE: ", which are echoed under its PASS line so a measurement it must
 # show (a race count, the runner's tool versions) reaches the CI log.
 #
+# A suite slot wait expires with status 75 before any suite runs.
 # Exit status:
 #   0  every selected suite passed or was skipped (or --list / --help)
 #   1  at least one suite failed, timed out, or none matched --only
@@ -343,6 +344,11 @@ if [[ "$jobs" -gt 1 ]]; then
     [[ -z "$checkout_dirt" ]] || die_usage \
         "--jobs above one tests the commit, and this checkout has uncommitted changes"
 fi
+suite_pool=off
+if [[ -f "$TESTS_DIR/../suite_slots.sh" ]]; then
+    source "$TESTS_DIR/../suite_slots.sh"
+    fleet_suite_enter
+fi
 SELECTION_TOOL="$TESTS_DIR/../fleet_test_selection.py"
 UNDECLARED_STATUS=4
 
@@ -580,10 +586,30 @@ make_clone() {  # $1 = destination
 # Runs the suites whose indices follow clone $1, skipping any another worker
 # has claimed, until none is left or a suite has changed its checkout.
 run_worker() {
-    local clone="$1" i name state
+    local clone="$1" state
     shift
     cd "$clone$tests_rel" || return 1
     state=$(checkout_state "$clone") || return 1
+    if [[ "$suite_pool" != held || "$clone" == "$work/clone0" ]]; then
+        run_available "$clone" "$state" all "$@"
+        return
+    fi
+    # Each subshell owns a slot for one suite. Leave a poll interval
+    # before competing with other runs for the released slot.
+    while [[ $# -gt 0 && ! -e "$work/stopped" ]]; do
+        if [[ ! -e "$work/$1.claim" ]]; then
+            (
+                fleet_suite_wait "$work/$1.claim" || exit 1
+                run_available "$clone" "$state" one "$@"
+            ) && sleep 1
+        fi
+        shift
+    done
+}
+
+run_available() {
+    local clone="$1" state="$2" limit="$3" i name
+    shift 3
     for i in "$@"; do
         [[ ! -e "$work/stopped" ]] || return 0
         [[ ! -e "$work/$i.claim" ]] && take "$work/$i.claim" || continue
@@ -593,6 +619,7 @@ run_worker() {
         [[ "$suite_result" != mutated ]] || : > "$work/stopped"
         print_block < "$work/$i.block"
         printf '%s %s\n' "$suite_result" "$suite_id" > "$work/$i.result"
+        [[ "$limit" != one ]] || return 0
     done
 }
 

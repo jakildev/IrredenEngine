@@ -193,6 +193,8 @@ def run_suites(
         command.extend(["--only", suites[0]])
     else:
         raise MasterReadingError("partial reads run exactly one suite at a time")
+    # Serial merge checks share one deadline across the tier and all retries.
+    env = {**env, "IR_SUITE_SLOTS": "0"}
     full = runner(command, clone, deadline, env, clock)
     failures = _failures(full)
     passed = passed_suites(full)
