@@ -6,6 +6,9 @@
 
 namespace IRRender {
 
+/// Framebuffer translation of a canvas's gather quad, in pixels whose Y counts
+/// up on every backend. `IRMath`'s camera offsets sign Y for the screen, so both
+/// placements convert it.
 inline IRMath::vec2 gatherTranslation(
     const IRMath::CameraRasterPhase *zoomFrame,
     IRMath::vec2 cameraIso,
@@ -14,6 +17,7 @@ inline IRMath::vec2 gatherTranslation(
     int density
 ) {
     using namespace IRMath;
+    const vec2 framebufferFromScreenSign(1.0f, -IRPlatform::kIsoToScreenSign.y);
     if (zoomFrame != nullptr) {
         const vec2 translation(cameraRasterGatherTranslation(
             *zoomFrame,
@@ -21,12 +25,11 @@ inline IRMath::vec2 gatherTranslation(
             parityOffsetIso,
             density
         ));
-        return translation * vec2(1.0f, -IRPlatform::kIsoToScreenSign.y);
+        return translation * framebufferFromScreenSign;
     }
-    return vec2(
-        cameraSubPixelOffsets((cameraIso + parityOffsetIso) * float(density), canvasZoom, ivec2(1))
-            .framebufferGamePxOffset_
-    );
+    const CameraSubPixelOffsets snapped =
+        cameraSubPixelOffsets((cameraIso + parityOffsetIso) * float(density), canvasZoom, ivec2(1));
+    return vec2(snapped.framebufferGamePxOffset_) * framebufferFromScreenSign;
 }
 
 inline IRMath::vec2 gatherFragmentCenter(IRMath::ivec2 pixel, float targetHeight) {
