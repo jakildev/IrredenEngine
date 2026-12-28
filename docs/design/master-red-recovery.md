@@ -98,7 +98,9 @@ it.
   none is named it searches too, and posts its own section only when it finds the
   culprit. The other host then deletes the one it wrote.
 - The thread is read before a write, because a search takes minutes, and again
-  after it, because another host can write at the same time.
+  after it, because another host can write at the same time. A host deletes its
+  spare sections when a pass starts and after that second read, never between the
+  first read and the write.
 
 A second section can so stand until the next pass of the host that wrote it. An
 unresolved section says that a comment which names a culprit replaces it. It stays
@@ -216,7 +218,8 @@ suites. A new tip starts a new trial on both trees.
   pull request is opened: the tip, the merge ledger, competing fixes, the incident
   and the culprit section, which has to be the same text by the same writer. The
   hosted runs a hang rests on are read before all of that and once more after it, so
-  it all held at one moment. When something changed, nothing is opened on that pass.
+  it all held at one moment. These checks only read. When something changed, nothing
+  is opened on that pass.
   A branch that was pushed by then stays, and the next pass on the same tip uses it.
   GitHub has no conditional write, so a change after the last read is not seen.
   Review still matters because an intermittent failure can disappear between runs.

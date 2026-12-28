@@ -334,7 +334,8 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     number, workflow = int(row["issue"]["number"]), row["workflow"]
     comments, events = master_ci.read_incident(row["issue"])
     writer = master_ci.writer_id(paths.state)
-    existing = master_ci.standing_culprit_post(comments, writer)
+    existing = master_ci.standing_culprit_post(comments)
+    master_ci.delete_spare_sections(comments, writer)
     if existing and existing["culprit"] and existing["writer"] != writer:
         return False
     evidence = [event for event in events if event["conclusion"] == "red" and event["commit"]
@@ -496,15 +497,15 @@ def try_revert(paths, number, culprit, suites, post, scratch):
 
     def standing():
         """`(whether all that the proposal was judged by still holds, the reason to
-        post when only an open fix stops it)`. The section is read last: another
-        host can be its writer."""
+        post when only an open fix stops it)`. It only reads, and the section
+        last: another host can be its writer."""
         same = current_tip(root) == tip and lane_merge(paths, culprit)
         fix = pending_fix(number, pr)
         issue = master_ci._json(["api", f"repos/{REPO}/issues/{number}"])
         comments, events = master_ci.read_incident(issue)
         same = (same and issue["state"] == "open" and due(paths, issue, now_seconds())
                 and incident_suites(events) == suites
-                and master_ci.standing_culprit_post(comments, writer) == post)
+                and master_ci.standing_culprit_post(comments) == post)
         return bool(same and not fix), (fix if same else None)
 
     def confirm():
@@ -553,7 +554,7 @@ def propose(paths, row, now):
         return
     number = issue["number"]
     comments, events = master_ci.read_incident(issue)
-    post = master_ci.standing_culprit_post(comments, master_ci.writer_id(paths.state))
+    post = master_ci.standing_culprit_post(comments)
     suites = incident_suites(events)
     sha = post and post["culprit"]
     evidence = master_ci.culprit_readings(post)

@@ -699,17 +699,22 @@ def _culprit_posts(comments: list[dict]) -> list[dict]:
     return sorted(posts, key=lambda post: (post["culprit"] is None, post["id"]))
 
 
-def standing_culprit_post(comments: list[dict], writer: str) -> dict | None:
-    """The section that stands, or None. Deletes `writer`'s other sections.
+def standing_culprit_post(comments: list[dict]) -> dict | None:
+    """The section that stands, or None. It only reads: a call to GitHub here
+    would let the section change before the caller acts on it."""
+    return next(iter(_culprit_posts(comments)), None)
+
+
+def delete_spare_sections(comments: list[dict], writer: str) -> None:
+    """Delete the sections of `writer` that do not stand. `comments` is out of
+    date afterwards: read the thread again before a write that rests on it.
 
     A named section leaves only behind an older named one, so the oldest named
     one is never deleted, whatever the hosts read of each other."""
-    posts = _culprit_posts(comments)
-    for post in posts[1:]:
+    for post in _culprit_posts(comments)[1:]:
         if post["writer"] == writer:
             _run(["api", "--method", "DELETE",
                   f"repos/{ENGINE_REPO}/issues/comments/{post['id']}"])
-    return posts[0] if posts else None
 
 
 def put_culprit_section(
@@ -723,20 +728,27 @@ def put_culprit_section(
     since it was read. A host adds its own beside another's only to name a
     culprit where none is named; the other host then removes the one it wrote.
     The thread is read here, because a search can take minutes, and again after
-    the write, because another host can write at the same time."""
+    the write, because another host can write at the same time. Spare sections
+    are deleted last, so nothing comes between that first read and the write
+    but `confirm`."""
     body = f"{body.rstrip()}\n\n<!-- fleet-master-red writer={writer} -->\n"
-    standing = standing_culprit_post(_comments(number), writer)
-    if standing and standing["writer"] == writer:
-        if _plain(standing["body"]) == _plain(body):
-            return False
-        confirm()
-        _edit_post(standing, body, git_root)
-    elif standing and (standing["culprit"] or CULPRIT_MARKER_RE.match(body)[1] == "none"):
-        return False
+    comments = _comments(number)
+    standing = standing_culprit_post(comments)
+    own = standing is not None and standing["writer"] == writer
+    if own:
+        settled = _plain(standing["body"]) == _plain(body)
     else:
-        confirm()
+        settled = standing is not None and (
+            standing["culprit"] is not None or CULPRIT_MARKER_RE.match(body)[1] == "none")
+    if settled:
+        delete_spare_sections(comments, writer)
+        return False
+    confirm()
+    if own:
+        _edit_post(standing, body, git_root)
+    else:
         _comment(number, body, git_root)
-    standing_culprit_post(_comments(number), writer)
+    delete_spare_sections(_comments(number), writer)
     return True
 
 

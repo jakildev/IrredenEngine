@@ -425,6 +425,26 @@ class FirstBreak(ReplayCase):
         self.assertEqual(self.last_reads(self.run_tool), [("api --method", self.sha[6256])])
         self.assert_culprit(6256)
 
+    def test_a_spare_section_is_deleted_after_the_section_is_written(self):
+        """This host's spare section arrives while the suites run, behind another
+        host's search that names nobody."""
+        self.on_other_host()
+        self.script_suites()
+        read = self.read_suites
+        spare = re.sub("writer=[^ ]+", f"writer={master_ci.writer_id(master_red.Paths().state)}",
+                       self.section())
+
+        def arrives(*args):
+            if len(self.github.comments) == 1:
+                self.github.add_comment(spare)
+            return read(*args)
+
+        with patch.object(self, "read_suites", arrives):
+            self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment", "comment", "delete"])
+        self.on_other_host()
+        self.assert_culprit(6245)
+
     def test_the_lane_and_the_search_start_an_expired_hang_once(self):
         """The two tools hold different locks, and share the record of a suite."""
         loader = importlib.machinery.SourceFileLoader(
@@ -1521,6 +1541,31 @@ class Revert(ReplayCase):
         self.assertEqual(self.github.writes, ["create"])
         self.assertNotIn("timed out", self.github.pulls[0]["body"])
         self.assertEqual(self.git("branch", "--list", "fleet/*"), pushed)
+
+    def test_a_spare_section_is_not_deleted_between_the_push_and_the_request(self):
+        """This host signed a spare section during the push. The other host edits
+        the standing one as the spare is deleted."""
+        _run, label = self.hung_culprit()
+        row, github = self.github.comments[0], self.github
+        mine = row["body"]
+        row["body"] = re.sub("writer=[^ ]+", "writer=feedfacecafe", mine)
+
+        def answer(args, **kwargs):
+            done = github(args, **kwargs)
+            if args[:3] == ["api", "--method", "DELETE"]:
+                row["body"] = row["body"].replace(label, f"`{SUITES[0]}`")
+            return done
+
+        with self.during_the_push(lambda: github.add_comment(mine)), \
+                patch.object(self, "github", answer):
+            self.tick()
+        self.assertEqual(github.writes, ["create"])
+        self.assertIn(label, row["body"])
+        self.assertIn(label, github.pulls[0]["body"])
+        self.tick(62)
+        self.assertEqual(github.writes[:2], ["create", "delete"])
+        self.assertEqual(master_ci._culprit_posts(github.comments),
+                         master_ci._culprit_posts([row]))
 
     def test_nothing_the_trial_was_judged_by_may_change_during_the_push(self):
         fix = {"number": 33, "title": "fix", "state": "open", "branch": "fix",
