@@ -12,7 +12,7 @@
     {
       "name": "IRLuaWidgetsDemo",
       "display": "Lua widgets demo",
-      "description": "Launches the Lua-driven widgets demonstration.",
+      "description": "Create widgets, bind them to actions and poll them entirely from Lua. Hold Alt to see key badges, drag the paired slider and watch its number field follow, or hover over each control to learn what it does.",
       "presets": [
         {
           "name": "Interactive",
@@ -25,6 +25,10 @@
             "5"
           ]
         }
+      ],
+      "source": [
+        {"path": "creations/demos/lua_widgets/main.lua", "note": "the widgets, actions and callbacks in this window"},
+        {"path": "engine/script/include/irreden/script/lua_widget_bindings.hpp", "note": "the IRGui table"}
       ]
     }
   ],
