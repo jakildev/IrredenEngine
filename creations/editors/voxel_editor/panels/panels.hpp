@@ -19,19 +19,15 @@
 
 namespace IRVoxelEditor {
 
-inline constexpr IRMath::ivec2 kHelpPanelPos{484, 112};
-inline constexpr int kHelpPanelWidth = 506;
-inline constexpr int kHelpTextInsetX = 8;
-inline constexpr int kHelpTextSizePx = 16;
 inline constexpr std::array kWorkspaceGuides{
     IRPlatform::kIsMacOS ? "Swipe: orbit / pinch: zoom. Option+drag: pivot; +Shift: roll. "
-                           "Space+drag: pan. Cmd+0: reset. Backtick: keys."
-                         : "Right drag to orbit. Scroll to zoom. Space + drag to pan.\n"
-                           "Home resets the view. Hold Alt for shortcuts. F1 opens help.",
-    "Select a part to set its parent or LOD range.\nPreview array copies before applying them.",
-    "Choose a shape or recipe and adjust its settings.\nApply it to the selected part.",
-    "Scrub frames or pose joints.\nUse Preview to play motion without editing.",
-    "All tools are visible.\nChoose a workspace above to focus on one task."
+                           "Space+drag: pan. Cmd+0: reset."
+                         : "Right drag to orbit. Scroll to zoom. Space + drag to pan. "
+                           "Home resets the view. Hold Alt for shortcuts.",
+    "Select a part to set its parent or LOD range. Preview array copies before applying them.",
+    "Choose a shape or recipe and adjust its settings. Apply it to the selected part.",
+    "Scrub frames or pose joints. Use Preview to play motion without editing.",
+    "All tools are visible. Choose a workspace above to focus on one task."
 };
 inline constexpr const char *kShortcutBadgeHelp =
     IRPlatform::kIsMacOS ? "Release Option to use a key. Unlabeled controls have no shortcut yet."
@@ -46,9 +42,6 @@ inline constexpr int kToolbarGap = 4;
 inline constexpr const char *kResetViewLabel = "Reset view";
 inline constexpr const char *kResetLayoutLabel = "Reset layout";
 
-IRPrefab::Text::TextSpec helpTextSpec();
-int helpTextLines(const EditorState &editor, const IRPrefab::Text::TextSpec &text);
-IRMath::ivec2 helpPanelSize(int titleBar, int lines, const IRPrefab::Text::TextSpec &text);
 void fitToolbar(EditorState &editor, const IRPrefab::WidgetText::ThemeText &themeText);
 
 IRPrefab::Prefab::PrefabShapeDescription selectedShapeDescription(const EditorState &editor);
