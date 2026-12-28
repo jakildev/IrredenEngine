@@ -190,35 +190,55 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 | `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
 | `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done`, with `--hold <id>` when two wait |
 
-- **Each hold has a label name of its own.** GitHub removes a label by name, so
-  under one shared name a session that lifts one hold could take off a newer
-  one it never read. A release can take off only the hold it read.
-- **A label that was taken off and put back is flagged**, so it does not lift
-  on a condition that was met long ago.
-- **Only the fleet's own comments count** as records, receipts or evidence:
-  anyone can comment on a public PR.
-- **What cannot be read stays held.** R17 flags a label with no record, such as
-  the bare `fleet:merge-hold` a person can pick in the web page, and a condition
-  that can no longer be met; it lifts neither.
-- **A reading is good for one head, and its label says which.** A push can land
-  between any check and any write, so this release never leaves the PR without a
-  label. It first adds `fleet:merge-hold-<id>.<first 12 of the head>.<random>`,
-  then removes the labels of that hold it had read. Such a label refuses every
-  head but the one it names, so a new head is held again by itself until it has
-  a reading of its own. The label stays on the merged PR.
-- **A label's name never lets a head pass.** For the head it names, the lane also
-  reads the record, the receipt for exactly that head, its evidence and the
-  label's one application, at the assessment and before each merge request. What
-  is missing, invalid or unreadable there keeps the PR held. The digest uses the
-  same rule (`passes` in `fleet_merge_hold.py`); the scout reads the name alone,
-  and only to wake the merger.
-- **An owner step has no automatic release.** Every fleet session posts under
-  the owner's login, so no comment can stand for the owner's word.
+Five rules:
+
+1. **A hold is its label and the record that label names.**
+   `fleet:merge-hold-<id>` means what record `<id>` says, however often and
+   whenever it went on. Nothing is read from the PR's event list, or from the
+   time or order of label writes: GitHub gives a label on a PR no application to
+   bind to, and that list can lag behind the labels.
+2. **Letting a head pass takes proof that is on the PR.** Only the head-bound
+   label of a reading can admit a head, only the head it names, and only while
+   the record, a receipt for exactly that head and the evidence it names are
+   there, each from a fleet account: anyone can comment on a public PR. They are
+   read at the assessment and before each merge request. What is missing or
+   unreadable holds. The digest uses the same rule (`passes` in
+   `fleet_merge_hold.py`); the scout reads the name alone, and only to wake the
+   merger.
+3. **Lifting takes proof read at the write:** the PR merged, the issue closed, or
+   a receipt for the current head. An owner step is lifted by the owner's command
+   and by nothing else, because every fleet session posts under the owner's login
+   and no comment can stand for the owner's word. A label that was put back is
+   judged by this rule again.
+4. **A label alone is enough to hold.** Every `fleet:merge-hold` label refuses
+   every head unless rule 2 admits it. One with no valid record, such as the bare
+   name a person can pick in the web page, names no condition: it blocks, R17
+   flags it, and only a withdrawal takes it off. R17 also flags a condition that
+   can no longer be met.
+5. **A release writes to the labels of its own PR and to nothing else.** It takes
+   off only the hold it read, because GitHub removes a label by name and each hold
+   has its own. The name stays in the repository's label list: deleting it there
+   would take it off every item that carries it.
+
+Three limits, from how labels work on GitHub:
+
+- A hold label that is taken off by hand is off. Sessions use the tool.
+- GitHub's merge request pins the head and no label, so a hold that lands after
+  the lane's last label read is too late. That read comes right before each merge
+  request, with trials on or off. Set the hold before the approval.
+- Every rule is judged on what GitHub answers at the read. A comment list that is
+  behind keeps a hold on. A label list that is behind can miss a hold set a moment
+  ago. A deleted receipt or evidence comment counts until the list shows it gone.
+
+Around them:
+
+- **The label of a released reading says which head it was taken on.** A push can
+  land between any check and any write, so this release never leaves the PR
+  without a label. It first adds
+  `fleet:merge-hold-<id>.<first 12 of the head>.<random>`, then removes the labels
+  of that hold it had read. A new head is held again by itself until it has a
+  reading of its own. The label stays on the merged PR.
 - **A lifted hold restores nothing.** The lane reads every other gate again.
-- **The lane reads the labels once more right before each merge request**, with
-  trials on or off. GitHub's merge request pins the head and no label, so a
-  hold that lands between that read and the request is too late; set it before
-  the approval.
 - **An owner step that names `human:baseline-raise` keeps the approval.** Until
   the owner applies that label, R12 does not send the PR back for a red
   `baseline-edits`. Any other failure of its own still does.

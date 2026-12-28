@@ -6,6 +6,7 @@ cases call it in process; one runs the installed command over a PATH `gh`.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -57,6 +58,12 @@ class HoldCase(unittest.TestCase):
         self.edit(lambda state: None, gh.new_state(**{
             PR: gh.item(labels=["fleet:approved"], head=OLD),
             f"{REPO}#20": gh.item(), f"{REPO}#30": gh.item(pull=False)}))
+        self.addCleanup(self.assert_every_call_was_modeled)
+
+    def assert_every_call_was_modeled(self):
+        """A call whose failure the tool ignores would pass unseen otherwise."""
+        log = Path(os.environ["HOLD_GH_LOG"]).read_text(encoding="utf-8")
+        self.assertNotIn("UNMODELED", log)
 
     def edit(self, change, state=None):
         state = state or gh.load()
@@ -81,10 +88,8 @@ class HoldCase(unittest.TestCase):
                     or hold.block_reason(REPO, 10, row["labels"], head))
 
     @staticmethod
-    def delete_calls(label):
-        name = label.replace(":", "%3A")
-        return [f"api -X DELETE repos/{REPO}/issues/10/labels/{name}",
-                f"api -X DELETE repos/{REPO}/labels/{name}"]
+    def delete_call(label):
+        return f"api -X DELETE repos/{REPO}/issues/10/labels/{label.replace(':', '%3A')}"
 
     def forge(self, body, login="stranger"):
         """A comment as it would arrive from `login`; its hold label's name."""
@@ -247,7 +252,7 @@ class Release(HoldCase):
                 if kind == "reading":
                     self.assertEqual(made.pop(0), f"api -X POST repos/{REPO}/issues/10/labels "
                                      f"-f labels[]={left.pop()}")
-                self.assertEqual(made, [*self.delete_calls(label), COMMENT])
+                self.assertEqual(made, [self.delete_call(label), COMMENT])
                 self.assertEqual((left, self.refused()), ([], None))
 
     def test_an_owner_step_is_released_only_as_done(self):
@@ -260,25 +265,25 @@ class Release(HoldCase):
         self.set_hold("merge")
         self.run_refused("release", "10", "--owner-done", says="does not wait for an owner step")
 
-    def test_a_reapplied_label_does_not_inherit_its_met_condition(self):
-        self.set_hold("merge")
-        label, = self.held()
-        self.edit(lambda state: (gh.label_off(state, PR, label), gh.label_on(state, PR, label)))
-        self.meet("merge")
-        self.run_refused("release", "10", says="taken off and put back")
-        self.assertEqual(self.held(), [label])
-
-    def test_a_label_another_pull_request_carries_stays_in_the_label_list(self):
-        self.set_hold("merge")
-        self.meet("merge")
-        label, = self.held()
+    def test_a_release_leaves_the_labels_of_every_other_item(self):
+        """The second pull request carries the released label by hand."""
         other = f"{REPO}#11"
-        self.edit(lambda state: (state["items"].update({other: gh.item()}),
-                                 gh.label_on(state, other, label)))
-        before = len(gh.writes())
-        self.run_ok("release", "10")
-        self.assertEqual(gh.writes()[before:], [self.delete_calls(label)[0], COMMENT])
-        self.assertEqual(self.row(other)["labels"], [label])
+        for kind in ("merge", "close", "reading"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.set_hold(kind)
+                self.meet(kind)
+                label, = self.held()
+                self.edit(lambda state, label=label: state["items"].update(
+                    {other: gh.item(labels=["fleet:approved", label])}))
+                before = len(gh.writes())
+                self.run_ok("release", "10")
+                self.assertEqual(gh.writes()[before:][-2:], [self.delete_call(label), COMMENT])
+                self.assertFalse([w for w in gh.writes() if f" repos/{REPO}/labels" in w])
+                carried = self.row(other)["labels"]
+                self.assertEqual(carried, ["fleet:approved", label])
+                self.assertEqual(fleet_merge_class.label_block_reason(carried, head=OLD),
+                                 f"blocked by label {label}")
 
     def test_two_holds_are_released_apart(self):
         self.set_hold("merge")
@@ -335,6 +340,100 @@ class Release(HoldCase):
         self.assertTrue(self.held())
 
 
+class PutBack(HoldCase):
+    """A label that was taken off and put back by hand means what its record
+    says, as one that stayed on does."""
+
+    def put_back(self, label):
+        self.edit(lambda state: gh.put_back(state, PR, label))
+
+    def test_it_waits_and_lifts_as_one_that_stayed_on(self):
+        for kind in ("merge", "close", "reading"):
+            seen = []
+            for again in (False, True):
+                with self.subTest(kind=kind, again=again):
+                    self.setUp()
+                    self.set_hold(kind)
+                    label, = self.held()
+                    if again:
+                        self.put_back(label)
+                    self.assertIn(f"blocked by label {label}", self.refused())
+                    waits = self.run_refused("release", "10", says="stays held")
+                    self.meet(kind)
+                    (_, *found), = hold.assess(REPO, 10)
+                    before = len(gh.writes())
+                    self.assertIn("lifted", hold.lift(REPO, 10, label))
+                    self.assertIsNone(self.refused())
+                    made = re.sub(r"\.[0-9a-f]{6}\b", ".N", "\n".join(gh.writes()[before:]))
+                    seen.append((waits, found, made))
+            self.assertEqual(seen[0], seen[1])
+            self.assertEqual(seen[1][1][0], hold.MET)
+
+    def test_after_its_release_it_asks_for_the_same_condition_again(self):
+        for kind in ("merge", "close"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.set_hold(kind)
+                label, = self.held()
+                self.meet(kind)
+                self.run_ok("release", "10")
+                self.put_on(label)
+                self.assertIn(f"blocked by label {label}", self.refused())
+                self.run_ok("release", "10")
+                self.assertEqual(self.held(), [])
+        self.edit(lambda state: state["items"][f"{REPO}#30"].update(state="open"))
+        self.put_on(label)
+        (_, state, why), = hold.assess(REPO, 10)
+        self.assertEqual((state, why), (hold.WAITING, "#30 is open"))
+        self.run_refused("release", "10", says="stays held")
+        self.meet("close")
+        self.run_ok("release", "10")
+        self.assertEqual(self.held(), [])
+
+    def test_an_owner_step_waits_for_the_owner_again(self):
+        self.set_hold("owner")
+        label, = self.held()
+        self.run_ok("release", "10", "--owner-done")
+        self.put_on(label)
+        (_, state, _), = hold.assess(REPO, 10)
+        self.assertEqual(state, hold.WAITING)
+        self.run_refused("release", "10", says="only the owner releases it")
+        with self.assertRaises(hold.Refused):
+            hold.lift(REPO, 10, label)
+        self.run_ok("release", "10", "--owner-done")
+        self.assertEqual(self.held(), [])
+
+    def test_a_head_bound_label_lets_its_head_pass_with_the_proof_there(self):
+        self.set_hold("reading")
+        self.meet("reading")
+        self.run_ok("release", "10")
+        bound, = self.held()
+        self.put_back(bound)
+        self.assertIsNone(self.refused())
+        self.assertIn(f"blocked by label {bound}", self.refused(NEW))
+        comments = self.row()["comments"]
+        for missing, says in ((1, "names evidence"), (2, "no reading is posted")):
+            with self.subTest(says=says):
+                self.edit(lambda state, missing=missing: state["items"][PR].update(
+                    comments=comments[:missing] + comments[missing + 1:]))
+                self.assertIn(says, self.refused())
+        self.edit(lambda state: state["items"][PR].update(comments=comments, head=NEW))
+        self.assertIn(f"blocked by label {bound}", self.refused())
+        self.run_refused("release", "10", says="older head")
+
+    def test_an_unbound_label_beside_the_bound_one_is_released_for_that_head(self):
+        self.set_hold("reading")
+        unbound, = self.held()
+        self.meet("reading")
+        self.run_ok("release", "10")
+        self.put_on(unbound)
+        self.assertIn(f"blocked by label {unbound}", self.refused())
+        self.run_ok("release", "10")
+        self.assertEqual(len(self.held()), 1)
+        self.assertIsNone(self.refused())
+        self.assertIn("blocked by label", self.refused(NEW))
+
+
 class Interleaved(HoldCase):
     """Two sessions on one pull request. The second one runs whole before one
     GitHub call of the first, for every call the first makes."""
@@ -345,7 +444,7 @@ class Interleaved(HoldCase):
     def orders(self, first, *second, stale=False, broken=False):
         """`(first's status, second's, held kinds)` for each call of `first`.
         `second` is a list of commands, and its status is the last one's.
-        `stale` freezes the event and comment lists where `second` starts;
+        `stale` freezes the comment list where `second` starts;
         `broken` fails every call `first` makes after `second` ran."""
         at, outcomes = 0, []
         while True:
@@ -370,7 +469,7 @@ class Interleaved(HoldCase):
             with mock.patch.object(fleet_github, "run", run):
                 status = gh.tool(hold, *first)[0]
             if not other:
-                self.assertGreater(at, 2)
+                self.assertGreater(at, 1)
                 return outcomes
             rows = {f"{hold.LABEL}-{row['id']}": hold.parse_record(row)
                     for row in self.row()["comments"]}
@@ -499,7 +598,7 @@ class Reading(HoldCase):
                 except (hold.Refused, hold.Unreadable):
                     pass
             if len(calls) <= at:
-                self.assertGreater(at, 6)
+                self.assertGreater(at, 5)
                 return
             yield calls[at]
             at += 1
@@ -653,25 +752,16 @@ class Reading(HoldCase):
             row for row in state["items"][PR]["comments"] if str(row["id"]) != self.evidence]))
         self.assert_held_by(self.held()[0], "names evidence")
 
-    def test_a_bound_label_put_back_does_not_inherit_its_release(self):
-        self.post_reading(OLD)
-        self.run_ok("release", "10")
-        bound, = self.held()
-        self.edit(lambda state: (gh.label_off(state, PR, bound), gh.label_on(state, PR, bound)))
-        self.assert_held_by(bound, "taken off and put back")
-
     def test_a_bound_label_waits_for_records_that_are_not_readable_yet(self):
-        self.post_reading(OLD)
+        bound = self.bind_by_hand()
         self.edit(lambda state: gh.lag(state, PR))
-        self.run_ok("release", "10")
-        self.assert_held_by(self.held()[0], "does not show yet when")
+        self.post_reading(OLD)
+        self.assert_held_by(bound, "no reading is posted")
         self.edit(lambda state: state["items"][PR].pop("stale"))
         self.assertIsNone(self.refused())
-        for kind in ("comments", "events"):
-            with self.subTest(unreadable=kind):
-                self.edit(lambda state, kind=kind: state.update(fail=[f"issues/10/{kind}"]))
-                with self.assertRaises(hold.Unreadable):
-                    self.refused()
+        self.edit(lambda state: state.update(fail=["issues/10/comments"]))
+        with self.assertRaises(hold.Unreadable):
+            self.refused()
 
     def test_a_push_after_the_reading_makes_it_stale(self):
         self.run_ok("reading", "10", "--evidence",

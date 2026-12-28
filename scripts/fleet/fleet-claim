@@ -5926,7 +5926,7 @@ if incidents and checks_red.master_watch_fresh(state_dir, now=now):
 # ---- R17: a merge hold whose condition is met, or can never be ----
 # The record, its trust rule and the live reads are fleet_merge_hold.py's. A
 # hold that still waits is expected state and draws no finding. A hold nothing
-# can lift (no record, records that disagree, a condition that cannot be met)
+# can lift (no valid record, or a condition that cannot be met)
 # is flag-only and accrues to the drift tracker.
 import fleet_merge_hold as merge_hold
 for repo in repos:

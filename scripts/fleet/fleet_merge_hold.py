@@ -16,16 +16,20 @@ condition:
 
 Every hold has a label name of its own because GitHub removes a label by name
 and by nothing else. A release can therefore take off only the hold it read: a
-hold set meanwhile has another name and stays on. So a label is enough to hold
-a pull request, and no history is needed for that.
+hold set meanwhile has another name and stays on. A release writes to the labels
+of its own pull request and to nothing else.
+
+A hold is its label and the record that label names, however often and whenever
+the label went on. A label that was taken off and put back asks for the same
+condition again. GitHub says when a label went on only in a list that is read
+apart from the labels and can lag behind them, so no rule here depends on it.
 
 The record is posted before the label. A `set` that stops between the two holds
 nothing and says so, and a numbered label that is on always has its record.
 Records and receipts count only from the fleet's own accounts
 (`fleet_trust.from_fleet`), because anyone can comment on a public pull request.
 A label with no record (the bare `fleet:merge-hold` a person can pick in the web
-page, or a number that is no record here) and a label that was taken off and put
-back are reported and stay.
+page, or a number that is no record here) is reported and stays.
 
 A reading is good for one head, and a push can land between any check and any
 write. So its release never leaves the pull request without a label: it first
@@ -38,9 +42,9 @@ latest is always on, whatever the order of two releases.
 
 A label is never enough to let a head pass, because anyone who can label can
 write that name. `passes` is the one rule for that: the receipt for exactly this
-head and its evidence are on the pull request, and the label went on once. The
-lane asks `block_reason` before each merge request, and the digest and this tool
-use the same rule. The label's own text only spares the scout a read.
+head and its evidence are on the pull request. The lane asks `block_reason`
+before each merge request, and the digest and this tool use the same rule. The
+label's own text only spares the scout a read.
 
 `fleet-claim reconcile` R17 lifts a hold whose condition GitHub shows as met. It
 never lifts an owner step: every fleet session shares the owner's login, so no
@@ -76,13 +80,13 @@ PROG = "fleet-merge-hold"
 VERSION = 1
 MERGE, CLOSE, READING, OWNER = "merge", "close", "reading", "owner"
 ITEM_KINDS = (MERGE, CLOSE)
-ACTIVE, BARE, REAPPLIED = "active", "bare", "reapplied"
+ACTIVE, BARE = "active", "bare"
 # PASSED: a reading's labels already name the current head, so nothing waits.
 MET, WAITING, BROKEN, PASSED = "met", "waiting", "broken", "passed"
 # The finding type reconcile hands to `apply`.
 LIFT = "lift_merge_hold"
 GH_TIMEOUT = 60
-# A pull request's whole history: the hold on a long-lived one can be far back.
+# All of a pull request's comments: the record on a long-lived one can be far back.
 MAX_PAGES = 30
 # A read can lag the write before it.
 POLLS = 5
@@ -103,13 +107,12 @@ class Refused(Exception):
 
 @dataclass(frozen=True)
 class Hold:
-    state: str           # ACTIVE | BARE | REAPPLIED
+    state: str           # ACTIVE | BARE
     labels: tuple        # every label on the pull request that names its record
     record: dict | None = None
     comment: int | None = None
     since: str = ""      # when its record was posted
     head: str = ""       # the head `assess` judged it on
-    listed: bool = True  # whether the history shows each head-bound label going on
 
     @property
     def label(self):
@@ -186,10 +189,8 @@ def fetch_holds(repo, number, labels):
     names = sorted(filter(is_hold, labels))
     if not names:
         return [], []
-    comments, events = comments_of(repo, number), events_of(repo, number)
+    comments = comments_of(repo, number)
     rows = {row.get("id"): row for row in comments}
-    applied = [(event.get("label") or {}).get("name") for event in events
-               if event.get("event") == "labeled"]
     holds, by_record = [], {}
     for name in names:
         row = rows.get(record_id(name)) or {}
@@ -199,10 +200,8 @@ def fetch_holds(repo, number, labels):
             holds.append(Hold(BARE, (name,)))
         else:
             by_record.setdefault(row["id"], (row, record, []))[2].append(name)
-    for number, (row, record, own) in by_record.items():
-        state = REAPPLIED if any(applied.count(name) > 1 for name in own) else ACTIVE
-        holds.append(Hold(state, tuple(own), record, number, row.get("created_at") or "",
-                          listed=all(name in applied for name in own if "." in name)))
+    for comment, (row, record, own) in by_record.items():
+        holds.append(Hold(ACTIVE, tuple(own), record, comment, row.get("created_at") or ""))
     return holds, comments
 
 
@@ -285,7 +284,7 @@ def condition(hold, head, comments):
 
 def passes(hold, head, comments):
     """Whether `hold` is a released reading that lets `head` merge."""
-    return (hold.state == ACTIVE and hold.names(head) and hold.listed
+    return (hold.state == ACTIVE and hold.names(head)
             and reading_state(hold, head, comments)[0] == MET)
 
 
@@ -302,23 +301,14 @@ def comments_of(repo, number):
     return gh_api_list(f"repos/{repo}/issues/{number}/comments", max_pages=MAX_PAGES)
 
 
-def events_of(repo, number):
-    return gh_api_list(f"repos/{repo}/issues/{number}/events", max_pages=MAX_PAGES)
-
-
 def judge(hold, head, comments):
     """`(state, why)` for any hold, read live."""
     if hold.state == BARE:
         return BROKEN, (f"{hold.label} has no record of what it waits for; take it off and "
                         f"use `{PROG} set`")
-    if hold.state == REAPPLIED:
-        return BROKEN, f"{hold.label} was taken off and put back"
     if passes(hold, head, comments):
         return PASSED, "its reading is posted, and the current head may merge"
-    state, why = condition(hold, head, comments)
-    if state == MET and hold.names(head):
-        return WAITING, f"GitHub does not show yet when {hold.label} went on"
-    return state, why
+    return condition(hold, head, comments)
 
 
 def assess(repo, number):
@@ -346,18 +336,12 @@ def _write(args, action):
 
 
 def _remove_label(repo, number, label):
-    """Take one label off; whether it was on. A numbered label that nothing
-    else carries leaves the repository's label list too."""
-    name = quote(label, safe="")
-    was_on = _write(["api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/{name}"],
-                    f"removing {label}")
-    if label != LABEL:
-        try:
-            if gh_api(f"repos/{repo}/issues?state=all&labels={name}&per_page=1") == []:
-                _write(["api", "-X", "DELETE", f"repos/{repo}/labels/{name}"], "tidying")
-        except (Refused, Unreadable):
-            pass
-    return was_on
+    """Take one label off this pull request; whether it was on. The label stays
+    in the repository's label list: deleting it there takes it off every item
+    that carries it."""
+    return _write(["api", "-X", "DELETE",
+                   f"repos/{repo}/issues/{number}/labels/{quote(label, safe='')}"],
+                  f"removing {label}")
 
 
 def _add_label(repo, number, label):

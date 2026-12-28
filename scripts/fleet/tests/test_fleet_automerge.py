@@ -553,11 +553,9 @@ def main():
             return
         if parts[3] == "issues" and parts[5] == "events":
             print(json.dumps(rec.get("events", []))); return
-        if parts[3] == "issues" and argv[2:] == [] and parts[5] in (
-                "events?per_page=100", "comments?per_page=100"):
-            kind = parts[5].partition("?")[0]
-            if state.get("fail_read") == "hold_" + kind: die("gh: Bad Gateway (HTTP 502)", 1)
-            print(json.dumps(rec.get("hold_" + kind, []))); return
+        if parts[3] == "issues" and argv[2:] == [] and parts[5] == "comments?per_page=100":
+            if state.get("fail_read") == "hold_comments": die("gh: Bad Gateway (HTTP 502)", 1)
+            print(json.dumps(rec.get("hold_comments", []))); return
         if parts[3] == "issues" and parts[5] == "comments":
             if jq != ".[] | {body, user, performed_via_github_app} | tojson":
                 die("unmodeled jq " + str(jq))
@@ -3439,14 +3437,14 @@ class MergeHold(AutomergeCase):
             row = gh.load()["items"][key]
             wrote = len(gh.writes()) - before
         self.set_label(*(name for name in row["labels"] if fleet_merge_hold.is_hold(name)),
-                       hold_events=row["events"], hold_comments=row["comments"])
+                       hold_comments=row["comments"])
         return status, err, wrote
 
-    def set_label(self, *held, **lists):
-        """Make `held` the hold labels the lane reads, and `lists` the event and
-        comment lists behind them."""
+    def set_label(self, *held, **comments):
+        """Make `held` the hold labels the lane reads, and `hold_comments` the
+        comment list behind them."""
         state = self.state()
-        state["pulls"]["10"].update(lists)
+        state["pulls"]["10"].update(comments)
         labels = state["pulls"]["10"]["labels"]
         labels[:] = [name for name in labels if not name.startswith(self.LABEL)] + [*held]
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
@@ -3463,7 +3461,7 @@ class MergeHold(AutomergeCase):
             if kind == "reading":
                 gh.comment(state, f"{SLUG}#10", "Frame time: 4 ms.")
         if kind == "reading":
-            status, err, _ = self.hold_tool("reading", "10", "--evidence", "103",
+            status, err, _ = self.hold_tool("reading", "10", "--evidence", "102",
                                             "--head", HEAD_A, change=meet)
             self.assertEqual(status, 0, err)
             meet = None
@@ -3485,6 +3483,36 @@ class MergeHold(AutomergeCase):
                 self.assertEqual(self.lane_pass()[0], 1)
                 self.assertEqual(self.lane_pass()[0], 1)
 
+    def test_a_merge_hold_put_back_by_hand_is_judged_by_its_record_again(self):
+        key = f"{SLUG}#10"
+        for kind, condition in self.CONDITIONS.items():
+            with self.subTest(kind=kind):
+                self.tearDown()
+                self.setUp()
+                self.assertEqual(self.hold_tool("set", "10", "--reason", "it goes second",
+                                                *condition)[0], 0)
+                first, = self.hold_labels()
+                self.release(kind)
+                if kind == "reading":
+                    bound, = self.hold_labels()
+                    self.hold_tool("show", "10",
+                                   change=lambda gh, state, bound=bound: gh.put_back(
+                                       state, key, bound))
+                    self.assertEqual(self.hold_labels(), [bound])
+                else:
+                    self.hold_tool("show", "10",
+                                   change=lambda gh, state, first=first: gh.label_on(
+                                       state, key, first))
+                    self.assert_refused(f"blocked by label {first}")
+                    done = ("--owner-done",) if kind == "owner" else ()
+                    self.assertEqual(self.hold_tool("release", "10", *done)[0], 0)
+                    self.assertEqual(self.hold_labels(), [])
+                self.assertEqual(self.lane_pass()[0], 1)
+
+    def hold_labels(self):
+        return [name for name in self.state()["pulls"]["10"]["labels"]
+                if name.startswith(self.LABEL)]
+
     def test_a_merge_hold_without_one_condition_is_refused_with_no_writes(self):
         why = ("--reason", "it goes second")
         for args in (why, (*why, "--owner-step", " "), ("--owner-step", "apply the label"),
@@ -3496,8 +3524,8 @@ class MergeHold(AutomergeCase):
         self.assertEqual(self.lane_pass()[0], 1)
 
     def test_a_merge_hold_set_during_a_release_blocks_though_no_read_shows_its_record(self):
-        """The second session's record is on GitHub, and every event and comment
-        list still answers from before it."""
+        """The second session's record is on GitHub, and the comment list still
+        answers from before it."""
         status, err, _ = self.hold_tool("set", "10", "--reason", "it goes second",
                                         *self.CONDITIONS["merge"])
         self.assertEqual(status, 0, err)
@@ -3511,8 +3539,7 @@ class MergeHold(AutomergeCase):
             gh.label_on(state, key, f"{self.LABEL}-{number}")
         status, err, _ = self.hold_tool("release", "10", change=second)
         self.assertEqual(status, 0, err)
-        held = [name for name in self.state()["pulls"]["10"]["labels"]
-                if name.startswith(self.LABEL)]
+        held = self.hold_labels()
         self.assertEqual(len(held), 1)
         self.assert_refused(f"blocked by label {held[0]}")
         self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
@@ -3537,14 +3564,12 @@ class MergeHold(AutomergeCase):
         with mock.patch.object(gh, "run", push_then_run):
             self.release("reading")
         self.assertEqual(len(pushed), 1)
-        held = [name for name in self.state()["pulls"]["10"]["labels"]
-                if name.startswith(self.LABEL)]
-        pull = self.state()["pulls"]["10"]
+        held, comments = self.hold_labels(), self.state()["pulls"]["10"]["hold_comments"]
         self.set_state({"10": eligible_pr(10, HEAD_B, labels=["fleet:approved", *held])})
-        self.set_label(*held, **{key: pull[key] for key in ("hold_events", "hold_comments")})
+        self.set_label(*held, hold_comments=comments)
         self.assert_refused(f"blocked by label {self.LABEL}")
         self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
-        status, err, _ = self.hold_tool("reading", "10", "--evidence", "103", "--head", HEAD_B)
+        status, err, _ = self.hold_tool("reading", "10", "--evidence", "102", "--head", HEAD_B)
         self.assertEqual(status, 0, err)
         self.assert_refused(f"blocked by label {self.LABEL}")
         status, err, _ = self.hold_tool("release", "10")
@@ -3580,54 +3605,48 @@ class MergeHold(AutomergeCase):
 
     def bound_labels(self):
         """What a hold label bound to HEAD_A can have behind it that is no
-        proof: `(case, label, hold_events, hold_comments, says)`."""
+        proof: `(label, hold_comments), ((case, hold_comments, says), ...)`."""
         import lib_merge_hold_gh as gh
         self.assertEqual(self.hold_tool("set", "10", "--reason", "it goes second",
                                         *self.CONDITIONS["reading"])[0], 0)
         self.release("reading")
-        pull = self.state()["pulls"]["10"]
-        label, = (name for name in pull["labels"] if name.startswith(self.LABEL))
-        events, comments = pull["hold_events"], pull["hold_comments"]
+        label, = self.hold_labels()
+        comments = self.state()["pulls"]["10"]["hold_comments"]
         owner = [{**comments[0], "body": comments[0]["body"].replace(
             '"kind": "reading"', '"kind": "owner"')}, *comments[1:]]
         self.assertNotEqual(owner, comments)
-        again = [row for row in events if row["label"]["name"] == label] * 2
-        return (label, events, comments), (
-            ("nothing", [], [], "has no record"),
-            ("no receipt", events, comments[:1], "no reading is posted"),
-            ("no evidence", events, [comments[0], *comments[2:]], "names evidence"),
-            *((f"receipt {field} {value!r}", events, self.with_receipt(comments, field, value),
+        return (label, comments), (
+            ("nothing", [], "has no record"),
+            ("no receipt", comments[:1], "no reading is posted"),
+            ("no evidence", [comments[0], *comments[2:]], "names evidence"),
+            *((f"receipt {field} {value!r}", self.with_receipt(comments, field, value),
                "no reading is posted")
               for field, values in gh.MALFORMED_RECEIPT.items() for value in values),
-            ("an owner step", events, owner, "has no record"),
-            ("put back", again, comments, "taken off and put back"),
-            ("no application", [], comments, "does not show yet"))
+            ("an owner step", owner, "has no record"))
 
     def test_a_bound_merge_hold_without_its_proof_makes_no_merge_call(self):
         """At the assessment, and when the proof goes right after it."""
-        (label, events, comments), cases = self.bound_labels()
-        for case, bad_events, bad_comments, says in cases:
+        (label, comments), cases = self.bound_labels()
+        for case, bad_comments, says in cases:
             with self.subTest(case=case):
-                self.set_label(label, hold_events=bad_events, hold_comments=bad_comments)
+                self.set_label(label, hold_comments=bad_comments)
                 refused = self.assert_refused(f"blocked by label {label}: ")
                 self.assertIn(says, refused.stderr)
-                self.set_label(label, hold_events=events, hold_comments=comments)
+                self.set_label(label, hold_comments=comments)
                 refusal = lane.stale_trial_refusal
 
-                def spoil(*args, refusal=refusal, lists=(bad_events, bad_comments)):
+                def spoil(*args, refusal=refusal, bad=bad_comments):
                     result = refusal(*args)
-                    self.set_label(label, hold_events=lists[0], hold_comments=lists[1])
+                    self.set_label(label, hold_comments=bad)
                     return result
                 with mock.patch.object(lane, "stale_trial_refusal", spoil):
                     merges, err = self.lane_pass()
                 self.assertEqual(merges, 0)
                 self.assertIn(f"refused at the merge request: blocked by label {label}: ", err)
                 self.assertIn(says, err)
-        for kind in ("events", "comments"):
-            with self.subTest(unreadable=kind):
-                self.set_label(label, hold_events=events, hold_comments=comments)
-                self.edit_state(fail_read="hold_" + kind)
-                self.assert_refused("the merge hold is unreadable")
+        self.set_label(label, hold_comments=comments)
+        self.edit_state(fail_read="hold_comments")
+        self.assert_refused("the merge hold is unreadable")
         self.edit_state(fail_read=None)
         self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
         self.assertEqual(self.lane_pass()[0], 1)
@@ -3636,7 +3655,7 @@ class MergeHold(AutomergeCase):
         self.state_file.write_text(json.dumps({**self.state(), **fields}), encoding="utf-8")
 
     def test_a_merge_hold_set_while_the_proof_is_read_refuses_the_merge(self):
-        (label, _, _), _ = self.bound_labels()
+        (label, _), _ = self.bound_labels()
         hold_refusal, calls = lane.hold_refusal, []
 
         def set_another(*args):

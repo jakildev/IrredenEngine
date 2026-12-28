@@ -476,13 +476,19 @@ for number, head, login in ((715, HEAD, gh.FLEET), (716, "b" * 40, gh.FLEET),
     evidence = gh.comment(state, key, "Frame time: 4 ms.")
     receipt = {"v": 1, "hold": int(label.rsplit("-", 1)[1]), "head": head, "evidence": evidence}
     gh.comment(state, key, "<!-- fleet-merge-hold-reading %s -->" % json.dumps(receipt), login)
-key, label = pr(718, waits("merge", 721))          # taken off and put back
-gh.label_off(state, key, label)
-gh.label_on(state, key, label)
+gh.put_back(state, *pr(718, waits("merge", 721)))  # met, taken off and put back
 key, label = pr(719, waits("close", 723))          # two holds, one of them met
 second = gh.comment(state, key, "<!-- fleet-merge-hold %s -->" % json.dumps(
     {"v": 1, "reason": "both", **waits("merge", 721)}))
 gh.label_on(state, key, f"{LABEL}-{second}")
+gh.put_back(state, *pr(730, waits("close", 723)))  # waits, taken off and put back
+gh.put_back(state, *pr(731, {"kind": "owner", "what": "a label"}))
+key, label = pr(732, {"kind": "reading", "what": "a frame time"})  # released, label put back
+evidence = gh.comment(state, key, "Frame time: 4 ms.")
+gh.comment(state, key, "<!-- fleet-merge-hold-reading %s -->" % json.dumps(
+    {"v": 1, "hold": int(label.rsplit("-", 1)[1]), "head": HEAD, "evidence": evidence}))
+gh.label_off(state, key, label)
+gh.label_on(state, key, f"{label}.{HEAD[:12]}.0c1d2e")
 gh.save(state)
 json.dump([{"number": int(k.split("#")[1]), "headRefName": "topic", "body": "", "title": "t",
             "labels": [{"name": n} for n in v["labels"]]}
@@ -510,7 +516,7 @@ hold_writes() {
 assert_same() {
     if [[ "$1" == "$2" ]]; then ok "$3"; else bad "$3 (got: $1; want: $2)"; fi
 }
-want_first="701:lift 702:flag 703:flag 705:lift 706:flag 707:lift 712:flag 713:flag 714:flag 715:lift 718:flag 719:lift"
+want_first="701:lift 702:flag 703:flag 705:lift 706:flag 707:lift 712:flag 713:flag 714:flag 715:lift 718:lift 719:lift"
 comment_call() { printf 'pr comment %s --repo jakildev/IrredenEngine --body-file - ' "$1"; }
 # hold_label <PR> <n>: the n-th record of a fixture PR, as its label.
 hold_label() {
@@ -523,10 +529,8 @@ print("fleet%%3Amerge-hold-%d" % found[int(sys.argv[2]) - 1])
 PY
 }
 lift_calls() {
-    local label
-    label=$(hold_label "$1" "${2:-1}")
-    printf 'api -X DELETE repos/jakildev/IrredenEngine/issues/%s/labels/%s ' "$1" "$label"
-    printf 'api -X DELETE repos/jakildev/IrredenEngine/labels/%s ' "$label"
+    printf 'api -X DELETE repos/jakildev/IrredenEngine/issues/%s/labels/%s ' \
+        "$1" "$(hold_label "$1" "${2:-1}")"
     comment_call "$1"
 }
 # bind_call <PR>: the label that lets only the head of the PR's reading merge.
@@ -548,10 +552,10 @@ for n in 709 710; do
 done
 
 hold_reconcile --apply >/dev/null
-assert_same "$(hold_writes)" "$(lift_calls 701; lift_calls 705; lift_calls 707; bind_call 715; lift_calls 715; lift_calls 719 2)" \
+assert_same "$(hold_writes)" "$(lift_calls 701; lift_calls 705; lift_calls 707; bind_call 715; lift_calls 715; lift_calls 718; lift_calls 719 2)" \
     "R17 --apply lifts exactly the met holds, of two on one PR only the met one, and a reading for its head"
 
-# The five are released, and a dependency that merges or closes later is met on
+# The six are released, and a dependency that merges or closes later is met on
 # the next pass. The PR list is read again from the changed labels.
 python3 - "$PRS_JSON" <<'PY'
 import json, os, sys
@@ -569,7 +573,7 @@ json.dump(rows, open(sys.argv[1], "w"))
 PY
 : > "$HOLD_GH_LOG"
 hold_reconcile --apply >/dev/null
-assert_same "$(hold_writes)" "$(lift_calls 700; lift_calls 704; lift_calls 719)" \
+assert_same "$(hold_writes)" "$(lift_calls 700; lift_calls 704; lift_calls 719; lift_calls 730)" \
     "R17 lifts a hold on the pass after its pull request merges or its issue closes"
 : > "$HOLD_GH_LOG"
 hold_reconcile --apply >/dev/null
@@ -587,8 +591,8 @@ assert_same "$(hold_writes)" "" "R17 leaves a released reading's hold on the nex
 python3 - "$FLEET_STATE_DIR/drift-persistence.json" <<'PY' && ok "a hold nothing can lift accrues to the drift tracker; a waiting one does not" || bad "R17 drift accrual wrong"
 import json, sys
 keys = {int(k.rsplit(":", 1)[1]) for k in json.load(open(sys.argv[1])) if k.startswith("R17:")}
-assert {702, 703, 706, 712, 713, 714, 718} <= keys, keys
-assert not keys & {708, 709, 710, 711, 716, 717}, keys
+assert {702, 703, 706, 712, 713, 714} <= keys, keys
+assert not keys & {708, 709, 710, 711, 716, 717, 718, 730, 731, 732}, keys
 PY
 
 # A hold that is off by the time of the write, with another in its place.

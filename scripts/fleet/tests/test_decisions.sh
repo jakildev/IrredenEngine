@@ -806,8 +806,6 @@ for number, record in records.items():
     if isinstance(record, str):
         (api / f"{stem}_comments_per_page_100").write_text("not a list")
         continue
-    (api / f"{stem}_events_per_page_100").write_text(json.dumps([
-        {"id": number, "event": "labeled", "label": {"name": label}, "created_at": since}]))
     (api / f"{stem}_comments_per_page_100").write_text(json.dumps(comments))
 Path(sys.argv[2]).write_text(json.dumps(prs))
 PYEOF

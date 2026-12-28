@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Stateful `gh` stand-in for the merge-hold suites: labels, their events,
-comments, and the state of an issue or a pull request.
+"""Stateful `gh` stand-in for the merge-hold suites: labels, comments, and the
+state of an issue or a pull request.
 
 Run as `gh` from a suite's PATH bin (with the `gh.bat` twin on native Windows),
 or called in process: `run` has the shape of `fleet_github.run`. It models only
-the calls fleet_merge_hold.py makes and exits 99 on any other.
+the calls fleet_merge_hold.py makes and exits 99 on any other, so a hold that
+asks when a label went on, or writes a label of the repository, fails its case.
 
 Env:
   HOLD_GH_STATE   the JSON state file, rewritten by each mutation
-  HOLD_GH_LOG     one line per call; `WRITE ` starts a mutation
+  HOLD_GH_LOG     one line per call; `WRITE ` starts a mutation, `UNMODELED ` a
+                  second line for a call that got no answer
 
 State, built by `item` and `new_state`:
   {"next": int, "fail": [path fragments answered with HTTP 502],
    "items": {"<owner/repo>#<N>": {"pull": bool, "state", "merged_at", "head",
-       "labels": [...], "events": [...], "comments": [...],
+       "labels": [...], "comments": [...],
        optional "moved": "<owner/repo>" for a transferred issue,
-       optional "stale": {"events": [...], "comments": [...]}, what the lists
-       still answer when they lag behind their writes}},
+       optional "stale": [...], what the comment list still answers when it
+       lags behind its writes}},
    optional "lost": [path fragments done as asked and then answered with HTTP 502]}
 """
 import contextlib
@@ -32,12 +34,12 @@ FLEET = "jakildev"
 STAMP = "2026-10-20T10:00:00Z"
 # Values of a receipt's fields that make it no receipt.
 MALFORMED_RECEIPT = {"v": (2, "1", True, None), "hold": ("101", [101], None),
-                     "head": ("a" * 12, ["a" * 40], None), "evidence": ([103], "103", True, None)}
+                     "head": ("a" * 12, ["a" * 40], None), "evidence": ([102], "102", True, None)}
 
 
 def item(pull=True, state="open", merged_at=None, head="a" * 40, labels=(), **extra):
     return {"pull": pull, "state": state, "merged_at": merged_at, "head": head,
-            "labels": list(labels), "events": [], "comments": [], **extra}
+            "labels": list(labels), "comments": [], **extra}
 
 
 def new_state(**items):
@@ -58,26 +60,24 @@ def take_id(state):
 
 
 def label_on(state, key, name):
-    """Apply a label as GitHub does: no event when it is already on."""
-    row = state["items"][key]
-    if name not in row["labels"]:
-        row["labels"].append(name)
-        row["events"].append({"id": take_id(state), "event": "labeled",
-                              "label": {"name": name}, "created_at": STAMP})
-    return max((e["id"] for e in row["events"]), default=None)
+    if name not in state["items"][key]["labels"]:
+        state["items"][key]["labels"].append(name)
 
 
 def label_off(state, key, name):
-    row = state["items"][key]
-    row["labels"].remove(name)
-    row["events"].append({"id": take_id(state), "event": "unlabeled",
-                          "label": {"name": name}, "created_at": STAMP})
+    state["items"][key]["labels"].remove(name)
 
 
 def lag(state, key):
-    """The event and comment lists of `key` answer as they are now from here on."""
+    """The comment list of `key` answers as it is now from here on."""
     row = state["items"][key]
-    row["stale"] = {"events": list(row["events"]), "comments": list(row["comments"])}
+    row["stale"] = list(row["comments"])
+
+
+def put_back(state, key, name):
+    """Take a label off and put it on again by hand."""
+    label_off(state, key, name)
+    label_on(state, key, name)
 
 
 def comment(state, key, body, login=FLEET):
@@ -100,6 +100,11 @@ def _log(line):
         handle.write(line + "\n")
 
 
+def _unmodeled(argv):
+    _log("UNMODELED " + " ".join(argv))
+    return Failed("unmodeled " + " ".join(argv), 99)
+
+
 def _page(rows, query):
     size, page = (int(query.get(key, [default])[0]) for key, default in
                   (("per_page", 30), ("page", 1)))
@@ -109,21 +114,19 @@ def _page(rows, query):
 def _read(state, path):
     parts = urlsplit(path)
     words = parts.path.split("/")
-    if words[3:] == ["issues"] and set(parse_qs(parts.query)) == {"state", "labels", "per_page"}:
-        name = parse_qs(parts.query)["labels"][0]
-        return json.dumps([{"number": int(key.partition("#")[2])}
-                           for key, row in state["items"].items() if name in row["labels"]])
+    if len(words) < 5:
+        raise _unmodeled(["api", path])
     repo, kind, number = "/".join(words[1:3]), words[3], words[4]
     row = state["items"].get(f"{repo}#{number}")
     if row is None or (kind == "pulls" and not row["pull"]):
         raise Failed("gh: Not Found (HTTP 404)")
     query = parse_qs(parts.query)
-    if words[5:] in (["events"], ["comments"]) and kind == "issues":
-        return _page(row.get("stale", row)[words[5]], query)
+    if words[5:] == ["comments"] and kind == "issues":
+        return _page(row.get("stale", row["comments"]), query)
     shown = {"number": int(number), "state": row["state"],
              "labels": [{"name": name} for name in row["labels"]]}
     if words[5:] or query or kind not in ("issues", "pulls"):
-        raise Failed("unmodeled read " + path, 99)
+        raise _unmodeled(["api", path])
     if kind == "pulls":
         return json.dumps({**shown, "head": {"sha": row["head"]}, "merged_at": row["merged_at"]})
     shown["repository_url"] = "https://api.github.com/repos/" + row.get("moved", repo)
@@ -155,12 +158,6 @@ def _answer(argv, stdin):
         label_on(state, key, argv[5].partition("=")[2])
         save(state)
         return "[]"
-    if argv[:3] == ["api", "-X", "DELETE"] and words[3:4] == ["labels"] and len(argv) == 4:
-        for held in state["items"]:
-            if unquote(words[4]) in state["items"][held]["labels"]:
-                label_off(state, held, unquote(words[4]))
-        save(state)
-        return "[]"
     if argv[:3] == ["api", "-X", "DELETE"] and words[5:6] == ["labels"] and len(argv) == 4:
         name = unquote(words[6])
         if name not in state["items"][key]["labels"]:
@@ -174,7 +171,7 @@ def _answer(argv, stdin):
         comment(state, key, stdin)
         save(state)
         return state["items"][key]["comments"][-1]["html_url"]
-    raise Failed("unmodeled " + " ".join(argv), 99)
+    raise _unmodeled(argv)
 
 
 def run(args, *_unused, **kwargs):
