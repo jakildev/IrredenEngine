@@ -3,10 +3,10 @@
   "matrix": "quick",
   "frames": 60,
   "demo_args": [],
-  "git_sha": "f535963bc",
+  "git_sha": "d335d1579",
   "git_dirty": false,
-  "run_name": "f535963bc-ci",
-  "started_at": "2026-12-28T00:04:25Z",
+  "run_name": "d335d1579-ci",
+  "started_at": "2026-12-28T00:22:20Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -18,13 +18,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 57.082,
+        "before": 61.223,
         "before_samples": [
-          57.118,
-          57.082,
-          57.03
+          61.548,
+          60.998,
+          61.223
         ],
-        "after": 60.196
+        "after": 61.615
       }
     },
     {
@@ -37,13 +37,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 59.315,
+        "before": 61.645,
         "before_samples": [
-          59.681,
-          59.189,
-          59.315
+          61.314,
+          61.645,
+          62.251
         ],
-        "after": 59.652
+        "after": 61.29
       }
     },
     {
@@ -56,13 +56,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 59.851,
+        "before": 61.895,
         "before_samples": [
-          59.944,
-          59.485,
-          59.851
+          61.895,
+          61.573,
+          62.483
         ],
-        "after": 57.241
+        "after": 62.194
       }
     },
     {
@@ -75,13 +75,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 58.881,
+        "before": 61.618,
         "before_samples": [
-          57.418,
-          58.881,
-          59.628
+          61.618,
+          61.498,
+          62.249
         ],
-        "after": 64.304
+        "after": 60.688
       }
     },
     {
@@ -96,13 +96,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 56.871,
+        "before": 62.219,
         "before_samples": [
-          56.749,
-          56.931,
-          56.871
+          62.219,
+          62.153,
+          72.184
         ],
-        "after": 59.698
+        "after": 61.223
       }
     },
     {
@@ -117,13 +117,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 59.417,
+        "before": 60.665,
         "before_samples": [
-          59.417,
-          57.36,
-          60.11
+          60.437,
+          60.665,
+          63.039
         ],
-        "after": 59.768
+        "after": 61.658
       }
     },
     {
@@ -138,13 +138,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 57.189,
+        "before": 61.454,
         "before_samples": [
-          57.189,
-          57.104,
-          57.801
+          61.628,
+          60.956,
+          61.454
         ],
-        "after": 57.213
+        "after": 61.422
       }
     },
     {
@@ -159,19 +159,19 @@
       "status": "ok",
       "report": "target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 57.077,
+        "before": 62.208,
         "before_samples": [
-          57.077,
-          57.034,
-          57.081
+          62.336,
+          62.208,
+          61.454
         ],
-        "after": 57.115
+        "after": 60.797
       }
     }
   ],
-  "finished_at": "2026-12-28T00:06:58Z",
+  "finished_at": "2026-12-28T00:25:07Z",
   "calibration": {
-    "ref_ms": 73.325,
+    "ref_ms": 61.539,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-epyc-9v45-96-unknown",
     "host_fingerprint": {
@@ -193,7 +193,7 @@
       },
       "slug": "linux-x86_64-epyc-9v45-96-unknown"
     },
-    "math_sha": "2682cd053223e7415d6f6b3c42ebb1f324e39586"
+    "math_sha": "727f8b30dc063821cce8e889179194718540d5d7"
   },
   "supplemental_frames": {
     "grid_16": 60,
