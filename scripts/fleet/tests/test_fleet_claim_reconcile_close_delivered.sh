@@ -89,6 +89,10 @@ with open(os.path.join(data, "calls.log"), "a") as fh:
     fh.write(" ".join(argv) + "\n")
 if argv[:2] == ["api", "--paginate"] and "labels=fleet:state-drift" in argv[2]:
     sys.exit(0)
+# R17's read of the repository's label list, with no merge hold's name in it.
+if argv[:1] == ["api"] and argv[1].endswith("/labels?per_page=100&page=1") and len(argv) == 2:
+    print("[]")
+    sys.exit(0)
 known = VALUE_FLAGS.get(tuple(argv[:2]))
 if known is None:
     unmodelled("unmodelled command")

@@ -53,6 +53,10 @@ LISTS = {("issue", "list"): ("issues.json", {"--repo", "--state", "--search", "-
 # The drift tracker's read, which a clean pass makes to close a stale tracker.
 if argv[:2] == ["api", "--paginate"] and "labels=fleet:state-drift" in argv[2]:
     sys.exit(0)
+# R17's read of the repository's label list, with no merge hold's name in it.
+if argv[:1] == ["api"] and argv[1].endswith("/labels?per_page=100&page=1") and len(argv) == 2:
+    print("[]")
+    sys.exit(0)
 name, flags = LISTS.get(tuple(argv[:2]), (None, set()))
 rest = argv[2:]
 if name is None or len(rest) % 2 or not set(rest[::2]) <= flags:

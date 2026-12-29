@@ -185,6 +185,9 @@ READS = {
     "fleet_merge_hold.py": (
         2, "records, receipts and evidence each check from_fleet; the issue row "
            "gives its state and labels, never its text"),
+    "fleet_merge_hold_retire.py": (
+        2, "the rows of the items with a label give their number, state and labels; "
+           "the other is the GraphQL delete of a label"),
     "fleet_pr_stamp.py": (
         1, "_pr_fields takes its field list as an argument; its callers ask for a pull "
            "request's labels, draft state and head only"),

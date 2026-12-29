@@ -276,6 +276,10 @@ elif argv[:1] == ["repo"]:
     sys.exit(1)
 elif argv[:1] == ["api"] and len(argv) == 2 and api(argv[1]) is not None:
     print(json.dumps(api(argv[1])))
+# R17's read of the repository's label list, with no merge hold's name in it.
+elif argv[:1] == ["api"] and len(argv) == 2 and re.fullmatch(
+        r"repos/jakildev/(?:IrredenEngine|irreden)/labels\?per_page=100&page=1", argv[1]):
+    print("[]")
 elif argv[:1] == ["api"] and len(argv) == 2 and re.match(
         SLUG + r"/actions/jobs/\d+/logs$", argv[1]):
     run = int(argv[1].split("/jobs/")[1].split("/")[0]) // 10
