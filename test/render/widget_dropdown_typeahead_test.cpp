@@ -3,6 +3,7 @@
 #include <irreden/command/command_manager.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/input/input_manager.hpp>
+#include <irreden/input/systems/system_hitbox_mouse_test_gui.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_window.hpp>
 #include <irreden/render/systems/system_widget_apply_dropdown.hpp>
@@ -82,6 +83,42 @@ class WidgetDropdownTypeahead : public testing::Test {
 
     void frame() {
         WidgetInputTestUtils::runFrame(*inputManager_, systemManager_, *commandManager_);
+    }
+
+    // `frame` with every GUI hitbox tested against the mouse first, as the
+    // INPUT pipeline does.
+    void hitTestedFrame() {
+        IRSystem::System<IRSystem::HITBOX_MOUSE_TEST_GUI> hitTest;
+        hitTest.mouseGuiTrixel_ = g_typeaheadMousePosition;
+        IREntity::forEachComponent<IRComponents::C_HitBox2DGui>(
+            [&hitTest](IREntity::EntityId &id, IRComponents::C_HitBox2DGui &hitbox) {
+                hitTest.tick(hitbox, IREntity::getComponent<IRComponents::C_GuiPosition>(id));
+            }
+        );
+        frame();
+    }
+
+    void hitTestedMouse(IRInput::ButtonStatuses status) {
+        IRInput::injectButton(IRInput::kMouseButtonLeft, status);
+        hitTestedFrame();
+    }
+
+    IREntity::EntityId makeOther() {
+        auto result = lua_.lua().safe_script(
+            "other = IRGui.makeDropdown(300, 100, 180, 20, { 'ALPHA', 'BETA', 'GAMMA' }, 1)",
+            sol::script_pass_on_error
+        );
+        EXPECT_TRUE(result.valid());
+        return lua_.lua()["other"].get<IREntity::EntityId>();
+    }
+
+    // The GUI texel at the middle of an open strip's row `item`.
+    static IRMath::vec2 rowCenter(IREntity::EntityId id, int item) {
+        const auto &dropdown = IREntity::getComponent<IRComponents::C_WidgetDropdown>(id);
+        const auto &widget = IREntity::getComponent<IRComponents::C_Widget>(id);
+        const IRMath::ivec2 pos = IREntity::getComponent<IRComponents::C_GuiPosition>(id).pos_;
+        const auto layout = dropdown.stripLayout(pos.y, widget.size_.y, typeaheadCanvas().y);
+        return IRMath::vec2(pos) + IRMath::vec2(1.0f, dropdown.itemCenterOffsetY(layout, item));
     }
 
     void press(IRInput::KeyMouseButtons key) {
@@ -501,8 +538,6 @@ TEST_F(WidgetDropdownTypeahead, PressOffAnOpenDropdownClosesItAtThePress) {
     hitbox.hovered_ = true;
     tap(IRInput::kMouseButtonLeft);
     ASSERT_TRUE(dropdown.isOpen_);
-    // The pass after the opening one grows the hitbox over the strip.
-    frame();
     ASSERT_GT(hitbox.size_.y, widget.size_.y);
 
     // A press on the strip belongs to the dropdown and leaves it open.
@@ -526,12 +561,7 @@ TEST_F(WidgetDropdownTypeahead, PressOffAnOpenDropdownClosesItAtThePress) {
 }
 
 TEST_F(WidgetDropdownTypeahead, OpeningOneDropdownClosesTheOther) {
-    auto result = lua_.lua().safe_script(
-        "other = IRGui.makeDropdown(300, 100, 180, 20, { 'ALPHA', 'BETA', 'GAMMA' }, 1)",
-        sol::script_pass_on_error
-    );
-    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
-    const auto otherId = lua_.lua()["other"].get<IREntity::EntityId>();
+    const auto otherId = makeOther();
     auto &first = IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_);
     auto &other = IREntity::getComponent<IRComponents::C_WidgetDropdown>(otherId);
     const auto expectClosed = [](IREntity::EntityId id) {
@@ -569,13 +599,8 @@ TEST_F(WidgetDropdownTypeahead, OpeningOneDropdownClosesTheOther) {
 }
 
 TEST_F(WidgetDropdownTypeahead, OpeningADropdownSkipsAnOpenOneThePassDoesNotMatch) {
-    auto result = lua_.lua().safe_script(
-        "other = IRGui.makeDropdown(300, 100, 180, 20, { 'ALPHA', 'BETA', 'GAMMA' }, 1); "
-        "IRGui.setDropdownOpen(dd, true)",
-        sol::script_pass_on_error
-    );
-    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
-    const auto otherId = lua_.lua()["other"].get<IREntity::EntityId>();
+    const auto otherId = makeOther();
+    ASSERT_TRUE(lua_.lua().safe_script("IRGui.setDropdownOpen(dd, true)").valid());
     frame();
     IREntity::removeComponent<IRComponents::C_HitBox2DGui>(dropdownId_);
 
@@ -585,6 +610,102 @@ TEST_F(WidgetDropdownTypeahead, OpeningADropdownSkipsAnOpenOneThePassDoesNotMatc
 
     EXPECT_TRUE(IREntity::getComponent<IRComponents::C_WidgetDropdown>(otherId).isOpen_);
     EXPECT_TRUE(IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_).isOpen_);
+}
+
+TEST_F(WidgetDropdownTypeahead, ClosingASiblingLeavesTheTypedRowAheadOfTheRestingPointer) {
+    const auto otherId = makeOther();
+    const auto &first = IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_);
+    const auto &other = IREntity::getComponent<IRComponents::C_WidgetDropdown>(otherId);
+    // Over BETA, which stays in the strip when A narrows it.
+    g_typeaheadMousePosition = rowCenter(otherId, 1);
+
+    for (const bool siblingOpen : {false, true}) {
+        SCOPED_TRACE(siblingOpen ? "sibling open" : "sibling closed");
+        if (siblingOpen) {
+            IRPrefab::Widget::focus(dropdownId_);
+            frame();
+            tap(IRInput::kKeyButtonSpace);
+            ASSERT_TRUE(first.isOpen_);
+        }
+        IRPrefab::Widget::focus(otherId);
+        frame();
+        tap(IRInput::kKeyButtonA);
+        ASSERT_TRUE(other.isOpen_);
+        ASSERT_FALSE(first.isOpen_);
+        tap(IRInput::kKeyButtonEnter);
+        EXPECT_FALSE(other.isOpen_);
+        EXPECT_EQ(other.selectedIndex_, 0);
+    }
+}
+
+TEST_F(WidgetDropdownTypeahead, AHiddenDropdownLeavesTheTypedRowAheadOfTheRestingPointer) {
+    // Created last, so the pass visits it after the one typed into.
+    IRPrefab::Widget::setVisible(makeOther(), false);
+    const auto &dropdown = IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_);
+    IRPrefab::Widget::focus(dropdownId_);
+    frame();
+    tap(IRInput::kKeyButtonL);
+    tap(IRInput::kKeyButtonO);
+    ASSERT_TRUE(dropdown.isOpen_);
+    g_typeaheadMousePosition = rowCenter(dropdownId_, 3);
+    frame();
+    tap(IRInput::kKeyButtonDown);
+    tap(IRInput::kKeyButtonEnter);
+    EXPECT_EQ(dropdown.selectedIndex_, 4);
+}
+
+TEST_F(WidgetDropdownTypeahead, OpeningWithSpaceDropsTheOwnershipASiblingHeld) {
+    const auto otherId = makeOther();
+    const auto &first = IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_);
+    const auto &other = IREntity::getComponent<IRComponents::C_WidgetDropdown>(otherId);
+    g_typeaheadMousePosition = rowCenter(otherId, 1);
+    IRPrefab::Widget::focus(dropdownId_);
+    frame();
+    tap(IRInput::kKeyButtonL);
+    ASSERT_TRUE(first.isOpen_);
+
+    IRPrefab::Widget::focus(otherId);
+    frame();
+    tap(IRInput::kKeyButtonSpace);
+    ASSERT_TRUE(other.isOpen_);
+    ASSERT_FALSE(first.isOpen_);
+    tap(IRInput::kKeyButtonEnter);
+    EXPECT_EQ(other.selectedIndex_, 1) << "nothing was typed here, so the pointer's row is picked";
+}
+
+TEST_F(WidgetDropdownTypeahead, ARowPressedTheFrameAfterTheOpeningClickIsPicked) {
+    // One strip opens below its header, the other above it.
+    for (const IREntity::EntityId id : {makeOther(), dropdownId_}) {
+        const auto &dropdown = IREntity::getComponent<IRComponents::C_WidgetDropdown>(id);
+        g_typeaheadMousePosition =
+            IRMath::vec2(IREntity::getComponent<IRComponents::C_GuiPosition>(id).pos_) +
+            IRMath::vec2(1.0f, 5.0f);
+        hitTestedMouse(IRInput::PRESSED);
+        hitTestedMouse(IRInput::RELEASED);
+        ASSERT_TRUE(dropdown.isOpen_);
+
+        g_typeaheadMousePosition = rowCenter(id, 1);
+        hitTestedMouse(IRInput::PRESSED);
+        EXPECT_TRUE(dropdown.isOpen_);
+        hitTestedMouse(IRInput::RELEASED);
+        EXPECT_FALSE(dropdown.isOpen_);
+        EXPECT_EQ(dropdown.selectedIndex_, 1);
+    }
+}
+
+TEST_F(WidgetDropdownTypeahead, APressBeforeAScriptOpenedStripIsRoutedLeavesItOpen) {
+    const auto &dropdown = IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_);
+    ASSERT_TRUE(lua_.lua().safe_script("IRGui.setDropdownOpen(dd, true)").valid());
+    g_typeaheadMousePosition = rowCenter(dropdownId_, 1);
+    hitTestedMouse(IRInput::PRESSED);
+    EXPECT_TRUE(dropdown.isOpen_);
+    hitTestedMouse(IRInput::RELEASED);
+    EXPECT_TRUE(dropdown.isOpen_);
+
+    hitTestedMouse(IRInput::PRESSED);
+    hitTestedMouse(IRInput::RELEASED);
+    EXPECT_FALSE(dropdown.isOpen_);
+    EXPECT_EQ(dropdown.selectedIndex_, 1);
 }
 
 } // namespace

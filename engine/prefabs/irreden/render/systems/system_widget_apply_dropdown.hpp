@@ -56,9 +56,11 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
     int wheelRows_ = 0;
     IREntity::EntityId keyboardDropdown_ = IREntity::kNullEntity;
     int keyboardRow_ = -1;
+    // The keyboard row outranks the row under a resting pointer. Belongs to
+    // `keyboardDropdown_` and ends with its cursor.
+    bool keyboardOwnsHighlight_ = false;
     IREntity::EntityId focusedWidget_ = IREntity::kNullEntity;
     std::string_view typedText_;
-    bool keyboardOwnsHighlight_ = false;
     IRMath::vec2 keyboardMousePosition_ = IRMath::vec2(0.0f);
     IRPrefab::Text::TextSpec themeText_;
     bool mouseLeftPressed_ = false;
@@ -81,12 +83,23 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         return dropdown.shownItemAt(allRows, 0);
     }
 
+    bool keyboardOwnsHighlight(IREntity::EntityId entityId) const {
+        return keyboardOwnsHighlight_ && keyboardDropdown_ == entityId;
+    }
+
+    void takeKeyboardCursor(IREntity::EntityId entityId, int row) {
+        if (keyboardDropdown_ != entityId) {
+            keyboardOwnsHighlight_ = false;
+        }
+        keyboardDropdown_ = entityId;
+        keyboardRow_ = row;
+    }
+
     void ensureKeyboardCursor(
         IREntity::EntityId entityId, const IRComponents::C_WidgetDropdown &dropdown
     ) {
         if (keyboardDropdown_ != entityId || !dropdown.itemShown(keyboardRow_)) {
-            keyboardDropdown_ = entityId;
-            keyboardRow_ = keyboardStartRow(dropdown);
+            takeKeyboardCursor(entityId, keyboardStartRow(dropdown));
         }
     }
 
@@ -94,6 +107,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         if (keyboardDropdown_ == entityId) {
             keyboardDropdown_ = IREntity::kNullEntity;
             keyboardRow_ = -1;
+            keyboardOwnsHighlight_ = false;
         }
     }
 
@@ -117,7 +131,6 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         dropdown.isOpen_ = false;
         dropdown.typeahead_.clear();
         system.clearKeyboardCursor(entityId);
-        system.keyboardOwnsHighlight_ = false;
     }
 
     // Whether `query` followed by `next` fits the header's text region.
@@ -149,15 +162,40 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         hitbox.size_ = widget.size_;
     }
 
+    // Whether WIDGET_INPUT's hover routing saw this strip open: `syncOpenState`
+    // has run since it opened.
+    static bool floating(const IRComponents::C_Widget &widget) {
+        return widget.zOrder_ >= IRComponents::kWidgetDropdownOpenZBias;
+    }
+
     // Bias zOrder_ up while expanded and back down when collapsed. Derived from
     // the current value rather than a stored base, so it is idempotent across
     // frames and leaves an authored z-order intact.
     static void syncFloatingZOrder(IRComponents::C_Widget &widget, bool isOpen) {
-        const bool floating = widget.zOrder_ >= IRComponents::kWidgetDropdownOpenZBias;
-        if (floating != isOpen) {
+        if (floating(widget) != isOpen) {
             widget.zOrder_ += isOpen ? IRComponents::kWidgetDropdownOpenZBias
                                      : -IRComponents::kWidgetDropdownOpenZBias;
         }
+    }
+
+    // Matches hitbox and z-order to the open state, so WIDGET_INPUT's hover
+    // routing finds the dropdown anywhere inside the expanded panel, ahead of
+    // the widgets that panel covers. Every pass that changes the open state
+    // ends with it: the next frame's press is routed before the next pass.
+    static void syncOpenState(
+        IRComponents::C_HitBox2DGui &hitbox,
+        IRComponents::C_Widget &widget,
+        const IRComponents::C_WidgetDropdown &dropdown,
+        const IRComponents::C_WidgetDropdown::StripLayout &layout
+    ) {
+        if (dropdown.isOpen_) {
+            hitbox.offset_ = IRMath::ivec2(0, dropdown.expandedOffsetY(layout));
+            hitbox.size_ =
+                IRMath::ivec2(widget.size_.x, dropdown.expandedHeight(widget.size_.y, layout));
+        } else {
+            collapseHitbox(hitbox, widget);
+        }
+        syncFloatingZOrder(widget, dropdown.isOpen_);
     }
 
     void tick(
@@ -224,8 +262,10 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         }
 
         // The expanded hitbox makes the strip part of the dropdown, so a press
-        // that leaves it unhovered landed on another widget or on none.
-        if (dd.isOpen_ && mouseLeftPressed_ && !state.hovered_) {
+        // that leaves it unhovered landed on another widget or on none. A strip
+        // a caller opened since the last pass has no expanded hitbox yet, so a
+        // press this frame says nothing about it.
+        if (dd.isOpen_ && floating(widget) && mouseLeftPressed_ && !state.hovered_) {
             closeDropdown(entityId, dd, *this);
         }
 
@@ -269,10 +309,9 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             dd.stripLayout(guiPos.pos_.y, widget.size_.y, guiCanvasHeight_);
 
         if (edited) {
-            keyboardDropdown_ = entityId;
             if (!dd.typeahead_.empty()) {
                 dd.scrollOffset_ = 0;
-                keyboardRow_ = firstShownRow(dd);
+                takeKeyboardCursor(entityId, firstShownRow(dd));
             } else {
                 ensureKeyboardCursor(entityId, dd);
                 dd.scrollIntoView(keyboardRow_, layout);
@@ -285,7 +324,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         // painted rows come from the same window.
         if (dd.isOpen_ && state.hovered_) {
             dd.scrollBy(wheelRows_, layout);
-            if (wheelRows_ != 0) {
+            if (wheelRows_ != 0 && keyboardDropdown_ == entityId) {
                 keyboardOwnsHighlight_ = false;
             }
         }
@@ -302,8 +341,8 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         if (state.keyAction_ == Action::OPEN_OR_CLOSE) {
             dd.isOpen_ = !dd.isOpen_;
             if (dd.isOpen_) {
-                keyboardDropdown_ = entityId;
-                keyboardRow_ = keyboardStartRow(dd);
+                takeKeyboardCursor(entityId, keyboardStartRow(dd));
+                keyboardOwnsHighlight_ = false;
                 dd.scrollIntoView(keyboardRow_, layout);
             } else {
                 closeDropdown(entityId, dd, *this);
@@ -312,9 +351,8 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             dd.isOpen_ &&
             (state.keyAction_ == Action::MOVE_UP || state.keyAction_ == Action::MOVE_DOWN)
         ) {
-            if (!keyboardOwnsHighlight_ && pointerRow >= 0) {
-                keyboardDropdown_ = entityId;
-                keyboardRow_ = pointerRow;
+            if (!keyboardOwnsHighlight(entityId) && pointerRow >= 0) {
+                takeKeyboardCursor(entityId, pointerRow);
             }
             ensureKeyboardCursor(entityId, dd);
             if (keyboardRow_ >= 0) {
@@ -330,30 +368,21 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         } else if (dd.isOpen_ && state.keyAction_ == Action::SELECT) {
             ensureKeyboardCursor(entityId, dd);
             const int selected =
-                !keyboardOwnsHighlight_ && pointerRow >= 0 ? pointerRow : keyboardRow_;
+                !keyboardOwnsHighlight(entityId) && pointerRow >= 0 ? pointerRow : keyboardRow_;
             if (selected >= 0) {
                 dd.selectedIndex_ = selected;
                 closeDropdown(entityId, dd, *this);
             }
         }
 
-        // Sync hitbox extent and z-order to current open state so WIDGET_INPUT's
-        // hover routing can find us anywhere inside the expanded panel, ahead of
-        // the widgets that panel covers.
-        if (dd.isOpen_) {
-            hitbox.offset_ = IRMath::ivec2(0, dd.expandedOffsetY(layout));
-            hitbox.size_ = IRMath::ivec2(widget.size_.x, dd.expandedHeight(widget.size_.y, layout));
-        } else {
-            collapseHitbox(hitbox, widget);
-        }
-        syncFloatingZOrder(widget, dd.isOpen_);
+        syncOpenState(hitbox, widget, dd, layout);
 
         if (keyboardOwnsHighlight_ && (mouseGuiTrixel_.x != keyboardMousePosition_.x ||
                                        mouseGuiTrixel_.y != keyboardMousePosition_.y)) {
             keyboardOwnsHighlight_ = false;
         }
         state.dragValue_ = static_cast<float>(
-            !keyboardOwnsHighlight_ && pointerRow >= 0
+            !keyboardOwnsHighlight(entityId) && pointerRow >= 0
                 ? pointerRow
                 : (keyboardDropdown_ == entityId ? keyboardRow_ : -1)
         );
@@ -369,6 +398,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             dd.isOpen_ = true;
             clearKeyboardCursor(entityId);
             dd.scrollIntoView(dd.selectedIndex_, layout);
+            syncOpenState(hitbox, widget, dd, layout);
             return;
         }
 
@@ -378,8 +408,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             dd.selectedIndex_ = pointerRow;
         }
         closeDropdown(entityId, dd, *this);
-        collapseHitbox(hitbox, widget);
-        syncFloatingZOrder(widget, false);
+        syncOpenState(hitbox, widget, dd, layout);
     }
 
     static SystemId create() {
