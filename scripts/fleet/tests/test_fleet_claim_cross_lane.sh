@@ -45,7 +45,7 @@ source "$CLAIM_RACE_LABEL_LIB"
 
 # CLAIM_TARGETS=<dir>: labels are kept per repository and number instead of in
 # one set; <dir>/<owner>_<repo>/<n>.fail makes every read of that target fail
-# with the file's text.
+# with the file's text, and <n>.keep makes only label removals there fail.
 if [[ -n "${CLAIM_TARGETS:-}" ]]; then
     slug="" number=""
     case "${1:-}" in
@@ -64,6 +64,10 @@ if [[ -n "${CLAIM_TARGETS:-}" ]]; then
     mkdir -p "$CLAIM_STATE"
     if [[ -f "$CLAIM_STATE.fail" ]]; then
         cat "$CLAIM_STATE.fail" >&2
+        exit 1
+    fi
+    if [[ -f "$CLAIM_STATE.keep" && " $* " == *" --remove-label "* ]]; then
+        echo "gh: Server Error (HTTP 502)" >&2
         exit 1
     fi
 fi
@@ -803,15 +807,17 @@ sweep_reviews() {  # $1 = when the label was added
 }
 DISPATCH_RECORD="$FLEET_STATE_DIR/dispatch/pane-1.json"
 mkdir -p "${DISPATCH_RECORD%/*}" "$FLEET_ORPHANS_DIR"
+clear_notes() { rm -f "$FLEET_ORPHANS_DIR"/*.json; }
+count_notes() { find "$FLEET_ORPHANS_DIR" -type f | wc -l | tr -d ' '; }
 for again in after-retry while-still-held older-queue; do
     fresh_targets
-    rm -f "$FLEET_ORPHANS_DIR"/*.json
+    clear_notes
     "$FLEET_CLAIM" review-claim 5001 poolB >/dev/null 2>&1
     echo "gh: Server Error (HTTP 502)" > "$ENGINE_TARGETS/5001.fail"
     second_claim review-release 5001 poolB
     assert_exit "$SECOND_RC" 1 "$again: the release fails"
     rm -f "$ENGINE_TARGETS/5001.fail"
-    assert_eq "$(find "$FLEET_ORPHANS_DIR" -type f)" "" "$again: no removal is queued"
+    assert_eq "$(count_notes)" 1 "$again: the failure is noted for the sweep"
     [[ "$again" == while-still-held ]] || "$FLEET_CLAIM" review-release 5001 poolB >/dev/null 2>&1 || true
     second_claim review-claim 5001 poolB
     assert_exit "$SECOND_RC" 0 "$again: the same target is claimed again"
@@ -823,12 +829,14 @@ for again in after-retry while-still-held older-queue; do
     assert_contains "$(cat "$TMPROOT/sweep.out")" "owner live: dispatch review:engine:5001" \
         "$again: the sweep finds the owner live"
     assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" "$again: the new claim survives cleanup"
-    assert_eq "$(find "$FLEET_ORPHANS_DIR" -type f)" "" "$again: the queue is empty after it"
+    assert_eq "$(count_notes)" 1 "$again: one note stays while the label is on"
     second_claim review-claim 5002 poolB
     assert_refused_keeping_5001 "$again: a second target"
     rm -f "$DISPATCH_RECORD"
     sweep_reviews 2026-01-01T00:00:00Z
     assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "" "$again: with its owner gone the sweep removes it"
+    sweep_reviews 2026-01-01T00:00:00Z
+    assert_eq "$(count_notes)" 0 "$again: and the next pass drops the note"
 done
 
 echo "T16d: a marker whose label is gone is stale"
@@ -872,6 +880,66 @@ race_labels_add "$ENGINE_TARGETS/5001" "$REVIEW_LABEL"
 sweep_reviews 2026-01-01T00:00:00Z
 assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" \
     "a game marker sends the sweep to no engine target"
+
+echo "T16g: the sweep reaches a losing claim that could not take its label off"
+WINNER_LABEL="fleet:reviewing-mac-poolA"
+lose_5001() {  # a merged PR: in no open list, and the loser writes no marker
+    fresh_targets
+    clear_notes
+    mkdir -p "$ENGINE_TARGETS/5001"
+    race_labels_add "$ENGINE_TARGETS/5001" "$WINNER_LABEL"
+    printf 'jakildev/IrredenEngine#5001\n' > "$FLEET_CLAIMS_DIR/_prlabel-reviewing-poolA"
+    printf '{"agent":"poolA","target":"review:engine:5001"}\n' > "$DISPATCH_RECORD"
+    touch "$ENGINE_TARGETS/5001.keep"
+    second_claim review-claim 5001 poolB
+    assert_exit "$SECOND_RC" 1 "$1: the second claimant loses"
+    [[ ! -e "$MARKER" ]] && ok "$1: and has no marker" || bad "$1: the loser wrote a marker"
+    assert_contains "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" "$1: its label is left on"
+}
+OLD=2026-01-01T00:00:00Z
+
+lose_5001 "recovery"
+rm -f "$ENGINE_TARGETS/5001.keep"
+sweep_reviews "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+assert_contains "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" "recovery: the grace is honoured"
+sweep_reviews "$OLD"
+assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$WINNER_LABEL" "recovery: only the losing label goes"
+sweep_reviews "$OLD"
+assert_eq "$(count_notes)" 0 "recovery: the note goes once the label reads gone"
+
+lose_5001 "outage"
+for _ in 1 2 3; do sweep_reviews "$OLD"; done
+[[ "$(count_notes)" -le 2 ]] && ok "outage: repeated failures do not pile up notes" \
+    || bad "outage: $(count_notes) notes after three failed passes"
+echo "gh: Server Error (HTTP 502)" > "$ENGINE_TARGETS/5001.fail"
+find "$FLEET_ORPHANS_DIR" -type f -exec touch -t 202601010000 {} +
+sweep_reviews "$OLD"
+[[ "$(count_notes)" -ge 1 ]] && ok "outage: an unreadable target keeps its note, however old" \
+    || bad "outage: the note was dropped unread"
+rm -f "$ENGINE_TARGETS/5001.fail" "$ENGINE_TARGETS/5001.keep"
+sweep_reviews "$OLD"
+assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$WINNER_LABEL" "outage: the label goes once GitHub is back"
+
+lose_5001 "reacquired"
+rm -f "$ENGINE_TARGETS/5001.keep"
+printf '{"agent":"poolB","target":"review:engine:5001"}\n' > "$DISPATCH_RECORD"
+second_claim review-claim 5001 poolB
+assert_exit "$SECOND_RC" 0 "reacquired: the agent takes the label up again"
+sweep_reviews "$OLD"
+assert_contains "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" \
+    "reacquired: the old note does not take the live claim off"
+
+lose_5001 "other repository"
+rm -f "$ENGINE_TARGETS/5001.keep"
+clear_notes
+printf '{"repo":"jakildev/irreden","issue":5001,"label":"%s"}\n' "$REVIEW_LABEL" \
+    > "$FLEET_ORPHANS_DIR/game.json"
+sweep_reviews "$OLD"
+assert_contains "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" \
+    "other repository: its note sends an engine sweep nowhere"
+assert_eq "$(count_notes)" 1 "other repository: and waits for that repository's sweep"
+clear_notes
+rm -f "$DISPATCH_RECORD"
 unset CLAIM_TARGETS CLAIM_BASE_LABEL
 
 summarize "fleet-claim cross-lane mutex"

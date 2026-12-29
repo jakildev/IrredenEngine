@@ -162,7 +162,7 @@ never orphan replay that could erase resumed ownership. Issue claims are unchang
 
 `cleanup --gh` sweeps transient claims after their TTL (30 min for review/amend/resolve;
 `FLEET_CLAIM_STALE_SECS_PLANNING` for planning), or after a missing/mismatched same-host
-liveness marker exceeds `FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS` (120 s), and replays orphans, never a failed `review-release` (retry it, or these rules remove its label).
+liveness marker exceeds `FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS` (120 s), and replays orphans. A failed review-label removal is only noted, so these rules judge that label even on a merged PR.
 A past-TTL `fleet:amending-*`, `fleet:claim-*` or `fleet:stewarding-*` label survives while live;
 another host's stays until a 12 h backstop ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
 Reviewer projections skip `fleet:amending-*`; worker feedback/conflict tiers skip

@@ -272,7 +272,7 @@ _ns_token() {
 #
 # Stale label sweep runs from `fleet-claim cleanup --gh`; orphan sentinels
 # under ~/.fleet/orphans/ retry failed removals on the next cleanup pass,
-# except a review claim's, which only the liveness-aware sweep retries.
+# except a review claim's, which only points the liveness-aware sweep at it.
 # `fleet:claim-*` labels are retained through the PR lifecycle and
 # preserved on closed issues as historical "who worked on this" record;
 # cleanup only sweeps them off OPEN issues whose claim is abandoned (no
@@ -388,23 +388,20 @@ _refuse_if_perf_capture_parked() {
 
 # write_orphan_sentinel <repo> <issue-or-pr> <label> <reason>
 #   Drops a JSON sentinel under ~/.fleet/orphans/ so the cleanup pass
-#   retries the failed --remove-label later. A review claim is never queued:
-#   its label has one name per agent, so the retry could take off a later claim
-#   on the same target. The sweep asks whether the owner is live first.
+#   retries the failed --remove-label later. A review label is never removed
+#   from here: it has one name per agent, so the retry could take off a later
+#   claim on the same target. Its sentinel only tells the sweep where to look
+#   (_named_review_labels), and the sweep asks whether the owner is live first.
 write_orphan_sentinel() {
     local repo="$1" issue="$2" label="$3" reason="$4"
-    if [[ "$label" == fleet:reviewing-* ]]; then
-        echo "fleet-claim: WARN gh remove-label failed for '$label' on $repo#$issue; retry review-release, or this host's sweep removes it once its owner is gone" >&2
-        return 0
-    fi
     local orphans_dir="${FLEET_ORPHANS_DIR:-$HOME/.fleet/orphans}"
     mkdir -p "$orphans_dir"
     local ts safe
     ts=$(date -u +%Y%m%dT%H%M%SZ)
     safe="${label//\//-}"
     safe="${safe//:/-}"
-    local sentinel="$orphans_dir/${ts}-${safe}.json"
-    cat > "$sentinel" <<EOF
+    local sentinel="$orphans_dir/${ts}-${safe}-${issue}-$$.json"
+    cat > "$sentinel.tmp" <<EOF
 {
   "repo": "$repo",
   "issue": $issue,
@@ -413,6 +410,7 @@ write_orphan_sentinel() {
   "created": "$ts"
 }
 EOF
+    mv "$sentinel.tmp" "$sentinel"
     echo "fleet-claim: WARN gh remove-label failed for '$label' on $repo#$issue; wrote sentinel $sentinel" >&2
 }
 
@@ -518,7 +516,7 @@ _remove_claim_label() {
 #   Exit 0 on successful removal (or label already absent). Exit 1 only
 #   after both attempts fail. Persistent PR ownership never queues a delayed
 #   removal: it could erase ownership reacquired before the orphan replay.
-#   Nor does a review claim (see write_orphan_sentinel).
+#   A review claim's sentinel removes nothing itself (see write_orphan_sentinel).
 gh_release_label() {
     local repo="$1" issue="$2" label="$3" persistent_pr_owner="${4:-0}"
     if _remove_claim_label "$repo" "$issue" "$label"; then
@@ -4452,6 +4450,41 @@ open_issue_claim_labels() {
         | claim_labels_from_json "$prefix" "$limit" issue
 }
 
+# _named_review_labels <repo>
+#   `<number><TAB><label><TAB><sentinel>` for every review label on <repo> that
+#   this host has a note of: failed removals, newest first, then the liveness
+#   markers, which have no sentinel.
+_named_review_labels() {
+    local repo="$1" orphans_dir="${FLEET_ORPHANS_DIR:-$HOME/.fleet/orphans}" marker marked
+    python3 -c '
+import json, os, re, sys
+folder, repo = sys.argv[1:]
+try:
+    names = sorted((n for n in os.listdir(folder) if n.endswith(".json")), reverse=True)
+except OSError:
+    names = []
+for name in names:
+    try:
+        with open(os.path.join(folder, name)) as f:
+            note = json.load(f)
+        number, label = str(note["issue"]), note["label"]
+        wanted = (note["repo"] == repo and re.fullmatch("[0-9]+", number)
+                  and re.fullmatch(r"fleet:reviewing-[\w.-]+", label))
+    except (OSError, ValueError, KeyError, TypeError):
+        continue
+    if wanted:
+        print(number, label, name, sep="\t")
+' "$orphans_dir" "$repo" | tr -d '\r'
+    for marker in "$CLAIMS_DIR"/_prlabel-reviewing-*; do
+        [[ -f "$marker" ]] || continue
+        marked=$(tr -d '\r\n' < "$marker" 2>/dev/null) || continue
+        marked="${marked#"$repo#"}"
+        [[ "$marked" =~ ^[0-9]+$ ]] || continue
+        printf '%s\tfleet:reviewing-%s-%s\t\n' "$marked" "$(derive_host)" \
+            "${marker##*/_prlabel-reviewing-}"
+    done
+}
+
 # cmd_cleanup_gh <repo> [<repo> ...]
 #   Five-pass GitHub label sweep — see help text for the full contract.
 #   With CLEANUP_OWN_HOST=1 (`cleanup --gh --own-host`, the follower form the
@@ -4532,22 +4565,30 @@ for issue in issues:
         label_sweep_plan+=$'\n'"$plan_review_issues"
 
         # Both lists hold open targets only, and smoke runs claim merged PRs.
-        # A claim a marker on this host still names is swept wherever its
-        # target is, or it refuses that agent's review claims with no end.
-        local marker marked marked_label
-        for marker in "$CLAIMS_DIR"/_prlabel-reviewing-*; do
-            [[ -f "$marker" ]] || continue
-            marked=$(tr -d '\r\n' < "$marker" 2>/dev/null) || continue
-            marked="${marked#"$repo#"}"
-            [[ "$marked" =~ ^[0-9]+$ ]] || continue
-            marked_label="fleet:reviewing-${this_host}-${marker##*/_prlabel-reviewing-}"
-            grep -qxF -e $'PR\t'"$marked"$'\t'"$marked_label" \
-                -e $'issue\t'"$marked"$'\t'"$marked_label" <<< "$label_sweep_plan" && continue
-            if _fetch_live_labels "$repo" "$marked" "$marked_label" 2>/dev/null \
-                    | grep -qxF -- "$marked_label"; then
-                label_sweep_plan+=$'\n'$'PR\t'"$marked"$'\t'"$marked_label"
+        # A label this host has a note of is swept wherever its target is. A
+        # sentinel is dropped only for a newer one on the same label, or once a
+        # read made after it was written shows the label gone; so every note is
+        # listed before the first read.
+        local named_labels number noted_label sentinel live_labels
+        local -A named_seen=()
+        named_labels=$(_named_review_labels "$repo")
+        while IFS=$'\t' read -r number noted_label sentinel; do
+            [[ -n "$noted_label" ]] || continue
+            [[ -z "$sentinel" ]] || sentinel="${FLEET_ORPHANS_DIR:-$HOME/.fleet/orphans}/$sentinel"
+            if [[ -n "${named_seen["$number $noted_label"]:-}" ]]; then
+                [[ -z "$sentinel" ]] || rm -f "$sentinel"
+                continue
             fi
-        done
+            named_seen["$number $noted_label"]=1
+            grep -qxF -e $'PR\t'"$number"$'\t'"$noted_label" \
+                -e $'issue\t'"$number"$'\t'"$noted_label" <<< "$label_sweep_plan" && continue
+            live_labels=$(_fetch_live_labels "$repo" "$number" "$noted_label" 2>/dev/null) || continue
+            if grep -qxF -- "$noted_label" <<< "$live_labels"; then
+                label_sweep_plan+=$'\n'$'PR\t'"$number"$'\t'"$noted_label"
+            elif [[ -n "$sentinel" ]]; then
+                rm -f "$sentinel"
+            fi
+        done <<< "$named_labels"
 
         [[ -z "$label_sweep_plan" ]] && continue
 
@@ -5088,9 +5129,7 @@ except Exception:
         fi
 
         if [[ "$label" == fleet:reviewing-* ]]; then
-            echo "replay_orphans: dropped the queued remove of '$label' on $repo#$issue; the review sweep judges it"
-            rm -f "$sentinel" 2>/dev/null || true
-            continue
+            continue  # cmd_cleanup_gh reads these and drops them
         fi
 
         # An older fleet-claim queued steward labels that carry no claim token. A
@@ -8322,8 +8361,10 @@ commands:
                                 while its dispatch record names this
                                 target:
                                 (1) stale fleet:reviewing-* labels off
-                                    open PRs and fleet:plan-review
-                                    issues; stale fleet:resolving-* and
+                                    open PRs, fleet:plan-review issues
+                                    and any target a claim marker or
+                                    failed removal on this host names;
+                                    stale fleet:resolving-* and
                                     fleet:amending-* labels off open
                                     PRs (>30 min age). A same-host
                                     amending label is kept while a
