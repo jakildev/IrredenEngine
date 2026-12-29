@@ -31,7 +31,8 @@ For the last two, --worktree-of <clone> names the clone <path> is a registered
 worktree of, so that its registration follows the move.
 
 Exit status: 0 done, 1 failed, 2 usage, 3 some running dispatch's scratch is
-not known (no inventory, an unreadable one, another directory's), 4 kept.
+not known (no inventory, an unreadable one, another directory's, or records
+that cannot be listed), 4 kept.
 """
 
 import argparse
@@ -115,10 +116,24 @@ def read_json(path, what):
     return data
 
 
+def listed(directory, suffix):
+    """The files of <directory> named *<suffix>, none when it does not exist.
+
+    Path.glob also answers "none" for a directory it cannot read.
+    """
+    try:
+        with os.scandir(directory) as rows:
+            return sorted(Path(row.path) for row in rows if row.name.endswith(suffix))
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise Unknown(f"{directory} is unreadable ({type(e).__name__})") from e
+
+
 def running(root):
     """(agent, inventory) of each dispatch record."""
     found = []
-    for path in sorted((state_dir() / "dispatch").glob("*.json")):
+    for path in listed(state_dir() / "dispatch", ".json"):
         record = read_json(path, f"dispatch record {path.name}")
         if record is None:
             continue
@@ -129,7 +144,7 @@ def running(root):
         what = f"the scratch inventory of the dispatch on {agent}"
         inventory = read_json(inventory_path(ident), what)
         if inventory is None:
-            if not path.exists():
+            if read_json(path, f"dispatch record {path.name}") is None:
                 continue
             raise Unknown(f"{what} is missing")
         if inventory.get("root") != same_root(root):
@@ -243,11 +258,11 @@ def aside(root, path, cutoff, target, clone=None):
 
 def retire():
     named = set()
-    for path in (state_dir() / "dispatch").glob("*.json"):
+    for path in listed(state_dir() / "dispatch", ".json"):
         named.add((read_json(path, path.name) or {}).get("scratch_inventory"))
-    for path in sessions_dir().glob("*.session.json"):
+    for path in listed(sessions_dir(), ".session.json"):
         named.add((read_json(path, path.name) or {}).get("scratch_inventory"))
-    for path in (state_dir() / "scratch-inventory").glob("*.json"):
+    for path in listed(state_dir() / "scratch-inventory", ".json"):
         if path.stem not in named:
             path.unlink(missing_ok=True)
 

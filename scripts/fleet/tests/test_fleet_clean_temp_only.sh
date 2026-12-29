@@ -156,6 +156,33 @@ for f in "$root/away"/*.json; do
 done
 refuses "an inventory of another dir" "is of another directory"
 cp "$root/away"/*.json "$FLEET_STATE_DIR/scratch-inventory/"
+# The record is good again, so only the listing can refuse.
+chmod 000 "$RECORDS"
+if ls "$RECORDS" >/dev/null 2>&1; then
+    echo "  note: permissions do not bind here; the unreadable dir is only the case below"
+else
+    refuses "a records dir that cannot be read" "is unreadable"
+fi
+chmod 755 "$RECORDS"
+mv "$RECORDS" "$root/records"
+echo x > "$RECORDS"
+refuses "a records dir that cannot be listed" "is unreadable"
+before=$(ls "$FLEET_STATE_DIR/scratch-inventory")
+python3 "$HELPER" retire >/dev/null
+assert_eq "$?" 3 "T4 retire refuses too"
+assert_eq "$(ls "$FLEET_STATE_DIR/scratch-inventory")" "$before" "T4 and retires nothing"
+rm -f "$RECORDS"
+mkdir "$TS/fleet-pool-4"
+echo x > "$HOME/.fleet/claims"
+clean --apply
+assert_eq "$rc" 0 "T4 no records dir means no dispatch: exit 0"
+gone "$TS/stale-4" "T4 and the stale entry goes"
+exists "$TS/fleet-pool-4" "T4 a pane's scratch dir stays while the claims cannot be listed"
+assert_contains "$out" "fleet-pool-4  (busy state unknown: cannot read $HOME/.fleet/claims)" "T4 and says why"
+rm -f "$HOME/.fleet/claims"
+clean --apply
+gone "$TS/fleet-pool-4" "T4 it goes once they can"
+mv "$root/records" "$RECORDS"
 
 echo "T5: changes between discovery and deletion"
 ended pool-9
@@ -477,5 +504,80 @@ exists "$(quarantined 0.judged)" "T11 what it left is marked as judged"
 clean --apply
 assert_eq "$rc" 0 "T11 the next pass succeeds"
 assert_eq "$(find "$TS" -mindepth 1)" "" "T11 and removes it"
+
+echo "T12: every check runs again on the moved item"
+# Each item turns ineligible through something its own files' ages do not show,
+# or not alone. The wrapped python3 changes the -before ones as their move
+# starts and the -after ones once they are moved, where they are by then.
+rm -rf "$TS"/* "$TS"/.[!.]* "$RECORDS"/*.json
+head=$(git -C "$ENGINE" rev-parse HEAD)
+blob=$(git -C "$ENGINE" rev-parse HEAD:.gitignore)
+for w in before after idle; do
+    git -C "$ENGINE" worktree add -q --detach "$TS/wt-commit-$w"
+    git -C "$ENGINE" worktree add -q -b "b-$w" "$TS/wt-branch-$w" 2>/dev/null
+    git -C "$ENGINE" branch -q "only-$w" "$(git -C "$ENGINE" commit-tree -p "$head" -m "$w" "$head^{tree}")"
+    git -C "$ENGINE" worktree add -q --detach "$TS/wt-ref-$w" "only-$w"
+    for f in clone-commit repo-track repo-ignore; do git clone -q "$root/origin.git" "$TS/$f-$w"; done
+    cmake_build "$TS/repo-track-$w/build"
+    cmake_build "$TS/repo-ignore-$w/build"
+done
+git -C "$ENGINE" worktree add -q --detach "$TS/wt-lock-after"
+sleep 1
+began pool-6 "$(date +%s)"
+sleep 1
+for f in "$TS"/repo-*; do echo now > "$f/keep"; done   # so that only the builds are stale
+cat > "$root/bin/python3" <<PY
+#!/usr/bin/env bash
+[[ "\${2:-}" == aside ]] || exec "$real_python" "\$@"
+for ((n = 1; n < \$#; n++)); do
+    next=\$((n + 1))
+    case "\${!n}" in --path) path="\${!next}" ;; --to) to="\${!next}" ;; esac
+done
+# Each commit has its own message: equal ones made in one second are one object,
+# and a branch would hold the detached one.
+change() {
+    case "\$path" in
+        */wt-commit-* | */wt-branch-* | */clone-commit-*)
+            git -C "\$1" -c commit.gpgsign=false commit -q --allow-empty -m "mine \${path##*/}" ;;
+        */wt-ref-*) git -C "$ENGINE" branch -q -D "only-\${path##*-}" ;;
+        */wt-lock-*) git -C "$ENGINE" worktree lock "\$1" ;;
+        */repo-track-*) git -C "\${path%/*}" update-index --add --cacheinfo "100644,$blob,build/f" ;;
+        */repo-ignore-*) : > "\${path%/*}/.gitignore" ;;
+    esac >&2
+}
+[[ "\$path" != *-before* ]] || change "\$path"
+"$real_python" "\$@"
+status=\$?
+[[ "\$path" != *-after* ]] || change "\$to"
+exit \$status
+PY
+chmod +x "$root/bin/python3"
+PATH="$root/bin:$PATH" clean --apply
+rm -f "$root/bin/python3"
+assert_eq "$rc" 0 "T12 skips are not failures"
+trees=$(git -C "$ENGINE" worktree list)
+stays() {
+    exists "$TS/$1" "T12 $1 is back in its place"
+    assert_contains "$out" "skipped: $TS/$1 (changed since discovery: $2" "T12 $1 says why"
+    [[ "$1" != wt-* ]] || assert_contains "$trees" "tmp/$1 " "T12 $1 is registered there"
+}
+for w in before after; do
+    stays "wt-commit-$w" "HEAD "
+    stays "wt-branch-$w" "written since discovery"
+    stays "wt-ref-$w" "HEAD "
+    stays "clone-commit-$w" "checkout "
+    stays "repo-track-$w/build" "git tracks files in it"
+    stays "repo-ignore-$w/build" "not git-ignored"
+    for f in wt-commit wt-branch clone-commit; do
+        assert_eq "$(git -C "$TS/$f-$w" log -1 --format=%s 2>/dev/null)" "mine $f-$w" "T12 the commit in $f-$w is its HEAD"
+    done
+done
+stays wt-lock-after "locked"
+for f in wt-commit-idle wt-branch-idle wt-ref-idle clone-commit-idle repo-track-idle/build repo-ignore-idle/build; do
+    gone "$TS/$f" "T12 $f, which nothing changed, goes"
+done
+assert_eq "$(find "$TS" -maxdepth 1 -name '.fleet-clean-aside*')" "" "T12 no aside dir is left"
+clean
+assert_absent "$out" "temp-worktree " "T12 a worktree committed to since the dispatch began is not offered again"
 
 summarize "fleet-clean temp-only tests"
