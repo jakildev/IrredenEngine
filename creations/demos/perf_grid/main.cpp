@@ -1165,7 +1165,7 @@ void createGridEntities() {
                     occluded |= VoxelFlags::kFaceOccludedPosZ;
                 auto cellSet = IREntity::getComponentOptional<C_VoxelSetNew>(cellEntity);
                 if (cellSet.has_value()) {
-                    cellSet.value()->voxels_[0].flags_ |= occluded;
+                    cellSet.value()->voxels()[0].flags_ |= occluded;
                     cellSet.value()->markPoolRecordsChanged(0, 1);
                 }
             }
@@ -1823,7 +1823,7 @@ void driveStaticFixtureScript() {
     if (g_state.staticFixture_.recolorEveryUpdate_) {
         IREntity::forEachComponent<C_VoxelSetNew>([](C_VoxelSetNew &set) {
             if (set.numVoxels_ > 0) {
-                set.changeVoxelColorAll(set.voxels_[0].color_);
+                set.changeVoxelColorAll(set.voxels()[0].color_);
             }
         });
     }

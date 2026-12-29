@@ -70,7 +70,7 @@ TEST_F(CommandRandomizeVoxelsTest, RandomizesUnlockedPreservesAlphaSkipsLockedAn
     ASSERT_EQ(lockedSet.numVoxels_, 8);
 
     // Carve local voxel 0 (alpha -> 0), then resync so the pool mask reflects it.
-    unlockedSet.voxels_[0].deactivate();
+    unlockedSet.voxels()[0].deactivate();
     unlockedSet.resyncAfterRawEdits();
 
     const auto &pool = IREntity::getComponent<C_VoxelPool>(canvas);
@@ -79,10 +79,10 @@ TEST_F(CommandRandomizeVoxelsTest, RandomizesUnlockedPreservesAlphaSkipsLockedAn
     std::vector<Color> unlockedBefore;
     std::vector<Color> lockedBefore;
     for (int i = 0; i < unlockedSet.numVoxels_; ++i) {
-        unlockedBefore.push_back(unlockedSet.voxels_[i].color_);
+        unlockedBefore.push_back(unlockedSet.voxels()[i].color_);
     }
     for (int i = 0; i < lockedSet.numVoxels_; ++i) {
-        lockedBefore.push_back(lockedSet.voxels_[i].color_);
+        lockedBefore.push_back(lockedSet.voxels()[i].color_);
     }
     ASSERT_FALSE(maskBit(unlockedSet, pool, 0)) << "carved voxel starts inactive";
 
@@ -94,7 +94,7 @@ TEST_F(CommandRandomizeVoxelsTest, RandomizesUnlockedPreservesAlphaSkipsLockedAn
     bool anyRgbChanged = false;
     for (int i = 0; i < unlockedSet.numVoxels_; ++i) {
         const Color &before = unlockedBefore[i];
-        const Color &after = unlockedSet.voxels_[i].color_;
+        const Color &after = unlockedSet.voxels()[i].color_;
         EXPECT_EQ(after.alpha_, before.alpha_) << "alpha preserved at voxel " << i;
         if (after.red_ != before.red_ || after.green_ != before.green_ ||
             after.blue_ != before.blue_) {
@@ -105,18 +105,18 @@ TEST_F(CommandRandomizeVoxelsTest, RandomizesUnlockedPreservesAlphaSkipsLockedAn
 
     // Carved voxel 0 is skipped entirely: color byte-identical, still inactive,
     // pool mask unchanged.
-    EXPECT_EQ(unlockedSet.voxels_[0].color_.red_, unlockedBefore[0].red_);
-    EXPECT_EQ(unlockedSet.voxels_[0].color_.green_, unlockedBefore[0].green_);
-    EXPECT_EQ(unlockedSet.voxels_[0].color_.blue_, unlockedBefore[0].blue_);
-    EXPECT_EQ(unlockedSet.voxels_[0].color_.alpha_, 0);
+    EXPECT_EQ(unlockedSet.voxels()[0].color_.red_, unlockedBefore[0].red_);
+    EXPECT_EQ(unlockedSet.voxels()[0].color_.green_, unlockedBefore[0].green_);
+    EXPECT_EQ(unlockedSet.voxels()[0].color_.blue_, unlockedBefore[0].blue_);
+    EXPECT_EQ(unlockedSet.voxels()[0].color_.alpha_, 0);
     EXPECT_FALSE(maskBit(unlockedSet, pool, 0)) << "carved voxel stays inactive";
 
     // Locked set: byte-identical (excluded from the query).
     for (int i = 0; i < lockedSet.numVoxels_; ++i) {
-        EXPECT_EQ(lockedSet.voxels_[i].color_.red_, lockedBefore[i].red_);
-        EXPECT_EQ(lockedSet.voxels_[i].color_.green_, lockedBefore[i].green_);
-        EXPECT_EQ(lockedSet.voxels_[i].color_.blue_, lockedBefore[i].blue_);
-        EXPECT_EQ(lockedSet.voxels_[i].color_.alpha_, lockedBefore[i].alpha_);
+        EXPECT_EQ(lockedSet.voxels()[i].color_.red_, lockedBefore[i].red_);
+        EXPECT_EQ(lockedSet.voxels()[i].color_.green_, lockedBefore[i].green_);
+        EXPECT_EQ(lockedSet.voxels()[i].color_.blue_, lockedBefore[i].blue_);
+        EXPECT_EQ(lockedSet.voxels()[i].color_.alpha_, lockedBefore[i].alpha_);
     }
 }
 

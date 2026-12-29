@@ -170,7 +170,7 @@ void probeCeilingShadow(State &demo) {
     const auto retainedCells = [&](IREntity::EntityId entity, vec3 origin, bool cut) {
         std::vector<IRMath::ivec3> cells;
         const auto &set = IREntity::getComponent<C_VoxelSetNew>(entity);
-        for (const auto &position : set.globalPositions_) {
+        for (const auto &position : set.globalPositions()) {
             const auto center = IRMath::roundVec3HalfUp(position.pos_);
             const IRPrefab::Fog::FogWindowTexel cell{
                 fog.field_->getCell(IRMath::ivec2(center)),

@@ -177,7 +177,7 @@ IREntity::EntityId spatialNavigationEditableEntity(const EditorState &editor);
 inline bool evaluateSpatialNavigationSurface(const void *context, std::string &actual) {
     const auto entity = spatialNavigationEditableEntity(boundEditor(context));
     const auto &set = IREntity::getComponent<IRComponents::C_VoxelSetNew>(entity);
-    if (set.globalPositions_.empty()) {
+    if (set.globalPositions().empty()) {
         actual = "no voxel positions";
         return false;
     }
@@ -187,14 +187,14 @@ inline bool evaluateSpatialNavigationSurface(const void *context, std::string &a
         actual = "framebuffer read failed";
         return false;
     }
-    const auto origin = set.globalPositions_[0].pos_;
+    const auto origin = set.globalPositions()[0].pos_;
     IRMath::vec2 low(framebuffer), high(0);
     IRMath::ivec3 occupiedLow(set.size_), occupiedHigh(0);
     for (int z = 0; z < set.size_.z; ++z)
         for (int y = 0; y < set.size_.y; ++y)
             for (int x = 0; x < set.size_.x; ++x) {
                 const IRMath::ivec3 cell(x, y, z);
-                if (set.voxels_[IRMath::index3DtoIndex1D(cell, set.size_)].color_.alpha_ == 0)
+                if (set.voxels()[IRMath::index3DtoIndex1D(cell, set.size_)].color_.alpha_ == 0)
                     continue;
                 occupiedLow = IRMath::min(occupiedLow, cell);
                 occupiedHigh = IRMath::max(occupiedHigh, cell);
@@ -257,7 +257,7 @@ inline bool evaluateSpatialNavigationSurface(const void *context, std::string &a
                 direction,
                 set.size_,
                 [&](IRMath::ivec3 cell) {
-                    return set.voxels_[IRMath::index3DtoIndex1D(cell, set.size_)].color_.alpha_ !=
+                    return set.voxels()[IRMath::index3DtoIndex1D(cell, set.size_)].color_.alpha_ !=
                            0;
                 }
             );

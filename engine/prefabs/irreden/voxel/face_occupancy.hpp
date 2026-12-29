@@ -47,7 +47,7 @@ inline std::int64_t packCellKey(IRMath::ivec3 cell) {
 /// callers invoke this from any set-level mutator that toggles voxel
 /// occupancy (`activateAll`, `deactivateAll`, `fillPlane`, `reshape`,
 /// dense-data ctor). Per-voxel `activate`/`deactivate` on
-/// `C_VoxelSetNew::voxels_[i]` do not auto-update — the caller pays the
+/// `C_VoxelSetNew::voxels()[i]` do not auto-update — the caller pays the
 /// per-set recompute cost if needed.
 inline void recomputeFaceOccupancy(std::span<IRComponents::C_Voxel> voxels, IRMath::ivec3 size) {
     if (size.x <= 0 || size.y <= 0 || size.z <= 0) {

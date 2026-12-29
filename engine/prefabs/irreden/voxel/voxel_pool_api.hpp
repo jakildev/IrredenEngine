@@ -148,6 +148,18 @@ inline IRRender::VoxelPoolAllocation allocate(unsigned int size, IREntity::Entit
     return IRRender::VoxelPoolAllocation{};
 }
 
+struct SetAllocation {
+    IRRender::VoxelPoolAllocation slots_;
+    const IRRender::VoxelPoolAllocation *arrays_ = nullptr;
+};
+
+inline SetAllocation allocateForSet(unsigned int size, IREntity::EntityId canvasEntity) {
+    if (auto *pool = detail::poolForCanvas(canvasEntity)) {
+        return {pool->allocateVoxels(size), &pool->arrayView()};
+    }
+    return {};
+}
+
 inline bool canAllocate(unsigned int size, IREntity::EntityId canvasEntity) {
     if (auto *pool = detail::poolForCanvas(canvasEntity)) {
         return pool->canAllocateVoxels(size);

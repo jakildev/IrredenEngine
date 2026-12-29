@@ -29,16 +29,16 @@ namespace IRShapeDebug {
 
 void SceneBuilder::applyCheckerboard(C_VoxelSetNew &voxelSet, Color baseColor) {
     for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-        if (voxelSet.voxels_[i].color_.alpha_ == 0)
+        if (voxelSet.voxels()[i].color_.alpha_ == 0)
             continue;
-        ivec3 cellPos = IRMath::roundVec3HalfUp(voxelSet.positions_[i].pos_);
+        ivec3 cellPos = IRMath::roundVec3HalfUp(voxelSet.positions()[i].pos_);
         Color c = baseColor;
         if (((cellPos.x + cellPos.y + cellPos.z) & 1) != 0) {
             c.red_ = static_cast<std::uint8_t>(c.red_ * 0.55f);
             c.green_ = static_cast<std::uint8_t>(c.green_ * 0.55f);
             c.blue_ = static_cast<std::uint8_t>(c.blue_ * 0.55f);
         }
-        voxelSet.voxels_[i].color_ = c;
+        voxelSet.voxels()[i].color_ = c;
     }
     voxelSet.markPoolRecordsChanged();
 }
@@ -68,9 +68,9 @@ void SceneBuilder::applyDepthColor(
     float denom = IRMath::max((4.0f / 3.0f) * dColor, 1.0f);
 
     for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-        if (voxelSet.voxels_[i].color_.alpha_ == 0)
+        if (voxelSet.voxels()[i].color_.alpha_ == 0)
             continue;
-        ivec3 cellPos = IRMath::roundVec3HalfUp(voxelSet.positions_[i].pos_);
+        ivec3 cellPos = IRMath::roundVec3HalfUp(voxelSet.positions()[i].pos_);
         float d = static_cast<float>(cellPos.x + cellPos.y + cellPos.z);
         float t = IRMath::clamp((d + dColor) / denom, 0.0f, 1.0f);
         vec3 rgb = hsvToRgbCpu(vec3(0.66f * t, 1.0f, 1.0f));
@@ -80,7 +80,7 @@ void SceneBuilder::applyDepthColor(
             static_cast<std::uint8_t>(IRMath::clamp(rgb.z, 0.0f, 1.0f) * 255.0f),
             255
         };
-        voxelSet.voxels_[i].color_ = c;
+        voxelSet.voxels()[i].color_ = c;
     }
     voxelSet.markPoolRecordsChanged();
 }
@@ -101,7 +101,7 @@ EntityId SceneBuilder::createVoxelPoolShapeSized(
     vec4 sdfParams = IRMath::SDF::effectiveParams(sdfType, shapeParams);
 
     int activeCount = 0;
-    for (const auto &voxel : vs.voxels_) {
+    for (const auto &voxel : vs.voxels()) {
         activeCount += voxel.color_.alpha_ != 0;
     }
     // Debug tint is opt-in: --depth-color visualizes z-bands; --checkerboard
@@ -278,7 +278,7 @@ void SceneBuilder::createGpuVoxelTransformSmoke() {
         C_VoxelSetNew{size, Color{120, 220, 160, 255}, EntityAnchor::CENTER}
     );
     auto &vs = IREntity::getComponent<C_VoxelSetNew>(entity);
-    for (C_Voxel &voxel : vs.voxels_) {
+    for (C_Voxel &voxel : vs.voxels()) {
         voxel.bone_id_ = 0;
     }
     vs.markPoolRecordsChanged();
@@ -328,8 +328,8 @@ void SceneBuilder::createSkinnedVoxelSmoke() {
 
     // Paint bone ids from each voxel's entity-local x: left half follows the
     // root bone, right half the elbow.
-    for (std::size_t i = 0; i < vs.voxels_.size(); ++i) {
-        vs.voxels_[i].bone_id_ = (vs.positions_[i].pos_.x < 0.0f) ? 0 : 1;
+    for (std::size_t i = 0; i < vs.voxels().size(); ++i) {
+        vs.voxels()[i].bone_id_ = (vs.positions()[i].pos_.x < 0.0f) ? 0 : 1;
     }
     vs.markPoolRecordsChanged();
 

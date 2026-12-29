@@ -82,6 +82,67 @@ class VoxelSetColdBlock : public testing::Test {
     Rebuild m_rebuild;
 };
 
+using ConstSet = const C_VoxelSetNew &;
+using ConstPositions = std::span<const IRRender::VoxelGpuPosition>;
+static_assert(std::is_same_v<decltype(std::declval<ConstSet>().positions()), ConstPositions>);
+static_assert(std::is_same_v<decltype(std::declval<ConstSet>().globalPositions()), ConstPositions>);
+static_assert(
+    std::is_same_v<decltype(std::declval<ConstSet>().positionOffsets()), std::span<const vec3>>
+);
+static_assert(
+    std::is_same_v<decltype(std::declval<ConstSet>().voxels()), std::span<const C_Voxel>>
+);
+
+void expectEmptyViews(const C_VoxelSetNew &set) {
+    EXPECT_TRUE(set.positions().empty());
+    EXPECT_TRUE(set.positionOffsets().empty());
+    EXPECT_TRUE(set.globalPositions().empty());
+    EXPECT_TRUE(set.voxels().empty());
+}
+
+TEST_F(VoxelSetColdBlock, ResidentCopiesAliasSlotsAndPoolCopiesOwnTheirArrays) {
+    expectEmptyViews(C_VoxelSetNew{});
+    auto set = stagedSet();
+    expectEmptyViews(set);
+    const auto canvas = makeCanvas(128);
+    auto &pool = IREntity::getComponent<C_VoxelPool>(canvas);
+    pool.allocateVoxels(5);
+    ASSERT_TRUE(set.attachToCanvas(canvas));
+    C_VoxelSetNew copy = set;
+    C_VoxelSetNew moved = std::move(copy);
+    EXPECT_FALSE(moved.ownsColdBlock());
+    moved.positions()[2].pos_ = vec3(11);
+    moved.positionOffsets()[2] = vec3(12);
+    moved.globalPositions()[2].pos_ = vec3(13);
+    moved.voxels()[2].color_ = kEdited;
+    EXPECT_EQ(pool.getPositions()[7].pos_, vec3(11));
+    EXPECT_EQ(pool.getPositionOffsets()[7], vec3(12));
+    EXPECT_EQ(pool.getPositionGlobals()[7].pos_, vec3(13));
+    EXPECT_EQ(packed(pool.getColors()[7]), kEdited.toPackedRGBA());
+    EXPECT_EQ(set.voxels().data(), moved.voxels().data());
+
+    C_VoxelPool independent = pool;
+    const auto &view = independent.arrayView();
+    EXPECT_EQ(view.positions_.data(), independent.getPositions().data());
+    EXPECT_EQ(view.positionOffsets_.data(), independent.getPositionOffsets().data());
+    EXPECT_EQ(view.positionGlobals_.data(), independent.getPositionGlobals().data());
+    EXPECT_EQ(view.voxels_.data(), independent.getColors().data());
+    EXPECT_NE(view.voxels_.data(), pool.getColors().data());
+
+    set.captureRotationSource(set.voxels());
+    C_VoxelSetNew rotated = set;
+    EXPECT_NE(rotated.rotationSourceVoxels().data(), set.rotationSourceVoxels().data());
+    EXPECT_EQ(rotated.voxels().data(), moved.voxels().data());
+    rotated.clearRotationSource();
+    EXPECT_FALSE(rotated.ownsColdBlock());
+    EXPECT_EQ(rotated.voxels().data(), moved.voxels().data());
+    set.detachToStaged();
+    expectEmptyViews(set);
+    ASSERT_TRUE(set.attachToCanvas(canvas));
+    EXPECT_EQ(set.voxels().data(), pool.getColors().data() + 5 + kVoxels);
+    EXPECT_EQ(packed(set.voxels()[2]), kEdited.toPackedRGBA());
+}
+
 TEST_F(VoxelSetColdBlock, CopiesOfAStagedSetKeepTheirOwnRecords) {
     C_VoxelSetNew source = stagedSet();
     const C_VoxelSetNew constructed{source};
@@ -150,7 +211,7 @@ TEST_F(VoxelSetColdBlock, OnlyAStagedSetOwnsABlockAndAttachReleasesIt) {
     EXPECT_FALSE(setOf(staged).ownsColdBlock());
     EXPECT_EQ(setOf(staged).numVoxels_, kVoxels);
     EXPECT_EQ(setOf(staged).localOriginMin(), kOrigin);
-    EXPECT_EQ(packed(setOf(staged).voxels_[3]), kAuthored.toPackedRGBA());
+    EXPECT_EQ(packed(setOf(staged).voxels()[3]), kAuthored.toPackedRGBA());
 }
 
 TEST_F(VoxelSetColdBlock, AGridSetOwnsABlockOnlyWhileItIsRotated) {
@@ -200,6 +261,7 @@ TEST_F(VoxelSetColdBlock, ASeedThatFindsNoPoolSpaceKeepsTheStagedOrigin) {
     EXPECT_THROW(set.attachToCanvas(canvas), std::runtime_error);
 #endif
 
+    expectEmptyViews(set);
     EXPECT_EQ(set.numVoxels_, 0);
     EXPECT_EQ(set.recordCount(), 0u);
     EXPECT_EQ(set.localOriginMin(), kOrigin);

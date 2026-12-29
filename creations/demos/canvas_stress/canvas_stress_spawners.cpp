@@ -417,11 +417,11 @@ EntityId spawnDetachedReVoxelizeSolid(
     if (multiColor) {
         C_VoxelSetNew &voxelSet = IREntity::getComponent<C_VoxelSetNew>(solid);
         for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-            if (voxelSet.voxels_[i].color_.alpha_ == 0) {
+            if (voxelSet.voxels()[i].color_.alpha_ == 0) {
                 continue; // skip carved-away voxels
             }
-            voxelSet.voxels_[i].color_ =
-                reVoxelizeVerifyColor(voxelSet.positions_[i].pos_, voxelSet.size_);
+            voxelSet.voxels()[i].color_ =
+                reVoxelizeVerifyColor(voxelSet.positions()[i].pos_, voxelSet.size_);
         }
         // RGBA written through the raw pool span (no alpha change) — the active
         // mask is unaffected; the notification queues the record upload.

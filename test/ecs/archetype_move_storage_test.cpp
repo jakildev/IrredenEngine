@@ -213,6 +213,8 @@ TEST_F(ArchetypeMoveStorage, ResidentSetSpansFollowTheirCanvasThroughArchetypeMo
     const ivec3 poolSize{8, 8, 8};
     const IREntity::EntityId canvasA = IREntity::createEntity(C_VoxelPool{poolSize});
     const IREntity::EntityId canvasB = IREntity::createEntity(C_VoxelPool{poolSize});
+    IREntity::getComponent<C_VoxelPool>(canvasA).allocateVoxels(3);
+    IREntity::getComponent<C_VoxelPool>(canvasB).allocateVoxels(7);
     const IREntity::EntityId setA =
         IREntity::createEntity(C_VoxelSetNew{ivec3(4), Color{200, 100, 50, 255}, false, canvasA});
     const IREntity::EntityId setB =
@@ -226,9 +228,11 @@ TEST_F(ArchetypeMoveStorage, ResidentSetSpansFollowTheirCanvasThroughArchetypeMo
         const auto &set = IREntity::getComponent<C_VoxelSetNew>(object);
         ASSERT_GT(set.numVoxels_, 0);
         const std::size_t start = set.voxelStartIdx_;
-        EXPECT_EQ(set.voxels_.data(), pool.getColors().data() + start);
-        EXPECT_EQ(set.positions_.data(), pool.getPositions().data() + start);
-        EXPECT_EQ(set.globalPositions_.data(), pool.getPositionGlobals().data() + start);
+        EXPECT_EQ(start, canvas == canvasA ? 3u : 7u);
+        EXPECT_EQ(set.positionOffsets().data(), pool.getPositionOffsets().data() + start);
+        EXPECT_EQ(set.voxels().data(), pool.getColors().data() + start);
+        EXPECT_EQ(set.positions().data(), pool.getPositions().data() + start);
+        EXPECT_EQ(set.globalPositions().data(), pool.getPositionGlobals().data() + start);
         EXPECT_EQ(set.authoredRecords().data(), pool.getColors().data() + start);
     }
     EXPECT_EQ(

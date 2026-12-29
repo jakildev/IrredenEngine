@@ -306,7 +306,7 @@ TEST_F(VoxelPoolTeardown, RehomedSetKeepsItsPriorityTiersCounted) {
     EXPECT_TRUE(poolOf(canvasB).hasPerTrixelPriority());
     EXPECT_FALSE(poolOf(canvasA).hasPerTrixelPriority());
     for (int i = 0; i < set.numVoxels_; ++i) {
-        EXPECT_EQ(set.voxels_[i].reserved_ & kPriorityMask, 2u) << "voxel " << i;
+        EXPECT_EQ(set.voxels()[i].reserved_ & kPriorityMask, 2u) << "voxel " << i;
     }
 }
 
@@ -381,9 +381,9 @@ TEST_F(VoxelPoolTeardown, RehomedRiggedSetIsRestampedByTheSeedPass) {
     {
         C_VoxelSetNew &set = mutableSetOf(rigRoot);
         set.gpuTransformSlot_ = kEntitySlot;
-        set.voxels_[0].bone_id_ = 0;
-        set.voxels_[1].bone_id_ = 1;
-        set.voxels_[2].bone_id_ = 7;
+        set.voxels()[0].bone_id_ = 0;
+        set.voxels()[1].bone_id_ = 1;
+        set.voxels()[2].bone_id_ = 7;
         C_Skeleton skeleton;
         for (int i = 0; i < 2; ++i) {
             skeleton.joints_.push_back(IREntity::createEntity(C_Joint{}));
