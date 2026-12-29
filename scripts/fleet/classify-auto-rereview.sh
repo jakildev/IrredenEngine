@@ -41,6 +41,15 @@
 # merging it into the pushed base adds nothing, even when upstream edited
 # another part of the same file. The event tip may have advanced since
 # the replay and cannot establish what the push actually contains.
+#
+# Equal net diffs do not prove that AFTER still has everything BEFORE did. A
+# child that undoes its parent's change has no net change there against the
+# fork, so a replay or a merge that brings the change back looks mechanical.
+# Merging BEFORE into AFTER with the parent's tip as merge base shows it:
+# the result is AFTER only if nothing was lost. The three SHAs do not name
+# that tip, but it lies between the fork and BEFORE, so every commit there
+# must pass. The count N says nothing about it, because a replay can split
+# or join commits.
 
 set -uo pipefail
 
@@ -109,8 +118,8 @@ net_patch_id() {  # $1 = base  $2 = tip
   git --literal-pathspecs diff "$@" | git patch-id --verbatim | awk '{print $1}'
 }
 
-rereview() {
-  echo "Cannot establish the PR diff — re-reviewing." >&2
+rereview() {  # [$1 = reason]
+  echo "${1:-Cannot establish the PR diff} — re-reviewing." >&2
   emit false
   emit_docs false
   exit 0
@@ -123,6 +132,58 @@ unique_merge_base() {
   echo "$bases"
 }
 
+# The union driver keeps both sides of a conflict, which would hide a loss.
+merge_trees() {
+  git -c merge.renames=false -c merge.union.driver=false merge-tree --write-tree "$@"
+}
+
+# The Actions runner has no git identity, and commit-tree needs one.
+probe_commit() {  # $1 = commit or tree  [$2 = parent]
+  local tree
+  tree=$(git rev-parse --verify "$1^{tree}") || return 1
+  GIT_AUTHOR_NAME=fleet GIT_AUTHOR_EMAIL=fleet@localhost \
+    GIT_COMMITTER_NAME=fleet GIT_COMMITTER_EMAIL=fleet@localhost \
+    git commit-tree "$tree" ${2:+-p "$2"} -m probe
+}
+
+# Paths where merging BEFORE into AFTER, with $1 as merge base, conflicts or
+# changes AFTER. Throwaway commits set the base because merge-tree has no
+# --merge-base option before git 2.40. The conflicted names are needed beside
+# the tree difference: a binary or deleted file can conflict and still leave
+# AFTER's own copy in the tree.
+lost_from() {  # $1 = commit or tree
+  local base ours theirs out merged rc=0
+  base=$(probe_commit "$1") || return 1
+  ours=$(probe_commit "$AFTER" "$base") || return 1
+  theirs=$(probe_commit "$BEFORE" "$base") || return 1
+  out=$(merge_trees --name-only --no-messages "$ours" "$theirs") || rc=$?
+  [ "$rc" -le 1 ] || return 1
+  merged=${out%%$'\n'*}
+  [ "$rc" = 0 ] || printf '%s\n' "${out#*$'\n'}"
+  git diff --no-renames --name-only "$AFTER^{tree}" "$merged"
+}
+
+# Paths AFTER lost, over every commit that could be the parent's tip. All of
+# them, not the first-parent line: a child can undo parent work inside its own
+# merge of the parent. A commit older than the fork can fail on upstream edits
+# alone, so it is retried with the fork merged in, and either result is a proof.
+lost_paths() {  # $1 = fork
+  local commits commit lost joined rc
+  commits=$(git rev-list "$1..$BEFORE") || return 1
+  for commit in $1 $commits; do
+    [ "$commit" != "$BEFORE" ] || continue
+    lost=$(lost_from "$commit") || return 1
+    [ -n "$lost" ] || continue
+    rc=0
+    joined=$(merge_trees "$1" "$commit") || rc=$?
+    [ "$rc" -le 1 ] || return 1
+    if [ "$rc" = 0 ]; then
+      lost=$(lost_from "$joined") || return 1
+    fi
+    [ -z "$lost" ] || printf '%s\n' "$lost"
+  done
+}
+
 # A fast-forward can include merges of the base. BEFORE..AFTER would
 # attribute upstream changes to the PR.
 git merge-base --is-ancestor "$BEFORE" "$AFTER"
@@ -130,6 +191,7 @@ case $? in
   0)
     OLD_BASE=$(git merge-base "$BASE_SHA" "$BEFORE") || rereview
     NEW_BASE=$(git merge-base "$BASE_SHA" "$AFTER") || rereview
+    FORK=$OLD_BASE
     ;;
   1)
     NEW_BASE=$(unique_merge_base "$BASE_SHA" "$AFTER") || rereview
@@ -156,12 +218,21 @@ echo "old net patch-id: '${OLD_ID:-<empty>}' (base ${OLD_BASE})" >&2
 echo "new net patch-id: '${NEW_ID:-<empty>}' (base ${NEW_BASE})" >&2
 
 if [ "$OLD_ID" = "$NEW_ID" ]; then
+  LOST=$(lost_paths "$FORK") || rereview
+  [ -z "$LOST" ] || rereview "The push may have lost reviewed changes in: ${LOST//$'\n'/, }"
   echo "Net content diff unchanged — mechanical rebase. Skipping re-review." >&2
   emit true
 else
   echo "Net content diff changed — real update." >&2
-  emit false
   DOCS_ONLY=$(docs_only_delta) || DOCS_ONLY=false
+  if [ "$DOCS_ONLY" = true ]; then
+    LOST=$(lost_paths "$FORK") || rereview
+    while IFS= read -r path; do
+      [ -z "$path" ] || is_docs_path "$path" \
+        || rereview "The push may have lost reviewed changes in: $path"
+    done <<<"$LOST"
+  fi
+  emit false
   if [ "$DOCS_ONLY" = true ]; then
     echo "Every net-changed file is non-canon documentation — keeping approval." >&2
   else
