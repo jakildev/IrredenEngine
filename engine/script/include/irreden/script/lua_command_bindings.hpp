@@ -22,6 +22,7 @@
 #include <irreden/ir_input.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/input/components/component_entity_event_handlers.hpp>
+#include <irreden/render/command_suite_presentation.hpp>
 #include <irreden/script/ir_script_utils.hpp>
 #include <irreden/script/lua_script.hpp>
 
@@ -312,8 +313,7 @@ inline void bindCommandFunctions(LuaScript &script) {
         return rows;
     };
 
-    // Sugar over the same `registerBindings` primitive the C++ suites use, so
-    // a Lua-driven creation gets omit / remap without re-declaring the suite:
+    // A Lua-driven creation gets the same suite defaults and overrides as C++:
     //   IRCommand.registerSuite(IRCommand.Suite.CAMERA,
     //                           {omit = {IRCommand.CommandName.CLOSE_WINDOW}})
     lua["IRCommand"]["registerSuite"] = [](lua_Integer suiteValue,
@@ -322,7 +322,12 @@ inline void bindCommandFunctions(LuaScript &script) {
         if (!toSuite(suiteValue, suite)) {
             return;
         }
-        IRCommand::registerBindings(IRCommand::suiteDefaults(suite), toBindingOverrides(overrides));
+        const IRCommand::BindingOverrides bindingOverrides = toBindingOverrides(overrides);
+        if (suite == IRCommand::Suite::PRESENTATION) {
+            IRCommand::registerPresentationCommands(bindingOverrides);
+            return;
+        }
+        IRCommand::registerBindings(IRCommand::suiteDefaults(suite), bindingOverrides);
     };
 
     // What is bound RIGHT NOW — the counterpart to `suiteDefaults` above,

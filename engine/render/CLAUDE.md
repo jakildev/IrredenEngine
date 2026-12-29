@@ -159,7 +159,8 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
 
 - Light-occlusion-grid construction visits pool chunks intersecting the union of the
   local-light read domain and the camera-anchored AO window; it never applies
-  `visibleIsoViewport`, so this is not a viewport cull.
+  `visibleIsoViewport`, so this is not a viewport cull. With AO on, an unchanged pool and anchor
+  reuse the last full-window raster ([reuse key](../../docs/design/light-volume-propagation-domain.md#occlusion-grid-reuse-with-ambient-occlusion)).
 - Light seeds include off-screen sources whose radius reaches the visible or
   camera-anchored domain. `light-verify` validates boundary clamping and fade.
 - Local-light dispatch follows the [reachable-seed domain proof](../../docs/design/light-volume-propagation-domain.md), including both ping-pong exteriors.

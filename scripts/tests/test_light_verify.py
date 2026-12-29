@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import itertools
+import os
 import re
 import shutil
 import subprocess
@@ -15,11 +16,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS))
+sys.path[:0] = [str(SCRIPTS), str(SCRIPTS / "tests")]
+
+from build_tree_fixture import NEWER_NS, OLDER_NS, BuildTree  # noqa: E402
+
 SPEC = importlib.util.spec_from_file_location("light_verify", SCRIPTS / "light-verify.py")
 lv = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(lv)
 
+TARGET = "IRLightingEmissive"
 CLEAN = "ir-run: RESULT=CLEAN exe=IRLightingEmissive exit=0\n"
 TIMEOUT = "ir-run: RESULT=ALIVE-TIMEOUT exe=IRLightingEmissive exit=0\n"
 PROGRESS_RE = re.compile(r"^\[light-verify\] --(\S+): (\d+)/(\d+) (\S+) (PASS|FAIL|no reference)$",
@@ -31,28 +36,35 @@ def domain_line(label, state="SEEDED_FULL", residual=1.0):
             f"lights=[1:{state}:{residual}] feeder=0,0..1,1 casters=1\n")
 
 
+PASS_LOGS = {
+    "light-domain-matrix": domain_line("domain_z1_yaw0_inwin")
+    + domain_line("domain_z1_yaw0_band", "BOUNDARY_DISCOUNTED", 0.5)
+    + domain_line("domain_z1_yaw0_beyond", "SKIPPED", 0.0),
+    "light-boundary-sweep": domain_line("light_boundary_d000")
+    + domain_line("light_boundary_d070", "BOUNDARY_DISCOUNTED", 0.5),
+    "hover-sweep": "",
+}
+
+
 class LightVerifyCompletionTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.exe = self.root / "build/lighting/IRLightingEmissive"
-        self.exe.parent.mkdir(parents=True)
-        self.exe.touch()
+        self.root = Path(self.temp.name).resolve()
+        self.tree = self.build_tree()
+        self.exe = self.tree.exe(TARGET)
         self.baselines = self.root / "creations/demos/lighting/test/references/test/light-verify"
-        self.logs = {
-            "light-domain-matrix": domain_line("domain_z1_yaw0_inwin")
-            + domain_line("domain_z1_yaw0_band", "BOUNDARY_DISCOUNTED", 0.5)
-            + domain_line("domain_z1_yaw0_beyond", "SKIPPED", 0.0),
-            "light-boundary-sweep": domain_line("light_boundary_d000")
-            + domain_line("light_boundary_d070", "BOUNDARY_DISCOUNTED", 0.5),
-            "hover-sweep": "",
-        }
+        self.logs = dict(PASS_LOGS)
         self.capture_ids = itertools.count()
+        self.on_launch = lambda index: None
+
+    def build_tree(self, build=None):
+        return BuildTree(self.root, {TARGET: "creations/demos/lighting"}, build)
 
     def drive(self, *, token=CLEAN, rc=0, empty=False, omit_domains=False,
               baselines=False, update=False, compare_results=None,
-              lose_first_frame=False, build_dir=None):
+              lose_first_frame=False, build_dir=None, flags=("--no-build",),
+              env=None):
         def run_pass(command, worktree, shots_dir, timeout):
             flag = next(flag for flag in lv.PASSES if f"--{flag}" in command)
             log = self.logs[flag]
@@ -71,9 +83,10 @@ class LightVerifyCompletionTest(unittest.TestCase):
                     reference.write_bytes(b"reference")
             if lose_first_frame and images:
                 images[0].unlink()
+            self.on_launch(self.runner.call_count - 1)
             return rc, ("" if omit_domains else log) + token, images
 
-        argv = ["--no-build"] + (["--build-dir", str(build_dir)] if build_dir else []) + (
+        argv = [*flags] + (["--build-dir", str(build_dir)] if build_dir else []) + (
             ["--update-baselines", "--force"] if update else []
         )
         out, err = io.StringIO(), io.StringIO()
@@ -82,10 +95,12 @@ class LightVerifyCompletionTest(unittest.TestCase):
             if compare_results is None
             else {"side_effect": compare_results}
         )
-        with patch.object(lv.verify_common, "detect_worktree_root", return_value=self.root), \
+        environ = {k: v for k, v in os.environ.items() if k != "IRREDEN_BUILD_DIR"}
+        with patch.dict(os.environ, environ | (env or {}), clear=True), \
+                patch.object(lv.verify_common, "detect_worktree_root", return_value=self.root), \
                 patch.object(lv.verify_common, "detect_backend", return_value="test"), \
                 patch.object(lv.verify_common, "display_preflight", return_value=None), \
-                patch.object(lv.verify_common, "find_exe", return_value=self.exe), \
+                patch.object(lv.verify_common, "run") as self.builder, \
                 patch.object(lv.verify_common, "run_pass", side_effect=run_pass) as runner, \
                 patch.object(lv.verify_common, "compare", **compare_kwargs) as compare, \
                 redirect_stdout(out), redirect_stderr(err):
@@ -103,21 +118,200 @@ class LightVerifyCompletionTest(unittest.TestCase):
 
     def test_build_dir_is_forwarded_to_every_capture_pass(self):
         build_dir = self.root / "second-build"
-        result, _, _, _ = self.drive(build_dir=build_dir)
+        self.build_tree(build_dir)
+        for name, options in (("option", {"build_dir": build_dir}),
+                              ("environment", {"env": {"IRREDEN_BUILD_DIR": str(build_dir)}})):
+            with self.subTest(source=name):
+                self.assertEqual(self.drive(**options)[0], 0)
+                self.assert_launched_from(build_dir)
 
+    def test_build_dir_option_wins_over_the_environment(self):
+        build_dir = self.root / "second-build"
+        self.build_tree(build_dir)
+        self.drive(build_dir=build_dir, env={"IRREDEN_BUILD_DIR": str(self.root / "other")})
+        self.assert_launched_from(build_dir)
+
+    def test_default_build_directory_is_pinned_too(self):
+        self.assertEqual(self.drive()[0], 0)
+        self.assert_launched_from(self.tree.build)
+
+    def test_build_and_launch_use_one_directory_and_this_checkouts_wrappers(self):
+        build_dir = self.root / "second-build"
+        self.build_tree(build_dir)
+        self.assertEqual(self.drive(flags=(), build_dir=build_dir)[0], 0)
+        argv, options = self.builder.call_args.args[0], self.builder.call_args.kwargs
+        self.assertEqual(argv, [(SCRIPTS / "fleet/fleet-build").as_posix(), "--target", TARGET])
+        self.assertEqual(options["env"]["IRREDEN_BUILD_DIR"], str(build_dir.resolve()))
+        self.assert_launched_from(build_dir)
+
+    def assert_launched_from(self, build_dir):
+        calls = [call.args[0] for call in self.runner.call_args_list]
+        self.assertEqual(len(calls), len(lv.PASSES))
+        expected = [(SCRIPTS / "fleet/fleet-run").as_posix(),
+                    "--build-dir", str(build_dir.resolve())]
+        self.assertTrue(all(call[:3] == expected for call in calls), calls)
+
+    def assert_refused(self, *mentions, **options):
+        """The run stops with a diagnostic, launching nothing and writing nothing."""
+        before = {p: p.read_bytes() for p in self.baselines.rglob("*.png")}
+        with self.assertRaises(SystemExit) as raised:
+            self.drive(**options)
+        message = str(raised.exception.code)
+        for text in ("STALE-BUILD", TARGET, f"fleet-build --target {TARGET}", *mentions):
+            self.assertIn(text, message)
+        self.assertEqual(self.runner.call_count, 0)
+        self.assertEqual({p: p.read_bytes() for p in self.baselines.rglob("*.png")}, before)
+
+    def test_newer_input_blocks_compare_triggered_run_and_baseline_update(self):
+        self.drive(baselines=True)
+        for path in ("engine/render/fixture.cpp", "engine/render/src/shaders/fixture.glsl",
+                     "creations/demos/lighting/untracked.hpp", "cmake/fixture.cmake",
+                     "CMakeLists.txt", "engine/data/fixture.bin"):
+            edited = self.tree.write(path, NEWER_NS)
+            with self.subTest(path=path, mode="compare"):
+                self.assert_refused(path)
+            with self.subTest(path=path, mode="update"):
+                self.assert_refused(path, update=True)
+            with self.subTest(path=path, mode="if-changed"), \
+                    patch.object(lv, "_if_changed_requires_run", return_value=True):
+                self.assert_refused(path, flags=("--no-build", "--if-changed"))
+            os.utime(edited, ns=(OLDER_NS, OLDER_NS))
+        self.assertEqual(self.drive()[0], 0)
+
+    def test_a_build_during_the_run_stops_it_before_the_pass_is_used(self):
+        self.drive(baselines=True)
+        builds = {"failed": self.tree.start_build,
+                  "succeeded": lambda: self.tree.complete_build(TARGET)}
+        for update, outcome, during in itertools.product(
+                (False, True), builds, range(len(lv.PASSES))):
+            with self.subTest(update=update, build=outcome, during=during):
+                for path in self.baselines.rglob("*.png"):
+                    path.write_bytes(b"reference")
+                self.tree.complete_build(TARGET)
+                self.on_launch = lambda index, during=during, outcome=outcome: (
+                    builds[outcome]() if index == during else None)
+                with self.assertRaises(SystemExit) as raised:
+                    self.drive(update=update)
+                self.assertIn("another build of the directory started", str(raised.exception))
+                self.assertEqual(self.runner.call_count, during + 1)
+                written = {path.relative_to(self.baselines).parts[0]
+                           for path in self.baselines.rglob("*.png")
+                           if path.read_bytes() != b"reference"}
+                self.assertEqual(written, set(lv.PASSES[:during]) if update else set())
+
+    def test_unrelated_and_generated_files_do_not_make_a_build_stale(self):
+        for path in ("docs/fixture.cpp", "engine/render/CLAUDE.md",
+                     "creations/demos/other/main.cpp", "scripts/fixture.py",
+                     "creations/demos/lighting/test/references/test/shot.png",
+                     "creations/demos/lighting/save_files/config.lua",
+                     "engine/.cache/fixture.cpp"):
+            self.tree.write(path, NEWER_NS)
+        self.tree.write("engine/out/CMakeCache.txt", NEWER_NS)
+        self.tree.write("engine/out/generated.cpp", NEWER_NS)
+        self.assertEqual(self.drive()[0], 0)
+
+    def test_a_completed_build_clears_edits_that_do_not_relink(self):
+        before = self.exe.stat().st_mtime_ns
+        for path in ("engine/render/src/shaders/fixture.glsl", "engine/unused.hpp"):
+            with self.subTest(path=path):
+                self.tree.complete_build(TARGET)
+                self.tree.write(path, NEWER_NS)
+                self.assert_refused(path)
+                self.tree.complete_build(TARGET, start_ns=NEWER_NS)
+                self.assertEqual(self.drive()[0], 0)
+        self.assertEqual(self.exe.stat().st_mtime_ns, before)
+
+    def test_directory_staged_from_outside_the_creation_is_an_input(self):
+        staged = self.tree.write("creations/demos/other/configs/scene.txt", NEWER_NS)
+        self.assertEqual(self.drive()[0], 0)
+        self.tree.stage(TARGET, staged.parent)
+        self.assert_refused("configs/scene.txt")
+        self.tree.complete_build(TARGET, start_ns=NEWER_NS)
+        self.assertEqual(self.drive()[0], 0)
+
+    def test_missing_or_foreign_proof_is_refused(self):
+        record = self.tree.record(TARGET)
+        valid = record.read_text()
+        for name, text in (("unreadable", "{"),
+                           ("source", valid.replace(str(self.root), "/elsewhere")),
+                           ("type", valid.replace("Debug", "Release")),
+                           ("target", valid.replace(TARGET, "IRLightingAO"))):
+            with self.subTest(record=name):
+                record.write_text(text)
+                self.assert_refused("build record")
+        record.unlink()
+        self.assert_refused("did not name the target")
+
+    def test_replaced_executable_is_refused(self):
+        self.tree.relink(TARGET, NEWER_NS)
+        self.assert_refused("replaced")
+
+    def test_executable_replaced_during_the_check_is_refused(self):
+        self.drive(baselines=True)
+        record_module = lv.verify_common.ir_build_record
+        newest = record_module._newest
+
+        def scan_then_relink(paths):
+            result = newest(paths)
+            self.tree.relink(TARGET, NEWER_NS)
+            return result
+
+        for update in (False, True):
+            with self.subTest(update=update), \
+                    patch.object(record_module, "_newest", side_effect=scan_then_relink):
+                self.tree.relink(TARGET)
+                self.assert_refused("replaced", update=update)
+
+    def test_packaged_copy_is_neither_launched_nor_ambiguous(self):
+        packaged = self.tree.build / "package" / TARGET / TARGET
+        packaged.parent.mkdir(parents=True)
+        shutil.copy2(self.exe, packaged)
+        self.assertEqual(self.drive()[0], 0)
+        self.assertEqual({call.args[2] for call in self.runner.call_args_list},
+                         {self.exe.resolve().parent / lv.SCREENSHOT_SUBDIR})
+
+    def test_any_other_second_copy_is_refused(self):
+        copy = self.tree.build / "bin" / TARGET
+        copy.parent.mkdir()
+        shutil.copy2(self.exe, copy)
+        self.assert_refused("more than one executable")
+
+    def test_untriggered_run_never_reads_the_build(self):
+        self.tree.record(TARGET).unlink()
+        with patch.object(lv, "_if_changed_requires_run", return_value=False):
+            result, _, _, _ = self.drive(flags=("--no-build", "--if-changed"))
+        self.assertEqual((result, self.runner.call_count), (0, 0))
+
+    def test_summary_counts_passes_that_are_not_identical(self):
+        within = {"pass": True, "match_pct": 100.0, "max_delta": 1, "psnr_db": 90.0}
+        failed = {"pass": False, "match_pct": 90.0, "max_delta": 9, "psnr_db": 20.0}
+        same = {"pass": True, "match_pct": 100.0, "max_delta": 0, "psnr_db": "inf"}
+        name = f"{TARGET} light-domain-matrix/domain_z1_yaw0_inwin"
+        self.drive(baselines=True)
+        (self.baselines / "hover-sweep" / "shot_000.png").unlink()
+        shutil.rmtree(self.baselines / "light-boundary-sweep")
+
+        def compare(image, reference, diff_out, thresholds, classify=False):
+            return {"domain_z1_yaw0_inwin": within,
+                    "domain_z1_yaw0_band": failed}.get(reference.stem, same)
+
+        for flags in (("--no-build",), ("--no-build", "--list-differences")):
+            with self.subTest(flags=flags):
+                result, out, _, _ = self.drive(compare_results=compare, flags=flags)
+                self.assertEqual(result, 1)
+                self.assertIn("1 passing image comparison(s) differ", out)
+                listed = [line for line in out.splitlines() if line.startswith("  ~ ")]
+                self.assertEqual(len(listed), "--list-differences" in flags)
+                self.assertTrue(all(name in line for line in listed))
+
+    def test_a_difference_inside_the_thresholds_still_passes(self):
+        within = {"pass": True, "match_pct": 100.0, "max_delta": 1, "psnr_db": 90.0}
+        result, out, _, _ = self.drive(baselines=True, compare_results=[within] * 6)
         self.assertEqual(result, 0)
-        expected = ["--build-dir", str(build_dir.resolve())]
-        self.assertTrue(all(expected == call.args[0][1:3] for call in self.runner.call_args_list))
-
-    def test_default_capture_argv_does_not_override_fleet_run(self):
-        result, _, _, _ = self.drive()
-
-        self.assertEqual(result, 0)
-        self.assertTrue(all("--build-dir" not in call.args[0]
-                            for call in self.runner.call_args_list))
+        self.assertIn("6 passing image comparison(s) differ", out)
 
     def test_per_light_pair_forwards_build_dir(self):
-        build_dir = self.root / "second-build"
+        build_dir = self.root.resolve() / "second-build"
         shots_dir = self.root / "shots"
         shots_dir.mkdir()
         with patch.object(lv.verify_common, "run_pass", return_value=(1, "", [])) as runner, \
@@ -126,6 +320,7 @@ class LightVerifyCompletionTest(unittest.TestCase):
                 lv.PER_LIGHT_FALLOFF_TARGET,
                 self.root,
                 build_dir,
+                lambda: None,
                 shots_dir,
                 1,
                 1,
@@ -134,8 +329,32 @@ class LightVerifyCompletionTest(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertEqual(
             runner.call_args.args[0][1:3],
-            ["--build-dir", str(build_dir.resolve())],
+            ["--build-dir", str(build_dir)],
         )
+
+    def test_a_build_during_the_per_light_pair_stops_it_before_the_verdict(self):
+        shots_dir = self.root / "shots"
+        for during in range(3):
+            with self.subTest(during=during):
+                self.tree.complete_build(TARGET)
+                confirm = lv.verify_common.require_fresh_builds(self.tree.build, [TARGET])
+                launches = itertools.count()
+
+                def run_pass(*_args, during=during, launches=launches, **_kwargs):
+                    if next(launches) == during:
+                        self.tree.start_build()
+                    shots_dir.mkdir(exist_ok=True)
+                    image = shots_dir / "screenshot_000000.png"
+                    image.write_bytes(b"capture")
+                    return 0, CLEAN, [image]
+
+                with patch.object(lv.verify_common, "run_pass", side_effect=run_pass), \
+                        redirect_stdout(io.StringIO()), \
+                        self.assertRaises(lv.verify_common.StaleBuildExit):
+                    lv._verify_per_light_falloff_pair(
+                        lv.PER_LIGHT_FALLOFF_TARGET, self.root, self.tree.build,
+                        confirm, shots_dir, 1, 1)
+                self.assertEqual(next(launches), during + 1)
 
     def test_difference_classes_are_requested_and_printed_for_failures(self):
         failures = [
@@ -377,7 +596,7 @@ class LightVerifyChangedGateTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(
             ["git", "-C", str(self.root), "config", "user.email", "test@example.com"],
@@ -405,6 +624,7 @@ class LightVerifyChangedGateTest(unittest.TestCase):
                 patch.object(lv.verify_common, "detect_backend", return_value="test"), \
                 patch.object(lv.verify_common, "display_preflight", return_value=None), \
                 patch.object(lv.verify_common, "find_exe", return_value=self.root / "fake"), \
+                patch.object(lv.verify_common, "require_fresh_builds"), \
                 patch.object(lv.verify_common, "run_pass", return_value=(1, "", [])) as run_pass, \
                 redirect_stdout(out):
             result = lv.main(["--no-build", "--if-changed", "--against", against])
@@ -454,6 +674,152 @@ class LightVerifyChangedGateTest(unittest.TestCase):
         self.assertFalse(lv._is_trigger_path("engine/render/CLAUDE.md"))
         self.write("engine/example.cpp")
         self.assertTrue(lv._if_changed_requires_run(self.root, "HEAD"))
+
+
+class LightVerifyTargetSelectionTest(unittest.TestCase):
+    """Which targets a run grades, and how their verdicts combine."""
+
+    COMBINED = "IRLightingCombined"
+    ROWS = 6
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.runtime_dir = self.root / "build/lighting"
+        self.runtime_dir.mkdir(parents=True)
+        self.references = self.root / "creations/demos/lighting/test/references/test/light-verify"
+        self.changed_rows = set()
+        self.tokens = {}
+
+    @staticmethod
+    def labels(flag):
+        return [state["shot"] for state in lv._parse_domain_state(PASS_LOGS[flag])] or ["shot_000"]
+
+    def pixels(self, target, flag, label):
+        return f"{target}/{flag}/{label}".encode()
+
+    def bless(self, *targets):
+        for target in targets:
+            root = self.references if target == lv.DEFAULT_TARGET else self.references / target
+            for flag in lv.PASSES:
+                (root / flag).mkdir(parents=True, exist_ok=True)
+                for label in self.labels(flag):
+                    (root / flag / f"{label}.png").write_bytes(self.pixels(target, flag, label))
+
+    def drive(self, *argv):
+        """Run ``main``; returns (exit code, stdout, targets in capture order)."""
+        captured = []
+
+        def run_pass(command, worktree, shots_dir, timeout):
+            target = next(arg for arg in command if arg.startswith("IRLighting"))
+            flag = next(flag for flag in lv.PASSES if f"--{flag}" in command)
+            if target not in captured:
+                captured.append(target)
+            shots_dir.mkdir(parents=True, exist_ok=True)
+            images = []
+            for index, label in enumerate(self.labels(flag)):
+                image = shots_dir / f"screenshot_{index:06d}.png"
+                changed = b" changed" if (target, label) in self.changed_rows else b""
+                image.write_bytes(self.pixels(target, flag, label) + changed)
+                images.append(image)
+            return 0, PASS_LOGS[flag] + self.tokens.get(target, CLEAN), images
+
+        def compare(image, reference, diff_out, thresholds, classify=False):
+            if image.read_bytes() == reference.read_bytes():
+                return {"pass": True}
+            diff_out.write_bytes(b"diff")
+            return {"pass": False, "match_pct": 90.0, "max_delta": 20,
+                                      "psnr_db": 20.0, "difference_class": "local"}
+
+        out = io.StringIO()
+        with patch.object(lv.verify_common, "detect_worktree_root", return_value=self.root), \
+                patch.object(lv.verify_common, "detect_backend", return_value="test"), \
+                patch.object(lv.verify_common, "display_preflight", return_value=None), \
+                patch.object(lv.verify_common, "find_exe",
+                             side_effect=lambda _build, target, _demo: self.runtime_dir / target), \
+                patch.object(lv.verify_common, "run") as self.builder, \
+                patch.object(lv.verify_common, "require_fresh_builds", create=True,
+                             return_value=lambda: None), \
+                patch.object(lv.verify_common, "run_pass", side_effect=run_pass), \
+                patch.object(lv.verify_common, "compare", side_effect=compare), \
+                patch.object(lv, "_if_changed_requires_run", return_value=True), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            result = lv.main(list(argv))
+        return result, out.getvalue(), captured
+
+    def test_if_changed_builds_and_grades_every_baselined_target(self):
+        self.bless(lv.DEFAULT_TARGET, self.COMBINED)
+        result, out, captured = self.drive("--if-changed")
+        both = [lv.DEFAULT_TARGET, self.COMBINED]
+        self.assertEqual((result, captured), (0, both))
+        self.assertEqual([call.args[0][-1] for call in self.builder.call_args_list], both)
+        for target in both:
+            self.assertIn(f"{target}: {self.ROWS} of {self.ROWS} image row(s) pass", out)
+            self.assertIn(f"  {'PASS':10} {target}\n", out)
+
+    def test_explicit_target_grades_only_that_target(self):
+        self.bless(lv.DEFAULT_TARGET, self.COMBINED)
+        for target in (lv.DEFAULT_TARGET, self.COMBINED):
+            with self.subTest(target=target):
+                result, _, captured = self.drive("--if-changed", "--target", target)
+                self.assertEqual((result, captured), (0, [target]))
+
+    def test_other_modes_keep_the_single_default_target(self):
+        self.bless(lv.DEFAULT_TARGET, self.COMBINED)
+        for argv in ((), ("--if-changed", "--update-baselines", "--force")):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.drive(*argv)[2], [lv.DEFAULT_TARGET])
+
+    def test_a_failing_row_in_either_target_fails_the_run(self):
+        self.bless(lv.DEFAULT_TARGET, self.COMBINED)
+        both = [lv.DEFAULT_TARGET, self.COMBINED]
+        for failing, passing in (both, reversed(both)):
+            with self.subTest(failing=failing):
+                self.changed_rows = {(failing, "domain_z1_yaw0_band")}
+                result, out, captured = self.drive("--if-changed")
+                self.assertEqual((result, captured), (1, both))
+                self.assertIn(f"{failing}: {self.ROWS - 1} of {self.ROWS} image row(s) pass", out)
+                self.assertIn(f"  {'FAIL':10} {failing}\n", out)
+                self.assertIn(f"  {'PASS':10} {passing}\n", out)
+                # The targets share one runtime directory, so a later target
+                # must not clear an earlier one's evidence.
+                self.assertTrue((self.runtime_dir / "save_files/light_verify_diffs" / failing /
+                                 "light-domain-matrix/domain_z1_yaw0_band.diff.png").exists())
+
+    def test_a_lost_display_stops_the_run_without_hiding_a_failure(self):
+        self.bless(lv.DEFAULT_TARGET, self.COMBINED)
+        no_display = f"ir-run: RESULT={lv.verify_common.NO_DISPLAY} exe=x exit=0\n"
+        env_fail = lv.verify_common.EXIT_ENV_FAIL
+
+        self.tokens = {lv.DEFAULT_TARGET: no_display}
+        result, out, captured = self.drive("--if-changed")
+        self.assertEqual((result, captured), (env_fail, [lv.DEFAULT_TARGET]))
+        self.assertEqual(out.count("NOT GRADED"), 2)
+
+        self.tokens = {self.COMBINED: no_display}
+        self.assertEqual(self.drive("--if-changed")[0], env_fail)
+        self.changed_rows = {(lv.DEFAULT_TARGET, "domain_z1_yaw0_band")}
+        self.assertEqual(self.drive("--if-changed")[0], 1)
+
+    def test_baselined_targets_are_the_directories_that_hold_references(self):
+        self.assertEqual(lv._baselined_targets(self.references), [lv.DEFAULT_TARGET])
+        self.bless(lv.DEFAULT_TARGET, self.COMBINED, "IRLightingAO")
+        (self.references / "IRLightingEmpty" / "hover-sweep").mkdir(parents=True)
+        (self.references / "notes.txt").write_text("not a target")
+        self.assertEqual(lv._baselined_targets(self.references),
+                         [lv.DEFAULT_TARGET, "IRLightingAO", self.COMBINED])
+
+    def test_an_unreadable_capture_equal_to_its_reference_does_not_pass(self):
+        image = self.root / "capture.png"
+        baseline_dir = self.root / "baselines"
+        baseline_dir.mkdir()
+        for content in (b"", b"not an image"):
+            image.write_bytes(content)
+            (baseline_dir / "shot_000.png").write_bytes(content)
+            with self.subTest(content=content), redirect_stdout(io.StringIO()), \
+                    self.assertRaisesRegex(SystemExit, "not a PNG"):
+                lv._compare_pass("hover-sweep", [(image, "shot_000")], baseline_dir, self.root)
 
 
 if __name__ == "__main__":

@@ -44,13 +44,101 @@ release-early rule) ships as its own follow-up PR.
 |---|---|
 | `bin/ir-host-probe` | Print this host's JSON fingerprint. Cached at `$XDG_CACHE_HOME/irreden/host-fingerprint.json`. |
 | `bin/ir-acquire` | Acquire CPU slots, GPU, perf, or all three (`benchmark`). Releases on command exit. |
-| `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`. With no `-j`, a build wider than the free CPU slots takes the free count, never under 2, and prints the narrower width; `-j<N>` asks for exactly N. |
+| `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`; a second build of the same directory waits for the first. Records each explicitly named target it completes (§"Build records"). With no `-j`, a build wider than the free CPU slots takes the free count, never under 2, and prints the narrower width; `-j<N>` asks for exactly N. |
 | `bin/ir-run` | Run a built executable from its own directory; wraps `--auto-screenshot` in `ir-acquire gpu` and `--auto-profile` in `ir-acquire benchmark` — or in `gpu`, unguarded for timing, when `--counts-only` precedes the executable name. On native Windows every run takes the gpu lock (`IR_RUN_GL_EXCLUSIVE=0` opts out) — a second live GL context stalls other engine processes' shader links for minutes. |
 | `bin/ir-perf-grid` | Perf-matrix runner (`ir-perf-grid [matrix-args]`, `ir-perf-grid calibrate`, `ir-perf-grid ref`). Wraps `scripts/perf/perf_grid_matrix.sh` in `ir-acquire benchmark` and splices ref_ms + host fingerprint into `manifest.json`; each cell also records `load_ref_ms` readings taken inside the hold: `before`, the median of three back-to-back samples (kept in `before_samples`), and one `after`. `check_regression.py` grades on `before` only, and only for the host classes in `scripts/perf/README.md`. |
 | `bench/ir_ref_bench.cpp` | Deterministic IRMath hot-path mini-bench. Tuned to ~50ms on the calibration host; ref_ms above target means the host was loaded and per-cell measurements should be weighted normalized. |
 | `lib/concurrency_helpers.sh` | Sourced by `bin/ir-*`. Lock primitives + 3-layer config resolver. |
+| `py/ir_build_record.py` | Writes and checks the build records. Called by `ir-build` and imported by `scripts/verify_common.py`. |
 | `py/ir_hardware_probe.py` | Python module called by `ir-host-probe`. Linux, macOS, and Windows. |
 | `concurrency.toml` | Committed engine defaults — first layer of the three-layer config. |
+
+## Build records
+
+`ir-build --target <T>...` writes `<build>/.ir-build/records/<T>.json` when the
+whole build succeeds: when it started, the source tree and build type, and the
+executable it left. `light-verify.py`, `pipeline-verify.py` and
+`render-verify.py` refuse to run a demo whose record is missing or older than
+an input, so `--no-build` cannot grade or bless an old binary. To ask directly:
+
+```sh
+python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
+```
+
+A record of target T is current while all of these hold:
+
+1. A build that named T through `ir-build` succeeded, and no build of the
+   directory has started since.
+2. The executable that `ir-run` would launch is the file that build left.
+3. No input is newer than that build's start. The inputs are the code of the
+   engine, of the shared build files and of T's creation, every file the
+   makefiles of these list as read or copied, every file CMake read to generate
+   the tree, and every link followed to reach one. That includes the
+   `CMakeLists.txt` of every creation in the tree, because CMake does not say
+   which targets a file reaches. Files in the build directory are outputs and
+   are not compared.
+4. An edit that make's comparison of times can miss still reaches the program.
+
+**The record takes the build's dependency lists as complete**: the rules CMake
+generated and the depfiles the compilers wrote. It corrects only how make
+compares times. After one of these, build the target clean:
+
+- a deleted input, or one whose modification time was restored or kept;
+- an input that no rule or depfile lists: a new file that an existing compile
+  would now find (a header that takes another's place, or one asked for with
+  `__has_include`), a file that only a command line names (a file of options, a
+  linker script, a linker map), or a file a recipe reads without naming it in
+  `DEPENDS`;
+- two rules whose order no dependency fixes;
+- the compiler, and anything else outside the source tree that no makefile names;
+- a build not run through `ir-build` or `fleet-build`.
+
+If a target of the repository can reach one of these, fix the CMake rule that
+omits the dependency.
+
+What follows from the contract:
+
+- **A build tree with no records needs one targeted build.** `fleet-build
+  --target <T>` writes the record even when nothing needs compiling. A build
+  without `--target`, and a raw `cmake --build`, write none.
+- **The first build in a tree without a usable `.ir-build/settled` compiles its
+  target in full**, and so does the first build of each other target after it.
+  Nothing shows what the tree's outputs were made from, so none of them is kept.
+- **Each build drops every record of its directory**, whatever it was asked for:
+  it can change what any target staged or reads. Name all the targets you need in
+  one build, `fleet-build --target <T1> <T2>`. A target that is already built
+  usually costs a few seconds.
+- **A failed or interrupted build leaves no records at all.** That covers targets
+  that finished under `-- -k`: build the ones you need again. A dry run (`-- -n`)
+  or a native option the module does not know counts as a build that did not
+  finish.
+- **Builds of one directory run one at a time**, whichever path names it: a link,
+  or on macOS and Windows another case. The second waits, so a record never covers
+  a build that started later. A raw `cmake --build` takes no lock
+  and can still stage files under a current record. If it relinks the target,
+  the target is refused, during a verifier run too.
+- **A verifier takes no lock, so do not build its directory while it runs.** A
+  build that starts between its check and the end of a launch stops the run
+  before that launch is graded or stored, even if the build succeeds. Run the
+  verifier again; passes it had already finished keep their results.
+- **An edit made while the build runs is refused, and the next build brings it
+  in, although make alone may not.** Make keeps an output that is as new as its
+  input, so it misses an edit made while its file compiled, a link moved to an
+  older file and, on macOS, an edit in the second of the last write. Each build
+  therefore first makes old every output that lists an input changed unseen since
+  the last build started. It also starts in a later second than the last output,
+  which can delay a build by up to a second when one follows another at once.
+- **Only files in the build directory change.** An output with other hard links,
+  as `ccache` can make, is replaced by a copy, so those keep their times. If an
+  output that a rule writes outside the build directory may be stale, the build
+  runs but is not recorded, and `ir-build` names the file. Delete it and build
+  the target twice: such a file counts as an input too, so the build that writes
+  it cannot be the one that proves the target current.
+- A target with no executable, such as `help`, gets no record of its own.
+- `<build>/package/` holds second copies of packaged executables. The records,
+  the verifiers and `ir-run` skip it. Any other second executable with the
+  target's name is refused. On Windows `<T>` and `<T>.exe` count as the same name,
+  and so does the launcher's fixed path in any case.
 
 ## Three-layer config
 
@@ -200,8 +288,12 @@ one of the other conditions below failed. `ir-run` reports these as
 
 `GUARDED` requires one live sampler per snapshot lease to span the barrier
 through release. No lease may be created or dropped, the cap and budget must
-hold, and the switch must stay on. The session parker,
-`ir-acquire --quiet-session <tag> <holder-pid>`, runs for the whole dispatch.
+hold, and the switch must stay on. A lease created while the barrier begins the
+hold either sends the barrier back to its drain or counts as created inside it.
+The finish finds a lease created inside the hold by itself, from
+`last-lease.json`, so one whose creation could not tell the window still counts.
+The session parker, `ir-acquire --quiet-session <tag> <holder-pid>`, runs for
+the whole dispatch.
 Call parks hold individual calls in a tool hook, a deferred
 `ir-acquire`, the wrapper at launch or a queued benchmark.
 
@@ -230,6 +322,19 @@ drain limit and settling rules unchanged.
   that was already running in that session wakes and works, the hold ends exit 76
   with the lease named. While a window is open, `ir-acquire --quiet-status`
   reads leases by the same rule.
+- A session parker outlives a read that fails. It ends when its lease is gone
+  or carries another id, or when its dispatch ends, and tries anything it could
+  not read, or read damaged, again at the next poll. A dispatch whose process it
+  cannot read has not ended: that is a failed poll. While the fault lasts its
+  row reads busy and its coverage stays at the last good sample. One failed poll
+  inside a hold is bridged: the retry interval is sampled too, and the hold
+  stays covered when it and the next good poll's sample are quiet. The CPU used
+  between any two of its samples is judged as a sample of its own, so a slow
+  read hides no work. A second failure in a row, a failed
+  read that hung for longer than one sample, or a window both requested and held
+  during the miss leaves `<tag> uncovered`; the dispatch's next hold is covered
+  again. A dispatch whose session parker has ended all the same gets no other:
+  `fleet-health` warns with its pane and the time.
 - A park that is killed and re-entered with nothing run between leaves the hold
   `GUARDED`. Other busy samples cause `BREACH` with
   `<tag> busy <cores> <from>-<to>`. A lease without continuous coverage
@@ -241,6 +346,11 @@ drain limit and settling rules unchanged.
   whose hook reaches its registered timeout, so each registration passes a bound
   at least 60 s below it: 540 of 600 for Codex, 900 of 1,500 for Claude Code.
   A deferred `ir-acquire` has no bound, since its call is already running.
+- `fleet-dispatch-wrap` starts no runtime until its lease is registered. A
+  creation that fails is tried again every 2 s, and the pane waits, its target
+  claimed. From the third failure on it keeps an alert,
+  `~/.fleet/alerts/quiet-lease-<worktree>`, until one lands. A host with no
+  `ir-acquire` launches without a lease.
 - A lease may name its *runtime*, the process whose own work no hook gates:
   `ir-acquire --quiet-lease <tag> runtime <pid>`. A model runtime takes a turn
   whenever a call it waits on returns or a hook's park ends, and that turn can
@@ -273,7 +383,11 @@ drain limit and settling rules unchanged.
   window whose owner ended holds until its record is removed, so no window is
   admitted while that removal fails. A record that is there and cannot be read
   counts as a window that holds: no sweep continues a runtime and no barrier
-  begins a hold beside it, and the barrier's refusal names it. A refusal that
+  begins a hold beside it, and the barrier's refusal names it. A lease,
+  record, stop, event or parker row, and a process' start time, counts as read
+  only once two reads in a row agree, and so do a listing and a file that is not
+  there. So one damaged or absent read retires no window, drops no stop and
+  changes no report. A refusal that
   cannot read its record, or that leaves a recorded stop unsettled, leaves the
   record where it is, for the sweep after its owner's end. A stop that cannot
   be examined counts as there: it is kept when its lease is removed. A finish that
@@ -434,6 +548,10 @@ ir-acquire --nonblock gpu -- ./tool
 scripts/fleet/tests/test_ir_acquire_concurrency.sh     # lock primitives, PID-death recovery
 scripts/fleet/tests/test_ir_host_probe_calibration.sh  # probe JSON + determinism, ir_ref_bench schema
 test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate decisions
+scripts/fleet/tests/test_ir_build_record.sh             # build records against real cmake and make
+scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would miss reach the executable
+scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a failed, raw or unknown earlier build
+scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
 scripts/fleet/tests/test_quiet_budget.sh                # guarded windows' dispatch budget, --quiet-report

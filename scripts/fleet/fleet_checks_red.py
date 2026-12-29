@@ -124,8 +124,6 @@ LIVE_FIELDS = "number,state,headRefOid,headRefName,baseRefName,mergeable,labels,
 GH_TIMEOUT = 60
 
 _RUN_URL_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
-_BASELINE_STEP_RE = re.compile(
-    rf"(?<![\w:-]){re.escape(fleet_baseline_status.OWNER_LABEL)}(?![\w:-])")
 _ROUTE_RE = re.compile(r"<!-- fleet-checks-red (\{.*\}) -->")
 _NAME_RE = re.compile(r"""^name:\s*(['"]?)(.+?)\1\s*(?:#.*)?$""")
 
@@ -487,7 +485,7 @@ def owner_baseline_step(live, labels):
         return "its merge hold could not be read"
     if any(hold.state == fleet_merge_hold.ACTIVE
            and hold.record["kind"] == fleet_merge_hold.OWNER
-           and _BASELINE_STEP_RE.search(hold.record["what"]) for hold in holds):
+           and fleet_merge_hold.names_baseline_step(hold.record["what"]) for hold in holds):
         return f"its merge hold waits for the owner's {fleet_baseline_status.OWNER_LABEL}"
     return ""
 

@@ -23,12 +23,12 @@ allow=$(jq -r '.permissions.allow[]' "$SETTINGS_JSON" | tr -d '\r')
 ask=$(jq -r '.permissions.ask // [] | .[]' "$SETTINGS_JSON" | tr -d '\r')
 deny=$(jq -r '.permissions.deny[]' "$SETTINGS_JSON" | tr -d '\r')
 
-in_list() { printf '%s\n' "$1" | grep -Fxq -- "$2"; }
+in_list() { grep -Fxq -- "$2" <<<"$1"; }
 
 echo "T1: gh pr merge is denied, not asked, not allowed"
 in_list "$deny" "Bash(gh pr merge:*)" && ok "gh pr merge in deny" || bad "gh pr merge missing from deny"
 in_list "$ask" "Bash(gh pr merge:*)" && bad "gh pr merge still in ask" || ok "gh pr merge not in ask"
-printf '%s\n' "$allow" | grep -Eq '^Bash\(gh pr merge' && bad "gh pr merge allowed" || ok "gh pr merge not allowed"
+grep -Eq '^Bash\(gh pr merge' <<<"$allow" && bad "gh pr merge allowed" || ok "gh pr merge not allowed"
 
 TIER0_TOOLS=(fleet-automerge fleet-master-red)
 
@@ -43,7 +43,7 @@ for tool in "${TIER0_TOOLS[@]}"; do
     while IFS= read -r form; do
         in_list "$deny" "$form" && ok "$form denied" || bad "$form missing from deny"
     done < <(tool_forms "$tool")
-    printf '%s\n' "$allow" | grep -Fq "$tool" && bad "an allow entry names $tool" || ok "no allow entry names $tool"
+    grep -Fq "$tool" <<<"$allow" && bad "an allow entry names $tool" || ok "no allow entry names $tool"
 done
 
 echo "T3: the generic gh allow does not outrank the deny (deny entries are more specific)"

@@ -63,6 +63,8 @@ from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
+PERF_CONTROLS = ("scripts/perf/test_*.py", "scripts/perf/tests/test_*",
+                 "test/tools/normalization_test.sh")
 _SUITE_DIR = "scripts/fleet/tests"
 _IN_TREE_PREFIX = "scripts/fleet/"
 _SUITE_SUFFIXES = (".sh", ".py")
@@ -197,13 +199,12 @@ def discover_literal_subjects(root, tracked):
     """{repo-relative path -> sorted suite filenames referencing it} for tracked
     files outside `scripts/fleet/`."""
     found = {}
-    # By name, not by path: suite_sources yields only direct children of the
-    # suite directory, and an iterdir() child does not compare equal to the
-    # same path built with "/" on a Windows Python whose os.sep is "/".
-    registry_name = Path(_REGISTRY_SUITE).name
-    for source in suite_sources(root):
+    sources = [(path, path.name) for path in suite_sources(root)]
+    sources.extend((path, "test_perf_gate_controls.py") for pattern in PERF_CONTROLS
+                   for path in Path(root).glob(pattern) if path.is_file())
+    for source, suite in sources:
         text = source.read_text(encoding="utf-8", errors="replace")
-        if source.name == registry_name:
+        if source == Path(root) / _REGISTRY_SUITE:
             stripped = strip_subject_array(text)
             if stripped == text:
                 raise SetupError(
@@ -214,7 +215,7 @@ def discover_literal_subjects(root, tracked):
         for hit in scan_text(text, tracked):
             if hit.startswith(_IN_TREE_PREFIX):
                 continue
-            found.setdefault(hit, set()).add(source.name)
+            found.setdefault(hit, set()).add(suite)
     if not found:
         raise SetupError(
             "discovery found zero out-of-tree references — the scan is broken, "

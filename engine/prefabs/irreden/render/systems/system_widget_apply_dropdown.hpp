@@ -28,15 +28,12 @@ namespace IRSystem {
 // dropdown there always overlaps the row below it). Biased rather than assigned
 // so an authored z-order survives the round trip.
 //
-// **The bias does not order two dropdowns against each other.** Nothing closes
-// a dropdown when another opens (see the outside-click-to-close TODO below), so
-// two *simultaneously* expanded dropdowns both sit at base+bias and the
-// equal-zOrder tie-break this exists to break comes back for that pair — the
-// upper strip can lose to the lower dropdown it covers. Reachable in the
-// settings menu (expand DEBUG OVERLAY, then ROTATION PIVOT above it). Ordering
-// them needs an open-order rank, not a flat bias.
+// **The bias does not order two dropdowns against each other.** Input keeps one
+// open at a time, but two a caller opens directly both sit at base+bias, where
+// the equal-zOrder tie-break can give a press on the upper strip to the lower
+// dropdown it covers. Ordering them needs an open-order rank, not a flat bias.
 
-// Per-kind follower for dropdowns. Owns five pieces of behavior:
+// Per-kind follower for dropdowns. Owns these pieces of behavior:
 //   1. While open, grows the hitbox over the header and the strip where
 //      `C_WidgetDropdown::stripLayout` places it against the GUI canvas
 //      (offset upward for a strip above the header), and biases zOrder_ so
@@ -49,9 +46,8 @@ namespace IRSystem {
 //      render system to highlight.
 //   4. Handles click semantics — first click opens the dropdown; a
 //      second click on a row selects that row and closes; a click on
-//      the header while open closes without selection; a click outside
-//      while open also closes (handled via a press-released-outside
-//      check on the global mouse-button state).
+//      the header while open closes without selection; a press outside
+//      while open also closes.
 template <> struct System<WIDGET_APPLY_DROPDOWN> {
     IRMath::vec2 mouseGuiTrixel_ = IRMath::vec2(0.0f);
     // The GUI canvas height every strip of the frame is placed against.
@@ -60,11 +56,16 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
     int wheelRows_ = 0;
     IREntity::EntityId keyboardDropdown_ = IREntity::kNullEntity;
     int keyboardRow_ = -1;
+    // The keyboard row outranks the row under a resting pointer. Belongs to
+    // `keyboardDropdown_` and ends with its cursor.
+    bool keyboardOwnsHighlight_ = false;
     IREntity::EntityId focusedWidget_ = IREntity::kNullEntity;
     std::string_view typedText_;
-    bool keyboardOwnsHighlight_ = false;
     IRMath::vec2 keyboardMousePosition_ = IRMath::vec2(0.0f);
     IRPrefab::Text::TextSpec themeText_;
+    bool mouseLeftPressed_ = false;
+    // The dropdown this pass opened, if any.
+    IREntity::EntityId openedDropdown_ = IREntity::kNullEntity;
 
     static int keyboardStartRow(const IRComponents::C_WidgetDropdown &dropdown) {
         if (dropdown.shownItemCount() == 0) {
@@ -82,12 +83,23 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         return dropdown.shownItemAt(allRows, 0);
     }
 
+    bool keyboardOwnsHighlight(IREntity::EntityId entityId) const {
+        return keyboardOwnsHighlight_ && keyboardDropdown_ == entityId;
+    }
+
+    void takeKeyboardCursor(IREntity::EntityId entityId, int row) {
+        if (keyboardDropdown_ != entityId) {
+            keyboardOwnsHighlight_ = false;
+        }
+        keyboardDropdown_ = entityId;
+        keyboardRow_ = row;
+    }
+
     void ensureKeyboardCursor(
         IREntity::EntityId entityId, const IRComponents::C_WidgetDropdown &dropdown
     ) {
         if (keyboardDropdown_ != entityId || !dropdown.itemShown(keyboardRow_)) {
-            keyboardDropdown_ = entityId;
-            keyboardRow_ = keyboardStartRow(dropdown);
+            takeKeyboardCursor(entityId, keyboardStartRow(dropdown));
         }
     }
 
@@ -95,6 +107,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         if (keyboardDropdown_ == entityId) {
             keyboardDropdown_ = IREntity::kNullEntity;
             keyboardRow_ = -1;
+            keyboardOwnsHighlight_ = false;
         }
     }
 
@@ -106,6 +119,8 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         focusedWidget_ = frame.focusedWidget_;
         typedText_ = frame.typedText_;
         wheelRows_ = -frame.wheelNotches_;
+        mouseLeftPressed_ = frame.mouseLeftPressed_;
+        openedDropdown_ = IREntity::kNullEntity;
     }
 
     static void closeDropdown(
@@ -116,7 +131,6 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         dropdown.isOpen_ = false;
         dropdown.typeahead_.clear();
         system.clearKeyboardCursor(entityId);
-        system.keyboardOwnsHighlight_ = false;
     }
 
     // Whether `query` followed by `next` fits the header's text region.
@@ -148,18 +162,90 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         hitbox.size_ = widget.size_;
     }
 
+    // Whether WIDGET_INPUT's hover routing saw this strip open: `syncOpenState`
+    // has run since it opened.
+    static bool floating(const IRComponents::C_Widget &widget) {
+        return widget.zOrder_ >= IRComponents::kWidgetDropdownOpenZBias;
+    }
+
     // Bias zOrder_ up while expanded and back down when collapsed. Derived from
     // the current value rather than a stored base, so it is idempotent across
     // frames and leaves an authored z-order intact.
     static void syncFloatingZOrder(IRComponents::C_Widget &widget, bool isOpen) {
-        const bool floating = widget.zOrder_ >= IRComponents::kWidgetDropdownOpenZBias;
-        if (floating != isOpen) {
+        if (floating(widget) != isOpen) {
             widget.zOrder_ += isOpen ? IRComponents::kWidgetDropdownOpenZBias
                                      : -IRComponents::kWidgetDropdownOpenZBias;
         }
     }
 
+    // Matches hitbox and z-order to the open state, so WIDGET_INPUT's hover
+    // routing finds the dropdown anywhere inside the expanded panel, ahead of
+    // the widgets that panel covers. Every pass that changes the open state
+    // ends with it: the next frame's press is routed before the next pass.
+    static void syncOpenState(
+        IRComponents::C_HitBox2DGui &hitbox,
+        IRComponents::C_Widget &widget,
+        const IRComponents::C_WidgetDropdown &dropdown,
+        const IRComponents::C_WidgetDropdown::StripLayout &layout
+    ) {
+        if (dropdown.isOpen_) {
+            hitbox.offset_ = IRMath::ivec2(0, dropdown.expandedOffsetY(layout));
+            hitbox.size_ =
+                IRMath::ivec2(widget.size_.x, dropdown.expandedHeight(widget.size_.y, layout));
+        } else {
+            collapseHitbox(hitbox, widget);
+        }
+        syncFloatingZOrder(widget, dropdown.isOpen_);
+    }
+
     void tick(
+        IREntity::EntityId entityId,
+        IRComponents::C_Widget &widget,
+        IRComponents::C_WidgetState &state,
+        IRComponents::C_WidgetDropdown &dd,
+        IRComponents::C_HitBox2DGui &hitbox,
+        const IRComponents::C_GuiPosition &guiPos
+    ) {
+        const bool wasOpen = dd.isOpen_;
+        apply(entityId, widget, state, dd, hitbox, guiPos);
+        if (dd.isOpen_ && !wasOpen) {
+            openedDropdown_ = entityId;
+        }
+    }
+
+    // One strip is open at a time: the dropdown this pass opened closes every
+    // other, whichever of them the pass visited first. A dropdown a caller
+    // opened directly is not one this pass opened, and closes nothing. The scan
+    // matches what `tick` matches, so a dropdown stripped of its hitbox is as
+    // untouched here as it is there.
+    void endTick() {
+        if (openedDropdown_ == IREntity::kNullEntity) {
+            return;
+        }
+        executeQuery<
+            IRComponents::C_Widget,
+            IRComponents::C_WidgetState,
+            IRComponents::C_WidgetDropdown,
+            IRComponents::C_HitBox2DGui,
+            IRComponents::C_GuiPosition>([this](
+                                             IREntity::EntityId entityId,
+                                             IRComponents::C_Widget &widget,
+                                             IRComponents::C_WidgetState &state,
+                                             IRComponents::C_WidgetDropdown &dropdown,
+                                             IRComponents::C_HitBox2DGui &hitbox,
+                                             const IRComponents::C_GuiPosition &
+                                         ) {
+            if (!dropdown.isOpen_ || entityId == openedDropdown_) {
+                return;
+            }
+            closeDropdown(entityId, dropdown, *this);
+            collapseHitbox(hitbox, widget);
+            syncFloatingZOrder(widget, false);
+            state.dragValue_ = -1.0f;
+        });
+    }
+
+    void apply(
         IREntity::EntityId entityId,
         IRComponents::C_Widget &widget,
         IRComponents::C_WidgetState &state,
@@ -173,6 +259,14 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             syncFloatingZOrder(widget, false);
             state.dragValue_ = -1.0f;
             return;
+        }
+
+        // The expanded hitbox makes the strip part of the dropdown, so a press
+        // that leaves it unhovered landed on another widget or on none. A strip
+        // a caller opened since the last pass has no expanded hitbox yet, so a
+        // press this frame says nothing about it.
+        if (dd.isOpen_ && floating(widget) && mouseLeftPressed_ && !state.hovered_) {
+            closeDropdown(entityId, dd, *this);
         }
 
         if (focusedWidget_ != entityId) {
@@ -215,10 +309,9 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             dd.stripLayout(guiPos.pos_.y, widget.size_.y, guiCanvasHeight_);
 
         if (edited) {
-            keyboardDropdown_ = entityId;
             if (!dd.typeahead_.empty()) {
                 dd.scrollOffset_ = 0;
-                keyboardRow_ = firstShownRow(dd);
+                takeKeyboardCursor(entityId, firstShownRow(dd));
             } else {
                 ensureKeyboardCursor(entityId, dd);
                 dd.scrollIntoView(keyboardRow_, layout);
@@ -231,7 +324,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         // painted rows come from the same window.
         if (dd.isOpen_ && state.hovered_) {
             dd.scrollBy(wheelRows_, layout);
-            if (wheelRows_ != 0) {
+            if (wheelRows_ != 0 && keyboardDropdown_ == entityId) {
                 keyboardOwnsHighlight_ = false;
             }
         }
@@ -248,8 +341,8 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         if (state.keyAction_ == Action::OPEN_OR_CLOSE) {
             dd.isOpen_ = !dd.isOpen_;
             if (dd.isOpen_) {
-                keyboardDropdown_ = entityId;
-                keyboardRow_ = keyboardStartRow(dd);
+                takeKeyboardCursor(entityId, keyboardStartRow(dd));
+                keyboardOwnsHighlight_ = false;
                 dd.scrollIntoView(keyboardRow_, layout);
             } else {
                 closeDropdown(entityId, dd, *this);
@@ -258,9 +351,8 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             dd.isOpen_ &&
             (state.keyAction_ == Action::MOVE_UP || state.keyAction_ == Action::MOVE_DOWN)
         ) {
-            if (!keyboardOwnsHighlight_ && pointerRow >= 0) {
-                keyboardDropdown_ = entityId;
-                keyboardRow_ = pointerRow;
+            if (!keyboardOwnsHighlight(entityId) && pointerRow >= 0) {
+                takeKeyboardCursor(entityId, pointerRow);
             }
             ensureKeyboardCursor(entityId, dd);
             if (keyboardRow_ >= 0) {
@@ -276,30 +368,21 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         } else if (dd.isOpen_ && state.keyAction_ == Action::SELECT) {
             ensureKeyboardCursor(entityId, dd);
             const int selected =
-                !keyboardOwnsHighlight_ && pointerRow >= 0 ? pointerRow : keyboardRow_;
+                !keyboardOwnsHighlight(entityId) && pointerRow >= 0 ? pointerRow : keyboardRow_;
             if (selected >= 0) {
                 dd.selectedIndex_ = selected;
                 closeDropdown(entityId, dd, *this);
             }
         }
 
-        // Sync hitbox extent and z-order to current open state so WIDGET_INPUT's
-        // hover routing can find us anywhere inside the expanded panel, ahead of
-        // the widgets that panel covers.
-        if (dd.isOpen_) {
-            hitbox.offset_ = IRMath::ivec2(0, dd.expandedOffsetY(layout));
-            hitbox.size_ = IRMath::ivec2(widget.size_.x, dd.expandedHeight(widget.size_.y, layout));
-        } else {
-            collapseHitbox(hitbox, widget);
-        }
-        syncFloatingZOrder(widget, dd.isOpen_);
+        syncOpenState(hitbox, widget, dd, layout);
 
         if (keyboardOwnsHighlight_ && (mouseGuiTrixel_.x != keyboardMousePosition_.x ||
                                        mouseGuiTrixel_.y != keyboardMousePosition_.y)) {
             keyboardOwnsHighlight_ = false;
         }
         state.dragValue_ = static_cast<float>(
-            !keyboardOwnsHighlight_ && pointerRow >= 0
+            !keyboardOwnsHighlight(entityId) && pointerRow >= 0
                 ? pointerRow
                 : (keyboardDropdown_ == entityId ? keyboardRow_ : -1)
         );
@@ -315,6 +398,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             dd.isOpen_ = true;
             clearKeyboardCursor(entityId);
             dd.scrollIntoView(dd.selectedIndex_, layout);
+            syncOpenState(hitbox, widget, dd, layout);
             return;
         }
 
@@ -324,11 +408,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
             dd.selectedIndex_ = pointerRow;
         }
         closeDropdown(entityId, dd, *this);
-        collapseHitbox(hitbox, widget);
-        syncFloatingZOrder(widget, false);
-        // TODO: outside-click-to-close — close if mouse released outside the
-        // expanded hitbox; needs a direct mouse-released check rather than
-        // state.fireAction_ (which requires the click to land inside the widget).
+        syncOpenState(hitbox, widget, dd, layout);
     }
 
     static SystemId create() {

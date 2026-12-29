@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <irreden/common/settings_registry.hpp>
 #include <irreden/ir_command.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/script/lua_script.hpp>
@@ -478,6 +479,46 @@ TEST_F(LuaCommandTest, RegisterSuiteWithNoOverridesBindsTheWholeSuite) {
     );
     ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
     EXPECT_EQ(IRCommand::getCommandManager().getCommandRegistrations().size(), 3u);
+    EXPECT_TRUE(IRPrefab::Settings::registry().settings_.empty());
+}
+
+TEST_F(LuaCommandTest, RegisterPresentationSuiteAddsTextScaleSetting) {
+    auto result = m_lua.lua().safe_script(
+        "IRCommand.registerSuite(IRCommand.Suite.PRESENTATION)",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
+    const auto &settings = IRPrefab::Settings::registry().settings_;
+    ASSERT_EQ(settings.size(), 1u);
+    EXPECT_EQ(settings.front().name_, "TEXT SCALE");
+}
+
+TEST_F(LuaCommandTest, RegisterPresentationSuiteWithSettingsOmittedAddsNoRow) {
+    auto result = m_lua.lua().safe_script(
+        R"(
+        IRCommand.registerSuite(IRCommand.Suite.PRESENTATION, {
+            omit = {IRCommand.CommandName.TOGGLE_SETTINGS_MENU}
+        })
+        )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
+    EXPECT_TRUE(IRPrefab::Settings::registry().settings_.empty());
+}
+
+TEST_F(LuaCommandTest, RegisterPresentationSuiteWithSettingsRemappedAddsTextScaleSetting) {
+    auto result = m_lua.lua().safe_script(
+        R"(
+        IRCommand.registerSuite(IRCommand.Suite.PRESENTATION, {
+            remap = {{IRInput.Key.ESCAPE, IRInput.Key.F2}}
+        })
+        )",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
+    const auto &settings = IRPrefab::Settings::registry().settings_;
+    ASSERT_EQ(settings.size(), 1u);
+    EXPECT_EQ(settings.front().name_, "TEXT SCALE");
 }
 
 TEST_F(LuaCommandTest, KeypadKeysAreNameable) {

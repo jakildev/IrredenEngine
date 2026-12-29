@@ -104,8 +104,8 @@ writable. Unattended sessions need preconfigured permissions for the
 assigned worktree, required git metadata, fleet state, build/test tools,
 and GitHub operations; a blocked command produces a recoverable failure,
 never a claim-and-retry loop or a prompt a human must answer
-mid-iteration. Keep authoring and reviewer capabilities distinct and the
-human merge boundary intact; run interpreters and tests inside the
+mid-iteration. Keep authoring and reviewer capabilities distinct and never
+run a merge ([`FLEET.md`](FLEET.md) § Who merges); run interpreters and tests inside the
 workspace sandbox and approve specific external operations separately;
 never copy Claude's broad interpreter permissions into unsandboxed rules;
 never silently switch from a saved subscription login to API billing.
@@ -141,9 +141,16 @@ synchronously for shell and in-process edit tools. The limit is the handler key
 `timeout`, in seconds, default 600; Codex CLI 0.166.0 ignores `timeoutSec`. A
 hook that reaches it is killed and **its call runs**, so the registration states
 `timeout=600` and the hook command passes `--park-seconds 540`. A window still
-open at that bound refuses the call with the `PreToolUse` deny document: the
-model reads that the call was not run, and the same call issued again waits
-again. A held call the model cancels never runs.
+open at that bound refuses the call with a `PreToolUse` denial.
+
+“Script running” with empty polls can mean a quiet window is holding the
+call. Keep waiting on the same call in long intervals. A status probe,
+`fleet-claim decline` and the iteration summary would all wait too. Silence
+alone never warrants cancelling, duplicating the call, diagnosing a runner
+failure, declining the claim or ending the turn. The pending call can still
+run after release. Continue normally when it completes. Reissue the same
+call if the quiet-window denial explicitly says it was not run. Handle
+other terminal errors, including permission failures, as usual.
 
 The hook gates a call, not the runtime. A call that returns inside a hold, or a
 park that reaches its bound there, hands the model a turn, and a Codex turn

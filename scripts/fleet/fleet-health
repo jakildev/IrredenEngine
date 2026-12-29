@@ -34,6 +34,12 @@ a stretch of autonomous running:
     longest wait, from the scout's `plannable_since` stamps; a wait past
     FLEET_PLAN_WAIT_BOUND_SECONDS (fleet-up.conf) warns. An issue whose plan
     is being written still counts: its wait ends when the plan posts.
+  * Can a benchmark's quiet window vouch for every running dispatch? Each one
+    holds a lease that a session parker samples for its whole life, and
+    nothing starts a second one. A live lease without it warns with the pane
+    and the time: every hold reads that lease uncovered until the dispatch
+    ends. A lease that could not be read, or whose session row does not say
+    which process wrote it, is listed and does not warn.
   * Standing alerts, empty-exit streaks / stand-down backoffs, and the
     iterations running right now. A red master workflow (the scout's
     `scout-master-ci-*` alerts) renders with its sha, run age and URL and
@@ -57,6 +63,7 @@ Sources (all read-only; nothing here mutates fleet state):
   ~/.fleet/state/{dispatcher.pid,scout.pid,dispatch-mode,host-profile,dispatch/,
                   empty-streak/,runtime-cooldown/,runtime-problems/,state.json,
                   gh-accounting/,host-load.json,perf-capture-status.json}
+  <lock root>/quiet/leases/ (IR_LOCK_ROOT, else fleet-dispatch-wrap's default)
   ~/.fleet/sessions/*.session.json, ~/.fleet/alerts/, ~/.fleet/fleet-up.conf
   the host's process table (how many fleet-state-scout daemons are alive)
 
@@ -74,6 +81,8 @@ Installed to ~/bin/fleet-health by scripts/fleet/install.sh.
 
 import argparse
 import datetime as dt
+import getpass
+import importlib.util
 import json
 import os
 import re
@@ -94,6 +103,7 @@ from fleet_host_load import describe as describe_host_load  # noqa: E402
 from fleet_host_load import report as host_load_report  # noqa: E402
 from fleet_public_text import term_file_path  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
+from fleet_scratch import tmp_root  # noqa: E402
 
 REPO_KEYS = {slug: key for key, slug in REPO_SLUGS.items()}
 
@@ -362,7 +372,10 @@ def load_conf(path):
 # --- Dispatch pairing ---------------------------------------------------------
 
 def collect_dispatches(log_lines, since, sessions_dir, dispatch_dir):
-    """Pair `dispatching` with `completed` per (role, pane), FIFO.
+    """Pair `dispatching` with `completed` per pane, one open dispatch at a time.
+
+    A dispatch still open when its pane takes another is lost. One open at the
+    end of the log is running if the pane's live record carries its role.
 
     Runtime attribution prefers the log's own `runtime=` (dispatcher records it
     on both lines). A dispatch older than that field falls back to the session
@@ -388,8 +401,17 @@ def collect_dispatches(log_lines, since, sessions_dir, dispatch_dir):
             continue
         live_records[d.get("pane", "")] = d
 
-    open_ = {}
+    open_ = {}  # pane -> the dispatch awaiting its completion
     rows = []
+
+    def close_unpaired(rec, live):
+        rec["completed"] = None
+        rec["outcome"] = "running" if live and live.get("role") == rec["role"] else "lost"
+        rec["seconds"] = (now_utc() - rec["started"]).total_seconds()
+        if live and not rec["runtime"]:
+            rec["runtime"] = live.get("runtime", "")
+        rows.append(rec)
+
     for ts, source, msg in log_lines:
         if source != "dispatcher":
             continue
@@ -399,21 +421,23 @@ def collect_dispatches(log_lines, since, sessions_dir, dispatch_dir):
             bracket = bracket or ""
             cm = ROLE_CLASS_RE.search(bracket)
             tm = TARGET_RE.search(bracket)
-            open_.setdefault((role, pane), []).append({
+            if pane in open_:
+                close_unpaired(open_[pane], None)
+            open_[pane] = {
                 "started": ts, "role": role, "pane": pane,
                 "class": cm.group(1) if cm else "",
                 "target": tm.group(1) if tm else "",
                 "runtime": runtime or "",
                 "over_cap": bool(OVER_CAP_RE.search(bracket)),
-            })
+            }
             continue
         m = RE_COMPLETE.match(msg)
         if m:
             role, pane, rest = m.groups()
-            queue = open_.get((role, pane)) or []
-            if not queue:
+            rec = open_.get(pane)
+            if rec is None or rec["role"] != role:
                 continue
-            rec = queue.pop(0)
+            del open_[pane]
             fields = kv(rest.replace(",", " "))
             rec["completed"] = ts
             rec["outcome"] = fields.get("outcome", "")
@@ -422,15 +446,8 @@ def collect_dispatches(log_lines, since, sessions_dir, dispatch_dir):
             rec["runtime"] = rec["runtime"] or fields.get("runtime", "")
             rec["seconds"] = (ts - rec["started"]).total_seconds()
             rows.append(rec)
-    for queue in open_.values():
-        for rec in queue:
-            live = live_records.get(rec["pane"])
-            rec["completed"] = None
-            rec["outcome"] = "running" if live and live.get("role") == rec["role"] else "lost"
-            rec["seconds"] = (now_utc() - rec["started"]).total_seconds()
-            if live and not rec["runtime"]:
-                rec["runtime"] = live.get("runtime", "")
-            rows.append(rec)
+    for pane, rec in open_.items():
+        close_unpaired(rec, live_records.get(pane))
     for rec in rows:
         if rec["runtime"]:
             continue
@@ -964,6 +981,122 @@ def collect_live(dispatch_dir, sessions_dir):
     return out
 
 
+# --- Session parkers -----------------------------------------------------------
+
+QUIET_WINDOW = Path(os.path.realpath(__file__)).parents[2] / "engine/tools/lib/quiet_window.py"
+# How long a new lease may wait for its parker's first row on a loaded host.
+SESSION_PARKER_GRACE_S = 60
+# A dispatch that ends stops its parker first and drops its lease within a
+# second or two, so a lease seen without one is looked at again.
+SESSION_PARKER_RECHECK_S = 3
+
+
+def quiet_lock_root():
+    """Where dispatches keep their leases. Keep in sync with the IR_LOCK_ROOT
+    default in fleet-dispatch-wrap."""
+    if os.environ.get("IR_LOCK_ROOT"):
+        return Path(os.environ["IR_LOCK_ROOT"])
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        return Path(os.environ["XDG_RUNTIME_DIR"]) / "irreden/locks"
+    user = os.environ.get("USER") or getpass.getuser()
+    return Path(tmp_root() or "/tmp") / f"irreden-{user}" / "locks"
+
+
+def load_quiet_window():
+    """quiet_window.py bound to this host's lock root. Only its readers are used
+    here; `lease_rows` disposes of leases and continues stopped runtimes."""
+    spec = importlib.util.spec_from_file_location("quiet_window", QUIET_WINDOW)
+    module = importlib.util.module_from_spec(spec)
+    saved = os.environ.get("IR_LOCK_ROOT")
+    os.environ["IR_LOCK_ROOT"] = str(quiet_lock_root())
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if saved is None:
+            del os.environ["IR_LOCK_ROOT"]
+        else:
+            os.environ["IR_LOCK_ROOT"] = saved
+    return module
+
+
+def session_parker_state(quiet, record):
+    """`unleased`, `starting`, `running` or `missing` for one dispatch record.
+
+    The lease is the one its wrapper holds and created after the launch: an
+    older one is a leftover whose holder pid was used again. A row counts only
+    as a session row of that lease id whose writer still runs, by pid and start
+    stamp. A lease that cannot be read or is damaged raises only when no other is
+    the dispatch's: it may be the one. Raises too where the only live session row
+    has no start stamp: its pid may name another process.
+    """
+    unread = None
+    for path in quiet.admission_entries(quiet.LEASES):
+        try:
+            meta = quiet.read_session_lease(path / "lease.json")
+        except quiet.UNREAD_ERRORS as error:
+            unread = unread or error
+            continue
+        if (not meta or meta["holder_pid"] != record["wrapper_pid"]
+                or meta["created_at"] < record["dispatched_epoch"]
+                or not quiet.pid_alive(record["wrapper_pid"], meta["owner_token"])):
+            continue
+        writers = [row for row in quiet.live_parkers(path, meta, admission=True)
+                   if row.get("session")]
+        if any(int(row.get("start_time", 0)) for row in writers):
+            return "running"
+        if writers:
+            raise quiet.IncompletePoll(f"{path}: the session row has no start stamp")
+        age = now_utc().timestamp() - float(meta["created_at"])
+        return "starting" if age < SESSION_PARKER_GRACE_S else "missing"
+    if unread:
+        raise unread
+    return "unleased"
+
+
+def collect_session_parkers(dispatch_dir):
+    """The state of every running dispatch's session parker."""
+    records = []
+    for p in sorted(Path(dispatch_dir).glob("*.json")):
+        try:
+            d = json.loads(p.read_text())
+            record = {"pane": str(d["pane"]), "role": str(d.get("role") or "?"),
+                      "wrapper_pid": int(d["wrapper_pid"]),
+                      "dispatched_epoch": float(d["dispatched_epoch"])}
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+        if record["wrapper_pid"] > 0:
+            records.append(record)
+    if not records:
+        return []
+    try:
+        quiet = load_quiet_window()
+    except (OSError, ImportError) as error:
+        return [{"pane": r["pane"], "role": r["role"], "state": "unread",
+                 "detail": str(error)} for r in records]
+    rows = []
+    rechecked = False
+    for record in records:
+        row = {"pane": record["pane"], "role": record["role"]}
+        try:
+            row["state"] = session_parker_state(quiet, record)
+            if row["state"] == "missing":
+                if not rechecked:
+                    time.sleep(SESSION_PARKER_RECHECK_S)
+                    rechecked = True
+                row["state"] = session_parker_state(quiet, record)
+        except quiet.UNREAD_ERRORS as error:
+            row.update(state="unread", detail=str(error))
+        row["observed_at"] = now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows.append(row)
+    return rows
+
+
+def session_parker_warnings(rows):
+    return [f"pane {row['pane']} ({row['role']}): no session parker at {row['observed_at']}; "
+            "quiet-window holds read its lease uncovered until this dispatch ends"
+            for row in rows if row["state"] == "missing"]
+
+
 def collect_github(event_root, since, until):
     """Per-actor GitHub CLI attempt counts in [since, until)."""
     rows = fleet_github.summarize(fleet_github.iter_events(event_root, since, until))
@@ -1286,6 +1419,19 @@ def render_text(report):
     for x in live:
         o.append(f"  {x['pane']:5s} {x['role']:16s} {x['runtime']:7s} "
                  f"{x['target'] or '-':28s} {fmt_age(x['age_s'])}")
+    parkers = report["session_parkers"]
+    o.append("")
+    o.append("## Quiet-window session parkers")
+    counts = {}
+    for x in parkers:
+        counts[x["state"]] = counts.get(x["state"], 0) + 1
+    o.append("  " + (" ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+                     or "(no iteration in flight)"))
+    for x in parkers:
+        if x["state"] == "missing":
+            o.append(f"  {x['pane']:5s} {x['role']:16s} missing at {x['observed_at']}")
+        elif x["state"] == "unread":
+            o.append(f"  {x['pane']:5s} {x['role']:16s} unread: {x['detail']}")
     st = report["streaks"]
     if st:
         o.append("")
@@ -1423,6 +1569,7 @@ def build_report(args):
         "runtimes": runtimes,
         "plan_wait": collect_plan_wait(state_dir / "state.json", conf),
         "live": collect_live(dispatch_dir, sessions_dir),
+        "session_parkers": collect_session_parkers(dispatch_dir),
         "streaks": collect_streaks(state_dir),
         "alerts": alerts,
         "worktree_leaks": worktrees,
@@ -1440,6 +1587,7 @@ def build_report(args):
     report["warnings"] = derive_warnings(
         roles, triggers, rebase, runtimes, daemons, alerts, worktrees, automerge,
         render_watch, perf_capture, decision_rounds, report_now, dispatcher_started)
+    report["warnings"] += session_parker_warnings(report["session_parkers"])
     host = report["host_load"]
     if host["gate"] == "closed":
         report["warnings"].append("Host load gate closed: new launches held")

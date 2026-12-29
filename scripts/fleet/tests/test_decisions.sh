@@ -779,13 +779,17 @@ records = {
     609: {"kind": "reading", "what": "read on another head"},
     612: {"kind": "reading", "what": "never read"},
     613: {"kind": "owner", "what": "bound by hand"},
+    614: {"kind": "owner", "what": "apply human:baseline-raise"},
+    615: {"kind": "owner", "what": "decide when to merge"},
 }
+permitted = {614, 615}
 this_head = "." + "aaaaaaaaa101"
 bound = {608: this_head, 609: "." + "b" * 12, 612: this_head, 613: this_head}
 receipts = {608: "aaaaaaaaa1010000000000000000000000000000", 609: "b" * 40}
 for number, record in records.items():
     label = f"fleet:merge-hold-{number}{bound.get(number, '')}"
     labels = ["fleet:approved"] + [label] * (record != "no hold")
+    labels += ["human:baseline-raise"] * (number in permitted)
     prs.append({"number": number, "title": f"fleet: held {number}", "url": "u",
                 "headRefOid": "aaaaaaaaa1010000000000000000000000000000",
                 "author": {"login": "jakildev"}, "isCrossRepository": False,
@@ -818,21 +822,24 @@ for classes in "" all; do
     if [[ -n "$classes" ]]; then printf 'FLEET_AUTOMERGE_CLASSES=%s\n' "$classes" > "$HOLD_CONF"; else rm -f "$HOLD_CONF"; fi
     out=$(GH_STUB_ENGINE_PRS="$TMP/hold-prs.json" GH_STUB_ENGINE_ISSUES="$TMP/hold-issues.json" run_decisions --repo=engine > /dev/null; cat "$TMP/out.txt")
     decisions=$(hold_section "$out" "## Decisions")
-    assert_contains "$decisions" "engine PR #601  fleet: held 601  [merge hold waits for the owner: apply human:baseline-raise; reason: the baseline moves first; 3d old; when done: fleet-merge-hold release 601 --repo engine --owner-done --hold 601]" "lane '$classes': an owner-step hold is a decision with its step, reason and age"
-    for number in 602 603 604 605 606 608 609 612 613; do
+    assert_contains "$decisions" "engine PR #601  fleet: held 601  [merge hold waits for the owner: apply human:baseline-raise; reason: the baseline moves first; 3d old; when done: nothing more, the label lifts it]" "lane '$classes': an owner-step hold is a decision with its step, reason and age"
+    for number in 602 603 604 605 606 608 609 612 613 614; do
         assert_absent "$decisions" "#$number" "lane '$classes': hold $number asks the owner for nothing"
     done
     queues=$(printf '%s\n' "$out" | awk '/^## /{p = index($0, "## Merge queue") == 1} p')
     assert_contains "$queues" "engine PR #607" "lane '$classes': the PR with no hold is in a merge queue"
     assert_contains "$queues" "engine PR #608" "lane '$classes': a PR whose reading is for its current head is in a merge queue"
-    for number in 601 602 603 604 605 606 609 612 613; do
+    assert_contains "$queues" "engine PR #614" "lane '$classes': a PR whose owner step the owner's label has met is in a merge queue"
+    for number in 601 602 603 604 605 606 609 612 613 615; do
         assert_absent "$queues" "#$number" "lane '$classes': held PR $number is in no merge queue"
     done
+    assert_contains "$decisions" "engine PR #615  fleet: held 615  [merge hold waits for the owner: decide when to merge; reason: the baseline moves first; 3d old; when done: fleet-merge-hold release 615 --repo engine --owner-done --hold 615]" "lane '$classes': the owner's label meets no other owner step"
     assert_eq "$(grep -c "merge holds (" "$TMP/out.txt")" "1" "lane '$classes': the other holds are on one status line"
     assert_contains "$(hold_section "$out" "## Status")" "merge holds (8): engine PR #602 waits for #610 to merge; engine PR #603 waits for a posted reading: a frame time; engine PR #604 names no valid condition (bare); engine PR #605 waits for o/other#611 to close; engine PR #606 is unreadable (" "lane '$classes': the status line names each PR and what it waits for"
     assert_contains "$(hold_section "$out" "## Status")" "engine PR #609 waits for a posted reading: read on another head" "lane '$classes': a reading of an older head is waited for again"
     assert_contains "$(hold_section "$out" "## Status")" "engine PR #612 waits for a posted reading: never read; engine PR #613 names no valid condition (bare)" "lane '$classes': a label bound to the current head with no reading behind it still holds"
     assert_absent "$(hold_section "$out" "## Status")" "PR #608" "lane '$classes': a hold that lets the current head merge is not listed"
+    assert_absent "$(hold_section "$out" "## Status")" "PR #614" "lane '$classes': an owner step the owner's label has met is not listed as a hold"
 done
 rm -f "$HOLD_CONF"
 
@@ -2723,6 +2730,39 @@ outside=$(section_of "$out" "## Outside pull requests")
 assert_absent "$outside" "#401" "the repository owner is never outside, whatever the lane accounts"
 assert_contains "$outside" "engine PR #403" "a lane account's fork PR is still outside"
 assert_contains "$out" "## Outside pull requests (2)" "the lane accounts widen who is inside, never narrow it"
+
+# The owner's baseline permit is the owner's approval, so it is no reason the
+# lane leaves a PR alone. The baseline answer still has to be graded with it.
+python3 - "$TMP/api-default.json" "$TMP/api-permit.json" "$TMP/permit-prs.json" << 'PYEOF'
+import json
+import sys
+
+spec = json.load(open(sys.argv[1], encoding="utf-8"))
+clean = "aaaaaaaaa1010000000000000000000000000000"
+rows = []
+for number, graded_with_label in ((427, 1), (428, 0)):
+    head = f"aaaaaaaaa{number}0000000000000000000000000000"
+    spec["runs"][head] = spec["runs"][clean]
+    spec["statuses"][head] = {
+        "context": "baseline-edits", "state": "SUCCESS",
+        "description": f"b:master;l:{graded_with_label};r:{'1' * 40};c:{'2' * 40}"}
+    spec["files"][str(number)] = ["engine/fixture.cpp"]
+    rows.append({"number": number, "title": f"perf: permitted raise {number}", "url": "u",
+                 "baseRefName": "master", "headRefOid": head,
+                 "author": {"login": "jakildev"}, "isCrossRepository": False,
+                 "labels": [{"name": "fleet:approved"}, {"name": "human:baseline-raise"}]})
+json.dump(spec, open(sys.argv[2], "w", encoding="utf-8"))
+json.dump(rows, open(sys.argv[3], "w", encoding="utf-8"))
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/api-permit" "$TMP/api-permit.json"
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(GH_STUB_API="$TMP/api-permit" LANE_PRS="$TMP/permit-prs.json" run_lane)
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "engine PR #427" "a PR the owner permitted, graded with the permit, is the lane's"
+assert_absent "$out" "blocked by label human:baseline-raise" "the owner's permit is not a label the lane refuses"
+assert_absent "$out" "the auto-merge lane leaves this to you" "nothing leaves a permitted PR to the owner"
+assert_absent "$taking" "#428" "a permitted PR whose baseline answer predates the permit is not the lane's yet"
+assert_contains "$(section_of "$out" "## Merge queue: held")" "baseline-edits label input changed" "it waits for the baseline answer to be graded with the permit"
 
 printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
 printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "u", "body": "", "labels": [{"name": "fleet:master-red"}]}]' > "$TMP/lane-red-issues.json"

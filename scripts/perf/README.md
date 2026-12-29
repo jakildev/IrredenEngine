@@ -583,13 +583,13 @@ OpenGL reports device-wide capacity and availability only when
 **Which pull requests are graded.** `ci_scope.py` reads the diff from the merge
 commit's first parent and grades the head when it changes either set below.
 Markdown never counts, and a diff that cannot be read, a push and a dispatch are
-always graded. Every other head runs "Gate controls", prints the rule that
+always graded. Every other head prints the rule that
 applied and ends green with no build, matrix, comment or label change.
 
 | Set | Holds |
 |---|---|
 | Build inputs | `engine/`, `creations/`, `cmake/`, the root `CMakeLists.txt` and `CMakePresets.json`, and any `CMakeLists.txt` or `*.cmake` elsewhere, since the configure step reads the whole tree's |
-| `CAPTURE_INPUTS` | the workflow, the scripts it runs outside "Gate controls", and what those import or source |
+| `CAPTURE_INPUTS` | the workflow, the scripts it runs, and what those import or source |
 
 A capture tool that only the controls import, such as `collider_controls.py`, is
 in neither. After each graded pull-request build, `build_input_census.py` lists

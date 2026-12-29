@@ -276,7 +276,7 @@ echo "T1: multi-blocker (#100 closed, #101 open with PR) → returns PR for #101
 result=$("$FLEET_CLAIM" find-stackable-blockers 3001 2>/dev/null || true)
 assert_nonempty "$result" "find-stackable-blockers returns PR line"
 echo "  result: $result"
-if echo "$result" | grep -q "claude/101-work-branch"; then
+if grep -q "claude/101-work-branch" <<<"$result"; then
     PASS=$((PASS + 1))
     echo "  ok: result includes claude/101-work-branch"
 else
@@ -304,7 +304,7 @@ echo "T5: two **Blocked by:** lines (#100 closed, #101 open) → returns PR for 
 result=$("$FLEET_CLAIM" find-stackable-blockers 3005 2>/dev/null || true)
 assert_nonempty "$result" "multi-line: find-stackable-blockers returns PR line"
 echo "  result: $result"
-if echo "$result" | grep -q "claude/101-work-branch"; then
+if grep -q "claude/101-work-branch" <<<"$result"; then
     PASS=$((PASS + 1))
     echo "  ok: multi-line result includes claude/101-work-branch"
 else
@@ -321,7 +321,7 @@ echo "T9: blocker ref IS an issue-less open PR's own number (#540) → returns P
 result=$("$FLEET_CLAIM" find-stackable-blockers 3006 2>/dev/null || true)
 assert_nonempty "$result" "PR-number blocker ref returns a PR line"
 echo "  result: $result"
-if echo "$result" | grep -q "audit/stage-select-dedup"; then
+if grep -q "audit/stage-select-dedup" <<<"$result"; then
     PASS=$((PASS + 1))
     echo "  ok: result includes audit/stage-select-dedup (PR #540)"
 else
@@ -340,7 +340,7 @@ assert_output "$result" "" "wip number-matched base → empty (offer/accept agre
 echo "T12: merged delivery head does not satisfy an OPEN tracker issue"
 result=$("$FLEET_CLAIM" find-stackable-blockers 3009 2>/dev/null || true)
 assert_nonempty "$result" "open tracker remains stackable despite an earlier merged delivery"
-if echo "$result" | grep -q "claude/103-residual"; then
+if grep -q "claude/103-residual" <<<"$result"; then
     PASS=$((PASS + 1))
     echo "  ok: finder returns the residual tracker's open PR"
 else

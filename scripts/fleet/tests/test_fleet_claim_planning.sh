@@ -78,7 +78,7 @@ gh() {
         issue)
             case "${2:-}" in
                 view)
-                    if printf '%s ' "$@" | grep -q -- "--json labels"; then
+                    if grep -q -- "--json labels" <<<"$*"; then
                         [[ "${STUB_LABELS_FAIL:-0}" -eq 1 ]] && return 1
                         local jq_prog="" prev="" a
                         for a in "$@"; do
@@ -244,12 +244,12 @@ gh() {
         issue)
             case "${2:-}" in
                 list)
-                    if printf '%s ' "$@" | grep -q -- "--label fleet:needs-plan"; then cat "$NP_JSON"; else echo "[]"; fi; return 0 ;;
+                    if grep -q -- "--label fleet:needs-plan" <<<"$*"; then cat "$NP_JSON"; else echo "[]"; fi; return 0 ;;
                 edit) printf '%s\n' "$*" >> "$REMOVE_LOG"; return 0 ;;
                 *) return 0 ;;
             esac ;;
         api)
-            if printf '%s ' "$@" | grep -q "issues/80/"; then echo "$STALE_AT"; else echo "$FRESH_AT"; fi; return 0 ;;
+            if grep -q "issues/80/" <<<"$*"; then echo "$STALE_AT"; else echo "$FRESH_AT"; fi; return 0 ;;
         *) return 0 ;;
     esac
 }

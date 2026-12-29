@@ -45,6 +45,14 @@ committing anything.
     every ``domain_z*_yaw*_band`` shot go red, because the occluded clamp
     reverts to ``BOUNDARY_DISCOUNTED``.
 
+``--no-build`` refuses an executable that is not a current build of its sources
+(``verify_common.require_fresh_builds``), before it captures, compares or
+writes a baseline. A build of the same directory that starts during the run
+stops it before the affected pass is graded or stored.
+
+The summary counts the comparisons that passed inside the thresholds without
+being identical; ``--list-differences`` names them.
+
 DOMAIN-STATE is versioned leniently: only the fields this script parses
 (shot, anchor, lights, casters) are matched; unrecognized keys the V1/V2
 contract adds later are ignored, not rejected.
@@ -52,8 +60,9 @@ contract adds later are ignored, not rejected.
 Usage::
 
     python3 scripts/light-verify.py                    # verify (build + run + compare)
-    python3 scripts/light-verify.py --no-build          # skip build (exe already fresh)
+    python3 scripts/light-verify.py --no-build          # skip build (refused unless current)
     python3 scripts/light-verify.py --target IRLightingEmissive
+    python3 scripts/light-verify.py --if-changed        # every target with baselines
     python3 scripts/light-verify.py --update-baselines  # bless committed reference images
     python3 scripts/light-verify.py --update-baselines --force
 
@@ -70,6 +79,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -100,7 +110,7 @@ TRIGGER_FILES = {
 PASSES = ("light-domain-matrix", "light-boundary-sweep", "hover-sweep")
 
 # Upper bound on concurrent render-compare.py subprocesses per pass. One
-# full-resolution pair costs ~5 s of single-core stdlib Python, so a serial
+# full-resolution pair that differs costs ~5 s of single-core stdlib Python, so a serial
 # 36-shot pass is minutes of silence; more than 4 buys little and doubles the
 # CPU burst on a shared fleet host.
 COMPARE_WORKERS = 4
@@ -278,7 +288,8 @@ def _check_expected_states(
 def _verify_per_light_falloff_pair(
     target: str,
     worktree: Path,
-    launch_build_dir: Path | None,
+    build_dir: Path,
+    confirm_builds: Callable[[], None],
     shots_dir: Path,
     warmup: int,
     timeout: int,
@@ -299,16 +310,15 @@ def _verify_per_light_falloff_pair(
         ("unlit", ["--no-local-lights"]),
     ):
         print(f"\n[light-verify] === per-light-falloff pair: {label} ===")
-        cmd = ["fleet-run"]
-        if launch_build_dir is not None:
-            cmd.extend(["--build-dir", str(launch_build_dir.resolve())])
-        cmd.extend([
+        cmd = [
+            verify_common.resolve_fleet_run(), "--build-dir", str(build_dir),
             "--timeout", str(timeout), target, *extra,
             "--auto-screenshot", str(warmup),
-        ])
+        ]
         rc, output, images = verify_common.run_pass(
             cmd, worktree, shots_dir, timeout=timeout + 30
         )
+        confirm_builds()
         result = verify_common.run_result(output)
         if result == verify_common.NO_DISPLAY:
             verify_common.report_no_display("[light-verify] ")
@@ -484,6 +494,23 @@ def _if_changed_requires_run(worktree: Path, against: str) -> bool:
     return True
 
 
+def _baseline_root(demo_dir: Path, backend: str) -> Path:
+    return demo_dir / "test" / "references" / backend / "light-verify"
+
+
+def _baselined_targets(baseline_root: Path) -> list[str]:
+    """The default target, then each target with its own committed references.
+
+    ``baseline_root`` holds the default target's pass directories beside one
+    directory per other target.
+    """
+    others = sorted(
+        entry.name for entry in baseline_root.glob("*/")
+        if entry.name not in PASSES and any(entry.glob("*/*.png"))
+    )
+    return [DEFAULT_TARGET, *others]
+
+
 def _stage_frames(images: list[Path], stage_dir: Path) -> tuple[list[Path], list[Path]]:
     """Copy a pass's captured frames out of the shared screenshot directory.
 
@@ -566,16 +593,19 @@ def _compare_pass(
 
 def argument_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--target", default=DEFAULT_TARGET,
-                    help=f"Lighting demo executable to drive (default: {DEFAULT_TARGET}).")
+    ap.add_argument("--target", default=None,
+                    help=f"Lighting demo executable to drive (default: {DEFAULT_TARGET}; "
+                         "with --if-changed, every target with committed baselines).")
     ap.add_argument("--build-dir", default=None,
-                    help="CMake build dir (default: <repo>/build).")
+                    help="CMake build dir (default: $IRREDEN_BUILD_DIR, else <repo>/build).")
     ap.add_argument("--warmup", type=int, default=10,
                     help="Warmup frames before the first shot (default: 10).")
     ap.add_argument("--timeout", type=int, default=120,
                     help="Per-run timeout in seconds (default: 120).")
     ap.add_argument("--no-build", action="store_true",
-                    help="Skip fleet-build; assume the target is already built.")
+                    help="Skip fleet-build; refuse an executable that is not a current build.")
+    ap.add_argument("--list-differences", action="store_true",
+                    help="Name each comparison that passed without being identical.")
     ap.add_argument(
         "--if-changed", action="store_true",
         help="Run only when the working tree contains a lighting-demo build input.",
@@ -606,14 +636,45 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if verify_common.display_preflight("[light-verify] ") is not None:
         return verify_common.EXIT_ENV_FAIL
-    build_dir = Path(args.build_dir) if args.build_dir else worktree / "build"
+    build_dir = verify_common.resolve_build_dir(args.build_dir, worktree)
     backend = verify_common.detect_backend(build_dir)
     demo_dir = worktree / "creations" / "demos" / DEMO_NAME
 
-    print(f"[light-verify] target={args.target}  backend={backend}")
+    if args.target:
+        targets = [args.target]
+    elif args.if_changed and not args.update_baselines:
+        targets = _baselined_targets(_baseline_root(demo_dir, backend))
+    else:
+        targets = [DEFAULT_TARGET]
+
+    results: dict[str, int] = {}
+    for target in targets:
+        target_args = argparse.Namespace(**(vars(args) | {"target": target}))
+        results[target] = _verify_target(target_args, worktree, build_dir, backend, demo_dir)
+        if results[target] == verify_common.EXIT_ENV_FAIL:
+            break
+    if len(targets) > 1:
+        print("\n[light-verify] targets:")
+        for target in targets:
+            verdict = {0: "PASS", 1: "FAIL"}.get(results.get(target), "NOT GRADED")
+            print(f"  {verdict:10} {target}")
+    # A graded failure outranks a display lost on a later target.
+    return 1 if 1 in results.values() else max(results.values())
+
+
+def _verify_target(
+    args: argparse.Namespace,
+    worktree: Path,
+    build_dir: Path,
+    backend: str,
+    demo_dir: Path,
+) -> int:
+    """Build, capture and grade ``args.target``; return its exit code."""
+    print(f"\n[light-verify] target={args.target}  backend={backend}")
 
     if not args.no_build:
-        verify_common.run(["fleet-build", "--target", args.target], cwd=worktree)
+        verify_common.build_targets([args.target], worktree, build_dir)
+    confirm_builds = verify_common.require_fresh_builds(build_dir, [args.target])
 
     exe = verify_common.find_exe(build_dir, args.target, DEMO_NAME)
     shots_dir = exe.parent / SCREENSHOT_SUBDIR
@@ -622,8 +683,9 @@ def main(argv: list[str] | None = None) -> int:
     # nested under shots_dir they'd be wiped by the next pass before a human
     # inspects them (render-verify.py hit the identical multi-pass bug; see
     # its diff_dir routing in scripts/render-verify.py). Clear it once up
-    # front so stale diffs from a prior run don't linger.
-    diff_root = shots_dir.parent / "light_verify_diffs"
+    # front so stale diffs from a prior run don't linger. The lighting targets
+    # share one runtime directory, so each keeps its diffs under its own name.
+    diff_root = shots_dir.parent / "light_verify_diffs" / args.target
     if diff_root.exists():
         shutil.rmtree(diff_root)
 
@@ -631,7 +693,8 @@ def main(argv: list[str] | None = None) -> int:
         return _verify_per_light_falloff_pair(
             args.target,
             worktree,
-            Path(args.build_dir) if args.build_dir else None,
+            build_dir,
+            confirm_builds,
             shots_dir,
             args.warmup,
             args.timeout,
@@ -647,7 +710,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_passes(
             args,
             worktree,
-            Path(args.build_dir) if args.build_dir else None,
+            build_dir,
+            confirm_builds,
             backend,
             demo_dir,
             shots_dir,
@@ -659,7 +723,8 @@ def main(argv: list[str] | None = None) -> int:
 def _run_passes(
     args: argparse.Namespace,
     worktree: Path,
-    launch_build_dir: Path | None,
+    build_dir: Path,
+    confirm_builds: Callable[[], None],
     backend: str,
     demo_dir: Path,
     shots_dir: Path,
@@ -677,22 +742,21 @@ def _run_passes(
     # otherwise compare against the default target's geometry and fail on the
     # scene rather than on the light. DEFAULT_TARGET's path is left byte-for-byte
     # where it is so the committed references stay valid.
-    baseline_root = demo_dir / "test" / "references" / backend / "light-verify"
+    baseline_root = _baseline_root(demo_dir, backend)
     if args.target != DEFAULT_TARGET:
         baseline_root = baseline_root / args.target
 
     for flag in PASSES:
         print(f"\n[light-verify] === pass: --{flag} ===")
-        run_cmd = ["fleet-run"]
-        if launch_build_dir is not None:
-            run_cmd.extend(["--build-dir", str(launch_build_dir.resolve())])
-        run_cmd.extend([
+        run_cmd = [
+            verify_common.resolve_fleet_run(), "--build-dir", str(build_dir),
             "--timeout", str(args.timeout), args.target,
             f"--{flag}", "--auto-screenshot", str(args.warmup),
-        ])
+        ]
         rc, output, images = verify_common.run_pass(
             run_cmd, worktree, shots_dir, timeout=args.timeout + 30
         )
+        confirm_builds()
         images, lost_frames = _stage_frames(images, frames_root / flag)
         domain_states = _parse_domain_state(output)
         result = verify_common.run_result(output)
@@ -815,6 +879,15 @@ def _run_passes(
             image_failures.append((flag, label, result))
 
     print()
+    if not args.update_baselines:
+        verify_common.report_differences(
+            "[light-verify] ",
+            [f"{args.target} {flag}/{label}: match={result.get('match_pct', 0):.3f}% "
+             f"max_delta={result['max_delta']}"
+             for flag, label, result in all_image_results
+             if verify_common.differs_within_tolerance(result)],
+            args.list_differences,
+        )
     if all_assertion_failures:
         print(f"[light-verify] {len(all_assertion_failures)} capture/domain assertion failure(s):")
         for f in all_assertion_failures:
@@ -831,6 +904,8 @@ def _run_passes(
                 f"match={result.get('match_pct', 0):.3f}% class={difference}"
             )
 
+    print(f"[light-verify] {args.target}: {len(all_image_results) - len(image_failures)} of "
+          f"{len(all_image_results)} image row(s) pass")
     ok = not all_assertion_failures and not image_failures and not any_run_failed
     if ok:
         suffix = " (some backends skipped — no baselines)" if any_baselines_missing else ""

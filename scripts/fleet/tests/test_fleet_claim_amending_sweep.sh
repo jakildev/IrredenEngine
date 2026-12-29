@@ -87,7 +87,7 @@ case "$1" in
         # always elapsed and the liveness predicate alone decides (phase 1).
         # STUB_AGE pins the age in seconds instead, which is what lets a case
         # sit INSIDE the 30-min TTL but past the 120 s orphan grace.
-        if printf '%s ' "$@" | grep -q 'events'; then
+        if grep -q 'events' <<<"$*"; then
             if [[ -n "${STUB_AGE:-}" ]]; then
                 python3 -c "import time;print(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time()-${STUB_AGE})))"
             else

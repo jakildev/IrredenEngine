@@ -260,12 +260,11 @@ inline void resetScreenQueue(
     if (fonts != nullptr) {
         ++fonts->queueSerial_;
     }
-    if (queue.demandInstances_ > queue.instances_.size() ||
-        queue.demandRuns_ > queue.runBounds_.size()) {
+    if (queue.droppedInstances_ > 0 || queue.demandRuns_ > queue.runBounds_.size()) {
         IRE_LOG_WARN(
             "Screen text frame dropped {} of {} glyph/cover instances and merged {} of {} runs; "
             "reserving for them from the next frame",
-            queue.demandInstances_ - queue.instances_.size(),
+            queue.droppedInstances_,
             queue.demandInstances_,
             queue.demandRuns_ - queue.runBounds_.size(),
             queue.demandRuns_
@@ -275,6 +274,8 @@ inline void resetScreenQueue(
     queue.peakRuns_ = IRMath::max(queue.peakRuns_, queue.demandRuns_);
     queue.demandInstances_ = 0;
     queue.demandRuns_ = 0;
+    queue.droppedInstances_ = 0;
+    queue.coverBounds_ = {};
     queue.instances_.clear();
     queue.runBounds_.clear();
     queue.instances_.reserve(IRMath::max(kScreenTextMinInstances, queue.peakInstances_ * 2));
@@ -355,6 +356,8 @@ inline void appendInstance(
     ++queue.demandInstances_;
     if (queue.instances_.size() < queue.instances_.capacity()) {
         queue.instances_.push_back(instance);
+    } else {
+        ++queue.droppedInstances_;
     }
 }
 
@@ -846,12 +849,10 @@ queue(std::string_view utf8, IRMath::ivec2 guiTexelPos, const TextSpec &spec, IR
     GuiText::dispatchGuiText(pending.latticeCommands_);
 }
 
-// Only opaque GUI fills may queue a cover; translucent fills would composite
-// twice. A cover is queued only over an earlier run it overlaps.
-inline void queueCover(IRComponents::C_ScreenTextQueue &pending, const GuiRect &rect) {
-    if (!pending.nativeEnabled_ || isEmpty(rect)) {
-        return;
-    }
+namespace detail {
+
+// `rect` in the queue's target pixels, grown to whole pixels.
+inline GuiRect targetPixels(const IRComponents::C_ScreenTextQueue &pending, const GuiRect &rect) {
     const IRMath::ivec2 lo = IRMath::ivec2(
         IRMath::floor(pending.canvasOriginPx_ + IRMath::vec2(rect.pos_) * pending.texelScreenPx_)
     );
@@ -860,15 +861,140 @@ inline void queueCover(IRComponents::C_ScreenTextQueue &pending, const GuiRect &
             pending.canvasOriginPx_ + IRMath::vec2(rect.pos_ + rect.size_) * pending.texelScreenPx_
         )
     );
-    const GuiRect pixels{lo, hi - lo};
+    return {lo, hi - lo};
+}
+
+inline bool
+overlapsQueuedRun(const IRComponents::C_ScreenTextQueue &pending, const GuiRect &pixels) {
     for (const GuiRect &run : pending.runBounds_) {
         if (intersects(pixels, run)) {
-            detail::appendInstance(
-                pending,
-                {lo, hi - lo, {}, {}, 0, IRComponents::ScreenTextKind::COVER, 1, 0}
-            );
-            return;
+            return true;
         }
+    }
+    return false;
+}
+
+// What is left of `instance` outside `hole`, both in target pixels: up to four
+// pieces written to `pieces`, and their count. A glyph is cut on its own
+// `scale_` grid, the hole widened to it, so a piece maps whole atlas texels.
+inline int cutInstance(
+    const IRComponents::ScreenTextInstance &instance,
+    const GuiRect &hole,
+    IRComponents::ScreenTextInstance *pieces
+) {
+    const bool glyph = instance.kind_ == IRComponents::ScreenTextKind::GLYPH;
+    const IRMath::ivec2 step = IRMath::ivec2(glyph ? IRMath::max(1u, instance.scale_) : 1u);
+    const IRMath::ivec2 size = instance.size_;
+    const IRMath::ivec2 lo =
+        IRMath::clamp(hole.pos_ - instance.origin_, IRMath::ivec2(0), size) / step * step;
+    const IRMath::ivec2 hi = IRMath::min(
+        size,
+        (IRMath::clamp(hole.pos_ + hole.size_ - instance.origin_, IRMath::ivec2(0), size) + step -
+         1) /
+            step * step
+    );
+    const GuiRect remainders[4] = {
+        {{0, 0}, {size.x, lo.y}},
+        {{0, hi.y}, {size.x, size.y - hi.y}},
+        {{0, lo.y}, {lo.x, hi.y - lo.y}},
+        {{hi.x, lo.y}, {size.x - hi.x, hi.y - lo.y}},
+    };
+    int count = 0;
+    for (const GuiRect &remainder : remainders) {
+        if (isEmpty(remainder)) {
+            continue;
+        }
+        IRComponents::ScreenTextInstance &piece = pieces[count++];
+        piece = instance;
+        piece.origin_ += remainder.pos_;
+        piece.size_ = remainder.size_;
+        if (glyph) {
+            piece.atlasOrigin_ += remainder.pos_ / step;
+            piece.atlasSize_ = remainder.size_ / step;
+        }
+    }
+    return count;
+}
+
+} // namespace detail
+
+// Only opaque GUI fills may queue a cover; translucent fills would composite
+// twice. A cover is queued only over an earlier run it overlaps.
+inline void queueCover(IRComponents::C_ScreenTextQueue &pending, const GuiRect &rect) {
+    if (!pending.nativeEnabled_ || isEmpty(rect)) {
+        return;
+    }
+    const GuiRect pixels = detail::targetPixels(pending, rect);
+    if (detail::overlapsQueuedRun(pending, pixels)) {
+        detail::appendInstance(
+            pending,
+            {pixels.pos_, pixels.size_, {}, {}, 0, IRComponents::ScreenTextKind::COVER, 1, 0}
+        );
+        pending.coverBounds_ = boundingBox(pending.coverBounds_, pixels);
+    }
+}
+
+// Removes what is queued inside `rect`, glyphs and covers alike, as a GUI fill
+// removes the lattice text under it. Queue order is kept. An instance the
+// rect crosses is cut; with no room left for the pieces it is dropped whole.
+inline void eraseUnder(IRComponents::C_ScreenTextQueue &pending, const GuiRect &rect) {
+    if (!pending.nativeEnabled_ || isEmpty(rect)) {
+        return;
+    }
+    const GuiRect hole = detail::targetPixels(pending, rect);
+    // A cover reaches past the runs it hides, so the runs alone do not bound the queue.
+    if (!detail::overlapsQueuedRun(pending, hole) && !intersects(hole, pending.coverBounds_)) {
+        return;
+    }
+    auto &instances = pending.instances_;
+    IRComponents::ScreenTextInstance pieces[4];
+    std::size_t kept = 0;
+    std::size_t total = 0;
+    for (const IRComponents::ScreenTextInstance &instance : instances) {
+        const int count = intersects(hole, {instance.origin_, instance.size_})
+                              ? detail::cutInstance(instance, hole, pieces)
+                              : 1;
+        if (count > 0) {
+            instances[kept++] = instance;
+            total += static_cast<std::size_t>(count);
+        }
+    }
+    pending.demandInstances_ += total - kept;
+    if (total > instances.capacity()) {
+        std::size_t whole = 0;
+        for (std::size_t index = 0; index < kept; ++index) {
+            if (!intersects(hole, {instances[index].origin_, instances[index].size_})) {
+                instances[whole++] = instances[index];
+            }
+        }
+        instances.resize(whole);
+        pending.droppedInstances_ += total - whole;
+        return;
+    }
+    instances.resize(total);
+    // Back to front: a piece never lands on an instance not yet read.
+    std::size_t write = total;
+    for (std::size_t index = kept; index-- > 0;) {
+        const IRComponents::ScreenTextInstance instance = instances[index];
+        if (!intersects(hole, {instance.origin_, instance.size_})) {
+            instances[--write] = instance;
+            continue;
+        }
+        const int count = detail::cutInstance(instance, hole, pieces);
+        write -= static_cast<std::size_t>(count);
+        std::copy(pieces, pieces + count, instances.begin() + static_cast<std::ptrdiff_t>(write));
+    }
+}
+
+// Hides the native text queued earlier under a GUI fill of `alpha`: an opaque
+// fill is redrawn over it, any other erases it, since a redrawn translucent
+// fill would composite twice.
+inline void
+hideUnder(IRComponents::C_ScreenTextQueue &pending, const GuiRect &rect, std::uint8_t alpha) {
+    if (alpha == 255) {
+        queueCover(pending, rect);
+    } else {
+        eraseUnder(pending, rect);
     }
 }
 

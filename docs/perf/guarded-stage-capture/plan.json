@@ -1,0 +1,20 @@
+{
+  "capture_id": "20261229T010839Z",
+  "capture_dir": "/private/tmp/p5-6499-guarded",
+  "frames": 120,
+  "rounds": 4,
+  "sides": {
+    "base": "<worktree>",
+    "head": "<worktree>"
+  },
+  "configs": [
+    {
+      "name": "default",
+      "target": "IRPerfGrid",
+      "stages": [],
+      "demo_args": [],
+      "render_env": {}
+    }
+  ],
+  "quiet_max_seconds": 1200.0
+}

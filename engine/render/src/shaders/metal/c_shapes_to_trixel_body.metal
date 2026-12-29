@@ -759,7 +759,8 @@ inline int snapLatticeWalkYawed(
 //   at any yaw without modification.
 // - Cylinder: z-axis aligned, |p.xy| invariant under z-yaw; same.
 // - Box, ellipsoid: shape-axes don't align with view-axes under yaw; the
-//   yaw-aware variant re-derives the per-axis linear coefficients.
+//   yaw-aware variant re-derives the per-axis linear coefficients. A box at an
+//   exact cardinal keeps the unrotated solver.
 // - All other shapes: general SDF search (yaw-aware via R_z(+yaw) on the
 //   query point).
 inline int findSurfaceDepth(
@@ -782,9 +783,12 @@ inline int findSurfaceDepth(
         return cylinderDepthIntersect(isoRel, params.x, halfSize.z, hollow);
     }
     if (shapeType == SHAPE_BOX) {
-        return yawZero
-            ? boxDepthIntersect(isoRel, halfSize, hollow)
-            : boxDepthIntersectYaw(isoRel, halfSize, hollow, yawC, yawS);
+        // A quarter turn maps the box onto an axis-aligned box. The yaw solver
+        // divides by 3 and 6, so on the silhouette column, where a ray enters
+        // and leaves at one depth, rounding drops some rows as misses.
+        if (yawS == 0.0) return boxDepthIntersect(isoRel, halfSize, hollow);
+        if (yawC == 0.0) return boxDepthIntersect(isoRel, halfSize.yxz, hollow);
+        return boxDepthIntersectYaw(isoRel, halfSize, hollow, yawC, yawS);
     }
     if (shapeType == SHAPE_ELLIPSOID) {
         return yawZero

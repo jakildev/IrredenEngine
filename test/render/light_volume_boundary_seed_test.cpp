@@ -18,14 +18,19 @@
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/render/components/component_canvas_light_volume.hpp>
+#include <irreden/render/components/component_light_blocker.hpp>
 #include <irreden/render/components/component_light_source.hpp>
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/systems/system_build_light_occlusion_grid.hpp>
 #include <irreden/render/systems/system_compute_light_volume.hpp>
+#include <irreden/voxel/components/component_shape_descriptor.hpp>
+#include <irreden/voxel/components/component_voxel_pool.hpp>
+#include <irreden/voxel/components/component_voxel_set.hpp>
 
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 using namespace IRComponents;
@@ -685,4 +690,370 @@ TEST_F(LightVolumeBoundarySeedTest, WorldRefreshLeavesCardinalDebtPending) {
 
     const IsoBounds2D distant{vec2(1000), vec2(1001)};
     EXPECT_TRUE(pool.isRangeVisible(0, 1, distant));
+}
+
+namespace {
+
+constexpr int kReuseChunk = IRRender::kVoxelChunkSize;
+const Color kSolid{255, 255, 255, 255};
+
+// Cells inside the AO window that no local light can read.
+const ivec3 kFarContact{100, 0, 0};
+const ivec3 kFarContactMoved{100, 7, 0};
+
+// The occlusion-grid system's CPU half, one frame at a time: `frame` runs what
+// `beginTick` and `tick` run once the frame-global reads are resolved.
+struct OcclusionGridRig {
+    IRSystem::System<IRSystem::BUILD_LIGHT_OCCLUSION_GRID> system_;
+    ivec3 origin_ = kGridOrigin;
+    bool aoEnabled_ = true;
+
+    OcclusionGridRig() {
+        system_.voxelBitfield_.assign(IRSystem::kLightOcclusionBitfieldUintCount, 0u);
+        system_.blockerBitfield_.assign(IRSystem::kLightOcclusionBitfieldUintCount, 0u);
+    }
+
+    IRSystem::detail::LightOcclusionChunkWalkResult
+    frame(IREntity::EntityId canvas, C_VoxelPool &pool) {
+        system_.openFrame();
+        system_.origin_ = origin_;
+        IRSystem::detail::LightOcclusionDomain domain =
+            IRSystem::detail::lightOcclusionDomain(canvas, origin_);
+        if (aoEnabled_) {
+            IRSystem::detail::includeOcclusionWindow(
+                domain,
+                origin_,
+                IRSystem::kMaxLightOcclusionGridSideVoxels / 2
+            );
+        }
+        return system_.buildVoxelGrid(canvas, pool, domain, false);
+    }
+
+    bool occupied(const ivec3 &cell) const {
+        return IRSystem::detail::gridGetBit(
+            system_.voxelBitfield_,
+            cell.x,
+            cell.y,
+            cell.z,
+            system_.origin_
+        );
+    }
+
+    // Every word against a raster that shares neither the chunk walk nor its
+    // admission state with the producer.
+    bool matchesFreshRaster(const C_VoxelPool &pool) const {
+        std::vector<std::uint32_t> fresh(IRSystem::kLightOcclusionBitfieldUintCount, 0u);
+        for (int slot = 0; slot < pool.getLiveVoxelCount(); ++slot) {
+            if (pool.getColors()[slot].color_.alpha_ == 0) {
+                continue;
+            }
+            const ivec3 cell(IRMath::floor(pool.getPositionGlobals()[slot].pos_ + vec3(0.5f)));
+            IRSystem::detail::gridSetBit(fresh, cell.x, cell.y, cell.z, system_.origin_);
+        }
+        return fresh == system_.voxelBitfield_;
+    }
+};
+
+void moveSlot(C_VoxelPool &pool, std::size_t slot, const ivec3 &cell) {
+    pool.getPositionGlobals()[slot].pos_ = vec3(cell);
+    pool.queuePositionRange(slot, 1);
+}
+
+void placeSlot(C_VoxelPool &pool, std::size_t slot, const ivec3 &cell) {
+    moveSlot(pool, slot, cell);
+    pool.getColors()[slot].color_ = kSolid;
+    pool.setActiveBit(slot);
+}
+
+// Two pools built by this with different cells hold equal counts, revisions
+// and generations.
+C_VoxelPool singleContactPool(const ivec3 &cell) {
+    C_VoxelPool pool(ivec3(kReuseChunk, 1, 1));
+    pool.allocateVoxels(kReuseChunk);
+    placeSlot(pool, 0, cell);
+    return pool;
+}
+
+} // namespace
+
+TEST_F(LightVolumeBoundarySeedTest, SettledPoolReusesTheFullWindowWhileBoundsDebtDrains) {
+    constexpr int kChunks =
+        2 * static_cast<int>(IRSystem::detail::kLightOcclusionWorldBoundsRefreshBudget) + 2;
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool(ivec3(kReuseChunk, kChunks, 1));
+    pool.allocateVoxels(kReuseChunk * kChunks);
+    for (int chunk = 0; chunk < kChunks; ++chunk) {
+        placeSlot(pool, static_cast<std::size_t>(chunk * kReuseChunk), ivec3(chunk % 100, 3, -4));
+    }
+    placeSlot(pool, 1, kFarContact);
+
+    OcclusionGridRig rig;
+    const auto cold = rig.frame(canvas, pool);
+    EXPECT_EQ(cold.visited_, static_cast<std::uint32_t>(kChunks));
+    EXPECT_EQ(cold.worldBoundsRebuilt_, 64u);
+    EXPECT_TRUE(rig.occupied(kFarContact));
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+
+    for (const std::uint32_t expectedRefresh : {64u, 2u, 0u}) {
+        const auto settled = rig.frame(canvas, pool);
+        EXPECT_EQ(settled.visited_, 0u);
+        EXPECT_EQ(settled.staleVisited_, 0u);
+        EXPECT_EQ(settled.total_, static_cast<std::uint32_t>(kChunks));
+        EXPECT_EQ(settled.worldBoundsRebuilt_, expectedRefresh);
+        EXPECT_TRUE(rig.system_.occlusionView().valid());
+        EXPECT_TRUE(rig.system_.ranThisFrame_);
+        EXPECT_TRUE(rig.matchesFreshRaster(pool));
+    }
+    EXPECT_EQ(pool.pendingCullDebt().worldChunks_, 0u);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, PositionOnlyWriteRebuildsTheReusedGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    OcclusionGridRig rig;
+    rig.frame(canvas, pool);
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+
+    const std::uint64_t generation = pool.getContentGeneration();
+    moveSlot(pool, 0, kFarContactMoved);
+    ASSERT_EQ(pool.getContentGeneration(), generation);
+
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_FALSE(rig.occupied(kFarContact));
+    EXPECT_TRUE(rig.occupied(kFarContactMoved));
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+    EXPECT_EQ(rig.frame(canvas, pool).visited_, 0u);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, AlphaOnlyWriteRebuildsTheReusedGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    // Keeps the chunk nonempty, so a rebuild still has one to visit.
+    placeSlot(pool, 1, kFarContactMoved);
+    OcclusionGridRig rig;
+    rig.frame(canvas, pool);
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+
+    const std::uint64_t generation = pool.getContentGeneration();
+    pool.getColors()[0].color_.alpha_ = 0;
+    pool.clearActiveBit(0);
+    ASSERT_EQ(pool.getContentGeneration(), generation);
+
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_FALSE(rig.occupied(kFarContact));
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+}
+
+// The pending bits and queues that the cull caches and the upload consume can
+// all be empty again before the grid looks.
+TEST_F(LightVolumeBoundarySeedTest, WriteConsumedByAnotherBoundsReaderStillRebuildsTheGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    OcclusionGridRig rig;
+    rig.frame(canvas, pool);
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+
+    moveSlot(pool, 0, ivec3(100, 3, 0));
+    moveSlot(pool, 0, kFarContactMoved);
+    pool.rebuildChunkBounds(CardinalIndex::k0);
+    pool.refreshOldestChunkWorldBounds(1);
+    pool.clearPendingPositionRanges();
+    (void)pool.consumeCullRebuildCounters();
+    ASSERT_EQ(pool.pendingCullDebt().cardinalChunks_, 0u);
+    ASSERT_EQ(pool.pendingCullDebt().worldChunks_, 0u);
+
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_FALSE(rig.occupied(kFarContact));
+    EXPECT_TRUE(rig.occupied(kFarContactMoved));
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+}
+
+TEST_F(LightVolumeBoundarySeedTest, RecycledSpanRebuildsTheReusedGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    OcclusionGridRig rig;
+    rig.frame(canvas, pool);
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+
+    const int liveCount = pool.getLiveVoxelCount();
+    pool.deallocateVoxels(0, kReuseChunk);
+    ASSERT_EQ(pool.allocateVoxels(kReuseChunk).startIndex_, 0u);
+    placeSlot(pool, 0, kFarContactMoved);
+    ASSERT_EQ(pool.getLiveVoxelCount(), liveCount);
+
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_FALSE(rig.occupied(kFarContact));
+    EXPECT_TRUE(rig.occupied(kFarContactMoved));
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+}
+
+// Occupancy is unchanged here, so only the content generation can ask for the
+// rebuild.
+TEST_F(LightVolumeBoundarySeedTest, RecordOnlyWriteRebuildsTheGridOnce) {
+    const IREntity::EntityId canvas = IREntity::createEntity(C_VoxelPool{ivec3(kReuseChunk, 1, 1)});
+    const IREntity::EntityId entity =
+        IREntity::createEntity(C_VoxelSetNew{ivec3(2, 2, 2), kSolid, false, canvas});
+    C_VoxelPool &pool = IREntity::getComponent<C_VoxelPool>(canvas);
+    C_VoxelSetNew &set = IREntity::getComponent<C_VoxelSetNew>(entity);
+    moveSlot(pool, set.voxelStartIdx_, kFarContact);
+    OcclusionGridRig rig;
+    rig.frame(canvas, pool);
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+    const std::vector<std::uint32_t> before = rig.system_.voxelBitfield_;
+
+    const std::uint64_t generation = pool.getContentGeneration();
+    const std::uint64_t revision = pool.getOccupancyRevision();
+    set.changeVoxelPriority(ivec3(0), 1);
+    ASSERT_GT(pool.getContentGeneration(), generation);
+    ASSERT_EQ(pool.getOccupancyRevision(), revision);
+
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_TRUE(rig.system_.voxelBitfield_ == before);
+    EXPECT_TRUE(rig.occupied(kFarContact));
+    EXPECT_EQ(rig.frame(canvas, pool).visited_, 0u);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, ReplacedPoolAtTheSameAddressRebuildsTheGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    OcclusionGridRig rig;
+    const auto expectReplacedBy = [&](const ivec3 &from, const ivec3 &to) {
+        EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+        EXPECT_FALSE(rig.occupied(from));
+        EXPECT_TRUE(rig.occupied(to));
+        EXPECT_TRUE(rig.matchesFreshRaster(pool));
+        EXPECT_EQ(rig.frame(canvas, pool).visited_, 0u);
+    };
+    rig.frame(canvas, pool);
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+
+    C_VoxelPool moved = singleContactPool(kFarContactMoved);
+    ASSERT_EQ(moved.getOccupancyRevision(), pool.getOccupancyRevision());
+    ASSERT_EQ(moved.getContentGeneration(), pool.getContentGeneration());
+    ASSERT_EQ(moved.getLiveVoxelCount(), pool.getLiveVoxelCount());
+    pool = std::move(moved);
+    expectReplacedBy(kFarContact, kFarContactMoved);
+
+    const C_VoxelPool copied = singleContactPool(kFarContact);
+    ASSERT_EQ(copied.getOccupancyRevision(), pool.getOccupancyRevision());
+    ASSERT_EQ(copied.getContentGeneration(), pool.getContentGeneration());
+    pool = copied;
+    expectReplacedBy(kFarContactMoved, kFarContact);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, PoolIdentityFollowsAMoveAndNeverACopy) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool original = singleContactPool(kFarContact);
+    OcclusionGridRig rig;
+    rig.frame(canvas, original);
+
+    // The relocation an archetype change performs keeps the grid.
+    C_VoxelPool relocated = std::move(original);
+    EXPECT_EQ(rig.frame(canvas, relocated).visited_, 0u);
+
+    // A copy starts equal, then diverges under equal revision counts.
+    C_VoxelPool copy = relocated;
+    EXPECT_NE(copy.lifetimeIdentity().token(), relocated.lifetimeIdentity().token());
+    moveSlot(relocated, 0, ivec3(100, 3, 0));
+    moveSlot(copy, 0, kFarContactMoved);
+    ASSERT_EQ(copy.getOccupancyRevision(), relocated.getOccupancyRevision());
+    rig.frame(canvas, relocated);
+    EXPECT_GT(rig.frame(canvas, copy).visited_, 0u);
+    EXPECT_TRUE(rig.occupied(kFarContactMoved));
+    EXPECT_TRUE(rig.matchesFreshRaster(copy));
+}
+
+TEST_F(LightVolumeBoundarySeedTest, AnchorShiftRebuildsTheReusedGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    OcclusionGridRig rig;
+    rig.frame(canvas, pool);
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+
+    rig.origin_ = ivec3(1, -2, 0);
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_TRUE(rig.occupied(kFarContact));
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+    EXPECT_EQ(rig.frame(canvas, pool).visited_, 0u);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, AnotherCanvasRebuildsTheReusedGrid) {
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    OcclusionGridRig rig;
+    const IREntity::EntityId first = IREntity::createEntity();
+    const IREntity::EntityId second = IREntity::createEntity();
+    rig.frame(first, pool);
+    ASSERT_EQ(rig.frame(first, pool).visited_, 0u);
+    EXPECT_GT(rig.frame(second, pool).visited_, 0u);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, AmbientOcclusionToggleDropsTheReusedGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    placeSlot(pool, 1, ivec3(2, 0, 0));
+    OcclusionGridRig rig;
+    rig.frame(canvas, pool);
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+
+    // Without a local light the build stands down and publishes nothing.
+    rig.aoEnabled_ = false;
+    EXPECT_EQ(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_FALSE(rig.system_.occlusionView().valid());
+    rig.aoEnabled_ = true;
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+
+    // With one, the local-only raster is cropped and runs every frame.
+    makeLight(vec3(0.0f), 8);
+    rig.aoEnabled_ = false;
+    for (int frame = 0; frame < 2; ++frame) {
+        EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+        EXPECT_TRUE(rig.occupied(ivec3(2, 0, 0)));
+        EXPECT_FALSE(rig.occupied(kFarContact));
+    }
+    rig.aoEnabled_ = true;
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+    EXPECT_EQ(rig.frame(canvas, pool).visited_, 0u);
+}
+
+TEST_F(LightVolumeBoundarySeedTest, UnmatchedCanvasFrameInvalidatesTheViewAndTheReusedGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    OcclusionGridRig rig;
+    EXPECT_FALSE(rig.system_.occlusionView().valid());
+    rig.frame(canvas, pool);
+    rig.frame(canvas, pool);
+    EXPECT_TRUE(rig.system_.occlusionView().valid());
+
+    rig.system_.openFrame();
+    EXPECT_FALSE(rig.system_.occlusionView().valid());
+
+    EXPECT_GT(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_TRUE(rig.system_.occlusionView().valid());
+    EXPECT_TRUE(rig.matchesFreshRaster(pool));
+}
+
+TEST_F(LightVolumeBoundarySeedTest, BlockerRemovalDrainsOnFramesThatReuseTheVoxelGrid) {
+    const IREntity::EntityId canvas = IREntity::createEntity();
+    C_VoxelPool pool = singleContactPool(kFarContact);
+    const ivec3 blockerCell(10, 0, 0);
+    const IREntity::EntityId blocker = IREntity::createEntity(
+        C_WorldTransform{vec3(blockerCell), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec3(1.0f)},
+        C_ShapeDescriptor{IRMath::SDF::ShapeType::BOX, vec4(3.0f, 3.0f, 3.0f, 0.0f), kSolid},
+        C_LightBlocker{true, false, 1.0f}
+    );
+    OcclusionGridRig rig;
+    rig.frame(canvas, pool);
+    EXPECT_TRUE(rig.system_.populateBlockers());
+    EXPECT_TRUE(rig.system_.occlusionView().occluded(blockerCell));
+
+    IREntity::getComponent<C_LightBlocker>(blocker).blocksLOS_ = false;
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_TRUE(rig.system_.populateBlockers()) << "the trailing zero upload clears the GPU bits";
+    EXPECT_FALSE(rig.system_.occlusionView().occluded(blockerCell));
+    EXPECT_TRUE(rig.system_.occlusionView().occluded(kFarContact));
+
+    ASSERT_EQ(rig.frame(canvas, pool).visited_, 0u);
+    EXPECT_FALSE(rig.system_.populateBlockers());
 }

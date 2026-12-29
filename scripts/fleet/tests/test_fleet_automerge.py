@@ -56,6 +56,13 @@ MASTER_TIP = "f" * 40
 NEW_TIP = "8" * 40
 REGISTRY_OID = "c" * 40
 CHECKER_OID = "d" * 40
+PERMIT = "human:baseline-raise"
+
+
+def graded(permitted):
+    """A green baseline-edits answer, graded with the owner's permit on or off."""
+    return {"context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:master;l:{int(permitted)};r:{REGISTRY_OID};c:{CHECKER_OID}"}
 GREEN = [{"__typename": "CheckRun", "name": "linux-build", "workflowName": "Engine Tests",
           "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://x/1"},
          {"__typename": "CheckRun", "name": "closes-lint", "workflowName": "PR closes lint",
@@ -1001,6 +1008,63 @@ class Gates(AutomergeCase):
         self.mutate(labels=["fleet:approved", "human:hold"])
         self.assert_refused("blocked by label human:hold")
 
+    def test_the_owners_baseline_permit_merges_once_its_answer_is_graded_with_it(self):
+        labels = ["fleet:approved", "human:baseline-raise"]
+        self.mutate(labels=labels)
+        self.assert_refused("label input changed")
+        self.gh_log.write_text("")
+        self.mutate(labels=labels, baseline_status={
+            "context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:master;l:1;r:{REGISTRY_OID};c:{CHECKER_OID}"})
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [10])
+
+    def test_the_owners_baseline_permit_leaves_every_other_gate(self):
+        for case, over, says in (
+                ("the owner's stop", {"labels": ["fleet:approved", PERMIT, "human:hold"]},
+                 "blocked by label human:hold"),
+                ("a red answer", {"baseline_status": {**graded(True), "state": "FAILURE"}},
+                 "baseline-edits"),
+                ("a red check", {"rollup": [dict(GREEN[0], conclusion="FAILURE"), GREEN[1]]},
+                 "linux-build is COMPLETED/FAILURE")):
+            with self.subTest(case=case):
+                self.gh_log.write_text("")
+                self.mutate(**{"labels": ["fleet:approved", PERMIT],
+                               "baseline_status": graded(True), **over})
+                self.assert_refused(says)
+        self.mutate(labels=[PERMIT], baseline_status=graded(True))
+        self.assertIn("0 candidate(s)", self.run_tool("--dry-run", "--repo", SLUG).stdout)
+
+    def test_a_permit_that_comes_or_goes_after_the_assessment_stops_the_request(self):
+        """The baseline answer was graded for the label state the assessment
+        read, so the request needs that state at the last read too."""
+        refusal = lane.stale_trial_refusal
+        for permitted, says in ((True, "removed"), (False, "added")):
+            with self.subTest(permitted=permitted):
+                self.tearDown()
+                self.setUp()
+                self.mutate(labels=["fleet:approved", *[PERMIT] * permitted],
+                            baseline_status=graded(permitted))
+
+                def flip(*args, permitted=permitted):
+                    result = refusal(*args)
+                    state = self.state()
+                    state["pulls"]["10"]["labels"] = [
+                        "fleet:approved", *[PERMIT] * (not permitted)]
+                    self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                    return result
+                with mock.patch.object(lane, "stale_trial_refusal", flip):
+                    result = self.run_in_process("--auto", "--repo", SLUG)
+                self.assertIn(f"refused at the merge request: {PERMIT} was {says} after "
+                              "baseline-edits was read", result.stderr)
+                self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+                self.assertEqual(self.events("merge"), [])
+                self.mutate(labels=["fleet:approved", *[PERMIT] * permitted],
+                            baseline_status=graded(permitted))
+                self.assertIn("merged=1",
+                              self.run_in_process("--auto", "--repo", SLUG).stderr)
+
     def test_missing_approval_never_lists(self):
         self.mutate(labels=["fleet:needs-macos-smoke"])
         dry = self.run_tool("--dry-run", "--repo", SLUG)
@@ -1812,6 +1876,10 @@ class ObjectiveFiles(AutomergeCase):
         result = self.run_in_process("--auto", "--repo", SLUG)
         self.assertIn("merged=1", result.stderr)
         return self.events("merge")[-1]
+
+    def test_the_owners_baseline_permit_does_not_admit_an_objective_file(self):
+        self.assert_owners(files=[CODE_FILE, OBJECTIVE_FILE],
+                           labels=["fleet:approved", PERMIT], baseline_status=graded(True))
 
     def test_one_objective_file_holds_the_pull_request(self):
         for files in ([CODE_FILE, OBJECTIVE_FILE], [OBJECTIVE_FILE], [DOCS_FILE, OBJECTIVE_FILE]):
@@ -4292,7 +4360,8 @@ class MergeHold(AutomergeCase):
     LABEL = "fleet:merge-hold"
     CONDITIONS = {
         "merge": ("--after-merge", "#20"), "close": ("--after-close", "#30"),
-        "reading": ("--reading", "a frame time"), "owner": ("--owner-step", "apply the label")}
+        "reading": ("--reading", "a frame time"),
+        "owner": ("--owner-step", "apply human:baseline-raise")}
 
     def hold_tool(self, *args, change=None):
         """`fleet-merge-hold <args>` over its own GitHub, whose label state the
@@ -4392,9 +4461,87 @@ class MergeHold(AutomergeCase):
         return [name for name in self.state()["pulls"]["10"]["labels"]
                 if name.startswith(self.LABEL)]
 
+    def permit(self, on=True, graded_with=None, also=()):
+        """Put the owner's baseline label on PR #10 or take it off, beside a
+        baseline answer graded with it on or off, and the labels `also`."""
+        state = self.state()
+        pull = state["pulls"]["10"]
+        pull["labels"][:] = [name for name in pull["labels"]
+                             if name not in (PERMIT, "human:hold")] + [PERMIT] * on + [*also]
+        pull["baseline_status"] = graded(on if graded_with is None else graded_with)
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+    def owner_hold(self):
+        """Hold PR #10 for the owner's baseline label: `(label, hold_comments)`."""
+        status, err, _ = self.hold_tool("set", "10", "--reason", "a baseline moves",
+                                        *self.CONDITIONS["owner"])
+        self.assertEqual(status, 0, err)
+        label, = self.hold_labels()
+        return label, self.state()["pulls"]["10"]["hold_comments"]
+
+    def test_the_owners_label_merges_through_the_hold_it_meets_and_no_other(self):
+        """The hold's record is the proof. Reconcile takes the label off later,
+        and the merge does not wait for that."""
+        held, comments = self.owner_hold()
+        self.assert_refused(f"blocked by label {held}")
+        self.permit(graded_with=False)
+        self.assert_refused("label input changed")
+        self.permit()
+        reading = {**self.with_record(comments, "kind", "reading")[0],
+                   "id": comments[0]["id"] + 1000}
+        beside = f"{self.LABEL}-{reading['id']}"
+        for case, labels, behind, says in (
+                ("another owner step", [held],
+                 self.with_record(comments, "what", "Decide when to merge"),
+                 f"blocked by label {held}"),
+                ("a reading under the same number", [held],
+                 self.with_record(comments, "kind", "reading"), f"blocked by label {held}"),
+                ("no record", [held], [], f"blocked by label {held}"),
+                ("a second hold that waits", [held, beside], [*comments, reading],
+                 f"blocked by label {beside}")):
+            with self.subTest(case=case):
+                self.set_label(*labels, hold_comments=behind)
+                self.assert_refused(says)
+        self.set_label(held, hold_comments=comments)
+        self.edit_state(fail_read="hold_comments")
+        self.assert_refused("the merge hold is unreadable")
+        self.edit_state(fail_read=None)
+        self.permit(also=["human:hold"])
+        self.assert_refused("blocked by label human:hold")
+        self.permit()
+        self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+        self.assertEqual(self.lane_pass()[0], 1)
+        self.assertEqual(self.hold_labels(), [held])
+        self.assertEqual(self.lane_pass()[0], 1)
+
+    def test_a_hold_the_owners_label_met_is_proven_again_at_the_request(self):
+        """The label or the record can go between the assessment and the request."""
+        held, comments = self.owner_hold()
+        self.permit()
+        refusal = lane.stale_trial_refusal
+        for case, change, says in (
+                ("the label goes", lambda: self.permit(False, graded_with=True),
+                 f"{PERMIT} was removed after baseline-edits was read"),
+                ("the record names another step", lambda: self.set_label(
+                    held, hold_comments=self.with_record(comments, "what", "Decide it")),
+                 f"blocked by label {held}")):
+            with self.subTest(case=case):
+                def late(*args, change=change):
+                    result = refusal(*args)
+                    change()
+                    return result
+                with mock.patch.object(lane, "stale_trial_refusal", late):
+                    merges, err = self.lane_pass()
+                self.assertEqual(merges, 0)
+                self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+                self.assertIn(f"refused at the merge request: {says}", err)
+                self.permit()
+                self.set_label(held, hold_comments=comments)
+        self.assertEqual(self.lane_pass()[0], 1)
+
     def test_a_merge_hold_without_one_condition_is_refused_with_no_writes(self):
         why = ("--reason", "it goes second")
-        for args in (why, (*why, "--owner-step", " "), ("--owner-step", "apply the label"),
+        for args in (why, (*why, "--owner-step", " "), self.CONDITIONS["owner"],
                      (*why, *self.CONDITIONS["merge"], *self.CONDITIONS["close"])):
             with self.subTest(args=args):
                 status, err, wrote = self.hold_tool("set", "10", *args)
@@ -4787,6 +4934,67 @@ class SupersededSuiteRun(SuiteCase):
     and the trial tree has none of them."""
 
     TODAY = "PR #10: refused: check fleet-tests is COMPLETED/FAILURE"
+
+    def perf_control_red(self, child=False, own=False):
+        workflows = ROOT.parents[1] / ".github/workflows"
+        gate = (workflows / "perf-gate.yml").read_text()
+        if "scripts/tests/run_all.sh scripts/perf" in gate:
+            workflow, suite = "perf-gate", "test_repeat_profile.py"
+        else:
+            (workflow,) = [path.stem for path in workflows.glob("*.yml")
+                           if "bash scripts/fleet/tests/run_all.sh" in path.read_text()]
+            (suite,) = [path.name for path in (ROOT / "tests").glob("test_*.py")
+                        if re.search(r"^from fleet_test_subjects import PERF_CONTROLS",
+                                     path.read_text(encoding="utf-8"), re.M)]
+
+        parent = self.red_head(stack=child, head_branch="perf-parent")
+        parent["rollup"][-2].update(name=workflow, workflowName=workflow.replace("-", " ").title())
+        parent["check_runs"][1]["name"] = workflow
+        parent["workflow_runs"][1] = workflow_run(SUITE_RUN, workflow, "failure", suite=7)
+        pulls = {"10": parent}
+        if child:
+            pulls["11"] = eligible_pr(11, HEAD_B, base=parent["head_branch"])
+        view = {"number": 10, "headRefName": parent["head_branch"], "baseRefName": parent["base"],
+                "labels": parent["labels"], "mergeable": parent["mergeable"], "headRefOid": HEAD_A}
+        children = [{"number": 11, "baseRefName": pulls["11"]["base"]}] if child else []
+        commit = {"sha": HEAD_A, "parents": [HEAD_B, TESTED_BASE]}
+        compare = {"status": "ahead", "commits": [commit]}
+        reader = lane.fleet_gate_reader
+        with mock.patch.object(reader, "gh_api", return_value=compare):
+            result = reader.classify_pr(reader.GateReader(SLUG), view, children)
+        self.assertEqual(result["reason"], "open child" if child else "merge commit in range")
+
+        self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {suite: "pass"}})
+        base = (self.master_run(conclusion="success", failed=None) if own
+                else self.master_run(failed=f"{suite}@42"))
+        self.set_heads(pulls, self.head_run(failed=f"{suite}@42"), base)
+        if own:
+            self.refused("its base 111111111 does not fail " + suite)
+            self.assertEqual(self.trials_taken(), [])
+            return
+        with mock.patch.object(subprocess, "Popen", wraps=subprocess.Popen) as calls:
+            err = self.auto()
+        for call in calls.call_args_list:
+            self.assertNotIn("push", call.args[0])
+        self.assertEqual(len(self.events("merge")), 1, err)
+        (merge,) = self.events("merge")
+        self.assertEqual((merge["pr"], merge["head"]), (10, HEAD_A))
+        self.assertEqual(merge["superseded_run"], {
+            "run": SUITE_RUN, "attempt": 1, "suites": [suite],
+            "base": TESTED_BASE, "base_reading": "hosted run 600"})
+        for command in ("pr close", "pr reopen", "pr update-branch"):
+            self.assertEqual(self.gh_calls(command), [])
+        if child:
+            self.assertEqual(self.state()["pulls"]["11"]["state"], "OPEN")
+
+    def test_perf_control_red_on_a_merge_commit(self):
+        self.perf_control_red()
+
+    def test_perf_control_red_with_an_open_child(self):
+        self.perf_control_red(child=True)
+
+    def test_perf_control_green_at_base_refuses_without_trial(self):
+        self.perf_control_red(own=True)
 
     def test_a_stack_bottom_red_from_its_base_merges_with_seven_open_children(self):
         parent = self.red_head(stack=True, head_branch="stack-parent")

@@ -3,12 +3,15 @@
 import importlib.util
 import io
 import json
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -100,6 +103,85 @@ class RenderCompareClassifyTest(unittest.TestCase):
 
         self.assertEqual(result["difference_class"], "identical")
         self.assertNotIn("shift", result)
+
+    def test_equal_files_report_what_a_full_comparison_reports(self):
+        for bpp in (3, 4):
+            pixels = patterned_pixels(32, 32, bpp)
+            actual, reference = self.write_pair(pixels, pixels, width=32, height=32, bpp=bpp)
+            for classify in (False, True):
+                with self.subTest(bpp=bpp, classify=classify):
+                    with patch.object(rc, "read_png", side_effect=AssertionError("full decode")):
+                        equal_files = rc.compare(str(actual), str(reference), classify=classify)
+                    # Bytes after IEND change the file and not the image.
+                    padded = self.root / "padded.png"
+                    padded.write_bytes(actual.read_bytes() + b"padding")
+                    self.assertEqual(
+                        equal_files, rc.compare(str(padded), str(reference), classify=classify)
+                    )
+
+    def test_equal_files_obey_the_thresholds_of_a_full_comparison(self):
+        pixels = patterned_pixels(16, 16, 3)
+        actual, reference = self.write_pair(pixels, pixels, width=16, height=16)
+        # Bytes after IEND change the file and not the image.
+        padded = self.root / "padded.png"
+        padded.write_bytes(actual.read_bytes() + b"padding")
+        cases = {
+            "defaults": ([], 0),
+            "strictest passing": (["--per-pixel-tol", "0", "--threshold-match-pct", "100",
+                                   "--threshold-max-delta", "0", "--threshold-psnr", "inf"], 0),
+            "max delta": (["--threshold-max-delta", "-1"], 1),
+            "match pct": (["--threshold-match-pct", "100.1"], 1),
+            "psnr": (["--threshold-psnr", "nan"], 1),
+            "tolerance": (["--per-pixel-tol", "-1"], 1),
+        }
+        for name, (options, expected) in cases.items():
+            with self.subTest(name):
+                outcomes = []
+                for capture in (actual, padded):
+                    diff = self.root / "diff.png"
+                    diff.unlink(missing_ok=True)
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        code = rc._main([str(capture), str(reference), "--json", "--classify",
+                                         "--diff-out", str(diff), *options])
+                    outcomes.append((code, json.loads(out.getvalue()),
+                                     diff.read_bytes() if diff.exists() else None))
+                self.assertEqual(outcomes[0], outcomes[1])
+                self.assertEqual(outcomes[0][0], expected)
+                self.assertEqual(outcomes[0][2] is not None, expected == 1)
+
+    def test_equal_unreadable_files_are_rejected_as_a_decode_rejects_them(self):
+        def chunk(ctype, body):
+            return struct.pack(">I", len(body)) + ctype + body + struct.pack(
+                ">I", zlib.crc32(ctype + body))
+
+        def png(rows, depth=8, color=2, interlace=0):
+            header = struct.pack(">IIBBBBB", 2, 2, depth, color, 0, 0, interlace)
+            return (rc.PNG_SIGNATURE + chunk(b"IHDR", header)
+                    + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+        row = bytes(7)
+        files = {
+            "empty": b"",
+            "signature only": rc.PNG_SIGNATURE,
+            "no pixel data": rc.PNG_SIGNATURE + chunk(b"IHDR", bytes(13)),
+            "truncated": png(row * 2)[:50],
+            "missing row": png(row),
+            "unknown filter": png(row + b"\x05" + row[1:]),
+            "depth": png(row * 2, depth=16),
+            "color type": png(row * 2, color=0),
+            "interlaced": png(row * 2, interlace=1),
+        }
+        actual, reference = self.root / "actual.png", self.root / "reference.png"
+        for name, content in files.items():
+            with self.subTest(name):
+                actual.write_bytes(content)
+                reference.write_bytes(content)
+                with self.assertRaises(Exception) as decode:
+                    rc.read_png(str(actual))
+                with self.assertRaises(type(decode.exception)) as compared:
+                    rc.compare(str(actual), str(reference))
+                self.assertEqual(str(compared.exception), str(decode.exception))
 
     def test_within_tolerance_pair_is_identical(self):
         reference = bytes([40]) * (64 * 64 * 3)

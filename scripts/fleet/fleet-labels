@@ -124,7 +124,7 @@ LABELS=(
     "fleet:wip|c5def5|Fleet worker is mid-task on the corresponding PR"
     "fleet:stalled|fbca04|A fleet:wip PR has been idle 7+ days; human decides to merge / close / re-arm"
     "fleet:changes-made|c5def5|Worker addressed feedback; awaiting re-review"
-    "fleet:approved|0e8a16|Reviewer agent approved; safe for human merge"
+    "fleet:approved|0e8a16|Reviewer agent approved; the merge lane or the owner merges"
     "fleet:has-nits|fbca04|Approved but author should clean up nits before merge"
     "fleet:needs-fix|d73a4a|Reviewer agent flagged correctness/quality issues"
     "fleet:needs-opus-recheck|1d76db|Sonnet approved but flagged 'Opus recheck required'; wakes the opus-reviewer, which removes it"
@@ -189,7 +189,8 @@ LABELS=(
     # fleet:merge-hold-<comment id> is dynamic too: `fleet-merge-hold set` adds
     # it. A release takes it off that PR and leaves the name in the repository's
     # label list. The release of a reading leaves
-    # fleet:merge-hold-<comment id>.<head> on.
+    # fleet:merge-hold-<comment id>.<head> on. `fleet-claim reconcile` R17
+    # archives, then deletes, a name that no item carries.
 )
 
 # `gh label list` defaults to --limit 30. The engine repo already has

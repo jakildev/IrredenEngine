@@ -90,10 +90,15 @@ printf '%s\n' "$*" >> "$CODEX_ARGV_LOG"
 exit 1
 EOF
 # Only the lease fixtures put the real tool ahead of this stub. Other launches
-# must never create leases in the caller's lock root.
+# must never create leases in the caller's lock root. It answers every call as
+# done: the wrapper launches nothing until its lease is registered.
 cat > "$BIN/ir-acquire" <<'EOF'
 #!/usr/bin/env bash
-exit 1
+exit 0
+EOF
+cat > "$BIN/fleet-quiet-wait" <<'EOF'
+#!/usr/bin/env bash
+exit 0
 EOF
 cat > "$BIN/claude" <<'EOF'
 #!/usr/bin/env bash
@@ -397,8 +402,8 @@ cat > "$STANDIN_BIN/ir-acquire" <<'EOF'
 # TERM: it ends when the lease is gone, or with STUB_PARKER_KEEPS set only when
 # it is killed outright. STUB_PARKER_ENDS makes it end at once, and
 # STUB_PARKER_TAKES_TERM lets the first signal end it. A call it does not
-# model is written down: the wrapper goes on without a lease when this tool
-# fails, and the run would then test nothing.
+# model is written down: the wrapper goes on when most of its calls fail, and
+# the run would then test nothing.
 lease="$IR_LOCK_ROOT/lease"
 lease_id=standin-lease
 refuse() { printf '%s\n' "$*" >> "$IR_LOCK_ROOT/unmodeled"; exit 2; }

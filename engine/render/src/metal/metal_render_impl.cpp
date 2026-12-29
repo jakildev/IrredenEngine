@@ -558,7 +558,7 @@ class MetalRenderDevice final : public RenderDevice {
             const auto delay = m_pacing.prepareCpuFrame(
                 m_submitSeconds,
                 steadyClockSeconds,
-                [this](double seconds) { waitForStart(seconds); },
+                [this, &record](double seconds) { waitForStart(seconds, record.startWaitSleeps_); },
                 [this] { return submittedFrameFinished(); }
             );
             if (delay) {
@@ -1429,7 +1429,7 @@ class MetalRenderDevice final : public RenderDevice {
 
     // The policy's sleep before the active tail. The measurement switches
     // change how the thread waits, never when the frame may start.
-    void waitForStart(double seconds) const {
+    void waitForStart(double seconds, std::uint32_t &sleeps) const {
         const double wakeAt = steadyClockSeconds() + seconds;
         if (m_overlapStartWaitSpinOnly) {
             while (steadyClockSeconds() < wakeAt && !submittedFrameFinished()) {
@@ -1443,6 +1443,7 @@ class MetalRenderDevice final : public RenderDevice {
             std::this_thread::sleep_for(
                 std::chrono::duration<double>(IRMath::min(remaining, slice))
             );
+            ++sleeps;
         }
     }
 

@@ -870,7 +870,7 @@ assert_contains "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"verdict":"reco
 assert_contains "$(tail -1 "$TMP/fleet-home/triage/log.jsonl")" '"class":"default"' \
     "the audit line records the default class"
 
-for owner_class in objective-amendment non-goal-crossing engine-api-removal gated-self-config product-call; do
+for owner_class in objective-amendment non-goal-crossing engine-api-removal gated-self-config fleet-mechanism product-call; do
     sed "s/\*\*Class:\*\* product-call/**Class:** $owner_class/" \
         "$TMP/triage-owner-question.md" > "$TMP/triage-owner-$owner_class.md"
     : > "$TMP/gh-writes.log"; : > "$TMP/gh-comments.log"

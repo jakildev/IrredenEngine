@@ -1,10 +1,12 @@
 #ifndef SYSTEM_BUILD_LIGHT_OCCLUSION_GRID_H
 #define SYSTEM_BUILD_LIGHT_OCCLUSION_GRID_H
 
-// Rebuilds the camera-anchored 3D light-occlusion bitfield and uploads
+// Builds the camera-anchored 3D light-occlusion bitfield and uploads
 // it to the SSBO at `kBufferIndex_LightOcclusionGrid` for the
 // light-volume propagation (`COMPUTE_LIGHT_VOLUME`) and voxel AO
-// (`COMPUTE_VOXEL_AO`) compute shaders.
+// (`COMPUTE_VOXEL_AO`) compute shaders. With AO on, the voxel half is
+// rasterized over the whole window and kept until one of its inputs changes
+// (`System<BUILD_LIGHT_OCCLUSION_GRID>::FullWindowKey`).
 //
 // Must run at the **start of RENDER**, before `VOXEL_TO_TRIXEL_STAGE_1`,
 // so light-volume propagation sees the current frame's voxel state.
@@ -47,6 +49,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 using namespace IRComponents;
@@ -152,6 +155,26 @@ struct LightOcclusionChunkWalkResult {
     std::uint32_t worldBoundsRebuilt_ = 0;
 };
 
+/// Pay world-bounds debt for one frame: everything when stage 1 will cull from
+/// world bounds, otherwise at most @p refreshBudget chunks, oldest first. The
+/// result carries no visits.
+inline LightOcclusionChunkWalkResult refreshLightOcclusionWorldBounds(
+    C_VoxelPool &pool,
+    std::size_t refreshBudget,
+    bool refreshAllWorldBounds,
+    IRRender::CpuPhaseTiming &refreshTiming
+) {
+    LightOcclusionChunkWalkResult result;
+    result.total_ = static_cast<std::uint32_t>(pool.getChunkCount());
+    IRRender::ScopedCpuPhaseTimer timer{refreshTiming};
+    pool.prepareChunkWorldBounds();
+    const std::size_t budget =
+        refreshAllWorldBounds ? static_cast<std::size_t>(result.total_) : refreshBudget;
+    result.worldBoundsRebuilt_ =
+        static_cast<std::uint32_t>(pool.refreshOldestChunkWorldBounds(budget));
+    return result;
+}
+
 inline LightOcclusionChunkWalkResult populateLightOcclusionGrid(
     C_VoxelPool &pool,
     const LightOcclusionDomain &domain,
@@ -162,16 +185,8 @@ inline LightOcclusionChunkWalkResult populateLightOcclusionGrid(
     IRRender::CpuPhaseTiming &refreshTiming,
     IRRender::CpuPhaseTiming &visitTiming
 ) {
-    LightOcclusionChunkWalkResult result;
-    result.total_ = static_cast<std::uint32_t>(pool.getChunkCount());
-    {
-        IRRender::ScopedCpuPhaseTimer timer{refreshTiming};
-        pool.prepareChunkWorldBounds();
-        const std::size_t budget =
-            refreshAllWorldBounds ? static_cast<std::size_t>(result.total_) : refreshBudget;
-        result.worldBoundsRebuilt_ =
-            static_cast<std::uint32_t>(pool.refreshOldestChunkWorldBounds(budget));
-    }
+    LightOcclusionChunkWalkResult result =
+        refreshLightOcclusionWorldBounds(pool, refreshBudget, refreshAllWorldBounds, refreshTiming);
 
     const auto &globals = pool.getPositionGlobals();
     const auto &colors = pool.getColors();
@@ -214,9 +229,9 @@ struct LightOcclusionGridView {
     const std::vector<std::uint32_t> *voxel_ = nullptr;
     const std::vector<std::uint32_t> *blocker_ = nullptr;
     ivec3 origin_{};
-    /// True only when the producer repopulated the mirror on the frame this
-    /// view was handed out. Fail-closed (`false`) by default so a view that
-    /// nobody stamped reads invalid rather than answering from stale bits.
+    /// True only when the producer rebuilt the mirror, or confirmed it still
+    /// current, on the frame this view was handed out. Fail-closed (`false`) by default so a view
+    /// that nobody stamped reads invalid rather than answering from stale bits.
     ///
     /// The pointers alone are NOT a liveness test: `occlusionView()` always
     /// returns both, so a pointer-only `valid()` is true before the grid has
@@ -288,11 +303,26 @@ inline std::size_t rasterizeAllBlockers(std::vector<std::uint32_t> &bitfield, co
 } // namespace detail
 
 template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
+    /// Every input of a full-window voxel raster. The lights are not one: the
+    /// window contains any domain they can read.
+    struct FullWindowKey {
+        VoxelPoolIdentity::Token pool_;
+        IREntity::EntityId canvas_ = IREntity::kNullEntity;
+        std::uint64_t occupancyRevision_ = 0;
+        std::uint64_t contentGeneration_ = 0;
+        ivec3 origin_{};
+
+        bool operator==(const FullWindowKey &) const = default;
+    };
+
     Buffer *ssbo_ = nullptr;
     LightOcclusionGridHeader header_{};
     /// CPU mirror of the voxel-existence bitfield, allocated once
     /// at `create()` and reused every frame.
     std::vector<std::uint32_t> voxelBitfield_{};
+    /// What `voxelBitfield_` holds while it is a complete full-window raster;
+    /// empty when it is cropped to the local lights or not yet built.
+    std::optional<FullWindowKey> retainedWindow_{};
     /// CPU mirror of the light-blocker bitfield. Allocated once at
     /// `create()` and reused every frame.
     std::vector<std::uint32_t> blockerBitfield_{};
@@ -311,8 +341,8 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
     /// archetype this frame (defensive — the system normally runs
     /// once per frame on the main canvas).
     bool ranThisFrame_ = false;
-    /// Whether the per-entity tick repopulated the mirror on the CURRENT
-    /// frame. Cleared in `beginTick` (which fires every frame even when the
+    /// Whether the per-entity tick rebuilt the mirror, or confirmed it still
+    /// current, on the CURRENT frame. Cleared in `beginTick` (which fires every frame even when the
     /// archetype is empty) and set by `tick`, so it stays true for the rest
     /// of the frame — unlike `ranThisFrame_`, which `endTick` clears before
     /// any later system could read it. Stamped into
@@ -374,10 +404,8 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
         // 1: this system reads the pinned ANCHOR only, never the cull
         // viewport).
         origin_ = IRRender::detail::frozenAwareCameraAnchorVoxel(*cullViewport_);
-        auto &phaseTiming = IRRender::buildLightOcclusionGridTiming();
-        const detail::LightOcclusionDomain domain =
+        detail::LightOcclusionDomain requiredDomain =
             detail::lightOcclusionDomain(canvasEntity, origin_);
-        detail::LightOcclusionDomain requiredDomain = domain;
         if (IRRender::getAOEnabled()) {
             detail::includeOcclusionWindow(
                 requiredDomain,
@@ -385,21 +413,56 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
                 kMaxLightOcclusionGridSideVoxels / 2
             );
         }
+        const bool refreshAllWorldBounds =
+            IRRender::isSpatialViewEnabled() || IRPrefab::Camera::getYawSplit().second != 0.0f;
+        buildVoxelGrid(canvasEntity, pool, requiredDomain, refreshAllWorldBounds);
+    }
+
+    /// Bring `voxelBitfield_` up to date over @p requiredDomain for `origin_`
+    /// and record the frame's chunk accounting. A domain that covers the whole
+    /// window is kept while its `FullWindowKey` holds; a smaller one is
+    /// rasterized every frame.
+    detail::LightOcclusionChunkWalkResult buildVoxelGrid(
+        IREntity::EntityId canvasEntity,
+        C_VoxelPool &pool,
+        const detail::LightOcclusionDomain &requiredDomain,
+        bool refreshAllWorldBounds
+    ) {
+        auto &phaseTiming = IRRender::buildLightOcclusionGridTiming();
+        detail::LightOcclusionChunkWalkResult chunkResult;
         if (!requiredDomain.populated_) {
-            phaseTiming.recordChunks(0, static_cast<std::uint32_t>(pool.getChunkCount()));
-            return;
-        }
-        {
-            IRRender::ScopedCpuPhaseTimer timer{phaseTiming.clear_};
-            IR_PROFILE_BLOCK("BuildLightOcclusionGrid::Clear", IR_PROFILER_COLOR_RENDER);
-            std::fill(voxelBitfield_.begin(), voxelBitfield_.end(), 0u);
+            chunkResult.total_ = static_cast<std::uint32_t>(pool.getChunkCount());
+            phaseTiming.recordChunks(0, chunkResult.total_);
+            return chunkResult;
         }
 
-        detail::LightOcclusionChunkWalkResult chunkResult;
-        {
+        constexpr int kHalf = kMaxLightOcclusionGridSideVoxels / 2;
+        const bool fullWindow = requiredDomain.contains(origin_ - ivec3(kHalf)) &&
+                                requiredDomain.contains(origin_ + ivec3(kHalf - 1));
+        const FullWindowKey key{
+            pool.lifetimeIdentity().token(),
+            canvasEntity,
+            pool.getOccupancyRevision(),
+            pool.getContentGeneration(),
+            origin_
+        };
+        if (fullWindow && retainedWindow_ == key) {
+            chunkResult = detail::refreshLightOcclusionWorldBounds(
+                pool,
+                detail::kLightOcclusionWorldBoundsRefreshBudget,
+                refreshAllWorldBounds,
+                phaseTiming.refresh_
+            );
+            // Zero samples keep both phase means per frame, not per raster.
+            phaseTiming.clear_.record(0.0);
+            phaseTiming.visit_.record(0.0);
+        } else {
+            {
+                IRRender::ScopedCpuPhaseTimer timer{phaseTiming.clear_};
+                IR_PROFILE_BLOCK("BuildLightOcclusionGrid::Clear", IR_PROFILER_COLOR_RENDER);
+                std::fill(voxelBitfield_.begin(), voxelBitfield_.end(), 0u);
+            }
             IR_PROFILE_BLOCK("BuildLightOcclusionGrid::Populate", IR_PROFILER_COLOR_RENDER);
-            const bool refreshAllWorldBounds =
-                IRRender::isSpatialViewEnabled() || IRPrefab::Camera::getYawSplit().second != 0.0f;
             chunkResult = detail::populateLightOcclusionGrid(
                 pool,
                 requiredDomain,
@@ -410,6 +473,7 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
                 phaseTiming.refresh_,
                 phaseTiming.visit_
             );
+            retainedWindow_ = fullWindow ? std::optional<FullWindowKey>(key) : std::nullopt;
         }
         phaseTiming.recordChunks(
             chunkResult.visited_,
@@ -420,6 +484,17 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
 
         ranThisFrame_ = true;
         gridLiveThisFrame_ = true;
+        return chunkResult;
+    }
+
+    /// Start a frame with no grid published. A frame that published none also
+    /// ends the reuse, so a canvas that stops matching never resumes on the
+    /// raster it left behind.
+    void openFrame() {
+        if (!gridLiveThisFrame_) {
+            retainedWindow_.reset();
+        }
+        gridLiveThisFrame_ = false;
     }
 
     void beginTick() {
@@ -429,28 +504,30 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
         // fires even when the archetype is empty, which is exactly the case
         // this guards — a scene that stops matching BUILD's filter leaves the
         // flag false instead of pinning it true at the last frame it ran.
-        gridLiveThisFrame_ = false;
+        openFrame();
         cullViewport_ = &IRRender::cullViewportSingleton();
         ssbo_->bindBase(BufferTarget::SHADER_STORAGE, kBufferIndex_LightOcclusionGrid);
+    }
+
+    /// Rasterize this frame's light blockers. Returns whether the GPU's
+    /// blocker region must be uploaded: when there are blockers this frame, or
+    /// there were last frame (so the GPU's stale bits are zeroed exactly once
+    /// on the transition to empty).
+    bool populateBlockers() {
+        IR_PROFILE_BLOCK("BuildLightOcclusionGrid::PopulateBlockers", IR_PROFILER_COLOR_RENDER);
+        const bool hadBlockers = prevFrameHadBlockers_;
+        // Skip the 2 MB memset when we know the bitfield is already all-zero.
+        if (hadBlockers) {
+            std::fill(blockerBitfield_.begin(), blockerBitfield_.end(), 0u);
+        }
+        prevFrameHadBlockers_ = detail::rasterizeAllBlockers(blockerBitfield_, origin_) > 0;
+        return prevFrameHadBlockers_ || hadBlockers;
     }
 
     void endTick() {
         if (!ranThisFrame_)
             return;
-        std::size_t blockerCount = 0;
-        {
-            IR_PROFILE_BLOCK("BuildLightOcclusionGrid::PopulateBlockers", IR_PROFILER_COLOR_RENDER);
-            // Skip the 2 MB memset + rasterize when we know the
-            // bitfield is already all-zero. After the last
-            // blocker disappears we still need one trailing
-            // clear+upload to drain stale bits from the GPU
-            // bitfield, but every subsequent frame can skip
-            // both the CPU fill and the GPU subData.
-            if (prevFrameHadBlockers_) {
-                std::fill(blockerBitfield_.begin(), blockerBitfield_.end(), 0u);
-            }
-            blockerCount = detail::rasterizeAllBlockers(blockerBitfield_, origin_);
-        }
+        const bool uploadBlockers = populateBlockers();
 
         {
             IRRender::ScopedCpuPhaseTimer timer{IRRender::buildLightOcclusionGridTiming().upload_};
@@ -462,11 +539,7 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
                 voxelBitfield_.size() * sizeof(std::uint32_t),
                 voxelBitfield_.data()
             );
-            // Upload the blocker region only when there are
-            // blockers this frame, OR when there were blockers
-            // last frame (so the GPU's stale bits are zeroed
-            // exactly once on the transition to empty).
-            if (blockerCount > 0 || prevFrameHadBlockers_) {
+            if (uploadBlockers) {
                 ssbo_->subData(
                     static_cast<std::ptrdiff_t>(kLightBlockerBitfieldByteOffset),
                     blockerBitfield_.size() * sizeof(std::uint32_t),
@@ -474,7 +547,6 @@ template <> struct System<BUILD_LIGHT_OCCLUSION_GRID> {
                 );
             }
         }
-        prevFrameHadBlockers_ = (blockerCount > 0);
         ranThisFrame_ = false;
     }
 

@@ -1069,7 +1069,6 @@ void initSystems() {
 }
 
 void initCommands() {
-    registerObserverControls(g_fogDemo);
     IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
     IRPrefab::Presentation::registerCommands();

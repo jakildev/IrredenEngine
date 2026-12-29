@@ -91,9 +91,8 @@ template <> struct System<SETTINGS_MENU> {
         IREntity::EntityId control_ = IREntity::kNullEntity;
         IREntity::EntityId label_ = IREntity::kNullEntity;
         IREntity::EntityId labelHelpRegion_ = IREntity::kNullEntity;
-        // Last value seen agreeing on both sides. Distinguishes "the user moved
-        // the widget" from "something else moved the setting" without either
-        // edit chasing the other.
+        // Last synchronized widget value. A slider can display a clamped
+        // endpoint while the underlying setting remains outside its range.
         float lastValue_ = 0.0f;
     };
 
@@ -178,7 +177,10 @@ template <> struct System<SETTINGS_MENU> {
         Row row;
         row.settingIndex_ = settingIndex;
         row.kind_ = setting.kind_;
-        row.lastValue_ = IRPrefab::Settings::registry().get(static_cast<std::size_t>(settingIndex));
+        row.lastValue_ = valueForWidget(
+            setting,
+            IRPrefab::Settings::registry().get(static_cast<std::size_t>(settingIndex))
+        );
 
         switch (setting.kind_) {
         case IRComponents::SettingEntry::Kind::BOOL:
@@ -222,15 +224,7 @@ template <> struct System<SETTINGS_MENU> {
         return row;
     }
 
-  private:
-    void buildMenu() {
-        const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
-        if (guiCanvas == IREntity::kNullEntity) {
-            return;
-        }
-        const IRMath::ivec2 canvasSize =
-            IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas).size_;
-
+    void buildMenuForCanvas(IRMath::ivec2 canvasSize) {
         const auto &settings = IRPrefab::Settings::registry().settings_;
         const int rowCount = static_cast<int>(settings.size());
         const std::string hint = controlsHintText();
@@ -290,6 +284,17 @@ template <> struct System<SETTINGS_MENU> {
             IRSim::pause();
         }
         built_ = true;
+    }
+
+  private:
+    void buildMenu() {
+        const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
+        if (guiCanvas == IREntity::kNullEntity) {
+            return;
+        }
+        buildMenuForCanvas(
+            IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas).size_
+        );
     }
 
     void destroyMenu() {
@@ -368,15 +373,25 @@ template <> struct System<SETTINGS_MENU> {
                 row.lastValue_ = widgetValue;
                 continue;
             }
-            if (!settings[settingIndex].get_) {
+            const auto &setting = settings[settingIndex];
+            if (!setting.get_) {
                 continue;
             }
-            const float settingValue = IRPrefab::Settings::registry().get(settingIndex);
-            if (differs(row.kind_, settingValue, row.lastValue_)) {
-                writeWidget(row, settingValue);
-                row.lastValue_ = settingValue;
+            const float targetValue =
+                valueForWidget(setting, IRPrefab::Settings::registry().get(settingIndex));
+            if (differs(row.kind_, targetValue, row.lastValue_)) {
+                writeWidget(row, targetValue);
+                row.lastValue_ = targetValue;
             }
         }
+    }
+
+    static float valueForWidget(const IRComponents::SettingEntry &setting, float value) {
+        if (setting.kind_ == IRComponents::SettingEntry::Kind::FLOAT) {
+            // Match the range applied by Widget::makeSlider and setSliderValue.
+            return IRMath::clamp(value, setting.min_, setting.max_);
+        }
+        return value;
     }
 
     static bool differs(IRComponents::SettingEntry::Kind kind, float a, float b) {

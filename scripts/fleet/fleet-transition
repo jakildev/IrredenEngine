@@ -214,7 +214,9 @@ fi
 # ----------------------------------------------------------------------
 # Compute the effective delta against the LIVE set (idempotency)
 # ----------------------------------------------------------------------
-has_label() { printf '%s\n' "$current" | grep -Fxq -- "$1"; }
+# Label tests read a here-string, never a pipe: `grep -q` exits at its first
+# match, and under pipefail a writer it kills makes a present label read absent.
+has_label() { grep -Fxq -- "$1" <<<"$current"; }
 
 del=(); add=()
 for l in ${want_remove[@]+"${want_remove[@]}"}; do has_label "$l" && del+=("$l"); done
@@ -275,10 +277,10 @@ verify_and_residual() {  # populates global r_add/r_del with what's still off
     r_add=(); r_del=()
     local l
     for l in ${want_add[@]+"${want_add[@]}"}; do
-        printf '%s\n' "$live" | grep -Fxq -- "$l" || r_add+=("$l")
+        grep -Fxq -- "$l" <<<"$live" || r_add+=("$l")
     done
     for l in ${want_remove[@]+"${want_remove[@]}"}; do
-        printf '%s\n' "$live" | grep -Fxq -- "$l" && r_del+=("$l")
+        grep -Fxq -- "$l" <<<"$live" && r_del+=("$l")
     done
     return 0
 }

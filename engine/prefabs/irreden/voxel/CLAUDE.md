@@ -100,7 +100,8 @@ IRPrefab::VoxelPool::markCullBoundsDirty(startIndex, count, canvasEntity);
 
 Call it after any in-place alpha or position rewrite of an owned span.
 Invalidation is per voxel chunk; overlapping ranges coalesce and a zero count
-is a no-op. The world cache also feeds light-occlusion chunk admission; independent
+is a no-op. Each call also advances `getOccupancyRevision()`, which the AO occlusion grid
+is reused against, so an unmarked write leaves stale contact shading. The world cache also feeds light-occlusion chunk admission; independent
 pending bits let either cache consumer run without consuming the other's work.
 A large batch rebuilds on the job workers and joins before the cache is read; a small
 one, or one reached off the main thread or inside a dispatch body, runs in place. The

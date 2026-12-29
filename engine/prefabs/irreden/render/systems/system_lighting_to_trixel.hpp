@@ -279,7 +279,7 @@ template <> struct System<LIGHTING_TO_TRIXEL> {
             canvasCamera != nullptr ? canvasCamera->rotation_ : worldViewToWorld_;
         frameDataBuf_->subData(0, sizeof(FrameDataLightingToTrixel), &frameData_);
         if (useShapeReceiver) {
-            IRPrefab::detail::bindShapeReceiverOwnership(shapeGeometry);
+            IRPrefab::detail::bindShapeReceiverGeometry(shapeGeometry);
         }
 
         // Author THIS canvas's voxel frame data so the Lambert + sky terms read

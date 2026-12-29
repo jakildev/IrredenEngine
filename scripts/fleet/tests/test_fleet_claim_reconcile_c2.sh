@@ -105,7 +105,7 @@ case "$1" in
                 printf '%s\n' "$*" >> "$ISSUE_LIST_LOG"
                 # The GraphQL form of the tracker lookup honors $FAIL_LOOKUP
                 # too, so a caller using `issue list` fails the same way.
-                if printf '%s ' "$@" | grep -q 'fleet:state-drift'; then
+                if grep -q 'fleet:state-drift' <<<"$*"; then
                     [[ -f "$FAIL_LOOKUP" ]] && exit 1
                     head -n1 "$TRACKER_LIST"
                     exit 0
@@ -169,7 +169,7 @@ case "$1" in
             prev="$a"
         done
         [[ -z "$method" ]] && { (( has_params )) && method=POST || method=GET; }
-        if printf '%s ' "$@" | grep -q 'labels=fleet:state-drift'; then
+        if grep -q 'labels=fleet:state-drift' <<<"$*"; then
             if [[ "$method" != GET ]]; then
                 echo "gh: Validation Failed (HTTP 422)" >&2
                 exit 1
@@ -341,8 +341,8 @@ if tail -n1 "$EDIT_LOG" | grep -qE '\bissue edit 9010\b'; then ok "the refreshed
 close_n=$(wc -l < "$CLOSE_LOG" | tr -d ' ')
 [[ "$close_n" -eq $((close_n_before + 1)) ]] && ok "exactly one duplicate tracker closed this tick" || bad "close count did not advance by 1 ($close_n_before -> $close_n)"
 last_close=$(tail -n1 "$CLOSE_LOG")
-if printf '%s' "$last_close" | grep -qE '\bissue close 9002\b'; then ok "the duplicate closed is #9002 (the older tracker)"; else bad "closed the wrong tracker: $last_close"; fi
-if printf '%s' "$last_close" | grep -q '#9010'; then ok "the close comment names the survivor (#9010)"; else bad "close comment does not name the survivor: $last_close"; fi
+if grep -qE '\bissue close 9002\b' <<<"$last_close"; then ok "the duplicate closed is #9002 (the older tracker)"; else bad "closed the wrong tracker: $last_close"; fi
+if grep -q '#9010' <<<"$last_close"; then ok "the close comment names the survivor (#9010)"; else bad "close comment does not name the survivor: $last_close"; fi
 [[ "$(cat "$TRACKER_LIST")" == "9010" ]] && ok "exactly one tracker (#9010) remains open after dedup" || bad "tracker list after dedup: $(cat "$TRACKER_LIST" | tr '\n' ',')"
 
 echo "=== Phase 8: a failing tracker lookup skips filing/refreshing entirely ==="
@@ -398,8 +398,8 @@ PY
 echo "=== Phase 11: lookup shape + stub fidelity ==="
 if grep -q 'fleet:state-drift' "$ISSUE_LIST_LOG"; then bad "the tracker lookup still goes through gh issue list (GraphQL)"; else ok "the tracker lookup never calls gh issue list (GraphQL)"; fi
 lookup=$(grep 'labels=fleet:state-drift' "$API_LOG" | tail -n1 || true)
-if printf '%s' "$lookup" | grep -q -- '--paginate'; then ok "the tracker lookup pages (--paginate)"; else bad "the tracker lookup does not page: $lookup"; fi
-if printf '%s' "$lookup" | grep -q 'per_page=100'; then ok "the tracker lookup sets per_page=100"; else bad "the tracker lookup keeps the 30-item default: $lookup"; fi
+if grep -q -- '--paginate' <<<"$lookup"; then ok "the tracker lookup pages (--paginate)"; else bad "the tracker lookup does not page: $lookup"; fi
+if grep -q 'per_page=100' <<<"$lookup"; then ok "the tracker lookup sets per_page=100"; else bad "the tracker lookup keeps the 30-item default: $lookup"; fi
 if gh api "repos/jakildev/IrredenEngine/issues?labels=fleet:state-drift" -f state=open >/dev/null 2>&1; then
     bad "stub accepted a -f parameter without --method GET (real gh sends POST)"
 else

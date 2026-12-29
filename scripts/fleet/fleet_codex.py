@@ -30,6 +30,12 @@ DISPLAY_ROLES = ("worker", "smoke-worker", "opus-architect")
 # A hook that reaches it is killed and its call runs, so the park ends first.
 QUIET_HOOK_TIMEOUT_SECONDS = 600
 QUIET_PARK_SECONDS = 540
+QUIET_WAIT_GUIDANCE = (
+    ' "Script running" with empty polls may mean a benchmark quiet window. '
+    "Keep waiting on the same call in long intervals. Silence alone is no reason "
+    "to cancel, repeat, probe, report runner failure, decline or end the turn. "
+    "If the quiet hook explicitly says the call was not run, issue it again."
+)
 
 
 def posix_path(path):
@@ -158,6 +164,7 @@ def command(model, effort, worktree, writable, task_prompt, resume="", interacti
              "-c", "sandbox_workspace_write.writable_roots=" + json.dumps(writable)]
     if not interactive and allow_quiet_hook and os.environ.get("IR_QUIET_OWNER"):
         args += ["--dangerously-bypass-hook-trust", "-c", quiet_hook_override()]
+        task_prompt += QUIET_WAIT_GUIDANCE
     if not interactive:
         args += ["--json"]
     if resume:

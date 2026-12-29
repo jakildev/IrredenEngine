@@ -88,10 +88,17 @@ else()
     set(LUAJIT_MAKE_PROGRAM make)
 endif()
 
+# Keep the dependency's timestamp stable across reconfigures at the same ref.
+set(LUAJIT_REF_FILE "${CMAKE_CURRENT_BINARY_DIR}/luajit-ref.txt")
+file(GENERATE OUTPUT "${LUAJIT_REF_FILE}" CONTENT "${_luajit_git_tag}\n")
+
 add_custom_command(
     OUTPUT ${LUAJIT_LIB_PATH}
+    DEPENDS "${LUAJIT_REF_FILE}"
     WORKING_DIRECTORY ${LUAJIT_SRC_DIR}
     COMMAND ${CMAKE_COMMAND} -E env ${LUAJIT_MAKE_PROGRAM} ${LUAJIT_MAKE_ARGS}
+    # An up-to-date archive can still predate a newly generated ref file.
+    COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${LUAJIT_LIB_PATH}"
     COMMENT "Building LuaJIT 2.1 static library (${LUAJIT_LIB_NAME})"
     VERBATIM
 )

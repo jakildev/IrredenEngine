@@ -134,7 +134,7 @@ TEST(WidgetSuiteTest, EachKindSelectsItsRenderSystems) {
     );
 }
 
-TEST(WidgetSuiteTest, CombinedKindsFollowRequestedOrderWithoutDuplicates) {
+TEST(WidgetSuiteTest, CombinedKindsFollowRequestedOrderWithDropdownsPaintedLast) {
     EXPECT_EQ(
         inputNames({Kind::DROPDOWN, Kind::SLIDER, Kind::CHECKBOX, Kind::SLIDER, Kind::BUTTON}),
         Names(
@@ -148,11 +148,15 @@ TEST(WidgetSuiteTest, CombinedKindsFollowRequestedOrderWithoutDuplicates) {
         renderNames({Kind::DROPDOWN, Kind::IMAGE, Kind::PANEL, Kind::BUTTON}),
         Names(
             {IRSystem::TEXT_TO_TRIXEL,
-             IRSystem::WIDGET_RENDER_DROPDOWN,
              IRSystem::WIDGET_RENDER_IMAGE,
              IRSystem::WIDGET_RENDER_PANEL,
-             IRSystem::WIDGET_RENDER_BUTTON}
+             IRSystem::WIDGET_RENDER_BUTTON,
+             IRSystem::WIDGET_RENDER_DROPDOWN}
         )
+    );
+    EXPECT_EQ(
+        renderNamesAfterText({Kind::DROPDOWN, Kind::DROPDOWN, Kind::LABEL}),
+        Names({IRSystem::WIDGET_RENDER_LABEL, IRSystem::WIDGET_RENDER_DROPDOWN})
     );
 }
 

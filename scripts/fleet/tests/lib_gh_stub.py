@@ -468,6 +468,8 @@ def rest_get(state, parts, query):
         if "base" in query:
             rows = [r for r in rows if r["base"]["ref"] == query["base"][0]]
         return page(rows, query)
+    if parts == ["labels"]:
+        return page([label_rest(state, name) for name in state["labels"]], query)
     if len(parts) == 2 and parts[0] == "labels":
         if parts[1] not in state["labels"]:
             not_found()

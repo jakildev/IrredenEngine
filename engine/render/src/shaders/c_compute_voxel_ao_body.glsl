@@ -1,8 +1,8 @@
 // Four face-tangent depth samples approximate local ambient visibility.
 // Contributions require mutually facing surfaces and decay with separation.
-// Unmarked single-canvas receivers use the tilt-aware resample to suppress
-// staircase AO. Integer-lattice marked cardinal voxel receivers use exact
-// world occupancy.
+// Integer-lattice cardinal voxels use world occupancy where covered.
+// Single-canvas depth samples, including staircase returns, stay within
+// the receiver's kind just as they do on separate rotating canvases.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
@@ -244,8 +244,9 @@ void main() {
     vec3 pos3D = perAxis
         ? perAxisCellToWorld3DSubCell(pixel, encoded, faceId, perAxisStoreFrame)
         : singleCanvasPixelToWorld3D(pixel, rawDepth, cardinalIndex);
+    const uvec2 receiverId = imageLoad(trixelEntityIds, pixel).xy;
     const bool cardinalFaceCanonicalVoxel = !perAxis && !spatialSingle &&
-        isCardinalVoxelFaceCanonicalSurface(imageLoad(trixelEntityIds, pixel).xy);
+        isCardinalVoxelFaceCanonicalSurface(receiverId);
     vec3 contactPos3D = pos3D;
     if (cardinalFaceCanonicalVoxel) {
         contactPos3D = vec3(roundHalfUp(
@@ -298,7 +299,7 @@ void main() {
     }
 
     // The occupancy grid still contains the hidden voxels beyond a fog cut.
-    const bool perAxisContact = perAxis && !decodeCutFace(imageLoad(trixelEntityIds, pixel).xy);
+    const bool perAxisContact = perAxis && !decodeCutFace(receiverId);
     const bool gridCoversContact = (perAxisContact || cardinalFaceCanonicalVoxel) &&
         contactGridCoversFace(contactPos3D, faceId, t1, t2);
     float occlusion = 0.0;
@@ -320,6 +321,7 @@ void main() {
         imageStore(canvasAO, pixel, vec4(ao, 0.0, 0.0, 0.0));
         return;
     }
+    const bool receiverVoxel = decodeEntityIdCardinalVoxel(receiverId);
     for (int dir = 0; dir < 4; ++dir) {
         ivec2 delta;
         if (dir == 0) delta = deltaT1;
@@ -359,19 +361,13 @@ void main() {
         float facing = receiverFacing * occluderFacing;
         if (facing <= 0.0) continue;
 
-        // Tilt-aware same-face resample. The concave corner where a
-        // staircase tread meets the next riser and a genuine crease (the
-        // L-prism notch) are locally identical — same normals, same relative
-        // position — so the only screen-space signal is whether the surface
-        // RETURNS to the receiver's own face one cell beyond the step: a
-        // monotone staircase continues as the next tread (same slot, still in
-        // front), whereas a real crease meets a multi-cell perpendicular wall
-        // that does not. Single-canvas path only — a per-axis canvas holds a
-        // single face, so its stair-step neighbours already fail the
-        // different-face test. This remains for unmarked single-canvas
-        // producers; integer-lattice marked attached-world GRID faces take
-        // the canonical occupancy path above.
         if (!perAxis) {
+            if (decodeEntityIdCardinalVoxel(imageLoad(trixelEntityIds, samplePixel).xy) != receiverVoxel) {
+                continue;
+            }
+
+            // A staircase returns to the receiver's face beyond the riser.
+            // A genuine crease continues up the perpendicular wall instead.
             ivec2 beyondPixel = pixel + 2 * delta;
             if (beyondPixel.x >= 0 && beyondPixel.x < size.x &&
                 beyondPixel.y >= 0 && beyondPixel.y < size.y) {
@@ -383,7 +379,10 @@ void main() {
                     vec3 beyondPos3D = singleCanvasPixelToWorld3D(
                         beyondPixel, decodeDepthSingle(beyondEncoded), cardinalIndex
                     );
-                    if (dot(beyondPos3D - pos3D, worldOutward) > kAOStaircaseStepHeight) continue;
+                    if (dot(beyondPos3D - pos3D, worldOutward) > kAOStaircaseStepHeight &&
+                        decodeEntityIdCardinalVoxel(imageLoad(trixelEntityIds, beyondPixel).xy) == receiverVoxel) {
+                        continue;
+                    }
                 }
             }
         }

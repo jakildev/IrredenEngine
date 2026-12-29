@@ -23,6 +23,9 @@
 # against the enclosing engine with -DIRREDEN_USER_PROJECTS=<worktree>.
 # IRREDEN_BUILD_DIR still overrides the build dir in every case.
 #
+# One build runs per build dir at a time; a second one waits for the first, up
+# to the queue timeout (`ir-acquire --queue-timeout`), then fails.
+#
 # Before building, any static archive under the build dir with no object
 # members (an interrupted `ar`) is deleted so make regenerates it.
 #
@@ -30,6 +33,15 @@
 # check and retries the build once if that regenerated the tree — the case
 # where --target names a target added since the build dir's last configure
 # (e.g. a branch switch that add_subdirectory's a new demo).
+#
+# A successful build of explicitly named targets is recorded in the build dir
+# (engine/tools/py/ir_build_record.py): the build's start time and the
+# executable it left. The verifiers' --no-build refuses a target without a
+# current record. Every build first drops all records of the build dir, whatever
+# it was asked for, because it can change what any target staged or reads. Name
+# every target you need in one build. In a tree built before records
+# existed, the first build of each target compiles it in full. Recording never
+# changes the exit status.
 #
 # Usage:
 #   ir-build --target IRShapeDebug
@@ -54,6 +66,7 @@ while [[ -L "$SCRIPT_PATH" ]]; do SCRIPT_PATH="$(readlink "$SCRIPT_PATH")"; done
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 HELPERS="$SCRIPT_DIR/../lib/concurrency_helpers.sh"
 IR_ACQUIRE="$SCRIPT_DIR/ir-acquire"
+IR_BUILD_RECORD="$SCRIPT_DIR/../py/ir_build_record.py"
 
 if [[ ! -f "$HELPERS" ]]; then
     echo "ir-build: missing $HELPERS" >&2
@@ -114,6 +127,59 @@ done
 WORKTREE_ROOT="$(ir_worktree_root)"
 BUILD_DIR="${IRREDEN_BUILD_DIR:-$(ir_default_build_dir "$WORKTREE_ROOT" "$BUILD_MODE")}"
 
+# --- One build at a time per build dir ---
+#
+# Held until this script exits, so a record is never published over a build
+# that started after its own. A build always takes this before its CPU slots,
+# and nothing that holds CPU slots waits for it.
+#
+# Two locks, taken in this order. The first is named after the physical path, so
+# it also covers a directory that does not exist yet or is deleted and made
+# again. The second is named after the directory itself, so every spelling of it
+# meets the same lock, also on a file system that ignores case.
+ir_build_lock_name() {
+    local dir="${BUILD_DIR%/}" tail="" sum
+    case "$dir" in
+        /*|[A-Za-z]:*) ;;
+        *) dir="$PWD/$dir" ;;
+    esac
+    while [[ ! -d "$dir" && "$dir" == */* ]]; do
+        tail="/${dir##*/}$tail"
+        dir="${dir%/*}"
+    done
+    sum="$(printf '%s' "$(cd "${dir:-/}" && pwd -P)$tail" | cksum)"
+    echo "${sum%%[[:space:]]*}"
+}
+
+ir_build_dir_id() {
+    stat -L -c 'dir-%d-%i' "$BUILD_DIR" 2>/dev/null || stat -L -f 'dir-%d-%i' "$BUILD_DIR"
+}
+
+ir_lock_build_dir() {
+    local lock="$IR_LOCK_ROOT/build/$1"
+    if ! _ir_lock_free "$lock"; then
+        echo "${IR_BUILD_TOOL_NAME:-ir-build}: waiting for another build of $BUILD_DIR" \
+             "(pid $(_ir_lock_holder "$lock" || echo "?"))" >&2
+    fi
+    if ! ir_acquire_exclusive "$1" build; then
+        echo "${IR_BUILD_TOOL_NAME:-ir-build}: could not get $BUILD_DIR to itself; not built" >&2
+        exit 1
+    fi
+}
+
+# A signal arm only ends the script, and bash runs it after the current
+# command. A build that outlives the signal therefore keeps the lock.
+trap ir_release_all EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+BUILD_LOCK="$(ir_build_lock_name)"
+ir_lock_build_dir "$BUILD_LOCK"
+mkdir -p "$BUILD_DIR"
+BUILD_LOCK="$(ir_build_dir_id)"
+ir_lock_build_dir "$BUILD_LOCK"
+
 # --- Drop member-less static archives ---
 #
 # An interrupted or raced `ar` leaves an archive with a symbol table and no
@@ -122,7 +188,7 @@ BUILD_DIR="${IRREDEN_BUILD_DIR:-$(ir_default_build_dir "$WORKTREE_ROOT" "$BUILD_
 # look like a source regression. Deleting it makes make regenerate it.
 # `ar t` failing (not an archive at all) leaves the file alone.
 ir_remove_memberless_archives() {
-    [[ -d "$BUILD_DIR" ]] || return 0
+    [[ -n "$(ls -A "$BUILD_DIR")" ]] || return 0
     local archive members
     while IFS= read -r archive; do
         members="$(ar t "$archive" 2>/dev/null)" || continue
@@ -133,6 +199,33 @@ ir_remove_memberless_archives() {
     done < <(find "$BUILD_DIR" -name '*.a' -type f)
 }
 ir_remove_memberless_archives
+
+# --- Build record ---
+#
+# The start is taken before the configure and the build, so an input edited
+# while either runs is newer than the recorded build. Taking it also makes old
+# each output that make would keep although its input changed, and waits out
+# the second of the last write (under one second, for back-to-back builds).
+ir_record_warn() {
+    echo "${IR_BUILD_TOOL_NAME:-ir-build}: warning: $1; --no-build verifier" \
+         "runs will refuse these targets" >&2
+}
+RECORD_START=""
+if ! RECORD_START="$(python3 "$IR_BUILD_RECORD" begin --build-dir "$BUILD_DIR" |
+        tr -d '\r')"; then
+    RECORD_START=""
+    # An earlier record must not outlive a build that could not drop it.
+    # `settled` stays: it tells the next build which edits it must still check.
+    rm -rf "$BUILD_DIR/.ir-build/records" "$BUILD_DIR/.ir-build/generation"
+    ir_record_warn "could not start a build record"
+fi
+
+ir_publish_record() {
+    [[ -n "$RECORD_START" ]] || return 0
+    python3 "$IR_BUILD_RECORD" publish --build-dir "$BUILD_DIR" \
+        --start-ns "$RECORD_START" -- ${build_args[@]+"${build_args[@]}"} ||
+        ir_record_warn "could not write the build record"
+}
 
 # --- Auto-configure if the build tree doesn't exist yet ---
 if [[ ! -f "$BUILD_DIR/CMakeCache.txt" ]]; then
@@ -240,7 +333,10 @@ run_build() {
 
 rc=0
 run_build || rc=$?
-(( rc == 0 )) && exit 0
+if (( rc == 0 )); then
+    ir_publish_record
+    exit 0
+fi
 
 # The build failed. A target that entered the CMake tree after the build
 # dir's last generate (a branch switch that add_subdirectory's a new demo)
@@ -261,6 +357,7 @@ fi
 if [[ "$check_out" == *"Build files have been written to"* ]]; then
     echo "ir-build: build tree regenerated for a new target; retrying" >&2
     run_build
-    exit $?
+    ir_publish_record
+    exit 0
 fi
 exit "$rc"

@@ -23,8 +23,8 @@ profiler, no per-cell stopwatch.
 | `scripts/perf/build_input_census.py`  | Lists the repository files the gate's build read and fails when `ci_scope.py` does not count one as a build input. |
 | `scripts/perf/ci_pair.py`             | Measures base and head again on the same runner: `--confirm` for a red pull request, `--reproduce` when that pair is red too, no argument for the manual diagnostic. |
 | `scripts/perf/ci_label_step.sh`        | Keeps `perf:improved` synchronized with the current PR head's verdict. |
-| `scripts/perf/tests/test_baseline_layouts.py` | Executed control for baseline resolution + the gate's exit mapping. Runs as the perf-gate job's first step after checkout. |
-| `scripts/perf/tests/test_baseline_writer.sh` | Executed control for the `perf-baseline` branch writer and the PR-path reader, driving the shipped workflow step bodies against a local bare origin. Same CI step. |
+| `scripts/perf/tests/test_baseline_layouts.py` | Executed control for baseline resolution + the gate's exit mapping. Runs in Fleet Tests. |
+| `scripts/perf/tests/test_baseline_writer.sh` | Executed control for the `perf-baseline` branch writer and the PR-path reader, driving the shipped workflow step bodies against a local bare origin. Same fleet suite. |
 | `scripts/perf/check_regression.py`    | CI gate — fingerprint-aware regression check. Same fingerprint → gates; different fingerprint or no baseline → informational. `--baseline-history` gates against the class-matched capture instead of the tip. |
 | `scripts/perf/lua_cpp_parity.py`      | Lua-vs-C++ overhead table from a `--target both` run                               |
 | `scripts/perf/slow_block_census.py`  | Counts the launches whose frame series carries a block of slower frames, over run directories or the whole `perf-baseline` history (`--history`). Cause: [`hosted-launch-block.md`](hosted-launch-block.md) |
@@ -437,14 +437,14 @@ recent baseline. The older free-form file
 |---------|--------------|
 | Push to `master` (perf paths) | Runs the four existing `--quick --target both` cells plus the four-cell EVAL comparison, then appends the result to `docs/perf/baseline_latest/<slug>/` on the `perf-baseline` branch |
 | Manual `workflow_dispatch` | Same, on demand — how a missing host SKU gets seeded |
-| PR touching perf paths | When the diff holds measured code: runs the same eight cells, fetches the baseline from `perf-baseline`, compares, confirms a red on the same runner, posts a markdown table as a PR comment. Otherwise runs the gate's controls only |
+| PR touching perf paths | When the diff holds measured code: runs the same eight cells, fetches the baseline from `perf-baseline`, compares, confirms a red on the same runner, posts a markdown table as a PR comment. Otherwise stops after classification |
 
 The perf paths include the gate's own sources
 (`.github/workflows/perf-gate.yml`, `scripts/perf/**`), Lua code generation
 (`cmake/lua_codegen/**`), runtime Lua dispatch (`engine/script/**`), and the
 Lua perf-grid target (`creations/demos/lua_perf_grid/**`), so changes to any
-measured surface exercise the gate. A change of markdown alone does not,
-except `scripts/perf/README.md`, whose example command a control parses.
+measured surface exercise the gate. A change of markdown alone does not.
+Fleet Tests checks the example command in `scripts/perf/README.md`.
 
 **Pass/fail rules:**
 
@@ -525,8 +525,8 @@ roots, the exit mapping, and class-matched selection on the #3899 readings), and
 the PR-path reader against a local bare origin. `test_eval_comparison.sh`
 checks the supplemental cell identities, targets, grids, frame count, and
 watchdog arguments. `test/tools/normalization_test.sh` covers the calibration
-helpers and the gate's decision tree. These run as
-the perf-gate job's first step after checkout, before the build.
+helpers and the gate's decision tree. Fleet Tests runs them independently of the build with
+`bash scripts/fleet/tests/run_all.sh --only test_perf_gate_controls.py`.
 
 CI uses 60 frames per original quick-matrix cell (45 post-warmup samples)
 with a 300-second watchdog. The matrix measures `IRPerfGrid` first, then

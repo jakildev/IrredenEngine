@@ -31,6 +31,8 @@
 #        clear every stale verdict and host pin in one edit, then are no-ops
 #   T14: design-block clears a live fleet verdict tier (needs-fix/has-nits)
 #        regardless of which lane parked the PR
+#   T18: a label list larger than the pipe buffer, tested label first → all
+#        three label tests still see the label
 
 set -euo pipefail
 
@@ -105,6 +107,7 @@ case "$action" in
         # Target must exist to edit it.
         [[ -f "$file" ]] || exit 1
         for l in ${dels[@]+"${dels[@]}"}; do
+            [[ "$l" == "${STICKY_LABEL:-}" ]] && continue   # a removal that never takes
             grep -Fxv -- "$l" "$file" >"$file.tmp" 2>/dev/null || true
             mv "$file.tmp" "$file"
         done
@@ -472,6 +475,36 @@ set_labels pr 122 fleet:needs-fix fleet:checks-red
 assert_eq "$(run checks-red-needs-human 122)" "0" "T17 the human edge exits 0 on an author-owned PR"
 assert_eq "$(get_labels pr 122)" "fleet:checks-red fleet:needs-human" \
     "T17 the human edge leaves no autonomous author dispatch"
+
+# === T18: a label early in a long list still reads as present =============
+# A label test fed by a pipe loses its writer to SIGPIPE when the match comes
+# before the end of a list larger than the pipe buffer, so each arm puts the
+# tested label ahead of about 200 KB of filler. One arm per label test.
+echo "T18: a matched label ahead of a list larger than the pipe buffer"
+FILLER="$TMPROOT/filler"
+printf 'filler:%060d\n' $(seq 1 3000) >"$FILLER"
+set_long_labels() {  # set_long_labels <N> <leading label...>
+    set_labels pr "$@"
+    cat "$FILLER" >>"$STORE/pr-$1"
+}
+short_labels() { get_labels pr "$1" | sed 's/ *filler:[0-9]*//g; s/^ //'; }
+
+reset_log
+set_long_labels 130 fleet:needs-fix
+assert_eq "$(run verdict-approve 130)" "0" "T18 removal: exits 0"
+assert_eq "$(short_labels 130)" "fleet:approved" "T18 removal: needs-fix removed, approved added"
+assert_eq "$(edit_calls)" "1" "T18 removal: the label to remove is seen on the first read"
+
+reset_log
+set_long_labels 131 fleet:approved fleet:needs-fix
+assert_eq "$(run verdict-approve 131)" "0" "T18 verify add: exits 0"
+assert_eq "$(edit_calls)" "1" "T18 verify add: a present label needs no corrective edit"
+
+reset_log
+set_long_labels 132 fleet:needs-fix
+assert_eq "$(STICKY_LABEL=fleet:needs-fix run verdict-approve 132)" "1" \
+    "T18 verify remove: a label that stays on exits 1"
+assert_eq "$(edit_calls)" "2" "T18 verify remove: one corrective edit is tried"
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

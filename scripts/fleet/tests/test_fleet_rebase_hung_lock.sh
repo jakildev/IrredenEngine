@@ -105,8 +105,8 @@ echo "T1: alive holder + backdated started -> HUNG-LOCK + alert, still defers"
 spawn_live; hp=$HOLDER_PID
 seed_lock "$hp" "$(( now - 4000 ))"   # 4000s > default 1800s ceiling
 out=$(run_rebase)
-echo "$out" | grep -q "HUNG-LOCK" && ok "loud HUNG-LOCK logged" || fail "no HUNG-LOCK: $out"
-echo "$out" | grep -q "deferring this pass" && ok "still defers (does not break an alive lock)" || fail "did not defer: $out"
+grep -q "HUNG-LOCK" <<<"$out" && ok "loud HUNG-LOCK logged" || fail "no HUNG-LOCK: $out"
+grep -q "deferring this pass" <<<"$out" && ok "still defers (does not break an alive lock)" || fail "did not defer: $out"
 [[ -f "$ALERT" ]] && ok "alert file written" || fail "no alert file at $ALERT"
 grep -q "holder_pid=$hp" "$ALERT" 2>/dev/null && ok "alert names the holder pid" || fail "alert missing holder pid"
 [[ -f "$LOCK/pid" ]] && ok "seeded lock left intact (not broken)" || fail "lock was removed on the defer path"
@@ -115,8 +115,8 @@ echo "T2: alive holder + fresh started -> benign defer, no escalation"
 spawn_live; hp=$HOLDER_PID
 seed_lock "$hp" "$now"
 out=$(run_rebase)
-echo "$out" | grep -q "deferring this pass" && ok "defers" || fail "did not defer: $out"
-echo "$out" | grep -q "HUNG-LOCK" && fail "escalated a fresh holder: $out" || ok "no HUNG-LOCK for a fresh holder"
+grep -q "deferring this pass" <<<"$out" && ok "defers" || fail "did not defer: $out"
+grep -q "HUNG-LOCK" <<<"$out" && fail "escalated a fresh holder: $out" || ok "no HUNG-LOCK for a fresh holder"
 [[ -f "$ALERT" ]] && fail "wrote an alert for a fresh holder" || ok "no alert file for a fresh holder"
 
 echo "T2b: contended defer with --rearm-trigger -> retry deadline, no merger target"
@@ -124,7 +124,7 @@ spawn_live; hp=$HOLDER_PID
 seed_lock "$hp" "$now"
 rm -f "$SDIR/merger-retry-at" "$SDIR/triggers/merger"
 out=$(FLEET_STATE_DIR="$SDIR" FLEET_ALERTS_DIR="$ADIR" "$REBASE" --auto --rearm-trigger 2>&1 || true)
-echo "$out" | grep -q "deferring this pass" && ok "defers" || fail "did not defer: $out"
+grep -q "deferring this pass" <<<"$out" && ok "defers" || fail "did not defer: $out"
 [[ -e "$SDIR/triggers/merger" ]] && fail "wrote a merger trigger on the defer path: $(cat "$SDIR/triggers/merger")" || ok "no merger trigger (no PR was classified)"
 deadline=$(cat "$SDIR/merger-retry-at" 2>/dev/null || true)
 if [[ "$deadline" =~ ^[0-9]+$ ]] && (( deadline > now && deadline <= now + 120 )); then
@@ -144,23 +144,23 @@ echo "T3: dead holder -> breaks the stale lock, no escalation"
 dead=$(sh -c 'echo $$')
 seed_lock "$dead" "$(( now - 4000 ))"     # old, but the holder is dead
 out=$(run_rebase)
-echo "$out" | grep -q "breaking stale lock" && ok "breaks a dead holder's lock" || fail "did not break dead lock: $out"
-echo "$out" | grep -q "HUNG-LOCK" && fail "escalated a dead holder: $out" || ok "no escalation for a dead holder"
+grep -q "breaking stale lock" <<<"$out" && ok "breaks a dead holder's lock" || fail "did not break dead lock: $out"
+grep -q "HUNG-LOCK" <<<"$out" && fail "escalated a dead holder: $out" || ok "no escalation for a dead holder"
 
 echo "T3b: fresh pid-less lock -> held (defers), not broken"
 rm -rf "$LOCK" "$ADIR" "$COUNTER"
 mkdir -p "$LOCK"; : > "$LOCK/started"      # stamped by some other protocol, pid not yet written
 out=$(run_rebase)
-echo "$out" | grep -q "breaking stale lock" && fail "broke a fresh pid-less lock: $out" || ok "a fresh pid-less lock is not broken"
-echo "$out" | grep -q "deferring this pass" && ok "defers to the pid-less holder" || fail "did not defer: $out"
+grep -q "breaking stale lock" <<<"$out" && fail "broke a fresh pid-less lock: $out" || ok "a fresh pid-less lock is not broken"
+grep -q "deferring this pass" <<<"$out" && ok "defers to the pid-less holder" || fail "did not defer: $out"
 [[ -d "$LOCK" ]] && ok "pid-less lock left intact" || fail "pid-less lock was removed"
 
 echo "T4: alive holder, missing started -> no escalation"
 spawn_live; hp=$HOLDER_PID
 seed_lock "$hp" ""                         # pid but no started file
 out=$(run_rebase)
-echo "$out" | grep -q "deferring this pass" && ok "defers" || fail "did not defer: $out"
-echo "$out" | grep -q "HUNG-LOCK" && fail "escalated without a started stamp: $out" || ok "no escalation when started is absent"
+grep -q "deferring this pass" <<<"$out" && ok "defers" || fail "did not defer: $out"
+grep -q "HUNG-LOCK" <<<"$out" && fail "escalated without a started stamp: $out" || ok "no escalation when started is absent"
 [[ -f "$ALERT" ]] && fail "wrote an alert without a started stamp" || ok "no alert without a started stamp"
 
 # The dispatcher re-invokes this one-shot script while the wedge persists, so an
@@ -176,12 +176,12 @@ alert_at_n=$(cat "$ALERT" 2>/dev/null || true)
 rm -f "$ALERT"                                    # human clears the inbox mid-wedge
 t5b=$(run_rebase)
 t5c=$(run_rebase)
-echo "$t5a" | grep -q "HUNG-LOCK" && ok "tick 1 (== N) escalates loudly" || fail "tick 1 did not escalate: $t5a"
-echo "$t5a" | grep -q "suppressing further identical lines" && ok "tick 1 announces the suppression" || fail "no suppression notice: $t5a"
-echo "$alert_at_n" | grep -q "count=1" && ok "alert at N records count=1" || fail "wrong count at N: $alert_at_n"
-echo "$t5b" | grep -q "HUNG-LOCK" && fail "tick 2 (> N) still loud: $t5b" || ok "tick 2 (> N) is quiet"
-echo "$t5c" | grep -q "HUNG-LOCK" && fail "tick 3 (> N) still loud: $t5c" || ok "tick 3 (> N) is quiet"
-echo "$t5b" | grep -q "deferring this pass" && ok "quiet ticks still defer normally" || fail "quiet tick stopped deferring: $t5b"
+grep -q "HUNG-LOCK" <<<"$t5a" && ok "tick 1 (== N) escalates loudly" || fail "tick 1 did not escalate: $t5a"
+grep -q "suppressing further identical lines" <<<"$t5a" && ok "tick 1 announces the suppression" || fail "no suppression notice: $t5a"
+grep -q "count=1" <<<"$alert_at_n" && ok "alert at N records count=1" || fail "wrong count at N: $alert_at_n"
+grep -q "HUNG-LOCK" <<<"$t5b" && fail "tick 2 (> N) still loud: $t5b" || ok "tick 2 (> N) is quiet"
+grep -q "HUNG-LOCK" <<<"$t5c" && fail "tick 3 (> N) still loud: $t5c" || ok "tick 3 (> N) is quiet"
+grep -q "deferring this pass" <<<"$t5b" && ok "quiet ticks still defer normally" || fail "quiet tick stopped deferring: $t5b"
 [[ -f "$ALERT" ]] && ok "alert re-created past N (cleared inbox re-arms)" || fail "alert stayed gone past N — wedge permanently silent"
 grep -q "count=3" "$ALERT" 2>/dev/null && ok "refreshed alert carries the current count" || fail "stale count past N: $(cat "$ALERT" 2>/dev/null)"
 
@@ -191,7 +191,7 @@ rm -rf "$LOCK"; mkdir -p "$LOCK"                  # new holder, counter delibera
 echo "$hp2" > "$LOCK/pid"
 echo "$(( now - 4000 ))" > "$LOCK/started"
 out=$(run_rebase)
-echo "$out" | grep -q "HUNG-LOCK" && ok "re-escalates for a different holder" || fail "suppressed a new wedged holder: $out"
+grep -q "HUNG-LOCK" <<<"$out" && ok "re-escalates for a different holder" || fail "suppressed a new wedged holder: $out"
 grep -q "holder_pid=$hp2" "$ALERT" 2>/dev/null && ok "alert names the new holder" || fail "alert kept the old holder: $(cat "$ALERT" 2>/dev/null)"
 grep -q "count=1" "$ALERT" 2>/dev/null && ok "streak restarted at 1 on the new key" || fail "count did not restart: $(cat "$ALERT" 2>/dev/null)"
 
@@ -204,7 +204,7 @@ echo "$dead2" > "$LOCK/pid"
 echo "$(( now - 4000 ))" > "$LOCK/started"
 [[ -f "$COUNTER" && -f "$ALERT" ]] && ok "fixture starts with a standing counter + alert" || fail "fixture precondition missing"
 out=$(run_rebase)
-echo "$out" | grep -q "breaking stale lock" && ok "acquires by breaking the dead holder's lock" || fail "did not acquire: $out"
+grep -q "breaking stale lock" <<<"$out" && ok "acquires by breaking the dead holder's lock" || fail "did not acquire: $out"
 [[ ! -f "$COUNTER" ]] && ok "counter removed on the healthy pass" || fail "counter survived: $(cat "$COUNTER" 2>/dev/null)"
 [[ ! -f "$ALERT" ]] && ok "alert removed on the healthy pass" || fail "alert survived: $(cat "$ALERT" 2>/dev/null)"
 
@@ -219,7 +219,7 @@ pc_loud=0
 for _ in 1 2 3; do
     rm -f "$COUNTER"                              # pre-fix: nothing persists the streak
     out=$(run_rebase)
-    if echo "$out" | grep -q "HUNG-LOCK"; then
+    if grep -q "HUNG-LOCK" <<<"$out"; then
         pc_loud=$((pc_loud + 1))
     fi
 done
@@ -229,10 +229,10 @@ echo "T9: FLEET_REBASE_HUNG_LOCK_ESCALATE_N=3 -> warn, warn, escalate, quiet"
 spawn_live; hp4=$HOLDER_PID
 seed_lock "$hp4" "$(( now - 4000 ))"
 n1=$(run_rebase_n 3); n2=$(run_rebase_n 3); n3=$(run_rebase_n 3); n4=$(run_rebase_n 3)
-echo "$n1" | grep -q "HUNG-LOCK" && ! echo "$n1" | grep -q "suppressing further" && ok "tick 1 warns without escalating" || fail "tick 1 wrong: $n1"
-echo "$n2" | grep -q "HUNG-LOCK" && ! echo "$n2" | grep -q "suppressing further" && ok "tick 2 warns without escalating" || fail "tick 2 wrong: $n2"
-echo "$n3" | grep -q "suppressing further" && ok "tick 3 (== N) escalates" || fail "tick 3 did not escalate: $n3"
-echo "$n4" | grep -q "HUNG-LOCK" && fail "tick 4 (> N) still loud: $n4" || ok "tick 4 (> N) is quiet"
+grep -q "HUNG-LOCK" <<<"$n1" && ! grep -q "suppressing further" <<<"$n1" && ok "tick 1 warns without escalating" || fail "tick 1 wrong: $n1"
+grep -q "HUNG-LOCK" <<<"$n2" && ! grep -q "suppressing further" <<<"$n2" && ok "tick 2 warns without escalating" || fail "tick 2 wrong: $n2"
+grep -q "suppressing further" <<<"$n3" && ok "tick 3 (== N) escalates" || fail "tick 3 did not escalate: $n3"
+grep -q "HUNG-LOCK" <<<"$n4" && fail "tick 4 (> N) still loud: $n4" || ok "tick 4 (> N) is quiet"
 grep -q "count=4" "$ALERT" 2>/dev/null && ok "alert still refreshes past a non-default N" || fail "stale count: $(cat "$ALERT" 2>/dev/null)"
 
 # A bad override must not disable the escalation entirely — that would turn a
@@ -242,8 +242,8 @@ for bad in "abc" "0" "-2" ""; do
     spawn_live; hpb=$HOLDER_PID
     seed_lock "$hpb" "$(( now - 4000 ))"
     b1=$(run_rebase_n "$bad"); b2=$(run_rebase_n "$bad")
-    echo "$b1" | grep -q "suppressing further" && ok "N='$bad' escalates on tick 1" || fail "N='$bad' did not escalate: $b1"
-    echo "$b2" | grep -q "HUNG-LOCK" && fail "N='$bad' still loud on tick 2: $b2" || ok "N='$bad' quiets on tick 2"
+    grep -q "suppressing further" <<<"$b1" && ok "N='$bad' escalates on tick 1" || fail "N='$bad' did not escalate: $b1"
+    grep -q "HUNG-LOCK" <<<"$b2" && fail "N='$bad' still loud on tick 2: $b2" || ok "N='$bad' quiets on tick 2"
 done
 
 echo ""

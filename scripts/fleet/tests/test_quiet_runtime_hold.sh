@@ -400,6 +400,8 @@ helper, moment, owner_pid, report = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("quiet_window", helper)
 quiet = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quiet)
+# These holds begin with no sweep before them, so each lease reads as swept.
+quiet.unswept_lease = lambda *_: False
 
 
 def run(*args):
@@ -496,6 +498,8 @@ helper, reader, suite_pid = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("quiet_window", helper)
 quiet = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quiet)
+# These holds begin with no sweep before them, so each lease reads as swept.
+quiet.unswept_lease = lambda *_: False
 WINDOW = ("--linger", "0", "--maximum", "120", "--settle-cpu", ".03", "--settle-sample", "1",
           "--settle-quiet", "4")
 
@@ -597,6 +601,8 @@ helper, moment, suite_pid, report = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("quiet_window", helper)
 quiet = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quiet)
+# These holds begin with no sweep before them, so each lease reads as swept.
+quiet.unswept_lease = lambda *_: False
 WINDOW = ("--linger", "0", "--drain", "45", "--settle-cpu", ".03", "--settle-sample", "1",
           "--settle-quiet", "4")
 
@@ -1037,6 +1043,8 @@ helper, suite_pid = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("quiet_window", helper)
 quiet = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quiet)
+# These holds begin with no sweep before them, so each lease reads as swept.
+quiet.unswept_lease = lambda *_: False
 WINDOW = ("--linger", "0", "--maximum", "120", "--drain", "45", "--settle-cpu", ".03",
           "--settle-sample", "1", "--settle-quiet", "4")
 RUNTIME, OWNER = 999999001, 999999002
@@ -1129,7 +1137,7 @@ def attempt(action):
     """The action's result; None when the fault ended it."""
     try:
         return action()
-    except (OSError, Ended):
+    except (OSError, quiet.IncompletePoll, Ended):
         return None
 
 
@@ -1189,7 +1197,7 @@ def finish_sequence(fail_at, fault, loss):
         "pid": int(suite_pid), "state": "parked", "session": True, "quiet_since": 0,
         "covered_through": 1e12})
     _, window = run("record-create", "--pid", suite_pid, *WINDOW)
-    quiet.enter_hold(window, ["pane"])
+    quiet.enter_hold(window, [{"tag": "pane"}])
     quiet.atomic_json(quiet.RECORDS / window / "exemptions" / "one.json",
                       {"tag": "pane", "detail": "sample"})
     world.dead = loss != "alive"

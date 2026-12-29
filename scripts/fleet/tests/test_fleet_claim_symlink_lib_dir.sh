@@ -85,7 +85,7 @@ FAKE_BIN="$TMPROOT/fake-bin"
 mkdir -p "$FAKE_BIN"
 ln -sf "$FAKE_CLAIM" "$FAKE_BIN/fleet-claim"
 STDERR_OUT=$("$FAKE_BIN/fleet-claim" 2>&1 || true)
-if echo "$STDERR_OUT" | grep -q 'fleet_branch_match.py not found'; then
+if grep -q 'fleet_branch_match.py not found' <<<"$STDERR_OUT"; then
     ok "bad FLEET_LIB_DIR -> visible error on stderr"
 else
     fail "bad FLEET_LIB_DIR did not produce visible error; got: $STDERR_OUT"

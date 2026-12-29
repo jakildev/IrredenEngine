@@ -24,6 +24,7 @@ OWNER_ONLY = (
     "non-goal-crossing",
     "engine-api-removal",
     "gated-self-config",
+    "fleet-mechanism",
     "product-call",
 )
 

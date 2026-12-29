@@ -42,7 +42,7 @@ class RuntimeRows(unittest.TestCase):
             signals.append((pid, sig))
 
         with self.quiet.hold_lock(), patch.object(os, "kill", record):
-            self.quiet.stop_runtimes({"owner": "benchmark"})
+            self.quiet.stop_runtimes({"owner": "benchmark"}, [self.lease])
         self.assertEqual(signals, [])
         self.assertFalse((self.lease / self.quiet.RUNTIME_HELD_FILE).exists())
 

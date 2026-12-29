@@ -108,8 +108,24 @@ inline void prepareWidgetFont(const IRComponents::WidgetFont &font) {
     IRPrefab::Text::prepareFace(font.font_, font.sizePx_);
 }
 
-// `IRRender::fillRect`, plus a cover over any native text queued earlier that
-// the fill hides. Only a fully opaque fill covers.
+// `IRRender::fillRect` that is opaque to text: the native text `queue` holds
+// under the fill is hidden, as the fill hides the lattice text under it,
+// whatever the fill's alpha. A null `queue` is a plain fill.
+inline void fillOpaque(
+    IRComponents::C_TriangleCanvasTextures &canvas,
+    IRMath::ivec2 pos,
+    IRMath::ivec2 size,
+    IRMath::Color color,
+    int distance,
+    IRRender::RectFillScratch &scratch,
+    IRComponents::C_ScreenTextQueue *queue
+) {
+    IRRender::fillRect(canvas, pos, size, color, distance, scratch);
+    if (queue != nullptr) {
+        IRPrefab::Text::hideUnder(*queue, {pos, size}, color.alpha_);
+    }
+}
+
 inline void fillOpaque(
     IRComponents::C_TriangleCanvasTextures &canvas,
     IRMath::ivec2 pos,
@@ -119,10 +135,7 @@ inline void fillOpaque(
     IRRender::RectFillScratch &scratch,
     const IRPrefab::Text::TextSpec &themeText
 ) {
-    IRRender::fillRect(canvas, pos, size, color, distance, scratch);
-    if (themeText.native_.queue_ != nullptr && color.alpha_ == 255) {
-        IRPrefab::Text::queueCover(*themeText.native_.queue_, {pos, size});
-    }
+    fillOpaque(canvas, pos, size, color, distance, scratch, themeText.native_.queue_);
 }
 
 // The chevron is a 6-wide "v" of lattice diamonds; its display spans one row
@@ -222,7 +235,7 @@ class GuiPainter {
         return m_commands;
     }
 
-    // A plain `IRRender::fillRect`: queues no native-text cover.
+    // A plain `IRRender::fillRect`: native text queued earlier stays over it.
     void fill(IRMath::ivec2 pos, IRMath::ivec2 size, IRMath::Color color, int distance) {
         IRRender::fillRect(*m_canvas, pos, size, color, distance, m_scratch);
     }

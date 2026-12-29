@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Refuse a dispatched session's write to `human:hold`, the owner's label.
+"""Refuse a dispatched session's write to `human:hold` or `human:baseline-raise`,
+the owner's labels. Either one decides a merge by itself: the first keeps a pull
+request from merging, and the second lets a baseline raise merge.
 
 Every fleet launch of `gh` asks `refusal` before anything runs: the shell shim
 (`scripts/fleet/gh`), the accounting launcher and the Python launcher
@@ -8,12 +10,12 @@ Every fleet launch of `gh` asks `refusal` before anything runs: the shell shim
 about the whole call first. A session is dispatched when `FLEET_DISPATCH_ID` is
 set, whichever runtime it runs. The owner's own shell and the daemons are not.
 
-What is refused: assigning the label, removing it, renaming or deleting it in
-the repository, and every write whose effect on it the call does not show. A
-write that replaces an issue's whole label set is one of those, since nothing in
-it says whether the label is there to lose. So are a GraphQL label mutation,
+What is refused: assigning either label, removing it, renaming or deleting it
+in the repository, and every write whose effect on them the call does not show.
+A write that replaces an issue's whole label set is one of those, since nothing
+in it says whether a label is there to lose. So are a GraphQL label mutation,
 which names labels by opaque id, and a payload that cannot be read. Creating
-the label in a repository's catalog assigns it to nothing and is allowed.
+a label in a repository's catalog assigns it to nothing and is allowed.
 
 GitHub compares label names without case, so this does too.
 
@@ -29,13 +31,15 @@ import re
 import sys
 from urllib.parse import parse_qsl, unquote
 
-OWNER_LABEL = "human:hold"
+OWNER_LABELS = frozenset({"human:hold", "human:baseline-raise"})
+_NAMED = " and ".join(sorted(OWNER_LABELS))
 DISPATCH_VAR = "FLEET_DISPATCH_ID"
 EXIT_REFUSED = 3
 USE_INSTEAD = (
     "To keep an approved pull request from merging until one named thing has happened, run "
     "`fleet-merge-hold set <PR> --reason <why>` with one of --after-merge <PR>, "
-    "--after-close <issue>, --reading <what> or --owner-step <what>.")
+    "--after-close <issue>, --reading <what> or, for a baseline raise only the owner "
+    "permits, --owner-step \"apply human:baseline-raise\".")
 
 COMMANDS = ("pr", "issue", "label", "api")
 READ_VERBS = frozenset({"view", "list", "ls", "status", "diff", "checks"})
@@ -81,7 +85,7 @@ def dispatched(env=None):
 
 
 def _is_owner_label(name):
-    return str(name).strip().casefold() == OWNER_LABEL
+    return str(name).strip().casefold() in OWNER_LABELS
 
 
 def _parse(args, value_flags):
@@ -139,7 +143,7 @@ def _label_values(value):
 
 
 def _item_names(rest):
-    """The owner's label where a `gh pr|issue` call assigns or removes it."""
+    """Whether a `gh pr|issue` call assigns or removes an owner's label."""
     positionals, flags = _parse(rest, ITEM_VALUE_FLAGS)
     if positionals and positionals[0] in READ_VERBS:
         return False
@@ -148,7 +152,7 @@ def _item_names(rest):
 
 
 def _catalog_names(rest):
-    """The owner's label where a `gh label` call renames or deletes it."""
+    """Whether a `gh label` call renames or deletes an owner's label."""
     positionals, flags = _parse(rest, ITEM_VALUE_FLAGS)
     if not positionals or positionals[0] not in ("edit", "delete"):
         return False
@@ -239,7 +243,7 @@ def _in_repository(parts):
 
 
 def _api_writes(rest, stdin):
-    """Whether a `gh api` call writes the owner's label; `_Unread` when it
+    """Whether a `gh api` call writes an owner's label; `_Unread` when it
     writes labels it does not show."""
     positionals, flags = _parse(rest, API_VALUE_FLAGS)
     route, query = _route(positionals[0] if positionals else "")
@@ -303,12 +307,12 @@ def refusal(args, stdin=None, env=None):
                   else _catalog_names(rest) if command == "label"
                   else command == "api" and _api_writes(rest, stdin))
     except _Unread as exc:
-        return (f"gh: refused: this write may change {OWNER_LABEL}, the owner's label: {exc}. "
+        return (f"gh: refused: this write may change {_NAMED}, the owner's labels: {exc}. "
                 "Name each label, as in `gh issue edit <N> --add-label <label>`. " + USE_INSTEAD)
     if not writes:
         return None
-    return (f"gh: refused: {OWNER_LABEL} is the owner's label, and a dispatched session neither "
-            "sets nor removes it. " + USE_INSTEAD)
+    return (f"gh: refused: {_NAMED} are the owner's labels, and a dispatched session neither "
+            "sets nor removes them. " + USE_INSTEAD)
 
 
 def require(args, stdin=None, env=None):
