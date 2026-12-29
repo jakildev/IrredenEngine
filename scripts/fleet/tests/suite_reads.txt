@@ -103,6 +103,9 @@ docs/agents/fleet-state-machine.json                             test_fleet_revi
 docs/agents/fleet-state-machine.json                             test_fleet_review_verdict.sh
 docs/agents/skills/review-pr.md                                  test_long_running_jobs_docs.py
 docs/perf/**                                                     test_perf_doc_contracts.py
+docs/perf/current-master-qualification/refused-44e89a222/release-profiling-on-yaw0/round-1/manifest.json test_perf_gate_controls.py
+docs/perf/fog-ceiling-retention/body-exemption-first/excluded-head-identity-2-quiet-breach/manifest.json test_perf_gate_controls.py
+docs/perf/metal-frame-overlap/presented-correction/raw/offscreen-0/r1/million-head-overlap/manifest.json test_perf_gate_controls.py
 engine/entity/src/archetype.cpp                                  test_lint_rules_sweeps.py
 engine/math/include/irreden/ir_math.hpp                          test_lint_rules_sweeps.py
 engine/prefabs/irreden/render/sun_face_query_layout.hpp          test_lint_rules_sweeps.py
