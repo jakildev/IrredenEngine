@@ -497,13 +497,14 @@ def failures(counts: dict[str, dict[str, int]], baseline: dict[str, dict[str, in
 
 def report_flat(
     counts: dict[str, dict[str, int]], hard: list[str], baseline: dict[str, dict[str, int]],
+    *, strict_failed: bool,
 ) -> int:
     for line in hard:
         print(line)
     exceeded = failures(counts, baseline)
     for line in exceeded:
         print(line)
-    if hard or exceeded:
+    if strict_failed or hard or exceeded:
         return 1
     print(f"demo presentation: {len(counts)} target(s) meet presentation checks")
     return 0
@@ -515,6 +516,8 @@ def report_against(
     counts: dict[str, dict[str, int]],
     hard: list[str],
     baseline: dict[str, dict[str, int]],
+    *,
+    strict_failed: bool,
 ) -> int:
     base_counts, base_hard, _, base_tools = scan(ref_texts(root, ref))
     baseline_text = ratchet_against.ref_text(root, ref, f"scripts/{BASELINE_NAME}")
@@ -563,9 +566,9 @@ def report_against(
         print("inherited:")
         for line in inherited:
             print(line)
-    else:
+    elif not strict_failed:
         print(f"demo presentation: {len(counts)} target(s) meet presentation checks")
-    return 1 if introduced or (tight and raised) else 0
+    return 1 if strict_failed or introduced or (tight and raised) else 0
 
 
 def update_baseline(
@@ -573,14 +576,17 @@ def update_baseline(
     counts: dict[str, dict[str, int]],
     baseline: dict[str, dict[str, int]],
     existed: bool,
+    hard: list[str],
 ) -> int:
-    if existed:
-        raised = failures(counts, baseline)
-        if raised:
-            print("refused to raise the demo presentation baseline:", file=sys.stderr)
-            for line in raised:
-                print(f"  {line}", file=sys.stderr)
-            return 1
+    for line in hard:
+        print(line, file=sys.stderr)
+    raised = failures(counts, baseline) if existed else []
+    if raised:
+        print("refused to raise the demo presentation baseline:", file=sys.stderr)
+        for line in raised:
+            print(f"  {line}", file=sys.stderr)
+    if hard or raised:
+        return 1
     lowered = {target: row for target, row in sorted(counts.items()) if row}
     (root / "scripts" / BASELINE_NAME).write_text(json.dumps(lowered, indent=2) + "\n")
     print(f"baseline updated: {len(lowered)} target(s) retain presentation debt")
@@ -636,21 +642,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"note: ignoring non-tool baseline row for {target}", file=sys.stderr)
         if args.list:
             return list_targets(counts, hard, creations, args.target, args.creation)
-        hard_rules = failures({name: row for name, row in counts.items() if name not in tools}, {})
-        if hard_rules:
-            for line in hard_rules:
-                print(line, file=sys.stderr)
-            return 1
+        strict = failures({name: row for name, row in counts.items() if name not in tools}, {})
         baseline = {target: row for target, row in baseline.items() if target in tools}
         if args.update_baseline:
-            if hard:
-                for line in hard:
-                    print(line, file=sys.stderr)
-                return 1
-            return update_baseline(root, {name: counts[name] for name in tools}, baseline, existed)
+            return update_baseline(
+                root, {name: counts[name] for name in tools}, baseline, existed, strict + hard,
+            )
+        for line in strict:
+            print(line, file=sys.stderr)
+        budgeted = {name: row if name in tools else {} for name, row in counts.items()}
+        # An over-budget tool can carry inherited debt; a showcase or example cannot.
         if args.against:
-            return report_against(root, args.against, counts, hard, baseline)
-        return report_flat(counts, hard, baseline)
+            return report_against(
+                root, args.against, budgeted, hard, baseline, strict_failed=bool(strict),
+            )
+        return report_flat(budgeted, hard, baseline, strict_failed=bool(strict))
     except (LintError, OSError, ratchet_against.RefError) as error:
         print(f"cannot lint demo presentation: {error}", file=sys.stderr)
         return 2

@@ -71,7 +71,7 @@ template <> struct System<WIDGET_RENDER_HINTS> {
             return;
         }
         const IRPrefab::Widget::WidgetTheme &theme = painter_.theme();
-        IRPrefab::Widget::drawKeycap(
+        lastHintGlyphCommandCount_ += IRPrefab::Widget::detail::drawKeycapAndCountNativeGlyphs(
             painter_.canvas(),
             painter_.scratch(),
             painter_.commands(),
@@ -84,7 +84,7 @@ template <> struct System<WIDGET_RENDER_HINTS> {
     }
 
     void endTick() {
-        lastHintGlyphCommandCount_ = painter_.commands().size();
+        lastHintGlyphCommandCount_ += painter_.commands().size();
         painter_.flush();
     }
 

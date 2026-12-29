@@ -70,6 +70,7 @@ one world suite, never both.
 Follow the [presentation standard](../../docs/design/demo-presentation-standard.md) for each new demo.
 - Set its manifest tier to `showcase`, `example`, or `fixture`.
 - Write an 80–400 character description for that tier.
+- For fixtures, describe what they verify and name the harness that runs them.
 - Stage the presentation suite for showcases and examples.
 - Supply their `default_view` reference and passing help probe.
 

@@ -15,8 +15,14 @@
         "metric": "clip",
         "min_occupancy": 0.05,
         "max_edge_touch_frac": 0.0
+      },
+      {
+        "metric": "clip",
+        "roi": [1375, 820, 290, 510],
+        "roi_at": [2560, 1440],
+        "min_occupancy": 0.07
       }
     ]
   },
-  "notes": "The last screenshot uses the interactive camera pose. Its clip gate checks that the scene is framed without tying the interactive animation to a pixel reference."
+  "notes": "The last screenshot uses the interactive camera pose. The full-frame gate checks framing, and the lower ROI checks that the snake is visible below the floor."
 }

@@ -129,7 +129,6 @@
 #include <irreden/render/systems/system_widget_render_radio.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/widget_hints.hpp>
-
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/viewport.hpp>
 #include <irreden/render/actions_window.hpp>
@@ -1117,13 +1116,14 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         const std::size_t glyphs = IRPrefab::Text::screenQueue().drawnInstances_;
         heldGlyphs = held ? glyphs : heldGlyphs;
         const bool visible = IRPrefab::Widget::hintsVisible();
+        const std::size_t hintGlyphs = IRPrefab::Widget::lastHintGlyphCommandCount();
         logGuiAssert(
             shotIndex,
             "HOTKEY_HINTS",
             IREntity::kNullEntity,
             held ? "hints_visible" : "hints_hidden",
-            (held || glyphs < heldGlyphs) && visible == held,
-            fmt::format("glyphs={} visible={}", glyphs, visible)
+            (held || glyphs < heldGlyphs) && visible == held && (hintGlyphs > 0) == held,
+            fmt::format("glyphs={} hintGlyphs={} visible={}", glyphs, hintGlyphs, visible)
         );
     } else if (shotIndex == kHotkeyCheckboxShot) {
         const IREntity::EntityId checkbox = hotkeyWidget(IRInput::kKeyButtonC);

@@ -35,7 +35,7 @@ std::optional<Config> readPreset(const std::string &path);
 // Spawns the arena and the bodies and points the camera at them.
 void spawn();
 
-// Creates the scene's UPDATE stages, through the voxel stages.
+// relaunchRequested must outlive the returned UPDATE pipeline, which captures it by reference.
 std::list<IRSystem::SystemId> createUpdatePipeline(const Config &config, bool &relaunchRequested);
 
 } // namespace Playground

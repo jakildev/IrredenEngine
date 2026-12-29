@@ -509,12 +509,12 @@ void initEntities() {
     IRWidgetsDemo::g_buttonDisabled =
         IRPrefab::Widget::makeButton(disabledPos, buttonSize, "DISABLED");
     IRPrefab::Widget::setDisabled(IRWidgetsDemo::g_buttonDisabled, true);
-    // Hit regions provide hover help without adding invisible Tab stops.
     const auto makeHelpRegion = [](ivec2 pos, ivec2 size) {
         const auto region = IRPrefab::Widget::makeHitRegion(pos, size);
         IRPrefab::Widget::setCoversBelow(region, true);
         return region;
     };
+    // The help strip skips disabled widgets, so the hit region supplies the button's hover help.
     const auto disabledHelp = makeHelpRegion(disabledPos, buttonSize);
     HoverHelp::set(disabledHelp, "This button stays disabled and ignores clicks.");
 
