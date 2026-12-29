@@ -1,0 +1,103 @@
+import io
+import sys
+import tempfile
+import textwrap
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import lint_quiet_grep_pipes as lint
+
+
+class QuietGrepPipes(unittest.TestCase):
+    def test_pipeline_forms(self):
+        cases = {
+            "printf and short flag": ("printf '%s' x | grep -q x", [2]),
+            "echo and grouped flag": ("echo x | grep -Fxq x", [2]),
+            "quiet long flag": ("printf x | grep --quiet x", [2]),
+            "silent long flag": ("printf x | grep --silent x", [2]),
+            "intermediate stage": ("echo x | sort | grep -q x", [2]),
+            "multiple producers": ("printf x |\n  echo x |\n  grep -q x", [2, 3]),
+            "pipe with stderr": ("echo x |& grep -q x", [2]),
+            "command substitution": ('result="$(echo x | grep -q x)"', [2]),
+            "backtick substitution": ('result="`echo x | grep -q x`"', [2]),
+            "process substitution": ("cat <(echo x | grep -q x)", [2]),
+            "producer line": ("if \\\n  printf x | grep -q x; then :; fi", [3]),
+            "wrapper and quoted flag": ("builtin echo x | command /usr/bin/grep '-q' x", [2]),
+            "external producer": ("cat file | grep -q x", []),
+            "external printf": ("/usr/bin/printf x | grep -q x", []),
+            "grep is not last": ("printf x | grep -q x | cat", []),
+            "here-string": ('grep -q x <<< "$(printf x)"', []),
+            "redirected non-quiet grep": ("printf x | grep x >/dev/null", []),
+            "end of options": ("printf x | grep -- '-q' --silent", []),
+            "short pattern argument": ("printf x | grep -Fe -q", []),
+            "attached short pattern": ("printf x | grep -Fe--quiet", []),
+            "long pattern argument": ("printf x | grep --regexp --quiet", []),
+            "attached long pattern": ("printf x | grep --regexp=--quiet", []),
+            "attached long option argument": ("echo x | grep --include=-q x", []),
+            "pattern file argument": ("printf x | grep -f --silent", []),
+            "file option followed by real flag": ("echo x | grep -f -q --quiet", [2]),
+            "redirection operand": ("printf x | grep --regexp x > -q", []),
+            "comment": ("# printf x | grep -q x", []),
+            "quoted data": ("echo 'printf x | grep -q x'", []),
+            "heredoc": ("cat <<'SH'\nprintf x | grep -q x\nSH", []),
+        }
+        for case, (source, lines) in cases.items():
+            with self.subTest(case=case):
+                self.assertEqual(lint.finding_lines(f"set -euo pipefail\n{source}\n"), lines)
+
+    def test_pipefail_gate(self):
+        cases = {
+            "standalone option": ("set -o pipefail", [2]),
+            "bundled option": ("set -euo pipefail", [2]),
+            "disabled option": ("set +o pipefail", []),
+            "positional argument": ("set -- -o pipefail", []),
+            "mentioned in data": ("echo 'set -o pipefail'", []),
+            "commented out": ("# set -o pipefail", []),
+            "no pipefail option": ("set -eu", []),
+        }
+        for case, (setup, lines) in cases.items():
+            with self.subTest(case=case):
+                self.assertEqual(lint.finding_lines(f"{setup}\necho x | grep -q x\n"), lines)
+
+    def test_cli_scans_both_roots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            script = repo / "scripts/fixture.sh"
+            tool = repo / "engine/tools/bin/fixture"
+            for path in (script, tool):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("#!/usr/bin/env bash\nset -o pipefail\necho x | grep -q x\n",
+                                encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            linter = repo / "scripts/fleet/lint_quiet_grep_pipes.py"
+            with patch.object(lint, "__file__", str(linter)):
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(lint.main(), 1)
+                    tool.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+                    script.write_text("true\n", encoding="utf-8")
+                    self.assertEqual(lint.main(), 0)
+                    tool.unlink()
+                    self.assertEqual(lint.main(), 2)
+            for path in (script, tool):
+                self.assertIn(f"{path.relative_to(repo).as_posix()}:3:", out.getvalue())
+                root = path.parent.relative_to(repo).as_posix()
+                self.assertIn(f"-- swept 1 Bash file(s) under {root}", err.getvalue())
+            self.assertEqual(len(out.getvalue().splitlines()), 2)
+
+    def test_data_and_following_command(self):
+        source = textwrap.dedent("""\
+            cat <<'SH'
+            set -o pipefail
+            echo x | grep -q x
+            SH
+            set -o pipefail
+            echo x | grep -q x
+            """)
+        self.assertEqual(lint.finding_lines(source), [6])
+
+
+if __name__ == "__main__":
+    unittest.main()

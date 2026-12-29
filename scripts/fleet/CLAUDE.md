@@ -93,8 +93,8 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
   / `read -r` strip only `\n`. Pipe through `tr -d '\r'` at the producer, not
   the first comparison site; guard with a byte-level check, never grep or
   `$(...)` (`tests/test_fleet_claim_parked_release.sh` Phase 2d is the shape).
-  `lint_crlf_producers.py` ratchets this tree-wide (exception set frozen
-  empty; fix at the producer, never a suppression).
+  `lint_crlf_producers.py` ratchets this tree-wide with zero exceptions.
+- **Quiet grep under pipefail.** Use a here-string for builtin output. `lint_quiet_grep_pipes.py` catches `printf` / `echo` pipelines ending in quiet grep.
 - **MSYS rewrites a `<rev>:.<path>` argument as a Windows path list**; spell a
   dotted path `git -C <root> show "<rev>:./<path>"` (`./` is cwd-relative).
 - **A pid file a Python daemon writes holds a Windows pid on native Windows**

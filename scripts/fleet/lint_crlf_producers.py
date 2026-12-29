@@ -258,7 +258,8 @@ class _Lexer:
                 continue
             if c == "\n":
                 flush()
-                items.append(Op("\n", i))
+                if not (items and isinstance(items[-1], Op) and items[-1].text in _PIPES):
+                    items.append(Op("\n", i))
                 i += 1
                 if pending_heredocs:
                     i = self._skip_heredocs(i, pending_heredocs)

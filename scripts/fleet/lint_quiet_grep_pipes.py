@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Reject Bash builtin pipelines ending in quiet grep in pipefail files."""
+
+import re
+import shlex
+import sys
+from pathlib import Path
+
+from lint_crlf_producers import iter_files, lex_file, split_statements
+
+SCAN_ROOTS = ("scripts", "engine/tools/bin")
+BUILTINS = {"echo", "printf"}
+QUIET_LONG = {"--quiet", "--silent"}
+GREP_LONG_WITH_VALUE = {
+    "--after-context", "--before-context", "--binary-files", "--context", "--devices",
+    "--directories", "--exclude", "--exclude-dir", "--exclude-from", "--file",
+    "--include", "--include-dir", "--label", "--max-count", "--regexp",
+}
+GREP_SHORT_WITH_VALUE = "ABCDdefm"
+REDIRECTION = re.compile(r"^(?:[0-9]*[<>]|&>)[<>&>|-]*")
+SET_FLAGS = re.compile(r"[-+]([abefhkmnoptuvxBCEHPT]+)")
+
+
+def walk_pipelines(pipelines):
+    for pipeline in pipelines:
+        yield pipeline
+        for command in pipeline.commands:
+            for word in command.words:
+                for sub in word.subs:
+                    yield from walk_pipelines(sub.statements)
+
+
+def literal(word):
+    try:
+        parts = shlex.split(word)
+    except ValueError:
+        return word
+    return parts[0] if len(parts) == 1 else word
+
+
+def invocation(command):
+    """Return the static command name, its word, and arguments without redirects."""
+    words = iter(command.words)
+    command_name = command.name
+    for word in words:
+        if word.text == command_name:
+            break
+    else:
+        return "", None, []
+
+    args = []
+    for arg in words:
+        redirect = REDIRECTION.match(arg.text)
+        if not redirect:
+            args.append(arg)
+        elif redirect.end() == len(arg.text):
+            next(words, None)
+
+    name = literal(word.text)
+    if name in {"builtin", "command"}:
+        if name == "command" and args and args[0].text == "-p":
+            args.pop(0)
+        if args and args[0].text == "--":
+            args.pop(0)
+        if args and not args[0].text.startswith("-"):
+            word = args.pop(0)
+            name = literal(word.text)
+    return name, word, [literal(arg.text) for arg in args]
+
+
+def enables_pipefail(name, args):
+    if name != "set":
+        return False
+    args = iter(args)
+    for arg in args:
+        flags = SET_FLAGS.fullmatch(arg)
+        if not flags:
+            break
+        if "o" in flags[1] and next(args, None) == "pipefail" and arg.startswith("-"):
+            return True
+    return False
+
+
+def is_quiet_grep(name, args):
+    if name.rsplit("/", 1)[-1] != "grep":
+        return False
+    args = iter(args)
+    for arg in args:
+        if arg == "--":
+            break
+        if arg in QUIET_LONG:
+            return True
+        if arg.startswith("--"):
+            if arg in GREP_LONG_WITH_VALUE:
+                next(args, None)
+        elif arg.startswith("-"):
+            for index, flag in enumerate(arg[1:], start=1):
+                if flag == "q":
+                    return True
+                if flag in GREP_SHORT_WITH_VALUE:
+                    if index == len(arg) - 1:
+                        next(args, None)
+                    break
+    return False
+
+
+def finding_lines(source):
+    pipelines = [
+        [invocation(command) for command in pipeline.commands]
+        for pipeline in walk_pipelines(split_statements(lex_file(source)))
+    ]
+    if not any(
+        enables_pipefail(name, args) for pipeline in pipelines for name, _, args in pipeline
+    ):
+        return []
+    return sorted({
+        source.count("\n", 0, word.pos) + 1
+        for pipeline in pipelines
+        if len(pipeline) > 1 and is_quiet_grep(pipeline[-1][0], pipeline[-1][2])
+        for name, word, _ in pipeline[:-1]
+        if name in BUILTINS
+    })
+
+
+def main():
+    repo = Path(__file__).resolve().parents[2]
+    found = False
+    empty_scope = False
+    for root in SCAN_ROOTS:
+        paths = list(iter_files([repo / root]))
+        print(f"-- swept {len(paths)} Bash file(s) under {root}", file=sys.stderr)
+        empty_scope |= not paths
+        for path in paths:
+            for line in finding_lines(path.read_text(encoding="utf-8", errors="replace")):
+                found = True
+                print(f"{path.relative_to(repo).as_posix()}:{line}: builtin pipe to quiet grep "
+                      "can fail under pipefail. Use a here-string or let grep read to EOF.")
+    if empty_scope:
+        return 2
+    return int(found)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
