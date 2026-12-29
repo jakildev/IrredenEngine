@@ -10,8 +10,9 @@
 # canonical label predicate (fleet_merge_class.label_block_reason:
 # `fleet:approved` present, nothing parked, held, claimed or human-owned, and
 # no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
-# check rollup with every check SUCCESS or SKIPPED (a pending `all-checks`
-# status is replaced by the verdict fleet_checks_aggregate computes from the
+# check rollup with every check SUCCESS or SKIPPED (an `all-checks`
+# status that is pending, or green for one pull request at the head only, is
+# replaced by the verdict fleet_checks_aggregate computes from the
 # head's live checks and always-run gates at its first pull_request run,
 # as the last gate; one failed suite run is superseded when
 # every suite it names also fails at the base it tested and passes on the trial
@@ -382,10 +383,10 @@ def pr_files(slug, number):
     return [new for new, _ in rows], [old for _, old in rows if old]
 
 
-def is_pending_all_checks(item):
+def is_all_checks(item, state):
     return (isinstance(item, dict) and item.get("__typename") == "StatusContext"
             and item.get("context") == checks_aggregate.CONTEXT
-            and item.get("state") == "PENDING")
+            and item.get("state") == state)
 
 
 def check_block_reason(rollup):
@@ -396,7 +397,7 @@ def check_block_reason(rollup):
     for item in mc.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS):
         if not isinstance(item, dict):
             return "unreadable check entry"
-        if is_pending_all_checks(item):
+        if is_all_checks(item, "PENDING"):
             continue
         kind = item.get("__typename")
         name = item.get("name") or item.get("context") or "?"
@@ -658,9 +659,26 @@ def count_run_as_passed(run_id, check_runs, workflow_runs):
             [passed(run) if run.get("id") == run_id else run for run in workflow_runs])
 
 
+def verdict_unsettled(slug, head, rollup):
+    """True when the posted `all-checks` status does not answer for every pull
+    request at `head`: it is pending, or its success rests on the lint of one."""
+    if any(is_all_checks(item, "PENDING") for item in rollup):
+        return True
+    if not any(is_all_checks(item, "SUCCESS") for item in rollup):
+        return False
+    try:
+        current = checks_aggregate.current_status(checks_aggregate.GhApi(), slug, head)
+    except (checks_aggregate.ApiError, OSError, subprocess.SubprocessError, ValueError,
+            LookupError, TypeError, AttributeError) as exc:
+        raise GhError(f"status {checks_aggregate.CONTEXT} is unreadable: "
+                      f"{type(exc).__name__}: {exc}") from exc
+    return not checks_aggregate.passes_every_pull(current)
+
+
 def computed_all_checks(slug, number, head, workflows, owed, superseded_run=None):
-    """`(passed, text)` for a head whose `all-checks` status is pending, or
-    whose failed suite run is superseded: the verdict fleet_checks_aggregate
+    """`(passed, text)` for a head whose `all-checks` status leaves pull
+    request `number` open (`verdict_unsettled`), or whose failed suite run is
+    superseded: the verdict fleet_checks_aggregate
     gives the head's checks read now, with `superseded_run` counted as passed.
     `text` states the verdict, or why there is none. Every unreadable input
     raises GhError."""
@@ -675,6 +693,11 @@ def computed_all_checks(slug, number, head, workflows, owed, superseded_run=None
         always_run = checks_aggregate.owed_always_run_workflows(
             api.get, slug, workflow_runs, always_run
         )
+        if superseded_run:
+            check_runs, workflow_runs = count_run_as_passed(superseded_run, check_runs,
+                                                            workflow_runs)
+        workflow_runs = checks_aggregate.settled_runs(api, slug, head, check_runs, workflow_runs,
+                                                      always_run, statuses, owed, number)
         # Last, so a push during any read above is seen.
         live = gh_json(["pr", "view", str(number), "--repo", slug, "--json", "headRefOid"],
                        timeout=checks_aggregate.API_TIMEOUT_SECONDS)["headRefOid"]
@@ -688,9 +711,6 @@ def computed_all_checks(slug, number, head, workflows, owed, superseded_run=None
         usable = ("pending", "success") + (("failure",) if superseded_run else ())
         if posted.get("state") not in usable:
             return False, f"status {context} is {str(posted.get('state') or '?').upper()}"
-        if superseded_run:
-            check_runs, workflow_runs = count_run_as_passed(superseded_run, check_runs,
-                                                            workflow_runs)
         state, description = checks_aggregate.verdict(check_runs, workflow_runs, always_run,
                                                       statuses, owed=owed)
         return state == "success", (
@@ -1411,7 +1431,7 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
         if superseded is None:
             return refuse(f"{checks_reason}; {why}")
     computed = None
-    if superseded or any(is_pending_all_checks(item) for item in view["statusCheckRollup"]):
+    if superseded or verdict_unsettled(slug, head, view["statusCheckRollup"]):
         passed, computed = computed_all_checks(slug, number, head, workflows, owed, suite_run)
         if not passed:
             return refuse(computed)

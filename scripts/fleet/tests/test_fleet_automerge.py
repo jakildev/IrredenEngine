@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT))
 import fleet_checks_aggregate as agg  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
+import test_fleet_checks_aggregate as aggregate_suite  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
 _loader = importlib.machinery.SourceFileLoader("fleet_automerge", str(SUBJECT))
@@ -385,6 +386,11 @@ def main():
             if label and label not in rec.get("labels", []): continue
             rows.append({k: view_obj(rec, int(num))[k] for k in fields})
         print(json.dumps(rows[:limit])); return
+    if argv[:1] == ["api"] and len(argv) == 2 and argv[1] in state.get("proof", {}):
+        # A read of settled_runs, answered from the fixture under its whole path.
+        if state.get("fail_read") == argv[1]: die("gh: Bad Gateway (HTTP 502)", 1)
+        answer = state["proof"][argv[1]]
+        print(answer if isinstance(answer, str) else json.dumps(answer)); return
     if argv[:1] == ["api"] and argv[1].startswith("repos/") and "/pulls?" in argv[1]:
         # GET /pulls is newest first, one per_page page unless --paginate walks them all.
         path, _, query = argv[1].partition("?")
@@ -1513,6 +1519,108 @@ class ComputedAllChecks(AutomergeCase):
         self.assertEqual([call.rsplit(" at=", 1)[1].strip()
                           for call in self.gh_log.read_text(encoding="utf-8").splitlines()
                           if " at=" in call], ["refs/heads/master", MASTER_TIP])
+
+    def twin_head(self, twin, **extra):
+        """PR #10's head with `twin`'s two lint runs beside the green rest."""
+        self.head(check_runs=self.CHECKS[1:] + [twin.check, twin.cancelled_check],
+                  workflow_runs=self.RUNS + [twin.green, twin.cancelled],
+                  extra={"proof": twin.proof(), **extra})
+
+    def test_a_cancelled_lint_twin_merges_with_no_rerun(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+        self.assertEqual(twin.green["head_sha"], HEAD_A)
+        self.twin_head(twin)
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("all-checks verdict computed as success: 2 checks passed", result.stderr)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [10])
+        calls = self.gh_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([c for c in calls if "rerun" in c or "/dispatches" in c], [])
+        reads = [calls.index(f"api {path}") for path in twin.lane_paths()]
+        # The head is read again after the last of them, so a push is seen.
+        self.assertTrue(any(c.startswith("pr view 10") and c.endswith("--json headRefOid")
+                            for c in calls[max(reads):]), calls)
+
+    def test_a_twin_of_another_pull_request_at_the_same_head_blocks(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=11)
+        self.twin_head(twin)
+        self.refused("computed as pending: waiting on: PR Closes Lint")
+
+    def posted_head(self, twin, posted, numbers=(10,), **extra):
+        """Each of `numbers` at `twin`'s head, whose `all-checks` status is `posted`."""
+        self.gh_log.write_text("")
+        state, description = posted
+        row = {"__typename": "StatusContext", "context": "all-checks", "state": state.upper()}
+        over = {"rollup": [row] + GREEN,
+                "statuses": [BASELINE_ROW, dict(STALE, state=state, description=description)],
+                "check_runs": self.CHECKS[1:] + [twin.check, twin.cancelled_check],
+                "workflow_runs": self.RUNS + [twin.green, twin.cancelled]}
+        self.set_state({str(n): self.stale_pr(n, **over) for n in numbers},
+                       workflow_files=self.FILES, proof=twin.proof(), **extra)
+
+    def success_of_a_twin(self):
+        """What the aggregator posts while the linted pull request is alone at the head."""
+        workflows = self.dir / "master" / agg.WORKFLOW_DIR
+        workflows.mkdir(parents=True)
+        (workflows / "always.yml").write_text(aggregate_suite.ALWAYS_YML, encoding="utf-8")
+        api = aggregate_suite.TwinHead(number=11).api()
+        posted = agg.reconcile(api, aggregate_suite.REPO, HEAD_A, self.dir / "master")
+        self.assertEqual(posted[0], "success")
+        return posted
+
+    def test_a_posted_success_of_a_twin_passes_the_linted_pull_request_alone(self):
+        """#10 opens at the head after the status turned green, and no later
+        verdict has replaced it."""
+        self.posted_head(aggregate_suite.TwinHead(repo=SLUG, number=11),
+                         self.success_of_a_twin(), numbers=(10, 11))
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn("2 candidate(s), 1 would merge", dry.stdout)
+        self.assertRegex(dry.stdout, r"PR #10  human .*computed as pending: "
+                                     r"waiting on: PR Closes Lint")
+        self.assertRegex(dry.stdout, r"PR #11  auto:rebless .*computed as success: "
+                                     r"2 checks passed")
+        self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [11])
+
+    def test_an_ordinary_posted_success_costs_one_read(self):
+        self.posted_head(aggregate_suite.TwinHead(repo=SLUG), ("success", "2 checks passed"))
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn("1 would merge", dry.stdout)
+        self.assertNotIn("verdict computed", dry.stdout)
+        status = f"/commits/{HEAD_A}/status?per_page="
+        self.assertEqual(len([c for c in self.reads() if status in c]), 1)
+        self.assertEqual([c for c in self.reads() if "/check-runs?" in c], [])
+
+    def test_a_posted_success_that_cannot_be_read_or_has_gone_refuses(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG)
+        self.posted_head(twin, ("success", "2 checks passed"), fail_read="statuses")
+        self.refused("status all-checks is unreadable: ApiError")
+        self.posted_head(twin, ("success", "2 checks passed"))
+        state = self.state()
+        state["pulls"]["10"]["statuses"] = [BASELINE_ROW]
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.refused("status all-checks is gone from the head")
+
+    def test_a_twin_that_ran_its_own_copy_of_the_lint_blocks(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+        twin.files.append({"filename": "scripts/fleet/fleet-pr-closes-lint"})
+        self.twin_head(twin)
+        self.refused("computed as pending: waiting on: PR Closes Lint")
+
+    def test_a_cancelled_lint_run_for_a_later_edit_still_blocks(self):
+        for created in ("2026-12-27T14:20:00Z", "2026-12-27T14:18:27Z"):
+            with self.subTest(created=created):
+                twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+                twin.cancelled["created_at"] = created
+                self.twin_head(twin)
+                self.refused("computed as pending: waiting on: PR Closes Lint")
+
+    def test_a_cancelled_lint_twin_with_an_unreadable_proof_refuses(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+        for path in twin.lane_paths():
+            with self.subTest(path=path):
+                self.twin_head(twin, fail_read=path)
+                self.refused("all-checks not computed: ApiError")
+                self.refused("HTTP 502")
 
     def test_a_held_head_stays_quiet(self):
         self.head(merge_fail="GraphQL: Resource not accessible by integration (mergePullRequest)")

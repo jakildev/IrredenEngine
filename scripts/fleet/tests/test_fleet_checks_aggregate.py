@@ -12,6 +12,9 @@
   - Owed workflows: a head aimed at master that never ran a workflow it owes
     is pending, a stacked head is not, and an owed set that cannot be computed
     is pending.
+  - A cancelled lint run beside a green one: the recorded pair passes, and each
+    missing piece of proof keeps the head pending. The lint's inputs are live
+    and its import list is whole.
   - Always-run derivation over fixture workflow files and the committed tree.
   - The workflow file, read as text: its trigger list names every other
     workflow (and only those), its permissions, its checkout, its concurrency
@@ -19,7 +22,11 @@
 
 stdlib-only; no network, no live clone.
 """
+import ast
 import base64
+import copy
+import importlib.machinery
+import importlib.util
 import io
 import re
 import sys
@@ -27,6 +34,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 SUBJECT = Path(__file__).resolve().parent.parent / "fleet_checks_aggregate.py"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
@@ -42,6 +50,7 @@ import fleet_checks_aggregate as agg  # noqa: E402
 REPO = "example-owner/example-repo"
 SHA = "a" * 40
 ALWAYS = {".github/workflows/always.yml": "Always"}
+LINT_PATH = ".github/workflows/pr-closes-lint.yml"
 
 ALWAYS_YML = "name: Always\non:\n  pull_request:\n  push:\n    branches: [master]\n"
 FILTERED_YML = ("name: Filtered\non:\n  pull_request:\n    paths:\n      - 'engine/**'\n")
@@ -332,6 +341,8 @@ class StubApi:
         if path not in self.gets:
             raise AssertionError(f"unmodelled GET {path}")
         return self.gets[path]
+
+    get_text = get
 
     def post(self, path, fields):
         if self.fail_post:
@@ -636,6 +647,407 @@ class OwedWorkflows(MainCase):
         api = self.api(self.ON_MASTER)
         self.assertEqual(self.verdict_of(api)[0], "success")
         self.assertNotIn(page(PULLS_PATH, 1), api.requested)
+
+
+class TwinHead:
+    """A head with two lint runs one second apart, as the API recorded them: the
+    older passed, the newer was cancelled a second after it was created."""
+
+    MERGE, BASE = "c" * 40, "d" * 40
+
+    def __init__(self, repo=REPO, number=7):
+        self.repo, self.number = repo, number
+        source = {"head_sha": SHA, "head_branch": "claude/1-topic", "event": "pull_request",
+                  "head_repository": {"full_name": repo}, "pull_requests": []}
+        self.green = {**wrun(52121599418, "PR Closes Lint", suite=140921395247,
+                             path=LINT_PATH),
+                      **source, "created_at": "2026-12-27T14:18:16Z"}
+        self.cancelled = {**wrun(52121599441, "PR Closes Lint", "cancelled",
+                                 suite=140921395324, path=LINT_PATH),
+                          **copy.deepcopy(source), "created_at": "2026-12-27T14:18:17Z"}
+        self.check = {**check(161167520972, "closes-lint", suite=140921395247),
+                      "started_at": "2026-12-27T14:18:27Z",
+                      "completed_at": "2026-12-27T14:18:42Z"}
+        self.cancelled_check = {**check(161167512305, "closes-lint", "cancelled",
+                                        suite=140921395324),
+                                "started_at": "2026-12-27T14:18:17Z"}
+        self.runs = [wrun(10, "Always"), self.green, self.cancelled]
+        self.checks = [check(1, "lint"), self.check, self.cancelled_check]
+        self.pull = self.branch_pull(number, repo=repo)
+        self.pulls = [self.pull]
+        self.open_pulls = [self.pull]
+        self.fetched = [(self.MERGE, number)]
+        self.parents = [self.BASE, SHA]
+        self.onto_master = "ahead"
+        self.files = [{"filename": "scripts/fleet/fleet-claim"}]
+        self.events = [{"event": "labeled", "created_at": "2026-12-27T14:18:24Z"},
+                       {"event": "base_ref_changed", "created_at": "2026-12-27T11:00:00Z"}]
+        self.baseline = "success"
+
+    @staticmethod
+    def branch_pull(number, created="2026-12-27T10:24:57Z", closed=None, repo=REPO):
+        return {"number": number, "created_at": created, "closed_at": closed,
+                "base": {"ref": "master"},
+                "head": {"sha": SHA, "ref": "claude/1-topic", "repo": {"full_name": repo}}}
+
+    def log(self):
+        """The green job's log around its checkout."""
+        return "".join(
+            f"2026-12-27T14:18:29.2712189Z [command]/usr/bin/git fetch --depth=1 origin "
+            f"+{merge}:refs/remotes/pull/{number}/merge\n"
+            f"2026-12-27T14:18:36.5796344Z  * [new ref]  {merge} -> pull/{number}/merge\n"
+            for merge, number in self.fetched)
+
+    def proof(self):
+        """`{request: answer}` for each read of the proof of a posted status."""
+        base = f"repos/{self.repo}"
+        branch = f"{self.repo.split('/')[0]}%3Aclaude%2F1-topic"
+        compare = f"{base}/compare/{self.BASE}..."
+        return {
+            page(f"{base}/pulls?state=all&head={branch}", 1): self.pulls,
+            page(f"{base}/pulls?state=open", 1): self.open_pulls,
+            f"{base}/pulls/{self.number}": self.pull,
+            page(f"{base}/issues/{self.number}/events", 1): self.events,
+            f"{base}/actions/jobs/{self.check['id']}/logs": self.log(),
+            f"{base}/git/commits/{self.MERGE}": {
+                "parents": [{"sha": parent} for parent in self.parents]},
+            f"{compare}master?per_page=1&page=2": {"status": self.onto_master},
+            f"{compare}{self.MERGE}": {"files": self.files},
+        }
+
+    def paths(self):
+        """The requests of the proof, in order."""
+        return list(self.proof())
+
+    def lane_paths(self):
+        """Those of the merge lane, which judges one pull request."""
+        return [path for path in self.paths() if "?state=open" not in path]
+
+    def api(self, **over):
+        return StubApi({**head(checks=self.checks, runs=self.runs, baseline=self.baseline),
+                        **self.proof()}, **over)
+
+
+class CancelledLintTwin(MainCase):
+    WAITING = "waiting on: PR Closes Lint"
+
+    def setUp(self):
+        super().setUp()
+        self.twin = TwinHead()
+
+    def posted(self, **over):
+        self.api = self.twin.api(**over)
+        code, _, err = self.run_main(self.api)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.api.posts), 1)
+        return self.api.posts[0][1]["state"], self.api.posts[0][1]["description"]
+
+    def proof_reads(self):
+        return [path for path in self.api.requested
+                if re.search("/(pulls|issues|jobs|git|compare)/|/pulls[?]", path)]
+
+    def test_the_recorded_pair_posts_success(self):
+        self.assertEqual(self.posted(), (
+            "success", "2 checks passed; PR Closes Lint read one pull request only"))
+        self.assertEqual(self.proof_reads(), self.twin.paths())
+
+    def test_only_a_success_without_the_exception_is_every_pull_requests(self):
+        """A pull request can open at the head after the status turned green."""
+        self.assertFalse(agg.passes_every_pull(self.posted()))
+        self.twin.checks.remove(self.twin.cancelled_check)
+        self.twin.runs.remove(self.twin.cancelled)
+        self.assertTrue(agg.passes_every_pull(self.posted()))
+        one = agg.verdict([check(1, "lint")], [wrun(10, "Always")], ALWAYS)
+        self.assertEqual(one, ("success", "1 check passed"))
+        self.assertTrue(agg.passes_every_pull(one))
+        for current in (None, ("pending", "2 checks passed"), ("success", ""),
+                        ("success", "set by hand")):
+            with self.subTest(current=current):
+                self.assertFalse(agg.passes_every_pull(current))
+
+    def test_every_newer_cancelled_run_must_be_answered_for(self):
+        second = {**self.twin.cancelled, "id": 52121599450, "check_suite_id": 3}
+        self.twin.runs.append(second)
+        self.assertEqual(self.posted()[0], "success")
+        # The newest is answered for, the one under it is not.
+        self.twin.cancelled["created_at"] = "2026-12-27T14:18:50Z"
+        self.assertEqual(self.posted(), ("pending", self.WAITING))
+        self.twin.cancelled.update(created_at="2026-12-27T14:18:17Z", conclusion="stale")
+        self.assertEqual(self.posted(), ("pending", self.WAITING))
+
+    def test_a_run_for_a_later_edit_is_waited_for(self):
+        """Created after the green run finished; while its job ran; and in the
+        second its job started, when the read may precede the edit."""
+        for created in ("2026-12-27T14:20:00Z", "2026-12-27T14:18:30Z", "2026-12-27T14:18:27Z"):
+            with self.subTest(created=created):
+                self.twin.cancelled["created_at"] = created
+                self.assertEqual(self.posted(), ("pending", self.WAITING))
+                self.assertEqual(self.proof_reads(), [])
+
+    def test_a_pair_that_is_no_twin_is_waited_for_without_a_read(self):
+        def change(row, **fields):
+            return lambda twin: getattr(twin, row).update(fields)
+
+        cases = {
+            "no job start": change("check", started_at=None),
+            "unreadable job start": change("check", started_at="yesterday"),
+            "no creation time": change("cancelled", created_at=None),
+            "no creation time of the green run": lambda t: t.green.pop("created_at"),
+            "green check of another suite": change("check", check_suite={"id": 99}),
+            "green check of no suite": change("check", check_suite=None),
+            "lint job skipped": change("check", conclusion="skipped"),
+            "green run not a success": change("green", conclusion="neutral"),
+            "green run of another event": change("green", event="workflow_dispatch"),
+            "cancelled run of another event": change("cancelled", event="workflow_dispatch"),
+            "green run on another head": change("green", head_sha="b" * 40),
+            "cancelled run on another head": change("cancelled", head_sha="b" * 40),
+            "newest run stale": change("cancelled", conclusion="stale"),
+            "newest run queued": change("cancelled", status="queued", conclusion=None),
+            "newest check is the cancelled one": change("cancelled_check", id=161167520999),
+        }
+        for name, apply in cases.items():
+            with self.subTest(case=name):
+                self.twin = TwinHead()
+                apply(self.twin)
+                self.assertEqual(self.posted()[0], "pending")
+                self.assertEqual(self.proof_reads(), [])
+
+    def test_another_workflow_is_waited_for(self):
+        for run in (self.twin.green, self.twin.cancelled):
+            run.update(path=".github/workflows/other.yml", name="Other")
+        self.assertEqual(self.posted(), ("pending", "waiting on: Other"))
+        self.assertEqual(self.proof_reads(), [])
+
+    def test_the_two_runs_must_be_of_one_pull_request(self):
+        pull = TwinHead.branch_pull
+        cases = {
+            "none listed": [],
+            "two cover both": [pull(7), pull(8)],
+            "a second opened between the two events": [
+                pull(7), pull(8, created="2026-12-27T14:18:17Z")],
+            "a second closed between the two events": [
+                pull(7), pull(8, closed="2026-12-27T14:18:16Z")],
+            "one each": [pull(7, closed="2026-12-27T14:18:16Z"),
+                         pull(8, created="2026-12-27T14:18:17Z")],
+            "opened after both": [pull(7, created="2026-12-27T14:19:00Z")],
+        }
+        for name, pulls in cases.items():
+            for still_open in ([self.twin.pull], []):
+                with self.subTest(case=name, still_open=len(still_open)):
+                    self.twin.pulls, self.twin.open_pulls = pulls, still_open
+                    self.assertEqual(self.posted(), ("pending", self.WAITING))
+
+    def test_every_open_pull_request_at_the_head_must_be_the_one_linted(self):
+        """The status is the commit's: a second pull request there would pass on
+        a title and body nobody linted."""
+        other = TwinHead.branch_pull(8)
+        other["head"]["ref"] = "claude/2-same-commit"
+        self.twin.open_pulls.append(other)
+        self.assertEqual(self.posted(), ("pending", self.WAITING))
+        other["head"]["sha"] = "b" * 40
+        self.assertEqual(self.posted()[0], "success")
+
+    def test_a_verdict_for_one_pull_request_takes_its_own_lint_only(self):
+        for number, kept in ((7, 2), (8, 3)):
+            with self.subTest(number=number):
+                api = self.twin.api()
+                runs = agg.settled_runs(api, REPO, SHA, self.twin.checks, self.twin.runs, ALWAYS,
+                                        [{"context": "baseline-edits", "state": "success"}],
+                                        number=number)
+                self.assertEqual(len(runs), kept)
+        self.assertNotIn(page(f"repos/{REPO}/pulls?state=open", 1), api.requested)
+
+    def test_a_pull_request_that_cannot_have_started_them_changes_nothing(self):
+        other = TwinHead.branch_pull(8)
+        other["head"]["ref"] = "claude/1-topic-2"
+        fork = TwinHead.branch_pull(9)
+        fork["head"]["repo"] = {"full_name": "example-owner/fork"}
+        self.twin.pulls += [other, fork, TwinHead.branch_pull(
+            5, created="2026-12-26T00:00:00Z", closed="2026-12-26T01:00:00Z")]
+        self.assertEqual(self.posted()[0], "success")
+
+    def test_a_run_naming_its_pull_request_must_agree(self):
+        for named, expected in (([7], "success"), ([8], "pending"), ([7, 8], "pending")):
+            for row in ("green", "cancelled"):
+                with self.subTest(named=named, row=row):
+                    self.twin = TwinHead()
+                    getattr(self.twin, row)["pull_requests"] = [{"number": n} for n in named]
+                    self.assertEqual(self.posted()[0], expected)
+
+    def test_runs_of_two_branches_are_waited_for(self):
+        for fields in ({"head_branch": "claude/2-other"},
+                       {"head_repository": {"full_name": "someone/fork"}}):
+            with self.subTest(fields=fields):
+                self.twin = TwinHead()
+                self.twin.cancelled.update(fields)
+                self.assertEqual(self.posted(), ("pending", self.WAITING))
+
+    def test_a_lint_that_may_not_be_masters_is_waited_for(self):
+        def base(ref):
+            return lambda twin: twin.pull.update(base={"ref": ref})
+
+        def files(*rows):
+            return lambda twin: twin.files.extend(rows)
+
+        def ran(**fields):
+            return lambda twin: twin.__dict__.update(fields)
+
+        def event(name, at):
+            return lambda twin: twin.events.append({"event": name, "created_at": at})
+
+        cases = {
+            "aimed at a parent branch": base("claude/7-parent"),
+            "changes the workflow": files({"filename": LINT_PATH}),
+            "changes the tool": files({"filename": "scripts/fleet/fleet-pr-closes-lint"}),
+            "changes a module of it": files({"filename": "scripts/fleet/fleet_github.py"}),
+            "adds a module that hides one of Python's": files({
+                "filename": "scripts/fleet/json.py", "status": "added"}),
+            "adds a package that hides one of Python's": files({
+                "filename": "scripts/fleet/json/__init__.py", "status": "added"}),
+            "renames a file into a module": files({
+                "filename": "scripts/fleet/json.py", "status": "renamed",
+                "previous_filename": "docs/json.py"}),
+            "renames the tool away": files({
+                "filename": "docs/lint2",
+                "previous_filename": "scripts/fleet/fleet-pr-closes-lint"}),
+            "file list at GitHub's limit": files(*({"filename": f"f{n}"} for n in range(299))),
+            "log names no checkout": ran(fetched=[]),
+            "log names two checkouts": ran(fetched=[(TwinHead.MERGE, 7), ("e" * 40, 7)]),
+            "job checked out another pull request": ran(fetched=[(TwinHead.MERGE, 8)]),
+            "merge of another head": ran(parents=[TwinHead.BASE, "b" * 40]),
+            "checkout is no merge": ran(parents=[SHA]),
+            "merged into a parent branch": ran(onto_master="diverged"),
+            "merged into a commit ahead of master": ran(onto_master="behind"),
+            "head moved": lambda twin: twin.pull["head"].update(sha="b" * 40),
+            "retargeted since": event("base_ref_changed", "2026-12-27T14:18:16Z"),
+            "retargeted by a merge": event("automatic_base_change_succeeded",
+                                           "2026-12-27T14:30:00Z"),
+        }
+        for name, apply in cases.items():
+            with self.subTest(case=name):
+                self.twin = TwinHead()
+                apply(self.twin)
+                self.assertEqual(self.posted(), ("pending", self.WAITING))
+
+    def test_the_tree_the_job_ran_is_judged_not_the_current_file_list(self):
+        """Master took in the commit that changed the tool after the run, so the
+        pull request no longer lists the file; the run still executed its copy."""
+        listing = page(f"repos/{REPO}/pulls/7/files", 1)
+        self.twin.files.append({"filename": "scripts/fleet/fleet-pr-closes-lint"})
+        proof = {**self.twin.proof(), listing: [{"filename": "scripts/fleet/fleet-claim"}]}
+        with mock.patch.object(self.twin, "proof", return_value=proof):
+            self.assertEqual(self.posted(), ("pending", self.WAITING))
+
+    def test_an_unreadable_proof_is_pending_and_says_so(self):
+        for path in self.twin.paths():
+            with self.subTest(path=path):
+                state, description = self.posted(fail_get=path)
+                self.assertEqual(state, "pending")
+                self.assertIn("cancelled lint run not settled: ", description)
+        self.twin.pull["head"]["repo"] = None
+        state, description = self.posted()
+        self.assertEqual(state, "pending")
+        self.assertIn("cancelled lint run not settled: ", description)
+
+    def test_nothing_else_is_excused_and_nothing_is_read(self):
+        failed = check(5, "linux-build", "failure", suite=5)
+        running = check(5, "linux-build", None, "in_progress", suite=5)
+        for name, apply, expected in (
+                ("a failure", lambda t: t.checks.append(failed), "failure"),
+                ("a running check", lambda t: t.checks.append(running), "pending"),
+                ("an always-run workflow with no run", lambda t: t.runs.pop(0), "pending"),
+                ("a pending baseline", lambda t: setattr(t, "baseline", "pending"), "pending")):
+            with self.subTest(case=name):
+                self.twin = TwinHead()
+                apply(self.twin)
+                with mock.patch.object(agg, "owed_always_run_workflows",
+                                       return_value=ALWAYS):
+                    self.assertEqual(self.posted()[0], expected)
+                self.assertEqual(self.proof_reads(), [])
+
+
+class LintReadsLive(unittest.TestCase):
+    """What excusing a cancelled lint run rests on: master's lint judges the
+    title and body GitHub holds when the job runs, never the event's."""
+
+    TOOL = REPO_ROOT / "scripts/fleet/fleet-pr-closes-lint"
+
+    def test_the_workflow_passes_the_number_and_no_text(self):
+        text = (REPO_ROOT / LINT_PATH).read_text(encoding="utf-8")
+        calls = [line.strip() for line in text.splitlines()
+                 if "fleet-pr-closes-lint" in line and not line.lstrip().startswith("#")]
+        self.assertEqual(calls, [
+            'run: python3 "$SCRIPTS/fleet/fleet-pr-closes-lint" --pr "$PR_NUMBER" --repo "$REPO"'])
+        self.assertIn("PR_NUMBER: ${{ github.event.pull_request.number }}", text)
+        self.assertEqual(set(re.findall(r"github\.event\.[\w.]+", text)),
+                         {"github.event.pull_request.number"})
+        self.assertIn("\n  closes-lint:\n", text)
+
+    def test_the_tool_judges_the_text_it_fetches(self):
+        loader = importlib.machinery.SourceFileLoader("closes_lint", str(self.TOOL))
+        tool = importlib.util.module_from_spec(importlib.util.spec_from_loader(
+            loader.name, loader))
+        loader.exec_module(tool)
+        live = {"title": "docs: topic", "body": ""}
+
+        def gh_json(args):
+            if args[1] == "graphql":
+                raise tool.InputError("no oracle")
+            if args[-1] == f"repos/{REPO}/pulls/7":
+                return dict(live)
+            return [[{"sha": SHA, "commit": {"message": "docs: topic"}}]]
+
+        def run():
+            with mock.patch.object(tool, "gh_json", gh_json), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return tool.main(["--pr", "7", "--repo", REPO])
+
+        self.assertEqual(run(), 0)
+        for field in live:
+            with self.subTest(edited=field):
+                before = live[field]
+                live[field] = "This change fixes #123 for good."
+                self.assertEqual(run(), 1)
+                live[field] = before
+
+    def test_whatever_the_lint_could_load_is_covered(self):
+        for name in ("json.py", "json", "json.cpython-314-x86_64-linux-gnu.so", "json/decoder.py",
+                     "fleet_new.py", "__pycache__/json.cpython-314.pyc", "tests",
+                     "gh-accounting-bin/gh", "fleet-pr-closes-lint"):
+            with self.subTest(name=name):
+                self.assertTrue(agg.can_change_lint(f"scripts/fleet/{name}"))
+        self.assertTrue(agg.can_change_lint(LINT_PATH))
+
+    def test_what_it_cannot_load_is_not(self):
+        for path in ("scripts/fleet/fleet-claim", "scripts/fleet/tests/test_json.py",
+                     "scripts/json.py", "scripts/fleet-json/json.py", "docs/json.py",
+                     ".github/workflows/other.yml"):
+            with self.subTest(path=path):
+                self.assertFalse(agg.can_change_lint(path))
+
+    def test_the_tool_imports_only_from_its_folder_and_from_python(self):
+        folder, found, queue = self.TOOL.parent, set(), [self.TOOL.name]
+        while queue:
+            name = queue.pop()
+            if name in found:
+                continue
+            found.add(name)
+            text = (folder / name).read_text(encoding="utf-8")
+            # The one path it adds is its own folder.
+            self.assertEqual(re.findall(r"sys\.path\b.*", text), [] if name != self.TOOL.name else [
+                "sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))"])
+            for node in ast.walk(ast.parse(text)):
+                modules = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                           else [node.module] if isinstance(node, ast.ImportFrom) else [])
+                for module in modules:
+                    if (folder / f"{module}.py").is_file():
+                        queue.append(f"{module}.py")
+                    else:
+                        self.assertIn(module.split(".")[0], sys.stdlib_module_names, name)
+        self.assertIn("fleet_github.py", found)
+        self.assertEqual((agg.LINT_WORKFLOW, agg.LINT_JOB), (LINT_PATH, "closes-lint"))
+        for name in found:
+            self.assertTrue(agg.can_change_lint(f"scripts/fleet/{name}"), name)
 
 
 class AlwaysRun(unittest.TestCase):

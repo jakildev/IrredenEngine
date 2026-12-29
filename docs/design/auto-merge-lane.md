@@ -116,8 +116,24 @@ shorter than GitHub's count, never reads as the lane's.
    workflows has no run on the head, it is owed only if it was already
    always-run on master at the head's earliest `pull_request` run. The lane
    reads that historical master commit and workflow through the API; missing
-   or unreadable history fails closed. A computed `success`
-   merges, and the log and `--dry-run` say the verdict was computed, from
+   or unreadable history fails closed. A cancelled newest run is waited for,
+   because it may be the only run of a later edit, with one exception:
+   `pr-closes-lint.yml`, whose green run can have the lower id of two started
+   by events a second apart (`settled_runs`). The lint reads the title and body
+   live, so a green lint job that started after the cancelled run was created
+   answers for it. That holds only when both runs belong to the pull request
+   being merged, aimed at `master` since the green run was created, and the
+   merge commit the green job checked out (its log names it) joins the head to
+   a commit of `master` and changes nothing the lint could load, new files on
+   its import path included (`can_change_lint`). The posted status covers every
+   pull request at the head, so no other open one may share it. Another can
+   open or reopen there once the status is green, so that success says in its
+   description that it rests on the lint of one pull request
+   (`ONE_PULL_NOTE`). The lane reads the description of a green `all-checks`
+   and computes the verdict for its own candidate unless the words are those of
+   an ordinary pass (`verdict_unsettled`). Without the proof the head stays
+   pending. The lane never re-runs a workflow: its App has read access to
+   Actions, and a re-run needs write. A computed `success` merges, and the log and `--dry-run` say the verdict was computed, from
    which master commit, and what the stale status said since when. Everything
    else refuses: a computed `failure` or `pending`, with the module's own
    description; an API error; a listing still full at its page limit; a
