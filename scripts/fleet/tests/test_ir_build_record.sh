@@ -80,6 +80,8 @@ foreach(name alpha beta)
         ${PROJECT_SOURCE_DIR}/assets/single.txt ${CMAKE_CURRENT_BINARY_DIR}/single.txt)
     add_dependencies(${name} hook)
 endforeach()
+# They stage into one directory, which two at a time would remove under each other.
+add_dependencies(betaAssets alphaAssets)
 CMAKE_EOF
 PROGRAM='#include <stdio.h>
 int main(void) { puts("built copy"); return 0; }'
