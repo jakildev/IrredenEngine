@@ -9,7 +9,7 @@
 // Each VoxelFrame is an independent dense snapshot of the editing target's
 // C_VoxelSetNew::voxels_ span. The active frame's snapshot is loaded into
 // the editing target when switching frames; the previous frame is saved
-// first. The editable target lives in g_editor.editableVoxelSet_ (T-211).
+// first. The editable target is EditorState::editableVoxelSet_.
 
 namespace IRVoxelEditor {
 
