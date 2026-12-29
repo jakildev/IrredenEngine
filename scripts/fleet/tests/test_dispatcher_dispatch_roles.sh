@@ -53,7 +53,9 @@ mkdir -p "$FLEET_STATE_DIR/projections" "$FLEET_STATE_DIR/dispatch" \
          "$FLEET_STATE_DIR/triggers" "$FLEET_STATE_DIR/usage" "$FLEET_RESERVATIONS_DIR"
 # The knobs under test are read from the conf; make sure the pane's own
 # environment cannot pre-empt them.
-unset FLEET_DISPATCH_ROLES FLEET_WORKER_HOST_PINNED_ONLY FLEET_SMOKE_WORKER FLEET_EPIC_STEWARD FLEET_TRIAGE
+unset FLEET_DISPATCH_ROLES FLEET_WORKER_HOST_PINNED_ONLY
+unset FLEET_SMOKE_WORKER FLEET_EPIC_STEWARD FLEET_DESIGN_ANSWERER FLEET_FEEDBACK_REVIEW
+unset FLEET_CATCHUP_ON_BOOT FLEET_TRIAGE
 unset FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
 # A dispatched pane exports its host's caps (FLEET_CONCURRENCY_WORKER=5 and
 # friends), which outrank the conf; T4c asserts the default cap.
