@@ -94,13 +94,13 @@ The check compares file times. It does not see a deleted input, or one whose
 modification time is older than the build because it was restored or came with
 the file. A build does see the latter. Neither sees a new header in the source tree
 whose suffix is not one of ``_CODE_SUFFIXES``, a new file among the compiler's own
-headers or a system's own frameworks, or a library found by name in a directory that
-only the linker knows of. Nor do they see a directory outside the build directory that
-only the compiler, its configuration or a script that starts it knows of, a search
-variable such as ``CPATH`` that is not what it was in the last build, or a file that a
-custom command reads but its rule does not list. A header that is rewritten while a
-file that includes it compiles goes unseen too: only a missing dependency between the
-two lets that happen.
+headers or a system's own frameworks, a library found by name in a directory that only
+the linker knows of, or one that an object rather than the link line asks for. Nor do
+they see a directory outside the build directory that only the compiler, its
+configuration or a script that starts it knows of, a search variable such as ``CPATH``
+that is not what it was in the last build, or a file that a custom command reads but its
+rule does not list. A header that is rewritten while a file that includes it compiles
+goes unseen too: only a missing dependency between the two lets that happen.
 
 Usage:
     ir_build_record.py begin   --build-dir DIR
@@ -114,6 +114,7 @@ recorded. ``check`` exits 1 when a target is not a current build.
 from __future__ import annotations
 
 import argparse
+import codecs
 import functools
 import hashlib
 import json
@@ -188,6 +189,13 @@ _SHELL_WORD_RE = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])+""")
 # A quoted part of a word, or a character that a backslash keeps from the shell. On
 # Windows a backslash before any other character separates directories.
 _SHELL_QUOTE_RE = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\([\\"' ()<>#;&|$`*])""")
+# A word of a file of options, which has rules of its own: an open quote runs to the
+# end, and a backslash keeps any character, or with the end of a line stands for nothing.
+_LISTED_WORD_RE = re.compile(
+    r"""(?:\\.|"(?:\\.|[^"\\])*(?:"|\\?\Z)|'(?:\\.|[^'\\])*(?:'|\\?\Z)|[^\s\0"'\\])+""", re.DOTALL)
+_LISTED_QUOTE_RE = re.compile(
+    r"""\\(\r?\n|.)|"((?:\\.|[^"\\])*)"?|'((?:\\.|[^'\\])*)'?""", re.DOTALL)
+_LISTED_ESCAPE_RE = re.compile(r"\\(\r?\n|.)", re.DOTALL)
 # What makes of a command more than one program with its arguments.
 _SHELL_RE = re.compile(r"[|;&<>]")
 # This the shell replaces in double quotes too.
@@ -229,8 +237,8 @@ _LINK_OUTPUT_RE = re.compile(
 # A library, or with a colon a file, that a link looks for in each of its directories.
 _LIBRARY_RE = re.compile(r"--?(?:[a-z]+-)?l(?:ibrary)?(?P<name>.*)", re.DOTALL)
 _FRAMEWORK_RE = re.compile(r"-(?:[a-z]+_)*framework")
-_LIBRARY_FORMS = ("lib{}.a", "lib{}.so", "lib{}.dylib", "lib{}.tbd", "lib{}.dll.a", "lib{}.lib",
-                  "{}.lib", "{}.dll", "lib{}.dll")
+_LIBRARY_FORMS = ("{}", "lib{}.a", "lib{}.so", "lib{}.dylib", "lib{}.tbd", "lib{}.dll.a",
+                  "lib{}.lib", "{}.lib", "{}.dll", "lib{}.dll")
 _FRAMEWORK_FORMS = ("{0}.framework/{0}", "{0}.framework/{0}.tbd")
 _LIBRARY_VARIABLES = ("LIBRARY_PATH", "LPATH")
 # Lists of directories that a compiler searches as well.
@@ -281,9 +289,11 @@ _ANY_NAME = "*"
 _CMAKE_DEPENDS_RE = re.compile(r"set\(CMAKE_MAKEFILE_DEPENDS\n(.*?)\n  \)", re.DOTALL)
 # How a library of objects begins.
 _ARCHIVE_MAGIC = b"!<arch>"
-# How a file begins that names no other for a linker to read. The names in a stub of
-# a library are for the loader.
-_NO_LIST_MAGIC = (_ARCHIVE_MAGIC, b"--- !tapi")
+# How a file begins that names no other for a linker to read: a program, a library, or
+# an object for Windows or of LLVM. The names in a stub of a library are for the loader.
+_NO_LIST_MAGIC = (*_PROGRAM_MAGIC, _ARCHIVE_MAGIC, b"--- !tapi", b"BC\xc0\xde", b"\xde\xc0\x17\x0b",
+                  b"d\x86", b"d\xaa", b"L\x01", b"\0\0\xff\xff")
+_MAGIC_LENGTH = max(map(len, _NO_LIST_MAGIC))
 # What make keeps of the depfiles.
 _KEPT_DEPFILES = ("compiler_depend.internal", "compiler_depend.make")
 # Rewritten by every compile and too many to read again; no digest means changed.
@@ -1297,11 +1307,12 @@ def _keeps_options(path: str, is_compiler: bool) -> bool:
     """
     try:
         with open(path, "rb") as stream:
-            text = stream.read(_MAX_DIGESTED)
+            text = stream.read(_MAGIC_LENGTH)
+            if text.startswith(_PROGRAM_MAGIC):
+                return is_compiler or Path(path).stem.lower() in _LAUNCHERS
+            text += stream.read()
     except OSError:
         return False
-    if text.startswith(_PROGRAM_MAGIC):
-        return is_compiler or Path(path).stem.lower() in _LAUNCHERS
     return not _GIVES_OPTIONS_RE.search(text)
 
 
@@ -1309,12 +1320,34 @@ def _link_text(path: str) -> str:
     """What ``path`` says, if a linker may read it as text that names more files."""
     try:
         with open(path, "rb") as stream:
-            text = stream.read(_MAX_DIGESTED + 1)
+            text = stream.read(_MAGIC_LENGTH)
+            if text.startswith(_NO_LIST_MAGIC):
+                return ""
+            text += stream.read()
     except OSError:
         return ""
-    if len(text) > _MAX_DIGESTED or b"\0" in text or text.startswith(_NO_LIST_MAGIC):
-        return ""
-    return os.fsdecode(text)
+    return _decoded(text)
+
+
+def _decoded(text: bytes) -> str:
+    """``text`` as a compiler takes it from a file of options."""
+    if text.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return text.decode("utf-16", errors="replace")
+    return os.fsdecode(text.removeprefix(codecs.BOM_UTF8))
+
+
+def _listed_words(text: str) -> list[str]:
+    """The words in a file of options, as the program gets them."""
+    def kept(found: re.Match[str]) -> str:
+        return "" if found[1].endswith("\n") else found[1]
+
+    def plain(found: re.Match[str]) -> str:
+        if found[1] is not None:
+            return kept(found)
+        return _LISTED_ESCAPE_RE.sub(kept, found[2] if found[2] is not None else found[3])
+
+    return [word if word.isalnum() else _LISTED_QUOTE_RE.sub(plain, word)
+            for word in _LISTED_WORD_RE.findall(text)]
 
 
 class _Link:
@@ -1354,13 +1387,16 @@ class _Link:
         """Take in the names in one file, whose own directory they can be relative to."""
         self._texts.add(path)
         text = self.commands.link_text(path)
-        if self._texts != {path}:
+        if self._texts == {path}:
+            words = [_unquoted(word) for word in _SHELL_WORD_RE.findall(text)]
+        else:
             self.places.add(os.path.dirname(path))
+            words = _listed_words(text)
             # A list of files has one a line, spaces and all.
             for line in text.splitlines():
                 self._take_name(line.strip())
         parts = []
-        for word in map(_unquoted, _SHELL_WORD_RE.findall(text)):
+        for word in words:
             self._take_name(word)
             parts += [part for part in (word, *_LINK_PART_RE.split(word))
                       if part and not _TO_LINKER_RE.fullmatch(part)]
@@ -1498,14 +1534,14 @@ class _Reading:
                 continue
             path = os.path.join(self.binary, word[1:])
             try:
-                text = Path(path).read_text(encoding="utf-8", errors="replace")
+                text = _decoded(Path(path).read_bytes())
             except OSError:
                 text = None
             if text is None or path in above:
                 self.anywhere = True
                 continue
             self.named.add(path)
-            yield from self._expanded([(_unquoted(each), True) for each in self._split(text)],
+            yield from self._expanded([(each, True) for each in _listed_words(text)],
                                       (*above, path))
 
     def _take_place(self, option: re.Match[str], value: str) -> None:

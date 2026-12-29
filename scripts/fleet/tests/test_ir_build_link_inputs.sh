@@ -72,6 +72,10 @@ AT="target_link_options(@ PRIVATE"
 link_with plain "$OUTSIDE/plain/in.o" "$(options "$OUTSIDE/plain/in.o")"
 link_with response "$OUTSIDE/response/in.o" "$AT \"\${at}$HERE/response.options\")"
 link_with nested "$OUTSIDE/nested/with space.o" "$AT \"\${at}$HERE/outer.options\")"
+printf '%1200000s"%s"\n' "" "$OUTSIDE/large/in.o" > "$SOURCE/large.options"
+link_with large "$OUTSIDE/large/in.o" "$AT \"\${at}$HERE/large.options\")"
+echo "$OUTSIDE/\\esc\\aped/in\\.o" > "$SOURCE/escaped.options"
+link_with escaped "$OUTSIDE/escaped/in.o" "$AT \"\${at}$HERE/escaped.options\")"
 link_with archive "$OUTSIDE/archive/libin.a" "$AT \"\${at}$HERE/archive.options\")"
 link_with searched "$OUTSIDE/searched/libsearched.a" "$AT \"\${at}$HERE/searched.options\")"
 link_with passed "$OUTSIDE/passed/in.o" "$(options "-Wl,$OUTSIDE/passed/in.o")"
@@ -88,6 +92,9 @@ target_link_libraries(@ member)"
 if [[ "$(uname -s)" == Darwin ]]; then
     echo "$OUTSIDE/file list/in.o" > "$SOURCE/files.text"
     link_with file_list "$OUTSIDE/file list/in.o" "$(options "-Wl,-filelist,$HERE/files.text")"
+    # GCC does not read this encoding.
+    printf '%s' "\"$OUTSIDE/wide/in.o\"" | iconv -f UTF-8 -t UTF-16 > "$SOURCE/wide.options"
+    link_with wide "$OUTSIDE/wide/in.o" "$AT \"\${at}$HERE/wide.options\")"
     link_with framework "$OUTSIDE/Some.framework/Some" "$(options "SHELL:-F$OUTSIDE -framework Some")"
 elif [[ "$(uname -s)" == Linux ]]; then
     echo "INPUT($OUTSIDE/script/in.o)" > "$SOURCE/script.text"
@@ -99,6 +106,10 @@ link_with built_library "$BINARY/libs/libbuilt.a" "$(options "-L$BINARY/libs;-lb
 
 {
     echo 'set(at "@")'
+    # A GNU linker takes from an archive only what something before it has asked for.
+    echo 'if(NOT APPLE)'
+    echo '  add_link_options(-Wl,-u,word)'
+    echo 'endif()'
     echo 'file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/built.options DESTINATION ${CMAKE_CURRENT_BINARY_DIR})'
     echo 'add_executable(late main.c)'
     echo 'add_library(beside OBJECT other.c)'
@@ -124,6 +135,7 @@ export LIBRARY_PATH="$OUTSIDE/environment"
 cmake -S "$FIXTURE" -B "$BUILD" -G "$GENERATOR" >"$FIXTURE/configure.log" 2>&1 ||
     { cat "$FIXTURE/configure.log"; exit 1; }
 build zero "first build" --target late
+[[ -f "$BINARY/late" || -f "$BINARY/late.exe" ]] || { cat "$BUILD_LOG"; exit 1; }
 assert_eq "$(verdict)" "current" "the first build is recorded"
 before="$(links)"
 build zero "a build with nothing to do" --target late
