@@ -27,7 +27,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_policy as policy
-import fleet_dispatch_scratch as scratch
 
 
 class Transport(unittest.TestCase):
@@ -241,10 +240,10 @@ class Transport(unittest.TestCase):
             self.assertEqual(data["worktree"], str(worktree))
 
     def _resume(self, sidecar_text, probe=None, spawn=None, look=Path.read_text, modified=None,
-                write=scratch.atomic_json):
+                write=None):
         """What codex.run answers for a resume, the sidecar's text when Codex
         started (None when it did not) and what <look> finds in it afterwards.
-        <write> is what writes the sidecar."""
+        <write> replaces what writes the sidecar."""
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             worktree = root / ".claude/worktrees/pool-1"
@@ -270,7 +269,8 @@ class Transport(unittest.TestCase):
                     patch.object(codex, "probe_display"), \
                     patch.object(codex.shutil, "which", return_value="codex"), \
                     patch.object(codex.subprocess, "Popen", side_effect=launch), \
-                    patch.object(scratch, "atomic_json", write), \
+                    patch("fleet_dispatch_scratch.atomic_json", write) if write \
+                    else contextlib.nullcontext(), \
                     patch.object(codex.sys, "stderr", io.StringIO()), \
                     patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(root / "state"),
                                                   "FLEET_CODEX_SIDECAR": str(sidecar),
@@ -299,11 +299,10 @@ class Transport(unittest.TestCase):
             writes = []
 
             def write(path, data):
-                atomic_json(path, data)
+                codex.atomic_json(path, data)
                 writes.append(path)
                 if len(writes) == 1:
                     raise OSError(errno.EIO, "after the write")
-            atomic_json = scratch.atomic_json
             return write
 
         # A sidecar without a time is as old as its file, which the attempt rewrites.
