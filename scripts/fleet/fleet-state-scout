@@ -58,6 +58,7 @@ import fleet_master_ci
 import fleet_merge_class
 import fleet_not_started
 import fleet_poll_topology
+import fleet_review_checks
 import fleet_review_replay
 import fleet_review_transaction
 import fleet_runtime
@@ -804,7 +805,8 @@ def derive_closes_refs(body, repo):
 # 15 -> 16: fleet_review_at is "" for a journaled review, and
 # pending_fleet_review added (key omitted when none). A schema-15 record would
 # offer a published transaction to the legacy verdict replay.
-PR_RECORD_SCHEMA = 16
+# 17 carries the first observation and short-check admission across 304s.
+PR_RECORD_SCHEMA = 17
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -1334,7 +1336,10 @@ def _prune_head_checks(keep):
 def fetch_prs(repo, prev=None):
     keep = set()
     try:
-        return _fetch_prs_gated(repo, prev, keep)
+        prs = _fetch_prs_gated(repo, prev, keep)
+        if repo == fleet_checks_red.ENGINE_SLUG and prs:
+            fleet_review_checks.observe(prs, prev or [], fleet_checks_red.clock())
+        return prs
     finally:
         _prune_head_checks(keep)
 
@@ -4220,14 +4225,68 @@ def sonnet_review_admissible(pr, labels, head_labels):
     # than any second pass over a head already reviewed.
     if fleet_review_replay.replay_pending(pr):
         return True
-    return review_refusal(labels, SONNET_LANE) is None
+    return not pr.get("short_wait") and review_refusal(labels, SONNET_LANE) is None
 
 
 def opus_review_admissible(pr, labels, head_labels):
-    return (_reviewable(pr, labels, head_labels)
+    return (not pr.get("short_wait") and _reviewable(pr, labels, head_labels)
             and review_refusal(labels, OPUS_LANE) is None
             and not fleet_review_replay.transaction_pending(pr)
             and not fleet_review_replay.replay_pending(pr))
+
+
+def _review_jobs(head, keep):
+    # A short job can finish without moving the aggregate or the PR list.
+    repo = fleet_checks_red.ENGINE_SLUG
+    path = f"commits/{head}/check-runs"
+    cache = ETAG_DIR / "review-checks"
+    jobs = []
+    for page in range(1, HEAD_CHECKS_MAX_PAGES + 1):
+        params = {"per_page": str(HEAD_CHECKS_PER_PAGE), "page": str(page)}
+        keep.add(cache_entry_path(repo, path, params=params, cache_dir=cache))
+        _, body = conditional_get(repo, path, params=params, cache_dir=cache)
+        try:
+            rows = json.loads(body)["check_runs"]
+            if not isinstance(rows, list) or not all(isinstance(j, dict) for j in rows):
+                return None
+        except (ValueError, TypeError, KeyError):
+            return None
+        jobs.extend(rows)
+        if len(rows) < HEAD_CHECKS_PER_PAGE:
+            return jobs
+    return None
+
+
+def enrich_review_checks(state):
+    prs = state["repos"].get("engine", {}).get("prs", [])
+    heads = _head_labels_map(prs)
+    keep = set()
+    for pr in prs:
+        pr.pop("short_wait", None)
+        if fleet_review_replay.owes_replay(pr):
+            continue
+        labels = set(pr.get("labels", []))
+        if sonnet_review_admissible(pr, labels, heads):
+            lane = SONNET_LANE
+        elif opus_review_admissible(pr, labels, heads):
+            lane = OPUS_LANE
+        else:
+            continue
+        pr["short_wait"] = True
+        if (not pr.get("headRefOid") or "review_since" not in pr
+                or "engine.prs" in state.get("degraded", [])):
+            continue
+        jobs = _review_jobs(pr["headRefOid"], keep)
+        if fleet_review_checks.evaluate(pr, lane, jobs, STATE_DIR, fleet_checks_red.clock()):
+            pr.pop("short_wait")
+    _prune_head_checks(keep)
+
+
+def _review_signal(pr):
+    if "review_since" not in pr or fleet_review_replay.owes_replay(pr):
+        return {}
+    return {"headRefOid": pr["headRefOid"], "baseRefName": pr["baseRefName"],
+            "short_cleared": pr.get("short_cleared", [])}
 
 
 def project_sonnet_reviewer(state):
@@ -4238,7 +4297,8 @@ def project_sonnet_reviewer(state):
         for pr in prs:
             if not sonnet_review_admissible(pr, set(pr["labels"]), head_labels):
                 continue
-            item = {"repo": repo, "pr": pr["number"], "head": pr["headRefName"]}
+            item = {"repo": repo, "pr": pr["number"], "head": pr["headRefName"],
+                    **_review_signal(pr)}
             if fleet_review_replay.owes_replay(pr):
                 item["verdict_replay"] = True
             items.append(item)
@@ -4254,7 +4314,7 @@ def project_opus_reviewer(state):
             labels = set(pr["labels"])
             if not opus_review_admissible(pr, labels, head_labels):
                 continue
-            items.append({"repo": repo, "pr": pr["number"],
+            items.append({"repo": repo, "pr": pr["number"], **_review_signal(pr),
                           "labels": sorted(labels & OPUS_REVIEWER_FLAG_LABELS)})
         # Plan-review issues: a posted `## Plan` awaiting a verdict.
         # Nothing else wakes the reviewer on issue (vs PR) state, so project them
@@ -7141,6 +7201,7 @@ def tick_once():
         # neither pass reads pr["body"], so this ordering is safe relative
         # to the body-pop below.
         enrich_pending_reviews(state)
+        enrich_review_checks(state)
         enrich_inflight_pr_tasks(state)
         enrich_stackable_blocker_prs(state)
         # After enrich_inflight_pr_tasks: its log line skips rows already tagged

@@ -3910,6 +3910,7 @@ claim_target() {
             if [[ -n "$lane" && "$FLEET_TARGET_KIND" == @(review|planreview) ]]; then
                 admit="$FLEET_TARGET_KIND:$lane"
             fi
+            FLEET_REVIEW_SLICE="$STATE_DIR/projections/$lane.json" \
             FLEET_DISPATCH_ID="$FLEET_PRECLAIM_DISPATCH_ID" FLEET_CLAIM_ADMIT="$admit" \
             fleet-claim ${FLEET_NS[@]+"${FLEET_NS[@]}"} "${FLEET_TARGET_CLAIM[$FLEET_TARGET_KIND]}" \
                 "$FLEET_TARGET_NUM" "$agent" >/dev/null 2>"$claim_error_file" || rc=$?

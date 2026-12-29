@@ -469,5 +469,109 @@ class StrandedReviewIsReplayed(unittest.TestCase):
         self.assertGreaterEqual(_scout.PR_RECORD_SCHEMA, 8)
 
 
+class ShortChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for patch in (mock.patch.object(_scout, "ETAG_DIR", Path(tmp.name)),
+                      mock.patch.dict(os.environ, {"FLEET_STATE_DIR": tmp.name}),
+                      mock.patch.object(_scout, "conditional_get", self.poll)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        names = ("comment-refs dependency-pins duplicate-functions home-paths instruction-refs "
+                 "instruction-size no-plan-files closes-lint whitespace")
+        self.green = [dict(name=name, id=i, status="completed", conclusion="success")
+                      for i, name in enumerate(names.split(), 1)]
+        self.jobs = []
+        self.now = 1000
+
+    def poll(self, repo, path, **kwargs):
+        self.assertEqual(repo, "jakildev/IrredenEngine")
+        self.assertTrue(path.endswith("/check-runs"))
+        jobs = self.green if "neighbour" in path else self.jobs
+        return False, None if jobs is None else json.dumps({"check_runs": jobs})
+
+    def tick(self, labels=(), previous=(), head="first", base="master", **fields):
+        prs = [dict(_pr(17, labels, base), headRefOid=head, **fields),
+               dict(_pr(18, labels), headRefOid="neighbour")]
+        state = _state(*prs)
+        if hasattr(_scout, "enrich_review_checks"):
+            _scout.fleet_review_checks.observe(prs, previous, self.now)
+            with mock.patch.object(_scout.fleet_checks_red, "clock", return_value=self.now):
+                _scout.enrich_review_checks(state)
+        return state
+
+    def assert_election(self, state, lane, numbers):
+        projection = _scout.PROJECTORS[lane](state)
+        self.assertCountEqual([p["pr"] for p in projection], numbers)
+        self.assertEqual(fleet_task_class.pick_role(_scout.SLICERS[lane](state), lane),
+                         [f"review:engine:{n}" for n in numbers])
+
+    def test_pending_and_failed_lint_skip_to_neighbour_in_both_lanes(self):
+        for labels, lane in (([], "sonnet-reviewer"), (["fleet:changes-made"], "sonnet-reviewer"),
+                             (["fleet:needs-opus-recheck"], "opus-reviewer")):
+            for result in ("failure", None):
+                with self.subTest(lane=lane, result=result), mock.patch.object(
+                        _scout.fleet_checks_red, "master_watch_fresh", return_value=False):
+                    self.jobs = self.green + [dict(name="whitespace", id=20, conclusion=result,
+                                                   status="completed" if result else "queued")]
+                    self.assert_election(self.tick(labels), lane, [18])
+                    self.jobs += [dict(self.green[-1], id=21), dict(name="fleet-tests", id=31)]
+                    self.assert_election(self.tick(labels), lane, [17, 18])
+
+    def test_304_restart_timeout_and_push(self):
+        for jobs in (None, [], self.green[:-1], self.green + [
+                dict(name="python-lint", id=11, status="completed", conclusion="cancelled")]):
+            with self.subTest(jobs=jobs):
+                self.jobs = jobs
+                self.now = 1000
+                prior = json.loads(json.dumps(self.tick()["repos"]["engine"]["prs"]))
+                self.now = 1299
+                self.assert_election(self.tick(previous=prior), "sonnet-reviewer", [18])
+                opus = ["fleet:needs-opus-recheck"]
+                self.assert_election(self.tick(opus, prior), "opus-reviewer", [18])
+                self.now = 1300
+                self.assert_election(self.tick(previous=prior), "sonnet-reviewer", [17, 18])
+                self.assert_election(self.tick(opus, prior), "opus-reviewer", [17, 18])
+                self.assert_election(self.tick(previous=prior, head="push"),
+                                     "sonnet-reviewer", [18])
+
+    def test_unchanged_list_and_rest_fallback_wake_early(self):
+        repo = "jakildev/IrredenEngine"
+        pr = _gh_pr(17, [], [])
+        def detector(slug, path, **kwargs):
+            if path == "pulls":
+                return False, json.dumps([{"number": 17}])
+            if path.endswith("/status"):
+                return False, '{"statuses":[]}'
+            return self.poll(slug, path, **kwargs)
+
+        with mock.patch.object(_scout, "conditional_get", detector), \
+                mock.patch.object(_scout, "_rollup_denied", return_value=True), \
+                mock.patch.object(_scout, "HEAD_CHECKS_ETAG_DIR", _scout.ETAG_DIR / "head"), \
+                mock.patch.object(_scout, "run_capture", return_value=json.dumps([pr])) as gh:
+            prs = _scout.fetch_prs(repo)
+            if hasattr(_scout, "enrich_review_checks"):
+                _scout.enrich_review_checks(_state(*prs))
+            self.assertEqual(_sonnet_numbers(*prs), [])
+            self.jobs = self.green
+            prs = _scout.fetch_prs(repo, json.loads(json.dumps(prs)))
+            _scout.enrich_review_checks(_state(*prs))
+            self.assertEqual(_sonnet_numbers(*prs), [17])
+            self.assertEqual(gh.call_count, 1)
+
+    def test_stack_waits_retarget_discards_and_replay_bypasses(self):
+        self.jobs = []
+        state = self.tick(base="parent")
+        self.assert_election(state, "sonnet-reviewer", [18])
+        self.jobs = self.green + [dict(self.green[-1], id=30, conclusion="failure")]
+        self.assert_election(self.tick(base="parent"), "sonnet-reviewer", [17, 18])
+        self.assert_election(self.tick(previous=state["repos"]["engine"]["prs"]),
+                             "sonnet-reviewer", [18])
+        self.jobs = None
+        state = self.tick(fleet_review_at="2026-01-01", verdict_event_at="")
+        self.assertTrue(slice_sonnet_reviewer(state)["candidate_prs"][0]["verdict_replay"])
+
+
 if __name__ == "__main__":
     unittest.main()
