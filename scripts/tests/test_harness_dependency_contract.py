@@ -80,6 +80,7 @@ _POPULATION_FILES = (
     "scripts/fleet/fleet_gh_fallback.py",
     "scripts/fleet/fleet_github.py",
     "scripts/fleet/fleet_github_identity.py",
+    "scripts/fleet/fleet_label_guard.py",
     "scripts/fleet/fleet_runtime.py",
     "scripts/fleet/fleet_trust.py",
     "scripts/fleet/lint_rules_commands.py",

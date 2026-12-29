@@ -394,6 +394,14 @@ Parallel-agent fleet (tmux + Claude)
                                  the same --dry-run partition, the one form
                                  of the lane a role may run; refuses every
                                  other argument
+  fleet-merge-hold set <PR> --reason <why> (--after-merge <PR> |
+        --after-close <issue> | --reading <what> | --owner-step <what>)
+                                 keep an approved PR from merging until one
+                                 named thing has happened; review and fixes go
+                                 on, and reconcile R17 lifts it. Also: reading
+                                 <PR> --evidence <comment> --head <sha>
+                                 [--hold <id>], release <PR> [--hold <id>],
+                                 show <PR>
   fleet-gate-status [--json]     show benchmark quiet window, usage gate
                                  (Anthropic + GitHub API pools), and cooldowns
   fleet-net-doctor [--kill-hung] TCP socket / ephemeral-port pressure report

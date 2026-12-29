@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -695,6 +696,25 @@ class Transport(unittest.TestCase):
         self.assertIn("Wait for the human",
                       codex.prompt("opus-architect", "live", "", "gpt-6.3-astra", "medium"))
 
+    def test_posix_path_spells_a_drive_without_a_colon(self):
+        self.assertEqual(codex.posix_path("C:/repo/engine/tools/bin"), "/c/repo/engine/tools/bin")
+        self.assertEqual(codex.posix_path("/repo/scripts/fleet"), "/repo/scripts/fleet")
+
+    def hook_path(self, command):
+        assignments = [word for word in shlex.split(command) if word.startswith("PATH=")]
+        self.assertEqual(len(assignments), 1)
+        return assignments[0].removeprefix("PATH=").split(":")
+
+    def test_windows_hook_path_keeps_a_python_directory_with_spaces(self):
+        windows = SimpleNamespace(name="nt", environ={})
+        with patch.object(codex, "os", windows), \
+                patch.object(codex.sys, "executable", "C:/Program Files/Python/python3.exe"):
+            command = codex.quiet_hook_command()
+        self.assertEqual(self.hook_path(command), [
+            codex.posix_path(codex.ROOT / "engine/tools/bin"),
+            codex.posix_path(codex.ROOT / "scripts/fleet"),
+            "/c/Program Files/Python", "/usr/bin", "/bin"])
+
     def test_launch_and_resume_flags(self):
         env = {"IR_QUIET_OWNER": "pool 1", "IR_LOCK_ROOT": "/locks with spaces"}
         with patch.dict(codex.os.environ, env, clear=True):
@@ -723,8 +743,12 @@ class Transport(unittest.TestCase):
             self.assertLessEqual(bound, hook["timeout"] - 60)
             self.assertIn("IR_QUIET_OWNER='pool 1'", hook["command"])
             self.assertIn("IR_LOCK_ROOT='/locks with spaces'", hook["command"])
-            expected_path = f"{codex.ROOT / 'engine/tools/bin'}:{codex.ROOT / 'scripts/fleet'}"
-            self.assertIn(f"PATH={expected_path}:/usr/bin:/bin", hook["command"])
+            hook_path = self.hook_path(hook["command"])
+            self.assertEqual(hook_path[:2], [
+                codex.posix_path(codex.ROOT / "engine/tools/bin"),
+                codex.posix_path(codex.ROOT / "scripts/fleet")])
+            self.assertEqual(hook_path[-2:], ["/usr/bin", "/bin"])
+            self.assertTrue(all(entry.startswith("/") for entry in hook_path), hook_path)
             self.assertIn(str(codex.ROOT / "scripts/fleet/fleet-quiet-wait"),
                           hook["command"])
 
