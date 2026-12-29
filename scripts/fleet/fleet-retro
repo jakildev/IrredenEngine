@@ -6,10 +6,12 @@ Usage:
               [--input FILE]
 
 Counts blocking review rounds from the label events of the pull requests
-merged in the period, the hours master was red from its incident issues, and
-the size of the instruction files and fleet tooling in this checkout. Writes
+merged in the period, the hours master was red from its incident issues, and,
+for the engine, the size of the instruction files and fleet tooling in this
+checkout. It asks GitHub for numbers, times, sizes, changed paths and label
+names, and for no title, body or comment. Writes
 one record, `<out>/<repo>-<days>d-<until date>.json` (default out:
-~/.fleet/reports/retro), and prints each number beside the baseline: the
+~/.fleet/feedback/retro), and prints each number beside the baseline: the
 newest record of the same repository and period length whose period ended at
 least half a period before this one ends. `WORSE` marks a number that rose by
 more than a quarter.
@@ -38,6 +40,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -86,7 +89,7 @@ query($owner:String!, $name:String!, $cursor:String) {
                  orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title createdAt mergedAt updatedAt additions deletions
+        number createdAt mergedAt updatedAt additions deletions
         files(first:100) { nodes { path additions deletions } }
         timelineItems(first:100, itemTypes:[LABELED_EVENT]) {
           pageInfo { hasNextPage endCursor }
@@ -164,9 +167,9 @@ def graphql(query, **variables):
         proc = fleet_github.run(args, capture_output=True, text=True,
                                 timeout=READ_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as error:
-        raise ReadError(f"gh api graphql gave no answer in {READ_TIMEOUT_SECONDS} s") from error
+        raise ReadError(f"GitHub gave no answer in {READ_TIMEOUT_SECONDS} s") from error
     if proc.returncode:
-        raise ReadError(proc.stderr.strip() or "gh api graphql failed")
+        raise ReadError(proc.stderr.strip() or "the GitHub read failed")
     try:
         return json.loads(proc.stdout)["data"]["repository"]
     except (ValueError, KeyError, TypeError) as error:
@@ -249,7 +252,7 @@ def read_pr(pr):
     if approvals:
         approval_to_merge = (parse_time(pr["mergedAt"]) - approvals[-1]).total_seconds() / 3600
     return {
-        "number": pr["number"], "title": pr["title"], "rounds": rounds,
+        "number": pr["number"], "rounds": rounds,
         "changed": pr["additions"] + pr["deletions"],
         "recheck_blocks": recheck_blocks,
         "approved_then_red": APPROVED in names
@@ -312,8 +315,7 @@ def summarize(data, since, until):
         "master_red_issues": len(opened),
         "master_red_hours": round(red_hours(data["red_issues"], since, until), 1),
         "top_threads": [
-            {"number": r["number"], "rounds": r["rounds"], "changed": r["changed"],
-             "title": r["title"]}
+            {"number": r["number"], "rounds": r["rounds"], "changed": r["changed"]}
             for r in sorted(rows, key=lambda r: (-r["rounds"], r["number"]))[:5] if r["rounds"]],
     }
 
@@ -341,6 +343,14 @@ def footprint(listing):
     return {"instruction_kib": instruction // 1024, "fleet_tooling_kib": tooling // 1024}
 
 
+def default_out():
+    """Where records go when `--out` is not given: under the feedback directory,
+    which the weekly review may write whichever runtime runs it
+    (`fleet_codex.writable_roots`)."""
+    feedback = os.environ.get("FLEET_FEEDBACK_DIR") or str(Path.home() / ".fleet" / "feedback")
+    return str(Path(feedback) / "retro")
+
+
 def previous_record(out_dir, repo, days, until):
     """The baseline for a period that ends at `until`: the newest record of the
     same repository and period length that ended at least half a period
@@ -362,9 +372,12 @@ def previous_record(out_dir, repo, days, until):
 
 
 def compare(record, previous):
-    """One row per watched number: (key, label, previous, current, worse)."""
+    """One row per watched number the record has: (key, label, previous,
+    current, worse)."""
     rows = []
     for key, label in WATCHED.items():
+        if key not in record["numbers"]:
+            continue
         now = record["numbers"][key]
         before = previous["numbers"].get(key) if previous else None
         if isinstance(before, bool) or not isinstance(before, (int, float)):
@@ -380,7 +393,7 @@ def main(argv=None):
     parser.add_argument("--repo", choices=sorted(REPOS), default="engine")
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--until")
-    parser.add_argument("--out", default=str(Path.home() / ".fleet" / "reports" / "retro"))
+    parser.add_argument("--out", default=default_out())
     parser.add_argument("--input")
     args = parser.parse_args(argv)
     if args.days < 1:
@@ -397,7 +410,8 @@ def main(argv=None):
         else:
             data = fetch(REPOS[args.repo], iso(since))
         numbers = summarize(data, since, until)
-        numbers.update(footprint(tree_listing()))
+        if args.repo == "engine":
+            numbers.update(footprint(tree_listing()))
     except (ReadError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"fleet-retro: no record written: {error}", file=sys.stderr)
         return 1

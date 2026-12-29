@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,7 +47,7 @@ def at(day, hour=0, minute=0):
 
 def pr(number, merged, labels=(), files=(("engine/a.cpp", 50),), created=None):
     changed = sum(lines for _, lines in files)
-    return {"number": number, "title": f"synthetic {number}", "createdAt": created or merged,
+    return {"number": number, "createdAt": created or merged,
             "mergedAt": merged, "updatedAt": merged, "additions": changed, "deletions": 0,
             "files": [list(f) for f in files], "labels": [list(event) for event in labels]}
 
@@ -217,7 +218,7 @@ class FootprintAndCompare(unittest.TestCase):
 class Fetch(unittest.TestCase):
     def test_pages_stop_at_the_period_and_timelines_are_followed(self):
         def node(number, updated, more=False):
-            return {"number": number, "title": "t", "createdAt": updated, "mergedAt": updated,
+            return {"number": number, "createdAt": updated, "mergedAt": updated,
                     "updatedAt": updated, "additions": 1, "deletions": 2,
                     "files": {"nodes": [{"path": "a", "additions": 1, "deletions": 2}]},
                     "timelineItems": {
@@ -356,6 +357,53 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("WORSE", text)
         self.assertNotIn("(was", text)
+
+    def test_the_default_directory_is_one_the_weekly_review_may_write_under_codex(self):
+        import fleet_codex
+        home = self.root.resolve()
+        for extra in ({}, {"FLEET_FEEDBACK_DIR": str(home / "elsewhere")}):
+            with self.subTest(extra=extra), mock.patch.dict(os.environ, extra), \
+                    mock.patch.object(fleet_codex, "_git_dirs",
+                                      return_value=(str(home / "git"), str(home / "common"))):
+                roots = [Path(root) for root in
+                         fleet_codex.writable_roots(home / "worktree", home / "state")]
+                out = Path(retro.default_out()).resolve()
+                self.assertTrue(any(out.is_relative_to(root) for root in roots), (out, roots))
+
+    def test_a_run_with_no_out_writes_under_the_feedback_directory(self):
+        source = self.root / "input.json"
+        source.write_text(json.dumps({"prs": [pr(1, at(2), rounds(1))], "red_issues": []}))
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = retro.main(["--input", str(source), "--until", at(8)])
+        self.assertEqual(code, 0)
+        record = self.root / ".fleet" / "feedback" / "retro" / "engine-7d-2030-01-08.json"
+        self.assertTrue(record.is_file())
+        self.assertIn(f"record: {record}", stdout.getvalue())
+
+    def test_the_game_record_has_no_size_rows_of_this_checkout(self):
+        with mock.patch.object(retro, "tree_listing",
+                               side_effect=AssertionError("this checkout read for the game")):
+            code, text, _ = self.run_main([pr(1, at(2), rounds(1))], at(8), "--repo", "game")
+            self.assertEqual(code, 0)
+            code, again, _ = self.run_main([pr(2, at(12), rounds(5, day=12))], at(15),
+                                           "--repo", "game")
+        self.assertEqual(code, 0)
+        numbers = json.loads((self.out / "game-7d-2030-01-08.json").read_text())["numbers"]
+        self.assertFalse({"instruction_kib", "fleet_tooling_kib"} & numbers.keys())
+        for printed in (text, again):
+            self.assertNotIn("KiB", printed)
+        self.assertIn("WORSE blocking review rounds per merged PR: 5.0 (was 1.0)", again)
+
+    def test_no_title_is_asked_for_kept_or_printed(self):
+        for query in (retro.PR_QUERY, retro.TIMELINE_QUERY, retro.RED_ISSUES):
+            self.assertIsNone(re.search(r"\b(title|body|bodyText|comments|reviews)\b", query))
+        code, text, _ = self.run_main([{**pr(1, at(2), rounds(1)), "title": "outside text"}], at(8))
+        self.assertEqual(code, 0)
+        record = (self.out / "engine-7d-2030-01-08.json").read_text()
+        self.assertNotIn("outside text", text + record)
+        self.assertEqual(json.loads(record)["numbers"]["top_threads"],
+                         [{"number": 1, "rounds": 1, "changed": 50}])
 
     def test_a_record_that_cannot_be_written_exits_1(self):
         self.out.write_text("a file where the directory should be")
