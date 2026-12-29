@@ -30,7 +30,8 @@ one still queued) is judged by its own status.
 One cancelled newest run is not waited for: that of `pr-closes-lint.yml`, when
 `settled_runs` can show that an older green run answered for it. The lint reads
 the pull request's title and body live, so a green lint job that started after
-the event behind the cancelled run read what that event left.
+the event behind the cancelled run read what that event left. The status covers
+every open pull request at the head, so each of them must be the one linted.
 
 `fleet-automerge` applies the same verdict, through `head_runs`, `settled_runs`
 and `verdict`, to a head whose posted status is still pending.
@@ -75,7 +76,7 @@ LINT_WORKFLOW = f"{WORKFLOW_DIR}/pr-closes-lint.yml"
 LINT_JOB = "closes-lint"
 # What decides that a lint run reads the pull request's title and body live: the
 # workflow, the tool, and every module the tool imports. A lint run executes the
-# pull request's own copy of them.
+# copies in the merge commit it checked out.
 LINT_INPUTS = frozenset({LINT_WORKFLOW} | {f"scripts/fleet/{name}" for name in (
     "fleet-pr-closes-lint",
     "fleet_branch_match.py",
@@ -90,6 +91,10 @@ LINT_INPUTS = frozenset({LINT_WORKFLOW} | {f"scripts/fleet/{name}" for name in (
     "fleet_trust.py",
 )})
 BASE_CHANGES = {"base_ref_changed", "automatic_base_change_succeeded"}
+# The fetch line of a pull-request job's checkout: the merge commit, in full.
+MERGE_FETCH_RE = re.compile(r"\+([0-9a-f]{40}):refs/remotes/pull/(\d+)/merge\b")
+# GitHub lists no more files than this in one comparison, and does not say so.
+COMPARE_FILES_LIMIT = 300
 
 # pull_request filters that keep a workflow off some head pushes. A `types`
 # list is a filter only when it drops one of GitHub's defaults.
@@ -115,6 +120,9 @@ class GhApi:
             return json.loads(self._call(["api", path]) or "null")
         except ValueError as e:
             raise ApiError(f"gh api {path.split('?')[0]}: not JSON") from e
+
+    def get_text(self, path):
+        return self._call(["api", path])
 
     def post(self, path, fields):
         args = ["api", "--method", "POST", path]
@@ -348,6 +356,7 @@ def verdict(check_runs, workflow_runs, always_run, statuses=None, owed=None):
 # ----------------------------------------------------------------------
 class LintTwin(NamedTuple):
     green: dict       # the lint run whose job passed
+    job: int          # the id of that job, which is its check run's
     cancelled: tuple  # every newer lint run on the head, all cancelled
 
 
@@ -386,7 +395,7 @@ def lint_twin(sha, check_runs, workflow_runs):
             return None
     except (LookupError, TypeError, ValueError):
         return None
-    return LintTwin(green, cancelled)
+    return LintTwin(green, check["id"], cancelled)
 
 
 def _pull_of_run(pulls, run):
@@ -405,36 +414,65 @@ def _pull_of_run(pulls, run):
     return numbers.pop()
 
 
-def _read_live_by_one_pull(api, repo, sha, twin):
-    """True when the twin's runs are all of one pull request, and the green one
-    ran master's lint, which reads the title and body live: the pull request is
-    aimed at master, was when that run was created, and changes no lint input."""
+def _ran_masters_lint(api, repo, sha, job, number):
+    """True when lint job `job` checked out pull request `number`'s merge of
+    `sha` into a commit of master, and that merge changed no lint input. The
+    pull request's current file list cannot show this: a change to an input
+    leaves the list once master has it too."""
+    log = api.get_text(f"repos/{repo}/actions/jobs/{job}/logs")
+    fetched = set(MERGE_FETCH_RE.findall(log))
+    if len(fetched) != 1:
+        return False
+    merge, pull = fetched.pop()
+    parents = [row["sha"] for row in api.get(f"repos/{repo}/git/commits/{merge}")["parents"]]
+    if int(pull) != number or len(parents) != 2 or parents[1] != sha:
+        return False
+    base = parents[0]
+    # The second page of a comparison carries no files, which are not needed.
+    onto = api.get(f"repos/{repo}/compare/{base}...{owed_workflows.TRUNK}?per_page=1&page=2")
+    if onto["status"] not in ("ahead", "identical"):
+        return False
+    files = api.get(f"repos/{repo}/compare/{base}...{merge}")["files"]
+    changed = {row["filename"] for row in files} | {row.get("previous_filename") for row in files}
+    return len(files) < COMPARE_FILES_LIMIT and not changed & LINT_INPUTS
+
+
+def _read_live_by_one_pull(api, repo, sha, twin, number):
+    """True when the twin's runs are all of one pull request, the one the
+    verdict is for, and the green one ran master's lint, which reads the title
+    and body live. `number` is that pull request; None stands for every open one
+    at `sha`."""
     owner = twin.green["head_repository"]["full_name"].split("/")[0]
     head = quote(f"{owner}:{twin.green['head_branch']}", safe="")
     pulls = list_all(api, f"repos/{repo}/pulls?state=all&head={head}")
-    numbers = {_pull_of_run(pulls, run) for run in (twin.green, *twin.cancelled)}
-    if len(numbers) != 1 or None in numbers:
+    linted = {_pull_of_run(pulls, run) for run in (twin.green, *twin.cancelled)}
+    if len(linted) != 1 or None in linted:
         return False
-    number = numbers.pop()
-    path = f"repos/{repo}/pulls/{number}"
-    pull = api.get(path)
+    judged = {number} if number is not None else {
+        pull["number"] for pull in list_all(api, f"repos/{repo}/pulls?state=open")
+        if pull["head"]["sha"] == sha}
+    if judged - linted:
+        return False
+    number = linted.pop()
+    pull = api.get(f"repos/{repo}/pulls/{number}")
     if pull["head"]["sha"] != sha or pull["base"]["ref"] != owed_workflows.TRUNK:
         return False
-    files = list_all(api, f"{path}/files", max_pages=owed_workflows.MAX_FILE_PAGES)
-    changed = {row["filename"] for row in files} | {row.get("previous_filename") for row in files}
-    if len(files) != pull["changed_files"] or changed & LINT_INPUTS:
-        return False
     events = list_all(api, f"repos/{repo}/issues/{number}/events")
-    return not any(event["event"] in BASE_CHANGES
-                   and _time(event, "created_at") >= _time(twin.green, "created_at")
-                   for event in events)
+    if any(event["event"] in BASE_CHANGES
+           and _time(event, "created_at") >= _time(twin.green, "created_at")
+           for event in events):
+        return False
+    return _ran_masters_lint(api, repo, sha, twin.job, number)
 
 
-def settled_runs(api, repo, sha, check_runs, workflow_runs, always_run, statuses, owed=None):
+def settled_runs(api, repo, sha, check_runs, workflow_runs, always_run, statuses, owed=None,
+                 number=None):
     """`workflow_runs` for `verdict`, without the cancelled lint runs an older
-    green one answers for. Anything short of proof leaves them in, so the head
-    stays pending. The proof takes four reads or more, made only when the head
-    would pass with it. An unreadable answer raises ApiError."""
+    green one answers for. `number` is the pull request the verdict is for; None
+    makes it every open one at `sha`, as a commit status is. Anything short of
+    proof leaves the runs in, so the head stays pending. The proof takes seven
+    reads or more, made only when the head would pass with it. An unreadable
+    answer raises ApiError."""
     twin = lint_twin(sha, check_runs, workflow_runs)
     if twin is None:
         return workflow_runs
@@ -442,9 +480,10 @@ def settled_runs(api, repo, sha, check_runs, workflow_runs, always_run, statuses
     if verdict(check_runs, kept, always_run, statuses, owed)[0] != "success":
         return workflow_runs
     try:
-        return kept if _read_live_by_one_pull(api, repo, sha, twin) else workflow_runs
+        proved = _read_live_by_one_pull(api, repo, sha, twin, number)
     except (LookupError, TypeError, ValueError, AttributeError) as e:
         raise ApiError(f"cancelled lint run: {type(e).__name__}: {e}") from e
+    return kept if proved else workflow_runs
 
 
 # ----------------------------------------------------------------------

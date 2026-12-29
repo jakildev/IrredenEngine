@@ -597,7 +597,7 @@ def computed_all_checks(slug, number, head, workflows, owed, superseded_run=None
             check_runs, workflow_runs = count_run_as_passed(superseded_run, check_runs,
                                                             workflow_runs)
         workflow_runs = checks_aggregate.settled_runs(api, slug, head, check_runs, workflow_runs,
-                                                      always_run, statuses, owed)
+                                                      always_run, statuses, owed, number)
         # Last, so a push during any read above is seen.
         live = gh_json(["pr", "view", str(number), "--repo", slug, "--json", "headRefOid"],
                        timeout=checks_aggregate.API_TIMEOUT_SECONDS)["headRefOid"]

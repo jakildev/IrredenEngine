@@ -315,7 +315,8 @@ def main():
     if argv[:1] == ["api"] and len(argv) == 2 and argv[1] in state.get("proof", {}):
         # A read of settled_runs, answered from the fixture under its whole path.
         if state.get("fail_read") == argv[1]: die("gh: Bad Gateway (HTTP 502)", 1)
-        print(json.dumps(state["proof"][argv[1]])); return
+        answer = state["proof"][argv[1]]
+        print(answer if isinstance(answer, str) else json.dumps(answer)); return
     if argv[:1] == ["api"] and argv[1].startswith("repos/") and "/pulls?" in argv[1]:
         # GET /pulls is newest first, one per_page page unless --paginate walks them all.
         path, _, query = argv[1].partition("?")
@@ -1464,10 +1465,21 @@ class ComputedAllChecks(AutomergeCase):
         self.assertEqual([e["pr"] for e in self.events("merge")], [10])
         calls = self.gh_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual([c for c in calls if "rerun" in c or "/dispatches" in c], [])
-        reads = [calls.index(f"api {path}") for path in twin.paths()]
+        reads = [calls.index(f"api {path}") for path in twin.lane_paths()]
         # The head is read again after the last of them, so a push is seen.
         self.assertTrue(any(c.startswith("pr view 10") and c.endswith("--json headRefOid")
                             for c in calls[max(reads):]), calls)
+
+    def test_a_twin_of_another_pull_request_at_the_same_head_blocks(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=11)
+        self.twin_head(twin)
+        self.refused("computed as pending: waiting on: PR Closes Lint")
+
+    def test_a_twin_that_ran_its_own_copy_of_the_lint_blocks(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+        twin.files.append({"filename": "scripts/fleet/fleet-pr-closes-lint"})
+        self.twin_head(twin)
+        self.refused("computed as pending: waiting on: PR Closes Lint")
 
     def test_a_cancelled_lint_run_for_a_later_edit_still_blocks(self):
         for created in ("2026-12-27T14:20:00Z", "2026-12-27T14:18:27Z"):
@@ -1479,7 +1491,7 @@ class ComputedAllChecks(AutomergeCase):
 
     def test_a_cancelled_lint_twin_with_an_unreadable_proof_refuses(self):
         twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
-        for path in twin.paths():
+        for path in twin.lane_paths():
             with self.subTest(path=path):
                 self.twin_head(twin, fail_read=path)
                 self.refused("all-checks not computed: ApiError")
