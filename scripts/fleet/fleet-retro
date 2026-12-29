@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""fleet-retro — one period's review and merge numbers for a fleet repository.
+
+Usage:
+  fleet-retro [--repo engine|game] [--days N] [--until ISO] [--out DIR]
+              [--input FILE]
+
+Counts blocking review rounds from the label events of the pull requests
+merged in the period, the hours master was red from its incident issues, and
+the size of the instruction files and fleet tooling in this checkout. Writes
+one record, `<out>/<repo>-<days>d-<until date>.json` (default out:
+~/.fleet/reports/retro), and prints each number beside the previous record
+of the same repository and period length, marking `WORSE` a number that
+rose by more than a quarter.
+
+  --days N     period length, default 7
+  --until ISO  end of the period, default now (UTC)
+  --input FILE read the pull requests and issues from a JSON file in place of
+               GitHub: {"prs": [...], "red_issues": [...]}
+
+What it must survive: a GitHub read that fails or is cut short writes no
+record and exits 1; a record is written whole or not at all; a pull request
+with no label events counts as zero rounds; a first run has no previous
+record and marks nothing; a master-red issue left open and untouched since
+before the period still counts. Out of scope: why a number moved (the
+reader's work, from the threads under `top_threads`), and the files past the
+first hundred of one pull request.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+import fleet_decision_round  # noqa: E402
+import fleet_github  # noqa: E402
+
+REPOS = {"engine": "jakildev/IrredenEngine", "game": "jakildev/irreden"}
+NEEDS_FIX = "fleet:needs-fix"
+APPROVED = "fleet:approved"
+RECHECK = "fleet:needs-opus-recheck"
+CHECKS_RED = "fleet:checks-red"
+MASTER_RED = "fleet:master-red"
+VERDICTS = (NEEDS_FIX, APPROVED, "fleet:has-nits")
+ROUND_BUDGET = 3
+LARGE_LINES = 1000
+FLEET_TOOLING = "scripts/fleet/"
+WORSE_RATIO = 1.25
+READ_TIMEOUT_SECONDS = 120
+
+# key -> label. Every watched number is worse when it rises.
+WATCHED = {
+    "rounds_per_pr": "blocking review rounds per merged PR",
+    "past_budget_per_100": f"PRs past {ROUND_BUDGET} rounds per 100 merged",
+    "recheck_blocks_per_100_rounds": "rounds that overruled a first-pass approval, per 100 rounds",
+    "approved_then_red_per_100": "PRs approved and then labelled checks-red, per 100 merged",
+    "large_fleet_tooling_mean_rounds": f"mean rounds of fleet-tooling PRs of {LARGE_LINES}+ lines",
+    "fleet_tooling_share": "fleet tooling share of merged PRs, percent",
+    "master_red_hours": "hours with a master-red issue open",
+    "instruction_kib": "instruction files, KiB",
+    "fleet_tooling_kib": "fleet tools and their tests, KiB",
+}
+
+INSTRUCTION = re.compile(
+    r"(^|/)CLAUDE\.md$|^AGENTS\.md$|^\.claude/(rules|skills|commands|agents)/|^docs/agents/")
+
+PR_QUERY = """
+query($owner:String!, $name:String!, $cursor:String) {
+  repository(owner:$owner, name:$name) {
+    pullRequests(first:40, after:$cursor, states:[MERGED],
+                 orderBy:{field:UPDATED_AT, direction:DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title createdAt mergedAt updatedAt additions deletions
+        files(first:100) { nodes { path additions deletions } }
+        timelineItems(first:100, itemTypes:[LABELED_EVENT]) {
+          pageInfo { hasNextPage endCursor }
+          nodes { ... on LabeledEvent { createdAt label { name } } }
+        }
+      }
+    }
+  }
+}
+"""
+
+TIMELINE_QUERY = """
+query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
+  repository(owner:$owner, name:$name) {
+    pullRequest(number:$number) {
+      timelineItems(first:100, after:$cursor, itemTypes:[LABELED_EVENT]) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ... on LabeledEvent { createdAt label { name } } }
+      }
+    }
+  }
+}
+"""
+
+RED_ISSUES = """
+query($owner:String!, $name:String!, $cursor:String) {
+  repository(owner:$owner, name:$name) {
+    issues(first:100, after:$cursor, labels:["fleet:master-red"], states:[%s],
+           orderBy:{field:UPDATED_AT, direction:DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number createdAt closedAt updatedAt }
+    }
+  }
+}
+"""
+OPEN_RED_QUERY = RED_ISSUES % "OPEN"
+CLOSED_RED_QUERY = RED_ISSUES % "CLOSED"
+
+
+class ReadError(Exception):
+    """A GitHub read failed or returned something this tool cannot count."""
+
+
+def parse_time(text):
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def iso(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def graphql(query, **variables):
+    args = ["api", "graphql", "-f", "query=" + query]
+    for key, value in variables.items():
+        if value is not None:
+            args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
+    try:
+        proc = fleet_github.run(args, capture_output=True, text=True,
+                                timeout=READ_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise ReadError(f"gh api graphql gave no answer in {READ_TIMEOUT_SECONDS} s") from error
+    if proc.returncode:
+        raise ReadError(proc.stderr.strip() or "gh api graphql failed")
+    try:
+        return json.loads(proc.stdout)["data"]["repository"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ReadError(f"unreadable GraphQL answer: {error}") from error
+
+
+def pages(query, connection, since, owner, name):
+    """Nodes of a newest-updated-first connection, down to `since`."""
+    cursor = None
+    while True:
+        page = graphql(query, owner=owner, name=name, cursor=cursor)[connection]
+        fresh = [node for node in page["nodes"] if node["updatedAt"] >= since]
+        yield from fresh
+        if len(fresh) < len(page["nodes"]) or not page["pageInfo"]["hasNextPage"]:
+            return
+        cursor = page["pageInfo"]["endCursor"]
+
+
+def fetch(slug, since):
+    owner, name = slug.split("/")
+    prs = []
+    for node in pages(PR_QUERY, "pullRequests", since, owner, name):
+        timeline = node.pop("timelineItems")
+        events = list(timeline["nodes"])
+        info = timeline["pageInfo"]
+        while info["hasNextPage"]:
+            more = graphql(TIMELINE_QUERY, owner=owner, name=name, number=node["number"],
+                           cursor=info["endCursor"])["pullRequest"]["timelineItems"]
+            events += more["nodes"]
+            info = more["pageInfo"]
+        node["labels"] = [[event["createdAt"], event["label"]["name"]]
+                          for event in events if event.get("label")]
+        node["files"] = [[f["path"], f["additions"] + f["deletions"]]
+                         for f in node["files"]["nodes"]]
+        prs.append(node)
+    red = list(pages(OPEN_RED_QUERY, "issues", "", owner, name))
+    red += pages(CLOSED_RED_QUERY, "issues", since, owner, name)
+    return {"prs": prs, "red_issues": red}
+
+
+def read_pr(pr):
+    """Counts for one merged pull request from its label events."""
+    events = sorted((parse_time(at), name) for at, name in pr["labels"])
+    rounds = sum(1 for _, name in events if name == NEEDS_FIX)
+    verdict_like = [(at, name) for at, name in events if name in VERDICTS + (RECHECK,)]
+    recheck_blocks = sum(
+        1 for before, after in zip(verdict_like, verdict_like[1:])
+        if before[1] == RECHECK and after[1] == NEEDS_FIX)
+    approvals = [at for at, name in events if name == APPROVED]
+    verdicts = [at for at, name in events if name in VERDICTS]
+    fleet_lines = sum(lines for path, lines in pr["files"] if path.startswith(FLEET_TOOLING))
+    listed = sum(lines for _, lines in pr["files"])
+    first_verdict = approval_to_merge = None
+    if verdicts:
+        first_verdict = (verdicts[0] - parse_time(pr["createdAt"])).total_seconds() / 60
+    if approvals:
+        approval_to_merge = (parse_time(pr["mergedAt"]) - approvals[-1]).total_seconds() / 3600
+    return {
+        "number": pr["number"], "title": pr["title"], "rounds": rounds,
+        "changed": pr["additions"] + pr["deletions"],
+        "recheck_blocks": recheck_blocks,
+        "approved_then_red": bool(approvals) and any(
+            name == CHECKS_RED and at > approvals[0] for at, name in events),
+        "fleet_tooling": listed > 0 and fleet_lines * 2 > listed,
+        "first_verdict_minutes": first_verdict,
+        "approval_to_merge_hours": approval_to_merge,
+    }
+
+
+def red_hours(issues, since, until):
+    """Hours in the period with at least one master-red issue open."""
+    spans = sorted(
+        (max(parse_time(i["createdAt"]), since),
+         min(parse_time(i["closedAt"]) if i.get("closedAt") else until, until))
+        for i in issues)
+    total, end = 0.0, since
+    for start, stop in spans:
+        if stop > max(start, end):
+            total += (stop - max(start, end)).total_seconds()
+            end = stop
+    return total / 3600
+
+
+def summarize(data, since, until):
+    rows = [read_pr(pr) for pr in data["prs"]
+            if pr["mergedAt"] and since <= parse_time(pr["mergedAt"]) < until]
+    merged = len(rows)
+    rounds = sum(r["rounds"] for r in rows)
+    past = [r for r in rows if r["rounds"] > ROUND_BUDGET]
+    large = [r for r in rows if r["fleet_tooling"] and r["changed"] >= LARGE_LINES]
+
+    def per_100(count, of):
+        return round(100 * count / of, 1) if of else 0.0
+
+    def median(key):
+        values = [r[key] for r in rows if r[key] is not None]
+        return round(statistics.median(values), 1) if values else None
+
+    opened = [i for i in data["red_issues"] if since <= parse_time(i["createdAt"]) < until]
+    recheck_blocks = sum(r["recheck_blocks"] for r in rows)
+    red_after_approval = sum(1 for r in rows if r["approved_then_red"])
+    return {
+        "merged": merged,
+        "rounds": rounds,
+        "rounds_per_pr": round(rounds / merged, 2) if merged else 0.0,
+        "zero_round_share": per_100(sum(1 for r in rows if not r["rounds"]), merged),
+        "past_budget": len(past),
+        "past_budget_per_100": per_100(len(past), merged),
+        "rounds_past_budget": sum(r["rounds"] - ROUND_BUDGET for r in past),
+        "recheck_blocks": recheck_blocks,
+        "recheck_blocks_per_100_rounds": per_100(recheck_blocks, rounds),
+        "approved_then_red": red_after_approval,
+        "approved_then_red_per_100": per_100(red_after_approval, merged),
+        "large_fleet_tooling": len(large),
+        "large_fleet_tooling_mean_rounds":
+            round(sum(r["rounds"] for r in large) / len(large), 2) if large else 0.0,
+        "fleet_tooling_share": per_100(sum(1 for r in rows if r["fleet_tooling"]), merged),
+        "first_verdict_minutes_median": median("first_verdict_minutes"),
+        "approval_to_merge_hours_median": median("approval_to_merge_hours"),
+        "master_red_issues": len(opened),
+        "master_red_hours": round(red_hours(data["red_issues"], since, until), 1),
+        "top_threads": [
+            {"number": r["number"], "rounds": r["rounds"], "changed": r["changed"],
+             "title": r["title"]}
+            for r in sorted(rows, key=lambda r: (-r["rounds"], r["number"]))[:5] if r["rounds"]],
+    }
+
+
+def tree_listing():
+    """`git ls-tree -r -l HEAD` of this checkout."""
+    proc = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "-r", "-l", "HEAD"],
+                          capture_output=True, text=True)
+    if proc.returncode:
+        raise ReadError(proc.stderr.strip() or "git ls-tree failed")
+    return proc.stdout
+
+
+def footprint(listing):
+    instruction = tooling = 0
+    for line in listing.splitlines():
+        meta, _, path = line.partition("\t")
+        size = meta.split()[-1]
+        if not size.isdigit():
+            continue
+        if INSTRUCTION.search(path):
+            instruction += int(size)
+        elif path.startswith(FLEET_TOOLING):
+            tooling += int(size)
+    return {"instruction_kib": instruction // 1024, "fleet_tooling_kib": tooling // 1024}
+
+
+def previous_record(out_dir, repo, days, until_text):
+    """The newest earlier record of the same repository and period length."""
+    best = None
+    for path in sorted(Path(out_dir).glob(f"{repo}-*.json")):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if record.get("days") == days and record.get("until", "") < until_text:
+            if best is None or record["until"] > best["until"]:
+                best = record
+    return best
+
+
+def compare(record, previous):
+    """One row per watched number: (key, label, previous, current, worse)."""
+    rows = []
+    for key, label in WATCHED.items():
+        now = record["numbers"][key]
+        before = previous["numbers"].get(key) if previous else None
+        worse = before is not None and now > before * WORSE_RATIO
+        rows.append((key, label, before, now, worse))
+    return rows
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="fleet-retro", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--repo", choices=sorted(REPOS), default="engine")
+    parser.add_argument("--days", type=int, default=7)
+    parser.add_argument("--until")
+    parser.add_argument("--out", default=str(Path.home() / ".fleet" / "reports" / "retro"))
+    parser.add_argument("--input")
+    args = parser.parse_args(argv)
+    if args.days < 1:
+        parser.error("--days must be 1 or more")
+
+    until = parse_time(args.until) if args.until else dt.datetime.now(dt.timezone.utc)
+    since = until - dt.timedelta(days=args.days)
+    try:
+        if args.input:
+            data = json.loads(Path(args.input).read_text())
+        else:
+            data = fetch(REPOS[args.repo], iso(since))
+        numbers = summarize(data, since, until)
+        numbers.update(footprint(tree_listing()))
+    except (ReadError, OSError, ValueError, KeyError, TypeError) as error:
+        print(f"fleet-retro: no record written: {error}", file=sys.stderr)
+        return 1
+
+    path = Path(args.out) / f"{args.repo}-{args.days}d-{until.strftime('%Y-%m-%d')}.json"
+    record = {"repo": args.repo, "days": args.days, "since": iso(since), "until": iso(until),
+              "path": str(path), "numbers": numbers}
+    rows = compare(record, previous_record(args.out, args.repo, args.days, record["until"]))
+    fleet_decision_round.write_atomic(path, record)
+
+    print(f"{args.repo}: {numbers['merged']} merged, {numbers['rounds']} blocking rounds, "
+          f"{args.days} days to {record['until']}")
+    for _, label, before, now, worse in rows:
+        was = "no earlier record" if before is None else f"was {before}"
+        print(f"  {'WORSE ' if worse else '      '}{label}: {now} ({was})")
+    for thread in numbers["top_threads"]:
+        print(f"  most rounds: #{thread['number']} ({thread['rounds']} rounds, "
+              f"{thread['changed']} lines)")
+    print(f"record: {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

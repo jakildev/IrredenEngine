@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""fleet-retro: round counts from label events, red hours, footprint, the
+comparison with the previous record, and what a failed read leaves behind."""
+
+import contextlib
+import datetime as dt
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SUBJECT = Path(__file__).resolve().parents[1] / "fleet-retro"
+if not SUBJECT.is_file():
+    print(f"SKIP: {SUBJECT} is missing", file=sys.stderr)
+    sys.exit(3)
+LOADER = importlib.machinery.SourceFileLoader("fleet_retro", str(SUBJECT))
+SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
+retro = importlib.util.module_from_spec(SPEC)
+LOADER.exec_module(retro)
+
+SINCE = dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc)
+UNTIL = dt.datetime(2030, 1, 8, tzinfo=dt.timezone.utc)
+FIX, OK, RECHECK, RED = (retro.NEEDS_FIX, retro.APPROVED, retro.RECHECK, retro.CHECKS_RED)
+LISTING = "\n".join([
+    "100644 blob aaa    2048\tCLAUDE.md",
+    "100644 blob aaa    1024\tengine/render/CLAUDE.md",
+    "100644 blob aaa    4096\tdocs/agents/FLEET.md",
+    "100644 blob aaa    1024\t.claude/skills/simplify/SKILL.md",
+    "100755 blob aaa    3072\tscripts/fleet/fleet-retro",
+    "100644 blob aaa    5120\tscripts/fleet/tests/test_fleet_retro.py",
+    "100644 blob aaa    9999\tengine/render/src/renderer.cpp",
+    "160000 commit bbb       -\tthird_party/sub",
+])
+
+
+def at(day, hour=0, minute=0):
+    return f"2030-01-{day:02d}T{hour:02d}:{minute:02d}:00Z"
+
+
+def pr(number, merged, labels=(), files=(("engine/a.cpp", 50),), created=None):
+    changed = sum(lines for _, lines in files)
+    return {"number": number, "title": f"synthetic {number}", "createdAt": created or merged,
+            "mergedAt": merged, "updatedAt": merged, "additions": changed, "deletions": 0,
+            "files": [list(f) for f in files], "labels": [list(event) for event in labels]}
+
+
+def rounds(count, day=2):
+    return [(at(day, 1, n), FIX) for n in range(count)]
+
+
+class ReadPr(unittest.TestCase):
+    def test_rounds_are_needs_fix_events(self):
+        row = retro.read_pr(pr(1, at(3), rounds(2) + [(at(2, 2), OK)]))
+        self.assertEqual(row["rounds"], 2)
+
+    def test_no_label_events_is_zero_rounds_and_no_timings(self):
+        row = retro.read_pr(pr(1, at(3)))
+        self.assertEqual((row["rounds"], row["recheck_blocks"], row["approved_then_red"]),
+                         (0, 0, False))
+        self.assertIsNone(row["first_verdict_minutes"])
+        self.assertIsNone(row["approval_to_merge_hours"])
+
+    def test_recheck_block_needs_the_recheck_directly_before(self):
+        blocked = retro.read_pr(pr(1, at(3), [(at(2, 1), RECHECK), (at(2, 2), FIX)]))
+        approved_between = retro.read_pr(
+            pr(2, at(3), [(at(2, 1), RECHECK), (at(2, 2), OK), (at(2, 3), FIX)]))
+        self.assertEqual((blocked["recheck_blocks"], approved_between["recheck_blocks"]), (1, 0))
+
+    def test_red_checks_count_only_after_an_approval(self):
+        after = retro.read_pr(pr(1, at(3), [(at(2, 1), OK), (at(2, 2), RED)]))
+        before = retro.read_pr(pr(2, at(3), [(at(2, 1), RED), (at(2, 2), OK)]))
+        never_approved = retro.read_pr(pr(3, at(3), [(at(2, 1), RED)]))
+        self.assertEqual([after["approved_then_red"], before["approved_then_red"],
+                          never_approved["approved_then_red"]], [True, False, False])
+
+    def test_fleet_tooling_is_a_majority_of_changed_lines(self):
+        mostly = retro.read_pr(pr(1, at(3), files=(("scripts/fleet/x", 60), ("docs/y.md", 40))))
+        half = retro.read_pr(pr(2, at(3), files=(("scripts/fleet/x", 50), ("docs/y.md", 50))))
+        no_files = retro.read_pr(pr(3, at(3), files=()))
+        self.assertEqual([mostly["fleet_tooling"], half["fleet_tooling"],
+                          no_files["fleet_tooling"]], [True, False, False])
+
+    def test_timings(self):
+        row = retro.read_pr(pr(1, at(2, 6), [(at(2, 0, 30), FIX), (at(2, 3), OK)], created=at(2)))
+        self.assertEqual((row["first_verdict_minutes"], row["approval_to_merge_hours"]),
+                         (30.0, 3.0))
+
+
+class Summarize(unittest.TestCase):
+    def numbers(self, prs, red=()):
+        return retro.summarize({"prs": prs, "red_issues": list(red)}, SINCE, UNTIL)
+
+    def test_window_takes_its_start_and_leaves_its_end(self):
+        prs = [pr(1, at(1)), pr(2, at(8)), pr(3, "2029-12-31T23:59:59Z"), pr(4, at(7, 23, 59))]
+        self.assertEqual(self.numbers(prs)["merged"], 2)
+
+    def test_round_budget(self):
+        prs = [pr(1, at(2), rounds(3)), pr(2, at(2), rounds(4)), pr(3, at(2), rounds(6)),
+               pr(4, at(2))]
+        got = self.numbers(prs)
+        self.assertEqual((got["rounds"], got["past_budget"], got["rounds_past_budget"]),
+                         (13, 2, 4))
+        self.assertEqual((got["past_budget_per_100"], got["zero_round_share"]), (50.0, 25.0))
+        self.assertEqual(got["rounds_per_pr"], 3.25)
+
+    def test_large_fleet_tooling_mean(self):
+        big = (("scripts/fleet/x", 1000),)
+        prs = [pr(1, at(2), rounds(6), big), pr(2, at(2), rounds(2), big),
+               pr(3, at(2), rounds(9), (("scripts/fleet/x", 999),)),
+               pr(4, at(2), rounds(9), (("engine/a.cpp", 5000),))]
+        got = self.numbers(prs)
+        self.assertEqual((got["large_fleet_tooling"], got["large_fleet_tooling_mean_rounds"]),
+                         (2, 4.0))
+        self.assertEqual(got["fleet_tooling_share"], 75.0)
+
+    def test_top_threads_are_five_at_most_and_leave_out_clean_prs(self):
+        prs = [pr(n, at(2), rounds(n)) for n in range(0, 8)]
+        top = self.numbers(prs)["top_threads"]
+        self.assertEqual([t["number"] for t in top], [7, 6, 5, 4, 3])
+        self.assertEqual([t["number"] for t in self.numbers([pr(1, at(2))])["top_threads"]], [])
+
+    def test_empty_period(self):
+        got = self.numbers([])
+        self.assertEqual((got["merged"], got["rounds_per_pr"], got["past_budget_per_100"],
+                          got["large_fleet_tooling_mean_rounds"]), (0, 0.0, 0.0, 0.0))
+        self.assertIsNone(got["first_verdict_minutes_median"])
+
+    def test_red_hours_merge_overlaps_and_stay_inside_the_period(self):
+        red = [
+            {"number": 1, "createdAt": at(2, 0), "closedAt": at(2, 10)},
+            {"number": 2, "createdAt": at(2, 5), "closedAt": at(2, 12)},
+            {"number": 3, "createdAt": at(2, 6), "closedAt": at(2, 7)},
+            {"number": 4, "createdAt": "2029-12-31T20:00:00Z", "closedAt": at(1, 2)},
+            {"number": 5, "createdAt": at(7, 22), "closedAt": None},
+            {"number": 6, "createdAt": at(9), "closedAt": at(10)},
+            {"number": 7, "createdAt": "2029-12-01T00:00:00Z", "closedAt": "2029-12-02T00:00:00Z"},
+        ]
+        got = self.numbers([], red)
+        self.assertEqual(got["master_red_hours"], 12 + 2 + 2)
+        self.assertEqual(got["master_red_issues"], 4)
+
+
+class FootprintAndCompare(unittest.TestCase):
+    def test_footprint_sorts_instruction_files_from_fleet_tooling(self):
+        self.assertEqual(retro.footprint(LISTING),
+                         {"instruction_kib": 8, "fleet_tooling_kib": 8})
+
+    def record(self, **numbers):
+        base = dict.fromkeys(retro.WATCHED, 10)
+        base.update(numbers)
+        return {"numbers": base}
+
+    def worse(self, now, before):
+        rows = retro.compare(self.record(rounds_per_pr=now), self.record(rounds_per_pr=before))
+        return {key: flag for key, _, _, _, flag in rows}["rounds_per_pr"]
+
+    def test_worse_is_a_rise_past_a_quarter(self):
+        self.assertEqual([self.worse(12.6, 10), self.worse(12.5, 10), self.worse(8, 10),
+                          self.worse(1, 0), self.worse(0, 0)],
+                         [True, False, False, True, False])
+
+    def test_first_record_marks_nothing(self):
+        rows = retro.compare(self.record(), None)
+        self.assertEqual({(before, flag) for _, _, before, _, flag in rows}, {(None, False)})
+        self.assertEqual([key for key, *_ in rows], list(retro.WATCHED))
+
+
+class Fetch(unittest.TestCase):
+    def test_pages_stop_at_the_period_and_timelines_are_followed(self):
+        def node(number, updated, more=False):
+            return {"number": number, "title": "t", "createdAt": updated, "mergedAt": updated,
+                    "updatedAt": updated, "additions": 1, "deletions": 2,
+                    "files": {"nodes": [{"path": "a", "additions": 1, "deletions": 2}]},
+                    "timelineItems": {
+                        "pageInfo": {"hasNextPage": more, "endCursor": "t1"},
+                        "nodes": [{"createdAt": updated, "label": {"name": FIX}}, {}]}}
+        calls = []
+
+        def graphql(query, **variables):
+            calls.append((query, variables.get("cursor"), variables.get("number")))
+            if query is retro.TIMELINE_QUERY:
+                return {"pullRequest": {"timelineItems": {
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    "nodes": [{"createdAt": at(3), "label": {"name": OK}}]}}}
+            if query is retro.OPEN_RED_QUERY:
+                return {"issues": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                   "nodes": [{"number": 9, "createdAt": "2029-06-01T00:00:00Z",
+                                              "closedAt": None,
+                                              "updatedAt": "2029-06-01T00:00:00Z"}]}}
+            if query is retro.CLOSED_RED_QUERY:
+                return {"issues": {"pageInfo": {"hasNextPage": True, "endCursor": "i1"},
+                                   "nodes": [{"number": 8, "createdAt": at(2), "closedAt": at(3),
+                                              "updatedAt": at(3)},
+                                             {"number": 7, "createdAt": "2029-06-01T00:00:00Z",
+                                              "closedAt": "2029-06-02T00:00:00Z",
+                                              "updatedAt": "2029-06-02T00:00:00Z"}]}}
+            if variables.get("cursor") is None:
+                return {"pullRequests": {"pageInfo": {"hasNextPage": True, "endCursor": "p1"},
+                                         "nodes": [node(1, at(5), more=True), node(2, at(4))]}}
+            return {"pullRequests": {"pageInfo": {"hasNextPage": True, "endCursor": "p2"},
+                                     "nodes": [node(3, at(2)), node(4, "2029-12-30T00:00:00Z")]}}
+
+        with mock.patch.object(retro, "graphql", graphql):
+            data = retro.fetch("owner/name", at(1))
+        self.assertEqual([p["number"] for p in data["prs"]], [1, 2, 3])
+        self.assertEqual(data["prs"][0]["labels"], [[at(5), FIX], [at(3), OK]])
+        self.assertEqual(data["prs"][0]["files"], [["a", 3]])
+        self.assertEqual([i["number"] for i in data["red_issues"]], [9, 8])
+        self.assertEqual([c[1] for c in calls if c[0] is retro.PR_QUERY], [None, "p1"])
+
+    def test_a_failed_or_unreadable_read_raises(self):
+        answers = [
+            subprocess.CompletedProcess([], 1, "", "boom"),
+            subprocess.CompletedProcess([], 0, "not json", ""),
+            subprocess.CompletedProcess([], 0, '{"errors": []}', ""),
+            subprocess.TimeoutExpired("gh", 1),
+        ]
+        for answer in answers:
+            effect = {"side_effect": answer} if isinstance(answer, Exception) else {
+                "return_value": answer}
+            with mock.patch.object(retro.fleet_github, "run", **effect):
+                with self.assertRaises(retro.ReadError):
+                    retro.graphql(retro.PR_QUERY, owner="o", name="n", cursor=None)
+
+
+class Main(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.out = self.root / "out"
+        patches = [
+            mock.patch.object(retro, "fetch", side_effect=AssertionError("live GitHub read")),
+            mock.patch.object(retro, "tree_listing", return_value=LISTING),
+            mock.patch.dict(os.environ, {"HOME": str(self.root), "USERPROFILE": str(self.root)}),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_main(self, prs, until, *extra):
+        source = self.root / "input.json"
+        source.write_text(json.dumps({"prs": prs, "red_issues": []}))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = retro.main(["--input", str(source), "--out", str(self.out),
+                               "--until", until, *extra])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_record_then_a_worse_second_period(self):
+        code, text, _ = self.run_main([pr(1, at(2), rounds(1)), pr(2, at(3))], at(8))
+        self.assertEqual(code, 0)
+        self.assertIn("no earlier record", text)
+        self.assertNotIn("WORSE", text)
+        first = json.loads((self.out / "engine-7d-2030-01-08.json").read_text())
+        self.assertEqual((first["numbers"]["rounds"], first["numbers"]["instruction_kib"],
+                          first["since"], first["days"]), (1, 8, at(1), 7))
+
+        code, text, _ = self.run_main([pr(3, at(9), rounds(5)), pr(4, at(10))], at(15))
+        self.assertEqual(code, 0)
+        self.assertIn("WORSE blocking review rounds per merged PR: 2.5 (was 0.5)", text)
+        self.assertIn("      instruction files, KiB: 8 (was 8)", text)
+        self.assertIn("  most rounds: #3 (5 rounds, 50 lines)", text)
+        self.assertNotIn("#4", text)
+
+    def test_other_period_lengths_and_later_records_are_not_the_previous_one(self):
+        self.run_main([pr(1, at(2), rounds(1))], at(8), "--days", "3")
+        self.run_main([pr(1, at(2), rounds(1))], at(20))
+        (self.out / "engine-7d-2030-01-01.json").write_text("not json")
+        code, text, _ = self.run_main([pr(2, at(10), rounds(4))], at(15))
+        self.assertEqual(code, 0)
+        self.assertNotIn("WORSE", text)
+        self.assertIn("no earlier record", text)
+
+    def test_an_unreadable_input_writes_no_record(self):
+        source = self.root / "input.json"
+        for text in ("not json", json.dumps({"prs": [{"number": 1}], "red_issues": []}),
+                     json.dumps({"red_issues": []})):
+            source.write_text(text)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = retro.main(["--input", str(source), "--out", str(self.out),
+                                   "--until", at(8)])
+            self.assertEqual(code, 1)
+            self.assertIn("no record written", stderr.getvalue())
+        self.assertFalse(self.out.exists())
+
+    def test_a_failed_github_read_writes_no_record(self):
+        with mock.patch.object(retro, "fetch", side_effect=retro.ReadError("rate limited")):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = retro.main(["--out", str(self.out), "--until", at(8)])
+        self.assertEqual(code, 1)
+        self.assertIn("rate limited", stderr.getvalue())
+        self.assertFalse(self.out.exists())
+
+    def test_days_below_one_is_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            retro.main(["--days", "0"])
+        self.assertEqual(raised.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
