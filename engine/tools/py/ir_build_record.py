@@ -1034,7 +1034,7 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
         yield from (rule.output for rule in rules)
         return
 
-    copied = _Copied(build_dir)
+    copied = _Copied(build_dir, _changed(scan.before, made))
     # By file number: a compiler may spell a path in another case.
     unseen = {(info.st_dev, info.st_ino) for info in scan.changed.values()
               if stat.S_ISLNK(info.st_mode) or info.st_mtime_ns // _SECOND_NS <= written_s}
@@ -2105,8 +2105,10 @@ class _Copied:
     Many targets copy the same directories, so each is listed once.
     """
 
-    def __init__(self, build_dir: Path) -> None:
+    def __init__(self, build_dir: Path, changed: set[str]) -> None:
         self.build_dir = build_dir
+        # The files there that are new, or have other content, since the last build started.
+        self.changed = changed
         self._files: dict[tuple[Path, bool], list[tuple[str, int]]] = {}
 
     def _taken(self, source: Path, *, is_content: bool) -> list[tuple[str, int]]:
@@ -2128,8 +2130,10 @@ class _Copied:
 
         The copy itself tells, so it does not matter whether make knows of the file, or in
         which order the build ran. A copy made after the file is taken for a good one, as
-        the recipe may have changed it since. So is a missing one if its directory was
-        changed after the file.
+        the recipe may have changed it since. A missing one tells nothing, and neither does
+        its directory, which anything can change: the recipe may have moved it, or not have
+        run since the file was put there. So it is taken for a good one only if the file is
+        as it was when the last build started. One more build settles that.
 
         With ``since_ns`` only a file counts that was written, or put there, then or later,
         and only if the rule has run before.
@@ -2144,13 +2148,15 @@ class _Copied:
                         return path
         return ""
 
-    @staticmethod
-    def _is_older(rule: _Rule, place: str, path: str, written_ns: int, *, has_run: bool) -> bool:
+    def _is_older(self, rule: _Rule, place: str, path: str, written_ns: int, *,
+                  has_run: bool) -> bool:
         try:
             return written_ns >= os.stat(place).st_mtime_ns and not _is_same(path, place)
         except OSError:
             if has_run and not rule.output.exists():
                 return False
+        if os.path.realpath(path) in self.changed:
+            return True
         while not os.path.exists(place):
             place = os.path.dirname(place)
         return written_ns >= os.stat(place).st_mtime_ns
@@ -2202,6 +2208,12 @@ def _made(build_dir: Path, before: _Settled | None) -> dict[str, _Made]:
     return found
 
 
+def _changed(before: _Settled, made: dict[str, _Made]) -> set[str]:
+    """The files of ``made`` that are new, or have other content, since ``before``."""
+    return {path for path, now in made.items()
+            if path not in before.made or not now.is_as(before.made[path])}
+
+
 def _file_id(path: str) -> tuple[int, int] | None:
     """What two paths to one file share, however each is spelled or linked."""
     try:
@@ -2239,8 +2251,7 @@ def _outdated(compiles: _Compiles, before: _Settled, made: dict[str, _Made],
     old, and that no build has remade, is left out: make will do it anyway.
     """
     new = {path for path in made if path not in before.made}
-    rewritten = {path for path in made if path not in new
-                 and not made[path].is_as(before.made[path])}
+    rewritten = _changed(before, made) - new
     if not new and not rewritten:
         return
     listed = {rule.output: set(map(str, rule.prerequisites)) for rule in generated}
@@ -2335,23 +2346,25 @@ def _outdated(compiles: _Compiles, before: _Settled, made: dict[str, _Made],
             yield rule, []
 
 
-def _ran_too_early(build_dir: Path) -> list[tuple[_Rule, list[str]]]:
-    """The rules this build may have run before it wrote a file they need, as ``_outdated``.
+def _ran_too_early(build_dir: Path) -> tuple[list[tuple[_Rule, list[str]]], set[str]]:
+    """The rules this build may have run before it wrote a file they need, as ``_outdated``,
+    and the files of the build directory that it changed.
 
     Also keeps what the links of the build wrote.
     """
     before = _load_settled(build_dir)
     if before is None:
-        return []
+        return [], set()
     targets = list(_with_sources(_present_rule_dirs(build_dir)))
     rules = _rules(build_dir, targets)
+    made = _made(build_dir, before)
     commands = _Commands(rules, build_dir, _load_linked(build_dir), before.start_ns)
     late = list(_outdated(_Compiles(_existing(rules), commands), before,
-                          _made(build_dir, before), [rule for rule in rules if rule.is_generated]))
+                          made, [rule for rule in rules if rule.is_generated]))
     # The scan above reads no link line if nothing in the build directory has changed.
     commands.named()
     _store_linked(build_dir, commands.linked)
-    return late
+    return late, _changed(before, made)
 
 
 @dataclass(frozen=True)
@@ -2364,7 +2377,7 @@ class _Flaw:
     copied: str = ""
 
 
-def _flaws(build_dir: Path, start_ns: int, late: list[tuple[_Rule, list[str]]],
+def _flaws(copied: _Copied, start_ns: int, late: list[tuple[_Rule, list[str]]],
            rules: list[_Rule], dependencies: _Dependencies, ran: set[str]) -> Iterator[_Flaw]:
     """What the build that started at ``start_ns`` and ran the targets ``ran`` left behind."""
     for rule, inputs in late:
@@ -2378,7 +2391,6 @@ def _flaws(build_dir: Path, start_ns: int, late: list[tuple[_Rule, list[str]]],
         if inputs:
             yield _Flaw(rule, f"{rule.output} may have been made before this build wrote "
                         f"{inputs[0]}")
-    copied = _Copied(build_dir)
     for rule in rules:
         source = copied.older(rule)
         if source:
@@ -2396,12 +2408,12 @@ def _held_up(build_dir: Path, start_ns: int, targets: list[str],
     target that writes the file: building that again would change nothing.
     """
     # First, as it keeps what the links wrote, which the rest reads.
-    late = _ran_too_early(build_dir)
+    late, changed = _ran_too_early(build_dir)
     tree = list(_with_sources(_present_rule_dirs(build_dir)))
     rules = _rules(build_dir, tree)
     dependencies = _Dependencies(build_dir, rules,
                                  _Commands(rules, build_dir, _load_linked(build_dir)))
-    flaws = list(_flaws(build_dir, start_ns, late, rules, dependencies,
+    flaws = list(_flaws(_Copied(build_dir, changed), start_ns, late, rules, dependencies,
                         dependencies.needed_by(dependencies.named(targets))))
     if not flaws:
         return {}

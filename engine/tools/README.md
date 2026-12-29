@@ -122,7 +122,9 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   does not record the target; build it again. The next build also repeats a copy
   that make would not, because its rule does not list the file: it relinks a
   program whose post-build step copies it, and deletes an output whose rule lists
-  nothing. A copy that another target of the creation makes counts in the build
+  nothing. A copy that is not where the command puts it, as after a move, counts as
+  made only if the file is unchanged since the last build started, so the build that writes
+  the file may need repeating. A copy that another target of the creation makes counts in the build
   that wrote the file. Only `cmake -E copy` commands and files a rule lists are seen.
 - **A file that only a command names counts as an input**: a file of options
   (`@file`, `--config`), a compiler or a script that starts it, and each object,

@@ -113,6 +113,33 @@ add_custom_command(TARGET renamed POST_BUILD COMMAND ${copy} "${from}/map.txt" s
     COMMAND ${CMAKE_COMMAND} -E rename staged/new.txt staged/map.txt)
 CMAKE_EOF
 STAGED=("${PROGRAMS[@]}")
+# Each target writes below both directories without a word on the other's work: adder what
+# gains copies, and touches the directories that hold the copies.
+program gains <<'CMAKE_EOF'
+set(from "${CMAKE_CURRENT_BINARY_DIR}/payload")
+file(WRITE "${from}/old.txt" "old\n")
+file(MAKE_DIRECTORY "${from}/deep")
+add_custom_target(gains_stage COMMAND ${copy}_directory "${from}" staged)
+add_dependencies(gains gains_stage)
+add_custom_target(adder DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/added"
+    COMMAND ${copy}_directory "${CMAKE_CURRENT_SOURCE_DIR}/added" "${from}"
+    COMMAND ${CMAKE_COMMAND} -E touch staged/unrelated.txt staged/deep/unrelated.txt)
+CMAKE_EOF
+# Its copy is never where the command puts it, and its source is written by each build.
+program moves <<'CMAKE_EOF'
+set(from "${CMAKE_CURRENT_BINARY_DIR}/payload")
+add_custom_target(moves_write COMMAND ${copy}
+    "${CMAKE_CURRENT_SOURCE_DIR}/text.txt" "${from}/text.txt")
+file(MAKE_DIRECTORY "${from}")
+add_custom_target(moves_stage COMMAND ${copy}_directory "${from}" staged
+    COMMAND ${CMAKE_COMMAND} -E rename staged/text.txt staged/moved.txt)
+add_dependencies(moves_stage moves_write)
+add_dependencies(moves moves_stage)
+CMAKE_EOF
+# Apart from the rest, as its first build is not recorded.
+unset 'PROGRAMS[${#PROGRAMS[@]}-1]'
+mkdir -p creations/gains/added/deep
+echo one > creations/moves/text.txt
 
 # shared stages what beside finds in the directory, and beside does not depend on it.
 program beside <<'CMAKE_EOF'
@@ -167,6 +194,9 @@ UNRECORDED="no completed build of the target is recorded"
 build zero "the map" --target writer copier
 build zero "every program" --target "${PROGRAMS[@]}" shared
 expect "$CURRENT" "after its first build" writer "${PROGRAMS[@]}"
+# This build wrote what it copies, and only a second one shows that the copy is moved.
+build zero "a program that moves its copy" --target moves
+expect "$UNRECORDED" "after its first build" moves
 expect_staged first_marker "holds the first map" "${STAGED[@]}"
 
 sleep 1.1
@@ -212,5 +242,39 @@ grep -q fifth_marker "$BUILD/creations/in_order/staged/map.txt" ||
 build zero "that program again" --target in_order
 expect "$CURRENT" "after its second build" in_order
 expect_staged fifth_marker "holds the fifth map" in_order
+
+# A file that is new after the copy has none, and a later change of the directory where that
+# would lie hides nothing.
+expect_added() {
+    local name
+    for name in "$@"; do
+        cmp -s "$FIXTURE/creations/gains/added/$name" "$BUILD/creations/gains/staged/$name" &&
+            ok "holds the added $name" || bad "holds the added $name"
+    done
+}
+sleep 1.1
+echo new > creations/gains/added/new.txt
+echo new > creations/gains/added/deep/new.txt
+build zero "a program, then new files for it" --target gains adder
+expect "$UNRECORDED" "without the new files" gains
+assert_contains "$(cat "$BUILD_LOG")" "/new.txt was written after" "names a new file"
+build zero "that program again" --target gains
+expect "$CURRENT" "after one more build" gains
+expect_added new.txt deep/new.txt
+echo newer > creations/gains/added/newer.txt
+build zero "only a new file" --target adder
+expect "$UNRECORDED" "with a new file, not asked for" gains
+build zero "that program alone" --target gains
+expect "$CURRENT" "after its own build" gains
+expect_added newer.txt
+rm "$BUILD/creations/gains/payload/newer.txt"
+build zero "that program with a file less" --target gains
+expect "$CURRENT" "with a file less" gains
+
+echo two > creations/moves/text.txt
+build zero "a program that moves its copy, with new text" --target moves
+build zero "that program again" --target moves
+expect "$CURRENT" "though its copy is moved and its source written each time" moves
+assert_eq "$(cat "$BUILD/creations/moves/staged/moved.txt" | tr -d '\r')" "two" "and holds the text"
 
 summarize "ir-build staged copy tests (real cmake)"
