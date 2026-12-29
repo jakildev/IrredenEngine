@@ -291,7 +291,8 @@ fi
 # runner finds them in the process table. A process is the suite's when it is
 # linked to the suite's leader in at least one of these ways:
 #   - its parent is the leader, or a process already linked;
-#   - its group is headed by the leader, or by a process already linked;
+#   - its group is headed by the leader, or by a process already linked, which
+#     may have ended since: a group keeps its number while it has a member;
 #   - an earlier reading listed it, by its pid together with its start time, so
 #     a number that has passed to another process is not taken for the suite's;
 #   - the host's anchor names it: see find_anchor.
@@ -312,13 +313,17 @@ fi
 # to file $2: pid, tab, pid/start time, tab, the line shown to a reader. $1 is
 # `shell` for everything below the calling shell, or `parent` for everything
 # below the calling shell's parent, leaving the caller out. $3 is the mark of
-# the suite, or of the run for `shell`. A process named in the rows file by an
-# earlier call stays owned when its parent has ended. For `shell` so does one
-# named in the rows file of any suite, whose leader may have ended that parent.
+# the suite, or of the run for `shell`.
+# File $2.seen keeps every process a call has shown, by pid/start time, and
+# $2.groups the groups that owned processes headed and that still have a member.
+# What they name stays owned when its parent or its group's head has ended. For
+# `shell` so does what the files of any suite name, whose leader may have ended
+# that parent.
 # For `shell`, the runner's own shells get no row: a pid in $work/held that is a
 # child of the runner, or of another such shell. Any other process with such a
 # number got it after a leader or a worker ended, and is shown.
-# Fails when the table cannot be read within five seconds.
+# Fails when the table cannot be read within five seconds, or when it leaves out
+# a process or a group of those files that still exists.
 owned_processes() (
     tries=0
     rm -f "$2.done"
@@ -346,17 +351,20 @@ owned_processes() (
             echo unread > "$2.done"
             exit
         fi
-        touch "$2"
-        # Read after the table: a leader publishes its rows before it signals, so
-        # a parent this table no longer shows had its children listed by now.
-        rows=("$2")
-        [[ "$1" != shell ]] || rows+=("$work"/owned/*/rows)
-        cat "${rows[@]}" > "$2.known"
-        LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" '
+        touch "$2.seen" "$2.groups"
+        # Read after the table: a leader publishes both before it signals, so a
+        # parent this table no longer shows had its children listed by now.
+        seen=("$2.seen") groups=("$2.groups")
+        [[ "$1" != shell ]] || seen+=("$work"/owned/*/rows.seen) groups+=("$work"/owned/*/rows.groups)
+        cat "${seen[@]}" > "$2.known"
+        cat "${groups[@]}" > "$2.headed"
+        if ! LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" \
+            -v seen_file="$2.seen.new" -v groups_file="$2.groups.new" -v absent_file="$2.absent" '
             BEGIN { split(held_pids, list); for (i in list) held[list[i]] = 1 }
             FILENAME == ARGV[1] { reader = $1; next }
             FILENAME == ARGV[2] { marked[$1] = 1; next }
-            FILENAME == ARGV[3] { split($0, known_row, "\t"); known[known_row[2]] = 1; next }
+            FILENAME == ARGV[3] { known[$1] = 1; next }
+            FILENAME == ARGV[4] { headed[$1] = 1; next }
             {
                 sub(/^[^0-9]*/, "")
                 if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/) next
@@ -399,6 +407,8 @@ owned_processes() (
                 # was started that way, and the group then holds processes it
                 # did not start.
                 if (scope == "parent") heads[root] = 1
+                # A group whose number is a running process again is headed by it.
+                for (g in headed) if (!(g in parent)) heads[g] = 1
                 do {
                     grew = 0
                     for (i = 1; i <= count; i++) {
@@ -413,8 +423,32 @@ owned_processes() (
                     if ((order[i] in owned) && !(parent[order[i]] in owned)) show(order[i], 0)
                 for (i = 1; i <= count; i++)
                     if ((order[i] in owned) && !(order[i] in shown)) show(order[i], 0)
-            }' "$2.reader" "$2.marked" "$2.known" "$2.table" > "$2.new" \
-            && mv -f "$2.new" "$2" && echo read > "$2.done" || echo unread > "$2.done"
+                for (i = 1; i <= count; i++) {
+                    p = order[i]; has_member[group[p]] = 1
+                    if (!(p in owned)) continue
+                    if (!is_held(p)) known[key[p]] = 1
+                    if (group[p] in heads) headed[group[p]] = 1
+                }
+                printf "" > seen_file; printf "" > groups_file; printf "" > absent_file
+                for (k in known) {
+                    print k > seen_file
+                    split(k, identity, "/")
+                    if (!(identity[1] in parent)) print identity[1] > absent_file
+                }
+                for (g in headed) if (g in has_member) print g > groups_file; else print "-" g > absent_file
+            }' "$2.reader" "$2.marked" "$2.known" "$2.headed" "$2.table" > "$2.new"; then
+            echo unread > "$2.done"
+            exit
+        fi
+        # What exists and is not in the table was left out of it.
+        complete=1
+        while read -r id; do
+            kill -0 -- "$id" || continue
+            complete=0
+            [[ "$id" != -* ]] || echo "${id#-}" >> "$2.groups.new"
+        done < "$2.absent"
+        mv -f "$2.seen.new" "$2.seen" && mv -f "$2.groups.new" "$2.groups" \
+            && [[ "$complete" -eq 1 ]] && mv -f "$2.new" "$2" && echo read > "$2.done" || echo unread > "$2.done"
     ) </dev/null >/dev/null 2>&1 &
     reader=$!
     while [[ ! -s "$2.done" && $tries -lt 100 ]]; do
@@ -595,7 +629,7 @@ mark_profile() {
 # not be handled until the suite ended.
 run_owned() {
     local dir="$1" leader rc=0
-    local -a anchored=()
+    local -a anchored=() finished
     shift
     mkdir -p "$dir" || exit 1
     case "$anchor" in
@@ -611,7 +645,11 @@ run_owned() {
     set +m
     : > "$work/held/$leader"
     wait "$leader" 2>/dev/null || rc=$?
-    rm -f "$work/held/$leader"
+    # With the leader its group's number is free, and a suite shown to have left
+    # nothing has nothing to find again.
+    finished=("$work/held/$leader" "$dir/rows.groups")
+    [[ ! -e "$dir/drained" ]] || finished+=("$dir/rows.seen")
+    rm -f "${finished[@]}"
     if [[ -e "$dir/timed-out" ]]; then
         return 124
     fi

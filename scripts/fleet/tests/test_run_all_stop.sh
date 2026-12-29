@@ -285,5 +285,25 @@ shown=$(
     cut -f1 "$work/rows" | tr '\n' ' '
 )
 assert_eq "$shown" "14 15 " "T43 the suite and its child are the only ones to end"
+# A suite's earlier readings named process 20 and the groups 21, 23 and 25. By now
+# 20 and 21 are the numbers of other processes, 21 with a child (22) in its group.
+# Group 23 lost its head and kept a member (24), and group 25 is gone.
+reading_of() (  # $1 = the process or group that `kill -0` still finds
+    exists="$1" work="$TMPROOT/t43-reused$1" anchor=none
+    mkdir -p "$work/held" "$work/owned/test_a.sh"
+    echo "20/Sun_Jan_1_00:00:00_2023" > "$work/owned/test_a.sh/rows.seen"
+    printf '%s\n' 21 23 25 > "$work/owned/test_a.sh/rows.groups"
+    kill() { [[ "$*" == "-0 -- $exists" ]]; }
+    ps() {
+        local row
+        for row in "$$ 1 $$" "$(cat "$work/rows.reader") $$ $$" "20 1 20" "21 1 21" "22 21 21" "24 1 23"; do
+            echo "$row S 00:01 Mon Jan  1 00:00:00 2024 fixture"
+        done
+    }
+    owned_processes shell "$work/rows" mark || echo "unread "
+    [[ ! -e "$work/rows" ]] || cut -f1 "$work/rows" | tr '\n' ' '
+)
+assert_eq "$(reading_of none)" "24 " "T43 a number that has passed on is not the suite's, a group without its head is"
+assert_eq "$(reading_of -25)" "unread " "T43 a table without the last member of a group that exists is not a reading"
 
 summarize "run_all.sh stop tests"

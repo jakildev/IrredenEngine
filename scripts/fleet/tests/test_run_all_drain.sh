@@ -109,6 +109,34 @@ if [[ "$(uname -s)" == Darwin ]]; then
     fi
     kill -KILL "$named"
     wait "$named" 2>/dev/null
+    # $1 = the error the lookup of an ended, not yet awaited child gives: 0 for none.
+    table_with() {
+        python3 -B - "$SCRIPT_DIR" "$1" <<'PY'
+import contextlib, ctypes, io, os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import suite_anchor
+child = subprocess.Popen(["true"])
+os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+error, load = int(sys.argv[2]), ctypes.CDLL
+def library(*args, **options):
+    lib = load(*args, **options)
+    lookup = lib.proc_pidinfo
+    def proc_pidinfo(pid, *rest):
+        if error and pid == child.pid:
+            ctypes.set_errno(error)
+            return 0
+        return lookup(pid, *rest)
+    lib.proc_pidinfo = proc_pidinfo
+    return lib
+ctypes.CDLL = library
+with contextlib.redirect_stdout(io.StringIO()) as rows:
+    status = suite_anchor.table()
+print(status, *[row.split()[3] for row in rows.getvalue().splitlines() if row.split()[0] == str(child.pid)])
+PY
+    }
+    assert_eq "$(table_with 0)" "0 Z" "T45 an ended process that was not awaited has a row"
+    assert_eq "$(table_with 3)" "0" "T45 a process that is gone (ESRCH) has none"
+    assert_eq "$(table_with 5)" "1" "T45 any other failed lookup fails the table"
 fi
 
 echo "T46: the run says when this host ties no process to a suite"
@@ -149,8 +177,8 @@ if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
     echo "T48: with no anchor, a process stays the suite's when the runner has ended its parent"
     d=$(new_repo_sandbox t48)
     # The holder is in the suite's group and its child is not. The holder ends at
-    # the first TERM. The child outlives it, and once its parent is gone it stops
-    # the runner, if the case asks for that.
+    # the first TERM, and its child outlives it. A late child's parent heads the
+    # group the child is in.
     cat > "$d/test_holder.sh" <<'EOF'
 #!/usr/bin/env bash
 bash "$FIXTURE_DIR/holder" &
@@ -163,7 +191,7 @@ EOF
 #!/usr/bin/env bash
 echo "holder $$" >> "$TREE_DIR/pids"
 set -m
-bash "$FIXTURE_DIR/held" "$$" &
+bash "$FIXTURE_DIR/$HOLDER_CHILD" "$$" &
 wait
 EOF
     cat > "$d/fixture/held" <<'EOF'
@@ -173,39 +201,96 @@ on_term() {
     trap '' TERM
     while kill -0 "$1" 2>/dev/null; do "$REAL_SLEEP" 0.02; done
     : > "$TREE_DIR/orphaned"
-    [[ -z "$HOLDER_STOPS" ]] || kill -TERM "$(cat "$TREE_DIR/runner.pid")"
 }
 trap 'on_term "$1"' TERM
 : > "$TREE_DIR/ready"
 for (( i = 0; i < 300; i++ )); do "$REAL_SLEEP" 0.2; done
 EOF
+    cat > "$d/fixture/late" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == started ]]; then
+    echo "held $$" >> "$TREE_DIR/pids"
+    while kill -0 "$2" 2>/dev/null; do "$REAL_SLEEP" 0.02; done
+    : > "$TREE_DIR/orphaned"
+else
+    trap 'bash "$FIXTURE_DIR/late" started "$$" & exit' TERM
+    : > "$TREE_DIR/ready"
+fi
+for (( i = 0; i < 300; i++ )); do "$REAL_SLEEP" 0.2; done
+EOF
     commit_sandbox "$d"
+    # Runs its arguments as a command that prints the process table. Once the child
+    # has lost its parent, the first $HOLDER_HIDES tables leave out its group, and
+    # the table after those comes with a stop of the runner, if the case asks for it.
+    hiding="$TMPROOT/hiding"
+    mkdir "$hiding"
+    cp "$no_anchor/sandbox-exec" "$hiding/"
+    cat > "$hiding/reading" <<'EOF'
+#!/usr/bin/env bash
+table=$("$@") || exit 1
+if [[ -e "$TREE_DIR/orphaned" ]]; then
+    echo reading >> "$TREE_DIR/readings"
+    count=$(grep -c . "$TREE_DIR/readings")
+    [[ -z "$HOLDER_STOPS" || "$count" -ne $((HOLDER_HIDES + 1)) ]] || kill -TERM "$(cat "$TREE_DIR/runner.pid")"
+    [[ "$count" -gt "$HOLDER_HIDES" ]] || table=$(awk -v hidden="$(sed -n 's/^held //p' "$TREE_DIR/pids")" '$1 != hidden && $3 != hidden' <<<"$table")
+fi
+printf '%s\n' "$table"
+EOF
+    printf '#!/usr/bin/env bash\n[[ "$1" == -axww ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+        "$real_ps" "$hiding" "$real_ps" > "$hiding/ps"
+    printf '#!/usr/bin/env bash\n[[ "${*: -1}" == table ]] || exit 1\nexec "%s/reading" "%s" "$@"\n' \
+        "$hiding" "$(command -v python3)" > "$hiding/python3"
+    chmod +x "$hiding/"*
     # $1 = whether the suite `ends` or `hangs`, $2 = `stops` when the runner is to
-    # be stopped, $3 = serial or jobs.
+    # be stopped, $3 = serial or jobs, $4 = how many tables leave the child out,
+    # $5 = the child: `held`, or `late`, which starts when its parent is ended.
+    holder_name() { echo "holder-$1-${2:-runs}-$3-$4-$5"; }
     holder_run_of() {
-        local args=(--timeout 3) runner_pid
+        local args=(--timeout 3)
         [[ "$1" == hangs ]] || args=(--timeout 600)
         [[ "$3" == serial ]] || args+=(--jobs 2)
-        tree_env "$d" "holder-$1-${2:-runs}-$3"
+        tree_env "$d" "$(holder_name "$@")"
         # Written by the runner's own process before it becomes the runner.
-        HOLDER_SUITE="$1" HOLDER_STOPS="$2" PATH="$no_anchor:$FIXTURE_DIR:$PATH" bash -c \
+        HOLDER_SUITE="$1" HOLDER_STOPS="$2" HOLDER_HIDES="$4" HOLDER_CHILD="$5" \
+            PATH="$hiding:$FIXTURE_DIR:$PATH" bash -c \
             'echo "$$" > "$TREE_DIR/runner.pid"; exec bash "$@"' _ "$d/run_all.sh" "${args[@]}" \
             > "$TREE_DIR/runner.out" 2>&1
-        rc=$?
-        out=$(cat "$TREE_DIR/runner.out")
+        echo "$?" > "$TREE_DIR/rc"
     }
-    for arm in serial jobs; do
-        for suite in hangs ends; do
-            case_name="T48 $arm, a stop while a suite that $suite is being ended:"
-            holder_run_of "$suite" stops "$arm"
-            [[ -e "$TREE_DIR/orphaned" ]] && ok "$case_name control: the process was asked to end, and lost its parent" \
-                || bad "$case_name control: the process was asked to end, and lost its parent"
-            assert_eq "$rc" "143" "$case_name the exit status is the signal's"
+    holder_cases=(
+        "hangs stops serial 0 held" "ends stops serial 0 held" "ends - serial 0 held"
+        "hangs stops jobs 0 held" "ends stops jobs 0 held" "ends - jobs 0 held"
+        "hangs stops serial 1 held" "ends stops serial 1 held" "ends - serial 1 held"
+        "hangs - serial 1 held" "ends - serial 2 held" "ends - serial 99 held"
+        "hangs stops serial 0 late" "ends stops serial 0 late" "ends - serial 0 late"
+    )
+    running=0
+    for holder_case in "${holder_cases[@]}"; do
+        read -r suite stops arm hides child <<<"$holder_case"
+        ( holder_run_of "$suite" "${stops#-}" "$arm" "$hides" "$child" ) &
+        running=$((running + 1))
+        [[ $((running % 5)) -ne 0 ]] || wait
+    done
+    wait
+    for holder_case in "${holder_cases[@]}"; do
+        read -r suite stops arm hides child <<<"$holder_case"
+        TREE_DIR="$TMPROOT/tree-$(holder_name "$suite" "${stops#-}" "$arm" "$hides" "$child")"
+        case_name="T48 $arm, a suite that $suite, $([[ "$stops" == - ]] && echo no || echo a) stop, $child child and its group left out of $hides tables:"
+        [[ -e "$TREE_DIR/orphaned" && -n "$(tree_pid held)" ]] && ok "$case_name control: the child lost its parent" \
+            || bad "$case_name control: the child lost its parent"
+        out=$(cat "$TREE_DIR/runner.out")
+        case "$stops:$suite:$hides" in
+            stops:*) want="143:" ;;
+            -:hangs:*) want="1:FAIL  test_holder.sh (timed out after 3s)" ;;
+            -:ends:99) want="1:FAIL  test_holder.sh (cleanup incomplete)" ;;
+            *) want="0:PASS  test_holder.sh" ;;
+        esac
+        assert_eq "$(cat "$TREE_DIR/rc"):$(result_lines "$out")" "$want" "$case_name the result"
+        if [[ "$hides" == 99 ]]; then
+            assert_eq "$(tree_survivors)" "held $(tree_pid held)" "$case_name control: the child still runs"
+        else
             assert_eq "$(tree_survivors)" "" "$case_name nothing survives"
-        done
-        holder_run_of ends "" "$arm"
-        assert_eq "$rc:$(result_lines "$out")" "0:PASS  test_holder.sh" "T48 $arm: a suite that ends by itself passes"
-        assert_eq "$(tree_survivors)" "" "T48 $arm: ... and nothing it started survives"
+        fi
     done
 fi
 

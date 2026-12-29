@@ -14,10 +14,11 @@ life, so a name made up for one suite marks whatever that suite started.
 
 `table` (macOS) prints the running processes as `ps -axww -o
 pid=,ppid=,pgid=,stat=,etime=,lstart=,command=` does, for a sandbox that refuses
-to start ps.
+to start ps. It fails when it cannot read a process that still exists.
 """
 
 import ctypes
+import errno
 import os
 import signal
 import sys
@@ -74,6 +75,7 @@ class FullInfo(ctypes.Structure):
 
 PROC_PIDTBSDINFO = 3
 PROC_PIDT_SHORTBSDINFO = 13
+WITH_ZOMBIES = 1
 CTL_KERN, KERN_PROCARGS2 = 1, 49
 ZOMBIE = 5
 
@@ -104,13 +106,15 @@ def elapsed(seconds):
 def table():
     if sys.platform != "darwin":
         return 1
-    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
 
     def info_of(pid, flavor, kind):
         info = kind()
         size = ctypes.sizeof(info)
-        read = libc.proc_pidinfo(pid, flavor, ctypes.c_uint64(0), ctypes.byref(info), size)
-        return info if read == size else None
+        ctypes.set_errno(0)
+        read = libc.proc_pidinfo(pid, flavor, ctypes.c_uint64(WITH_ZOMBIES),
+                                 ctypes.byref(info), size)
+        return (info, 0) if read == size else (None, ctypes.get_errno())
 
     room = libc.proc_listallpids(None, 0) * 2
     pids = (ctypes.c_int * max(room, 1))()
@@ -118,11 +122,13 @@ def table():
     buffer = ctypes.create_string_buffer(1 << 20)
     now, seen_self = time.time(), False
     for pid in pids[:max(count, 0)]:
-        info = info_of(pid, PROC_PIDT_SHORTBSDINFO, ShortInfo)
-        if info is None or info.pid != pid:
+        info, error = info_of(pid, PROC_PIDT_SHORTBSDINFO, ShortInfo)
+        full, full_error = info_of(pid, PROC_PIDTBSDINFO, FullInfo)
+        if errno.ESRCH in (error, full_error):
             continue
+        if info is None or (full is None and full_error != errno.EPERM):
+            return 1
         seen_self = seen_self or pid == os.getpid()
-        full = info_of(pid, PROC_PIDTBSDINFO, FullInfo)
         started = full.start_tvsec if full else 0
         state = "Z" if info.status == ZOMBIE else "S"
         command = command_of(libc, pid, buffer) or f"({info.comm.decode(errors='replace')})"
