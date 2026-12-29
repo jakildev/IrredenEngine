@@ -1464,46 +1464,124 @@ def stops_runtimes(record: dict) -> bool:
     return HOLDS_RUNTIMES and record.get("hold_runtimes") != "off"
 
 
+def process_state(pid: int) -> tuple[int, str]:
+    """Parent and state, including unreaped children. Darwin SSTOP and SZOMB are 4 and 5."""
+    if platform.system() == "Linux":
+        stat = Path(f"/proc/{pid}/stat").read_bytes()
+        fields = stat[stat.rfind(b")") + 2:].split()
+        return int(fields[1]), fields[0].decode()
+    info = ProcBsdInfo()
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+    size = libproc.proc_pidinfo(pid, 3, 1, ctypes.byref(info), ctypes.sizeof(info))
+    if size != ctypes.sizeof(info) or info.pid != pid:
+        raise ProcessLookupError(pid)
+    return info.ppid, {4: "T", 5: "Z"}.get(info.status, "R")
+
+
+def lock_holders() -> set[int]:
+    """GPU and perf are acquired after the barrier. Their owners must be free to exit."""
+    holders = set()
+    for resource in ("gpu", "perf"):
+        directory = ROOT.parent / resource / "lock"
+        for name in ("owner", "pid"):
+            try:
+                holders.add(int((directory / name).read_text().splitlines()[0]))
+                break
+            except FileNotFoundError:
+                continue
+    return holders
+
+
+def stop_process(row: dict, stop: Path, parent: int | None, deadline: float) -> None:
+    pid = row["pid"]
+    held = read_agreed(stop)
+    pending = held and all(held.get(key) == row[key] for key in ("pid", "start_time"))
+    if held and not pending and (parent is not None or not keep_stop(stop.parent)):
+        raise IncompletePoll(f"{stop} still occupied")
+    _, state = process_state(pid)
+    if state in ("T", "t"):
+        if pending and runtime_alive(row):
+            return
+        raise IncompletePoll(f"pid={pid} already stopped")
+    if not pending:
+        atomic_json(stop, row)
+    try:
+        actual_parent, state = process_state(pid)
+        if now() >= deadline:
+            raise IncompletePoll(f"pid={pid} stop deadline")
+        if ((parent is not None and actual_parent != parent)
+                or state in ("T", "t") or not runtime_alive(row)):
+            raise IncompletePoll(f"pid={pid} changed before stop")
+        os.kill(pid, signal.SIGSTOP)
+    except (OSError, IncompletePoll):
+        if not pending:
+            stop.unlink(missing_ok=True)
+        raise
+    while process_state(pid)[1] != "T":
+        if now() >= deadline or not runtime_alive(row):
+            raise IncompletePoll(f"pid={pid} did not stop")
+        time.sleep(0.005)
+
+
+def stop_tree(path: Path, meta: dict, row: dict, record: dict) -> None:
+    """Walk one generation at a time. Only a confirmed stop closes the parent's fork race."""
+    root = row["pid"]
+    deadline = record["stop_deadline"]
+    registration = row
+    row = {**row, "tag": path.name}
+    parents = process_parents()
+    if root in lineage(os.getpid(), parents) or root in lineage(record["pid"], parents):
+        raise IncompletePoll(f"{path.name} contains the benchmark")
+    stop_process(row, path / RUNTIME_HELD_FILE, None, deadline)
+    frontier = {root}
+    owned = {root: row}
+    while frontier:
+        if now() >= deadline:
+            raise IncompletePoll(f"{path.name} stop deadline")
+        def children_of_stopped():
+            parents = process_parents()
+            if not frontier.issubset(parents):
+                raise IncompletePoll(f"{path.name} incomplete process table")
+            return {pid: parent for pid, parent in parents.items() if parent in frontier}
+
+        children = child_lists(agreed(children_of_stopped, path))
+        excluded = excluded_roots(path, meta, os.getpid(), 0, {}, strict=True)
+        following = set()
+        for parent in frontier:
+            for pid in children.get(parent, []):
+                if pid in excluded or process_ended(pid):
+                    continue
+                stamp = process_start(pid)
+                if not stamp or not runtime_alive(owned[parent]):
+                    raise IncompletePoll(f"{path.name} uncertain ancestry for pid={pid}")
+                child = {**row, "pid": pid, "start_time": stamp}
+                stop = STOPS / f"{pid}-{stamp}.json"
+                stop_process(child, stop, parent, deadline)
+                following.add(pid)
+                owned[pid] = child
+        frontier = following
+    if lock_holders() & owned.keys() or read_agreed(path / RUNTIME_FILE) != registration:
+        raise IncompletePoll(f"{path.name} lock or registration changed")
+    for pid, member in owned.items():
+        if process_state(pid)[1] != "T" or not runtime_alive(member):
+            raise IncompletePoll(f"{path.name} lost stop pid={pid}")
+
+
 def stop_runtimes(record: dict, leases: list[Path]) -> None:
-    """Stop the registered runtime of each of `leases` for the hold of `record`.
-
-    The caller has the hold lock.
-
-    The lease that asked for the window keeps its runtime: its benchmark writes
-    to it. Each stop is written to the lease before it is sent, so one whose
-    window never releases it is still found and undone. It names no window:
-    every recorded stop belongs to the window that holds, so taking over one that
-    an earlier window left pending is no write, and cannot fail.
-    """
+    """Under the hold lock, record each stop before signaling it for any sweeper to undo."""
     if not stops_runtimes(record):
         return
     for path in leases:
-        meta = read_json(path / "lease.json")
-        row = read_json(path / RUNTIME_FILE)
+        meta = admission_row(path / "lease.json", "holder_pid")
+        row = admission_row(path / RUNTIME_FILE, "pid")
         if not meta or not row or row.get("lease") != meta.get("id"):
             continue
-        if meta.get("tag") == record.get("owner") or not runtime_alive(row):
+        if meta.get("tag") == record.get("owner"):
             continue
-        stop = path / RUNTIME_HELD_FILE
-        held = read_json(stop) or {}
-        pending = all(held.get(key) == row.get(key) for key in ("pid", "start_time"))
-        if not pending:
-            # A stop already here names a process the lease registered before
-            # this one, and the lease has room for one.
-            if not keep_stop(path):
-                continue
-            try:
-                replace_json(stop, {**row, "tag": path.name})
-            except OSError:
-                continue
-        try:
-            # A pending stop is sent again: a cleanup cut short may have
-            # continued its runtime.
-            os.kill(int(row["pid"]), signal.SIGSTOP)
-        except OSError:
-            if not pending:
-                # Nothing was stopped, so no record is left for a reader to undo.
-                stop.unlink(missing_ok=True)
+        if not row.get("start_time"):
+            raise IncompletePoll(f"{path.name} missing runtime identity")
+        if same_process(row["pid"], "", row["start_time"], path):
+            stop_tree(path, meta, row, record)
 
 
 CONTINUED, GONE, UNDELIVERED = "continued", "gone", "undelivered"
@@ -1594,7 +1672,12 @@ def settle_stop(stop: Path) -> bool:
 
 
 def let_runtime_go(path: Path) -> bool:
-    """`settle_stop` for the stop the lease at `path` carries; True when it carries none."""
+    """Release this lease's descendants as well as the stop inside the lease."""
+    meta = read_json(path / "lease.json")
+    if meta:
+        for stop in listed(STOPS) or []:
+            if stop.suffix == ".json" and (read_json(stop) or {}).get("lease") == meta.get("id"):
+                settle_stop(stop)
     return settle_stop(path / RUNTIME_HELD_FILE)
 
 
@@ -2592,6 +2675,14 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
         leases = admission_entries(LEASES)
         if unswept_lease(leases, swept):
             return False
+        if stops_runtimes(record) and leases:
+            holders = lock_holders()
+            if holders:
+                parents = process_parents()
+                for path in leases:
+                    runtime = admission_row(path / RUNTIME_FILE, "pid")
+                    if runtime and any(runtime["pid"] in lineage(pid, parents) for pid in holders):
+                        return False
         last = last_lease()
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
@@ -2610,9 +2701,14 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
         off = switch_off()
         if off is not False:
             return no_hold_under(off)
-        stop_runtimes(held, leases)
+        try:
+            stop_deadline = min(deadline, held_at + float(held["max_seconds"]))
+            stop_runtimes({**held, "stop_deadline": stop_deadline}, leases)
+        except (OSError, ValueError, IndexError, IncompletePoll) as error:
+            release_runtimes({**held, "path": str(RECORDS / record_id)})
+            raise InvalidRecord(f"runtime protection failed: {error}") from error
         off = switch_off()
-        if off is not False:
+        if off is not False or (stops_runtimes(held) and now() >= stop_deadline):
             release_runtimes({**held, "path": str(RECORDS / record_id)})
             return no_hold_under(off)
     return True
@@ -2797,7 +2893,7 @@ def own_record(path: Path) -> tuple[dict | None, str]:
 
 
 def untold_lease(record: dict, lines: list[str]) -> list[str]:
-    """The report line of a lease created inside the hold of `record` that no event in `lines` names.
+    """Report a lease created during the hold that no event in `lines` names.
 
     The caller has the hold lock, which a creation takes too. A record without
     the field was held by another checkout's barrier: there is nothing to compare.

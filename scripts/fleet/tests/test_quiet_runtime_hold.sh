@@ -71,6 +71,7 @@ esac
 cat > "$TMP_ROOT/runtime.py" <<'PY'
 """The stand-in runtime: waits on one call, then takes one turn of work."""
 import pathlib
+import subprocess
 import sys
 import time
 
@@ -85,6 +86,24 @@ def wait_for(name):
         time.sleep(0.05)
 
 
+if len(sys.argv) > 2:
+    deadline = time.monotonic() + 12
+    (root / "ready").touch()
+    wait_for("held")
+    if root.name == "child-cap":
+        (root / ("expired" if time.monotonic() >= deadline else "early")).touch()
+    else:
+        end = time.monotonic() + 4
+        while time.monotonic() < end:
+            pass
+    (root / "worked").touch()
+    sys.exit()
+
+if root.name in ("gpu", "perf"):
+    subprocess.Popen(["ir-acquire", root.name, "--", "sh", str(root.parent / "hold_until.sh"),
+                      str(root / "locked"), str(root / "unlock")])
+if root.name.startswith("child-"):
+    subprocess.Popen(["sh", "-c", '"$@" & wait', "sh", sys.executable, __file__, str(root), "child"])
 wait_for("call-returned")
 (root / "turn-started").write_text("started\n")
 # Runnable for the whole turn, so it is sampled at whatever share the host gives.
@@ -196,10 +215,13 @@ request_hold() {
 }
 
 runtime_stopped() {
-    case "$(ps -o stat= -p "$RUNTIME_PID" 2>/dev/null | tr -d ' \r')" in
-        T*) return 0 ;;
-    esac
-    return 1
+    python3 - "$REPO_ROOT/engine/tools/lib" "$RUNTIME_PID" <<'PYTHON'
+import sys
+sys.path.insert(0, sys.argv[1])
+import quiet_window
+sys.exit(quiet_window.process_state(int(sys.argv[2]))[1] != "T")
+PYTHON
+
 }
 
 # call_returns — the waited-on call returns inside the hold; records whether
@@ -422,8 +444,7 @@ class CutShort(Exception):
 
 
 def ended_unreaped(pid):
-    listed = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-    return listed.stdout.strip().startswith("Z")
+    return quiet.process_state(pid)[1] == "Z"
 
 
 runtime = subprocess.Popen(["sleep", "60"])
@@ -513,8 +534,10 @@ def run(*args):
 
 
 def stopped(pid):
-    listed = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-    return listed.stdout.strip().startswith("T")
+    try:
+        return quiet.process_state(pid)[1] == "T"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
 
 
 def wait_while(condition):
@@ -616,8 +639,10 @@ def run(*args):
 
 
 def stopped(pid):
-    listed = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-    return listed.stdout.strip().startswith("T")
+    try:
+        return quiet.process_state(pid)[1] == "T"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
 
 
 def wait_while(condition):
@@ -703,7 +728,7 @@ def io_error(calls, matches, once=False, wanted=True):
 
 owner = subprocess.Popen(["sleep", "120"])
 below = middle = None
-if moment == "own-above":
+if moment in ("own-above", "stop-refused"):
     # A runtime with a process below it, which asks for the second window.
     runtime = subprocess.Popen([shutil.which("bash") or "bash", "-c", "sleep 120 & echo $!; wait"],
                                stdout=subprocess.PIPE, text=True)
@@ -740,8 +765,12 @@ def after_refusal():
 
 
 if moment == "stop-refused":
-    with restricted(runtime.pid, refused=(signal.SIGSTOP,)):
-        print("held", quiet.enter_hold(window, []))
+    with restricted(below, refused=(signal.SIGSTOP,)):
+        try:
+            print("held", quiet.enter_hold(window, []))
+        except quiet.InvalidRecord as error:
+            print("refused", error)
+    print("partial", bool(kept_stops()))
     time.sleep(0.5)
     print("stopped", stopped(runtime.pid))
     print("stop-record", stop.exists())
@@ -1114,6 +1143,8 @@ def rmtree(path, ignore_errors=False):
 
 start, ended = quiet.process_start, quiet.process_ended
 quiet.os.kill = kill
+quiet.process_state = lambda pid: (1, "T" if world.stopped else "S")
+quiet.process_parents = lambda: {RUNTIME: 1}
 quiet.process_start = lambda pid, token="": (
     (None if world.dead else 7) if pid == RUNTIME else start(pid, token))
 quiet.process_ended = lambda pid: world.dead if pid == RUNTIME else ended(pid)
@@ -1392,9 +1423,7 @@ def charged(*call):
         runtime.stdin.flush()
         deadline = time.time() + 60
         while time.time() < deadline:
-            state = subprocess.run(["ps", "-o", "stat=", "-p", call_pid],
-                                   capture_output=True, text=True, check=False).stdout
-            if state.strip().startswith("Z"):
+            if quiet.process_state(int(call_pid))[1] == "Z":
                 return
             time.sleep(0.1)
         raise SystemExit("the call did not exit unreaped")
@@ -1458,8 +1487,40 @@ case_leases_unlisted() {
     chmod 755 "$leases"
 }
 
+case_lock() {
+    open_case "$1"
+    wait_until 20 test -f "$CASE/locked"
+    start_hold
+    sleep 8
+    runtime_stopped && touch "$CASE/frozen"
+    touch "$CASE/unlock"
+    wait_until 30 test -f "$CASE/held"
+    touch "$CASE/light" "$CASE/call-returned"
+    close_case
+}
+
+case_child() {
+    export IR_QUIET_MAX=20
+    open_case "child-$1"
+    wait_until 15 test -f "$CASE/ready"
+    request_hold
+    sleep 6
+    [[ -e "$CASE/worked" ]] && touch "$CASE/inside"
+    if [[ "$1" == cap ]]; then
+        wait_until 30 test -f "$CASE/expired" && kill -0 "$BENCH_PID" && touch "$CASE/recovered"
+    elif [[ "$1" == death ]]; then
+        kill -KILL "$BENCH_PID"
+    fi
+    touch "$CASE/release"
+    wait "$BENCH_PID" 2>/dev/null
+    echo "$?" > "$CASE/rc"
+    wait_until 15 test -f "$CASE/worked" && touch "$CASE/completed"
+    touch "$CASE/call-returned" "$CASE/light"
+    end_case
+}
+
 CASE_PIDS=()
-for spec in "turn held" "turn switched-off off" "turn unregistered on unregistered" \
+for spec in "lock gpu" "lock perf" "child wake" "child cap" "child death" "turn held" "turn switched-off off" "turn unregistered on unregistered" \
         stale_row requester owner_killed orphaned_stop orphan_readers undelivered every_step lease_dropped \
         switch_flip \
         runtime_lost live_past_cap lost_past_cap lost_by_another \
@@ -1471,6 +1532,23 @@ done
 wait "${CASE_PIDS[@]}"
 
 read_case() { cat "$TMP_ROOT/$1" 2>/dev/null; }
+
+for resource in gpu perf; do
+    assert_eq "$(test -f "$TMP_ROOT/$resource/locked" && echo yes)" yes "$resource: nested command owned lock"
+    assert_eq "$(test -f "$TMP_ROOT/$resource/frozen" && echo yes)" "" "$resource: owner can release"
+    assert_eq "$(read_case "$resource/rc")" 0 "$resource: benchmark ran after release"
+    assert_eq "$(read_case "$resource/report")" GUARDED "$resource: guarded after release"
+done
+for child in wake cap death; do
+    assert_eq "$(test -f "$TMP_ROOT/child-$child/held" && echo yes)" yes "$child: benchmark started"
+    assert_eq "$(test -f "$TMP_ROOT/child-$child/inside" && echo yes)" "" "$child: nested command stayed idle"
+    assert_eq "$(test -f "$TMP_ROOT/child-$child/completed" && echo yes)" yes "$child: nested command resumed"
+done
+assert_eq "$(read_case child-wake/rc)" 0 "nested sleeper: one successful launch"
+assert_eq "$(read_case child-wake/report)" GUARDED "nested sleeper: guarded"
+assert_eq "$(read_case child-cap/rc)" 76 "child deadline: capped launch fails"
+assert_contains "$(read_case child-cap/report)" "- cap" "child deadline: cap is named"
+assert_eq "$(test -f "$TMP_ROOT/child-cap/recovered" && echo yes)" yes "deadline expired before benchmark release"
 
 echo "A registered runtime whose call returns inside the hold"
 assert_eq "$(read_case held/stopped-inside)" "yes" "the runtime is stopped inside the hold"
@@ -1756,8 +1834,9 @@ assert_contains "$(read_case undelivered/finish-unmarked.report.retry)" "GUARDED
     "finish-unmarked: and reads GUARDED"
 assert_contains "$out" "released True" "finish-unmarked: over a record it has released"
 out="$(read_case undelivered/stop-refused.out)"
-assert_contains "$out" "held True" "stop-refused: the hold begins"
-assert_contains "$out" "stopped False" "stop-refused: the runtime was never stopped"
+assert_contains "$out" "refused runtime protection failed" "stop-refused: no benchmark admitted"
+assert_contains "$out" "partial False" "stop-refused: child record cleared"
+assert_contains "$out" "stopped False" "stop-refused: the runtime was continued"
 assert_contains "$out" "stop-record False" "stop-refused: so no stop is recorded"
 
 echo "Two windows in a row, with each disk step and signal refused or fatal in turn"

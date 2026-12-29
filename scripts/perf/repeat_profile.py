@@ -1046,6 +1046,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def breach_reason(log: str) -> str:
+    causes: dict[str, list[str]] = {}
+    for tag, cause in re.findall(r"ir-acquire: QUIET-BREACH (\S+) (\S+)", log):
+        reasons = causes.setdefault(tag if tag != "-" else "untagged", [])
+        if cause not in reasons:
+            reasons.append(cause)
+    detail = "; ".join(f"{tag} {', '.join(reasons)}" for tag, reasons in causes.items())
+    return "quiet breach: " + (detail or "no lease or cause reported")
+
+
 def main() -> int:
     args = parse_args()
     render_environment = {name: os.environ.get(name) for name in RENDER_EXPERIMENT_ENV}
@@ -1124,6 +1134,7 @@ def main() -> int:
         quiet_matches = re.findall(
             r"ir-run: QUIET=(guarded|unguarded|breach|refused)\b", log_text
         )
+        breached = "breach" in quiet_matches or "ir-acquire: QUIET-BREACH " in log_text
         run = {
             "index": index,
             "launched_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started / 1e9)),
@@ -1133,9 +1144,9 @@ def main() -> int:
             "exit_code": exit_code,
             "cpu_sampling": sampling,
             "fresh_report": fresh,
-            "clean": clean,
-            "quiet": quiet_matches[-1] if quiet_matches else "unknown",
-            "quiet_guard_failure": (
+            "clean": clean and not breached,
+            "quiet": "breach" if breached else quiet_matches[-1] if quiet_matches else "unknown",
+            "quiet_guard_failure": breach_reason(log_text) if breached else (
                 "the quiet guard was asked for and the run was unguarded"
                 if args.quiet_guard and quiet_matches and quiet_matches[-1] == "unguarded"
                 else None
@@ -1151,7 +1162,7 @@ def main() -> int:
                 shape_configuration(binary, shape_args) == manifest["configuration_sha256"]
             )
         manifest["runs"].append(run)
-        if fresh:
+        if fresh and not breached:
             destination = output / f"run-{index}.txt"
             shutil.copy2(report, destination)
             row = parse_report(destination, f"run-{index}")
@@ -1196,7 +1207,7 @@ def main() -> int:
                 run.get("device_error_failure"),
                 run.get("measurement_failure"),
             ]
-            if fresh and not gpu_accepted:
+            if fresh and not breached and not gpu_accepted:
                 reasons.append(
                     "no GPU measurement"
                     + ("; backend has no whole-frame GPU timer"
@@ -1212,7 +1223,8 @@ def main() -> int:
                 if run["sdf_residency"] is None:
                     reasons.append("missing SDF process/GPU residency witness")
             print(
-                f"run {index}: failed or missing requested measurements"
+                f"{output.parent.name}/{output.name} run {index}: "
+                "failed or missing requested measurements"
                 f"{''.join(f'; {reason}' for reason in reasons if reason)}; inspect {log_path}",
                 flush=True,
             )

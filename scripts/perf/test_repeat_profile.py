@@ -855,7 +855,7 @@ class QuietGuardTest(unittest.TestCase):
             report.write_text(WITNESSED_REPORT.replace("maxDropped=7", "maxDropped=0"))
             stamp = launched_ns + (1_000_000_000 if fresh else -1_000_000_000)
             os.utime(report, ns=(stamp, stamp))
-            output = root / "results"
+            output = root / "results/moving/round-3"
 
             def launch(command, **kwargs):
                 seen.append((command, (kwargs.get("env") or os.environ).get("IR_QUIET_GUARD")))
@@ -907,6 +907,26 @@ class QuietGuardTest(unittest.TestCase):
         self.assertIn("the run was unguarded", stdout)
         self.assertEqual([run["quiet"] for run in manifest["runs"]], ["unguarded"])
         self.assertFalse(summary)
+
+    def test_breach_overrides_a_fresh_report_and_clean_exit(self):
+        for status in (76, 0):
+            with self.subTest(status=status):
+                code, seen, manifest, stdout, summary = self.profile(
+                    "--quiet-guard", quiet="breach", exit_code=status,
+                    log="ir-acquire: QUIET-BREACH pane busy 0.8\n"
+                        "ir-acquire: QUIET-BREACH pane busy 0.9\n"
+                        "ir-acquire: QUIET-BREACH pane uncovered\n"
+                        "ir-acquire: QUIET-BREACH other runtime-gone\n"
+                        "ir-acquire: QUIET-BREACH - cap\n")
+                self.assertEqual((code, len(seen), summary), (1, 1, False))
+                run, = manifest["runs"]
+                self.assertTrue(run["fresh_report"])
+                self.assertFalse(run["clean"])
+                self.assertEqual(run["quiet"], "breach")
+                self.assertIn("moving/round-3 run 1", stdout)
+                self.assertEqual(stdout.count("pane"), 1)
+                self.assertIn("pane busy, uncovered; other runtime-gone; untagged cap", stdout)
+                self.assertNotIn("frame avg", stdout)
 
     def test_a_spent_budget_reports_no_timing(self):
         code, _, manifest, stdout, summary = self.profile(
