@@ -76,7 +76,12 @@ def recover(root):
             output = target.parent.parent / entry
             if output.suffix != ".a" or (lua and output.name != "libluajit.a"):
                 continue
-            if output.is_symlink() or not output.resolve().is_relative_to(root):
+            if output.is_symlink():
+                raise ValueError(f"unsafe archive path: {output}")
+            if not output.resolve().is_relative_to(root):
+                if lua:
+                    print(f"ir-build: skipping external LuaJIT archive: {output}", file=sys.stderr)
+                    continue
                 raise ValueError(f"unsafe archive path: {output}")
             output.unlink(missing_ok=True)
 

@@ -161,6 +161,21 @@ class BuildTree(JobsCase):
         self.assertEqual(self.launch("clean").wait(timeout=10), 0)
         self.assertTrue(self.archive.exists())
 
+    def test_recovery_with_external_luajit(self):
+        external = self.root / "src/libluajit.a"
+        external.parent.mkdir()
+        shutil.copy2(self.root / "short.a", external)
+        lua = self.tree / "sub/CMakeFiles/luajit_build.dir/cmake_clean.cmake"
+        lua.parent.mkdir(parents=True)
+        lua.write_text(f'file(REMOVE_RECURSE\n "{external}"\n "CMakeFiles/luajit_build"\n)\n')
+        self.assertEqual(self.launch("fail").wait(timeout=10), 7)
+        shutil.copy2(external, self.archive)
+        self.assertEqual(self.launch("recover").wait(timeout=10), 0)
+        self.entered("recover")
+        self.assertEqual(external.read_bytes(), (self.root / "short.a").read_bytes())
+        self.assertFalse(self.archive.exists())
+        self.assertFalse((self.tree / ".ir-build.in-progress").exists())
+
     def test_reject_escape(self):
         self.assertEqual(self.launch("fail").wait(timeout=10), 7)
         self.metadata.write_text('file(REMOVE_RECURSE "../short.a")')

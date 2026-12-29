@@ -574,7 +574,9 @@ All three paths share the build directory's
 `.ir-build.lock`. Leave that file in place even when idle. Only success removes
 `.ir-build.in-progress`. After a failure or interruption, the next build
 (including a regeneration retry) removes generated static libraries listed
-by CMake, including LuaJIT. Make reuses object files and rebuilds archives
-as needed. An unsafe or unreadable output list stops recovery. The separate
+by CMake inside the build tree, including LuaJIT. If a LuaJIT source override
+puts `libluajit.a` outside the tree, recovery reports it and leaves it to
+the owning tree. Make reuses object files and rebuilds archives as needed.
+An unsafe or unreadable output list stops recovery. The separate
 memberless archive check still runs on configured trees. Raw build commands
 do not participate in locking or mark interrupted writes.
