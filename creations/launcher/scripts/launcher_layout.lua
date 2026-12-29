@@ -271,45 +271,48 @@ local function updateSettings(details)
     L.settings = settings
 end
 
--- The Settings block for @p count nested checkouts, between the buttons and
--- the worktrees: a title, a dropdown that picks the checkout when there is
--- more than one, a caption line, then the branch dropdown and its Switch
--- button, which goes under the dropdown in a leaf too narrow for both. One
--- checkout is shown at a time, so every one is reachable in any leaf.
--- `roots` is the worktree geometry moved down by the block's height.
-function L.checkoutBlock(count)
-    local d, r, b = L.details, L.settings.roots, L.bodyH
+-- The Settings page for @p count nested checkouts, which has the leaf to
+-- itself: `toggle` is the button in the title row that opens it and leads
+-- back, and `titleW` what it leaves the title of either page. Under them come
+-- a dropdown that picks the checkout when there is more than one, a caption
+-- line, then the branch dropdown and its Switch button, which goes under the
+-- dropdown in a leaf too narrow for both. One checkout is shown at a time, so
+-- a leaf fits every number of them, and the gaps shrink before anything
+-- leaves it.
+function L.checkoutPage(count)
+    local d, s, b = L.details, L.settings, L.bodyH
+    local x, w, control = d.left, d.w - 20, b + 12
     if count == 0 then
-        return { shown = false, roots = r }
+        return { titleW = w }
     end
-    local w, control = d.w - 20, b + 12
+    local least = L.width("More")
+    local text = L.pick({ "Nested checkouts", "Checkouts", "More" },
+        math.max(least, w - L.width("Settings", L.title) - 26))
+    local toggleW = math.min(math.max(L.width(text), L.width("Back")) + 20, w)
+    local toggle = rect(x + w - toggleW, d.y + L.titleBar + 2, toggleW, control)
+    toggle.text = text
     local wide = math.min(128 + 18 * L.width("M"), w)
-    local x, y = r.x, r.title.y + b + 10
+    local switchW = math.min(L.width("Switch") + 28, w)
+    local dropW = math.min(wide, w - switchW - 6)
+    local stacked = dropW < 8 * L.width("M")
+    local y = math.max(s.title.y + L.titleH, toggle.y + control)
+    local tall = b + control * ((count > 1 and 2 or 1) + (stacked and 1 or 0))
+    local gap = math.max(4, math.min(10, math.floor((d.y + d.h - y - tall) / 5)))
+    y = y + gap
     local picker
     if count > 1 then
         picker = rect(x, y, wide, control)
-        y = y + control + 6
+        y = y + control + gap
     end
     local caption = { x = x, y = y, w = w }
-    y = y + b + 6
-    local switchW = math.min(L.width("Switch") + 28, w)
-    local dropW = math.min(wide, w - switchW - 6)
+    y = y + b + gap
     local dropdown, switch = rect(x, y, dropW, control), rect(x + dropW + 6, y, switchW, control)
-    if dropW < 8 * L.width("M") then
-        dropdown, switch = rect(x, y, w, control), rect(x, y + control + 4, switchW, control)
+    if stacked then
+        dropdown, switch = rect(x, y, w, control), rect(x, y + control + gap, switchW, control)
     end
-    local shift = switch.y + control + 14 - r.title.y
-    local roots = {}
-    for key, value in pairs(r) do
-        roots[key] = value
-    end
-    roots.title = { x = r.title.x, y = r.title.y + shift, w = r.title.w }
-    roots.top = r.top + shift
-    roots.more = rect(r.more.x, r.more.y + shift, r.more.w, r.more.h)
-    roots.rows = math.max(1, math.floor((d.y + d.h - roots.top - 4) / r.step))
     return {
-        shown = true, title = { x = r.title.x, y = r.title.y, w = w }, picker = picker,
-        caption = caption, dropdown = dropdown, switch = switch, roots = roots,
+        toggle = toggle, titleW = toggle.x - x - 6, picker = picker, caption = caption,
+        dropdown = dropdown, switch = switch,
     }
 end
 

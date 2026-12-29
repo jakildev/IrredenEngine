@@ -550,7 +550,7 @@ function app.openSettings()
     app.discoveredRoots = app.discover()
     app.reportRoots()
     details.clear(app.details)
-    settingsModule.show(app, app.settings)
+    settingsModule.start(app, app.settings)
 end
 
 function app.closeSettings()

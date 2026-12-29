@@ -5,7 +5,7 @@
 -- fixed table, never a command; a stored name that is not found on PATH
 -- falls back to the first entry that is. Stored roots are only a wish list:
 -- load keeps the ones fresh discovery still reports, and the base `.` is
--- always configured. The panel also lists the supervisor's nested checkouts,
+-- always configured. A second page shows the supervisor's nested checkouts,
 -- which are the supervisor's state and never stored here.
 
 local Checkouts = require("checkouts")
@@ -224,13 +224,14 @@ function M.close(settings)
     WidgetList.clear(settings.widgets)
     settings.dropdown = nil
     settings.checkoutPicker = nil
+    settings.favouritesLabel = nil
     settings.open = false
 end
 
 -- One ADD / DROP row per discovered worktree; the base is always configured
 -- and has no row. Absent when the catalog is a `--catalog-root` fixture or no
 -- worktree is discovered.
-local function showWorktrees(app, settings, r)
+local function showWorktrees(app, settings)
     local worktrees = {}
     for _, root in ipairs(app.discoveredRoots) do
         if root ~= BASE_ROOT then
@@ -240,6 +241,7 @@ local function showWorktrees(app, settings, r)
     if #worktrees == 0 then
         return
     end
+    local r = L.settings.roots
     local pages = math.ceil(#worktrees / r.rows)
     settings.rootsPage = (settings.rootsPage or 0) % pages
     local first = settings.rootsPage * r.rows
@@ -268,13 +270,9 @@ end
 -- picks the checkout when there is more than one, then what its last refresh
 -- did, its branches with the one it is on selected, and the button that asks
 -- the supervisor to switch. The choice is kept by name, so a report that
--- drops or reorders checkouts keeps it. Absent when no checkout is reported.
+-- drops or reorders checkouts keeps it.
 local function showCheckouts(app, settings, c)
     local records, chosen, ids = app.checkouts.records, 1, {}
-    settings.checkoutPicker = nil
-    if not c.shown then
-        return
-    end
     for index, record in ipairs(records) do
         ids[index] = record.id
         if record.id == settings.checkoutId then
@@ -283,8 +281,6 @@ local function showCheckouts(app, settings, c)
     end
     local record = records[chosen]
     settings.checkoutId, settings.checkoutIds, settings.checkoutChosen = record.id, ids, chosen
-    add(settings, IRGui.makeLabel(c.title.x, c.title.y,
-        L.pick({ "Nested checkouts", "Checkouts" }, c.title.w), L.section, SMALL))
     if c.picker then
         local p = c.picker
         settings.checkoutPicker = add(settings, WidgetList.mark("checkoutPick",
@@ -309,12 +305,35 @@ local function showCheckouts(app, settings, c)
     end
 end
 
+-- Opens the panel on its first page.
+function M.start(app, settings)
+    settings.onCheckouts = false
+    M.show(app, settings)
+end
+
+-- Builds the page the panel is on. The nested checkouts have one of their own,
+-- reached from the title row and gone when none is reported.
 function M.show(app, settings)
     M.close(settings)
     settings.open = true
     local width = L.details.w - 20
+    local page = L.checkoutPage(#app.checkouts.records)
+    settings.onCheckouts = settings.onCheckouts and page.toggle ~= nil
+    local titles = settings.onCheckouts and { "Nested checkouts", "Checkouts" } or { "Settings" }
     add(settings, IRGui.makeLabel(L.settings.title.x, L.settings.title.y,
-        L.fit("Settings", width, L.title), L.accent, L.title))
+        L.pick(titles, page.titleW, L.title), L.accent, L.title))
+    if page.toggle then
+        local t = page.toggle
+        add(settings, WidgetList.mark("checkoutPage", IRGui.makeButton(t.x, t.y, t.w, t.h,
+            settings.onCheckouts and "Back" or t.text, function()
+                settings.onCheckouts = not settings.onCheckouts
+                M.show(app, settings)
+            end, SMALL)))
+    end
+    if settings.onCheckouts then
+        showCheckouts(app, settings, page)
+        return
+    end
     add(settings, IRGui.makeLabel(L.settings.editorLabel.x, L.settings.editorLabel.y,
         L.pick({ "Preferred editor", "Editor" }, width), L.section, SMALL))
     settings.editors = IREngine.toolEditors()
@@ -335,9 +354,7 @@ function M.show(app, settings)
     settings.favouritesLabel = add(settings, IRGui.makeLabel(L.settings.favourites.x,
         L.settings.favourites.y, "", nil, SMALL))
     M.refreshFavourites(settings)
-    local checkoutBlock = L.checkoutBlock(#app.checkouts.records)
-    showCheckouts(app, settings, checkoutBlock)
-    showWorktrees(app, settings, checkoutBlock.roots)
+    showWorktrees(app, settings)
     local function button(name, r, text, fn)
         add(settings, WidgetList.mark(name, IRGui.makeButton(r.x, r.y, r.w, r.h, text, fn, SMALL)))
     end

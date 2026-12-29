@@ -1499,6 +1499,59 @@ nested_pruned() {
         "the local branch is still offered"
 }
 
+nested_same_name_tag() {
+    echo "T16: a tag that shares the branch's name changes nothing"
+    dock_fixture nested-tag
+    add_nested inner
+    git -C "$N" tag main
+    git -C "$N" tag origin/main
+    git -C "$R" tag master
+    git -C "$R" tag origin/master
+    advance_nested main "nested B"
+    # Where a branch read as `heads/main` would lead.
+    advance_nested other "another branch"
+    git --git-dir="$N_REMOTE" update-ref refs/heads/heads/main "$(origin_head other)"
+    advance_nested topic "topic work"
+    advance_remote "revision B"
+    dock_session settle
+    assert_eq "$(nested_head)" "$(origin_head main)" "the checkout is fast-forwarded to origin's branch, not the tag's namesake"
+    assert_eq "$(checkout_field "$STUB_FIX/checkouts-settled-1" branch) $(checkout_field "$STUB_FIX/checkouts-settled-1" state)" \
+        "main advanced" "the window is told the branch by its own name"
+    assert_eq "$(git -C "$R" rev-parse HEAD)" "$(git --git-dir="$REMOTE" rev-parse refs/heads/master)" \
+        "the engine checkout is fast-forwarded past its own tags"
+    assert_log_fields "the engine refresh" advanced yes ready
+
+    git -C "$N" tag topic main
+    switch_request 'checkout=inner\nbranch=topic\n'
+    dock_session switch settle
+    assert_eq "$(git -C "$N" symbolic-ref HEAD) $(nested_head)" "refs/heads/topic $(origin_head topic)" \
+        "a switch creates the branch, not a checkout of the tag"
+    switch_request 'checkout=inner\nbranch=main\n'
+    dock_session switch settle
+    assert_eq "$(git -C "$N" symbolic-ref HEAD) $(nested_head)" "refs/heads/main $(origin_head main)" \
+        "and a switch back lands on the branch"
+}
+
+nested_options_cap() {
+    echo "T16: a request may name only a branch the window offers"
+    local i shown
+    dock_fixture nested-cap
+    add_nested inner
+    for i in $(seq 1 25); do
+        GIT_COMMITTER_DATE="2001-01-$(printf '%02d' "$i")T00:00:00Z" \
+            git -C "$N" commit-tree -m "b$i" "$(git -C "$N" write-tree)" > "$STUB_FIX/oid"
+        git -C "$N" branch "b$i" "$(cat "$STUB_FIX/oid")"
+    done
+    switch_request 'checkout=inner\nbranch=b2\n'
+    switch_refused "a real branch past the offered ones" "refused a branch switch: inner does not offer that branch"
+    shown=$(grep '^option=' "$STUB_FIX/checkouts-settled-2")
+    assert_eq "$(printf '%s\n' "$shown" | wc -l | tr -d ' ') $(printf '%s\n' "$shown" | sed -n '1p;$p' | tr '\n' ' ')" \
+        "24 option=main option=b3 " "24 are offered, the current one first and the oldest left out"
+    switch_request 'checkout=inner\nbranch=b3\n'
+    dock_session switch settle
+    assert_eq "$(nested_branch)" "b3" "the last one offered can be switched to"
+}
+
 # track_upstream <branch> — origin's <branch>, created from main when origin
 # has none, starts tracking local.cfg.
 track_upstream() {
@@ -1595,9 +1648,9 @@ nested_switch() {
     switch_request 'checkout=../creations/inner\nbranch=main\n'
     switch_refused "a path for a name" "refused a branch switch: the request names no nested checkout"
     switch_request 'checkout=inner\nbranch=nowhere\n'
-    switch_refused "an unlisted branch" "refused a branch switch: inner has no such branch"
+    switch_refused "an unlisted branch" "refused a branch switch: inner does not offer that branch"
     switch_request 'checkout=inner\nbranch=--orphan\n'
-    switch_refused "an option for a branch" "refused a branch switch: inner has no such branch"
+    switch_refused "an option for a branch" "refused a branch switch: inner does not offer that branch"
     switch_request 'checkout=inner\nbranch=remote-only\n'
     switch_refused "the branch it is on" "inner is already on remote-only"
     switch_request 'checkout=inner\n'
@@ -1610,6 +1663,14 @@ nested_switch() {
     switch_refused "lines after a blank third line" "ignored a branch switch request that could not be read"
     switch_request 'checkout=inner\nbranch=main\nx'
     switch_refused "an unterminated third line" "ignored a branch switch request that could not be read"
+    switch_request 'checkout=inner\nbranch=main\n\0000'
+    switch_refused "a NUL byte after the second line" "ignored a branch switch request that could not be read"
+    switch_request 'checkout=inner\nbranch=ma\0000in\n'
+    switch_refused "a NUL byte inside a name" "ignored a branch switch request that could not be read"
+    switch_request 'checkout=inner\nbranch=main'
+    switch_refused "an unterminated second line" "ignored a branch switch request that could not be read"
+    switch_request 'branch=main\ncheckout=inner\n'
+    switch_refused "the two lines swapped" "ignored a branch switch request that could not be read"
     switch_request "checkout=inner\\nbranch=$(printf 'x%.0s' $(seq 1 1100))\\n"
     switch_refused "an oversized request" "ignored a branch switch request that could not be read"
     echo "new" > "$N/untracked"
@@ -1653,6 +1714,8 @@ case "$("$REAL_UNAME" -s)" in
         nested_offline
         nested_none
         nested_pruned
+        nested_same_name_tag
+        nested_options_cap
         nested_ignored
         nested_switch
         ;;

@@ -239,30 +239,39 @@ local function checkSettings(d, what)
     above(s.close.y + s.close.h, s.roots.more.y, what .. " worktree heading")
     above(s.roots.more.y + s.roots.more.h, s.roots.top, what .. " worktree rows")
     holds(s.roots.buttonW, "DROP", 0, what)
+end
 
-    expect(L.checkoutBlock(0).roots, s.roots, what .. " no checkout leaves the worktrees where they are")
+-- Every control of the nested checkouts page is inside the leaf @p d.
+local function checkCheckouts(d, what)
+    local s = L.settings
+    local none = L.checkoutPage(0)
+    expect(none.toggle, nil, what .. " no checkout, no page")
+    expect(none.titleW, d.w - 20, what .. " the title keeps the row")
     for count = 1, 5 do
-        local c = L.checkoutBlock(count)
+        local c = L.checkoutPage(count)
         local label = string.format("%s %d checkout(s)", what, count)
-        local leaf = { x = d.x, y = d.y, w = d.w, h = math.huge }
+        inside(c.toggle, d, label .. " page button")
+        holds(c.toggle.w, c.toggle.text, 0, label)
+        holds(c.toggle.w, "Back", 0, label)
+        assert(#c.toggle.text >= 4, label .. " page button has a caption")
+        above(d.y + L.titleBar, c.toggle.y, label .. " page button below the title bar")
+        above(s.title.x + c.titleW, c.toggle.x - 1, label .. " title beside the page button")
+        above(c.toggle.y + c.toggle.h, s.editor.y, label .. " page button over the editor")
+        above(c.toggle.y + c.toggle.h, s.editorLabel.y, label .. " page button over the editor label")
         expect(c.picker ~= nil, count > 1, label .. " a picker exactly when there is a choice")
-        above(s.close.y + s.close.h, c.title.y, label .. " heading")
-        local top = c.title.y + L.bodyH
+        local top = math.max(s.title.y + L.titleH, c.toggle.y + c.toggle.h)
         if c.picker then
-            inside(c.picker, leaf, label .. " picker")
-            above(top, c.picker.y, label .. " heading over the picker")
+            inside(c.picker, d, label .. " picker")
+            above(top + 4, c.picker.y, label .. " title over the picker")
             top = c.picker.y + c.picker.h
         end
-        above(top, c.caption.y, label .. " caption")
-        above(c.caption.y + L.bodyH, c.dropdown.y, label .. " caption over its controls")
+        above(top + 4, c.caption.y, label .. " caption")
+        above(c.caption.y + L.bodyH + 4, c.dropdown.y, label .. " caption over its controls")
         above(math.min(L.width("Switch"), d.w - 20), c.switch.w, label .. " 'Switch'")
-        inside(c.dropdown, leaf, label .. " dropdown")
-        inside(c.switch, leaf, label .. " button")
-        assert(c.switch.x > c.dropdown.x + c.dropdown.w or c.switch.y >= c.dropdown.y + c.dropdown.h,
+        inside(c.dropdown, d, label .. " dropdown")
+        inside(c.switch, d, label .. " button")
+        assert(c.switch.x > c.dropdown.x + c.dropdown.w or c.switch.y > c.dropdown.y + c.dropdown.h,
             label .. " dropdown and button apart")
-        above(c.switch.y + c.switch.h, c.roots.more.y, label .. " worktree heading")
-        above(c.roots.more.y + c.roots.more.h, c.roots.top, label .. " worktree rows")
-        expect(c.roots.top - c.roots.title.y, s.roots.top - s.roots.title.y, label .. " worktree block moves whole")
     end
 end
 
@@ -339,6 +348,18 @@ end
 for step = 1, 4 do
     scale = step
     expect(L.refreshMetrics(), step > 1, "metrics at scale " .. step)
+    -- The smallest leaf the dock tree allows does not grow with the text. From
+    -- scale 3 on it is too short for Save, and at scale 4 for this page too.
+    for _, w in ipairs({ 200, 136 }) do
+        local d = { x = 206, y = L.dockTop, w = w, h = 384 }
+        local where = string.format("scale %d in a %dx384 leaf", step, w)
+        L.update(L.tree, d, L.assets, L.log)
+        local switch, save = L.checkoutPage(2).switch, L.settings.save
+        above(switch.y + switch.h, save.y + save.h, where .. " Switch no lower than Save")
+        if step <= 3 then
+            checkCheckouts(d, where)
+        end
+    end
     for _, points in ipairs({ { 1000, 640 }, { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 } }) do
         local w, h = math.floor(points[1] * step / 2), points[2] * step
         local what = string.format("scale %d at %dx%d", step, w, h)
@@ -352,6 +373,7 @@ for step = 1, 4 do
                     checkDetails(L.details, where)
                     checkSources(L.details, where)
                     checkSettings(L.details, where)
+                    checkCheckouts(L.details, where)
                     checkAssets(L.assets, where)
                     checkLog(L.log, where)
                     -- The launch and files panes docked into each other's slot.
@@ -359,6 +381,7 @@ for step = 1, 4 do
                         { x = L.details.x, y = L.details.y, w = L.details.w, h = L.details.h }, L.log)
                     checkDetails(L.details, where .. " docked")
                     checkSettings(L.details, where .. " docked")
+                    checkCheckouts(L.details, where .. " docked")
                     checkAssets(L.assets, where .. " docked")
                 end
             end

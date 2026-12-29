@@ -98,8 +98,7 @@ CHECKOUTS="$TREE/checkouts"
 REQUEST="$TREE/checkout-request"
 REQUEST_MAX=1024
 SWITCH_NOTICE_FILE="$TREE/checkout-notice"
-# The branches a checkout offers in the launcher; every branch stays valid in
-# a request.
+# The branches a checkout offers in the launcher.
 CHECKOUT_OPTIONS_MAX=24
 APP="$HOME/Applications/Irreden.app"
 APP_ID="dev.jakil.irreden.launcher"
@@ -341,14 +340,21 @@ skip_refresh() {
     REFRESH_REASON="$1"
 }
 
-default_branch() {
+# branch_at <dir> <symbolic ref> <prefix> — the branch the ref names, without
+# <prefix>; nothing when it names no branch there. `--short` is no substitute:
+# it answers `heads/main` once a tag is also called `main`.
+branch_at() {
     local ref
-    ref="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
-    printf '%s' "${ref#origin/}"
+    ref="$(git -C "$1" symbolic-ref --quiet "$2" 2>/dev/null)" || return 0
+    [[ "$ref" != "$3"* ]] || printf '%s\n' "${ref#"$3"}"
 }
 
-current_branch() {
-    git symbolic-ref --quiet --short HEAD 2>/dev/null || true
+branch_in() {
+    branch_at "$1" HEAD refs/heads/
+}
+
+default_branch() {
+    branch_at . refs/remotes/origin/HEAD refs/remotes/origin/
 }
 
 # A repack detached by `git maintenance` would outlive the supervisor.
@@ -394,7 +400,7 @@ refresh_source() {
         skip_refresh "checkout has local changes"
         return 0
     fi
-    branch="$(current_branch)"
+    branch="$(branch_in .)"
     default_ref="$(default_branch)"
     if [[ -z "$branch" || -z "$default_ref" || "$branch" != "$default_ref" ]]; then
         skip_refresh "checkout is not on origin's default branch"
@@ -405,17 +411,17 @@ refresh_source() {
         skip_refresh "fetch failed; continuing offline"
         return 0
     fi
-    if ! source_is_clean || [[ "$(current_branch)" != "$branch" ]] || \
+    if ! source_is_clean || [[ "$(branch_in .)" != "$branch" ]] || \
             [[ "$(source_revision)" != "$before" ]]; then
         skip_refresh "checkout changed during fetch"
         return 0
     fi
-    if ! git merge-base --is-ancestor HEAD "origin/$default_ref" 2>/dev/null; then
+    if ! git merge-base --is-ancestor HEAD "refs/remotes/origin/$default_ref" 2>/dev/null; then
         skip_refresh "local and remote history are not fast-forward compatible"
         return 0
     fi
-    if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$default_ref")" ]]; then
-        if ! fast_forward "origin/$default_ref"; then
+    if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "refs/remotes/origin/$default_ref")" ]]; then
+        if ! fast_forward "refs/remotes/origin/$default_ref"; then
             skip_refresh "fast-forward failed"
             return 0
         fi
@@ -452,19 +458,16 @@ tree_is_clean() {
     [[ -z "$changes" ]]
 }
 
-branch_in() {
-    git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null || true
-}
-
 revision_in() {
     git -C "$1" rev-parse HEAD 2>/dev/null || true
 }
 
-# nested_branches <name> — every local branch and every origin branch by its
-# short name, once each: the current branch, then local branches, then
-# origin's, each group newest first. A name git would read as an option is
-# left out.
-nested_branches() {
+# nested_options <name> — the branches the checkout offers, and the only ones a
+# request may name: local and origin branches by short name, once each, at most
+# $CHECKOUT_OPTIONS_MAX. The current branch comes first, then local branches,
+# then origin's, each group newest first. A name git would read as an option
+# is left out.
+nested_options() {
     local dir="creations/$1"
     {
         branch_in "$dir"
@@ -472,7 +475,8 @@ nested_branches() {
             | sed 's|^refs/heads/||'
         git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname)' \
             refs/remotes/origin 2>/dev/null | sed 's|^refs/remotes/origin/||' | grep -vx 'HEAD'
-    } | awk 'NF && !/^-/ && !seen[$0]++' || true
+    } | awk -v max="$CHECKOUT_OPTIONS_MAX" \
+        'NF && !/^-/ && !seen[$0]++ && shown < max { shown++; print }' || true
 }
 
 skip_nested() {
@@ -558,7 +562,7 @@ write_checkouts() {
                 printf 'checkout=%s\nbranch=%s\nrevision=%s\nstate=%s\nreason=%s\n' "$name" \
                     "$(branch_in "creations/$name")" "$(revision_in "creations/$name")" \
                     "$result" "$why"
-                nested_branches "$name" | head -n "$CHECKOUT_OPTIONS_MAX" | sed 's/^/option=/'
+                nested_options "$name" | sed 's/^/option=/'
             done < <(nested_checkouts)
         } > "$CHECKOUTS.tmp" && mv -f "$CHECKOUTS.tmp" "$CHECKOUTS"
     }; then
@@ -585,25 +589,21 @@ refresh_checkouts() {
     return 0
 }
 
-# read_request — sets REQUEST_NAME and REQUEST_BRANCH from $REQUEST, which
-# must be exactly the two lines the launcher writes.
+# read_request — sets REQUEST_NAME and REQUEST_BRANCH from $REQUEST. The file
+# must be, byte for byte, the two lines the launcher writes for those names:
+# `read` drops a NUL byte and stops at the second line, so what it returned
+# does not show what else the file holds.
 read_request() {
-    local first="" second="" extra="" size
+    local first="" second="" size
     REQUEST_NAME="" REQUEST_BRANCH=""
     [[ -f "$REQUEST" && ! -L "$REQUEST" ]] || return 1
     size="$(wc -c < "$REQUEST" | tr -d ' ')"
     (( size <= REQUEST_MAX )) || return 1
-    {
-        IFS= read -r first || return 1
-        IFS= read -r second || return 1
-        # A third read that succeeds found a third line, blank or not.
-        if IFS= read -r extra || [[ -n "$extra" ]]; then
-            return 1
-        fi
-    } < "$REQUEST"
-    [[ "$first" == checkout=?* && "$second" == branch=?* ]] || return 1
+    { IFS= read -r first && IFS= read -r second; } < "$REQUEST" || return 1
     REQUEST_NAME="${first#checkout=}"
     REQUEST_BRANCH="${second#branch=}"
+    [[ -n "$REQUEST_NAME" && -n "$REQUEST_BRANCH" ]] || return 1
+    printf 'checkout=%s\nbranch=%s\n' "$REQUEST_NAME" "$REQUEST_BRANCH" | cmp -s - "$REQUEST"
 }
 
 # note_switch <text> — the outcome the next launcher shows. It survives the
@@ -639,9 +639,9 @@ switch_checkout() {
     dir="creations/$name"
     while IFS= read -r candidate; do
         [[ "$candidate" != "$REQUEST_BRANCH" ]] || branch="$candidate"
-    done < <(nested_branches "$name")
+    done < <(nested_options "$name")
     if [[ -z "$branch" ]]; then
-        note_switch "refused a branch switch: $name has no such branch"
+        note_switch "refused a branch switch: $name does not offer that branch"
         return 0
     fi
     if [[ "$(branch_in "$dir")" == "$branch" ]]; then
@@ -684,11 +684,11 @@ update_blocker() {
         echo "checkout has local changes"
         return 0
     fi
-    branch="$(current_branch)"
+    branch="$(branch_in .)"
     default_ref="$(default_branch)"
     if [[ -z "$branch" || "$branch" != "$default_ref" ]]; then
         echo "checkout is not on origin's default branch"
-    elif ! git merge-base --is-ancestor "origin/$default_ref" HEAD 2>/dev/null; then
+    elif ! git merge-base --is-ancestor "refs/remotes/origin/$default_ref" HEAD 2>/dev/null; then
         echo "checkout is missing commits from origin"
     fi
 }

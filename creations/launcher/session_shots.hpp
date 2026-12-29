@@ -164,6 +164,7 @@ constexpr Step kAssetPrefabEvents[] = {
 };
 constexpr Step kOpenSettingsEvents[] = {IR_LAUNCHER_CLICK(0, kSettings)};
 // checkout_switch: every fixture checkout is on its first branch.
+constexpr Target kCheckoutPage{"checkoutPage"};
 constexpr Target kCheckoutPick{"checkoutPick"};
 constexpr Target kCheckoutPickItem4{"checkoutPick", Spot::DROPDOWN_ITEM, 3};
 constexpr Target kCheckoutBranch{"checkoutBranch"};
@@ -171,8 +172,9 @@ constexpr Target kCheckoutBranchItem2{"checkoutBranch", Spot::DROPDOWN_ITEM, 1};
 constexpr Target kCheckoutSwitch{"checkoutSwitch"};
 constexpr Step kCheckoutSameEvents[] = {
     IR_LAUNCHER_CLICK(0, kSettings),
-    IR_LAUNCHER_CLICK(8, kCheckoutSwitch),
-    move(16, kAwayFromWidgets),
+    IR_LAUNCHER_CLICK(8, kCheckoutPage),
+    IR_LAUNCHER_CLICK(16, kCheckoutSwitch),
+    move(24, kAwayFromWidgets),
 };
 constexpr Step kCheckoutFourthEvents[] = {
     IR_LAUNCHER_CLICK(0, kCheckoutPick),

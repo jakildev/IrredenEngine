@@ -52,9 +52,9 @@
 //   * update_status — the supervisor's skipped, failed, ready and current
 //     status files: the first two name the installed revision and say it is
 //     behind, ready turns Update into Restart, current shows no row.
-//   * checkout_switch — over a committed file of four checkouts: Switch on
-//     the branch one is on asks for nothing; picking the fourth, then another
-//     branch, asks for exactly that checkout and branch.
+//   * checkout_switch — the Settings page over a committed file of four
+//     checkouts: Switch on the branch one is on asks for nothing; picking the
+//     fourth, then another branch, asks for exactly that checkout and branch.
 //   * multi_root (no --catalog-root) — over a generated base and worktree
 //     `.claude/worktrees/second`: discovery skips the invalid candidates, the
 //     settings panel adds the worktree, the root groups and the picker

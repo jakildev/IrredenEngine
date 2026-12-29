@@ -621,8 +621,10 @@ fast-forward, or cannot be fetched. The fetch prunes, so a branch origin has
 deleted counts as one origin lacks and is no longer offered. git's status
 hides an ignored file, and a merge or a switch would replace one the incoming
 revision tracks; both run with `--no-overwrite-ignore`, so they stop instead
-and the file stays. None of those changes the engine refresh or the launch. The engine checkout keeps its own default-branch rule and is
-never switched.
+and the file stays. None of those changes the engine refresh or the launch.
+The engine checkout keeps its own default-branch rule and is never switched.
+Branches are compared by full ref name, so a tag that shares a branch's name
+changes nothing.
 
 The launcher reads the result from the file `IR_SUPERVISOR_CHECKOUTS` names
 (`build-launcher/checkouts`), in the status file's `key=value` form and
@@ -631,24 +633,26 @@ replaced atomically. A `checkout=<name>` line opens a record, followed by
 `reason`, and one `option=<branch>` line per branch it can be switched to:
 the current branch, then local branches, then origin's, each newest first, 24
 at most. A `notice=` line ahead of the first record is the outcome of the
-last switch request and is written for one session. Settings shows one
-record at a time, with its state, a dropdown of its options and a Switch
-button; with more than one record a dropdown above them picks which, so
-every checkout is reachable in any panel size. A skip, an advance and a
-notice are also logged in the window. When a record's
-revision or branch changes after the first read, the launcher scans the
-catalog again, since the checkout now holds other manifests.
+last switch request and is written for one session. Settings has a page of
+its own for them, opened by a button in its title row that is absent without a
+record: one record at a time, with its state, a dropdown of its options and a
+Switch button, and with more than one record a dropdown above them picks
+which. The page has the whole panel, so its controls fit every panel in which
+the Save button does, at each text scale. A skip, an advance and a notice are
+also logged in the window. When a record's revision or branch changes after
+the first read, the launcher scans the catalog again, since the checkout now
+holds other manifests.
 
 **Switching a branch is a request the launcher writes and the supervisor
 checks.** `IRLauncher.requestCheckoutSwitch(name, branch)` writes two lines,
 `checkout=<name>` and `branch=<branch>`, to the file `IR_SUPERVISOR_REQUEST`
 names (`build-launcher/checkout-request`), closes the window, and `main`
 returns `kCheckoutSwitchExit` (87). The supervisor treats the file as
-untrusted text. It must be exactly those two lines, with nothing after the
-second, not even a blank line, and at most 1024 bytes,
+untrusted text. It must be those two lines byte for byte, at most 1024 bytes,
 and it only selects: the name must equal one this script discovers and the
-branch one it lists for that checkout, and the script's own copy of each is
-what reaches git and the log. The switch is `git switch --no-guess`, with
+branch one of the options it lists for that checkout, the 24 the launcher
+shows and no other, and the script's own copy of each is what reaches git and
+the log. The switch is `git switch --no-guess`, with
 `--create … --track` only for a branch origin has and the checkout lacks.
 Nothing is forced, stashed or discarded, so a checkout with local changes is
 refused, and a switch that would replace an ignored file fails and changes
@@ -1232,9 +1236,11 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     refresh and the launcher update as they were. Exit 87 with a valid
     request switches the branch and reopens once; a branch only origin has
     becomes a tracking branch. A name that is not discovered, a path, an
-    unlisted branch, an option, a malformed or oversized request, a third
-    line (blank, unterminated or followed by more) and a checkout with local
-    changes change nothing and leave a notice. A branch deleted at origin is
+    unlisted branch, a real branch past the 24 offered, an option, a
+    malformed or oversized request, a third line (blank, unterminated or
+    followed by more), a NUL byte and a checkout with local changes change
+    nothing and leave a notice. A tag with the name of a branch changes
+    neither the refresh nor the switch. A branch deleted at origin is
     neither followed nor offered. An ignored file the incoming revision
     tracks survives a refresh and a switch with the file, index, HEAD and
     branches as they were, and the same refresh advances once it is gone. A
@@ -1270,14 +1276,13 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   verdict), `asset_preview` (selecting a `.vxs` shows a viewport whose
   entity-id readback names the loaded entity), `image_widget` (a known PNG
   resamples to the expected texel colours at four probe points),
-  `checkout_switch` (over a committed file of four checkouts, Settings shows
-  the first and its branch; Switch on the branch it is on asks for nothing;
+  `checkout_switch` (over a committed file of four checkouts, the Settings
+  page shows the first and its branch; Switch on the branch it is on asks for nothing;
   picking the fourth and another branch asks for that checkout and branch).
 - `fleet-luajit creations/launcher/test/checkouts.lua` — the checkouts file
   parser (unknown keys, several records, no file), the state text, which
   option is a switch and which names fit a request, and one catalog rescan
-  per moved revision or branch
-  and none on the first read.
+  per moved revision or branch and none on the first read.
 - D7-v2, direct: `IrredenEngineTest --gtest_filter='CatalogScanTest.*:LuaCatalogTest.*'`
   over a temporary base with one live worktree and a symlinked worktree, a
   marker-less one, a symlinked marker, one without `creations/`, and one

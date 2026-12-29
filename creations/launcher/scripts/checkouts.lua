@@ -1,6 +1,6 @@
 -- The supervisor's nested checkouts: the `key=value` file `ir-launcher` names
 -- in IR_SUPERVISOR_CHECKOUTS, what changed between two reads of it, and the
--- text of the Settings block. A nested checkout is a creations/<name> directory
+-- text of the Settings page. A nested checkout is a creations/<name> directory
 -- with a repository of its own. Only the supervisor runs git: this module
 -- reads its report and picks the branch a switch request names.
 
