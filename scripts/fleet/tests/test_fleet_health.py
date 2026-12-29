@@ -1526,6 +1526,22 @@ class SessionParkers(Env):
                 (self.quiet.lease_path("dispatch-1") / "lease.json").write_text(text)
                 self.assertEqual(self.read(), (["unread"], []))
 
+    def test_damaged_lease_of_another_dispatch_hides_nothing(self):
+        """It sorts on either side of this dispatch's lease."""
+        for tag in ("aaa-other", "zzz-other"):
+            other = self.lease(tag, holder_pid=self.call.pid)
+            for text in ("{", json.dumps({**other, "id": other["id"][:-1]})):
+                with self.subTest(tag=tag, text=text):
+                    (self.quiet.lease_path(tag) / "lease.json").write_text(text)
+                    self.assertEqual(self.read(), (["running"], []))
+        self.end(self.parker)
+        self.assert_missing()
+
+    def test_damaged_lease_may_be_the_one_not_found(self):
+        self.lease("aaa-other", holder_pid=self.call.pid, id="short")
+        (self.quiet.lease_path("dispatch-1") / "lease.json").unlink()
+        self.assertEqual(self.read(), (["unread"], []))
+
     def test_record_without_a_wrapper_reads_no_lease(self):
         self.dispatch(wrapper_pid=0)
         with patch.object(fleet_health, "load_quiet_window", side_effect=AssertionError):

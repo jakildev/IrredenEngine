@@ -1018,11 +1018,17 @@ def session_parker_state(quiet, record):
     The lease is the one its wrapper holds and created after the launch: an
     older one is a leftover whose holder pid was used again. A row counts only
     as a session row of that lease id whose writer still runs, by pid and start
-    stamp. Raises where a lease cannot be read or is damaged, and where the only
-    live session row has no start stamp: its pid may name another process.
+    stamp. A lease that cannot be read or is damaged raises only when no other is
+    the dispatch's: it may be the one. Raises too where the only live session row
+    has no start stamp: its pid may name another process.
     """
+    unread = None
     for path in quiet.admission_entries(quiet.LEASES):
-        meta = quiet.read_session_lease(path / "lease.json")
+        try:
+            meta = quiet.read_session_lease(path / "lease.json")
+        except quiet.UNREAD_ERRORS as error:
+            unread = unread or error
+            continue
         if (not meta or meta["holder_pid"] != record["wrapper_pid"]
                 or meta["created_at"] < record["dispatched_epoch"]
                 or not quiet.pid_alive(record["wrapper_pid"], meta["owner_token"])):
@@ -1035,6 +1041,8 @@ def session_parker_state(quiet, record):
             raise quiet.IncompletePoll(f"{path}: the session row has no start stamp")
         age = now_utc().timestamp() - float(meta["created_at"])
         return "starting" if age < SESSION_PARKER_GRACE_S else "missing"
+    if unread:
+        raise unread
     return "unleased"
 
 
@@ -1069,7 +1077,7 @@ def collect_session_parkers(dispatch_dir):
                     time.sleep(SESSION_PARKER_RECHECK_S)
                     rechecked = True
                 row["state"] = session_parker_state(quiet, record)
-        except (quiet.IncompletePoll, OSError, ValueError) as error:
+        except quiet.UNREAD_ERRORS as error:
             row.update(state="unread", detail=str(error))
         row["observed_at"] = now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
         rows.append(row)
