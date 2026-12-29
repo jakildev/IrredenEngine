@@ -176,7 +176,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]).parent))
 import ir_build_record
 
-for rule, _ in ir_build_record._ran_too_early(Path(sys.argv[2])):
+for rule, _ in ir_build_record._ran_too_early(Path(sys.argv[2]))[0]:
     print(f"{rule.output.name.partition('.')[0]};")
 PY_EOF
 }
