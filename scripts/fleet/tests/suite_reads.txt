@@ -298,6 +298,7 @@ scripts/ratchet_registry.py                                      test_digest_tic
 scripts/ratchet_registry.py                                      test_fleet_automerge_admission.py
 scripts/ratchet_registry.py                                      test_fleet_automerge_audit.py
 scripts/ratchet_registry.py                                      test_fleet_automerge_rebase_workflow.py
+scripts/ratchet_registry.py                                      test_fleet_automerge_trial.py
 scripts/ratchet_registry.py                                      test_fleet_master_red.py
 scripts/ratchet_registry.py                                      test_fleet_merge_class.py
 scripts/ratchet_registry.py                                      test_fleet_ratchet_tighten.py
