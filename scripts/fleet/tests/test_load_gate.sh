@@ -212,12 +212,17 @@ printf '{"session_id":"s1","role":"epic-steward","runtime":"claude","scratch_inv
     > "$root/sessions/pool-1.session.json"
 tick 7001 0 0
 assert_eq "$(inventory_id)" "$first" "a resume keeps the inventory of its first launch"
-echo '{"session_id":"s1","role":"epic-steward","runtime":"claude"}' > "$root/sessions/pool-1.session.json"
+inventory="$root/state/scratch-inventory/$first.json"
+assert_contains "$(cat "$inventory" 2>/dev/null)" '"taken": 7001' "one retired since is taken again under its id"
+mkdir "$root/agents/tmp/later"
 tick 7002 0 0
+assert_contains "$(cat "$inventory")" '"taken": 7001' "one that is still there is left as it is"
+echo '{"session_id":"s1","role":"epic-steward","runtime":"claude"}' > "$root/sessions/pool-1.session.json"
+tick 7003 0 0
 assert_eq "$(inventory_id)" "" "a resume whose first inventory is unknown names none"
 printf '{"session_id":"s1","role":"worker","runtime":"claude","scratch_inventory":"%s"}\n' "$first" \
     > "$root/sessions/pool-1.session.json"
-tick 7003 0 0
+tick 7004 0 0
 [[ -n "$(inventory_id)" && "$(inventory_id)" != "$first" ]] \
     && ok "another role's sidecar is not resumed: a new inventory" || bad "took another role's inventory"
 summarize "dispatcher load and disk gates"

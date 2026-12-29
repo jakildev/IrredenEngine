@@ -12,11 +12,12 @@ for subject in "$CLEAN" "$DISPATCHER"; do
     [[ -f "$subject" ]] || { echo "SKIP: $subject absent" >&2; exit 3; }
 done
 source "$(dirname "$0")/lib_temp_only.sh"
+source "$(dirname "$0")/lib_temp_only_sessions.sh"
 
 echo "T8: a write between the last look and the move"
 # The dispatch knows every entry, so only what it writes can keep one. The
 # wrapped python3 makes the write as the move starts.
-rm -rf "$FLEET_STATE_DIR"/scratch-inventory "$RECORDS"/*.json
+forget_dispatches
 cmake_build "$TS/late/session/build"
 cmake_build "$TS/late-entry"
 echo x > "$TS/late-file"
@@ -182,7 +183,8 @@ for at in start move wait after walk last; do
     [[ "$at" == last ]] || kinds+=(child)
     mkdir -p "$root/late"
     rm -f "$root/late"/*
-    rm -rf "$TS"/* "$TS"/.[!.]* "$RECORDS"/*.json
+    rm -rf "$TS"/* "$TS"/.[!.]*
+    forget_dispatches
     git -C "$ENGINE" worktree prune
     echo old > "$TS/copy"
     echo new > "$root/copy-from"

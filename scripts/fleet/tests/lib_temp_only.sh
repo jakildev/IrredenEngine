@@ -1,8 +1,9 @@
 # Fixtures for the suites that run fleet-clean --temp-only end to end:
 # test_fleet_clean_temp_only.sh (what goes and what stays),
 # test_fleet_clean_temp_only_schedule.sh (the dispatcher's schedule),
-# test_fleet_clean_temp_only_writes.sh (a write while an item is judged) and
-# test_fleet_clean_temp_only_ownership.sh (dispatch evidence lost during a pass).
+# test_fleet_clean_temp_only_writes.sh (a write while an item is judged),
+# test_fleet_clean_temp_only_ownership.sh (dispatch evidence lost during a pass)
+# and test_fleet_clean_temp_only_resume.sh (a dispatch that resumes during one).
 # Sourced, never executed, after lib_assert.sh, with CLEAN, DISPATCHER and HELPER
 # set.
 #
@@ -48,7 +49,6 @@ began() {
     printf '{"role":"worker","pane":"%%1","agent":"%s","scratch_inventory":"%s"}\n' "$1" "$id" \
         > "$RECORDS/$1.json"
 }
-ended() { rm -f "$RECORDS/$1.json"; }
 clean() {
     FLEET_CLEAN_NOW="$LATER" bash "$CLEAN" --temp-only --temp-scratch "$TS" --days "${DAYS:-1}" "$@" >"$root/out" 2>&1
     rc=$?

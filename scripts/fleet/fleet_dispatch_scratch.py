@@ -1,25 +1,30 @@
-"""Which entries of the temp dir a running dispatch made.
+"""Which entries of the temp dir a dispatch made that runs or can be resumed.
 
 A session writes wherever it likes under the temp dir, so its scratch cannot be
 told by name. Before each launch the dispatcher takes an inventory of the
 directory's top-level entries and names it in the dispatch record. What is
-there now and was not, or is no longer the same file, appeared while that
-dispatch ran and is protected as its scratch. Two sessions running at once each
-protect the other's: that errs towards keeping.
+there now and was not, or is no longer the same file, appeared since that launch
+and is protected as its scratch. Two sessions running at once each protect the
+other's: that errs towards keeping.
 
-An inventory lives under <state>/scratch-inventory, outside the temp dir, for
-as long as a dispatch record or a session sidecar names it. A resumed session
-keeps the inventory of its first launch.
+An inventory is a file under <state>/scratch-inventory, outside the temp dir, and
+protects for as long as it exists, whatever names it. A resumed session keeps the
+inventory of its first launch, which exists all the while the session waits, so a
+record published at any moment of a cleanup changes nothing the cleanup goes by.
+Only `retire` ends the protection: of an inventory nothing names, and of one that
+only the sidecar of an interrupted session names, RESUME_SECONDS after it was
+taken. The dispatcher runs it in the process that also publishes the records, so
+that never falls between a resume's look at its inventory and its record.
 
 Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
-  take --root <dir> --now <epoch>
-      write an inventory and print its id
-  retire
-      delete the inventories nothing names
+  take --root <dir> --now <epoch> [--id <id>]
+      write an inventory and print its id; <id> is that of a retired one
+  retire --now <epoch>
+      delete the inventories whose protection has ended
   protected --root <dir> [--root-id <id>]
-      NUL-terminated fields: "known", the id of <dir>, the start of the oldest
-      running dispatch (empty with none), then <entry name>, <agent> for each
-      protected entry; or "unknown" and the reason, with exit status 3
+      NUL-terminated fields: "known", the id of <dir>, the time of the oldest
+      inventory (empty with none), then <entry name>, <what it appeared during>
+      for each protected entry; or "unknown" and the reason, with exit status 3
   held --root <dir> --root-id <id>
       nothing, or exit 3 with the reason when <dir> is another directory by now
       or cannot be listed
@@ -43,9 +48,10 @@ For the last two, --worktree-of <clone> names the clone <path> is a registered
 worktree of, so that its registration follows the move. --root-id is the id a
 caller got for <dir> earlier (fleet_host_disk.directory_id).
 
-Exit status: 0 done, 1 failed, 2 usage, 3 some running dispatch's scratch is
-not known (no inventory, an unreadable one, another directory's, or records
-that cannot be listed) or <dir> is not the directory <id> names, 4 kept.
+Exit status: 0 done, 1 failed, 2 usage, 3 the scratch of some dispatch that runs
+or can be resumed is not known (no inventory, an unreadable one, another
+directory's, or records or sidecars that cannot be read) or <dir> is not the
+directory <id> names, 4 kept.
 """
 
 import argparse
@@ -69,9 +75,14 @@ from fleet_runtime import atomic_json
 
 ID_RE = re.compile(r"[0-9a-f]{32}")
 
+# How long an interrupted session keeps its scratch: it may wait out the longest
+# usage window, a week. A sidecar whose pane never launches again would otherwise
+# protect every later entry for good.
+RESUME_SECONDS = 8 * 86400
+
 
 class Unknown(Exception):
-    """What the running dispatches own in the temp dir cannot be told."""
+    """What the dispatches own in the temp dir cannot be told."""
 
 
 class Kept(Exception):
@@ -86,8 +97,12 @@ def sessions_dir():
     return Path(os.environ.get("FLEET_SESSIONS_DIR") or Path.home() / ".fleet" / "sessions")
 
 
+def inventory_dir():
+    return state_dir() / "scratch-inventory"
+
+
 def inventory_path(ident):
-    return state_dir() / "scratch-inventory" / f"{ident}.json"
+    return inventory_dir() / f"{ident}.json"
 
 
 def same_root(root):
@@ -115,8 +130,8 @@ def entries(root):
     return found
 
 
-def take(root, now):
-    ident = uuid.uuid4().hex
+def take(root, now, ident=None):
+    ident = ident or uuid.uuid4().hex
     atomic_json(inventory_path(ident), {"root": same_root(root), "taken": now,
                                         "entries": entries(root)})
     return ident
@@ -149,44 +164,66 @@ def listed(directory, suffix):
         raise Unknown(f"{directory} is unreadable ({type(e).__name__})") from e
 
 
-def running(root):
-    """(agent, inventory) of each dispatch record."""
+def holders():
+    """(inventory id or "", who, dispatch record or None) of all that names one:
+    each dispatch record, then each sidecar a session can be resumed from."""
     found = []
     for path in listed(state_dir() / "dispatch", ".json"):
         record = read_json(path, f"dispatch record {path.name}")
-        if record is None:
-            continue
-        agent = str(record.get("agent") or path.stem)
-        ident = str(record.get("scratch_inventory") or "")
-        if not ID_RE.fullmatch(ident):
-            raise Unknown(f"the dispatch on {agent} has no scratch inventory")
-        what = f"the scratch inventory of the dispatch on {agent}"
-        inventory = read_json(inventory_path(ident), what)
+        if record is not None:
+            found.append((record.get("scratch_inventory"),
+                          f"the running dispatch on {record.get('agent') or path.stem}", path))
+    for path in listed(sessions_dir(), ".session.json"):
+        sidecar = read_json(path, f"session sidecar {path.name}")
+        if sidecar is not None and sidecar.get("session_id"):
+            found.append((sidecar.get("scratch_inventory"),
+                          f"the interrupted session on {path.name.removesuffix('.session.json')}", None))
+    return [(ident if ID_RE.fullmatch(str(ident)) else "", who, path) for ident, who, path in found]
+
+
+def inventories(root):
+    """(whose, inventory) of each inventory there is.
+
+    What names them is read first: an inventory exists before its record does.
+    """
+    named = {}
+    for ident, who, record in holders():
+        if not ident:
+            raise Unknown(f"{who} has no scratch inventory")
+        named.setdefault(ident, (who, record))
+    found = []
+    for path in listed(inventory_dir(), ".json"):
+        who, _ = named.get(path.stem, ("a dispatch that is starting or has ended", None))
+        what = f"the scratch inventory of {who}"
+        inventory = read_json(path, what)
         if inventory is None:
-            if read_json(path, f"dispatch record {path.name}") is None:
-                continue
-            raise Unknown(f"{what} is missing")
+            continue
+        named.pop(path.stem, None)
         if inventory.get("root") != same_root(root):
             raise Unknown(f"{what} is of another directory")
         if (type(inventory.get("taken")) is not int
                 or not isinstance(inventory.get("entries"), dict)):
             raise Unknown(f"{what} is malformed")
-        found.append((agent, inventory))
+        found.append((who, inventory))
+    for who, record in named.values():
+        # That of an interrupted session may have been retired.
+        if record is not None and read_json(record, f"dispatch record {record.name}") is not None:
+            raise Unknown(f"the scratch inventory of {who} is missing")
     return found
 
 
 def protection(root):
-    """(start of the oldest running dispatch or None, entry name -> agent)."""
-    dispatches = running(root)
-    if not dispatches:
+    """(time of the oldest inventory or None, entry name -> whose)."""
+    found = inventories(root)
+    if not found:
         return None, {}
     owners = {}
     for name, identity in entries(root).items():
-        for agent, inventory in dispatches:
+        for who, inventory in found:
             if inventory["entries"].get(name) != identity:
-                owners[name] = agent
+                owners[name] = who
                 break
-    return min(inventory["taken"] for _, inventory in dispatches), owners
+    return min(inventory["taken"] for _, inventory in found), owners
 
 
 def top_level(root, path):
@@ -200,15 +237,15 @@ def top_level(root, path):
 
 
 def check(root, name, identity, cutoff):
-    """Raise Kept when a running dispatch owns anything in entry <name>.
+    """Raise Kept when an inventory protects anything in entry <name>.
 
     <identity> is the entry's, passed in because it may be moved by now.
     """
-    for agent, inventory in running(root):
+    for who, inventory in inventories(root):
         if inventory["entries"].get(name) != identity:
-            raise Kept(f"appeared during the running dispatch on {agent}")
+            raise Kept(f"appeared during {who}")
         if inventory["taken"] < cutoff:
-            raise Kept(f"the running dispatch on {agent} began before this pass's cutoff")
+            raise Kept(f"{who} began before this pass's cutoff")
 
 
 def held_root(root, expected):
@@ -399,15 +436,18 @@ def aside(root, root_id, path, cutoff, target, stamp, clone=None):
         raise Kept("written since discovery")
 
 
-def retire():
-    named = set()
-    for path in listed(state_dir() / "dispatch", ".json"):
-        named.add((read_json(path, path.name) or {}).get("scratch_inventory"))
-    for path in listed(sessions_dir(), ".session.json"):
-        named.add((read_json(path, path.name) or {}).get("scratch_inventory"))
-    for path in listed(state_dir() / "scratch-inventory", ".json"):
-        if path.stem not in named:
-            path.unlink(missing_ok=True)
+def retire(now):
+    held = holders()
+    running = {ident for ident, _, record in held if record is not None}
+    waiting = {ident for ident, _, record in held if record is None}
+    for path in listed(inventory_dir(), ".json"):
+        if path.stem in running:
+            continue
+        if path.stem in waiting:
+            taken = (read_json(path, path.name) or {}).get("taken")
+            if type(taken) is not int or now - taken <= RESUME_SECONDS:
+                continue
+        path.unlink(missing_ok=True)
 
 
 def write_fields(*fields):
@@ -421,24 +461,27 @@ def main(argv):
     parser.add_argument("--root")
     parser.add_argument("--root-id")
     parser.add_argument("--now", type=int)
+    parser.add_argument("--id")
     parser.add_argument("--path")
     parser.add_argument("--cutoff", type=int)
     parser.add_argument("--to")
     parser.add_argument("--stamp")
     parser.add_argument("--worktree-of")
     args = parser.parse_args(argv)
-    needs = {"take": ("root", "now"), "retire": (), "protected": ("root",),
+    needs = {"take": ("root", "now"), "retire": ("now",), "protected": ("root",),
              "held": ("root", "root_id"),
              "aside": ("root", "root_id", "path", "cutoff", "to", "stamp"),
              "restore": ("path", "to")}[args.verb]
     for name in needs:
         if getattr(args, name) in (None, ""):
             parser.error(f"{args.verb} needs --{name.replace('_', '-')}")
+    if args.id is not None and not ID_RE.fullmatch(args.id):
+        parser.error("--id wants 32 hexadecimal digits")
     try:
         if args.verb == "take":
-            print(take(args.root, args.now))
+            print(take(args.root, args.now, args.id))
         elif args.verb == "retire":
-            retire()
+            retire(args.now)
         elif args.verb == "protected":
             try:
                 ident = held_root(args.root, args.root_id)

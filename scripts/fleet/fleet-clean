@@ -75,13 +75,14 @@
 # --temp-only is the unattended pass (fleet-dispatcher, FLEET_AUTO_CLEAN): it
 # reclaims temp-scratch, scratch-build and temp-worktree under the named temp
 # dirs and looks at nothing else. A temp-worktree must be untouched for N days
-# too. Scratch of a running dispatch stays whatever its age: every entry that
-# appeared since that dispatch began (fleet_dispatch_scratch.py), and, inside
-# older entries, everything changed since the oldest running dispatch began.
-# When that cannot be told for one running dispatch, or a part of the busy state
-# below cannot be read, the pass deletes nothing from there on, says how much it
-# had reclaimed by then, and exits 3. A session with no dispatch record (an architect pane,
-# a person's shell) has only its files' ages and the rules above. Each item is
+# too. Scratch of a dispatch that runs, or was interrupted and can be resumed,
+# stays whatever its age: every entry that appeared since that dispatch began
+# (fleet_dispatch_scratch.py), and, inside older entries, everything changed
+# since the oldest of them began. When that cannot be told for one of them, or a
+# part of the busy state below cannot be read, the pass deletes nothing from there
+# on, says how much it had reclaimed by then, and exits 3. A session the
+# dispatcher did not launch (an architect pane, a person's shell) has only its
+# files' ages and the rules above. Each item is
 # moved aside inside the temp dir, its ownership and every check above are read
 # once more there, and it goes back when any answer changed. The last of these
 # reads is of the item itself, right after what is in it: only a process that
@@ -115,7 +116,7 @@
 # Exit status: 0 success, 1 a deletion failed, a clone's worktrees could not be
 # listed or an earlier pass left something aside, 2 usage error, 3 --temp-only
 # stopped, at the start or between two deletions, because it could not tell
-# what the running dispatches own, or found at any point, the end included, that
+# what the dispatches own, or found at any point, the end included, that
 # the temp dir was replaced or cannot be listed (1 when something failed before
 # that too).
 #
@@ -246,9 +247,9 @@ while [[ -L "$self" ]]; do
 done
 DISPATCH_SCRATCH="$(cd "$(dirname "$self")" && pwd)/fleet_dispatch_scratch.py"
 
-# --temp-only: DISPATCH_OWNER[<temp dir>/<entry>] = the pane of the running
-# dispatch during which that entry appeared. The age cutoff moves back to the
-# start of the oldest running dispatch, which covers what it writes into
+# --temp-only: DISPATCH_OWNER[<temp dir>/<entry>] = the dispatch, running or to be
+# resumed, during which that entry appeared, in words. The age cutoff moves back
+# to the start of the oldest such dispatch, which covers what it writes into
 # entries older than itself. TEMP_ID[<temp dir>] = which directory that is.
 cutoff=$((now - days * 86400))
 declare -A DISPATCH_OWNER=() TEMP_ID=()
@@ -263,7 +264,7 @@ if (( temp_only )); then
                 echo "fleet-clean: $t left alone: ${fields[1]}"
                 exit 3 ;;
             *)
-                echo "fleet-clean: error: could not read the running dispatches' scratch in $t" >&2
+                echo "fleet-clean: error: could not read the dispatches' scratch in $t" >&2
                 exit 1 ;;
         esac
         TEMP_ID["$t"]="${fields[1]}"
@@ -1025,8 +1026,8 @@ temp_dir_of() {
     return 1
 }
 
-# dispatch_owner <path> — the pane of the running dispatch during which the
-# temp dir entry holding <path> appeared. Fails when there is none.
+# dispatch_owner <path> — the dispatch during which the temp dir entry holding
+# <path> appeared, in words. Fails when there is none.
 dispatch_owner() {
     local t rest
     t=$(temp_dir_of "$1") || return 1
@@ -1142,7 +1143,7 @@ for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
             continue
         fi
         if [[ -n "${DISPATCH_OWNER["$e"]+x}" ]]; then
-            keep "$e" "appeared during the running dispatch on ${DISPATCH_OWNER["$e"]}"
+            keep "$e" "appeared during ${DISPATCH_OWNER["$e"]}"
             continue
         fi
         if ! changed_since "$e" "$REF_STALE"; then

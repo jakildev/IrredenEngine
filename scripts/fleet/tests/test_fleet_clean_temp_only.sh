@@ -13,6 +13,7 @@ for subject in "$CLEAN" "$DISPATCHER"; do
     [[ -f "$subject" ]] || { echo "SKIP: $subject absent" >&2; exit 3; }
 done
 source "$(dirname "$0")/lib_temp_only.sh"
+source "$(dirname "$0")/lib_temp_only_sessions.sh"
 
 # --- What existed before any dispatch ------------------------------------------
 mkdir -p "$TS/old-peer" "$TS/shared"
@@ -107,6 +108,20 @@ for f in "$root/away"/*.json; do
 done
 refuses "an inventory of another dir" "is of another directory"
 cp "$root/away"/*.json "$FLEET_STATE_DIR/scratch-inventory/"
+sidecar="$FLEET_SESSIONS_DIR/pool-3.session.json"
+echo '{"session_id":"s","role":"worker"}' > "$sidecar"
+refuses "an interrupted session with no inventory" "the interrupted session on pool-3 has no scratch inventory"
+echo '{"session_id":"s' > "$sidecar"
+refuses "a half-written sidecar" "is unreadable"
+before=$(ls "$FLEET_STATE_DIR/scratch-inventory")
+retire >/dev/null
+assert_eq "$? $(ls "$FLEET_STATE_DIR/scratch-inventory")" "3 $before" "T4 retire refuses on it too, and retires nothing"
+rm -f "$sidecar"
+rmdir "$FLEET_SESSIONS_DIR"
+echo x > "$FLEET_SESSIONS_DIR"
+refuses "a sidecar dir that cannot be listed" "is unreadable"
+rm -f "$FLEET_SESSIONS_DIR"
+mkdir "$FLEET_SESSIONS_DIR"
 # The record is good again, so only the listing can refuse.
 chmod 000 "$RECORDS"
 if ls "$RECORDS" >/dev/null 2>&1; then
@@ -119,7 +134,7 @@ mv "$RECORDS" "$root/records"
 echo x > "$RECORDS"
 refuses "a records dir that cannot be listed" "is unreadable"
 before=$(ls "$FLEET_STATE_DIR/scratch-inventory")
-python3 "$HELPER" retire >/dev/null
+retire >/dev/null
 assert_eq "$?" 3 "T4 retire refuses too"
 assert_eq "$(ls "$FLEET_STATE_DIR/scratch-inventory")" "$before" "T4 and retires nothing"
 rm -f "$RECORDS"
@@ -128,6 +143,9 @@ echo x > "$HOME/.fleet/claims"
 refuses "claims that cannot be listed" "busy state unknown: cannot read $HOME/.fleet/claims"
 exists "$TS/fleet-pool-4" "T4 a pane's scratch dir stays too"
 rm -f "$HOME/.fleet/claims"
+clean --apply
+exists "$TS/stale-4" "T4 an inventory protects without a record, until it is retired"
+retire
 clean --apply
 assert_eq "$rc" 0 "T4 no records dir means no dispatch: exit 0"
 gone "$TS/stale-4" "T4 and the stale entry goes"
@@ -138,11 +156,14 @@ echo "T5: changes between discovery and deletion"
 ended pool-9
 mkdir "$TS/race-swap" "$TS/race-launch" "$TS/race-plain"
 began pool-7 "$((NOW - 10))"
+# The launch is unknown until the pass runs: its inventory is not there either.
 mv "$RECORDS/pool-7.json" "$root/pool-7.json"
-python3 - "$root/pool-7.json" "$FLEET_STATE_DIR/scratch-inventory" <<'PY'
+inventory="$FLEET_STATE_DIR/scratch-inventory/$(id_of "$root/pool-7.json").json"
+mv "$inventory" "$root/inventory-7.json"
+launch="cp '$root/inventory-7.json' '$inventory'; cp '$root/pool-7.json' '$RECORDS/pool-7.json'"
+python3 - "$root/inventory-7.json" <<'PY'
 import json, pathlib, sys
-record = json.loads(pathlib.Path(sys.argv[1]).read_text())
-path = pathlib.Path(sys.argv[2]) / (record["scratch_inventory"] + ".json")
+path = pathlib.Path(sys.argv[1])
 data = json.loads(path.read_text())
 del data["entries"]["race-launch"]
 data["taken"] = 4102444800
@@ -151,35 +172,27 @@ PY
 cat > "$root/hook.sh" <<HOOK
 case "\$1" in
     */race-swap) mv "$TS/race-swap" "$root/keep/"; mkdir "$TS/race-swap" ;;
-    */race-launch) cp "$root/pool-7.json" "$RECORDS/pool-7.json" ;;
+    */race-launch) $launch ;;
 esac
 HOOK
 FLEET_CLEAN_APPLY_HOOK="$root/hook.sh" clean --apply
 assert_eq "$rc" 0 "T5 skips are not failures"
 exists "$TS/race-swap" "T5 an entry replaced after discovery stays"
 assert_contains "$out" "race-swap (changed since discovery: replaced since discovery)" "T5 and says why"
-exists "$TS/race-launch" "T5 an entry of a resume published after discovery stays"
+exists "$TS/race-launch" "T5 an entry of a launch published after discovery stays"
 assert_contains "$out" "race-launch (changed since discovery: appeared during the running dispatch on pool-7)" "T5 and says why"
 gone "$TS/race-plain" "T5 the untouched entry goes"
-rm -f "$RECORDS/pool-7.json"
+ended pool-7
 
 # A launch published between the move and the check after it: the wrapped git
 # that moves a worktree publishes the record.
 git -C "$ENGINE" worktree add -q --detach "$TS/race-move"
-python3 - "$root/pool-7.json" "$FLEET_STATE_DIR/scratch-inventory" <<'PY'
-import json, pathlib, sys
-record = json.loads(pathlib.Path(sys.argv[1]).read_text())
-path = pathlib.Path(sys.argv[2]) / (record["scratch_inventory"] + ".json")
-data = json.loads(path.read_text())
-data["entries"].pop("race-move", None)
-path.write_text(json.dumps(data))
-PY
 clean
 cat > "$root/bin/git" <<GIT
 #!/usr/bin/env bash
 "$real_git" "\$@"
 status=\$?
-[[ "\$*" == *"worktree move"*race-move*fleet-clean-aside* ]] && cp "$root/pool-7.json" "$RECORDS/pool-7.json"
+[[ "\$*" == *"worktree move"*race-move*fleet-clean-aside* ]] && { $launch; }
 exit \$status
 GIT
 chmod +x "$root/bin/git"
@@ -187,17 +200,14 @@ PATH="$root/bin:$PATH" clean --apply
 exists "$RECORDS/pool-7.json" "T5 the launch was published during the move"
 exists "$TS/race-move/.gitignore" "T5 a move a launch overtook is undone"
 assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/race-move " "T5 and the worktree is registered where it was"
-rm -f "$RECORDS/pool-7.json"
+ended pool-7
 
 echo "T6: inventories are retired with their last reference"
 rm -f "$FLEET_STATE_DIR"/scratch-inventory/*.json
 began pool-1 "$NOW"; began pool-2 "$NOW"; began pool-3 "$NOW"
-id_of() { sed -n 's/.*"scratch_inventory":"\([^"]*\)".*/\1/p' "$1"; }
 first=$(id_of "$RECORDS/pool-1.json") second=$(id_of "$RECORDS/pool-2.json") third=$(id_of "$RECORDS/pool-3.json")
-printf '{"session_id":"s","scratch_inventory":"%s"}\n' "$second" > "$FLEET_SESSIONS_DIR/pool-2.session.json"
-ended pool-2
+interrupted pool-2
 ended pool-3
-python3 "$HELPER" retire
 exists "$FLEET_STATE_DIR/scratch-inventory/$first.json" "T6 a running dispatch's inventory stays"
 exists "$FLEET_STATE_DIR/scratch-inventory/$second.json" "T6 an interrupted session's inventory stays for its resume"
 gone "$FLEET_STATE_DIR/scratch-inventory/$third.json" "T6 one nothing names goes"
@@ -207,8 +217,26 @@ case "${OSTYPE:-}" in
     msys*|cygwin*) ;;
     *) assert_eq "$mode" 600 "T6 an inventory is private" ;;
 esac
+mkdir "$TS/by-pool-2"
+clean --apply
+exists "$TS/by-pool-2" "T6 the scratch of an interrupted session stays"
+retire "$((NOW + 8 * 86400))"
+exists "$FLEET_STATE_DIR/scratch-inventory/$second.json" "T6 its inventory stays for eight days"
+retire "$((NOW + 8 * 86400 + 1))"
+gone "$FLEET_STATE_DIR/scratch-inventory/$second.json" "T6 and no longer"
+exists "$FLEET_STATE_DIR/scratch-inventory/$first.json" "T6 a running dispatch's stays at any age"
 ended pool-1
-rm -f "$FLEET_SESSIONS_DIR/pool-2.session.json"
+mkdir "$TS/before-the-resume"
+sleep 1
+assert_eq "$(python3 "$HELPER" take --root "$TS" --now "$(date +%s)" --id "$second" | tr -d '\r')" "$second" \
+    "T6 a late resume takes a new one under the id its sidecar names"
+cp "$root/pool-2.json" "$RECORDS/pool-2.json"
+mkdir "$TS/after-the-resume"
+clean --apply
+assert_eq "$rc" 0 "T6 and holds no pass"
+gone "$TS/before-the-resume" "T6 what was there by then goes"
+exists "$TS/after-the-resume" "T6 what appears from then on stays"
+ended pool-2
 
 echo "T9: a registered worktree's own age"
 git -C "$ENGINE" worktree add -q --detach "$TS/wt-stale"
@@ -339,7 +367,8 @@ echo "T12: every check runs again on the moved item"
 # Each item turns ineligible through something its own files' ages do not show,
 # or not alone. The wrapped python3 changes the -before ones as their move
 # starts and the -after ones once they are moved, where they are by then.
-rm -rf "$TS"/* "$TS"/.[!.]* "$RECORDS"/*.json
+rm -rf "$TS"/* "$TS"/.[!.]*
+forget_dispatches
 head=$(git -C "$ENGINE" rev-parse HEAD)
 blob=$(git -C "$ENGINE" rev-parse HEAD:.gitignore)
 for w in before after idle; do

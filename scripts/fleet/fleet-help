@@ -455,7 +455,8 @@ Parallel-agent fleet (tmux + Claude)
                                  with old timestamps is new. The main clone's
                                  build/ and build-launcher/ always stay.
                                  --temp-only looks at the named temp dirs
-                                 alone and keeps a running dispatch's scratch
+                                 alone and keeps the scratch of a dispatch
+                                 that runs or can be resumed
                                  (exit 3: it could not tell, and stopped).
                                  --temp-id <id> makes it refuse any other
                                  directory of that name.

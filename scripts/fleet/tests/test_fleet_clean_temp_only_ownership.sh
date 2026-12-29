@@ -12,6 +12,7 @@ for subject in "$CLEAN" "$DISPATCHER"; do
     [[ -f "$subject" ]] || { echo "SKIP: $subject absent" >&2; exit 3; }
 done
 source "$(dirname "$0")/lib_temp_only.sh"
+source "$(dirname "$0")/lib_temp_only_sessions.sh"
 
 echo "T13: ownership evidence lost while the pass deletes"
 # st-1 goes, the evidence is lost at st-2, and st-3 must not be judged at all.
@@ -60,7 +61,7 @@ back "a records dir lost before the check"
 rm -f "$RECORDS"
 refill
 at_hook "echo '$no_inventory' > '$RECORDS/pool-5.json'"
-stopped "a launch with no inventory" 3 "the dispatch on pool-5 has no scratch inventory"
+stopped "a launch with no inventory" 3 "the running dispatch on pool-5 has no scratch inventory"
 back "a launch with no inventory"
 refill
 at_move "echo x > '$claims'"
@@ -155,7 +156,7 @@ for kind in entry build worktree; do
         for place in free taken; do
             [[ "$at $place" != "check taken" ]] || continue   # nothing was moved
             lost "$kind" "$at" "$place"
-            reason="the dispatch on pool-5 has no scratch inventory"
+            reason="the running dispatch on pool-5 has no scratch inventory"
             [[ "$at" != look ]] || reason="busy state unknown: cannot read $claims"
             assert_eq "$(tail -n 1 "$root/visited")" "$item" "$label: no later item is visited"
             assert_eq "$(cat "$TS/st-3/f" 2>/dev/null)" "mine" "$label: nor deleted"

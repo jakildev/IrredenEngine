@@ -13,6 +13,7 @@ for subject in "$CLEAN" "$DISPATCHER"; do
     [[ -f "$subject" ]] || { echo "SKIP: $subject absent" >&2; exit 3; }
 done
 source "$(dirname "$0")/lib_temp_only.sh"
+source "$(dirname "$0")/lib_temp_only_sessions.sh"
 
 echo "T7: the dispatcher's schedule"
 passes() { grep -c 'auto clean: reclaimed' <<<"$log"; }
@@ -80,6 +81,30 @@ echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
 tick
 gone "$TS/due" "T7 the pass runs again once the age is right"
 gone "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T7 and clears the alert"
+stale
+sleep 1
+began pool-5 "$(date +%s)"
+mkdir "$TS/by-pool-5"
+interrupted pool-5
+tick
+exists "$TS/by-pool-5" "T7 the scratch of an interrupted session stays"
+assert_contains "$(cat "$FLEET_STATE_DIR/auto-clean/last.log")" \
+    "by-pool-5  (appeared during the interrupted session on pool-5)" "T7 and the mark names it"
+gone "$TS/due" "T7 and an older entry goes"
+rm -f "$FLEET_SESSIONS_DIR/pool-5.session.json"
+tick
+gone "$TS/by-pool-5" "T7 a due pass first retires what no session can come back to"
+# A sidecar dir named in the conf alone, unexported, is the one the pass reads.
+mkdir "$root/conf-sessions"
+echo '{"session_id":"s","role":"worker"}' > "$root/conf-sessions/pool-5.session.json"
+printf "FLEET_AUTO_CLEAN=1\nFLEET_SESSIONS_DIR='%s'\n" "$root/conf-sessions" > "$FLEET_CONF"
+stale
+export -n FLEET_SESSIONS_DIR
+tick
+export FLEET_SESSIONS_DIR
+exists "$TS/due" "T7 a session whose scratch is unknown holds the pass"
+assert_contains "$log" "the interrupted session on pool-5 has no scratch inventory" "T7 and the log names it"
+echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
 (unset FLEET_DISK_TEMP_ROOT; "$DISPATCHER" --auto-clean-tick >/dev/null 2>&1)
 assert_eq "$?" 2 "T7 the test hook refuses the live temp dir"
 # The switch is off in every refusal case, so a hook that does not refuse

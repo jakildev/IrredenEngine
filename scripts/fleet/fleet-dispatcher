@@ -2446,10 +2446,7 @@ cleanup_stale_dispatches() {
         rm -f "$file"
         completed=1
     done
-    if [[ -n "$completed" ]]; then
-        FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
-            python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" retire >/dev/null 2>&1 || true
-    fi
+    [[ -z "$completed" ]] || retire_scratch_inventories
     assess_pass_end
     expire_abandon_pins
 }
@@ -3016,6 +3013,14 @@ sample_disk_gate() {
 
 # --- Unattended temp cleanup -----------------------------------------------
 
+# End the protection of scratch no dispatch can come back to. Runs only here, in
+# the process that publishes the dispatch records. What it cannot read holds the
+# cleanup pass too, which says so.
+retire_scratch_inventories() {
+    FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
+        python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" retire --now "$(dispatcher_now)" >/dev/null 2>&1 || true
+}
+
 AUTO_CLEAN_DIR="$STATE_DIR/auto-clean"
 AUTO_CLEAN_INTERVAL_SECONDS=3600
 
@@ -3041,6 +3046,7 @@ auto_clean_tick() {
         return 0
     fi
     unset "GATE_CLOSED_LOGGED[auto-clean-stamp]"
+    retire_scratch_inventories
     auto_clean_pass "$now" "${1:-}" "${2:-}" </dev/null &
 }
 
@@ -3055,7 +3061,8 @@ auto_clean_pass() {
     [[ -n "$root" ]] \
         || root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>"$out" | tr -d '\r') || root=""
     if [[ -n "$root" ]]; then
-        FLEET_STATE_DIR="$STATE_DIR" FLEET_CLEAN_NOW="$now" \
+        FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
+            FLEET_CLEAN_NOW="$now" \
             "$BASH" "$FLEET_LIB_DIR/fleet-clean" --apply --temp-only --temp-scratch "$root" \
             ${3:+--temp-id "$3"} --days "${FLEET_AUTO_CLEAN_DAYS:-1}" --root "$ENGINE" > "$out" 2>&1 || rc=$?
     else
@@ -3067,7 +3074,7 @@ auto_clean_pass() {
             log "auto clean: $last"
             rm -f "$alert" "$AUTO_CLEAN_DIR/held" 2>/dev/null || true ;;
         3)
-            # The pass could not tell what the running dispatches own, and
+            # The pass could not tell what the dispatches own, and
             # stopped there. A dispatch whose scratch is unknown ends by itself;
             # a record that never does would stop every pass without a word.
             held=$(cat "$AUTO_CLEAN_DIR/held" 2>/dev/null || true)
@@ -3089,20 +3096,24 @@ auto_clean_pass() {
 }
 
 # The id of the temp dir inventory a launch's record carries: the first one of
-# the session the wrapper will resume, else a new one. $1 = role, $2 = the
-# pane's worktree basename, $3 = runtime, $4 = target. Prints nothing when
-# there is none to name, and automatic cleanup then deletes nothing while the
-# launch runs.
+# the session the wrapper will resume, taken again when it was retired, else a new
+# one. $1 = role, $2 = the pane's worktree basename, $3 = runtime, $4 = target.
+# Prints nothing when there is none to name, and automatic cleanup then deletes
+# nothing while the launch runs.
 launch_scratch_inventory() {
-    local sidecar="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$2.session.json" root
+    local sidecar="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$2.session.json" root id=""
     if [[ -n "$2" && -f "$sidecar" \
           && -n "$(resumed_session_field "$sidecar" "$1" session_id "$3" "$4")" ]]; then
-        resumed_session_field "$sidecar" "$1" scratch_inventory "$3" "$4"
-        return 0
+        id=$(resumed_session_field "$sidecar" "$1" scratch_inventory "$3" "$4")
+        [[ -n "$id" ]] || return 0
+        if [[ -f "$STATE_DIR/scratch-inventory/$id.json" ]]; then
+            echo "$id"
+            return 0
+        fi
     fi
     root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>/dev/null | tr -d '\r') || return 0
     FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" take \
-        --root "$root" --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r' || true
+        --root "$root" --now "$(dispatcher_now)" ${id:+--id "$id"} 2>/dev/null | tr -d '\r' || true
 }
 
 quiet_gate_status() {
