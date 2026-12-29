@@ -340,6 +340,28 @@ the whole dispatch.
 Call parks hold individual calls in a tool hook, a deferred
 `ir-acquire`, the wrapper at launch or a queued benchmark.
 
+A lease can have helpers from more than one version of `lib/quiet_window.py`.
+The session parker keeps the helper it loaded at launch until the dispatch
+ends, while each held call loads a fresh helper. A tool invoked by its path
+in a checkout uses that checkout's copy. This includes
+`scripts/perf/stage_capture.py`, `scripts/perf/sun_depth_slab_capture.py`,
+and the checkout's `scripts/fleet/fleet-run` or `scripts/fleet/fleet-build`.
+Tools on `PATH` use the main clone's copy. An older checkout can therefore
+supply a helper even after the last dispatch using that version has ended.
+
+Changes to files that quiet-window helpers share follow four rules.
+
+1. The process the evidence describes writes it before publishing its first
+   public state and removes it last. Other cleanup processes can ignore it.
+2. Keep the meaning of any filename matched by an older helper's scan.
+   Give a new file a name outside all existing scans.
+3. When a record lacks a new field, read it by the old rule. Preserve the
+   record when that field's absence is the only reason to remove it.
+4. Compare each pairing of old and new helpers against the old helper alone
+   on the same events. The pairing may hide no additional work. List any
+   uncovered pairings on the issue for the change. The park-accounting
+   rollout records its limits in the [plan correction on issue #6871](https://github.com/jakildev/IrredenEngine/issues/6871#issuecomment-8191246544).
+
 During the hold, every sample must be below `settle_cpu` with one exception.
 A measured busy sample qualifies if its interval overlaps **[600, 612) seconds
 after runtime launch** for a positive duration. Touching either endpoint is
