@@ -38,7 +38,7 @@ BUILD="$FIXTURE/build"
 BINARY="$BUILD/creations/late"
 BUILD_LOG="$FIXTURE/build.log"
 mkdir -p "$SOURCE/headers" "$SOURCE/old" "$SOURCE/with space" "$FIXTURE/creations/apart" \
-    "$FIXTURE/assets"
+    "$FIXTURE/creations/shared" "$FIXTURE/assets"
 cat > "$FIXTURE/CMakeLists.txt" <<'CMAKE_EOF'
 cmake_minimum_required(VERSION 3.20)
 project(probe C)
@@ -46,6 +46,8 @@ file(WRITE "${CMAKE_BINARY_DIR}/other.c" "int main(void) { return 0; }\n")
 add_executable(other "${CMAKE_BINARY_DIR}/other.c")
 add_custom_target(broken COMMAND ${CMAKE_COMMAND} -E false)
 include(assets/options.cmake)
+include(creations/apart/CMakeLists.txt)
+add_subdirectory(creations/shared)
 add_subdirectory(creations/late)
 CMAKE_EOF
 cat > "$SOURCE/CMakeLists.txt" <<'CMAKE_EOF'
@@ -59,8 +61,9 @@ add_custom_command(OUTPUT placed.txt WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DI
     COMMAND ${CMAKE_COMMAND} -E copy placed.text ${CMAKE_CURRENT_BINARY_DIR}/placed.txt)
 add_executable(late main.c note.c placed.txt)
 target_include_directories(late PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/with space")
-target_compile_definitions(late PRIVATE ROUND="${ROUND}" OPTION="${OPTION}")
-target_link_libraries(late latelib)
+target_compile_definitions(late PRIVATE ROUND="${ROUND}" OPTION="${OPTION}"
+    INCLUDED="${INCLUDED}")
+target_link_libraries(late latelib shared)
 add_custom_command(TARGET late POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy
     ${CMAKE_CURRENT_SOURCE_DIR}/beside.txt ${CMAKE_CURRENT_BINARY_DIR}/beside.txt)
 CMAKE_EOF
@@ -78,12 +81,19 @@ cat > "$SOURCE/main.c" <<'C_EOF'
 extern const char *const note;
 const char *from_lib(void);
 int main(void) {
-    puts("first-source"); puts(ROUND); puts(OPTION); puts(PLAIN); puts(VALUE);
+    puts("first-source"); puts(ROUND); puts(OPTION); puts(INCLUDED); puts(SHARED);
+    puts(PLAIN); puts(VALUE);
     puts(FILE_LINK); puts(APART); puts(note); puts(from_lib());
     return 0;
 }
 C_EOF
 echo 'set(OPTION first-option)' > "$FIXTURE/assets/options.cmake"
+# Two ways for another creation's CMakeLists.txt to reach the program.
+echo 'set(INCLUDED first-included)' > "$FIXTURE/creations/apart/CMakeLists.txt"
+cat > "$FIXTURE/creations/shared/CMakeLists.txt" <<'CMAKE_EOF'
+add_library(shared INTERFACE)
+target_compile_definitions(shared INTERFACE SHARED="first-shared")
+CMAKE_EOF
 echo '#define PLAIN "first-plain"' > "$SOURCE/with space/plain header.h"
 echo '#define VALUE "first-value"' > "$SOURCE/headers/value.h"
 echo '#define VALUE "second-value"' > "$SOURCE/old/value.h"

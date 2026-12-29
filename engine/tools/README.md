@@ -73,8 +73,9 @@ A record of target T is current while all of these hold:
 3. No input is newer than that build's start. The inputs are the code of the
    engine, of the shared build files and of T's creation, every file the
    makefiles of these list as read or copied, every file CMake read to generate
-   the tree, and every link followed to reach one. The `CMakeLists.txt` files of
-   other creations are left out. Files in the build directory are outputs and
+   the tree, and every link followed to reach one. That includes the
+   `CMakeLists.txt` of every creation in the tree, because CMake does not say
+   which targets a file reaches. Files in the build directory are outputs and
    are not compared.
 4. An edit that make's comparison of times can miss still reaches the program.
 

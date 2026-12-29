@@ -82,6 +82,7 @@ OUT_OF_TREE_SUBJECTS=(
     'cmake/prefab_header_expectation.sh'
     'cmake/prefab_header_compile_baseline.txt'
     'cmake/report_prefab_header_compile.cmake'
+    'engine/CMakeLists.txt'
     'engine/audio/CMakeLists.txt'
     'engine/audio/patches/**'
     'engine/tools/bin/ir-perf-grid'

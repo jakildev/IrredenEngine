@@ -33,14 +33,20 @@ beside.txt|$(basename "$EXE")
 placed.text|placed.txt
 ROWS_EOF
     # CMake compares its own inputs with the file its last generate wrote.
-    for file in CMakeLists.txt ../../assets/options.cmake; do
+    for file in CMakeLists.txt ../../assets/options.cmake ../apart/CMakeLists.txt \
+        ../shared/CMakeLists.txt; do
         round=$(( round + 1 ))
         label="$file, $when"
         hide_edit "$file" "round$round-first" "../../CMakeFiles/cmake.check_cache" "$when"
-        assert_contains "$(verdict)" "${file#../../}" "$label: refused by name"
+        assert_contains "$(verdict)" "${file##*../}" "$label: refused by name"
         expect_held "$label" "round$round-first"
     done
 done
+
+# A creation that the target has nothing to do with stays out of its record.
+mkdir "$FIXTURE/creations/unrelated"
+echo 'int unrelated;' > "$FIXTURE/creations/unrelated/unrelated.c"
+assert_eq "$(verdict)" "current" "an edit in an unrelated creation leaves the target current"
 
 # What a recipe line copies, in each form that CMake and make give it.
 assert_eq "$(python3 - "$(dirname "$IR_BUILD_RECORD")" <<'PY_EOF' | tr -d '\r'

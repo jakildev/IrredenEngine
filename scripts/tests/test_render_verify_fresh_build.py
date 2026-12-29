@@ -305,13 +305,14 @@ class StaleBuildTest(RenderFixture):
         self.assertEqual(builds, [["--target", MAIN, EXTRA]])
 
     def test_files_cmake_read_to_generate_the_tree_are_inputs(self):
-        """All but the CMakeLists.txt files of other creations."""
+        """The rest of another creation is not."""
         tree = BuildTree(self.head, {MAIN: "creations/demos/fake", EXTRA: "creations/other"})
         self.demo("fake", MAIN, shots=["a"], references=["a"])
         counts = {"assets/options.cmake": True, "assets/version.txt": True,
                   "creations/other/shared.cmake": True, "creations/demos/fake/CMakeLists.txt": True,
-                  "creations/other/CMakeLists.txt": False}
-        tree.configured_from(*map(tree.write, counts), tree.build / "generated.cmake")
+                  "creations/other/CMakeLists.txt": True, "creations/other/main.cpp": False}
+        listed = [tree.write(name) for name, is_input in counts.items() if is_input]
+        tree.configured_from(*listed, tree.build / "generated.cmake")
         (tree.build / "generated.cmake").write_text("newer than every record\n")
         self.assertEqual(self.drive("--target", MAIN)[0], 0)
         for name, is_input in counts.items():

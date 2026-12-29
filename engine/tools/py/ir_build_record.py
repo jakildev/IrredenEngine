@@ -16,9 +16,9 @@ A record is current while all of these hold:
 - No input is newer than that build's start. The inputs are the code of the
   engine, of the shared build files and of the target's creation, every file
   that the makefiles of these list as read or copied, every file that CMake
-  read to generate the tree, and every symbolic link followed to reach one. The
-  ``CMakeLists.txt`` files of other creations are left out. What lies in the
-  build directory is output, which only a build changes, so it is not compared.
+  read to generate the tree, and every symbolic link followed to reach one. What
+  lies in the build directory is output, which only a build changes, so it is
+  not compared.
 - An edit that make's comparison of times can miss still reaches the program.
 
 The build's start is what inputs are compared with, not the executable's
@@ -671,12 +671,10 @@ def _makefile_inputs(build_dir: Path, source_root: Path,
                 staged.update(dict.fromkeys(rule.staged))
     except FileNotFoundError:
         return None
-    # Every creation is configured in the one tree, and only its own CMakeLists.txt counts.
-    others = source_root / "creations"
-    read.update((path, None) for rule in _configure_rules(build_dir)
-                for path in rule.prerequisites
-                if path.name != _CMAKE_LISTS or path.is_relative_to(creation)
-                or not path.is_relative_to(others))
+    # Another creation's CMakeLists.txt too: it can set what this one compiles with, and
+    # CMake does not say which targets a file reaches.
+    for rule in _configure_rules(build_dir):
+        read.update(dict.fromkeys(rule.prerequisites))
     read.update((binary / word, None) for binary, listed in words.items() for word in listed)
     return _MakefileInputs(list(staged), list(read)) if readable else None
 
