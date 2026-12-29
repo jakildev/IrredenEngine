@@ -49,6 +49,7 @@ RUNTIME_FILE = "runtime.json"
 RUNTIME_HELD_FILE = "runtime-held.json"
 # Not `.json`: no scan for parker rows may read a parker's note as one.
 NOTE_SUFFIX = ".running"
+ENDED_SUFFIX = ".ended"
 # Beside the rows: held for a parker's first row, and to remove another's.
 ROWS_LOCK = "rows.lock"
 # The report line of a runtime that died while a window had it stopped.
@@ -679,20 +680,19 @@ def park_cpu(
 
 
 def ended_by_itself(evidence: tuple[Path, ...]) -> bool:
-    """Whether nothing is left of a park's `end_evidence`; False where that cannot be told.
+    """A reused pid cannot vouch for the end of a park whose note write failed.
 
-    A row that stands in for its note is the park's own while it names that note.
-    One that names another is a later parker's with the same pid, which wrote the
-    note first where the park was killed. One that names none is a parker's of an
-    older checkout, which writes over the row of a killed park and says nothing.
+    An older helper can erase the only row before a later parker publishes.
+    While a row occupies that path, require the sampled park's own exit record.
+    With no row, check for a sweep that moved it to the note.
     """
     *stand_in, last = evidence
     for path in stand_in:
         try:
-            row = read_agreed(path)
+            if read_agreed(path) is not None:
+                ended = read_agreed(last.with_suffix(ENDED_SUFFIX))
+                return ended is not None and ended.get("note") == last.name
         except (OSError, ValueError):
-            return False
-        if row is not None and row.get("note", last.name) == last.name:
             return False
     return absent(last)
 
@@ -1890,6 +1890,7 @@ class OwnRow:
         self.path = path
         self.note = note
         self.published = False
+        self.note_unwritten = False
 
     def write(self, state: dict) -> None:
         """Write the row, under the rows' lock until one write has succeeded.
@@ -1907,6 +1908,7 @@ class OwnRow:
             earlier = read_agreed(self.path) or {}
             if earlier.get("note_unwritten"):
                 replace_json(self.path.with_name(str(earlier["note"])), earlier)
+            self.note_unwritten = bool(state.get("note_unwritten"))
             self.published = write_parker(self.path, state)
 
     def drop(self) -> None:
@@ -1916,12 +1918,17 @@ class OwnRow:
         for the rest of the lease that this parker was killed. The row of an
         earlier parker stays. A signal can end this one between the write of its
         row and `published`, so the file itself is asked whose it is.
+        A fallback row becomes proof of a normal end even if the pid is reused.
         """
-        def unlink_row() -> None:
-            if self.published or (read_agreed(self.path) or {}).get("note") == self.note.name:
+        def finish_row() -> None:
+            if not self.published and (read_agreed(self.path) or {}).get("note") != self.note.name:
+                return
+            if self.note_unwritten:
+                os.replace(self.path, self.note.with_suffix(ENDED_SUFFIX))
+            else:
                 self.path.unlink(missing_ok=True)
 
-        retrying(unlink_row)
+        retrying(finish_row)
         retrying(functools.partial(self.note.unlink, missing_ok=True))
 
 
@@ -2122,7 +2129,12 @@ def drop_launched(rows: Path, launcher_token: str) -> None:
         return row.get("launcher_token") == launcher_token
 
     def drop_note(note: Path) -> None:
-        if launched(read_agreed(note) or {}):
+        row = read_agreed(note) or {}
+        if not launched(row):
+            return
+        if row.get("note_unwritten"):
+            os.replace(note, note.with_suffix(ENDED_SUFFIX))
+        else:
             note.unlink(missing_ok=True)
 
     for entry in rows.glob("*.json"):

@@ -1016,7 +1016,8 @@ class KilledParkTest(unittest.TestCase):
                     self.assertEqual(self.sample(*meanwhile), 2.0)
                 # A later parker that could not write its row left this one's.
                 self.sweep()
-                self.assertEqual(self.left(), [name])
+                self.assertEqual(self.left("*.running"), [name])
+                self.assertEqual(self.left("*.json"), [])
                 self.rows.joinpath(name).unlink()
 
     def test_a_later_parker_takes_no_row_over_that_it_cannot_read(self):
@@ -1098,14 +1099,19 @@ class KilledParkTest(unittest.TestCase):
     def test_the_row_of_a_later_parker_says_nothing_of_an_earlier_one(self):
         """The first could not write its note, so its row stood in for it at the same path.
 
-        A later parker of an older checkout keeps no note of the row it writes
-        over. Its row may hide a kill, so it still denies the credit.
+        An older sweep may have removed that row before the pid was reused.
+        Only the first park or its launcher can vouch for a normal end.
         """
         def launcher_end():
             self.kill()
             self.park_drop()
 
+        def swept_by_older_helper():
+            self.kill()
+            self.older_sweep()
+
         ends = {"killed": (2.0, self.kill), "ended by itself": (0.0, self.end),
+                "killed and swept by older helper": (2.0, swept_by_older_helper),
                 "ended by its launcher": (0.0, launcher_end)}
         later = {"new": {}, "no note": {"noted": False}, "older": {"older": True}}
         after = {"runs": (), "killed": (self.kill,), "killed and swept": (self.kill, self.sweep)}
@@ -1115,11 +1121,41 @@ class KilledParkTest(unittest.TestCase):
                 self.park, self.PARKER, token="run-b", call_root=64, start_time=8, **park)
             with self.subTest(how, later=kind, then=then):
                 self.park(self.PARKER, noted=False)
-                self.assertEqual(self.sample(end, again, *steps),
-                                 2.0 if kind == "older" else cores)
+                # An older sweep can leave no evidence at all when both rows are gone.
+                both_gone = then == "killed and swept" and kind != "older"
+                hidden = end == swept_by_older_helper and both_gone
+                self.assertEqual(self.sample(end, again, *steps), 0.0 if hidden else cores)
             self.running.clear()
             for entry in self.rows.iterdir():
                 entry.unlink()
+
+    def test_a_refused_exit_record_is_retried_before_pid_reuse(self):
+        replace = os.replace
+
+        def refuse_once(source, target):
+            if Path(target).suffix == ".ended" and refusals:
+                raise refusals.pop()
+            replace(source, target)
+
+        def launcher_end():
+            self.kill()
+            self.sweep()
+            self.park_drop()
+
+        again = functools.partial(self.park, self.PARKER, older=True, call_root=64, start_time=8)
+        for end in (self.end, launcher_end):
+            with self.subTest(end=end.__name__):
+                refusals = [OSError(16, "busy")]
+                self.park(self.PARKER, noted=False)
+
+                def finish_then_reuse():
+                    with mock.patch.object(os, "replace", side_effect=refuse_once):
+                        end()
+                    again()
+
+                self.assertEqual(self.sample(finish_then_reuse), 0.0)
+                self.assertEqual(refusals, [])
+                self.end()
 
     def test_a_row_that_cannot_be_read_at_the_end_of_a_sample_denies_the_credit(self):
         read = self.helper.read_present
@@ -1156,7 +1192,8 @@ class KilledParkTest(unittest.TestCase):
         replace, refusals = os.replace, [refused]
 
         def replaced(source, target):
-            if Path(source).suffix == ".json" and refusals.pop():
+            moving_row = Path(source).suffix == ".json" and Path(target).suffix == ".running"
+            if moving_row and refusals and refusals.pop():
                 refusals.append(False)
                 raise OSError(28, "No space left on device")
             replace(source, target)
