@@ -104,6 +104,7 @@ docs/agents/fleet-state-machine.json                             test_fleet_clai
 docs/agents/fleet-state-machine.json                             test_fleet_review_transaction.py
 docs/agents/fleet-state-machine.json                             test_fleet_review_verdict.sh
 docs/agents/skills/review-pr.md                                  test_long_running_jobs_docs.py
+engine/CMakeLists.txt                                            test_lint_dependency_pins.py
 engine/audio/CMakeLists.txt                                      test_lint_dependency_pins.py
 engine/prefabs/irreden/render/pipeline_suite_registry.hpp        test_lint_rules_sweeps.py
 docs/perf/**                                                     test_perf_doc_contracts.py
@@ -295,3 +296,4 @@ scripts/verify_common.py                                         test_perf_gate_
 test/**/*_test.sh                                                test_shell_suites_reachable.sh
 test/tools/normalization_test.sh                                 test_fleet_test_selection.py
 test/tools/normalization_test.sh                                 test_perf_gate_controls.py
+tools/img_diff/CMakeLists.txt                                    test_lint_dependency_pins.py
