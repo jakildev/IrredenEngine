@@ -599,7 +599,7 @@ check_spelling() {
 mixed_case() {
     local present beside
     for present in "creations/launcher/IRLauncher.EXE" "creations/launcher/irlauncher.exe" \
-        "creations/Launcher/IRLauncher.exe" "Creations/launcher/IRLauncher.EXE" \
+        "Creations/launcher/IRLauncher.EXE" "creations/Launcher/IRLauncher.exe" \
         "bin/IRLauncher.EXE"; do
         "$1" IRLauncher "$present"
         for beside in "creations/demos/other/IRLauncher.exe" "bin/IRLauncher"; do
