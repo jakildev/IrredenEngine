@@ -485,6 +485,53 @@
       "note": "Reviewer flags correctness/quality issues to address before merge. Drops a host pin: the review is new work no pane has sized by host yet, and the pane that takes it re-stamps the pin if what is left needs that host."
     },
     {
+      "name": "verdict-over-budget",
+      "scope": "pr",
+      "owner": "reviewer",
+      "remove": [
+        "fleet:approved",
+        "fleet:has-nits",
+        "fleet:needs-opus-recheck",
+        "fleet:awaiting-upstream-review",
+        "fleet:changes-made",
+        "human:re-review",
+        "fleet:needs-gl-host",
+        "fleet:needs-macos-host",
+        "fleet:needs-fix",
+        "fleet:design-proposed",
+        "fleet:design-unblocked"
+      ],
+      "add": [
+        "fleet:design-blocked",
+        "fleet:wip"
+      ],
+      "note": "Park the published findings for a design ruling."
+    },
+    {
+      "name": "verdict-over-budget-owner",
+      "scope": "pr",
+      "owner": "reviewer",
+      "remove": [
+        "fleet:approved",
+        "fleet:has-nits",
+        "fleet:needs-opus-recheck",
+        "fleet:awaiting-upstream-review",
+        "fleet:changes-made",
+        "human:re-review",
+        "fleet:needs-gl-host",
+        "fleet:needs-macos-host",
+        "fleet:needs-fix",
+        "fleet:design-proposed",
+        "fleet:design-unblocked"
+      ],
+      "add": [
+        "fleet:design-blocked",
+        "fleet:wip",
+        "fleet:needs-human"
+      ],
+      "note": "Park the published findings for the owner."
+    },
+    {
       "name": "checks-red-needs-fix",
       "scope": "pr",
       "owner": "reconcile",

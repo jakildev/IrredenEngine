@@ -6,6 +6,7 @@ that edits the fake's labels from the same state-machine file.
 """
 import argparse
 import contextlib
+import copy
 import io
 import json
 import os
@@ -92,7 +93,9 @@ class TransactionCase(unittest.TestCase):
         return self._run(tx.submit, args)
 
     def recover(self, dry_run=False):
-        return self._run(tx.recover, argparse.Namespace(repo=fake.REPO, pr=7, dry_run=dry_run))
+        return self._run(tx.recover, argparse.Namespace(
+            repo=fake.REPO, pr=7, dry_run=dry_run, agent="pool-1", host="mac",
+            transition_bin="fleet-transition"))
 
     def _run(self, function, args):
         self.said = io.StringIO()
@@ -142,6 +145,177 @@ def writes(method, suffix=""):
     return lambda point, args: (point == "gh" and args[:3] == ["api", "-X", method]
                                 and (args[3].endswith(suffix) if suffix
                                      else not args[3].endswith("/events")))
+
+
+class Budget(TransactionCase):
+    ANSWER = "## Still blocks\nThe missing guard.\n## Does not block\nStyle."
+
+    def seed(self, count):
+        self.state["reviews"] = [
+            dict(id=i, user={"login": "jakildev"}, author_association="OWNER",
+                 commit_id=str(i) * 40, state="COMMENTED", body=TEXT,
+                 submitted_at="2026-01-01T00:00:00Z") for i in range(1, count + 1)]
+        self.state["comments"] = []
+
+    def rule(self, choice="bound", text=ANSWER):
+        answer = self.body.with_name("answer")
+        answer.write_text(text, encoding="utf-8")
+        return self._run(tx.rule, argparse.Namespace(
+            repo=fake.REPO, pr=7, choice=choice, body_file=str(answer),
+            transition_bin="fleet-transition", dry_run=False))
+
+    def test_distinct_published_heads_only(self):
+        self.seed(1)
+        first = self.published()[0]
+        for changes in ({}, {"state": "PENDING"}, {"state": "DISMISSED"},
+                        {"body": APPROVE_TEXT}, {"user": {"login": "outside"}},
+                        {"submitted_at": ""}, {"body": "smoke failed"}):
+            row = dict(first, commit_id=NEXT_HEAD) if changes else first
+            self.assertEqual(replay.round_count([first, {**row, **changes}]), 1)
+        fake.set_label(self.state, "fleet:needs-fix")
+        fake.set_label(self.state, "fleet:needs-fix", False)
+        self.assertEqual(self.submit(), 0)
+        self.assertEqual(self.transitions, [EDGE])
+
+    def test_replay_event_suppresses_a_second_park(self):
+        self.seed(4)
+        self.assertEqual(len(replay.blocking_reviews(self.published())), 4)
+        event = {"event": "labeled", "label": {"name": "fleet:design-blocked"},
+                 "created_at": "2026-01-02"}
+        self.assertFalse(replay.replay_pending({
+            "fleet_review_at": "2026-01-01",
+            "verdict_event_at": replay.newest_verdict_event([event])
+        }))
+
+    def test_third_round_requires_notice_before_writes(self):
+        self.seed(2)
+        for prefix in ("", "Intro\nThird round", "Third rounding"):
+            self.body.write_text(prefix + "\n" + TEXT, encoding="utf-8")
+            self.assertEqual(self.submit(), 2)
+            for phrase in ("Third round", "last round", "every remaining", "ruling"):
+                self.assertIn(phrase, self.said.getvalue())
+            self.assertEqual((self.transitions, self.state["log"]), ([], []))
+        self.body.write_text("### **Third round** — final\n" + TEXT, encoding="utf-8")
+        self.assertEqual(self.submit(), 0)
+        self.assertEqual(self.transitions, [EDGE])
+
+    def test_owner_answer_reopens_one_round(self):
+        self.seed(3)
+        self.assertEqual(self.submit(), 0)
+        self.assertEqual(self.transitions, ["verdict-over-budget"])
+        self.assertEqual(self.rule(), 0)
+        for i, edge in enumerate([EDGE, "verdict-over-budget-owner", EDGE], 1):
+            self.state["head"] = str(i + 4) * 40
+            self.assertEqual(self.submit(head=self.state["head"]), 0)
+            self.assertEqual(self.transitions[-1], edge)
+            if i == 2:
+                self.assertIn("fleet:needs-human", self.state["labels"])
+                self.assertEqual(self.rule(), 2)
+                fake.set_label(self.state, "fleet:needs-human", False)
+                self.assertEqual(self.rule("split"), 0)
+        self.assertEqual(len(self.state["comments"]), 2)
+
+    def sweep(self, run, finish, check):
+        initial = copy.deepcopy(self.state)
+        points = []
+        self.die_at = lambda point, args: points.append(point)
+        self.assertEqual(run(), 0)
+        self.assertIn("after-edge", points)
+        for index in range(len(points)):
+            with self.subTest(point=points[index], index=index):
+                self.state = copy.deepcopy(initial)
+                self.transitions.clear()
+                calls = iter(range(len(points)))
+                self.die_at = lambda *_: next(calls) == index
+                with self.assertRaises(Died):
+                    run()
+                finish()
+                check()
+
+    def test_interrupted_routes(self):
+        for owner in (False, True):
+            for via_replay in (False, True):
+                self.setUp()
+                self.seed(3)
+                if owner:
+                    self.seed(4)
+                    fake.set_label(self.state, "fleet:design-blocked")
+                    self.assertEqual(self.rule("replace"), 0)
+                    self.state["reviews"].append(dict(self.published()[-1], id=5,
+                                                      commit_id=NEXT_HEAD))
+                count = len(self.published())
+
+                def finish():
+                    if via_replay and self.recover() != tx.NO_JOURNAL:
+                        return
+                    self.assertEqual(self.submit(), 0)
+
+                def check():
+                    self.assertEqual(len(self.published()), count + 1)
+                    self.assertFalse(self.pending())
+                    self.assertEqual(self.edge_events().count(("labeled", "fleet:design-blocked")),
+                                     1 + int(owner))
+                    self.assertNotIn("fleet:needs-fix", self.state["labels"])
+                    self.assertIn("fleet:wip", self.state["labels"])
+                    self.assertEqual("fleet:needs-human" in self.state["labels"], owner)
+
+                self.sweep(self.submit, finish, check)
+
+    def test_interrupted_ruling(self):
+        self.seed(4)
+        fake.set_label(self.state, "fleet:design-blocked")
+
+        def check():
+            self.assertEqual(len(self.state["comments"]), 1)
+            self.assertIn("choice=bound", self.state["comments"][0]["body"])
+            self.assertEqual(self.edge_events().count(("labeled", "fleet:design-unblocked")), 1)
+
+        self.sweep(self.rule, self.rule, check)
+
+    def test_ruling_guards(self):
+        self.seed(3)
+        fake.set_label(self.state, "fleet:design-blocked")
+        self.assertEqual(self.rule(), 2)
+        self.seed(4)
+        for text in ("", "## Still blocks\nA", "## Still blocks\n## Does not block\nB"):
+            self.assertEqual(self.rule(text=text), 2)
+        self.state["reviews"].append(dict(self.published()[0], state="PENDING"))
+        self.assertEqual(self.rule(), 2)
+        self.state["reviews"].pop()
+        self.state["viewer"] = "outside"
+        self.assertEqual(self.rule(), 2)
+        self.state["viewer"] = "jakildev"
+        fake.set_label(self.state, "fleet:design-blocked", False)
+        self.assertEqual(self.rule(), 2)
+        self.assertEqual((self.state["log"], self.transitions), ([], []))
+
+    def test_failed_reads_and_lost_ruling(self):
+        self.seed(4)
+        fake.set_label(self.state, "fleet:design-blocked")
+        for run in (self.submit, self.rule):
+            for endpoint in ("reviews", "comments"):
+                self.state["faults"] = [{"match": "GET " + endpoint, "mode": "fail"}]
+                self.assertEqual(run(), 1)
+                self.assertFalse(self.state["log"])
+        self.state["faults"] = [{"match": "POST comments", "mode": "fail"}]
+        self.assertEqual(self.rule(), 1)
+        self.assertFalse(self.transitions)
+        self.state["faults"] = [{"match": "POST comments", "mode": "lost"}]
+        self.assertEqual(self.rule(), 0)
+        self.state["comments"][0]["user"]["login"] = "outside"
+        self.assertEqual(self.submit(), 0)
+        self.assertEqual(self.transitions[-1], "verdict-over-budget")
+
+    def test_moved_head_retracts_the_park(self):
+        self.seed(3)
+        pull = tx.PullRequest(fake.REPO, 7)
+        self.assertEqual(tx.budget_edge(pull, self.published(), HEAD, TEXT),
+                         "verdict-over-budget")
+        self.assertEqual(tx.rulings(pull), {})
+        self.beside = lambda: self.state.update(head=NEXT_HEAD)
+        self.assertEqual(self.submit(), 6)
+        self.assertEqual(sorted(self.state["labels"]), sorted([*BEFORE, CLAIM]))
+        self.assertEqual(len(self.state["reviews"]), 3)
 
 
 class Submit(TransactionCase):

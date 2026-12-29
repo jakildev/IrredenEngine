@@ -806,7 +806,8 @@ def derive_closes_refs(body, repo):
 # pending_fleet_review added (key omitted when none). A schema-15 record would
 # offer a published transaction to the legacy verdict replay.
 # 17 carries the first observation and short-check admission across 304s.
-PR_RECORD_SCHEMA = 17
+# 18 requires both short-check admission and review_rounds for design routing.
+PR_RECORD_SCHEMA = 18
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -1106,6 +1107,7 @@ def _fetch_prs_graphql(repo, keep=None):
         # role, and as the newest review it would stand in for the fleet's.
         raw_reviews = fleet_trust.insider_rows(pr.get("reviews"))
         # Derived while every review body is live; see _verdict_event_at.
+        pr["review_rounds"] = fleet_review_replay.round_count(raw_reviews)
         pr["fleet_review_at"] = fleet_review_replay.fleet_review_at(
             raw_reviews, pr.get("headRefOid"))
         pr["verdict_event_at"] = _verdict_event_at(repo, pr)
@@ -4830,6 +4832,9 @@ def _epic_design_prs(repo_key, repo_state):
         labels = set(pr.get("labels", []))
         blocked = "fleet:design-blocked" in labels
         proposed = "fleet:design-proposed" in labels
+        if blocked and (pr.get("review_rounds", 0) > fleet_review_replay.LAST_ROUND
+                        or fleet_review_replay.transaction_pending(pr)):
+            continue
         if not (blocked or proposed):
             continue
         head = pr.get("headRefName", "")
@@ -4998,10 +5003,8 @@ def project_epic_steward(state):
 
 
 
-def _non_epic_design_blocked_prs(repo_key, repo_state):
-    """Open fleet:design-blocked PRs that branch-match no checklist child of
-    an open epic. An epic child's block is the steward's (_epic_design_prs);
-    everything else is the architect's lane, served by the design-answerer."""
+def _answerer_design_prs(repo_key, repo_state):
+    """The answerer owns review overflow even on an epic child."""
     children = {
         str(entry.get("number", ""))
         for epic in repo_state.get("epics", [])
@@ -5012,7 +5015,10 @@ def _non_epic_design_blocked_prs(repo_key, repo_state):
         if "fleet:design-blocked" not in set(pr.get("labels", [])):
             continue
         head = pr.get("headRefName", "")
-        if any(branch_matches_issue(head, child, repo_key) for child in children):
+        if fleet_review_replay.transaction_pending(pr):
+            continue
+        if pr.get("review_rounds", 0) <= fleet_review_replay.LAST_ROUND and any(
+                branch_matches_issue(head, child, repo_key) for child in children):
             continue
         out.append(pr)
     return out
@@ -5028,8 +5034,8 @@ def project_design_answerer(state):
                  fleet:needs-human; gone when the answer removes the label,
                  or when the answerer escalates a product call by adding
                  fleet:needs-human.
-    - design   — open fleet:design-blocked PR matched to no epic child (the
-                 epic-steward triages those) and not fleet:needs-human; gone
+    - design   — review overflow or non-epic design block without
+                 fleet:needs-human; gone
                  on design-unblock or on the same escalation.
     """
     items = []
@@ -5040,7 +5046,7 @@ def project_design_answerer(state):
                     and "fleet:needs-human" not in labels):
                 items.append({"kind": "proposal", "repo": repo,
                               "epic": epic.get("number")})
-        for pr in _non_epic_design_blocked_prs(repo, repo_state):
+        for pr in _answerer_design_prs(repo, repo_state):
             if "fleet:needs-human" in set(pr.get("labels", [])):
                 continue
             items.append({"kind": "design", "repo": repo, "pr": pr.get("number")})
@@ -5502,7 +5508,7 @@ def slice_design_answerer(state):
 
     - `proposals`  — every open umbrella carrying fleet:steward-proposal,
       repo-tagged (a human-parked one is listed, not triggered).
-    - `design_prs` — open design-blocked PRs matched to no epic child.
+    - `design_prs` — review overflow or non-epic design blocks.
     - `triggers`   — the projector's items verbatim.
     """
     out = {"proposals": [], "design_prs": []}
@@ -5510,7 +5516,7 @@ def slice_design_answerer(state):
         for epic in repo_state.get("epics", []):
             if "fleet:steward-proposal" in set(epic.get("labels", [])):
                 out["proposals"].append(_slice_issue_with_repo(repo_key, epic))
-        for pr in _non_epic_design_blocked_prs(repo_key, repo_state):
+        for pr in _answerer_design_prs(repo_key, repo_state):
             out["design_prs"].append(_slice_pr_with_repo(repo_key, pr))
     out["triggers"] = project_design_answerer(state)
     return out

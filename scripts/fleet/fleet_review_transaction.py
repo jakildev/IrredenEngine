@@ -30,7 +30,8 @@ the push, and a push can land between the last head read and the edge. A pane
 that dies inside that window leaves its edge standing: the draft is stale, so
 no replay adopts it, and fleet-automerge refuses the head for want of a review.
 
-Recovery writes no label. It submits a proved journal, and deletes one whose
+Recovery can finish a parked verdict under the replay claim. Otherwise
+it writes no label. It submits a proved journal, and deletes one whose
 edge is unproved or has been followed by another verdict event. A submitted
 journaled review is final; nothing replays it.
 
@@ -41,7 +42,8 @@ user identity.
 CLI:
   submit  --repo S --pr N --head OID --edge E --body-file F --dispatch D
           --agent A --host H --transition-bin PATH [--dry-run]
-  recover --repo S --pr N
+  rule --repo S --pr N --choice bound|replace|split --body-file F --transition-bin PATH
+  recover --repo S --pr N --agent A --host H --transition-bin PATH
   state   --repo S --pr N --dispatch D    `none`, `pending` or `landed <edge>`
   pending --repo S --pr N                 the adoptable journal's summary, or null
 
@@ -53,6 +55,7 @@ pending review stands on the PR.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -198,6 +201,15 @@ class PullRequest:
         return self._read("the reviews", [
             "api", f"repos/{self.repo}/pulls/{self.number}/reviews?per_page=100",
             "--paginate"], replay.load_review_pages)
+
+    def comments(self):
+        return self._read("the rulings", [
+            "api", f"repos/{self.repo}/issues/{self.number}/comments?per_page=100",
+            "--paginate"], replay.load_review_pages)
+
+    def comment(self, body):
+        return self._gh(["api", "-X", "POST", f"repos/{self.repo}/issues/{self.number}/comments",
+                         "--input", "-"], {"body": body})
 
     def edit_labels(self, add, remove):
         args = ["pr", "edit", str(self.number), "--repo", self.repo]
@@ -366,16 +378,93 @@ def check_body(text, edge, dispatch, agent):
                           f"<!-- fleet-review dispatch={dispatch} agent={agent} -->")
 
 
+RULING = re.compile(r"<!-- fleet-ruling review=(\d+) choice=(bound|replace|split) -->\r?\n")
+
+
+def rulings(pull):
+    actors = replay.review_actors()
+    result = {}
+    for comment in pull.comments():
+        match = RULING.match(comment.get("body") or "")
+        if match and _author(comment) in actors:
+            result[int(match[1])] = comment["body"].replace("\r\n", "\n").strip()
+    return result
+
+
+def budget_edge(pull, reviews, head, text=None):
+    rows = replay.blocking_reviews(reviews)
+    heads = {oid for oid, _ in rows} | {head}
+    if len(heads) == replay.LAST_ROUND and text is not None and not re.match(
+            r"^[#*_ \t]*Third round\b", text):
+        raise Stop(USAGE, "Start the first line with 'Third round'. This is the last round. "
+                          "List every remaining blocking finding. The next goes for a ruling.")
+    if len(heads) <= replay.LAST_ROUND:
+        return replay.EDGE_NEEDS_FIX
+    answered = rulings(pull)
+    for index in reversed(range(len(rows))):
+        if rows[index][1] in answered:
+            since = {oid for oid, _ in rows[index + 1:]} | {head}
+            return replay.EDGE_NEEDS_FIX if len(since) == 1 else replay.OWNER
+    return replay.OVER_BUDGET
+
+
+def transition(pull, args, edge):
+    proc = subprocess.run(
+        [shutil.which("bash") or "bash", args.transition_bin, edge, str(pull.number),
+         "--repo", pull.repo], env=pull.env, capture_output=True, text=True, encoding="utf-8")
+    sys.stderr.write(proc.stdout + proc.stderr)
+    return proc.returncode
+
+
+def rule(args, sleep=time.sleep):
+    with open(args.body_file, encoding="utf-8") as handle:
+        text = handle.read().strip()
+    sections = re.split(r"(?m)^## (Still blocks|Does not block)[ \t]*$", text)
+    if (len(sections) != 5 or sections[1::2] != ["Still blocks", "Does not block"]
+            or not all(part.strip() for part in sections[2::2])):
+        raise Stop(USAGE, "Supply nonempty ## Still blocks and ## Does not block sections")
+    pull = PullRequest(args.repo, args.pr, sleep)
+    if pull.login() not in replay.review_actors():
+        raise Stop(USAGE, "only a FLEET_REVIEW_ACTORS login can record a ruling")
+    head, labels = pull.head_and_labels()
+    reviews = pull.reviews()
+    rows = replay.blocking_reviews(reviews)
+    if ("fleet:design-blocked" not in labels or "fleet:needs-human" in labels
+            or len({oid for oid, _ in rows}) <= replay.LAST_ROUND
+            or any(r["state"].upper() == "PENDING" for r in reviews)):
+        raise Stop(USAGE, "need an over-budget design block without a pending review or owner hold")
+    review_id = rows[-1][1]
+    if not isinstance(review_id, int):
+        raise Stop(FAILED, "missing review identity")
+    body = (f"<!-- fleet-ruling review={review_id} choice={args.choice} -->\n"
+            f"## Ruling — {args.choice} (review {review_id})\n\n{text}")
+    prior = rulings(pull).get(review_id)
+    if prior and prior != body:
+        raise Stop(USAGE, "a different ruling already answers this review")
+    if args.dry_run:
+        say(f"(dry-run) would record {args.choice} and apply design-unblock")
+        return OK
+    if not prior:
+        if pull.head_and_labels() != (head, labels):
+            raise Stop(HEAD_MOVED, "head or labels changed before the ruling")
+        pull.comment(body)
+        if rulings(pull).get(review_id) != body:
+            raise Stop(FAILED, "could not confirm the ruling. Retry the same command")
+    live_head, live_labels = pull.head_and_labels()
+    if ("fleet:needs-human" in live_labels or "fleet:design-blocked" not in live_labels
+            or live_head != head or pull.reviews() != reviews):
+        raise Stop(HEAD_MOVED, "the review or head changed before design-unblock")
+    if transition(pull, args, "design-unblock"):
+        raise Stop(FAILED, "could not confirm design-unblock")
+    return OK
+
+
 def _apply_edge(pull, args, journal):
     labels = labels_on(pull, journal)
     claim = f"fleet:reviewing-{args.host}-{args.agent}"
     if claim not in labels:
         raise Stop(FAILED, f"'{claim}' is no longer on #{pull.number}; the edge was not applied")
-    proc = subprocess.run(
-        [shutil.which("bash") or "bash", args.transition_bin, journal["edge"],
-         str(pull.number), "--repo", pull.repo],
-        capture_output=True, text=True, encoding="utf-8")
-    sys.stderr.write(proc.stdout + proc.stderr)
+    transition(pull, args, journal["edge"])
 
 
 def own_draft(reviews, login, args):
@@ -433,6 +522,10 @@ def submit(args, sleep=time.sleep):
                 and replay.journal_text(review.get("body")) == text):
             say(f"this dispatch's review of #{args.pr} is already published.")
             return OK
+    if args.edge == replay.EDGE_NEEDS_FIX:
+        args.edge = budget_edge(pull, reviews, head, text)
+        if args.edge in replay.ROUTES:
+            say(f"review budget exceeded, routing findings via {args.edge}")
     standing = own_pending(reviews, login)
     if len(standing) > 1:
         raise Stop(PENDING_STANDS, f"#{args.pr} carries {len(standing)} pending reviews")
@@ -504,11 +597,33 @@ def recover(args, sleep=time.sleep):
         if last is not None and _author(last) == login and replay.has_journal(last.get("body")):
             say(f"the review on #{args.pr} is already published with its edge; nothing to replay.")
             return OK
+        if (replay.is_fleet_review(last)
+                and replay.verdict_edge(last["body"])[0] == replay.EDGE_NEEDS_FIX):
+            edge = budget_edge(pull, reviews, head)
+            if edge in replay.ROUTES:
+                live_head, labels = pull.head_and_labels()
+                if f"fleet:reviewing-{args.host}-{args.agent}" not in labels:
+                    raise Stop(FAILED, "review claim lost during replay")
+                if live_head != head:
+                    raise Stop(HEAD_MOVED, "head moved during replay")
+                say(f"routing the published findings via {edge}")
+                if not args.dry_run and transition(pull, args, edge):
+                    raise Stop(FAILED, "could not apply the routed edge")
+                return OK
         return NO_JOURNAL
     review = own_pending(reviews, login)[0]
     text = replay.journal_text(review.get("body"))
     if args.dry_run:
         say(f"(dry-run) would finish the {journal['phase']} review on #{args.pr}.")
+        return OK
+    if journal["edge"] in replay.ROUTES:
+        args.edge = journal["edge"]
+        try:
+            land(pull, args, review["id"], journal, text)
+        except Stop as stop:
+            if stop.code == HEAD_MOVED:
+                retract(pull, review["id"], journal)
+            raise
         return OK
     if journal["phase"] == replay.PHASE_PREPARED:
         state, ids = settle(pull, journal, lambda s: s in (PROVEN, PRISTINE))
@@ -585,7 +700,8 @@ def main(argv):
         sys.stdout.reconfigure(newline="\n")
     parser = argparse.ArgumentParser(prog="fleet_review_transaction.py")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    commands = {name: sub.add_parser(name) for name in ("submit", "recover", "state", "pending")}
+    commands = {name: sub.add_parser(name) for name in (
+        "submit", "recover", "state", "pending", "rule")}
     for command in commands.values():
         command.add_argument("--repo", required=True)
         command.add_argument("--pr", required=True, type=int)
@@ -593,10 +709,17 @@ def main(argv):
                  "--transition-bin"):
         commands["submit"].add_argument(flag, required=True)
     commands["state"].add_argument("--dispatch", required=True)
-    for name in ("submit", "recover"):
+    for flag in ("--agent", "--host", "--transition-bin"):
+        commands["recover"].add_argument(flag, required=True)
+    commands["rule"].add_argument("--choice", choices=("bound", "replace", "split"), required=True)
+    for flag in ("--body-file", "--transition-bin"):
+        commands["rule"].add_argument(flag, required=True)
+    for name in ("submit", "recover", "rule"):
         commands[name].add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv[1:])
     try:
+        if args.cmd == "rule":
+            return rule(args)
         if args.cmd == "submit":
             return submit(args)
         if args.cmd == "recover":

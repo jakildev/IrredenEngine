@@ -17,9 +17,8 @@ fleet-review-verdict's `--replay` mode:
   fleet review   a head review authored by a FLEET_REVIEW_ACTORS login, with a
                  non-empty body carrying exactly the structure review-pr
                  writes: a `**Verdict:**` line and a `Reviewed by` footer.
-  verdict event  a labeled or unlabeled event on one of the labels the four
-                 verdict edges add. An unlabel counts because a verdict
-                 cleared after the review was cleared deliberately.
+  verdict event  a labeled or unlabeled event on a verdict label or design block.
+                 A deliberate removal also supersedes the review.
   replay pending the head review is a fleet review submitted strictly after
                  the newest verdict event (or there is none). A verdict event
                  at the same second suppresses it.
@@ -57,6 +56,7 @@ import sys
 import fleet_trust
 
 VERDICT_EVENT_LABELS = frozenset({
+    "fleet:design-blocked",
     "fleet:approved", "fleet:has-nits", "fleet:needs-fix", "fleet:needs-opus-recheck",
 })
 VERDICT_EVENT_TYPES = frozenset({"labeled", "unlabeled"})
@@ -88,7 +88,12 @@ EDGE_NEEDS_FIX = "verdict-needs-fix"
 EDGE_OPUS_RECHECK = "verdict-needs-opus-recheck"
 
 
-VERDICT_EDGES = frozenset({EDGE_APPROVE, EDGE_APPROVE_NITS, EDGE_NEEDS_FIX, EDGE_OPUS_RECHECK})
+LAST_ROUND = 3
+OVER_BUDGET = "verdict-over-budget"
+OWNER = "verdict-over-budget-owner"
+ROUTES = frozenset({OVER_BUDGET, OWNER})
+VERDICT_EDGES = ROUTES | frozenset({
+    EDGE_APPROVE, EDGE_APPROVE_NITS, EDGE_NEEDS_FIX, EDGE_OPUS_RECHECK})
 
 
 def review_actors(env=None):
@@ -189,6 +194,23 @@ def verdict_edge(body):
     if _has_substantive_nits(body):
         return EDGE_APPROVE_NITS, "approve with a ### Nits section"
     return EDGE_APPROVE, "approve"
+
+
+def blocking_reviews(reviews):
+    """Published needs-fix reviews in submission order, including repeated heads."""
+    rows = []
+    actors = review_actors()
+    for review in reviews:
+        _, head, submitted, state, body = _fields(review)
+        if (head and submitted and state not in UNSUBMITTED_STATES
+                and is_fleet_review(review, actors) and verdict_edge(body)[0] == EDGE_NEEDS_FIX):
+            rows.append((submitted, head, review.get("id")))
+    rows.sort(key=lambda row: row[0])
+    return [(head, review_id) for _, head, review_id in rows]
+
+
+def round_count(reviews):
+    return len({head for head, _ in blocking_reviews(reviews)})
 
 
 def provenance(body):
@@ -319,6 +341,8 @@ def load_review_pages(text):
         if not isinstance(page, list):
             raise ValueError(f"reviews page is a {type(page).__name__}, not a list")
         pages.append(page)
+    if not pages:
+        raise ValueError("empty response")
     if len(pages) == 1 and pages[0] and all(isinstance(p, list) for p in pages[0]):
         pages = pages[0]
     return [review for page in pages for review in page]

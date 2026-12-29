@@ -34,7 +34,7 @@ live label set. The remove/add sets live in the JSON; edit there, never here.
 |---|---|
 | `verdict-approve` | clean approval; also clears `fleet:has-nits` on a re-review |
 | `verdict-approve-nits` | approval with a non-empty `### Nits` section |
-| `verdict-needs-fix` | send back (the only send-back edge) |
+| `verdict-needs-fix` | return to author |
 | `verdict-needs-opus-recheck` | sonnet-reviewer escalation; sets no verdict |
 | `design-block` / `design-unblock` / `design-propose` | the design-escalation cycle |
 | `plan-propose` / `plan-approve` / `plan-reject` | the planning gate |
@@ -278,10 +278,9 @@ Protocol: [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md).
 
 ## Escalation and parks
 
-- `fleet:design-blocked` / `fleet:design-unblocked` — the worker escalates
-  (`design-block`), the architect, the steward or the dispatched
-  design-answerer answers (`design-unblock`), the
-  worker clears on resume or re-escalates with `design-block`. Mutually
+- `fleet:design-blocked` / `fleet:design-unblocked` — worker escalation or
+  `verdict-over-budget` (suffix `-owner` adds `fleet:needs-human`).
+  A ruling or ordinary `design-unblock` resumes the worker. Mutually
   exclusive; coexist with `fleet:wip`. Reviewers skip design-blocked PRs. The
   resume tier is opus+-only, so a design-parked PR must have an opus+ backing
   task: reconcile R9 re-tags a `fleet:sonnet` backing issue one class up while
