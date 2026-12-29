@@ -65,17 +65,48 @@ an input, so `--no-build` cannot grade or bless an old binary. To ask directly:
 python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 ```
 
+A record of target T is current while all of these hold:
+
+1. A build that named T through `ir-build` succeeded, and no build of the
+   directory has failed since. A later one that succeeds without naming T keeps
+   the record.
+2. The executable that `ir-run` would launch is the file that build left.
+3. No input is newer than that build's start. The inputs are the code of the
+   engine, of the shared build files and of T's creation, every file the
+   makefiles of these list as read or copied, and every link followed to reach
+   one. Files in the build directory are outputs and are not compared.
+4. An edit that make's comparison of times can miss still reaches the program.
+
+**The record takes the build's dependency lists as complete**: the rules CMake
+generated and the depfiles the compilers wrote. It corrects only how make
+compares times. After one of these, build the target clean:
+
+- a deleted input, or one whose modification time was restored or kept;
+- an input that no rule or depfile lists: a new file that an existing compile
+  would now find (a header that takes another's place, or one asked for with
+  `__has_include`), a file that only a command line names (a file of options, a
+  linker script, a linker map), or a file a recipe reads without naming it in
+  `DEPENDS`;
+- two rules whose order no dependency fixes;
+- the compiler, and anything else outside the source tree that no makefile names;
+- a build not run through `ir-build` or `fleet-build`.
+
+If a target of the repository can reach one of these, fix the CMake rule that
+omits the dependency.
+
+What follows from the contract:
+
 - **A build tree with no records needs one targeted build.** `fleet-build
   --target <T>` writes the record even when nothing needs compiling. A build
   without `--target`, and a raw `cmake --build`, write none.
-- **The first build in a tree without `.ir-build/settled` compiles its target
-  in full**, and so does the first build of each other target after it. Nothing
-  shows what the tree's outputs were made from, so none of them is kept.
+- **The first build in a tree without a usable `.ir-build/settled` compiles its
+  target in full**, and so does the first build of each other target after it.
+  Nothing shows what the tree's outputs were made from, so none of them is kept.
 - **A failed or interrupted build leaves no records in its directory**, for any
   target: it may have staged part of one it was not asked for. That covers
   targets that finished under `-- -k`. Rerun `fleet-build --target <T>` for each
-  one you need. A build that succeeds keeps the other targets' records, except
-  those of targets made from a file it changed.
+  one you need. A dry run (`-- -n`) or a native option the module does not know
+  counts as a build that did not finish.
 - **Builds of one directory run one at a time.** The second waits, so a record
   never covers a build that started later. A raw `cmake --build` takes no lock
   and can still stage files under a current record. If it relinks the target,
@@ -84,67 +115,20 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   build that starts between its check and the end of a launch stops the run
   before that launch is graded or stored, even if the build succeeds. Run the
   verifier again; passes it had already finished keep their results.
-- Files staged from outside a creation, and every file a build rule depends on
-  (`LINK_DEPENDS`, a custom command's `DEPENDS`), are read from the generated
-  makefiles, so a tree configured by an older engine version is checked in
-  full. Every file in a staged directory counts, and so does every symbolic
-  link followed to reach an input. Only what lies in the build directory is
-  left out.
-- A dry run (`-- -n`) or a native option the module does not know counts as a
-  build that did not finish. A target with no executable, such as `help`, gets
-  no record of its own.
-- An edit made while the build runs is newer than its start, so the target
-  still reads as stale.
-- **The next build brings such an edit in, although make alone may not.** Make
-  keeps an output that is as new as its input, so it misses an edit made while
-  its file compiled, a link moved to an older file and, on macOS, an edit in the
-  second of the last write. Each build therefore first makes old every output
-  whose input changed unseen since the last build started. Only files in the
-  build directory change: an output with other hard links, as `ccache` can make,
-  is replaced by a copy, so those keep their times. It also starts in a later second than the last output,
+- **An edit made while the build runs is refused, and the next build brings it
+  in, although make alone may not.** Make keeps an output that is as new as its
+  input, so it misses an edit made while its file compiled, a link moved to an
+  older file and, on macOS, an edit in the second of the last write. Each build
+  therefore first makes old every output that lists an input changed unseen since
+  the last build started. It also starts in a later second than the last output,
   which can delay a build by up to a second when one follows another at once.
-- **A new file can make a build compile more than make would.** An `#include`
-  may now find it before the file it found last time, or `__has_include` may now
-  find it at all, so every object is compiled again whose sources or options have
-  a file of that name in quotes or brackets. Where macros put together the name
-  that is asked for, or the `__has_include` itself, any new file in a searched
-  directory, or anywhere in the build directory, counts. CMake runs again too, because a glob may list the file. A new
-  file that nothing can ask for compiles nothing.
-- **A build that writes a header after it compiled a file which looks for it does
-  not record the programs made from that file**, whether the header is new or has new content. `ir-build` names
-  the output; build the target again. Where a file looks is read from its whole
-  compile command, options of a single source, files of options and `CPATH`
-  included. A command with any word the module does not know counts as looking
-  anywhere in the build directory.
-- **A target is recorded only with what the build staged for it as it is now.** In one
-  build of several targets, a target that copies or generates from another's output
-  can run before that output is written again. `ir-build` then names the file and
-  does not record the target; build it again. The next build also repeats a copy
-  that make would not, because its rule does not list the file: it relinks a
-  program whose post-build step copies it, and deletes an output whose rule lists
-  nothing. A copy that is not where the command puts it, as after a move, counts as
-  made only if the file is unchanged since the last build started, so the build that writes
-  the file may need repeating. A copy that another target of the creation makes counts in the build
-  that wrote the file. Only `cmake -E copy` commands and files a rule lists are seen.
-- **A file that only a command names counts as an input**: a file of options
-  (`@file`, `--config`), a compiler or a script that starts it, and each object,
-  library, list or script that a link line leads to, also by `-l` or
-  `-framework`. Make does not know it, so after a change the build makes the
-  outputs of those commands old. When such a file is written after the program
-  was linked, as one of another target can be, that program is not recorded.
-  A map or another file that the link itself writes does not count while it is as
-  the link left it. Edit one, and the target is refused until it is linked again.
-  Two programs that both write one map may never be current together.
-- **Another target's own inputs do not make a target out of date.** What counts is
-  what the target and its dependencies compile, link and copy, headers outside
-  the source tree included, and what the rest of its creation copies or generates.
-  A build that changes a file other targets are made from drops their records
-  and keeps the rest.
-- **An output a rule writes outside the build directory is never changed.** If
-  it may be stale, the build runs but is not recorded, and `ir-build` names it.
-  Delete it and build the target twice: such a file counts as an input too, so
-  the build that writes it cannot be the one that proves the target current.
-- The check compares file times: it does not see a deleted input.
+- **Only files in the build directory change.** An output with other hard links,
+  as `ccache` can make, is replaced by a copy, so those keep their times. If an
+  output that a rule writes outside the build directory may be stale, the build
+  runs but is not recorded, and `ir-build` names the file. Delete it and build
+  the target twice: such a file counts as an input too, so the build that writes
+  it cannot be the one that proves the target current.
+- A target with no executable, such as `help`, gets no record of its own.
 - `<build>/package/` holds second copies of packaged executables. The records,
   the verifiers and `ir-run` skip it. Any other second executable with the
   target's name is refused. On Windows `<T>` and `<T>.exe` count as the same name.
@@ -534,14 +518,6 @@ test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate de
 scripts/fleet/tests/test_ir_build_record.sh             # build records against real cmake and make
 scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would miss reach the executable
 scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a failed, raw or unknown earlier build
-scripts/fleet/tests/test_ir_build_new_files.sh          # a new file an include or a glob would now find
-scripts/fleet/tests/test_ir_build_generated_files.sh    # the same for headers the build itself generates
-scripts/fleet/tests/test_ir_build_asked_headers.sh      # the same however a source asks whether a header exists
-scripts/fleet/tests/test_ir_build_searched_places.sh    # the same however a compile is told where to look
-scripts/fleet/tests/test_ir_build_link_inputs.sh        # new content in a file only a link line leads to
-scripts/fleet/tests/test_ir_build_link_outputs.sh       # a file that one link writes and another one reads
-scripts/fleet/tests/test_ir_build_sibling_targets.sh    # what other targets read, write or copy
-scripts/fleet/tests/test_ir_build_staged_copies.sh      # a staged file that is written again after its copy
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts

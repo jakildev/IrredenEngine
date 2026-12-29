@@ -37,7 +37,7 @@ SOURCE="$FIXTURE/creations/late"
 BUILD="$FIXTURE/build"
 BINARY="$BUILD/creations/late"
 BUILD_LOG="$FIXTURE/build.log"
-mkdir -p "$SOURCE/headers" "$SOURCE/old" "$SOURCE/with space"
+mkdir -p "$SOURCE/headers" "$SOURCE/old" "$SOURCE/with space" "$FIXTURE/creations/apart"
 cat > "$FIXTURE/CMakeLists.txt" <<'CMAKE_EOF'
 cmake_minimum_required(VERSION 3.20)
 project(probe C)
@@ -52,7 +52,10 @@ add_custom_command(OUTPUT note.c DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/note.text
     COMMAND ${CMAKE_COMMAND} -D "IN=${CMAKE_CURRENT_SOURCE_DIR}/note.text" -D OUT=note.c
         -P ${CMAKE_CURRENT_SOURCE_DIR}/embed.cmake)
 add_library(latelib STATIC lib.c)
-add_executable(late main.c note.c)
+# Its recipe names what it copies only from the source directory, and its rule not at all.
+add_custom_command(OUTPUT placed.txt WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    COMMAND ${CMAKE_COMMAND} -E copy placed.text ${CMAKE_CURRENT_BINARY_DIR}/placed.txt)
+add_executable(late main.c note.c placed.txt)
 target_include_directories(late PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/with space")
 target_compile_definitions(late PRIVATE ROUND="${ROUND}")
 target_link_libraries(late latelib)
@@ -69,11 +72,12 @@ cat > "$SOURCE/main.c" <<'C_EOF'
 #include "plain header.h"
 #include "headers/value.h"
 #include "file_link.h"
+#include "../apart/table.text"
 extern const char *const note;
 const char *from_lib(void);
 int main(void) {
     puts("first-source"); puts(ROUND); puts(PLAIN); puts(VALUE);
-    puts(FILE_LINK); puts(note); puts(from_lib());
+    puts(FILE_LINK); puts(APART); puts(note); puts(from_lib());
     return 0;
 }
 C_EOF
@@ -83,7 +87,10 @@ echo '#define VALUE "second-value"' > "$SOURCE/old/value.h"
 echo '#define FILE_LINK "first-link"' > "$SOURCE/link_one.h"
 echo '#define FILE_LINK "second-link"' > "$SOURCE/link_two.h"
 echo 'const char *from_lib(void) { return "first-lib"; }' > "$SOURCE/lib.c"
+# In another creation, and with a suffix that no list of code suffixes has.
+echo '#define APART "first-apart"' > "$FIXTURE/creations/apart/table.text"
 echo "first-note" > "$SOURCE/note.text"
+echo "first-placed" > "$SOURCE/placed.text"
 echo "first-beside" > "$SOURCE/beside.txt"
 touch -t 200101010000 "$SOURCE/old/value.h" "$SOURCE/link_two.h"
 ln -s "$SOURCE/link_one.h" "$SOURCE/file_link.h"
@@ -121,8 +128,8 @@ OBJECT="CMakeFiles/late.dir/main.c.o"
 [[ -f "$BINARY/$OBJECT" ]] || OBJECT="${OBJECT}bj"
 LIB_OBJECT="CMakeFiles/latelib.dir/lib.c.${OBJECT##*.}"
 
-# What the built program and the file its link step copies hold.
-late_holds() { "$EXE" | tr -d '\r'; cat "$BINARY/beside.txt"; }
+# What the built program and the files copied beside it hold.
+late_holds() { "$EXE" | tr -d '\r'; cat "$BINARY/beside.txt" "$BINARY/placed.txt"; }
 
 # hide_edit <file> <text> <output> <during|second>: puts the text before
 # "first" and gives the file a time at which make can take it for older than the
