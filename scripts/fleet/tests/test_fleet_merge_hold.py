@@ -79,16 +79,19 @@ class HoldCase(unittest.TestCase):
         """The hold labels on the pull request."""
         return [name for name in self.row()["labels"] if hold.is_hold(name)]
 
-    def refused(self, head=None):
-        """Why the merge lane's hold gates refuse `head`, by default the current
-        one: the labels it judges, then the proof behind each hold among them."""
+    def refused(self, head=None, met=()):
+        """Why the merge lane's two hold gates refuse `head`, by default the
+        current one. `met` are the hold labels the lane leaves out."""
         row = self.row()
         head = head or row["head"]
+        labels = [name for name in row["labels"] if name not in met]
         with mock.patch.object(fleet_github, "run", gh.run):
-            met = hold.met_labels(REPO, 10, row["labels"])
-            judged = [name for name in row["labels"] if name not in met]
-            return (fleet_merge_class.label_block_reason(judged, head=head)
-                    or hold.block_reason(REPO, 10, judged, head))
+            return (fleet_merge_class.label_block_reason(labels, head=head)
+                    or hold.block_reason(REPO, 10, labels, head))
+
+    def lane_refused(self):
+        """`refused` as the lane asks it: without the holds the owner's label met."""
+        return self.refused(met=hold.met_labels(REPO, 10, self.row()["labels"]))
 
     @staticmethod
     def delete_call(label):
@@ -480,7 +483,7 @@ class OwnerLabel(HoldCase):
         row = self.row()
         self.assertIsNone(hold.block_reason(REPO, 10, row["labels"], row["head"]))
         self.assertEqual(self.held(), [label])
-        self.assertIsNone(self.refused())
+        self.assertIsNone(self.lane_refused())
         self.assertIn("lifted", hold.lift(REPO, 10, label))
         self.assertEqual(self.held(), [])
         self.assertIsNone(self.refused())
@@ -508,9 +511,9 @@ class OwnerLabel(HoldCase):
             with self.subTest(case=case):
                 self.put_on(other)
                 self.assertEqual(hold.met_labels(REPO, 10, self.row()["labels"]), {label})
-                self.assertIn(f"blocked by label {other}", self.refused())
+                self.assertIn(f"blocked by label {other}", self.lane_refused())
                 self.edit(lambda state, other=other: gh.label_off(state, PR, other))
-        self.assertIsNone(self.refused())
+        self.assertIsNone(self.lane_refused())
 
     def test_nothing_is_read_for_a_hold_while_the_owners_label_is_off(self):
         self.set_hold("owner")
@@ -532,7 +535,7 @@ class OwnerLabel(HoldCase):
         self.put_on(PERMIT)
         (_, state, _), = hold.assess(REPO, 10)
         self.assertEqual(state, hold.MET)
-        self.assertIsNone(self.refused())
+        self.assertIsNone(self.lane_refused())
         self.assertIn("lifted", hold.lift(REPO, 10, label))
         self.assertEqual(self.held(), [])
 
