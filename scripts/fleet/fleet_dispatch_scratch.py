@@ -16,13 +16,18 @@ A session interrupted for more than RESUME_SECONDS since its last launch gives u
 both at once: its sidecar goes first, so no session comes back to scratch that
 lost its inventory. The dispatcher runs `retire` in the process that also
 publishes the records, so that never falls between a resume's look at its sidecar
-and its record.
+and its record. `retire` runs only when there is something to clean up after, so
+the dispatcher also runs `expire` for a pane before it reads that pane's sidecar.
 
 Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
   take --root <dir> --now <epoch>
       write an inventory and print its id
-  resume --id <id> --now <epoch>
-      note that the session of inventory <id> is launched again
+  resume --id <id> [--now <epoch>]
+      fail when inventory <id> cannot be read; with --now, note in it that its
+      session is launched again
+  expire --agent <pane's worktree name> --now <epoch>
+      for a pane with no dispatch: end its interrupted session if that can no
+      longer be resumed, and print a line that names it
   retire --now <epoch>
       delete the inventories whose protection has ended, and print a line for
       each interrupted session that can no longer be resumed
@@ -144,12 +149,13 @@ def take(root, now):
     return ident
 
 
-def resume(ident, now):
+def resume(ident, now=None):
     path = inventory_path(ident)
     inventory = read_json(path, path.name)
     if inventory is None:
         raise Unknown(f"{path.name} is missing")
-    atomic_json(path, {**inventory, "launched": now})
+    if now is not None:
+        atomic_json(path, {**inventory, "launched": now})
 
 
 def read_json(path, what):
@@ -188,21 +194,29 @@ class Holder(NamedTuple):
     running: bool
 
 
+def holder_of(who, path, data, running):
+    ident = str(data.get("scratch_inventory"))
+    return Holder(ident if ID_RE.fullmatch(ident) else "", who, path, data, running)
+
+
+def interrupted(path):
+    """The Holder of sidecar <path>, None when no session can be resumed from it."""
+    sidecar = read_json(path, f"session sidecar {path.name}")
+    if sidecar is None or not sidecar.get("session_id"):
+        return None
+    pane = path.name.removesuffix(SIDECAR_SUFFIX)
+    return holder_of(f"the interrupted session on {pane}", path, sidecar, False)
+
+
 def holders():
     found = []
     for path in listed(state_dir() / "dispatch", ".json"):
         record = read_json(path, f"dispatch record {path.name}")
         if record is not None:
-            found.append((f"the running dispatch on {record.get('agent') or path.stem}",
-                          path, record, True))
-    for path in listed(sessions_dir(), SIDECAR_SUFFIX):
-        sidecar = read_json(path, f"session sidecar {path.name}")
-        if sidecar is not None and sidecar.get("session_id"):
-            found.append((f"the interrupted session on {path.name.removesuffix(SIDECAR_SUFFIX)}",
-                          path, sidecar, False))
-    return [Holder(str(data.get("scratch_inventory"))
-                   if ID_RE.fullmatch(str(data.get("scratch_inventory"))) else "",
-                   who, path, data, running) for who, path, data, running in found]
+            found.append(holder_of(f"the running dispatch on {record.get('agent') or path.stem}",
+                                   path, record, True))
+    sessions = [interrupted(path) for path in listed(sessions_dir(), SIDECAR_SUFFIX)]
+    return found + [holder for holder in sessions if holder]
 
 
 def inventories(root):
@@ -462,14 +476,36 @@ def aside(root, root_id, path, cutoff, target, stamp, clone=None):
 
 
 def last_launch(sidecar):
-    """When the session of holder <sidecar> was last launched, None if unknown."""
+    """When the session of holder <sidecar> was last launched, as far as is known.
+
+    An inventory that cannot be read protects nothing, so it is no reason to keep
+    the session either.
+    """
     inventory = {}
     if sidecar.ident:
         path = inventory_path(sidecar.ident)
-        inventory = read_json(path, path.name) or {}
+        try:
+            inventory = read_json(path, path.name) or {}
+        except Unknown:
+            pass
     times = [when for when in (inventory.get("launched"), inventory.get("taken"),
                                sidecar.data.get("created_epoch")) if type(when) is int]
-    return max(times, default=None)
+    return max(times) if times else int(sidecar.path.stat().st_mtime)
+
+
+def give_up(sidecar, now):
+    """End the session of holder <sidecar> if it can no longer be resumed; whether
+    it was ended. Its inventory protects until `retire` finds it unnamed."""
+    if now - last_launch(sidecar) <= RESUME_SECONDS:
+        return False
+    sidecar.path.unlink(missing_ok=True)
+    return True
+
+
+def expire(agent, now):
+    """Who was given up, or None."""
+    sidecar = interrupted(sessions_dir() / f"{agent}{SIDECAR_SUFFIX}")
+    return sidecar.who if sidecar and give_up(sidecar, now) else None
 
 
 def retire(now):
@@ -478,17 +514,13 @@ def retire(now):
     panes = {holder.data.get("agent") for holder in held if holder.running}
     kept, expired = set(), []
     for holder in held:
-        if not holder.running:
-            # The wrapper of a launched pane may be writing its sidecar now, and a
-            # record that names no pane may be that of any.
-            pane = holder.path.name.removesuffix(SIDECAR_SUFFIX)
-            launched = last_launch(holder)
-            if (all(panes) and pane not in panes
-                    and launched is not None and now - launched > RESUME_SECONDS):
-                holder.path.unlink(missing_ok=True)
-                expired.append(holder.who)
-                continue
-        kept.add(holder.ident)
+        # The wrapper of a launched pane may be writing its sidecar now, and a
+        # record that names no pane may be that of any.
+        pane = holder.path.name.removesuffix(SIDECAR_SUFFIX)
+        if not holder.running and all(panes) and pane not in panes and give_up(holder, now):
+            expired.append(holder.who)
+        else:
+            kept.add(holder.ident)
     for path in listed(inventory_dir(), ".json"):
         if path.stem not in kept:
             path.unlink(missing_ok=True)
@@ -502,20 +534,21 @@ def write_fields(*fields):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("verb", choices=("take", "resume", "retire", "protected", "held",
-                                         "aside", "restore"))
+    parser.add_argument("verb", choices=("take", "resume", "expire", "retire", "protected",
+                                         "held", "aside", "restore"))
     parser.add_argument("--root")
     parser.add_argument("--root-id")
     parser.add_argument("--now", type=int)
     parser.add_argument("--id")
+    parser.add_argument("--agent")
     parser.add_argument("--path")
     parser.add_argument("--cutoff", type=int)
     parser.add_argument("--to")
     parser.add_argument("--stamp")
     parser.add_argument("--worktree-of")
     args = parser.parse_args(argv)
-    needs = {"take": ("root", "now"), "resume": ("id", "now"), "retire": ("now",),
-             "protected": ("root",),
+    needs = {"take": ("root", "now"), "resume": ("id",), "expire": ("agent", "now"),
+             "retire": ("now",), "protected": ("root",),
              "held": ("root", "root_id"),
              "aside": ("root", "root_id", "path", "cutoff", "to", "stamp"),
              "restore": ("path", "to")}[args.verb]
@@ -529,6 +562,10 @@ def main(argv):
             print(take(args.root, args.now))
         elif args.verb == "resume":
             resume(args.id, args.now)
+        elif args.verb == "expire":
+            who = expire(args.agent, args.now)
+            if who:
+                print(who)
         elif args.verb == "retire":
             for who in retire(args.now):
                 print(who)

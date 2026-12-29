@@ -3018,9 +3018,23 @@ sample_disk_gate() {
 # publishes the dispatch records. What it cannot read holds the cleanup pass too,
 # which says so.
 retire_scratch_inventories() {
+    end_old_sessions retire
+}
+
+# The same limit for the one pane about to be launched, whatever else runs or is
+# cleaned up. Belongs before the first read of the pane's sidecar: gate, route,
+# claim and wrapper must all find the session there or all find it gone.
+# $1 = the pane's worktree basename.
+expire_session() {
+    [[ -z "$1" || ! -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$1.session.json" ]] \
+        || end_old_sessions expire --agent "$1"
+}
+
+# $@ = the fleet_dispatch_scratch.py verb that ends them, and its arguments.
+end_old_sessions() {
     local expired who
     expired=$(FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
-        python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" retire --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r') || return 0
+        python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" "$@" --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r') || return 0
     while IFS= read -r who; do
         [[ -z "$who" ]] || log "$who is too old to resume: its sidecar is gone, the next launch is fresh"
     done <<< "$expired"
@@ -3106,12 +3120,15 @@ auto_clean_pass() {
 # to name, and automatic cleanup then deletes nothing while the launch runs.
 launch_scratch_inventory() {
     local sidecar="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$2.session.json" root id
+    local launched=(--now "$(dispatcher_now)")
+    # The wrapper launches no agent for a pane with a session in this mode.
+    [[ "$DISPATCH_MODE" != dry-run ]] || launched=()
     if [[ -n "$2" && -f "$sidecar" \
           && -n "$(resumed_session_field "$sidecar" "$1" session_id "$3" "$4")" ]]; then
         id=$(resumed_session_field "$sidecar" "$1" scratch_inventory "$3" "$4")
         [[ -n "$id" ]] || return 0
         ! FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" resume \
-            --id "$id" --now "$(dispatcher_now)" >/dev/null 2>&1 || echo "$id"
+            --id "$id" ${launched[@]+"${launched[@]}"} >/dev/null 2>&1 || echo "$id"
         return 0
     fi
     root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>/dev/null | tr -d '\r') || return 0
@@ -5063,10 +5080,10 @@ dispatch_role() {
         ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
         ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
         ASSIGN_AUTH_PRECHECKED="" ASSIGN_TARGET_EFFORT=""
+        pane_basename=$(pane_worktree_basename "$pane_id") || pane_basename=""
+        expire_session "$pane_basename"
         if [[ -n "${ROLE_TARGET_BOUND[$role]+x}" && "$DISPATCH_MODE" == "live" ]]; then
-            if ! pane_basename=$(pane_worktree_basename "$pane_id"); then
-                continue
-            fi
+            [[ -n "$pane_basename" ]] || continue
             if [[ "$role" != "worker" ]] || ! worktree_is_reserved "$pane_basename"; then
                 assign_for_pane "$role" "$pane_basename" "$pane_key" && assign_rc=0 || assign_rc=$?
                 assignment_walked=1
@@ -5260,9 +5277,6 @@ dispatch_role() {
         # remains as defense-in-depth.
         # Publish the record before send-keys so the wrapper can stamp its PID
         # immediately; writing it afterward races a fast-starting pane.
-        # Only the target-bound branch above resolves the basename; every
-        # record carries it, so a targetless launch resolves it here.
-        [[ -n "$pane_basename" ]] || pane_basename=$(pane_worktree_basename "$pane_id") || true
         local scratch_inventory
         scratch_inventory=$(launch_scratch_inventory "$role" "$pane_basename" "$launch_runtime" "$target_arg")
         if ! fleet_pid_lock_acquire "$DISPATCH_ADMISSION_LOCK" "$$"; then

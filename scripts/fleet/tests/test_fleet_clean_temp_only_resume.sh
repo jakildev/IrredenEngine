@@ -111,9 +111,11 @@ dispatch() {
         "$DISPATCHER" --dispatch-role epic-steward 1 >"$root/log" 2>&1
 }
 day=86400
-# <days until the resume> <days from then to a second one, or -> <does the last resume the session>
-while read -r wait again resumed; do
-    label="T15 resumed after $wait and $again days"
+# <days until the resume> <days from then to a second one, or -> <does a cleanup
+# or another dispatch's end retire old sessions before each> <does the last resume
+# the session>
+while read -r wait again retired resumed; do
+    label="T15 resumed after $wait and $again days, old sessions retired before: $retired"
     rm -rf "$TS"/* "$TS"/.[!.]*
     forget_dispatches
     mkdir "$TS/z-peer"
@@ -128,9 +130,11 @@ while read -r wait again resumed; do
         [[ "$days" != - ]] || continue
         at=$((at + days * day))
         rm -f "$record"
-        retire "$at" >/dev/null
+        [[ "$retired" == no ]] || retire "$at" >/dev/null
         dispatch "$at"
     done
+    [[ "$resumed$retired" != nono ]] \
+        || assert_contains "$(cat "$root/log")" "the interrupted session on pool-1 is too old to resume" "$label: the log says why"
     assert_eq "$([[ -e "$sidecar" ]] && echo yes || echo no)" "$resumed" "$label: the session is there"
     LATER=$((at + 2 * day)) clean --apply
     assert_eq "$rc" 0 "$label: the pass exits 0"
@@ -141,13 +145,19 @@ while read -r wait again resumed; do
     else
         [[ -n "$(id_of "$record")" && "$(id_of "$record")" != "$first" ]] \
             && ok "$label: a fresh launch has its own inventory" || bad "$label: no new inventory"
+        # The first inventory protects until something retires it.
+        [[ "$retired" == yes ]] || { retire "$at" >/dev/null; LATER=$((at + 2 * day)) clean --apply; }
         gone "$TS/a-scratch" "$label: what no session owns goes"
     fi
 done <<'CASES'
-8 - yes
-9 - no
-7 7 yes
-7 9 no
+8 - yes yes
+9 - yes no
+7 7 yes yes
+7 9 yes no
+8 - no yes
+9 - no no
+7 7 no yes
+7 9 no no
 CASES
 rm -f "$root/bin"/*
 

@@ -217,6 +217,11 @@ assert_eq "$(inventory_id)" "$first" "a resume keeps the inventory of its first 
 inventory="$root/state/scratch-inventory/$first.json"
 assert_contains "$(cat "$inventory")" '"taken": 7000' "which still says when it was taken"
 assert_contains "$(cat "$inventory")" '"launched": 7001' "and when its session was last launched"
+echo dry-run > "$root/state/dispatch-mode"
+tick 7002 0 0
+rm -f "$root/state/dispatch-mode"
+assert_eq "$(inventory_id)" "$first" "a dry-run launch names that inventory too"
+assert_contains "$(cat "$inventory")" '"launched": 7001' "but is no launch of the session"
 mv "$inventory" "$root/inventory"
 tick 7002 0 0
 assert_eq "$(inventory_id)" "" "a resume whose first inventory is lost names none"
@@ -230,4 +235,19 @@ printf '{"session_id":"s1","role":"worker","runtime":"claude","scratch_inventory
 tick 7004 0 0
 [[ -n "$(inventory_id)" && "$(inventory_id)" != "$first" ]] \
     && ok "another role's sidecar is not resumed: a new inventory" || bad "took another role's inventory"
+# What no other record dates is as old as its sidecar.
+sidecar="$root/sessions/pool-1.session.json"
+for days in 8 9; do
+    echo '{"session_id":"s1","role":"epic-steward","runtime":"claude"}' > "$sidecar"
+    python3 -c 'import os, sys; os.utime(sys.argv[1], (int(sys.argv[2]),) * 2)' "$sidecar" 7005
+    tick "$((7005 + days * 86400))" 0 0
+    [[ -e "$sidecar" ]] && stays=yes || stays=no
+    assert_eq "$stays" "$([[ "$days" == 8 ]] && echo yes || echo no)" "an undated session after $days days: is it there"
+done
+# An inventory nobody can read is no reason to keep its session.
+echo '{' > "$root/state/scratch-inventory/$first.json"
+printf '{"session_id":"s1","role":"epic-steward","runtime":"claude","scratch_inventory":"%s","created_epoch":7005}\n' "$first" > "$sidecar"
+tick "$((7005 + 9 * 86400))" 0 0
+[[ ! -e "$sidecar" ]] && ok "a session with an unreadable inventory is given up too" || bad "it was resumed after 9 days"
+[[ -n "$(inventory_id)" && "$(inventory_id)" != "$first" ]] && ok "and the launch has its own" || bad "no new inventory"
 summarize "dispatcher load and disk gates"
