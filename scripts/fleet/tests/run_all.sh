@@ -283,7 +283,8 @@ fi
 #
 # Every other shell here signals a group by number only while the group's head
 # is its own running child: see signal_jobs. So a stop goes down from the runner
-# to its workers, and from a worker to its leader.
+# to its workers, from a worker to its leader or to the shell that holds a suite
+# slot for it, and from that shell to its leader.
 #
 # A suite can also start processes in other groups (`set -m`, `setsid`). Those
 # are found in the process table, by parentage and by group. Each is known by
@@ -295,16 +296,19 @@ fi
 # Where a host has no anchor (native Windows, or a macOS sandbox that allows no
 # second one inside it), such a process is owned only if an earlier reading of
 # the table saw it below the suite.
+#
+# A leader ends what its suite left running, in whatever group, before it ends
+# itself: once it is gone, nothing ties those processes to this run.
 
 # Reads the process table once and writes one row per process the caller owns
 # to file $2: pid, tab, pid/start time, tab, the line shown to a reader. $1 is
 # `shell` for everything below the calling shell, or `parent` for everything
 # below the calling shell's parent, leaving the caller out. $3 is the mark of
 # the suite, or of the run for `shell`. A process named in the rows file by an
-# earlier call stays owned when its parent has ended. For `shell`, the leaders
-# and workers get no row: a pid in $work/held that is a child of the runner, or
-# of a worker. Any other process with such a number got it after a leader or a
-# worker ended, and is shown.
+# earlier call stays owned when its parent has ended. For `shell`, the runner's
+# own shells get no row: a pid in $work/held that is a child of the runner, or of
+# another such shell. Any other process with such a number got it after a leader
+# or a worker ended, and is shown.
 # Fails when the table cannot be read within five seconds.
 owned_processes() (
     tries=0
@@ -356,7 +360,7 @@ owned_processes() (
                     if (parent[order[i]] == p && !(order[i] in left_out)) leave_out(order[i])
             }
             function is_held(p) {
-                return (p in held) && (parent[p] == runner || ((parent[p] in held) && parent[parent[p]] == runner))
+                return (p in held) && (parent[p] == runner || is_held(parent[p]))
             }
             function show(p, depth,   i) {
                 shown[p] = 1
@@ -466,7 +470,7 @@ watch_deadline() {
     signal_group KILL
 }
 
-# In a stopped run, keeps the calling leader or worker until stop_run's TERM
+# In a stopped run, keeps the calling leader or worker until the stop's TERM
 # reaches it, or the runner's directory is gone. Nothing is ever written to the
 # pipe, and a read that is a builtin leaves no process for stop_run to wait on.
 await_stop() {
@@ -475,6 +479,13 @@ await_stop() {
         tries=$((tries + 1))
         read -r -t 1 _ <> "$work/hold"
     done
+}
+
+# Ends what the suite in directory $1 left running. The caller is its leader.
+drain_suite() {
+    # The watcher's sleep is still in the group, and would fill the first reading.
+    signal_group TERM
+    ( owned_processes parent "$1/rows" "$mark.${1##*/}" && end_owned parent "$1/rows" "$mark.${1##*/}" 2 )
 }
 
 # The leader's body: runs the command after $2 with a deadline of $1 seconds (0
@@ -493,7 +504,13 @@ lead_suite() {
         fi
         "$@" > "$dir/output" 2>&1 </dev/null
         echo "$?" > "$dir/status"
-        [[ ! -e "$dir/due" ]] || wait "$watcher"
+        if [[ -e "$dir/due" ]]; then
+            wait "$watcher"
+        elif [[ -n "$watcher" ]]; then
+            # A watcher that wakes from here on sees `status` and does nothing.
+            kill -KILL "$watcher" 2>/dev/null
+        fi
+        [[ -e "$dir/timed-out" || -e "$work/stopping" ]] || drain_suite "$dir"
     fi
     # The anchor has to outlive what it anchors.
     await_stop
@@ -590,8 +607,10 @@ end_jobs() {
     signal_jobs KILL
 }
 
-# How long a worker in a stopped run gives its leader, and the runner a worker.
+# How long a stopped run gives a leader, the shell that holds a leader's suite
+# slot, and a worker. Each has to outlast the one below it.
 LEADER_GRACE=2
+SLOT_GRACE=5
 WORKER_GRACE=10
 
 # Ends every process this runner started, then exits with status $1. The leaders
@@ -678,7 +697,7 @@ find_anchor
 # A leader is a new shell, so it is handed the functions and values it uses.
 leader_script="set -uo pipefail
 $(declare -p work anchor ANCHOR_TOOL mark)
-$(declare -f owned_processes end_owned signal_group watch_deadline await_stop lead_suite)
+$(declare -f owned_processes end_owned signal_group watch_deadline await_stop drain_suite lead_suite)
 lead_suite \"\$@\""
 trap 'stop_run 129' HUP
 trap 'stop_run 130' INT
@@ -874,29 +893,38 @@ make_clone() {  # $1 = destination
 }
 
 # Runs the suites whose indices follow clone $1, skipping any another worker
-# has claimed, until none is left or a suite has changed its checkout. On TERM,
-# which stop_run sends, it ends its leader first.
+# has claimed, until none is left or a suite has changed its checkout.
 run_worker() {
-    local clone="$1" state
+    local clone="$1" state slot_shell
     shift
-    trap 'exec >/dev/null 2>&1; end_jobs "$LEADER_GRACE"; exit 143' TERM
     cd "$clone$tests_rel" || return 1
     state=$(checkout_state "$clone") || return 1
     if [[ "$suite_pool" != held || "$clone" == "$work/clone0" ]]; then
         run_available "$clone" "$state" all "$@"
         return
     fi
-    # Each subshell owns a slot for one suite. Leave a poll interval
+    # Each shell owns a slot for one suite. Leave a poll interval
     # before competing with other runs for the released slot.
-    while [[ $# -gt 0 && ! -e "$work/stopped" ]]; do
+    while [[ $# -gt 0 && ! -e "$work/stopped" && ! -e "$work/stopping" ]]; do
         if [[ ! -e "$work/$1.claim" ]]; then
-            (
-                fleet_suite_wait "$work/$1.claim" || exit 1
-                run_available "$clone" "$state" one "$@"
-            ) && sleep 1
+            start_shell "$LEADER_GRACE" run_in_slot "$clone" "$state" "$@"
+            slot_shell=$!
+            # Waited for in the background: bash holds a trap back while a
+            # foreground child runs.
+            wait "$slot_shell" && sleep 1
+            rm -f "$work/held/$slot_shell"
         fi
         shift
     done
+}
+
+# Waits for a suite slot, which this shell then holds until it ends, and runs
+# the first suite of clone $1 that is still unclaimed.
+run_in_slot() {
+    local clone="$1" state="$2"
+    shift 2
+    fleet_suite_wait "$work/$1.claim" || return 1
+    run_available "$clone" "$state" one "$@"
 }
 
 run_available() {
@@ -915,11 +943,23 @@ run_available() {
     done
 }
 
+# Runs the function after $1 in a background shell that heads a group of its own
+# and exits with the function's status. On TERM, which a stop sends, that shell
+# ends its own children first and gives them $1 seconds.
+#
 # Without job control bash starts a background job with SIGINT ignored, and a
 # suite cannot trap a signal that was ignored when it started.
-start_worker() {
+start_shell() {
+    local grace="$1" rc
+    shift
     set -m
-    { run_worker "$@"; await_stop; } </dev/null &
+    {
+        trap 'exec >/dev/null 2>&1; end_jobs "$grace"; exit 143' TERM
+        "$@"
+        rc=$?
+        await_stop
+        exit "$rc"
+    } </dev/null &
     set +m
     : > "$work/held/$!"
 }
@@ -968,13 +1008,13 @@ run_in_clones() {
     echo "$PROG: clones ready (wall $((SECONDS - run_started))s)"
 
     for ((w = 0; w < workers; w++)); do
-        start_worker "$work/clone$w" ${parallel[@]+"${parallel[@]}"}
+        start_shell "$SLOT_GRACE" run_worker "$work/clone$w" ${parallel[@]+"${parallel[@]}"}
     done
     wait
     rm -f "$work/held"/*
     check_host_checkout
     if [[ ${#serial[@]} -gt 0 && ! -e "$work/stopped" ]]; then
-        start_worker "$work/clone0" "${serial[@]}"
+        start_shell "$SLOT_GRACE" run_worker "$work/clone0" "${serial[@]}"
         wait
         check_host_checkout
     fi

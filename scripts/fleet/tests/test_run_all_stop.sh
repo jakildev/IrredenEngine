@@ -165,4 +165,124 @@ done; done; done; done; done
 assert_eq "$drains" "243" "T40 control: every order of five readings was tried"
 assert_eq "$wrong" "" "T40 no order ends with a process in its last reading"
 
+echo "T41: a stop reaches the suites of a run whose workers take suite slots"
+# The runner's own slot covers its first worker; each other worker runs a suite
+# in a shell that holds a slot, one shell more between the runner and the suite.
+slot_root="$TMPROOT/slotted"
+mkdir -p "$slot_root/engine/tools/bin" "$slot_root/engine/tools/lib" "$slot_root/scripts/fleet/tests"
+for file in engine/tools/bin/ir-acquire engine/tools/lib/concurrency_helpers.sh engine/tools/concurrency.toml \
+    scripts/fleet/suite_slots.sh; do
+    cp "$SCRIPT_DIR/../../../$file" "$slot_root/$file"
+done
+touch "$slot_root/CMakePresets.json"
+d=$(new_repo_sandbox slotted/scripts/fleet/tests)
+for name in a b; do
+    cat > "$d/test_$name.sh" <<EOF
+#!/usr/bin/env bash
+trap ': > "\$TREE_DIR/termed-$name"; exit 0' TERM
+sleep 60 &
+echo "child-$name \$!" >> "\$TREE_DIR/pids"
+until [[ \$(grep -c '^child-' "\$TREE_DIR/pids") -ge "\$IR_SUITE_SLOTS" ]]; do sleep 0.05; done
+ls "\$IR_LOCK_ROOT/suites" | grep -c '^[0-9]' > "\$TREE_DIR/slots"
+: > "\$TREE_DIR/ready"
+wait
+EOF
+done
+commit_sandbox "$d"
+# With one slot the second worker still waits for its own when the stop comes.
+for arm in table no-table waiting; do
+    tree_env "$d" "slots-$arm"
+    slots=2 path="$PATH"
+    case "$arm" in
+        no-table) path="$TMPROOT/t36b-bin:$PATH" ;;
+        waiting) slots=1 ;;
+    esac
+    (
+        unset IR_SUITE_HELD IR_HOST_TOML
+        export IR_SUITE_SLOTS="$slots" IR_LOCK_ROOT="$TREE_DIR/locks" PATH="$path"
+        stop_run_of "$d" jobs
+        exit "$rc"
+    )
+    assert_eq "$?" "143" "T41 $arm: the exit status is the signal's"
+    assert_eq "$(grep -c '^child-[ab] [0-9]' "$TREE_DIR/pids")" "$slots" "T41 $arm: control: a suite ran in every slot"
+    assert_eq "$(cat "$TREE_DIR/slots" 2>/dev/null)" "$slots" "T41 $arm: control: every slot was taken"
+    assert_eq "$(ls "$TREE_DIR" | grep -c '^termed-')" "$slots" "T41 $arm: each of them was asked to end"
+    assert_eq "$(tree_survivors)" "" "T41 $arm: nothing a suite started survives"
+    [[ "$arm" == no-table || -z "${TREE_OWN_GROUP:-}" ]] || assert_absent "$(cat "$TREE_DIR/runner.out")" "$NO_TABLE" \
+        "T41 $arm: the process table showed that nothing was left"
+    # Bash reports a shell killed before its turn by its code, which ends so.
+    assert_absent "$(cat "$TREE_DIR/runner.out")" "await_stop" "T41 $arm: no shell was ended before its suite"
+done
+
+echo "T42: a suite that has passed leaves nothing for the next one, or for a stop, to find"
+d=$(new_repo_sandbox t42)
+# A job with a group of its own, and where this host has an anchor a process
+# that also lost its parent.
+cat > "$d/test_a.sh" <<'EOF'
+#!/usr/bin/env bash
+set -m
+sleep 60 &
+echo "job $!" >> "$TREE_DIR/pids"
+[[ -z "$DETACH" ]] || python3 - "$TREE_DIR/pids" <<'PY'
+import subprocess, sys
+child = subprocess.Popen(["sleep", "60"], start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open(sys.argv[1], "a").write(f"detached {child.pid}\n")
+PY
+disown -a
+exit 0
+EOF
+cat > "$d/test_b.sh" <<'EOF'
+#!/usr/bin/env bash
+while read -r role pid; do
+    ! kill -0 "$pid" 2>/dev/null || echo "$role" >> "$TREE_DIR/left"
+done < "$TREE_DIR/pids"
+: > "$TREE_DIR/ready"
+sleep 60
+EOF
+printf 'test_a.sh goes first\ntest_b.sh looks for what it left\n' > "$d/serial_suites.txt"
+mkdir "$d/fixture"
+cp "$tree_repo/fixture/tree-late" "$d/fixture/"
+commit_sandbox "$d"
+DETACH="" leftovers=1
+# With no process table the job in a group of its own cannot be found.
+[[ -n "${TREE_OWN_GROUP:-}" ]] || leftovers=0
+if [[ "$leftovers" -eq 1 ]] && anchors_work; then DETACH=1 leftovers=2; fi
+export DETACH
+if [[ "$leftovers" -eq 0 ]]; then
+    echo "T42: not run: this host shows no process table"
+else
+    for arm in timed untimed jobs; do
+        tree_env "$d" "passed-$arm"
+        start_bystander
+        stop_run_of "$d" "$arm"
+        assert_eq "$rc" "143" "T42 $arm: the exit status is the signal's"
+        assert_contains "$(cat "$TREE_DIR/runner.out")" "PASS  test_a.sh" "T42 $arm: control: the first suite had passed"
+        assert_eq "$(grep -cE '^(job|detached) [0-9]' "$TREE_DIR/pids")" "$leftovers" "T42 $arm: control: it left processes running"
+        assert_eq "$(cat "$TREE_DIR/left" 2>/dev/null)" "" "T42 $arm: they had ended when the next suite started"
+        assert_eq "$(tree_survivors)" "" "T42 $arm: they do not survive the stop"
+        end_bystander "T42 $arm:"
+    done
+fi
+
+echo "T43: a stop leaves out the runner's own shells, and nothing that only has the number of one"
+eval "$(sed -n '/^owned_processes() ($/,/^)$/p' "$RUNNER")"
+# The table of a run whose worker (11) has a shell (12) that holds a suite slot
+# for the leader (13) of a suite (14). The suite's child (15) has the number of
+# a shell that ended.
+shown=$(
+    work="$TMPROOT/t43" anchor=none
+    mkdir -p "$work/held"
+    touch "$work/held/"{11,12,13,15}
+    ps() {
+        local row
+        for row in "$$ 1" "$(cat "$work/rows.reader") $$" "11 $$" "12 11" "13 12" "14 13" "15 14"; do
+            echo "$row ${row%% *} S 00:01 Mon Jan  1 00:00:00 2024 fixture"
+        done
+    }
+    owned_processes shell "$work/rows" mark || echo unread
+    cut -f1 "$work/rows" | tr '\n' ' '
+)
+assert_eq "$shown" "14 15 " "T43 the suite and its child are the only ones to end"
+
 summarize "run_all.sh stop tests"

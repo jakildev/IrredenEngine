@@ -17,7 +17,7 @@ fleet_suite_wait() {
     local claim="${1:-}" started=$SECONDS next=0 reply bound holders pid
     pid=${BASHPID:-$(exec sh -c 'echo "$PPID"')}
     while :; do
-        if [[ -n "$claim" && ( -e "$claim" || -e "$work/stopped" ) ]]; then return 1; fi
+        if [[ -n "$claim" && ( -e "$claim" || -e "$work/stopped" || -e "$work/stopping" ) ]]; then return 1; fi
         reply=$(bash "$suite_tool" suite "$pid" "$0" 2>/dev/null) || reply=error
         case "$reply" in
             held|off) suite_pool=$reply; return 0 ;;
