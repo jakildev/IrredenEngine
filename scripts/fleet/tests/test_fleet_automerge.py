@@ -3999,16 +3999,31 @@ class MergeThroughIncident(SuiteCase):
         self.incident(SUITE_A, pr=eligible_pr(10, HEAD_A, closes=[900]))
         self.refused(f"trial red: {SUITE_A}")
 
-    def test_another_workflows_incident_holds_the_suite_fix_as_well(self):
-        both = {"900": SUITE_INCIDENT, "905": BUILD_INCIDENT}
-        fix = eligible_pr(10, HEAD_A, closes=[900])
-        self.incident(pr=fix, bodies=both)
-        self.refused("PR #10: refused: master is red (#905): only a PR that closes it merges")
-        self.assertEqual(self.trials_taken(), [])
-        self.write_conf("FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_MASTER_RED=hold\n")
-        self.incident(pr=fix, bodies=both)
+    def test_a_suite_fix_and_another_workflows_fix_do_not_wait_for_each_other(self):
+        green = {"verdict": "green", "tree": "7" * 40, "suites": self.TIER}
+        self.trial_fixture.write_text(json.dumps({
+            "default": green,
+            f"{HEAD_B}:{MASTER_TIP}": {**green, "verdict": "red", "tree": "6" * 40,
+                                       "failed_suites": [SUITE_A]},
+            "suites": {MASTER_TIP: {SUITE_A: "fail", SUITE_B: "pass"}}}), encoding="utf-8")
+        prs = {"10": eligible_pr(10, HEAD_A, closes=[900]),
+               "11": eligible_pr(11, HEAD_B, closes=[905])}
+        self.set_heads(prs, master_red=[900, 905],
+                       tracker_bodies={"900": SUITE_INCIDENT, "905": BUILD_INCIDENT})
         self.auto()
-        self.assertEqual(len(self.events("merge")), 1)
+        (merge,) = self.events("merge")
+        self.assertEqual(merge["pr"], 10)
+        self.assertNotIn("merged_through", merge)
+        self.trial()
+        self.set_heads({"11": prs["11"]}, master_red=[905],
+                       tracker_bodies={"905": BUILD_INCIDENT})
+        self.auto()
+        self.assertEqual([row["pr"] for row in self.events("merge")], [10, 11])
+
+    def test_a_suite_fix_with_a_red_trial_is_refused_beside_another_incident(self):
+        self.incident(SUITE_A, pr=eligible_pr(10, HEAD_A, closes=[900]),
+                      bodies={"900": SUITE_INCIDENT, "905": BUILD_INCIDENT})
+        self.refused(f"trial red: {SUITE_A}")
 
     def test_another_workflows_fix_needs_a_green_trial_beside_the_suite_incident(self):
         both = {"900": SUITE_INCIDENT, "905": BUILD_INCIDENT}

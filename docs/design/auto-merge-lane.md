@@ -178,9 +178,8 @@ shorter than GitHub's count, never reads as the lane's.
    tracker in the repository, only a PR whose closing references name one of
    the open trackers merges (`master_red_gate`). The tracker list is
    read once a run, and only when a PR has passed every gate above; an
-   unreadable list refuses. A tracker for the suite workflow holds less, and one
-   for another workflow holds the suite fix too (§ Merging through a suite
-   incident).
+   unreadable list refuses. A tracker for the suite workflow holds less while no
+   tracker for another workflow is open (§ Merging through a suite incident).
 9. The hold window: `fleet:approved`'s newest `labeled` event is at least
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
@@ -743,14 +742,12 @@ shared, and is not run on the trial tree. The log line, the trial status and the
 audit comment then say that the suite timed out on the host, and name the hosted
 run.
 
-The trial vouches for suites and nothing else, so an incident for any other
-workflow, or one whose workflow cannot be read, holds every merge but its own
-fix: closing the suite incident beside it is not enough. That fix closes an
-incident, so its trial has to be green too. With both incidents open the two
-fixes can therefore wait for each other: the suite fix for the other incident,
-and the other fix for a trial that fails the suites `master` fails. The lane does
-not break that tie. One PR that closes both merges, `hold` lets the suite fix go
-first, or the owner merges one by hand.
+The trial vouches for suites and nothing else, so while an incident for any
+other workflow is open, or one whose workflow cannot be read, no PR merges
+through a suite incident: only a PR that closes an open incident merges, on a
+green trial. A suite fix can therefore merge while `master` is red in another
+workflow. A fix for that workflow whose trial fails the suites `master` fails
+can then pass once the suite fix is in.
 
 `FLEET_AUTOMERGE_MASTER_RED=through` is the default. `hold` gives gate 8 without
 the exception: any PR that closes one of the open incidents passes it, and no

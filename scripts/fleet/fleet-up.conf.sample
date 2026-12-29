@@ -672,7 +672,8 @@
 # FLEET_AUTOMERGE_TRIAL="on"
 # `through` (default): while every open fleet:master-red incident is for the
 # suite workflow, a PR still merges when its trial fails no suite that master's
-# tip passes. An incident for any other workflow holds every PR but its own fix.
+# tip passes. While an incident for any other workflow is open, only a PR that
+# closes an open incident merges.
 # `hold`: only a PR that closes the incident merges. A lane with the trial off
 # merges nothing through an incident.
 # FLEET_AUTOMERGE_MASTER_RED="through"

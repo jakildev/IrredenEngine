@@ -238,7 +238,6 @@ suites. A new tip starts a new trial on both trees.
   A branch that was pushed by then stays, and the next pass on the same tip uses it.
   GitHub has no conditional write, so a change after the last read is not seen.
   Review still matters because an intermittent failure can disappear between runs.
-  Another workflow's incident can hold the proposal at the ordinary merge gate.
 
 The proposing host records the branch and readings under
 `state/master-red-reverts/` before asking GitHub to open the pull request.
