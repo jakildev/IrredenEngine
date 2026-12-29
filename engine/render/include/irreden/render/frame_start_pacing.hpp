@@ -38,9 +38,12 @@ inline constexpr FrameStartPacingParameters kOpenGLFrameStartPacing{
 // the input-to-present mean by 0.50 ms and 4 ms slices by 0.39 ms; one sleep
 // read +0.002 ms. The smoothed CPU estimate lags a core-placement change by
 // many frames, so by itself it would hold long lead past the slow frames.
+// One sleep does not see an early completion, so the estimate that sets it must
+// not follow a single long GPU frame: the limit keeps it within the active tail.
 inline constexpr FrameStartPacingParameters kMetalFrameStartPacing{
     .sleepSliceSeconds_ = std::numeric_limits<double>::infinity(),
     .longLeadNeedsLatestSample_ = true,
+    .gpuSampleLimitRatio_ = 1.5,
 };
 
 // The device owns admission. The scheduler only observes completion and delays
