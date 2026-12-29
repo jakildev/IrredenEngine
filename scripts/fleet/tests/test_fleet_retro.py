@@ -51,6 +51,11 @@ def pr(number, merged, labels=(), files=(("engine/a.cpp", 50),), created=None):
             "files": [list(f) for f in files], "labels": [list(event) for event in labels]}
 
 
+def red(number, *spans, created=None):
+    return {"number": number, "createdAt": created or spans[0][0],
+            "spans": [list(span) for span in spans]}
+
+
 def rounds(count, day=2):
     return [(at(day, 1, n), FIX) for n in range(count)]
 
@@ -133,18 +138,32 @@ class Summarize(unittest.TestCase):
         self.assertIsNone(got["first_verdict_minutes_median"])
 
     def test_red_hours_merge_overlaps_and_stay_inside_the_period(self):
-        red = [
-            {"number": 1, "createdAt": at(2, 0), "closedAt": at(2, 10)},
-            {"number": 2, "createdAt": at(2, 5), "closedAt": at(2, 12)},
-            {"number": 3, "createdAt": at(2, 6), "closedAt": at(2, 7)},
-            {"number": 4, "createdAt": "2029-12-31T20:00:00Z", "closedAt": at(1, 2)},
-            {"number": 5, "createdAt": at(7, 22), "closedAt": None},
-            {"number": 6, "createdAt": at(9), "closedAt": at(10)},
-            {"number": 7, "createdAt": "2029-12-01T00:00:00Z", "closedAt": "2029-12-02T00:00:00Z"},
+        issues = [
+            red(1, (at(2, 0), at(2, 10))),
+            red(2, (at(2, 5), at(2, 12))),
+            red(3, (at(2, 6), at(2, 7))),
+            red(4, ("2029-12-31T20:00:00Z", at(1, 2))),
+            red(5, (at(7, 22), None)),
+            red(6, (at(9), at(10))),
+            red(7, ("2029-12-01T00:00:00Z", "2029-12-02T00:00:00Z")),
         ]
-        got = self.numbers([], red)
+        got = self.numbers([], issues)
         self.assertEqual(got["master_red_hours"], 12 + 2 + 2)
         self.assertEqual(got["master_red_issues"], 4)
+
+    def test_red_hours_leave_out_the_gap_before_a_reopen(self):
+        reopened = red(1, (at(2, 8), at(2, 9)), (at(2, 13), at(2, 14)))
+        got = self.numbers([], [reopened])
+        self.assertEqual((got["master_red_hours"], got["master_red_issues"]), (2.0, 1))
+
+    def test_open_spans_follow_close_and_reopen_events(self):
+        close, reopen = True, False
+        self.assertEqual(retro.open_spans(at(2), []), [[at(2), None]])
+        self.assertEqual(retro.open_spans(at(2), [(at(3), close)]), [[at(2), at(3)]])
+        self.assertEqual(
+            retro.open_spans(at(2), [(at(5), reopen), (at(3), close), (at(4), close),
+                                     (at(6), reopen)]),
+            [[at(2), at(3)], [at(5), None]])
 
 
 class FootprintAndCompare(unittest.TestCase):
@@ -189,18 +208,24 @@ class Fetch(unittest.TestCase):
                 return {"pullRequest": {"timelineItems": {
                     "pageInfo": {"hasNextPage": False, "endCursor": None},
                     "nodes": [{"createdAt": at(3), "label": {"name": OK}}]}}}
+            def red_node(number, created, updated, *events):
+                return {"number": number, "createdAt": created, "updatedAt": updated,
+                        "timelineItems": {"nodes": [
+                            {"__typename": kind, "createdAt": moment}
+                            for kind, moment in events]}}
             if query is retro.OPEN_RED_QUERY:
                 return {"issues": {"pageInfo": {"hasNextPage": False, "endCursor": None},
-                                   "nodes": [{"number": 9, "createdAt": "2029-06-01T00:00:00Z",
-                                              "closedAt": None,
-                                              "updatedAt": "2029-06-01T00:00:00Z"}]}}
+                                   "nodes": [red_node(9, "2029-06-01T00:00:00Z",
+                                                      "2029-06-01T00:00:00Z")]}}
             if query is retro.CLOSED_RED_QUERY:
                 return {"issues": {"pageInfo": {"hasNextPage": True, "endCursor": "i1"},
-                                   "nodes": [{"number": 8, "createdAt": at(2), "closedAt": at(3),
-                                              "updatedAt": at(3)},
-                                             {"number": 7, "createdAt": "2029-06-01T00:00:00Z",
-                                              "closedAt": "2029-06-02T00:00:00Z",
-                                              "updatedAt": "2029-06-02T00:00:00Z"}]}}
+                                   "nodes": [red_node(8, at(2), at(5),
+                                                      ("ClosedEvent", at(3)),
+                                                      ("ReopenedEvent", at(4)),
+                                                      ("ClosedEvent", at(5))),
+                                             red_node(7, "2029-06-01T00:00:00Z",
+                                                      "2029-06-02T00:00:00Z",
+                                                      ("ClosedEvent", "2029-06-02T00:00:00Z"))]}}
             if variables.get("cursor") is None:
                 return {"pullRequests": {"pageInfo": {"hasNextPage": True, "endCursor": "p1"},
                                          "nodes": [node(1, at(5), more=True), node(2, at(4))]}}
@@ -212,7 +237,9 @@ class Fetch(unittest.TestCase):
         self.assertEqual([p["number"] for p in data["prs"]], [1, 2, 3])
         self.assertEqual(data["prs"][0]["labels"], [[at(5), FIX], [at(3), OK]])
         self.assertEqual(data["prs"][0]["files"], [["a", 3]])
-        self.assertEqual([i["number"] for i in data["red_issues"]], [9, 8])
+        self.assertEqual(data["red_issues"], [
+            red(9, ("2029-06-01T00:00:00Z", None)),
+            red(8, (at(2), at(3)), (at(4), at(5)))])
         self.assertEqual([c[1] for c in calls if c[0] is retro.PR_QUERY], [None, "p1"])
 
     def test_a_failed_or_unreadable_read_raises(self):
@@ -300,6 +327,26 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("rate limited", stderr.getvalue())
         self.assertFalse(self.out.exists())
+
+    def test_until_with_an_offset_or_none_is_the_same_utc_moment(self):
+        prs = [pr(1, at(8, 3), rounds(1)), pr(2, at(15, 3), rounds(2)), pr(3, at(15, 9))]
+        records = []
+        for spelling in ("2030-01-15T08:00:00Z", "2030-01-15T00:00:00-08:00",
+                         "2030-01-15T17:00:00+09:00", "2030-01-15T08:00:00"):
+            code, _, _ = self.run_main(prs, spelling)
+            self.assertEqual(code, 0)
+            path = self.out / "engine-7d-2030-01-15.json"
+            records.append(json.loads(path.read_text()))
+            path.unlink()
+        self.assertEqual(records, [records[0]] * 4)
+        self.assertEqual((records[0]["since"], records[0]["until"], records[0]["numbers"]["merged"],
+                          records[0]["numbers"]["rounds"]),
+                         ("2030-01-08T08:00:00Z", "2030-01-15T08:00:00Z", 1, 2))
+
+    def test_until_that_is_not_a_time_is_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            retro.main(["--until", "next tuesday"])
+        self.assertEqual(raised.exception.code, 2)
 
     def test_days_below_one_is_refused(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:

@@ -22,9 +22,11 @@ What it must survive: a GitHub read that fails or is cut short writes no
 record and exits 1; a record is written whole or not at all; a pull request
 with no label events counts as zero rounds; a first run has no previous
 record and marks nothing; a master-red issue left open and untouched since
-before the period still counts. Out of scope: why a number moved (the
-reader's work, from the threads under `top_threads`), and the files past the
-first hundred of one pull request.
+before the period still counts, and one closed and reopened counts only the
+time it was open; `--until` with an offset, or with none, is read as the same
+UTC moment. Out of scope: why a number moved (the reader's work, from the
+threads under `top_threads`), and the files, or the close and reopen events,
+past the first hundred of one pull request or issue.
 """
 
 from __future__ import annotations
@@ -111,7 +113,16 @@ query($owner:String!, $name:String!, $cursor:String) {
     issues(first:100, after:$cursor, labels:["fleet:master-red"], states:[%s],
            orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { number createdAt closedAt updatedAt }
+      nodes {
+        number createdAt updatedAt
+        timelineItems(first:100, itemTypes:[CLOSED_EVENT, REOPENED_EVENT]) {
+          nodes {
+            __typename
+            ... on ClosedEvent { createdAt }
+            ... on ReopenedEvent { createdAt }
+          }
+        }
+      }
     }
   }
 }
@@ -126,6 +137,14 @@ class ReadError(Exception):
 
 def parse_time(text):
     return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def parse_until(text):
+    """`--until` as a UTC moment; a value with no offset is read as UTC."""
+    moment = parse_time(text)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=dt.timezone.utc)
+    return moment.astimezone(dt.timezone.utc)
 
 
 def iso(moment):
@@ -162,6 +181,21 @@ def pages(query, connection, since, owner, name):
         cursor = page["pageInfo"]["endCursor"]
 
 
+def open_spans(created, events):
+    """[start, end] pairs an issue was open, from its (time, is_close) events;
+    the last end is None while it is open."""
+    spans, start = [], created
+    for moment, is_close in sorted(events):
+        if is_close and start is not None:
+            spans.append([start, moment])
+            start = None
+        elif not is_close and start is None:
+            start = moment
+    if start is not None:
+        spans.append([start, None])
+    return spans
+
+
 def fetch(slug, since):
     owner, name = slug.split("/")
     prs = []
@@ -179,8 +213,13 @@ def fetch(slug, since):
         node["files"] = [[f["path"], f["additions"] + f["deletions"]]
                          for f in node["files"]["nodes"]]
         prs.append(node)
-    red = list(pages(OPEN_RED_QUERY, "issues", "", owner, name))
-    red += pages(CLOSED_RED_QUERY, "issues", since, owner, name)
+    red = []
+    for query, cutoff in ((OPEN_RED_QUERY, ""), (CLOSED_RED_QUERY, since)):
+        for node in pages(query, "issues", cutoff, owner, name):
+            events = [(event["createdAt"], event["__typename"] == "ClosedEvent")
+                      for event in node["timelineItems"]["nodes"]]
+            red.append({"number": node["number"], "createdAt": node["createdAt"],
+                        "spans": open_spans(node["createdAt"], events)})
     return {"prs": prs, "red_issues": red}
 
 
@@ -216,9 +255,8 @@ def read_pr(pr):
 def red_hours(issues, since, until):
     """Hours in the period with at least one master-red issue open."""
     spans = sorted(
-        (max(parse_time(i["createdAt"]), since),
-         min(parse_time(i["closedAt"]) if i.get("closedAt") else until, until))
-        for i in issues)
+        (max(parse_time(start), since), min(parse_time(stop) if stop else until, until))
+        for issue in issues for start, stop in issue["spans"])
     total, end = 0.0, since
     for start, stop in spans:
         if stop > max(start, end):
@@ -332,7 +370,10 @@ def main(argv=None):
     if args.days < 1:
         parser.error("--days must be 1 or more")
 
-    until = parse_time(args.until) if args.until else dt.datetime.now(dt.timezone.utc)
+    try:
+        until = parse_until(args.until) if args.until else dt.datetime.now(dt.timezone.utc)
+    except ValueError:
+        parser.error(f"--until is not an ISO time: {args.until}")
     since = until - dt.timedelta(days=args.days)
     try:
         if args.input:
