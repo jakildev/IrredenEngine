@@ -54,6 +54,7 @@ Usage::
     python3 scripts/light-verify.py                    # verify (build + run + compare)
     python3 scripts/light-verify.py --no-build          # skip build (exe already fresh)
     python3 scripts/light-verify.py --target IRLightingEmissive
+    python3 scripts/light-verify.py --if-changed        # every target with baselines
     python3 scripts/light-verify.py --update-baselines  # bless committed reference images
     python3 scripts/light-verify.py --update-baselines --force
 
@@ -63,6 +64,7 @@ Assumes this file lives at ``<repo>/scripts/light-verify.py``.
 from __future__ import annotations
 
 import argparse
+import filecmp
 import fnmatch
 import os
 import re
@@ -115,6 +117,15 @@ LIGHT_VERIFY_THRESHOLDS: dict[str, Any] = {
     "match_pct": 99.5,
     "max_delta": 200,
     "psnr_db": 28.0,
+}
+
+# What render-compare.py reports for two identical images.
+IDENTICAL_RESULT: dict[str, Any] = {
+    "pass": True,
+    "match_pct": 100.0,
+    "max_delta": 0,
+    "psnr_db": "inf",
+    "difference_class": "identical",
 }
 
 # Assertion 5. Per-target, per-shot-label-glob expected gather state. A fixture
@@ -484,6 +495,23 @@ def _if_changed_requires_run(worktree: Path, against: str) -> bool:
     return True
 
 
+def _baseline_root(demo_dir: Path, backend: str) -> Path:
+    return demo_dir / "test" / "references" / backend / "light-verify"
+
+
+def _baselined_targets(baseline_root: Path) -> list[str]:
+    """The default target, then each target with its own committed references.
+
+    ``baseline_root`` holds the default target's pass directories beside one
+    directory per other target.
+    """
+    others = sorted(
+        entry.name for entry in baseline_root.glob("*/")
+        if entry.name not in PASSES and any(entry.glob("*/*.png"))
+    )
+    return [DEFAULT_TARGET, *others]
+
+
 def _stage_frames(images: list[Path], stage_dir: Path) -> tuple[list[Path], list[Path]]:
     """Copy a pass's captured frames out of the shared screenshot directory.
 
@@ -513,6 +541,9 @@ def _compare_pass(
     stdout is a block-buffered file, so an unflushed line would surface only
     when the next pass starts. A ``SystemExit`` from the comparator cancels
     the queued comparisons before it propagates.
+
+    A capture whose file equals its reference passes without the comparator,
+    which decodes and walks every byte of both images to reach that verdict.
     """
     total = len(rows)
     results: list[dict[str, Any] | None] = [None] * total
@@ -534,11 +565,13 @@ def _compare_pass(
     pending = []
     for index, (image, label) in enumerate(rows):
         reference = baseline_dir / f"{label}.png"
-        if reference.exists():
-            pending.append((index, image, reference, label))
-        else:
+        if not reference.exists():
             report(index, {"pass": False, "match_pct": 0.0, "max_delta": -1,
                            "psnr_db": "n/a", "error": "no reference"})
+        elif filecmp.cmp(image, reference, shallow=False):
+            report(index, dict(IDENTICAL_RESULT))
+        else:
+            pending.append((index, image, reference, label))
 
     if pending:
         workers = min(COMPARE_WORKERS, os.cpu_count() or 1, len(pending))
@@ -566,8 +599,9 @@ def _compare_pass(
 
 def argument_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--target", default=DEFAULT_TARGET,
-                    help=f"Lighting demo executable to drive (default: {DEFAULT_TARGET}).")
+    ap.add_argument("--target", default=None,
+                    help=f"Lighting demo executable to drive (default: {DEFAULT_TARGET}; "
+                         "with --if-changed, every target with committed baselines).")
     ap.add_argument("--build-dir", default=None,
                     help="CMake build dir (default: <repo>/build).")
     ap.add_argument("--warmup", type=int, default=10,
@@ -610,7 +644,37 @@ def main(argv: list[str] | None = None) -> int:
     backend = verify_common.detect_backend(build_dir)
     demo_dir = worktree / "creations" / "demos" / DEMO_NAME
 
-    print(f"[light-verify] target={args.target}  backend={backend}")
+    if args.target:
+        targets = [args.target]
+    elif args.if_changed and not args.update_baselines:
+        targets = _baselined_targets(_baseline_root(demo_dir, backend))
+    else:
+        targets = [DEFAULT_TARGET]
+
+    results: dict[str, int] = {}
+    for target in targets:
+        target_args = argparse.Namespace(**(vars(args) | {"target": target}))
+        results[target] = _verify_target(target_args, worktree, build_dir, backend, demo_dir)
+        if results[target] == verify_common.EXIT_ENV_FAIL:
+            break
+    if len(targets) > 1:
+        print("\n[light-verify] targets:")
+        for target in targets:
+            verdict = {0: "PASS", 1: "FAIL"}.get(results.get(target), "NOT GRADED")
+            print(f"  {verdict:10} {target}")
+    # A graded failure outranks a display lost on a later target.
+    return 1 if 1 in results.values() else max(results.values())
+
+
+def _verify_target(
+    args: argparse.Namespace,
+    worktree: Path,
+    build_dir: Path,
+    backend: str,
+    demo_dir: Path,
+) -> int:
+    """Build, capture and grade ``args.target``; return its exit code."""
+    print(f"\n[light-verify] target={args.target}  backend={backend}")
 
     if not args.no_build:
         verify_common.run(["fleet-build", "--target", args.target], cwd=worktree)
@@ -622,8 +686,9 @@ def main(argv: list[str] | None = None) -> int:
     # nested under shots_dir they'd be wiped by the next pass before a human
     # inspects them (render-verify.py hit the identical multi-pass bug; see
     # its diff_dir routing in scripts/render-verify.py). Clear it once up
-    # front so stale diffs from a prior run don't linger.
-    diff_root = shots_dir.parent / "light_verify_diffs"
+    # front so stale diffs from a prior run don't linger. The lighting targets
+    # share one runtime directory, so each keeps its diffs under its own name.
+    diff_root = shots_dir.parent / "light_verify_diffs" / args.target
     if diff_root.exists():
         shutil.rmtree(diff_root)
 
@@ -677,7 +742,7 @@ def _run_passes(
     # otherwise compare against the default target's geometry and fail on the
     # scene rather than on the light. DEFAULT_TARGET's path is left byte-for-byte
     # where it is so the committed references stay valid.
-    baseline_root = demo_dir / "test" / "references" / backend / "light-verify"
+    baseline_root = _baseline_root(demo_dir, backend)
     if args.target != DEFAULT_TARGET:
         baseline_root = baseline_root / args.target
 
@@ -831,6 +896,8 @@ def _run_passes(
                 f"match={result.get('match_pct', 0):.3f}% class={difference}"
             )
 
+    print(f"[light-verify] {args.target}: {len(all_image_results) - len(image_failures)} of "
+          f"{len(all_image_results)} image row(s) pass")
     ok = not all_assertion_failures and not image_failures and not any_run_failed
     if ok:
         suffix = " (some backends skipped — no baselines)" if any_baselines_missing else ""
