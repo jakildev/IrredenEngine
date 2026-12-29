@@ -258,6 +258,11 @@ drain limit and settling rules unchanged.
   whose hook reaches its registered timeout, so each registration passes a bound
   at least 60 s below it: 540 of 600 for Codex, 900 of 1,500 for Claude Code.
   A deferred `ir-acquire` has no bound, since its call is already running.
+- `fleet-dispatch-wrap` starts no runtime until its lease is registered. A
+  creation that fails is tried again every 2 s, and the pane waits, its target
+  claimed. From the third failure on it keeps an alert,
+  `~/.fleet/alerts/quiet-lease-<worktree>`, until one lands. A host with no
+  `ir-acquire` launches without a lease.
 - A lease may name its *runtime*, the process whose own work no hook gates:
   `ir-acquire --quiet-lease <tag> runtime <pid>`. A model runtime takes a turn
   whenever a call it waits on returns or a hook's park ends, and that turn can
