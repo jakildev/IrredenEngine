@@ -28,10 +28,14 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       runs again once it is moved, so a record published before the move is
       always seen. The move hides a change time, so <path> itself is compared
       across it, a file's content included, and watched for writes (not on
-      Windows). Whatever the exit status, what is at <to> afterwards was moved:
-      a caller that got anything but 0 undoes that with restore. <to> must be in
-      a dir made in <root> for this pass, so that the move fails in any other
-      directory that takes the name <root>.
+      Windows). Prints the change time of <to>, in seconds with nine decimals:
+      any write to <to> itself after this verb looked gives it another one, so
+      a caller that finds the same one later knows of none (nothing is printed
+      on Windows, where Python reads no change time). Whatever the exit status,
+      what is at <to> afterwards was moved: a caller that got anything but 0
+      undoes that with restore. <to> must be in a dir made in <root> for this
+      pass, so that the move fails in any other directory that takes the name
+      <root>.
   restore --path <path> --to <path>
       move <path> back to <to> in one step that refuses a <to> that exists,
       whoever made it and when; <path> then stays where it is
@@ -56,6 +60,7 @@ import stat
 import struct
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -356,7 +361,19 @@ def restore(path, target, clone=None):
         raise OSError(f"{target} is back, but git worktree repair: {done.stderr.strip()}")
 
 
+def change_time(path):
+    """The change time of <path>, once a later write is sure to give another.
+
+    A filesystem stamps from a clock that advances in steps: up to 10 ms on
+    Linux, whole seconds or two on an old format.
+    """
+    changed = os.lstat(path).st_ctime_ns
+    time.sleep(0.02 if changed % 10**9 else 2)
+    return f"{changed // 10**9}.{changed % 10**9:09d}"
+
+
 def aside(root, root_id, path, cutoff, target, clone=None):
+    """Move <path> to <target>; its change time there, None on Windows."""
     held_root(root, root_id)
     name = top_level(root, path)
     try:
@@ -372,10 +389,14 @@ def aside(root, root_id, path, cutoff, target, clone=None):
     check(root, name, identity, cutoff)
     try:
         after = lasting(target)
+        changed = None if os.name == "nt" else change_time(target)
     except OSError as e:
         raise Kept(f"cannot be read ({type(e).__name__})") from e
+    # The watch is asked last: it vouches for all that came before, and the
+    # change time for what comes after.
     if after != before or written():
         raise Kept("written since discovery")
+    return changed
 
 
 def retire():
@@ -429,7 +450,10 @@ def main(argv):
         elif args.verb == "held":
             held_root(args.root, args.root_id)
         elif args.verb == "aside":
-            aside(args.root, args.root_id, args.path, args.cutoff, args.to, args.worktree_of)
+            changed = aside(args.root, args.root_id, args.path, args.cutoff, args.to,
+                            args.worktree_of)
+            if changed is not None:
+                print(changed)
         else:
             restore(args.path, args.to, args.worktree_of)
     except Unknown as e:
