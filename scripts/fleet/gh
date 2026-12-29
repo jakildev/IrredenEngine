@@ -6,9 +6,10 @@
 # is refreshed through fleet-gh-token unless FLEET_GH_SHIM=0. The minter uses
 # curl, never gh, so refreshing cannot recurse. No token is printed here.
 #
-# It also refuses a dispatched session's write to the owner's `human:hold` and
-# `human:baseline-raise` labels (fleet_label_guard.py), whichever runtime the
-# session is and whether or not accounting is on.
+# It also refuses a dispatched session's write to owner labels (`human:hold` and
+# `human:baseline-raise`) or merge holds (fleet_label_guard.py) in either runtime
+# and whether or not accounting is on. `fleet-merge-hold` starts its own label
+# writes behind this shim (fleet_github.write_hold_label).
 #
 # An unselected ghs_ token is assumed to belong to the fleet App; do not share
 # this shim with a self-hosted Actions runner or another installation token.
@@ -92,7 +93,7 @@ _writes_no_label() {
     esac
 }
 
-# A dispatched session does not write the owner's label (fleet_label_guard.py).
+# A dispatched session does not write a guarded label (fleet_label_guard.py).
 # A payload on stdin is copied to a file the guard and gh each read in full.
 if [[ -n "${FLEET_DISPATCH_ID:-}" ]] && ! _writes_no_label "$@"; then
     _guard="${_self%/*}/fleet_label_guard.py"
@@ -113,7 +114,7 @@ if [[ -n "${FLEET_DISPATCH_ID:-}" ]] && ! _writes_no_label "$@"; then
         rm -f "$_payload"
     fi
     if (( _rc != 0 )); then
-        (( _rc == 3 )) || echo "gh (fleet shim): the owner-label check failed (exit $_rc); not running this write" >&2
+        (( _rc == 3 )) || echo "gh (fleet shim): the guarded-label check failed (exit $_rc); not running this write" >&2
         exit 1
     fi
 fi

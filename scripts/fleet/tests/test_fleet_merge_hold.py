@@ -1,7 +1,8 @@
 """Tests for fleet-merge-hold: the merge-only hold, its record and its release.
 
 GitHub is `lib_merge_hold_gh.py`, a stateful stand-in that fails closed. The
-cases call it in process; one runs the installed command over a PATH `gh`.
+cases call it in process; `Command` and `BehindTheGuard` run the installed command
+over a PATH `gh`, the second with the fleet's shim and label guard in front of it.
 """
 
 import json
@@ -23,6 +24,7 @@ if not SUBJECT.is_file():
     sys.exit(3)
 sys.path[:0] = [str(ROOT), str(TESTS)]
 import fleet_github  # noqa: E402
+import fleet_label_guard  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_merge_hold as hold  # noqa: E402
 import lib_merge_hold_gh as gh  # noqa: E402
@@ -53,7 +55,8 @@ class HoldCase(unittest.TestCase):
                    GH_CONFIG_DIR=str(self.dir), GH_HOST="invalid.invalid",
                    FLEET_MERGE_HOLD_POLL_SECS="0", **self.dispatch)
         for patch in (mock.patch.dict(os.environ, env, clear=True),
-                      mock.patch.object(fleet_github, "run", gh.run)):
+                      mock.patch.object(fleet_github, "run", gh.run),
+                      mock.patch.object(fleet_github, "_run_unguarded", gh.run)):
             patch.start()
             self.addCleanup(patch.stop)
         self.edit(lambda state: None, gh.new_state(**{
@@ -1107,6 +1110,34 @@ class Dispatched(HoldCase):
         self.run_refused("release", "10", "--withdraw", says="a hold it set itself")
 
 
+    def test_the_label_write_covers_one_holds_own_label_and_nothing_else(self):
+        good = {"repo": REPO, "number": 10, "label": f"{hold.LABEL}-5"}
+        for field, values in {
+                "repo": ("", "o", "o/r/x", "o/..", "o/r?x=1"),
+                "number": (0, -1, True, "10", 10.0),
+                "label": (hold.LABEL, f"{hold.LABEL}-", f"{hold.LABEL}-junk", f"{hold.LABEL}-5.ab",
+                          f"{hold.LABEL}-5,human:hold", "human:hold", "fleet:wip", "")}.items():
+            for value in values:
+                for on in (True, False):
+                    with self.subTest(field=field, value=value, on=on), \
+                            self.assertRaises(fleet_label_guard.LabelRefused):
+                        fleet_github.write_hold_label(**{**good, field: value}, on=on)
+        self.assertEqual(gh.writes(), [])
+        for label in (good["label"], f"{good['label']}.{OLD[:12]}"):
+            for on in (True, False):
+                done = fleet_github.write_hold_label(REPO, 10, label, on)
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_the_guard_knows_the_hold_labels_by_the_same_names(self):
+        self.assertEqual(fleet_label_guard.HOLD_LABEL, hold.LABEL)
+        for tail in ("", "-", "-5", "-x", "-5.", f"-5.{OLD[:12]}", f"-5.{OLD[:11]}",
+                     f"-5.{OLD[:13]}", f"-5.{'A' * 12}", "-5-6", " -5"):
+            with self.subTest(tail=tail):
+                name = hold.LABEL + tail
+                self.assertEqual(bool(fleet_label_guard.RECORD_LABEL.fullmatch(name)),
+                                 bool(hold.hold_name(name)))
+
+
 class Command(HoldCase):
     def test_the_installed_command_sets_and_lifts_over_a_path_gh(self):
         bin_dir = self.dir / "bin"
@@ -1129,6 +1160,152 @@ class Command(HoldCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn(says, done.stdout)
         self.assertFalse(self.held())
+
+
+class BehindTheGuard(HoldCase):
+    """The installed command where a dispatched session runs it: the token shim
+    first on PATH, the label guard behind it and the stand-in as the real gh."""
+    TOKENS = {"GH_TOKEN": "inherited-one", "GITHUB_TOKEN": "inherited-two"}
+
+    def setUp(self):
+        super().setUp()
+        cli = self.dir / "cli"
+        cli.mkdir()
+        shutil.copy(TESTS / "lib_merge_hold_gh.py", cli / "gh")
+        (cli / "gh").chmod(0o755)
+        (cli / "gh.bat").write_text('@echo off\npython3 "%~dp0gh" %*\n', encoding="utf-8")
+        path = [str(cli), os.environ["PATH"]]
+        self.pin = cli / "gh.bat"
+        if os.name != "nt":
+            # Native Python finds no extensionless shim, and fleet-up pins gh.exe there.
+            self.pin = self.dir / "bin" / "gh"
+            self.pin.parent.mkdir()
+            self.pin.symlink_to(ROOT / "gh")
+            path.insert(0, str(self.pin.parent))
+        self.seen_log = self.dir / "seen.log"
+        self.events = self.dir / "events"
+        self.env = {**os.environ, **self.TOKENS, "FLEET_GH_IDENTITY": "user",
+                    "HOLD_GH_SEEN": str(self.seen_log), "PATH": os.pathsep.join(path)}
+
+    def account(self, on):
+        """The accounting environment fleet-up gives a pane, or none of it."""
+        if on:
+            self.env.update(
+                FLEET_GH_ACCOUNTING="1", FLEET_GH_REAL=str(self.pin),
+                FLEET_GH_LAUNCHER=str(ROOT / "gh-accounting-bin" / "gh"),
+                FLEET_GH_PYTHON=sys.executable, FLEET_GH_EVENT_ROOT=str(self.events))
+
+    def start(self, argv, dispatch=None, **kwargs):
+        env = {**self.env, **({"FLEET_DISPATCH_ID": dispatch} if dispatch else {})}
+        return subprocess.run([str(arg) for arg in argv], env=env, text=True, capture_output=True,
+                              timeout=120, check=False, **kwargs)
+
+    def command(self, *args, dispatch="one"):
+        done = self.start([sys.executable, SUBJECT, *args], dispatch)
+        self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+        return done.stdout
+
+    def command_refused(self, *args, says, dispatch="one"):
+        before = self.row(), gh.writes()
+        done = self.start([sys.executable, SUBJECT, *args], dispatch)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(says, done.stderr)
+        self.assertEqual((self.row(), gh.writes()), before)
+
+    def label_writes(self):
+        """Every label write that reached the stand-in, as `(method, label)`."""
+        found = []
+        for call in gh.writes():
+            words = call.split()
+            if words[0] == "api":
+                last = unquote(words[-1])
+                found.append((words[2], last.partition("=")[2] or last.rpartition("/")[2]))
+        return found
+
+    def direct_writes_are_refused(self, label):
+        """The tool's own two calls, made as a session would make them."""
+        labels = f"repos/{REPO}/issues/10/labels"
+        before = self.row(), gh.writes()
+        bash = shutil.which("bash") or "bash"
+        for launcher in ([bash, ROOT / "gh"], [sys.executable, ROOT / "fleet_github.py", "launch"]):
+            for call in (["-X", "DELETE", f"{labels}/{label.replace(':', '%3A')}"],
+                         ["-X", "POST", labels, "-f", f"labels[]={label}"]):
+                done = self.start([*launcher, "api", *call], "one")
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn("fleet-merge-hold release", done.stderr)
+        self.assertEqual((self.row(), gh.writes()), before)
+
+    def rest_write_events(self):
+        events = [json.loads(path.read_text(encoding="utf-8"))
+                  for path in self.events.rglob("[!.]*.json")]
+        return [e for e in events if (e["route"], e["access"]) == ("rest", "write")]
+
+    def test_a_dispatched_session_uses_the_tool_and_no_direct_write(self):
+        for accounting in (False, True):
+            with self.subTest(accounting=accounting):
+                self.setUp()
+                self.account(accounting)
+                self.command("set", "10", *WHY, *CONDITIONS["merge"])
+                first, = self.held()
+                self.assertEqual(self.row()["comments"][0]["id"], hold.record_id(first))
+                self.direct_writes_are_refused(first)
+                self.command_refused("release", "10", "--withdraw", dispatch="two",
+                                     says="a hold it set itself")
+                self.command("release", "10", "--withdraw")
+                self.assertEqual(self.held(), [])
+
+                self.command("set", "10", *WHY, *CONDITIONS["reading"])
+                second, = self.held()
+                evidence = self.edit(lambda state: gh.comment(state, PR, "Frame time: 4 ms."))
+                self.command("reading", "10", "--evidence", evidence, "--head", OLD)
+                self.command("release", "10")
+                bound = f"{second}.{OLD[:12]}"
+                self.assertEqual(self.held(), [bound])
+
+                self.assertEqual(self.label_writes(), [
+                    ("POST", first), ("DELETE", first),
+                    ("POST", second), ("POST", bound), ("DELETE", second)])
+                seen = [json.loads(line)
+                        for line in self.seen_log.read_text(encoding="utf-8").splitlines()]
+                labels = [call for call in seen if call["argv"][0] == "api"]
+                self.assertEqual(len(labels), 5)
+                for call in labels:
+                    self.assertEqual((call["dispatch"], call["tokens"]), ("one", {}))
+                self.assertEqual(len(self.rest_write_events()), 5 if accounting else 0)
+
+    def test_an_owner_step_and_reconcile_need_no_dispatch(self):
+        for accounting in (False, True):
+            with self.subTest(accounting=accounting):
+                self.setUp()
+                self.account(accounting)
+                self.command("set", "10", *WHY, *CONDITIONS["owner"])
+                for how in ("--owner-done", "--withdraw"):
+                    self.command_refused("release", "10", how, says="owner step")
+                self.command("release", "10", "--owner-done", dispatch=None)
+                self.assertEqual(self.held(), [])
+
+                self.command("set", "10", *WHY, *CONDITIONS["close"])
+                label, = self.held()
+                self.meet("close")
+                finding = {"apply": {"type": hold.LIFT, "repo": REPO, "pr": 10, "label": label}}
+                done = self.start([sys.executable, ROOT / "fleet_merge_hold.py", "apply"],
+                                  input=json.dumps(finding))
+                self.assertIn("R17 lifted", done.stdout, done.stderr)
+                self.assertEqual(self.held(), [])
+
+    @unittest.skipIf(os.name == "nt", "the minter is a shell script native Python cannot start")
+    def test_an_installation_token_is_refreshed_as_the_shim_does(self):
+        minter = self.dir / "bin" / "fleet-gh-token"
+        for minted, given in (("ghs_new", "ghs_new"), ("", "ghs_old")):
+            with self.subTest(minted=minted):
+                minter.write_text(f"#!/bin/sh\necho {minted}\n", encoding="utf-8")
+                minter.chmod(0o755)
+                self.env.update(FLEET_GH_IDENTITY="", GH_TOKEN="ghs_old")
+                self.command("set", "10", *WHY, *CONDITIONS["merge"])
+                self.command("release", "10", "--withdraw")
+                seen = self.seen_log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(json.loads(seen[-2])["argv"][2], "DELETE")
+                self.assertEqual(json.loads(seen[-2])["tokens"]["GH_TOKEN"], given)
 
 
 if __name__ == "__main__":
