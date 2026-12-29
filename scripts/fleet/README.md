@@ -158,7 +158,8 @@ fleet workflow.
   `fleet-gate-status` and the dispatcher, which launches nothing under it.
 - **`fleet_dispatch_scratch.py`** — the inventory of the temp dir taken before
   each launch, and from it the entries that appeared during that dispatch or a
-  resume of it. Its docstring is the contract.
+  resume of it. Its docstring is the contract. `fleet_start_resumed.sh` starts
+  the agent of a resumed Claude session and dates the resume there.
 - **`fleet-edit`** — exact string replacement CLI (Python3). Takes a
   target file, an old-text file, and a new-text file; replaces exactly
   one occurrence (or all with `--replace-all`). Use for tasks that need

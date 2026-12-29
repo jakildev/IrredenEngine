@@ -218,13 +218,35 @@ assert_eq "$created" 1 "resume: the sidecar keeps the time of the first launch"
 [[ "$resumed" =~ ^[0-9]+$ ]] && (( $(date +%s) - resumed < 600 )) && ok "resume: and records its own" || bad "resume: recorded '$resumed'"
 # start_status <command>... — the exit status of a resume whose agent is <command>.
 start_status() {
-    python3 "$(dirname "$WRAP")/fleet_dispatch_scratch.py" start --agent worker-1 --now 9 -- "$@" 2>/dev/null
+    bash "$(dirname "$WRAP")/fleet_start_resumed.sh" worker-1 9 "$@" 2>/dev/null
     echo $?
 }
 assert_eq "$(start_status bash -c 'exit 7')" 7 "resume: the status is that of its agent"
 assert_eq "$(start_status no-such-agent)" 127 "resume: that of a shell when there is no agent"
-# An agent that is there and that the system refuses to start.
 cp "$RESUME_BIN/claude" "$TMPROOT/noting-claude"
+# Agents only a shell can start: neither Python nor the system runs a file without
+# an interpreter line, and native Windows no file without an extension.
+RESUME_NOTE='printf "%s\n" "$@" > "$CLAUDE_ARGV_LOG.shell"; exit 7'
+for kind in script function; do
+    echo '{"session_id":"SID-123","role":"worker","model":"sonnet","effort":"high","created_epoch":1}' > "$SIDECAR"
+    rm -f "$CLAUDE_ARGV_LOG.shell"
+    (
+        if [[ "$kind" == script ]]; then
+            printf '%s\n' "$RESUME_NOTE" > "$RESUME_BIN/claude"
+        else
+            eval "claude() { $RESUME_NOTE; }"
+            export -f claude
+        fi
+        PATH="$RESUME_BIN:$PATH" run_wrap sonnet high worker
+    )
+    assert_eq "$(sed -n '1,2p;$p' "$CLAUDE_ARGV_LOG.shell" 2>/dev/null | tr '\n' '|')" \
+        "--resume|SID-123|Resume the task you were working on before the interruption; continue from where you left off.|" \
+        "resume: a shell $kind named claude is its agent, with the arguments as they are"
+    read -r created resumed <<< "$(sidecar_times "$SIDECAR")"
+    [[ "$resumed" =~ ^[0-9]+$ ]] && ok "resume: and a shell $kind dates it" || bad "resume: a shell $kind recorded '$resumed'"
+    cp "$TMPROOT/noting-claude" "$RESUME_BIN/claude"
+done
+# An agent that is there and that the system refuses to start.
 printf '#!%s/no-interpreter\n' "$TMPROOT" > "$RESUME_BIN/claude"
 echo '{"session_id":"SID-123","role":"worker","model":"sonnet","effort":"high","created_epoch":1,"resumed_epoch":5}' > "$SIDECAR"
 ( PATH="$RESUME_BIN:$PATH" run_wrap sonnet high worker )
@@ -235,7 +257,7 @@ echo '{"session_id":"SID-123","role":"worker","model":"claude-opus-4-8[1m]","eff
 # The writer of the sidecar cannot replace it.
 cat > "$RESUME_BIN/python3" <<EOF
 #!/usr/bin/env bash
-[[ "\$*" != *"fleet_dispatch_scratch.py start"* ]] || exit 75
+[[ "\$*" != *"fleet_dispatch_scratch.py resumed"* ]] || exit 75
 exec "$(command -v python3)" "\$@"
 EOF
 chmod +x "$RESUME_BIN/python3"

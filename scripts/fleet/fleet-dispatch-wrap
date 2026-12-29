@@ -767,8 +767,7 @@ else
     fi
     _agent=(claude "${CLAUDE_ARGS[@]}" "$PROMPT")
     if (( RESUMED )); then
-        _agent=(python3 "$(_runtime_dir)/fleet_dispatch_scratch.py" start --agent "$worktree_name" \
-            --now "$(date +%s)" -- "${_agent[@]}")
+        _agent=("$BASH" "$(_runtime_dir)/fleet_start_resumed.sh" "$worktree_name" "$(date +%s)" "${_agent[@]}")
     fi
     "${_agent[@]}" | fleet-claude-stream
     rc="${PIPESTATUS[0]}"

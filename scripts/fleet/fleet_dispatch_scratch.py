@@ -28,11 +28,10 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       write an inventory and print its id
   readable --id <id>
       fail when inventory <id> cannot be read
-  start --agent <pane's worktree name> --now <epoch> -- <command> [<argument>...]
-      note in the sidecar of that pane that its session is launched again, and
-      become <command>, its agent. Exit 75 when that cannot be written, and 126 or
-      127, as a shell does, when <command> cannot be started; the sidecar then
-      gives the time of the launch before
+  resumed --agent <pane's worktree name> --now <epoch>
+      write in the sidecar of that pane that its session is launched again, and
+      print the time of the launch before; with that as <epoch>, take it back.
+      fleet_start_resumed.sh does both around the start of an agent
   expire --agent <pane's worktree name> --now <epoch>
       for a pane with no dispatch: end its interrupted session if that can no
       longer be resumed, and print a line that names it; fail when it cannot be
@@ -83,8 +82,6 @@ import json
 import os
 import re
 import select
-import shutil
-import signal
 import stat
 import struct
 import subprocess
@@ -106,7 +103,7 @@ SIDECAR_SUFFIX = ".session.json"
 RESUME_SECONDS = 8 * 86400
 
 # Exit status of a resume that was not started because it could not be dated.
-# keep in sync with fleet-dispatch-wrap
+# keep in sync with fleet-dispatch-wrap and fleet_start_resumed.sh
 RESUME_UNRECORDED = 75
 
 
@@ -489,13 +486,9 @@ def aside(root, root_id, path, cutoff, target, stamp, clone=None):
         raise Kept("written since discovery")
 
 
-@contextlib.contextmanager
-def resuming(path, now):
-    """Date the resume of the session in sidecar <path>; the body starts its agent
-    and does nothing else. A body that raises has started none, and the session is
-    then as old as it was. If that cannot be written it stays younger, which errs
-    towards keeping its scratch. Raises Unknown, and the body does not run, when
-    the resume cannot be dated."""
+def date_resume(path, now):
+    """Write in sidecar <path> that its session is launched again; returns the time
+    of the launch before. Raises Unknown when that cannot be written."""
     what = f"session sidecar {path.name}"
     data = read_json(path, what)
     if data is None:
@@ -505,40 +498,27 @@ def resuming(path, now):
         atomic_json(path, {**data, "resumed_epoch": now})
     except OSError as e:
         raise Unknown(f"{what} cannot be written ({type(e).__name__}: {e})") from e
+    return before
+
+
+@contextlib.contextmanager
+def resuming(path, now):
+    """Date the resume of the session in sidecar <path>; the body starts its agent
+    and does nothing else. A body that raises has started none, and the session is
+    then as old as it was. If that cannot be written it stays younger, which errs
+    towards keeping its scratch. Raises Unknown, and the body does not run, when
+    the resume cannot be dated."""
+    before = date_resume(path, now)
     try:
         yield
     except Exception:
-        atomic_json(path, {**data, "resumed_epoch": before})
+        date_resume(path, before)
         raise
-
-
-def start_agent(path, now, command):
-    """Resume the session in sidecar <path> with <command>. Returns an exit status,
-    of the agent only on Windows, where a process cannot become another one."""
-    try:
-        with resuming(path, now):
-            program = shutil.which(command[0])
-            if program is None:
-                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
-            if os.name == "nt":
-                agent = subprocess.Popen([program, *command[1:]])
-            else:
-                # Python ignores these two, and exec would hand that on.
-                signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-                signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
-                os.execv(program, command)
-    except Unknown as e:
-        print(f"resume not recorded: {e}", file=sys.stderr)
-        return RESUME_UNRECORDED
-    except OSError as e:
-        print(f"{command[0]} cannot be started: {e}", file=sys.stderr)
-        return 127 if isinstance(e, FileNotFoundError) else 126
-    return agent.wait()
 
 
 def last_launch(path, data):
     """When the session of sidecar <path>, which holds <data>, was last launched:
-    fleet-dispatch-wrap writes the first time, `resuming` the later ones. A sidecar
+    fleet-dispatch-wrap writes the first time, `date_resume` the later ones. A sidecar
     without one is as old as its file."""
     times = [when for when in (data.get("created_epoch"), data.get("resumed_epoch"))
              if type(when) is int]
@@ -610,7 +590,7 @@ def write_fields(*fields):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("verb", choices=("take", "readable", "start", "expire", "retire",
+    parser.add_argument("verb", choices=("take", "readable", "resumed", "expire", "retire",
                                          "protected", "held", "aside", "restore"))
     parser.add_argument("--root")
     parser.add_argument("--root-id")
@@ -623,10 +603,9 @@ def main(argv):
     parser.add_argument("--to")
     parser.add_argument("--stamp")
     parser.add_argument("--worktree-of")
-    cut = argv.index("--") if "--" in argv else len(argv)
-    args, command = parser.parse_args(argv[:cut]), argv[cut + 1:]
+    args = parser.parse_args(argv)
     needs = {"take": ("root", "now"), "readable": ("id",),
-             "start": ("agent", "now"), "expire": ("agent", "now"),
+             "resumed": ("agent", "now"), "expire": ("agent", "now"),
              "retire": ("now",), "protected": ("root",),
              "held": ("root", "root_id"),
              "aside": ("root", "root_id", "path", "cutoff", "to", "stamp"),
@@ -634,8 +613,6 @@ def main(argv):
     for name in needs:
         if getattr(args, name) in (None, ""):
             parser.error(f"{args.verb} needs --{name.replace('_', '-')}")
-    if (args.verb == "start") != bool(command):
-        parser.error("start, and no other verb, needs -- <command>")
     if args.id is not None and not ID_RE.fullmatch(args.id):
         parser.error("--id wants 32 hexadecimal digits")
     try:
@@ -643,8 +620,8 @@ def main(argv):
             print(take(args.root, args.now))
         elif args.verb == "readable":
             readable(args.id)
-        elif args.verb == "start":
-            return start_agent(sessions_dir() / f"{args.agent}{SIDECAR_SUFFIX}", args.now, command)
+        elif args.verb == "resumed":
+            print(date_resume(sessions_dir() / f"{args.agent}{SIDECAR_SUFFIX}", args.now))
         elif args.verb == "expire":
             ended = expire(args.agent, args.now)
             if ended:
