@@ -322,16 +322,19 @@ HOLDER_PID=""
 
 # A requester's own lease is sampled too. Sibling work outside ir-acquire's
 # measurement subtree refuses, while work inside the command is excluded.
-# One short sample of one busy process can read idle on a loaded host, so the
-# siblings together exceed the threshold many times over and the sample is long.
-requester_benchmark() {
-    IR_QUIET_DRAIN=5 IR_QUIET_SETTLE_CPU=.25 IR_QUIET_SETTLE_SAMPLE=.5 IR_QUIET_OWNER=requester \
+# A loaded host gives a busy process a small share of a core, so the threshold
+# is low, the sample is long, and several siblings run.
+requester_benchmark() {  # requester_benchmark <marker> <report>
+    IR_QUIET_REPORT_FILE="$2" \
+        IR_QUIET_DRAIN=5 IR_QUIET_SETTLE_CPU=.03 IR_QUIET_SETTLE_SAMPLE=.5 IR_QUIET_OWNER=requester \
         bash -c 'export IR_QUIET_MEASURE_ROOT=$$; "$1" benchmark -- touch "$2"' \
         _ "$IR_ACQUIRE" "$1" 2>&1
 }
 "$IR_ACQUIRE" --quiet-lease requester create "$BASHPID"
-OUT=$(requester_benchmark "$TMP_ROOT/self-idle-ran")
+REPORT="$TMP_ROOT/requester-idle.report"
+OUT=$(requester_benchmark "$TMP_ROOT/self-idle-ran" "$REPORT")
 assert_eq "$?" "0" "a requester with no sibling work is admitted (control)"
+assert_eq "$(head -1 "$REPORT")" "GUARDED" "the admitted requester run is guarded (control)"
 assert_contains "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/self-idle-ran" \
     "the admitted requester command runs (control)"
 for sibling in 1 2 3 4; do
@@ -347,9 +350,11 @@ for _attempt in $(seq 1 500); do
     sleep 0.02
 done
 assert_eq "$RUNNING" "${#SIBLING_PIDS[@]}" "every requester sibling is running"
-OUT=$(requester_benchmark "$TMP_ROOT/self-ran")
+OUT=$(requester_benchmark "$TMP_ROOT/self-ran" "$TMP_ROOT/requester-busy.report")
 RC=$?
 assert_eq "$RC" "75" "requester sibling work refuses its own benchmark"
+assert_contains "$OUT" "QUIET-REFUSED requester pid=$BASHPID state=busy" \
+    "the refusal names the busy requester"
 assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/self-ran" \
     "refused requester command never runs"
 stop_siblings

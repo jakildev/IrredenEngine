@@ -564,21 +564,26 @@ TEST_F(MetalFrameOverlapTest, ASpinOnlyStartWaitSpendsItsWaitOnTheCpu) {
     double sleepingWall = 0.0;
     double sleepingCpu = 0.0;
     double spinningWall = 0.0;
-    double spinningCpu = 0.0;
+    std::uint32_t sleepingSleeps = 0;
+    std::uint32_t spinningSleeps = 0;
     for (std::size_t i = 2; i < 6; ++i) {
         sleepingWall += sleeping[i].startWallSeconds_;
         sleepingCpu += sleeping[i].startCpuSeconds_;
         spinningWall += spinning[i].startWallSeconds_;
-        spinningCpu += spinning[i].startCpuSeconds_;
+        ASSERT_TRUE(sleeping[i].record_.has_value());
         ASSERT_TRUE(spinning[i].record_.has_value());
+        sleepingSleeps += sleeping[i].record_->startWaitSleeps_;
+        spinningSleeps += spinning[i].record_->startWaitSleeps_;
         EXPECT_NE(spinning[i].record_->start_, IRProfile::FrameOverlapStart::JOINED);
     }
     EXPECT_GT(sleepingWall, 0.02);
     EXPECT_GT(spinningWall, 0.02);
-    // A spinning thread can still be preempted, so the bound is a share of
-    // the wall time, set well apart from the sleeping arm's.
+    // A busy host may give a spinning thread any share of a core, so the
+    // spin-only arm is judged by its sleep count, not its CPU time. One
+    // default frame can start past its deadline, so the counts are totals.
+    EXPECT_GT(sleepingSleeps, 0u);
+    EXPECT_EQ(spinningSleeps, 0u);
     EXPECT_LT(sleepingCpu, 0.25 * sleepingWall) << sleepingCpu << " of " << sleepingWall;
-    EXPECT_GT(spinningCpu, 0.5 * spinningWall) << spinningCpu << " of " << spinningWall;
     device_->setGpuFrameTimingEnabled(false);
 }
 

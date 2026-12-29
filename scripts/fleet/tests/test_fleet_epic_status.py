@@ -10,6 +10,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -21,6 +22,11 @@ _loader = importlib.machinery.SourceFileLoader("fleet_epic_status", str(_SCRIPT)
 _spec = importlib.util.spec_from_loader("fleet_epic_status", _loader)
 mod = importlib.util.module_from_spec(_spec)
 _loader.exec_module(mod)
+
+# A dispatched session exports these. They route `gh` through the accounting
+# launcher, which the stubs do not model and which records each call.
+for _key in mod.fleet_github.ACCOUNTING_ENV:
+    os.environ.pop(_key, None)
 
 SLUG = "jakildev/IrredenEngine"
 UMBRELLA = 1661
