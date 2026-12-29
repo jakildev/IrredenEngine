@@ -223,6 +223,17 @@ start_status() {
 }
 assert_eq "$(start_status bash -c 'exit 7')" 7 "resume: the status is that of its agent"
 assert_eq "$(start_status no-such-agent)" 127 "resume: that of a shell when there is no agent"
+# Nothing but the helper stands between the date and the agent, so no other tool
+# can be missing there.
+FEW_BIN="$TMPROOT/few-bin"; mkdir "$FEW_BIN"
+for tool in python3 dirname; do
+    printf '#!%s\nexec "%s" "$@"\n' "$BASH" "$(command -v "$tool")" > "$FEW_BIN/$tool"
+    chmod +x "$FEW_BIN/$tool"
+done
+echo '{"session_id":"SID-123","role":"worker","created_epoch":1,"resumed_epoch":5}' > "$SIDECAR"
+PATH="$FEW_BIN" "$BASH" "$(dirname "$WRAP")/fleet_start_resumed.sh" worker-1 9 "$BASH" -c 'exit 7' 2>/dev/null
+rc=$?
+assert_eq "$rc $(sidecar_times "$SIDECAR")" "7 1 9" "resume: with no tool but python3 and dirname it starts and is dated"
 cp "$RESUME_BIN/claude" "$TMPROOT/noting-claude"
 # Agents only a shell can start: neither Python nor the system runs a file without
 # an interpreter line, and native Windows no file without an extension.

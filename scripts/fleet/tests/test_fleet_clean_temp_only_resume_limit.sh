@@ -106,7 +106,7 @@ CASES
 
 echo "T17: only a resume that starts renews the limit"
 # <what becomes of a resume on day 7>
-for fate in lock-held not-sent quiet-wait --quiet-launch no-agent; do
+for fate in lock-held not-sent quiet-wait --quiet-launch no-agent recorder-dies; do
     label="T17 a resume on day 7: $fate"
     forget_dispatches
     at=$(date +%s)
@@ -134,6 +134,24 @@ for fate in lock-held not-sent quiet-wait --quiet-launch no-agent; do
             run_pane
             mv "$root/claude" "$root/pane-bin/claude"
             assert_contains "$(cat "$root/wrapper-log")" "claude cannot be started" "$label: the wrapper says so"
+            [[ ! -e "$root/agent" ]] && ok "$label: no agent runs" || bad "$label: an agent ran" ;;
+        recorder-dies)
+            # What writes the date is killed once it has, the first time.
+            rm -f "$root/died"
+            cat > "$root/pane-bin/python3" <<STUB
+#!/usr/bin/env bash
+[[ "\$*" == *"fleet_dispatch_scratch.py resumed "* && ! -e "$root/died" ]] || exec "$(command -v python3)" "\$@"
+"$(command -v python3)" "\$@"
+cp "$sidecar" "$root/died"
+kill -KILL "\$\$"
+STUB
+            chmod +x "$root/pane-bin/python3"
+            run_pane
+            rm "$root/pane-bin/python3"
+            # Its cooldown is over by day 9; the dispatcher reads that from the real clock.
+            rm "$FLEET_STATE_DIR/rate-limit"/*.throttle.ts
+            assert_contains "$(cat "$root/died")" "\"resumed_epoch\": $((at + 7 * day))" "$label: the date was written"
+            assert_contains "$(cat "$root/wrapper-log")" "cannot record the resume" "$label: the wrapper says so"
             [[ ! -e "$root/agent" ]] && ok "$label: no agent runs" || bad "$label: an agent ran" ;;
         *)
             run_pane "$fate"

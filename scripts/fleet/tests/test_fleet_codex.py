@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_policy as policy
+import fleet_dispatch_scratch as scratch
 
 
 class Transport(unittest.TestCase):
@@ -239,9 +240,11 @@ class Transport(unittest.TestCase):
             self.assertIn("index.lock denied", data["reason"])
             self.assertEqual(data["worktree"], str(worktree))
 
-    def _resume(self, sidecar_text, probe=None, spawn=None, look=Path.read_text, modified=None):
+    def _resume(self, sidecar_text, probe=None, spawn=None, look=Path.read_text, modified=None,
+                write=scratch.atomic_json):
         """What codex.run answers for a resume, the sidecar's text when Codex
-        started (None when it did not) and what <look> finds in it afterwards."""
+        started (None when it did not) and what <look> finds in it afterwards.
+        <write> is what writes the sidecar."""
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             worktree = root / ".claude/worktrees/pool-1"
@@ -267,6 +270,7 @@ class Transport(unittest.TestCase):
                     patch.object(codex, "probe_display"), \
                     patch.object(codex.shutil, "which", return_value="codex"), \
                     patch.object(codex.subprocess, "Popen", side_effect=launch), \
+                    patch.object(scratch, "atomic_json", write), \
                     patch.object(codex.sys, "stderr", io.StringIO()), \
                     patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(root / "state"),
                                                   "FLEET_CODEX_SIDECAR": str(sidecar),
@@ -291,6 +295,17 @@ class Transport(unittest.TestCase):
         now = int(time.time())
         refused = OSError(errno.EAGAIN, "refused")
 
+        def failing_once():
+            writes = []
+
+            def write(path, data):
+                atomic_json(path, data)
+                writes.append(path)
+                if len(writes) == 1:
+                    raise OSError(errno.EIO, "after the write")
+            atomic_json = scratch.atomic_json
+            return write
+
         # A sidecar without a time is as old as its file, which the attempt rewrites.
         for times, launched in (({"created_epoch": now - 7 * day}, now - 7 * day),
                                 ({"created_epoch": now - 9 * day, "resumed_epoch": now - 2 * day},
@@ -309,6 +324,9 @@ class Transport(unittest.TestCase):
             with self.subTest(times=times):
                 self.assertEqual(self._resume(session, spawn=refused, look=ends, modified=launched),
                                  (refused, None, [False, True]))
+                self.assertEqual(self._resume(session, look=ends, modified=launched,
+                                              write=failing_once()),
+                                 (codex.RESUME_UNRECORDED, None, [False, True]))
 
     def test_a_resume_that_cannot_be_dated_does_not_start(self):
         self.assertEqual(self._resume("{"), (codex.RESUME_UNRECORDED, None, "{"))

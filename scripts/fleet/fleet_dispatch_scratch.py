@@ -29,9 +29,10 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
   readable --id <id>
       fail when inventory <id> cannot be read
   resumed --agent <pane's worktree name> --now <epoch>
-      write in the sidecar of that pane that its session is launched again, and
-      print the time of the launch before; with that as <epoch>, take it back.
-      fleet_start_resumed.sh does both around the start of an agent
+      print the time of the last launch of that pane's session, then write in its
+      sidecar that it is launched again; with the printed time as <epoch>, take
+      that back. The write comes last, so only one that printed a time can have
+      written. fleet_start_resumed.sh does both around the start of an agent
   expire --agent <pane's worktree name> --now <epoch>
       for a pane with no dispatch: end its interrupted session if that can no
       longer be resumed, and print a line that names it; fail when it cannot be
@@ -486,19 +487,33 @@ def aside(root, root_id, path, cutoff, target, stamp, clone=None):
         raise Kept("written since discovery")
 
 
-def date_resume(path, now):
-    """Write in sidecar <path> that its session is launched again; returns the time
-    of the launch before. Raises Unknown when that cannot be written."""
-    what = f"session sidecar {path.name}"
-    data = read_json(path, what)
+def sidecar_data(path):
+    data = read_json(path, f"session sidecar {path.name}")
     if data is None:
-        raise Unknown(f"{what} is missing")
+        raise Unknown(f"session sidecar {path.name} is missing")
+    return data
+
+
+def launch_before(path):
+    """When the session of sidecar <path> was last launched. Raises Unknown when
+    that cannot be read."""
+    data = sidecar_data(path)
     try:
-        before = last_launch(path, data)
+        return last_launch(path, data)
+    except OSError as e:
+        raise Unknown(f"session sidecar {path.name} cannot be read "
+                      f"({type(e).__name__}: {e})") from e
+
+
+def date_resume(path, now):
+    """Write in sidecar <path> that its session is launched again. Raises Unknown
+    when that cannot be written."""
+    data = sidecar_data(path)
+    try:
         atomic_json(path, {**data, "resumed_epoch": now})
     except OSError as e:
-        raise Unknown(f"{what} cannot be written ({type(e).__name__}: {e})") from e
-    return before
+        raise Unknown(f"session sidecar {path.name} cannot be written "
+                      f"({type(e).__name__}: {e})") from e
 
 
 @contextlib.contextmanager
@@ -508,8 +523,10 @@ def resuming(path, now):
     then as old as it was. If that cannot be written it stays younger, which errs
     towards keeping its scratch. Raises Unknown, and the body does not run, when
     the resume cannot be dated."""
-    before = date_resume(path, now)
+    before = launch_before(path)
     try:
+        # A failure may come after the write, so this is taken back as well.
+        date_resume(path, now)
         yield
     except Exception:
         date_resume(path, before)
@@ -621,7 +638,11 @@ def main(argv):
         elif args.verb == "readable":
             readable(args.id)
         elif args.verb == "resumed":
-            print(date_resume(sessions_dir() / f"{args.agent}{SIDECAR_SUFFIX}", args.now))
+            sidecar = sessions_dir() / f"{args.agent}{SIDECAR_SUFFIX}"
+            # Without the line ending of the host: its reader needs no filter.
+            sys.stdout.buffer.write(b"%d\n" % launch_before(sidecar))
+            sys.stdout.buffer.flush()
+            date_resume(sidecar, args.now)
         elif args.verb == "expire":
             ended = expire(args.agent, args.now)
             if ended:

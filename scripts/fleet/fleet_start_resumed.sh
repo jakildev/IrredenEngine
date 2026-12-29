@@ -13,9 +13,12 @@ set -uo pipefail
 pane=$1 now=$2
 shift 2
 
-# date_session <epoch> — prints the time of the last launch before.
-date_session() {
-    python3 "$(dirname "${BASH_SOURCE[0]}")/fleet_dispatch_scratch.py" resumed --agent "$pane" --now "$1" | tr -d '\r'
+helper="$(dirname "${BASH_SOURCE[0]}")/fleet_dispatch_scratch.py"
+# date_session <epoch> — prints the time of the last launch before, then writes.
+# Nothing may come after the write that can fail and is not taken back.
+date_session() { python3 "$helper" resumed --agent "$pane" --now "$1"; }
+take_back() {
+    date_session "$before" >/dev/null || echo "its session still counts as resumed at $now" >&2
 }
 
 # An exported function is no program to become, and always starts.
@@ -24,7 +27,10 @@ start=exec
 shopt -s execfail
 
 if ! before=$(date_session "$now"); then
-    echo "resume not recorded: $before" >&2
+    echo "resume not recorded: ${before#*$'\n'}" >&2
+    before=${before%%$'\n'*}
+    # With the time printed, it may have failed after the write.
+    [[ ! "$before" =~ ^[0-9]+$ ]] || take_back
     # keep in sync with RESUME_UNRECORDED in fleet_dispatch_scratch.py
     exit 75
 fi
@@ -33,5 +39,5 @@ $start "$@"
 rc=$?
 [[ -n "$start" ]] || exit "$rc"
 echo "$1 cannot be started" >&2
-date_session "$before" >/dev/null || echo "its session still counts as resumed at $now" >&2
+take_back
 exit "$rc"
