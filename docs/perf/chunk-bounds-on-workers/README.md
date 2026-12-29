@@ -54,9 +54,11 @@ inconclusive.** Its 0.25% spread exceeds the plan's 0.1% limit.
 These averages cannot isolate a change in culling from a change in the motion
 sampled. A controlled comparison would sample base and head at the same fixed
 update indices. The serial and worker comparisons in `ChunkBoundsEvictionTest`
-cover criterion 1 separately. The moving yaw-0 check in criterion 5 remains
-open pending that comparison or an owner decision on the proposed change
-to the criterion.
+cover criterion 1 separately.
+
+The owner decided this on 2026-12-29 (#6533): the `Visible` average of a moving
+arm is recorded and not graded, and equal culling rests on that suite and on
+the cull and render checks that merged with the change.
 
 ## Runs
 
