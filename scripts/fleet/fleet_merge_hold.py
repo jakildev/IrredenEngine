@@ -520,12 +520,15 @@ def parse_ref(text, default_repo):
     return slug, int(match.group("n"))
 
 
+# The one owner step `set` writes. A record from before this was the rule can
+# say more around the label, which `names_baseline_step` still reads.
+OWNER_STEP = f"apply {fleet_baseline_status.OWNER_LABEL}"
 _BASELINE_STEP_RE = re.compile(
     rf"(?<![\w:-]){re.escape(fleet_baseline_status.OWNER_LABEL)}(?![\w:-])")
 
 
 def names_baseline_step(what):
-    """Whether an owner step's text names the owner's baseline label."""
+    """Whether a recorded owner step's text names the owner's baseline label."""
     return bool(_BASELINE_STEP_RE.search(what))
 
 
@@ -540,14 +543,15 @@ def build_record(args, repo):
         raise Refused("--reason is blank")
     for kind, value in ((READING, args.reading), (OWNER, args.owner_step)):
         if value is not None:
-            if not value.strip():
+            what = " ".join(value.split())
+            if not what:
                 raise Refused("the condition is blank")
-            if kind == OWNER and not names_baseline_step(value):
+            if kind == OWNER and what != OWNER_STEP:
                 raise Refused(
-                    f"an owner step names {fleet_baseline_status.OWNER_LABEL}, the one thing "
-                    "only the owner adds. The merge is not an owner step: an approval is the "
-                    "merge decision, so approve with no hold or send the change back")
-            return {**record, "kind": kind, "what": " ".join(value.split())}
+                    f'the one owner step is "{OWNER_STEP}", the label only the owner adds; say '
+                    "why in --reason. The merge is not an owner step: an approval is the merge "
+                    "decision, so approve with no hold or send the change back")
+            return {**record, "kind": kind, "what": what}
     kind = MERGE if args.after_merge is not None else CLOSE
     slug, number = parse_ref(args.after_merge if kind == MERGE else args.after_close, repo)
     if (slug.lower(), number) == (repo.lower(), args.pr):
@@ -748,7 +752,7 @@ def build_parser():
     until.add_argument("--after-close", metavar="ISSUE", help="until this issue has closed")
     until.add_argument("--reading", metavar="WHAT", help="until this reading is posted here")
     until.add_argument("--owner-step", metavar="WHAT",
-                       help="until the owner has applied human:baseline-raise")
+                       help=f'until the owner has done it; WHAT is "{OWNER_STEP}"')
     reading = command("reading", cmd_reading, "Post the receipt for an awaited reading.")
     reading.add_argument("--evidence", required=True, metavar="COMMENT",
                          help="URL or id of the comment that holds the reading")

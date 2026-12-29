@@ -395,7 +395,8 @@ Parallel-agent fleet (tmux + Claude)
                                  of the lane a role may run; refuses every
                                  other argument
   fleet-merge-hold set <PR> --reason <why> (--after-merge <PR> |
-        --after-close <issue> | --reading <what> | --owner-step <what>)
+        --after-close <issue> | --reading <what> |
+        --owner-step "apply human:baseline-raise")
                                  keep an approved PR from merging until one
                                  named thing has happened; review and fixes go
                                  on, and reconcile R17 lifts it. Also: reading
