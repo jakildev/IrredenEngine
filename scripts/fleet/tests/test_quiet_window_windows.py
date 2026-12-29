@@ -1019,6 +1019,34 @@ class KilledParkTest(unittest.TestCase):
                 self.assertEqual(self.left(), [name])
                 self.rows.joinpath(name).unlink()
 
+    def test_a_later_parker_takes_no_row_over_that_it_cannot_read(self):
+        """That row may be all that says that one was killed, so the next write asks again."""
+        read = self.helper.read_present
+        for error, writes_again in itertools.product(
+                (OSError(16, "busy"), ValueError("half read")), (False, True)):
+            refusals = [error]
+
+            def refuse_once(path):
+                if refusals and path == self.row(self.PARKER):
+                    raise refusals.pop()
+                return read(path)
+
+            def again():
+                with mock.patch.object(self.helper, "read_present", side_effect=refuse_once):
+                    self.park(self.PARKER)
+                self.assertEqual((refusals, self.own[self.PARKER].published), ([], False))
+                if writes_again:
+                    self.write(self.PARKER)
+                    self.assertTrue(self.own[self.PARKER].published)
+
+            with self.subTest(error=error, writes_again=writes_again):
+                self.park(self.PARKER, noted=False)
+                name = self.told[self.PARKER]["note"]
+                self.assertEqual(self.sample(self.kill, again, self.end), 2.0)
+                self.sweep()
+                self.assertEqual(self.left(), [name])
+                self.rows.joinpath(name).unlink()
+
     def test_a_row_that_becomes_the_note_between_two_looks_is_still_a_kill(self):
         absent = self.helper.absent
 

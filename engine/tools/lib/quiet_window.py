@@ -1877,14 +1877,15 @@ class OwnRow:
 
         Until then the file is another's: a `drop_row` may be about to remove
         it, and it may be all that says that one was killed. Where the lock
-        cannot be had, or that row not be kept, the next write tries again.
+        cannot be had, or that row not be read or kept, the next write tries again.
         """
         if self.published:
             write_parker(self.path, state)
             return
-        with contextlib.suppress(OSError), file_lock(self.path.with_name(ROWS_LOCK)):
+        rows_lock = self.path.with_name(ROWS_LOCK)
+        with contextlib.suppress(OSError, ValueError), file_lock(rows_lock):
             if not self.taken:
-                earlier = read_json(self.path) or {}
+                earlier = read_agreed(self.path) or {}
                 if earlier.get("note_unwritten"):
                     retire_row(self.path, earlier)
                 self.taken = True
