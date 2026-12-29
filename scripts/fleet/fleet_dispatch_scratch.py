@@ -22,8 +22,9 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       or "unknown" and the reason, with exit status 3
   aside --root <dir> --path <path> --cutoff <epoch> --to <path>
       move <path> to <to>, or exit 4 with the reason it must stay. The check
-      runs again once it is moved, and a move that a launch overtook is undone:
-      a record published before the move is always seen.
+      runs again once it is moved, so a record published before the move is
+      always seen. Whatever the exit status, what is at <to> afterwards was
+      moved: a caller that got anything but 0 undoes that with restore.
   restore --path <path> --to <path>
       move <path> back to <to> in one step that refuses a <to> that exists,
       whoever made it and when; <path> then stays where it is
@@ -249,11 +250,8 @@ def aside(root, path, cutoff, target, clone=None):
         raise Kept("it is gone") from None
     check(root, name, identity, cutoff)
     move(path, target, clone)
-    try:
-        check(root, name, identity, cutoff)
-    except (Kept, Unknown, OSError):
-        restore(target, path, clone)
-        raise
+    # Not undone here: a failure to undo it would take the place of the reason.
+    check(root, name, identity, cutoff)
 
 
 def retire():

@@ -1310,7 +1310,8 @@ look() {
 # last look at it. A launch that published its record meanwhile, or any answer
 # that changed before the look, puts it back. A process that sits inside the item
 # can still write to it, or commit in it, after that look. Sets ASIDE to where it
-# is now, or fails as look does.
+# is now, or fails as look does. When it cannot go back either, a 3 stays a 3 and
+# the item is reported here; any other failure becomes a 1.
 declare -A ASIDE_DIR=()   # temp dir -> this pass's dir in it
 set_aside() {
     local i="$1" path="${ITEM_PATH[$1]}" t dir rc=0 why
@@ -1332,13 +1333,15 @@ set_aside() {
     WHY=$(python3 "$DISPATCH_SCRATCH" aside --root "$t" --path "$path" \
         --cutoff "$cutoff" --to "$dir/$i" ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1) || rc=$?
     WHY="${WHY//$'\r'/}"
-    if (( rc == 0 )); then
-        look "$i" "$ASIDE" || rc=$?
-        if (( rc != 0 )); then
-            why="$WHY"
-            if put_back "$i" "$ASIDE"; then
-                WHY="$why"
-            elif (( rc == 3 )); then
+    if (( rc == 0 )); then look "$i" "$ASIDE" || rc=$?; fi
+    # The one way back for every answer but "it may go", whoever gave it.
+    if (( rc != 0 )) && [[ -e "$ASIDE" || -L "$ASIDE" ]]; then
+        why="$WHY"
+        if put_back "$i" "$ASIDE"; then
+            WHY="$why"
+        else
+            WHY="$why; $WHY"
+            if (( rc == 3 )); then
                 item_failed "$i"
                 WHY="$why"
             else
