@@ -23,6 +23,8 @@ PRE_OWNER="$SCRIPT_DIR/fixtures/concurrency_helpers_pre_owner.sh"
 
 # shellcheck source=lib_assert.sh
 source "$SCRIPT_DIR/lib_assert.sh"
+# shellcheck source=lib_signal.sh
+source "$SCRIPT_DIR/lib_signal.sh"
 
 if [[ ! -f "$HELPERS" ]]; then
     echo "SKIP: concurrency_helpers.sh not found at $HELPERS" >&2
@@ -662,7 +664,7 @@ if have_pre_owner "lease verbs with refused renames"; then
     wait
     for file in pid winpid; do
         assert_eq "$(cat "$ROOT/refused-release-$file.out")" \
-            "rc=1 by lender held: busy busy, owner gone: free free" \
+            "rc=78 by lender held: busy busy, owner gone: free free" \
             "refused $file rename: a release fails and the live owner keeps the lock and its lease"
         assert_eq "$(cat "$ROOT/refused-adopt-$file.out")" \
             "rc=0 by lender held: busy busy, owner gone: free free" \
@@ -673,30 +675,34 @@ if have_pre_owner "lease verbs with refused renames"; then
         "refused renames both ways: a release goes on until the lock is free for both copies"
     # The owner of a lost lease stops using the GPU, so a current copy may enter.
     assert_eq "$(cat "$ROOT/refused-release-stuck.out")" \
-        "rc=3 by lender released: busy free, owner gone: free free" \
+        "rc=1 by lender released: busy free, owner gone: free free" \
         "renames refused for good both ways: a release ends with the lease lost while its owner lives"
     assert_eq "$(cat "$ROOT/refused-adopt-stuck.out")" \
         "rc=1 by lender released: busy free, owner gone: free free" \
         "renames refused for good both ways: a reacquire ends at its timeout while the owner lives"
 fi
 
-# lease_release_stopped <signal>: the release verb gets <signal> just before it
-# renames a file onto the lock's `pid`, with `owner` already its own and the lease
-# owner alive. Prints the verb's status, then whether an older and a current copy
-# can take the lock.
-lease_release_stopped() {
-    export CASE="$ROOT/stopped-$1" CASE_SIGNAL="$1"
+# lease_release_ends <how>: a release through ir-acquire while the lease owner
+# lives. A signal name, or `exit-1` for a process killed on Windows, stops it just
+# before it renames a file onto the lock's `pid`, with `owner` already its own;
+# `refused` refuses every link, so it never gets the lock. Prints the verb's
+# status, then whether an older and a current copy can take the lock.
+lease_release_ends() {
+    export CASE="$ROOT/ends-$1" CASE_HOW="$1"
     export IR_LOCK_ROOT="$CASE/locks"
-    mkdir -p "$IR_LOCK_ROOT/gpu" "$CASE/bin"
-    cat > "$CASE/bin/mv" <<'EOS'
-#!/bin/bash
-if [[ "${!#}" == "$IR_LOCK_ROOT/gpu/lock/pid" ]]; then
-    kill -s "$CASE_SIGNAL" "$PPID"
-    exit 1
-fi
-exec /bin/mv "$@"
+    mkdir -p "$IR_LOCK_ROOT/gpu"
+    # Functions shadow mv and ln in the verb itself, so `exit` ends the verb.
+    cat > "$CASE/shadow.sh" <<'EOS'
+mv() {
+    if [[ "$CASE_HOW" != refused && "${!#}" == "$IR_LOCK_ROOT/gpu/lock/pid" ]]; then
+        [[ "$CASE_HOW" == exit-1 ]] || kill -s "$CASE_HOW" "$$"
+        trap - EXIT
+        exit 1
+    fi
+    command mv "$@"
+}
+ln() { [[ "$CASE_HOW" != refused ]] && command ln "$@"; }
 EOS
-    chmod +x "$CASE/bin/mv"
     "$BASH" -c '
         source "$1"
         _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"
@@ -707,21 +713,24 @@ EOS
     local owner=$! i
     echo "$owner" >> "$ROOT/live.pids"
     for (( i = 0; i < 200; i++ )); do [[ -s "$CASE/token" ]] && break; sleep 0.05; done
-    PATH="$CASE/bin:$PATH" "$BASH" "$ACQUIRE" --lease-release "$(cat "$CASE/token")"
+    ( BASH_ENV="$CASE/shadow.sh" with_default_signal HUP \
+        "$BASH" "$ACQUIRE" --lease-release "$(cat "$CASE/token")" )
     printf 'rc=%s' "$?"
     lease_probe
     kill -KILL "$owner"
 }
-# The engine reads every status but 0, 1 and 2 as a lost lease.
-if have_pre_owner "a lease release stopped by a signal"; then
-    echo "== a lease release stopped by a signal"
-    for signal in TERM HUP KILL; do
-        ( lease_release_stopped "$signal" ) > "$ROOT/stopped-$signal.out" 2>/dev/null &
+# The engine renders on after a failed release only when it reads 78.
+if have_pre_owner "how a lease release ends"; then
+    echo "== how a lease release ends"
+    for how in refused exit-1 TERM HUP KILL; do
+        ( lease_release_ends "$how" ) > "$ROOT/ends-$how.out" 2>/dev/null &
     done
     wait
-    for signal in TERM:143 HUP:129 KILL:137; do
-        assert_eq "$(cat "$ROOT/stopped-${signal%:*}.out")" "rc=${signal#*:} busy free" \
-            "SIG${signal%:*} during a release: the status is the signal's, as the live owner may have lost the lock"
+    assert_eq "$(cat "$ROOT/ends-refused.out")" "rc=78 busy busy" \
+        "a refused release: the status says that the live owner still has the lock"
+    for how in exit-1:1 TERM:143 HUP:129 KILL:137; do
+        assert_eq "$(cat "$ROOT/ends-${how%:*}.out")" "rc=${how#*:} busy free" \
+            "${how%:*} during a release: the status does not say that the owner has the lock"
     done
 fi
 

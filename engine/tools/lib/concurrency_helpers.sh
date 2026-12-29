@@ -1574,9 +1574,14 @@ _ir_lease_lock_transition() {
     echo "$$" > "$1/transition/pid"
 }
 
+# The status of a failed release after which the lease owner still holds the gpu
+# lock; `kReleaseKeptLease` in engine/world/src/hand_off.cpp is its reader. No
+# other status says so: 1 is also what a process killed on Windows ends with.
+_IR_LEASE_KEPT=78
+
 # _ir_lease_transition <release|reacquire> <token> [--timeout SECS] — one
-# guarded transition. Exit 2 for a malformed token, 1 for any refusal; a
-# refusal leaves the lock and the lease as they were. Exit 3 is _ir_lease_release's.
+# guarded transition. Exit 2 for a malformed token, _IR_LEASE_KEPT for a release
+# that failed with the lock checked to be the owner's, 1 for any other failure.
 _ir_lease_transition() {
     local op="$1" token="${2:-}"
     shift 2 || shift $#
@@ -1603,6 +1608,9 @@ _ir_lease_transition() {
         status=1
     else
         "_ir_lease_$op" "$lease" "$timeout" || status=$?
+        if [[ "$op" == release ]] && (( status != 0 )) && _ir_lease_kept "$lease"; then
+            status=$_IR_LEASE_KEPT
+        fi
     fi
     rm -rf "$lease/transition" 2>/dev/null || true
     return "$status"
@@ -1613,10 +1621,18 @@ _ir_lease_owner_alive() {
     _ir_holder_alive "$(cat "$lease/holder" 2>/dev/null || true)" "$(cat "$lease/winpid" 2>/dev/null || true)"
 }
 
-# Exits 3 when the lock could be neither freed for every copy of these helpers nor
-# given back. The lease then stays released: current copies can take the lock once
-# this process exits, older ones once the owner has too, so the owner must stop
-# using the GPU and exit.
+# _ir_lease_kept <lease> — true when the lease's live owner holds the gpu lock and
+# has not lent it.
+_ir_lease_kept() {
+    [[ ! -d "$1/released" ]] && _ir_lease_owner_alive "$1" &&
+        _ir_lock_owned_by "$IR_LOCK_ROOT/gpu/lock" \
+            "$(cat "$1/holder")" "$(cat "$1/winpid" 2>/dev/null || true)"
+}
+
+# When the lock can be neither freed for every copy of these helpers nor given
+# back, the lease stays released: current copies can take the lock once this
+# process exits, older ones once the owner has too, so the owner must stop using
+# the GPU and exit.
 _ir_lease_release() {
     local lease="$1"
     local holder owner lockdir="$IR_LOCK_ROOT/gpu/lock"
@@ -1665,7 +1681,7 @@ _ir_lease_release() {
     rm -f "$(cat "$lease/held_dir")/gpu__lock" 2>/dev/null || true
     if (( adopted == 2 )) && _ir_lease_owner_alive "$lease"; then
         echo "ir-acquire: the gpu lock could be neither freed nor given back; lease owner $holder no longer holds it" >&2
-        return 3
+        return 1
     fi
     # One that must be left alone, or cannot be renamed, frees when this
     # process exits.

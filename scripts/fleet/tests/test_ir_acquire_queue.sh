@@ -18,6 +18,8 @@ QUIET_WINDOW="$REPO_ROOT/engine/tools/lib/quiet_window.py"
 
 # shellcheck source=lib_assert.sh
 source "$SCRIPT_DIR/lib_assert.sh"
+# shellcheck source=lib_signal.sh
+source "$SCRIPT_DIR/lib_signal.sh"
 
 for subject in "$ACQUIRE" "$QUIET_WINDOW"; do
     if [[ ! -f "$subject" ]]; then
@@ -73,16 +75,6 @@ wait_bounded() {
     wait "$pid" || WAIT_RC=$?
     kill "$dog" 2>/dev/null
     wait "$dog" 2>/dev/null
-}
-
-# with_default_signal <SIG> <cmd...> & — execs <cmd> with <SIG> at its default
-# disposition, so `$!` is <cmd> itself; background calls only. A suite started
-# with a signal ignored (fleet-jobs ignores HUP) passes that to every child,
-# and bash cannot trap a signal ignored on entry.
-with_default_signal() {
-    exec python3 -c 'import os, signal, sys
-signal.signal(getattr(signal, "SIG" + sys.argv[1]), signal.SIG_DFL)
-os.execvp(sys.argv[2], sys.argv[2:])' "$@"
 }
 
 slot_owners() {

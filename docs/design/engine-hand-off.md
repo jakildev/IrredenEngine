@@ -81,9 +81,9 @@ presented frame stays on screen. Input aimed at the parent during the wait is
 queued by the OS and delivered when the loop resumes.
 
 **Lease lost.** If the reacquire fails (its queue timeout, or the owning
-`ir-acquire` died), or the release fails with any status but 1 or 2, the parent
-must not render without the lock: `World` records the loss, `runMainLoopFrame`
-runs no further update or render, and `gameLoop` leaves through `end()`.
+`ir-acquire` died), or the release fails with any status but 78, the parent must
+not render without the lock: `World` records the loss, `runMainLoopFrame` runs no
+further update or render, and `gameLoop` leaves through `end()`.
 
 **Clock.** Without the re-baseline the whole hand-off interval would arrive
 as UPDATE lag (a clamped catch-up burst) and as one RENDER delta. The resume
@@ -110,13 +110,15 @@ own pid while it frees it, or waits for its turn, and restamping it to the owner
 is the last thing a reacquire does to it, so an owner killed part way never
 costs the next holder its lock, also when that holder runs an older copy of the
 tool. A release that cannot free the lock for older copies too restamps it to
-the owner and exits 1, and the lease stays held. When it can do neither within
-three passes, it exits 3: the lease is lost, current copies can take the lock at
-once, and older ones when the owner has exited. A release stopped by a signal
-may leave the same state, so its status (143 for SIGTERM) also means a lost
-lease. A reacquire that times out in that state exits 1 with the same effect.
-Double transitions, an unknown token and a dead owner are refused without
-touching the lock. The owner's exit trap takes the same mutex that serializes
+the owner, and the lease stays held. When it can do neither within three passes,
+the lease is lost: current copies can take the lock at once, and older ones when
+the owner has exited. A failed release exits 78 only after a check that the live
+owner still holds the lock, and only then may the parent render on. Every other
+status leaves that open: a signal can stop the release after the lock has left
+the owner, and a process killed on Windows ends with 1, like an ordinary failure.
+A reacquire that times out without the lock exits 1. Double transitions, an
+unknown token and a dead owner are refused without touching the lock, and exit 1
+as well. The owner's exit trap takes the same mutex that serializes
 the transitions before it drops the lease and releases its locks, so a
 transition already past its checks finishes against a live owner and cannot free
 a lock a contender took after the owner left. Once released, the parent's

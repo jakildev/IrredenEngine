@@ -396,7 +396,7 @@ TEST(MidiHandOffControllerTest, RestoresOnceWhenLeaseReleaseOrReacquireFails) {
         std::vector<std::string> events;
         platform.events_ = &events;
         if (failRelease) {
-            platform.release_ = ChildExit{true, 1, ""};
+            platform.release_ = ChildExit{true, 78, ""};
         } else {
             platform.reacquire_ = ChildExit{true, 1, ""};
         }
@@ -429,7 +429,7 @@ TEST(MidiHandOffControllerTest, RestoresOnceWhenLeaseReleaseOrReacquireFails) {
 
 TEST(HandOffControllerTest, FailedReleaseLaunchesNothing) {
     StubPlatform platform;
-    platform.release_ = ChildExit{true, 1, ""};
+    platform.release_ = ChildExit{true, 78, ""};
     const HandOffOutcome outcome = runHandOff(takeRequest(), withLease(), platform);
 
     EXPECT_EQ(platform.kinds(), (std::vector<std::string>{"drain", "release"}));
@@ -447,9 +447,9 @@ TEST(HandOffControllerTest, FailedReleaseKeepsTheLeaseOnlyWhenTheOwnerStillHolds
     };
     const std::vector<Case> cases{
         {"not started", {false, -1, "no such file"}, false},
-        {"refused", {true, 1, ""}, false},
-        {"usage error", {true, 2, ""}, false},
-        {"neither freed nor given back", {true, 3, ""}, true},
+        {"refused, lock checked", {true, 78, ""}, false},
+        {"refused or killed on Windows", {true, 1, ""}, true},
+        {"usage error", {true, 2, ""}, true},
         {"tool not runnable", {true, 127, ""}, true},
         {"SIGHUP", {true, 129, ""}, true},
         {"SIGINT", {true, 130, ""}, true},
