@@ -15,8 +15,9 @@ cleanup goes by. Only `retire` ends the protection, of an inventory nothing name
 A session interrupted for more than RESUME_SECONDS since its last launch gives up
 both at once: its sidecar goes first, so no session comes back to scratch that
 lost its inventory. Only its sidecar tells when that launch was. A resume is
-written there as the last step before its agent starts, so one that is planned and
-falls through renews nothing, and a lost inventory takes no launch time with it.
+written there by the process that starts its agent, as the last step before, and
+taken back when the agent cannot be started. So one that falls through renews
+nothing, and a lost inventory takes no launch time with it.
 The dispatcher runs `retire` in the process that also publishes the records, so
 that never falls between a resume's look at its sidecar and its record. `retire`
 runs only when there is something to clean up after, so the dispatcher also runs
@@ -27,9 +28,11 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       write an inventory and print its id
   readable --id <id>
       fail when inventory <id> cannot be read
-  resumed --agent <pane's worktree name> --now <epoch>
-      note in the sidecar of that pane that its session is launched again; fail
-      when it cannot be written
+  start --agent <pane's worktree name> --now <epoch> -- <command> [<argument>...]
+      note in the sidecar of that pane that its session is launched again, and
+      become <command>, its agent. Exit 75 when that cannot be written, and 126 or
+      127, as a shell does, when <command> cannot be started; the sidecar then
+      gives the time of the launch before
   expire --agent <pane's worktree name> --now <epoch>
       for a pane with no dispatch: end its interrupted session if that can no
       longer be resumed, and print a line that names it; fail when it cannot be
@@ -72,6 +75,7 @@ directory <id> names, 4 kept.
 """
 
 import argparse
+import contextlib
 import ctypes
 import errno
 import hashlib
@@ -79,6 +83,8 @@ import json
 import os
 import re
 import select
+import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -98,6 +104,10 @@ SIDECAR_SUFFIX = ".session.json"
 # its scratch: it may wait out the longest usage window, a week. A sidecar whose
 # pane never launches again would otherwise protect every later entry for good.
 RESUME_SECONDS = 8 * 86400
+
+# Exit status of a resume that was not started because it could not be dated.
+# keep in sync with fleet-dispatch-wrap
+RESUME_UNRECORDED = 75
 
 
 class Unknown(Exception):
@@ -479,29 +489,67 @@ def aside(root, root_id, path, cutoff, target, stamp, clone=None):
         raise Kept("written since discovery")
 
 
-def resumed(path, now):
-    """Date the resume of the session in sidecar <path>. The caller starts the
-    agent next, and only if this returns."""
-    data = read_json(path, f"session sidecar {path.name}")
+@contextlib.contextmanager
+def resuming(path, now):
+    """Date the resume of the session in sidecar <path>; the body starts its agent
+    and does nothing else. A body that raises has started none, and the session is
+    then as old as it was. If that cannot be written it stays younger, which errs
+    towards keeping its scratch. Raises Unknown, and the body does not run, when
+    the resume cannot be dated."""
+    what = f"session sidecar {path.name}"
+    data = read_json(path, what)
     if data is None:
-        raise Unknown(f"session sidecar {path.name} is missing")
-    atomic_json(path, {**data, "resumed_epoch": now})
+        raise Unknown(f"{what} is missing")
+    try:
+        before = last_launch(path, data)
+        atomic_json(path, {**data, "resumed_epoch": now})
+    except OSError as e:
+        raise Unknown(f"{what} cannot be written ({type(e).__name__}: {e})") from e
+    try:
+        yield
+    except Exception:
+        atomic_json(path, {**data, "resumed_epoch": before})
+        raise
 
 
-def last_launch(sidecar):
-    """When the session of holder <sidecar> was last launched: fleet-dispatch-wrap
-    writes the first time, `resumed` the later ones. A sidecar without one is as
-    old as its file."""
-    times = [when for when in (sidecar.data.get("created_epoch"), sidecar.data.get("resumed_epoch"))
+def start_agent(path, now, command):
+    """Resume the session in sidecar <path> with <command>. Returns an exit status,
+    of the agent only on Windows, where a process cannot become another one."""
+    try:
+        with resuming(path, now):
+            program = shutil.which(command[0])
+            if program is None:
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+            if os.name == "nt":
+                agent = subprocess.Popen([program, *command[1:]])
+            else:
+                # Python ignores these two, and exec would hand that on.
+                signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+                signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+                os.execv(program, command)
+    except Unknown as e:
+        print(f"resume not recorded: {e}", file=sys.stderr)
+        return RESUME_UNRECORDED
+    except OSError as e:
+        print(f"{command[0]} cannot be started: {e}", file=sys.stderr)
+        return 127 if isinstance(e, FileNotFoundError) else 126
+    return agent.wait()
+
+
+def last_launch(path, data):
+    """When the session of sidecar <path>, which holds <data>, was last launched:
+    fleet-dispatch-wrap writes the first time, `resuming` the later ones. A sidecar
+    without one is as old as its file."""
+    times = [when for when in (data.get("created_epoch"), data.get("resumed_epoch"))
              if type(when) is int]
-    return max(times) if times else int(sidecar.path.stat().st_mtime)
+    return max(times) if times else int(path.stat().st_mtime)
 
 
 def give_up(sidecar, now):
     """End the session of holder <sidecar> if it can no longer be resumed; a line
     that says so, or None. Its inventory protects until `retire` finds it unnamed.
     Raises OSError when it cannot be ended."""
-    if now - last_launch(sidecar) <= RESUME_SECONDS:
+    if now - last_launch(sidecar.path, sidecar.data) <= RESUME_SECONDS:
         return None
     sidecar.path.unlink(missing_ok=True)
     return f"{sidecar.who} is too old to resume: its sidecar is gone, the next launch is fresh"
@@ -562,7 +610,7 @@ def write_fields(*fields):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("verb", choices=("take", "readable", "resumed", "expire", "retire",
+    parser.add_argument("verb", choices=("take", "readable", "start", "expire", "retire",
                                          "protected", "held", "aside", "restore"))
     parser.add_argument("--root")
     parser.add_argument("--root-id")
@@ -575,9 +623,10 @@ def main(argv):
     parser.add_argument("--to")
     parser.add_argument("--stamp")
     parser.add_argument("--worktree-of")
-    args = parser.parse_args(argv)
+    cut = argv.index("--") if "--" in argv else len(argv)
+    args, command = parser.parse_args(argv[:cut]), argv[cut + 1:]
     needs = {"take": ("root", "now"), "readable": ("id",),
-             "resumed": ("agent", "now"), "expire": ("agent", "now"),
+             "start": ("agent", "now"), "expire": ("agent", "now"),
              "retire": ("now",), "protected": ("root",),
              "held": ("root", "root_id"),
              "aside": ("root", "root_id", "path", "cutoff", "to", "stamp"),
@@ -585,6 +634,8 @@ def main(argv):
     for name in needs:
         if getattr(args, name) in (None, ""):
             parser.error(f"{args.verb} needs --{name.replace('_', '-')}")
+    if (args.verb == "start") != bool(command):
+        parser.error("start, and no other verb, needs -- <command>")
     if args.id is not None and not ID_RE.fullmatch(args.id):
         parser.error("--id wants 32 hexadecimal digits")
     try:
@@ -592,8 +643,8 @@ def main(argv):
             print(take(args.root, args.now))
         elif args.verb == "readable":
             readable(args.id)
-        elif args.verb == "resumed":
-            resumed(sessions_dir() / f"{args.agent}{SIDECAR_SUFFIX}", args.now)
+        elif args.verb == "start":
+            return start_agent(sessions_dir() / f"{args.agent}{SIDECAR_SUFFIX}", args.now, command)
         elif args.verb == "expire":
             ended = expire(args.agent, args.now)
             if ended:

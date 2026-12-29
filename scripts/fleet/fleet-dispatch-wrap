@@ -753,27 +753,28 @@ resume_unrecorded() {
     exit 1
 }
 
-# A resume is dated as the last step before its agent starts, so one that ends in
-# a wait or a check on the way there renews nothing. fleet_codex.py has checks of
-# its own and dates the resume after them.
+# A resume is dated by the process that starts its agent, right before, and that
+# process takes the date back when the agent cannot be started. So a resume that
+# ends anywhere on the way there renews nothing.
 if [[ "$FLEET_RUNTIME" == codex ]]; then
     export FLEET_CODEX_SIDECAR="$SIDECAR"
     python3 "$(_runtime_dir)/fleet_codex.py" --role "$ROLE" --model "$MODEL" \
         --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID"
     rc=$?
-    # keep in sync with RESUME_UNRECORDED in fleet_codex.py
-    (( rc != 75 )) || resume_unrecorded
 else
     if [[ -n "${FLEET_QUIET_LEASE_ID:-}" ]]; then
         ir-acquire --quiet-launch "$IR_QUIET_OWNER" "$FLEET_QUIET_LEASE_ID" || true
     fi
+    _agent=(claude "${CLAUDE_ARGS[@]}" "$PROMPT")
     if (( RESUMED )); then
-        python3 "$(_runtime_dir)/fleet_dispatch_scratch.py" resumed --agent "$worktree_name" \
-            --now "$(date +%s)" >&2 || resume_unrecorded
+        _agent=(python3 "$(_runtime_dir)/fleet_dispatch_scratch.py" start --agent "$worktree_name" \
+            --now "$(date +%s)" -- "${_agent[@]}")
     fi
-    claude "${CLAUDE_ARGS[@]}" "$PROMPT" | fleet-claude-stream
+    "${_agent[@]}" | fleet-claude-stream
     rc="${PIPESTATUS[0]}"
 fi
+# keep in sync with RESUME_UNRECORDED in fleet_dispatch_scratch.py
+(( ! RESUMED || rc != 75 )) || resume_unrecorded
 quiet_lease_cleanup
 TRIGGERS_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}/triggers"
 AUTH_SEEN=0

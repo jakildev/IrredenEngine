@@ -1,6 +1,7 @@
 """Codex transport tests use synthetic events and never launch a paid model."""
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -26,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_policy as policy
+import fleet_dispatch_scratch as scratch
 
 
 class Transport(unittest.TestCase):
@@ -238,20 +240,23 @@ class Transport(unittest.TestCase):
             self.assertIn("index.lock denied", data["reason"])
             self.assertEqual(data["worktree"], str(worktree))
 
-    def _resume(self, sidecar_text, probe=None):
+    def _resume(self, sidecar_text, probe=None, spawn=None, look=Path.read_text, modified=None):
         """What codex.run answers for a resume, the sidecar's text when Codex
-        started (None when it did not) and its text afterwards."""
+        started (None when it did not) and what <look> finds in it afterwards."""
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             worktree = root / ".claude/worktrees/pool-1"
             sidecar = root / "pool-1.session.json"
             sidecar.write_text(sidecar_text)
+            os.utime(sidecar, modified and (modified, modified))
             args = SimpleNamespace(prepare=False, check=False, doctor=False, role="worker",
                                    model="gpt-6-astra", effort="xhigh", mode="live",
                                    resume="existing-session", interactive=False, print_launch=False)
             seen = []
 
             def launch(*_args, **_kwargs):
+                if spawn:
+                    raise spawn
                 seen.append(sidecar.read_text())
                 return Mock(stdout=iter(['{"type":"turn.completed"}\n']),
                             wait=Mock(return_value=0), poll=Mock(return_value=0))
@@ -268,8 +273,11 @@ class Transport(unittest.TestCase):
                                                   "FLEET_CODEX_SIDECAR": str(sidecar),
                                                   "FLEET_DISPATCH_TARGET": "task:engine:901"},
                                clear=True):
-                rc = codex.run(args)
-            return rc, seen[0] if seen else None, sidecar.read_text()
+                try:
+                    rc = codex.run(args)
+                except OSError as exc:
+                    rc = exc
+            return rc, seen[0] if seen else None, look(sidecar)
 
     def test_a_resume_is_dated_only_when_codex_starts(self):
         session = json.dumps({"session_id": "existing-session", "created_epoch": 1})
@@ -279,10 +287,31 @@ class Transport(unittest.TestCase):
         self.assertLess(abs(time.time() - json.loads(started)["resumed_epoch"]), 600)
         self.assertEqual(self._resume(session, ValueError("index.lock denied")), (2, None, session))
 
+    def test_a_resume_that_cannot_be_started_renews_nothing(self):
+        day = 86400
+        now = int(time.time())
+        refused = OSError(errno.EAGAIN, "refused")
+
+        # A sidecar without a time is as old as its file, which the attempt rewrites.
+        for times, launched in (({"created_epoch": now - 7 * day}, now - 7 * day),
+                                ({"created_epoch": now - 9 * day, "resumed_epoch": now - 2 * day},
+                                 now - 2 * day),
+                                ({}, now - 7 * day)):
+            session = json.dumps({"session_id": "existing-session", **times})
+
+            def ends(sidecar, launched=launched):
+                with patch.object(scratch, "sessions_dir", return_value=sidecar.parent):
+                    return [bool(scratch.expire("pool-1", launched + since))
+                            for since in (8 * day, 8 * day + 1)]
+
+            with self.subTest(times=times):
+                self.assertEqual(self._resume(session, spawn=refused, look=ends, modified=launched),
+                                 (refused, None, [False, True]))
+
     def test_a_resume_that_cannot_be_dated_does_not_start(self):
         self.assertEqual(self._resume("{"), (codex.RESUME_UNRECORDED, None, "{"))
         wrapper = Path(codex.__file__).with_name("fleet-dispatch-wrap").read_text()
-        self.assertIn(f"(( rc != {codex.RESUME_UNRECORDED} )) || resume_unrecorded", wrapper)
+        self.assertIn(f"|| rc != {codex.RESUME_UNRECORDED} )) || resume_unrecorded", wrapper)
 
     def _run_without_display(self, role, **env):
         with tempfile.TemporaryDirectory() as temp:

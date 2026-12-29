@@ -106,7 +106,7 @@ CASES
 
 echo "T17: only a resume that starts renews the limit"
 # <what becomes of a resume on day 7>
-for fate in lock-held not-sent quiet-wait --quiet-launch; do
+for fate in lock-held not-sent quiet-wait --quiet-launch no-agent; do
     label="T17 a resume on day 7: $fate"
     forget_dispatches
     at=$(date +%s)
@@ -127,6 +127,14 @@ for fate in lock-held not-sent quiet-wait --quiet-launch; do
     case "$fate" in
         lock-held|not-sent)
             [[ ! -e "$root/sent" && ! -e "$record" ]] && ok "$label: nothing is launched" || bad "$label: it was launched" ;;
+        no-agent)
+            mv "$root/pane-bin/claude" "$root/claude"
+            printf '#!%s/no-interpreter\n' "$root" > "$root/pane-bin/claude"
+            chmod +x "$root/pane-bin/claude"
+            run_pane
+            mv "$root/claude" "$root/pane-bin/claude"
+            assert_contains "$(cat "$root/wrapper-log")" "claude cannot be started" "$label: the wrapper says so"
+            [[ ! -e "$root/agent" ]] && ok "$label: no agent runs" || bad "$label: an agent ran" ;;
         *)
             run_pane "$fate"
             [[ -e "$root/killed" && ! -e "$root/agent" ]] \

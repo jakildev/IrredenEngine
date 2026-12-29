@@ -216,10 +216,26 @@ mode=$(python3 -c 'import os,sys;print(oct(os.stat(sys.argv[1]).st_mode & 0o777)
 read -r created resumed <<< "$(sidecar_times "$CLAUDE_ARGV_LOG.sidecar")"
 assert_eq "$created" 1 "resume: the sidecar keeps the time of the first launch"
 [[ "$resumed" =~ ^[0-9]+$ ]] && (( $(date +%s) - resumed < 600 )) && ok "resume: and records its own" || bad "resume: recorded '$resumed'"
+# start_status <command>... — the exit status of a resume whose agent is <command>.
+start_status() {
+    python3 "$(dirname "$WRAP")/fleet_dispatch_scratch.py" start --agent worker-1 --now 9 -- "$@" 2>/dev/null
+    echo $?
+}
+assert_eq "$(start_status bash -c 'exit 7')" 7 "resume: the status is that of its agent"
+assert_eq "$(start_status no-such-agent)" 127 "resume: that of a shell when there is no agent"
+# An agent that is there and that the system refuses to start.
+cp "$RESUME_BIN/claude" "$TMPROOT/noting-claude"
+printf '#!%s/no-interpreter\n' "$TMPROOT" > "$RESUME_BIN/claude"
+echo '{"session_id":"SID-123","role":"worker","model":"sonnet","effort":"high","created_epoch":1,"resumed_epoch":5}' > "$SIDECAR"
+( PATH="$RESUME_BIN:$PATH" run_wrap sonnet high worker )
+assert_eq "$(sidecar_times "$SIDECAR")" "1 5" "resume: a session whose agent cannot be started is as old as before"
+assert_eq "$(sed -n 's/.*"resume_failures": *\([0-9]*\).*/\1/p' "$SIDECAR")" 1 "resume: and that counts as a failed resume"
+cp "$TMPROOT/noting-claude" "$RESUME_BIN/claude"
+echo '{"session_id":"SID-123","role":"worker","model":"claude-opus-4-8[1m]","effort":"xhigh","created_epoch":1}' > "$SIDECAR"
 # The writer of the sidecar cannot replace it.
 cat > "$RESUME_BIN/python3" <<EOF
 #!/usr/bin/env bash
-[[ "\$*" != *"fleet_dispatch_scratch.py resumed"* ]] || { echo "OSError: refused"; exit 1; }
+[[ "\$*" != *"fleet_dispatch_scratch.py start"* ]] || exit 75
 exec "$(command -v python3)" "\$@"
 EOF
 chmod +x "$RESUME_BIN/python3"
