@@ -502,8 +502,9 @@ except OSError as e:
 #
 # Sets FLEET_PID_LOCK_BROKEN to the dead holder's pid ("none" when pid-less)
 # when this call broke a stale lock, else empty. Test seams, each holding the
-# caller at a point by creating <hold>/paused (its content the waiting pid) and
-# waiting until it is removed (30 s at most): FLEET_PID_LOCK_PUBLISH_HOLD=<hold>
+# caller at a point by creating <hold>/paused (its content the waiting pid,
+# there from the moment the path exists) and waiting until it is removed (30 s
+# at most): FLEET_PID_LOCK_PUBLISH_HOLD=<hold>
 # pauses each lock publish stamped but not yet renamed (tickets excepted);
 # FLEET_PID_LOCK_BREAK_HOLD=<hold> pauses a breaker holding its ticket, the
 # identity verified, just before it renames <dir> aside.
@@ -581,8 +582,10 @@ def hold_at(hold):
     if not hold:
         return
     paused = os.path.join(hold, "paused")
-    with open(paused, "w") as f:
+    staged = "%s.%d" % (paused, os.getpid())
+    with open(staged, "w") as f:
         f.write("%d\n" % os.getpid())
+    os.replace(staged, paused)
     deadline = time.time() + 30
     while os.path.exists(paused) and time.time() < deadline:
         time.sleep(0.01)
