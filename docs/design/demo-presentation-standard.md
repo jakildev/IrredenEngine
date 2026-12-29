@@ -177,7 +177,8 @@ would copy from.
 
 **R12. A fixture says what it proves.** Its description names what it
 verifies and which harness runs it. It shows no overlay by default and keeps
-Escape as close. The launcher lists it under a fixtures filter.
+Escape as close. The launcher lists fixtures in the `perf` group by default.
+Other fixtures appear when Fixtures is on or a typed filter matches them.
 
 ## Engine facilities
 
@@ -255,7 +256,9 @@ strike either:
    copies to keep in step).
 6. **Tiers are a new `tier` key with a per-target override**, and the
    launcher gets a fixtures filter that is off by default and shows the
-   hidden count. *Rejected:* reusing `kind: "test"` (it is per creation, so
+   hidden count. Fixtures in the `perf` group stay visible with their tier
+   badges and are excluded from the hidden count. *Rejected:* reusing
+   `kind: "test"` (it is per creation, so
    `lighting` and `z_yaw_rotation` could not split their targets); declaring
    tiers but hiding nothing (the default list stays 49 targets long).
 
