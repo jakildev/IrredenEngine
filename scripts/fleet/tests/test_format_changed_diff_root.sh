@@ -306,9 +306,10 @@ TOPIC_PUSHED=$(tip)
 
 # pr_json <number> <base-ref> <base-sha> [<head-repo>] — headed by $HEAD_NAME.
 HEAD_NAME=topic
+json_text() { printf '%s' "${1//\"/\\\"}"; }
 pr_json() {
     printf '{"number":%s,"body":"a; b","head":{"ref":"%s","repo":{"full_name":"%s"}},"base":{"ref":"%s","sha":"%s"}}' \
-        "$1" "$HEAD_NAME" "${4:-fixture/topic}" "$2" "$3"
+        "$1" "$(json_text "$HEAD_NAME")" "${4:-fixture/topic}" "$(json_text "$2")" "$3"
 }
 # answer [<pr-json>...] — what GitHub returns for head=fixture:$HEAD_NAME.
 answer() {
@@ -320,7 +321,7 @@ answer() {
 # base_at <name> <sha> [<answered-name>] — where GitHub has the base branch now.
 base_at() {
     printf '%s' "$1" > "$GH_STUB/base-name"
-    printf '{"ref":"refs/heads/%s","object":{"sha":"%s","type":"commit"}}\n' "${3:-$1}" "$2" \
+    printf '{"ref":"refs/heads/%s","object":{"sha":"%s","type":"commit"}}\n' "$(json_text "${3:-$1}")" "$2" \
         > "$GH_STUB/base"
 }
 lookups() { cat "$GH_STUB/log" 2>/dev/null; }
@@ -441,8 +442,10 @@ base_at parent "$PARENT_NOW"
 echo ""
 echo "T6c: any valid branch name reaches GitHub and git whole"
 # Each name is used as the head and as the base. CMake splits a list at `;`
-# unless a `]` precedes it, and gh fills in the braced words.
-for name in 'feature/a;b' 'stack/{owner}' '{repo}/{branch}' 'a];b' 'a#1%2&x=+y' 'é/$(b)'; do
+# unless a `]` precedes it, and gh fills in the braced words. A name with quotes
+# gets a decoy: the same name without them, on a commit that hides the topic hunk.
+for name in 'feature/a;b' 'stack/{owner}' '{repo}/{branch}' 'a];b' 'a#1%2&x=+y' 'é/$(b)' \
+    'a"b' '"a"' "'a'"; do
     HEAD_NAME="$name"
     git -C "$TOPIC" checkout -q -b "$name" topic
     answer "$(pr_json 7 "base/$name" "$PARENT_NOW")"
@@ -456,6 +459,8 @@ for name in 'feature/a;b' 'stack/{owner}' '{repo}/{branch}' 'a];b' 'a#1%2&x=+y' 
 
     rm -f "$GH_STUB/log"
     git -C "$TOPIC" branch -q "base/$name" "$PARENT_NOW"
+    decoy="base/${name//[\"\']/}"
+    [[ "$decoy" == "base/$name" ]] || git -C "$TOPIC" branch -q "$decoy" topic
     OUT=$(FORMAT_DIFF_BASE="base/$name" run_target "$BUILD_TOPIC")
     assert_only_topic_formatted "$name as the override"
     assert_contains "$(flat "$OUT")" "vs base/$name (override, from" \
@@ -463,6 +468,7 @@ for name in 'feature/a;b' 'stack/{owner}' '{repo}/{branch}' 'a];b' 'a#1%2&x=+y' 
     restore "$TOPIC"
     git -C "$TOPIC" checkout -q topic
     git -C "$TOPIC" branch -q -D "$name" "base/$name"
+    [[ "$decoy" == "base/$name" ]] || git -C "$TOPIC" branch -q -D "$decoy"
 done
 HEAD_NAME=topic
 answer "$(pr_json 7 parent "$PARENT_NOW")"

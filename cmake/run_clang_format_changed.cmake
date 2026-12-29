@@ -188,7 +188,6 @@ function(_resolve_diff_base)
     if(_override STREQUAL "")
         set(_override "$ENV{FORMAT_DIFF_BASE}")
     endif()
-    string(REPLACE "\"" "" _override "${_override}")
 
     set(_number "")
     set(_branch "")
