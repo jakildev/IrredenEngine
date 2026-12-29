@@ -1129,7 +1129,7 @@ def attempt(action):
     """The action's result; None when the fault ended it."""
     try:
         return action()
-    except (OSError, Ended):
+    except (OSError, quiet.IncompletePoll, Ended):
         return None
 
 
