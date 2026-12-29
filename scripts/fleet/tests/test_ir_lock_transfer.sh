@@ -578,6 +578,69 @@ if have_pre_owner "lease verbs vs an older copy"; then
     done
 fi
 
+# lease_pid_refused <release|adopt>: every rename onto the lock's `pid`
+# is refused while the lease owner lives. Prints the verb's status, the command
+# name on the lock and the lease state, then whether an older and a current copy
+# can take the lock, before and after the owner dies.
+lease_pid_refused() {
+    export CASE="$ROOT/refused-$1"
+    export IR_LOCK_ROOT="$CASE/locks"
+    mkdir -p "$IR_LOCK_ROOT/gpu"
+    "$BASH" -c '
+        source "$1"
+        _IR_COMMAND=lender
+        _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"
+        _ir_record_held "$IR_LOCK_ROOT/gpu/lock"
+        ir_gpu_lease_create > "$CASE/token.new"
+        mv "$CASE/token.new" "$CASE/token"
+        exec sleep 60' _ "$HELPERS" &
+    local owner=$! i token
+    echo "$owner" >> "$ROOT/live.pids"
+    for (( i = 0; i < 200; i++ )); do [[ -s "$CASE/token" ]] && break; sleep 0.05; done
+    token="$(cat "$CASE/token")"
+    "$BASH" -c '
+        source "$1"; set +e
+        case_verb="$2"
+        if [[ "$case_verb" == adopt ]]; then
+            mkdir "$IR_LOCK_ROOT/leases/$3/released"
+            case_verb=reacquire
+        fi
+        mv() { [[ "${!#}" != "$IR_LOCK_ROOT/gpu/lock/pid" ]] && command mv "$@"; }
+        sleep() { command sleep 0.01; }
+        _ir_lease_transition "$case_verb" "$3" --timeout 5' _ "$HELPERS" "$1" "$token"
+    printf 'rc=%s ' "$?"
+    printf 'by %s ' "$(sed -n 4p "$IR_LOCK_ROOT/gpu/lock/owner" 2>/dev/null)"
+    [[ -d "$IR_LOCK_ROOT/leases/$token/released" ]] && printf 'released:' || printf 'held:'
+    lease_probe
+    kill -KILL "$owner"
+    wait "$owner" 2>/dev/null
+    printf ', owner gone:'
+    lease_probe
+}
+# lease_probe — one attempt by each copy, each on its own copy of the lock root.
+lease_probe() {
+    local copy root
+    for copy in "$PRE_OWNER" "$HELPERS"; do
+        root="$(mktemp -d "$CASE/probe.XXXXXX")"
+        cp -R "$IR_LOCK_ROOT/gpu" "$root/gpu"
+        IR_LOCK_ROOT="$root" "$BASH" -c 'source "$1"; set +e; _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"' _ "$copy" \
+            && printf ' free' || printf ' busy'
+    done
+}
+if have_pre_owner "lease verbs with a refused pid rename"; then
+    echo "== lease verbs with a refused pid rename"
+    for verb in release adopt; do
+        ( lease_pid_refused "$verb" ) > "$ROOT/refused-$verb.out" 2>/dev/null &
+    done
+    wait
+    assert_eq "$(cat "$ROOT/refused-release.out")" \
+        "rc=1 by lender held: busy busy, owner gone: free free" \
+        "refused pid rename: a release fails and the live owner keeps the lock and its lease"
+    assert_eq "$(cat "$ROOT/refused-adopt.out")" \
+        "rc=0 by lender held: busy busy, owner gone: free free" \
+        "refused pid rename: a reacquire of a lock still stamped for the owner is granted"
+fi
+
 if (( BASH_VERSINFO[0] > 3 )) && [[ -z "${IR_LOCK_TRANSFER_INNER:-}" ]]; then
     sys_major=""
     [[ -x /bin/bash ]] && sys_major=$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null || true)

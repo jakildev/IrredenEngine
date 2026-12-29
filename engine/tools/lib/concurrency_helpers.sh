@@ -733,8 +733,10 @@ _ir_lock_take() {
 # up. A contender that finds it dead meanwhile needs the same takeover marker,
 # so one of the two gets the lock and the other is refused. 0: this process
 # holds the lock and may release it. 1: refused. 2: `owner` names this process,
-# but an older copy may be replacing the dir, so it must be left alone; it reads
-# as a dead holder's once this process exits. A call after 2 tries again.
+# but `pid` may still name the lender, whose death lets an older copy replace the
+# dir. The lock must not be released then, only handed back; left alone, it frees
+# for current copies once this process exits, and for older ones once the lender
+# has too. A call after 2 tries again.
 _ir_lock_adopt() {
     local lockdir="$1" _ir_lent="$2 $3" _ir_rec="" rc=0
     if ! _ir_lock_owned_by "$lockdir" "$$" "$(ir_self_owner_token)"; then
@@ -746,28 +748,39 @@ _ir_lock_adopt() {
     _ir_lock_mirror_lent "$@" || return 2
 }
 
-# _ir_lock_hand_over <lockdir> <pid> <owner-token> — restamps a lock this
-# process holds for another one. On success the lock is no longer the caller's
-# to touch: that process may be dead already and a contender the holder. The
-# swap is linked before the mirrors name the new pid, so it is never put on a
-# lock that an older copy recreated. After a failure the mirrors may name that
+# _ir_lock_hand_over <lockdir> <pid> <owner-token> — restamps a lock whose
+# `owner` names this process for another live one, also after _ir_lock_adopt
+# returned 2. On success the lock is no longer the caller's to touch: that
+# process may be dead already and a contender the holder. Every file is prepared
+# inside the dir before the check that no older copy can have replaced it, so no
+# rename lands in a dir that did. After a failure the mirrors may name that
 # process, so only an _ir_lock_adopt from it makes the lock safe to release.
 _ir_lock_hand_over() {
-    local lockdir="$1" _ir_rec="" swap rc=1
-    if _ir_lock_rec_ensure "$@"; then
-        swap="$lockdir/.swap.${_ir_rec##*/.rec.}"
-        if ln "$_ir_rec" "$swap" 2>/dev/null; then
-            _ir_lock_mirror "$lockdir" "$_ir_rec"
-            _ir_read_line "$lockdir/pid"
-            if [[ "$_IR_LINE" == "$2" ]] && _ir_retry_mv "$swap" "$lockdir/owner"; then
-                rc=0
-            else
-                rm -f "$swap"
-            fi
-        fi
-        rm -f "$_ir_rec"
+    local lockdir="$1" _ir_rec="" id swap rc=1
+    _ir_lock_rec_ensure "$@" || return 1
+    id="${_ir_rec##*/.rec.}"
+    swap="$lockdir/.swap.$id"
+    if ln "$_ir_rec" "$swap" 2>/dev/null &&
+            { [[ -z "$3" ]] || echo "$3" > "$lockdir/.winpid.$id"; } 2>/dev/null &&
+            { echo "${id%%.*}" > "$lockdir/.acquired_at.$id" &&
+                echo "$2" > "$lockdir/.pid.$id"; } 2>/dev/null &&
+            _ir_lock_dir_kept "$@" &&
+            { [[ -z "$3" ]] || _ir_retry_mv "$lockdir/.winpid.$id" "$lockdir/winpid"; } &&
+            { [[ "$_IR_LINE" == "$2" ]] || _ir_retry_mv "$lockdir/.pid.$id" "$lockdir/pid"; }; then
+        mv -f "$lockdir/.acquired_at.$id" "$lockdir/acquired_at" 2>/dev/null || true
+        _ir_retry_mv "$swap" "$lockdir/owner" && rc=0
     fi
+    rm -f "$_ir_rec" "$swap" "$lockdir/.winpid.$id" "$lockdir/.acquired_at.$id" "$lockdir/.pid.$id"
     return "$rc"
+}
+
+# _ir_lock_dir_kept <lockdir> <lender-pid> <lender-token> — true when no older
+# copy can have replaced the dir so far: `pid` names this process, or a lender
+# that still lives. Leaves that pid in _IR_LINE.
+_ir_lock_dir_kept() {
+    _ir_read_line "$1/pid"
+    [[ "$_IR_LINE" == "$$" ]] && return 0
+    [[ "$_IR_LINE" == "$2" ]] && _ir_holder_alive "$2" "$3"
 }
 
 # _ir_lock_contend <lockdir> [<pid> [<owner-token>]] — one attempt on a lock
@@ -1617,6 +1630,13 @@ _ir_lease_release() {
     mkdir "$lease/released"
     local adopted=0
     _ir_lock_adopt "$lockdir" "$holder" "$owner" || adopted=$?
+    # A live lender that `pid` still names would hold the lock for older copies
+    # after a release, so it gets the lock back and may try again.
+    if (( adopted == 2 )); then
+        _ir_read_line "$lease/command"
+        _IR_COMMAND="$_IR_LINE"
+        ! _ir_lock_hand_over "$lockdir" "$holder" "$owner" || adopted=1
+    fi
     if (( adopted == 1 )); then
         rmdir "$lease/released"
         echo "ir-acquire: could not take the gpu lock from lease owner $holder" >&2
@@ -1659,17 +1679,24 @@ _ir_lease_reacquire() {
 # Waits until it is this request's turn and hands the lease owner the lock.
 # Reads the locals of _ir_lease_reacquire.
 _ir_lease_await_turn() {
-    local started now
+    local started now taken
     started="$(date +%s)"
     _ir_queue_join gpu "$started" || return 1
     while true; do
         _ir_lease_owner_stays || return 1
         now="$(date +%s)"
         _ir_queue_refresh "$now" || return 1
-        if _ir_return_owed && { _ir_lock_adopt "$lockdir" "$holder" "$owner" ||
-                { _ir_queue_turn gpu "$now" && _ir_try_lock "$lockdir"; }; }; then
+        taken=1
+        if _ir_return_owed; then
+            taken=0
+            _ir_lock_adopt "$lockdir" "$holder" "$owner" || taken=$?
+            if (( taken == 1 )) && _ir_queue_turn gpu "$now" && _ir_try_lock "$lockdir"; then
+                taken=0
+            fi
+        fi
+        if (( taken != 1 )); then
             if ! _ir_queue_turn gpu "$now"; then
-                _ir_release_one "$lockdir"
+                (( taken == 2 )) || _ir_release_one "$lockdir"
             elif _ir_lease_grant; then
                 return 0
             elif _ir_lock_adopt "$lockdir" "$holder" "$owner"; then

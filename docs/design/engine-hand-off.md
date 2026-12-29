@@ -109,14 +109,15 @@ re-verifies that owner is alive. The control process holds the lock under its
 own pid while it frees it, or waits for its turn, and restamping it to the owner
 is the last thing a reacquire does to it, so an owner killed part way never
 costs the next holder its lock, also when that holder runs an older copy of the
-tool. Double transitions, an unknown token and a dead
-owner are refused without touching the lock. The owner's exit trap takes the
-same mutex that serializes the transitions before it drops the lease and
-releases its locks, so a transition already past its checks finishes against a
-live owner and cannot free a lock a contender took after the owner left. Once
-released, the parent's `IR_ACQUIRE_HOLDER_PID` no longer owns `gpu/lock`, so the
-nested `ir-run` queues on its own lock instead of riding the inherited hold.
-`ir-run` passes a token only to a run its lock covers.
+tool. A release that cannot free the lock for older copies too restamps it to
+the owner and fails, and the lease stays held. Double transitions, an unknown
+token and a dead owner are refused without touching the lock. The owner's exit
+trap takes the same mutex that serializes the transitions before it drops the
+lease and releases its locks, so a transition already past its checks finishes
+against a live owner and cannot free a lock a contender took after the owner
+left. Once released, the parent's `IR_ACQUIRE_HOLDER_PID` no longer owns
+`gpu/lock`, so the nested `ir-run` queues on its own lock instead of riding the
+inherited hold. `ir-run` passes a token only to a run its lock covers.
 
 A run with no gpu lease (macOS interactive runs, `IR_RUN_GL_EXCLUSIVE=0`) still
 drains and launches through the wrapper. Outside `ir-run` the call logs one
