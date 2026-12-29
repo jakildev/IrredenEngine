@@ -30,13 +30,7 @@ WAIT_SECONDS = 20
 class LeaseRace(QuietFaults):
     def setUp(self):
         super().setUp()
-        self.signals = []
-        self.enterContext(patch.object(
-            self.q.os, "kill", lambda pid, number: self.signals.append((pid, number))))
-        self.enterContext(patch.object(self.q, "process_parents", lambda: {
-            pid: 42 for pid in (400, 500, 501, 502)}))
-        self.enterContext(patch.object(self.q, "process_state", lambda pid: (
-            42, "T" if (pid, signal.SIGSTOP) in self.signals else "S")))
+        self.simulate_runtimes()
         self.real_flock = fcntl.flock
         self.enterContext(patch.object(fcntl, "flock", self.flock))
         self.creator, self.error, self.done = None, None, False

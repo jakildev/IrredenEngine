@@ -215,13 +215,10 @@ request_hold() {
 }
 
 runtime_stopped() {
-    python3 - "$REPO_ROOT/engine/tools/lib" "$RUNTIME_PID" <<'PYTHON'
-import sys
-sys.path.insert(0, sys.argv[1])
-import quiet_window
-sys.exit(quiet_window.process_state(int(sys.argv[2]))[1] != "T")
-PYTHON
-
+    PYTHONPATH="$REPO_ROOT/engine/tools/lib" python3 -c '
+import quiet_window, sys
+sys.exit(quiet_window.process_state(int(sys.argv[1]))[1] != "T")
+' "$RUNTIME_PID"
 }
 
 # call_returns — the waited-on call returns inside the hold; records whether
@@ -1488,6 +1485,7 @@ case_leases_unlisted() {
 }
 
 case_lock() {
+    export IR_QUEUE_TIMEOUT=12
     open_case "$1"
     wait_until 20 test -f "$CASE/locked"
     start_hold
@@ -1520,7 +1518,8 @@ case_child() {
 }
 
 CASE_PIDS=()
-for spec in "lock gpu" "lock perf" "child wake" "child cap" "child death" "turn held" "turn switched-off off" "turn unregistered on unregistered" \
+for spec in "lock gpu" "lock perf" "child wake" "child cap" "child death" \
+        "turn held" "turn switched-off off" "turn unregistered on unregistered" \
         stale_row requester owner_killed orphaned_stop orphan_readers undelivered every_step lease_dropped \
         switch_flip \
         runtime_lost live_past_cap lost_past_cap lost_by_another \

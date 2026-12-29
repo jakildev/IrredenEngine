@@ -1535,15 +1535,16 @@ def stop_tree(path: Path, meta: dict, row: dict, record: dict) -> None:
     stop_process(row, path / RUNTIME_HELD_FILE, None, deadline)
     frontier = {root}
     owned = {root: row}
+
+    def children_of_stopped():
+        parents = process_parents()
+        if not frontier.issubset(parents):
+            raise IncompletePoll(f"{path.name} incomplete process table")
+        return {pid: parent for pid, parent in parents.items() if parent in frontier}
+
     while frontier:
         if now() >= deadline:
             raise IncompletePoll(f"{path.name} stop deadline")
-        def children_of_stopped():
-            parents = process_parents()
-            if not frontier.issubset(parents):
-                raise IncompletePoll(f"{path.name} incomplete process table")
-            return {pid: parent for pid, parent in parents.items() if parent in frontier}
-
         children = child_lists(agreed(children_of_stopped, path))
         excluded = excluded_roots(path, meta, os.getpid(), 0, {}, strict=True)
         following = set()
@@ -2893,7 +2894,7 @@ def own_record(path: Path) -> tuple[dict | None, str]:
 
 
 def untold_lease(record: dict, lines: list[str]) -> list[str]:
-    """Report a lease created during the hold that no event in `lines` names.
+    """The report line of a lease created inside the hold of `record` that no event in `lines` names.
 
     The caller has the hold lock, which a creation takes too. A record without
     the field was held by another checkout's barrier: there is nothing to compare.
