@@ -56,6 +56,7 @@ class IAudioInputBackend {
 struct AudioInputDeadlines {
     std::chrono::milliseconds arm_ = kAudioInputBackendDeadline;
     std::chrono::milliseconds teardown_ = kAudioInputBackendDeadline;
+    std::chrono::milliseconds startup_ = kAudioInputStartupDeadline;
 };
 
 class AudioInputGate;
@@ -65,12 +66,13 @@ class AudioMonitorChannel;
 
 } // namespace detail
 
-// Main-thread only, except getInputLevels(). Every backend call runs on one
-// control thread that owns the backend, and the caller waits on it for at most
+// Main-thread only, except getInputLevels(). Discovery and stream lifecycle
+// run on the owning control thread, and the caller waits on it for at most
 // a deadline: a call the OS never returns from costs that thread, not the
 // caller. Past the deadline the operation reports failure, capture reads as
 // closed, and no new backend call is accepted until the pending one returns
-// and its stream has been closed.
+// and its stream has been closed. Construction bounds backend creation and
+// enumeration together. A late list is discarded for the lifetime of Audio.
 //
 // One input stream at most. Two holders keep it open: an input arm
 // (armInput) and the capture consumer (startCapture). Each releases only its
@@ -97,10 +99,7 @@ class Audio : public IAudioCaptureSource {
     // Opens a stream outside both holds: closes whatever is open first, and
     // closeStreamIn() releases both holds.
     bool openStreamIn(
-        const std::string &deviceName,
-        int sampleRate,
-        int channels,
-        AudioInputCallback callback
+        const std::string &deviceName, int sampleRate, int channels, AudioInputCallback callback
     );
     bool startStreamIn();
     void stopStreamIn();

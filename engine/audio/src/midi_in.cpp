@@ -48,15 +48,31 @@ MidiInBackendFactory rtMidiInBackendFactory() {
 } // namespace detail
 
 MidiIn::MidiIn()
-    : MidiIn(detail::rtMidiInBackendFactory()) {}
+    : MidiIn(detail::rtMidiInBackendFactory(), detail::rtMidiControl()) {}
 
 MidiIn::MidiIn(detail::MidiInBackendFactory backendFactory)
-    : m_backendFactory(std::move(backendFactory)) {
-    detail::refreshMidiPortNames(m_backendFactory, m_portNames, kDirection);
+    : MidiIn(std::move(backendFactory), std::make_shared<detail::MidiControl>()) {}
+
+MidiIn::MidiIn(
+    detail::MidiInBackendFactory backendFactory,
+    std::shared_ptr<detail::MidiControl> control,
+    std::optional<detail::MidiDeadline> deadline
+)
+    : m_control(std::move(control))
+    , m_backendFactory(std::move(backendFactory)) {
+    detail::refreshMidiPortNames(
+        *m_control,
+        deadline.value_or(detail::AudioControl::Clock::now() + m_control->startup_),
+        m_backendFactory,
+        m_portNames,
+        kDirection
+    );
     IRE_LOG_INFO("Created MidiIn");
 }
 
-MidiIn::~MidiIn() = default;
+MidiIn::~MidiIn() {
+    releasePorts();
+}
 
 void MidiIn::tick() {
     clearPreviousMessages();
@@ -69,6 +85,8 @@ void MidiIn::clearPreviousMessages() {
 
 int MidiIn::openPort(const std::string &portNameSubstring) {
     return detail::openMidiPort(
+        *m_control,
+        detail::AudioControl::Clock::now() + m_control->startup_,
         m_backendFactory,
         m_portNames,
         m_ports,
@@ -87,21 +105,28 @@ std::vector<int> MidiIn::getOpenPortIndices() const {
 }
 
 void MidiIn::releasePorts() {
-    for (auto &port : m_ports) {
-        if (port->backend_) {
-            IRE_LOG_INFO("Closed MIDI In port {}: {}", port->logicalHandle_, port->name_);
-            port->backend_.reset();
-            port->backendIndex_ = -1;
-        }
-        port->ring_.drain([](const C_MidiMessage &) {});
-        port->ring_.takeDroppedCount();
-        port->overflowing_ = false;
-    }
+    releaseBy(detail::AudioControl::Clock::now() + m_control->teardown_);
+}
+
+void MidiIn::releaseBy(detail::MidiDeadline deadline) {
+    detail::releaseMidiPorts(*m_control, deadline, m_ports);
     m_frameBuffer.clear();
 }
 
 std::vector<std::string> MidiIn::restorePorts() {
-    return detail::restoreMidiPorts(m_backendFactory, m_portNames, m_ports, attachRing, kDirection);
+    return restoreBy(detail::AudioControl::Clock::now() + m_control->startup_);
+}
+
+std::vector<std::string> MidiIn::restoreBy(detail::MidiDeadline deadline) {
+    return detail::restoreMidiPorts(
+        *m_control,
+        deadline,
+        m_backendFactory,
+        m_portNames,
+        m_ports,
+        attachRing,
+        kDirection
+    );
 }
 
 void MidiIn::processMidiMessageQueue() {
