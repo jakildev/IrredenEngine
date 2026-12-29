@@ -87,14 +87,16 @@ near-zero flicker.
 
 ## Baseline (macOS / Metal, 2560×1440, origin/master renderer)
 
-Measured 2026-12-27 on macOS 27.2.1 (Apple M4 Max, Metal), on `origin/master`
-`435a0bca7` with the [field normal](sdf-receiver-geometry.md#field-normals-under-residual-yaw)
+Measured 2026-12-28 on macOS 27.2.1 (Apple M4 Max, Metal), on `origin/master`
+`4d1ba0ab3` with the [field normal](sdf-receiver-geometry.md#field-normals-under-residual-yaw)
 in the lighting kernel, with
 `RENDER=both bash scripts/dev/shape-rotate-jitter-sweep`: default zoom 8, 360
 steps (1°/step), 30 deg/s, `--pivot-origin`, ROI = centred half of the tracking
 crop. Gates: SDF 4.0, voxel 5.0. The shapes ran in parallel, each on its own copy
-of one build. Replaces the 2026-12-26 table, whose SDF column is the "before"
-column [below](#cause-of-the-curved-sdf-crawl).
+of one build. Three runs gave the same digits in all sixteen rows. The same
+command on `4d1ba0ab3` without the change fails ellipsoid and curved_panel and
+gives the same voxel rows. Replaces the 2026-12-26 table, whose SDF column is the
+"before" column [below](#cause-of-the-curved-sdf-crawl).
 
 | shape         | path  | interior_px | jitter_score | flicker_p95 | flicker_frac | verdict |
 |---------------|-------|-------------|--------------|-------------|--------------|---------|
@@ -144,8 +146,8 @@ Mutation control (sphere and torus, whose SDF rows then passed 0.5 at 0.42 and
 0.23 but whose voxel rows score 4.72 and 3.43, so only a voxel row could fail them):
 `RENDER=both MAX_JITTER=0.5 bash scripts/dev/shape-rotate-jitter-sweep build "sphere torus"`
 exited non-zero; at the default gates those four rows all pass. With the SDF rows
-at 1.01 and 0.97, the same control needs a gate between them and the voxel rows,
-such as `MAX_JITTER=2.0`.
+at 1.01 and 0.97, the same control needs a gate between them and the voxel rows:
+at `MAX_JITTER=2.0` both SDF rows pass, both voxel rows fail and the sweep exits 1.
 
 The spread is zero because the pivot-pinned voxel scene is deterministic on one
 host; it says nothing about cross-backend or cross-host differences (the OpenGL

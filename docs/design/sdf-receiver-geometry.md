@@ -358,7 +358,9 @@ both backends. It takes the recovered position into the shape's frame (centre,
 then inverse entity rotation), differences `evaluateSDF` at four tetrahedral taps
 1/32 of a cell away, and rotates the gradient back to world space. The recovered
 position can lie up to a cell off the drawn surface; the gradient of the field
-there is still the direction of the nearest surface. A hollow shape can show
+there is still the direction of the nearest surface. At a sharp rim (a cylinder's
+or a cone's cap edge) the nearest surface can be the adjoining face, so a line one
+or two texels wide along the rim takes that face's tone. A hollow shape can show
 either wall, so its normal is turned to face the viewer. A vanishing gradient
 keeps the slot normal.
 
