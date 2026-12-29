@@ -117,11 +117,12 @@ Once the GPU is free, a CPU reservation lets earlier builds finish and
 holds later builds back. A smaller build may still pass a larger build.
 The reservation lasts up to `[concurrency] reservation_seconds` (300,
 `IR_RESERVATION_SECONDS`), then lapses for `reservation_gap_seconds` (60,
-`IR_RESERVATION_GAP_SECONDS`). Captures may run while slots drain. Once
-enough are free the benchmark tries all three resources together. A miss
-releases everything, including the reservation, and later captures must
-wait. A guarded benchmark or a benchmark recovering a lent GPU can still
-finish ahead of it to release the CPU slots it needs.
+`IR_RESERVATION_GAP_SECONDS`). Later captures may run while slots
+drain. An earlier waiter that returns from a park goes first and ends the
+reservation. Once enough slots are free the benchmark tries all three
+resources together. A miss releases everything, including the reservation,
+and later captures must wait. A guarded benchmark or a benchmark recovering
+a lent GPU can still finish ahead of it to release the CPU slots it needs.
 
 The `ir-run` queue line shows a holder's pid, age and command name when
 available. Matching nonempty `IR_QUIET_OWNER` values identify the same

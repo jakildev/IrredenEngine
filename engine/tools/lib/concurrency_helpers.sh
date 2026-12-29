@@ -861,6 +861,10 @@ _ir_queue_turn() {
                 fi ;;
             gpu)
                 if ! ${nonblock:-false}; then
+                    if [[ "$kind" == bundle && "$state" == yielding &&
+                            "$_IR_QUEUE_KIND" != bundle ]]; then
+                        continue
+                    fi
                     if [[ "$_IR_QUEUE_KIND" == holder && "$kind" != holder ]]; then
                         # A capture stuck behind a benchmark needing our slots
                         # cannot run either. Preserve the order of captures
@@ -872,9 +876,6 @@ _ir_queue_turn() {
                         else
                             (( first_capture && first_capture < number )) || first_capture=$number
                         fi
-                        continue
-                    fi
-                    if [[ "$kind" == bundle && "$state" == yielding && "$_IR_QUEUE_KIND" == ordinary ]]; then
                         continue
                     fi
                 fi ;;
@@ -1038,8 +1039,11 @@ ir_acquire_bundle() {
         printf -v "$waiting" '%s' "$(( ${!waiting} + now - last ))"
         last="$now"
         _ir_queue_refresh "$now" "$state" || return 1
-        if [[ "$state" != yielding ]] && { ! _ir_queue_turn gpu "$now" ||
+        # Later captures may hold the GPU while slots drain. An earlier waiter
+        # whose place counts again takes its turn back even then.
+        if ! _ir_queue_turn gpu "$now" || { [[ "$state" != yielding ]] &&
                 ! _ir_lock_free "$IR_LOCK_ROOT/gpu/lock"; }; then
+            state=waiting
             waiting=gpu
             _ir_queue_leave cpu
             _ir_queue_leave perf
@@ -1055,7 +1059,8 @@ ir_acquire_bundle() {
                     state=waiting
                     _ir_queue_refresh "$now" "$state" || return 1
                     [[ -n "$_IR_PLACE_perf" ]] || _ir_queue_join perf "$now"
-                    if _ir_queue_turn perf "$now" && _ir_try_bundle; then
+                    if _ir_queue_turn perf "$now" && _ir_queue_turn gpu "$now" &&
+                            _ir_try_bundle; then
                         _ir_release_one "$gate"
                         _ir_queue_drop
                         return 0

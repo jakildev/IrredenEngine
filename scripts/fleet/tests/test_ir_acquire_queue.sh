@@ -383,6 +383,59 @@ for mode in normal guarded; do
     assert_eq "$(cat "$CASE/order")" "$expected" "GPU miss gives priority to $mode turn"
 done
 
+# seed_place <number> <kind> <state>: a GPU place of this live shell.
+seed_place() {
+    mkdir -p "$IR_LOCK_ROOT/gpu/queue"
+    printf '%s\n\n%s %s %s 0\n' "$$" "$(date +%s)" "$2" "$3" > "$IR_LOCK_ROOT/gpu/queue/.seed"
+    mv -f "$IR_LOCK_ROOT/gpu/queue/.seed" "$IR_LOCK_ROOT/gpu/queue/$1"
+}
+yielding() { grep -q ' bundle yielding ' "$IR_LOCK_ROOT/gpu/queue/2"; }
+
+case_root returning
+seed_place 1 ordinary parked
+hold_resource hog cpu 2
+record_grant B benchmark
+bench=$REQUEST
+wait_for 4 yielding && ok "a benchmark passes a parked waiter" || bad "a benchmark passes a parked waiter"
+seed_place 1 ordinary waiting
+wait_for 4 no_reservation && ok "an earlier waiter that returns ends the reservation" ||
+    bad "an earlier waiter that returns ends the reservation"
+touch "$CASE/hog.go"
+wait "$HOLD"
+"$ACQUIRE" --timeout 2 cpu 2 -- true
+assert_eq "$?" 0 "builds run while the returned waiter has its turn"
+sleep 1
+printf E >> "$CASE/order"
+rm -f "$IR_LOCK_ROOT/gpu/queue/1"
+wait
+assert_eq "$(cat "$CASE/order")" EB "an earlier waiter that returns goes before a yielding benchmark"
+
+# The waiter returns after the benchmark has checked its turn and counted slots.
+case_root returning-late
+seed_place 1 ordinary parked
+late="$(bash -c '
+    source "$1"
+    _ir_cpu_slots_free() {
+        printf "%s\n\n%s ordinary waiting 0\n" "$PPID" "$(date +%s)" > "$IR_LOCK_ROOT/gpu/queue/1"
+    }
+    nonblock=false
+    ir_acquire_bundle 2 3 1 2>/dev/null && echo granted || echo waited
+' _ "$HELPERS")"
+assert_eq "$late" waited "a waiter that returns during the slot count keeps its turn"
+
+# holder_turn <benchmark-state>: whether a slot holder in place 3 may run with
+# a benchmark in place 1 and a capture in place 2.
+holder_turn() {
+    seed_place 1 bundle "$1"
+    seed_place 2 ordinary waiting
+    bash -c 'source "$1"
+        _IR_QUEUE_KIND=holder _IR_PLACE_gpu="$IR_LOCK_ROOT/gpu/queue/3"
+        _ir_queue_turn gpu "$(date +%s)" && echo runs || echo waits' _ "$HELPERS"
+}
+case_root holder-order
+assert_eq "$(holder_turn yielding)" waits "a slot holder waits for a capture that can pass the benchmark"
+assert_eq "$(holder_turn waiting)" runs "a slot holder passes a capture stuck behind the benchmark"
+
 case_root perf
 hold_resource profiler perf
 record_grant B benchmark
