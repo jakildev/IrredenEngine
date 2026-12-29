@@ -19,6 +19,7 @@ import unittest
 import uuid
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 SUBJECT = Path(__file__).resolve().parents[1] / "fleet-health"
@@ -1527,7 +1528,10 @@ class SessionParkers(Env):
         self.parker = self.process()
         self.call = self.process()
         self.slept = []
-        self.enterContext(patch.object(fleet_health.time, "sleep", self.recheck))
+        # fleet-health's own name for the module: subprocess sleeps through the
+        # shared one while it waits for a child.
+        self.enterContext(patch.object(fleet_health, "time",
+                                       SimpleNamespace(**{**vars(time), "sleep": self.recheck})))
         self.on_recheck = lambda: None
         self.dispatch()
         self.meta = self.lease()

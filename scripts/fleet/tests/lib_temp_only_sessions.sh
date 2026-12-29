@@ -13,7 +13,7 @@ interrupted() {
     local id
     id=$(id_of "$RECORDS/$1.json")
     mv "$RECORDS/$1.json" "$root/$1.json"
-    printf '{"session_id":"s","role":"worker","scratch_inventory":"%s"}\n' "$id" > "$FLEET_SESSIONS_DIR/$1.session.json"
+    printf '{"session_id":"s","role":"worker","scratch_inventory":"%s","created_epoch":%s}\n' "$id" "$NOW" > "$FLEET_SESSIONS_DIR/$1.session.json"
 }
 
 # forget_dispatches — nothing runs, waits or is remembered.

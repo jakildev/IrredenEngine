@@ -198,6 +198,23 @@ out=$(cd "$WT" && FLEET_DISPATCH_PRINT_LAUNCH=1 "$WRAP" pane-3 sonnet high worke
 [[ "$out" == *"--model claude-opus-4-8[1m] --effort xhigh"* ]] && ok "resume: uses STORED model/effort" || bad "resume config: $out"
 [[ "$out" == *"--session-id"* ]] && bad "resume: should NOT pass --session-id" || ok "resume: no --session-id"
 
+sidecar_times() { python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d.get('created_epoch'), d.get('resumed_epoch'))" "$1" 2>/dev/null | tr -d '\r'; }
+read -r created resumed <<< "$(sidecar_times "$SIDECAR")"
+assert_eq "$created" 1 "resume: the sidecar keeps the time of the first launch"
+[[ "$resumed" =~ ^[0-9]+$ ]] && (( $(date +%s) - resumed < 600 )) && ok "resume: and records its own" || bad "resume: recorded '$resumed'"
+# A directory in the place of the temporary file: the sidecar cannot be written.
+cp "$SIDECAR" "$TMPROOT/saved-sidecar.json"
+cp "$CLAUDE_ARGV_LOG" "$TMPROOT/saved-argv.log"
+mkdir "$SIDECAR.tmp"
+run_wrap sonnet high worker
+assert_eq "$?" 1 "resume: one that cannot be recorded exits 1"
+cmp -s "$CLAUDE_ARGV_LOG" "$TMPROOT/saved-argv.log" && ok "resume: and launches nothing" || bad "resume: launched without a record of it"
+cmp -s "$SIDECAR" "$TMPROOT/saved-sidecar.json" && ok "resume: the session stays resumable" || bad "resume: the sidecar changed"
+[[ -s "$FLEET_STATE_DIR/rate-limit/pane-3.throttle.ts" && -e "$FLEET_STATE_DIR/triggers/worker" ]] \
+    && ok "resume: the role is armed again after a short cooldown" || bad "resume: no retry armed"
+rmdir "$SIDECAR.tmp"
+rm -f "$FLEET_STATE_DIR/rate-limit/pane-3.throttle.ts" "$FLEET_STATE_DIR/triggers/worker"
+
 echo "T3a: dry-run preserves interrupted work without launching either provider"
 cp "$SIDECAR" "$TMPROOT/saved-sidecar.json"
 cp "$CLAUDE_ARGV_LOG" "$TMPROOT/saved-argv.log"

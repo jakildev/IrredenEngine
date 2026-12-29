@@ -210,18 +210,17 @@ assert_contains "$(cat "$root/state/scratch-inventory/$id.json" 2>/dev/null)" '"
 assert_contains "$(cat "$root/state/scratch-inventory/$id.json" 2>/dev/null)" '"taken": 7000' "and when it was taken"
 mkdir -p "$root/sessions"
 first="$id"
+inventory="$root/state/scratch-inventory/$first.json"
+cp "$inventory" "$root/inventory"
 printf '{"session_id":"s1","role":"epic-steward","runtime":"claude","scratch_inventory":"%s"}\n' "$first" \
     > "$root/sessions/pool-1.session.json"
 tick 7001 0 0
 assert_eq "$(inventory_id)" "$first" "a resume keeps the inventory of its first launch"
-inventory="$root/state/scratch-inventory/$first.json"
-assert_contains "$(cat "$inventory")" '"taken": 7000' "which still says when it was taken"
-assert_contains "$(cat "$inventory")" '"launched": 7001' "and when its session was last launched"
+cmp -s "$inventory" "$root/inventory" && ok "and leaves it as it is" || bad "the inventory changed"
 echo dry-run > "$root/state/dispatch-mode"
 tick 7002 0 0
 rm -f "$root/state/dispatch-mode"
 assert_eq "$(inventory_id)" "$first" "a dry-run launch names that inventory too"
-assert_contains "$(cat "$inventory")" '"launched": 7001' "but is no launch of the session"
 mv "$inventory" "$root/inventory"
 tick 7002 0 0
 assert_eq "$(inventory_id)" "" "a resume whose first inventory is lost names none"

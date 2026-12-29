@@ -518,6 +518,26 @@ elif (( RESUMED )) && [[ "$FLEET_RUNTIME" == claude && -n "${FLEET_DISPATCH_TARG
         FLEET_DISPATCH_NUMBER FLEET_DISPATCH_REASON FLEET_PLAN_ISSUE
 fi
 
+# How long an interrupted session can be resumed, and its temp scratch is kept,
+# counts from its last launch (fleet_dispatch_scratch.py last_launch), so the
+# sidecar says when this one was. A resume that cannot be written down does not
+# start: its new scratch would go by the date of an older launch. The throttle
+# marker paces the retry.
+if (( RESUMED )) && ! python3 -c 'import json, os, sys
+path, now = sys.argv[1:]
+with open(path) as f:
+    data = json.load(f)
+data["resumed_epoch"] = int(now)
+with open(path + ".tmp", "w") as f:
+    json.dump(data, f, separators=(",", ":"))
+os.replace(path + ".tmp", path)' "$SIDECAR" "$(date +%s)"; then
+    echo "fleet-dispatch-wrap: cannot record the resume in $SIDECAR — not launching $ROLE" >&2
+    mkdir -p "$RATE_LIMIT_DIR" "$STATE_DIR/triggers"
+    date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.throttle.ts"
+    touch "$STATE_DIR/triggers/$ROLE"
+    exit 1
+fi
+
 # --- Dispatch identity ----------------------------------------------------
 #
 # A per-ITERATION id. fleet-claim needs one to tell a live `fleet:amending-*`

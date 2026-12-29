@@ -14,17 +14,19 @@ resumed, so a record published at any moment of a cleanup changes nothing the
 cleanup goes by. Only `retire` ends the protection, of an inventory nothing names.
 A session interrupted for more than RESUME_SECONDS since its last launch gives up
 both at once: its sidecar goes first, so no session comes back to scratch that
-lost its inventory. The dispatcher runs `retire` in the process that also
-publishes the records, so that never falls between a resume's look at its sidecar
-and its record. `retire` runs only when there is something to clean up after, so
-the dispatcher also runs `expire` for a pane before it reads that pane's sidecar.
+lost its inventory. Only its sidecar tells when that launch was. The wrapper
+writes it there once it does launch, so a launch that is planned and falls
+through renews nothing, and a lost inventory takes no launch time with it. The
+dispatcher runs `retire` in the process that also publishes the records, so that
+never falls between a resume's look at its sidecar and its record. `retire` runs
+only when there is something to clean up after, so the dispatcher also runs
+`expire` for a pane before it reads that pane's sidecar.
 
 Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
   take --root <dir> --now <epoch>
       write an inventory and print its id
-  resume --id <id> [--now <epoch>]
-      fail when inventory <id> cannot be read; with --now, note in it that its
-      session is launched again
+  readable --id <id>
+      fail when inventory <id> cannot be read
   expire --agent <pane's worktree name> --now <epoch>
       for a pane with no dispatch: end its interrupted session if that can no
       longer be resumed, and print a line that names it; fail when it cannot be
@@ -151,13 +153,10 @@ def take(root, now):
     return ident
 
 
-def resume(ident, now=None):
+def readable(ident):
     path = inventory_path(ident)
-    inventory = read_json(path, path.name)
-    if inventory is None:
+    if read_json(path, path.name) is None:
         raise Unknown(f"{path.name} is missing")
-    if now is not None:
-        atomic_json(path, {**inventory, "launched": now})
 
 
 def read_json(path, what):
@@ -478,20 +477,10 @@ def aside(root, root_id, path, cutoff, target, stamp, clone=None):
 
 
 def last_launch(sidecar):
-    """When the session of holder <sidecar> was last launched, as far as is known.
-
-    An inventory that cannot be read protects nothing, so it is no reason to keep
-    the session either.
-    """
-    inventory = {}
-    if sidecar.ident:
-        path = inventory_path(sidecar.ident)
-        try:
-            inventory = read_json(path, path.name) or {}
-        except Unknown:
-            pass
-    times = [when for when in (inventory.get("launched"), inventory.get("taken"),
-                               sidecar.data.get("created_epoch")) if type(when) is int]
+    """When the session of holder <sidecar> was last launched; fleet-dispatch-wrap
+    writes both times. A sidecar without one is as old as its file."""
+    times = [when for when in (sidecar.data.get("created_epoch"), sidecar.data.get("resumed_epoch"))
+             if type(when) is int]
     return max(times) if times else int(sidecar.path.stat().st_mtime)
 
 
@@ -560,7 +549,7 @@ def write_fields(*fields):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("verb", choices=("take", "resume", "expire", "retire", "protected",
+    parser.add_argument("verb", choices=("take", "readable", "expire", "retire", "protected",
                                          "held", "aside", "restore"))
     parser.add_argument("--root")
     parser.add_argument("--root-id")
@@ -574,7 +563,7 @@ def main(argv):
     parser.add_argument("--stamp")
     parser.add_argument("--worktree-of")
     args = parser.parse_args(argv)
-    needs = {"take": ("root", "now"), "resume": ("id",), "expire": ("agent", "now"),
+    needs = {"take": ("root", "now"), "readable": ("id",), "expire": ("agent", "now"),
              "retire": ("now",), "protected": ("root",),
              "held": ("root", "root_id"),
              "aside": ("root", "root_id", "path", "cutoff", "to", "stamp"),
@@ -587,8 +576,8 @@ def main(argv):
     try:
         if args.verb == "take":
             print(take(args.root, args.now))
-        elif args.verb == "resume":
-            resume(args.id, args.now)
+        elif args.verb == "readable":
+            readable(args.id)
         elif args.verb == "expire":
             ended = expire(args.agent, args.now)
             if ended:

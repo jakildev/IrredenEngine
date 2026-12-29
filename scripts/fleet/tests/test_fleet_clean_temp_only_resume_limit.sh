@@ -16,6 +16,26 @@ source "$(dirname "$0")/lib_temp_only.sh"
 source "$(dirname "$0")/lib_temp_only_sessions.sh"
 source "$(dirname "$0")/lib_temp_only_dispatcher.sh"
 
+# run_pane — the real wrapper does what was last typed into the pane, up to the
+# start of the agent, at the time in $root/now. What it decided is $launch.
+mkdir "$root/pane-bin"
+git init -q "$root/pool-1"
+cat > "$root/pane-bin/date" <<DATE
+#!/usr/bin/env bash
+[[ "\$*" == +%s ]] && exec cat "$root/now"
+exec "$(command -v date)" "\$@"
+DATE
+for name in fleet-gh-token fleet-runtime; do printf '#!/usr/bin/env bash\nexit 1\n' > "$root/pane-bin/$name"; done
+# The wrapper does not go on until it holds a lease.
+printf '#!/usr/bin/env bash\necho lease\n' > "$root/pane-bin/ir-acquire"
+chmod +x "$root/pane-bin"/*
+run_pane() {
+    local typed
+    typed=$(sed -n 's/.* C-u \(.*\) C-m$/\1/p' "$root/sent" | tail -n 1)
+    launch=$(cd "$root/pool-1" && PATH="$root/pane-bin:$root/bin:$SCRIPT_DIR:$PATH" \
+        FLEET_DISPATCH_PRINT_LAUNCH=1 bash -c "$typed" 2>"$root/wrapper-log" | tr -d '\r')
+}
+
 echo "T15: a session resumed after a long interruption"
 # <days until the resume> <days from then to a second one, or -> <does a cleanup
 # or another dispatch's end retire old sessions before each> <does the last resume
@@ -29,8 +49,7 @@ while read -r wait again retired resumed; do
     at=$(date +%s)
     dispatch "$at"
     first=$(id_of "$record")
-    printf '{"session_id":"s","role":"epic-steward","runtime":"claude","scratch_inventory":"%s","created_epoch":%s}\n' \
-        "$first" "$at" > "$sidecar"
+    run_pane
     mkdir "$TS/a-scratch"
     for days in "$wait" "$again"; do
         [[ "$days" != - ]] || continue
@@ -38,7 +57,9 @@ while read -r wait again retired resumed; do
         rm -f "$record"
         [[ "$retired" == no ]] || retire "$at" >/dev/null
         dispatch "$at"
+        [[ ! -e "$sidecar" ]] || run_pane
     done
+    [[ "$resumed" != yes ]] || assert_contains "$launch" "resumed=1" "$label: the wrapper resumes it"
     [[ "$resumed$retired" != nono ]] \
         || assert_contains "$(cat "$root/log")" "the interrupted session on pool-1 is too old to resume" "$label: the log says why"
     assert_eq "$([[ -e "$sidecar" ]] && echo yes || echo no)" "$resumed" "$label: the session is there"
@@ -65,5 +86,70 @@ done <<'CASES'
 7 7 no yes
 7 9 no no
 CASES
+
+echo "T17: only a resume that starts renews the limit"
+# <what becomes of a resume on day 7>
+for fate in lock-held not-sent; do
+    label="T17 a resume on day 7: $fate"
+    forget_dispatches
+    at=$(date +%s)
+    dispatch "$at"
+    run_pane
+    first=$(id_of "$record")
+    rm -f "$root/sent"
+    lock="$FLEET_STATE_DIR/dispatch-admission.lock.d"
+    case "$fate" in
+        lock-held) (source "$SCRIPT_DIR/fleet-common.sh"; fleet_pid_lock_acquire "$lock" "$$") ;;
+        not-sent)
+            mv "$root/bin/tmux" "$root/tmux"
+            printf '#!/usr/bin/env bash\n[[ "$1" != send-keys ]] || exit 1\nexec "%s" "$@"\n' "$root/tmux" > "$root/bin/tmux"
+            chmod +x "$root/bin/tmux" ;;
+    esac
+    dispatch "$((at + 7 * day))"
+    out=$(cat "$root/log")
+    [[ ! -e "$root/sent" && ! -e "$record" ]] && ok "$label: nothing is launched" || bad "$label: it was launched"
+    case "$fate" in
+        lock-held)
+            assert_contains "$out" "capture-admission-lock-held" "$label: the log says why"
+            rm -rf "$lock" ;;
+        not-sent)
+            assert_contains "$out" "send-keys timeout/failed" "$label: the log says why"
+            mv "$root/tmux" "$root/bin/tmux" ;;
+    esac
+    exists "$sidecar" "$label: the session waits on"
+    dispatch "$((at + 9 * day))"
+    assert_contains "$(cat "$root/log")" "the interrupted session on pool-1 is too old to resume" "$label: day 9 is over its limit"
+    [[ -n "$(id_of "$record")" && "$(id_of "$record")" != "$first" ]] \
+        && ok "$label: and launches fresh" || bad "$label: it was resumed on day 9"
+done
+
+label="T17 a resume on day 7 whose inventory is lost"
+rm -rf "$TS"/* "$TS"/.[!.]*
+forget_dispatches
+at=$(date +%s)
+dispatch "$at"
+run_pane
+first=$(id_of "$record")
+dispatch "$((at + 7 * day))"
+run_pane
+assert_contains "$launch" "resumed=1" "$label: it runs"
+mkdir "$TS/a-scratch"
+rm "$FLEET_STATE_DIR/scratch-inventory/$first.json"
+LATER=$((at + 9 * day)) clean --apply
+assert_eq "$rc" 3 "$label: a pass is held while it runs"
+rm "$record"
+# The eight days after the resume, to the last second, then one more.
+for since in $((2 * day)) $((8 * day)); do
+    retire "$((at + 7 * day + since))"
+    exists "$sidecar" "$label: $since s later it can be resumed"
+    LATER=$((at + 7 * day + since)) clean --apply
+    assert_eq "$rc" 3 "$label: $since s later a pass is held"
+    exists "$TS/a-scratch" "$label: $since s later its scratch is there"
+done
+retire "$((at + 15 * day + 1))" >/dev/null
+gone "$sidecar" "$label: after eight days the session ends"
+LATER=$((at + 15 * day + 1)) clean --apply
+assert_eq "$rc" 0 "$label: and the cleanup goes on"
+gone "$TS/a-scratch" "$label: with its scratch"
 
 summarize "fleet-clean temp-only resume limit tests"

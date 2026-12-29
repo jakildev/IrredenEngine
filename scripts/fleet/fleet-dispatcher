@@ -3134,15 +3134,12 @@ auto_clean_pass() {
 # to name, and automatic cleanup then deletes nothing while the launch runs.
 launch_scratch_inventory() {
     local sidecar="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$2.session.json" root id
-    local launched=(--now "$(dispatcher_now)")
-    # The wrapper launches no agent for a pane with a session in this mode.
-    [[ "$DISPATCH_MODE" != dry-run ]] || launched=()
     if [[ -n "$2" && -f "$sidecar" \
           && -n "$(resumed_session_field "$sidecar" "$1" session_id "$3" "$4")" ]]; then
         id=$(resumed_session_field "$sidecar" "$1" scratch_inventory "$3" "$4")
         [[ -n "$id" ]] || return 0
-        ! FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" resume \
-            --id "$id" ${launched[@]+"${launched[@]}"} >/dev/null 2>&1 || echo "$id"
+        ! FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" readable \
+            --id "$id" >/dev/null 2>&1 || echo "$id"
         return 0
     fi
     root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>/dev/null | tr -d '\r') || return 0
