@@ -54,8 +54,8 @@
 # GPU lease: gpu and benchmark export IR_RUN_LOCK_TOKEN and IR_ACQUIRE_TOOL
 # to the command, so an engine that hands off to a child run can lend the gpu
 # lock and take it back (IREngine.handOff). The lease verbs run in their own
-# process; the lock stays the ir-acquire shell's, and its EXIT trap drops the
-# lease. Only the gpu lock is lent. --timeout bounds the reacquire wait.
+# process; a lock taken back is the ir-acquire shell's again, and its EXIT trap
+# drops the lease. Only the gpu lock is lent. --timeout bounds the reacquire wait.
 
 set -euo pipefail
 

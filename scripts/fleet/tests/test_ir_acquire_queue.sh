@@ -687,6 +687,84 @@ case_root return-expired
 assert_eq "$(return_at 1 gpu gpu/lock _ir_lease_reacquire -1)" "refused holding nothing" \
     "a reacquire that times out still gives the lock back"
 
+# owner_dies_during <release|reacquire>: the verb's first rename of the lock is
+# refused; before the second one the lease owner is killed and the next holder
+# gets up to 1 s to enter. The reacquire gives the lock back because an earlier
+# waiter returned as it took it, so the next holder does not queue behind it. Prints whether a third request is granted while
+# the next holder is inside, and whether the lock is free after that. The hooks'
+# variables need their own names: the helpers' locals shadow them.
+owner_dies_during() {
+    bash -c 'source "$1"
+        _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"
+        _ir_record_held "$IR_LOCK_ROOT/gpu/lock"
+        ir_gpu_lease_create > "$CASE/token.new"
+        mv "$CASE/token.new" "$CASE/token"
+        while [[ ! -e "$CASE/end" ]]; do sleep 0.1; done' _ "$HELPERS" &
+    local owner=$! next
+    wait_for 10 test -s "$CASE/token"
+    cat > "$CASE/next.sh" <<'EOS'
+source "$1"
+until _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"; do sleep 0.05; done
+touch "$CASE/in"
+while [[ ! -e "$CASE/end" ]]; do sleep 0.1; done
+_ir_lock_detach "$IR_LOCK_ROOT/gpu/lock"
+EOS
+    bash -c '
+        source "$1"; set +e; case_verb="$2" case_owner="$3" case_helpers="$1"
+        token="$(cat "$CASE/token")"
+        if [[ "$case_verb" == reacquire ]]; then
+            _ir_lease_transition release "$token"
+            case_first="$IR_LOCK_ROOT/gpu/queue/1"
+            mkdir -p "${case_first%/*}/live"
+            : > "${case_first%/*}/live/1"
+            echo 1 > "${case_first%/*}/arrivals"
+            eval "real$(declare -f _ir_try_lock)"
+            _ir_try_lock() {
+                [[ -e "$CASE/refused" ]] ||
+                    printf "%s\n\n%s ordinary waiting 0\n" "$PPID" "$(date +%s)" > "$case_first"
+                real_ir_try_lock "$@"
+            }
+        fi
+        mv() {
+            if [[ "$2" == "$IR_LOCK_ROOT/gpu/lock" && ! -e "$CASE/refused" ]]; then
+                : > "$CASE/refused"
+                kill -KILL "$case_owner"
+                while kill -0 "$case_owner" 2>/dev/null; do sleep 0.05; done
+                rm -f "$IR_LOCK_ROOT/gpu/queue/1"
+                bash "$CASE/next.sh" "$case_helpers" &
+                echo "$!" > "$CASE/next"
+                for (( case_try = 0; case_try < 20; case_try++ )); do
+                    [[ ! -e "$CASE/in" ]] || break
+                    sleep 0.05
+                done
+                return 1
+            fi
+            command mv "$@"
+        }
+        _ir_lease_transition "$case_verb" "$token"
+        echo "$?" > "$CASE/rc"
+    ' _ "$HELPERS" "$1" "$owner"
+    next="$(cat "$CASE/next")"
+    wait_for 10 test -e "$CASE/in" || printf 'the next request never entered, '
+    printf 'exit %s, ' "$(cat "$CASE/rc")"
+    if "$ACQUIRE" --nonblock gpu -- true; then printf 'third granted, '; else printf 'third refused, '; fi
+    touch "$CASE/end"
+    wait_for 10 sh -c '! kill -0 "$1"' _ "$next"
+    if "$ACQUIRE" --nonblock gpu -- true; then echo "then granted"; else echo "then refused"; fi
+}
+verb_pids=()
+for verb in release reacquire; do
+    case_root "owner-dies-$verb"
+    owner_dies_during "$verb" > "$CASE/out" 2>/dev/null &
+    verb_pids+=("$!")
+done
+wait "${verb_pids[@]}"
+for row in "release 0" "reacquire 1"; do
+    verb="${row% *}"
+    assert_eq "$(cat "$TMP_ROOT/owner-dies-$verb/out")" "exit ${row#* }, third refused, then granted" \
+        "a $verb whose lease owner is killed between two renames leaves the next holder its lock"
+done
+
 # holder_turn <benchmark-state>: whether a slot holder in place 3 may run with
 # a benchmark in place 1 and a capture in place 2.
 holder_turn() {

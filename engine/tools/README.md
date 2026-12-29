@@ -151,7 +151,8 @@ before printing state, and reads the holder's age from the nonce.
 The holder also writes single-line `pid`, `winpid` and `acquired_at`
 mirrors, so a helper copy older than `owner` (another worktree's branch, a
 shell that sourced the file before a pull) still reads a live lock as held.
-New code adopts such a copy's lock only when its `pid` holder is dead.
+New code takes over such a copy's lock only when its `pid` holder is dead or
+lends it.
 
 On native Windows the owner token is the holder's Windows pid, because MSYS2
 bash and Git for Windows bash share the lock root through `TEMP` but not a
@@ -171,7 +172,9 @@ A `gpu` or `benchmark` hold can lend its gpu lock to a child run
 (`IREngine.handOff`). The wrapped command gets `IR_RUN_LOCK_TOKEN` and
 `IR_ACQUIRE_TOOL`; `ir-acquire --lease-release <token>` frees the lock and
 `ir-acquire --lease-reacquire <token>` waits for it and restamps it to the
-original holder. The lease record lives under `leases/<token>/`, and the
+original holder. Only the process a lock is stamped for may remove it, so both
+verbs first take the lock over from the holder through a takeover marker, and
+restamping it is a reacquire's last write to it. The lease record lives under `leases/<token>/`, and the
 holder's exit trap drops it. Contract:
 [`docs/design/engine-hand-off.md`](../../docs/design/engine-hand-off.md).
 
