@@ -24,18 +24,18 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       nothing, or exit 3 with the reason when <dir> is another directory by now
       or cannot be listed
   aside --root <dir> --root-id <id> --path <path> --cutoff <epoch> --to <path>
+        --stamp <file>
       move <path> to <to>, or exit 4 with the reason it must stay. The check
       runs again once it is moved, so a record published before the move is
       always seen. The move hides a change time, so <path> itself is compared
       across it, a file's content included, and watched for writes (not on
-      Windows). Prints the change time of <to>, in seconds with nine decimals:
-      any write to <to> itself after this verb looked gives it another one, so
-      a caller that finds the same one later knows of none (nothing is printed
-      on Windows, where Python reads no change time). Whatever the exit status,
-      what is at <to> afterwards was moved: a caller that got anything but 0
-      undoes that with restore. <to> must be in a dir made in <root> for this
-      pass, so that the move fails in any other directory that takes the name
-      <root>.
+      Windows). <file>, which exists, gets the change time of <to> as its
+      modification time: after exit 0, <to> itself was written to since this
+      verb looked if and only if `find <to> -cnewer <file>` names it. Whatever
+      the exit status, what is at <to> afterwards was moved: a caller that got
+      anything but 0 undoes that with restore. <to> must be in a dir made in
+      <root> for this pass, so that the move fails in any other directory that
+      takes the name <root>.
   restore --path <path> --to <path>
       move <path> back to <to> in one step that refuses a <to> that exists,
       whoever made it and when; <path> then stays where it is
@@ -361,19 +361,20 @@ def restore(path, target, clone=None):
         raise OSError(f"{target} is back, but git worktree repair: {done.stderr.strip()}")
 
 
-def change_time(path):
-    """The change time of <path>, once a later write is sure to give another.
+def stamp_changed(path, stamp):
+    """Give the file <stamp> the change time of <path> as its modification time,
+    and return once a later write to <path> is sure to give a later one.
 
     A filesystem stamps from a clock that advances in steps: up to 10 ms on
-    Linux, whole seconds or two on an old format.
+    Linux, whole seconds or two on an old format. Python reads no change time on
+    Windows; the present serves there, right after the move that set it.
     """
-    changed = os.lstat(path).st_ctime_ns
+    changed = time.time_ns() if os.name == "nt" else os.lstat(path).st_ctime_ns
+    os.utime(stamp, ns=(changed, changed))
     time.sleep(0.02 if changed % 10**9 else 2)
-    return f"{changed // 10**9}.{changed % 10**9:09d}"
 
 
-def aside(root, root_id, path, cutoff, target, clone=None):
-    """Move <path> to <target>; its change time there, None on Windows."""
+def aside(root, root_id, path, cutoff, target, stamp, clone=None):
     held_root(root, root_id)
     name = top_level(root, path)
     try:
@@ -388,15 +389,14 @@ def aside(root, root_id, path, cutoff, target, clone=None):
     held_root(root, root_id)
     check(root, name, identity, cutoff)
     try:
+        stamp_changed(target, stamp)
         after = lasting(target)
-        changed = None if os.name == "nt" else change_time(target)
     except OSError as e:
         raise Kept(f"cannot be read ({type(e).__name__})") from e
     # The watch is asked last: it vouches for all that came before, and the
     # change time for what comes after.
     if after != before or written():
         raise Kept("written since discovery")
-    return changed
 
 
 def retire():
@@ -424,11 +424,12 @@ def main(argv):
     parser.add_argument("--path")
     parser.add_argument("--cutoff", type=int)
     parser.add_argument("--to")
+    parser.add_argument("--stamp")
     parser.add_argument("--worktree-of")
     args = parser.parse_args(argv)
     needs = {"take": ("root", "now"), "retire": (), "protected": ("root",),
              "held": ("root", "root_id"),
-             "aside": ("root", "root_id", "path", "cutoff", "to"),
+             "aside": ("root", "root_id", "path", "cutoff", "to", "stamp"),
              "restore": ("path", "to")}[args.verb]
     for name in needs:
         if getattr(args, name) in (None, ""):
@@ -450,10 +451,8 @@ def main(argv):
         elif args.verb == "held":
             held_root(args.root, args.root_id)
         elif args.verb == "aside":
-            changed = aside(args.root, args.root_id, args.path, args.cutoff, args.to,
-                            args.worktree_of)
-            if changed is not None:
-                print(changed)
+            aside(args.root, args.root_id, args.path, args.cutoff, args.to, args.stamp,
+                  args.worktree_of)
         else:
             restore(args.path, args.to, args.worktree_of)
     except Unknown as e:

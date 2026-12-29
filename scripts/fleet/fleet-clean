@@ -278,7 +278,6 @@ fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fleet-clean.XXXXXX")
 ASIDE_PENDING=""   # the item set_aside has moved and not yet judged
-ASIDE_CHANGED=""   # the change time the move gave it
 on_exit() {
     if [[ -n "$ASIDE_PENDING" && ( -e "$ASIDE" || -L "$ASIDE" ) ]]; then
         put_back "$ASIDE_PENDING" "$ASIDE" \
@@ -298,8 +297,10 @@ stamp_at() {
 REF_STALE="$WORK/ref-stale"
 REF_RECENT="$WORK/ref-recent"
 REF_GARBAGE="$WORK/ref-garbage"
+REF_MOVED="$WORK/ref-moved"   # set_aside: the change time of the item it moved
 stamp_at "$REF_STALE" "$cutoff"
 stamp_at "$REF_RECENT" $((now - 3600))
+stamp_at "$REF_MOVED" 0
 stamp_at "$REF_GARBAGE" $((now - (days > 0 ? days : 1) * 86400))
 
 # canon <path> — one spelling per directory: the physical path when it exists
@@ -382,12 +383,6 @@ has_tracked() {
 # file_id <path> — which file <path> is, a link not followed; empty when gone.
 file_id() {
     stat -c '%d:%i' -- "$1" 2>/dev/null || stat -f '%d:%i' -- "$1" 2>/dev/null || true
-}
-
-# change_time <path> — its change time in seconds with nine decimals, a link not
-# followed; empty when it cannot be read.
-change_time() {
-    stat -c '%.9Z' -- "$1" 2>/dev/null || stat -f '%Fc' -- "$1" 2>/dev/null || true
 }
 
 # size_kb <path> — its size; 0 for one that is gone, which is no error here.
@@ -1320,22 +1315,21 @@ still_old() {
 
 # written_aside <guard kind> <at> <ref> — something in the item moved to <at> was
 # written: what is in it after <ref>, the item itself since the move. The move
-# changes the inode of the item, so there the change time is compared with
-# ASIDE_CHANGED, which fleet_dispatch_scratch.py read before it asked its watch a
-# last time; no write falls between the two. git rewrites a worktree's .git link,
-# which does not count. The change time comes last, so that a write to the item
-# during the walk is seen. A walk that fails answers yes.
+# changes the inode of the item, so there REF_MOVED stands for the change time it
+# had when fleet_dispatch_scratch.py asked its watch a last time; no write falls
+# between the two. git rewrites a worktree's .git link, which does not count. The
+# item itself comes last, so that a write to it during the walk is seen. A walk
+# that fails answers yes.
 written_aside() {
     local out
-    out=$(find "$2" -maxdepth 0 -newer "$3" -print 2>/dev/null) && [[ -z "$out" ]] || return 0
     if [[ "$1" == temp ]]; then
         worktree_changed_since "$2" "$3" -mindepth 1 ! -path "$2/.git" && return 0
     else
         out=$(find "$2" -mindepth 1 \( -newer "$3" -o -cnewer "$3" \) -print -quit 2>/dev/null) \
             && [[ -z "$out" ]] || return 0
     fi
-    case "${OSTYPE:-}" in msys*|cygwin*) return 1 ;; esac   # the helper has none there
-    [[ -z "$ASIDE_CHANGED" || "$(change_time "$2")" != "$ASIDE_CHANGED" ]]
+    out=$(find "$2" -maxdepth 0 \( -newer "$3" -o -cnewer "$REF_MOVED" \) -print 2>/dev/null) || return 0
+    [[ -n "$out" ]]
 }
 
 # look <i> [<at>] — recheck item <i> against freshly read busy state. Returns 0
@@ -1381,14 +1375,12 @@ set_aside() {
         ASIDE_DIR["$t"]="$dir"
     fi
     worktree_of "$i"
-    ASIDE="$dir/$i" ASIDE_PENDING="$i" ASIDE_CHANGED=""
+    ASIDE="$dir/$i" ASIDE_PENDING="$i"
     WHY=$(python3 "$DISPATCH_SCRATCH" aside --root "$t" --root-id "${TEMP_ID["$t"]}" --path "$path" \
-        --cutoff "$cutoff" --to "$dir/$i" ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1) || rc=$?
+        --cutoff "$cutoff" --to "$dir/$i" --stamp "$REF_MOVED" \
+        ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1) || rc=$?
     WHY="${WHY//$'\r'/}"
-    if (( rc == 0 )); then
-        ASIDE_CHANGED="$WHY"
-        look "$i" "$ASIDE" || rc=$?
-    fi
+    if (( rc == 0 )); then look "$i" "$ASIDE" || rc=$?; fi
     # The one way back for every answer but "it may go", whoever gave it.
     if (( rc != 0 )) && [[ -e "$ASIDE" || -L "$ASIDE" ]]; then
         why="$WHY"

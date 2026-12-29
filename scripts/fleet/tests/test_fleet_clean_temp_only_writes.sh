@@ -157,15 +157,9 @@ LATE
 cat > "$root/bin/find" <<FIND
 #!/usr/bin/env bash
 source "$root/late.sh"
-[[ "\$WRITE_AT \$*" != walk*" -mindepth 1 "* ]] || late "\$*" >&2
+case "\$WRITE_AT \$*" in walk*" -mindepth 1 "* | last*" -maxdepth 0 "*) late "\$*" >&2 ;; esac
 exec "$(command -v find)" "\$@"
 FIND
-cat > "$root/bin/stat" <<STAT
-#!/usr/bin/env bash
-source "$root/late.sh"
-[[ "\$WRITE_AT \$*" != last*" %.9Z "* ]] || late "\$*" >&2
-exec "$(command -v stat)" "\$@"
-STAT
 chmod +x "$root/bin"/*
 attribute() {
     if [[ "$OSTYPE" == darwin* ]]; then xattr -p user.late "$1" 2>/dev/null; return; fi
