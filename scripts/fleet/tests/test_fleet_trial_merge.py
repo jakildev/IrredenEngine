@@ -399,6 +399,25 @@ class TrialMergeCase(unittest.TestCase):
                     read(hosted)
         self.assertEqual((self.on_record(tip), self.runs()), ("timeout", 0))
 
+    def test_a_suite_no_record_answers_for_has_not_passed(self):
+        """A write that rests on the records asks for each suite's reading. A text that
+        cites one may outlive its record, but not a record that gives no reading."""
+        _head, tip = self.skewed_pair()
+        path = trial._suite_record_path(self.fleet, "example/repo", tip, None, "test_outside.sh")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for name, text, replaced in (("no record", None, []),
+                                     ("damaged", "{", ["test_outside.sh"]),
+                                     ("no reading", "{}", ["test_outside.sh"])):
+            with self.subTest(name):
+                if text is not None:
+                    path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(trial.TrialMergeError, "no reading on record answers"):
+                    trial.known_failures(self.fleet, "example/repo", tip, ["test_outside.sh"],
+                                         self.hosted)
+                self.assertEqual(
+                    trial.replaced_failures(self.fleet, "example/repo", tip,
+                                            {"test_outside.sh": "timeout"}), replaced)
+
     def test_a_new_hang_is_settled_at_once(self):
         _head, tip = self.skewed_pair()
         runner, clock, limits = self.scripted(self.HANG)

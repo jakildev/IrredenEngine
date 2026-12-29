@@ -210,8 +210,9 @@ suites. A new tip starts a new trial on both trees.
   unchanged. When one no longer agrees or is older than that listing, or another
   reading has replaced a hang in this host's records, nothing is opened. A section
   that another host wrote cites that host's readings, so only the hosted run is
-  asked about its hang. No hosted run reads the reverted tree, so a hang there
-  leaves the trial unread.
+  asked about its hang. A record of this host that cannot be read stops it like a
+  replaced one. No hosted run reads the reverted tree, so a hang there leaves the
+  trial unread.
 - A skip on either tree prevents a proposal. An unreadable trial waits for
   the next pass. The incident gets one comment per refusal reason.
 - Everything the trial was judged by is read again before the push and before the

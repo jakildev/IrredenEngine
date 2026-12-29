@@ -1482,6 +1482,21 @@ class Revert(ReplayCase):
                 self.assertEqual(self.github.writes, [], value)
                 self.assertTrue(self.git("branch", "--list", "fleet/*"))
 
+    def test_a_revert_repeats_no_hang_whose_record_is_damaged(self):
+        """A record that is gone leaves the section's word for it. A damaged one may
+        have replaced the hang."""
+        self.hung_culprit()
+        self.record_culprit("timeout")
+        record = master_red.fleet_trial_merge._suite_record_path(
+            self.root / ".fleet", master_red.REPO, self.sha[6245], None, SUITES[0])
+        with patch.object(master_red, "update_incident"):
+            record.write_text("{", encoding="utf-8")
+            self.tick(61, status=1)
+            self.assertEqual(self.github.writes, [])
+            record.unlink()
+            self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+
     def test_a_revert_repeats_another_hosts_hang_whatever_this_host_read(self):
         """The section is another host's, so its hang is in that host's records."""
         _run, label = self.hung_culprit()

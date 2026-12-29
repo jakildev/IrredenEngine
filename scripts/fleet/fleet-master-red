@@ -231,11 +231,12 @@ def suite_labels(records, commit, suites, failed):
 
 
 def check_records(records, commit, cited):
-    """Unread when `records` now have another reading than `cited` for a suite."""
+    """Unread when `records` now have another reading than `cited` for a suite, or
+    a record of it that gives none."""
     replaced = fleet_trial_merge.replaced_failures(records, REPO, commit, cited)
     if replaced:
         raise Unread(f"the reading of {', '.join(replaced)} on {commit[:9]} was replaced "
-                     "on this host")
+                     "on this host, or cannot be read")
 
 
 def confirm_hangs(*texts, between=lambda: None):

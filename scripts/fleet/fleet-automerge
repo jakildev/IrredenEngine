@@ -474,14 +474,20 @@ def tip_answers_for(hosted, name, through):
     return bool(hosted.fails(name) or (through and hosted.unfinished()))
 
 
+def untold_reason(tip, suites):
+    return (f"master {tip[:9]} now fails {', '.join(suites)} too, which this run has told no "
+            "incident")
+
+
 def confirm_tip_failures(paths, slug, tip, shared, cited, compared=(), through=(), hosted=None):
     """Ask again, right before a write that rests on them, whether master's `tip`
     still fails each of the `shared` suites, each hang confirmed by the run that
     `cited` has for it. GhError when anything differs, a record that another
     reader replaced included. So does a suite of `compared`, the named ones the
-    trial was judged by, that a new comparison would count as shared too. The
-    records are read after GitHub's last answer. Returns the HostedSuites it asked.
-    Given that as `hosted`, it reads the records alone again."""
+    trial was judged by, that a new comparison would count as shared too, or that
+    it would read on the tip and no record answers for. The records are read after
+    GitHub's last answer. Returns the HostedSuites it asked. Given that as `hosted`,
+    it reads the records alone again."""
     hosted = hosted or fleet_gate_reader.HostedSuites(slug, tip)
     try:
         joining = {name for name in compared
@@ -496,8 +502,7 @@ def confirm_tip_failures(paths, slug, tip, shared, cited, compared=(), through=(
         raise GhError(f"master {tip[:9]} no longer fails {', '.join(gone)} on this host")
     untold = sorted(joining & set(now))
     if untold:
-        raise GhError(f"master {tip[:9]} now fails {', '.join(untold)} too, which this run has "
-                      "told no incident")
+        raise GhError(untold_reason(tip, untold))
     for suite in shared:
         if now[suite] != cited.get(suite):
             raise GhError(f"what confirms that {suite} hangs on {tip[:9]} changed from "
@@ -816,8 +821,9 @@ def _post_trial_comment(paths, slug, number, head, tip, failed, collision,
 def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip, through):
     """`(added, shared, missing)` for a usable trial `result`: the suites the
     trial fails and must not, the ones master's tip fails too, and the ones no
-    record answers when `take` is off. `named` joins the trial's suites.
-    Without `against_tip` every failure is the head's to answer for.
+    record answers when `take` is off, on the trial tree or on the tip. `named`
+    joins the trial's suites. Without `against_tip` every failure is the head's
+    to answer for.
 
     A named suite that the tip's hosted run fails is read on the tip first, and
     so is one it may still fail while an incident of `through` is open. A suite
@@ -827,7 +833,7 @@ def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip, t
     if result["verdict"] == "red" and not failed:
         raise GhError("the red trial names no failed suite")
     hosted = fleet_gate_reader.HostedSuites(slug, tip)
-    shared = set()
+    shared, missing = set(), []
     if named and against_tip:
         try:
             first = [name for name in named if tip_answers_for(hosted, name, through)]
@@ -835,6 +841,7 @@ def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip, t
             raise GhError(f"hosted suite run on {tip[:9]}: {exc}") from exc
         at_tip = host_suites(paths, slug, tip, first, take=take, hosted=hosted) if first else {}
         shared = {name for name, value in at_tip.items() if value == fleet_trial_merge.FAIL}
+        missing = [name for name in first if name not in at_tip]
     named = [name for name in named if name not in shared]
     readings = host_suites(paths, slug, tip, named, take=take, head=head) if named else {}
     for value, why in ((fleet_trial_merge.ABSENT, "is not in the trial tree"),
@@ -843,14 +850,14 @@ def compare_trial(paths, slug, head, tip, result, named, *, take, against_tip, t
         if names:
             raise GhError(f"{', '.join(names)} {why}")
     failed |= {name for name, value in readings.items() if value == fleet_trial_merge.FAIL}
-    missing = [name for name in named if name not in readings]
+    missing += [name for name in named if name not in readings and name not in missing]
     if not against_tip:
         return sorted(failed), [], missing
     failed -= shared
     at_tip = (host_suites(paths, slug, tip, sorted(failed), take=take, hosted=hosted)
               if failed else {})
     fails_too = {name for name in failed if at_tip.get(name) == fleet_trial_merge.FAIL}
-    missing += sorted(failed - set(at_tip))
+    missing += sorted(failed - set(at_tip) - set(missing))
     return sorted(set(at_tip) - fails_too), sorted(shared | fails_too), missing
 
 
@@ -2191,9 +2198,16 @@ def stale_trial_refusal(paths, slug, assessment, enablement, now, workflows):
         if shared and live != told:
             return ("the open suite incidents changed, and what is open now may lack "
                     f"{', '.join(shared)}")
+        # A comparison from records alone passes without a trial on record.
+        if not again.trial:
+            return (f"the trial of {assessment.head[:9]} on master {tip[:9]} is not readable "
+                    "on record any more")
         unanswered = again.trial.get("missing_suites")
         if unanswered:
             return f"no reading on record answers for {', '.join(unanswered)} any more"
+        joined = sorted(set(again.trial.get("shared_suites") or ()) - set(shared or ()))
+        if joined:
+            return untold_reason(tip, joined)
         stale = stale_trial_reason(slug, tip)
     except GhError as exc:
         return f"unreadable: {exc}"

@@ -5768,6 +5768,81 @@ class SuiteThatHangs(SuiteCase):
         self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
         self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
 
+    def test_a_record_that_is_lost_before_the_merge_stops_it(self):
+        """The hosted run confirms the hang after the trial, and from then on this host
+        cannot read a record, or has none. The next run reads or makes it again, tells
+        the incident and merges."""
+        lost_trial = f"the trial of {HEAD_A[:9]} on master {MASTER_TIP[:9]} is not readable"
+        lost_tip = f"no reading on record answers for {SLOW_SUITE} any more"
+        read = Path.read_text
+        for name, part, reason in (
+                ("the trial's index", f"/{HEAD_A}.{MASTER_TIP}.json", lost_trial),
+                ("the trial's reading", "/records/", lost_trial),
+                ("the tip's reading", f"/suites/{MASTER_TIP}.", lost_tip)):
+            for error in (OSError(24, "Too many open files"), FileNotFoundError(2, "gone")):
+                for run, merge_calls, over in (
+                        (self.auto_with_change_after_the_trial, 0, {}),
+                        (self.auto_with_change_at_the_stack_refusal, 1, {"stack": True})):
+                    with self.subTest(name, error=error, merge_calls=merge_calls):
+                        told = list(self.told)
+                        self.hang_on_record_with_a_trial_pass()
+                        self.heads(self.tip_run(conclusion="success", failed=None), **over)
+                        confirmed = []
+
+                        def change(over=over, confirmed=confirmed):
+                            self.heads(self.tip_run(), **over)
+                            confirmed.append(True)
+
+                        def answered(path, *args, part=part, error=error, confirmed=confirmed,
+                                     **kwargs):
+                            if confirmed and part in path.as_posix():
+                                raise error
+                            return read(path, *args, **kwargs)
+
+                        with mock.patch.object(Path, "read_text", answered):
+                            err = run(change)
+                        self.assert_stale(err, merge_calls, reason)
+                        self.assertEqual(self.told, told)
+                        self.auto()
+                        self.assertEqual(self.merged()["timed_out"],
+                                         {SLOW_SUITE: "hosted run 610"})
+                        self.ledger.unlink()
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+
+    def test_a_tip_reading_that_is_lost_during_the_last_look_stops_the_merge(self):
+        """The hosted run confirms the hang before the new comparison, which shares it,
+        or after. The tip's record goes as that look asks for master's tip."""
+        stale = lane.stale_trial_reason
+        green, red = self.tip_run(conclusion="success", failed=None), self.tip_run()
+        unanswered = (f"host suite reading: no reading on record answers for {SLOW_SUITE} on "
+                      f"{MASTER_TIP[:9]}")
+        record = lane.fleet_trial_merge._suite_record_path(
+            self.home / ".fleet", SLUG, MASTER_TIP, None, SLOW_SUITE)
+        for shared, reason in ((True, self.UNTOLD), (False, unanswered)):
+            for request, run, over in (
+                    (2, self.auto_with_change_after_the_trial, {}),
+                    (3, self.auto_with_change_at_the_stack_refusal, {"stack": True})):
+                with self.subTest(shared=shared, request=request):
+                    self.hang_on_record_with_a_trial_pass()
+                    self.heads(green, **over)
+                    lookups = []
+
+                    def looked_up(*args, request=request, over=over, lookups=lookups):
+                        answer = stale(*args)
+                        lookups.append(answer)
+                        if len(lookups) == request:
+                            calls = self.gh_log.read_text()
+                            self.heads(red, **over)
+                            self.gh_log.write_text(calls)
+                            record.unlink()
+                        return answer
+
+                    with mock.patch.object(lane, "stale_trial_reason", looked_up):
+                        err = run(lambda shared=shared, over=over: self.heads(
+                            red if shared else green, **over))
+                    self.assert_stale(err, request - 2, reason)
+                    self.assertEqual(self.told, [])
+
     def test_a_confirmed_hang_merges_though_the_trial_tree_passed_before(self):
         lane.fleet_trial_merge._record_suite(
             self.home / ".fleet", SLUG, MASTER_TIP, HEAD_A, SLOW_SUITE, "pass")

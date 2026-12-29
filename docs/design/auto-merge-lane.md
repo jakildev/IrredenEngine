@@ -648,6 +648,10 @@ never taken from another commit, so a hang on a trial tree is always unread.
   failure of the tip that was not shared stops it only when a new comparison would
   share it. One whose hosted run does not name the suite says nothing about a head
   that passes it on the trial tree.
+- A record that is gone or cannot be read is no pass. The check before a merge
+  request compares from records alone, so it refuses when the trial itself has none,
+  or when a suite that the tip's hosted run fails has no reading on the tip. The next
+  run takes what is missing.
 - A recorded timeout costs no run for an hour (`TIMEOUT_RETRY_SECONDS`). It turns
   into a failure as soon as the hosted run confirms it. After the hour an
   unconfirmed one is run once more; a confirmed one is not. One suite on one tree
