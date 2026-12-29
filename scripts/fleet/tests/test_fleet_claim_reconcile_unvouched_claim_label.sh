@@ -62,7 +62,7 @@ case "$1" in
         case "$2" in
             list)
                 # R2's state-drift tracker lookup vs the queued-issue fetch.
-                if printf '%s ' "$@" | grep -q 'fleet:state-drift'; then
+                if grep -q 'fleet:state-drift' <<<"$*"; then
                     [[ -f "$TRACKER_STATE" ]] && echo "9001" || true
                 else
                     cat "$ISSUES_JSON"

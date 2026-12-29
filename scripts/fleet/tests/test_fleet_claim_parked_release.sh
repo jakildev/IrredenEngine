@@ -99,7 +99,7 @@ case "$1" in
                 # `gh issue view <N> --json labels|state [--jq ...]`
                 num="$3"
                 want="state"
-                printf '%s ' "$@" | grep -q -- '--json labels' && want="labels"
+                grep -q -- '--json labels' <<<"$*" && want="labels"
                 NUM="$num" WANT="$want" python3 -c '
 import json, os, sys
 num = int(os.environ["NUM"])
@@ -144,7 +144,7 @@ else:
         # the clock ticks past the next second, which would flake.
         # The queried label rides in $FLEET_LABEL_NAME, not argv: `gh api` has
         # no --arg, so label_added_epoch passes it through the environment.
-        if printf '%s ' "$@" | grep -q 'events'; then
+        if grep -q 'events' <<<"$*"; then
             stamp="2020-01-01T00:00:00Z"
             for fresh in ${FRESH_LABELS:-}; do
                 case "${FLEET_LABEL_NAME:-}" in *"$fresh"*) stamp="2099-01-01T00:00:00Z"; break ;; esac

@@ -149,7 +149,7 @@ case "$1" in
         # design-unblocked applied later than design-blocked. The label rides
         # in $FLEET_LABEL_NAME, not argv: `gh api` has no --arg, so
         # label_added_epoch passes it through the environment.
-        if printf '%s ' "$@" | grep -q 'events'; then
+        if grep -q 'events' <<<"$*"; then
             case "${FLEET_LABEL_NAME:-}" in
                 *design-unblocked) echo "2026-05-29T02:00:00Z" ;;
                 *design-blocked)   echo "2026-05-29T01:00:00Z" ;;

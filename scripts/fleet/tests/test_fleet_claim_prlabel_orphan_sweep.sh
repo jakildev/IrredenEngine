@@ -67,7 +67,7 @@ case "$1" in
             *) exit 0 ;;
         esac ;;
     api)
-        printf '%s ' "$@" | grep -q 'events' && \
+        grep -q 'events' <<<"$*" && \
           python3 -c "import time;print(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time()-${STUB_AGE:-600})))"
         exit 0 ;;
     *) exit 0 ;;

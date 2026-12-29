@@ -51,7 +51,7 @@ verdict() {
     local input out
     input=$(jq -n --arg cwd "$2" --arg f "$3" '{cwd:$cwd, tool_input:{file_path:$f}}')
     out=$(printf '%s' "$input" | FLEET_ASSIGNED_WORKTREE="$1" bash "$GUARD" 2>/dev/null || true)
-    if printf '%s' "$out" | grep -q '"permissionDecision": *"deny"'; then
+    if grep -q '"permissionDecision": *"deny"' <<<"$out"; then
         echo DENY
     else
         echo allow
