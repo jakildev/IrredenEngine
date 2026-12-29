@@ -432,7 +432,8 @@ sleep 30 &
 LEASE_PID=$!
 "$IR_ACQUIRE" --quiet-lease irrun-waiter create "$LEASE_PID"
 rm -f "$FAKE_BUILD/quiet-window.started" "$FAKE_BUILD/quiet-window.release"
-"$IR_ACQUIRE" benchmark -- sh -c \
+# The drain leaves a loaded host time to park the waiter.
+IR_QUIET_DRAIN=9 "$IR_ACQUIRE" benchmark -- sh -c \
     "touch '$FAKE_BUILD/quiet-window.started'; while [ ! -f '$FAKE_BUILD/quiet-window.release' ]; do sleep .05; done" \
     >/dev/null 2>&1 &
 BENCH_PID=$!
@@ -449,7 +450,8 @@ for _attempt in $(seq 1 100); do
     [[ -e "$FAKE_BUILD/quiet-window.started" ]] && break
     sleep 0.05
 done
-sleep 1.2
+# Over 2 s, so whole-second stamps read more than the 1 s bound at any phase.
+sleep 2.2
 if kill -0 "$QUIET_RUN_PID" 2>/dev/null; then
     ok "quiet-deferred run remains queued beyond its eligible contention bound"
 else
