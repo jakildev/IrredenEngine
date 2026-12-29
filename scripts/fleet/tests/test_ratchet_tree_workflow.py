@@ -518,8 +518,8 @@ class SharedPullRequestJob(_FixtureTree, unittest.TestCase):
     """base-ratchets.yml: six ratchets, one job, no red hidden by another."""
 
     LINTS = (LAYERING, DUPLICATES, "scripts/lint_instruction_refs.py", PORTABILITY,
-             "scripts/lint_creation_size.py", "scripts/lint_creation_pipelines.py")
-    SUITES = ("scripts/tests/test_lint_creation_size.py",
+             "scripts/lint_creation_args.py", "scripts/lint_creation_pipelines.py")
+    SUITES = ("scripts/tests/test_lint_creation_args.py",
               "scripts/tests/test_lint_creation_pipelines.py")
     ENVIRONMENT = {"RATCHET_TIGHT_BASE", "RATCHET_ALLOW_BASELINE_RAISE"}
 

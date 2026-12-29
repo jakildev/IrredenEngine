@@ -484,7 +484,7 @@ class ShortChecks(unittest.TestCase):
                       mock.patch.object(_scout, "conditional_get", self.poll)):
             patch.start()
             self.addCleanup(patch.stop)
-        names = ("comment-refs dependency-pins duplicate-functions home-paths instruction-refs "
+        names = ("comment-refs dependency-pins base-ratchets home-paths "
                  "instruction-size no-plan-files closes-lint whitespace")
         self.green = [dict(name=name, id=i, status="completed", conclusion="success")
                       for i, name in enumerate(names.split(), 1)]

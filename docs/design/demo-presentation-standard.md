@@ -228,7 +228,7 @@ its entry file has been split.
 
 ## Enforcement
 
-A lint, `lint_demo_presentation.py`, follows `scripts/lint_creation_size.py`:
+A lint, `lint_demo_presentation.py`, follows `scripts/lint_creation_args.py`:
 a baseline file records, per target, the rule ids it does not yet meet. The
 baseline only shrinks. A pull request is checked against its base, the
 master-side job tightens the baseline, and the lint is registered in
@@ -299,7 +299,7 @@ strike either:
    adoption child edits the pipeline-registration function that the
    stage-suite adoption also moves, so it follows that file's suite child.
    The children for `shape_debug`, `fog_demo` and `voxel_editor` follow the
-   entry-file split of those creations, whose size budgets only shrink.
+   entry-file split of those creations.
 3. **Tightening**: the baseline is emptied for both tiers, suite adoption
    becomes a hard check, and the scaffold is updated.
 
