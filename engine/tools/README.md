@@ -123,6 +123,7 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   was linked, as one of another target can be, the build is not recorded.
   A map or another file that the link itself writes does not count while it is as
   the link left it. Edit one, and the target is refused until it is linked again.
+  Two programs that both write one map may never be current together.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.
   Delete it and build the target twice: such a file counts as an input too, so
@@ -494,6 +495,7 @@ scripts/fleet/tests/test_ir_build_generated_files.sh    # the same for headers t
 scripts/fleet/tests/test_ir_build_asked_headers.sh      # the same however a source asks whether a header exists
 scripts/fleet/tests/test_ir_build_searched_places.sh    # the same however a compile is told where to look
 scripts/fleet/tests/test_ir_build_link_inputs.sh        # new content in a file only a link line leads to
+scripts/fleet/tests/test_ir_build_link_outputs.sh       # a file that one link writes and another one reads
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts

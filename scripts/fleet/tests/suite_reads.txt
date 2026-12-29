@@ -107,6 +107,7 @@ engine/tools/bin/ir-acquire                                      test_ir_build_d
 engine/tools/bin/ir-acquire                                      test_ir_build_generated_files.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_hidden_edits.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_link_inputs.sh
+engine/tools/bin/ir-acquire                                      test_ir_build_link_outputs.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_memberless_archive.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_new_files.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_outside_outputs.sh
@@ -144,6 +145,7 @@ engine/tools/concurrency.toml                                    test_ir_build_f
 engine/tools/concurrency.toml                                    test_ir_build_generated_files.sh
 engine/tools/concurrency.toml                                    test_ir_build_hidden_edits.sh
 engine/tools/concurrency.toml                                    test_ir_build_link_inputs.sh
+engine/tools/concurrency.toml                                    test_ir_build_link_outputs.sh
 engine/tools/concurrency.toml                                    test_ir_build_memberless_archive.sh
 engine/tools/concurrency.toml                                    test_ir_build_new_files.sh
 engine/tools/concurrency.toml                                    test_ir_build_outside_outputs.sh
@@ -173,6 +175,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_ir_build_a
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_generated_files.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_hidden_edits.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_link_inputs.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_build_link_outputs.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_memberless_archive.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_new_files.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_outside_outputs.sh
@@ -204,6 +207,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_build_f
 engine/tools/lib/quiet_window.py                                 test_ir_build_generated_files.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_hidden_edits.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_link_inputs.sh
+engine/tools/lib/quiet_window.py                                 test_ir_build_link_outputs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_memberless_archive.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_new_files.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_outside_outputs.sh

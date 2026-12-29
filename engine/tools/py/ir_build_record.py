@@ -51,9 +51,13 @@ library, named by its path, by an option, or in a list or a script that the line
 names, and one that ``-l`` or ``-framework`` finds in a directory that they name.
 A link can write files besides its output, such as a map, but its words alone do not
 settle which: the value of one option can look like another. So a file counts as one
-that a link wrote only if every way to read the words says so, and the build that made
-the output wrote the file too. ``linked`` in the state directory keeps what each was
-then. One that is no longer as it was left is an input again.
+that a link wrote only if every way to read the words says so, neither make nor the
+linker lists it as read, and the build that made the output wrote the file too.
+``linked`` in the state directory keeps what it was then, for that output alone. One
+that is no longer as that link left it is an input again. When one build runs several
+links that may write the same file, that holds only for an output made after the file, or
+last: an earlier one may have read what was there before. So two programs that both do
+write one file, such as a map, may never be current together.
 
 A build also writes files that its own compiles read, and may do so too late.
 ``settled`` therefore lists the build directory as well. An object is out of date
@@ -105,9 +109,10 @@ they see a directory outside the build directory that only the compiler, its
 configuration or a script that starts it knows of, a search variable such as ``CPATH``
 that is not what it was in the last build, a file that a custom command reads but its
 rule does not list, or an input that a link line gives as a file to write, if something
-else writes it while the build that links it runs. A header that is rewritten while a
-file that includes it compiles goes unseen too: only a missing dependency between the
-two lets that happen.
+other than a link writes it in the build that links it. Such an input that another link
+writes while this one runs goes unseen too, as does a header that is rewritten while a
+file that includes it compiles: only a missing dependency between the two lets that
+happen.
 
 Usage:
     ir_build_record.py begin   --build-dir DIR
@@ -327,6 +332,11 @@ _SECOND_NS = 1_000_000_000
 _MAX_DIGESTED = 1 << 20
 # Older than any source. Zero can read as a missing file.
 _OLDEST_NS = _SECOND_NS
+
+
+# For each linked output, the state in which its own link left the files that it wrote
+# besides that.
+_Linked = dict[str, dict[str, list[int]]]
 
 
 class StaleBuild(Exception):
@@ -549,15 +559,15 @@ def _left_state(path: str) -> list[int] | None:
     return [info.st_mtime_ns, info.st_size, info.st_ino]
 
 
-def _load_linked(build_dir: Path) -> dict[str, list[int]]:
-    """The state in which links left the files they wrote besides their outputs."""
+def _load_linked(build_dir: Path) -> _Linked:
     try:
-        return dict(json.loads(_linked_path(build_dir).read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError):
+        stored = json.loads(_linked_path(build_dir).read_text(encoding="utf-8"))
+        return {output: dict(left) for output, left in stored.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
         return {}
 
 
-def _store_linked(build_dir: Path, linked: dict[str, list[int]]) -> None:
+def _store_linked(build_dir: Path, linked: _Linked) -> None:
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=build_dir / STATE_DIR,
                                      prefix="linked.", delete=False) as stream:
         json.dump(linked, stream)
@@ -1288,16 +1298,16 @@ class _Commands:
     the same options say.
     """
 
-    def __init__(self, rules: list[_Rule], build_dir: Path, linked: dict[str, list[int]],
+    def __init__(self, rules: list[_Rule], build_dir: Path, linked: _Linked,
                  built_ns: int | None = None) -> None:
         """``built_ns`` is when the build started that has just ended, if one has."""
         self.build_dir = build_dir
-        # The files that links wrote besides their outputs, as they left them.
         self.linked = linked
         self.built_ns = built_ns
         self.rules = [rule for rule in rules if self._is_compile(rule)]
         self.links = [rule for rule in rules if rule.links]
         self._named: dict[Path, frozenset[str]] = {}
+        self._claims: dict[Path, set[str]] = {}
         self._searches: dict[Path, _Search] = {}
         self._variables: dict[Path, dict[str, str]] = {}
         self._words: dict[tuple[Path, str], list[str]] = {}
@@ -1343,36 +1353,78 @@ class _Commands:
         found = self._named.get(rule.output)
         if found is None:
             found = self.search(rule).named if self._is_compile(rule) else frozenset()
+            if rule.links and self._built_at(rule.output):
+                self.linked.pop(str(rule.output), None)
             found = self._named[rule.output] = found.union(
                 *(self._linked(rule, path) for path in rule.links))
         return found
 
     def _linked(self, rule: _Rule, path: Path) -> set[str]:
         """Every file that a link line leads to, but for those that the link writes."""
+        return self._link(rule, path, functools.partial(self._is_left, rule)).named()
+
+    def _link(self, rule: _Rule, path: Path, is_left: Callable[[str], bool]) -> _Link:
         link = _Link(self, str(rule.binary), {str(path), str(rule.output), str(rule.depfile)},
-                     self._is_built(rule.output))
+                     is_left)
         link.take_line(str(path))
-        return link.named()
+        return link
 
-    def _is_built(self, output: Path) -> bool:
-        """Whether the build that has just ended made ``output``."""
+    def _built_at(self, output: Path) -> int:
+        """When the build that has just ended made ``output``; 0 if it did not."""
         try:
-            return self.built_ns is not None and output.stat().st_mtime_ns >= self.built_ns
+            made_ns = output.stat().st_mtime_ns
         except OSError:
-            return False
+            return 0
+        return made_ns if self.built_ns is not None and made_ns >= self.built_ns else 0
 
-    def is_left(self, path: str, *, is_built: bool) -> bool:
-        """Whether a file that a link line seems to write is as a link left it.
+    def _is_left(self, rule: _Rule, path: str) -> bool:
+        """Whether a file that the link of ``rule`` seems to write is as that link left it.
 
-        ``is_built`` says that the link has just run. What it wrote is then new, and is
-        kept in ``linked``; an older file is one that it can only have read.
+        If the link has just run, what it wrote is new, and an older file is one that it
+        can only have read. What another link writes tells nothing about this one.
         """
         state = _left_state(path)
-        if state is None:
+        if state is None or path in self._read_by(rule):
             return False
-        if is_built and self.built_ns is not None and state[0] >= self.built_ns:
-            self.linked[path] = state
-        return self.linked.get(path) == state
+        left = self.linked.get(str(rule.output), {})
+        if (path not in left and self.built_ns is not None and state[0] >= self.built_ns
+                and (built_ns := self._built_at(rule.output))
+                and (built_ns > state[0] or not self._is_claimed_later(rule, path))):
+            left = self.linked.setdefault(str(rule.output), {})
+            left[path] = state
+        return left.get(path) == state
+
+    def _is_claimed_later(self, rule: _Rule, path: str) -> bool:
+        """Whether the build made another output, not before that of ``rule``, whose link may
+        write ``path``.
+
+        That of ``rule`` may then have read what was there earlier.
+        """
+        return any(other.output != rule.output
+                   and self._built_at(other.output) >= self._built_at(rule.output)
+                   and path in self._claimed_by(other) for other in self.links)
+
+    def _claimed_by(self, rule: _Rule) -> set[str]:
+        """Every file that the link of ``rule`` writes by some way to read its words."""
+        claims = self._claims.get(rule.output)
+        if claims is None:
+            claims = self._claims[rule.output] = set()
+            for path in rule.links:
+                link = self._link(rule, path, lambda _: True)
+                link.named()
+                claims |= link.maybe_claimed
+            if claims:
+                claims -= self._read_by(rule)
+        return claims
+
+    def _read_by(self, rule: _Rule) -> set[str]:
+        """What make, or the linker where it says so, lists as read to make the output."""
+        try:
+            words = _depfile_words(rule)
+        except OSError:
+            words = set()
+        return {self.real(os.path.join(rule.binary, name))
+                for name in (*map(str, rule.prerequisites), *words)}
 
     def variables(self, rule_dir: Path) -> dict[str, str]:
         """What the makefiles of one target define."""
@@ -1476,10 +1528,19 @@ def _link_parts(words: list[str]) -> list[str]:
 
 
 def _link_outputs(words: list[str]) -> set[str]:
-    """The files that a link's command seems to say it writes."""
-    parts = _link_parts(words)
-    return {following for part, following in zip(parts, parts[1:])
-            if _LINK_OUTPUT_RE.fullmatch(part)}
+    """The files that a link's command seems to say it writes.
+
+    Only a comma after ``-Wl`` divides a word, and only the first ``=`` ends an option:
+    either can be a character of the file's name.
+    """
+    given = [part for word in words if not _TO_LINKER_RE.fullmatch(word)
+             for part in (word.split(",")[1:] if word.startswith("-Wl,") else [word])]
+    outputs = set()
+    for part, following in zip(given, [*given[1:], ""]):
+        option, divided, value = part.partition("=")
+        if _LINK_OUTPUT_RE.fullmatch(option):
+            outputs.add(value if divided else following)
+    return outputs - {""}
 
 
 def _spans(word: str) -> list[str]:
@@ -1504,14 +1565,16 @@ class _Link:
     """
 
     def __init__(self, commands: _Commands, binary: str, known: set[str],
-                 is_built: bool) -> None:
+                 is_left: Callable[[str], bool]) -> None:
+        """``is_left`` says whether the link wrote a file that it seems to write."""
         self.commands = commands
         self.binary = binary
-        self.is_built = is_built
+        self.is_left = is_left
         # What CMake says the link writes, and its own line.
         self.known = {commands.real(path) for path in known}
-        # What its words seem to say that it writes.
+        # What its words seem to say that it writes, by every way to read them and by some.
         self.claimed: set[str] = set()
+        self.maybe_claimed: set[str] = set()
         self.places = {binary}
         for name in _LIBRARY_VARIABLES:
             self.places.update(os.path.join(binary, place)
@@ -1539,18 +1602,20 @@ class _Link:
         return {path for path in found if not self._is_written(self.commands.real(path))}
 
     def _is_written(self, path: str) -> bool:
-        return path in self.known or (
-            path in self.claimed and self.commands.is_left(path, is_built=self.is_built))
+        return path in self.known or (path in self.claimed and self.is_left(path))
 
-    def _claim(self, names: set[str]) -> None:
-        self.claimed.update(self.commands.real(os.path.join(self.binary, name)) for name in names)
+    def _claim(self, readings: list[list[str]]) -> None:
+        claims = [{self.commands.real(os.path.join(self.binary, name))
+                   for name in _link_outputs(words)} for words in readings]
+        self.claimed |= set.intersection(*claims)
+        self.maybe_claimed |= set.union(*claims)
 
     def take_line(self, path: str) -> None:
         """Take in the names in the link line itself, which a shell reads."""
         self._texts.add(path)
         words = _command_words(self.commands.link_text(path, True))
         self._take_words(words)
-        self._claim(_link_outputs(words))
+        self._claim([words])
 
     def take(self, path: str, *, is_options: bool) -> None:
         """Take in the names in one file, whose own directory they can be relative to."""
@@ -1561,7 +1626,7 @@ class _Link:
         for words in readings:
             self._take_words(words)
         if is_options:
-            self._claim(set.intersection(*map(_link_outputs, readings)))
+            self._claim(readings)
         # A list of files has one a line, spaces and all.
         for line in text.split("\n"):
             self._take_name(line)
