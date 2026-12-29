@@ -841,6 +841,11 @@ _ir_queue_refresh() {
     _IR_QUEUE_REFRESH=$((now + 5))
 }
 
+# _ir_queue_turn <resource> <now> — 0 when no live place ahead of this request
+# counts. A parked or expired place can count again at any moment, so a turn
+# read before the lock is taken only saves a futile attempt. The one that
+# grants is read while holding the lock: a waiter that returns after it finds
+# the lock taken.
 _ir_queue_turn() {
     local resource="$1" now="$2" var="_IR_PLACE_$1" file pid token stamp kind state until
     local own="${!var}" first_capture=0 first_bundle=0 number
@@ -921,8 +926,11 @@ ir_acquire_exclusive() {
         _ir_queue_refresh "$now" || return 1
         if (( defer != 2 )) && _ir_queue_turn "$subdir" "$now" && _ir_try_lock "$lockdir"; then
             _ir_record_held "$lockdir"
-            _ir_queue_leave "$subdir"
-            return 0
+            if _ir_queue_turn "$subdir" "$now"; then
+                _ir_queue_leave "$subdir"
+                return 0
+            fi
+            _ir_release_one "$lockdir"
         fi
         if $nonblock; then
             return 1
@@ -967,6 +975,14 @@ _ir_cpu_slots_free() {
     (( free >= want ))
 }
 
+_ir_drop_slots() {
+    local slot
+    for slot in ${got[@]+"${got[@]}"}; do
+        _ir_release_one "$slot"
+    done
+    got=()
+}
+
 # Caller holds cpu/walk and has counted at least want free slots.
 _ir_take_slots() {
     local i slot
@@ -980,12 +996,7 @@ _ir_take_slots() {
     done
     # A slot that read as free can still refuse the take (an older
     # helper copy walks ungated): release the partials before the gate.
-    if (( ${#got[@]} < want )); then
-        for slot in ${got[@]+"${got[@]}"}; do
-            _ir_release_one "$slot"
-        done
-        got=()
-    fi
+    (( ${#got[@]} >= want )) || _ir_drop_slots
 }
 
 _ir_reservation_config() {
@@ -1019,7 +1030,11 @@ _ir_try_bundle() {
     if _ir_try_lock "$perf"; then
         _ir_record_held "$perf"
         _ir_take_slots
-        (( ${#got[@]} == 0 )) || return 0
+        if (( ${#got[@]} > 0 )); then
+            _ir_queue_turn cpu "$now" && _ir_queue_turn perf "$now" &&
+                _ir_queue_turn gpu "$now" && return 0
+            _ir_drop_slots
+        fi
         _ir_release_one "$perf"
     fi
     _ir_release_one "$gpu"
@@ -1152,6 +1167,7 @@ ir_acquire_cpu() {
             _ir_record_held "$gate"
             if _ir_cpu_slots_free "$want" "$budget"; then
                 _ir_take_slots
+                _ir_queue_turn cpu "$now" || _ir_drop_slots
             fi
             _ir_release_one "$gate"
             if (( ${#got[@]} > 0 )); then
@@ -1487,7 +1503,10 @@ _ir_lease_reacquire() {
         # owner exits.
         now="$(date +%s)"
         _ir_queue_refresh "$now" || return 1
-        _ir_queue_turn gpu "$now" && _ir_try_lock "$lockdir" "$holder" "$owner" && break
+        if _ir_queue_turn gpu "$now" && _ir_try_lock "$lockdir" "$holder" "$owner"; then
+            _ir_queue_turn gpu "$now" && break
+            _ir_lock_detach "$lockdir" || true
+        fi
         ${nonblock:-false} && return 1
         if _ir_wait_expired "$(( now - started ))" "$timeout"; then
             echo "ir-acquire: timeout reacquiring the gpu lock (${timeout}s)" >&2
