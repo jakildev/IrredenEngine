@@ -1809,6 +1809,12 @@ remember_decline() {
     printf '%s\n%s\n%s\n' "$2" "$3" "${4:-}" > "$f" 2>/dev/null || return 0
     [[ "$shadow" =~ ^[0-9]+$ ]] && printf 'shadow_merged_pr=%s\n' "$shadow" >> "$f" 2>/dev/null
     [[ -n "$runtime" ]] && printf 'runtime=%s\n' "$runtime" >> "$f" 2>/dev/null
+    if [[ "$runtime" == codex && "$(host_key)" == mac ]] &&
+            python3 "$FLEET_LIB_DIR/fleet_decline.py" codex-device "$3"; then
+        printf 'device=unavailable\n' >> "$f" 2>/dev/null || return 0
+        target_dispatch_handback "$1"
+        log "$1: Codex device unavailable, grant returned for Claude"
+    fi
 }
 
 # An abandoned target: the pane exited with its claim label standing and no

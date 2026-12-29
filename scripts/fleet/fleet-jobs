@@ -43,8 +43,8 @@ terminal) until that process ends, then fails with 125. The last stderr line
 always names the job's state.
 
 State: ${FLEET_STATE_DIR:-~/.fleet/state}/jobs/<pane>/<job-id>/{meta.json,job.log}.
-The pane is the basename of the cwd's .claude/worktrees/<name> checkout, which
-must be a linked worktree registered with the engine or game repository; a set
+The pane is <name> in .claude/worktrees/<name>, codex-<name> in .codex/worktrees/<name>/<repo>.
+The checkout must be registered with the engine or game repository. A set
 FLEET_ASSIGNED_WORKTREE that names a different pane is refused. Contract:
 docs/agents/FLEET-RUNTIME.md § "Long-running jobs".
 """
@@ -154,16 +154,18 @@ def same_path(a, b):
 
 
 def registered_worktree(top):
-    """True when top is <repo>/.claude/worktrees/<name>, a linked worktree
-    <repo>'s own worktree list names, and <repo> is the engine repository
+    """True when top is a linked worktree <repo>'s own worktree list names,
+    and <repo> is the engine repository
     this script belongs to or its creations/game repository. A lookalike
     path holding a standalone repository, a .git file borrowed from another
     worktree, or a worktree of any other repository is not a pane."""
-    repo = Path(*top.parts[:-3])
     common = git_lines(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
     engine = git_lines(script_repo(), "rev-parse", "--path-format=absolute",
                        "--git-common-dir")
-    if not common or not engine or not same_path(common[0], repo / ".git"):
+    if not common or not engine:
+        return False
+    repo = Path(common[0]).parent
+    if top.parts[-3:-1] == (".claude", "worktrees") and not same_path(repo, top.parents[2]):
         return False
     engine_repo = Path(engine[0]).parent
     if not any(same_path(repo, fleet) for fleet in (engine_repo,
@@ -179,19 +181,24 @@ def pane_name(cwd):
     # only confirms it: an environment value alone never selects a pane.
     top = checkout_root(cwd)
     parts = top.parts if top else ()
-    if len(parts) < 4 or parts[-3:-1] != (".claude", "worktrees"):
-        raise UsageError("no pane: the cwd is not a .claude/worktrees/<name> checkout")
+    codex = parts[-4:-2] == (".codex", "worktrees")
+    if parts[-3:-1] == (".claude", "worktrees"):
+        name = parts[-1]
+    elif codex:
+        name = parts[-2]
+    else:
+        raise UsageError("no pane: expected a linked Claude or Codex worktree")
     if not registered_worktree(top):
         raise UsageError(f"no pane: {top} is not a registered worktree of the engine "
                          "or game repository")
-    name = parts[-1]
     assigned = os.environ.get("FLEET_ASSIGNED_WORKTREE", "").rstrip("/\\")
-    if assigned and re.split(r"[/\\]", assigned)[-1] != name:
+    if assigned and re.split(r"[/\\]", assigned)[-1] != name and not (
+            codex and same_path(assigned, top)):
         raise UsageError(f"FLEET_ASSIGNED_WORKTREE {assigned!r} is not this checkout's "
                          f"pane {name!r}")
     if not NAME_RE.fullmatch(name):
         raise UsageError(f"invalid pane name {name!r}")
-    return name
+    return "codex-" + name if codex else name
 
 
 def pane_dir(cwd):

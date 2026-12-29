@@ -1074,6 +1074,20 @@ class Isolation(JobsCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("no pane", result.stderr)
 
+    def test_codex_pane_uses_registered_session_not_repo_basename(self):
+        tree = self.clone(self.root / ".codex/worktrees/session/engine")
+        for assigned in (None, "session", tree):
+            env = self.env(None)
+            if assigned:
+                env["FLEET_ASSIGNED_WORKTREE"] = str(assigned)
+            result = subprocess.run([sys.executable, str(self.subject), "start", "fleet-tests"],
+                                    cwd=tree, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            job = result.stdout.split()[1]
+            self.assertTrue((self.state / "jobs/codex-session" / job).is_dir())
+            self.assertEqual(self.jobs(["wait", job], cwd=tree, assigned=False).returncode, 0)
+        self.assertEqual(self.jobs(["list"], cwd=tree, pane="engine").returncode, 2)
+
     def test_lookalike_checkout_cannot_select_a_pane(self):
         release = self.root / "release"
         job = self.start(["build", "--", "hold", str(release)], pane=self.pane_b)
@@ -1092,6 +1106,8 @@ class Isolation(JobsCase):
             "standalone repository under the engine": self.lookalike(
                 self.main / worktrees / "pool-zs"),
             "borrowed .git file": borrowed,
+            "Codex standalone": self.lookalike(self.root / ".codex/worktrees/pool-x/engine"),
+            "Codex foreign": self.clone(self.root / ".codex/worktrees/pool-y/engine", main=other),
             "worktree of another repository": self.clone(other / worktrees / "pool-zo",
                                                          main=other),
         }

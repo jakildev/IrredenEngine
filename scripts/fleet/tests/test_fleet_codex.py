@@ -1,5 +1,6 @@
 """Codex transport tests use synthetic events and never launch a paid model."""
 
+import ast
 import contextlib
 import errno
 import io
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_policy as policy
+import fleet_codex_probes as probes
 
 
 class Transport(unittest.TestCase):
@@ -652,32 +654,92 @@ class Transport(unittest.TestCase):
                     self.assertEqual(json.loads(result.stdout).get("decision"), expected)
 
     def test_display_validator_list_covers_every_fleet_run_driver(self):
-        # A new driver that launches a demo through fleet-run times out on a
-        # macOS Codex worker until it is named in DISPLAY_VALIDATORS.
         repo = Path(__file__).resolve().parents[3]
-        launches = {".py": (r"^if __name__ == [\"']__main__[\"']",
-                            r"(?:[\"']fleet-run[\"']|resolve_fleet_run\(\))"),
-                    ".sh": (r"^\s*fleet-run\s",)}
-        drivers = set()
-        for path in (repo / "scripts").rglob("*"):
-            rel = path.relative_to(repo).as_posix()
-            if (path.suffix not in launches or rel.startswith("scripts/fleet/")
-                    or path.name.startswith("test_")):
+        scripts = repo / "scripts"
+        sources = {}
+        for path in scripts.rglob("*"):
+            if path.suffix not in (".py", ".sh") or path.name.startswith("test_"):
                 continue
-            text = path.read_text()
-            if all(re.search(pattern, text, re.M) for pattern in launches[path.suffix]):
-                drivers.add(rel)
-        self.assertTrue(drivers)
-        # The hosted gate's own driver: its build phase runs cmake, and a prefix
-        # rule on the script would let that out of the sandbox too.
-        drivers.remove("scripts/perf/ci_gate.py")
-        # This matrix reaches fleet-run through profile_matrix.run_rounds.
-        drivers.add("scripts/perf/chunk_gate_controls.py")
-        drivers.add("scripts/perf/sdf_controls.py")
-        drivers.add("scripts/perf/sun_depth_slab_timing.py")
-        drivers.add("scripts/perf/cross_axis_contact_ao_timing.py")
-        drivers.add("scripts/presentation-verify.py")
-        self.assertEqual(drivers, set(policy.DISPLAY_VALIDATORS))
+            if path.is_relative_to(scripts / "fleet") or "tests" in path.relative_to(scripts).parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            if path.suffix == ".py":
+                tree = ast.parse(source)
+                if ast.get_docstring(tree) is not None:
+                    tree.body.pop(0)
+                source = ast.unparse(tree)
+            else:
+                source = re.sub(r"(?m)^\s*#.*", "", source)
+            sources[path.relative_to(repo).as_posix()] = source
+
+        direct = re.compile(
+            r"""(?:['"]|--\s+|(?m:^\s*(?:exec\s+)?))(?:fleet-run|ir-run|ir-perf-grid)"""
+            r"""(?=[\s'";]|$)|/(?:fleet-run|ir-run)['"]|"""
+            r"\b(?:resolve_fleet_run|run_capture|run_rounds|settle_binaries|"
+            r"MTLCreateSystemDefaultDevice|MTLCopyAllDevices)\s*\(")
+        drivers = {name for name, source in sources.items() if direct.search(source)}
+        # A driver may launch another script by path, including through a
+        # manifest. Merely importing a parser from it does not launch anything.
+        while True:
+            children = {Path(name).name for name in drivers}
+            parents = {name for name, source in sources.items()
+                       if ("sys.executable" in source or "python3" in source
+                           or "runpy." in source or name.endswith(".sh"))
+                       and any(child in source for child in children)}
+            if parents <= drivers:
+                break
+            drivers.update(parents)
+        drivers -= {"scripts/verify_common.py", "scripts/perf/profile_matrix.py"}
+        covered = set(policy.DISPLAY_VALIDATORS + policy.MAC_DISPLAY_VALIDATORS
+                      + policy.METAL_VALIDATORS + policy.HOSTED_ONLY)
+        self.assertEqual(drivers, covered)
+
+    def test_probe_matrix_uses_the_outer_driver_policy(self):
+        commands = dict(probes.commands("out"))
+        rules = policy.rules(Path("/work"), "worker", macos=True)
+        for name, command in commands.items():
+            with self.subTest(name=name):
+                argv = shlex.split(command)
+                allowed = any(f'pattern={json.dumps(argv[:i])}, decision="allow"' in rules
+                              for i in range(1, len(argv) + 1))
+                self.assertEqual(allowed, name not in {"ci_pair", "ci_gate", "math"})
+        for script in (policy.DISPLAY_VALIDATORS + policy.MAC_DISPLAY_VALIDATORS
+                       + policy.METAL_VALIDATORS):
+            if script.startswith("scripts/perf/"):
+                self.assertTrue(any(script in command for command in commands.values()), script)
+
+    def test_probe_reports_failed_launches_and_requires_evidence(self):
+        self.assertEqual(probes.failure("guard", 0, "QUIET=guarded", 0), "")
+        self.assertTrue(probes.failure("guard", 0, "QUIET=unguarded", 0))
+        self.assertTrue(probes.failure("midi", 0, "Created MidiIn", 0))
+        self.assertTrue(probes.failure("lua", 0, "[run-verdict] FAIL", 0))
+        self.assertEqual(probes.failure("tests", 0, "[run-verdict] FAIL reason=scripted", 0), "")
+        self.assertEqual(probes.failure("gpu", 69, "RESULT=NO-DISPLAY\nwrapped exit", 0),
+                         "RESULT=NO-DISPLAY")
+        with tempfile.TemporaryDirectory() as folder, patch.object(probes, "SHAPE", Path(folder)):
+            capture = Path(folder) / "capture.mp4"
+            capture.write_bytes(b"frame")
+            self.assertEqual(probes.failure("capture", 0, "", 0), "")
+            self.assertTrue(probes.failure("capture", 0, "", capture.stat().st_mtime_ns + 1))
+
+    def test_lease_grants_name_the_child_and_only_native_metal_scripts(self):
+        root = Path("/work")
+        rules = policy.rules(root, "worker", macos=True)
+        other_hosts = policy.rules(root, "worker", macos=False)
+        self.assertNotIn('pattern=["ir-acquire"', other_hosts)
+        for script in policy.MAC_DISPLAY_VALIDATORS + policy.METAL_VALIDATORS:
+            self.assertNotIn(script, other_hosts)
+        leases = [json.loads(line.split("pattern=")[1].split(", decision=")[0])
+                  for line in rules.splitlines() if 'pattern=["ir-acquire"' in line]
+        children = [["fleet-run"]] + [
+            ["python3", path] for script in policy.METAL_VALIDATORS
+            for path in (script, str(root / script))]
+        self.assertCountEqual(leases, [
+            ["ir-acquire", *flags, "--", *child]
+            for flags in (["gpu"], ["benchmark"], ["--quiet-guard", "benchmark"])
+            for child in children])
+        for script in policy.HOSTED_ONLY:
+            self.assertNotIn(script, rules)
 
     def test_run_classifies_only_failed_explicit_limit_events(self):
         cases = (

@@ -75,6 +75,17 @@ class DeclineMetadataTests(unittest.TestCase):
                 changed = dict(self.record, updatedAt="2026-11-18T00:00:01Z")
                 self.assertIsNone(self.metadata(changed))
 
+    def test_device_handoff_survives_a_closed_gate_until_target_change_or_expiry(self):
+        for reason in ("NO-DISPLAY", "No Metal device", "Failed to create Metal device."):
+            self.assertTrue(fleet_decline.codex_device_decline(reason))
+        for reason in ("[objection] NO-DISPLAY", "Metal shader compilation failed", "awake=0"):
+            self.assertFalse(fleet_decline.codex_device_decline(reason))
+        self.write_decline("NO-DISPLAY", 31 * 60, runtime="codex\ndevice=unavailable")
+        self.assertEqual(self.metadata()["class"], "sandbox")
+        self.assertIsNone(self.metadata(dict(self.record, updatedAt="2026-11-19T00:00:00Z")))
+        self.write_decline("NO-DISPLAY", 8 * 86400, runtime="codex\ndevice=unavailable")
+        self.assertIsNone(self.metadata())
+
     def test_incident_reasons_are_temporary(self):
         reasons = (
             "blocked: Codex quiet-window hook stalled every post-review operation",
