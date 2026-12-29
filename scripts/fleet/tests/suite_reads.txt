@@ -261,6 +261,7 @@ engine/tools/py/ir_build_record.py                               test_ir_build_m
 engine/tools/py/ir_build_record.py                               test_ir_build_stale_target_real_cmake.sh
 engine/tools/py/ir_build_record.py                               test_ir_build_stale_target_retry.sh
 engine/tools/py/ir_build_record.py                               test_perf_capture.py
+engine/tools/py/ir_build_record.py                               test_perf_gate_controls.py
 engine/video/src/metal/video_backend.cpp                         test_lint_rules_sweeps.py
 engine/video/src/opengl/video_backend.cpp                        test_lint_rules_sweeps.py
 engine/world/include/irreden/world/save_component_inventory.hpp  test_lint_rules_sweeps.py
