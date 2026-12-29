@@ -394,6 +394,73 @@ seed_place() {
 }
 yielding() { grep -q ' bundle yielding ' "$IR_LOCK_ROOT/gpu/queue/2"; }
 
+# join_request <tag> <marks> [pause]: queues for the GPU in the background and
+# records <tag> when granted. With `pause` it stops once, just before it
+# publishes its first place, until <tag>.go exists.
+join_request() {
+    bash -c '
+        source "$1"; tag="$2" _IR_QUEUE_MARKS="$3" pause="$4"
+        ln() {
+            if [[ -n "$pause" && "${2%/*}" == */gpu/queue ]]; then
+                pause=""
+                touch "$CASE/$tag.at"
+                until [[ -e "$CASE/$tag.go" ]]; do command sleep 0.02; done
+            fi
+            command ln "$@"
+        }
+        ir_acquire_exclusive lock gpu && printf %s "$tag" >> "$CASE/order"
+    ' _ "$HELPERS" "$1" "$2" "${3:-}" & REQUEST=$!
+    PIDS+=("$REQUEST")
+}
+export CASE
+
+# The last place leaves between the numbers two requests work out.
+case_root join-drained
+hold_resource blocker gpu
+seed_place 5 ordinary waiting
+join_request A 100 pause
+first=$REQUEST
+wait_for 5 test -e "$CASE/A.at" || bad "the first join stops at its link"
+rm -f "$IR_LOCK_ROOT/gpu/queue/5"
+join_request B 100 pause
+wait_for 5 test -e "$CASE/B.at" || bad "the second join stops at its link"
+touch "$CASE/A.go"
+await_place gpu "$first" "the first join"
+touch "$CASE/B.go"
+await_place gpu "$REQUEST" "the second join"
+touch "$CASE/blocker.go"
+wait
+assert_eq "$(cat "$CASE/order")" AB "two joins across a drained queue run in the order they were published"
+
+# A slow join lands on a number that was used and left while it was stopped.
+# With one mark kept, the mark of that number is gone as well.
+for marks in 100 1; do
+    case_root "join-stale-$marks"
+    hold_resource blocker gpu
+    seed_place 5 ordinary waiting
+    join_request L "$marks" pause
+    late=$REQUEST
+    wait_for 5 test -e "$CASE/L.at" || bad "the slow join stops at its link"
+    passing=()
+    for n in 6 7; do
+        join_request x "$marks"
+        await_place gpu "$REQUEST" "passing waiter $n"
+        passing+=("$REQUEST")
+    done
+    join_request E "$marks"
+    await_place gpu "$REQUEST" "the earlier waiter"
+    kill -KILL "${passing[@]}"
+    wait "${passing[@]}" 2>/dev/null
+    rm -f "$IR_LOCK_ROOT/gpu/queue"/[567]
+    assert_eq "$([[ -e "$IR_LOCK_ROOT/gpu/queue/used/6" ]] && echo kept || echo removed)" \
+        "$( (( marks == 1 )) && echo removed || echo kept)" "$marks marks: the mark of the reused number"
+    touch "$CASE/L.go"
+    await_place gpu "$late" "the slow join"
+    touch "$CASE/blocker.go"
+    wait
+    assert_eq "$(cat "$CASE/order")" EL "$marks marks: a slow join does not take a number below a waiter"
+done
+
 case_root returning
 seed_place 1 ordinary parked
 hold_resource hog cpu 2

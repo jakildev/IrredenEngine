@@ -108,7 +108,9 @@ Blocking GPU and perf requests, including GPU lease reacquisitions, take a
 numbered place under the resource's `queue/`. The first live waiter gets the
 next turn. A quiet-window park preserves the number but lets others pass.
 A heartbeat older than 30 seconds stops counting even if the pid is in use.
-A returning waiter refreshes its original number. A request reads its turn
+A returning waiter refreshes its original number. Numbers follow the order in
+which places are published: `queue/used/` marks the numbers already passed, so
+a slow request never lands below a later one. A request reads its turn
 again once it holds the lock and gives the lock back to an earlier waiter that
 has returned. When the rename that gives it back fails, the request retries it
 before its next attempt; a lent GPU lock stays lent until its turn comes.

@@ -780,6 +780,7 @@ _IR_PLACE_cpu=""
 _IR_QUEUE_KIND=ordinary
 _IR_QUEUE_STATE=waiting
 _IR_QUEUE_REFRESH=0
+_IR_QUEUE_MARKS=100
 
 _ir_queue_write() {
     local file="$1" state="$2" now="$3"
@@ -787,26 +788,54 @@ _ir_queue_write() {
         "$now" "$_IR_QUEUE_KIND" "$state" "${reserve_until:-0}" > "$file"
 }
 
+# _ir_queue_highest <dir>: sets _IR_HIGHEST to its highest number, or 0.
+_ir_queue_highest() {
+    local file
+    _IR_HIGHEST=0
+    for file in "$1"/[0-9]*; do
+        file=${file##*/}
+        [[ "$file" != *'*'* ]] || continue
+        (( file <= _IR_HIGHEST )) || _IR_HIGHEST=$file
+    done
+    return 0
+}
+
+# Places are numbered in the order they are published. A number goes out only
+# after the one below it has a mark in `used/`, and a place that lands on a
+# number already marked by another file is taken back: a higher number may have
+# gone out since this request looked. Marks _IR_QUEUE_MARKS below the highest
+# mark are removed, so a place that far down is taken back too.
 _ir_queue_join() {
-    local resource="$1" now="$2" dir="$IR_LOCK_ROOT/$1/queue" n=0 file tmp
+    local resource="$1" now="$2" dir="$IR_LOCK_ROOT/$1/queue" n tries file tmp drop
     ${nonblock:-false} && return 0
-    mkdir -p "$dir" || return 1
+    mkdir -p "$dir/used" || return 1
     _IR_QUEUE_TOKEN="$(ir_self_owner_token)"
     _ir_lock_rand
     tmp="$dir/.$$.$_IR_RAND"
     _ir_queue_write "$tmp" waiting "$now" || return 1
-    for file in "$dir"/[0-9]*; do
-        [[ -f "$file" ]] || continue
-        (( ${file##*/} <= n )) || n=${file##*/}
-    done
-    local limit=$((n + 128))
-    while (( n < limit )); do
+    drop=("$tmp")
+    for (( tries = 0; tries < 128; tries++ )); do
+        _ir_queue_highest "$dir/used"
+        n=$_IR_HIGHEST
+        _ir_queue_highest "$dir"
+        (( n >= _IR_HIGHEST )) || n=$_IR_HIGHEST
+        if (( n > 0 )) && [[ ! -e "$dir/used/$n" ]]; then
+            ln "$dir/$n" "$dir/used/$n" 2>/dev/null || [[ -e "$dir/used/$n" ]] || continue
+        fi
         n=$((n + 1))
-        if ln "$tmp" "$dir/$n" 2>/dev/null; then
-            printf -v "_IR_PLACE_$resource" '%s' "$dir/$n"
-            rm -f "$tmp"
+        ln "$tmp" "$dir/$n" 2>/dev/null || continue
+        printf -v "_IR_PLACE_$resource" '%s' "$dir/$n"
+        # The mark is read first: one removed before that read shows in the second.
+        if [[ ! -e "$dir/used/$n" || "$dir/used/$n" -ef "$tmp" ]] &&
+                _ir_queue_highest "$dir/used" && (( _IR_HIGHEST - n < _IR_QUEUE_MARKS )); then
+            for file in "$dir/used"/[0-9]*; do
+                [[ -e "$file" ]] || continue
+                (( _IR_HIGHEST - ${file##*/} < _IR_QUEUE_MARKS )) || drop+=("$file")
+            done
+            rm -f "${drop[@]}"
             return 0
         fi
+        _ir_queue_leave "$resource"
     done
     echo "ir-acquire: cannot publish a $resource queue place in $dir" >&2
     rm -f "$tmp"
