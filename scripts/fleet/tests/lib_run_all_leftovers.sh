@@ -14,6 +14,19 @@ no_table_bin() {  # $1 = name, $2 = code of ps (default: fail)
     echo "$bin"
 }
 
+# Prints a directory that goes in front of PATH, with which the first $2 readings
+# of the process table fail. $TREE_DIR/reads counts the readings.
+late_table_bin() {  # $1 = name, $2 = count
+    local bin
+    bin=$(no_table_bin "$1" 'reads=$(cat "$TREE_DIR/reads" 2>/dev/null || echo 0)
+[[ "$1" != -axww ]] || echo $((reads = reads + 1)) > "$TREE_DIR/reads"
+[[ "$reads" -gt '"$2"' ]] || exit 1
+exec "'"$(command -v ps || echo false)"'" "$@"')
+    printf '#!/usr/bin/env bash\n[[ "${*: -1}" != table || $(cat "$TREE_DIR/reads") -gt %s ]] || exit 1\nexec "%s" "$@"\n' \
+        "$2" "$(command -v python3)" > "$bin/python3"
+    echo "$bin"
+}
+
 # Writes suite $1, which exits with status $2 and leaves $leftovers processes: a
 # job, and where DETACH is set a process that lost its parent as well as the
 # suite's group. OWN_GROUP gives the job a group of its own, so that it too has

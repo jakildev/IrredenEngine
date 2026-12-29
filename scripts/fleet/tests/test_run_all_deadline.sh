@@ -82,6 +82,27 @@ else
     [[ -n "$child_pid" ]] && kill "$child_pid" 2>/dev/null
 fi
 
+if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+    echo "T35e: a deadline whose first readings fail still shows and ends what left the suite's group"
+    late=$(late_table_bin late 2)
+    d=$(new_repo_sandbox t35e)
+    write_detach_fixture "$d"
+    commit_sandbox "$d"
+    fixtures=("$tree_repo grandchild tree-grandchild")
+    ! anchors_work || fixtures+=("$d detached sleep")
+    for fixture in "${fixtures[@]}"; do
+        read -r d role shown <<<"$fixture"
+        tree_env "$d" "late-$role"
+        start_bystander
+        out=$(PATH="$late:$FIXTURE_DIR:$PATH" bash "$d/run_all.sh" --timeout 3 2>&1)
+        assert_contains "$out" "(timed out after 3s)" "T35e $role: the suite is timed out"
+        assert_contains "$(tree_row "$role" "$(sed -n 's/^      | //p' <<<"$out")")" "$shown" "T35e $role: the process is in the tree"
+        assert_absent "$out" "cleanup incomplete" "T35e $role: the cleanup was shown"
+        assert_eq "$(tree_survivors)" "" "T35e $role: nothing survives"
+        end_bystander "T35e $role:"
+    done
+fi
+
 if anchors_work; then
     echo "T35c: a process that lost its parent and left the group is reported and ended at the deadline"
     d=$(new_repo_sandbox t35c)

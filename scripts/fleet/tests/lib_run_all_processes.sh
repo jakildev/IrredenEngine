@@ -107,10 +107,12 @@ fi
 # A process with neither link to its suite: it left the suite's group, and the
 # Python that started it has ended. It is a system program with its output
 # closed, so neither its environment nor its open files name the suite.
+# Whether the runner finds an anchor here. A macOS sandbox can allow a plain
+# second one and refuse one with a `deny` rule, which the runner's mark needs.
 anchors_work() {
     case "$(uname -s)" in
         Linux) return 0 ;;
-        Darwin) sandbox-exec -p '(version 1)(allow default)' true 2>/dev/null ;;
+        Darwin) sandbox-exec -p '(version 1)(allow default)(deny mach-lookup (global-name "fleet-test.probe"))' true 2>/dev/null ;;
         *) return 1 ;;
     esac
 }

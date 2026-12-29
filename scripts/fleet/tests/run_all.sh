@@ -287,21 +287,26 @@ fi
 # to its workers, from a worker to its leader or to the shell that holds a suite
 # slot for it, and from that shell to its leader.
 #
-# A suite can also start processes in other groups (`set -m`, `setsid`). Those
-# are found in the process table, by parentage and by group. Each is known by
-# its pid together with its start time, so a number that has passed to another
-# process is not taken for the suite's.
+# A suite can also start processes in other groups (`set -m`, `setsid`). The
+# runner finds them in the process table. A process is the suite's when it is
+# linked to the suite's leader in at least one of these ways:
+#   - its parent is the leader, or a process already linked;
+#   - its group is headed by the leader, or by a process already linked;
+#   - an earlier reading listed it, by its pid together with its start time, so
+#     a number that has passed to another process is not taken for the suite's;
+#   - the host's anchor names it: see find_anchor.
+# The runner ends every linked process at the deadline, at a stop and when the
+# suite ends by itself, and signals nothing else.
 #
-# A process in another group whose parent has ended has neither link, so the
-# leader is also an anchor that such a process cannot leave: see find_anchor.
-# Where a host has no anchor (native Windows, or a macOS sandbox that allows no
-# second one inside it), such a process is owned only if an earlier reading of
-# the table saw it below the suite. The run says so before its first suite.
+# With an anchor, every process a suite started is linked. With none (native
+# Windows, or a macOS sandbox that allows no second one inside it), a process
+# that left the suite's group and lost its parent before a reading listed it is
+# not linked: it is not signalled, and can outlive the suite. The run says so
+# before its first suite.
 #
-# A leader ends what its suite left running, in whatever group, before it ends
-# itself: once it is gone, nothing ties those processes to this run. A suite
-# whose leader could not show that nothing was left has failed, whatever its own
-# exit status.
+# A leader ends what its suite left running before it ends itself: once it is
+# gone, nothing ties those processes to this run. A suite whose leader could not
+# show that no linked process was left has failed, whatever its own exit status.
 
 # Reads the process table once and writes one row per process the caller owns
 # to file $2: pid, tab, pid/start time, tab, the line shown to a reader. $1 is
@@ -444,6 +449,22 @@ end_owned() {
     done
 }
 
+# Reads what the caller owns and ends it, with the arguments and the status of
+# end_owned. File $5, when given, gets the lines of the first reading. A reading
+# that fails is made again, up to three in all: on a loaded host one can take
+# longer than it is given, and once the anchors are gone nothing can be found.
+end_linked() {
+    local tries rc
+    for tries in 1 2 3; do
+        owned_processes "$1" "$2" "$3" || continue
+        [[ -z "${5:-}" || -e "$5" ]] || cut -f3 "$2" > "$5"
+        end_owned "$1" "$2" "$3" "$4"
+        rc=$?
+        [[ "$rc" -eq 2 ]] || return "$rc"
+    done
+    return 2
+}
+
 # Sends signal $1 to the whole group of the leader that runs this, the caller
 # included.
 signal_group() {
@@ -469,12 +490,9 @@ watch_deadline() {
     : > "$2/due"
     [[ ! -e "$2/status" ]] || return 0
     : > "$2/timed-out"
-    if owned_processes parent "$2/rows" "$mark.${2##*/}"; then
-        cut -f3 "$2/rows" > "$2/tree"
-        if end_owned parent "$2/rows" "$mark.${2##*/}" 5; then
-            : > "$2/drained"
-            return 0
-        fi
+    if end_linked parent "$2/rows" "$mark.${2##*/}" 5 "$2/tree"; then
+        : > "$2/drained"
+        return 0
     fi
     signal_group TERM
     while [[ ! -e "$2/status" && $tries -lt 50 ]]; do
@@ -498,19 +516,9 @@ await_stop() {
 # Ends what the suite in directory $1 left running, and creates $1/drained once
 # the process table has shown that nothing is left. The caller is its leader.
 drain_suite() {
-    local tries rc
     # The watcher's sleep is still in the group, and would fill the first reading.
     signal_group TERM
-    # On a loaded host a reading can take longer than it is given.
-    for tries in 1 2 3; do
-        (
-            owned_processes parent "$1/rows" "$mark.${1##*/}" || exit 2
-            end_owned parent "$1/rows" "$mark.${1##*/}" 2
-        )
-        rc=$?
-        [[ "$rc" -ne 0 ]] || : > "$1/drained"
-        [[ "$rc" -eq 2 ]] || return
-    done
+    ( end_linked parent "$1/rows" "$mark.${1##*/}" 2 ) && : > "$1/drained"
 }
 
 # The leader's body: runs the command after $2 with a deadline of $1 seconds (0
@@ -657,7 +665,7 @@ stop_run() {
     trap '' HUP INT TERM
     # No worker takes another suite, and no leader starts the one it was given.
     : > "$work/stopping"
-    if ! { owned_processes shell "$work/stop" "$mark" && end_owned shell "$work/stop" "$mark" 2; } 2>/dev/null; then
+    if ! end_linked shell "$work/stop" "$mark" 2 2>/dev/null; then
         # In the background, for a full pipe would block the write.
         echo "$PROG: stopped without a full process table; a process outside the suites' groups may still run" >&2 &
         disown
@@ -735,7 +743,7 @@ find_anchor
 # A leader is a new shell, so it is handed the functions and values it uses.
 leader_script="set -uo pipefail
 $(declare -p work anchor ANCHOR_TOOL mark)
-$(declare -f owned_processes end_owned signal_group watch_deadline await_stop drain_suite lead_suite)
+$(declare -f owned_processes end_owned end_linked signal_group watch_deadline await_stop drain_suite lead_suite)
 lead_suite \"\$@\""
 trap 'stop_run 129' HUP
 trap 'stop_run 130' INT

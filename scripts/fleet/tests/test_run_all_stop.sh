@@ -85,6 +85,27 @@ else
     echo "T37: not run: this host ties no process to a suite once its parent has ended"
 fi
 
+if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+    echo "T37b: a stop whose first readings fail still ends what left the suite's group"
+    late=$(late_table_bin late 2)
+    repos=("$tree_repo")
+    ! anchors_work || repos+=("$TMPROOT/t37")
+    for d in "${repos[@]}"; do
+        for arm in timed untimed jobs; do
+            case_name="T37b ${d##*/} $arm:"
+            tree_env "$d" "late-${d##*/}-$arm"
+            start_bystander
+            PATH="$late:$PATH" stop_run_of "$d" "$arm"
+            assert_eq "$rc" "143" "$case_name the exit status is the signal's"
+            [[ "$(cat "$TREE_DIR/reads")" -gt 2 ]] && ok "$case_name control: there were readings after the failed ones" \
+                || bad "$case_name control: there were readings after the failed ones"
+            assert_eq "$(tree_survivors)" "" "$case_name nothing survives"
+            assert_absent "$(cat "$TREE_DIR/runner.out")" "$NO_TABLE" "$case_name the process table showed that"
+            end_bystander "$case_name"
+        done
+    done
+fi
+
 echo "T38: a stopped --jobs run starts no further suite"
 d=$(new_repo_sandbox t38)
 for name in a b; do

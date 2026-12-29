@@ -60,16 +60,16 @@ echo \"4999999 1 \$($real_ps -o pgid= -p \$\$) S 00:01 Mon Jan  1 00:00:00 2024 
     assert_contains "$out" "$note" "T44 the result block says so"
     assert_eq "$(sed -n 's/^      | *4999999 .* //p' <<<"$out")" "will-not-end" "T44 ... and names the process"
     assert_eq "$(tree_survivors)" "" "T44 what could be ended is gone"
-
-    late=$(no_table_bin late "fails=\$(cat \"\$TREE_DIR/fails\" 2>/dev/null)
-[[ \"\${fails:-0}\" -ge 2 ]] || { echo \$((\${fails:-0} + 1)) > \"\$TREE_DIR/fails\"; exit 1; }
-exec $real_ps \"\$@\"")
-    passed_run_of late "$late" --only exit0
-    assert_eq "$rc:$lines" "0:PASS  test_exit0.sh" "T44 one failed reading is made again"
-    assert_eq "$(cat "$TREE_DIR/fails" 2>/dev/null)" "2" "T44 control: the first reading did fail"
-    assert_eq "$left:$(tree_survivors)" "0:" "T44 ... and the suite's processes are gone"
 else
     echo "T44: the arms that need ps did not run"
+fi
+
+if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+    passed_run_of late "$(late_table_bin late 2)" --only exit0
+    assert_eq "$rc:$lines" "0:PASS  test_exit0.sh" "T44 a reading that failed twice is made again"
+    [[ "$(cat "$TREE_DIR/reads")" -gt 2 ]] && ok "T44 control: there were readings after the failed ones" \
+        || bad "T44 control: there were readings after the failed ones"
+    assert_eq "$left:$(tree_survivors)" "0:" "T44 ... and the suite's processes are gone"
 fi
 
 if [[ "$(uname -s)" == Darwin ]] && anchors_work; then
