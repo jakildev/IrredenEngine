@@ -269,7 +269,7 @@ rc=0
 assert_exit "$rc" 0 "incumbent review keeps the item"
 assert_eq "$(wc -l < "$CLAIM_POST_LOG" | tr -d ' ')" "0" "review re-acquire sends no POST"
 assert_contains "$(cat "$TMPROOT/t4b.out")" "WARN" "review coexistence state is visible"
-assert_eq "$(cat "$FLEET_CLAIMS_DIR/_prlabel-reviewing-poolB")" "4105" "review liveness marker is refreshed"
+assert_eq "$(cat "$FLEET_CLAIMS_DIR/_prlabel-reviewing-poolB")" "jakildev/IrredenEngine#4105" "review liveness marker is refreshed"
 
 echo "T4c fix: resolving claim refuses a foreign amend without POSTing"
 assert_foreign_claim_refused "$AMEND_LABEL" resolving-claim 4106 poolB amend
@@ -662,30 +662,30 @@ second_claim() {
     SECOND_RC=0
     "$FLEET_CLAIM" "$@" >"$TMPROOT/t16.out" 2>&1 || SECOND_RC=$?
 }
-assert_refused_keeping_5001() {  # $1 = case name
+assert_refused_keeping_5001() {  # $1 = case name, $2 = the held repository
     assert_exit "$SECOND_RC" 1 "$1: refused"
     assert_eq "$(wc -l < "$CLAIM_POST_LOG" | tr -d ' ')" "0" "$1: no POST"
-    assert_eq "$(cat "$MARKER")" "5001" "$1: the first claim keeps its marker"
+    assert_eq "$(cat "$MARKER")" "${2:-jakildev/IrredenEngine}#5001" "$1: the first claim keeps its marker"
 }
 
 fresh_targets
 "$FLEET_CLAIM" review-claim 5001 poolB >/dev/null 2>&1
-printf '5001\n' > "$VERDICT_MARKER"
+printf 'jakildev/IrredenEngine#5001\n' > "$VERDICT_MARKER"
 second_claim review-claim 5002 poolB
 assert_refused_keeping_5001 "a second number"
 assert_contains "$(cat "$TMPROOT/t16.out")" "fleet-claim review-release 5001 poolB" \
     "the refusal names the release command"
 assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" "the first label survives"
-assert_eq "$(cat "$VERDICT_MARKER" 2>/dev/null)" "5001" "the first verdict marker survives"
+assert_eq "$(cat "$VERDICT_MARKER" 2>/dev/null)" "jakildev/IrredenEngine#5001" "the first verdict marker survives"
 
 second_claim review-claim 5001 poolB
 assert_exit "$SECOND_RC" 0 "the held number is still re-claimed"
 
 echo "T16b: a release of another number leaves the held claim's markers"
-printf '5001\n' > "$VERDICT_MARKER"
+printf 'jakildev/IrredenEngine#5001\n' > "$VERDICT_MARKER"
 "$FLEET_CLAIM" review-release 5002 poolB >/dev/null 2>&1 || true
-assert_eq "$(cat "$MARKER" 2>/dev/null)" "5001" "the liveness marker stays"
-assert_eq "$(cat "$VERDICT_MARKER" 2>/dev/null)" "5001" "the verdict marker stays"
+assert_eq "$(cat "$MARKER" 2>/dev/null)" "jakildev/IrredenEngine#5001" "the liveness marker stays"
+assert_eq "$(cat "$VERDICT_MARKER" 2>/dev/null)" "jakildev/IrredenEngine#5001" "the verdict marker stays"
 "$FLEET_CLAIM" review-release 5001 poolB >/dev/null 2>&1
 [[ ! -e "$MARKER" && ! -e "$VERDICT_MARKER" ]] \
     && ok "releasing the held number removes both" \
@@ -695,21 +695,66 @@ echo "T16c: a claim held in the other repository refuses too"
 fresh_targets
 "$FLEET_CLAIM" --repo game review-claim 5001 poolB >/dev/null 2>&1
 second_claim review-claim 5002 poolB
-assert_refused_keeping_5001 "a game claim, then an engine one"
+assert_refused_keeping_5001 "a game claim, then an engine one" jakildev/irreden
 assert_contains "$(cat "$TMPROOT/t16.out")" "fleet-claim --repo game review-release 5001 poolB" \
     "the refusal names the game release"
 
+echo "T16c2: the same number in the other repository is another target"
+for held_ns in engine game; do
+    held_repo=jakildev/IrredenEngine held_dir="$ENGINE_TARGETS" other_ns=game
+    [[ "$held_ns" == engine ]] || { held_repo=jakildev/irreden held_dir="$GAME_TARGETS" other_ns=engine; }
+    fresh_targets
+    "$FLEET_CLAIM" --repo "$held_ns" review-claim 5001 poolB >/dev/null 2>&1
+    printf '%s#5001\n' "$held_repo" > "$VERDICT_MARKER"
+    second_claim --repo "$other_ns" review-claim 5001 poolB
+    assert_refused_keeping_5001 "$held_ns #5001, then $other_ns #5001" "$held_repo"
+    assert_contains "$(cat "$TMPROOT/t16.out")" "review claim on $held_repo#5001" \
+        "$held_ns held: the refusal names its repository"
+    second_claim --repo "$other_ns" review-release 5001 poolB --require-verdict
+    assert_exit "$SECOND_RC" 5 "$held_ns held: its verdict does not cover $other_ns #5001"
+    "$FLEET_CLAIM" --repo "$other_ns" review-release 5001 poolB >/dev/null 2>&1
+    assert_eq "$(cat "$MARKER" "$VERDICT_MARKER" 2>/dev/null | tr '\n' ' ')" "$held_repo#5001 $held_repo#5001 " \
+        "$held_ns held: releasing $other_ns #5001 leaves both markers"
+    second_claim --repo "$held_ns" review-claim 5001 poolB
+    assert_exit "$SECOND_RC" 0 "$held_ns held: its own number is still re-claimed"
+    printf '5001\n' > "$MARKER"
+    second_claim --repo "$other_ns" review-claim 5001 poolB
+    assert_exit "$SECOND_RC" 1 "$held_ns held: a marker with no repository refuses $other_ns #5001 too"
+    assert_eq "$(held_labels "$held_dir/5001")" "$REVIEW_LABEL" "$held_ns held: its label survives"
+done
+
+echo "T16c3: a failed release keeps the proof of the claim until the label is off"
+export FLEET_ORPHANS_DIR="$TMPROOT/t16-orphans"
+fresh_targets
+"$FLEET_CLAIM" review-claim 5001 poolB >/dev/null 2>&1
+printf 'jakildev/IrredenEngine#5001\n' > "$VERDICT_MARKER"
+echo "gh: Server Error (HTTP 502)" > "$ENGINE_TARGETS/5001.fail"
+second_claim review-release 5001 poolB --require-verdict
+assert_exit "$SECOND_RC" 1 "the release reports its failure"
+rm -f "$ENGINE_TARGETS/5001.fail"
+assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" "the label is still live"
+second_claim review-claim 5002 poolB
+assert_refused_keeping_5001 "a second claim after a failed release"
+second_claim review-release 5001 poolB --require-verdict
+assert_exit "$SECOND_RC" 0 "the same guarded release succeeds on a retry"
+assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "" "and takes the label off"
+[[ ! -e "$MARKER" && ! -e "$VERDICT_MARKER" ]] \
+    && ok "and removes both markers" || bad "the retried release left a marker"
+second_claim review-claim 5002 poolB
+assert_exit "$SECOND_RC" 0 "so the next claim is granted"
+unset FLEET_ORPHANS_DIR
+
 echo "T16d: a marker whose label is gone is stale"
 fresh_targets
-printf '5001\n' > "$MARKER"
+printf 'jakildev/IrredenEngine#5001\n' > "$MARKER"
 second_claim review-claim 5002 poolB
 assert_exit "$SECOND_RC" 0 "the stale marker is overwritten"
-assert_eq "$(cat "$MARKER")" "5002" "and now names the new claim"
+assert_eq "$(cat "$MARKER")" "jakildev/IrredenEngine#5002" "and now names the new claim"
 
 echo "T16e: a repository this host cannot see holds nothing; other failed reads refuse"
 for unseen in "gh: Not Found (HTTP 404)" "gh: Resource not accessible by integration (HTTP 403)"; do
     fresh_targets
-    printf '5001\n' > "$MARKER"
+    printf 'jakildev/irreden#5001\n' > "$MARKER"
     mkdir -p "$GAME_TARGETS"
     echo "$unseen" > "$GAME_TARGETS/5001.fail"
     second_claim review-claim 5002 poolB
@@ -717,7 +762,7 @@ for unseen in "gh: Not Found (HTTP 404)" "gh: Resource not accessible by integra
 done
 for broken in "gh: Server Error (HTTP 502)" "gh: API rate limit exceeded (HTTP 403)"; do
     fresh_targets
-    printf '5001\n' > "$MARKER"
+    printf 'jakildev/IrredenEngine#5001\n' > "$MARKER"
     mkdir -p "$ENGINE_TARGETS"
     echo "$broken" > "$ENGINE_TARGETS/5001.fail"
     second_claim review-claim 5002 poolB
@@ -737,6 +782,13 @@ sweep_reviews 2026-01-01T00:00:00Z
 assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "" "a claim past its TTL is removed"
 second_claim review-claim 5002 poolB
 assert_exit "$SECOND_RC" 0 "so the refusal ends and the agent claims again"
+"$FLEET_CLAIM" review-release 5002 poolB >/dev/null 2>&1
+"$FLEET_CLAIM" --repo game review-claim 5001 poolB >/dev/null 2>&1
+mkdir -p "$ENGINE_TARGETS/5001"
+race_labels_add "$ENGINE_TARGETS/5001" "$REVIEW_LABEL"
+sweep_reviews 2026-01-01T00:00:00Z
+assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" \
+    "a game marker sends the sweep to no engine target"
 unset CLAIM_TARGETS CLAIM_BASE_LABEL
 
 summarize "fleet-claim cross-lane mutex"

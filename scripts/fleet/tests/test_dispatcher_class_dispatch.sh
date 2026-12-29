@@ -713,13 +713,13 @@ for first_pass in sonnet opus; do
     assert_contains "$out" "target=review:engine:83]" "$first_pass first pass: the next eligible PR launches"
     assert_eq "$(count_dispatches "$out")" "1" "$first_pass first pass: nothing stale launches"
     assert_eq "$(cut -d' ' -f1 "$LIVE_POSTS")" "83" "$first_pass first pass: only the launched PR gains a label"
-    assert_eq "$(cat "$TMPROOT/live-claims/_prlabel-reviewing-pool-1" 2>/dev/null)" "83" \
+    assert_eq "$(cat "$TMPROOT/live-claims/_prlabel-reviewing-pool-1" 2>/dev/null)" "jakildev/IrredenEngine#83" \
         "$first_pass first pass: the launched pane owns the claim"
 done
 live 86 ""
 write_slice sonnet-reviewer '{"candidate_prs":[{"number":86,"repo":"engine","labels":[]}]}'
 out=$(live_tick sonnet-reviewer 1 sonnet)
-assert_contains "$out" "review:engine:86 under pool-1 refused (rc=1): fleet-claim review-claim: refused #86 for pool-1: it still holds the review claim on" \
+assert_contains "$out" "review:engine:86 under pool-1 refused (rc=1): fleet-claim review-claim: refused jakildev/IrredenEngine#86 for pool-1: it still holds the review claim on" \
     "a claim the last session left refuses like any refused claim"
 assert_contains "$out" "fleet-claim review-release 83 pool-1" \
     "a claim the last session left: the log names the release command"

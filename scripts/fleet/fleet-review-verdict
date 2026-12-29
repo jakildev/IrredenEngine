@@ -315,13 +315,14 @@ transaction() {
         --repo "$slug" --pr "$number" "$@"
 }
 
-# Records the verdict for `fleet-claim review-release --require-verdict`. The
+# Records the verdict for `fleet-claim review-release --require-verdict`, which
+# compares repository and number (claimed_repo comes from the claim check). The
 # next review-claim clears it, so an old verdict cannot satisfy a new claim.
 record_verdict() {
     local claims_dir="${FLEET_CLAIMS_DIR:-$HOME/.fleet/claims}"
     [[ -n "$agent" && "$dry_run" -eq 0 ]] || return 0
     mkdir -p "$claims_dir"
-    if ! printf '%s\n' "$number" >"$claims_dir/_review-verdict-${agent}"; then
+    if ! printf '%s#%s\n' "$claimed_repo" "$number" >"$claims_dir/_review-verdict-${agent}"; then
         echo "$PROG: verdict applied, but could not record the guarded release marker." >&2
         return 1
     fi
@@ -374,11 +375,13 @@ if [[ -n "$agent" ]]; then
         fi
     fi
 
-    if ! live_labels="$(gh pr view "$number" ${repo_args[@]+"${repo_args[@]}"} --json labels --jq '.labels[].name' 2>/dev/null)"; then
+    if ! live_claim="$(gh pr view "$number" ${repo_args[@]+"${repo_args[@]}"} --json url,labels --jq '.url, .labels[].name' 2>/dev/null | tr -d '\r')" \
+            || ! [[ "${live_claim%%$'\n'*}" =~ ^https?://[^/]+/([^/]+/[^/]+)/pull/[0-9]+$ ]]; then
         echo "$PROG: could not read labels for PR #$number (not found, or gh/auth error)." >&2
         exit 1
     fi
-    if ! printf '%s\n' "$live_labels" | grep -Fxq -- "$claim_label"; then
+    claimed_repo="${BASH_REMATCH[1]}"
+    if ! printf '%s\n' "$live_claim" | grep -Fxq -- "$claim_label"; then
         echo "$PROG: refusing verdict '${transition:-replay}' on #$number: this agent does not hold '$claim_label'." >&2
         echo "$PROG: (misroute guard) apply the verdict only to the PR you took the reviewing claim on." >&2
         exit 4

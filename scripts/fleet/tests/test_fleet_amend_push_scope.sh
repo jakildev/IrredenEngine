@@ -25,7 +25,8 @@
 # refuse before any push.
 #
 # Part 5 — a failed push: a transport failure, a push that landed although git
-# reported failure, and a lost race are told apart by the remote head.
+# reported failure, a lost race and a deleted branch are told apart by the head
+# at the push destination.
 #
 # Hermetic: part 1 `git init`s two sandbox repos (a "main clone" whose toplevel
 # lacks the /.claude/worktrees/ segment, and a worktree-shaped one) and drives
@@ -722,6 +723,40 @@ for shape in ff rewrite; do
     assert_contains "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "$shape: the sentinel is spent"
     assert_eq "$(remote_head "landed-$shape")" "$FAIL_HEAD" "$shape: the remote holds HEAD"
 done
+
+echo "the fetch URL is at HEAD but the push URL is not: nothing landed"
+fail_setup split ff
+git -C "$FAIL_WT" push -q origin "HEAD:refs/heads/split"
+FAIL_TIP="$FAIL_HEAD"
+git -C "$FAIL_WT" config remote.origin.pushurl "$TMPROOT/no-such-remote.git"
+rc=$(fail_push --)
+assert_transport_report "split URLs, push side unreachable" "$rc" split
+echo "one of two push URLs is unreachable: the push is not complete"
+git -C "$FAIL_WT" config --add remote.origin.pushurl "$FAIL_ORIGIN"
+rc=$(fail_push --)
+git -C "$FAIL_WT" config --unset-all remote.origin.pushurl
+assert_transport_report "two push URLs, one unreachable" "$rc" split
+echo "a push that landed at a push URL of its own"
+FAIL_MIRROR="$TMPROOT/fail-mirror.git"
+git clone -q --bare "$FAIL_ORIGIN" "$FAIL_MIRROR"
+fail_setup landed-split ff
+git -C "$FAIL_WT" push -q "$FAIL_MIRROR" "$FAIL_TIP:refs/heads/landed-split"
+git -C "$FAIL_WT" config remote.origin.pushurl "$FAIL_MIRROR"
+rc=$(fail_push AFTER_PUSH=1 --)
+git -C "$FAIL_WT" config --unset remote.origin.pushurl
+assert_eq "$rc" "0" "a push seen at the push URL is a success"
+assert_eq "$(git -C "$FAIL_MIRROR" rev-parse refs/heads/landed-split)" "$FAIL_HEAD" "the push URL holds HEAD"
+assert_eq "$(remote_head landed-split)" "$FAIL_TIP" "control: the fetch URL does not"
+
+echo "the branch was deleted on the remote"
+fail_setup deleted rewrite
+rc=$(fail_push "BEFORE_PUSH=git -C '$FAIL_ORIGIN' update-ref -d refs/heads/deleted" --)
+assert_eq "$rc" "1" "a deleted branch exits 1"
+out=$(cat "$TMPROOT/fail-out")
+assert_contains "$out" "does not exist on the remote" "the branch is reported as gone"
+assert_contains "$out" "git branch amend-wip-" "the report keeps the commit on a branch"
+assert_absent "$out" "another agent pushed" "a deleted branch blames no other agent"
+assert_absent "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "the sentinel stays unspent"
 
 echo "another agent pushes between the fetch and a fast-forward push"
 fail_setup raced ff

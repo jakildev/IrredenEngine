@@ -2996,6 +2996,16 @@ cmd_release() {
     fi
 }
 
+# _claim_marker_names <file> <repo> <number>
+#   Whether a local claim or verdict marker records that target. A review marker
+#   reads `<owner/repo>#<number>`, because the repositories share numbers and one
+#   agent reviews in both; a bare number names no repository and matches either.
+_claim_marker_names() {
+    local recorded
+    recorded=$(tr -d '\r\n' 2>/dev/null < "$1") || return 1
+    [[ "$recorded" == "$2#$3" || "$recorded" == "$3" ]]
+}
+
 _stamp_label_claim_liveness() {
     local prefix="$1" target="$2" agent="$3" keep_baseline="${4:-0}"
     case "$prefix" in
@@ -3013,8 +3023,9 @@ _stamp_label_claim_liveness() {
             ;;
         fleet:reviewing-|fleet:resolving-|fleet:planning-)
             mkdir -p "$CLAIMS_DIR"
-            local tag="${prefix#fleet:}"; tag="${tag%-}"
-            printf '%s\n' "$target" > "$CLAIMS_DIR/_prlabel-${tag}-${agent}" 2>/dev/null || true
+            local tag="${prefix#fleet:}" recorded="$target"; tag="${tag%-}"
+            [[ "$prefix" != "fleet:reviewing-" ]] || recorded="$(repo_from_ns)#$target"
+            printf '%s\n' "$recorded" > "$CLAIMS_DIR/_prlabel-${tag}-${agent}" 2>/dev/null || true
             if [[ "$prefix" == "fleet:reviewing-" ]]; then
                 rm -f "$CLAIMS_DIR/_review-verdict-${agent}" 2>/dev/null || true
             fi
@@ -3217,15 +3228,8 @@ _cmd_pr_label_release() {
     [[ "$prefix" == "fleet:claim-" ]] && persistent_pr_owner=1
 
     # Drop the same-host liveness marker (paired with the claim-side write).
+    # A review claim's markers go only once its label is off.
     case "$prefix" in
-        fleet:reviewing-)
-            # The marker vouches for one claim, so releasing another number
-            # leaves it.
-            local _held_marker="$CLAIMS_DIR/_prlabel-reviewing-${agent}"
-            if [[ "$(cat "$_held_marker" 2>/dev/null)" == "$pr" ]]; then
-                rm -f "$_held_marker" 2>/dev/null || true
-            fi
-            ;;
         fleet:resolving-|fleet:planning-)
             local _tag="${prefix#fleet:}"; _tag="${_tag%-}"
             rm -f "$CLAIMS_DIR/_prlabel-${_tag}-${agent}" 2>/dev/null || true
@@ -3255,7 +3259,19 @@ _cmd_pr_label_release() {
         done <<< "$held"
         return "$rc"
     fi
-    gh_release_label "$repo" "$pr" "$label" "$persistent_pr_owner"
+    gh_release_label "$repo" "$pr" "$label" "$persistent_pr_owner" || return 1
+
+    # While the label may still be live, _refuse_second_review_claim needs the
+    # liveness marker and a retried --require-verdict release needs the verdict
+    # one. Each vouches for one claim, so releasing another target leaves it.
+    if [[ "$prefix" == "fleet:reviewing-" ]]; then
+        local _marker
+        for _marker in "$CLAIMS_DIR/_review-verdict-${agent}" "$CLAIMS_DIR/_prlabel-reviewing-${agent}"; do
+            if _claim_marker_names "$_marker" "$repo" "$pr"; then
+                rm -f "$_marker" 2>/dev/null || true
+            fi
+        done
+    fi
 }
 
 cmd_pr_claim() {
@@ -3327,24 +3343,28 @@ _review_admission_gate() {
 
 # _refuse_second_review_claim <target> <agent>
 #   The sweep reads one reviewing marker per agent, so a claim on a second
-#   number would leave the first label without one. Refuses while the marker's
-#   number still carries the agent's label in either repository. A repository
-#   this host cannot see holds nothing; any other failed read refuses.
+#   target would leave the first label without one. Refuses while the target the
+#   marker records still carries the agent's label. A repository this host
+#   cannot see holds nothing; any other failed read refuses.
 _refuse_second_review_claim() {
     local target="$1" agent="$2"
     local marker="$CLAIMS_DIR/_prlabel-reviewing-$2"
     [[ "$target" =~ ^[0-9]+$ && -f "$marker" ]] || return 0
-    local held label ns repo labels err_file release rc=0
+    local held label ns repo wanted labels err_file release rc=0
     held=$(tr -d '\r\n' < "$marker" 2>/dev/null) || return 0
-    [[ "$held" =~ ^[0-9]+$ && "$held" != "$target" ]] || return 0
+    held="${held##*#}"
+    [[ "$held" =~ ^[0-9]+$ ]] || return 0
+    wanted="$(repo_from_ns)#$target"
     label="fleet:reviewing-$(derive_host)-${agent}"
     err_file=$(mktemp "${TMPDIR:-/tmp}/fleet-claim-held.XXXXXX") || return 1
     for ns in engine game; do
         repo=$(REPO_NS="$ns" repo_from_ns)
+        [[ "$repo#$held" != "$wanted" ]] || continue
+        _claim_marker_names "$marker" "$repo" "$held" || continue
         if ! labels=$(_FETCH_LABELS_ERR="$err_file" \
                 _fetch_live_labels "$repo" "$held" "$label" 2>/dev/null); then
             grep -qE 'HTTP 404|Resource not accessible' "$err_file" && continue
-            echo "fleet-claim review-claim: refused #$target for $agent: could not read whether it still holds $repo#$held" >&2
+            echo "fleet-claim review-claim: refused $wanted for $agent: could not read whether it still holds $repo#$held" >&2
             sed 's/^/    /' "$err_file" >&2
             rc=1
             break
@@ -3352,7 +3372,7 @@ _refuse_second_review_claim() {
         if grep -qxF -- "$label" <<< "$labels"; then
             release="fleet-claim review-release $held $agent"
             [[ "$ns" == engine ]] || release="fleet-claim --repo $ns review-release $held $agent"
-            echo "fleet-claim review-claim: refused #$target for $agent: it still holds the review claim on $repo#$held. Release it first: $release" >&2
+            echo "fleet-claim review-claim: refused $wanted for $agent: it still holds the review claim on $repo#$held. Release it first: $release" >&2
             rc=1
             break
         fi
@@ -3394,20 +3414,14 @@ cmd_review_release() {
     # exits (bail/stack gates, smoke,
     # and plan review) intentionally omit --require-verdict.
     if [[ "$require_verdict" -eq 1 ]]; then
-        local verdict_marker="$CLAIMS_DIR/_review-verdict-${agent}"
-        if [[ ! -f "$verdict_marker" ]] || [[ "$(cat "$verdict_marker" 2>/dev/null)" != "$pr" ]]; then
+        if ! _claim_marker_names "$CLAIMS_DIR/_review-verdict-${agent}" "$(repo_from_ns)" "$pr"; then
             echo "fleet-claim review-release: refusing to release PR#$pr without a verdict stamped during this review claim." >&2
             echo "fleet-claim review-release: stamp the verdict, then retry with --require-verdict." >&2
             return 5
         fi
     fi
 
-    local rc=0 verdict_marker="$CLAIMS_DIR/_review-verdict-${agent}"
-    _cmd_pr_label_release "fleet:reviewing-" "review-release" "$pr" "$agent" || rc=$?
-    if [[ "$(cat "$verdict_marker" 2>/dev/null)" == "$pr" ]]; then
-        rm -f "$verdict_marker" 2>/dev/null || true
-    fi
-    return "$rc"
+    _cmd_pr_label_release "fleet:reviewing-" "review-release" "$pr" "$agent"
 }
 cmd_resolving_claim() {
     local cross_lane_rc=0
@@ -4218,7 +4232,7 @@ _cleanup_sweep_label() {
     # plan-review issues (the
     # reviewer-side analog of the issue-claim fast path). These
     # PR-label claims drop a local marker ($CLAIMS_DIR/_prlabel-<tag>-
-    # <agent>, content = the claimed target number) on acquire and remove it on
+    # <agent>, content = the claimed target) on acquire and remove it on
     # release; fleet-down wipes ~/.fleet/claims, so a same-host label with
     # NO matching marker is a claim whose owning session died/restarted
     # while the GitHub label survived (a stuck reviewer). Sweep it after a
@@ -4244,7 +4258,7 @@ _cleanup_sweep_label() {
             # claim wipe remove markers without ending the iteration.
             if [[ "$_chost" == "$this_host" ]] && (( _live_rc != 0 )); then
                 local _marker="$CLAIMS_DIR/_prlabel-${_tag}-${_cagent}"
-                if [[ ! -f "$_marker" || "$(cat "$_marker" 2>/dev/null)" != "$target_num" ]]; then
+                if ! _claim_marker_names "$_marker" "$repo" "$target_num"; then
                     prlabel_orphan=1
                 fi
             fi
@@ -4476,6 +4490,7 @@ for issue in issues:
         for marker in "$CLAIMS_DIR"/_prlabel-reviewing-*; do
             [[ -f "$marker" ]] || continue
             marked=$(tr -d '\r\n' < "$marker" 2>/dev/null) || continue
+            marked="${marked#"$repo#"}"
             [[ "$marked" =~ ^[0-9]+$ ]] || continue
             marked_label="fleet:reviewing-${this_host}-${marker##*/_prlabel-reviewing-}"
             grep -qxF -e $'PR\t'"$marked"$'\t'"$marked_label" \
