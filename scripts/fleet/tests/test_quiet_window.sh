@@ -614,11 +614,11 @@ HOLDER_PID=""
 # A queued gpu waiter keeps its contention budget while a benchmark window is
 # held, and can wait longer than that budget in wall time before it runs. The
 # gpu lock is free when the window closes, so none of the budget goes on the
-# benchmark's own cleanup.
+# benchmark's own cleanup. The drain leaves a loaded host time to park the waiter.
 sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease gpu-waiter create "$HOLDER_PID"
-"$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
+IR_QUIET_DRAIN=9 "$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
     _ "$TMP_ROOT/gpu-window.started" "$TMP_ROOT/gpu-window.release" \
     >"$TMP_ROOT/gpu-bench.out" 2>&1 &
 BENCH_PID=$!
@@ -632,7 +632,8 @@ IR_QUIET_OWNER=gpu-waiter IR_QUEUE_TIMEOUT=1 "$IR_ACQUIRE" gpu -- \
     touch "$TMP_ROOT/gpu-waiter.ran" >"$TMP_ROOT/gpu-waiter.out" 2>&1 &
 BUILD_PID=$!
 wait_for_file "$TMP_ROOT/gpu-window.started"
-sleep 1.2
+# Over 2 s, so whole-second stamps read more than the 1 s budget at any phase.
+sleep 2.2
 assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/gpu-waiter.ran" \
     "gpu waiter remains parked after its contention budget elapses"
 touch "$TMP_ROOT/gpu-window.release"
@@ -673,7 +674,7 @@ IR_QUIET_OWNER=budget-waiter IR_QUEUE_TIMEOUT=4 "$IR_ACQUIRE" gpu -- \
     touch "$TMP_ROOT/budget-waiter.ran" >"$TMP_ROOT/budget-waiter.out" 2>&1 &
 BUILD_PID=$!
 sleep 2.2
-"$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
+IR_QUIET_DRAIN=9 "$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
     _ "$TMP_ROOT/budget-window.released" "$TMP_ROOT/budget-window.exit" \
     >"$TMP_ROOT/budget-benchmark.out" 2>&1 &
 BENCH_PID=$!
