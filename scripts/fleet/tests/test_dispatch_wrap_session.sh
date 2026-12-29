@@ -216,13 +216,16 @@ mode=$(python3 -c 'import os,sys;print(oct(os.stat(sys.argv[1]).st_mode & 0o777)
 read -r created resumed <<< "$(sidecar_times "$CLAUDE_ARGV_LOG.sidecar")"
 assert_eq "$created" 1 "resume: the sidecar keeps the time of the first launch"
 [[ "$resumed" =~ ^[0-9]+$ ]] && (( $(date +%s) - resumed < 600 )) && ok "resume: and records its own" || bad "resume: recorded '$resumed'"
-# start_status <command>... — the exit status of a resume whose agent is <command>.
+NOTE="$TMPROOT/note"
+# start_status <command>... — the exit status of a resume whose agent is <command>,
+# and what the note for the wrapper says then.
 start_status() {
-    bash "$(dirname "$WRAP")/fleet_start_resumed.sh" worker-1 9 "$@" 2>/dev/null
-    echo $?
+    echo launched > "$NOTE"
+    bash "$(dirname "$WRAP")/fleet_start_resumed.sh" worker-1 9 "$NOTE" "$@" 2>/dev/null
+    echo "$? $(cat "$NOTE")"
 }
-assert_eq "$(start_status bash -c 'exit 7')" 7 "resume: the status is that of its agent"
-assert_eq "$(start_status no-such-agent)" 127 "resume: that of a shell when there is no agent"
+assert_eq "$(start_status bash -c 'exit 7')" "7 launched" "resume: the status is that of its agent"
+assert_eq "$(start_status no-such-agent)" "127 launched" "resume: that of a shell when there is no agent"
 # Nothing but the helper stands between the date and the agent, so no other tool
 # can be missing there.
 FEW_BIN="$TMPROOT/few-bin"; mkdir "$FEW_BIN"
@@ -231,7 +234,7 @@ for tool in python3 dirname; do
     chmod +x "$FEW_BIN/$tool"
 done
 echo '{"session_id":"SID-123","role":"worker","created_epoch":1,"resumed_epoch":5}' > "$SIDECAR"
-PATH="$FEW_BIN" "$BASH" "$(dirname "$WRAP")/fleet_start_resumed.sh" worker-1 9 "$BASH" -c 'exit 7' 2>/dev/null
+PATH="$FEW_BIN" "$BASH" "$(dirname "$WRAP")/fleet_start_resumed.sh" worker-1 9 "$NOTE" "$BASH" -c 'exit 7' 2>/dev/null
 rc=$?
 assert_eq "$rc $(sidecar_times "$SIDECAR")" "7 1 9" "resume: with no tool but python3 and dirname it starts and is dated"
 cp "$RESUME_BIN/claude" "$TMPROOT/noting-claude"
@@ -268,7 +271,7 @@ echo '{"session_id":"SID-123","role":"worker","model":"claude-opus-4-8[1m]","eff
 # The writer of the sidecar cannot replace it.
 cat > "$RESUME_BIN/python3" <<EOF
 #!/usr/bin/env bash
-[[ "\$*" != *"fleet_dispatch_scratch.py resumed"* ]] || exit 75
+[[ "\$*" != *"fleet_dispatch_scratch.py resumed"* ]] || exit 1
 exec "$(command -v python3)" "\$@"
 EOF
 chmod +x "$RESUME_BIN/python3"
@@ -281,10 +284,10 @@ cmp -s "$SIDECAR" "$TMPROOT/saved-sidecar.json" && ok "resume: the session stays
 [[ -s "$FLEET_STATE_DIR/rate-limit/pane-3.throttle.ts" && -e "$FLEET_STATE_DIR/triggers/worker" ]] \
     && ok "resume: the role is armed again after a short cooldown" || bad "resume: no retry armed"
 rm -f "$FLEET_STATE_DIR/rate-limit/pane-3.throttle.ts" "$FLEET_STATE_DIR/triggers/worker"
-# fleet_codex.py says so with a status of its own.
+# fleet_codex.py says so in the note, its last argument.
 cat > "$RESUME_BIN/python3" <<EOF
 #!/usr/bin/env bash
-[[ "\$*" != *"fleet_codex.py --role"* ]] || exit 75
+[[ "\$*" != *"fleet_codex.py --role"* ]] || { : > "\${!#}"; exit 1; }
 exec "$(command -v python3)" "\$@"
 EOF
 echo '{"session_id":"SID-9","role":"worker","runtime":"codex","target":"task:engine:9","created_epoch":1}' > "$SIDECAR"
@@ -398,6 +401,63 @@ python3 -c "import json,sys;d=json.load(open(sys.argv[1]));assert d.get('resume_
   && ok "failure streak recorded (resume_failures=1)" || bad "failure streak missing: $(cat "$SIDECAR" 2>/dev/null)"
 STUB_CLAUDE_RC=1 run_wrap sonnet high worker
 [[ ! -f "$SIDECAR" ]] && ok "2nd failed resume cleared the sidecar (poisoned session)" || bad "2nd failed resume left the sidecar"
+
+echo "T5a: a resumed agent that started is judged by the same rules whatever it exits with"
+STATUS_BIN="$TMPROOT/status-bin"; mkdir "$STATUS_BIN"
+# As fleet_codex.py does for a Codex that ran: its status, and the note untouched.
+cat > "$STATUS_BIN/python3" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == *"fleet_codex.py --role"* ]]; then
+    [[ -z "\${STUB_TOUCH_QUOTA:-}" ]] || touch "\$FLEET_QUOTA_FLAG"
+    exit "\$STUB_CLAUDE_RC"
+fi
+exec "$(command -v python3)" "\$@"
+EOF
+chmod +x "$STATUS_BIN/python3"
+# resumed_run <claude|codex> <state dir>
+resumed_run() {
+    ( cd "$WT" && PATH="$STATUS_BIN:$PATH" FLEET_STATE_DIR="$2" "$WRAP" pane-3 sonnet high worker "" live \
+        target=task:engine:9 "$1" opus 2>>"$TMPROOT/stderr.log" )
+}
+# old_note <state dir> — what a killed wrapper may leave: a note already emptied.
+old_note() { mkdir -p "$1/rate-limit"; : > "$1/rate-limit/pane-3.resume-launch"; }
+for runtime in claude codex; do
+    wall=pane-3.ts
+    [[ "$runtime" == claude ]] || wall=pane-3.codex.ts
+    session='{"session_id":"SID-75","role":"worker","runtime":"'$runtime'","target":"task:engine:9","model":"sonnet","effort":"high","created_epoch":1}'
+    for status in 1 75; do
+        label="$runtime resume, exit $status"
+        state="$TMPROOT/state-$runtime-$status"
+        old_note "$state"
+        echo "$session" > "$SIDECAR"
+        STUB_CLAUDE_RC=$status resumed_run "$runtime" "$state"
+        assert_eq "$(sed -n 's/.*"resume_failures": *\([0-9]*\).*/\1/p' "$SIDECAR")" 1 "$label: the first counts as a failed resume"
+        STUB_CLAUDE_RC=$status resumed_run "$runtime" "$state"
+        [[ ! -e "$SIDECAR" ]] && ok "$label: the second ends the session" || bad "$label: the session goes on after two"
+        [[ ! -e "$state/rate-limit/pane-3.throttle.ts" ]] && ok "$label: no cooldown of one that never started" || bad "$label: paced as one that never started"
+        echo "$session" > "$SIDECAR"
+        STUB_TOUCH_QUOTA=1 STUB_CLAUDE_RC=$status resumed_run "$runtime" "$state"
+        [[ -s "$state/rate-limit/$wall" && ! -e "$state/rate-limit/pane-3.quota-seen" ]] \
+            && ok "$label: a usage limit is recorded and its flag consumed" || bad "$label: a usage limit is lost"
+        grep -q resume_failures "$SIDECAR" && bad "$label: a usage limit counts as a failed resume" || ok "$label: and is no failed resume"
+        [[ ! -e "$state/rate-limit/pane-3.resume-launch" ]] && ok "$label: no note is left" || bad "$label: the note is left"
+    done
+done
+state="$TMPROOT/state-fresh"
+old_note "$state"
+echo '{"session_id":"","role":"worker"}' > "$SIDECAR"
+FLEET_STATE_DIR="$state" STUB_CLAUDE_RC=1 run_wrap sonnet high worker
+[[ ! -e "$state/rate-limit/pane-3.throttle.ts" ]] && ok "fresh: an old note is not read" || bad "fresh: an old note was read as its own"
+# With no place for the note, a resume could not say that it never started.
+state="$TMPROOT/state-no-note"
+mkdir -p "$state/rate-limit/pane-3.resume-launch"
+echo '{"session_id":"SID-123","role":"worker","model":"sonnet","effort":"high","created_epoch":1}' > "$SIDECAR"
+cp "$SIDECAR" "$TMPROOT/saved-sidecar.json"
+cp "$CLAUDE_ARGV_LOG" "$TMPROOT/saved-argv.log"
+FLEET_STATE_DIR="$state" run_wrap sonnet high worker
+assert_eq "$?" 1 "resume: without a note it exits 1"
+cmp -s "$CLAUDE_ARGV_LOG" "$TMPROOT/saved-argv.log" && ok "resume: and launches nothing" || bad "resume: launched without a note"
+cmp -s "$SIDECAR" "$TMPROOT/saved-sidecar.json" && ok "resume: and the session stays as it is" || bad "resume: the sidecar changed"
 
 echo "T5b: quota exit (rc=2) on a resume keeps the sidecar untouched"
 printf '{"session_id":"SID-Q","role":"worker","model":"sonnet","effort":"high","created_epoch":1}\n' > "$SIDECAR"

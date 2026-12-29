@@ -103,10 +103,6 @@ SIDECAR_SUFFIX = ".session.json"
 # pane never launches again would otherwise protect every later entry for good.
 RESUME_SECONDS = 8 * 86400
 
-# Exit status of a resume that was not started because it could not be dated.
-# keep in sync with fleet-dispatch-wrap and fleet_start_resumed.sh
-RESUME_UNRECORDED = 75
-
 
 class Unknown(Exception):
     """What the dispatches own in the temp dir cannot be told."""

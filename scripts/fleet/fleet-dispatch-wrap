@@ -750,16 +750,25 @@ resume_unrecorded() {
     mkdir -p "$RATE_LIMIT_DIR" "$STATE_DIR/triggers"
     date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.throttle.ts"
     touch "$STATE_DIR/triggers/$ROLE"
+    rm -f "$_resume_note"
     exit 1
 }
 
 # A resume is dated by the process that starts its agent, right before, and that
 # process takes the date back when the agent cannot be started. So a resume that
 # ends anywhere on the way there renews nothing.
+#
+# That process empties this note when it starts nothing because it cannot write
+# the date. An exit status cannot say so, since the agent may exit with any. The
+# note is there before, because emptying a file takes no space on a full disk.
+_resume_note="$RATE_LIMIT_DIR/$PANE_KEY.resume-launch"
+if (( RESUMED )); then
+    { echo launched > "$_resume_note"; } 2>/dev/null && [[ -s "$_resume_note" ]] || resume_unrecorded
+fi
 if [[ "$FLEET_RUNTIME" == codex ]]; then
     export FLEET_CODEX_SIDECAR="$SIDECAR"
     python3 "$(_runtime_dir)/fleet_codex.py" --role "$ROLE" --model "$MODEL" \
-        --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID"
+        --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID" --resume-note "$_resume_note"
     rc=$?
 else
     if [[ -n "${FLEET_QUIET_LEASE_ID:-}" ]]; then
@@ -767,13 +776,15 @@ else
     fi
     _agent=(claude "${CLAUDE_ARGS[@]}" "$PROMPT")
     if (( RESUMED )); then
-        _agent=("$BASH" "$(_runtime_dir)/fleet_start_resumed.sh" "$worktree_name" "$(date +%s)" "${_agent[@]}")
+        _agent=("$BASH" "$(_runtime_dir)/fleet_start_resumed.sh" "$worktree_name" "$(date +%s)" "$_resume_note" "${_agent[@]}")
     fi
     "${_agent[@]}" | fleet-claude-stream
     rc="${PIPESTATUS[0]}"
 fi
-# keep in sync with RESUME_UNRECORDED in fleet_dispatch_scratch.py
-(( ! RESUMED || rc != 75 )) || resume_unrecorded
+if (( RESUMED )) && [[ -e "$_resume_note" && ! -s "$_resume_note" ]]; then
+    resume_unrecorded
+fi
+rm -f "$_resume_note"
 quiet_lease_cleanup
 TRIGGERS_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}/triggers"
 AUTH_SEEN=0

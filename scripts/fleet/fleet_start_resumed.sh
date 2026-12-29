@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# fleet_start_resumed.sh <pane's worktree name> <epoch> <agent> [<argument>...]
+# fleet_start_resumed.sh <pane's worktree name> <epoch> <note> <agent> [<argument>...]
 #
 # Resumes the interrupted session of a pane: dates it at <epoch> in its sidecar
 # and becomes <agent>, which Bash finds and runs as on any command line. When it
 # cannot be started, the sidecar gives the time of the launch before again.
-# Exit status: that of <agent>, or Bash's for a command it cannot start, or 75
-# when the resume cannot be dated, and then nothing is started.
+# When the resume cannot be dated, nothing is started and the file <note> is
+# emptied: an agent may exit with any status, so the status cannot say it.
+# Exit status: that of <agent>, or Bash's for a command it cannot start, or 1
+# when the resume cannot be dated.
 #
 # A process of its own, because a subshell always ends when its `exec` fails.
 set -uo pipefail
 
-pane=$1 now=$2
-shift 2
+pane=$1 now=$2 note=$3
+shift 3
 
 helper="$(dirname "${BASH_SOURCE[0]}")/fleet_dispatch_scratch.py"
 # date_session <epoch> — prints the time of the last launch before, then writes.
@@ -31,8 +33,8 @@ if ! before=$(date_session "$now"); then
     before=${before%%$'\n'*}
     # With the time printed, it may have failed after the write.
     [[ ! "$before" =~ ^[0-9]+$ ]] || take_back
-    # keep in sync with RESUME_UNRECORDED in fleet_dispatch_scratch.py
-    exit 75
+    : > "$note"
+    exit 1
 fi
 # Nothing in between: a kill there would leave a resume dated that never started.
 $start "$@"

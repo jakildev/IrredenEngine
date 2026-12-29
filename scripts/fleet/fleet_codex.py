@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fleet_codex_doctor import probe, probe_display
 from fleet_codex_policy import check, prepare
-from fleet_dispatch_scratch import RESUME_UNRECORDED, Unknown, resuming
+from fleet_dispatch_scratch import Unknown, resuming
 from fleet_runtime import CODEX_BATCH_ROLES as BATCH_ROLES
 from fleet_runtime import CODEX_MODELS, atomic_json
 from fleet_task_class import merged_refs_brief_from
@@ -347,7 +347,9 @@ def run(args):
                                         text=True)
         except Unknown as exc:
             print(f"fleet-codex: resume not recorded; no model launched: {exc}", file=sys.stderr)
-            return RESUME_UNRECORDED
+            if args.resume_note:
+                Path(args.resume_note).write_text("")
+            return 1
         register_quiet_runtime(proc.pid)
         try:
             for line in proc.stdout:
@@ -407,6 +409,9 @@ def main(argv=None):
     parser.add_argument("--effort", default="xhigh")
     parser.add_argument("--mode", default="live")
     parser.add_argument("--resume", default="")
+    parser.add_argument("--resume-note", default="",
+                        help="file to empty when the resume is not started because its time "
+                             "cannot be recorded; Codex may exit with any status")
     parser.add_argument("--interactive", action="store_true")
     parser.add_argument("--print-launch", action="store_true")
     parser.add_argument("--prepare", action="store_true",
