@@ -63,10 +63,10 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
   return a `SoundHandle` into a handle table of heap-owned `ma_sound`s;
   `kInvalidSoundHandle` (0) on failure. A **finished one-shot is reaped on
   the main thread** by `tickPlayback()` (`World::input()`). The reap rule
-  is "non-looping AND no longer playing AND not held", which also covers a
-  faded-out sound (`fadeOutSound` fades then stops, and releases a hold).
-  Looping sounds live until an explicit `stopSound`; a finished non-looping
-  sound's handle then reads `nullopt` / `false`.
+  is "no longer playing AND not held", which also covers a faded-out sound,
+  looping or not (`fadeOutSound` fades then stops, and releases a hold). A
+  looping sound otherwise lives until `stopSound`. A reaped sound's handle
+  reads `nullopt` / `false`.
 - **Transport + position clock.** `prepareMusic` streams like `playMusic` but
   holds at 0; `pauseSound` stops and holds; `startSound` starts or resumes;
   `seekSound` clamps to `[0, duration]` and refuses a non-finite target; all take any live handle. `setSoundPlaybackRate` resamples (speed and pitch together, clamped to `[0.125, 8]`, no reverse) and the clock (`sound_position_clock.hpp`) runs at that rate from the call on. `soundPosition` is seconds on the sound's own timeline
