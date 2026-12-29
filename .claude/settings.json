@@ -62,6 +62,7 @@
       "Bash(fleet-jobs:*)",
       "Bash(fleet-luajit:*)",
       "Bash(fleet-scratch:*)",
+      "Bash(fleet-retro:*)",
       "Bash(witness:*)",
 
       "Bash(tmux list-:*)", "Bash(tmux display-message:*)",

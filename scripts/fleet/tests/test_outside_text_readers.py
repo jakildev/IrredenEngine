@@ -143,6 +143,10 @@ READS = {
         2, "drops an outside account's issue (unvouched_rows), settled from the REST list"),
     "fleet-ratchet-grade": (1, "no fetch: the baseline checker's own --json"),
     "fleet-render-watch": (1, "the tracker lookup requires author_trusted"),
+    "fleet-retro": (
+        1, "one GraphQL launcher for three queries, none of which asks for a title, "
+           "a body, a comment or a review: numbers, times, sizes, changed paths that "
+           "are only compared with a prefix, and label names"),
     "fleet-review-verdict": (
         2, "one path in two spellings; the reviews go to fleet_review_replay.py, "
            "which passes over a review no insider wrote"),

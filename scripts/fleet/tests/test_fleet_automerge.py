@@ -4935,6 +4935,67 @@ class SupersededSuiteRun(SuiteCase):
 
     TODAY = "PR #10: refused: check fleet-tests is COMPLETED/FAILURE"
 
+    def perf_control_red(self, child=False, own=False):
+        workflows = ROOT.parents[1] / ".github/workflows"
+        gate = (workflows / "perf-gate.yml").read_text()
+        if "scripts/tests/run_all.sh scripts/perf" in gate:
+            workflow, suite = "perf-gate", "test_repeat_profile.py"
+        else:
+            (workflow,) = [path.stem for path in workflows.glob("*.yml")
+                           if "bash scripts/fleet/tests/run_all.sh" in path.read_text()]
+            (suite,) = [path.name for path in (ROOT / "tests").glob("test_*.py")
+                        if re.search(r"^from fleet_test_subjects import PERF_CONTROLS",
+                                     path.read_text(encoding="utf-8"), re.M)]
+
+        parent = self.red_head(stack=child, head_branch="perf-parent")
+        parent["rollup"][-2].update(name=workflow, workflowName=workflow.replace("-", " ").title())
+        parent["check_runs"][1]["name"] = workflow
+        parent["workflow_runs"][1] = workflow_run(SUITE_RUN, workflow, "failure", suite=7)
+        pulls = {"10": parent}
+        if child:
+            pulls["11"] = eligible_pr(11, HEAD_B, base=parent["head_branch"])
+        view = {"number": 10, "headRefName": parent["head_branch"], "baseRefName": parent["base"],
+                "labels": parent["labels"], "mergeable": parent["mergeable"], "headRefOid": HEAD_A}
+        children = [{"number": 11, "baseRefName": pulls["11"]["base"]}] if child else []
+        commit = {"sha": HEAD_A, "parents": [HEAD_B, TESTED_BASE]}
+        compare = {"status": "ahead", "commits": [commit]}
+        reader = lane.fleet_gate_reader
+        with mock.patch.object(reader, "gh_api", return_value=compare):
+            result = reader.classify_pr(reader.GateReader(SLUG), view, children)
+        self.assertEqual(result["reason"], "open child" if child else "merge commit in range")
+
+        self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {suite: "pass"}})
+        base = (self.master_run(conclusion="success", failed=None) if own
+                else self.master_run(failed=f"{suite}@42"))
+        self.set_heads(pulls, self.head_run(failed=f"{suite}@42"), base)
+        if own:
+            self.refused("its base 111111111 does not fail " + suite)
+            self.assertEqual(self.trials_taken(), [])
+            return
+        with mock.patch.object(subprocess, "Popen", wraps=subprocess.Popen) as calls:
+            err = self.auto()
+        for call in calls.call_args_list:
+            self.assertNotIn("push", call.args[0])
+        self.assertEqual(len(self.events("merge")), 1, err)
+        (merge,) = self.events("merge")
+        self.assertEqual((merge["pr"], merge["head"]), (10, HEAD_A))
+        self.assertEqual(merge["superseded_run"], {
+            "run": SUITE_RUN, "attempt": 1, "suites": [suite],
+            "base": TESTED_BASE, "base_reading": "hosted run 600"})
+        for command in ("pr close", "pr reopen", "pr update-branch"):
+            self.assertEqual(self.gh_calls(command), [])
+        if child:
+            self.assertEqual(self.state()["pulls"]["11"]["state"], "OPEN")
+
+    def test_perf_control_red_on_a_merge_commit(self):
+        self.perf_control_red()
+
+    def test_perf_control_red_with_an_open_child(self):
+        self.perf_control_red(child=True)
+
+    def test_perf_control_green_at_base_refuses_without_trial(self):
+        self.perf_control_red(own=True)
+
     def test_a_stack_bottom_red_from_its_base_merges_with_seven_open_children(self):
         parent = self.red_head(stack=True, head_branch="stack-parent")
         children = {str(n): eligible_pr(n, f"{n:040d}", base=parent["head_branch"])

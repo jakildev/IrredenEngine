@@ -386,6 +386,14 @@ class LiteralCompleteness(_TreeCase):
         self.base = [".clang-format", "CMakePresets.json", "ruff.toml",
                      ".github/workflows/fleet-tests.yml"]
 
+    def test_perf_control_reads_belong_to_the_fleet_suite(self):
+        self.register([*self.base, self.SUBJECT])
+        path = "engine/profile/src/" + "profile_report.cpp"
+        self.write(path, "")
+        self.write("scripts/perf/test_probe.py", repr(path))
+        self.index()
+        self.assertFindings([f"F1 {path}: referenced by test_perf_gate_controls.py"])
+
     def test_double_omission_is_reported_for_the_literal(self):
         self.register(self.base)
         self.index()
