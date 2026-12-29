@@ -77,7 +77,8 @@ claim_arm_prefix() {  # $1 = claim subcommand -> the `fleet:<x>-` its arm writes
         # cmd_claim composes the task label inline rather than via _cmd_pr_label_claim.
         sed -n '/^cmd_claim()/,/^}/p' "$FLEET_CLAIM_SRC" | grep -o 'fleet:claim-' | head -n 1
     else
-        sed -n "/^cmd_${1//-/_}()/,/^}/p" "$FLEET_CLAIM_SRC" | grep -o '"fleet:[a-z]*-"' | head -n 1 | tr -d '"'
+        # An arm that runs under a lock keeps its body in _<name>_locked.
+        sed -n -e "/^cmd_${1//-/_}()/,/^}/p" -e "/^_${1//-/_}_locked()/,/^}/p" "$FLEET_CLAIM_SRC" | grep -o '"fleet:[a-z]*-"' | head -n 1 | tr -d '"'
     fi
 }
 for kind in "${!FLEET_TARGET_CLAIM[@]}"; do
