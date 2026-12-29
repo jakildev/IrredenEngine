@@ -40,6 +40,8 @@ DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
 LEDGER = ROOT / "ledger"
 HOLD_LOCK = ROOT / "hold.lock"
+# The id and tag of the last lease created on the host, written before the lease.
+LAST_LEASE = ROOT / "last-lease.json"
 # Stops no process could undo before their lease went or named another runtime.
 STOPS = ROOT / "stops"
 RUNTIME_FILE = "runtime.json"
@@ -1361,13 +1363,16 @@ def event(kind: str, tag: str, detail: str = "") -> None:
 def cmd_lease_create(args: argparse.Namespace) -> int:
     """Publish a lease, and tell every window that holds, as one step against a hold's start.
 
-    `enter_hold` then either finds the lease, or has marked its record held and
-    is told of it.
+    `enter_hold` then either finds the lease, or has marked its record held. The
+    finish of that hold finds `LAST_LEASE` changed, which is written first: no
+    lease is published without it, and the event, which can fail, only adds the
+    names of the leases before the last.
     """
     path = lease_path(args.tag)
     discard_lease(path)
     lease_id = uuid.uuid4().hex
     with hold_lock():
+        atomic_json(LAST_LEASE, {"id": lease_id, "tag": args.tag})
         atomic_json(
             path / "lease.json",
             {
@@ -1378,7 +1383,8 @@ def cmd_lease_create(args: argparse.Namespace) -> int:
                 "created_at": now(),
             },
         )
-        event("lease-created", args.tag)
+        with contextlib.suppress(OSError):
+            event("lease-created", args.tag)
     if getattr(args, "print_id", False):
         print(lease_id)
     return 0
@@ -2540,6 +2546,14 @@ def unswept_lease(paths: list[Path], swept: list[dict]) -> bool:
     return False
 
 
+def last_lease() -> dict | None:
+    """What `LAST_LEASE` says; None before the first lease. IncompletePoll where it is unread."""
+    try:
+        return read_agreed(LAST_LEASE)
+    except (OSError, ValueError) as error:
+        raise IncompletePoll(f"{LAST_LEASE} could not be read: {error}") from error
+
+
 def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) -> bool:
     """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
 
@@ -2578,6 +2592,7 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
         leases = admission_entries(LEASES)
         if unswept_lease(leases, swept):
             return False
+        last = last_lease()
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
         off = switch_off()
@@ -2590,7 +2605,7 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
         # a stopped runtime go when its window is not held.
         held = update_record(
             record_id, admission=True, phase="held", barrier_at=barrier_at,
-            held_at=held_at, snapshot=[row["tag"] for row in swept],
+            held_at=held_at, snapshot=[row["tag"] for row in swept], last_lease=last,
         )
         off = switch_off()
         if off is not False:
@@ -2781,6 +2796,24 @@ def own_record(path: Path) -> tuple[dict | None, str]:
         return None, RECORD_UNREAD_CAUSE
 
 
+def untold_lease(record: dict, lines: list[str]) -> list[str]:
+    """The report line of a lease created inside the hold of `record` that no event in `lines` names.
+
+    The caller has the hold lock, which a creation takes too. A record without
+    the field was held by another checkout's barrier: there is nothing to compare.
+    """
+    if "last_lease" not in record:
+        return []
+    try:
+        last = last_lease()
+    except IncompletePoll:
+        return [LEASES_UNREAD_CAUSE]
+    if last == record["last_lease"]:
+        return []
+    line = f"{(last or {}).get('tag', '-')} lease-created"
+    return [] if line in lines else [line]
+
+
 def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
     """Release the window's runtimes; returns every cause its hold did not stay quiet.
 
@@ -2815,6 +2848,9 @@ def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
             if current is None:
                 failures.append(cause)
             else:
+                failures.extend(
+                    line for line in untold_lease(current, lines) if line not in failures
+                )
                 lost, closed = release_runtimes({**current, "path": str(path)})
                 if not closed:
                     failures.append(STOPS_UNSETTLED_CAUSE)

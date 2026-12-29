@@ -201,8 +201,11 @@ one of the other conditions below failed. `ir-run` reports these as
 `GUARDED` requires one live sampler per snapshot lease to span the barrier
 through release. No lease may be created or dropped, the cap and budget must
 hold, and the switch must stay on. A lease created while the barrier begins the
-hold either sends the barrier back to its drain or counts as created inside it. The session parker,
-`ir-acquire --quiet-session <tag> <holder-pid>`, runs for the whole dispatch.
+hold either sends the barrier back to its drain or counts as created inside it.
+The finish finds a lease created inside the hold by itself, from
+`last-lease.json`, so one whose creation could not tell the window still counts.
+The session parker, `ir-acquire --quiet-session <tag> <holder-pid>`, runs for
+the whole dispatch.
 Call parks hold individual calls in a tool hook, a deferred
 `ir-acquire`, the wrapper at launch or a queued benchmark.
 

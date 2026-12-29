@@ -375,6 +375,45 @@ class QuietFaults(unittest.TestCase):
                       for begun, ended, cores in work]
         self.advance(seconds)
 
+    # --- One line of a command at a time ---
+
+    def traced(self, functions, at_step, reached, command):
+        """Run `command`, with `reached()` before it first gets to line `at_step` of `functions`.
+
+        Returns how many of their lines it ran. A line counts once, however often it ran.
+        """
+        steps = set()
+
+        def line(frame, kind, _):
+            if kind == "line" and frame.f_lineno not in steps:
+                steps.add(frame.f_lineno)
+                if len(steps) - 1 == at_step:
+                    reached()
+            return line
+
+        def call(frame, *_):
+            code = frame.f_code
+            known = code.co_name in functions and code.co_filename == self.q.__file__
+            return line if known else None
+
+        sys.settrace(call)
+        try:
+            command()
+        finally:
+            sys.settrace(None)
+        return len(steps)
+
+    def register(self, tag, pid):
+        """A lease with its runtime and then a parked row, as a session makes them."""
+        args = self.parser.parse_args(["lease-create", tag, "--pid", "42"])
+        args.func(args)
+        args = self.parser.parse_args(["lease-runtime", tag, "--pid", str(pid)])
+        args.func(args)
+        lease = self.q.lease_path(tag)
+        self.q.atomic_json(self.q.parker_dir(lease, self.q.read_json(lease / LEASE)) / "900.json", {
+            "pid": 900, "start_time": 1, "state": "parked", "held_since": self.clock,
+            "covered_through": 9999.0})
+
     # --- One read of many ---
 
     # Work in the watched poll's own sample, which makes it read what a busy sample does.
