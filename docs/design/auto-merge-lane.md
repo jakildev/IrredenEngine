@@ -162,7 +162,11 @@ shorter than GitHub's count, never reads as the lane's.
    refuses. This is read after gates 5 to 9, just before a pending `all-checks`
    is settled.
 5. A current green `baseline-edits` answer whose base, owner label and master
-   rule blobs all match.
+   rule blobs all match. The owner label is `human:baseline-raise`, read with
+   the PR's other labels at the assessment. The last label read before the
+   merge request must show it as the assessment did: a label that came or went
+   in between makes the answer one for another label state, and the request is
+   not made.
 6. The path class is enabled (above). A `ratchet` head is also re-read against
    master immediately before merge and refused if any entry adds or raises.
 7. Approval provenance: a lane account's non-empty review on the current
@@ -182,9 +186,10 @@ shorter than GitHub's count, never reads as the lane's.
    0.
 10. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
    `human:hold` on the PR (covered by gate 3). A dispatched session neither
-   sets nor removes that label: `fleet_label_guard.py` refuses the write in the
-   `gh` shim, both launchers and the REST fallback, and with it any write that
-   does not show which labels it changes.
+   sets nor removes that label or `human:baseline-raise`, the two labels that
+   are the owner's word to the lane: `fleet_label_guard.py` refuses the write
+   in the `gh` shim, both launchers and the REST fallback, and with it any
+   write that does not show which labels it changes.
 
 A missing, empty or unreadable field refuses. A refusal is logged with the
 decisive reason and the class; `--dry-run` prints the same partition for the
@@ -205,7 +210,7 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 | `--after-merge <PR>` | that PR merged; closing it unmerged never counts | reconcile R17 |
 | `--after-close <issue>` | that issue closed | R17 |
 | `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
-| `--owner-step "apply human:baseline-raise"` (the one owner step; the merge is never one) | that label is on the PR | R17 |
+| `--owner-step "apply human:baseline-raise"` (the one owner step; the merge is never one) | that label is on the PR | R17; the lane does not wait for it (rule 2) |
 
 Five rules:
 
@@ -222,6 +227,16 @@ Five rules:
    unreadable holds. The digest uses the same rule (`passes` in
    `fleet_merge_hold.py`); the scout reads the name alone, and only to wake the
    merger.
+
+   One hold lets every head pass with its label still on: an owner step, once
+   the PR carries `human:baseline-raise` (`owner_met`). The lane and the digest
+   leave that hold's label out of the labels they judge (`met_labels`), so the
+   merge does not wait for R17 to take it off, and it stays on a PR that
+   merged first. The proof is the record: from a fleet account, an owner step,
+   its text naming the label. A hold label with no such record is judged as
+   before, whatever else the PR carries. The scout does not read records, so it
+   wakes the merger for such a PR only once R17 has taken the label off; the
+   lane's own pass needs no wake.
 3. **Lifting takes proof read at the write:** the PR merged, the issue closed, a
    receipt for the current head, or the owner's `human:baseline-raise` on the PR.
    No comment lifts an owner step, because every fleet session posts under the
@@ -273,9 +288,10 @@ Around them:
 `fleet-decisions` lists an owner step under Decisions with its reason and age
 until the label is on, the other holds on one status line, and no held PR in a
 merge queue. The label is the owner's whole step: it turns `baseline-edits`
-green, lifts the hold and passes the label predicate, and the lane merges the PR
+green, meets the hold and passes the label predicate, and the lane merges the PR
 like any other. It permits the PR and not one head, so a later push that widens
-the raise merges on its next approval. A reason
+the raise merges on its next approval: the review of a push to a PR that
+carries the label reads the baseline rows that push changes. A reason
 or condition that names a private repository is refused on a public PR; use
 `--reading` with wording that can be published.
 

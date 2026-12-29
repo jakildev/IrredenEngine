@@ -18,10 +18,11 @@
 #
 # `fleet-claim reconcile` R17 lifts every kind by itself. A reading lets only
 # the head it was taken on merge: after a push the hold is in force again until
-# the new head has a reading. An owner step lifts once the owner's
-# human:baseline-raise is on the pull request; --owner-done, outside a
-# dispatched session, releases one by hand. --hold names which hold is meant
-# when there are two. A reviewer sets the hold before it publishes the approval,
+# the new head has a reading. An owner step is met once the owner's
+# human:baseline-raise is on the pull request, and the merge does not wait for
+# the lift; --owner-done, outside a dispatched session, releases one by hand.
+# --hold names which hold is meant when there are two. A reviewer sets the hold
+# before it publishes the approval,
 # while it still holds the review claim, so the merge lane never sees the
 # approval without the hold.
 #

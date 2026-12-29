@@ -49,6 +49,12 @@ head and its evidence are on the pull request. The lane asks `block_reason`
 before each merge request, and the digest and this tool use the same rule. The
 label's own text only spares the scout a read.
 
+An owner step that the pull request's labels meet holds nothing back either
+(`owner_met`): the lane and the digest leave its label out of what they judge
+(`met_labels`), so the merge does not wait for reconcile to take the label off.
+The record is the proof, as for a reading: a hold label with no record, or with
+any other condition, refuses whatever else the pull request carries.
+
 `fleet-claim reconcile` R17 lifts a hold whose condition GitHub shows as met. The
 item of a `merge` or `close` hold is read once more as the last call before the
 label comes off. An issue that opens again after that read is one that opened
@@ -319,11 +325,34 @@ def passes(hold, head, comments):
             and reading_state(hold, head, comments)[0] == MET)
 
 
+def owner_met(hold, labels):
+    """Whether `hold` is an owner step that `labels`, the pull request's own,
+    meet."""
+    return (hold.state == ACTIVE and hold.record["kind"] == OWNER
+            and owner_state(hold.record, labels)[0] == MET)
+
+
+def admits(hold, head, comments, labels):
+    """Whether `hold` lets `head` merge as the pull request stands."""
+    return passes(hold, head, comments) or owner_met(hold, labels)
+
+
+def met_labels(repo, number, labels):
+    """The hold labels among `labels` whose owner step the pull request's own
+    labels meet, by their records. Nothing is read unless the owner's label and
+    a hold are both on."""
+    if fleet_baseline_status.OWNER_LABEL not in labels:
+        return frozenset()
+    holds, _ = fetch_holds(repo, number, labels)
+    return frozenset(label for hold in holds if owner_met(hold, labels)
+                     for label in hold.labels)
+
+
 def block_reason(repo, number, labels, head):
     """Why the holds among `labels` keep `head` from merging, or None."""
     holds, comments = fetch_holds(repo, number, labels)
     for hold in holds:
-        if not passes(hold, head, comments):
+        if not admits(hold, head, comments, labels):
             return f"blocked by label {hold.label}: {judge(hold, head, comments, labels)[1]}"
     return None
 

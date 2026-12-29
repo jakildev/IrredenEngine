@@ -56,6 +56,13 @@ MASTER_TIP = "f" * 40
 NEW_TIP = "8" * 40
 REGISTRY_OID = "c" * 40
 CHECKER_OID = "d" * 40
+PERMIT = "human:baseline-raise"
+
+
+def graded(permitted):
+    """A green baseline-edits answer, graded with the owner's permit on or off."""
+    return {"context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:master;l:{int(permitted)};r:{REGISTRY_OID};c:{CHECKER_OID}"}
 GREEN = [{"__typename": "CheckRun", "name": "linux-build", "workflowName": "Engine Tests",
           "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://x/1"},
          {"__typename": "CheckRun", "name": "closes-lint", "workflowName": "PR closes lint",
@@ -1013,6 +1020,51 @@ class Gates(AutomergeCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([e["pr"] for e in self.events("merge")], [10])
 
+    def test_the_owners_baseline_permit_leaves_every_other_gate(self):
+        for case, over, says in (
+                ("the owner's stop", {"labels": ["fleet:approved", PERMIT, "human:hold"]},
+                 "blocked by label human:hold"),
+                ("a red answer", {"baseline_status": {**graded(True), "state": "FAILURE"}},
+                 "baseline-edits"),
+                ("a red check", {"rollup": [dict(GREEN[0], conclusion="FAILURE"), GREEN[1]]},
+                 "linux-build is COMPLETED/FAILURE")):
+            with self.subTest(case=case):
+                self.gh_log.write_text("")
+                self.mutate(**{"labels": ["fleet:approved", PERMIT],
+                               "baseline_status": graded(True), **over})
+                self.assert_refused(says)
+        self.mutate(labels=[PERMIT], baseline_status=graded(True))
+        self.assertIn("0 candidate(s)", self.run_tool("--dry-run", "--repo", SLUG).stdout)
+
+    def test_a_permit_that_comes_or_goes_after_the_assessment_stops_the_request(self):
+        """The baseline answer was graded for the label state the assessment
+        read, so the request needs that state at the last read too."""
+        refusal = lane.stale_trial_refusal
+        for permitted, says in ((True, "removed"), (False, "added")):
+            with self.subTest(permitted=permitted):
+                self.tearDown()
+                self.setUp()
+                self.mutate(labels=["fleet:approved", *[PERMIT] * permitted],
+                            baseline_status=graded(permitted))
+
+                def flip(*args, permitted=permitted):
+                    result = refusal(*args)
+                    state = self.state()
+                    state["pulls"]["10"]["labels"] = [
+                        "fleet:approved", *[PERMIT] * (not permitted)]
+                    self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                    return result
+                with mock.patch.object(lane, "stale_trial_refusal", flip):
+                    result = self.run_in_process("--auto", "--repo", SLUG)
+                self.assertIn(f"refused at the merge request: {PERMIT} was {says} after "
+                              "baseline-edits was read", result.stderr)
+                self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+                self.assertEqual(self.events("merge"), [])
+                self.mutate(labels=["fleet:approved", *[PERMIT] * permitted],
+                            baseline_status=graded(permitted))
+                self.assertIn("merged=1",
+                              self.run_in_process("--auto", "--repo", SLUG).stderr)
+
     def test_missing_approval_never_lists(self):
         self.mutate(labels=["fleet:needs-macos-smoke"])
         dry = self.run_tool("--dry-run", "--repo", SLUG)
@@ -1824,6 +1876,10 @@ class ObjectiveFiles(AutomergeCase):
         result = self.run_in_process("--auto", "--repo", SLUG)
         self.assertIn("merged=1", result.stderr)
         return self.events("merge")[-1]
+
+    def test_the_owners_baseline_permit_does_not_admit_an_objective_file(self):
+        self.assert_owners(files=[CODE_FILE, OBJECTIVE_FILE],
+                           labels=["fleet:approved", PERMIT], baseline_status=graded(True))
 
     def test_one_objective_file_holds_the_pull_request(self):
         for files in ([CODE_FILE, OBJECTIVE_FILE], [OBJECTIVE_FILE], [DOCS_FILE, OBJECTIVE_FILE]):
@@ -4404,6 +4460,84 @@ class MergeHold(AutomergeCase):
     def hold_labels(self):
         return [name for name in self.state()["pulls"]["10"]["labels"]
                 if name.startswith(self.LABEL)]
+
+    def permit(self, on=True, graded_with=None, also=()):
+        """Put the owner's baseline label on PR #10 or take it off, beside a
+        baseline answer graded with it on or off, and the labels `also`."""
+        state = self.state()
+        pull = state["pulls"]["10"]
+        pull["labels"][:] = [name for name in pull["labels"]
+                             if name not in (PERMIT, "human:hold")] + [PERMIT] * on + [*also]
+        pull["baseline_status"] = graded(on if graded_with is None else graded_with)
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+    def owner_hold(self):
+        """Hold PR #10 for the owner's baseline label: `(label, hold_comments)`."""
+        status, err, _ = self.hold_tool("set", "10", "--reason", "a baseline moves",
+                                        *self.CONDITIONS["owner"])
+        self.assertEqual(status, 0, err)
+        label, = self.hold_labels()
+        return label, self.state()["pulls"]["10"]["hold_comments"]
+
+    def test_the_owners_label_merges_through_the_hold_it_meets_and_no_other(self):
+        """The hold's record is the proof. Reconcile takes the label off later,
+        and the merge does not wait for that."""
+        held, comments = self.owner_hold()
+        self.assert_refused(f"blocked by label {held}")
+        self.permit(graded_with=False)
+        self.assert_refused("label input changed")
+        self.permit()
+        reading = {**self.with_record(comments, "kind", "reading")[0],
+                   "id": comments[0]["id"] + 1000}
+        beside = f"{self.LABEL}-{reading['id']}"
+        for case, labels, behind, says in (
+                ("another owner step", [held],
+                 self.with_record(comments, "what", "Decide when to merge"),
+                 f"blocked by label {held}"),
+                ("a reading under the same number", [held],
+                 self.with_record(comments, "kind", "reading"), f"blocked by label {held}"),
+                ("no record", [held], [], f"blocked by label {held}"),
+                ("a second hold that waits", [held, beside], [*comments, reading],
+                 f"blocked by label {beside}")):
+            with self.subTest(case=case):
+                self.set_label(*labels, hold_comments=behind)
+                self.assert_refused(says)
+        self.set_label(held, hold_comments=comments)
+        self.edit_state(fail_read="hold_comments")
+        self.assert_refused("the merge hold is unreadable")
+        self.edit_state(fail_read=None)
+        self.permit(also=["human:hold"])
+        self.assert_refused("blocked by label human:hold")
+        self.permit()
+        self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+        self.assertEqual(self.lane_pass()[0], 1)
+        self.assertEqual(self.hold_labels(), [held])
+        self.assertEqual(self.lane_pass()[0], 1)
+
+    def test_a_hold_the_owners_label_met_is_proven_again_at_the_request(self):
+        """The label or the record can go between the assessment and the request."""
+        held, comments = self.owner_hold()
+        self.permit()
+        refusal = lane.stale_trial_refusal
+        for case, change, says in (
+                ("the label goes", lambda: self.permit(False, graded_with=True),
+                 f"{PERMIT} was removed after baseline-edits was read"),
+                ("the record names another step", lambda: self.set_label(
+                    held, hold_comments=self.with_record(comments, "what", "Decide it")),
+                 f"blocked by label {held}")):
+            with self.subTest(case=case):
+                def late(*args, change=change):
+                    result = refusal(*args)
+                    change()
+                    return result
+                with mock.patch.object(lane, "stale_trial_refusal", late):
+                    merges, err = self.lane_pass()
+                self.assertEqual(merges, 0)
+                self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+                self.assertIn(f"refused at the merge request: {says}", err)
+                self.permit()
+                self.set_label(held, hold_comments=comments)
+        self.assertEqual(self.lane_pass()[0], 1)
 
     def test_a_merge_hold_without_one_condition_is_refused_with_no_writes(self):
         why = ("--reason", "it goes second")

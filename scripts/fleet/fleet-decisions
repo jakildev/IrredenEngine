@@ -824,15 +824,18 @@ def hold_age(timestamp):
 
 
 def merge_hold_readings(repo, reader, pr, labels):
-    """`(decision tags, status texts)` of the merge holds that keep a pull
-    request from merging: one tag or text for each."""
+    """`(decision tags, status texts, met)` of the merge holds on a pull
+    request: one tag or text for each that keeps it from merging, and the
+    labels of the holds its own labels have met, which keep nothing back."""
     name, tags, texts = f"{repo} PR #{pr['number']}", [], []
     try:
         holds, comments = fleet_merge_hold.fetch_holds(reader.slug, pr["number"], labels)
-        holds = [hold for hold in holds
-                 if not fleet_merge_hold.passes(hold, pr["headRefOid"], comments)]
+        met = frozenset(label for hold in holds
+                        if fleet_merge_hold.owner_met(hold, labels) for label in hold.labels)
+        holds = [hold for hold in holds if not fleet_merge_hold.admits(
+            hold, pr["headRefOid"], comments, labels)]
     except (Unreadable, KeyError, TypeError, ValueError) as e:
-        return [], [f"{name} is unreadable ({e})"]
+        return [], [f"{name} is unreadable ({e})"], frozenset()
     for hold in holds:
         if hold.state != fleet_merge_hold.ACTIVE:
             texts.append(f"{name} names no valid condition ({hold.state})")
@@ -841,17 +844,13 @@ def merge_hold_readings(repo, reader, pr, labels):
         if hold.record["kind"] != fleet_merge_hold.OWNER:
             texts.append(f"{name} waits for {waits}")
             continue
-        state, why = fleet_merge_hold.owner_state(hold.record, labels)
-        if state == fleet_merge_hold.MET:
-            texts.append(f"{name}: {why}, and reconcile lifts its hold")
-            continue
         done = ("nothing more, the label lifts it"
                 if fleet_merge_hold.names_baseline_step(hold.record["what"]) else
                 f"fleet-merge-hold release {pr['number']} --repo {repo} --owner-done "
                 f"--hold {hold.comment}")
         tags.append(f"merge hold waits for {waits}; reason: {hold.record['reason']}; "
                     f"{hold_age(hold.since)}; when done: {done}")
-    return tags, texts
+    return tags, texts, met
 
 
 def capture_age(reader, kind, item):
@@ -883,7 +882,7 @@ for repo, prs, issues, reader in repos:
         if PERF_CAPTURE_LABEL in labels:
             perf_captures.append((repo, "PR", pr, capture_age(reader, "pr", pr),
                                   capture_state("pr", pr["number"])))
-        hold_tags, hold_texts = merge_hold_readings(repo, reader, pr, labels)
+        hold_tags, hold_texts, met_holds = merge_hold_readings(repo, reader, pr, labels)
         tags += hold_tags
         merge_holds += hold_texts
         if "fleet:approved" in labels:
@@ -907,7 +906,9 @@ for repo, prs, issues, reader in repos:
                     "replace fleet:approved with fleet:needs-fix"
                 )
             elif not hold_tags and not hold_texts:
-                lane_note, takes = lane_reading(repo, reader, pr, labels, red_trackers)
+                lane_note, takes = lane_reading(
+                    repo, reader, pr, [label for label in labels if label not in met_holds],
+                    red_trackers)
                 approved.append((pr, "fleet:has-nits" in labels, gate + unread, notes,
                                  awaiting, head_not_started, carried,
                                  smoke_debt + ([lane_note] if lane_note else []),

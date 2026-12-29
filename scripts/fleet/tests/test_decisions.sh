@@ -780,8 +780,9 @@ records = {
     612: {"kind": "reading", "what": "never read"},
     613: {"kind": "owner", "what": "bound by hand"},
     614: {"kind": "owner", "what": "apply human:baseline-raise"},
+    615: {"kind": "owner", "what": "decide when to merge"},
 }
-permitted = {614}
+permitted = {614, 615}
 this_head = "." + "aaaaaaaaa101"
 bound = {608: this_head, 609: "." + "b" * 12, 612: this_head, 613: this_head}
 receipts = {608: "aaaaaaaaa1010000000000000000000000000000", 609: "b" * 40}
@@ -828,15 +829,17 @@ for classes in "" all; do
     queues=$(printf '%s\n' "$out" | awk '/^## /{p = index($0, "## Merge queue") == 1} p')
     assert_contains "$queues" "engine PR #607" "lane '$classes': the PR with no hold is in a merge queue"
     assert_contains "$queues" "engine PR #608" "lane '$classes': a PR whose reading is for its current head is in a merge queue"
-    for number in 601 602 603 604 605 606 609 612 613 614; do
+    assert_contains "$queues" "engine PR #614" "lane '$classes': a PR whose owner step the owner's label has met is in a merge queue"
+    for number in 601 602 603 604 605 606 609 612 613 615; do
         assert_absent "$queues" "#$number" "lane '$classes': held PR $number is in no merge queue"
     done
+    assert_contains "$decisions" "engine PR #615  fleet: held 615  [merge hold waits for the owner: decide when to merge; reason: the baseline moves first; 3d old; when done: fleet-merge-hold release 615 --repo engine --owner-done --hold 615]" "lane '$classes': the owner's label meets no other owner step"
     assert_eq "$(grep -c "merge holds (" "$TMP/out.txt")" "1" "lane '$classes': the other holds are on one status line"
-    assert_contains "$(hold_section "$out" "## Status")" "merge holds (9): engine PR #602 waits for #610 to merge; engine PR #603 waits for a posted reading: a frame time; engine PR #604 names no valid condition (bare); engine PR #605 waits for o/other#611 to close; engine PR #606 is unreadable (" "lane '$classes': the status line names each PR and what it waits for"
+    assert_contains "$(hold_section "$out" "## Status")" "merge holds (8): engine PR #602 waits for #610 to merge; engine PR #603 waits for a posted reading: a frame time; engine PR #604 names no valid condition (bare); engine PR #605 waits for o/other#611 to close; engine PR #606 is unreadable (" "lane '$classes': the status line names each PR and what it waits for"
     assert_contains "$(hold_section "$out" "## Status")" "engine PR #609 waits for a posted reading: read on another head" "lane '$classes': a reading of an older head is waited for again"
     assert_contains "$(hold_section "$out" "## Status")" "engine PR #612 waits for a posted reading: never read; engine PR #613 names no valid condition (bare)" "lane '$classes': a label bound to the current head with no reading behind it still holds"
     assert_absent "$(hold_section "$out" "## Status")" "PR #608" "lane '$classes': a hold that lets the current head merge is not listed"
-    assert_contains "$(hold_section "$out" "## Status")" "engine PR #614: the owner added human:baseline-raise, and reconcile lifts its hold" "lane '$classes': an owner step the owner's label has met waits for reconcile, not the owner"
+    assert_absent "$(hold_section "$out" "## Status")" "PR #614" "lane '$classes': an owner step the owner's label has met is not listed as a hold"
 done
 rm -f "$HOLD_CONF"
 

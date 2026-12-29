@@ -80,13 +80,15 @@ class HoldCase(unittest.TestCase):
         return [name for name in self.row()["labels"] if hold.is_hold(name)]
 
     def refused(self, head=None):
-        """Why the merge lane's two hold gates refuse `head`, by default the
-        current one."""
+        """Why the merge lane's hold gates refuse `head`, by default the current
+        one: the labels it judges, then the proof behind each hold among them."""
         row = self.row()
         head = head or row["head"]
         with mock.patch.object(fleet_github, "run", gh.run):
-            return (fleet_merge_class.label_block_reason(row["labels"], head=head)
-                    or hold.block_reason(REPO, 10, row["labels"], head))
+            met = hold.met_labels(REPO, 10, row["labels"])
+            judged = [name for name in row["labels"] if name not in met]
+            return (fleet_merge_class.label_block_reason(judged, head=head)
+                    or hold.block_reason(REPO, 10, judged, head))
 
     @staticmethod
     def delete_call(label):
@@ -471,13 +473,68 @@ class OwnerLabel(HoldCase):
         row = self.row()
         self.assertEqual(hold.block_reason(REPO, 10, row["labels"], row["head"]),
                          f"blocked by label {label}: the owner has not added {PERMIT}")
+        self.assertIn(f"blocked by label {label}", self.refused())
         self.put_on(PERMIT)
         (_, state, why), = hold.assess(REPO, 10)
         self.assertEqual((state, why), (hold.MET, f"the owner added {PERMIT}"))
-        self.assertIn(f"blocked by label {label}", self.refused())
+        row = self.row()
+        self.assertIsNone(hold.block_reason(REPO, 10, row["labels"], row["head"]))
+        self.assertEqual(self.held(), [label])
+        self.assertIsNone(self.refused())
         self.assertIn("lifted", hold.lift(REPO, 10, label))
         self.assertEqual(self.held(), [])
         self.assertIsNone(self.refused())
+
+    def test_the_label_lets_a_merge_through_the_hold_it_meets_and_no_other(self):
+        """The record is the proof. Whatever else carries a hold label's name
+        stays among the labels the lane judges."""
+        self.set_hold("owner")
+        label, = self.held()
+        self.put_on(PERMIT)
+
+        def record(**fields):
+            return hold.record_body({"v": 1, "reason": "x", **fields}, REPO)
+        others = (
+            ("another owner step",
+             self.forge(record(kind="owner", what="decide the merge"), login=gh.FLEET)),
+            ("a stranger's record of the same step",
+             self.forge(record(kind="owner", what=hold.OWNER_STEP))),
+            ("an item that has not merged",
+             self.forge(record(kind="merge", repo=REPO, number=20, what="x"),
+                        login=gh.FLEET)),
+            ("a number that is no record", f"{hold.LABEL}-999999"),
+            ("the bare label", hold.LABEL))
+        for case, other in others:
+            with self.subTest(case=case):
+                self.put_on(other)
+                self.assertEqual(hold.met_labels(REPO, 10, self.row()["labels"]), {label})
+                self.assertIn(f"blocked by label {other}", self.refused())
+                self.edit(lambda state, other=other: gh.label_off(state, PR, other))
+        self.assertIsNone(self.refused())
+
+    def test_nothing_is_read_for_a_hold_while_the_owners_label_is_off(self):
+        self.set_hold("owner")
+        with mock.patch.object(hold, "comments_of") as read:
+            self.assertEqual(hold.met_labels(REPO, 10, self.row()["labels"]), frozenset())
+            self.assertEqual(hold.met_labels(REPO, 10, ["fleet:approved", PERMIT]),
+                             frozenset())
+        read.assert_not_called()
+
+    def test_an_older_record_that_says_more_around_the_label_is_met_by_it(self):
+        body = hold.record_body({
+            "v": 1, "kind": "owner", "reason": "x",
+            "what": f"review the raised rows, then add {PERMIT}"}, REPO)
+        label = self.forge(body, login=gh.FLEET)
+        self.put_on(label)
+        (_, state, _), = hold.assess(REPO, 10)
+        self.assertEqual(state, hold.WAITING)
+        self.assertIn(f"blocked by label {label}", self.refused())
+        self.put_on(PERMIT)
+        (_, state, _), = hold.assess(REPO, 10)
+        self.assertEqual(state, hold.MET)
+        self.assertIsNone(self.refused())
+        self.assertIn("lifted", hold.lift(REPO, 10, label))
+        self.assertEqual(self.held(), [])
 
     def test_the_label_taken_off_before_the_removal_keeps_the_hold(self):
         self.set_hold("owner")
