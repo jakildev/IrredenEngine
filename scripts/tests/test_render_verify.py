@@ -890,7 +890,7 @@ class HostClosedRetry(unittest.TestCase):
         path = self.demo_dir / "test" / "references" / "manifest.json"
         path.write_text(json.dumps({**self.manifest, **extra}))
 
-    def _run(self, attempts, update_references=False, extra_run=None):
+    def _run(self, attempts, update_references=False, extra_run=None, warmup=None):
         """Run ``_verify_one`` with each fleet-run call taking the next
         ``(rc, output, colour)`` of ``attempts``; returns (tally, stdout, stderr)."""
         script = list(attempts)
@@ -905,7 +905,7 @@ class HostClosedRetry(unittest.TestCase):
             return rc, output, False
 
         args = _rv.argparse.Namespace(
-            no_build=True, warmup=None, timeout=60, demo_arg=[],
+            no_build=True, warmup=warmup, timeout=60, demo_arg=[],
             update_references=update_references, force=True,
             extra_run=extra_run)
         out, err = io.StringIO(), io.StringIO()
@@ -1332,6 +1332,29 @@ class ExpectedExitPass(unittest.TestCase):
                                  (1, self.EXIT_2, None)], update_references=True)
         self.assertEqual((tally["rc"], len(self.calls)), (0, 2))
         self.assertEqual(sorted(p.name for p in self.refs.iterdir()), before)
+
+    def test_extra_pass_warmup_precedence(self):
+        _write(self.refs / "b.png", 16, 16, lambda x, y: BLACK)
+        self._manifest(warmup=40, extra_runs=[
+            {"name": "compare", "demo_args": [], "shots": ["b"], "warmup": 600},
+            {**self.ENTRY, "warmup": 600},
+        ])
+        for update_references in (False, True):
+            for warmup, expected in ((None, ["40", "600", "600"]),
+                                     (10, ["10", "10", "10"]),
+                                     (0, ["0", "0", "0"])):
+                with self.subTest(update_references=update_references, warmup=warmup):
+                    self.calls.clear()
+                    tally, _, _ = self._run([
+                        (0, HostClosedRetry.CLEAN_OUT, BLACK),
+                        (0, HostClosedRetry.CLEAN_OUT, BLACK),
+                        (1, self.EXIT_2, None),
+                    ], update_references=update_references, warmup=warmup)
+                    self.assertEqual(tally["rc"], 0)
+                    self.assertEqual(
+                        [cmd[cmd.index("--auto-screenshot") + 1] for cmd in self.calls],
+                        expected,
+                    )
 
     def test_update_references_fails_when_it_does_not_hold(self):
         self._conflict_manifest()
