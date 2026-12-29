@@ -70,26 +70,26 @@ source "$LIB"
 
 echo "T1: git fetch is wrapped in the timeout guard"
 out=$(git -C /tmp fetch origin master 2>&1 || true)
-echo "$out" | grep -q "TIMEOUT-INVOKED budget=7" && ok "fetch invoked timeout (budget passed)" || fail "fetch not guarded: $out"
-echo "$out" | grep -q "GIT-RAN args=-C /tmp fetch origin master" && ok "fetch reached git with intact args" || fail "fetch args wrong: $out"
+grep -q "TIMEOUT-INVOKED budget=7" <<<"$out" && ok "fetch invoked timeout (budget passed)" || fail "fetch not guarded: $out"
+grep -q "GIT-RAN args=-C /tmp fetch origin master" <<<"$out" && ok "fetch reached git with intact args" || fail "fetch args wrong: $out"
 
 echo "T2: git rev-parse (local) is NOT wrapped"
 out=$(git -C /tmp rev-parse HEAD 2>&1 || true)
-echo "$out" | grep -q "TIMEOUT-INVOKED" && fail "local op was wrongly guarded: $out" || ok "rev-parse not guarded (no timeout)"
-echo "$out" | grep -q "GIT-RAN args=-C /tmp rev-parse HEAD" && ok "rev-parse reached git" || fail "rev-parse args wrong: $out"
+grep -q "TIMEOUT-INVOKED" <<<"$out" && fail "local op was wrongly guarded: $out" || ok "rev-parse not guarded (no timeout)"
+grep -q "GIT-RAN args=-C /tmp rev-parse HEAD" <<<"$out" && ok "rev-parse reached git" || fail "rev-parse args wrong: $out"
 
 echo "T3: git -c k=v push finds 'push' past the -c flag"
 out=$(git -c protocol.version=2 push origin HEAD 2>&1 || true)
-echo "$out" | grep -q "TIMEOUT-INVOKED" && ok "push guarded past -c flag" || fail "push not guarded: $out"
+grep -q "TIMEOUT-INVOKED" <<<"$out" && ok "push guarded past -c flag" || fail "push not guarded: $out"
 
 echo "T3b: git -C <path> checkout (local) stays unguarded"
 out=$(git -C /tmp checkout -b x 2>&1 || true)
-echo "$out" | grep -q "TIMEOUT-INVOKED" && fail "checkout wrongly guarded: $out" || ok "checkout not guarded"
+grep -q "TIMEOUT-INVOKED" <<<"$out" && fail "checkout wrongly guarded: $out" || ok "checkout not guarded"
 
 echo "T4: gh is always wrapped"
 out=$(gh pr view 5 --json state 2>&1 || true)
-echo "$out" | grep -q "TIMEOUT-INVOKED" && ok "gh guarded" || fail "gh not guarded: $out"
-echo "$out" | grep -q "GH-RAN args=pr view 5 --json state" && ok "gh reached binary with intact args" || fail "gh args wrong: $out"
+grep -q "TIMEOUT-INVOKED" <<<"$out" && ok "gh guarded" || fail "gh not guarded: $out"
+grep -q "GH-RAN args=pr view 5 --json state" <<<"$out" && ok "gh reached binary with intact args" || fail "gh args wrong: $out"
 
 echo "T5: a timed-out network op propagates exit 124"
 export FT_RC=124
@@ -103,8 +103,8 @@ unset FT_RC
 
 echo "T6: empty FLEET_TIMEOUT_CMD passes through unguarded"
 out=$(FLEET_TIMEOUT_CMD="" git -C /tmp fetch origin 2>&1 || true)
-echo "$out" | grep -q "TIMEOUT-INVOKED" && fail "guarded despite empty cmd: $out" || ok "no guard when FLEET_TIMEOUT_CMD empty"
-echo "$out" | grep -q "GIT-RAN" && ok "git still ran (passthrough)" || fail "git did not run in passthrough: $out"
+grep -q "TIMEOUT-INVOKED" <<<"$out" && fail "guarded despite empty cmd: $out" || ok "no guard when FLEET_TIMEOUT_CMD empty"
+grep -q "GIT-RAN" <<<"$out" && ok "git still ran (passthrough)" || fail "git did not run in passthrough: $out"
 
 echo "T7: coreutils probe accepts/rejects by --version"
 cat > "$BIN/faketrue" <<'EOF'
@@ -147,11 +147,11 @@ EOF
 chmod +x "$BIN/gh"
 order() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
 out=$(gh api repos/o/r/pulls 2>&1 || true)
-echo "$out" | grep -q "TIMEOUT-INVOKED budget=7" && ok "gh api still takes the timeout prefix" || fail "gh api not guarded: $out"
+grep -q "TIMEOUT-INVOKED budget=7" <<<"$out" && ok "gh api still takes the timeout prefix" || fail "gh api not guarded: $out"
 [[ "$(order "$(grep -v TIMEOUT <<<"$out")")" == "OUT-1 ERR-2 OUT-3" ]] && ok "gh api streams unbuffered" \
     || fail "gh api was buffered: $(order "$out")"
 out=$(gh pr create --title t --body b 2>&1 || true)
-echo "$out" | grep -q "TIMEOUT-INVOKED budget=7" && ok "gh pr create still takes the timeout prefix" || fail "gh pr create not guarded: $out"
+grep -q "TIMEOUT-INVOKED budget=7" <<<"$out" && ok "gh pr create still takes the timeout prefix" || fail "gh pr create not guarded: $out"
 [[ "$(order "$(grep -v TIMEOUT <<<"$out")")" == "OUT-1 ERR-2 OUT-3" ]] && ok "gh pr create streams unbuffered" \
     || fail "gh pr create was buffered: $(order "$out")"
 out=$(gh pr view 5 --json state 2>&1 || true)

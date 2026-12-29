@@ -231,6 +231,17 @@ OUT=$(check_tally_forms "$FIX" test_b_legacy.sh) && RC=0 || RC=$?
 assert_eq "$RC" "0" "T1: a summarize caller + a baselined legacy suite pass"
 assert_eq "$OUT" "" "T1: a clean population emits no findings"
 
+echo "--- an early match in a long baseline still counts as baselined ---"
+# 1 MiB behind the matching entry is far past any pipe's capacity, so a lookup
+# that pipes the baseline into a quiet reader breaks on every run, not by luck.
+printf -v pad '%016384d' 0
+PADDING=()
+for ((i = 0; i < 64; i++)); do PADDING+=("$pad"); done
+OUT=$(check_tally_forms "$FIX" test_b_legacy.sh "${PADDING[@]}") && RC=0 || RC=$?
+assert_eq "$RC" "1" "T1b: the padding entries name no file, so the run reports them"
+assert_eq "$(grep -v 'not on disk' <<<"$OUT" || true)" "" \
+    "T1b: the suite named first in the long baseline is not reported"
+
 echo "--- an unbaselined own-tally suite is flagged (check 1) ---"
 write_fixture test_c_new_owntally.sh '#!/usr/bin/env bash
 PASS=1; FAIL=0

@@ -145,7 +145,7 @@ case "$1" in
                 # R2's tracker lookup carries --label fleet:state-drift with
                 # --json number --jq '.[0].number'; emulate the bare-number jq
                 # output. Otherwise it's the queued-issue surface fetch.
-                if printf '%s ' "$@" | grep -q 'fleet:state-drift'; then
+                if grep -q 'fleet:state-drift' <<<"$*"; then
                     [[ -f "$TRACKER_STATE" ]] && echo "9001" || true
                 else
                     cat "$ISSUES_JSON"

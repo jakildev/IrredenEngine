@@ -142,7 +142,7 @@ fi
 # population really did drop #44.
 queued_pop=$("$STUB_DIR/gh" issue list --repo jakildev/IrredenEngine --state open \
     --search 'label:"fleet:queued"' --json number,labels)
-if echo "$queued_pop" | grep -q '44'; then
+if grep -q '44' <<<"$queued_pop"; then
     bad "label:\"fleet:queued\" listing still returns the parked row (fixture is inert)"
 else
     ok "label:\"fleet:queued\" listing drops the parked row"

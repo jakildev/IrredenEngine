@@ -158,7 +158,7 @@ case "${1:-} ${2:-}" in
         [[ -z "${STUB_GATE_REMOVED:-}" ]] || await_gate removed
         ;;
     "api "*)
-        if printf '%s ' "$@" | grep -q 'events'; then
+        if grep -q 'events' <<<"$*"; then
             [[ -z "${STUB_GATE_EVENTS:-}" ]] || await_gate events
             python3 -c "import time;print(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time()-${STUB_AGE})))"
             exit 0
