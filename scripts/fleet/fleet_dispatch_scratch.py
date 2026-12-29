@@ -176,8 +176,9 @@ def holders():
     for path in listed(sessions_dir(), ".session.json"):
         sidecar = read_json(path, f"session sidecar {path.name}")
         if sidecar is not None and sidecar.get("session_id"):
+            pane = path.name.removesuffix(".session.json")
             found.append((sidecar.get("scratch_inventory"),
-                          f"the interrupted session on {path.name.removesuffix('.session.json')}", None))
+                          f"the interrupted session on {pane}", None))
     return [(ident if ID_RE.fullmatch(str(ident)) else "", who, path) for ident, who, path in found]
 
 
