@@ -322,10 +322,10 @@ HOLDER_PID=""
 
 # A requester's own lease is sampled too. Sibling work outside ir-acquire's
 # measurement subtree refuses, while work inside the command is excluded.
-# One short sample of one busy process can read idle on a loaded host, so the
-# siblings together exceed the threshold many times over and the sample is long.
+# A loaded host gives a busy process a small share of a core, so the threshold
+# is low, the sample is long, and several siblings run.
 requester_benchmark() {
-    IR_QUIET_DRAIN=5 IR_QUIET_SETTLE_CPU=.25 IR_QUIET_SETTLE_SAMPLE=.5 IR_QUIET_OWNER=requester \
+    IR_QUIET_DRAIN=5 IR_QUIET_SETTLE_CPU=.05 IR_QUIET_SETTLE_SAMPLE=.5 IR_QUIET_OWNER=requester \
         bash -c 'export IR_QUIET_MEASURE_ROOT=$$; "$1" benchmark -- touch "$2"' \
         _ "$IR_ACQUIRE" "$1" 2>&1
 }
