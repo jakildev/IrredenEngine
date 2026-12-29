@@ -18,6 +18,9 @@ struct C_HoverHelpState {
     std::string sceneDefault_;
     std::string idleHint_;
     std::string currentText_;
+    // Entity whose help or action description currentText_ is; null when the
+    // strip shows the scene default or the idle line.
+    IREntity::EntityId currentSource_ = IREntity::kNullEntity;
     IREntity::EntityId probeTarget_ = IREntity::kNullEntity;
     IRMath::ivec4 stripRect_{0};
     std::optional<bool> stripOverride_;

@@ -387,9 +387,9 @@ GUARDED = {
     ("resolving", "reviewing", "scout"),
     ("resolving", "reviewing", "claim"),
     ("reviewing", "resolving", "claim"),
-    # The amender's own step b strips the verdict label before the
-    # fix, so verdict-state routing alone left the two force-pushing lanes
-    # co-winning for the whole amend. Both directions are claim prefixes now.
+    # A pass can clear its verdict tier by name before it ends, so verdict-state
+    # routing alone would let the two force-pushing lanes co-win. Both
+    # directions are claim prefixes.
     ("amending", "resolving", "scout"),
     ("amending", "resolving", "claim"),
     ("resolving", "amending", "scout"),
@@ -437,7 +437,7 @@ def support_fixtures(
         )
         and bool(
             re.search(
-                r'cmd_steward_claim\(\).*?_cmd_pr_label_claim.*?"issue"',
+                r'cmd_steward_claim\(\) \{\n(?:(?!\}).*\n)*?.*_cmd_pr_label_claim.*"issue"',
                 claim_source,
             )
         )

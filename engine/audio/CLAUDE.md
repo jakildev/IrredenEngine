@@ -78,14 +78,11 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
   a sound derives its frame from `soundPosition`, never from a count of UPDATE
   ticks**: `World` clamps update lag to `max_update_ticks_per_frame` per
   iteration, so a long frame drops ticks for good while the sound keeps time.
-- **No device = silent, never a crash.** If `ma_engine_init` fails (no
-  playback device, e.g. a headless box) `AudioPlayback` stays uninitialised:
-  every `play*` returns `kInvalidSoundHandle` and the setters no-op. **Every
-  degrade path ships with a `test/audio/` arm** driving each public method
-  uninitialised (`test/audio/audio_playback_test.cpp`); a dev box with a
-  device cannot observe it. `AudioPlayback(PlaybackOutput::SILENT)` opens
-  miniaudio's null backend (a real-time mixer, no hardware) so a headless
-  test can play a sound; no device never falls back to it.
+- **No device = silent, never a crash.** Playback opens and closes on its
+  own control thread for COM affinity. Failure or a 5 s timeout leaves every
+  play call invalid and setters inert, even if the device later answers.
+  Test every public method on each failure path in `test/audio/audio_playback_test.cpp`.
+  `PlaybackOutput::SILENT` explicitly selects a real-time null mixer for tests.
 - **Forward seams (not built).** `playSoundAt` + `setListenerPosition` feed
   #207's occlusion; a scheduler keyed on `IRSim::tick()` is the #208 seam.
 
@@ -117,10 +114,11 @@ only `src/audio_playback.cpp` sees `ma_*` (`MINIAUDIO_IMPLEMENTATION`).
   Reopening an open port returns its handle. Open / reopen / restore is one
   set of `detail::` templates in `midi_backend.hpp`: `MidiIn` hooks the driver
   callback to the port's ring; `MidiOut` locks each call and sets the default.
-- **No device = silent, never a crash** (as `AudioPlayback`). If the RtMidi
-  client can't be created (no MIDI server access), `MidiIn`/`MidiOut` degrade
-  instead of throwing: 0 ports, `openPort` warns and returns -1,
-  `tick()`/queries/`sendMidiMessage` no-op, one `IRE_LOG_WARN` names the error.
+- **No device = silent.** Both directions share the long-lived RtMidi client
+  thread for listing, opening and closing. Sends stay direct. A pending call
+  refuses new work immediately (empty list, open returns -1). A later open
+  lists again. Listing and opening share 10 s per call, including restore.
+  All closes share 2 s and retain their rings until the driver returns.
 - **Three time bases, none synchronized.** `C_MidiSequence` advances on the
   UPDATE tick (`ticksPerSecond / kFPS` per tick); `MidiClock` paces on its
   own thread from its own bpm; playback time is `soundPosition`. They drift
@@ -164,10 +162,10 @@ sees every outbound message but the clock's pulses, C++-emitted ones included.
   through `detail::IAudioInputBackend`, so each status gates the state flags
   in one place; `test/audio/audio_capture_test.cpp` fires every failure with a
   fake backend. A failed stop reports running until `closeStreamIn()`.
-- **No backend call can hold the main thread.** Input and monitor output each
-  have one owning control thread. Both share one absolute arm / teardown
-  deadline; a stuck output is quarantined independently and input stays live.
-  Abandoned tasks hold no engine or caller-owned object and never log.
+- **Bounded backend waits.** Construction allows 5 s for input discovery,
+  then keeps an empty list on timeout. Input and monitor have independent
+  control threads and share one absolute arm or teardown deadline. Abandoned
+  tasks retain only backend state and never log.
 - Unlisted requests use the nearest rate above 8 kHz; the backend rate wins.
 - `IAudioCaptureSource::getCaptureSampleRate()` reports that delivered-sample
   rate while active and 0 otherwise; video recording carries it downstream.

@@ -131,7 +131,7 @@ prefix-arg=two words" "$shape: prefix sees the child env and receives exact argv
 }
 
 echo "plain exec:"
-run_ir "${CHILD_OPTS[@]}" --build-dir "$BUILD" probe-exe --child-env X=1 "two words"
+FLEET_UNATTENDED= run_ir "${CHILD_OPTS[@]}" --build-dir "$BUILD" probe-exe --child-env X=1 "two words"
 check_isolated "plain exec"
 assert_absent "$OUT" "RESULT=" "plain exec: no verdict (exec path)"
 

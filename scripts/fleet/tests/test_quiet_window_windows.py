@@ -2,14 +2,20 @@
 """Windows coverage for the quiet-window process model.
 
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
-reaped-child, ended-park, launcher-pin, lease-binding and quiet-time cases run on every
-host; the classes gated on native Windows drive real MSYS processes.
+reaped-child, overlapping-hold, ended-park, launcher-pin, lease-binding,
+quiet-time, proven-lineage, hold-lock and record-scan cases run on every host; the
+ended-process cases read a Linux stat line and run everywhere but native
+Windows, and their macOS twins read libproc there; the classes gated on native
+Windows drive real MSYS processes.
 """
 
 import argparse
+import contextlib
 import importlib.util
 import io
+import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -417,7 +423,10 @@ class ParkerRowsTest(unittest.TestCase):
 
 
 class ReapedChildTest(unittest.TestCase):
-    def sample(self, system):
+    def sample(self, system, child_total=None):
+        """A child leaves the process table; `child_total` is what its own CPU still reads."""
+        total = {"side_effect": ProcessLookupError} if child_total is None else {
+            "return_value": child_total}
         with tempfile.TemporaryDirectory() as temp:
             helper = load_helper(Path(temp))
             snapshots = iter(
@@ -426,6 +435,7 @@ class ReapedChildTest(unittest.TestCase):
             with mock.patch.object(helper.platform, "system", return_value=system), \
                     mock.patch.object(helper, "tree_snapshot",
                                       side_effect=lambda *args: next(snapshots)), \
+                    mock.patch.object(helper, "cpu_time", **total), \
                     mock.patch.object(helper.time, "sleep"), \
                     mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
                 return helper.sample_cores(HOLDER, set(), 1.0)[0]
@@ -435,8 +445,158 @@ class ReapedChildTest(unittest.TestCase):
             with self.subTest(system=system):
                 self.assertEqual(self.sample(system), 0.0)
 
+    def test_child_its_parent_has_not_reaped_is_charged_what_it_gained(self):
+        self.assertEqual(self.sample("Darwin", child_total=4.5), 2.5)
+
     def test_reaped_child_is_not_subtracted_on_windows(self):
         self.assertEqual(self.sample("Windows"), 2.0)
+
+
+@unittest.skipIf(os.name == "nt", "native Windows reads no /proc")
+class EndedProcessTest(unittest.TestCase):
+    """A Linux process its parent has not collected keeps its /proc entry and its stamp."""
+
+    PID = 4242
+    START = 22
+
+    def read(self, state, call):
+        """`call` on a Linux host where PID reads `state` and every other process sleeps."""
+        # Field N of the stat line reads N, so the start stamp, field 22, reads 22.
+        fields = " ".join(str(number) for number in range(4, 53))
+
+        def stat(path, **_):
+            read = state if path.parent.name == str(self.PID) else "S"
+            return f"{path.parent.name} (codex (exec)) {read} {fields}\n"
+
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            with mock.patch.object(helper.platform, "system", return_value="Linux"), \
+                    mock.patch.object(helper.Path, "read_text", autospec=True, side_effect=stat), \
+                    mock.patch.object(helper, "pid_alive", return_value=True):
+                return call(helper)
+
+    def test_a_stopped_process_keeps_its_stamp(self):
+        for state in ("T", "S", "R"):
+            with self.subTest(state=state):
+                self.assertEqual(
+                    self.read(state, lambda helper: helper.process_start(self.PID)), self.START)
+
+    def test_an_ended_process_has_no_stamp(self):
+        for state in ("Z", "X"):
+            with self.subTest(state=state):
+                self.assertIsNone(self.read(state, lambda helper: helper.process_start(self.PID)))
+
+    def test_a_killed_runtime_its_parent_has_not_collected_is_not_alive(self):
+        row = {"pid": self.PID, "start_time": self.START}
+        self.assertTrue(self.read("T", lambda helper: helper.runtime_alive(row)))
+        self.assertFalse(self.read("Z", lambda helper: helper.runtime_alive(row)))
+
+    def test_an_ended_process_is_known_to_have_ended(self):
+        self.assertTrue(self.read("Z", lambda helper: helper.process_ended(self.PID)))
+        self.assertTrue(self.read("X", lambda helper: helper.process_ended(self.PID)))
+        for state in ("T", "S", "R"):
+            self.assertFalse(self.read(state, lambda helper: helper.process_ended(self.PID)))
+
+    def test_a_process_that_cannot_be_read_is_not_known_to_have_ended(self):
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            with mock.patch.object(helper.platform, "system", return_value="Linux"), \
+                    mock.patch.object(helper.Path, "read_text", side_effect=PermissionError), \
+                    mock.patch.object(helper, "pid_alive", return_value=True):
+                self.assertIsNone(helper.process_start(self.PID))
+                self.assertFalse(helper.process_ended(self.PID))
+
+    def test_a_launcher_that_has_ended_is_not_pinned_by_its_pid_alone(self):
+        self.assertEqual(
+            self.read("S", lambda helper: helper.pin_launcher(self.PID, "")),
+            (self.PID, "", self.START))
+        self.assertIsNone(self.read("Z", lambda helper: helper.pin_launcher(self.PID, "")))
+
+
+@unittest.skipUnless(platform.system() == "Darwin", "reads libproc")
+class DarwinEndedProcessTest(unittest.TestCase):
+    """What macOS itself says of a process with no readable start stamp."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+
+    def test_a_running_process_has_not_ended(self):
+        self.assertFalse(self.helper.process_ended(os.getpid()))
+
+    def test_a_killed_child_has_ended_before_and_after_it_is_collected(self):
+        child = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(child.wait)
+        child.kill()
+        deadline = time.monotonic() + 10
+        while self.helper.process_start(child.pid) is not None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertIsNone(self.helper.process_start(child.pid))
+        self.assertTrue(self.helper.process_ended(child.pid))
+        self.assertEqual(self.helper.process_parents().get(child.pid), os.getpid())
+        child.wait()
+        self.assertNotIn(child.pid, self.helper.process_parents())
+        self.assertTrue(self.helper.process_ended(child.pid))
+
+    def test_a_process_of_another_user_is_not_known_to_have_ended(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads every process")
+        self.assertIsNone(self.helper.process_start(1))
+        self.assertFalse(self.helper.process_ended(1))
+
+
+class OverlappingHoldTest(unittest.TestCase):
+    """Two benchmarks with a CPU slot each reach the barrier, the first still held.
+
+    The second is kept out only where one of the two holds stops runtimes: it
+    would stop the runtime the first benchmark's session writes to.
+    """
+
+    WINDOW = ("--drain", "1", "--linger", "0", "--maximum", "120", "--settle-cpu", ".03",
+              "--settle-sample", "1", "--settle-quiet", "4")
+
+    def barriers(self, *switches, host_stops):
+        """Each barrier's exit code in turn, and what the last one wrote to stderr."""
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            if host_stops and not helper.HOLDS_RUNTIMES:
+                self.skipTest("this host stops no runtime")
+
+            def run(*args):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(sys, "argv", [str(HELPER_PATH), *args]), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    status = helper.main()
+                return status, out.getvalue().strip(), err.getvalue()
+
+            codes, said = [], ""
+            with mock.patch.object(helper, "HOLDS_RUNTIMES", host_stops):
+                for switch in switches:
+                    _, record, _ = run("record-create", "--pid", str(os.getpid()),
+                                       "--hold-runtimes", switch, *self.WINDOW)
+                    status, _, said = run("barrier", record)
+                    codes.append(status)
+            return codes, said
+
+    def test_a_hold_that_stops_runtimes_keeps_a_second_out(self):
+        codes, said = self.barriers("on", "on", host_stops=True)
+        self.assertEqual(codes, [0, 75])
+        self.assertIn("still holds", said)
+
+    def test_a_host_that_stops_no_runtime_lets_both_hold(self):
+        codes, said = self.barriers("on", "on", host_stops=False)
+        self.assertEqual(codes, [0, 0])
+        self.assertNotIn("still holds", said)
+
+    def test_a_switch_that_is_off_lets_both_hold(self):
+        codes, said = self.barriers("off", "off", host_stops=True)
+        self.assertEqual(codes, [0, 0])
+        self.assertNotIn("still holds", said)
+
+    def test_one_hold_that_stops_runtimes_is_enough_to_keep_the_other_out(self):
+        self.assertEqual(self.barriers("on", "off", host_stops=True)[0], [0, 75])
+        self.assertEqual(self.barriers("off", "on", host_stops=True)[0], [0, 75])
 
 
 class EndedParkTest(unittest.TestCase):
@@ -461,6 +621,50 @@ class EndedParkTest(unittest.TestCase):
                     mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
                 cores = helper.sample_cores(HOLDER, {self.PARK}, 1.0, parks=parks)[0]
             return cores, parks
+
+    def sample_during_reap(self, missing, *, alive=False):
+        """The process disappears on its CPU read, after the holder was sampled."""
+        with tempfile.TemporaryDirectory() as temp:
+            helper = load_helper(Path(temp))
+            parks = {self.PARK: Path(temp) / "60.json"}
+            parents = {self.PARK: HOLDER}
+            if missing != self.PARK:
+                parents[missing] = self.PARK
+            totals = {HOLDER: 1.0, self.PARK: 0.0, missing: 2.0}
+
+            attempts = 0
+
+            def read(pid):
+                nonlocal attempts
+                if pid == missing:
+                    attempts += 1
+                    self.assertEqual(attempts, 1, "retried an unreadable pid")
+                    if not alive:
+                        totals[parents.pop(pid)] += totals.pop(pid)
+                    raise ProcessLookupError(pid)
+                return totals[pid]
+
+            def finish(_):
+                parents.clear()
+                totals[HOLDER] = 3.5
+
+            with mock.patch.object(helper.platform, "system", return_value="Darwin"), \
+                    mock.patch.object(helper, "process_parents",
+                                      side_effect=lambda _: parents.copy()), \
+                    mock.patch.object(helper, "pid_alive", side_effect=totals.__contains__), \
+                    mock.patch.object(helper, "cpu_time", side_effect=read), \
+                    mock.patch.object(helper.time, "sleep", side_effect=finish), \
+                    mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
+                return helper.sample_cores(HOLDER, {self.PARK}, 1.0, parks=parks)[0]
+
+    def test_park_reaped_before_its_cpu_read(self):
+        self.assertEqual(self.sample_during_reap(self.PARK), 0.5)
+
+    def test_inner_process_reaped_before_its_cpu_read(self):
+        self.assertEqual(self.sample_during_reap(61), 0.5)
+
+    def test_live_unreadable_park_gets_no_credit(self):
+        self.assertEqual(self.sample_during_reap(self.PARK, alive=True), 2.5)
 
     def test_a_park_that_ended_by_itself_is_not_work(self):
         cores, parks = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
@@ -915,6 +1119,1232 @@ class QuietTimeTest(unittest.TestCase):
     def test_a_held_call_needs_no_quiet_time(self):
         self.write_row("call", quiet=1, session=False)
         self.assertEqual(self.helper.lease_rows(120)[0]["state"], "parked")
+
+
+class ProvenLineageTest(unittest.TestCase):
+    """A line of parents is known only when every link up to a root was read."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+
+    def test_a_chain_that_reaches_pid_one_is_proven(self):
+        self.assertEqual(self.helper.proven_lineage(40, {40: 30, 30: 20, 20: 1}), {40, 30, 20})
+
+    def test_a_chain_that_ends_at_a_process_without_a_parent_is_proven(self):
+        self.assertEqual(self.helper.proven_lineage(40, {40: 2, 2: 0}), {40, 2})
+
+    def test_a_missing_link_proves_nothing(self):
+        self.assertIsNone(self.helper.proven_lineage(40, {40: 30, 20: 1}))
+
+    def test_a_process_with_no_row_proves_nothing(self):
+        self.assertIsNone(self.helper.proven_lineage(40, {30: 1}))
+        self.assertIsNone(self.helper.proven_lineage(40, {}))
+
+    def test_a_loop_in_the_table_proves_nothing(self):
+        self.assertIsNone(self.helper.proven_lineage(40, {40: 30, 30: 40}))
+
+    def test_no_process_is_asked_about(self):
+        for pid in (0, 1, -1):
+            self.assertIsNone(self.helper.proven_lineage(pid, {1: 0}))
+
+    def test_an_unreadable_table_leaves_the_requesters_line_unknown(self):
+        with mock.patch.object(self.helper, "process_parents", side_effect=OSError("unread")):
+            self.assertIsNone(self.helper.requester_lineage({"pid": os.getpid()}))
+
+
+class HoldLockTest(unittest.TestCase):
+    """The hold lock keeps every other helper out, and outlasts no holder."""
+
+    TAKER = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("quiet_window", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+print("asking", flush=True)
+with helper.hold_lock():
+    print("taken", flush=True)
+    time.sleep(float(sys.argv[2]))
+"""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+
+    def taker(self, hold):
+        """A process that says it asks for the lock, says it has it, and keeps it `hold` s."""
+        child = subprocess.Popen(
+            [sys.executable, "-c", self.TAKER, str(HELPER_PATH), str(hold)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        # Ends a child that never says its line, and with it the read of that line.
+        bound = threading.Timer(60, child.kill)
+        bound.start()
+
+        def end():
+            bound.cancel()
+            child.kill()
+            child.wait()
+            child.stdout.close()
+
+        self.addCleanup(end)
+        self.assertEqual(child.stdout.readline().strip(), "asking")
+        return child
+
+    def test_a_killed_holder_leaves_the_lock_to_the_process_that_waits_for_it(self):
+        holder = self.taker(hold=60)
+        self.assertEqual(holder.stdout.readline().strip(), "taken")
+        waiter = self.taker(hold=0)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            waiter.wait(1)
+        self.assertIsNone(holder.poll())
+        holder.kill()
+        holder.wait()
+        self.assertEqual(waiter.wait(10), 0)
+        self.assertEqual(waiter.stdout.readline().strip(), "taken")
+        self.assertTrue(self.helper.HOLD_LOCK.exists())
+
+    def test_a_body_that_raises_leaves_the_lock_free(self):
+        with self.assertRaises(ZeroDivisionError), self.helper.hold_lock():
+            raise ZeroDivisionError
+        self.assertEqual(self.taker(hold=0).wait(10), 0)
+
+    def test_a_lock_that_fails_for_another_reason_than_a_holder_is_not_waited_for(self):
+        module, name = (
+            (self.helper.msvcrt, "locking") if os.name == "nt" else (self.helper.fcntl, "flock")
+        )
+        entered = []
+        with mock.patch.object(module, name, side_effect=OSError(5, "Input/output error")):
+            with self.assertRaises(OSError), self.helper.hold_lock():
+                entered.append(True)
+        self.assertEqual(entered, [])
+
+
+class RecordScanTest(unittest.TestCase):
+    """A record that is there and cannot be read, or removed, is not one that is gone."""
+
+    WINDOW = ("--linger", "0", "--maximum", "120", "--drain", "5", "--settle-cpu", ".25",
+              "--settle-sample", "1")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+        self.token = str(os.getpid()) if os.name == "nt" else ""
+
+    def open_record(self):
+        args = self.helper.parser().parse_args(
+            ["record-create", "--pid", str(os.getpid()), "--owner-token", self.token, *self.WINDOW]
+        )
+        printed = io.StringIO()
+        with mock.patch.object(self.helper.sys, "stdout", printed):
+            self.assertEqual(args.func(args), 0)
+        return self.helper.RECORDS / printed.getvalue().strip()
+
+    def failing(self, name, target):
+        """`Path.<name>` raising EIO for `target` only.
+
+        MSYS2's native Python lists a directory with one separator and joins
+        with the other, and its paths compare by that spelling.
+        """
+        real = getattr(Path, name)
+
+        def call(path, *args, **kwargs):
+            if path.parts == target.parts:
+                raise OSError(5, "Input/output error")
+            return real(path, *args, **kwargs)
+
+        return mock.patch.object(Path, name, call)
+
+    def scanned(self):
+        """`scan_records`, with the unread records by name."""
+        rows, unread = self.helper.scan_records()
+        return rows, [path.name for path in unread]
+
+    def test_a_record_that_cannot_be_read_is_reported_and_is_no_row(self):
+        record = self.open_record()
+        with self.failing("open", record / "record.json"):
+            self.assertEqual(self.scanned(), ([], [record.name]))
+        rows, unread = self.helper.scan_records()
+        self.assertEqual(([row["state"] for row in rows], unread), (["waiting"], []))
+
+    def test_a_record_that_does_not_parse_is_reported(self):
+        record = self.open_record()
+        (record / "record.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.scanned(), ([], [record.name]))
+
+    def test_a_directory_with_no_record_is_neither(self):
+        (self.helper.RECORDS / "being-made").mkdir(parents=True)
+        self.assertEqual(self.helper.scan_records(), ([], []))
+
+    def test_records_that_cannot_be_listed_are_reported(self):
+        self.open_record()
+        with mock.patch.object(Path, "iterdir", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.helper.scan_records(), ([], [self.helper.RECORDS]))
+
+    def test_an_ended_owners_record_stays_a_row_until_it_is_removed(self):
+        record = self.open_record()
+        self.helper.update_record(record.name, phase="held", held_at=self.helper.now())
+        with mock.patch.object(self.helper, "pid_alive", return_value=False):
+            with self.failing("unlink", record / "record.json"):
+                rows, unread = self.helper.scan_records()
+                self.assertEqual(([row["phase"] for row in rows], unread), (["held"], []))
+                self.assertTrue((record / "record.json").exists())
+            self.assertEqual(self.helper.scan_records(), ([], []))
+        self.assertFalse(record.exists())
+
+    def test_an_unread_record_keeps_a_window_out_only_where_runtimes_are_stopped(self):
+        record = self.open_record()
+        other = self.open_record()
+        own = self.helper.read_json(other / "record.json")
+        with self.failing("open", record / "record.json"):
+            with mock.patch.object(self.helper, "HOLDS_RUNTIMES", True):
+                self.assertEqual(
+                    self.helper.holding_window(other.name, own),
+                    f"window record {record.name} could not be read",
+                )
+            with mock.patch.object(self.helper, "HOLDS_RUNTIMES", False):
+                self.assertIsNone(self.helper.holding_window(other.name, own))
+
+    def finish(self, record, report):
+        argv = ["finish", record.name, "0", "--report", str(report)]
+        args = self.helper.parser().parse_args(argv)
+        with mock.patch.object(self.helper.sys, "stderr", io.StringIO()):
+            return args.func(args), report.read_text(encoding="utf-8").split("\n")[:2]
+
+    def test_a_finish_that_cannot_read_its_record_reports_a_breach_and_leaves_it(self):
+        record = self.open_record()
+        self.helper.update_record(record.name, phase="held", held_at=self.helper.now())
+        report = record.parent.parent / "report"
+        with self.failing("open", record / "record.json"):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- record-unread"]))
+        self.assertEqual(self.helper.read_json(record / "record.json")["phase"], "held")
+
+    def test_a_finish_with_no_record_reports_its_owner_gone(self):
+        record = self.open_record()
+        report = record.parent.parent / "report"
+        self.assertTrue(self.helper.retire_record(record))
+        self.assertEqual(self.finish(record, report), (76, ["BREACH", "- owner-gone"]))
+
+    def refuse(self, record):
+        args = self.helper.parser().parse_args(["refuse", record.name])
+        return args.func(args)
+
+    def test_a_refusal_that_cannot_read_its_record_leaves_it(self):
+        record = self.open_record()
+        self.hold(record)
+        with self.failing("open", record / "record.json"):
+            self.assertEqual(self.refuse(record), 0)
+        self.assertEqual(self.phase(record), "held")
+        self.assertEqual(self.refuse(record), 0)
+        self.assertFalse(record.exists())
+
+    def test_a_refusal_whose_read_inside_the_lock_fails_leaves_the_record(self):
+        record = self.open_record()
+        self.hold(record)
+        own, reads = self.helper.own_record, []
+
+        def second_read_fails(path):
+            reads.append(path)
+            return own(path) if len(reads) == 1 else (None, self.helper.RECORD_UNREAD_CAUSE)
+
+        with mock.patch.object(self.helper, "own_record", second_read_fails):
+            self.assertEqual(self.refuse(record), 0)
+        self.assertEqual(self.phase(record), "held")
+
+    def test_a_stop_that_cannot_be_examined_is_kept_with_its_lease_removed(self):
+        lease = self.helper.lease_path("pane")
+        lease.mkdir(parents=True)
+        stop = lease / self.helper.RUNTIME_HELD_FILE
+        self.helper.atomic_json(stop, {"pid": 1, "tag": "pane"})
+
+        def failing(real):
+            def call(path, *args, **kwargs):
+                if isinstance(path, (str, os.PathLike)) and os.fspath(path) == str(stop):
+                    raise OSError(5, "Input/output error")
+                return real(path, *args, **kwargs)
+
+            return call
+
+        with mock.patch.object(os, "stat", failing(os.stat)):
+            with mock.patch.object(os, "lstat", failing(os.lstat)):
+                self.assertTrue(self.helper.keep_stop(lease))
+        kept = [self.helper.read_json(entry)["pid"] for entry in self.helper.STOPS.iterdir()]
+        self.assertEqual(kept, [1])
+        self.assertTrue(self.helper.absent(stop))
+        self.assertTrue(self.helper.keep_stop(lease))
+
+    def test_an_update_tells_a_record_it_cannot_read_from_one_that_is_gone(self):
+        record = self.open_record()
+        with self.failing("open", record / "record.json"):
+            with self.assertRaises(OSError) as raised:
+                self.helper.update_record(record.name, phase="held")
+        self.assertNotIsInstance(raised.exception, FileNotFoundError)
+        (record / "record.json").write_text("{", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.helper.update_record(record.name, phase="held")
+        self.assertTrue(self.helper.retire_record(record))
+        with self.assertRaises(FileNotFoundError):
+            self.helper.update_record(record.name, phase="held")
+
+    def test_a_finish_that_cannot_reread_its_record_at_the_release_is_no_guarded_one(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        close = self.helper.close_hold
+        with contextlib.ExitStack() as faults:
+
+            def close_then_fail(*args):
+                result = close(*args)
+                faults.enter_context(self.failing("open", record / "record.json"))
+                return result
+
+            with mock.patch.object(self.helper, "close_hold", close_then_fail):
+                self.assertEqual(
+                    self.finish(record, report), (76, ["BREACH", "- release-unwritten"])
+                )
+        self.assertEqual(self.phase(record), "held")
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+        self.assertEqual(self.phase(record), "released")
+
+    def test_a_switch_that_cannot_be_read_ends_the_hold_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.assertIs(self.helper.switch_off(), False)
+        with self.failing("open", self.helper.DISABLED):
+            self.assertIsNone(self.helper.switch_off())
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- switch-unread"]))
+        self.assertEqual(self.phase(record), "released")
+        self.helper.atomic_json(self.helper.DISABLED, {"reason": "test"})
+        self.assertIs(self.helper.switch_off(), True)
+
+    def enable(self):
+        args = self.helper.parser().parse_args(["enable"])
+        with mock.patch.object(self.helper.sys, "stderr", io.StringIO()):
+            return args.func(args)
+
+    def disable(self):
+        self.helper.atomic_json(self.helper.DISABLED, {"at": self.helper.now(), "reason": "test"})
+
+    def test_a_switch_turned_off_and_on_inside_a_hold_ends_it_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        waiting = self.open_record()
+        report = record.parent.parent / "report"
+        self.disable()
+        self.assertEqual(self.enable(), 0)
+        self.assertIs(self.helper.switch_off(), False)
+        self.assertEqual(self.helper.window_events(record), (["- disabled"], True))
+        self.assertEqual(self.helper.window_events(waiting), ([], True))
+        self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
+        self.assertEqual(self.phase(record), "released")
+
+    def test_an_enable_with_no_switch_tells_no_window(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.assertEqual(self.enable(), 0)
+        self.assertEqual(self.helper.window_events(record), ([], True))
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+
+    def test_a_switch_stays_off_where_a_holding_window_cannot_be_told(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.disable()
+        with mock.patch.object(self.helper, "write_event", side_effect=OSError(28, "No space")):
+            self.assertEqual(self.enable(), 1)
+        self.assertIs(self.helper.switch_off(), True)
+        self.assertEqual(self.enable(), 0)
+        self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
+
+    def test_a_switch_stays_off_where_the_records_cannot_be_listed(self):
+        record = self.open_record()
+        self.hold(record)
+        self.disable()
+        with mock.patch.object(Path, "iterdir", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.enable(), 1)
+        self.assertIs(self.helper.switch_off(), True)
+
+    def test_an_enable_tells_a_window_whose_record_cannot_be_read(self):
+        record = self.open_record()
+        self.hold(record)
+        self.disable()
+        with self.failing("open", record / "record.json"):
+            self.assertEqual(self.enable(), 0)
+        self.assertEqual(self.helper.window_events(record), (["- disabled"], True))
+
+    def test_a_sweep_under_the_switch_tells_the_window_before_it_lets_a_runtime_go(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        stop = self.helper.STOPS / "kept.json"
+        stop.parent.mkdir(parents=True)
+        self.helper.atomic_json(stop, {"lease": "gone", "pid": 0, "start_time": "", "tag": "pane"})
+        told = []
+
+        def settle(path):
+            told.append(self.helper.window_events(record)[0])
+            path.unlink()
+            return True
+
+        with mock.patch.object(self.helper, "settle_stop", settle), mock.patch.object(
+            self.helper, "stops_runtimes", return_value=True
+        ):
+            self.helper.release_ended_holds()
+            self.assertEqual(told, [])
+            self.disable()
+            self.helper.release_ended_holds()
+            self.helper.release_ended_holds()
+        self.assertEqual(told, [["- disabled"]])
+        self.assertEqual(self.helper.window_events(record), (["- disabled"], True))
+        self.helper.DISABLED.unlink()
+        self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
+
+    def test_a_finish_reads_the_switch_before_its_events_as_well_as_after(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.disable()
+        events = self.helper.window_events
+
+        def enabled_first(path):
+            self.helper.DISABLED.unlink(missing_ok=True)
+            return events(path)
+
+        with mock.patch.object(self.helper, "window_events", enabled_first):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- disabled"]))
+
+    def switch_entries(self):
+        return [
+            self.helper.read_json(path) for path in sorted(self.helper.LEDGER.glob("switch-*.json"))
+        ]
+
+    def switch_clock(self):
+        """A hold from +0 s whose switch goes off at +1 s, at +2 s; the clock, and `now` patched."""
+        clock = [100.0]
+        patched = mock.patch.object(self.helper, "now", lambda: clock[0])
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.hold(self.open_record())
+        clock[0] = 101.0
+        self.disable()
+        clock[0] = 102.0
+        return clock
+
+    def spent(self, stamp):
+        return self.helper.spent_seconds(self.helper.closed_spans(1000.0, stamp))
+
+    def open_time_after_a_wait_in(self, name):
+        """What the hold has spent 8 s after its switch went, the enable begun at +2 s having
+        waited 10 s inside `name`: every call of that helper, or the switch's removal."""
+        clock = self.switch_clock()
+        removed = []
+        unlink = Path.unlink
+
+        def removal(path, *args, **kwargs):
+            if path != self.helper.DISABLED:
+                return unlink(path, *args, **kwargs)
+            if name == "unlink":
+                clock[0] += 10
+            unlink(path, *args, **kwargs)
+            removed.append(clock[0])
+
+        def late(*args):
+            clock[0] += 10
+            return delayed(*args)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(Path, "unlink", removal))
+            if name != "unlink":
+                delayed = getattr(self.helper, name)
+                stack.enter_context(mock.patch.object(self.helper, name, late))
+            self.assertEqual(self.enable(), 0)
+        self.assertGreaterEqual(removed[0], 112.0)
+        self.assertEqual(
+            self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": removed[0]}]
+        )
+        return self.spent(removed[0] + 8)
+
+    def test_an_enable_that_waits_for_the_hold_lock_charges_none_of_the_wait(self):
+        self.assertEqual(self.open_time_after_a_wait_in("hold_lock"), 9.0)
+
+    def test_an_enable_that_is_slow_to_tell_its_windows_charges_none_of_that(self):
+        self.assertEqual(self.open_time_after_a_wait_in("note_switch"), 9.0)
+
+    def test_an_enable_whose_ledger_writes_are_slow_charges_none_of_them(self):
+        self.assertEqual(self.open_time_after_a_wait_in("atomic_json"), 9.0)
+
+    def test_an_enable_whose_removal_of_the_switch_is_slow_charges_none_of_it(self):
+        self.assertEqual(self.open_time_after_a_wait_in("unlink"), 9.0)
+
+    def test_an_enable_cut_short_before_the_removal_is_made_good_by_the_next(self):
+        clock = self.switch_clock()
+        with self.failing("unlink", self.helper.DISABLED):
+            self.assertEqual(self.enable(), 1)
+        self.assertIs(self.helper.switch_off(), True)
+        self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 102.0}])
+        clock[0] = 105.0
+        self.assertEqual(self.spent(105.0), 1.0)
+        clock[0] = 110.0
+        self.assertEqual(self.enable(), 0)
+        self.assertEqual(
+            sorted(entry["enabled_at"] for entry in self.switch_entries()), [102.0, 110.0]
+        )
+        self.assertEqual(self.spent(118.0), 9.0)
+
+    def test_an_enable_cut_short_after_the_removal_keeps_the_open_time_written_before_it(self):
+        self.switch_clock()
+        write, written = self.helper.atomic_json, []
+
+        def once(path, value):
+            if path.name.startswith("switch-"):
+                written.append(value)
+                if len(written) > 1:
+                    raise OSError(28, "No space left on device")
+            return write(path, value)
+
+        with mock.patch.object(self.helper, "atomic_json", once):
+            self.assertEqual(self.enable(), 0)
+        self.assertIs(self.helper.switch_off(), False)
+        self.assertEqual(len(written), 2)
+        self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 102.0}])
+        self.assertEqual(self.spent(110.0), 9.0)
+
+    def test_an_enable_that_leaves_the_switch_off_writes_no_open_time(self):
+        self.hold(self.open_record())
+        self.disable()
+        with mock.patch.object(self.helper, "write_event", side_effect=OSError(28, "No space")):
+            self.assertEqual(self.enable(), 1)
+        self.assertEqual(self.switch_entries(), [])
+        self.assertEqual(self.enable(), 0)
+        self.assertEqual(len(self.switch_entries()), 1)
+
+    def between_the_removal_and_the_final_entry(self, command, patience):
+        """Run `command` once an enable has removed the switch and not yet written its final entry.
+
+        The enable's first entry is 10 s slow, so the switch goes at +12 s. Returns whether
+        the command was still waiting `patience` seconds on, what it returned, and what it
+        printed.
+        """
+        clock = self.switch_clock()
+        self.helper.atomic_json(
+            self.helper.lease_path("pane") / "lease.json",
+            {"id": "one", "tag": "pane", "holder_pid": os.getpid(), "owner_token": self.token},
+        )
+        write, written = self.helper.atomic_json, []
+        removed, written_out = threading.Event(), threading.Event()
+
+        def paced(path, value):
+            if path.name.startswith("switch-"):
+                written.append(value)
+                if len(written) == 1:
+                    clock[0] += 10
+                else:
+                    removed.set()
+                    written_out.wait(30)
+            return write(path, value)
+
+        returned = {}
+        args = self.helper.parser().parse_args(command)
+        enabling = threading.Thread(
+            target=lambda: returned.update(enable=self.helper.cmd_enable(None))
+        )
+        reading = threading.Thread(target=lambda: returned.update(read=args.func(args)))
+        printed = io.StringIO()
+        with (
+            mock.patch.object(self.helper, "atomic_json", paced),
+            mock.patch.object(self.helper.sys, "stdout", printed),
+            mock.patch.object(self.helper.sys, "stderr", io.StringIO()),
+        ):
+            enabling.start()
+            self.assertTrue(removed.wait(30))
+            self.assertIs(self.helper.switch_off(), False)
+            self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 102.0}])
+            reading.start()
+            reading.join(patience)
+            waited = reading.is_alive()
+            written_out.set()
+            reading.join(30)
+            enabling.join(30)
+        self.assertEqual(self.switch_entries(), [{"disabled_at": 101.0, "enabled_at": 112.0}])
+        self.assertEqual(returned["enable"], 0)
+        return waited, returned["read"], printed.getvalue()
+
+    def test_a_request_between_the_removal_and_the_final_entry_is_held_to_the_final_one(self):
+        waited, returned, printed = self.between_the_removal_and_the_final_entry(
+            ["record-create", "--pid", str(os.getpid()), "--owner-token", self.token,
+             "--owner", "pane", "--budget", "5", "--budget-period", "1000", *self.WINDOW],
+            patience=0.5,
+        )
+        self.assertEqual((waited, returned), (True, 0))
+        admitted = self.helper.read_json(
+            self.helper.RECORDS / printed.strip() / "record.json"
+        )
+        self.assertEqual(admitted["budget_ends_at"], 116.0)
+
+    STATUS = ["status", "--json", "--budget", "5", "--budget-period", "1000"]
+
+    def status_budget(self):
+        args, printed = self.helper.parser().parse_args(self.STATUS), io.StringIO()
+        with mock.patch.object(self.helper.sys, "stdout", printed):
+            args.func(args)
+        payload = json.loads(printed.getvalue())
+        return payload["budget_spent_seconds"], payload["budget_left_seconds"]
+
+    def test_a_status_between_the_removal_and_the_final_entry_does_not_wait_for_it(self):
+        waited, _, printed = self.between_the_removal_and_the_final_entry(self.STATUS, patience=30)
+        self.assertFalse(waited)
+        payload = json.loads(printed)
+        self.assertEqual(
+            (payload["budget_spent_seconds"], payload["budget_left_seconds"]), (11.0, 0.0)
+        )
+        self.assertEqual(self.status_budget(), (1.0, 4.0))
+
+    def test_a_status_reads_its_budget_where_the_lock_cannot_be_opened(self):
+        self.switch_clock()
+        self.assertEqual(self.enable(), 0)
+        unwritable = PermissionError(13, "Permission denied")
+        with mock.patch.object(self.helper, "hold_lock", side_effect=unwritable):
+            self.assertEqual(self.status_budget(), (1.0, 4.0))
+
+    def status(self, *options):
+        """What `status` returns, and the line it prints."""
+        args, printed = self.helper.parser().parse_args(["status", *options]), io.StringIO()
+        with mock.patch.object(self.helper.sys, "stdout", printed):
+            return args.func(args), printed.getvalue()
+
+    def lease(self, tag, holder):
+        path = self.helper.lease_path(tag)
+        meta = {"id": tag, "tag": tag, "holder_pid": holder, "owner_token": self.token,
+                "created_at": self.helper.now()}
+        self.helper.atomic_json(path / "lease.json", meta)
+        return path
+
+    def test_a_status_names_a_window_that_holds_where_the_lock_cannot_be_opened(self):
+        # The sweep undoes a stop beside a hold that stops nothing.
+        if not self.helper.HOLDS_RUNTIMES:
+            self.skipTest("this host stops no runtime")
+        self.switch_clock()
+        self.assertEqual(self.enable(), 0)
+        stop = self.lease("pane", os.getpid()) / self.helper.RUNTIME_HELD_FILE
+        self.helper.atomic_json(stop, {"lease": "pane", "pid": 1, "start_time": 1, "tag": "pane"})
+        writable = self.status(*self.STATUS[2:])
+        self.assertEqual(writable[0], 0)
+        self.assertRegex(writable[1], r"^held .* budget_spent=1s budget_left=4s\n$")
+        with self.failing("open", self.helper.HOLD_LOCK):
+            self.assertEqual(self.status(*self.STATUS[2:]), writable)
+        self.assertTrue(stop.exists())
+
+    def test_a_sweep_that_cannot_open_the_lock_leaves_its_cleanup_to_one_that_can(self):
+        ended = self.lease("ended", 0)
+        stop = self.helper.STOPS / "kept.json"
+        self.helper.atomic_json(
+            stop, {"lease": "gone", "pid": os.getpid(), "start_time": 1, "tag": "gone"}
+        )
+        for switch in ("on", "off"):
+            with self.subTest(switch=switch), self.failing("open", self.helper.HOLD_LOCK):
+                state = {"on": "off", "off": "disabled"}[switch]
+                self.assertTrue(self.status()[1].startswith(state))
+                self.assertEqual((ended.exists(), stop.exists()), (True, True))
+            self.disable()
+        self.status()
+        self.assertEqual((ended.exists(), stop.exists()), (False, False))
+
+    def test_a_status_needs_no_write_access_to_the_lock_root(self):
+        if os.name == "nt" or os.geteuid() == 0:
+            self.skipTest("the modes bind no such reader")
+        self.switch_clock()
+        self.assertEqual(self.enable(), 0)
+        self.lease("ended", 0)
+        stop = self.lease("pane", os.getpid()) / self.helper.RUNTIME_HELD_FILE
+        self.helper.atomic_json(stop, {"lease": "pane", "pid": 1, "start_time": 1, "tag": "pane"})
+        self.helper.HOLD_LOCK.touch()
+        root = self.helper.ROOT
+        paths = [root, *root.rglob("*")]
+        modes = {path: path.stat().st_mode for path in paths}
+
+        def restore():
+            for path in paths:
+                path.chmod(modes[path])
+
+        self.addCleanup(restore)
+        for path in reversed(paths):
+            path.chmod(modes[path] & ~0o222)
+        code, line = self.status(*self.STATUS[2:])
+        self.assertEqual(code, 0)
+        self.assertRegex(line, r"^held .* budget_spent=1s budget_left=4s\n$")
+        self.assertEqual(sorted(root.rglob("*")), sorted(paths[1:]))
+
+    def test_a_read_outside_the_lock_that_meets_an_enable_sees_the_switch_or_its_entry(self):
+        clock = self.switch_clock()
+        clock[0] = 112.0
+        entries, reads = self.helper.ledger_entries, []
+
+        def enabled_after_the_read():
+            found = entries()
+            reads.append(found)
+            if len(reads) == 1:
+                self.assertEqual(self.enable(), 0)
+            return found
+
+        with mock.patch.object(self.helper, "ledger_entries", enabled_after_the_read):
+            self.assertEqual(self.spent(112.0), 1.0)
+        self.assertIs(self.helper.switch_off(), False)
+
+    def test_a_budget_is_read_inside_the_lock_an_enable_holds(self):
+        held = []
+
+        @contextlib.contextmanager
+        def lock():
+            held.append(True)
+            yield
+            held.pop()
+
+        spans = self.helper.closed_spans
+        seen = []
+
+        def read(period, stamp):
+            seen.append(bool(held))
+            return spans(period, stamp)
+
+        record = self.open_record()
+        self.hold(record)
+        row = {"budget_period_seconds": 1000, "budget_seconds": 5}
+        with (
+            mock.patch.object(self.helper, "hold_lock", lock),
+            mock.patch.object(self.helper, "closed_spans", read),
+            mock.patch.object(self.helper.sys, "stderr", io.StringIO()),
+        ):
+            self.helper.budget_spans(1000.0)
+            self.assertEqual(self.helper.refuse_ended_budget(row), 75)
+        self.assertEqual(seen, [True, True])
+
+    def clock_at(self, start):
+        clock = [start]
+        patched = mock.patch.object(self.helper, "now", lambda: clock[0])
+        patched.start()
+        self.addCleanup(patched.stop)
+        return clock
+
+    def before(self, name, action, when=lambda *_: True):
+        """`name` of the helper, with `action` run once before its first call that `when` passes."""
+        real, ran = getattr(self.helper, name), []
+
+        def call(*args, **kwargs):
+            if not ran and when(*args, **kwargs):
+                ran.append(True)
+                action()
+            return real(*args, **kwargs)
+
+        return mock.patch.object(self.helper, name, call)
+
+    def barrier(self, record, meanwhile=None, as_it_stops=lambda: None):
+        """The barrier's exit code for `record`, the stops it made, and what it said.
+
+        With `meanwhile`, another holder has the hold lock when the barrier asks for it;
+        `meanwhile` runs then, and the holder lets go after it. `as_it_stops` runs
+        inside each stop.
+        """
+        args = self.helper.parser().parse_args(["barrier", record.name])
+        lock = self.helper.hold_lock
+        taken, asked, let_go = threading.Event(), threading.Event(), threading.Event()
+
+        def holder():
+            with lock():
+                taken.set()
+                let_go.wait(30)
+
+        @contextlib.contextmanager
+        def asking():
+            asked.set()
+            with lock():
+                yield
+
+        returned, stops, said = [], [], io.StringIO()
+
+        def stop(row):
+            as_it_stops()
+            stops.append(row)
+
+        running = threading.Thread(target=lambda: returned.append(args.func(args)))
+        with (
+            mock.patch.object(self.helper, "hold_lock", asking),
+            mock.patch.object(self.helper, "stop_runtimes", stop),
+            mock.patch.object(self.helper.sys, "stderr", said),
+        ):
+            if meanwhile is None:
+                running.start()
+            else:
+                holding = threading.Thread(target=holder)
+                holding.start()
+                self.assertTrue(taken.wait(30))
+                running.start()
+                self.assertTrue(asked.wait(30))
+                meanwhile()
+                let_go.set()
+                holding.join(30)
+            running.join(30)
+        return returned, [stop["phase"] for stop in stops], said.getvalue()
+
+    def test_first_failed_record_open_refuses_even_if_the_next_read_works(self):
+        record = self.open_record()
+        original = Path.open
+        failed = []
+
+        def read(path, *args, **kwargs):
+            if path == record / "record.json" and not failed:
+                failed.append(path)
+                raise OSError(5, "injected")
+            return original(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", read):
+            codes, stops, said = self.barrier(record)
+        self.assertEqual((codes, stops), ([75], []))
+        self.assertIn("QUIET-REFUSED", said)
+        self.assertIn(record.name, said)
+        self.assertNotIn("Traceback", said)
+        self.assertEqual(self.phase(record), "waiting")
+
+    def test_barrier_refuses_missing_or_malformed_records_and_obeys_the_switch(self):
+        record = self.open_record()
+        path = record / "record.json"
+        for data in (None, "{", "{}"):
+            with self.subTest(data=data):
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_text(data, encoding="utf-8")
+                codes, stops, said = self.barrier(record)
+                self.assertEqual((codes, stops), ([75], []))
+                self.assertIn(record.name, said)
+                self.assertNotIn("Traceback", said)
+        self.disable()
+        self.assertEqual(self.barrier(record), ([77], [], ""))
+
+    def test_incomplete_polls_are_discarded_until_a_complete_snapshot_or_deadline(self):
+        helper = self.helper
+        clock = self.clock_at(100.0)
+        lease = self.lease("pane", os.getpid())
+        directory = lease / "parkers" / "pane"
+        writer = {"pid": os.getpid(), "owner_token": self.token}
+        helper.atomic_json(directory / "parked.json", dict(writer, state="parked"))
+        busy = directory / "busy.json"
+        for fault, target in (
+            ("iterdir", helper.LEASES), ("open", lease / "lease.json"),
+            ("iterdir", directory), ("open", busy), ("identity", busy),
+        ):
+            for persistent in (False, True):
+                with self.subTest(fault=fault, path=target.name, persistent=persistent):
+                    record = self.open_record()
+                    helper.atomic_json(busy, dict(writer, state="busy", start_time=42))
+                    polls = []
+                    failure = (
+                        mock.patch.object(helper, "process_start", return_value=None)
+                        if fault == "identity" else self.failing(fault, target)
+                    )
+
+                    def advance(_):
+                        polls.append(self.phase(record))
+                        clock[0] += 1
+                        if not persistent and len(polls) == 1:
+                            failure.stop()
+                            busy.unlink()
+
+                    with mock.patch.object(helper.time, "sleep", advance):
+                        failure.start()
+                        try:
+                            codes, stops, said = self.barrier(record)
+                        finally:
+                            failure.stop()
+                    final = helper.read_json(record / "record.json")
+                    self.assertTrue(helper.retire_record(record))
+                    if persistent:
+                        self.assertEqual(polls, ["draining"] * 5)
+                        self.assertEqual((codes, stops), ([75], []))
+                        self.assertIn("QUIET-REFUSED", said)
+                        self.assertIn(str(target), said)
+                    else:
+                        self.assertEqual(polls, ["draining"])
+                        self.assertEqual((codes, stops), ([0], ["held"]))
+                        self.assertEqual(final["snapshot"], ["pane"])
+
+    def test_a_failed_lease_directory_stat_cannot_hide_a_busy_lease(self):
+        helper = self.helper
+        lease = self.lease("pane", os.getpid())
+        record = self.open_record()
+        clock = self.clock_at(100.0)
+        exists = Path.exists
+        with (
+            mock.patch.object(Path, "exists", lambda path: path != helper.LEASES and exists(path)),
+            self.failing("stat", helper.LEASES),
+            mock.patch.object(helper.time, "sleep", lambda _: clock.__setitem__(0, 106.0)),
+        ):
+            codes, stops, said = self.barrier(record)
+        self.assertEqual((codes, stops), ([75], []))
+        self.assertIn(lease.name, said)
+
+    def request_with_zero_budget(self, owner):
+        args = self.helper.parser().parse_args([
+            "record-create", "--pid", str(os.getpid()), "--owner", owner,
+            "--budget", "0", "--budget-period", "60", *self.WINDOW,
+        ])
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()) as said,
+        ):
+            return args.func(args), said.getvalue(), output.getvalue()
+
+    def test_budget_requires_a_readable_requester_lease(self):
+        lease = self.lease("pane", os.getpid())
+        self.assertEqual(self.request_with_zero_budget("pane")[0], 75)
+        with self.failing("open", lease / "lease.json"):
+            code, said, _ = self.request_with_zero_budget("pane")
+            self.assertEqual(code, 75)
+            self.assertIn(str(lease / "lease.json"), said)
+            self.assertEqual(self.helper.listed(self.helper.RECORDS), [])
+            self.assertEqual(self.request_with_zero_budget("absent")[0], 0)
+
+    def test_budget_distinguishes_a_dead_holder_from_an_unknown_one(self):
+        helper = self.helper
+        lease = self.lease("pane", os.getpid())
+        probe = "windows_native_alive" if os.name == "nt" else "pid_alive"
+        with mock.patch.object(helper, probe, side_effect=OSError(5, "injected")):
+            code, said, _ = self.request_with_zero_budget("pane")
+            self.assertEqual(code, 75)
+            self.assertIn(str(lease / "lease.json"), said)
+            self.assertEqual(helper.listed(helper.RECORDS), [])
+            self.disable()
+            self.assertEqual(self.request_with_zero_budget("pane"), (0, "", "disabled\n"))
+        helper.DISABLED.unlink()
+        with mock.patch.object(helper, probe, return_value=False):
+            self.assertEqual(self.request_with_zero_budget("pane")[0], 0)
+
+    def test_findings_survive_an_unreadable_hold_but_do_not_follow_a_waiter(self):
+        helper = self.helper
+        clock = self.clock_at(time.time())
+        report = helper.ROOT / "report"
+        for kind in ("busy", "lease-dropped"):
+            with self.subTest(kind=kind):
+                held, waiting = self.open_record(), self.open_record()
+                self.hold(held)
+                with (
+                    self.failing("open", held / "record.json"),
+                    self.failing("open", waiting / "record.json"),
+                ):
+                    helper.event(kind, "pane", "sample")
+                outcome = self.finish(held, report)
+                clock[0] += 1
+                self.hold(waiting)
+                self.assertEqual(self.finish(waiting, report), (0, ["GUARDED", ""]))
+                self.assertEqual(outcome, (76, ["BREACH", f"pane {kind} sample"]))
+
+    def test_a_barrier_that_gets_the_lock_inside_its_deadline_holds(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        returned, stops, _ = self.barrier(record, lambda: clock.__setitem__(0, 104.0))
+        self.assertEqual((returned, stops), ([0], ["held"]))
+        self.assertEqual(self.helper.read_json(record / "record.json")["held_at"], 104.0)
+
+    def test_a_barrier_that_gets_the_lock_after_its_drain_limit_begins_no_hold(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        returned, stops, _ = self.barrier(record, lambda: clock.__setitem__(0, 106.0))
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+
+    def test_a_barrier_that_gets_the_lock_after_its_budget_ended_begins_no_hold(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        self.helper.update_record(
+            record.name, budget_ends_at=103.0, budget_seconds=5.0, budget_period_seconds=1000.0
+        )
+        returned, stops, said = self.barrier(record, lambda: clock.__setitem__(0, 104.0))
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+        self.assertIn("QUIET-BUDGET", said)
+
+    def test_a_barrier_that_gets_the_lock_after_the_switch_went_off_stops_no_runtime(self):
+        self.clock_at(100.0)
+        record = self.open_record()
+        returned, stops, _ = self.barrier(record, self.disable)
+        self.assertEqual((returned, stops, self.phase(record)), ([77], [], "draining"))
+
+    def test_a_barrier_whose_switch_read_runs_past_its_drain_limit_begins_no_hold(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        with self.before("switch_off", lambda: clock.__setitem__(0, 106.0)):
+            returned, stops, _ = self.barrier(record)
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+
+    def test_a_barrier_whose_switch_read_runs_past_its_budget_begins_no_hold(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        self.helper.update_record(
+            record.name, budget_ends_at=103.0, budget_seconds=5.0, budget_period_seconds=1000.0
+        )
+        with self.before("switch_off", lambda: clock.__setitem__(0, 104.0)):
+            returned, stops, said = self.barrier(record)
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+        self.assertIn("QUIET-BUDGET", said)
+
+    def test_a_switch_that_goes_off_as_the_record_is_marked_held_stops_no_runtime(self):
+        self.clock_at(100.0)
+        record = self.open_record()
+        marking = lambda *_, **values: values.get("phase") == "held"  # noqa: E731
+        with self.before("update_record", self.disable, marking):
+            returned, stops, _ = self.barrier(record)
+        self.assertEqual((returned, stops, self.phase(record)), ([77], [], "held"))
+        self.assertEqual(self.refuse(record), 0)
+        self.assertFalse(record.exists())
+
+    def test_a_switch_that_goes_off_as_the_runtimes_stop_has_them_continued(self):
+        self.clock_at(100.0)
+        record = self.open_record()
+        release, released = self.helper.release_runtimes, []
+
+        def releasing(row):
+            released.append(row["phase"])
+            return release(row)
+
+        with mock.patch.object(self.helper, "release_runtimes", releasing):
+            returned, stops, _ = self.barrier(record, as_it_stops=self.disable)
+        self.assertEqual((returned, stops, released), ([77], ["held"], ["held"]))
+
+    def test_a_switch_seen_off_as_the_runtimes_stop_ends_disabled_past_the_deadline_too(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+
+        def off_and_late():
+            self.disable()
+            clock[0] = 106.0
+
+        returned, stops, _ = self.barrier(record, as_it_stops=off_and_late)
+        self.assertEqual((returned, stops, self.phase(record)), ([77], ["held"], "held"))
+
+    def test_a_switch_seen_off_as_the_runtimes_stop_is_not_asked_again_once_it_is_on(self):
+        self.clock_at(100.0)
+        record = self.open_record()
+        with mock.patch.object(self.helper.time, "sleep", lambda _: self.enable()):
+            returned, stops, _ = self.barrier(record, as_it_stops=self.disable)
+        self.assertEqual((returned, stops), ([77], ["held"]))
+        self.assertIs(self.helper.switch_off(), True)
+
+    def test_a_barrier_that_gets_the_lock_past_its_deadline_with_the_switch_off_ends_disabled(
+        self,
+    ):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+
+        def off_and_late():
+            self.disable()
+            clock[0] = 106.0
+
+        returned, stops, _ = self.barrier(record, off_and_late)
+        self.assertEqual((returned, stops, self.phase(record)), ([77], [], "draining"))
+
+    def test_a_barrier_refused_beside_another_window_ends_disabled_once_the_switch_is_off(self):
+        # Two holds that stop nothing overlap, so neither refuses the other.
+        if not self.helper.HOLDS_RUNTIMES:
+            self.skipTest("this host stops no runtime")
+        for switch, expected in (("on", 75), ("off", 77)):
+            with self.subTest(switch=switch):
+                clock = self.clock_at(100.0)
+                self.hold(self.open_record())
+                record = self.open_record()
+
+                def late(off=switch == "off", clock=clock):
+                    if off:
+                        self.disable()
+                    clock[0] = 106.0
+
+                returned, stops, said = self.barrier(record, late)
+                self.assertEqual((returned, stops), ([expected], []))
+                self.assertEqual("still holds" in said, expected == 75)
+                self.assertEqual("QUIET-" in said, expected == 75)
+
+    def off_during(self, name, **budget):
+        """The barrier past its deadline whose switch goes off inside the last call of `name`.
+
+        Its try at the hold is refused by a mock: where no runtime is stopped, the
+        other window would not refuse it.
+        """
+        clock = self.clock_at(100.0)
+        self.hold(self.open_record())
+        record = self.open_record()
+        self.helper.update_record(record.name, **budget)
+        past = lambda *_, **kw: clock[0] >= 106.0  # noqa: E731
+        with (
+            self.before(name, self.disable, past),
+            mock.patch.object(self.helper, "enter_hold", return_value=False),
+            mock.patch.object(self.helper.time, "sleep", lambda _: clock.__setitem__(0, 106.0)),
+        ):
+            return self.barrier(record)
+
+    def test_a_switch_that_goes_off_as_the_causes_are_found_refuses_nothing(self):
+        for name in ("lease_rows", "holding_window", "requester_stops"):
+            with self.subTest(name=name):
+                self.assertEqual(self.off_during(name), ([77], [], ""))
+                self.assertEqual(self.enable(), 0)
+
+    def test_a_switch_that_goes_off_as_a_spent_budget_is_read_refuses_nothing(self):
+        budget = {"budget_ends_at": 103.0, "budget_seconds": 5.0, "budget_period_seconds": 1000.0}
+        self.assertEqual(self.off_during("budget_spans", **budget), ([77], [], ""))
+
+    def test_a_barrier_whose_budget_ended_before_it_ends_disabled_under_the_switch(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        self.helper.update_record(
+            record.name, budget_ends_at=103.0, budget_seconds=5.0, budget_period_seconds=1000.0
+        )
+        clock[0] = 104.0
+        returned, _, said = self.barrier(record)
+        self.assertEqual(returned, [75])
+        self.assertIn("QUIET-BUDGET", said)
+        self.disable()
+        self.assertEqual(self.barrier(record), ([77], [], ""))
+
+    def test_a_request_whose_switch_goes_off_as_its_budget_is_read_is_not_refused(self):
+        clock = self.clock_at(100.0)
+        self.hold(self.open_record())
+        self.lease("pane", os.getpid())
+        clock[0] = 110.0
+        command = ["record-create", "--pid", str(os.getpid()), "--owner-token", self.token,
+                   "--owner", "pane", "--budget", "5", "--budget-period", "1000", *self.WINDOW]
+        args = self.helper.parser().parse_args(command)
+
+        def request():
+            printed, said = io.StringIO(), io.StringIO()
+            with mock.patch.object(self.helper.sys, "stdout", printed), mock.patch.object(
+                self.helper.sys, "stderr", said
+            ):
+                return args.func(args), printed.getvalue(), "QUIET-BUDGET" in said.getvalue()
+
+        self.assertEqual(request(), (75, "", True))
+        with self.before("budget_spans", self.disable):
+            self.assertEqual(request(), (0, "disabled\n", False))
+
+    def test_a_barrier_begins_no_hold_while_the_switch_cannot_be_read(self):
+        clock = self.clock_at(100.0)
+        record = self.open_record()
+        self.helper.DISABLED.write_text("{", encoding="utf-8")
+        with mock.patch.object(
+            self.helper.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+        ):
+            returned, stops, said = self.barrier(record)
+        self.assertEqual((returned, stops, self.phase(record)), ([75], [], "draining"))
+        self.assertIn("QUIET-REFUSED the quiet switch could not be read", said)
+
+    def hold(self, record):
+        stamp = self.helper.now()
+        self.helper.update_record(
+            record.name, phase="held", barrier_at=stamp, held_at=stamp, snapshot=[]
+        )
+
+    def phase(self, record):
+        return self.helper.read_json(record / "record.json")["phase"]
+
+    def test_a_finish_whose_read_inside_the_lock_fails_leaves_the_record_held(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        own, reads = self.helper.own_record, []
+
+        def second_read_fails(path):
+            reads.append(path)
+            return own(path) if len(reads) == 1 else (None, self.helper.RECORD_UNREAD_CAUSE)
+
+        with mock.patch.object(self.helper, "own_record", second_read_fails):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- record-unread"]))
+        self.assertEqual(self.phase(record), "held")
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+        self.assertEqual(self.phase(record), "released")
+
+    def test_an_event_that_cannot_be_read_ends_the_hold_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        self.helper.write_event(record, "noted", "pane", "once")
+        (entry,) = (record / "events").iterdir()
+        self.assertEqual(self.helper.window_events(record), (["pane noted once"], True))
+        with self.failing("open", entry):
+            self.assertEqual(self.helper.window_events(record), ([], False))
+            report = record.parent.parent / "report"
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- events-unread"]))
+        self.assertEqual(self.phase(record), "released")
+
+    def test_an_exempt_sample_is_reported_and_one_that_cannot_be_read_is_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        entry = record / "exemptions" / "one.json"
+        self.helper.atomic_json(entry, {"tag": "pane", "detail": "0.900 1-2"})
+        report = record.parent.parent / "report"
+        with self.failing("open", entry):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- events-unread"]))
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", "pane exempt 0.900 1-2"]))
+
+    def test_leases_that_cannot_be_listed_end_the_hold_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        self.helper.LEASES.mkdir(parents=True, exist_ok=True)
+        with self.failing("iterdir", self.helper.LEASES):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- leases-unread"]))
+        self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+
+    def test_leases_that_list_on_the_next_look_leave_the_hold_quiet(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        looks = [OSError(5, "Input/output error"), []]
+        with mock.patch.object(self.helper, "lease_rows", side_effect=looks) as sweep:
+            self.assertEqual(self.finish(record, report), (0, ["GUARDED", ""]))
+        self.assertEqual(sweep.call_count, 2)
+
+    def test_a_record_that_cannot_be_marked_released_ends_the_hold_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        with mock.patch.object(self.helper, "update_record", side_effect=OSError(28, "full")):
+            self.assertEqual(self.finish(record, report), (76, ["BREACH", "- release-unwritten"]))
+        self.assertEqual(self.phase(record), "held")
+
+    def test_a_report_that_cannot_be_written_ends_the_finish_a_breach(self):
+        record = self.open_record()
+        self.hold(record)
+        report = record.parent.parent / "report"
+        argv = ["finish", record.name, "0", "--report", str(report)]
+        args = self.helper.parser().parse_args(argv)
+        printed = io.StringIO()
+        with mock.patch.object(self.helper.sys, "stderr", printed):
+            with mock.patch.object(self.helper, "write_report", side_effect=OSError(28, "full")):
+                self.assertEqual(args.func(args), 76)
+        self.assertIn("QUIET-BREACH - report-unwritten", printed.getvalue())
+        self.assertEqual(self.phase(record), "released")
+
+    def test_a_stop_that_cannot_be_removed_does_not_keep_the_next_one(self):
+        record = self.open_record()
+        self.hold(record)
+        stops = []
+        for tag in ("first", "second"):
+            stop = self.helper.LEASES / tag / self.helper.RUNTIME_HELD_FILE
+            self.helper.atomic_json(stop, {"pid": 1, "start_time": 1, "tag": tag})
+            stops.append(stop)
+        held = {**self.helper.read_json(record / "record.json"), "path": str(record)}
+        with mock.patch.object(self.helper, "HOLDS_RUNTIMES", True), mock.patch.object(
+            self.helper, "continue_runtime", return_value=self.helper.GONE
+        ), self.failing("unlink", stops[0]):
+            self.assertEqual(self.helper.release_runtimes(held), (["first", "second"], False))
+        self.assertEqual([stop.exists() for stop in stops], [True, False])
+
+    def test_absent_is_true_only_for_a_path_known_to_be_gone(self):
+        record = self.open_record()
+        self.assertFalse(self.helper.absent(record / "record.json"))
+        self.assertTrue(self.helper.absent(record / "none.json"))
+        unread = OSError(5, "Input/output error")
+        with mock.patch.object(self.helper.os, "lstat", side_effect=unread):
+            self.assertFalse(self.helper.absent(record / "none.json"))
 
 
 if __name__ == "__main__":

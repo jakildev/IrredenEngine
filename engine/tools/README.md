@@ -44,7 +44,7 @@ release-early rule) ships as its own follow-up PR.
 |---|---|
 | `bin/ir-host-probe` | Print this host's JSON fingerprint. Cached at `$XDG_CACHE_HOME/irreden/host-fingerprint.json`. |
 | `bin/ir-acquire` | Acquire CPU slots, GPU, perf, or all three (`benchmark`). Releases on command exit. |
-| `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`. |
+| `bin/ir-build` | `cmake --build` wrapper, holds `ir-acquire cpu` for the build window. Each worktree builds into its own `build/`. With no `-j`, a build wider than the free CPU slots takes the free count, never under 2, and prints the narrower width; `-j<N>` asks for exactly N. |
 | `bin/ir-run` | Run a built executable from its own directory; wraps `--auto-screenshot` in `ir-acquire gpu` and `--auto-profile` in `ir-acquire benchmark` — or in `gpu`, unguarded for timing, when `--counts-only` precedes the executable name. On native Windows every run takes the gpu lock (`IR_RUN_GL_EXCLUSIVE=0` opts out) — a second live GL context stalls other engine processes' shader links for minutes. |
 | `bin/ir-perf-grid` | Perf-matrix runner (`ir-perf-grid [matrix-args]`, `ir-perf-grid calibrate`, `ir-perf-grid ref`). Wraps `scripts/perf/perf_grid_matrix.sh` in `ir-acquire benchmark` and splices ref_ms + host fingerprint into `manifest.json`; each cell also records `load_ref_ms` readings taken inside the hold: `before`, the median of three back-to-back samples (kept in `before_samples`), and one `after`. `check_regression.py` grades on `before` only, and only for the host classes in `scripts/perf/README.md`. |
 | `bench/ir_ref_bench.cpp` | Deterministic IRMath hot-path mini-bench. Tuned to ~50ms on the calibration host; ref_ms above target means the host was loaded and per-cell measurements should be weighted normalized. |
@@ -64,6 +64,27 @@ Highest specificity wins:
 
 The values themselves (CPU budget, per-build cap, GPU exclusivity, perf
 target ms) are documented inline in `concurrency.toml`.
+
+## Fleet suite slots
+
+`ir-acquire suite PID COMMAND` probes one slot for a live caller. The
+launcher in `scripts/fleet/suite_slots.sh` polls once a second and reports
+holder PIDs, commands and ages on the first wait and at least once a minute.
+The pool is independent of CPU slots and benchmark quiet windows.
+`[suites] slots` (`IR_SUITE_SLOTS`) defaults to half the online cores,
+rounded down with a minimum of one. Zero disables it, including on hosted CI.
+Master and trial-merge readings also set zero for their serial suite runs.
+Their deadline covers the entire reading, including any confirmation runs,
+so each reading can run one suite alongside a full pool.
+`wait_seconds` (`IR_SUITE_WAIT`) defaults to 240. Expiry returns 75 before
+any suite runs. Tool errors warn and allow the run through.
+
+The runner, a positive control across both stages, or a direct Bash suite
+sourcing `lib_assert.sh` owns one slot until its process exits. Descendants
+inherit `IR_SUITE_HELD`. Extra parallel workers borrow a slot per suite and
+yield for one poll before borrowing again. They can wait while work remains
+because the first worker keeps running. Run Python suites through
+`run_all.sh --only` to participate.
 
 ## Lock model
 
@@ -159,10 +180,9 @@ One run is guarded with `ir-acquire --quiet-guard benchmark -- <cmd>`, or with
 `IR_QUIET_GUARD=on` prefixed to the one command whose launcher builds the
 `ir-acquire benchmark` call itself (`IR_QUIET_GUARD=on ir-run … --auto-profile
 N`). The window lives only in that call's record, so it ends with the call (after
-the stamped linger) on any exit, a signal or SIGKILL included. On the fleet host
-the guard stays off: the human or the architect session running a capture at
-the owner's cue turns it on for that one command, never exports it into a
-session, and a dispatched session never turns it on by its own judgment.
+the stamped linger) on any exit, a signal or SIGKILL included. On a fleet host,
+who may enable it and what counts as evidence follow
+[`VALIDATION-PERF.md` § Timing captures](../../docs/agents/VALIDATION-PERF.md#timing-captures).
 
 A guarded `ir-acquire benchmark` raises a quiet window under the lock root. Every
 dispatched fleet session holds a lease; the dispatcher stops launching, tool
@@ -171,8 +191,31 @@ lease has a quiet process tree. Exit 75 means the drain deadline expired and
 the command did not run. The benchmark takes its CPU budget before draining,
 then takes GPU and perf after the barrier. The barrier's held phase covers
 that post-barrier lock wait as well as command execution, so snapshotted
-leases must remain parked throughout both. Exit 76 means activity resumed
-during the hold and the measurement is contaminated. `ir-run` reports these as
+leases must remain parked throughout both. Where a hold stops runtimes, one
+window holds at a time: a benchmark that reaches its barrier inside another's
+hold goes on draining until that hold is released, and is refused if its drain
+deadline comes first. The deadline and the switch are read again as the hold
+begins, after any wait for the lock that serializes holds: a barrier that gets
+there past its deadline is refused, one that finds the switch off ends as a run
+under the switch does, past its deadline or not, and neither leaves a runtime
+stopped. The switch takes no lock, so it is read once more after the record
+reads held and after the last stop: turned off in between, it has every stop
+undone at once. A barrier that has seen the switch off ends there and does not
+ask again, so a switch turned back on a moment later stops nothing twice. Every
+refusal, a spent budget's and one beside another window's hold included, reads
+the switch last, once its causes are known: off, the call runs unguarded.
+The barrier retries an incomplete lease or parker scan until the original
+drain deadline. It refuses immediately if it cannot read its own record.
+Only exit 0 admits a guarded command. Exit 77 means the switch is off.
+Any other unexpected status is printed and treated as refusal (exit 75)
+before the command starts. A finding written while a window record cannot
+be read counts against that window only from the start of its hold.
+
+Where neither hold stops one (native Windows, or
+`hold_runtimes = "off"`), two benchmarks with a CPU slot each pass the barrier
+together and queue on the exclusive locks after it. Exit 76
+means the hold does not certify the measurement: activity resumed inside it, or
+one of the other conditions below failed. `ir-run` reports these as
 `RESULT=HOST-NOT-QUIET` / `RESULT=CONTAMINATED` and prints
 `QUIET=guarded|unguarded|breach|refused` for every benchmark run.
 
@@ -221,6 +264,61 @@ drain limit and settling rules unchanged.
   whose hook reaches its registered timeout, so each registration passes a bound
   at least 60 s below it: 540 of 600 for Codex, 900 of 1,500 for Claude Code.
   A deferred `ir-acquire` has no bound, since its call is already running.
+- A lease may name its *runtime*, the process whose own work no hook gates:
+  `ir-acquire --quiet-lease <tag> runtime <pid>`. A model runtime takes a turn
+  whenever a call it waits on returns or a hook's park ends, and that turn can
+  read busy. The barrier stops each named runtime (`SIGSTOP`) as the hold
+  begins, and the release continues it (`SIGCONT`); a call that returned or was
+  refused meanwhile is read then. The lease that asked for the window keeps its
+  runtime, because its benchmark writes to it. Each stop is recorded in the
+  lease before it is sent. It names no window: one window holds at a time, and
+  every recorded stop is that window's. Its finish continues each runtime and
+  reports each loss, a stop that an earlier window left pending included. No
+  sweep undoes a stop while a window holds. Once none does, because the owner
+  released it, was killed, or passed the cap, every sweep of the leases on the
+  host (a status call, a park, a benchmark's barrier, any session's parker)
+  continues what is still stopped, with the switch on or off. So do the lease's
+  session parker when it ends, and every removal of the lease: a drop, the sweep
+  of a dead holder's lease, a new lease on the tag. A reader that may not signal
+  or read the runtime, as one in a sandbox or under another user may not, leaves
+  the stop where it is for the next reader that can; when the lease itself is
+  going, or has named another runtime since, the stop moves to `quiet/stops/`,
+  which every finish and sweep also reads. A benchmark whose own session's
+  runtime is still stopped does not begin its hold: its barrier continues the
+  runtime, or waits for a reader that can and is refused at its deadline. That
+  holds for a stop kept under `quiet/stops/` with the session's tag too. Once a
+  later lease has the tag, such a stop is left out only when the benchmark's
+  whole line of parent processes can be read and the stop names none of them; a
+  table with a row missing proves nothing, and a list of kept stops that cannot
+  be read refuses the barrier. A finish releases stops only while its own record
+  still holds: one whose owner ended while it waited for coverage finds its
+  record swept, releases nothing, and ends `BREACH` with `- owner-gone`. A
+  window whose owner ended holds until its record is removed, so no window is
+  admitted while that removal fails. A record that is there and cannot be read
+  counts as a window that holds: no sweep continues a runtime and no barrier
+  begins a hold beside it, and the barrier's refusal names it. A refusal that
+  cannot read its record, or that leaves a recorded stop unsettled, leaves the
+  record where it is, for the sweep after its owner's end. A stop that cannot
+  be examined counts as there: it is kept when its lease is removed. A finish that
+  cannot read its own record releases nothing and ends `BREACH` with
+  `- record-unread`; its stops wait for a finish run again, or for the sweep
+  that follows the owner's end. The record reads released only once its hold
+  was closed: a finish that left a recorded stop it could not read ends
+  `BREACH` with `- stops-unsettled` and leaves the record held too.
+  One that could not read every event or exempt sample written to its window
+  ends `BREACH` with `- events-unread`. One whose sweeps of the leases failed
+  until its wait for coverage ended adds `- leases-unread`, and one that could
+  not mark its record released adds `- release-unwritten`: a record it cannot
+  read again at that point is not one that was swept. One that cannot read the
+  host's switch adds `- switch-unread`. No read or write
+  that fails keeps a finish from its report; one that cannot write the report
+  itself exits 76 and prints `- report-unwritten`. A finish writes a runtime's
+  loss to its window before it removes the stop, so one cut short there still
+  names it when run again. A runtime that died while stopped, collected by its
+  parent or not, ends the hold `BREACH` with `<tag> runtime-gone`. `[quiet]
+  hold_runtimes = "off"` (env `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime
+  running and only sampled, as native Windows always does. `fleet_codex.py`
+  names the `codex exec` process; a Claude Code session names none.
 - A call that no hook gates and that stays under `settle_cpu` is not reported.
 - A row counts only while its writer lives, by pid and start stamp. The CPU of a
   park that ended by itself is not charged to its lease; a killed park's is not
@@ -258,7 +356,9 @@ Guarded windows share a **budget of closed dispatch**: `[quiet] budget_seconds`
 - A requester whose `IR_QUIET_OWNER` names a live lease is refused when none is
   left: exit 75, `REFUSED` with the cause `- budget`, no lock, no window, and one
   stderr line marked `QUIET-BUDGET` with the seconds until some frees. Seconds
-  free as they leave the period. A requester with no lease is never refused.
+  free as they leave the period. An absent or dead requester lease is exempt.
+  If the named lease or its liveness cannot be read, the request is refused
+  before a window opens. Other leases and their parkers do not decide eligibility.
 - A leased requester's window ends when its budget does, at a time fixed when it
   is admitted: the gate opens and parked sessions resume. A call that has not
   reached the hold by then exits 75 as above; a hold still running reads `BREACH`
@@ -266,6 +366,13 @@ Guarded windows share a **budget of closed dispatch**: `[quiet] budget_seconds`
 - The ledger is one file per window under `quiet/ledger/` in the lock root,
   removed once it is older than the period. A reboot that clears the lock root
   resets the budget.
+- A request's budget is read inside the lock `--quiet-enable` holds while it
+  removes the switch, so a request admitted as the switch goes on counts the
+  whole time it was off. Every host has that lock, native Windows included.
+  `--quiet-status` counts outside it: read inside an enable, it counts the time
+  only up to the enable's first ledger write. It needs no write access to the
+  lock root: where its sweep cannot take the lock, it still reports the window
+  and leaves every stop and every dead holder's lease to a reader that can.
 
 `ir-acquire --quiet-report <file> benchmark -- <cmd>` writes the verdict to a
 file, as env `IR_QUIET_REPORT_FILE` does: `GUARDED`, `UNGUARDED`, `REFUSED` or
@@ -277,8 +384,12 @@ same command can be issued again.
 The `[quiet]` values in `concurrency.toml` are stamped on each request so all
 readers sharing the lock root agree. `ir-acquire --quiet-disable [reason]`
 writes the host-wide kill switch: every later run is unguarded, `--quiet-guard`
-included, and a flip during a hold breaches it. The switch lives under the lock
-root, so a reboot clears it. `--quiet-enable` removes the switch; benchmarks
+included, and a flip during a hold breaches it. That holds when the switch is on
+again by the finish: `--quiet-enable` writes `- disabled` to every window that
+holds before it removes the switch, and a sweep that lets a stopped runtime go
+under the switch writes it first. Where a holding window cannot be told,
+`--quiet-enable` exits 1 and leaves the switch off. The switch lives under the
+lock root, so a reboot clears it. `--quiet-enable` removes the switch; benchmarks
 then follow `[quiet] guard` and `--quiet-guard`. `--quiet-status [--json]`
 reports the window state and `guard=on|off|invalid`, what an unflagged
 benchmark from the same environment would get (`off` under the switch). In every

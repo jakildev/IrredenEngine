@@ -274,7 +274,7 @@ assert_absent "$(cat "$CALLS")" "remove-label fleet:amending-windows" "--own-hos
 assert_absent "$(cat "$CALLS")" "remove-label fleet:claim-windows" "--own-host issues no remove for another host's issue claim"
 assert_eq "$(removed 822 fleet:amending-mac-pool-11)" 1 "--own-host still sweeps this host's dead amending label"
 assert_absent "$(cat "$CALLS")" "label list" "--own-host skips pass 5"
-assert_absent "$(cat "$CALLS")" "--label fleet:epic" "--own-host skips pass 3"
+assert_contains "$(cat "$CALLS")" "--label fleet:epic" "--own-host includes stewarding"
 assert_contains "$(cat "$CALLS")" "--label fleet:needs-plan" "--own-host includes planning"
 assert_absent "$(cat "$CALLS")" "issues/821/events" "--own-host takes no label age for another host's PR label"
 assert_absent "$(cat "$CALLS")" "issues/721/events" "--own-host takes no label age for another host's issue claim"

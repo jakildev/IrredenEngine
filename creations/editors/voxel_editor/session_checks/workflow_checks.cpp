@@ -2,6 +2,7 @@
 
 #include "../document/document.hpp"
 #include "../editor_operations.hpp"
+#include "../panels/panels.hpp"
 
 #include <irreden/voxel/components/component_joint_name.hpp>
 
@@ -87,8 +88,8 @@ vec2 resolveWorkspaceAim(const EditorState &editor, vec2 point) {
         return point;
     IREntity::EntityId widget = IREntity::kNullEntity;
     const auto kind = static_cast<Session::WorkspaceAim>(static_cast<int>(point.y));
-    if (kind == Session::WorkspaceAim::GRID_FIELD)
-        widget = editor.partDimensions_[0].widgets()[1];
+    if (kind <= Session::WorkspaceAim::GRID_PLUS)
+        widget = editor.partDimensions_[0].widgets()[static_cast<std::size_t>(kind)];
     else if (kind == Session::WorkspaceAim::PALETTE_TITLE)
         widget = editor.paletteUi_.panel();
     else if (kind == Session::WorkspaceAim::PALETTE_SWATCH)
@@ -285,6 +286,7 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
     case Check::HELP:
         ok = ok && IRPrefab::HelpOverlay::isVisible() &&
              IRPrefab::HelpOverlay::lastGlyphCommandCount() > 0 &&
+             IRPrefab::HoverHelp::state().idleHint_.empty() &&
              evaluateChordOverlayRows(context, actual);
         break;
     case Check::HELP_BLOCKS:
@@ -309,7 +311,7 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
     case Check::HINTS: {
         std::vector<IRPrefab::GuiRect> seen;
         const IRPrefab::GuiRect canvas{{0, 0}, IRPrefab::Layout::guiCanvasSize()};
-        ok = ok && count >= 7;
+        ok = ok && count >= 7 && IRPrefab::HoverHelp::currentText().ends_with(kShortcutBadgeHelp);
         for (int button : {0, 1, 2, 9, 10, 11, 4}) {
             const auto badge = editor.shortcutHints_.lastBadge(editor.sculpt_.buttons_[button]);
             if (!badge || !IRPrefab::contains(canvas, *badge)) {
@@ -330,6 +332,17 @@ bool evaluateWorkspaceControlCheck(const void *context, std::string &actual) {
     case Check::RELEASE:
         ok = ok && count == 0;
         break;
+    case Check::GRID_MINUS:
+    case Check::GRID_FIELD:
+    case Check::GRID_PLUS: {
+        const auto text = IRPrefab::HoverHelp::currentText();
+        actual = text;
+        const auto &action = check == Check::GRID_MINUS  ? kPartSizeDecreaseActions[0]
+                             : check == Check::GRID_PLUS ? kPartSizeIncreaseActions[0]
+                                                         : kPartSizeFocusActions[0];
+        ok = ok && text == action.description_;
+        break;
+    }
     case Check::SAVE_LAYOUT:
     case Check::RESTORED:
     case Check::MOVE_DOCK:

@@ -6,6 +6,7 @@
 # released automatically on exit (normal, signal, or process death).
 #
 # Usage:
+#   ir-acquire suite PID COMMAND         # probe a suite slot for a live caller
 #   ir-acquire cpu N -- <cmd...>          # take N CPU slots, run cmd, release
 #   ir-acquire gpu -- <cmd...>            # take the GPU lock, run cmd, release
 #   ir-acquire perf -- <cmd...>           # take the perf lock, run cmd, release
@@ -17,6 +18,9 @@
 #   ir-acquire --quiet-status [--json]    # show quiet-window state and guard
 #   ir-acquire --quiet-session TAG PID    # sample the lease TAG for as long as
 #                                         # its holder PID lives (one per dispatch)
+#   ir-acquire --quiet-lease TAG runtime PID
+#                                         # name the process of the lease TAG that
+#                                         # a held window stops, then continues
 #   ir-acquire --quiet-disable [reason]   # host kill switch: no window at all
 #   ir-acquire --quiet-enable             # remove the switch; benchmarks follow
 #                                         # [quiet] guard and --quiet-guard
@@ -66,6 +70,12 @@ if [[ ! -f "$HELPERS" ]]; then
 fi
 # shellcheck source=../lib/concurrency_helpers.sh
 source "$HELPERS"
+
+if [[ "${1:-}" == suite ]]; then
+    [[ $# == 3 && "$2" =~ ^[1-9][0-9]*$ ]] || exit 2
+    ir_suite_probe "$2" "$3"
+    exit 0
+fi
 
 quiet_record=""
 quiet_parker_pid=""
@@ -155,7 +165,14 @@ while [[ $# -gt 0 ]]; do
             case "$action" in
                 create) ir_quiet_lease_create "$tag" "${1:-$$}" "${@:2}" ;;
                 drop) ir_quiet_lease_drop "$tag" ;;
-                *) echo "ir-acquire --quiet-lease: expected create|drop" >&2; exit 2 ;;
+                runtime)
+                    if [[ ! "${1:-}" =~ ^[0-9]+$ ]]; then
+                        echo "ir-acquire --quiet-lease <tag> runtime: expected <pid>" >&2
+                        exit 2
+                    fi
+                    ir_quiet_lease_runtime "$tag" "$1"
+                    ;;
+                *) echo "ir-acquire --quiet-lease: expected create|drop|runtime" >&2; exit 2 ;;
             esac
             exit 0
             ;;
@@ -182,7 +199,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --quiet-enable)
             python3 "$IR_QUIET_HELPER" enable
-            exit 0
+            exit $?
             ;;
         --lease-release|--lease-reacquire)
             op="${1#--lease-}"
@@ -258,6 +275,15 @@ case "$verb" in
             echo "ir-acquire: QUIET-UNGUARDED (quiet guard off; --quiet-guard raises the window)" >&2
             report_unguarded
         else
+            quiet_hold_runtimes="$(ir_quiet_hold_runtimes)"
+            case "$quiet_hold_runtimes" in
+                on|off) ;;
+                *)
+                    echo "ir-acquire: [quiet] hold_runtimes must be on or off," \
+                        "got '$quiet_hold_runtimes'" >&2
+                    exit 2
+                    ;;
+            esac
             # A spent budget refuses here (exit 75), before any lock or parker.
             quiet_record="$(python3 "$IR_QUIET_HELPER" record-create \
                 --pid "$$" --owner "${IR_QUIET_OWNER:-}" \
@@ -266,6 +292,7 @@ case "$verb" in
                 --drain "$(ir_quiet_drain)" --settle-cpu "$(ir_quiet_settle_cpu)" \
                 --settle-sample "$(ir_quiet_settle_sample)" \
                 --settle-quiet "$(ir_quiet_settle_quiet)" \
+                --hold-runtimes "$quiet_hold_runtimes" \
                 --budget "$(ir_quiet_budget)" --budget-period "$(ir_quiet_budget_period)" \
                 ${quiet_report:+--report "$quiet_report"})"
             if [[ "$quiet_record" == "disabled" ]]; then
@@ -308,10 +335,13 @@ case "$verb" in
             python3 "$IR_QUIET_HELPER" barrier "$quiet_record"
             barrier_status=$?
             set -e
-            if (( barrier_status == 75 )); then
+            if (( barrier_status != 0 && barrier_status != 77 )); then
+                if (( barrier_status != 75 )); then
+                    echo "ir-acquire: QUIET-REFUSED unexpected barrier status $barrier_status" >&2
+                fi
                 refuse_args=("$quiet_record")
                 [[ -n "$quiet_report" ]] && refuse_args+=(--report "$quiet_report")
-                python3 "$IR_QUIET_HELPER" refuse "${refuse_args[@]}"
+                python3 "$IR_QUIET_HELPER" refuse "${refuse_args[@]}" || echo "ir-acquire: refusal cleanup failed" >&2
                 exit 75
             fi
             if (( barrier_status == 77 )); then

@@ -241,5 +241,86 @@ class GuiVerifyLayoutPolicyTest(unittest.TestCase):
         self.assertNotIn("layout finding", output)
 
 
+_CLIENT_LOG = "[2026-12-27 12:00:00.000] [ClientLog] [info] "
+# A probe run that exited cleanly after perf.hud_inside_canvas.
+_PROBE_PREFIX = "".join(
+    f"{_CLIENT_LOG}GUI-ASSERT shot=0 label=help_probe kind=PREDICATE target=0 "
+    f"name={name} result=PASS actual=ok\n"
+    f"{_CLIENT_LOG}GUI-ASSERT-COVERAGE shot=0 label=help_probe assertions=1\n"
+    for name in (
+        "strip.starts_hidden",
+        "help.starts_hidden",
+        "strip.idle_is_title",
+        "help.f1_opens_panel",
+        "help.about_matches_manifest",
+        "help.every_command_has_row",
+        "help.code_lists_sources",
+        "help.no_unnamed_bindings",
+        "help.panel_inside_canvas",
+        "help.backtick_closes_panel",
+        "strip.hover_shows_help",
+        "perf.f3_toggles_hud",
+        "perf.hud_inside_canvas",
+    )
+)
+_PROBE_COMPLETE = f"{_CLIENT_LOG}HELP-PROBE-COMPLETE\n"
+
+
+class GuiVerifyHelpProbeTest(unittest.TestCase):
+    def run_main(self, *args: str, output: str) -> tuple[str, int | None]:
+        argv = ["gui-verify.py", "IRRandomVoxels", "--no-build", *args]
+        with patch.object(sys, "argv", argv), \
+                patch.object(verify_common, "display_preflight", return_value=None), \
+                patch.object(verify_common, "run_capture", return_value=(0, output)), \
+                redirect_stdout(io.StringIO()) as captured:
+            try:
+                gui_verify.main()
+            except SystemExit as exc:
+                return captured.getvalue(), exc.code
+        return captured.getvalue(), None
+
+    def test_a_probe_that_ends_early_fails(self) -> None:
+        output, exit_code = self.run_main("--", "--help-probe", output=_PROBE_PREFIX)
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("13/13 assertions passed", output)
+        self.assertIn("help probe ended before its last step", output)
+
+    def test_a_completed_probe_without_settings_rows_passes(self) -> None:
+        output, exit_code = self.run_main(
+            "--", "--help-probe", output=_PROBE_PREFIX + _PROBE_COMPLETE)
+
+        self.assertIsNone(exit_code, output)
+
+    def test_the_marker_outside_its_own_client_record_is_not_completion(self) -> None:
+        script_print = _PROBE_COMPLETE.replace("ClientLog", "ScriptLog")
+        for name, output in {
+            "assertion text": _PROBE_PREFIX.replace(
+                "actual=ok", "actual=HELP-PROBE-COMPLETE", 1),
+            "assertion text on its own line": _PROBE_PREFIX.replace(
+                "actual=ok", "actual=ok\nHELP-PROBE-COMPLETE", 1),
+            "script print": _PROBE_PREFIX + script_print,
+        }.items():
+            with self.subTest(name):
+                printed, exit_code = self.run_main("--", "--help-probe", output=output)
+
+                self.assertEqual(exit_code, 1)
+                self.assertIn("help probe ended before its last step", printed)
+
+    def test_completion_does_not_hide_a_failed_assertion(self) -> None:
+        failed = _PROBE_PREFIX.replace("result=PASS", "result=FAIL", 1)
+
+        _, exit_code = self.run_main("--", "--help-probe", output=failed + _PROBE_COMPLETE)
+
+        self.assertEqual(exit_code, 1)
+
+    def test_allowing_no_assertions_does_not_allow_an_early_end(self) -> None:
+        output, exit_code = self.run_main(
+            "--allow-no-assertions", "--", "--help-probe", output="")
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("help probe ended before its last step", output)
+
+
 if __name__ == "__main__":
     unittest.main()

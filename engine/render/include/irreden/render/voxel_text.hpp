@@ -25,9 +25,8 @@ namespace IRRender {
 //   Z (top, -z):          (0,0) (1,0)   -> a diamond
 //   X (left side, -x):    (0,1) (0,2)   -> a parallelogram rising leftwards
 //   Y (right side, -y):   (1,1) (1,2)   -> a parallelogram rising rightwards
-// World +x is screen right-up, +y screen left-up and +z screen down, as in
-// the world render (engine/math/CLAUDE.md), so each face keeps the role it
-// has on a world voxel. x + y + z is depth (larger is farther); faces of a
+// In the glyph lattice +x points up-right, +y up-left and +z down.
+// Depth is x + y + z (larger is farther), so the faces of a
 // nearer voxel cover a farther one's.
 
 enum class VoxelTextFacing : int {

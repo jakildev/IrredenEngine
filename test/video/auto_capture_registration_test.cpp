@@ -25,6 +25,7 @@ using IRVideo::AutoCaptureVerbs;
 using IRVideo::declareAutoCaptureHandler;
 using IRVideo::declaredAutoCaptureHandlers;
 using IRVideo::isAutoCaptureActive;
+using IRVideo::isAutoCaptureFixedStep;
 using IRVideo::unhandledAutoCaptureVerbs;
 
 constexpr AutoCaptureVerbs kNone{};
@@ -151,6 +152,10 @@ void armDeterministicCapture() {
     armDeterministicAutoCapture();
     if (!isAutoCaptureActive()) {
         std::fprintf(stderr, "deterministic capture did not arm auto capture\n");
+        std::_Exit(1);
+    }
+    if (!isAutoCaptureFixedStep()) {
+        std::fprintf(stderr, "deterministic capture did not select the fixed step\n");
         std::_Exit(1);
     }
     std::_Exit(0);

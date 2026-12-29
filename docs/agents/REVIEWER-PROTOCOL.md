@@ -134,6 +134,18 @@ lane squash-merges it on the next merger tick with no human click, so grade
 it as if your approval were the merge. `verdict-approve-nits`
 holds it (`fleet:has-nits` refuses the lane) until the nits are cleared.
 
+When the change is right and only its merge has to wait, approve it under a
+merge hold. While you still hold the review claim and before
+`fleet-review-verdict --submit`, so the lane never sees the approval alone, run
+`fleet-merge-hold set <N> --reason "<why>"` with exactly one condition:
+`--after-merge <PR>`, `--after-close <issue>`, `--reading "<what>"` or
+`--owner-step "<what>"`. A PR that waits only for the owner's
+`human:baseline-raise` is approved with
+`--owner-step "apply human:baseline-raise"`. If you can name no condition, such
+as a wish to see the change run for a while, there is nothing to wait for:
+approve it, or send it back. Never use `fleet:needs-human` for this, which
+stops every lane, or `human:hold`, which is the owner's.
+
 A send-back is always `verdict-needs-fix` — there is no severity-specific
 edge (the severity verdict was retired in #3077: no lane consumed it).
 When the approach itself is wrong, add `fleet:fable` so the fix dispatches
@@ -264,7 +276,19 @@ label-swap commands"), which posts a plain comment review. An interactive
 human runs `gh pr review <N> --comment --body-file .review-body.md`
 (`--repo <game-repo>` for game PRs). Never `--approve` / `--request-changes`:
 all fleet agents share one GitHub account and GitHub rejects formal reviews on
-your own PRs. Always a clear verdict line.
+your own PRs.
+
+**Every `--submit` body**, a diff-only or re-review confirmation included,
+needs these, or it exits 2:
+
+- one `**Verdict:** approve` or `**Verdict:** needs-fix` line that reads as
+  the edge. `needs-fix` is always `verdict-needs-fix`. For `approve`, the
+  first match decides: a line starting `Opus recheck required:` is
+  `verdict-needs-opus-recheck`, with or without nits; a non-empty `### Nits`
+  is `verdict-approve-nits`; otherwise `verdict-approve`;
+- this dispatch's `fleet-review` marker (§ "Verdict label-swap commands");
+- a `🤖 Reviewed by <model> (review-pr skill)` footer. A runtime signature
+  ([`CODEX.md`](CODEX.md)) goes above it.
 
 **Review class.** A first pass runs at the class the dispatcher assigned,
 visible to the session as `FLEET_ROLE_MODEL` (`sonnet`, `opus`, `fable`).

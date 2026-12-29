@@ -29,7 +29,8 @@ constexpr int kNativeWidgetSizePx = 12;
 constexpr Color kNativeCoveredLabelColor{20, 255, 80, 255};
 constexpr const char *kNativeHiddenLabelText = "HIDDEN WIDGET";
 
-constexpr int kPresentedPickCurrentShotIndex = kNumHoverParityShots;
+constexpr int kSubdividedHoverShotIndex = kNumHoverParityShots;
+constexpr int kPresentedPickCurrentShotIndex = kSubdividedHoverShotIndex + 1;
 constexpr int kPresentedPickStaleShotIndex = kPresentedPickCurrentShotIndex + 1;
 constexpr int kEventCursorRotatedShotIndex = kPresentedPickStaleShotIndex + 1;
 constexpr int kEventCursorFrontSdfShotIndex = kEventCursorRotatedShotIndex + 1;
@@ -68,7 +69,9 @@ void fillClickTargets(ShapeDebugState &state);
 // in Lua callbacks and assertion contexts, so it must outlive the game loop.
 void bindEventCursorPickProbe(ShapeDebugState &state, IRScript::LuaScript &lua);
 void initHoverParityFixture(ShapeDebugState &state);
-void onHoverParityAssertFrame(ShapeDebugState &state, int shotIndex);
+void onHoverParityAssertFrame(
+    ShapeDebugState &state, int shotIndex, bool includeSubdivided = false
+);
 void onPresentedPickAssertFrame(ShapeDebugState &state, int shotIndex);
 void onDragPanAssertFrame(ShapeDebugState &state, int shotIndex, int dragPanShotIndex);
 void destroyPresentedPickFixtureOnUpdate(ShapeDebugState &state);

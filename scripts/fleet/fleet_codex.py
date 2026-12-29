@@ -32,10 +32,19 @@ QUIET_HOOK_TIMEOUT_SECONDS = 600
 QUIET_PARK_SECONDS = 540
 
 
+def posix_path(path):
+    """The Bash spelling of an absolute path: a PATH splits at a drive's colon."""
+    return re.sub(r"^([A-Za-z]):", lambda drive: f"/{drive[1].lower()}", Path(path).as_posix())
+
+
 def quiet_hook_command():
     owner = os.environ.get("IR_QUIET_OWNER", "")
     lock_root = os.environ.get("IR_LOCK_ROOT", "")
-    path = f"{ROOT / 'engine/tools/bin'}:{ROOT / 'scripts/fleet'}:/usr/bin:/bin"
+    entries = [ROOT / "engine/tools/bin", ROOT / "scripts/fleet"]
+    if os.name == "nt":
+        # The native Python is in neither system directory of the Bash runtime.
+        entries.append(Path(sys.executable).parent)
+    path = ":".join([*map(posix_path, entries), "/usr/bin", "/bin"])
     values = {
         "IR_QUIET_OWNER": owner,
         "IR_LOCK_ROOT": lock_root,
@@ -54,6 +63,28 @@ def quiet_hook_override():
         "hooks.PreToolUse=[{hooks=[{type=\"command\","
         f"command={command},timeout={QUIET_HOOK_TIMEOUT_SECONDS}}}]}}]"
     )
+
+
+def register_quiet_runtime(pid):
+    """Name the Codex process to its quiet-window lease, which stops it for a hold.
+
+    The hook gates a call, not the runtime: a call that returns inside a hold,
+    or a hook that reaches its bound there, hands the model a turn, and that
+    turn is work. A failed registration leaves the session as the hook alone
+    holds it.
+    """
+    owner = os.environ.get("IR_QUIET_OWNER")
+    if not owner or not os.environ.get("IR_LOCK_ROOT"):
+        return
+    # `ir-acquire --quiet-lease <tag> runtime <pid>` runs this helper; the
+    # extensionless front-end is not something native-Windows Python can launch.
+    helper = ROOT / "engine/tools/lib/quiet_window.py"
+    try:
+        subprocess.run([sys.executable, str(helper), "lease-runtime", owner, "--pid", str(pid)],
+                       check=False, timeout=30, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def prompt(role, mode, target, model, effort, worktree=None, brief=""):
@@ -309,6 +340,7 @@ def run(args):
             except OSError as exc:
                 print(f"fleet-codex: quiet launch stamp unavailable: {exc}", file=sys.stderr)
         proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
+        register_quiet_runtime(proc.pid)
         try:
             for line in proc.stdout:
                 log.write(line)

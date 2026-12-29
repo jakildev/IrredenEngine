@@ -193,12 +193,12 @@ $PPID` (the classifier blocks it).
 
 ## Long-running jobs
 
-A command expected to outlive the current tool window (a Claude Bash
-call's timeout, a Codex command window) runs as a `fleet-jobs` job. A
-new-session supervisor owns the child, so the job survives the tool call
-and the invocation that started it, and a later call reads the same job.
-Never background one in the calling shell (`&`, `nohup`): `ps` / `pgrep` /
-`kill` are denied in the sandbox, and the runtime kills orphans at exit.
+Fleet tests can wait for a [suite slot](../../engine/tools/README.md#fleet-suite-slots).
+Set the tool timeout above 240 s (default wait) plus suite time. Retry on 75 (no suite ran).
+
+Use `fleet-jobs` for work longer than the tool window. Its supervisor survives
+the launch. Never use `&` or `nohup`. The sandbox denies `ps`, `pgrep` and
+`kill`, and the runtime kills orphans at exit.
 A start whose supervisor cannot detach (native Windows: the caller's job
 object forbids breakaway), cannot contain the job's process tree, or does
 not take the job within 30 s exits 1 and records the job `failed` without

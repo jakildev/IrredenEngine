@@ -157,7 +157,11 @@ class MasterReadingCase(unittest.TestCase):
         def clock():
             return now[0]
 
-        def runner(args, cwd, deadline, _env, _clock):
+        def runner(args, cwd, deadline, env, _clock):
+            if "--tier" in args or "--only" in args:
+                self.assertEqual(env["IR_SUITE_SLOTS"], "0")
+            else:
+                self.assertEqual(env["IR_SUITE_SLOTS"], "1")
             deadlines.append(deadline)
             now[0] += 1
             if args[:2] == ["git", "clone"]:
@@ -184,7 +188,7 @@ class MasterReadingCase(unittest.TestCase):
             deadline_seconds=100,
             runner=runner,
             clock=clock,
-            env={},
+            env={"IR_SUITE_SLOTS": "1"},
         )
         self.assertEqual(result["verdict"], "red")
         self.assertGreaterEqual(len(deadlines), 7)

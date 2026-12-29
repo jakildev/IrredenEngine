@@ -9,7 +9,6 @@
 
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <span>
 #include <string>
 #include <vector>
@@ -22,7 +21,6 @@ struct SwitchableLight {
     const char *help_ = "";
     IREntity::EntityId entity_ = IREntity::kNullEntity;
     float intensity_ = 0.0f;
-    std::uint8_t radius_ = 0;
 };
 
 namespace detail {
@@ -50,21 +48,15 @@ static_assert(
 inline constexpr float kMinExposure = 0.1f;
 inline constexpr float kMaxExposure = 4.0f;
 
-// The light volume gives each cell to the light with the most reach left there,
-// whatever its intensity, so a dark light at full radius would black out the
-// lights beside it. A radius of 1 leaves it only its own cell; 0 means maximum.
-inline constexpr std::uint8_t kSwitchedOffRadius = 1;
-
 inline void registerLightSetting(const SwitchableLight &light) {
     IRPrefab::Settings::registerBool(
         light.rowName_,
         [entity = light.entity_] {
             return IREntity::getComponent<IRComponents::C_LightSource>(entity).intensity_ > 0.0f;
         },
-        [entity = light.entity_, intensity = light.intensity_, radius = light.radius_](bool on) {
+        [entity = light.entity_, intensity = light.intensity_](bool on) {
             auto &source = IREntity::getComponent<IRComponents::C_LightSource>(entity);
             source.intensity_ = on ? intensity : 0.0f;
-            source.radius_ = on ? radius : kSwitchedOffRadius;
         },
         light.help_
     );

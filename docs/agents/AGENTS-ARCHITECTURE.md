@@ -161,7 +161,7 @@ iso.y = -x - y + 2z
 ```
 
 `pos3DtoPos2DScreen` scales by `triangleStepSizeScreen` and applies the
-backend's X/Y sign (`IRPlatform::kGfx.screenYDirection_`). Never inline the
+backend's Y sign (`IRPlatform::kGfx.screenYDirection_`). Never inline the
 equations — call the helpers (`engine/math/CLAUDE.md` §"Isometric
 projection — the equations").
 

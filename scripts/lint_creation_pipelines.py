@@ -21,7 +21,11 @@ KINDS = ("suite_stages", "empty_ticks")
 SOURCE_SUFFIXES = (".cpp", ".hpp")
 STAGE_TABLE = re.compile(r"\bStageRow\s+k[A-Za-z0-9_]+\s*\[\s*\]\s*=\s*\{")
 STAGE_ROW = re.compile(r"\{\s*IRSystem::([A-Z][A-Z0-9_]*)\s*,")
-SUITE_CREATE = re.compile(r"\bcreateSystem\s*<\s*IRSystem::([A-Z][A-Z0-9_]*)\s*>\s*\(")
+SUITE_STAGE_ARGUMENT = r"\s*<\s*(?:IRSystem\s*::\s*)?([A-Z][A-Z0-9_]*)\s*>"
+SUITE_CREATE_PATTERNS = (
+    re.compile(rf"\bcreateSystem{SUITE_STAGE_ARGUMENT}\s*\("),
+    re.compile(rf"\bSystem{SUITE_STAGE_ARGUMENT}\s*::\s*create\s*\("),
+)
 CREATE_START = re.compile(r"\bcreateSystem\s*<")
 LAMBDA_START = re.compile(
     r"\[[^\]\n]*\]\s*(?:\([^)]*\))?\s*"
@@ -153,7 +157,10 @@ def count_text(source_text: str, suites: set[str]) -> dict[str, int]:
     masked = mask_comments_and_literals(source_text)
     return {
         "suite_stages": sum(
-            1 for match in SUITE_CREATE.finditer(masked) if match.group(1) in suites
+            1
+            for pattern in SUITE_CREATE_PATTERNS
+            for match in pattern.finditer(masked)
+            if match.group(1) in suites
         ),
         "empty_ticks": count_empty_ticks(source_text),
     }

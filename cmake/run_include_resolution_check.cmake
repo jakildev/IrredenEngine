@@ -6,9 +6,7 @@ endif()
 string(REPLACE "\"" "" PROJECT_ROOT "${PROJECT_ROOT}")
 get_filename_component(PROJECT_ROOT "${PROJECT_ROOT}" ABSOLUTE)
 
-if(NOT COMMAND _irreden_list_source_files)
-    include("${PROJECT_ROOT}/cmake/ir_quality_tools.cmake")
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/ir_quality_tools.cmake")
 
 set(scan_roots
     "${PROJECT_ROOT}/engine"
@@ -157,9 +155,5 @@ if(stale_entries)
 endif()
 
 if(UPDATE_RATCHET_BASELINES)
-    list(SORT unresolved_entries)
-    string(JOIN "\n" tightened_body ${unresolved_entries})
-    file(WRITE "${baseline_file}"
-        "# One <repo-relative file>:<irreden/include/path> per unresolved include.\n"
-        "${tightened_body}\n")
+    _irreden_write_ratchet_rows("${baseline_file}" ${unresolved_entries})
 endif()

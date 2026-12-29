@@ -1,7 +1,17 @@
 {
   "version": 1,
   "name": "GPU particles",
-  "description": "GPU particle pools rendered through the trixel pipeline.",
+  "description": "A field of colorful particles travels outward from a cube and renews in bursts. Open Settings to choose how long the next burst lasts and how many particles it spawns.",
+  "source": [
+    {
+      "path": "creations/demos/gpu_particles/main.cpp",
+      "note": "Seeding and the burst loop"
+    },
+    {
+      "path": "engine/prefabs/irreden/render/gpu_particles.hpp",
+      "note": "The two-function spawn API"
+    }
+  ],
   "group": "render/particles",
   "tags": [
     "render",
@@ -12,7 +22,6 @@
     {
       "name": "IRGpuParticles",
       "display": "GPU particles",
-      "description": "Displays GPU-simulated particles with the voxel render stack.",
       "presets": [
         {
           "name": "Interactive",

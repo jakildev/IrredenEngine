@@ -314,7 +314,7 @@ class WatchRun(unittest.TestCase):
             edits.append(args)
             return subprocess.CompletedProcess(args, int(len(edits) == 1), "", "interrupted")
         with patch.object(watch, "_body_file", return_value=body), \
-                patch.object(watch.fleet_github, "argv", lambda args, *a: ["stub", *args]), \
+                patch.object(watch.fleet_github, "argv", lambda args, *a, **k: ["stub", *args]), \
                 patch.object(subprocess, "run", run):
             with self.assertRaises(watch.WatchError):
                 watch.close_tracker(77, {"commit": COMMIT}, self.root)

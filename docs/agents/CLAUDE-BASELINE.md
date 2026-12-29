@@ -55,6 +55,7 @@ rule or protocol): [`INSTRUCTION-AUTHORING.md`](INSTRUCTION-AUTHORING.md#what-be
 | Naming · Style · Encode contracts in code · Deprecation markers (read before editing source) | `docs/agents/CODE-CONVENTIONS.md` |
 | What belongs in agent-facing docs (read before editing an instruction file) | `docs/agents/INSTRUCTION-AUTHORING.md` |
 | What proves a change (validators, harnesses, ratchets, CI) | `docs/agents/VALIDATION.md` |
+| Who may run timing captures and what counts as evidence | `docs/agents/VALIDATION-PERF.md` § "Timing captures" |
 | Build commands · presets · `fleet-build` · `fleet-run` | `docs/agents/BUILD.md` |
 | Fleet workflow · cursor cues · model split · cross-platform parity · stacking · fix-forward · resource coordination | `docs/agents/FLEET.md` |
 | Label semantics and the state machine | `docs/agents/fleet-labels-reference.md` · `docs/agents/fleet-state-machine.json` |
@@ -139,6 +140,8 @@ gates; each form below prompts or misbehaves under unattended operation.
 - **`fleet-scratch dir|rm|reap`**, not `rm -rf` / `kill`, for the pane's scratch dir,
   deleting its own scratch, build or ignored files, and stopping its own orphan pid.
 - **`--repo owner/name`** on any `gh` call against a repo other than cwd's.
+- **One name per `printenv` call.** On macOS `printenv A B` prints only `A`,
+  so a set `B` reads as unset.
 - **`--body-file` (never inline `--body "…"`) for any PR/issue text with
   backticks or `$`** — the shell executes the backticks. Write the body to a
   worktree-local path (`.review-body.md`, `.merger-body.md`) with the Write

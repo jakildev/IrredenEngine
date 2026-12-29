@@ -157,7 +157,6 @@
 # FLEET_CONCURRENCY_WORKER=4         # unified worker lane (any model class)
 # FLEET_CONCURRENCY_SONNET_REVIEWER=4
 # FLEET_CONCURRENCY_OPUS_REVIEWER=1
-# FLEET_CONCURRENCY_QUEUE_MANAGER=1
 # FLEET_CONCURRENCY_MERGER=1
 # FLEET_CONCURRENCY_SMOKE_WORKER=1   # concurrent cap for the smoke-only worker role
 # FLEET_CONCURRENCY_EPIC_STEWARD=1   # concurrent cap for the epic-steward role
@@ -391,7 +390,9 @@
 # The authoritative scout starts at most one full master sweep per interval;
 # fleet-render-watch owns ~/.fleet/render-watch/{worktree,build}, fills the
 # render control cache, and refreshes one fleet:needs-human tracker for red
-# rows. The lane is off unless FLEET_RENDER_WATCH=1.
+# rows. The lane is off unless FLEET_RENDER_WATCH=1. fleet-up hands these to
+# the scout as it launches it, so a change applies at the next fleet start.
+# `fleet-health` shows whether the lane is on and when it last ran.
 #
 # FLEET_RENDER_WATCH=1
 # FLEET_RENDER_WATCH_INTERVAL_SECS=21600
@@ -405,9 +406,11 @@
 # fleet agent forgets to pass --timeout for a GUI/demo executable and
 # leaves a stuck process behind after the iteration ends.
 #
-# Unset (or 0) preserves the historic exec-the-binary behavior.
-# Per-call override: pass `--timeout N` for any N, or `--timeout 0` to
-# opt out for a specific run (e.g. interactive demo session).
+# Unset or 0 leaves ordinary ir-run launches unbounded. With
+# FLEET_UNATTENDED=1, a launch with no effective auto-exit flag gets a
+# 60-second watchdog unless a positive budget applies.
+# Per-call override: pass `--timeout N`. Zero skips the configured default
+# and still allows the unattended fallback.
 #
 # Recommended for fleet hosts: 300 (5 min) — long enough for legit
 # screenshot harnesses + integration tests, short enough to prevent
@@ -609,10 +612,10 @@
 # input: the executor ignores its environment and takes no class flag, and a
 # malformed value enables nothing. Classes: `rebless` (reference re-blesses
 # and PR screenshots), `docs` (Markdown outside the instruction tiers),
-# `ratchet` (registered debt baselines only; also enables
-# fleet-ratchet-tighten), and `all` (every path except objective files, the
-# fleet's own tooling, CI and instructions included: the review verdict
-# becomes the merge decision). No class admits a PR that touches a file under
+# `ratchet` (registered debt baselines only), and `all` (every path except
+# objective files, the fleet's own tooling, CI and instructions included: the
+# review verdict becomes the merge decision). `ratchet` or `all` also enables
+# fleet-ratchet-tighten. No class admits a PR that touches a file under
 # docs/design/objectives/: the owner merges it, and fleet-decisions lists it.
 # Review the operator dry-run
 # (`fleet-automerge --dry-run`, or `fleet-merge-preview`) before the first
@@ -640,7 +643,9 @@
 # ~/.fleet/automerge.off on a host stop the lane regardless.
 # FLEET_AUTOMERGE_HOLD_SECS=0
 # `on` (default) runs the fast fleet tier on the exact head-on-master trial
-# tree before merging. `off` is the owner's fail-open switch for this gate.
+# tree before merging, once the PR's green suite run is known to have tested every
+# change master made to a file the PR changes too. `off` is the owner's fail-open
+# switch for both.
 # FLEET_AUTOMERGE_TRIAL="on"
 # `through` (default): while every open fleet:master-red incident is for the
 # suite workflow, a PR still merges when its trial fails no suite that master's

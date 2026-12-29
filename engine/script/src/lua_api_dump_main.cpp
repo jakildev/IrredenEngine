@@ -13,6 +13,9 @@
 #include <irreden/script/lua_widget_bindings.hpp>
 #include <irreden/script/lua_world_snapshot_bindings.hpp>
 #include <irreden/script/prefab_api.hpp>
+#include <irreden/utility/path_utils.hpp>
+
+#include <cstdio>
 
 #include <irreden/audio/components/component_midi_note_lua.hpp>
 #include <irreden/audio/components/component_midi_sequence_lua.hpp>
@@ -149,6 +152,10 @@ void registerEngineBindings(IRScript::LuaScript &script, IRScript::LuaCaptureSho
 } // namespace
 
 int main(int argc, char **argv) {
+    if (!IRUtility::envValue("IR_LUA_API_DUMP")) {
+        std::fputs("IRLuaApiDump: set IR_LUA_API_DUMP to the output file path.\n", stderr);
+        return 2;
+    }
     IRScript::LuaCaptureShots shots;
     IREngine::registerLuaBindings([&shots](IRScript::LuaScript &script) {
         registerEngineBindings(script, shots);

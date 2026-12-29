@@ -341,18 +341,22 @@ void initComponentsUi(EditorState &editor) {
         IRPrefab::Widget::makeButton(kComponentDetachPos, kComponentButtonSize, "DETACH");
     editor.componentStatusLabel_ =
         IRPrefab::Widget::makeLabel(kComponentStatusPos, "", {}, IRRender::TextSize::SMALL);
-    editor.helpEntries_.push_back(
-        {editor.componentsPanel_, "COMPONENTS: attach to the selected part, or the root with ROOT."}
+    IRPrefab::HoverHelp::set(
+        editor.componentsPanel_,
+        "COMPONENTS: attach to the selected part, or the root with ROOT."
     );
-    editor.helpEntries_.push_back(
-        {editor.componentList_, "COMPONENT: module components first, then C++ ones with a factory."}
+    IRPrefab::HoverHelp::set(
+        editor.componentList_,
+        "COMPONENT: module components first, then C++ ones with a factory."
     );
-    editor.helpEntries_.push_back(
-        {editor.componentAttachBtn_, "ATTACH: add the component; its fields appear below."}
+    IRPrefab::HoverHelp::set(
+        editor.componentAttachBtn_,
+        "ATTACH: add the component; its fields appear below."
     );
-    editor.helpEntries_.push_back({editor.componentDetachBtn_, "DETACH: remove the component."});
-    editor.helpEntries_.push_back(
-        {editor.componentRootToggle_, "ROOT: target the entity root instead of the selected part."}
+    IRPrefab::HoverHelp::set(editor.componentDetachBtn_, "DETACH: remove the component.");
+    IRPrefab::HoverHelp::set(
+        editor.componentRootToggle_,
+        "ROOT: target the entity root instead of the selected part."
     );
     editor.docks_.collect("components", editor.componentsPanel_, DockSide::RIGHT, dockBefore);
 }
@@ -395,14 +399,14 @@ bool initModuleUi(EditorState &editor) {
     editor.recipeApplyBtn_ =
         IRPrefab::Widget::makeButton(kRecipeApplyPos, kRecipeApplySize, "APPLY");
     configureRecipeSliders(editor, initialRecipe);
-    editor.helpEntries_.push_back(
-        {editor.recipesPanel_, "RECIPES: pick a module recipe, set its params, APPLY."}
+    IRPrefab::HoverHelp::set(
+        editor.recipesPanel_,
+        "RECIPES: pick a module recipe, set its params, APPLY."
     );
-    editor.helpEntries_.push_back(
-        {editor.recipeList_, "RECIPE: choose the module recipe to apply."}
-    );
-    editor.helpEntries_.push_back(
-        {editor.recipeApplyBtn_, "APPLY: write the recipe's cells into the set (Ctrl+Z undoes)."}
+    IRPrefab::HoverHelp::set(editor.recipeList_, "RECIPE: choose the module recipe to apply.");
+    IRPrefab::HoverHelp::set(
+        editor.recipeApplyBtn_,
+        "Write the recipe's cells into the set in one undoable edit."
     );
 
     editor.docks_.collect("recipes", editor.recipesPanel_, DockSide::LEFT, dockBefore);

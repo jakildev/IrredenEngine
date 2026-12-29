@@ -78,8 +78,9 @@ unbind editor.class_paint
 - A file whose header is not a keymap, or whose version is newer, is not applied
   and is never overwritten for the session. Unparseable statement lines are
   skipped and counted.
-- A scripted run (`--auto-screenshot`, a GUI test) touches the keymap only when
-  `IR_PREFS_DIR` is set, so a replay never reads or writes a person's bindings.
+- A scripted run (`--auto-screenshot`, `--help-probe`, `--auto-record`, a GUI
+  test) touches the keymap only when `IR_PREFS_DIR` is set, so a replay never
+  reads or writes a person's bindings.
 
 ## Widgets and the Actions window
 

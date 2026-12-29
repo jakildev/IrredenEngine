@@ -887,12 +887,8 @@ C_PeriodicIdle makeWaveIdle(int x, int y, int z) {
                                 ? g_state.settings_.waveAmplitude_ * 6.0f
                                 : g_state.settings_.waveAmplitude_;
 
-    // Rigid: whole block glides along the screen-right iso axis, every
-    // cell in phase. World (1,-1,0) -> iso.x=-2, iso.y=0 (screen-Y flat
-    // at cardinal yaw); pos3DtoPos2DScreen negates iso.x via its
-    // vec2(-1, screenY) factor, so iso.x=-2 lands at +screen-x -- right,
-    // not left. PerCell: the default; a per-cell phase gradient makes a
-    // z-axis wave travel through the volume.
+    // At zero yaw, world (1,-1,0) points left along a screen row.
+    // Rigid motion keeps every cell in phase along that axis.
     vec3 amplitudeVec;
     float phase = 0.0f;
     if (g_state.settings_.waveMode_ == WaveMode::Rigid) {
@@ -998,7 +994,7 @@ void createGalleryEntities() {
     };
 
     // Row A — isolated shapes at INTEGER world positions, spread along the
-    // screen-right iso axis (world (1,-1,0)).
+    // horizontal iso axis (world (1,-1,0)).
     // Row B — the same shapes at FRACTIONAL offsets (the mid-wave regime a
     // gliding entity passes through), isolated the same way.
     for (int i = 0; i < kShapeCount; ++i) {

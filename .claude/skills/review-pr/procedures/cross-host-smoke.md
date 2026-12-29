@@ -3,10 +3,12 @@
 Shared-flow step 5c. After the verdict label, `gh pr diff <N> --name-only`;
 the PR needs cross-host smoke if any path matches `engine/render/`,
 `engine/prefabs/irreden/render/`, `engine/render/src/shaders/`, any
-`*.glsl` / `*.metal`, `engine/system/**` (platform-conditional blocks), or
-any `CMakeLists.txt` / `CMakePresets.json`. Lua-binding headers,
-`engine/ecs/**`, and other "could theoretically break" categories are
-deliberately excluded. No match → step 6.
+`*.glsl` / `*.metal`, `engine/system/**` (platform-conditional blocks), any
+`CMakePresets.json`, or a `CMakeLists.txt` whose changed hunks can affect how
+a shipped target compiles, links or selects a platform (read `gh pr diff
+<N>`; hunks that only register tests or define test-only targets do not
+count). Lua-binding headers, `engine/ecs/**`, and other "could theoretically
+break" categories are deliberately excluded. No match → step 6.
 
 ## Tiers
 

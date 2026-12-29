@@ -11,7 +11,7 @@
     {
       "name": "IRAudioPlayback",
       "display": "Audio playback",
-      "description": "Exercises the Lua audio playback and mixing surface.",
+      "description": "A voxel cube over a looping track and a one-shot blip, played through the engine's audio buses from Lua. Play the blip, pause or fade the music, or open settings and move a volume level while the loop plays. With no audio device the window stays silent.",
       "presets": [
         {
           "name": "Interactive",
@@ -27,5 +27,15 @@
       ]
     }
   ],
-  "tier": "showcase"
+  "tier": "showcase",
+  "source": [
+    {
+      "path": "creations/demos/audio_playback/scripts/audio_demo.lua",
+      "note": "every IRAudio call, the actions and the panel"
+    },
+    {
+      "path": "engine/audio/include/irreden/ir_audio.hpp",
+      "note": "sounds, music, buses and fades"
+    }
+  ]
 }

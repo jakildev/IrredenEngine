@@ -44,10 +44,12 @@ import random
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import fleet_gh_fallback
+import fleet_label_guard
 
 ENV_ENABLED = "FLEET_GH_ACCOUNTING"
 ENV_REAL = "FLEET_GH_REAL"
@@ -347,9 +349,12 @@ def summarize(events):
 
 # --- Launch helpers -------------------------------------------------------------
 
-def argv(args, override_var=None, env=None):
-    """The full argv for `gh <args>`, counting the attempt when accounted."""
+def argv(args, override_var=None, env=None, *, stdin=None):
+    """The full argv for `gh <args>`, counting the attempt when accounted.
+    `stdin` is the payload the caller will feed the call, if any. Raises
+    LabelRefused, an OSError, for a call `fleet_label_guard` refuses."""
     args = list(args)
+    fleet_label_guard.require(args, stdin, env)
     res = resolve(override_var, env)
     if not res.accounted:
         return res.argv + args
@@ -366,11 +371,19 @@ def comment_args(kind, *args):
     return [kind, "comment", *args]
 
 
-def run(args, override_var=None, env=None, *, once=False, **kwargs):
-    """`subprocess.run` of `gh <args>` through the resolver."""
+def run(args, override_var=None, env=None, *, once=False, before_launch=None, **kwargs):
+    """`subprocess.run` of `gh <args>` through the resolver. `before_launch()`
+    is called with the command resolved and counted, so nothing but the launch
+    follows it; what it raises keeps the command from starting. A comment may
+    take several launches and accepts none."""
     if args[:2] in (["issue", "comment"], ["pr", "comment"]):
+        if before_launch is not None:
+            raise ValueError("before_launch: a comment is not one launch")
         return fleet_gh_fallback.post_comment(args, override_var, env, once=once, **kwargs)
-    return subprocess.run(argv(args, override_var, env), **kwargs)
+    command = argv(args, override_var, env, stdin=kwargs.get("input"))
+    if before_launch is not None:
+        before_launch()
+    return subprocess.run(command, **kwargs)
 
 
 def load_pages(text):
@@ -429,6 +442,17 @@ def launch(args, env=None):
               f"it delegates to ({env.get(ENV_REAL) or 'first on PATH'}) leads back to "
               "the launcher; refusing to loop", file=sys.stderr)
         return 126
+    stdin = None
+    if fleet_label_guard.dispatched(env) and fleet_label_guard.wants_stdin(args):
+        stdin = tempfile.TemporaryFile()
+        shutil.copyfileobj(sys.stdin.buffer, stdin)
+        stdin.seek(0)
+    refused = fleet_label_guard.refusal(args, stdin.read() if stdin else None, env)
+    if refused:
+        print(refused, file=sys.stderr)
+        return 1
+    if stdin:
+        stdin.seek(0)
     res = resolve(env=env, skip_launcher=True)
     if not res.found:
         print("gh: command not found", file=sys.stderr)
@@ -444,6 +468,8 @@ def launch(args, env=None):
         child_env.pop("GITHUB_TOKEN", None)
     if os.name != "nt":
         sys.stdout.flush()
+        if stdin:
+            os.dup2(stdin.fileno(), 0)
         try:
             os.execve(full[0], full, child_env)
         except OSError as exc:
@@ -453,7 +479,7 @@ def launch(args, env=None):
     # once, so the parent's status would stand in for the child's. Run the
     # child on the inherited handles and hand its exact status back.
     try:
-        return subprocess.run(full, env=child_env).returncode
+        return subprocess.run(full, env=child_env, stdin=stdin).returncode
     except OSError as exc:
         print(f"gh: {exc}", file=sys.stderr)
         return 126

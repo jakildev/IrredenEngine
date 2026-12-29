@@ -5,6 +5,7 @@
 #include <irreden/audio/audio_playback.hpp>
 #include <irreden/audio/sound_position_clock.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -29,6 +30,44 @@ namespace {
 
 using namespace IRAudio;
 
+TEST(AudioPlaybackDeadlineTest, HeldOpenLeavesEveryOperationSilent) {
+    using namespace std::chrono_literals;
+    auto held = std::make_shared<std::atomic<bool>>(true);
+    auto entered = std::make_shared<std::atomic<bool>>(false);
+    const auto start = std::chrono::steady_clock::now();
+    {
+        AudioPlayback player(PlaybackOutput::SILENT, {100ms, [held, entered] {
+                                                          *entered = true;
+                                                          held->wait(true);
+                                                      }});
+        EXPECT_TRUE(*entered);
+        EXPECT_FALSE(player.isInitialized());
+        EXPECT_EQ(player.playSound("", AudioBus::UI), kInvalidSoundHandle);
+        EXPECT_EQ(player.playMusic(""), kInvalidSoundHandle);
+        EXPECT_EQ(player.playSoundAt("", AudioBus::UI, {}), kInvalidSoundHandle);
+        EXPECT_EQ(player.prepareMusic(""), kInvalidSoundHandle);
+        player.start(1);
+        player.pause(1);
+        player.seek(1, 1.0);
+        player.setPlaybackRate(1, 2.0f);
+        EXPECT_FALSE(player.playbackRate(1));
+        EXPECT_FALSE(player.position(1));
+        EXPECT_FALSE(player.duration(1));
+        EXPECT_FALSE(player.isPlaying(1));
+        player.stop(1);
+        player.setSoundVolume(1, 0.5f);
+        player.fadeIn(1, 10);
+        player.fadeOut(1, 10);
+        player.setBusVolume(AudioBus::UI, 0.5f);
+        player.setMasterVolume(0.5f);
+        player.setListenerPosition({});
+        player.tickPlayback();
+    }
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 500ms);
+    *held = false;
+    held->notify_all();
+}
+
 class AudioPlaybackTest : public ::testing::Test {
   protected:
     AudioPlayback playback;
@@ -41,21 +80,21 @@ TEST_F(AudioPlaybackTest, IsInitializedDoesNotCrash) {
 TEST_F(AudioPlaybackTest, PlaySoundBadPathReturnsInvalidHandle) {
     // Whether the device is present or absent, a nonexistent path must
     // produce kInvalidSoundHandle, never UB or a crash.
-    const SoundHandle h =
-        playback.playSound("/irreden_test_audio_nonexistent.wav", AudioBus::UI);
+    const SoundHandle h = playback.playSound("/irreden_test_audio_nonexistent.wav", AudioBus::UI);
     EXPECT_EQ(h, kInvalidSoundHandle);
 }
 
 TEST_F(AudioPlaybackTest, PlayMusicBadPathReturnsInvalidHandle) {
-    const SoundHandle h =
-        playback.playMusic("/irreden_test_audio_nonexistent.ogg");
+    const SoundHandle h = playback.playMusic("/irreden_test_audio_nonexistent.ogg");
     EXPECT_EQ(h, kInvalidSoundHandle);
 }
 
 TEST_F(AudioPlaybackTest, PlaySoundAtBadPathReturnsInvalidHandle) {
     const SoundHandle h = playback.playSoundAt(
-        "/irreden_test_audio_nonexistent.wav", AudioBus::CREATURE,
-        IRMath::vec3{0.f, 0.f, 0.f});
+        "/irreden_test_audio_nonexistent.wav",
+        AudioBus::CREATURE,
+        IRMath::vec3{0.f, 0.f, 0.f}
+    );
     EXPECT_EQ(h, kInvalidSoundHandle);
 }
 
@@ -86,8 +125,7 @@ TEST_F(AudioPlaybackTest, GlobalSettersDoNotCrash) {
     EXPECT_NO_FATAL_FAILURE(playback.setBusVolume(AudioBus::MUSIC, 0.5f));
     EXPECT_NO_FATAL_FAILURE(playback.setBusVolume(AudioBus::UI, 0.0f));
     EXPECT_NO_FATAL_FAILURE(playback.setMasterVolume(0.75f));
-    EXPECT_NO_FATAL_FAILURE(
-        playback.setListenerPosition(IRMath::vec3{0.f, 0.f, 0.f}));
+    EXPECT_NO_FATAL_FAILURE(playback.setListenerPosition(IRMath::vec3{0.f, 0.f, 0.f}));
 }
 
 TEST_F(AudioPlaybackTest, TickPlaybackDoesNotCrash) {

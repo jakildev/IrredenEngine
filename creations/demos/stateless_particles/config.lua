@@ -1,4 +1,6 @@
 config = {
+    gui_font = "builtin",
+    gui_font_size = 12,
     init_window_width = 1280,
     init_window_height = 720,
     game_resolution_width = 1280,

@@ -123,12 +123,10 @@ struct FrameDataTrixelToFramebuffer {
     IRMath::vec2 canvasZoomLevel_;
     IRMath::vec2 cameraTrixelOffset_;
     IRMath::vec2 textureOffset_;
-    /// Raw canvas texel under the cursor (`IRRender::mouseCanvasTexelWorld()`)
-    /// in base (÷ effective subdivisions) units; the gather hover-gates on
-    /// `floor(displayOrigin) == floor(this × subdivisions + z1 + canvasOffset)`.
-    /// Far off-canvas (-1e6) disables hover for the draw.
+    /// Cursor pixel centre in fragment coordinates. A far off-screen
+    /// value (-1e6) disables hover for the draw.
     IRMath::vec2 mouseHoveredTriangleIndex_;
-    /// x = effective subdivisions for smooth-mode hover coord conversion.
+    /// x = effective subdivisions for scatter depth.
     /// y = depth rescale (effSub / canvas renderedSub) applied to rawDist in
     /// f_trixel_to_framebuffer before distanceOffset_ is added, so a world-placed
     /// DETACHED canvas rastered at a capped sub lands in the shared framebuffer

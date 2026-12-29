@@ -45,7 +45,7 @@ enum class PerfGridMode {
 //             without opening see-through slits. Larger amplitudes tear
 //             transient gaps open (a deliberate scatter stress, not a bug).
 //   Rigid   — every cell shares phase 0, so the grid glides as one block
-//             along the screen-right iso axis (world (1,-1,0)). The
+//             along the horizontal iso axis (world (1,-1,0)). The
 //             always-touching lattice is the solidity / occupancy-cull
 //             reference. Per-entity update cost matches PerCell exactly
 //             (each entity still ticks its own C_PeriodicIdle and

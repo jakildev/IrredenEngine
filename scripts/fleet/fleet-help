@@ -387,12 +387,21 @@ Parallel-agent fleet (tmux + Claude)
                                  each open fleet:master-red incident and
                                  proposes tested reverts of lane merges
   fleet-ratchet-tighten          daemon-only master ratchet pass; while the
-                                 ratchet class is enabled, runs every registered
-                                 check and opens one lowers-only baseline PR
+                                 ratchet or all class is enabled, runs every
+                                 registered check and opens one lowers-only
+                                 baseline PR
   fleet-merge-preview [--repo engine|game|owner/name]
                                  the same --dry-run partition, the one form
                                  of the lane a role may run; refuses every
                                  other argument
+  fleet-merge-hold set <PR> --reason <why> (--after-merge <PR> |
+        --after-close <issue> | --reading <what> | --owner-step <what>)
+                                 keep an approved PR from merging until one
+                                 named thing has happened; review and fixes go
+                                 on, and reconcile R17 lifts it. Also: reading
+                                 <PR> --evidence <comment> --head <sha>
+                                 [--hold <id>], release <PR> [--hold <id>],
+                                 show <PR>
   fleet-gate-status [--json]     show benchmark quiet window, usage gate
                                  (Anthropic + GitHub API pools), and cooldowns
   fleet-net-doctor [--kill-hung] TCP socket / ephemeral-port pressure report
@@ -465,7 +474,9 @@ Parallel-agent fleet (tmux + Claude)
   fleet-pr-clear-feedback-labels <N> [--repo …] [--labels …]
                                  idempotently strip feedback labels from a PR
                                  (skips absent labels; one --remove-label per
-                                 present label so partial failure can't strand)
+                                 present label so partial failure can't strand;
+                                 without --labels, a verdict tier that a live
+                                 amend claim has not answered stays on)
   fleet-pr-claim-feedback <N> <agent> [--repo <slug>]
                                  claim-first entry into feedback handling:
                                  atomic amending-claim then detached checkout,

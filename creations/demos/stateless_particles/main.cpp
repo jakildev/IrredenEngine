@@ -11,10 +11,14 @@
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_world_render.hpp>
+#include <irreden/render/presentation.hpp>
 #include <irreden/render/systems/system_render_stateless_particles_to_trixel.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
 #include <irreden/render/systems/system_shapes_to_trixel.hpp>
+#include <irreden/render/systems/system_text_to_trixel.hpp>
 
 #include <irreden/common/command_suite_capture.hpp>
+#include <irreden/common/settings_registry.hpp>
 
 #include <cstdint>
 #include <list>
@@ -47,14 +51,50 @@ constexpr float kPositionJitter = 2.0f;
 constexpr vec3 kFixtureParticlePosition = vec3(1.3f, -0.7f, 0.3f);
 constexpr Color kFixtureParticleColor = Color{255, 96, 32, 255};
 
+constexpr IRVideo::AutoScreenshotShot kDefaultView{1.0f, vec2(0, 0), 0.0f, "default_view"};
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "zoom1_origin"},
     {2.0f, vec2(0, 0), 0.0f, "zoom2_origin"},
     {4.0f, vec2(0, 0), 0.0f, "zoom4_origin"},
     {8.0f, vec2(0, 0), 0.0f, "zoom8_origin"},
+    kDefaultView,
 };
 
-int g_autoWarmupFrames = 0;
+C_StatelessParticleEmitters &canvasEmitters(IREntity::EntityId canvas) {
+    return IREntity::getComponent<C_StatelessParticleEmitters>(canvas);
+}
+
+void updateEmitters(IREntity::EntityId canvas, auto edit) {
+    auto &emitters = canvasEmitters(canvas);
+    for (std::uint32_t i = 0; i < emitters.emitterCount(); ++i) {
+        auto emitter = emitters.emitters_[i];
+        edit(emitter);
+        emitters.replaceEmitter(i, emitter);
+    }
+}
+
+void registerFountainSettings(IREntity::EntityId canvas) {
+    IRPrefab::Settings::registerFloat(
+        "Gravity",
+        0.0f,
+        12.0f,
+        [canvas] { return canvasEmitters(canvas).emitters_.front().gravity_.z; },
+        [canvas](float gravity) {
+            updateEmitters(canvas, [gravity](auto &emitter) { emitter.gravity_.z = gravity; });
+        },
+        "Downward pull on every particle, in voxels per second squared"
+    );
+    IRPrefab::Settings::registerFloat(
+        "Launch speed",
+        2.0f,
+        12.0f,
+        [canvas] { return -canvasEmitters(canvas).emitters_.front().baseVelocity_.z; },
+        [canvas](float speed) {
+            updateEmitters(canvas, [speed](auto &emitter) { emitter.baseVelocity_.z = -speed; });
+        },
+        "Upward speed of a new particle, in voxels per second"
+    );
+}
 
 void configureCanvas() {
     IREntity::setComponent(IRRender::getActiveCanvasEntity(), C_StatelessParticleEmitters{});
@@ -74,8 +114,7 @@ void configureLighting() {
 }
 
 void seedEmitters() {
-    const IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    auto &emitters = IREntity::getComponent<C_StatelessParticleEmitters>(mainCanvas);
+    auto &emitters = canvasEmitters(IRRender::getActiveCanvasEntity());
 
     for (std::uint32_t i = 0; i < kEmitterCount; ++i) {
         GpuParticleEmitter e{};
@@ -102,8 +141,7 @@ void seedEmitters() {
 }
 
 void seedReferenceFixtureEmitter() {
-    const IREntity::EntityId mainCanvas = IRRender::getActiveCanvasEntity();
-    auto &emitters = IREntity::getComponent<C_StatelessParticleEmitters>(mainCanvas);
+    auto &emitters = canvasEmitters(IRRender::getActiveCanvasEntity());
 
     GpuParticleEmitter e{};
     e.origin_ = kFixtureParticlePosition;
@@ -127,20 +165,20 @@ int main(int argc, char **argv) {
 
     IR_LOG_INFO("Starting creation: stateless_particles");
     IREngine::init(argc, argv);
-    g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
 
     initSystems();
     initCommands();
     initEntities();
 
-    IRRender::setCameraPosition2DIso(vec2(0.0f, 0.0f));
-    IRRender::setCameraZoom(1.0f);
+    IRPrefab::Presentation::applyDefaultView(kDefaultView);
 
     IREngine::gameLoop();
     return 0;
 }
 
 void initSystems() {
+    IRSystem::registerPipeline(IRTime::Events::INPUT, IRPrefab::Presentation::inputSystems());
+
     std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.splice(
         renderPipeline.end(),
@@ -149,16 +187,23 @@ void initSystems() {
             IRPrefab::Pipeline::stage<IRSystem::RENDER_STATELESS_PARTICLES_TO_TRIXEL>(),
         })
     );
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present({.with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()}})
+    );
 
-    IRVideo::appendAutoScreenshotIfRequested(renderPipeline, g_autoWarmupFrames, kShots);
+    IREngine::appendCaptureSystems(renderPipeline, kShots);
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
 
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
 }
 
 void initCommands() {
-    IRPrefab::Camera::registerStandardKeyboardCommands();
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
+    IRPrefab::Presentation::registerCommands();
 }
 
 void initEntities() {
@@ -169,4 +214,5 @@ void initEntities() {
         return;
     }
     seedEmitters();
+    registerFountainSettings(IRRender::getActiveCanvasEntity());
 }

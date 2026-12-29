@@ -784,14 +784,15 @@ class HistoricalSites(unittest.TestCase):
                         for f in _fleet_claim_findings(head + pre + anchor + post + tail)]
                 self.assertEqual(hits, [(function, True)])
 
-    def test_live_label_fetch_strip_is_load_bearing_for_both_callers(self):
+    def test_live_label_fetch_strip_is_load_bearing_for_every_caller(self):
         head, body, tail = self._split(self.text, "_fetch_live_labels")
         self.assertEqual(body.count(self.STRIP), 1)
         hits = _fleet_claim_findings(head + body.replace(self.STRIP, "", 1) + tail)
         self.assertEqual({hit.function for hit in hits},
-                         {"_sweep_stale_prefix_holders", "_read_claim_decision"})
+                         {"_sweep_stale_prefix_holders", "_read_claim_decision",
+                          "_own_steward_labels", "cmd_steward_claim"})
         for hit in hits:
-            self.assertIn("_fetch_live_labels", hit.command)
+            self.assertRegex(hit.command, "_fetch_live_labels|_own_steward_labels")
 
 
 class CommittedTree(unittest.TestCase):

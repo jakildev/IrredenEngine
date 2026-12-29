@@ -128,8 +128,10 @@ polled keys per creation, shrink-only.*
 what it does. Every kind of scene object the description mentions is
 pickable and names itself. The sentence appears in the help strip, one line
 at the bottom left. With nothing hovered the strip shows the title and the
-help key. *Check: the R10 probe hovers one widget or entity and reads the
-strip.*
+help key. A creation with nothing to point at, such as a particle demo,
+meets this with a described settings row of its own (R6). *Check: lint (a
+help call or a described settings row); the R10 probe hovers one widget,
+entity or settings row and reads the strip.*
 
 **R6. Tunables live in the settings menu.** A value the viewer is meant to
 change is a settings-registry row with a one-line description. Escape opens

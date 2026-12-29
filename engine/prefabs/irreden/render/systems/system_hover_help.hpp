@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace IRSystem {
 
@@ -52,13 +53,19 @@ template <> struct System<HOVER_HELP> {
                       : &IREntity::getComponent<IRComponents::C_TriangleCanvasTextures>(guiCanvas);
     }
 
+    // Whether the strip can read this widget once the pointer is over it.
+    static bool
+    readable(const IRComponents::C_HitBox2DGui &hitbox, const IRComponents::C_Widget &widget) {
+        return hitbox.enabled_ && widget.visible_ && !widget.disabled_;
+    }
+
     void tick(
         IREntity::EntityId entity,
         const IRComponents::C_HoverHelp &,
         const IRComponents::C_HitBox2DGui &hitbox,
         const IRComponents::C_Widget &widget
     ) {
-        if (!hitbox.enabled_ || !hitbox.hovered_ || !widget.visible_ || widget.disabled_) {
+        if (!hitbox.hovered_ || !readable(hitbox, widget)) {
             return;
         }
         const auto area =
@@ -71,7 +78,9 @@ template <> struct System<HOVER_HELP> {
 
     void endTick() {
         auto &help = *help_;
-        help.currentText_ = resolveText();
+        ResolvedHelp resolved = resolve();
+        help.currentText_ = std::move(resolved.text_);
+        help.currentSource_ = resolved.source_;
         help.stripRect_ = IRMath::ivec4(0);
         if (!stripVisible(help) || help.currentText_.empty() || canvas_ == nullptr) {
             return;
@@ -112,44 +121,11 @@ template <> struct System<HOVER_HELP> {
     }
 
     std::string resolveText() const {
-        if (smallestWidget_ != IREntity::kNullEntity) {
-            return std::string{entityText(smallestWidget_)};
-        }
-
-        const IREntity::EntityId topWidget = IRPrefab::Widget::topmostHoveredWidget();
-        if (topWidget != IREntity::kNullEntity) {
-            const auto action =
-                IREntity::getComponentOptional<IRComponents::C_WidgetAction>(topWidget);
-            if (action) {
-                const auto info = IRCommand::actions().findAction((*action)->actionId_);
-                if (info && !info->description_.empty()) {
-                    return info->description_;
-                }
-            }
-            return idleText();
-        }
-
-        const IREntity::EntityId scene = hoveredSceneEntity();
-        if (scene != IREntity::kNullEntity) {
-            const std::string_view text = sceneText(scene);
-            if (!text.empty()) {
-                return std::string{text};
-            }
-        }
-        return idleText();
+        return resolve().text_;
     }
 
     std::string_view sceneText(IREntity::EntityId scene) const {
-        for (int depth = 0; depth <= 8 && scene != IREntity::kNullEntity; ++depth) {
-            const std::string_view value = entityText(scene);
-            if (!value.empty()) {
-                return value;
-            }
-            scene = IREntity::getParentEntityFromArchetype(
-                IREntity::getEntityManager().getEntityArchetype(scene)
-            );
-        }
-        return help_->sceneDefault_;
+        return sceneSourceText(sceneSource(scene));
     }
 
     std::string idleLine() const {
@@ -176,6 +152,59 @@ template <> struct System<HOVER_HELP> {
     }
 
   private:
+    // A strip sentence and the entity it belongs to, if any.
+    struct ResolvedHelp {
+        std::string text_;
+        IREntity::EntityId source_ = IREntity::kNullEntity;
+    };
+
+    ResolvedHelp resolve() const {
+        if (smallestWidget_ != IREntity::kNullEntity) {
+            return {std::string{entityText(smallestWidget_)}, smallestWidget_};
+        }
+
+        const IREntity::EntityId topWidget = IRPrefab::Widget::topmostHoveredWidget();
+        if (topWidget != IREntity::kNullEntity) {
+            const auto action =
+                IREntity::getComponentOptional<IRComponents::C_WidgetAction>(topWidget);
+            if (action) {
+                const auto info = IRCommand::actions().findAction((*action)->actionId_);
+                if (info && !info->description_.empty()) {
+                    return {info->description_, topWidget};
+                }
+            }
+            return {idleText()};
+        }
+
+        const IREntity::EntityId scene = hoveredSceneEntity();
+        if (scene != IREntity::kNullEntity) {
+            const IREntity::EntityId source = sceneSource(scene);
+            const std::string_view text = sceneSourceText(source);
+            if (!text.empty()) {
+                return {std::string{text}, source};
+            }
+        }
+        return {idleText()};
+    }
+
+    // The nearest entity with help, from `scene` up its parents, else null.
+    IREntity::EntityId sceneSource(IREntity::EntityId scene) const {
+        for (int depth = 0; depth <= 8 && scene != IREntity::kNullEntity; ++depth) {
+            if (!entityText(scene).empty()) {
+                return scene;
+            }
+            scene = IREntity::getParentEntityFromArchetype(
+                IREntity::getEntityManager().getEntityArchetype(scene)
+            );
+        }
+        return IREntity::kNullEntity;
+    }
+
+    std::string_view sceneSourceText(IREntity::EntityId source) const {
+        return source == IREntity::kNullEntity ? std::string_view{help_->sceneDefault_}
+                                               : entityText(source);
+    }
+
     static bool stripVisible(const IRComponents::C_HoverHelpState &help) {
         const bool visible = help.stripOverride_.value_or(!IREngine::args().isScriptedRun());
         return visible && !IRPrefab::HelpOverlay::isVisible();
@@ -211,7 +240,7 @@ template <> struct System<HOVER_HELP> {
              IRCommand::getCommandManager().getCommandRegistrations()) {
             if (registration.name == helpName) {
                 if (!value.empty()) {
-                    value += " · ";
+                    value += IRPrefab::HoverHelp::kIdleSeparator;
                 }
                 value += IRCommand::keyButtonToString(registration.button) + " help";
                 break;
@@ -220,7 +249,7 @@ template <> struct System<HOVER_HELP> {
         const std::string &hint = help_->idleHint_;
         if (!hint.empty()) {
             if (!value.empty()) {
-                value += " · ";
+                value += IRPrefab::HoverHelp::kIdleSeparator;
             }
             value += hint;
         }

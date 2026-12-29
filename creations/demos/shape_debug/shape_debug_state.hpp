@@ -239,6 +239,9 @@ struct HoverParityFixture {
         {kHoverParityStackedVoxelWorld, kHoverParityAboveDiagonalZ},
     };
     IRRender::SubdivisionMode restoreSubdivisionMode_ = IRRender::SubdivisionMode::FULL;
+    HoverParityShot subdivided_{kHoverParityVoxelWorld, -0.5f};
+    int restoreBase_ = 1;
+    bool restoreHighlight_ = false;
     int lastShot_ = -1;
 };
 

@@ -261,11 +261,9 @@ vec2 mousePosition2DIsoWorldRender();
 ivec2 mouseTrixelPositionWorld();
 /// Raw canvas texel under the mouse, in the same frame and (effective-
 /// subdivision-scaled) units as @ref mouseTrixelPositionWorld but with no
-/// triangle-lattice shift: `floor` of the raw canvas coordinate. This is
-/// what the trixel→framebuffer gather compares `floor(displayOrigin)`
-/// against, so the hovered fragment set is exactly the fragments that
-/// display this texel and the id they report is its id (hover identity
-/// follows display identity — `docs/design/trixel-parity-shift-442-investigation.md`).
+/// triangle-lattice shift. The CPU maps the cursor pixel centre. The GPU
+/// evaluates the same map independently for hover because rounding at a
+/// texel boundary can differ between processors.
 ivec2 mouseCanvasTexelWorld();
 /// Canvas-frame iso depth of a world-frame reference point. The world point
 /// is rotated by the raster cardinal yaw before returning its exact floating-

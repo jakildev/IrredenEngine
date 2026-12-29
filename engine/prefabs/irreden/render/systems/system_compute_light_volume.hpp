@@ -251,7 +251,7 @@ inline bool relocateOccludedBoundarySeed(
 // vs the return count surfaces the drop rate on the perf HUD.
 //
 // `outMaxRadius` receives the largest radius class across ALL
-// eligible (non-DIRECTIONAL, canvas-scoped) lights — deliberately NOT just
+// eligible (active local, canvas-scoped) lights — deliberately NOT just
 // the seeded subset: the iteration superset must be camera-independent (a light
 // crossing the window boundary must not truncate another light). Capped at
 // `kLightVolumePropagateIterations`; zero when no eligible lights exist.
@@ -297,7 +297,7 @@ inline std::uint32_t gatherLightSources(
         auto &lights = IREntity::getComponentData<C_LightSource>(node);
         auto &transforms = IREntity::getComponentData<C_WorldTransform>(node);
         for (int i = 0; i < node->length_; ++i) {
-            if (lights[i].type_ == LightType::DIRECTIONAL) {
+            if (!isActiveLocalLight(lights[i])) {
                 continue;
             }
             const int effectiveRadius = effectiveLightRadius(lights[i]);

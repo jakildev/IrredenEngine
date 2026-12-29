@@ -17,6 +17,9 @@ enum class WorkspaceCheck {
     HINTS,
     ORBIT,
     RELEASE,
+    GRID_MINUS,
+    GRID_FIELD,
+    GRID_PLUS,
     MOVE_DOCK,
     MOVED_SWATCH,
     UI_ORBIT,
@@ -32,16 +35,29 @@ enum class WorkspaceCheck {
     RESTORED_SWATCH
 };
 constexpr std::array kWorkspaceChecks{
-    WorkspaceCheck::HELP,           WorkspaceCheck::HELP_BLOCKS,
-    WorkspaceCheck::CLOSE_HELP,     WorkspaceCheck::CAPTURE_TEXT,
-    WorkspaceCheck::PICKER_KEY,     WorkspaceCheck::HINTS,
-    WorkspaceCheck::ORBIT,          WorkspaceCheck::RELEASE,
-    WorkspaceCheck::MOVE_DOCK,      WorkspaceCheck::MOVED_SWATCH,
-    WorkspaceCheck::UI_ORBIT,       WorkspaceCheck::UI_PAN,
-    WorkspaceCheck::UI_MIDDLE,      WorkspaceCheck::SCROLL_OVER_DOCK,
-    WorkspaceCheck::RESTORE,        WorkspaceCheck::SNAP,
-    WorkspaceCheck::RESET,          WorkspaceCheck::EXPOSED_FLOOR,
-    WorkspaceCheck::SAVE_LAYOUT,    WorkspaceCheck::RESTORED,
+    WorkspaceCheck::HELP,
+    WorkspaceCheck::HELP_BLOCKS,
+    WorkspaceCheck::CLOSE_HELP,
+    WorkspaceCheck::CAPTURE_TEXT,
+    WorkspaceCheck::PICKER_KEY,
+    WorkspaceCheck::HINTS,
+    WorkspaceCheck::ORBIT,
+    WorkspaceCheck::RELEASE,
+    WorkspaceCheck::GRID_MINUS,
+    WorkspaceCheck::GRID_FIELD,
+    WorkspaceCheck::GRID_PLUS,
+    WorkspaceCheck::MOVE_DOCK,
+    WorkspaceCheck::MOVED_SWATCH,
+    WorkspaceCheck::UI_ORBIT,
+    WorkspaceCheck::UI_PAN,
+    WorkspaceCheck::UI_MIDDLE,
+    WorkspaceCheck::SCROLL_OVER_DOCK,
+    WorkspaceCheck::RESTORE,
+    WorkspaceCheck::SNAP,
+    WorkspaceCheck::RESET,
+    WorkspaceCheck::EXPOSED_FLOOR,
+    WorkspaceCheck::SAVE_LAYOUT,
+    WorkspaceCheck::RESTORED,
     WorkspaceCheck::RESTORED_SWATCH
 };
 constexpr IRMath::ivec2 kMovedPalette{700, 320};
@@ -53,7 +69,15 @@ constexpr float workspaceControlsYaw(int shot) {
 }
 // A GUI aim resolved against live widget geometry when the segment is armed.
 // WORKSPACE_TAB is the first of the workspace tabs; `workspaceTabAim` names one.
-enum class WorkspaceAim { GRID_FIELD, PALETTE_TITLE, PALETTE_SWATCH, RESET, WORKSPACE_TAB };
+enum class WorkspaceAim {
+    GRID_MINUS,
+    GRID_FIELD,
+    GRID_PLUS,
+    PALETTE_TITLE,
+    PALETTE_SWATCH,
+    RESET,
+    WORKSPACE_TAB
+};
 constexpr IRMath::vec2 workspaceAim(WorkspaceAim aim) {
     return {-1.0f, static_cast<float>(aim)};
 }
@@ -75,6 +99,9 @@ inline Recipe buildWorkspaceControls(bool restore = false) {
         "alt_tool_hints",
         "alt_orbit",
         "alt_released",
+        "grid_minus_help",
+        "grid_field_help",
+        "grid_plus_help",
         "move_palette",
         "moved_palette_swatch",
         "moved_palette_blocks_orbit",
@@ -162,6 +189,15 @@ inline Recipe buildWorkspaceControls(bool restore = false) {
         case Check::RELEASE:
             event(Type::RELEASE, IRInput::kMouseButtonLeft);
             event(Type::RELEASE, IRInput::kKeyButtonLeftAlt);
+            break;
+        case Check::GRID_MINUS:
+            move(workspaceAim(WorkspaceAim::GRID_MINUS));
+            break;
+        case Check::GRID_FIELD:
+            move(workspaceAim(WorkspaceAim::GRID_FIELD));
+            break;
+        case Check::GRID_PLUS:
+            move(workspaceAim(WorkspaceAim::GRID_PLUS));
             break;
         case Check::SAVE_LAYOUT:
         case Check::MOVE_DOCK:

@@ -10,6 +10,8 @@ budget = "auto"
 
 # Per ir-build invocation cap. Auto = budget / max(workers, 1) so N parallel
 # fleet workers each get budget/N cores without manual math.
+# A build that names no -j and finds fewer slots free takes the free count,
+# never under 2 (ir_fit_build_jobs).
 per_build_max = "auto"
 
 [gpu]
@@ -64,3 +66,13 @@ settle_sample_seconds = 2
 # How long a leased session with no held call must have stayed below settle_cpu
 # before the barrier counts it as waiting.
 settle_quiet_seconds = 120
+# Whether a hold stops the runtime process each lease registered, and continues
+# it at release: on | off. A model runtime works whenever a call it waits on
+# returns, and no hook gates that. Off, such a runtime is only sampled, so its
+# turn inside a hold ends the hold exit 76. Native Windows never stops one.
+hold_runtimes = "on"
+
+[suites]
+# Half the online cores, at least one. Zero disables the pool.
+slots = "auto"
+wait_seconds = 240

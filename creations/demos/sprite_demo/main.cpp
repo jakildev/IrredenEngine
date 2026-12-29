@@ -36,6 +36,8 @@ constexpr IRVideo::AutoScreenshotShot kDefaultView{2.0f, vec2(0.0f, 0.0f), 0.0f,
 constexpr IRVideo::AutoScreenshotShot kShots[] = {
     {1.0f, vec2(0.0f, 0.0f), 0.0f, "layout_zoom1"},
     {2.0f, vec2(0.0f, 0.0f), 0.0f, "layout_zoom2"},
+    {2.0f, vec2(20.0f, 30.0f), 0.0f, "panned"},
+    {2.0f, vec2(0.0f), kHalfPi, "quarter_turn"},
     kDefaultView,
 };
 
@@ -116,7 +118,7 @@ void initCommands() {
 
 void initEntities() {
     const IREntity::EntityId marker = IREntity::createEntity(
-        C_LocalTransform{vec3{0.0f, 0.0f, 2.0f}},
+        C_LocalTransform{vec3{-4.0f, 0.0f, 2.0f}},
         C_VoxelSetNew{ivec3{1, 1, 1}, Color{255, 0, 255, 255}, false}
     );
     IRPrefab::HoverHelp::set(marker, "Marker voxel: it shares the anchor sprite's world position.");
