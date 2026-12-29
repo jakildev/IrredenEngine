@@ -14,6 +14,8 @@
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 
+#include <vector>
+
 namespace IRSystem {
 
 // The z-order bias below is `IRComponents::kWidgetDropdownOpenZBias`, declared
@@ -65,6 +67,10 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
     bool keyboardOwnsHighlight_ = false;
     IRMath::vec2 keyboardMousePosition_ = IRMath::vec2(0.0f);
     IRPrefab::Text::TextSpec themeText_;
+    bool mouseLeftPressed_ = false;
+    // The dropdowns left open by this pass, and the one it opened.
+    std::vector<IREntity::EntityId> openDropdowns_;
+    IREntity::EntityId openedDropdown_ = IREntity::kNullEntity;
 
     static int keyboardStartRow(const IRComponents::C_WidgetDropdown &dropdown) {
         if (dropdown.shownItemCount() == 0) {
@@ -106,6 +112,9 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         focusedWidget_ = frame.focusedWidget_;
         typedText_ = frame.typedText_;
         wheelRows_ = -frame.wheelNotches_;
+        mouseLeftPressed_ = frame.mouseLeftPressed_;
+        openDropdowns_.clear();
+        openedDropdown_ = IREntity::kNullEntity;
     }
 
     static void closeDropdown(
@@ -167,12 +176,60 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         IRComponents::C_HitBox2DGui &hitbox,
         const IRComponents::C_GuiPosition &guiPos
     ) {
+        const bool wasOpen = dd.isOpen_;
+        apply(entityId, widget, state, dd, hitbox, guiPos);
+        if (!dd.isOpen_) {
+            return;
+        }
+        openDropdowns_.push_back(entityId);
+        if (!wasOpen) {
+            openedDropdown_ = entityId;
+        }
+    }
+
+    // One strip is open at a time: the dropdown this pass opened closes every
+    // other, whichever of them the pass visited first. A dropdown a caller
+    // opened directly is not one this pass opened, and closes nothing.
+    void endTick() {
+        if (openedDropdown_ == IREntity::kNullEntity) {
+            return;
+        }
+        for (const IREntity::EntityId entityId : openDropdowns_) {
+            if (entityId == openedDropdown_) {
+                continue;
+            }
+            auto &widget = IREntity::getComponent<IRComponents::C_Widget>(entityId);
+            closeDropdown(
+                entityId,
+                IREntity::getComponent<IRComponents::C_WidgetDropdown>(entityId),
+                *this
+            );
+            collapseHitbox(IREntity::getComponent<IRComponents::C_HitBox2DGui>(entityId), widget);
+            syncFloatingZOrder(widget, false);
+            IREntity::getComponent<IRComponents::C_WidgetState>(entityId).dragValue_ = -1.0f;
+        }
+    }
+
+    void apply(
+        IREntity::EntityId entityId,
+        IRComponents::C_Widget &widget,
+        IRComponents::C_WidgetState &state,
+        IRComponents::C_WidgetDropdown &dd,
+        IRComponents::C_HitBox2DGui &hitbox,
+        const IRComponents::C_GuiPosition &guiPos
+    ) {
         if (!widget.visible_ || widget.disabled_) {
             closeDropdown(entityId, dd, *this);
             collapseHitbox(hitbox, widget);
             syncFloatingZOrder(widget, false);
             state.dragValue_ = -1.0f;
             return;
+        }
+
+        // The expanded hitbox makes the strip part of the dropdown, so a press
+        // that leaves it unhovered landed on another widget or on none.
+        if (dd.isOpen_ && mouseLeftPressed_ && !state.hovered_) {
+            closeDropdown(entityId, dd, *this);
         }
 
         if (focusedWidget_ != entityId) {
@@ -326,9 +383,6 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         closeDropdown(entityId, dd, *this);
         collapseHitbox(hitbox, widget);
         syncFloatingZOrder(widget, false);
-        // TODO: outside-click-to-close — close if mouse released outside the
-        // expanded hitbox; needs a direct mouse-released check rather than
-        // state.fireAction_ (which requires the click to land inside the widget).
     }
 
     static SystemId create() {

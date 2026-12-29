@@ -38,6 +38,7 @@ template <> struct System<HOVER_HELP> {
     IRPrefab::Widget::WidgetTheme theme_;
     IRPrefab::Text::TextSpec textSpec_;
     IRComponents::C_TriangleCanvasTextures *canvas_ = nullptr;
+    IRComponents::C_ScreenTextQueue *screenQueue_ = nullptr;
     IRComponents::C_HoverHelpState *help_ = nullptr;
     IRRender::RectFillScratch scratch_;
 
@@ -47,6 +48,7 @@ template <> struct System<HOVER_HELP> {
         theme_ = IRPrefab::Widget::defaultTheme();
         textSpec_ = IRPrefab::Widget::detail::resolveThemeText(theme_);
         help_ = &IRPrefab::HoverHelp::state();
+        screenQueue_ = &IRPrefab::Text::screenQueue();
         const IREntity::EntityId guiCanvas = IRRender::getCanvas("gui");
         canvas_ = guiCanvas == IREntity::kNullEntity
                       ? nullptr
@@ -98,6 +100,7 @@ template <> struct System<HOVER_HELP> {
             IRRender::kWidgetBackgroundDistance,
             scratch_
         );
+        IRPrefab::Text::hideUnder(*screenQueue_, {pos, size}, theme_.panelBackground_.alpha_);
         IRPrefab::Text::queue(
             fittedText(help.currentText_, IRMath::max(0, width - 2 * kHoverHelpTextInsetPx)),
             pos + IRMath::ivec2(kHoverHelpTextInsetPx, kHoverHelpTextInsetPx),

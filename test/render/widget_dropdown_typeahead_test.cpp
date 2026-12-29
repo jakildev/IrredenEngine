@@ -492,4 +492,80 @@ TEST_F(WidgetDropdownTypeahead, LuaCloseClearsBeforeImmediateReopen) {
     EXPECT_TRUE(dropdown.typeahead_.empty());
 }
 
+TEST_F(WidgetDropdownTypeahead, PressOffAnOpenDropdownClosesItAtThePress) {
+    auto &dropdown = IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_);
+    auto &widget = IREntity::getComponent<IRComponents::C_Widget>(dropdownId_);
+    auto &hitbox = IREntity::getComponent<IRComponents::C_HitBox2DGui>(dropdownId_);
+    const int authoredZ = widget.zOrder_;
+    g_typeaheadMousePosition = IRMath::vec2(21.0f, 695.0f);
+    hitbox.hovered_ = true;
+    tap(IRInput::kMouseButtonLeft);
+    ASSERT_TRUE(dropdown.isOpen_);
+    // The pass after the opening one grows the hitbox over the strip.
+    frame();
+    ASSERT_GT(hitbox.size_.y, widget.size_.y);
+
+    // A press on the strip belongs to the dropdown and leaves it open.
+    press(IRInput::kMouseButtonLeft);
+    EXPECT_TRUE(dropdown.isOpen_);
+    g_typeaheadMousePosition = IRMath::vec2(-1000.0f);
+    hitbox.hovered_ = false;
+    release(IRInput::kMouseButtonLeft);
+    ASSERT_TRUE(dropdown.isOpen_);
+
+    // The pointer moving away is not a press.
+    frame();
+    ASSERT_TRUE(dropdown.isOpen_);
+
+    press(IRInput::kMouseButtonLeft);
+    EXPECT_FALSE(dropdown.isOpen_);
+    EXPECT_EQ(hitbox.size_, widget.size_);
+    EXPECT_EQ(widget.zOrder_, authoredZ);
+    release(IRInput::kMouseButtonLeft);
+    EXPECT_FALSE(dropdown.isOpen_);
+}
+
+TEST_F(WidgetDropdownTypeahead, OpeningOneDropdownClosesTheOther) {
+    auto result = lua_.lua().safe_script(
+        "other = IRGui.makeDropdown(300, 100, 180, 20, { 'ALPHA', 'BETA', 'GAMMA' }, 1)",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
+    const auto otherId = lua_.lua()["other"].get<IREntity::EntityId>();
+    auto &first = IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_);
+    auto &other = IREntity::getComponent<IRComponents::C_WidgetDropdown>(otherId);
+    const auto expectClosed = [](IREntity::EntityId id) {
+        const auto &widget = IREntity::getComponent<IRComponents::C_Widget>(id);
+        EXPECT_FALSE(IREntity::getComponent<IRComponents::C_WidgetDropdown>(id).isOpen_);
+        EXPECT_EQ(IREntity::getComponent<IRComponents::C_HitBox2DGui>(id).size_, widget.size_);
+        EXPECT_LT(widget.zOrder_, IRComponents::kWidgetDropdownOpenZBias);
+    };
+
+    // Two strips a caller opened directly both stay: the pass opened neither.
+    ASSERT_TRUE(
+        lua_.lua()
+            .safe_script("IRGui.setDropdownOpen(dd, true); IRGui.setDropdownOpen(other, true)")
+            .valid()
+    );
+    frame();
+    frame();
+    ASSERT_TRUE(first.isOpen_);
+    ASSERT_TRUE(other.isOpen_);
+    ASSERT_TRUE(lua_.lua().safe_script("IRGui.setDropdownOpen(other, false)").valid());
+    frame();
+
+    // The pass visits the two in one order; each direction is one of its cases.
+    IRPrefab::Widget::focus(otherId);
+    frame();
+    tap(IRInput::kKeyButtonB);
+    ASSERT_TRUE(other.isOpen_);
+    expectClosed(dropdownId_);
+
+    IRPrefab::Widget::focus(dropdownId_);
+    frame();
+    tap(IRInput::kKeyButtonL);
+    ASSERT_TRUE(first.isOpen_);
+    expectClosed(otherId);
+}
+
 } // namespace

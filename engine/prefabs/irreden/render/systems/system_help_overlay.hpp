@@ -441,13 +441,14 @@ template <> struct System<HELP_OVERLAY> {
         panelSize_ =
             IRMath::ivec2{textW + 2 * kHelpOverlayBgPadding.x, textH + 2 * kHelpOverlayBgPadding.y};
 
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             panelPos_,
             panelSize_,
             theme_.panelBackground_,
             IRRender::kWidgetBackgroundDistance,
-            bgScratch_
+            bgScratch_,
+            screenQueue_
         );
         IRRender::drawBorder(
             *canvas_,
