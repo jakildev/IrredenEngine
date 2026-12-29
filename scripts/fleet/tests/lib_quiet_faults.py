@@ -2,6 +2,7 @@
 
 The parker loop, the sampler, the barrier and the finish are the real ones.
 Faults are raised at the file calls, so a case holds for any way the helper reads.
+A process is read as on Linux, from a simulated /proc/<pid>/stat, on every host.
 """
 
 import contextlib
@@ -24,6 +25,7 @@ if not HELPER.exists():
     sys.exit(3)
 
 LEASE, LISTING, RECORD = "lease.json", "records", "record.json"
+STAT = "stat"
 MISSING = "(missing)"
 START, BARRIER, FAULT, RELEASE = 1000.0, 1010.0, 1015.0, 1030.0
 
@@ -60,6 +62,11 @@ class QuietFaults(unittest.TestCase):
         self.actions = []
         self.work = []
         self.dead = set()
+        # A process' start stamp and state where they are not 1 and "S".
+        self.stamps, self.states = {}, {}
+        # (pid, until): that process' stat cannot be read before then. `unread` has the
+        # number of rows written before each read that failed for it.
+        self.unreadable, self.unread = (0, 0.0), []
         self.armed = {}
         self.damaged = []
         self.fired = []
@@ -74,18 +81,23 @@ class QuietFaults(unittest.TestCase):
         self.enterContext(patch.object(q.time, "time", lambda: self.clock))
         self.enterContext(patch.object(q.time, "sleep", self.advance))
         self.enterContext(patch.object(q, "pid_alive", lambda pid, _="": pid not in self.dead))
-        self.enterContext(patch.object(q, "process_start", return_value=1))
-        self.enterContext(patch.object(q, "windows_native_pid", return_value=42))
+        self.enterContext(patch.object(q.platform, "system", return_value="Linux"))
+        self.enterContext(patch.object(q, "windows_process_start", self.windows_start))
+        self.enterContext(patch.object(
+            q, "windows_native_alive", lambda pid, strict=False: pid not in self.dead))
+        self.enterContext(patch.object(q, "windows_native_pid", lambda pid, _="": pid))
         self.enterContext(patch.object(q, "tree_snapshot", self.snapshot))
         self.enterContext(patch.object(q, "cpu_times", lambda pids: {
             pid: total for pid, total in self.children.items() if pid in pids}))
         self.enterContext(patch.object(q, "write_parker", self.publish))
         self.real_open, self.real_iterdir = Path.open, Path.iterdir
-        self.real_glob = Path.glob
+        self.real_glob, self.real_text = Path.glob, Path.read_text
         case = self
         self.enterContext(patch.object(
             Path, "open", lambda path, *args, **kwargs: case.opened(path, *args, **kwargs)))
         self.enterContext(patch.object(Path, "iterdir", lambda path: case.entries(path)))
+        self.enterContext(patch.object(
+            Path, "read_text", lambda path, *args, **kwargs: case.text(path, *args, **kwargs)))
         self.enterContext(patch.object(
             Path, "glob", lambda path, pattern: case.matches(path, pattern)))
         q.LEASES.mkdir(parents=True)
@@ -176,6 +188,28 @@ class QuietFaults(unittest.TestCase):
 
     def matches(self, path, pattern):
         return self.read(path, lambda: self.real_glob(path, pattern))
+
+    def text(self, path, *args, **kwargs):
+        if path.name != STAT:
+            return self.real_text(path, *args, **kwargs)
+        return self.read(path, lambda: self.stat(int(path.parent.name)))
+
+    def stat(self, pid):
+        """The line Linux gives for `pid`, up to its start stamp."""
+        if pid in self.dead:
+            raise FileNotFoundError(errno.ENOENT, "no such process")
+        if pid == self.unreadable[0] and self.clock < self.unreadable[1]:
+            self.unread.append(len(self.rows))
+            raise OSError(errno.EIO, "injected")
+        state, stamp = self.states.get(pid, "S"), self.stamps.get(pid, 1)
+        return f"{pid} (a (process)) {state} " + "0 " * 18 + f"{stamp} 0\n"
+
+    def windows_start(self, pid):
+        try:
+            line = self.text(Path("/proc") / str(pid) / STAT)
+            return int(line.split(") ")[-1].split()[19])
+        except (OSError, ValueError, IndexError):
+            return None
 
     # --- The parts beside the parker ---
 
@@ -324,6 +358,29 @@ class QuietFaults(unittest.TestCase):
                     watched(nth, functools.partial(self.damaged_file, damage=damage))
                     self.assertEqual(len(self.fired), 1)
                     check()
+
+    def each_stat_fault(self, watched, check):
+        """`watched(nth, act)` once per fault of each process it reads; `check` after each."""
+        with self.fresh("reads"):
+            reads = watched(None, None)
+        nths = [nth for nth, path in enumerate(reads) if path.name == STAT]
+        self.assertTrue(nths)
+
+        def shown(change):
+            return lambda whole: change(whole())
+
+        faults = {
+            "failed": self.failed,
+            "empty": shown(lambda line: ""),
+            "cut short": shown(lambda line: line[:20]),
+            "another's": shown(lambda line: line.replace(" 1 ", " 7 ")),
+            "ended": shown(lambda line: line.replace(") S", ") Z")),
+        }
+        for nth, name in itertools.product(nths, faults):
+            with self.fresh((nth, str(reads[nth]), name)):
+                watched(nth, faults[name])
+                self.assertEqual(len(self.fired), 1)
+                check()
 
     @contextlib.contextmanager
     def damaged_at(self, target, nth, damage):

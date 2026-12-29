@@ -464,11 +464,8 @@ def windows_process_start(pid: int) -> int | None:
     return times[0] if times else None
 
 
-def process_start(pid: int, owner_token: str = "") -> int | None:
-    """An opaque start stamp, comparable only with another from this host.
-
-    None if unreadable, and for a process that has ended.
-    """
+def read_start(pid: int, owner_token: str = "") -> int | None:
+    """One read of the stamp `process_start` returns; None as well where that read failed."""
     if os.name == "nt":
         return windows_process_start(windows_native_pid(pid, owner_token))
     system = platform.system()
@@ -492,6 +489,26 @@ def process_start(pid: int, owner_token: str = "") -> int | None:
             return None
         return int(info.start_tvsec) * 1_000_000 + int(info.start_tvusec)
     return None
+
+
+def process_start(pid: int, owner_token: str = "") -> int | None:
+    """An opaque start stamp, comparable only with another from this host.
+
+    None for a process that has ended, and for one that cannot be read:
+    `process_gone` tells the two apart. One failed read changes nothing, since
+    the answer is one that two reads in a row give, as in `read_agreed`.
+    """
+    last = read_start(pid, owner_token)
+    for _ in range(3):
+        value, last = last, read_start(pid, owner_token)
+        if last == value:
+            return value
+    return None
+
+
+def own_start() -> int:
+    """This process's start stamp; 0 when it cannot be read."""
+    return process_start(os.getpid(), str(os.getpid())) or 0
 
 
 def process_ended(pid: int) -> bool:
@@ -524,30 +541,36 @@ def process_ended(pid: int) -> bool:
 def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | None:
     """The launcher pinned to its start stamp; None when it is already gone.
 
-    The launcher started before this process, so a pid stamped later is a
-    recycled one.
+    IncompletePoll where that cannot be told. The launcher started before this
+    process, so a pid stamped later is a recycled one.
     """
-    if not pid_alive(pid, owner_token):
+    source = f"launcher pid={pid}"
+    if not observed_alive(pid, owner_token, source):
         return None
     stamp = process_start(pid, owner_token)
-    own = process_start(os.getpid())
-    if stamp is not None and own is not None and stamp > own:
-        return None
-    # Where stamps are read, a launcher without one has ended and only waits to
-    # be collected; pinned by its pid alone it would be followed to whatever
-    # takes that pid. Windows cannot always map a launcher's pid to a stamp.
-    if stamp is None and own is not None and os.name != "nt":
+    own = own_start()
+    if stamp is None:
+        if process_gone(pid, owner_token, source):
+            return None
+        # Pinned by its pid alone, a launcher is followed to whatever takes that
+        # pid. Windows cannot always map a launcher's pid to a stamp, and other
+        # systems have none.
+        if platform.system() in ("Linux", "Darwin"):
+            raise IncompletePoll(f"{source} start time could not be read")
+    elif not own:
+        raise IncompletePoll("this process's own start time could not be read")
+    elif stamp > own:
         return None
     return pid, owner_token, stamp
 
 
-def launcher_alive(launcher: tuple[int, str, int | None] | None) -> bool:
-    if launcher is None:
-        return False
+def launcher_ended(launcher: tuple[int, str, int | None]) -> bool | None:
+    """Whether the launcher is gone, or its pid another's; None when it cannot be told."""
     pid, owner_token, stamp = launcher
-    if not pid_alive(pid, owner_token):
-        return False
-    return stamp is None or process_start(pid, owner_token) == stamp
+    try:
+        return not same_process(pid, owner_token, stamp, f"launcher pid={pid}")
+    except IncompletePoll:
+        return None
 
 
 def descendants(root: int, children: dict[int, list[int]]) -> set[int]:
@@ -838,7 +861,7 @@ def admission_row(path: Path, pid_key: str) -> dict | None:
         raise IncompletePoll(f"{path} could not be read: {error}") from error
 
 
-def observed_alive(pid: int, token: str, source: Path | None) -> bool:
+def observed_alive(pid: int, token: str, source: Path | str | None) -> bool:
     if source is None:
         return pid_alive(pid, token)
     try:
@@ -852,24 +875,34 @@ def observed_alive(pid: int, token: str, source: Path | None) -> bool:
         raise IncompletePoll(f"{source} pid={pid} liveness unknown: {error}") from error
 
 
+def process_gone(pid: int, token: str, source: Path | str) -> bool:
+    """Whether a process without a start stamp has ended; False when it only cannot be read."""
+    if os.name == "nt":
+        return not observed_alive(pid, token, source)
+    return process_ended(pid)
+
+
+def same_process(pid: int, token: str, stamp: int | None, source: Path | str | None) -> bool:
+    """`pid` still runs and has the start stamp `stamp`, where there is one to compare.
+
+    With a `source`, IncompletePoll that names it where that cannot be told.
+    """
+    if not observed_alive(pid, token, source):
+        return False
+    if not stamp:
+        return True
+    actual = process_start(pid, token)
+    if actual is None and source is not None and not process_gone(pid, token, source):
+        raise IncompletePoll(f"{source} pid={pid} start time could not be read")
+    return actual == stamp
+
+
 def parker_alive(row: dict, *, source: Path | None = None) -> bool:
     """The row's writer is still running: a pid recycled to another process is not."""
-    pid = int(row.get("pid", 0))
-    owner_token = str(row.get("owner_token", ""))
-    if not observed_alive(pid, owner_token, source):
-        return False
-    start_time = int(row.get("start_time", 0))
-    if not start_time:
-        return True
-    actual = process_start(pid, owner_token)
-    if actual is None and source is not None:
-        if os.name == "nt":
-            ended = not observed_alive(pid, owner_token, source)
-        else:
-            ended = process_ended(pid)
-        if not ended:
-            raise IncompletePoll(f"{source} pid={pid} start time could not be read")
-    return actual == start_time
+    return same_process(
+        int(row.get("pid", 0)), str(row.get("owner_token", "")),
+        int(row.get("start_time", 0)), source,
+    )
 
 
 def parker_dir(path: Path, meta: dict) -> Path:
@@ -1787,10 +1820,10 @@ def settle_rule(records: list[dict]) -> tuple[float, float]:
 
 
 def retry_unread(
-    launcher: tuple[int, str, int | None], attempt: Callable[[], T | None]
+    ended: Callable[[], bool | None], attempt: Callable[[], T | None]
 ) -> T | None:
-    """What `attempt` returns once it can be read; None when the launcher ends first."""
-    while launcher_alive(launcher):
+    """What `attempt` returns once it can be read; None once `ended` is true."""
+    while not ended():
         try:
             return attempt()
         except UNREAD_ERRORS:
@@ -1844,14 +1877,17 @@ def windows_held(records: list[dict]) -> set[str]:
 def drop_rows(
     path: Path, meta: dict, launcher_token: str = "", keep: tuple[Path, ...] = ()
 ) -> None:
-    """Remove the lease's rows whose writer is gone, except `keep`, and the launcher's own."""
+    """Remove the lease's rows whose writer is known gone, except `keep`, and the launcher's own."""
     for entry in parker_dir(path, meta).glob("*.json"):
         row = read_json(entry)
         if row is None or entry in keep:
             continue
         launched = launcher_token and row.get("launcher_token") == launcher_token
-        if launched or not parker_alive(row):
-            entry.unlink(missing_ok=True)
+        try:
+            if launched or not parker_alive(row, source=entry):
+                entry.unlink(missing_ok=True)
+        except IncompletePoll:
+            continue
 
 
 def cmd_park(args: argparse.Namespace) -> int:
@@ -1861,7 +1897,8 @@ def cmd_park(args: argparse.Namespace) -> int:
     launcher. A session row belongs to the dispatch, not to a call it holds.
 
     A session parker outlives a read that fails: only a lease that is gone or
-    replaced, or its launcher's end, ends it. A poll that fails publishes busy
+    replaced, or its launcher's end, ends it. A launcher that cannot be read has
+    not ended, and is a failed poll of its own. A poll that fails publishes busy
     and leaves the coverage at the last good sample. Inside a hold its retry
     interval is sampled like any other. The hold stays covered when that and the
     next poll's sample are quiet. After more than `BRIDGED_POLLS` failures in a
@@ -1879,11 +1916,15 @@ def cmd_park(args: argparse.Namespace) -> int:
         if args.launcher_pid <= 0:
             print("ir-acquire: park --follow-call/--session needs --launcher-pid", file=sys.stderr)
             return 2
-        launcher = pin_launcher(args.launcher_pid, args.launcher_owner_token)
+        launcher = retry_unread(
+            lambda: absent(path / "lease.json"),
+            lambda: pin_launcher(args.launcher_pid, args.launcher_owner_token),
+        )
         if launcher is None:
             return 0
+    launcher_over = functools.partial(launcher_ended, launcher) if launcher else lambda: False
     if session:
-        meta = retry_unread(launcher, lambda: session_lease(path))
+        meta = retry_unread(launcher_over, lambda: session_lease(path))
     else:
         meta = read_json(path / "lease.json")
     if not meta:
@@ -1910,11 +1951,11 @@ def cmd_park(args: argparse.Namespace) -> int:
         "launcher_token": args.launcher_token,
         "session": session,
         "call_root": call_root,
-        "start_time": process_start(os.getpid(), str(os.getpid())) or 0,
+        "start_time": own_start(),
     }
     read_lease = functools.partial(read_session_lease, bound=meta) if session else read_json
     if session:
-        rows = retry_unread(launcher, lambda: bind_parker(path, meta, read_lease))
+        rows = retry_unread(launcher_over, lambda: bind_parker(path, meta, read_lease))
     else:
         rows = bind_parker(path, meta)
     if rows is None:
@@ -1930,13 +1971,18 @@ def cmd_park(args: argparse.Namespace) -> int:
         write_parker(parker_path, state)
         while True:
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
-            if follow_call and not launcher_alive(launcher):
+            over = launcher_over()
+            if over:
                 return 0
             retried = failed
+            # A row without a stamp vouches for whatever takes its pid.
+            state["start_time"] = state["start_time"] or own_start()
             try:
                 if read_lease(path / "lease.json") != meta:
                     return 0
                 if session:
+                    if over is None:
+                        raise IncompletePoll("the launcher could not be read")
                     records = open_windows(args.tag)
                     closed = not records
                     if records:

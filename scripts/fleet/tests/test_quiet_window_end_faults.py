@@ -117,6 +117,7 @@ class WindowEndFaults(QuietFaults):
         self.each_damage(watched, (MISSING, None, -1, "released"),
                          lambda: self.assertEqual(self.left, whole), ("{}",))
         self.each_damage(watched, (), unread, ("", "{", "[]"))
+        self.each_stat_fault(watched, lambda: self.assertEqual(self.left, whole))
         return whole
 
     def test_a_damaged_read_changes_no_finish(self):
@@ -165,6 +166,7 @@ class WindowEndFaults(QuietFaults):
             whole = self.left
         self.assertEqual((whole["code"], whole["signalled"]), (0, [400, 500]))
         self.assertEqual(whole["stopped"], [False, True])
+        self.each_stat_fault(watched, lambda: self.assertEqual(self.left, whole))
         self.each_damage(watched, (MISSING, None, -1, "released"),
                          lambda: self.assertEqual(self.left, whole), ("{}",))
 

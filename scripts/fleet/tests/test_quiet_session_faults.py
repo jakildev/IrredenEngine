@@ -184,6 +184,112 @@ class SessionFaults(QuietFaults):
                 self.one_hold()
                 self.assertEqual(self.reports, [["GUARDED"]])
 
+    # --- A launcher that cannot be read ---
+
+    def unread_launcher(self, seconds):
+        self.unreadable = (42, self.clock + seconds)
+
+    def test_a_launcher_unread_for_one_poll_is_bridged(self):
+        self.at(FAULT, lambda: self.unread_launcher(1))
+        self.one_hold()
+        self.assertTrue(self.unread)
+        self.assertEqual(self.reports, [["GUARDED"]])
+        at = self.unread[0]
+        self.assertEqual([row["state"] for row in self.rows[at - 1:at + 3]],
+                         ["parked", "busy", "busy", "parked"])
+
+    def test_a_launcher_unread_for_longer_uncovers_that_hold_only(self):
+        self.at(FAULT, lambda: self.unread_launcher(4))
+        self.at(1040.0, lambda: self.request("later"))
+        self.at(1050.0, lambda: self.hold("later"))
+        self.at(1060.0, lambda: self.end_hold("later"))
+        self.one_hold()
+        self.assertTrue(self.unread)
+        self.assertEqual(self.reports, [["BREACH", "pane uncovered"], ["GUARDED"]])
+
+    def test_work_while_the_launcher_is_unread_is_named(self):
+        def begin():
+            self.unread_launcher(1)
+            self.work.append((self.clock + 1.1, self.clock + 1.9, .5))
+
+        self.at(FAULT, begin)
+        self.one_hold()
+        self.assertTrue(self.unread)
+        self.assertEqual(self.reports[0][:2], ["BREACH", "pane uncovered"])
+        self.assertRegex(self.reports[0][2], r"^pane busy 0\.[34]")
+
+    def test_one_fault_of_a_process_read_changes_no_hold(self):
+        def watched(nth, act):
+            meta = self.q.read_json(self.lease / LEASE)
+            self.q.atomic_json(self.q.parker_dir(self.lease, meta) / "900.json", dict(
+                pid=900, start_time=1, state="parked"))
+            return self.watched_hold(nth, act)
+
+        self.each_stat_fault(watched, lambda: self.guarded(self.reports[0]))
+
+    def test_it_starts_once_its_launcher_can_be_read(self):
+        for pid, seconds in itertools.product((42, os.getpid()), (.5, 3)):
+            with self.fresh((pid, seconds)):
+                self.unreadable = (pid, START + seconds)
+                self.at(1100.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertTrue(self.unread)
+                self.assertTrue(self.rows)
+                self.assertEqual(self.rows[0]["start_time"], 1)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
+
+    def test_a_row_without_a_stamp_gets_one_later(self):
+        stamps = iter((1, 0))
+        self.at(1100.0, self.drop)
+        with patch.object(self.q, "own_start", lambda: next(stamps, 1)):
+            self.request()
+            self.assertEqual(self.park(), 0)
+        self.assertEqual(self.rows[0]["start_time"], 0)
+        self.assertEqual(self.rows[-1]["start_time"], 1)
+
+    def test_an_unread_launcher_hides_no_end(self):
+        """Its own end, its pid taken by another process, or the end of the lease."""
+        ends = {
+            "exited": lambda: self.dead.add(42),
+            "not collected": lambda: self.states.update({42: "Z"}),
+            "recycled": lambda: self.stamps.update({42: 2}),
+            "lease deleted": self.drop,
+            "lease replaced": self.create_lease,
+        }
+        for bound, end in itertools.product((False, True), ends):
+            if not bound and end == "lease replaced":
+                continue
+            with self.fresh((bound, end)):
+                # An exit shows without the stat; these two show once it can be read.
+                readable = 1020.0 if end in ("not collected", "recycled") else 1200.0
+                hide = functools.partial(setattr, self, "unreadable", (42, readable))
+                if bound:
+                    self.at(1010.0, hide)
+                else:
+                    hide()
+                self.at(1020.0, ends[end])
+                self.assertEqual(self.park(), 0)
+                self.assertTrue(self.unread)
+                self.assertEqual(bool(self.rows), bound)
+                self.assertGreaterEqual(self.ended_at, 1020.0)
+                self.assertLess(self.ended_at, 1023.0)
+
+    def test_a_row_stays_while_its_writer_cannot_be_read(self):
+        meta = self.q.read_json(self.lease / LEASE)
+        row = self.q.parker_dir(self.lease, meta) / "900.json"
+        ends = {"unread": lambda: setattr(self, "unreadable", (900, 2000.0)),
+                "exited": lambda: self.dead.add(900),
+                "not collected": lambda: self.states.update({900: "Z"}),
+                "recycled": lambda: self.stamps.update({900: 2})}
+        for name, end in ends.items():
+            with self.subTest(name):
+                self.q.atomic_json(row, dict(pid=900, start_time=1, state="parked"))
+                self.dead, self.states, self.stamps = set(), {}, {}
+                self.unreadable = (0, 0.0)
+                end()
+                self.q.drop_rows(self.lease, meta)
+                self.assertEqual(row.exists(), name == "unread")
+
     # --- Every read of a poll ---
 
     # Work in the watched poll's own sample, which makes it read what a busy sample does.

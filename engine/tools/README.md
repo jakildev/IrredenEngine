@@ -232,7 +232,8 @@ drain limit and settling rules unchanged.
   reads leases by the same rule.
 - A session parker outlives a read that fails. It ends when its lease is gone
   or carries another id, or when its dispatch ends, and tries anything it could
-  not read, or read damaged, again at the next poll. While the fault lasts its
+  not read, or read damaged, again at the next poll. A dispatch whose process it
+  cannot read has not ended: that is a failed poll. While the fault lasts its
   row reads busy and its coverage stays at the last good sample. One failed poll
   inside a hold is bridged: the retry interval is sampled too, and the hold
   stays covered when it and the next good poll's sample are quiet. The CPU used
@@ -286,9 +287,9 @@ drain limit and settling rules unchanged.
   admitted while that removal fails. A record that is there and cannot be read
   counts as a window that holds: no sweep continues a runtime and no barrier
   begins a hold beside it, and the barrier's refusal names it. A lease,
-  record, stop, event or parker row counts as read only once two reads in a row
-  agree, so one damaged read retires no window, drops no stop and changes no
-  report. A refusal that
+  record, stop, event or parker row, and a process' start time, counts as read
+  only once two reads in a row agree, so one damaged read retires no window,
+  drops no stop and changes no report. A refusal that
   cannot read its record, or that leaves a recorded stop unsettled, leaves the
   record where it is, for the sweep after its owner's end. A stop that cannot
   be examined counts as there: it is kept when its lease is removed. A finish that
