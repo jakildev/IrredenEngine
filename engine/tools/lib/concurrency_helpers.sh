@@ -790,6 +790,26 @@ _ir_queue_write() {
         "$now" "$_IR_QUEUE_KIND" "$state" "${reserve_until:-0}" > "$file"
 }
 
+# _ir_queue_published <queue-dir> [<own>] — the published places still in
+# `live/`, in queue order: all of them, or those above <own>, whose line must
+# then exist. A file in `live/` alone is no place yet.
+_ir_queue_published() {
+    local dir="$1" own="${2:-}" file live=()
+    for file in "$dir/live"/*; do
+        [[ ! -e "$file" ]] || live+=("${file##*/}")
+    done
+    if (( ${#live[@]} == 0 )) || [[ ! -e "$dir/arrivals" ]]; then
+        [[ -z "$own" ]]
+        return $?
+    fi
+    # `own ""` compares as text: a pid and hex digits can read as a number.
+    printf '%s\n' "${live[@]}" | awk -v own="$own" '
+        NR == FNR { live[$0]; next }
+        own != "" && $0 == own "" { found = 1; exit }
+        $0 in live
+        END { exit (own != "" && !found) }' - "$dir/arrivals"
+}
+
 # One append to `arrivals` publishes a place, and the order of its lines is the
 # order of the queue. Appends never overlap, so a request stopped or killed at
 # any command blocks nobody and moves no other place. The file is never
@@ -798,7 +818,7 @@ _ir_queue_write() {
 # are the lines above it that are still in `live/`; that set can only shrink.
 # `live/` is listed rather than the queue itself, where every refresh renames.
 _ir_queue_join() {
-    local resource="$1" now="$2" dir="$IR_LOCK_ROOT/$1/queue" name file ahead live=()
+    local resource="$1" now="$2" dir="$IR_LOCK_ROOT/$1/queue" name ahead
     ${nonblock:-false} && return 0
     mkdir -p "$dir/live" || return 1
     _IR_QUEUE_TOKEN="$(ir_self_owner_token)"
@@ -806,17 +826,10 @@ _ir_queue_join() {
     name="$$.$_IR_RAND"
     printf -v "_IR_PLACE_$resource" '%s' "$dir/$name"
     if _ir_queue_write "$dir/$name" waiting "$now" && : > "$dir/live/$name" &&
-            printf '%s\n' "$name" >> "$dir/arrivals"; then
-        for file in "$dir/live"/*; do live+=("${file##*/}"); done
-        # `own ""` compares as text: a pid and hex digits can read as a number.
-        if ahead=$(printf '%s\n' "${live[@]}" | awk -v own="$name" '
-                NR == FNR { live[$0]; next }
-                $0 == own "" { found = 1; exit }
-                $0 in live
-                END { exit !found }' - "$dir/arrivals"); then
-            printf -v "_IR_AHEAD_$resource" '%s' "$ahead"
-            return 0
-        fi
+            printf '%s\n' "$name" >> "$dir/arrivals" &&
+            ahead="$(_ir_queue_published "$dir" "$name")"; then
+        printf -v "_IR_AHEAD_$resource" '%s' "$ahead"
+        return 0
     fi
     echo "ir-acquire: cannot publish a $resource queue place in $dir" >&2
     _ir_queue_leave "$resource"
@@ -853,10 +866,10 @@ _ir_queue_refresh() {
 }
 
 # _ir_queue_turn <resource> <now> — 0 when no live place ahead of this request
-# counts. A parked or expired place can count again at any moment, so a turn
-# read before the lock is taken only saves a futile attempt. The one that
-# grants is read while holding the lock: a waiter that returns after it finds
-# the lock taken.
+# counts. Every published place is ahead of a request that has none. A parked or
+# expired place can count again at any moment, so a turn read before the lock is
+# taken only saves a futile attempt. The one that grants is read while holding
+# the lock: a waiter that returns after it finds the lock taken.
 _ir_queue_turn() {
     local resource="$1" now="$2" var="_IR_PLACE_$1" dir="$IR_LOCK_ROOT/$1/queue"
     local names file pid token stamp kind state until yielding=false stuck=false
@@ -864,8 +877,7 @@ _ir_queue_turn() {
         var="_IR_AHEAD_$resource"
         names="${!var}"
     else
-        names=""
-        for file in "$dir/live"/*; do names+=" ${file##*/}"; done
+        names="$(_ir_queue_published "$dir")" || return 1
     fi
     for file in $names; do
         { IFS= read -r pid && IFS= read -r token && read -r stamp kind state until; } \

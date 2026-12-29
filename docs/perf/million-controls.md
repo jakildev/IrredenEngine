@@ -24,8 +24,14 @@ place of `--output save_files/perf/million-controls`. Keep the same trees
 in the same order and the same run options. The driver checks the binary,
 shaders, runtime scripts and power source against completed results before
 launching. It skips only accepted, clean runs whose report matches the
-manifest. It preserves incomplete runs under `partial-round-*` and records
-resume times in the summary because drift may favor one group of cases.
+manifest and is the scene and arm its case names. It preserves every other run
+under `partial-round-*` and runs that case again. Resume times go in the
+summary because drift may favor one group of cases.
+
+Resume refuses when accepted runs disagree on the culled counts at one pose,
+since that does not show which run is wrong. Trees built from different sources
+need a new matrix. Otherwise move the wrong `round-*` directory out of the
+output and resume.
 
 Unguarded runs allow 3,600 seconds of contention per lock. An explicit
 `IR_QUEUE_TIMEOUT` wins. Requests with `--quiet-guard` keep the host bound.

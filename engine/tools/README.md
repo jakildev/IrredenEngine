@@ -114,9 +114,9 @@ even if the pid is in use, and a returning waiter refreshes its original place.
 A request reads its turn again once it holds the lock and gives the lock back
 to an earlier waiter that has returned. When the rename that gives it back
 fails, the request retries it before its next attempt; a lent GPU lock stays
-lent until its turn comes. `--nonblock` takes no place and refuses a queued
-exclusive lock. Older helpers share exclusion but do not participate in
-ordering.
+lent until its turn comes. `--nonblock` takes no place and refuses an exclusive
+lock that a published place waits for. Older helpers share exclusion but do not
+participate in ordering.
 
 An unguarded benchmark waits for its GPU turn without occupying CPU slots.
 Once the GPU is free, a CPU reservation lets earlier builds finish and

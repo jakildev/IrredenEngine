@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -524,6 +525,7 @@ class ResumeTest(unittest.TestCase):
         self.binary.write_bytes(b"binary")
         self.calls = []
         self.stop_at = None
+        self.reports = {}
 
     def launch(self, command, *, check, env):
         directory = Path(command[command.index("--output") + 1])
@@ -532,7 +534,8 @@ class ResumeTest(unittest.TestCase):
             directory.mkdir(parents=True)
             (directory / "partial.log").touch()
             raise InterruptedError
-        write_round(self.output, directory.parent.name, int(directory.name[6:]), 30.0)
+        write_round(self.output, directory.parent.name, int(directory.name[6:]), 30.0,
+                    **self.reports.get(directory, {}))
         path = directory / "manifest.json"
         manifest = json.loads(path.read_text())
         manifest.update(runtime_identity(self.binary))
@@ -587,6 +590,53 @@ class ResumeTest(unittest.TestCase):
         self.calls.clear()
         self.matrix("--quiet-guard", resume=True)
         self.assertEqual([path for path, _ in self.calls], paths)
+
+    def test_remeasure_a_run_the_matrix_refused(self):
+        first = [self.output / name / "round-1" for name in cases(["debug"])][0]
+        for fault, reason in (
+            ({"entities": 262_144}, "preset did not load"),
+            ({"stages": False}, "GPU stage rows missing"),
+            ({"zoom": 1.0}, "zoom 1.0"),
+        ):
+            with self.subTest(reason=reason):
+                self.reports = {first: fault}
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.matrix()
+                refused = (first / "run-1.txt").read_text()
+                kept = {path for path, _ in self.calls} - {first}
+                self.reports = {}
+                self.calls.clear()
+                self.matrix(resume=True)
+                launched = [path for path, _ in self.calls]
+                self.assertEqual(launched[0], first)
+                self.assertEqual({path.name for path in launched[1:]}, {"round-2"})
+                self.assertFalse(kept & set(launched))
+                moved, = first.parent.glob("partial-round-1-*/run-1.txt")
+                self.assertEqual(moved.read_text(), refused)
+                self.assertNotIn("ABORTED", (self.output / "summary.md").read_text())
+            shutil.rmtree(self.output)
+            self.calls.clear()
+
+    def test_a_refused_run_does_not_excuse_changed_artifacts(self):
+        first = [self.output / name / "round-1" for name in cases(["debug"])][0]
+        self.reports = {first: {"entities": 262_144}}
+        with self.assertRaisesRegex(ValueError, "preset did not load"):
+            self.matrix()
+        self.calls.clear()
+        self.binary.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "binary"):
+            self.matrix(resume=True)
+        self.assertEqual(self.calls, [])
+        self.assertTrue((first / "run-1.txt").exists())
+
+    def test_runs_that_disagree_on_the_scene_are_refused_not_chosen(self):
+        self.reports = {self.output / "debug-profiling-on-yaw0/round-2": {"visible": 8.0}}
+        with self.assertRaisesRegex(ValueError, "yaw0: builds disagree"):
+            self.matrix()
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "yaw0: builds disagree"):
+            self.matrix(resume=True)
+        self.assertEqual(self.calls, [])
 
     def test_preflight_refuses_argument_and_runtime_drift_before_launch(self):
         self.matrix()

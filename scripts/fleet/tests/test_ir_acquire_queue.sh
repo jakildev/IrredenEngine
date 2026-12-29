@@ -133,12 +133,11 @@ wait_for 5 test -f "$IR_LOCK_ROOT/cpu/slot-8/owner"
 "$ACQUIRE" --timeout 30 cpu 10 -- touch "$CASE/M" 2>"$CASE/err" & waiter=$!
 PIDS+=("$waiter")
 wait_for 5 test -d "$IR_LOCK_ROOT/.held/$waiter"
-samples=0 seen=0
-until (( SECONDS >= ${sample_end:=$(( SECONDS + 3 ))} )); do
+samples=0 seen=0 sample_end=$(( SECONDS + 3 ))
+until (( samples >= 50 && SECONDS >= sample_end )); do
     samples=$(( samples + 1 ))
     [[ $'\n'"$(slot_owners)"$'\n' != *$'\n'"$waiter"$'\n'* ]] || seen=$(( seen + 1 ))
 done
-(( samples >= 50 )) && ok "the slots were read $samples times" || bad "only $samples reads"
 assert_eq "$seen" "0" "no read shows a slot the waiter took"
 small_rc=0
 "$ACQUIRE" --timeout 5 cpu 2 -- true 2>/dev/null || small_rc=$?
@@ -469,18 +468,39 @@ assert_eq "$?" 1 "a hold that is gone does not pass a queued benchmark"
 join_request() {
     bash -c '
         source "$1"; tag="$2" step="${3:-}"
-        eval "real$(declare -f _ir_queue_write)"
         stop() {
             [[ "$step" == "$1" ]] || return 0
             touch "$CASE/$tag.at"
             until [[ -e "$CASE/$tag.go" ]]; do command sleep 0.02; done
         }
-        _ir_queue_write() { real_ir_queue_write "$@"; stop before; step="${step#before}"; }
+        printf() {
+            if [[ "$1" == "%s\n" && "${2:-}" == "${_IR_PLACE_gpu##*/}" ]]; then
+                stop before
+                step="${step#before}"
+            fi
+            builtin printf "$@"
+        }
         awk() { stop after; command awk "$@"; }
         ir_acquire_exclusive lock gpu && printf %s "$tag" >> "$CASE/order"
     ' _ "$HELPERS" "$@" & REQUEST=$!
     PIDS+=("$REQUEST")
 }
+
+# A request that takes no place refuses a lock from the append on, as one that
+# waits does, and not before it: a request stopped there can still be passed.
+for step in before after; do
+    case_root "nonblock-$step"
+    join_request A "$step"
+    wait_for 5 test -e "$CASE/A.at" || bad "nonblock $step: the join stops at its append"
+    for verb in gpu benchmark; do
+        "$ACQUIRE" --nonblock "$verb" -- true
+        assert_eq "$?" "$([[ "$step" == after ]] && echo 1 || echo 0)" \
+            "--nonblock $verb while a join is stopped just $step its append"
+    done
+    touch "$CASE/A.go"
+    wait "$REQUEST"
+    assert_eq "$(cat "$CASE/order")" A "the join stopped $step its append is granted"
+done
 
 # The last place leaves while two requests are joining.
 case_root join-drained

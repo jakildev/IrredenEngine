@@ -18,6 +18,7 @@ import os
 import re
 import statistics
 import sys
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -310,18 +311,18 @@ def verify_artifacts(output: Path, builds: list[str]) -> None:
         raise ValueError("A build tree's binary changed during the matrix")
     if len(shared) > 1:
         raise ValueError("Shaders, runtime scripts or the power source changed during the matrix")
-    verify_cases(output)
+    verify_cases(output.glob("*/round-*/manifest.json"))
     verify_poses(output)
 
 
-def verify_cases(output: Path) -> None:
+def verify_cases(manifests: Iterable[Path]) -> None:
     """Each run is the million scene, on the arm its name says, from the build it says.
 
     A preset that failed to load is non-fatal and leaves the default 64³ scene
     with profiling on, and a Release build would not log it. The pose and the
     overflow loss come from the report's run witness, whatever the build logs.
     """
-    for path in output.glob("*/round-*/manifest.json"):
+    for path in manifests:
         name = path.parts[-3]
         manifest = json.loads(path.read_text())
         report = parse_report(path.with_name("run-1.txt"), name)
@@ -480,6 +481,12 @@ def prepare_resume(output: Path, trees: dict[str, Path], recipe: dict) -> set[Pa
     for directory in output.glob("*/round-*"):
         manifest = accepted_manifest(directory)
         if manifest is None:
+            partial.append(directory)
+            continue
+        try:
+            verify_cases([directory / "manifest.json"])
+        except ValueError as error:
+            print(f"running {directory.name} again: {error}", file=sys.stderr)
             partial.append(directory)
             continue
         build = directory.parent.name.split("-profiling-")[0]
