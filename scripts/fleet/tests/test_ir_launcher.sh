@@ -1695,6 +1695,97 @@ nested_switch() {
         "unknown not checked: a terminal launch does not fetch" "which the window is told"
 }
 
+# slow_nested — origin's main gains twelve files that take 0.1 s each to
+# check out in $N.
+slow_nested() {
+    local i
+    git -C "$N" config filter.slow.clean cat
+    git -C "$N" config filter.slow.smudge "sh -c 'sleep 0.1; cat'"
+    mkdir -p "$N/.git/info"
+    echo '*.slow filter=slow' > "$N/.git/info/attributes"
+    git -C "$N_WORK" fetch -q origin
+    git -C "$N_WORK" checkout -q -B main origin/main
+    for (( i = 0; i < 12; i++ )); do echo "file $i" > "$N_WORK/f$i.slow"; done
+    git -C "$N_WORK" add .
+    git -C "$N_WORK" commit -qm "slow files"
+    git -C "$N_WORK" push -q origin main
+}
+
+nested_signal_in_merge() {
+    echo "T16: neither a signal nor a switch interrupts a nested fast-forward"
+    dock_fixture nested-merge
+    add_nested inner
+    slow_nested
+    set_codes hold
+    start_supervisor
+    # The second of the twelve files: the tree is part new, part old.
+    wait_for "$N/f1.slow" 150 || bad "the nested fast-forward never started"
+    kill -TERM "$S"
+    supervisor_rc 150
+    assert_eq "$RC" "143" "signal: the supervisor ends"
+    assert_eq "$(git -C "$N" status --porcelain)" "" "signal: the checkout is clean"
+    assert_eq "$(nested_branch) $(nested_head)" "main $(origin_head main)" "signal: the fast-forward completed"
+
+    dock_fixture nested-merge-switch
+    add_nested inner
+    advance_nested feature "feature work"
+    git -C "$N" fetch -q origin
+    slow_nested
+    switch_request 'checkout=inner\nbranch=feature\n'
+    set_codes holdswitch settle
+    start_supervisor
+    wait_for "$N/f1.slow" 150 || bad "the nested fast-forward never started"
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 300
+    assert_eq "$RC $(launches)" "0 2" "switch: the launcher reopens once"
+    assert_eq "$(git -C "$N" rev-parse refs/heads/main)" "$(origin_head main)" "switch: the fast-forward completed first"
+    assert_eq "$(nested_branch) $(nested_head) $(git -C "$N" status --porcelain)" "feature $(origin_head feature) " \
+        "switch: then the checkout moved to the branch, clean"
+}
+
+nested_switch_while_updating() {
+    echo "T16: a switch while the launcher updates"
+    local before old built
+    dock_fixture nested-switch-build
+    add_nested inner
+    advance_nested feature "feature work"
+    old=$(current)
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-hold"
+    switch_request 'checkout=inner\nbranch=feature\n'
+    set_codes holdswitch settle
+    start_supervisor
+    wait_for "$STUB_FIX/build-up" 150 || bad "the background build never started"
+    before=$(descendants "$S")
+    # The held build keeps waiting; the reopened launcher's does not.
+    rm -f "$STUB_FIX/build-hold"
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 300
+    assert_eq "$RC $(launches)" "0 2" "during the build: the launcher reopens once"
+    assert_eq "$(still_alive $before)" "" "during the build: the build is gone"
+    assert_contains "$(cat "$LAUNCH_LOG")" "outcome state=cancelled reason=a branch switch was requested" \
+        "during the build: the cancelled update is logged"
+    assert_contains "$(nth_launch 2)" "dir=$old " "during the build: the reopened launcher is the old copy"
+    assert_eq "$(nested_branch)" "feature" "during the build: the checkout is on the branch"
+    assert_eq "$(cat "$INST/$(current)/scripts/version")" "v2" "during the build: the reopened session updates the launcher"
+
+    dock_fixture nested-switch-staged
+    add_nested inner
+    advance_nested feature "feature work"
+    advance_remote "revision B"
+    switch_request 'checkout=inner\nbranch=feature\n'
+    set_codes holdswitch settle
+    start_supervisor
+    wait_until 200 status_is ready || bad "the update was never staged"
+    built=$(builds)
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 300
+    assert_eq "$RC $(launches)" "0 2" "with a staged copy: the launcher reopens once"
+    assert_contains "$(nth_launch 2)" "ver=v2" "with a staged copy: the reopened launcher is the new copy"
+    assert_eq "$(builds)" "$built" "with a staged copy: nothing is built again"
+    assert_eq "$(nested_branch)" "feature" "with a staged copy: the checkout is on the branch"
+}
+
 case "$("$REAL_UNAME" -s)" in
     MINGW*|MSYS*|CYGWIN*) echo "T14: skipped on native Windows" ;;
     *)
@@ -1718,6 +1809,8 @@ case "$("$REAL_UNAME" -s)" in
         nested_options_cap
         nested_ignored
         nested_switch
+        nested_signal_in_merge
+        nested_switch_while_updating
         ;;
 esac
 
