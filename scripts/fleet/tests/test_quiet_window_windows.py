@@ -633,7 +633,7 @@ class EndedParkTest(unittest.TestCase):
             row = Path(temp) / "60.json"
             if row_left:
                 row.write_text("{}")
-            parks = {self.PARK: row}
+            parks = {self.PARK: helper.Park(row, 1)}
             snapshots = iter([({HOLDER: 1.0}, before_parents), (after, after_parents)])
             with mock.patch.object(helper.platform, "system", return_value=system), \
                     mock.patch.object(helper, "tree_snapshot",
@@ -649,7 +649,7 @@ class EndedParkTest(unittest.TestCase):
         """The process disappears on its CPU read, after the holder was sampled."""
         with tempfile.TemporaryDirectory() as temp:
             helper = load_helper(Path(temp))
-            parks = {self.PARK: Path(temp) / "60.json"}
+            parks = {self.PARK: helper.Park(Path(temp) / "60.json", 1)}
             parents = {self.PARK: HOLDER}
             if missing != self.PARK:
                 parents[missing] = self.PARK
@@ -719,6 +719,191 @@ class EndedParkTest(unittest.TestCase):
         cores, parks = self.sample(row_left=False, before_parents={self.PARK: HOLDER},
                                    after_parents={}, after={HOLDER: 3.0}, system="Windows")
         self.assertEqual((cores, parks), (2.0, {}))
+
+
+class KilledParkTest(unittest.TestCase):
+    """A killed park is never credited, whichever process sweeps its row inside the sample.
+
+    The holder gains 2.0 CPU-seconds over one second, as much as the park had
+    used, so a sample reads 0.0 where the park is credited and 2.0 where not.
+    """
+
+    CALL_ROOT, PARKER, OTHER = 60, 61, 62
+    START = 7
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.helper = load_helper(Path(temp.name))
+        self.path = self.helper.lease_path("pane")
+        self.meta = {"id": "a" * 32, "tag": "pane"}
+        self.helper.atomic_json(self.path / "lease.json", self.meta)
+        self.rows = self.helper.parker_dir(self.path, self.meta)
+        # Each running process with its start stamp, None where that cannot be read.
+        self.running = {}
+        for name, stand_in in (
+            ("observed_alive", lambda pid, token, source: pid in self.running),
+            ("process_start", lambda pid, token="": self.running.get(pid)),
+            ("process_ended", lambda pid: pid not in self.running),
+        ):
+            patch = mock.patch.object(self.helper, name, side_effect=stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.park(self.PARKER, launcher_token="run-a")
+
+    def park(self, pid, **fields):
+        self.running[pid] = self.START
+        self.helper.atomic_json(self.rows / f"{pid}.json", {
+            "pid": pid, "state": "parked", "call_root": self.CALL_ROOT,
+            "start_time": self.START, **fields})
+
+    def kill(self):
+        self.running.pop(self.PARKER)
+
+    def end(self):
+        (self.rows / f"{self.PARKER}.json").unlink()
+        self.kill()
+
+    def sweep(self):
+        self.helper.drop_rows(self.path, self.meta)
+
+    def park_drop(self, token):
+        self.helper.cmd_park_drop(argparse.Namespace(tag="pane", launcher_token=token))
+
+    def left(self, pattern="*"):
+        return sorted(entry.name for entry in self.rows.glob(pattern))
+
+    def sample(self, *meanwhile):
+        """The cores a sample reads when `meanwhile` happens between its two snapshots."""
+        helper, parks = self.helper, {}
+        excluded = helper.excluded_roots(self.path, self.meta, 1, 0, parks)
+        self.assertEqual(list(parks), [self.CALL_ROOT])
+        snapshots = iter([
+            ({HOLDER: 1.0}, {self.CALL_ROOT: HOLDER, self.PARKER: self.CALL_ROOT}),
+            ({HOLDER: 3.0}, {}),
+        ])
+        with mock.patch.object(helper.platform, "system", return_value="Darwin"), \
+                mock.patch.object(helper, "tree_snapshot",
+                                  side_effect=lambda *args: next(snapshots)), \
+                mock.patch.object(helper, "pid_alive", return_value=True), \
+                mock.patch.object(helper, "cpu_time", return_value=1.0), \
+                mock.patch.object(helper.time, "sleep",
+                                  side_effect=lambda _: [step() for step in meanwhile]), \
+                mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
+            return helper.sample_cores(HOLDER, excluded, 1.0, parks=parks)[0]
+
+    def test_a_killed_park_takes_nothing_off_after_another_process_swept_its_row(self):
+        for name, sweep in (("session parker", self.sweep),
+                            ("another launcher", lambda: self.park_drop("run-b"))):
+            with self.subTest(name):
+                for mark in self.rows.glob("*.killed"):
+                    mark.unlink()
+                self.park(self.PARKER, launcher_token="run-a")
+                self.assertEqual(self.sample(self.kill, sweep), 2.0)
+                self.assertEqual(self.left("*.json"), [])
+                self.assertEqual(
+                    self.helper.live_parkers(self.path, self.meta, admission=True), [])
+
+    def test_a_park_killed_and_swept_between_two_samples_takes_nothing_off(self):
+        helper, parks, trail = self.helper, {}, self.helper.Trail()
+        parents = {self.CALL_ROOT: HOLDER, self.PARKER: self.CALL_ROOT}
+        snapshots = iter([({HOLDER: 1.0}, parents)] * 2 + [({HOLDER: 3.0}, {})] * 2)
+        with mock.patch.object(helper.platform, "system", return_value="Darwin"), \
+                mock.patch.object(helper, "tree_snapshot",
+                                  side_effect=lambda *args: next(snapshots)), \
+                mock.patch.object(helper, "pid_alive", return_value=True), \
+                mock.patch.object(helper, "cpu_time", return_value=1.0), \
+                mock.patch.object(helper.time, "sleep"):
+            for meanwhile in ((self.kill, self.sweep), ()):
+                excluded = helper.excluded_roots(self.path, self.meta, 1, 0, parks, strict=True)
+                helper.sample_cores(HOLDER, excluded, 1.0, parks=parks, trail=trail)
+                for step in meanwhile:
+                    step()
+        self.assertEqual(trail.gap_cpu, 2.0)
+
+    def test_a_park_that_removed_its_own_row_is_credited(self):
+        self.assertEqual(self.sample(self.end, self.sweep), 0.0)
+        self.assertEqual(self.left(), [])
+
+    def test_a_park_whose_launcher_dropped_its_row_is_credited(self):
+        self.assertEqual(self.sample(self.kill, lambda: self.park_drop("run-a")), 0.0)
+        self.assertEqual(self.left(), [])
+
+    def test_a_launcher_takes_back_the_mark_another_process_made(self):
+        self.assertEqual(
+            self.sample(self.kill, self.sweep, lambda: self.park_drop("run-a")), 0.0)
+        self.assertEqual(self.left(), [])
+
+    def test_a_launcher_takes_back_a_mark_made_during_its_own_pass(self):
+        read, swept = self.helper.read_json, []
+
+        def swept_first(path):
+            if path.parent == self.rows and not swept:
+                swept.append(path)
+                self.sweep()
+            return read(path)
+
+        self.kill()
+        with mock.patch.object(self.helper, "read_json", side_effect=swept_first):
+            self.park_drop("run-a")
+        self.assertEqual((len(swept), self.left()), (1, []))
+
+    def test_the_mark_of_an_earlier_process_with_the_same_pid_denies_nothing(self):
+        self.kill()
+        self.sweep()
+        self.assertEqual(len(self.left()), 1)
+        self.park(self.PARKER, start_time=self.START + 1)
+        self.running[self.PARKER] = self.START + 1
+        self.assertEqual(self.sample(self.end), 0.0)
+
+    def test_a_writer_that_cannot_be_read_gets_no_mark(self):
+        self.park(self.OTHER)
+        self.running.pop(self.OTHER)
+        self.running[self.PARKER] = None
+        self.sweep()
+        self.assertEqual(self.left("*.json"), [f"{self.PARKER}.json"])
+        self.assertEqual(len(self.left()), 2)
+        self.running[self.PARKER] = self.START
+        self.assertEqual(self.sample(self.end, self.sweep), 0.0)
+        self.assertEqual(len(self.left()), 1)
+
+    def test_a_killed_park_whose_row_gained_its_stamp_late_takes_nothing_off(self):
+        self.park(self.PARKER, start_time=0)
+
+        def stamped():
+            self.park(self.PARKER)
+
+        self.assertEqual(self.sample(stamped, self.kill, self.sweep), 2.0)
+
+    def test_a_row_that_cannot_be_renamed_stays_for_the_next_pass(self):
+        self.park(self.OTHER)
+        self.running.clear()
+        replace = os.replace
+
+        def refuse_one(source, destination):
+            if Path(source).name == f"{self.PARKER}.json":
+                raise OSError(28, "No space left on device")
+            replace(source, destination)
+
+        with mock.patch.object(self.helper.os, "replace", side_effect=refuse_one):
+            self.sweep()
+        self.assertEqual(self.left("*.json"), [f"{self.PARKER}.json"])
+        self.sweep()
+        self.assertEqual((self.left("*.json"), len(self.left())), ([], 2))
+
+    def test_a_rename_between_the_two_looks_hides_neither(self):
+        parks = {}
+        self.helper.excluded_roots(self.path, self.meta, 1, 0, parks)
+        self.kill()
+        absent = self.helper.absent
+
+        def swept_after(path):
+            answer = absent(path)
+            self.sweep()
+            return answer
+
+        with mock.patch.object(self.helper, "absent", side_effect=swept_after):
+            self.assertTrue(parks[self.CALL_ROOT].killed())
 
 
 class LauncherPinTest(unittest.TestCase):
