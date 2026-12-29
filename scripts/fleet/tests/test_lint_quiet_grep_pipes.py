@@ -1,3 +1,5 @@
+"""Test quiet-pipe detection and its shared lexer in lint_crlf_producers.py."""
+
 import io
 import sys
 import tempfile
