@@ -57,6 +57,9 @@ class Check:
 
     @property
     def relative(self):
+        # Shader parity also enforces flat rules on every tree.
+        if self.name == "shader-parity":
+            return False
         return self.name in {"whitespace", "format-check"} or any(
             token in self.command for token in ("$AGAINST_ARGS", "$RATCHET_ARGS", "--against ")
         )

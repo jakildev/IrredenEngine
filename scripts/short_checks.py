@@ -95,33 +95,50 @@ class Runner:
                     return str(tool)
         raise Incomplete(f"install {name}=={match[1]} from requirements-dev.txt")
 
-    def execute(self, root, check, allow, temp):
+    def execute(self, root, check, allow, temp, *, control=False):
         env = dict(os.environ, GITHUB_WORKSPACE=str(root), RUNNER_TEMP=str(temp),
                    SCRIPTS="scripts", BASE_REF="target", FORMAT_DIFF_BASE="HEAD^1",
                    AGAINST_ARGS="--against HEAD^1", RATCHET_ARGS="--against HEAD^1",
                    RATCHET_TIGHT_BASE=str(int(check.tight)),
                    RATCHET_ALLOW_BASELINE_RAISE=str(int(check.tight and allow)))
+        if control and check.name == "shader-parity":
+            env["RATCHET_ARGS"] = "--against HEAD"
+        for key in ("BASH_ENV", "RUFF_OUTPUT_FORMAT", "RUFF_FIX", "RUFF_UNSAFE_FIXES"):
+            env.pop(key, None)
         if check.pin:
             tool = self.pinned(root, check.pin)
             if check.pin == "ruff":
                 env["PATH"] = str(Path(tool).parent) + os.pathsep + env["PATH"]
             else:
                 env["CLANG_FORMAT_BIN"] = tool
+        if check.name in {"header-checks", "header-suite", "cmake-ratchets",
+                          "format-check", "format-suite"} and not shutil.which("cmake"):
+            raise Incomplete("install CMake")
         if check.name.startswith("glsl") and not shutil.which("glslangValidator"):
             raise Incomplete("install glslangValidator (glslang-tools)")
         while True:
             rc, output = self.run(root, [shutil.which("bash") or "bash", "-eo", "pipefail",
                                          "-c", check.command], env, require=False)
-            if rc != 75 or check.name != "fleet-fast":
+            if rc != 75:
                 break
             print(output, flush=True)
         if output:
             print(output.rstrip(), flush=True)
+        if rc and check.name in {"glslang-version", "glsl-control"}:
+            raise Incomplete("glslang version or planted shader control failed")
+        if check.name == "format-check" and rc == 1 and "diff --git " not in output:
+            raise Incomplete("formatter did not produce a patch, check CMake and the pin")
         if rc not in (0, 1) or re.search(
-            r"(?m)^(?:fatal:|SKIP:|Traceback \(most recent call last\):|.*timed out after "
+            r"(?m)^(?:fatal:|SKIP:|.*timed out after "
             r"|.*command not found|.*No such file or directory)", output
         ):
             raise Incomplete(f"check unavailable or tool error (exit {rc})")
+        if rc and "Traceback (most recent call last):" in output and not re.search(
+            r"(?m)^(?:FAIL|ERROR): |^::error title=fleet-tests failed suites::", output
+        ):
+            raise Incomplete("validator crashed")
+        if rc and check.name == "pr-screenshots":
+            output = self.git(root, "ls-files", "--", "docs/pr-screenshots")
         if rc and not output.strip():
             raise Incomplete("failure without diagnostic")
         return output if rc else ""
@@ -148,7 +165,8 @@ class Runner:
                             if not control.exists():
                                 self.checkout(source, control, base_sha)
                             with tempfile.TemporaryDirectory(dir=scratch) as temp:
-                                inherited = self.execute(control, check, allow, temp)
+                                inherited = self.execute(control, check, allow, temp,
+                                                         control=True)
                             if inherited and not (rows - findings(check.name, inherited, control)):
                                 result = "passed (inherited only)"
                         if result == "failed":
@@ -157,6 +175,9 @@ class Runner:
                     result = f"not run ({error})"
                     status = 2
                 print(f"{check.name}: {result}", flush=True)
+            current = self.git(source, "rev-parse", "HEAD", base + "^{commit}")
+            if current.splitlines() != [head, base_sha]:
+                raise Incomplete("HEAD or the PR base moved during checks, rerun")
             return status
 
 
@@ -166,9 +187,23 @@ def findings(name, text, root):
     if name in {"plan-files", "pr-screenshots"}:
         folder = ".fleet/plans/" if name == "plan-files" else "docs/pr-screenshots/"
         rows = [line for line in text.splitlines() if line.startswith(folder)]
+    elif name == "shader-parity":
+        rows = [line for line in text.splitlines()
+                if not line.startswith(("notice:", "twin added:", "shader_parity_audit:"))]
+    elif name == "glsl-front-end":
+        rows = re.findall(r"(?m)^FAIL .+(?:\n  .+)*", text)
+    elif name == "header-checks":
+        rows = re.findall(r"(?m)^CMake Error .+(?:\n(?:  .+|$))*", text)
+    elif name == "state-mtime":
+        rows = re.findall(r"(?m)^(.+:\d+: .+)$", text)
     elif name == "ruff":
         rows = re.findall(r"(?m)^(\w+\d+ .+\n\s*--> .+)", text)
-    elif name.endswith("-suite") or name in {"fleet-fast", "rules-sweep", "workflow-contract"}:
+    elif name == "fleet-fast":
+        matches = re.findall(r"(?m)^::error title=fleet-tests failed suites::(.+)$", text)
+        rows = matches[-1].split() if matches else []
+        if any(not re.fullmatch(r"[\w.-]+@\d+", row) for row in rows):
+            raise Incomplete("fleet suite failed without a stable failure identity")
+    elif name.endswith("-suite") or name in {"rules-sweep", "workflow-contract"}:
         rows = re.findall(r"(?m)^\s*((?:FAIL|ERROR): .+)$", text)
     else:
         rows = [line.strip() for line in text.splitlines() if line.strip()

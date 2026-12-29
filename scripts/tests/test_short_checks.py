@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import short_check_table as registry  # noqa: E402
 from fleet import fleet_owed_workflows as workflows  # noqa: E402
-from short_checks import Incomplete, Runner  # noqa: E402
+from short_checks import Incomplete, Runner, findings  # noqa: E402
 
 # Independent of the local step reader. Changes to a shell body, action or
 # trigger require an explicit review of its local coverage. Long jobs only
@@ -253,6 +253,24 @@ class TrialMerge(unittest.TestCase):
         self.write(SOURCE, "// debt\n" * 1400)
         self.commit()
         self.grade(1, "creation-size: failed")
+
+    def test_fleet_identity(self):
+        annotation = "::error title=fleet-tests failed suites::"
+        original = findings("fleet-fast", annotation + "one.sh@123", self.root)
+        extra = findings("fleet-fast", annotation + "one.sh@123 two.py@567", self.root)
+        self.assertEqual(list(extra - original), ["two.py@567"])
+        with self.assertRaises(Incomplete):
+            findings("fleet-fast", annotation + "one.sh@?", self.root)
+
+    def test_owner_exception_requires_both_tips(self):
+        runner = Runner()
+        with patch.object(runner, "run", return_value=(0, (
+                '{"state":"OPEN","headRefOid":"head","baseRefOid":"base",'
+                '"labels":[{"name":"human:baseline-raise"}]}'))):
+            self.assertTrue(runner.allowed(self.root, 1, "head", "base"))
+            self.assertFalse(runner.allowed(self.root, 1, "other", "base"))
+            self.assertFalse(runner.allowed(self.root, 1, "head", "other"))
+            self.assertFalse(runner.allowed(self.root, None, "head", "base"))
 
     def test_wrong_pin(self):
         self.write("requirements-dev.txt", "clang-format==0.0.0\n")
