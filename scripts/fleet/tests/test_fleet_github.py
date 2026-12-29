@@ -48,13 +48,6 @@ print(" ".join("%s=%s" % (k, "set" if os.environ.get(k) else "-")
                for k in ("GH_TOKEN", "GITHUB_TOKEN")))
 '''
 
-# A "real gh" that reports the identity and tokens of its own process.
-IDENTITY_BODY = r'''
-import os
-print(os.environ.get("FLEET_GH_IDENTITY", "-"),
-      *("set" if os.environ.get(k) else "-" for k in ("GH_TOKEN", "GITHUB_TOKEN")))
-'''
-
 SECRETS = ("secret-owner", "secret-repo", "4242", "TITLE-SECRET", "BODY-SECRET",
            "https://github.com/secret-owner/secret-repo/issues/4242", "ghp_TOKENSECRET")
 
@@ -105,6 +98,38 @@ class Base(unittest.TestCase):
             })
         env.update(extra)
         return env
+
+
+class RunEnvironment(unittest.TestCase):
+    def test_child_receives_selected_identity_or_inherits_caller(self):
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.dict(os.environ, {
+            "PATH": tmp,
+            "FLEET_GH_IDENTITY": "app",
+            "GH_TOKEN": "synthetic-app-token",
+            "GITHUB_TOKEN": "synthetic-alternate-token",
+        }):
+            for key in fleet_github.ACCOUNTING_ENV:
+                os.environ.pop(key, None)
+            make_gh(tmp, """\
+import json, os
+import sys
+
+if sys.argv[1:3] not in (["api", "user"], ["issue", "comment"]):
+    sys.exit("unexpected gh command")
+print(json.dumps([os.environ.get(key) for key in
+                  ("FLEET_GH_IDENTITY", "GH_TOKEN", "GITHUB_TOKEN")]))
+""")
+            for args in (["api", "user"],
+                         ["issue", "comment", "7", "--repo", "example/fake", "--body", "probe"]):
+                for route, options, expected in (
+                    ("user", {"env": user_environment()}, ["user", None, None]),
+                    ("inherited", {}, ["app", "synthetic-app-token", "synthetic-alternate-token"]),
+                ):
+                    with self.subTest(command=args[:2], route=route):
+                        proc = fleet_github.run(args, capture_output=True, text=True,
+                                                timeout=10, **options)
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertEqual(json.loads(proc.stdout), expected)
 
 
 class Classification(unittest.TestCase):
@@ -428,23 +453,6 @@ class Launcher(Base):
             self.assertEqual(fleet_github._launch_depth({"FLEET_GH_LAUNCH_DEPTH": raw}), 0, raw)
         self.assertEqual(fleet_github._launch_depth({}), 0)
         self.assertEqual(fleet_github._launch_depth({"FLEET_GH_LAUNCH_DEPTH": "5"}), 5)
-
-
-class ChildEnvironment(Base):
-    def test_env_is_what_the_child_runs_with(self):
-        gh_dir = Path(make_gh(self.root / "identity", IDENTITY_BODY)).parent
-        daemon = {"PATH": str(gh_dir), "FLEET_GH_IDENTITY": "app",
-                  "GH_TOKEN": "ghs_SYNTHETIC", "GITHUB_TOKEN": "ghs_SYNTHETIC"}
-        calls = (["api", "user"], ["issue", "comment", "1", "--repo", "o/r", "--body", "x"])
-        with unittest.mock.patch.dict(os.environ, daemon):
-            for name in fleet_github.ACCOUNTING_ENV:
-                os.environ.pop(name, None)
-            for args in calls:
-                for env, want in ((user_environment(), "user - -"), (None, "app set set")):
-                    with self.subTest(args=args[:2], env=want):
-                        got = fleet_github.run(args, env=env, capture_output=True, text=True,
-                                               timeout=60)
-                        self.assertEqual(got.stdout.strip(), want, got.stderr)
 
 
 class LoadPages(unittest.TestCase):
