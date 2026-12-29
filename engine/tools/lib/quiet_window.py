@@ -188,19 +188,24 @@ def owner_token_root(owner_token: str) -> str:
 
 
 def windows_native_alive(pid: int, *, strict: bool = False) -> bool:
+    """Whether `pid` still runs.
+
+    One that cannot be read counts as running, or raises OSError with `strict`.
+    """
     library = kernel32()
     handle = library.OpenProcess(0x1000, False, pid)
     if not handle:
         # ERROR_INVALID_PARAMETER is the result for a PID that no longer exists.
-        if strict and ctypes.get_last_error() != 87:
-            raise ctypes.WinError(ctypes.get_last_error())
-        return False
+        error = ctypes.get_last_error()
+        if strict and error != 87:
+            raise ctypes.WinError(error)
+        return error != 87
     try:
         code = ctypes.c_ulong()
         if not library.GetExitCodeProcess(handle, ctypes.byref(code)):
             if strict:
                 raise ctypes.WinError(ctypes.get_last_error())
-            return False
+            return True
         return code.value == 259
     finally:
         library.CloseHandle(handle)
@@ -538,11 +543,13 @@ def process_ended(pid: int) -> bool:
     return False
 
 
-def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | None:
+def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int] | None:
     """The launcher pinned to its start stamp; None when it is already gone.
 
-    IncompletePoll where that cannot be told. The launcher started before this
-    process, so a pid stamped later is a recycled one.
+    IncompletePoll where that cannot be told, and where the stamp cannot be read:
+    pinned by its pid alone, a launcher is followed to whatever takes that pid.
+    The launcher started before this process, so a pid stamped later is a
+    recycled one.
     """
     source = f"launcher pid={pid}"
     if not observed_alive(pid, owner_token, source):
@@ -552,19 +559,15 @@ def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | No
     if stamp is None:
         if process_gone(pid, owner_token, source):
             return None
-        # Pinned by its pid alone, a launcher is followed to whatever takes that
-        # pid. Windows cannot always map a launcher's pid to a stamp, and other
-        # systems have none.
-        if platform.system() in ("Linux", "Darwin"):
-            raise IncompletePoll(f"{source} start time could not be read")
-    elif not own:
+        raise IncompletePoll(f"{source} start time could not be read")
+    if not own:
         raise IncompletePoll("this process's own start time could not be read")
-    elif stamp > own:
+    if stamp > own:
         return None
     return pid, owner_token, stamp
 
 
-def launcher_ended(launcher: tuple[int, str, int | None]) -> bool | None:
+def launcher_ended(launcher: tuple[int, str, int]) -> bool | None:
     """Whether the launcher is gone, or its pid another's; None when it cannot be told."""
     pid, owner_token, stamp = launcher
     try:
@@ -1875,7 +1878,7 @@ def session_lease(path: Path, seen: dict | None = None) -> dict | None:
 
 def pin_start(
     path: Path, pid: int, owner_token: str
-) -> tuple[tuple[int, str, int | None], dict] | None:
+) -> tuple[tuple[int, str, int], dict] | None:
     """The launcher and the lease of a parker, once both can be read; None once either is over.
 
     Each turn asks after both, so one that cannot be read never hides the end of

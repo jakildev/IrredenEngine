@@ -261,8 +261,9 @@ class SessionFaults(QuietFaults):
             "lease deleted": self.drop,
             "lease replaced": self.create_lease,
         }
-        for bound, exported, end in itertools.product((False, True), (False, True), ends):
-            with self.fresh((bound, exported, end)):
+        for mode, bound, exported, end in itertools.product(
+                ("--session", "--follow-call"), (False, True), (False, True), ends):
+            with self.fresh((mode, bound, exported, end)):
                 if exported:
                     self.export_lease()
                 # An exit shows without the stat; these two show once it can be read.
@@ -275,7 +276,7 @@ class SessionFaults(QuietFaults):
                 self.at(1020.0, ends[end])
                 # A parker that missed the end stops here, and fails the case.
                 self.at(1300.0, self.drop)
-                self.assertEqual(self.park(), 0)
+                self.assertEqual(self.park(mode), 0)
                 self.assertTrue(self.unread)
                 self.assertEqual(bool(self.rows), bound)
                 self.assertGreaterEqual(self.ended_at, 1020.0)

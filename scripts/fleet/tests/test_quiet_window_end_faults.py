@@ -69,7 +69,11 @@ class WindowEndFaults(QuietFaults):
         The reads of `command` are the watched ones. A row covers the lease, so the hold's
         events are the whole report.
         """
-        stop = self.record_stop() if self.q.HOLDS_RUNTIMES else None
+        if self.q.HOLDS_RUNTIMES:
+            stop = self.record_stop()
+        else:
+            stop = None
+            self.run_cmd("lease-create", "other", "--pid", "42")
         self.hold()
         record = self.q.RECORDS / "hold" / RECORD
         row = {**self.q.read_json(record), "hold_runtimes": "on"}

@@ -2,7 +2,8 @@
 
 The parker loop, the sampler, the barrier and the finish are the real ones.
 Faults are raised at the file calls, so a case holds for any way the helper reads.
-A process is read as on Linux, from a simulated /proc/<pid>/stat, on every host.
+A process is read as on Linux, from a simulated /proc/<pid>/stat, on every host. With
+`WINDOWS` it is read as on native Windows, through simulated kernel calls.
 """
 
 import contextlib
@@ -46,8 +47,72 @@ def helper():
     return module, module.parser(), places
 
 
+class WindowsOs:
+    """The real `os`, under the name the helper asks for on native Windows."""
+
+    name = "nt"
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+
+class SimulatedKernel32:
+    """The kernel calls that read one process, over the processes of a `QuietFaults` host.
+
+    A process in `dead` no longer opens, and gives the error Windows gives for a
+    pid that names none. One in state "Z" has ended while another process still
+    has it open. Each call is one read of the watched poll. A handle is its pid.
+    """
+
+    ACCESS_DENIED, NO_SUCH_PROCESS, STILL_ACTIVE = 5, 87, 259
+
+    def __init__(self, host):
+        self.host = host
+
+    def failing(self, answer):
+        """`answer()`, or 0 and an error where the call fails."""
+        try:
+            return answer()
+        except (OSError, ValueError, IndexError):
+            self.host.last_error = self.ACCESS_DENIED
+            return 0
+
+    def call(self, name, pid, answer):
+        path = Path("/proc") / str(pid) / name
+        return self.failing(lambda: self.host.read(path, answer))
+
+    def OpenProcess(self, access, inherit, pid):
+        if pid in self.host.dead:
+            self.host.last_error = self.NO_SUCH_PROCESS
+            return 0
+        return self.call("OpenProcess", pid, lambda: pid)
+
+    def GetExitCodeProcess(self, pid, code):
+        def answer():
+            code._obj.value = 0 if self.host.states.get(pid) == "Z" else self.STILL_ACTIVE
+            return 1
+
+        return self.call("GetExitCodeProcess", pid, answer)
+
+    def GetProcessTimes(self, pid, *times):
+        def answer():
+            line = self.host.text(Path("/proc") / str(pid) / STAT)
+            times[0]._obj.value = int(line.split(") ")[-1].split()[19])
+            return 1
+
+        return self.failing(answer)
+
+    def CloseHandle(self, _):
+        return 1
+
+
 class QuietFaults(unittest.TestCase):
     """One simulated host per case: its clock, CPU counter, file faults and other processes."""
+
+    # Whether the helper runs as on native Windows; as on Linux where not.
+    WINDOWS = False
+    # What names process 42 to its parker as the launcher.
+    LAUNCHER = ("--launcher-pid", "42")
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -80,12 +145,19 @@ class QuietFaults(unittest.TestCase):
         self.children = {}
         self.enterContext(patch.object(q.time, "time", lambda: self.clock))
         self.enterContext(patch.object(q.time, "sleep", self.advance))
-        self.enterContext(patch.object(q, "pid_alive", lambda pid, _="": pid not in self.dead))
-        self.enterContext(patch.object(q.platform, "system", return_value="Linux"))
-        self.enterContext(patch.object(q, "windows_process_start", self.windows_start))
+        self.enterContext(patch.object(q, "kernel32", lambda: SimulatedKernel32(self)))
         self.enterContext(patch.object(
-            q, "windows_native_alive", lambda pid, strict=False: pid not in self.dead))
-        self.enterContext(patch.object(q, "windows_native_pid", lambda pid, _="": pid))
+            q.ctypes, "get_last_error", lambda: self.last_error, create=True))
+        self.enterContext(patch.object(
+            q.ctypes, "WinError", lambda code: OSError(code, "injected"), create=True))
+        self.last_error = 0
+        if self.WINDOWS:
+            self.enterContext(patch.object(q, "os", WindowsOs()))
+            self.enterContext(patch.object(q, "HOLDS_RUNTIMES", False))
+        else:
+            self.enterContext(patch.object(q, "pid_alive", lambda pid, _="": pid not in self.dead))
+        self.enterContext(patch.object(
+            q.platform, "system", return_value="Windows" if self.WINDOWS else "Linux"))
         self.enterContext(patch.object(q, "tree_snapshot", self.snapshot))
         self.enterContext(patch.object(q, "cpu_times", lambda pids: {
             pid: total for pid, total in self.children.items() if pid in pids}))
@@ -204,13 +276,6 @@ class QuietFaults(unittest.TestCase):
         state, stamp = self.states.get(pid, "S"), self.stamps.get(pid, 1)
         return f"{pid} (a (process)) {state} " + "0 " * 18 + f"{stamp} 0\n"
 
-    def windows_start(self, pid):
-        try:
-            line = self.text(Path("/proc") / str(pid) / STAT)
-            return int(line.split(") ")[-1].split()[19])
-        except (OSError, ValueError, IndexError):
-            return None
-
     # --- The parts beside the parker ---
 
     def run_cmd(self, *words):
@@ -251,9 +316,9 @@ class QuietFaults(unittest.TestCase):
                              or self.clock > self.release[0] + 3):
             self.finish()
 
-    def park(self):
-        """The session parker's whole life; ends with the lease unless a case ends it sooner."""
-        code = self.run_cmd("park", "pane", "--session", "--launcher-pid", "42")
+    def park(self, mode="--session"):
+        """The parker's whole life; ends with the lease unless a case ends it sooner."""
+        code = self.run_cmd("park", "pane", mode, *self.LAUNCHER)
         self.ended_at = self.clock
         if self.release:
             self.finish()
@@ -363,7 +428,7 @@ class QuietFaults(unittest.TestCase):
         """`watched(nth, act)` once per fault of each process it reads; `check` after each."""
         with self.fresh("reads"):
             reads = watched(None, None)
-        nths = [nth for nth, path in enumerate(reads) if path.name == STAT]
+        nths = [nth for nth, path in enumerate(reads) if path.parts[1] == "proc"]
         self.assertTrue(nths)
 
         def shown(change):
@@ -377,6 +442,9 @@ class QuietFaults(unittest.TestCase):
             "ended": shown(lambda line: line.replace(") S", ") Z")),
         }
         for nth, name in itertools.product(nths, faults):
+            if reads[nth].name != STAT and name != "failed":
+                # A call that answers with a number has no text to damage.
+                continue
             with self.fresh((nth, str(reads[nth]), name)):
                 watched(nth, faults[name])
                 self.assertEqual(len(self.fired), 1)
