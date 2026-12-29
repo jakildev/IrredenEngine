@@ -416,11 +416,15 @@ meets the cadence-4 row's.
   tag, whose first is the most expensive of the run, cost 0.054 of the twin's
   total at w0 and 0.020 at wauto. Each class call then costs 16% (w0) or 5%
   (wauto) more than the twin's mean call.
-- **The detection's other cost** is mostly in the update that tests the slow
-  class: its contact merge, and one entity lookup per touched listener in
-  `endTick`. The update after it, which carries the standing contacts over,
-  costs 0.02 to 0.08 of the twin averaged over the interval. #6229 carries the
-  reduction.
+- **The detection's other cost** at this slice was mostly in the update that
+  tests the slow class: its contact merge, and one entity lookup per touched
+  listener in `endTick`. The update after it, which carries the standing
+  contacts over, cost 0.02 to 0.08 of the twin averaged over the interval. PR
+  #6448 later changed that bookkeeping: `endTick` answers a listener that is
+  still on its mover row from the row, without looking the entity up, and an
+  update that adds no pending contact derives the pair order from its contacts
+  instead of sorting the pairs again. § "The detection before and after PR
+  #6448" has its readings.
 
 The detection's split is from a
 [separate probe](https://github.com/jakildev/IrredenEngine/issues/5676#issuecomment-7882369705)
@@ -451,6 +455,38 @@ in ms an update:
   (`events-all-n1000-m1000-dynamic`, 0.1729 ms). At cadence 4 it is 10,000 for
   both systems (detection 0.7887 ms, response 0.3800 ms, at 100,000 colliders).
   This capture timed no response cell with fewer than 10,000 movers at cadence 1.
+
+### The detection before and after PR #6448
+
+The [capture](https://github.com/jakildev/IrredenEngine/issues/6477#issuecomment-8189899614)
+was taken on `darwin-arm64-m4-max-m4-max`, 2026-12-29, from Release trees of
+`a1b23e2a6` (before) and `d3e538c29` (after), which differ by that PR alone. One
+quiet-guard hold covered both and reads `GUARDED`, and every counted run is
+`RESULT=CLEAN`. `detection` mean `Avg(ms)` an update over five runs, with the
+lowest and highest run:
+
+| Cell | Workers | Commit | Twin | Cadence 4 | Ratio |
+|---|---|---|---:|---:|---:|
+| events-all-cadence4-n1000-m1000-dynamic | w0 | `a1b23e2a6` | 1.2928 (1.1870–1.4210) | 0.3933 (0.3441–0.4183) | 0.304 |
+| | | `d3e538c29` | 1.1620 (0.9410–1.3020) | 0.3969 (0.3374–0.4419) | 0.342 |
+| | wauto | `a1b23e2a6` | 0.5258 (0.4370–0.6020) | 0.1707 (0.1070–0.2259) | 0.325 |
+| | | `d3e538c29` | 0.5404 (0.4650–0.5990) | 0.1730 (0.1581–0.1918) | 0.320 |
+| events-movers-cadence4-n100000-m10000-static | w0 | `a1b23e2a6` | 3.1214 (3.0300–3.2840) | 2.4060 (1.9943–2.6349) | 0.771 |
+| | | `d3e538c29` | 3.0772 (2.9000–3.2360) | 2.1265 (1.7284–2.4293) | 0.691 |
+| | wauto | `a1b23e2a6` | 1.6702 (1.4310–1.8450) | 1.8517 (1.7009–2.1483) | 1.109 |
+| | | `d3e538c29` | 1.6582 (1.3820–1.8430) | 1.3329 (1.2531–1.5067) | 0.804 |
+
+- **At 100,000 colliders and wauto** the cadence-4 detection fell from 1.85 to
+  1.33 ms, and the two run ranges do not meet. At w0 it fell from 2.41 to
+  2.13 ms, inside overlapping ranges.
+- **At 1,000 colliders** the cadence-4 mean moved by under 0.01 ms. The w0 ratio
+  rose with a lower twin mean.
+- **One row the PR did not touch also moved:** the index build of the movers
+  cadence-4 cell at wauto read 0.70 ms before and 0.90 ms after, in run ranges
+  that do not meet. The cause was not measured.
+- **Do not compare these with the 2026-12-20 table.** The trees differ, that
+  capture ran unguarded on a host in use, and the `events-all` w0 twin read
+  0.33 ms there against 1.29 ms on `a1b23e2a6` here. The cause was not measured.
 
 ## Reading it again
 
