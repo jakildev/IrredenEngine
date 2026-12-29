@@ -24,6 +24,7 @@ if not HELPER.exists():
     sys.exit(3)
 
 LEASE, LISTING, RECORD = "lease.json", "records", "record.json"
+MISSING = "(missing)"
 START, BARRIER, FAULT, RELEASE = 1000.0, 1010.0, 1015.0, 1030.0
 
 
@@ -476,12 +477,25 @@ class SessionFaults(unittest.TestCase):
                 self.assertGreater(self.clock, START + 600)
                 self.assertEqual(self.reports[0][0], verdict)
 
-    def test_any_file_of_a_poll_may_read_damaged(self):
-        """Each file in turn cut short, not an object, or with one value of the wrong type."""
+    @staticmethod
+    def damaged_file(whole, damage):
+        """The file of `whole()` as one damaged read shows it: a text, or a (field, value)."""
+        with whole() as file:
+            row = json.load(file)
+        if isinstance(damage, str):
+            return io.StringIO(damage)
+        field, value = damage
+        row[field] = value
+        if value == MISSING:
+            del row[field]
+        return io.StringIO(json.dumps(row))
+
+    def each_damage(self, watched, values, check, texts=(), names=None):
+        """`watched(nth, act)` once per damage of each file it reads; `check` after each."""
         with self.fresh("reads"):
-            reads = self.watched_hold(work=self.SPIKE)
+            reads = watched(None, None)
         for nth, path in enumerate(reads):
-            if path.suffix != ".json":
+            if path.suffix != ".json" or names and path.name not in names:
                 continue
             with self.fresh((nth, path.name, "fields")):
                 fields = []
@@ -492,19 +506,118 @@ class SessionFaults(unittest.TestCase):
                     fields.extend(json.loads(text))
                     return io.StringIO(text)
 
-                self.watched_hold(nth, note, self.SPIKE)
+                watched(nth, note)
             self.assertTrue(fields)
-            for damage in ("", "{", "[]", *itertools.product(fields, (None, "x", [], -1))):
+            for damage in (*texts, *itertools.product(fields, values)):
                 with self.fresh((nth, path.name, damage)):
-                    def damaged(whole, damage=damage):
-                        with whole() as file:
-                            row = json.load(file)
-                        text = damage if isinstance(damage, str) else json.dumps(
-                            {**row, damage[0]: damage[1]})
-                        return io.StringIO(text)
+                    watched(nth, functools.partial(self.damaged_file, damage=damage))
+                    self.assertEqual(len(self.fired), 1)
+                    check()
 
-                    self.watched_hold(nth, damaged, self.SPIKE)
-                    self.assertEqual(self.reports[0][0], "BREACH")
+    def test_any_file_of_a_poll_may_read_damaged(self):
+        """Each file in turn cut short, not an object, or with one value of the wrong type."""
+        self.each_damage(
+            lambda nth, act: self.watched_hold(nth, act, self.SPIKE), (None, "x", [], -1),
+            lambda: self.breached(self.reports[0]), ("", "{", "[]"))
+
+    def test_a_damaged_read_alone_does_not_uncover_the_hold(self):
+        """A record that lacks a field, or shows a window that has ended, retires no window."""
+        self.each_damage(
+            self.watched_hold, (MISSING, -1, "released"),
+            lambda: self.guarded(self.reports[0]), ("", "{", "[]"))
+
+    def test_a_damaged_row_leaves_the_measured_command_left_out(self):
+        """The measured command works all through the hold, and only its park's row names it."""
+        def watched(nth, act):
+            self.children = {77: 0.0}
+            meta = self.q.read_json(self.lease / LEASE)
+            self.q.atomic_json(self.q.parker_dir(self.lease, meta) / "900.json", dict(
+                pid=900, start_time=1, state="parked", measurement_root=77))
+            for step in range(100):
+                self.at(BARRIER + step * .25, lambda: self.children.update(
+                    {77: self.children[77] + .25}))
+            return self.watched_hold(nth, act)
+
+        self.each_damage(watched, (MISSING, None, -1),
+                         lambda: self.guarded(self.reports[0]), ("", "{"), {"900.json"})
+
+    @contextlib.contextmanager
+    def damaged_at(self, target, nth, damage):
+        """Read `nth` of `target` finds it damaged; yields the count of its reads."""
+        reads = []
+
+        def opened(path, *args, **kwargs):
+            whole = functools.partial(self.real_open, path, *args, **kwargs)
+            if path != target or args or "mode" in kwargs:
+                return whole()
+            reads.append(path)
+            return self.damaged_file(whole, damage) if len(reads) - 1 == nth else whole()
+
+        with patch.object(self, "opened", opened):
+            yield reads
+
+    def test_a_damaged_row_of_a_live_parker_is_not_removed(self):
+        meta = self.q.read_json(self.lease / LEASE)
+        row = self.q.parker_dir(self.lease, meta) / "900.json"
+        for damage in ("", *itertools.product(("pid", "start_time"), (MISSING, 0, -1))):
+            for nth in (0, 1):
+                with self.subTest(damage=damage, nth=nth):
+                    self.q.atomic_json(row, dict(pid=900, start_time=1, state="parked"))
+                    self.dead = {0, -1}
+                    with self.damaged_at(row, nth, damage) as reads:
+                        self.q.drop_rows(self.lease, meta)
+                    self.assertGreater(len(reads), nth)
+                    self.assertTrue(row.exists())
+
+    # --- The stops of a hold ---
+
+    def record_stop(self):
+        """A stopped runtime recorded in a lease of its own; returns the stop, logs its signals."""
+        self.run_cmd("lease-create", "other", "--pid", "42")
+        stop = self.q.lease_path("other") / self.q.RUNTIME_HELD_FILE
+        self.q.atomic_json(stop, {"lease": "l", "pid": 500, "start_time": 1, "tag": "other"})
+        self.continued = []
+        self.enterContext(patch.object(
+            self.q.os, "kill", lambda pid, _: self.continued.append((self.clock, pid))))
+        return stop
+
+    @unittest.skipIf(os.name == "nt", "no hold stops a runtime on native Windows")
+    def test_a_damaged_read_continues_no_runtime_inside_the_hold(self):
+        def watched(nth, act):
+            stop = self.record_stop()
+            row = self.q.read_json(stop)
+            stop.unlink()
+            self.at(BARRIER + 1, lambda: self.q.atomic_json(stop, row))
+            with patch.object(self, "request", functools.partial(
+                    self.request, hold_runtimes="on")):
+                return self.watched_hold(nth, act)
+
+        def check():
+            self.guarded(self.reports[0])
+            self.assertEqual([pid for _, pid in self.continued], [500])
+            self.assertGreaterEqual(self.continued[0][0], RELEASE)
+
+        self.each_damage(watched, (MISSING, -1, "released"), check, names={RECORD})
+
+    @unittest.skipIf(os.name == "nt", "no hold stops a runtime on native Windows")
+    def test_a_damaged_stop_is_not_a_lost_runtime(self):
+        """By the sweep and by a finish: a stop goes only once its runtime was continued."""
+        window = {"phase": "held", "path": str(self.root / "window")}
+        settles = {
+            "sweep": lambda stop: self.q.settle_stop(stop),
+            "finish": lambda stop: self.q.release_runtimes(window) == ([], True),
+        }
+        for name, settle in settles.items():
+            for damage in ("", "{", *itertools.product(
+                    ("lease", "pid", "start_time", "tag"), (MISSING, None, -1))):
+                for nth in (0, 1):
+                    with self.fresh((name, damage, nth)):
+                        stop = self.record_stop()
+                        with self.damaged_at(stop, nth, damage) as reads:
+                            settled = settle(stop)
+                        self.assertGreater(len(reads), nth)
+                        self.assertEqual(settled, not stop.exists())
+                        self.assertEqual(bool(self.continued), settled)
 
     def test_a_poll_reads_no_lease_but_its_own(self):
         self.run_cmd("lease-create", "other", "--pid", "42")

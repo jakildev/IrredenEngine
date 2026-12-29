@@ -286,7 +286,9 @@ drain limit and settling rules unchanged.
   window whose owner ended holds until its record is removed, so no window is
   admitted while that removal fails. A record that is there and cannot be read
   counts as a window that holds: no sweep continues a runtime and no barrier
-  begins a hold beside it, and the barrier's refusal names it. A refusal that
+  begins a hold beside it, and the barrier's refusal names it. A record or a stop
+  is read only once two reads in a row agree, so one damaged read retires no
+  window and drops no stop. A refusal that
   cannot read its record, or that leaves a recorded stop unsettled, leaves the
   record where it is, for the sweep after its owner's end. A stop that cannot
   be examined counts as there: it is kept when its lease is removed. A finish that

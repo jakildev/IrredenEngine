@@ -141,6 +141,28 @@ def read_present(path: Path) -> dict | None:
     return value
 
 
+def read_agreed(path: Path) -> dict | None:
+    """As `read_present`, for a file that is acted on where one damaged read would do harm.
+
+    The value is one that two reads in a row show; ValueError where no two of
+    three do. Three cover a writer that replaces the file between two of them.
+    """
+    last = read_present(path)
+    for _ in range(2):
+        value, last = last, read_present(path)
+        if last == value:
+            return value
+    raise ValueError(f"{path}: no two reads agree")
+
+
+def read_settled(path: Path) -> dict | None:
+    """As `read_agreed`; None as well where the file cannot be read."""
+    try:
+        return read_agreed(path)
+    except (OSError, ValueError):
+        return None
+
+
 def absent(path: Path) -> bool:
     """Nothing is at `path`; False where that cannot be told."""
     try:
@@ -810,7 +832,7 @@ def admission_entries(directory: Path) -> list[Path]:
 
 def admission_row(path: Path, pid_key: str) -> dict | None:
     try:
-        row = read_present(path)
+        row = read_agreed(path)
         if row is None:
             return None
         if int(row[pid_key]) <= 0:
@@ -1024,7 +1046,9 @@ def scan_records(owner: str | None = None) -> tuple[list[dict], list[Path]]:
     """Every window's row, and the records that are there and could not be read.
 
     An unread record may be a window that holds, so a reader that would begin a
-    hold or continue a runtime does neither while there is one. A record whose
+    hold or continue a runtime does neither while there is one. A record counts
+    as read only by `read_agreed`: one damaged read can lack a field, or show a
+    window that has ended, and must not retire a window that holds. A record whose
     owner has ended and that could not be retired is still a row: its window
     holds until the record is gone.
     """
@@ -1034,7 +1058,7 @@ def scan_records(owner: str | None = None) -> tuple[list[dict], list[Path]]:
     stamp = now()
     for path in paths or []:
         try:
-            row = read_present(path / "record.json")
+            row = read_agreed(path / "record.json")
         except (OSError, ValueError):
             unread.append(path)
             continue
@@ -1495,7 +1519,7 @@ def settle_stop(stop: Path) -> bool:
     short leaves the finish one of the two to read. With no such window there is
     no report.
     """
-    held = read_json(stop)
+    held = read_settled(stop)
     outcome = continue_runtime(held)
     if outcome == UNDELIVERED:
         return absent(stop)
@@ -1562,7 +1586,7 @@ def release_runtimes(record: dict) -> tuple[list[str], bool]:
         return lost, True
     stops, settled = all_stops()
     for stop in stops:
-        held = read_json(stop)
+        held = read_settled(stop)
         if held is None:
             settled = settled and absent(stop)
             continue
@@ -1611,17 +1635,19 @@ def release_ended_holds() -> None:
 
 
 def excluded_roots(
-    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path]
+    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path],
+    *, strict: bool = False,
 ) -> set[int]:
     """The subtrees a sample leaves out; adds the lease's other live parks to `parks`.
 
     A park already in `parks` stays excluded after its row is gone, until the
-    process that held the call has exited too.
+    process that held the call has exited too. IncompletePoll where a row cannot
+    be read, for a caller that is `strict`: what it leaves out is then unknown.
     """
     roots = {own_pid}
     if measurement_root > 0:
         roots.add(measurement_root)
-    for row in live_parkers(path, meta):
+    for row in live_parkers(path, meta, admission=strict):
         pid = int(row["pid"])
         if pid != own_pid:
             parks[int(row.get("call_root", 0)) or pid] = parker_dir(path, meta) / f"{pid}.json"
@@ -1828,7 +1854,7 @@ def drop_rows(
 ) -> None:
     """Remove the lease's rows whose writer is gone, except `keep`, and the launcher's own."""
     for entry in parker_dir(path, meta).glob("*.json"):
-        row = read_json(entry)
+        row = read_settled(entry)
         if row is None or entry in keep:
             continue
         launched = launcher_token and row.get("launcher_token") == launcher_token
@@ -1924,7 +1950,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                     if records:
                         sample, threshold = settle_rule(records)
                         excluded = excluded_roots(
-                            path, meta, os.getpid(), measurement_root, parks
+                            path, meta, os.getpid(), measurement_root, parks, strict=True
                         )
                 else:
                     payload = status_payload(args.tag)
