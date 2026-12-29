@@ -10,8 +10,10 @@ these keys more in the state:
   "empty_reads": numbers of the carrier reads, from 1, that answer `[]` whatever
              carries the label
   "carrier_reads": how many were asked for
+  "discussions": {number: [labels]} of the one repository
 
-Deleting a label takes it off every item, as on GitHub.
+Deleting a label takes it off every item, as on GitHub. The issue list shows no
+discussion, and the list of discussions takes no label filter.
 """
 import json
 import subprocess
@@ -31,9 +33,15 @@ def add(state, name, archived_at=None):
         "node_id": f"LA_{gh.take_id(state)}", "archived_at": archived_at}
 
 
+def labelled(state):
+    """The label list of every item, discussions included."""
+    return [*(row["labels"] for row in state["items"].values()),
+            *state.get("discussions", {}).values()]
+
+
 def sync(state):
-    for row in state["items"].values():
-        for name in row["labels"]:
+    for labels in labelled(state):
+        for name in labels:
             if name not in state.setdefault("catalog", {}):
                 add(state, name)
 
@@ -43,8 +51,8 @@ def delete(state, node):
     name = next((n for n, row in state["catalog"].items() if row["node_id"] == node), None)
     if name is not None:
         del state["catalog"][name]
-        for row in state["items"].values():
-            row["labels"] = [other for other in row["labels"] if other != name]
+        for labels in labelled(state):
+            labels[:] = [other for other in labels if other != name]
     return name
 
 
@@ -65,8 +73,25 @@ def _carriers(state, repo, query):
     return gh._page(rows, query)
 
 
+def _discussions(state, fields):
+    """A page of 100 discussions; the cursor is the number of rows before it."""
+    rows = [{"number": int(number),
+             "labels": {"totalCount": len(labels), "nodes": [{"name": name} for name in labels]}}
+            for number, labels in state.get("discussions", {}).items()]
+    start = int(fields.get("after", 0))
+    return json.dumps({"data": {"repository": {"discussions": {
+        "pageInfo": {"hasNextPage": len(rows) > start + 100, "endCursor": str(start + 100)},
+        "nodes": rows[start:start + 100]}}}})
+
+
+def is_write(argv):
+    return argv[1:2] == ["-X"] or argv[1:2] == ["graphql"] and "query=mutation" in " ".join(argv)
+
+
 def _catalog(state, argv):
     """The answer to a call about the label list; None for any other call."""
+    if argv[:2] == ["api", "graphql"] and "discussions(" in argv[3]:
+        return _discussions(state, dict(word.split("=", 1) for word in argv[5::2]))
     if argv[:2] == ["api", "graphql"]:
         if argv[2:5] != ["-f", f"query={DELETE}", "-f"] or not argv[5].startswith("id="):
             raise gh._unmodeled(argv)
@@ -109,7 +134,7 @@ def _catalog(state, argv):
 def answer(argv, stdin):
     state = gh.load()
     sync(state)
-    line = " ".join(argv)
+    line = " ".join(" ".join(argv).split())
     failed = any(fragment in line for fragment in state["fail"])
     try:
         found = "" if failed else _catalog(state, argv)
@@ -117,7 +142,7 @@ def answer(argv, stdin):
         gh.save(state)
     if found is None:
         return gh.answer(argv, stdin)
-    gh._log(("WRITE " if argv[1:2] in (["-X"], ["graphql"]) else "") + line)
+    gh._log(("WRITE " if is_write(argv) else "") + line)
     if failed or any(fragment in line for fragment in state.get("lost", ())):
         raise gh.Failed("gh: Bad Gateway (HTTP 502)")
     return found

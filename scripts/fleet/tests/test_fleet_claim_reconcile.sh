@@ -742,7 +742,7 @@ def one_pass(now, before=None, path=EVIDENCE):
             before(list(args))
         return catalog.run(args, *rest, **kwargs)
     with mock.patch.object(fleet_github, "run", run):
-        return list(subject.retire(R, path, now, True))
+        return list(subject.retire(R, path, now if callable(now) else lambda: now, True))
 
 def passes(*times, **kwargs):
     return [line for now in times for line in one_pass(now, **kwargs)]
@@ -767,7 +767,7 @@ def held():
     return reason == f"blocked by label {NAME}"
 
 def deletes():
-    return [call for call in gh.writes() if "graphql" in call]
+    return [call for call in gh.writes() if "deleteLabel" in call]
 
 ALL = (0, 10, 400, 410, 800, 810, 1200)
 
@@ -778,6 +778,111 @@ def _():
     assert archived() and not deletes()
     passes(310)
     assert not left() and len(deletes()) == 1
+
+def slow(start, seconds, *words):
+    """A clock at `start`, and a `before` that moves it on by `seconds` at each call
+    with `words` in it: how long GitHub takes over that call."""
+    at = [start]
+    def before(argv):
+        if all(word in " ".join(argv) for word in words):
+            at[0] += seconds
+    return lambda: at[0], before
+
+for text, words in (("issue list", ("state=all",)), ("discussion list", ("discussions(",))):
+    @case(f"a first reading with a slow {text} counts from its end")
+    def _(words=words):
+        start()
+        one_pass(0)
+        one_pass(*slow(10, 290, *words))          # ends at 300
+        passes(310, 599)
+        assert left() and not deletes()
+        one_pass(600)
+        assert not left()
+
+@case("a slow second reading counts from its start")
+def _():
+    start()
+    passes(0, 10)
+    one_pass(*slow(300, 100, "state=all"))        # ends at 400
+    assert left() and not deletes()
+    one_pass(401)
+    assert not left()
+
+@case("a name read late in a slow pass counts from its own reading")
+def _():
+    start()
+    change(lambda state: catalog.add(state, "fleet:merge-hold-100"))   # read before NAME
+    one_pass(0)
+    one_pass(*slow(10, 150, "state=all"))         # -100 ends at 160, NAME at 310
+    one_pass(470)
+    assert left() and not left("fleet:merge-hold-100")
+    one_pass(610)
+    assert not left()
+
+@case("a discussion keeps the name, before the archive and after it")
+def _():
+    start(discussions={"4": ["topic", NAME]})
+    passes(*ALL)
+    assert left() and not gh.writes()
+    start()
+    one_pass(0)
+    change(lambda state: state.update(discussions={"4": [NAME]}))
+    passes(10, 400, 800, 1200)
+    assert gh.load()["discussions"]["4"] == [NAME] and not archived() and not deletes()
+
+@case("a discussion that gets the name between the readings keeps it")
+def _():
+    start()
+    passes(0, 10)
+    change(lambda state: state.update(discussions={"4": [NAME]}))
+    passes(400, 800, 1200)
+    assert gh.load()["discussions"]["4"] == [NAME] and not archived() and not deletes()
+
+@case("a discussion on a later page keeps the name, and pages without it do not")
+def _():
+    pages = {str(n): [] for n in range(1000, 1200)}
+    start(discussions={**pages, "4": [NAME]})
+    passes(*ALL)
+    assert left() and not gh.writes()
+    start(discussions={**pages, "4": ["topic"]})
+    passes(0, 10, 310)
+    assert not left()
+
+@case("discussions that cannot be read archive nothing and start the readings again")
+def _():
+    start(fail=["discussions("])
+    lines = passes(*ALL)
+    assert left() and not gh.writes() and "HTTP 502" in lines[0]
+    start()
+    passes(0, 10)
+    change(lambda state: state.update(fail=["discussions("]))
+    one_pass(20)
+    change(lambda state: state.update(fail=[]))
+    passes(400, 699)
+    assert left() and not deletes()
+    one_pass(700)
+    assert not left()
+
+@case("a list of discussions that is damaged or cut short is no empty reading")
+def _():
+    import subprocess
+    row = {"number": 4, "labels": {"totalCount": 1, "nodes": []}}
+    page = lambda nodes, more=False, cursor=None: json.dumps({"data": {"repository": {
+        "discussions": {"pageInfo": {"hasNextPage": more, "endCursor": cursor},
+                        "nodes": nodes}}}})
+    for body in ("<html>", "null", "[]", '{"data": {"repository": null}}', page(None),
+                 page([None]), page([row]), page([], None), page([], True), page([], True, "x")):
+        start()
+        passes(0, 10)
+        def run(args, *rest, **kwargs):
+            if any("discussions(" in word for word in args):
+                return subprocess.CompletedProcess(args, 0, body, "")
+            return catalog.run(args, *rest, **kwargs)
+        with mock.patch.object(fleet_github, "run", run):
+            list(subject.retire(R, EVIDENCE, lambda: 400, True))
+        assert not deletes(), body
+        one_pass(500)
+        assert left(), body
 
 for number in (1, 2, 3):
     @case(f"one empty answer over a held pull request, at reading {number}, deletes nothing")
@@ -884,7 +989,7 @@ for text, body in (("no list", '{"message": "x"}'), ("null", "null"), ("not JSON
                 return subprocess.CompletedProcess(args, 0, body, "")
             return catalog.run(args, *rest, **kwargs)
         with mock.patch.object(fleet_github, "run", run):
-            list(subject.retire(R, EVIDENCE, 400, True))
+            list(subject.retire(R, EVIDENCE, lambda: 400, True))
         assert not deletes()
         one_pass(500)
         assert left()
@@ -901,7 +1006,7 @@ def _():
     assert held() and not deletes()
     start()
     passes(0, 10)
-    one_pass(400, ahead(again, "graphql"))   # deletes the old id, which is gone
+    one_pass(400, ahead(again, f"query={catalog.DELETE}"))   # deletes the old id, which is gone
     assert held() and left()
 
 @case("a name that was unarchived and archived again starts its readings again")
@@ -957,7 +1062,7 @@ def _():
     passes(0, 10)
     passes(20, path=other)
     def first(argv):
-        if "graphql" in argv and not deletes():
+        if f"query={catalog.DELETE}" in argv and not deletes():
             change(lambda state: catalog.delete(state, state["catalog"][NAME]["node_id"]))
     lines = one_pass(400, first, path=other)
     assert not left() and "already gone" in lines[0]
@@ -967,10 +1072,10 @@ def _():
 def _():
     start()
     passes(0, 10)
-    change(lambda state: state.update(fail=["graphql"]))
+    change(lambda state: state.update(fail=["deleteLabel"]))
     lines = passes(400, 410, 500)
     assert left() and len(deletes()) == 1 and "HTTP 502" in lines[0]
-    assert all("PATCH" in call or "graphql" in call for call in gh.writes())
+    assert all("PATCH" in call or "deleteLabel" in call for call in gh.writes())
     change(lambda state: state.update(fail=[]))
     one_pass(710)
     assert not left()

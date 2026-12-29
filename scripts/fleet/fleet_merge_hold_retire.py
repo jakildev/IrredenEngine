@@ -11,22 +11,26 @@ A name is therefore retired in steps, at most one in a pass over it:
 
 1. It comes off every pull request that has merged or closed. That is read from
    the pull request itself, right before each removal.
-2. When no item in any state shows it, the label is archived. GitHub adds an
-   archived label to nothing, and keeps it on what already carries it.
-3. When two reads at least RETIRE_WAIT seconds apart, both made while it is
-   archived, show no item with it, it is deleted by its node id. A label made
-   meanwhile under the same name has another id and survives.
+2. When no issue, pull request or discussion in any state shows it, the label is
+   archived. GitHub adds an archived label to no issue and no pull request, and
+   keeps it on what already carries it.
+3. When two reads, both made while it is archived, show no item with it, it is
+   deleted by its node id. The second starts at least RETIRE_WAIT seconds after
+   the first has ended, however long either takes. A label made meanwhile under
+   the same name has another id and survives.
 
 A carrier, a read that fails or a label that is not the one seen before starts
 the two readings again. A carrier also undoes the archive this host made. An
-open pull request and an issue keep the label whatever else happens.
+open pull request, an issue and a discussion keep the label whatever else happens.
 
 The evidence is this host's own file. An archive made by another host counts
 from what GitHub shows, starts two readings here, and is not undone here.
 
 The label itself is read last before the delete. A person who unarchives it in the
 web page and puts it on an item after that read loses it, because GitHub's delete
-takes no condition. So does one who reopens a pull request after the read in step 1.
+takes no condition. So does one who reopens a pull request after the read in step 1,
+and one who labels a discussion after the last read of those: GitHub does not say
+that it refuses an archived label there.
 
 `fleet-claim reconcile` R17 runs it. Without --apply it reads, says what it would
 do, and writes nothing, its evidence included. A dispatched session writes
@@ -65,6 +69,12 @@ NAMES_PER_PASS = 10
 PAGE_ROWS = 100
 CATALOG_PAGES = 30
 CARRIER_PAGES = 10
+# Every discussion, open or closed: GitHub filters this list by no label.
+DISCUSSIONS = """query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    discussions(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number labels(first: 100) { totalCount nodes { name } } } } } }"""
 DELETE_LABEL = ("mutation($id: ID!) { deleteLabel(input: {id: $id}) "
                 "{ clientMutationId } }")
 
@@ -98,13 +108,53 @@ def catalog(repo):
             if hold_name(str(row.get("name")))}
 
 
+def _discussion_page(repo, after):
+    """One page of the repository's discussions, as `(rows, next cursor)`."""
+    owner, name = repo.split("/")
+    args = ["api", "graphql", "-f", f"query={DISCUSSIONS}", "-f", f"owner={owner}",
+            "-f", f"name={name}", *(["-f", f"after={after}"] if after else [])]
+    try:
+        done = fleet_github.run(args, capture_output=True, text=True,
+                                timeout=merge_hold.GH_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unreadable(f"the discussions of {repo}: {exc}") from exc
+    if done.returncode != 0:
+        raise Unreadable(f"the discussions of {repo}: {' '.join(done.stderr.split())}")
+    try:
+        found = json.loads(done.stdout)["data"]["repository"]["discussions"]
+        rows = [{"number": row["number"], "labels": row["labels"]["nodes"]}
+                for row in found["nodes"]]
+        whole = all(type(row["number"]) is int
+                    and len(row["labels"]["nodes"]) == row["labels"]["totalCount"]
+                    and all(isinstance(label["name"], str) for label in row["labels"]["nodes"])
+                    for row in found["nodes"])
+        more, cursor = found["pageInfo"]["hasNextPage"], found["pageInfo"]["endCursor"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise Unreadable(f"the discussions of {repo} came back damaged") from exc
+    if not whole or type(more) is not bool or more and not cursor:
+        raise Unreadable(f"the discussions of {repo} came back incomplete")
+    return rows, cursor if more else None
+
+
+def _discussions(repo, name):
+    """The rows of every discussion that carries `name`."""
+    rows, after = [], None
+    for _ in range(CARRIER_PAGES):
+        page, after = _discussion_page(repo, after)
+        rows += [row for row in page if name in merge_hold.labels_of(row)]
+        if after is None:
+            return rows
+    raise Unreadable(f"{repo} has more than {CARRIER_PAGES * PAGE_ROWS} discussions")
+
+
 def carriers(repo, name):
-    """The issue rows of every item, in any state, that carries `name`."""
+    """The rows of every item, in any state, that carries `name`. GitHub's issue
+    list has no discussions; they are read when it shows no carrier."""
     rows = _rows(f"repos/{repo}/issues?labels={quote(name, safe='')}&state=all", CARRIER_PAGES)
     if not all(type(row.get("number")) is int and name in merge_hold.labels_of(row)
                for row in rows):
         raise Unreadable(f"the items with {name} came back without it")
-    return rows
+    return rows or _discussions(repo, name)
 
 
 def _label_path(repo, name):
@@ -156,11 +206,11 @@ def _detach(repo, number, name):
 
 class Name:
     """One hold name in one pass, with this host's evidence about it: `row` holds
-    its identity, `ours` when this host archived it, `empty_at` of the first
-    empty reading, and `refused` when GitHub did not archive it."""
+    its identity, `ours` when this host archived it, `empty_at` of the end of the
+    first empty reading, and `refused` when GitHub did not archive it."""
 
-    def __init__(self, repo, name, seen, row, now, apply):
-        self.repo, self.name, self.now, self.apply = repo, name, now, apply
+    def __init__(self, repo, name, seen, row, clock, apply):
+        self.repo, self.name, self.clock, self.apply = repo, name, clock, apply
         same = all(row.get(key) == value for key, value in seen.items())
         self.row = dict(row) if same else dict(seen)
         self.gone = False
@@ -168,12 +218,13 @@ class Name:
     def step(self):
         """Do the one thing that is due; what to say about it."""
         try:
+            began = self.clock()
             items = carriers(self.repo, self.name)
             if items:
                 return self._carried(items)
             if not self.row["archived_at"]:
                 return [self._archive()]
-            return self._observe()
+            return self._observe(began)
         except (Unreadable, Refused) as exc:
             self.row["empty_at"] = None
             return [f"left {self.name} in the label list: {exc}"]
@@ -234,12 +285,13 @@ class Name:
         return (f"archived {self.name}, which nothing carries" if done else
                 f"left {self.name} in the label list: GitHub did not archive it")
 
-    def _observe(self):
+    def _observe(self, began):
+        """An empty reading that started at `began` and has just ended."""
         first = self.row.get("empty_at")
-        if first is None or self.now < first:
-            self.row["empty_at"] = self.now
+        if first is None or began < first:
+            self.row["empty_at"] = max(began, self.clock())
             return []
-        if self.now - first < RETIRE_WAIT:
+        if began - first < RETIRE_WAIT:
             return []
         if not self.apply:
             return [f"would delete {self.name}, which nothing carries"]
@@ -305,8 +357,9 @@ def _only_one(path):
         yield True
 
 
-def retire(repo, path, now, apply):
-    """One pass over the names of `repo`, as the lines to print."""
+def retire(repo, path, clock, apply):
+    """One pass over the names of `repo`, as the lines to print. `clock` gives the
+    time in seconds, asked around each reading."""
     evidence = load(path)
     rows = evidence.setdefault(repo, {})
 
@@ -337,7 +390,7 @@ def retire(repo, path, now, apply):
     due = sorted((name for name in names if not refused(name)),
                  key=lambda name: (visited(name), name))
     for name in due[:NAMES_PER_PASS]:
-        one = Name(repo, name, names[name], rows.get(name, {}), now, apply)
+        one = Name(repo, name, names[name], rows.get(name, {}), clock, apply)
         lines = one.step()
         if one.gone:
             rows.pop(name, None)
@@ -358,14 +411,15 @@ def main(argv=None):
         print(f"R17 retires no label names of {args.repo} from a dispatched session")
         return 0
     # Only tests set this clock.
-    now = float(os.environ.get("FLEET_MERGE_HOLD_NOW") or time.time())
+    fixed = os.environ.get("FLEET_MERGE_HOLD_NOW")
+    clock = (lambda: float(fixed)) if fixed else time.time
     try:
         if not args.apply:
-            for line in retire(args.repo, args.evidence, now, False):
+            for line in retire(args.repo, args.evidence, clock, False):
                 print(f"R17 {line}")
             return 0
         with _only_one(args.evidence) as alone:
-            for line in retire(args.repo, args.evidence, now, True) if alone else ():
+            for line in retire(args.repo, args.evidence, clock, True) if alone else ():
                 print(f"R17 {line}")
     except OSError as exc:
         print(f"R17 stopped retiring label names of {args.repo}: {exc}")

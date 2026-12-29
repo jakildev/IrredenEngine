@@ -267,7 +267,8 @@ Five limits, from how labels work on GitHub:
   last read counts as opened after the release, which no hold covers.
 - Neither does its deletion of a label name. A person who unarchives a name in the
   web page and puts it on a PR after retirement's last read of it loses that label,
-  as does one who opens a closed PR again after the read right before its removal.
+  as does one who opens a closed PR again after the read right before its removal,
+  or puts the name on a discussion after the last read of the discussions.
 - Every rule is judged on what GitHub answers at the read. A comment list that is
   behind keeps a hold on. A label list that is behind can miss a hold set a moment
   ago. A deleted receipt or evidence comment counts until the list shows it gone.
@@ -286,13 +287,14 @@ Around them:
 - **Retirement is not a release.** A release writes to one open PR. R17 also clears
   what old holds leave behind (`fleet_merge_hold_retire.py`): it takes generated
   hold labels off a PR that a direct read shows merged or closed, and removes a
-  name from the repository's label list when nothing carries it. No single empty
-  answer decides that. The name is archived first, because GitHub adds an archived
-  label to nothing and keeps it, and so the hold, on whatever has it. It is
-  deleted by its node id after two more empty reads, five minutes or more apart,
-  with the same archive still standing. A carrier found meanwhile stays held and
-  this host's archive is undone. Nothing is retired from a dispatched session. A
-  PR that is closed and later opened again has lost its hold: set it again.
+  name from the repository's label list when no issue, PR or discussion carries it.
+  No single empty answer decides that. The name is archived first, because GitHub
+  adds an archived label to no issue or PR and keeps it, and so the hold, on
+  whatever has it. It is deleted by its node id after two more empty reads, with
+  the same archive still standing; the second starts five minutes or more after
+  the first has ended. A carrier found meanwhile keeps its label and this host's
+  archive is undone. Nothing is retired from a dispatched session. A PR that is
+  closed and later opened again has lost its hold: set it again.
 - **A lifted hold restores nothing.** The lane reads every other gate again.
 - **An owner step that names `human:baseline-raise` keeps the approval.** Until
   the owner applies that label, R12 does not send the PR back for a red
