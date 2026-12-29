@@ -715,9 +715,26 @@ class Transport(unittest.TestCase):
             codex.posix_path(codex.ROOT / "scripts/fleet"),
             "/c/Program Files/Python", "/usr/bin", "/bin"])
 
+    def test_quiet_wait_guidance_on_launch_and_resume(self):
+        task = codex.prompt("worker", "live", "task:engine:123", "gpt-6.3-astra", "medium")
+        env = {"IR_QUIET_OWNER": "pool-1", "IR_LOCK_ROOT": "/locks"}
+        for resume, flags in (("", ["-C", "/work"]), ("abc", ["resume", "abc"])):
+            with self.subTest(resume=resume), patch.dict(codex.os.environ, env, clear=True):
+                args = codex.command("gpt-6.3-astra", "medium", "/work", ["/work"], task, resume)
+                self.assertIn("--dangerously-bypass-hook-trust", args)
+                self.assertEqual(args[-3:-1], flags)
+                self.assertTrue(args[-1].startswith(task))
+                guidance = args[-1][len(task):]
+                self.assertIn("Script running", guidance)
+                self.assertIn("quiet window", guidance)
+                self.assertIn("waiting on the same call", guidance)
+                self.assertIn("was not run", guidance)
+                self.assertIn("issue it again", guidance)
+
     def test_launch_and_resume_flags(self):
         env = {"IR_QUIET_OWNER": "pool 1", "IR_LOCK_ROOT": "/locks with spaces"}
-        with patch.dict(codex.os.environ, env, clear=True):
+        with patch.dict(codex.os.environ, env, clear=True), patch.object(
+                codex, "QUIET_WAIT_GUIDANCE", "", create=True):
             fresh = codex.command("gpt-6-astra", "xhigh", "/work",
                                   ["/work", "/state"], "task")
             resumed = codex.command("gpt-6-astra", "xhigh", "/work",
@@ -829,6 +846,7 @@ class Transport(unittest.TestCase):
             interactive = codex.command("gpt-6-astra", "xhigh", "/work",
                                         ["/work"], "task", interactive=True)
         for args in (ownerless, interactive):
+            self.assertEqual(args[-1], "task")
             self.assertNotIn("--dangerously-bypass-hook-trust", args)
             self.assertFalse(any(value.startswith("hooks.PreToolUse=") for value in args))
 
@@ -866,6 +884,7 @@ class Transport(unittest.TestCase):
             unexpected = worktree / ".codex/hooks.json"
             unexpected.write_text("{}\n")
             guarded, guarded_stderr = printed_launch()
+            self.assertEqual(guarded[-1], "task")
             self.assertEqual(codex.unexpected_codex_paths(worktree), [unexpected])
             self.assertNotIn("--dangerously-bypass-hook-trust", guarded)
             self.assertFalse(any(value.startswith("hooks.PreToolUse=") for value in guarded))
