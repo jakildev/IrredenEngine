@@ -1,0 +1,12 @@
+BATCH-START offscreen-cpu 2026-12-29T00:16:06Z rounds=1..5 arms=parent-overlap head-overlap
+RUN offscreen-cpu r1 head-overlap rc=0 cpu=[4.98% user, 6.27% sys, 88.73% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r1 parent-overlap rc=0 cpu=[7.12% user, 8.23% sys, 84.64% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r2 parent-overlap rc=0 cpu=[5.51% user, 7.0% sys, 87.48% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r2 head-overlap rc=0 cpu=[6.78% user, 8.2% sys, 85.19% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r3 head-overlap rc=0 cpu=[6.43% user, 6.88% sys, 86.67% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r3 parent-overlap rc=0 cpu=[5.21% user, 6.71% sys, 88.7% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r4 parent-overlap rc=0 cpu=[5.4% user, 6.46% sys, 88.49% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r4 head-overlap rc=0 cpu=[6.35% user, 7.89% sys, 85.74% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r5 head-overlap rc=0 cpu=[5.64% user, 7.33% sys, 87.1% idle ] agents=5 RESULT=CLEAN
+RUN offscreen-cpu r5 parent-overlap rc=0 cpu=[5.48% user, 7.31% sys, 87.20% idle ] agents=5 RESULT=CLEAN
+BATCH-END offscreen-cpu 2026-12-29T00:17:21Z
