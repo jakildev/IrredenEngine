@@ -33,6 +33,8 @@
 #   - a `mac` reconcile only ever removes fleet:claim-mac-* labels
 #   - R17 lifts a merge hold whose condition is met, a reading for its own head
 #     only, and leaves or flags the rest
+#   - R17 retires the label names of holds that nothing carries, and takes no
+#     label off an open pull request or an issue
 
 set -euo pipefail
 
@@ -610,6 +612,592 @@ PY
 LIFT_OUT=$(PATH="$HOLD_DIR/bin:$PATH" python3 "$SCRIPT_DIR/fleet_merge_hold.py" apply < "$HOLD_GH_STATE.finding" 2>&1) || true
 if grep -q "does not carry fleet:merge-hold-1 any more" <<<"$LIFT_OUT"; then ok "R17 leaves a hold its finding does not name"; else bad "R17 leaves a hold its finding does not name ($LIFT_OUT)"; fi
 assert_same "$(hold_writes)" "" "a finding for an earlier hold writes nothing"
+
+echo "=== Phase 7: R17 retires the names of holds that nothing carries ==="
+# Deleting a name takes it off every item, so each case also asks the lane's own
+# predicate whether an approved open pull request is still held.
+unset FLEET_DISPATCH_ID
+export HOLD_GH="$TESTS_DIR/lib_merge_hold_catalog_gh.py" FLEET_MERGE_HOLD_NOW
+echo "[]" > "$PRS_JSON"
+: > "$HOLD_GH_LOG"
+rm -f "$FLEET_STATE_DIR/merge-hold-names.json"
+python3 - "$TESTS_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import lib_merge_hold_catalog_gh as catalog
+import lib_merge_hold_gh as gh
+R, HOLD = "jakildev/IrredenEngine", "fleet:merge-hold"
+bound = f"{HOLD}-11.{'a' * 12}"
+state = gh.new_state(**{
+    f"{R}#801": gh.item(state="closed", merged_at=gh.STAMP, labels=["fleet:approved", bound]),
+    f"{R}#802": gh.item(state="closed", labels=["topic", f"{HOLD}-12", f"{HOLD}-14"]),
+    f"{R}#803": gh.item(labels=["fleet:approved", f"{HOLD}-14"])})
+for name in ("topic", HOLD, f"{HOLD}-mine", f"{HOLD}-15.abc", f"{HOLD}-13"):
+    catalog.add(state, name)                # -13: a released hold's name
+state["empty_reads"] = [12]                 # -14 at the pass that archives
+gh.save(state)
+PY
+assert_contains_once() {
+    if [[ "$1" == *"$2"* && "${1#*"$2"}" != *"$2"* ]]; then ok "$3"; else bad "$3 (got: $1)"; fi
+}
+# names <now> [--apply]: one pass at that time.
+names() {
+    FLEET_MERGE_HOLD_NOW="$1"; shift
+    hold_reconcile "$@"
+}
+# hold_names: the hold names left in the label list, then each item's.
+hold_names() {
+    python3 - <<'PY' | tr -d '\r'
+import json, os
+state = json.load(open(os.environ["HOLD_GH_STATE"]))
+short = lambda names: ",".join(sorted(n.removeprefix("fleet:merge-hold") or "bare" for n in names
+                                      if n.startswith("fleet:merge-hold"))) or "none"
+print(short(state["catalog"]), *(short(row["labels"]) for row in state["items"].values()))
+PY
+}
+NAMES_OUT=$(names 1000)
+assert_same "$(hold_writes)" "" "R17 report-only writes nothing to the label list"
+assert_file_absent "$FLEET_STATE_DIR/merge-hold-names.json" "R17 report-only keeps no evidence"
+if grep -q "R17 would archive fleet:merge-hold-13" <<<"$NAMES_OUT"; then
+    ok "R17 report-only names the label it would archive"
+else
+    bad "R17 report-only names the label it would archive ($NAMES_OUT)"
+fi
+FLEET_DISPATCH_ID=pane names 1000 --apply >/dev/null
+assert_same "$(hold_writes)" "" "R17 retires nothing from a dispatched session"
+names 1000 --apply >/dev/null
+assert_same "$(hold_names)" "-11.aaaaaaaaaaaa,-12,-13,-14,-15.abc,-mine,bare none none -14" \
+    "R17 takes the holds off merged and closed pull requests, and off no open one"
+names 1010 --apply >/dev/null
+assert_contains_once "$(hold_writes)" "labels/fleet%3Amerge-hold-14 -F archived=true" \
+    "one empty answer over an open pull request archives its name"
+names 1020 --apply >/dev/null
+assert_same "$(hold_writes | grep -c "archived=false")" "0" \
+    "R17 leaves that archive standing on the next pass"
+names 1309 --apply >/dev/null
+if grep -q "WRITE api graphql" "$HOLD_GH_LOG"; then
+    bad "R17 deletes no name before its two readings"
+else
+    ok "R17 deletes no name before its two readings"
+fi
+names 1500 --apply >/dev/null
+assert_same "$(hold_names)" "-14,-15.abc,-mine,bare none none -14" \
+    "R17 deletes the plain, the head-bound and the orphaned name, and no other"
+: > "$HOLD_GH_LOG"
+names 1900 --apply >/dev/null
+names 2300 --apply >/dev/null
+assert_same "$(hold_writes)" "" "R17 writes nothing more once the unused names are gone"
+
+# The races and the damaged reads, each over one small state in one process.
+CASES_OUT=$(python3 - "$TESTS_DIR" "$SCRIPT_DIR" "$HOLD_DIR" <<'PY' | tr -d '\r'
+import json, os, sys
+from pathlib import Path
+from unittest import mock
+sys.path[:0] = sys.argv[1:3]
+import fleet_github
+import fleet_merge_class
+import fleet_merge_hold
+import lib_merge_hold_catalog_gh as catalog
+import lib_merge_hold_gh as gh
+try:
+    import fleet_merge_hold_retire as subject
+except ImportError:
+    subject = None
+R, NAME = "jakildev/IrredenEngine", "fleet:merge-hold-101"
+OPEN, CLOSED, ISSUE = f"{R}#1", f"{R}#2", f"{R}#3"
+EVIDENCE = Path(sys.argv[3], "names.json")
+CASES = []
+
+def case(text):
+    def keep(run):
+        CASES.append((text, run))
+    return keep
+
+def start(empty_reads=(), carried=(), **more):
+    """An open approved pull request, a closed one and an issue; NAME is in the
+    label list and on those `carried` names."""
+    EVIDENCE.unlink(missing_ok=True)
+    state = gh.new_state(**{OPEN: gh.item(labels=["fleet:approved"]),
+                            CLOSED: gh.item(state="closed"),
+                            ISSUE: gh.item(pull=False, state="closed")})
+    state.update(empty_reads=list(empty_reads), **more)
+    catalog.add(state, NAME)
+    for key in carried:
+        gh.label_on(state, key, NAME)
+    gh.save(state)
+    Path(os.environ["HOLD_GH_LOG"]).write_text("")
+
+def change(edit):
+    state = gh.load()
+    edit(state)
+    gh.save(state)
+
+def put_on(state, key=OPEN):
+    gh.label_on(state, key, NAME)
+
+def one_pass(now, before=None, path=EVIDENCE):
+    """One pass. `before(argv)` runs ahead of each call and may change the state."""
+    def run(args, *rest, **kwargs):
+        if before:
+            before(list(args))
+        return catalog.run(args, *rest, **kwargs)
+    with mock.patch.object(fleet_github, "run", run):
+        return list(subject.retire(R, path, now if callable(now) else lambda: now, True))
+
+def passes(*times, **kwargs):
+    return [line for now in times for line in one_pass(now, **kwargs)]
+
+def ahead(edit, *words):
+    """A `before` that makes `edit` once, right ahead of the call with `words`."""
+    left = [edit]
+    def before(argv):
+        if left and all(word in argv for word in words):
+            change(left.pop())
+    return before
+
+def left(name=NAME):
+    return name in gh.load()["catalog"]
+
+def archived():
+    return bool(gh.load()["catalog"][NAME]["archived_at"])
+
+def held():
+    """The lane's answer for the open pull request, from its labels."""
+    reason = fleet_merge_class.label_block_reason(gh.load()["items"][OPEN]["labels"])
+    return reason == f"blocked by label {NAME}"
+
+def unarchives():
+    return [call for call in gh.writes() if "archived=false" in call]
+
+def deletes():
+    return [call for call in gh.writes() if "deleteLabel" in call]
+
+ALL = (0, 10, 400, 410, 800, 810, 1200)
+
+@case("a name nothing carries is archived, read twice five minutes apart, then deleted")
+def _():
+    start()
+    passes(0, 10, 309)
+    assert archived() and not deletes()
+    passes(310)
+    assert not left() and len(deletes()) == 1
+
+def slow(start, seconds, *words):
+    """A clock at `start`, and a `before` that moves it on by `seconds` at each call
+    with `words` in it: how long GitHub takes over that call."""
+    at = [start]
+    def before(argv):
+        if all(word in " ".join(argv) for word in words):
+            at[0] += seconds
+    return lambda: at[0], before
+
+for text, words in (("issue list", ("state=all",)), ("discussion list", ("discussions(",))):
+    @case(f"a first reading with a slow {text} counts from its end")
+    def _(words=words):
+        start()
+        one_pass(0)
+        one_pass(*slow(10, 290, *words))          # ends at 300
+        passes(310, 599)
+        assert left() and not deletes()
+        one_pass(600)
+        assert not left()
+
+@case("a slow second reading counts from its start")
+def _():
+    start()
+    passes(0, 10)
+    one_pass(*slow(300, 100, "state=all"))        # ends at 400
+    assert left() and not deletes()
+    one_pass(401)
+    assert not left()
+
+@case("a name read late in a slow pass counts from its own reading")
+def _():
+    start()
+    change(lambda state: catalog.add(state, "fleet:merge-hold-100"))   # read before NAME
+    one_pass(0)
+    one_pass(*slow(10, 150, "state=all"))         # -100 ends at 160, NAME at 310
+    one_pass(470)
+    assert left() and not left("fleet:merge-hold-100")
+    one_pass(610)
+    assert not left()
+
+@case("a discussion keeps the name, before the archive and after it")
+def _():
+    start(discussions={"4": ["topic", NAME]})
+    passes(*ALL)
+    assert left() and not gh.writes()
+    start()
+    one_pass(0)
+    change(lambda state: state.update(discussions={"4": [NAME]}))
+    passes(10, 400, 800, 1200)
+    assert gh.load()["discussions"]["4"] == [NAME] and not unarchives() and not deletes()
+
+@case("a discussion that gets the name between the readings keeps it")
+def _():
+    start()
+    passes(0, 10)
+    change(lambda state: state.update(discussions={"4": [NAME]}))
+    passes(400, 800, 1200)
+    assert gh.load()["discussions"]["4"] == [NAME] and not unarchives() and not deletes()
+
+@case("a discussion on a later page keeps the name, and pages without it do not")
+def _():
+    pages = {str(n): [] for n in range(1000, 1200)}
+    start(discussions={**pages, "4": [NAME]})
+    passes(*ALL)
+    assert left() and not gh.writes()
+    start(discussions={**pages, "4": ["topic"]})
+    passes(0, 10, 310)
+    assert not left()
+
+@case("discussions that cannot be read archive nothing and start the readings again")
+def _():
+    start(fail=["discussions("])
+    lines = passes(*ALL)
+    assert left() and not gh.writes() and "HTTP 502" in lines[0]
+    start()
+    passes(0, 10)
+    change(lambda state: state.update(fail=["discussions("]))
+    one_pass(20)
+    change(lambda state: state.update(fail=[]))
+    passes(400, 699)
+    assert left() and not deletes()
+    one_pass(700)
+    assert not left()
+
+@case("a list of discussions that is damaged or cut short is no empty reading")
+def _():
+    import subprocess
+    row = {"number": 4, "labels": {"totalCount": 1, "nodes": []}}
+    page = lambda nodes, more=False, cursor=None: json.dumps({"data": {"repository": {
+        "discussions": {"pageInfo": {"hasNextPage": more, "endCursor": cursor},
+                        "nodes": nodes}}}})
+    for body in ("<html>", "null", "[]", '{"data": {"repository": null}}', page(None),
+                 page([None]), page([row]), page([], None), page([], True), page([], True, "x")):
+        start()
+        passes(0, 10)
+        def run(args, *rest, **kwargs):
+            if any("discussions(" in word for word in args):
+                return subprocess.CompletedProcess(args, 0, body, "")
+            return catalog.run(args, *rest, **kwargs)
+        with mock.patch.object(fleet_github, "run", run):
+            list(subject.retire(R, EVIDENCE, lambda: 400, True))
+        assert not deletes(), body
+        one_pass(500)
+        assert left(), body
+
+for number in (1, 2, 3):
+    @case(f"one empty answer over a held pull request, at reading {number}, deletes nothing")
+    def _(number=number):
+        # Reading 1 comes before the archive, 2 and 3 after it. For those two the
+        # label goes on right after the archive, as one put on just before it shows.
+        start([number], carried=[OPEN] if number == 1 else [])
+        for turn, now in enumerate(range(0, 2400, 400), 1):
+            if turn == 2 and number > 1:
+                change(put_on)
+            one_pass(now)
+            assert left() and (held() or number > 1 and turn == 1)
+        assert not deletes() and not unarchives()
+
+@case("a label put on right before the archive stays on and holds, archived")
+def _():
+    start()
+    one_pass(0, ahead(put_on, "archived=true"))
+    assert archived() and held()
+    lines = passes(10, 400, 800)
+    assert held() and archived() and len(gh.writes()) == 1
+    assert "still on #1, where it counts as before" in lines[0]
+
+@case("an archived name is refused to a new pull request, and set says so")
+def _():
+    start()
+    one_pass(0)
+    with mock.patch.object(fleet_github, "run", catalog.run):
+        try:
+            fleet_merge_hold._add_label(R, 1, NAME)
+        except fleet_merge_hold.Refused as exc:
+            assert "HTTP 422" in str(exc)
+        else:
+            raise AssertionError("the archived label went on")
+    assert not held()
+
+@case("an open pull request keeps a name that a closed one loses")
+def _():
+    start(carried=[OPEN, CLOSED])
+    passes(*ALL)
+    assert held() and gh.load()["items"][CLOSED]["labels"] == [] and not deletes()
+
+@case("an issue keeps the name, closed or not")
+def _():
+    start(carried=[ISSUE])
+    passes(*ALL)
+    assert left() and not gh.writes()
+    assert "pulls/3" not in Path(os.environ["HOLD_GH_LOG"]).read_text()
+
+@case("a pull request opened again before the removal keeps its label")
+def _():
+    start(carried=[CLOSED])
+    one_pass(0, ahead(lambda state: state["items"][CLOSED].update(state="open"),
+                      f"repos/{R}/pulls/2"))
+    assert gh.load()["items"][CLOSED]["labels"] == [NAME] and not gh.writes()
+
+@case("a closed pull request that cannot be read keeps its label")
+def _():
+    start(carried=[CLOSED])
+    change(lambda state: state.update(fail=["pulls/2"]))
+    passes(*ALL)
+    assert gh.load()["items"][CLOSED]["labels"] == [NAME] and not gh.writes()
+
+@case("a closed pull request that cannot be read does not keep the next one waiting")
+def _():
+    start(carried=[CLOSED])
+    change(lambda state: state["items"].update({f"{R}#5": gh.item(state="closed", labels=[NAME])}))
+    change(lambda state: state.update(fail=["pulls/2"]))
+    lines = one_pass(0)
+    assert gh.load()["items"][CLOSED]["labels"] == [NAME] and "HTTP 502" in lines[0]
+    assert gh.load()["items"][f"{R}#5"]["labels"] == []
+
+@case("a carrier and a name on a later page are found")
+def _():
+    start()
+    def fill(state):
+        first = {f"{R}#{n}": gh.item(pull=False, labels=[NAME]) for n in range(1000, 1100)}
+        state["items"] = {**first, **state["items"]}
+        put_on(state, CLOSED)
+        old = state["catalog"].pop(NAME)
+        for n in range(100):
+            catalog.add(state, f"topic {n}")
+        state["catalog"][NAME] = old
+    change(fill)
+    one_pass(0)
+    assert gh.load()["items"][CLOSED]["labels"] == []
+
+for text, fragment in (("the second page of the label list", "labels?per_page=100&page=2"),
+                       ("the label list", f"{R}/labels?"), ("the list of carriers", "state=all")):
+    @case(f"a failed read of {text} between the readings starts them again")
+    def _(fragment=fragment):
+        start()
+        def fill(state):
+            for n in range(100):
+                catalog.add(state, f"topic {n}")
+        change(fill)
+        passes(0, 10)
+        change(lambda state: state.update(fail=[fragment]))
+        one_pass(20)
+        change(lambda state: state.update(fail=[]))
+        passes(400, 699)
+        assert left() and not deletes()
+        one_pass(700)
+        assert not left()
+
+for text, body in (("no list", '{"message": "x"}'), ("null", "null"), ("not JSON", "<html>")):
+    @case(f"a list of carriers that comes back as {text} is no empty reading")
+    def _(body=body):
+        import subprocess
+        start()
+        passes(0, 10)
+        def run(args, *rest, **kwargs):
+            if any("state=all" in word for word in args):
+                return subprocess.CompletedProcess(args, 0, body, "")
+            return catalog.run(args, *rest, **kwargs)
+        with mock.patch.object(fleet_github, "run", run):
+            list(subject.retire(R, EVIDENCE, lambda: 400, True))
+        assert not deletes()
+        one_pass(500)
+        assert left()
+
+@case("a label made again under the same name survives")
+def _():
+    start()
+    passes(0, 10)
+    def again(state):
+        catalog.delete(state, state["catalog"][NAME]["node_id"])
+        catalog.add(state, NAME, "2026-10-20T11:00:00Z")
+        put_on(state)
+    one_pass(400, ahead(again, f"repos/{R}/labels/fleet%3Amerge-hold-101"))
+    assert held() and not deletes()
+    start()
+    passes(0, 10)
+    one_pass(400, ahead(again, f"query={catalog.DELETE}"))   # deletes the old id, which is gone
+    assert held() and left()
+
+@case("a name unarchived right before the last read of it is not deleted")
+def _():
+    start()
+    passes(0, 10)
+    def free(state):
+        state["catalog"][NAME]["archived_at"] = None
+        put_on(state)
+    one_pass(400, ahead(free, f"repos/{R}/labels/fleet%3Amerge-hold-101"))
+    assert held() and not deletes()
+
+@case("a name that was unarchived and archived again starts its readings again")
+def _():
+    start()
+    passes(0, 10)
+    change(lambda state: state["catalog"][NAME].update(archived_at="2026-10-20T12:00:00Z"))
+    one_pass(400)
+    assert left() and not deletes()
+
+@case("a name another host archived gets two readings here")
+def _():
+    start()
+    change(lambda state: state["catalog"][NAME].update(archived_at="2026-10-20T09:00:00Z"))
+    passes(0, 200)
+    assert left()
+    one_pass(300)
+    assert not left() and len(gh.writes()) == 1
+    start(carried=[OPEN])
+    change(lambda state: state["catalog"][NAME].update(archived_at="2026-10-20T09:00:00Z"))
+    lines = passes(0, 400, 800)
+    assert held() and archived() and not gh.writes()
+    assert "is archived and still on #1" in lines[0]
+
+@case("a carrier seen between the readings starts them again")
+def _():
+    start()
+    change(lambda state: state["catalog"][NAME].update(archived_at="2026-10-20T09:00:00Z"))
+    one_pass(0)
+    change(put_on)
+    one_pass(100)
+    change(lambda state: gh.label_off(state, OPEN, NAME))
+    passes(400, 699)
+    assert left()
+    one_pass(700)
+    assert not left()
+
+@case("a second pass on one host at the same time does nothing")
+def _():
+    start(carried=[CLOSED])
+    with mock.patch.object(fleet_github, "run", catalog.run), subject._only_one(EVIDENCE) as one:
+        assert one and subject.main([R, "--evidence", str(EVIDENCE), "--apply"]) == 0
+        assert not gh.writes()
+    with mock.patch.object(fleet_github, "run", catalog.run):
+        subject.main([R, "--evidence", str(EVIDENCE), "--apply"])
+    assert len(gh.writes()) == 1
+
+@case("two hosts on one name delete it once, and the other counts it as done")
+def _():
+    start()
+    other = Path(str(EVIDENCE) + ".other")
+    other.unlink(missing_ok=True)
+    passes(0, 10)
+    passes(20, path=other)
+    def first(argv):
+        if f"query={catalog.DELETE}" in argv and not deletes():
+            change(lambda state: catalog.delete(state, state["catalog"][NAME]["node_id"]))
+    lines = one_pass(400, first, path=other)
+    assert not left() and "already gone" in lines[0]
+    assert passes(410) == [] and json.loads(EVIDENCE.read_text()) == {R: {}}
+
+@case("a host that saw a carrier frees no name another host is about to delete")
+def _():
+    import subprocess
+    start()
+    other = Path(str(EVIDENCE) + ".other")
+    other.unlink(missing_ok=True)
+    one_pass(0, ahead(lambda state: put_on(state, ISSUE), "archived=true"))
+    change(lambda state: state.update(empty_reads=[state["carrier_reads"] + 1]))
+    one_pass(10, path=other)                      # the one false empty answer
+    # This host reads the carrier and is held up before it acts on it.
+    seen = catalog.run(["api", f"repos/{R}/issues?labels={NAME}&state=all&per_page=100&page=1"])
+    assert json.loads(seen.stdout)[0]["number"] == 3
+    change(lambda state: gh.label_off(state, ISSUE, NAME))
+    refusals = []
+    def resume(args, *rest, **kwargs):
+        if any("state=all" in word for word in args):
+            return subprocess.CompletedProcess(args, 0, seen.stdout, "")
+        return catalog.run(args, *rest, **kwargs)
+    def between(argv):
+        """After the other host's last read, right ahead of its delete."""
+        if f"query={catalog.DELETE}" not in argv:
+            return
+        with mock.patch.object(fleet_github, "run", resume):
+            list(subject.retire(R, EVIDENCE, lambda: 410, True))
+            try:
+                fleet_merge_hold._add_label(R, 1, NAME)
+            except fleet_merge_hold.Refused as exc:
+                refusals.append(str(exc))
+    one_pass(400, between, path=other)
+    assert len(deletes()) == 1
+    assert held() or refusals and "HTTP 422" in refusals[0], "the open pull request lost its hold"
+
+@case("a refused delete leaves the name, reads it again, and tries nothing else")
+def _():
+    start()
+    passes(0, 10)
+    change(lambda state: state.update(fail=["deleteLabel"]))
+    lines = passes(400, 410, 500)
+    assert left() and len(deletes()) == 1 and "HTTP 502" in lines[0]
+    assert all("PATCH" in call or "deleteLabel" in call for call in gh.writes())
+    change(lambda state: state.update(fail=[]))
+    one_pass(710)
+    assert not left()
+
+@case("a GitHub that does not archive is asked once, and nothing is deleted")
+def _():
+    start(never_archives=True)
+    lines = passes(*ALL)
+    assert left() and len(gh.writes()) == 1 and "did not archive" in lines[0]
+
+@case("damaged evidence is no evidence")
+def _():
+    for value in ("", "[]", "NaN", "row", True, "1", float("nan"), float("-inf")):
+        start()
+        passes(0, 10)
+        saved = json.loads(EVIDENCE.read_text())
+        if value in ("", "[]", "NaN"):
+            EVIDENCE.write_text(value)
+        elif value == "row":
+            EVIDENCE.write_text(json.dumps({R: {NAME: 1}}))
+        else:
+            saved[R][NAME]["empty_at"] = value
+            EVIDENCE.write_text(json.dumps(saved))
+        one_pass(400)
+        assert left() and not deletes(), value
+
+@case("a clock that went back starts the readings again")
+def _():
+    start()
+    passes(0, 1000, 500, 799)
+    assert left()
+    one_pass(800)
+    assert not left()
+
+@case("more names than one pass reads all get their turn")
+def _():
+    start()
+    def fill(state):
+        for n in range(200, 225):
+            catalog.add(state, f"fleet:merge-hold-{n}")
+            gh.label_on(state, ISSUE, f"fleet:merge-hold-{n}")
+    change(fill)
+    passes(*range(0, 4000, 400))
+    assert not left() and max(sum("state=all" in line for line in part.splitlines())
+                              for part in [Path(os.environ["HOLD_GH_LOG"]).read_text()]) == 100
+
+@case("these checks see a name that is deleted while a pull request carries it")
+def _():
+    start(carried=[OPEN])
+    assert held()
+    change(lambda state: catalog.delete(state, state["catalog"][NAME]["node_id"]))
+    assert not held() and not left()
+
+for text, run in CASES:
+    try:
+        assert subject, "there is no fleet_merge_hold_retire.py"
+        run()
+    except Exception as exc:
+        print(f"  FAIL: {text} ({type(exc).__name__}: {exc})".replace("\n", " "))
+    else:
+        print(f"  ok: {text}")
+PY
+)
+echo "$CASES_OUT"
+PASS=$((PASS + $(grep -c '^  ok: ' <<<"$CASES_OUT" || true)))
+FAIL=$((FAIL + $(grep -c '^  FAIL: ' <<<"$CASES_OUT" || true)))
+if grep -q "these checks see" <<<"$CASES_OUT"; then ok "every retirement case ran"; else bad "every retirement case ran"; fi
 
 echo
 echo "================================"
