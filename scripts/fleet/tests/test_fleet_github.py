@@ -179,6 +179,31 @@ class Resolution(Base):
                                     "pr", "view", "1"])
             self.assertNotIn(sys.executable, argv)
 
+    def test_the_last_check_runs_with_only_the_launch_left(self):
+        env, ran = self.env(self.real_dir()), []
+
+        def launch(argv, **_kwargs):
+            ran.append(argv[-3:])
+
+        def check():
+            self.assertEqual((len(events_in(self.events)), ran), (1, []))
+            if stop:
+                raise KeyError("stop")
+
+        with unittest.mock.patch.object(fleet_github.subprocess, "run", launch):
+            stop = True
+            with self.assertRaises(KeyError):
+                fleet_github.run(["pr", "merge", "1"], env=env, before_launch=check)
+            self.assertEqual(ran, [])
+            fleet_github.shutil.rmtree(self.events)
+            stop = False
+            fleet_github.run(["pr", "merge", "1"], env=env, before_launch=check)
+            self.assertEqual(ran, [["pr", "merge", "1"]])
+            with self.assertRaisesRegex(ValueError, "not one launch"):
+                fleet_github.run(["pr", "comment", "1", "--body", "x"], env=env,
+                                 before_launch=check)
+            self.assertEqual(len(ran), 1)
+
     def test_uncounted_python_path_carries_no_marker(self):
         argv = fleet_github.argv(["pr", "view", "1"],
                                  env=self.env(Path(self.stub).parent, self.real_dir()))
