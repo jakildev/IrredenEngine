@@ -97,6 +97,8 @@ add_custom_command(
     DEPENDS "${LUAJIT_REF_FILE}"
     WORKING_DIRECTORY ${LUAJIT_SRC_DIR}
     COMMAND ${CMAKE_COMMAND} -E env ${LUAJIT_MAKE_PROGRAM} ${LUAJIT_MAKE_ARGS}
+    # An up-to-date archive can still predate a newly generated ref file.
+    COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${LUAJIT_LIB_PATH}"
     COMMENT "Building LuaJIT 2.1 static library (${LUAJIT_LIB_NAME})"
     VERBATIM
 )
