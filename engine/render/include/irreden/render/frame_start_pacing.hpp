@@ -3,6 +3,7 @@
 
 #include <irreden/ir_math.hpp>
 
+#include <limits>
 #include <optional>
 
 namespace IRRender::detail {
@@ -13,6 +14,10 @@ struct FrameStartPacingParameters {
     double missStepSeconds_ = 0.000005;
     double hitStepSeconds_ = 0.0000005;
     double maxAdjustmentSeconds_ = 0.0001;
+    // Longest sleep between completion polls before the active tail.
+    double sleepSliceSeconds_ = 0.001;
+    // Long lead also needs the latest frame's own CPU sample at the ratio.
+    bool longLeadNeedsLatestSample_ = false;
 };
 
 // An early GPU completion on OpenGL can miss the prediction by milliseconds.
@@ -25,19 +30,42 @@ inline constexpr FrameStartPacingParameters kOpenGLFrameStartPacing{
     .maxAdjustmentSeconds_ = 0.004,
 };
 
+// One sleep, not slices: on an M4 Max at the million scene, 1 ms slices raised
+// the input-to-present mean by 0.50 ms and 4 ms slices by 0.39 ms; one sleep
+// read +0.002 ms. The smoothed CPU estimate lags a core-placement change by
+// many frames, so by itself it would hold long lead past the slow frames.
+inline constexpr FrameStartPacingParameters kMetalFrameStartPacing{
+    .sleepSliceSeconds_ = std::numeric_limits<double>::infinity(),
+    .longLeadNeedsLatestSample_ = true,
+};
+
 // The device owns admission. The scheduler only observes completion and delays
 // CPU work against steady-clock timestamps for an already submitted frame.
 class FrameStartPacing {
   public:
+    // How prepareCpuFrame scheduled the last frame it paced.
+    struct Start {
+        double leadSeconds_ = 0.0;
+        bool longLead_ = false;
+        // The submitted frame finished before the deadline.
+        bool endedByCompletion_ = false;
+    };
+
     explicit FrameStartPacing(FrameStartPacingParameters parameters = {})
         : m_parameters(parameters) {}
 
     void recordCpuTime(double elapsedSeconds, double inputHoldSeconds = 0.0) {
-        updateEstimate(m_cpuSeconds, elapsedSeconds - inputHoldSeconds);
+        m_latestCpuSeconds = elapsedSeconds - inputHoldSeconds;
+        updateEstimate(m_cpuSeconds, m_latestCpuSeconds);
     }
 
     void recordGpuTime(double seconds) {
         updateEstimate(m_submitToEndSeconds, seconds);
+    }
+
+    // Measurement only: fixes the lead mode; empty chooses it from the estimates.
+    void pinLongLead(std::optional<bool> longLead) {
+        m_pinnedLongLead = longLead;
     }
 
     // A disengaged result means the policy had no frame to pace. A zero delay
@@ -48,22 +76,22 @@ class FrameStartPacing {
         if (!gpuBound() || completed()) {
             return std::nullopt;
         }
-        const double ratio = m_cpuSeconds / m_submitToEndSeconds;
-        m_longLead =
-            ratio >= (m_longLead ? m_parameters.longExitRatio_ : m_parameters.longEnterRatio_);
-        const double lead = m_longLead ? kLongFraction * m_cpuSeconds
-                                       : kShortFraction * m_cpuSeconds + m_shortLeadAdjustment;
-        const double deadline = submittedAt + m_submitToEndSeconds - lead;
+        m_start.longLead_ = m_pinnedLongLead.value_or(estimatesSupportLongLead());
+        m_start.leadSeconds_ = m_start.longLead_
+                                   ? kLongFraction * m_cpuSeconds
+                                   : kShortFraction * m_cpuSeconds + m_shortLeadAdjustment;
+        const double deadline = submittedAt + m_submitToEndSeconds - m_start.leadSeconds_;
         const double start = now();
         const double delay = deadline - start;
         double current = start;
         while (deadline - current > kSpinSeconds && !completed()) {
-            sleep(IRMath::min(deadline - current - kSpinSeconds, kSleepSliceSeconds));
+            sleep(IRMath::min(deadline - current - kSpinSeconds, m_parameters.sleepSliceSeconds_));
             current = now();
         }
-        while (now() < deadline && !completed()) {
+        while ((current = now()) < deadline && !completed()) {
         }
-        if (!m_longLead) {
+        m_start.endedByCompletion_ = current < deadline;
+        if (!m_start.longLead_) {
             m_shortLeadAdjustment =
                 completed()
                     ? IRMath::min(
@@ -77,7 +105,7 @@ class FrameStartPacing {
 
     template <typename Clock, typename Completed>
     double prepareInput(double submittedAt, Clock now, Completed completed) const {
-        if (!gpuBound() || m_longLead) {
+        if (!gpuBound() || m_start.longLead_) {
             return 0.0;
         }
         const double deadline = submittedAt + m_submitToEndSeconds - kInputLeadSeconds;
@@ -90,11 +118,32 @@ class FrameStartPacing {
         return now() - start;
     }
 
+    double cpuEstimate() const {
+        return m_cpuSeconds;
+    }
+
+    double gpuEstimate() const {
+        return m_submitToEndSeconds;
+    }
+
+    // Meaningful only after prepareCpuFrame returned a value.
+    const Start &latestStart() const {
+        return m_start;
+    }
+
+    // The device's admission rule: CPU work at or above a measured GPU frame.
+    // Without a GPU estimate the frame is not CPU-bound, so startup keeps its
+    // first submission in flight.
+    bool cpuBound() const {
+        return m_submitToEndSeconds > 0.0 && m_cpuSeconds >= m_submitToEndSeconds;
+    }
+
   private:
     static constexpr double kShortFraction = 0.19;
     static constexpr double kLongFraction = 0.55;
     static constexpr double kInputLeadSeconds = 0.00002;
-    static constexpr double kSleepSliceSeconds = 0.001;
+    // A coalesced sleep can overshoot a sub-millisecond CPU frame, so the last
+    // 2 ms before the deadline spin instead.
     static constexpr double kSpinSeconds = 0.002;
 
     static void updateEstimate(double &estimate, double sample) {
@@ -107,11 +156,21 @@ class FrameStartPacing {
         return m_cpuSeconds > 0.0 && m_submitToEndSeconds > m_cpuSeconds;
     }
 
+    bool estimatesSupportLongLead() const {
+        const double threshold =
+            m_start.longLead_ ? m_parameters.longExitRatio_ : m_parameters.longEnterRatio_;
+        return m_cpuSeconds / m_submitToEndSeconds >= threshold &&
+               (!m_parameters.longLeadNeedsLatestSample_ ||
+                m_latestCpuSeconds / m_submitToEndSeconds >= threshold);
+    }
+
     FrameStartPacingParameters m_parameters;
+    std::optional<bool> m_pinnedLongLead;
+    Start m_start;
     double m_cpuSeconds = 0.0;
+    double m_latestCpuSeconds = 0.0;
     double m_submitToEndSeconds = 0.0;
     double m_shortLeadAdjustment = 0.0;
-    bool m_longLead = false;
 };
 
 } // namespace IRRender::detail
