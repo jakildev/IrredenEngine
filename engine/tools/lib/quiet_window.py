@@ -1862,43 +1862,48 @@ def write_parker(path: Path, state: dict) -> bool:
 class OwnRow:
     """The row and the note of this parker.
 
-    A dead parker with the same pid may have used the path of the row. It is
-    `taken` once that one's row is no longer needed there.
+    A dead parker with the same pid may have left its row at the same path. That
+    row stays there until this one's replaces it, in one step: a parker of an
+    older checkout tells by it alone that the earlier one was killed.
     """
 
     def __init__(self, path: Path, note: Path) -> None:
         self.path = path
         self.note = note
-        self.taken = False
         self.published = False
 
     def write(self, state: dict) -> None:
         """Write the row, under the rows' lock until one write has succeeded.
 
         Until then the file is another's: a `drop_row` may be about to remove
-        it, and it may be all that says that one was killed. Where the lock
-        cannot be had, or that row not be read or kept, the next write tries again.
+        it, and it may be all that says that one was killed, so its note is
+        written first. Where the lock cannot be had, that row not be read or
+        that note not be written, the next write tries again.
         """
         if self.published:
             write_parker(self.path, state)
             return
         rows_lock = self.path.with_name(ROWS_LOCK)
         with contextlib.suppress(OSError, ValueError), file_lock(rows_lock):
-            if not self.taken:
-                earlier = read_agreed(self.path) or {}
-                if earlier.get("note_unwritten"):
-                    retire_row(self.path, earlier)
-                self.taken = True
+            earlier = read_agreed(self.path) or {}
+            if earlier.get("note_unwritten"):
+                replace_json(self.path.with_name(str(earlier["note"])), earlier)
             self.published = write_parker(self.path, state)
 
     def drop(self) -> None:
         """Remove what this parker published, as its end by itself.
 
         The note goes last, and whatever became of the row: left behind, it says
-        for the rest of the lease that this parker was killed.
+        for the rest of the lease that this parker was killed. The row of an
+        earlier parker stays. A signal can end this one between the write of its
+        row and `published`, so the file itself is asked whose it is.
         """
-        for left in (self.path, self.note) if self.taken else (self.note,):
-            retrying(functools.partial(left.unlink, missing_ok=True))
+        def unlink_row() -> None:
+            if self.published or (read_agreed(self.path) or {}).get("note") == self.note.name:
+                self.path.unlink(missing_ok=True)
+
+        retrying(unlink_row)
+        retrying(functools.partial(self.note.unlink, missing_ok=True))
 
 
 def end_on_launcher_signal(own: OwnRow) -> None:

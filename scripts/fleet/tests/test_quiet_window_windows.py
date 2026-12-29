@@ -1047,6 +1047,54 @@ class KilledParkTest(unittest.TestCase):
                 self.assertEqual(self.left(), [name])
                 self.rows.joinpath(name).unlink()
 
+    def test_a_later_parker_whose_row_is_refused_leaves_the_row_of_a_killed_one(self):
+        """An older sampler tells the kill by that row alone, until a later row takes its place."""
+        replace = self.helper.replace_json
+        for (noted, refused), ends_first in itertools.product(
+                ((True, "row"), (False, "row"), (False, "note")), (False, True)):
+            with self.subTest(noted=noted, refused=refused, ends_first=ends_first):
+                self.park(self.PARKER, noted=noted)
+                note = self.notes[self.PARKER]
+                target = self.row(self.PARKER) if refused == "row" else note
+                refusals = []
+
+                def refuse(path, value):
+                    if path == target:
+                        refusals.append(path)
+                        raise OSError(16, "busy")
+                    replace(path, value)
+
+                def again():
+                    with contextlib.redirect_stderr(io.StringIO()), \
+                            mock.patch.object(self.helper, "replace_json", side_effect=refuse):
+                        self.park(self.PARKER)
+
+                last = [self.end] if ends_first else []
+                self.assertEqual(self.sample(self.kill, again, *last, older=True), 2.0)
+                self.assertEqual(refusals, [target])
+                if not ends_first:
+                    self.write(self.PARKER)
+                    self.assertTrue(self.own[self.PARKER].published)
+                    self.end()
+                self.sweep()
+                self.assertEqual(self.left(), [note.name])
+                note.unlink()
+
+    def test_a_parker_stopped_right_after_its_first_write_takes_its_row_with_it(self):
+        """The signal can come before the write has returned."""
+        write = self.helper.write_parker
+
+        def stopped(path, state):
+            write(path, state)
+            raise SystemExit(143)
+
+        with mock.patch.object(self.helper, "write_parker", side_effect=stopped), \
+                self.assertRaises(SystemExit):
+            self.park(self.PARKER)
+        self.assertEqual(self.left("*.json"), ["61.json"])
+        self.end()
+        self.assertEqual(self.left(), [])
+
     def test_a_row_that_becomes_the_note_between_two_looks_is_still_a_kill(self):
         absent = self.helper.absent
 
