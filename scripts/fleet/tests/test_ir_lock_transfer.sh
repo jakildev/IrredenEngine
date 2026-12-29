@@ -578,16 +578,27 @@ if have_pre_owner "lease verbs vs an older copy"; then
     done
 fi
 
-# lease_pid_refused <release|adopt>: every rename onto the lock's `pid`
-# is refused while the lease owner lives. Prints the verb's status, the command
-# name on the lock and the lease state, then whether an older and a current copy
-# can take the lock, before and after the owner dies.
-lease_pid_refused() {
-    export CASE="$ROOT/refused-$1"
+# lease_rename_refused <case> <release|adopt> <files> <first> <last> [<token>]:
+# of the verb's renames onto the lock's <files>, those numbered <first> to <last>
+# are refused while the lease owner lives. With <token>, the owner and the verb
+# carry Windows owner tokens. Prints the verb's status, the command name on the
+# lock and the lease state, then whether an older and a current copy can take the
+# lock, before and after the owner dies.
+lease_rename_refused() {
+    export CASE="$ROOT/refused-$1" CASE_FILES="$3" CASE_FIRST="$4" CASE_LAST="$5" CASE_TOKEN="${6:-}"
+    shift
     export IR_LOCK_ROOT="$CASE/locks"
     mkdir -p "$IR_LOCK_ROOT/gpu"
+    # One Cygwin root, two Windows pids; empty in both without <token>.
+    cat > "$CASE/token.sh" <<'EOS'
+case_as() {
+    [[ -n "$CASE_TOKEN" ]] || return 0
+    _IR_SELF_WINPID="$1" _IR_RUNTIME_ROOT=C:/rt-a
+    ir_self_owner_token() { echo "$_IR_SELF_WINPID $_IR_RUNTIME_ROOT"; }
+}
+EOS
     "$BASH" -c '
-        source "$1"
+        source "$1"; source "$CASE/token.sh"; case_as 99999991
         _IR_COMMAND=lender
         _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"
         _ir_record_held "$IR_LOCK_ROOT/gpu/lock"
@@ -599,13 +610,20 @@ lease_pid_refused() {
     for (( i = 0; i < 200; i++ )); do [[ -s "$CASE/token" ]] && break; sleep 0.05; done
     token="$(cat "$CASE/token")"
     "$BASH" -c '
-        source "$1"; set +e
-        case_verb="$2"
+        source "$1"; set +e; source "$CASE/token.sh"; case_as 99999993
+        case_verb="$2" case_n=0
         if [[ "$case_verb" == adopt ]]; then
             mkdir "$IR_LOCK_ROOT/leases/$3/released"
             case_verb=reacquire
         fi
-        mv() { [[ "${!#}" != "$IR_LOCK_ROOT/gpu/lock/pid" ]] && command mv "$@"; }
+        mv() {
+            local to="${!#}"
+            if [[ "$to" == "$IR_LOCK_ROOT/gpu/lock/"* && " $CASE_FILES " == *" ${to##*/} "* ]]; then
+                case_n=$(( case_n + 1 ))
+                (( case_n < CASE_FIRST || case_n > CASE_LAST )) || return 1
+            fi
+            command mv "$@"
+        }
         sleep() { command sleep 0.01; }
         _ir_lease_transition "$case_verb" "$3" --timeout 5' _ "$HELPERS" "$1" "$token"
     printf 'rc=%s ' "$?"
@@ -627,18 +645,26 @@ lease_probe() {
             && printf ' free' || printf ' busy'
     done
 }
-if have_pre_owner "lease verbs with a refused pid rename"; then
-    echo "== lease verbs with a refused pid rename"
-    for verb in release adopt; do
-        ( lease_pid_refused "$verb" ) > "$ROOT/refused-$verb.out" 2>/dev/null &
-    done
+if have_pre_owner "lease verbs with refused renames"; then
+    echo "== lease verbs with refused renames"
+    ( lease_rename_refused release-pid release pid 1 9999 ) > "$ROOT/refused-release-pid.out" 2>/dev/null &
+    ( lease_rename_refused adopt-pid adopt pid 1 9999 ) > "$ROOT/refused-adopt-pid.out" 2>/dev/null &
+    ( lease_rename_refused release-winpid release winpid 1 9999 token ) > "$ROOT/refused-release-winpid.out" 2>/dev/null &
+    ( lease_rename_refused adopt-winpid adopt winpid 1 9999 token ) > "$ROOT/refused-adopt-winpid.out" 2>/dev/null &
+    # `winpid` moves, then 50 tries on `pid` and 50 on moving `winpid` back fail.
+    ( lease_rename_refused release-both release "winpid pid" 2 120 token ) > "$ROOT/refused-release-both.out" 2>/dev/null &
     wait
-    assert_eq "$(cat "$ROOT/refused-release.out")" \
-        "rc=1 by lender held: busy busy, owner gone: free free" \
-        "refused pid rename: a release fails and the live owner keeps the lock and its lease"
-    assert_eq "$(cat "$ROOT/refused-adopt.out")" \
-        "rc=0 by lender held: busy busy, owner gone: free free" \
-        "refused pid rename: a reacquire of a lock still stamped for the owner is granted"
+    for file in pid winpid; do
+        assert_eq "$(cat "$ROOT/refused-release-$file.out")" \
+            "rc=1 by lender held: busy busy, owner gone: free free" \
+            "refused $file rename: a release fails and the live owner keeps the lock and its lease"
+        assert_eq "$(cat "$ROOT/refused-adopt-$file.out")" \
+            "rc=0 by lender held: busy busy, owner gone: free free" \
+            "refused $file rename: a reacquire of a lock still stamped for the owner is granted"
+    done
+    assert_eq "$(cat "$ROOT/refused-release-both.out")" \
+        "rc=0 by  released: free free, owner gone: free free" \
+        "refused renames both ways: a release goes on until the lock is free for both copies"
 fi
 
 if (( BASH_VERSINFO[0] > 3 )) && [[ -z "${IR_LOCK_TRANSFER_INNER:-}" ]]; then

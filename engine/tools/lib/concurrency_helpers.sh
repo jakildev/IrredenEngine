@@ -656,6 +656,14 @@ _ir_lock_mirror_one() {  # <lockdir> <name> <value> <nonce>
     return 0
 }
 
+# _ir_lock_mirror_move <lockdir> <name> <value> <tmp> — renames <tmp>, which
+# holds <value>, onto a mirror. One that already reads <value> needs no rename,
+# so a refusal that left it unchanged does not also stop the way back.
+_ir_lock_mirror_move() {
+    _ir_read_line "$1/$2"
+    [[ "$_IR_LINE" == "$3" ]] || _ir_retry_mv "$4" "$1/$2"
+}
+
 # _ir_lock_mirror_lent <lockdir> <lender-pid> <lender-token> — points `pid` and
 # `winpid` at this process, which already owns `owner`. An older copy replaces
 # the whole dir as soon as `pid` names a dead process, so the dir is certainly
@@ -663,19 +671,20 @@ _ir_lock_mirror_one() {  # <lockdir> <name> <value> <nonce>
 # the caller must not touch the dir again. The files are renamed from unique
 # names inside the dir, so none can land in a dir that replaced it.
 _ir_lock_mirror_lent() {
-    local lockdir="$1" pid_tmp winpid_tmp
+    local lockdir="$1" pid_tmp winpid_tmp rc=1
     _ir_lock_rec_read "$lockdir/owner" || return 1
     pid_tmp="$lockdir/.pid.$_IR_REC_NONCE" winpid_tmp="$lockdir/.winpid.$_IR_REC_NONCE"
     if { [[ -z "$_IR_REC_TOKEN" ]] || echo "$_IR_REC_TOKEN" > "$winpid_tmp"; } 2>/dev/null &&
             { echo "$_IR_REC_PID" > "$pid_tmp"; } 2>/dev/null &&
             _ir_holder_alive "$2" "$3" &&
-            { [[ -z "$_IR_REC_TOKEN" ]] || _ir_retry_mv "$winpid_tmp" "$lockdir/winpid"; } &&
-            _ir_retry_mv "$pid_tmp" "$lockdir/pid" &&
+            { [[ -z "$_IR_REC_TOKEN" ]] ||
+                _ir_lock_mirror_move "$lockdir" winpid "$_IR_REC_TOKEN" "$winpid_tmp"; } &&
+            _ir_lock_mirror_move "$lockdir" pid "$_IR_REC_PID" "$pid_tmp" &&
             _ir_holder_alive "$2" "$3"; then
-        return 0
+        rc=0
     fi
     rm -f "$pid_tmp" "$winpid_tmp"
-    return 1
+    return "$rc"
 }
 
 _ir_lock_holder() {
@@ -765,8 +774,8 @@ _ir_lock_hand_over() {
             { echo "${id%%.*}" > "$lockdir/.acquired_at.$id" &&
                 echo "$2" > "$lockdir/.pid.$id"; } 2>/dev/null &&
             _ir_lock_dir_kept "$@" &&
-            { [[ -z "$3" ]] || _ir_retry_mv "$lockdir/.winpid.$id" "$lockdir/winpid"; } &&
-            { [[ "$_IR_LINE" == "$2" ]] || _ir_retry_mv "$lockdir/.pid.$id" "$lockdir/pid"; }; then
+            { [[ -z "$3" ]] || _ir_lock_mirror_move "$lockdir" winpid "$3" "$lockdir/.winpid.$id"; } &&
+            _ir_lock_mirror_move "$lockdir" pid "$2" "$lockdir/.pid.$id"; then
         mv -f "$lockdir/.acquired_at.$id" "$lockdir/acquired_at" 2>/dev/null || true
         _ir_retry_mv "$swap" "$lockdir/owner" && rc=0
     fi
@@ -776,7 +785,7 @@ _ir_lock_hand_over() {
 
 # _ir_lock_dir_kept <lockdir> <lender-pid> <lender-token> — true when no older
 # copy can have replaced the dir so far: `pid` names this process, or a lender
-# that still lives. Leaves that pid in _IR_LINE.
+# that still lives.
 _ir_lock_dir_kept() {
     _ir_read_line "$1/pid"
     [[ "$_IR_LINE" == "$$" ]] && return 0
@@ -1604,6 +1613,27 @@ _ir_lease_owner_alive() {
     _ir_holder_alive "$(cat "$lease/holder" 2>/dev/null || true)" "$(cat "$lease/winpid" 2>/dev/null || true)"
 }
 
+# _ir_lease_unsettled — pauses, then succeeds while a verb that can neither free
+# the lock nor restamp it has to go on trying: `owner` names the verb and a
+# mirror the live lender, so once the verb exits, older copies would read the
+# lock as held and current ones as free, and no exit status would be true. With
+# no mirror naming the lender, the verb's exit frees the lock for every copy. So
+# does the lender's; one that is exiting waits for this transition.
+# Reads the locals of the verb.
+_ir_lease_unsettled() {
+    [[ ! -d "$lease/dropping" ]] && _ir_lease_owner_alive "$lease" || return 1
+    _ir_read_line "$lockdir/pid"
+    if [[ "$_IR_LINE" != "$holder" ]]; then
+        _ir_read_line "$lockdir/winpid"
+        [[ -n "$owner" && "$_IR_LINE" == "$owner" ]] || return 1
+    fi
+    if [[ -z "${_IR_UNSETTLED_NOTED:-}" ]]; then
+        echo "ir-acquire: the gpu lock's files cannot be renamed yet; still trying" >&2
+        _IR_UNSETTLED_NOTED=1
+    fi
+    sleep 0.2
+}
+
 _ir_lease_release() {
     local lease="$1"
     local holder owner lockdir="$IR_LOCK_ROOT/gpu/lock"
@@ -1628,15 +1658,21 @@ _ir_lease_release() {
     # The state flips before the lock goes: a release killed here leaves
     # RELEASED with the owner still stamped, which reacquire adopts.
     mkdir "$lease/released"
-    local adopted=0
-    _ir_lock_adopt "$lockdir" "$holder" "$owner" || adopted=$?
-    # A live lender that `pid` still names would hold the lock for older copies
-    # after a release, so it gets the lock back and may try again.
-    if (( adopted == 2 )); then
-        _ir_read_line "$lease/command"
-        _IR_COMMAND="$_IR_LINE"
-        ! _ir_lock_hand_over "$lockdir" "$holder" "$owner" || adopted=1
-    fi
+    _ir_read_line "$lease/command"
+    _IR_COMMAND="$_IR_LINE"
+    # A live lender that a mirror still names would hold the lock for older
+    # copies after a release, so it gets the lock back and may try again.
+    local adopted
+    while true; do
+        adopted=0
+        _ir_lock_adopt "$lockdir" "$holder" "$owner" || adopted=$?
+        (( adopted == 2 )) || break
+        if _ir_lock_hand_over "$lockdir" "$holder" "$owner"; then
+            adopted=1
+            break
+        fi
+        _ir_lease_unsettled || break
+    done
     if (( adopted == 1 )); then
         rmdir "$lease/released"
         echo "ir-acquire: could not take the gpu lock from lease owner $holder" >&2
@@ -1667,9 +1703,13 @@ _ir_lease_reacquire() {
         rmdir "$lease/released"
         return $?
     fi
-    if _ir_lock_adopt "$lockdir" "$holder" "$owner"; then
-        _ir_release_one "$lockdir"
-    fi
+    local adopted
+    while true; do
+        adopted=0
+        _ir_lock_adopt "$lockdir" "$holder" "$owner" || adopted=$?
+        (( adopted == 2 )) && _ir_lease_unsettled || break
+    done
+    (( adopted != 0 )) || _ir_release_one "$lockdir"
     # One that must be left alone, or still cannot be renamed, frees when this
     # process exits.
     _ir_return_owed || true
