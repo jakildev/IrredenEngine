@@ -449,14 +449,17 @@ class DemoPresentationLintTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest = self.fixture(root)
-            (manifest.parent / "main.cpp").write_text(
-                "auto n = 1'000 + 0xA'B;\n"
-                "auto c = u8'a';\n"
-                "IRInput::checkKeyMouseButton(IRInput::kKeyButtonX, IRInput::PRESSED);\n"
-            )
-            listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
-            self.assertEqual(listed.returncode, 0, listed.stderr)
-            self.assertIn("R4=1 ", listed.stdout)
+            main = manifest.parent / "main.cpp"
+            for literal in ("1'000", "0xA'B"):
+                with self.subTest(literal=literal):
+                    main.write_text(
+                        f"auto n = {literal};\n"
+                        "auto c = u8'a';\n"
+                        "IRInput::checkKeyMouseButton(IRInput::kKeyButtonX, IRInput::PRESSED);\n"
+                    )
+                    listed = self.run_lint(root, "--list", "--target", "IRModifierDemo")
+                    self.assertEqual(listed.returncode, 0, listed.stderr)
+                    self.assertIn("R4=1 ", listed.stdout)
 
     def test_against_splits_inherited_from_introduced_debt(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
