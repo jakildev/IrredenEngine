@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# fleet-clean --temp-only: a dispatch that resumes during a pass keeps its scratch.
+# fleet-clean --temp-only: a dispatch that resumes during a pass, or after a long
+# interruption, keeps its scratch.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -79,5 +80,75 @@ for named in sidecar unnamed; do
     done
 done
 rm -f "$root/bin"/* "$root/hook.sh"
+
+echo "T15: a session resumed after a long interruption"
+# The real dispatcher launches into a stub pane. The clock it reads is $root/now,
+# and a quiet window of the host would hold the launches.
+export IR_LOCK_ROOT="$root/locks"
+cat > "$root/bin/tmux" <<'TMUX'
+#!/usr/bin/env bash
+case "$1" in
+  list-panes) printf '%%1|pool|zsh\n' ;;
+  display-message)
+    if [[ "$*" == *pane_current_path* ]]; then echo /fake/.claude/worktrees/pool-1
+    elif [[ "$*" == *pane_pid* ]]; then echo 1; fi ;;
+esac
+exit 0
+TMUX
+for name in gh fleet-claim pgrep; do printf '#!/usr/bin/env bash\nexit 1\n' > "$root/bin/$name"; done
+chmod +x "$root/bin"/*
+echo '{"clones": [99999999999, 99999999999], "temp": [99999999999, 99999999999]}' > "$root/disk"
+sidecar="$FLEET_SESSIONS_DIR/pool-1.session.json"
+record="$RECORDS/pane-1.json"
+dispatch() {
+    rm -f "$record"
+    echo "$1" > "$root/now"
+    mkdir -p "$FLEET_STATE_DIR/triggers" "$FLEET_STATE_DIR/projections"
+    : > "$FLEET_STATE_DIR/triggers/epic-steward"
+    PATH="$root/bin:$PATH" FLEET_DISPATCH_MIN_GAP_SECONDS=0 FLEET_LOAD_CORES=14 FLEET_LOAD_AVG=0 \
+        FLEET_LOAD_AWAKE="$1" FLEET_CONCURRENCY_EPIC_STEWARD=3 FLEET_RUNTIMES=claude \
+        FLEET_RESERVATIONS_DIR="$root/reservations" BOOT_FANOUT_WINDOW_SECONDS=0 \
+        "$DISPATCHER" --dispatch-role epic-steward 1 >"$root/log" 2>&1
+}
+day=86400
+# <days until the resume> <days from then to a second one, or -> <does the last resume the session>
+while read -r wait again resumed; do
+    label="T15 resumed after $wait and $again days"
+    rm -rf "$TS"/* "$TS"/.[!.]*
+    forget_dispatches
+    mkdir "$TS/z-peer"
+    sleep 1
+    at=$(date +%s)
+    dispatch "$at"
+    first=$(id_of "$record")
+    printf '{"session_id":"s","role":"epic-steward","runtime":"claude","scratch_inventory":"%s","created_epoch":%s}\n' \
+        "$first" "$at" > "$sidecar"
+    mkdir "$TS/a-scratch"
+    for days in "$wait" "$again"; do
+        [[ "$days" != - ]] || continue
+        at=$((at + days * day))
+        rm -f "$record"
+        retire "$at" >/dev/null
+        dispatch "$at"
+    done
+    assert_eq "$([[ -e "$sidecar" ]] && echo yes || echo no)" "$resumed" "$label: the session is there"
+    LATER=$((at + 2 * day)) clean --apply
+    assert_eq "$rc" 0 "$label: the pass exits 0"
+    gone "$TS/z-peer" "$label: an older entry goes"
+    if [[ "$resumed" == yes ]]; then
+        assert_eq "$(id_of "$record")" "$first" "$label: the record names its first inventory"
+        exists "$TS/a-scratch" "$label: its scratch stays"
+    else
+        [[ -n "$(id_of "$record")" && "$(id_of "$record")" != "$first" ]] \
+            && ok "$label: a fresh launch has its own inventory" || bad "$label: no new inventory"
+        gone "$TS/a-scratch" "$label: what no session owns goes"
+    fi
+done <<'CASES'
+8 - yes
+9 - no
+7 7 yes
+7 9 no
+CASES
+rm -f "$root/bin"/*
 
 summarize "fleet-clean temp-only resume tests"

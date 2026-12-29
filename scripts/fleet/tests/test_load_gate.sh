@@ -16,6 +16,8 @@ export FLEET_RESERVATIONS_DIR="$root/reservations" FLEET_SESSIONS_DIR="$root/ses
 export FLEET_DISPATCHER_NOW_FILE="$root/now" FLEET_DISPATCH_MIN_GAP_SECONDS=0
 export FLEET_LOAD_CORES=14 FLEET_LOAD_OFFERED=14 FLEET_CONCURRENCY_EPIC_STEWARD=3
 export FLEET_RUNTIMES=claude BOOT_FANOUT_WINDOW_SECONDS=0
+# A quiet window of the host would hold the launches.
+export IR_LOCK_ROOT="$root/locks"
 export FLEET_DISK_READINGS_FILE="$root/disk" FLEET_DISK_TEMP_ROOT="$root/agents/tmp"
 unset FLEET_DISK_MIN_GIB
 gib=$((1 << 30))
@@ -207,16 +209,19 @@ id=$(inventory_id)
 assert_contains "$(cat "$root/state/scratch-inventory/$id.json" 2>/dev/null)" '"before"' "the inventory lists the temp dir"
 assert_contains "$(cat "$root/state/scratch-inventory/$id.json" 2>/dev/null)" '"taken": 7000' "and when it was taken"
 mkdir -p "$root/sessions"
-first=0123456789abcdef0123456789abcdef
+first="$id"
 printf '{"session_id":"s1","role":"epic-steward","runtime":"claude","scratch_inventory":"%s"}\n' "$first" \
     > "$root/sessions/pool-1.session.json"
 tick 7001 0 0
 assert_eq "$(inventory_id)" "$first" "a resume keeps the inventory of its first launch"
 inventory="$root/state/scratch-inventory/$first.json"
-assert_contains "$(cat "$inventory" 2>/dev/null)" '"taken": 7001' "one retired since is taken again under its id"
-mkdir "$root/agents/tmp/later"
+assert_contains "$(cat "$inventory")" '"taken": 7000' "which still says when it was taken"
+assert_contains "$(cat "$inventory")" '"launched": 7001' "and when its session was last launched"
+mv "$inventory" "$root/inventory"
 tick 7002 0 0
-assert_contains "$(cat "$inventory")" '"taken": 7001' "one that is still there is left as it is"
+assert_eq "$(inventory_id)" "" "a resume whose first inventory is lost names none"
+[[ ! -e "$inventory" ]] && ok "and takes no other in its place" || bad "a lost inventory was taken again"
+mv "$root/inventory" "$inventory"
 echo '{"session_id":"s1","role":"epic-steward","runtime":"claude"}' > "$root/sessions/pool-1.session.json"
 tick 7003 0 0
 assert_eq "$(inventory_id)" "" "a resume whose first inventory is unknown names none"

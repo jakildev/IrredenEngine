@@ -220,23 +220,41 @@ esac
 mkdir "$TS/by-pool-2"
 clean --apply
 exists "$TS/by-pool-2" "T6 the scratch of an interrupted session stays"
+sidecar="$FLEET_SESSIONS_DIR/pool-2.session.json"
+second="$FLEET_STATE_DIR/scratch-inventory/$second.json"
 retire "$((NOW + 8 * 86400))"
-exists "$FLEET_STATE_DIR/scratch-inventory/$second.json" "T6 its inventory stays for eight days"
-retire "$((NOW + 8 * 86400 + 1))"
-gone "$FLEET_STATE_DIR/scratch-inventory/$second.json" "T6 and no longer"
+exists "$second" "T6 its inventory stays for eight days"
+exists "$sidecar" "T6 and it can be resumed as long"
+mv "$RECORDS/pool-1.json" "$root/pool-1.json"
+for agent in pool-2 ""; do
+    printf '{"role":"worker","pane":"%%1","agent":"%s","scratch_inventory":"%s"}\n' "$agent" "$first" \
+        > "$RECORDS/pool-1.json"
+    retire "$((NOW + 9 * 86400))"
+    exists "$second" "T6 it stays while a launch on '$agent' may be writing the sidecar"
+    exists "$sidecar" "T6 and so does the sidecar"
+done
+mv "$root/pool-1.json" "$RECORDS/pool-1.json"
+assert_eq "$(retire "$((NOW + 8 * 86400 + 1))" | tr -d '\r')" "the interrupted session on pool-2" \
+    "T6 after that the session is named as given up"
+gone "$second" "T6 its inventory goes"
+gone "$sidecar" "T6 and no launch can resume it"
 exists "$FLEET_STATE_DIR/scratch-inventory/$first.json" "T6 a running dispatch's stays at any age"
 ended pool-1
-mkdir "$TS/before-the-resume"
-sleep 1
-assert_eq "$(python3 "$HELPER" take --root "$TS" --now "$(date +%s)" --id "$second" | tr -d '\r')" "$second" \
-    "T6 a late resume takes a new one under the id its sidecar names"
-cp "$root/pool-2.json" "$RECORDS/pool-2.json"
-mkdir "$TS/after-the-resume"
 clean --apply
 assert_eq "$rc" 0 "T6 and holds no pass"
-gone "$TS/before-the-resume" "T6 what was there by then goes"
-exists "$TS/after-the-resume" "T6 what appears from then on stays"
-ended pool-2
+gone "$TS/by-pool-2" "T6 its scratch goes"
+# A session whose inventory was lost: every pass is held until it is given up.
+printf '{"session_id":"s","role":"worker","scratch_inventory":"%032d","created_epoch":%s}\n' 7 "$NOW" > "$sidecar"
+mkdir "$TS/unknown-owner"
+retire "$((NOW + 8 * 86400))"
+clean --apply
+assert_eq "$rc" 3 "T6 a resumable session whose inventory is missing holds the pass"
+assert_contains "$out" "the scratch inventory of the interrupted session on pool-2 is missing" "T6 and is named"
+exists "$TS/unknown-owner" "T6 and nothing is deleted"
+retire "$((NOW + 8 * 86400 + 1))" >/dev/null
+clean --apply
+assert_eq "$rc" 0 "T6 it is given up by the time of its launch"
+gone "$TS/unknown-owner" "T6 and the cleanup goes on"
 
 echo "T9: a registered worktree's own age"
 git -C "$ENGINE" worktree add -q --detach "$TS/wt-stale"

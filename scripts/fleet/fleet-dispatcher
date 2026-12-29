@@ -3013,12 +3013,17 @@ sample_disk_gate() {
 
 # --- Unattended temp cleanup -----------------------------------------------
 
-# End the protection of scratch no dispatch can come back to. Runs only here, in
-# the process that publishes the dispatch records. What it cannot read holds the
-# cleanup pass too, which says so.
+# End the protection of scratch no dispatch can come back to, and the sessions
+# interrupted too long ago to come back. Runs only here, in the process that
+# publishes the dispatch records. What it cannot read holds the cleanup pass too,
+# which says so.
 retire_scratch_inventories() {
-    FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
-        python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" retire --now "$(dispatcher_now)" >/dev/null 2>&1 || true
+    local expired who
+    expired=$(FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
+        python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" retire --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r') || return 0
+    while IFS= read -r who; do
+        [[ -z "$who" ]] || log "$who is too old to resume: its sidecar is gone, the next launch is fresh"
+    done <<< "$expired"
 }
 
 AUTO_CLEAN_DIR="$STATE_DIR/auto-clean"
@@ -3096,24 +3101,22 @@ auto_clean_pass() {
 }
 
 # The id of the temp dir inventory a launch's record carries: the first one of
-# the session the wrapper will resume, taken again when it was retired, else a new
-# one. $1 = role, $2 = the pane's worktree basename, $3 = runtime, $4 = target.
-# Prints nothing when there is none to name, and automatic cleanup then deletes
-# nothing while the launch runs.
+# the session the wrapper will resume, else a new one. $1 = role, $2 = the pane's
+# worktree basename, $3 = runtime, $4 = target. Prints nothing when there is none
+# to name, and automatic cleanup then deletes nothing while the launch runs.
 launch_scratch_inventory() {
-    local sidecar="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$2.session.json" root id=""
+    local sidecar="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$2.session.json" root id
     if [[ -n "$2" && -f "$sidecar" \
           && -n "$(resumed_session_field "$sidecar" "$1" session_id "$3" "$4")" ]]; then
         id=$(resumed_session_field "$sidecar" "$1" scratch_inventory "$3" "$4")
         [[ -n "$id" ]] || return 0
-        if [[ -f "$STATE_DIR/scratch-inventory/$id.json" ]]; then
-            echo "$id"
-            return 0
-        fi
+        ! FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" resume \
+            --id "$id" --now "$(dispatcher_now)" >/dev/null 2>&1 || echo "$id"
+        return 0
     fi
     root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>/dev/null | tr -d '\r') || return 0
     FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" take \
-        --root "$root" --now "$(dispatcher_now)" ${id:+--id "$id"} 2>/dev/null | tr -d '\r' || true
+        --root "$root" --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r' || true
 }
 
 quiet_gate_status() {
