@@ -198,22 +198,55 @@ out=$(cd "$WT" && FLEET_DISPATCH_PRINT_LAUNCH=1 "$WRAP" pane-3 sonnet high worke
 [[ "$out" == *"--model claude-opus-4-8[1m] --effort xhigh"* ]] && ok "resume: uses STORED model/effort" || bad "resume config: $out"
 [[ "$out" == *"--session-id"* ]] && bad "resume: should NOT pass --session-id" || ok "resume: no --session-id"
 
+# The agent notes what the sidecar says as it starts.
+RESUME_BIN="$TMPROOT/resume-bin"; mkdir -p "$RESUME_BIN"
+cat > "$RESUME_BIN/claude" <<'EOF'
+#!/usr/bin/env bash
+cp "$FLEET_SESSIONS_DIR/worker-1.session.json" "$CLAUDE_ARGV_LOG.sidecar"
+EOF
+chmod +x "$RESUME_BIN/claude"
 sidecar_times() { python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d.get('created_epoch'), d.get('resumed_epoch'))" "$1" 2>/dev/null | tr -d '\r'; }
 read -r created resumed <<< "$(sidecar_times "$SIDECAR")"
+assert_eq "$resumed" None "resume: a launch that is only printed is no resume"
+chmod 600 "$SIDECAR"
+( umask 022; PATH="$RESUME_BIN:$PATH" STUB_RESERVATION=1 run_wrap sonnet high worker )
+mode=$(python3 -c 'import os,sys;print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$SIDECAR" | tr -d '\r')
+# Windows has no such bits.
+[[ "$mode" == 0o600 || "${OSTYPE:-}" == msys* ]] && ok "resume: the sidecar stays readable by its owner only" || bad "resume: the sidecar has mode $mode"
+read -r created resumed <<< "$(sidecar_times "$CLAUDE_ARGV_LOG.sidecar")"
 assert_eq "$created" 1 "resume: the sidecar keeps the time of the first launch"
 [[ "$resumed" =~ ^[0-9]+$ ]] && (( $(date +%s) - resumed < 600 )) && ok "resume: and records its own" || bad "resume: recorded '$resumed'"
-# A directory in the place of the temporary file: the sidecar cannot be written.
+# The writer of the sidecar cannot replace it.
+cat > "$RESUME_BIN/python3" <<EOF
+#!/usr/bin/env bash
+[[ "\$*" != *"fleet_dispatch_scratch.py resumed"* ]] || { echo "OSError: refused"; exit 1; }
+exec "$(command -v python3)" "\$@"
+EOF
+chmod +x "$RESUME_BIN/python3"
 cp "$SIDECAR" "$TMPROOT/saved-sidecar.json"
-cp "$CLAUDE_ARGV_LOG" "$TMPROOT/saved-argv.log"
-mkdir "$SIDECAR.tmp"
-run_wrap sonnet high worker
+rm "$CLAUDE_ARGV_LOG.sidecar"
+( PATH="$RESUME_BIN:$PATH" run_wrap sonnet high worker )
 assert_eq "$?" 1 "resume: one that cannot be recorded exits 1"
-cmp -s "$CLAUDE_ARGV_LOG" "$TMPROOT/saved-argv.log" && ok "resume: and launches nothing" || bad "resume: launched without a record of it"
+[[ ! -e "$CLAUDE_ARGV_LOG.sidecar" ]] && ok "resume: and launches nothing" || bad "resume: launched without a record of it"
 cmp -s "$SIDECAR" "$TMPROOT/saved-sidecar.json" && ok "resume: the session stays resumable" || bad "resume: the sidecar changed"
 [[ -s "$FLEET_STATE_DIR/rate-limit/pane-3.throttle.ts" && -e "$FLEET_STATE_DIR/triggers/worker" ]] \
     && ok "resume: the role is armed again after a short cooldown" || bad "resume: no retry armed"
-rmdir "$SIDECAR.tmp"
 rm -f "$FLEET_STATE_DIR/rate-limit/pane-3.throttle.ts" "$FLEET_STATE_DIR/triggers/worker"
+# fleet_codex.py says so with a status of its own.
+cat > "$RESUME_BIN/python3" <<EOF
+#!/usr/bin/env bash
+[[ "\$*" != *"fleet_codex.py --role"* ]] || exit 75
+exec "$(command -v python3)" "\$@"
+EOF
+echo '{"session_id":"SID-9","role":"worker","runtime":"codex","target":"task:engine:9","created_epoch":1}' > "$SIDECAR"
+cp "$SIDECAR" "$TMPROOT/codex-sidecar.json"
+( cd "$WT" && PATH="$RESUME_BIN:$PATH" "$WRAP" pane-3 gpt-6-astra high worker "" live target=task:engine:9 codex opus 2>>"$TMPROOT/stderr.log" )
+assert_eq "$?" 1 "Codex resume: one that cannot be recorded exits 1"
+cmp -s "$SIDECAR" "$TMPROOT/codex-sidecar.json" && ok "Codex resume: the session stays resumable" || bad "Codex resume: the sidecar changed"
+[[ -s "$FLEET_STATE_DIR/rate-limit/pane-3.throttle.ts" && -e "$FLEET_STATE_DIR/triggers/worker" ]] \
+    && ok "Codex resume: the role is armed again after a short cooldown" || bad "Codex resume: no retry armed"
+rm -f "$FLEET_STATE_DIR/rate-limit/pane-3.throttle.ts" "$FLEET_STATE_DIR/triggers/worker"
+cp "$TMPROOT/saved-sidecar.json" "$SIDECAR"
 
 echo "T3a: dry-run preserves interrupted work without launching either provider"
 cp "$SIDECAR" "$TMPROOT/saved-sidecar.json"

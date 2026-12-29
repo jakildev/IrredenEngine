@@ -16,8 +16,9 @@ source "$(dirname "$0")/lib_temp_only.sh"
 source "$(dirname "$0")/lib_temp_only_sessions.sh"
 source "$(dirname "$0")/lib_temp_only_dispatcher.sh"
 
-# run_pane — the real wrapper does what was last typed into the pane, up to the
-# start of the agent, at the time in $root/now. What it decided is $launch.
+# run_pane [<command>] — the real wrapper does what was last typed into the pane,
+# at the time in $root/now, until it is killed: by its agent, whose arguments are
+# then $launch, or by <command> of its waits and checks before that.
 mkdir "$root/pane-bin"
 git init -q "$root/pool-1"
 cat > "$root/pane-bin/date" <<DATE
@@ -26,14 +27,30 @@ cat > "$root/pane-bin/date" <<DATE
 exec "$(command -v date)" "\$@"
 DATE
 for name in fleet-gh-token fleet-runtime; do printf '#!/usr/bin/env bash\nexit 1\n' > "$root/pane-bin/$name"; done
+printf '#!/usr/bin/env bash\ncat >/dev/null\n' > "$root/pane-bin/fleet-claude-stream"
 # The wrapper does not go on until it holds a lease.
-printf '#!/usr/bin/env bash\necho lease\n' > "$root/pane-bin/ir-acquire"
+cat > "$root/pane-bin/ir-acquire" <<'STUB'
+#!/usr/bin/env bash
+[[ "${KILL_AT:-}" != "$1" ]] || { : > "$KILLED"; kill -KILL "$PPID"; }
+echo lease
+STUB
+cat > "$root/pane-bin/fleet-quiet-wait" <<'STUB'
+#!/usr/bin/env bash
+[[ "${KILL_AT:-}" != quiet-wait ]] || { : > "$KILLED"; kill -KILL "$PPID"; }
+STUB
+cat > "$root/pane-bin/claude" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "$root/agent"
+kill -KILL "\$PPID"
+STUB
 chmod +x "$root/pane-bin"/*
 run_pane() {
     local typed
     typed=$(sed -n 's/.* C-u \(.*\) C-m$/\1/p' "$root/sent" | tail -n 1)
-    launch=$(cd "$root/pool-1" && PATH="$root/pane-bin:$root/bin:$SCRIPT_DIR:$PATH" \
-        FLEET_DISPATCH_PRINT_LAUNCH=1 bash -c "$typed" 2>"$root/wrapper-log" | tr -d '\r')
+    rm -f "$root/agent" "$root/killed"
+    (cd "$root/pool-1" && KILL_AT="${1:-}" KILLED="$root/killed" PATH="$root/pane-bin:$root/bin:$SCRIPT_DIR:$PATH" \
+        bash -c "$typed") >"$root/wrapper-log" 2>&1
+    launch=$(cat "$root/agent" 2>/dev/null)
 }
 
 echo "T15: a session resumed after a long interruption"
@@ -59,7 +76,7 @@ while read -r wait again retired resumed; do
         dispatch "$at"
         [[ ! -e "$sidecar" ]] || run_pane
     done
-    [[ "$resumed" != yes ]] || assert_contains "$launch" "resumed=1" "$label: the wrapper resumes it"
+    [[ "$resumed" != yes ]] || assert_contains "$launch" "--resume " "$label: the wrapper resumes it"
     [[ "$resumed$retired" != nono ]] \
         || assert_contains "$(cat "$root/log")" "the interrupted session on pool-1 is too old to resume" "$label: the log says why"
     assert_eq "$([[ -e "$sidecar" ]] && echo yes || echo no)" "$resumed" "$label: the session is there"
@@ -89,7 +106,7 @@ CASES
 
 echo "T17: only a resume that starts renews the limit"
 # <what becomes of a resume on day 7>
-for fate in lock-held not-sent; do
+for fate in lock-held not-sent quiet-wait --quiet-launch; do
     label="T17 a resume on day 7: $fate"
     forget_dispatches
     at=$(date +%s)
@@ -107,7 +124,14 @@ for fate in lock-held not-sent; do
     esac
     dispatch "$((at + 7 * day))"
     out=$(cat "$root/log")
-    [[ ! -e "$root/sent" && ! -e "$record" ]] && ok "$label: nothing is launched" || bad "$label: it was launched"
+    case "$fate" in
+        lock-held|not-sent)
+            [[ ! -e "$root/sent" && ! -e "$record" ]] && ok "$label: nothing is launched" || bad "$label: it was launched" ;;
+        *)
+            run_pane "$fate"
+            [[ -e "$root/killed" && ! -e "$root/agent" ]] \
+                && ok "$label: it ends before its agent starts" || bad "$label: it was not interrupted there" ;;
+    esac
     case "$fate" in
         lock-held)
             assert_contains "$out" "capture-admission-lock-held" "$label: the log says why"
@@ -132,7 +156,7 @@ run_pane
 first=$(id_of "$record")
 dispatch "$((at + 7 * day))"
 run_pane
-assert_contains "$launch" "resumed=1" "$label: it runs"
+assert_contains "$launch" "--resume " "$label: it runs"
 mkdir "$TS/a-scratch"
 rm "$FLEET_STATE_DIR/scratch-inventory/$first.json"
 LATER=$((at + 9 * day)) clean --apply

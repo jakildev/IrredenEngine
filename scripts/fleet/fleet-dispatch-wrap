@@ -518,26 +518,6 @@ elif (( RESUMED )) && [[ "$FLEET_RUNTIME" == claude && -n "${FLEET_DISPATCH_TARG
         FLEET_DISPATCH_NUMBER FLEET_DISPATCH_REASON FLEET_PLAN_ISSUE
 fi
 
-# How long an interrupted session can be resumed, and its temp scratch is kept,
-# counts from its last launch (fleet_dispatch_scratch.py last_launch), so the
-# sidecar says when this one was. A resume that cannot be written down does not
-# start: its new scratch would go by the date of an older launch. The throttle
-# marker paces the retry.
-if (( RESUMED )) && ! python3 -c 'import json, os, sys
-path, now = sys.argv[1:]
-with open(path) as f:
-    data = json.load(f)
-data["resumed_epoch"] = int(now)
-with open(path + ".tmp", "w") as f:
-    json.dump(data, f, separators=(",", ":"))
-os.replace(path + ".tmp", path)' "$SIDECAR" "$(date +%s)"; then
-    echo "fleet-dispatch-wrap: cannot record the resume in $SIDECAR — not launching $ROLE" >&2
-    mkdir -p "$RATE_LIMIT_DIR" "$STATE_DIR/triggers"
-    date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.throttle.ts"
-    touch "$STATE_DIR/triggers/$ROLE"
-    exit 1
-fi
-
 # --- Dispatch identity ----------------------------------------------------
 #
 # A per-ITERATION id. fleet-claim needs one to tell a live `fleet:amending-*`
@@ -762,14 +742,34 @@ if [[ "${FLEET_GH_ACCOUNTING:-}" == "1" && -f "${FLEET_GH_LAUNCHER:-}" ]]; then
     source "${FLEET_GH_LAUNCHER%/*}/gh-function.sh"
 fi
 
+# resume_unrecorded — a resume whose time cannot be written into the sidecar does
+# not start: its new scratch would go by the date of an older launch. The sidecar
+# stays, and the throttle marker paces the retry.
+resume_unrecorded() {
+    echo "fleet-dispatch-wrap: cannot record the resume in $SIDECAR — not launching $ROLE" >&2
+    mkdir -p "$RATE_LIMIT_DIR" "$STATE_DIR/triggers"
+    date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.throttle.ts"
+    touch "$STATE_DIR/triggers/$ROLE"
+    exit 1
+}
+
+# A resume is dated as the last step before its agent starts, so one that ends in
+# a wait or a check on the way there renews nothing. fleet_codex.py has checks of
+# its own and dates the resume after them.
 if [[ "$FLEET_RUNTIME" == codex ]]; then
     export FLEET_CODEX_SIDECAR="$SIDECAR"
     python3 "$(_runtime_dir)/fleet_codex.py" --role "$ROLE" --model "$MODEL" \
         --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID"
     rc=$?
+    # keep in sync with RESUME_UNRECORDED in fleet_codex.py
+    (( rc != 75 )) || resume_unrecorded
 else
     if [[ -n "${FLEET_QUIET_LEASE_ID:-}" ]]; then
         ir-acquire --quiet-launch "$IR_QUIET_OWNER" "$FLEET_QUIET_LEASE_ID" || true
+    fi
+    if (( RESUMED )); then
+        python3 "$(_runtime_dir)/fleet_dispatch_scratch.py" resumed --agent "$worktree_name" \
+            --now "$(date +%s)" >&2 || resume_unrecorded
     fi
     claude "${CLAUDE_ARGS[@]}" "$PROMPT" | fleet-claude-stream
     rc="${PIPESTATUS[0]}"

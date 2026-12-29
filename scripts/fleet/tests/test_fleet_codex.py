@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -236,6 +237,52 @@ class Transport(unittest.TestCase):
             self.assertEqual(data["kind"], "permissions")
             self.assertIn("index.lock denied", data["reason"])
             self.assertEqual(data["worktree"], str(worktree))
+
+    def _resume(self, sidecar_text, probe=None):
+        """What codex.run answers for a resume, the sidecar's text when Codex
+        started (None when it did not) and its text afterwards."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            worktree = root / ".claude/worktrees/pool-1"
+            sidecar = root / "pool-1.session.json"
+            sidecar.write_text(sidecar_text)
+            args = SimpleNamespace(prepare=False, check=False, doctor=False, role="worker",
+                                   model="gpt-6-astra", effort="xhigh", mode="live",
+                                   resume="existing-session", interactive=False, print_launch=False)
+            seen = []
+
+            def launch(*_args, **_kwargs):
+                seen.append(sidecar.read_text())
+                return Mock(stdout=iter(['{"type":"turn.completed"}\n']),
+                            wait=Mock(return_value=0), poll=Mock(return_value=0))
+
+            with patch.object(codex.Path, "cwd", return_value=worktree), \
+                    patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
+                    patch.object(codex, "prepare"), patch.object(codex, "prompt"), \
+                    patch.object(codex, "probe", side_effect=probe), \
+                    patch.object(codex, "probe_display"), \
+                    patch.object(codex.shutil, "which", return_value="codex"), \
+                    patch.object(codex.subprocess, "Popen", side_effect=launch), \
+                    patch.object(codex.sys, "stderr", io.StringIO()), \
+                    patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(root / "state"),
+                                                  "FLEET_CODEX_SIDECAR": str(sidecar),
+                                                  "FLEET_DISPATCH_TARGET": "task:engine:901"},
+                               clear=True):
+                rc = codex.run(args)
+            return rc, seen[0] if seen else None, sidecar.read_text()
+
+    def test_a_resume_is_dated_only_when_codex_starts(self):
+        session = json.dumps({"session_id": "existing-session", "created_epoch": 1})
+        rc, started, _ = self._resume(session)
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(started)["created_epoch"], 1)
+        self.assertLess(abs(time.time() - json.loads(started)["resumed_epoch"]), 600)
+        self.assertEqual(self._resume(session, ValueError("index.lock denied")), (2, None, session))
+
+    def test_a_resume_that_cannot_be_dated_does_not_start(self):
+        self.assertEqual(self._resume("{"), (codex.RESUME_UNRECORDED, None, "{"))
+        wrapper = Path(codex.__file__).with_name("fleet-dispatch-wrap").read_text()
+        self.assertIn(f"(( rc != {codex.RESUME_UNRECORDED} )) || resume_unrecorded", wrapper)
 
     def _run_without_display(self, role, **env):
         with tempfile.TemporaryDirectory() as temp:

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from fleet_codex_doctor import probe, probe_display
 from fleet_codex_policy import check, prepare
+from fleet_dispatch_scratch import Unknown, resumed
 from fleet_runtime import CODEX_BATCH_ROLES as BATCH_ROLES
 from fleet_runtime import CODEX_MODELS, atomic_json
 from fleet_task_class import merged_refs_brief_from
@@ -24,6 +25,9 @@ ROLES = ("worker", "sonnet-reviewer", "opus-reviewer", "smoke-worker", "merger",
 # Roles that launch demos. Reviewers and batch roles do not need a display, so
 # a missing display must not cool Codex down for them.
 DISPLAY_ROLES = ("worker", "smoke-worker", "opus-architect")
+# Exit status of a resume that was not started because it could not be dated.
+# keep in sync with fleet-dispatch-wrap
+RESUME_UNRECORDED = 75
 
 
 # Codex reads `timeout`, whose default is this value; it ignores `timeoutSec`.
@@ -339,6 +343,13 @@ def run(args):
                                 env["IR_QUIET_OWNER"], lease_id], check=False)
             except OSError as exc:
                 print(f"fleet-codex: quiet launch stamp unavailable: {exc}", file=sys.stderr)
+        if args.resume:
+            try:
+                resumed(sidecar, int(time.time()))
+            except (Unknown, OSError) as exc:
+                print(f"fleet-codex: resume not recorded; no model launched: {exc}",
+                      file=sys.stderr)
+                return RESUME_UNRECORDED
         proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
         register_quiet_runtime(proc.pid)
         try:

@@ -14,12 +14,12 @@ resumed, so a record published at any moment of a cleanup changes nothing the
 cleanup goes by. Only `retire` ends the protection, of an inventory nothing names.
 A session interrupted for more than RESUME_SECONDS since its last launch gives up
 both at once: its sidecar goes first, so no session comes back to scratch that
-lost its inventory. Only its sidecar tells when that launch was. The wrapper
-writes it there once it does launch, so a launch that is planned and falls
-through renews nothing, and a lost inventory takes no launch time with it. The
-dispatcher runs `retire` in the process that also publishes the records, so that
-never falls between a resume's look at its sidecar and its record. `retire` runs
-only when there is something to clean up after, so the dispatcher also runs
+lost its inventory. Only its sidecar tells when that launch was. A resume is
+written there as the last step before its agent starts, so one that is planned and
+falls through renews nothing, and a lost inventory takes no launch time with it.
+The dispatcher runs `retire` in the process that also publishes the records, so
+that never falls between a resume's look at its sidecar and its record. `retire`
+runs only when there is something to clean up after, so the dispatcher also runs
 `expire` for a pane before it reads that pane's sidecar.
 
 Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
@@ -27,6 +27,9 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       write an inventory and print its id
   readable --id <id>
       fail when inventory <id> cannot be read
+  resumed --agent <pane's worktree name> --now <epoch>
+      note in the sidecar of that pane that its session is launched again; fail
+      when it cannot be written
   expire --agent <pane's worktree name> --now <epoch>
       for a pane with no dispatch: end its interrupted session if that can no
       longer be resumed, and print a line that names it; fail when it cannot be
@@ -476,9 +479,19 @@ def aside(root, root_id, path, cutoff, target, stamp, clone=None):
         raise Kept("written since discovery")
 
 
+def resumed(path, now):
+    """Date the resume of the session in sidecar <path>. The caller starts the
+    agent next, and only if this returns."""
+    data = read_json(path, f"session sidecar {path.name}")
+    if data is None:
+        raise Unknown(f"session sidecar {path.name} is missing")
+    atomic_json(path, {**data, "resumed_epoch": now})
+
+
 def last_launch(sidecar):
-    """When the session of holder <sidecar> was last launched; fleet-dispatch-wrap
-    writes both times. A sidecar without one is as old as its file."""
+    """When the session of holder <sidecar> was last launched: fleet-dispatch-wrap
+    writes the first time, `resumed` the later ones. A sidecar without one is as
+    old as its file."""
     times = [when for when in (sidecar.data.get("created_epoch"), sidecar.data.get("resumed_epoch"))
              if type(when) is int]
     return max(times) if times else int(sidecar.path.stat().st_mtime)
@@ -549,8 +562,8 @@ def write_fields(*fields):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("verb", choices=("take", "readable", "expire", "retire", "protected",
-                                         "held", "aside", "restore"))
+    parser.add_argument("verb", choices=("take", "readable", "resumed", "expire", "retire",
+                                         "protected", "held", "aside", "restore"))
     parser.add_argument("--root")
     parser.add_argument("--root-id")
     parser.add_argument("--now", type=int)
@@ -563,7 +576,8 @@ def main(argv):
     parser.add_argument("--stamp")
     parser.add_argument("--worktree-of")
     args = parser.parse_args(argv)
-    needs = {"take": ("root", "now"), "readable": ("id",), "expire": ("agent", "now"),
+    needs = {"take": ("root", "now"), "readable": ("id",),
+             "resumed": ("agent", "now"), "expire": ("agent", "now"),
              "retire": ("now",), "protected": ("root",),
              "held": ("root", "root_id"),
              "aside": ("root", "root_id", "path", "cutoff", "to", "stamp"),
@@ -578,6 +592,8 @@ def main(argv):
             print(take(args.root, args.now))
         elif args.verb == "readable":
             readable(args.id)
+        elif args.verb == "resumed":
+            resumed(sessions_dir() / f"{args.agent}{SIDECAR_SUFFIX}", args.now)
         elif args.verb == "expire":
             ended = expire(args.agent, args.now)
             if ended:
