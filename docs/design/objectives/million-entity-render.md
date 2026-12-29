@@ -26,9 +26,14 @@ decision from render visibility.
   sweep, and `scripts/perf/repeat_profile.py` rejects a sweep run that drops.
 - [ ] The nine-yaw `IRCanvasStress` capture set stays RGB-identical across
   every optimization PR (`render-verify`).
-- [ ] Rotation parity: the 64³ zoom-4 cell's 45°/0° frame-time ratio falls
-  from 2.06× (30.3 / 14.7 ms Debug) to ≤ 1.25× at matched projected extent
-  (`docs/perf/rotation-controls.md` fixture).
+- [ ] Rotation parity: in the `parity` suite of
+  `scripts/perf/rotation_controls.py` (zoom 1, FULL mode, wave frozen at
+  amplitude 5, the `parity-wave5-*` arms), the raw 45°/0° GPU-time ratio of
+  the 64³ cell is ≤ 1.25×. It read 1.39× on 2026-12-24 (7.82 / 5.61 ms). The
+  45° grid-71 arm, which nearly matches the 0° grid-64 projected area, read
+  1.36× the same day. That ratio is a comparison and has no limit. Both
+  readings are macOS / Metal Debug on a busy host, two 120-frame runs per arm
+  (#6460; fixture in `docs/perf/rotation-controls.md`).
 - [ ] Zoom parity: at fixed population the zoom 1 → zoom 4 frame-time ratio
   is ≤ 1.25× at both 0° and 45° (today 1.41× / 1.33× Debug).
 - [ ] Visibility rejection at one million resident entities keeps the CPU
@@ -138,3 +143,4 @@ the live worklist is
 | 2026-12-23 | sweep; #6258 | re-checked against master `f980aa72e` from committed records; no row ticks; the reference task #4950 is still open; epic #6258 filed with 7 children to measure the chunk gate before a bound hierarchy is built |
 | 2026-12-24 | owner decision | row 2 split in two: the overflow-drops half is ticked on `docs/perf/continuous-yaw-sweep.md` and the drop check in `scripts/perf/repeat_profile.py`; the nine-yaw `IRCanvasStress` identity half is its own open row 3, and the rows after it move down by one |
 | 2026-12-27 | #6674 / #6258 | The owner’s 2026-12-25 decisions give frozen and moving waves the same frame-time limits in rows 1 and 2, shifting later rows down one. Epic #6258 closed after the measured chunk-gate cost ruled out a hierarchy (#6264 closed without code). Row 7 now sets a cost bound. |
+| 2026-12-29 | #6688 / #6258 | The owner’s 2026-12-26 decision measures rotation parity by GPU time at zoom 1, replacing the 2.06× frame-time ratio at zoom 4. Frame time waits for the display, and the 64³ cube runs off the screen at zoom 4. The row stays open at 1.39× against 1.25×. |
