@@ -6,6 +6,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUN_DESCRIPTOR = REPO_ROOT / "cmake" / "run_args_descriptor.cmake"
+IR_FUNCTIONS = REPO_ROOT / "cmake" / "ir_functions.cmake"
+# Read by scripts/lint_creation_manifests.py --build-dir.
+DESCRIPTOR_TARGETS_NAME = "irargs_descriptor_targets.txt"
 
 DESCRIPTOR = (
     '{"format":"irargs","version":1,"description":"semi;colon",'
@@ -181,6 +184,47 @@ class RunArgsDescriptorTest(unittest.TestCase):
         self.assertEqual(len(events), 4)
         self.assertEqual(events[0].replace("enter", "exit"), events[1])
         self.assertEqual(events[2].replace("enter", "exit"), events[3])
+
+
+class ArgsDescriptorTargetListTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        self.source = Path(temporary_directory.name) / "source"
+        self.build = Path(temporary_directory.name) / "build"
+        (self.source / "nested").mkdir(parents=True)
+        (self.source / "main.c").write_text("int main(void) { return 0; }\n")
+        (self.source / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.28)\n"
+            "project(args_descriptor_targets C)\n"
+            f'include("{IR_FUNCTIONS.as_posix()}")\n'
+            "add_subdirectory(nested)\n"
+        )
+
+    def configure(self, *described: str) -> None:
+        calls = "".join(f"irreden_args_descriptor({name})\n" for name in described)
+        (self.source / "nested" / "CMakeLists.txt").write_text(
+            "foreach(name IN ITEMS IRZeta IRAlpha IRSilent)\n"
+            "    add_executable(${name} ../main.c)\n"
+            "endforeach()\n" + calls
+        )
+        subprocess.run(
+            ["cmake", "-S", str(self.source), "-B", str(self.build)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_configure_lists_each_calling_target_and_drops_a_removed_call(self) -> None:
+        self.configure("IRZeta", "IRAlpha")
+        recorded = self.build / DESCRIPTOR_TARGETS_NAME
+        self.assertEqual(recorded.read_text(), "IRAlpha\nIRZeta\n")
+
+        self.configure("IRAlpha")
+        self.assertEqual(recorded.read_text(), "IRAlpha\n")
+
+        self.configure()
+        self.assertEqual(recorded.read_text().split(), [])
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ FIXTURE_TARGETS = {
 }
 FIXTURE_CREATION_DIRS = tuple(FIXTURE_TARGETS)
 OTHER_TARGETS = tuple(name for name in FIXTURE_TARGETS.values() if name != "IRValid")
+DESCRIPTOR_TARGETS_NAME = "irargs_descriptor_targets.txt"
 SHARED_ASSET = "assets/voxel/entities/crate.vxs"
 
 
@@ -227,17 +228,28 @@ class CreationManifestLintTest(unittest.TestCase):
             self.assertIn("display", missing_display.stderr)
 
     def run_lint_with_targets(
-        self, temporary: str, root: Path, *targets: str
+        self,
+        temporary: str,
+        root: Path,
+        *targets: str,
+        descriptors: tuple[str, ...] | None = ("IRValid", *OTHER_TARGETS),
     ) -> subprocess.CompletedProcess[str]:
+        """Lint against a fake configured build; descriptors=None leaves its list unwritten."""
         bin_dir = Path(temporary) / "bin"
         bin_dir.mkdir(exist_ok=True)
         cmake = bin_dir / "cmake"
         lines = " ".join(f"'... {target}'" for target in (*targets, *OTHER_TARGETS))
         cmake.write_text(f"#!/bin/sh\nprintf '%s\\n' {lines}\n")
         cmake.chmod(0o755)
+        build_dir = Path(temporary) / "build"
+        build_dir.mkdir(exist_ok=True)
+        descriptor_list = build_dir / DESCRIPTOR_TARGETS_NAME
+        descriptor_list.unlink(missing_ok=True)
+        if descriptors is not None:
+            descriptor_list.write_text("".join(f"{name}\n" for name in descriptors))
         environment = os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
         return subprocess.run(
-            ["python3", str(SCRIPT), "--root", str(root), "--build-dir", "."],
+            ["python3", str(SCRIPT), "--root", str(root), "--build-dir", str(build_dir)],
             text=True,
             capture_output=True,
             check=False,
@@ -344,6 +356,63 @@ class CreationManifestLintTest(unittest.TestCase):
             stale = self.run_lint_with_targets(temporary, root, "IRValid")
             self.assertNotEqual(stale.returncode, 0)
             self.assertIn("IRValid sets package; no build target IRValidPackage", stale.stderr)
+
+    def test_manifest_target_needs_a_launch_descriptor(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "root"
+            root.mkdir()
+            self.fixture(root)
+
+            described = self.run_lint_with_targets(temporary, root, "IRValid")
+            self.assertEqual(described.returncode, 0, described.stderr)
+
+            undescribed = self.run_lint_with_targets(
+                temporary, root, "IRValid", descriptors=OTHER_TARGETS
+            )
+            self.assertEqual(undescribed.returncode, 1)
+            self.assertIn(
+                "IRValid writes no launch descriptor; call irreden_args_descriptor(IRValid)",
+                undescribed.stderr,
+            )
+            for other in OTHER_TARGETS:
+                self.assertNotIn(f"{other} writes no launch descriptor", undescribed.stderr)
+
+            # A target the build does not define is reported once, as unknown.
+            unknown = self.run_lint_with_targets(
+                temporary, root, "IROther", descriptors=OTHER_TARGETS
+            )
+            self.assertIn("unknown build target: IRValid", unknown.stderr)
+            self.assertNotIn("launch descriptor", unknown.stderr)
+
+            # A descriptor target with no manifest is not the lint's business.
+            extra = self.run_lint_with_targets(
+                temporary, root, "IRValid", descriptors=("IRValid", "IRUnlisted", *OTHER_TARGETS)
+            )
+            self.assertEqual(extra.returncode, 0, extra.stderr)
+
+    def test_build_without_a_descriptor_target_list_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "root"
+            root.mkdir()
+            self.fixture(root)
+            result = self.run_lint_with_targets(temporary, root, "IRValid", descriptors=None)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"{DESCRIPTOR_TARGETS_NAME}: missing; configure the build", result.stderr)
+            self.assertNotIn("writes no launch descriptor", result.stderr)
+
+    def test_manifests_outside_the_creation_directories_are_not_read(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "root"
+            root.mkdir()
+            self.fixture(root)
+            fixture_manifest = root / "creations/launcher/test/fixtures/creation.json"
+            fixture_manifest.parent.mkdir(parents=True)
+            data = json.loads((root / "creations/demos/valid/creation.json").read_text())
+            data["targets"][0]["name"] = "IRFixtureOnly"
+            fixture_manifest.write_text(json.dumps(data))
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            result = self.run_lint_with_targets(temporary, root, "IRValid")
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_package_flag_must_be_a_boolean(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
