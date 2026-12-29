@@ -110,8 +110,10 @@ next turn. A quiet-window park preserves the number but lets others pass.
 A heartbeat older than 30 seconds stops counting even if the pid is in use.
 A returning waiter refreshes its original number. A request reads its turn
 again once it holds the lock and gives the lock back to an earlier waiter that
-has returned. `--nonblock` takes no place and refuses a queued exclusive lock.
-Older helpers share exclusion but do not participate in ordering.
+has returned. When the rename that gives it back fails, the request retries it
+before its next attempt; a lent GPU lock stays lent until its turn comes.
+`--nonblock` takes no place and refuses a queued exclusive lock. Older helpers
+share exclusion but do not participate in ordering.
 
 An unguarded benchmark waits for its GPU turn without occupying CPU slots.
 Once the GPU is free, a CPU reservation lets earlier builds finish and

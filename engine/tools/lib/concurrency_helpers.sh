@@ -911,7 +911,9 @@ ir_acquire_exclusive() {
     _ir_queue_join "$subdir" "$eligible_started"
     while true; do
         defer=0
-        if $nonblock; then
+        if ! _ir_return_owed; then
+            defer=2
+        elif $nonblock; then
             _ir_quiet_defer_nonbenchmark --nonblock || defer=$?
         else
             now="$(date +%s)"
@@ -1056,7 +1058,9 @@ ir_acquire_bundle() {
         _ir_queue_refresh "$now" "$state" || return 1
         # Later captures may hold the GPU while slots drain. An earlier waiter
         # whose place counts again takes its turn back even then.
-        if ! _ir_queue_turn gpu "$now" || { [[ "$state" != yielding ]] &&
+        if ! _ir_return_owed; then
+            :
+        elif ! _ir_queue_turn gpu "$now" || { [[ "$state" != yielding ]] &&
                 ! _ir_lock_free "$IR_LOCK_ROOT/gpu/lock"; }; then
             state=waiting
             waiting=gpu
@@ -1149,7 +1153,9 @@ ir_acquire_cpu() {
     fi
     while true; do
         defer=0
-        if $nonblock; then
+        if ! _ir_return_owed; then
+            defer=2
+        elif $nonblock; then
             _ir_quiet_defer_nonbenchmark --nonblock || defer=$?
         else
             _ir_quiet_defer_nonbenchmark || defer=$?
@@ -1269,11 +1275,29 @@ _ir_release_one() {
     local lockdir="$1"
     # Only release if we hold it (defensive against double-release).
     if _ir_lock_owned_by "$lockdir" "$$" "$(ir_self_owner_token)"; then
-        _ir_lock_detach "$lockdir" || true
+        _ir_lock_detach "$lockdir" || _IR_OWED+=("$lockdir")
     fi
     local rel="${lockdir#$IR_LOCK_ROOT/}"
     local safe="${rel//\//__}"
     rm -f "$(_ir_held_dir)/$safe" 2>/dev/null || true
+}
+
+# Locks this process released but could not rename. Each still reads as held by
+# a live process, so it blocks the waiter it was meant for and this process too.
+_IR_OWED=()
+
+# _ir_return_owed — 0 once no such lock is left. An acquire loop makes no
+# attempt, and does not park for a quiet window, before that.
+_ir_return_owed() {
+    local last
+    while (( ${#_IR_OWED[@]} > 0 )); do
+        last=$(( ${#_IR_OWED[@]} - 1 ))
+        if _ir_lock_owned_by "${_IR_OWED[last]}" "$$" "$(ir_self_owner_token)"; then
+            _ir_lock_detach "${_IR_OWED[last]}" || return 1
+        fi
+        unset "_IR_OWED[last]"
+    done
+    return 0
 }
 
 # Release every lock held by this process. Trap target.
@@ -1476,6 +1500,9 @@ _ir_lease_release() {
     _ir_lock_detach "$lockdir"
 }
 
+# A released lease that still owns the lock has not been granted it: a release
+# or an earlier reacquire could not rename the lock. Its turn decides, as for a
+# lock just taken, and only a grant ends the released state.
 _ir_lease_reacquire() {
     local lease="$1" timeout="$2"
     local holder owner helddir lockdir="$IR_LOCK_ROOT/gpu/lock"
@@ -1488,22 +1515,38 @@ _ir_lease_reacquire() {
         echo "ir-acquire: lease is not released" >&2
         return 1
     fi
+    if [[ -f "$lease/benchmark" ]]; then _IR_QUEUE_KIND=holder; fi
+    if _ir_lease_await_turn; then
+        mkdir -p "$helddir" 2>/dev/null || true
+        : > "$helddir/gpu__lock"
+        rmdir "$lease/released"
+        return $?
+    fi
+    # A dead owner's lock is left to the next contender, which may already
+    # have taken it. An exiting owner is parked on the mutex, still alive.
+    if _ir_lease_owner_alive "$lease" && _ir_lock_owned_by "$lockdir" "$holder" "$owner"; then
+        _ir_lock_detach "$lockdir" ||
+            echo "ir-acquire: could not give the gpu lock back; it frees when $holder exits" >&2
+    fi
+    return 1
+}
+
+# Waits until the lease owner holds the lock and it is this request's turn.
+# Reads and sets the locals of _ir_lease_reacquire, which undoes a refusal.
+_ir_lease_await_turn() {
     local started now
     started="$(date +%s)"
-    if [[ -f "$lease/benchmark" ]]; then _IR_QUEUE_KIND=holder; fi
     _ir_queue_join gpu "$started" || return 1
-    while ! _ir_lock_owned_by "$lockdir" "$holder" "$owner"; do
-        if [[ -d "$lease/dropping" ]] || ! _ir_lease_owner_alive "$lease"; then
-            echo "ir-acquire: lease owner $holder is exiting or gone" >&2
-            return 1
-        fi
+    while true; do
+        _ir_lease_owner_stays || return 1
+        now="$(date +%s)"
+        _ir_queue_refresh "$now" || return 1
         # The record, and so any takeover marker it links, names the owner:
         # a control process killed between that link and its replace of
         # `owner` leaves the marker reading live, and the lock held, until the
         # owner exits.
-        now="$(date +%s)"
-        _ir_queue_refresh "$now" || return 1
-        if _ir_queue_turn gpu "$now" && _ir_try_lock "$lockdir" "$holder" "$owner"; then
+        if _ir_lock_owned_by "$lockdir" "$holder" "$owner" ||
+                { _ir_queue_turn gpu "$now" && _ir_try_lock "$lockdir" "$holder" "$owner"; }; then
             _ir_queue_turn gpu "$now" && break
             _ir_lock_detach "$lockdir" || true
         fi
@@ -1514,18 +1557,15 @@ _ir_lease_reacquire() {
         fi
         sleep 0.2
     done
-    # The owner may have begun exiting, or died, while this waited. Its ledger
-    # does not list a lock stamped here, so its trap would leave the lock
-    # behind. An exiting owner is parked on the mutex, still alive, so no
-    # reclaimer can have taken the lock from it.
-    if [[ -d "$lease/dropping" ]] || ! _ir_lease_owner_alive "$lease"; then
-        _ir_lock_owned_by "$lockdir" "$holder" "$owner" && _ir_lock_detach "$lockdir"
-        echo "ir-acquire: lease owner $holder exited during reacquire" >&2
-        return 1
-    fi
-    mkdir -p "$helddir" 2>/dev/null || true
-    : > "$helddir/gpu__lock"
-    rmdir "$lease/released"
+    # The owner's ledger does not list a lock stamped here, so an owner that
+    # began exiting while this waited would leave the lock behind.
+    _ir_lease_owner_stays
+}
+
+_ir_lease_owner_stays() {
+    [[ ! -d "$lease/dropping" ]] && _ir_lease_owner_alive "$lease" && return 0
+    echo "ir-acquire: lease owner $holder is exiting or gone" >&2
+    return 1
 }
 
 # _ir_lock_sweep_one <lockdir> — takes a dead holder's lock through the same

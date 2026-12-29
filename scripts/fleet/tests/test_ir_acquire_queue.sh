@@ -426,52 +426,76 @@ late="$(bash -c '
 ' _ "$HELPERS")"
 assert_eq "$late" waited "a waiter that returns during the slot count keeps its turn"
 
-# return_at <queue> <lock> <request...>: an earlier waiter in <queue> returns
-# just before the request takes <lock>, after its turn was checked, and leaves
-# at the request's first retry sleep. Prints the locks still held at that sleep,
-# then the grant.
+# return_at <refusals> <queue> <lock> <request...>: an earlier waiter in <queue>
+# returns just before the request takes <lock>, after its turn was checked. The
+# first <refusals> renames that give a lock back fail. The waiter leaves at the
+# first retry sleep, or after refusals at the first one that finds no lock held.
+# Prints the locks held at that sleep, then the outcome. With <lock> `released`, the lease starts on a lock its release
+# could not rename, with the waiter already back.
 return_at() {
     bash -c '
-        source "$1"; queue="$2" step="$3"; shift 3
+        source "$1"; refusals="$2" refused="$2" queue="$3" step="$4"; shift 4
         export IR_CPU_BUDGET=3
         first="$IR_LOCK_ROOT/$queue/queue/1" back=false
         mkdir -p "${first%/*}"
         printf "%s\n\n%s bundle parked 0\n" "$PPID" "$(date +%s)" > "$first"
         eval "real$(declare -f _ir_try_lock)"
+        eval "real$(declare -f _ir_retry_mv)"
+        come_back() {
+            back=true
+            printf "%s\n\n%s bundle waiting %s\n" "$PPID" "$(date +%s)" \
+                "$(( $(date +%s) + 60 ))" > "$first"
+        }
         _ir_try_lock() {
-            if ! $back && [[ "$1" == "$IR_LOCK_ROOT/$step" ]]; then
-                back=true
-                printf "%s\n\n%s bundle waiting %s\n" "$PPID" "$(date +%s)" \
-                    "$(( $(date +%s) + 60 ))" > "$first"
-            fi
+            $back || [[ "$1" != "$IR_LOCK_ROOT/$step" ]] || come_back
             real_ir_try_lock "$@"
         }
-        sleep() {
+        _ir_retry_mv() {
+            if [[ -d "$1" ]] && (( refusals > 0 )); then
+                refusals=$(( refusals - 1 ))
+                return 1
+            fi
+            real_ir_retry_mv "$@"
+        }
+        held() {
             local held="" owner
             for owner in "$IR_LOCK_ROOT"/{gpu,perf,cpu}/*/owner; do
                 [[ ! -f "$owner" ]] || held+=" ${owner#"$IR_LOCK_ROOT/"}"
             done
-            printf "waited holding%s, " "${held:- nothing}"
+            printf "holding%s" "${held:- nothing}"
+        }
+        sleep() {
+            local now_held
+            now_held="$(held)"
+            (( refused == 0 )) || [[ "$now_held" == "holding nothing" ]] || return 0
+            printf "waited %s, " "$now_held"
             rm -f "$first"
         }
         if [[ "$1" == _ir_lease_reacquire ]]; then
             lease="$(_ir_lease_dir "$(ir_gpu_lease_create)")"
             mkdir "$lease/released"
-            set -- "$1" "$lease" 5
+            if [[ "$step" == released ]]; then
+                real_ir_try_lock "$IR_LOCK_ROOT/gpu/lock"
+                come_back
+            fi
+            set -- "$1" "$lease" "${2:-5}"
         fi
         nonblock=false
-        "$@" 2>/dev/null && echo granted || echo refused
+        if ! "$@" 2>/dev/null; then
+            echo "refused $(held)"
+        elif [[ -e "$first" ]]; then
+            echo "granted over the waiter"
+        else
+            echo granted
+        fi
     ' _ "$HELPERS" "$@"
 }
-while read -r queue step request; do
-    case_root "return-$queue-${step//\//-}-${request%% *}"
-    # shellcheck disable=SC2086
-    assert_eq "$(return_at "$queue" "$step" $request)" "waited holding nothing, granted" \
-        "${request%% *}: a $queue waiter that returns as $step is taken goes first"
-done <<'STEPS'
+steps=()
+while read -r row; do steps+=("$row"); done <<'STEPS'
 gpu gpu/lock ir_acquire_exclusive lock gpu
 perf perf/lock ir_acquire_exclusive lock perf
 gpu gpu/lock _ir_lease_reacquire
+gpu released _ir_lease_reacquire
 cpu cpu/walk ir_acquire_cpu 2
 cpu cpu/slot-2 ir_acquire_cpu 2
 gpu gpu/lock ir_acquire_bundle 2 3 5
@@ -481,6 +505,25 @@ perf perf/lock ir_acquire_bundle 2 3 5
 cpu cpu/walk ir_acquire_bundle 2 3 5
 cpu cpu/slot-2 ir_acquire_bundle 2 3 5
 STEPS
+for refusals in 0 1 4; do
+    pids=()
+    for i in "${!steps[@]}"; do
+        read -r queue step request <<< "${steps[i]}"
+        case_root "return-$refusals-$i"
+        # shellcheck disable=SC2086
+        return_at "$refusals" "$queue" "$step" $request > "$CASE/out" &
+        pids+=("$!")
+    done
+    wait "${pids[@]}"
+    for i in "${!steps[@]}"; do
+        read -r queue step request <<< "${steps[i]}"
+        assert_eq "$(cat "$TMP_ROOT/return-$refusals-$i/out")" "waited holding nothing, granted" \
+            "${request%% *}: a $queue waiter back at $step goes first ($refusals refused renames)"
+    done
+done
+case_root return-expired
+assert_eq "$(return_at 1 gpu gpu/lock _ir_lease_reacquire -1)" "refused holding nothing" \
+    "a reacquire that times out still gives the lock back"
 
 # holder_turn <benchmark-state>: whether a slot holder in place 3 may run with
 # a benchmark in place 1 and a capture in place 2.
