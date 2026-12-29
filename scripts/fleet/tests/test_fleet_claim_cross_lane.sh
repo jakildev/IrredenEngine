@@ -123,6 +123,7 @@ view_fails_now() {
 
 # CLAIM_CHANGE_AT="<n>:+<label>" or "<n>:-<label>": the label changes on GitHub
 # just before the <n>th gh call is answered. Every call is counted.
+# "<n>:run:<script>" runs a second session there instead, uncounted.
 if [[ -n "${CLAIM_CALLS:-}" ]]; then
     echo "${1:-} ${2:-}" >> "$CLAIM_CALLS"
     change="${CLAIM_CHANGE_AT:-}"
@@ -131,6 +132,7 @@ if [[ -n "${CLAIM_CALLS:-}" ]]; then
         case "$change" in
             +*) race_labels_add "$CLAIM_STATE" "${change#+}" ;;
             -*) race_labels_remove "$CLAIM_STATE" "${change#-}" ;;
+            run:*) env -u CLAIM_CALLS -u CLAIM_CHANGE_AT "${change#run:}" ;;
         esac
     fi
 fi
@@ -801,7 +803,8 @@ second_claim review-claim 5002 poolB
 assert_exit "$SECOND_RC" 0 "so the next claim is granted"
 
 echo "T16c4: a failed release takes no later claim on the same target off"
-sweep_reviews() {  # $1 = when the label was added
+sweep_reviews() {  # $1 = when the label was added and, if long ago, claimed
+    [[ "$1" != 2026-01-01* || ! -e "$MARKER" ]] || touch -t 202601010000 "$MARKER"
     CLAIM_ADDED_AT="$1" "$FLEET_CLAIM" cleanup --gh --repo jakildev/IrredenEngine \
         >"$TMPROOT/sweep.out" 2>&1 || true
 }
@@ -940,6 +943,149 @@ assert_contains "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" \
 assert_eq "$(count_notes)" 1 "other repository: and waits for that repository's sweep"
 clear_notes
 rm -f "$DISPATCH_RECORD"
-unset CLAIM_TARGETS CLAIM_BASE_LABEL
+
+echo "T16h: a claim that succeeds during a sweep keeps its label and still excludes a second target"
+export FLEET_CLAIM CLAIM_CALLS="$TMPROOT/t16h.calls" DISPATCH_RECORD MARKER
+export H_OUT="$TMPROOT/t16h" CLAIM_ADDED_AT="$OLD"
+LABEL_5001="$ENGINE_TARGETS/5001"
+cat > "$TMPROOT/reclaim" <<'RECLAIM'
+#!/usr/bin/env bash
+# poolB's next session claims 5001 while the first session's sweep goes on. The
+# sweep's call is held until that claim ended, or waits for the sweep.
+(
+    [[ "$H_CLAIM" != released ]] || "$FLEET_CLAIM" review-release 5001 poolB || true
+    rc=0
+    "$FLEET_CLAIM" review-claim 5001 poolB || rc=$?
+    if [[ "$H_RECORD" == recorded ]]; then
+        printf '{"agent":"poolB","target":"review:engine:5001"}\n' > "$DISPATCH_RECORD"
+    fi
+    echo "$rc" > "$H_OUT.rc"
+) > "$H_OUT.reclaim" 2>&1 &
+for (( i = 0; i < 15; i++ )); do
+    [[ ! -s "$H_OUT.rc" ]] || exit 0
+    sleep 0.1
+done
+RECLAIM
+cat > "$TMPROOT/sweep" <<'SWEEP'
+#!/usr/bin/env bash
+"$FLEET_CLAIM" cleanup --gh --repo jakildev/IrredenEngine > "$H_OUT.sweep" 2>&1 || true
+SWEEP
+chmod +x "$TMPROOT/reclaim" "$TMPROOT/sweep"
+stale_5001() {  # poolB's label from a session that ended, on a merged PR
+    fresh_targets
+    clear_notes
+    rm -f "$DISPATCH_RECORD" "$H_OUT".*
+    mkdir -p "$LABEL_5001"
+    race_labels_add "$LABEL_5001" "$REVIEW_LABEL"
+    printf 'jakildev/IrredenEngine#5001\n' > "$MARKER"
+    touch -t 202601010000 "$MARKER"
+    : > "$CLAIM_CALLS"
+}
+# held_5001 <case>: the claim that succeeded holds 5001 and nothing else does.
+held_5001() {
+    local labels marker
+    labels=$(held_labels "$LABEL_5001")
+    marker=$(cat "$MARKER" 2>/dev/null)
+    CLAIM_CALLS="" second_claim review-claim 5002 poolB
+    [[ "$labels" == "$REVIEW_LABEL" && "$marker" == "jakildev/IrredenEngine#5001" && "$SECOND_RC" -eq 1 ]] \
+        && ok "$1" || bad "$1 (labels [$labels], marker [$marker], second claim exit $SECOND_RC)"
+}
+# during_<first> <next claim> <record or -> <call>: one interleaving, on its own
+# fleet state. Each runs in a subshell and prints its results.
+during_sweep() {
+    export H_CLAIM="$1" H_RECORD="$2"
+    stale_5001
+    CLAIM_CHANGE_AT="$3:run:$TMPROOT/reclaim" "$TMPROOT/sweep"
+    for (( i = 0; i < 600; i++ )); do [[ ! -s "$H_OUT.rc" ]] || break; sleep 0.1; done
+    assert_eq "$(cat "$H_OUT.rc" 2>/dev/null)" 0 "$1, $2, sweep call $3: the claim succeeds"
+    held_5001 "$1, $2, sweep call $3: and stays held"
+}
+no_claim_yet() { [[ "$1" == already-held ]] || rm -r "$LABEL_5001" "$MARKER"; }
+during_claim() {
+    stale_5001
+    no_claim_yet "$1"
+    CLAIM_CHANGE_AT="$3:run:$TMPROOT/sweep" second_claim review-claim 5001 poolB
+    assert_exit "$SECOND_RC" 0 "$1, a sweep before claim call $3: the claim succeeds"
+    held_5001 "$1, a sweep before claim call $3: and stays held"
+}
+own_state() {  # $1 = folder: point every fleet path of this subshell at it
+    mkdir -p "$1"/{claims,state/dispatch,orphans,bin}
+    export FLEET_CLAIMS_DIR="$1/claims" FLEET_STATE_DIR="$1/state" FLEET_ORPHANS_DIR="$1/orphans" \
+        CLAIM_TARGETS="$1/targets" CLAIM_CALLS="$1/calls" CLAIM_POST_LOG="$1/posts" H_OUT="$1/out" \
+        MARKER="$1/claims/_prlabel-reviewing-poolB" DISPATCH_RECORD="$1/state/dispatch/pane-1.json"
+    VERDICT_MARKER="$1/claims/_review-verdict-poolB"
+    LABEL_5001="$CLAIM_TARGETS/jakildev_IrredenEngine/5001"
+    cp "$TMPROOT/reclaim" "$TMPROOT/sweep" "$1/bin/"
+    TMPROOT="$1/bin"
+}
+UNDISTURBED=$(
+    own_state "$TMPROOT/t16h-calls"
+    stale_5001
+    "$TMPROOT/sweep"
+    [[ -z "$(held_labels "$LABEL_5001")" ]] || echo "label kept"
+    grep -q '^issue edit' "$CLAIM_CALLS" || echo "no removal"
+    wc -l < "$CLAIM_CALLS" | tr -d ' '
+)
+SWEEP_CALLS="${UNDISTURBED##*$'\n'}"
+[[ "$UNDISTURBED" == "$SWEEP_CALLS" ]] && ok "undisturbed sweep: the stale label goes, in $SWEEP_CALLS calls" \
+    || bad "undisturbed sweep: $UNDISTURBED"
+INTERLEAVED=() SLOT_PIDS=()
+for next in released already-held; do
+    for record in recorded unrecorded; do
+        for (( call = 1; call <= SWEEP_CALLS; call++ )); do
+            INTERLEAVED+=("during_sweep $next $record $call")
+        done
+    done
+done
+for next in fresh already-held; do
+    stale_5001
+    no_claim_yet "$next"
+    second_claim review-claim 5001 poolB
+    for (( call = $(wc -l < "$CLAIM_CALLS"); call > 0; call-- )); do
+        INTERLEAVED+=("during_claim $next - $call")
+    done
+done
+for (( slot = 0; slot < 4; slot++ )); do
+    for (( n = slot; n < ${#INTERLEAVED[@]}; n += 4 )); do
+        # shellcheck disable=SC2086
+        ( own_state "$TMPROOT/t16h-$n"; ${INTERLEAVED[n]} ) > "$TMPROOT/t16h-$n.log" 2>&1 || true
+    done &
+    SLOT_PIDS[slot]=$!
+done
+for slot in "${SLOT_PIDS[@]}"; do wait "$slot" || true; done
+for (( n = 0; n < ${#INTERLEAVED[@]}; n++ )); do
+    kept=$(grep -c '^  ok: ' "$TMPROOT/t16h-$n.log" || true)
+    [[ "$kept" == 2 ]] && ok "${INTERLEAVED[n]}: the claim succeeds and stays held" \
+        || bad "${INTERLEAVED[n]}: $(grep -v '^  ok: ' "$TMPROOT/t16h-$n.log")"
+done
+
+echo "T16i: a rival's forced sweep leaves a review claim that is being changed"
+LOCK="$FLEET_STATE_DIR/review-locks/poolB"
+for holder in live dead; do
+    stale_5001
+    mkdir -p "$LOCK"
+    # The live holder is this suite itself, the dead one a shell that ended.
+    if [[ "$holder" == live ]]; then echo $$; else sh -c 'echo $$'; fi > "$LOCK/pid"
+    echo "$holder" > "$LOCK/token"
+    CLAIM_CALLS="" second_claim review-claim 5001 poolA
+    if [[ "$holder" == live ]]; then
+        assert_exit "$SECOND_RC" 1 "live holder: poolA does not take the target"
+        assert_eq "$(held_labels "$LABEL_5001")" "$REVIEW_LABEL" "live holder: poolB's label stays"
+        CLAIM_CALLS="" FLEET_REVIEW_LOCK_WAIT_SECS=1 second_claim review-release 5001 poolB
+        assert_exit "$SECOND_RC" 1 "live holder: a release gives up after its wait"
+        assert_contains "$(cat "$TMPROOT/t16.out")" "Retry the same command" "live holder: and says to retry"
+        assert_eq "$(held_labels "$LABEL_5001") $(cat "$MARKER")" "$REVIEW_LABEL jakildev/IrredenEngine#5001" \
+            "live holder: with label and marker in place"
+        rm -r "$LOCK"
+    else
+        assert_exit "$SECOND_RC" 0 "dead holder: poolA sweeps the stale label and takes the target"
+        assert_eq "$(held_labels "$LABEL_5001")" "$WINNER_LABEL" "dead holder: only poolA's label is on"
+        "$FLEET_CLAIM" review-release 5001 poolA >/dev/null 2>&1 || true
+    fi
+done
+[[ -z "$(ls "$FLEET_STATE_DIR/review-locks")" ]] && ok "no lock is left behind" \
+    || bad "locks left behind: $(ls "$FLEET_STATE_DIR/review-locks")"
+clear_notes
+unset CLAIM_TARGETS CLAIM_BASE_LABEL CLAIM_CALLS CLAIM_ADDED_AT
 
 summarize "fleet-claim cross-lane mutex"

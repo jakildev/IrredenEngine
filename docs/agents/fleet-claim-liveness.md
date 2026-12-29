@@ -63,6 +63,17 @@ is refused over a label of the pane's live dispatch. A leftover of an ended
 dispatch goes with the pane's next claim or the sweep. Removing one deletes the repository
 label: `gh label delete <label>`.
 
+A review label keeps one name per agent, so on the owning host every step that
+decides on it and then writes runs under that agent's lock,
+`~/.fleet/state/review-locks/<agent>`: `review-claim` (a claim already held
+included), `review-release` and both sweeps. A sweep leaves a held label for its
+next pass; a claim or release waits `FLEET_REVIEW_LOCK_WAIT_SECS` (60), then
+refuses and says to retry. The label's age counts from the newer of its last
+label event and this host's marker, since claiming a label that is already on
+adds no event. Two removals stay outside the lock: one that lands after its
+client was killed or timed out, and one by another host, which waits out the
+cross-host backstop.
+
 ## Why an amending claim's marker is the dispatch, not the heartbeat
 
 The heartbeat is pane-scoped, so any later dispatch of any role in the pane

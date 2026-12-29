@@ -1238,6 +1238,77 @@ _clear_sweep_cooldown() {
     return 0
 }
 
+# _review_lock_acquire <agent> <wait-secs> / _review_lock_release <agent>
+#   This host's lock over one agent's review label. The label has the same name
+#   for every claim the agent makes, and GitHub removes a label by name alone, so
+#   whoever decides on it holds this from the first read to the last write: the
+#   claim (a claim already held included), the release and both sweeps. Without
+#   it a sweep can judge an old claim, and remove the label of the next one.
+#   A sweep passes 0 and leaves a held label for its next pass, which also keeps
+#   two claimants that sweep each other's labels from waiting on each other.
+#   Only a dead holder's lock is broken. Another host's label has no lock here.
+_review_lock_path() {
+    printf '%s\n' "${FLEET_STATE_DIR:-$HOME/.fleet/state}/review-locks/${1//\//-}"
+}
+_review_lock_acquire() {
+    local lock deadline=$((SECONDS + $2))
+    lock=$(_review_lock_path "$1")
+    if ! mkdir -p "${lock%/*}" || [[ ! -w "${lock%/*}" ]]; then
+        echo "fleet-claim: cannot write ${lock%/*}; not touching $1's review claim" >&2
+        return 1
+    fi
+    until fleet_pid_lock_acquire "$lock" "$$"; do
+        (( SECONDS < deadline )) || return 1
+        sleep 0.2
+    done
+}
+_review_lock_release() {
+    local lock token
+    lock=$(_review_lock_path "$1")
+    token=$(tr -d '\r\n' 2>/dev/null < "$lock/token") || return 0
+    fleet_pid_lock_release "$lock" "$token" || true
+}
+
+# _with_review_lock <cmd-name> <agent> <function> [<arg>...]
+#   Runs the function under the agent's review lock; exit 1 when it stays held.
+_with_review_lock() {
+    local cmd_name="$1" agent="$2" rc=0
+    shift 2
+    if ! _review_lock_acquire "$agent" "${FLEET_REVIEW_LOCK_WAIT_SECS:-60}"; then
+        echo "fleet-claim ${cmd_name}: refused for $agent: another fleet-claim is still working on its review claim. Retry the same command." >&2
+        return 1
+    fi
+    "$@" || rc=$?
+    _review_lock_release "$agent"
+    return "$rc"
+}
+
+# _review_label_agent <label>
+#   The agent of a review label this host owns; exit 1 for any other label.
+_review_label_agent() {
+    local own
+    own="fleet:reviewing-$(derive_host)-"
+    [[ "$1" == "$own"?* ]] || return 1
+    printf '%s\n' "${1#"$own"}"
+}
+
+# _claimed_epoch <repo> <target> <label> <label-added-epoch>
+#   When the claim behind a label began. Claiming a label that is already on adds
+#   no label event, so this host's marker counts if it is newer: until the
+#   dispatch record is written it is the only sign of that claim.
+_claimed_epoch() {
+    local added="$4" agent marker stamped
+    if agent=$(_review_label_agent "$3"); then
+        marker="$CLAIMS_DIR/_prlabel-reviewing-$agent"
+        if _claim_marker_names "$marker" "$1" "$2"; then
+            stamped=$(python3 -c 'import os,sys; print(int(os.path.getmtime(sys.argv[1])))' \
+                "$marker" 2>/dev/null | tr -d '\r' || true)
+            (( ${stamped:-0} <= added )) || added="$stamped"
+        fi
+    fi
+    printf '%s\n' "$added"
+}
+
 # _sweep_stale_prefix_holders <repo> <target> <prefix> <mine>
 #   Defense-in-depth for _acquire_label_on: when the lex-min retry loop
 #   exhausts against a persistent <prefix>* holder that never yields — a dead
@@ -1276,45 +1347,60 @@ _sweep_stale_prefix_holders() {
     now=$(date +%s)
     this_host=$(derive_host)
     local swept=1   # 1 = nothing swept (false)
-    local h added h_ttl
+    local h agent rc
     while IFS= read -r h; do
         [[ -z "$h" || "$h" == "$mine" ]] && continue
-        added=$(label_added_epoch "$repo" "$target" "$h")
-        [[ "$added" -gt 0 ]] || continue            # unknown age — leave it
-        h_ttl="$stale_secs"
-        local age=$(( now - added ))
-        if [[ "$(_label_host "$h")" == "$this_host" ]]; then
-            age=$(_awake_age "$added" "$now")
-            if [[ "$prefix" == fleet:planning- ]]; then
-                h_ttl="${FLEET_CLAIM_STALE_SECS_PLANNING:-3600}"
-            fi
+        rc=0
+        if agent=$(_review_label_agent "$h"); then
+            _review_lock_acquire "$agent" 0 || continue
+            _sweep_stale_holder "$repo" "$target" "$prefix" "$h" || rc=$?
+            _review_lock_release "$agent"
         else
-            h_ttl=$(_crosshost_backstop_secs)
+            _sweep_stale_holder "$repo" "$target" "$prefix" "$h" || rc=$?
         fi
-        (( age < h_ttl )) && continue       # within TTL — legit holder
-        # Verdict is data, not an error (see _claim_owner_live): 0 = live
-        # owner, leave it; 1/2 both proceed to the removal below, which this
-        # path already gates on the full TTL.
-        local _alive_rc=0
-        _claim_owner_live "$h" "$(_ns_of_repo "$repo")" "$target" "$h_ttl" || _alive_rc=$?
-        (( _alive_rc == 0 )) && continue            # same-host live owner
-        local _rm_rc=0
-        if [[ "$h" == fleet:amending-* ]]; then
-            _amend_label_remove_fenced "$repo" "$target" "$h" || _rm_rc=$?
+        case "$rc" in
+            0) swept=0 ;;
             # Lock stolen mid-removal: the caller's whole claim is void
             # (cmd_amending_claim checks ownership on the way out), so
             # nothing more is swept here.
-            (( _rm_rc == 3 )) && break
-        else
-            gh issue edit "$target" --repo "$repo" --remove-label "$h" >/dev/null 2>&1 || _rm_rc=1
-        fi
-        if (( _rm_rc == 0 )); then
-            echo "fleet-claim: force-swept TTL-stale '$h' on $repo#$target" \
-                 "(age $(( (now - added) / 60 ))m); re-acquiring" >&2
-            swept=0
-        fi
+            3) break ;;
+        esac
     done <<< "$holders"
     return "$swept"
+}
+
+# _sweep_stale_holder <repo> <target> <prefix> <holder-label>
+#   One holder of _sweep_stale_prefix_holders, whose $now / $this_host /
+#   $stale_secs it reads. Exit 0: removed. 1: left on. 3: the amend lock was
+#   stolen during the removal.
+_sweep_stale_holder() {
+    local repo="$1" target="$2" prefix="$3" h="$4" added age h_ttl="$stale_secs"
+    added=$(label_added_epoch "$repo" "$target" "$h")
+    [[ "$added" -gt 0 ]] || return 1            # unknown age — leave it
+    added=$(_claimed_epoch "$repo" "$target" "$h" "$added")
+    age=$(( now - added ))
+    if [[ "$(_label_host "$h")" == "$this_host" ]]; then
+        age=$(_awake_age "$added" "$now")
+        if [[ "$prefix" == fleet:planning- ]]; then
+            h_ttl="${FLEET_CLAIM_STALE_SECS_PLANNING:-3600}"
+        fi
+    else
+        h_ttl=$(_crosshost_backstop_secs)
+    fi
+    (( age >= h_ttl )) || return 1              # within TTL — legit holder
+    # Verdict is data, not an error (see _claim_owner_live): 0 = live
+    # owner, leave it; 1/2 both proceed to the removal below, which this
+    # path already gates on the full TTL.
+    local _alive_rc=0
+    _claim_owner_live "$h" "$(_ns_of_repo "$repo")" "$target" "$h_ttl" || _alive_rc=$?
+    (( _alive_rc != 0 )) || return 1            # same-host live owner
+    if [[ "$h" == fleet:amending-* ]]; then
+        _amend_label_remove_fenced "$repo" "$target" "$h" || return $?
+    else
+        gh issue edit "$target" --repo "$repo" --remove-label "$h" >/dev/null 2>&1 || return 1
+    fi
+    echo "fleet-claim: force-swept TTL-stale '$h' on $repo#$target" \
+         "(age $(( (now - added) / 60 ))m); re-acquiring" >&2
 }
 
 # _claim_decision <mine> <matching-label>...
@@ -3421,18 +3507,24 @@ _refuse_second_review_claim() {
 }
 
 cmd_review_claim() {
+    _with_review_lock review-claim "${2:-unknown}" _review_claim_locked "$@"
+}
+_review_claim_locked() {
     local rc=0
     _refuse_second_review_claim "${1:-}" "${2:-unknown}" || return 1
     _cross_lane_precheck "fleet:reviewing-" "review-claim" "${1:-}" "${2:-unknown}" || rc=$?
     if [[ "$rc" -eq 3 ]]; then
         _confirm_incumbent_claim "fleet:reviewing-" "review-claim" "${1:-}" "${2:-unknown}"
-        return 0
+        return
     fi
     [[ "$rc" -eq 0 ]] || return "$rc"
     _review_admission_gate "${1:-}" || return 1
     _cmd_pr_label_claim "fleet:reviewing-" "review-claim" "$@"
 }
 cmd_review_release() {
+    _with_review_lock review-release "$2" _review_release_locked "$@"
+}
+_review_release_locked() {
     local pr="$1" agent="$2" require_verdict=0
     shift 2
     while [[ $# -gt 0 ]]; do
@@ -4246,13 +4338,15 @@ cmd_cleanup() {
 #   label age, the liveness verdict and the removal are then a single critical
 #   section against a concurrent amending-claim (see _amend_lock_acquire), and
 #   a claim that stamped its ownership record before we entered is seen by the
-#   verdict here.
+#   verdict here. A review label of this host runs under its agent's review
+#   lock for the same reason (_cleanup_sweep_review_label).
 _cleanup_sweep_label() {
     local repo="$1" target_surface="$2" target_num="$3" label_name="$4"
 
     local added_epoch
     added_epoch=$(label_added_epoch "$repo" "$target_num" "$label_name")
     [[ "$added_epoch" -eq 0 ]] && return 0
+    added_epoch=$(_claimed_epoch "$repo" "$target_num" "$label_name" "$added_epoch")
 
     local age=$(( now - added_epoch ))
 
@@ -4375,6 +4469,23 @@ _cleanup_sweep_label() {
                 "cleanup --gh: $target_surface remove-label failed"
             ;;
     esac
+}
+
+# _cleanup_sweep_review_label <repo> <surface> <target> <label>
+#   _cleanup_sweep_label for a fleet:reviewing-* label, under its agent's review
+#   lock when this host owns it.
+_cleanup_sweep_review_label() {
+    local agent
+    if ! agent=$(_review_label_agent "$4"); then
+        _cleanup_sweep_label "$@"
+        return
+    fi
+    if ! _review_lock_acquire "$agent" 0; then
+        echo "cleanup --gh: skipping '$4' on $1 $2#$3 this pass — $agent's review claim is being changed"
+        return 0
+    fi
+    _cleanup_sweep_label "$@"
+    _review_lock_release "$agent"
 }
 
 # _cleanup_sweep_amend_label <repo> <surface> <pr> <label>
@@ -4606,6 +4717,8 @@ for issue in issues:
             fi
             if [[ "$label_name" == fleet:amending-* ]]; then
                 _cleanup_sweep_amend_label "$repo" "$target_surface" "$target_num" "$label_name"
+            elif [[ "$label_name" == fleet:reviewing-* ]]; then
+                _cleanup_sweep_review_label "$repo" "$target_surface" "$target_num" "$label_name"
             else
                 _cleanup_sweep_label "$repo" "$target_surface" "$target_num" "$label_name"
             fi
@@ -8465,6 +8578,9 @@ commands:
                                 give that lane the work. Also refused while
                                 the agent still holds a review claim on
                                 another number; release that one first.
+                                A claim or release waits while another
+                                fleet-claim works on the agent's review
+                                claim, and is refused after 60 s; retry it.
   review-release <pr> <agent> [--require-verdict]
                                 release a review claim; normal reviewer
                                 completion requires the verdict guard.

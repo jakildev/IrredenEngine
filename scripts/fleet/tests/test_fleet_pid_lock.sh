@@ -500,6 +500,21 @@ fifo_barrier_ok() {
     rm -f "$probe"
 }
 
+echo "== D1: a holder this process may not signal is alive"
+denied=$(LC_ALL=C bash -c 'kill -0 1' 2>&1) || true
+if [[ "$denied" == *"o such process"* ]]; then
+    echo "  (no pid 1 on this host; not run)"
+else
+    d="$TMPROOT/denied"
+    mkdir -p "$d/lock"
+    printf '1\n' > "$d/lock/pid"
+    printf 'pid1\n' > "$d/lock/token"
+    rc=0
+    ( source "$HELPER"; fleet_pid_lock_acquire "$d/lock" ) || rc=$?
+    assert_eq "$rc" 1 "D1: its lock is held"
+    assert_eq "$(cat "$d/lock/token")" pid1 "D1: and is not replaced"
+fi
+
 if ! fifo_barrier_ok; then
     echo "  (no read-write FIFO on this host; race arms S1-S2 not run)"
 else

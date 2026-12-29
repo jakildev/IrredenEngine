@@ -228,6 +228,7 @@ fixture '[
           "818|fleet:resolving-windows-pool-3":5400}'
 rm -f "$FLEET_CLAIMS_DIR"/_prlabel-*
 printf 'jakildev/IrredenEngine#814\n' > "$FLEET_CLAIMS_DIR/_prlabel-reviewing-pool-2"
+touch -t 202601010000 "$FLEET_CLAIMS_DIR/_prlabel-reviewing-pool-2"  # as old as its label
 printf '815\n' > "$FLEET_CLAIMS_DIR/_prlabel-resolving-pool-3"
 dispatch 5 pool-2 "verdict-replay:engine:814"
 dispatch 6 pool-3 "conflict:engine:815"
