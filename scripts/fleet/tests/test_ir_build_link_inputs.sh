@@ -129,7 +129,14 @@ link_with built_library "$BINARY/libs/libbuilt.a" "$(options "-L$BINARY/libs;-lb
 } > "$SOURCE/CMakeLists.txt"
 
 holds() { "$BINARY/link_$1" | tr -d '\r'; }
-links() { for row in "${OUTSIDE_CASES[@]}" "${INSIDE_CASES[@]}"; do mtime "$BINARY/link_${row%%|*}"; done; }
+# Without the program whose object has a space in its path: a GNU linker lists that
+# path unquoted, so make looks for a file that is not there and links in every build.
+links() {
+    local row
+    for row in "${OUTSIDE_CASES[@]}" "${INSIDE_CASES[@]}"; do
+        [[ "$row" == *" "* ]] || mtime "$BINARY/link_${row%%|*}"
+    done
+}
 
 export LIBRARY_PATH="$OUTSIDE/environment"
 cmake -S "$FIXTURE" -B "$BUILD" -G "$GENERATOR" >"$FIXTURE/configure.log" 2>&1 ||
