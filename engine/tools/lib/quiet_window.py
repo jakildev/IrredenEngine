@@ -1821,8 +1821,8 @@ def bind_parker(
     return rows if read(path / "lease.json") == meta else None
 
 
-def write_parker(path: Path, state: dict) -> None:
-    """A failed write leaves the last row standing; the parker keeps sampling.
+def write_parker(path: Path, state: dict) -> bool:
+    """Whether the row was written. A failed write leaves the last one; the parker keeps sampling.
 
     The row is advisory to the holder's barrier, and coverage only accepts a
     row whose covered_through reaches the release, so a lagging row can cost a
@@ -1831,20 +1831,32 @@ def write_parker(path: Path, state: dict) -> None:
     """
     try:
         replace_json(path, state)
+        return True
     except FileNotFoundError:
-        return
+        pass
     except OSError as error:
         print(f"ir-acquire: parker row write failed, parker continues: {error}", file=sys.stderr)
+    return False
 
 
-def write_first_row(path: Path, state: dict) -> None:
-    """The write that may replace the row of a dead parker which had the same pid.
+class OwnRow:
+    """The row of this parker, at a path that a dead parker with the same pid may have used."""
 
-    The lock keeps it out of a `drop_row` that is about to remove that row.
-    Where the lock cannot be had, the write after the first sample publishes.
-    """
-    with contextlib.suppress(OSError), file_lock(path.with_name(ROWS_LOCK)):
-        write_parker(path, state)
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.published = False
+
+    def write(self, state: dict) -> None:
+        """Write the row, under the rows' lock until one write has succeeded.
+
+        Until then the file is another's, and a `drop_row` may be about to
+        remove it. Where the lock cannot be had, the next write tries again.
+        """
+        if self.published:
+            write_parker(self.path, state)
+            return
+        with contextlib.suppress(OSError), file_lock(self.path.with_name(ROWS_LOCK)):
+            self.published = write_parker(self.path, state)
 
 
 def drop_own(row: Path, note: Path | None) -> None:
@@ -1855,6 +1867,23 @@ def drop_own(row: Path, note: Path | None) -> None:
     """
     for left in filter(None, (row, note)):
         retrying(functools.partial(left.unlink, missing_ok=True))
+
+
+def end_on_launcher_signal(row: Path, note: Path | None) -> None:
+    """Let SIGTERM, with which a launcher ends its parker, be an end by itself.
+
+    The launcher's own `park-drop` may be an older checkout's, which knows no
+    note. A parker whose launcher is gone keeps its files: its CPU reaches no tree.
+    The handler exits at once, so it holds at any point of the parker's own end too.
+    """
+    launcher = os.getppid()
+
+    def end(signum: int, _frame: object) -> None:
+        if os.getppid() == launcher:
+            drop_own(row, note)
+        os._exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, end)
 
 
 # `park --deadline` reached its deadline with the window still open; the
@@ -2136,7 +2165,7 @@ def cmd_park(args: argparse.Namespace) -> int:
         rows = bind_parker(path, meta)
     if rows is None:
         return 0
-    parker_path = rows / f"{os.getpid()}.json"
+    own = OwnRow(rows / f"{os.getpid()}.json")
     note = None
     parks: dict[int, Path] = {}
     trail = Trail()
@@ -2148,7 +2177,9 @@ def cmd_park(args: argparse.Namespace) -> int:
         note = write_note(rows, args.launcher_token)
         if note:
             state["note"] = note.name
-        write_first_row(parker_path, state)
+        if args.launcher_token:
+            end_on_launcher_signal(own.path, note)
+        own.write(state)
         while True:
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
             over = launcher_over()
@@ -2188,7 +2219,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                     state.pop("held_since", None)
                 state["state"] = "busy"
                 state["quiet_since"] = now()
-                write_parker(parker_path, state)
+                own.write(state)
                 if "held_since" not in state:
                     time.sleep(SESSION_POLL_SECONDS)
                     continue
@@ -2200,7 +2231,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                     state["state"] = "busy"
                     state["quiet_since"] = now()
                     state["covered_through"] = now()
-                    write_parker(parker_path, state)
+                    own.write(state)
                 time.sleep(SESSION_POLL_SECONDS if session else FOLLOW_CALL_POLL_SECONDS)
                 continue
             if closed:
@@ -2208,7 +2239,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                 state["state"] = "busy"
                 state["quiet_since"] = now()
                 state["covered_through"] = now()
-                write_parker(parker_path, state)
+                own.write(state)
                 hold = os.environ.get("IR_QUIET_TEST_UNPARK_HOLD", "")
                 if hold:
                     try:
@@ -2289,7 +2320,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                 state.setdefault("held_since", started)
             if not failed:
                 state["covered_through"] = finished
-            write_parker(parker_path, state)
+            own.write(state)
             if session:
                 with contextlib.suppress(*UNREAD_ERRORS):
                     drop_rows(path, meta)
@@ -2299,7 +2330,7 @@ def cmd_park(args: argparse.Namespace) -> int:
             with hold_lock():
                 if read_json(path / "lease.json") == meta:
                     let_runtime_go(path)
-        drop_own(parker_path, note)
+        drop_own(own.path, note)
 
 
 def cmd_park_drop(args: argparse.Namespace) -> int:

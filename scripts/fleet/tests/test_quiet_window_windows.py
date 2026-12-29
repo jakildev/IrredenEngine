@@ -18,6 +18,7 @@ import itertools
 import json
 import os
 import platform
+import signal
 import subprocess
 import sys
 import tempfile
@@ -198,6 +199,8 @@ class ParkRuntimeRootsTest(unittest.TestCase):
             mock.patch.object(self.helper, "win32_parents", return_value=dict(WIN32_PARENTS)),
             mock.patch.object(self.helper, "windows_native_alive", return_value=True),
             mock.patch.object(self.helper, "windows_process_start", return_value=PARKER_START),
+            # Else the process that runs the suite keeps the parker's handler.
+            mock.patch.object(self.helper, "signal"),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -745,7 +748,8 @@ class KilledParkTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.helper = load_helper(Path(temp.name))
         self.path = self.helper.lease_path("pane")
-        self.meta = {"id": "a" * 32, "tag": "pane", "holder_pid": HOLDER}
+        self.meta = {"id": "a" * 32, "tag": "pane", "holder_pid": HOLDER,
+                     "owner_token": "", "created_at": 0.0}
         self.helper.atomic_json(self.path / "lease.json", self.meta)
         self.rows = self.helper.bind_parker(self.path, self.meta)
         # Each running process with its start stamp, None where that cannot be read.
@@ -864,13 +868,53 @@ class KilledParkTest(unittest.TestCase):
                     entry.unlink()
         self.assertEqual(runs, 960)
 
-    def test_an_older_cleanup_of_a_new_launchers_park_never_hides_work(self):
-        """It leaves the note, so the park's CPU is read as work of the session."""
-        def older_drop():
-            self.row(self.PARKER).unlink()
+    def test_a_park_that_its_launcher_stops_is_credited_after_an_older_cleanup_too(self):
+        """The signal makes the park remove its files, so no cleanup has to know of its note.
 
-        self.park(self.PARKER)
-        self.assertEqual(self.sample(self.kill, older_drop), 2.0)
+        A park whose launcher is gone when the signal comes was orphaned: nothing
+        of it reached the tree.
+        """
+        def older_drop():
+            self.row(self.PARKER).unlink(missing_ok=True)
+
+        def stop():
+            with self.assertRaises(SystemExit) as ended:
+                handler(signal.SIGTERM, None)
+            self.assertEqual(ended.exception.code, 143)
+            self.kill()
+
+        for parent, cores in ((70, 0.0), (1, 2.0)):
+            with self.subTest(parent_at_the_signal=parent), \
+                    mock.patch.object(self.helper.signal, "signal") as installed, \
+                    mock.patch.object(self.helper.os, "getppid", side_effect=[70, parent]), \
+                    mock.patch.object(self.helper.os, "_exit", side_effect=sys.exit):
+                self.park(self.PARKER)
+                self.helper.end_on_launcher_signal(self.row(self.PARKER), self.notes[self.PARKER])
+                (number, handler), _ = installed.call_args
+                self.assertEqual(number, signal.SIGTERM)
+                self.assertEqual(self.sample(stop, older_drop), cores)
+
+    @unittest.skipIf(os.name == "nt", "a native Windows kill runs no handler")
+    def test_a_running_parker_takes_its_files_with_it_when_its_launcher_stops_it(self):
+        # A lease whose holder is gone is dropped by the parker's first poll.
+        self.helper.atomic_json(self.path / "lease.json",
+                                {**self.meta, "holder_pid": os.getpid()})
+        parker = subprocess.Popen(
+            [sys.executable, str(HELPER_PATH), "park", "pane", "--follow-call",
+             "--launcher-pid", str(os.getpid()), "--launcher-token", "run-a"],
+            env={**os.environ, "IR_LOCK_ROOT": str(self.helper.ROOT.parent),
+                 "FLEET_QUIET_LEASE_ID": ""})
+        try:
+            bound = time.monotonic() + 60
+            while not self.left("*.json") and parker.poll() is None and time.monotonic() < bound:
+                time.sleep(0.01)
+            self.assertEqual((len(self.left("*.json")), len(self.left("*.running"))), (1, 1))
+            parker.terminate()
+            self.assertEqual(parker.wait(60), 143)
+        finally:
+            parker.kill()
+            parker.wait()
+        self.assertEqual(self.left(), [])
 
     def test_a_park_killed_and_swept_between_two_samples_takes_nothing_off(self):
         self.park(self.PARKER)
@@ -957,20 +1001,26 @@ class KilledParkTest(unittest.TestCase):
     def test_a_later_parker_with_the_same_pid_keeps_its_row_whenever_it_starts(self):
         """It publishes its first row before each read and removal of another's cleanup in turn.
 
-        A step inside the lock makes it wait, so the cleanup goes on without it.
+        Its first write may have been refused before. A step inside the lock
+        makes it wait, so the cleanup goes on without it.
         """
         helper, unlink, read = self.helper, Path.unlink, self.helper.read_present
-        for cleanup in (self.sweep, self.park_drop):
+        for cleanup, refused in itertools.product((self.sweep, self.park_drop), (False, True)):
             for at in itertools.count(1):
                 self.park(self.PARKER)
                 self.kill()
                 steps, later = [], []
+                own = helper.OwnRow(self.row(self.PARKER))
+                state = {"pid": self.PARKER, "start_time": self.START + 1,
+                         "launcher_token": "run-c", "note": "61-later.running"}
+                if refused:
+                    with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(
+                            helper, "replace_json", side_effect=OSError(16, "busy")):
+                        own.write(state)
 
                 def start():
                     self.running[self.PARKER] = self.START + 1
-                    helper.write_first_row(self.row(self.PARKER), {
-                        "pid": self.PARKER, "start_time": self.START + 1,
-                        "launcher_token": "run-c", "note": "61-later.running"})
+                    own.write(state)
 
                 def step(path):
                     if path.parent != self.rows or threading.current_thread() in later:
@@ -995,7 +1045,7 @@ class KilledParkTest(unittest.TestCase):
                 if not later:
                     break
                 later[0].join()
-                with self.subTest(cleanup.__name__, at=at, before=steps[at - 1]):
+                with self.subTest(cleanup.__name__, refused=refused, at=at, before=steps[at - 1]):
                     self.assertEqual(helper.read_json(self.row(self.PARKER))["launcher_token"],
                                      "run-c")
                 self.running.clear()
@@ -1080,8 +1130,9 @@ class KilledParkTest(unittest.TestCase):
             seen.append((step, len(self.left("*.json")), len(self.left("*.running"))))
 
         def written(path, state):
-            write(path, state)
+            done = write(path, state)
             note_state("write")
+            return done
 
         def unlinked(path, missing_ok=False):
             unlink(path, missing_ok=missing_ok)
@@ -1105,6 +1156,32 @@ class KilledParkTest(unittest.TestCase):
         """A kill at any step then leaves the note wherever it leaves the row."""
         self.assertEqual(self.run_parker(), [
             ("write", 1, 1), ("write", 1, 1), ("write", 1, 1), ("unlink", 0, 1), ("unlink", 0, 0)])
+
+    def test_a_parker_holds_the_rows_lock_until_one_of_its_writes_succeeds(self):
+        """Until then the file may be a dead parker's, which a cleanup is about to remove."""
+        helper, replace, lock = self.helper, self.helper.replace_json, self.helper.file_lock
+        for refusals in range(3):
+            held, under_lock = [], []
+
+            @contextlib.contextmanager
+            def locked(path):
+                with lock(path):
+                    held.append(path.name)
+                    yield
+                    held.pop()
+
+            def written(path, value):
+                if path.suffix == ".json":
+                    under_lock.append(held == [helper.ROWS_LOCK])
+                    if len(under_lock) <= refusals:
+                        raise OSError(16, "busy")
+                replace(path, value)
+
+            with self.subTest(refusals=refusals), contextlib.redirect_stderr(io.StringIO()), \
+                    mock.patch.object(helper, "file_lock", side_effect=locked), \
+                    mock.patch.object(helper, "replace_json", side_effect=written):
+                self.run_parker()
+                self.assertEqual(under_lock, [at <= refusals for at in range(3)])
 
     def test_a_parker_that_cannot_write_its_note_parks_with_its_row_alone(self):
         replace = self.helper.replace_json
