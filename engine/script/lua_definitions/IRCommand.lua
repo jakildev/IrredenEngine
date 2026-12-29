@@ -146,6 +146,11 @@ function IRCommand.isButtonBound(...) end
 
 function IRCommand.registerAction(...) end
 
+--- `IRCommand.registerSuite(suite, overrides?)`.
+---
+--- The `PRESENTATION` suite adds the TEXT SCALE settings row when it binds
+--- `TOGGLE_SETTINGS_MENU`. Omitting that command skips the row. Remapping
+--- its key keeps the row.
 function IRCommand.registerSuite(...) end
 
 function IRCommand.removeActionKey(...) end

@@ -70,7 +70,6 @@ int main(int argc, char **argv) {
     }
     IRPrefab::Undo::registerUndoCommands();
     initSystems();
-    IRPrefab::Text::registerTextScaleSetting();
     IREngine::runScript("main.lua");
     IRPrefab::ActionsWindow::attachUserKeymap("lua_widgets");
     IREngine::gameLoop();
