@@ -9,8 +9,8 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
-WRAP="$REPO_ROOT/scripts/fleet/fleet-dispatch-wrap"
 source "$SCRIPT_DIR/lib_assert.sh"
+WRAP="$REPO_ROOT/scripts/fleet/fleet-dispatch-wrap"
 
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/dispatch-wrap-lease.XXXXXX")
 cleanup() {
@@ -104,8 +104,10 @@ case_dispatch() {
         >"$CASE/bench.out" 2>&1 &
     local bench=$!
     wait_until 60 test -f "$CASE/held"
-    ( cd "$CASE/worker-1" && PYTHONPATH="$TMP_ROOT/faulty" \
-        exec "$WRAP" pane-1 sonnet high worker "" live 2>"$CASE/stderr" ) &
+    # Its stderr is open but cannot be opened again, as under a sandbox that
+    # refuses /dev/stderr.
+    ( cd "$CASE/worker-1" && exec 2>"$CASE/stderr" && chmod 000 "$CASE/stderr" \
+        && PYTHONPATH="$TMP_ROOT/faulty" exec "$WRAP" pane-1 sonnet high worker "" live ) &
     local wrapper=$!
     if (( $4 >= 3 )); then
         wait_until 60 failed_times "$(( $4 - 1 ))"
@@ -126,6 +128,7 @@ case_dispatch() {
     else
         kill "$wrapper"
     fi
+    chmod 600 "$CASE/stderr"
 }
 
 read_case() { cat "$TMP_ROOT/$1" 2>/dev/null; }
@@ -162,6 +165,6 @@ done
 echo "What a lasting failure says"
 assert_contains "$(read_case lasting/alert)" "pane=worker-1" "the alert names the pane"
 assert_eq "$(read_case lasting/stderr | grep -c 'worker-1 could not register')" "1" "one line says that the launch waits"
-assert_contains "$(read_case lasting/stderr)" "injected" "the error itself is shown"
+assert_contains "$(read_case lasting/stderr)" "injected" "the error itself is shown, where stderr cannot be opened again"
 
 summarize "fleet-dispatch-wrap lease registration"
