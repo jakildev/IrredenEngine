@@ -147,6 +147,8 @@ render_tally_echo() {
 check_tally_forms() {
     local tests_dir="$1"; shift
     local -a baseline=("$@")
+    local baseline_lines
+    printf -v baseline_lines '%s\n' "${baseline[@]+"${baseline[@]}"}"
     local findings=0 f name line rendered got
     local probe="$TMPROOT/rendered.txt"
 
@@ -162,7 +164,7 @@ check_tally_forms() {
         fi
         grep -qE '^[[:space:]]*summarize\b' "$f" && continue
         # check 1 — own-tally, so it must be a known legacy suite.
-        if ! printf '%s\n' "${baseline[@]+"${baseline[@]}"}" | grep -qxF "$name"; then
+        if ! grep -qxF -- "$name" <<<"$baseline_lines"; then
             echo "$name: keeps its own tally but is not in OWN_TALLY_BASELINE — end it with \`summarize\` (tests/lib_assert.sh)"
             findings=$((findings + 1))
         fi
