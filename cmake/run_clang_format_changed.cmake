@@ -61,23 +61,17 @@ function(_git_query out_var)
     set(${out_var} "${_out}" PARENT_SCOPE)
 endfunction()
 
-# Sets <number_var>, <ref_var> and <sha_var> from the open pull request whose
-# head is <owner>/<repo>:<branch>, or leaves all three empty when there is none.
-function(_find_pull_request owner repo branch number_var ref_var sha_var)
-    set(${number_var} "" PARENT_SCOPE)
-    set(${ref_var} "" PARENT_SCOPE)
-    set(${sha_var} "" PARENT_SCOPE)
-
+# GitHub's JSON answer to a GET of <path>, whose top level must be <json_type>;
+# fatal when there is no such answer. <what> names the thing being looked up.
+function(_github_get what json_type path out_var)
     find_program(_gh_bin NAMES gh)
     if(NOT _gh_bin)
         message(FATAL_ERROR
-            "cannot look up the pull request for ${branch}: gh is not on PATH. "
+            "cannot look up ${what}: gh is not on PATH. "
             "Install it, or ${_override_hint}.")
     endif()
     execute_process(
-        COMMAND "${_gh_bin}" api --hostname github.com --method GET
-                "repos/${owner}/${repo}/pulls"
-                -f state=open -f "head=${owner}:${branch}"
+        COMMAND "${_gh_bin}" api --hostname github.com --method GET "${path}" ${ARGN}
         OUTPUT_VARIABLE _json
         RESULT_VARIABLE _rc
         ERROR_VARIABLE _err
@@ -87,11 +81,23 @@ function(_find_pull_request owner repo branch number_var ref_var sha_var)
     if(_rc EQUAL 0)
         string(JSON _type ERROR_VARIABLE _json_err TYPE "${_json}")
     endif()
-    if(NOT _type STREQUAL "ARRAY")
+    if(NOT _type STREQUAL json_type)
         message(FATAL_ERROR
-            "cannot look up the pull request for ${owner}/${repo}:${branch} "
-            "(gh: ${_rc}) ${_err}\nRetry, or ${_override_hint}.")
+            "cannot look up ${what} (gh: ${_rc}) ${_err}\n"
+            "Retry, or ${_override_hint}.")
     endif()
+    set(${out_var} "${_json}" PARENT_SCOPE)
+endfunction()
+
+# Sets <number_var> and <ref_var>, the base branch, from the open pull request
+# whose head is <owner>/<repo>:<branch>, or leaves both empty when there is none.
+function(_find_pull_request owner repo branch number_var ref_var)
+    set(${number_var} "" PARENT_SCOPE)
+    set(${ref_var} "" PARENT_SCOPE)
+
+    _github_get("the pull request for ${owner}/${repo}:${branch}" ARRAY
+        "repos/${owner}/${repo}/pulls" _json
+        -f state=open -f "head=${owner}:${branch}")
 
     string(TOLOWER "${owner}/${repo}" _repo_lower)
     set(_numbers "")
@@ -105,7 +111,6 @@ function(_find_pull_request owner repo branch number_var ref_var sha_var)
         if(_head_ref STREQUAL branch AND _head_repo STREQUAL _repo_lower)
             string(JSON _number GET "${_json}" ${_index} number)
             string(JSON _ref GET "${_json}" ${_index} base ref)
-            string(JSON _sha GET "${_json}" ${_index} base sha)
             list(APPEND _numbers "#${_number}")
         endif()
         math(EXPR _index "${_index} + 1")
@@ -121,8 +126,25 @@ function(_find_pull_request owner repo branch number_var ref_var sha_var)
     if(_match_count EQUAL 1)
         set(${number_var} "${_numbers}" PARENT_SCOPE)
         set(${ref_var} "${_ref}" PARENT_SCOPE)
-        set(${sha_var} "${_sha}" PARENT_SCOPE)
     endif()
+endfunction()
+
+# The commit <branch> points at on GitHub now. Neither local source can stand in
+# for it: `origin/<branch>` dates from the last fetch and a pull request's
+# `base.sha` from its last push, and once the branch is rewritten either one can
+# name a history the pull request no longer merges into.
+function(_find_branch_tip owner repo branch out_var)
+    string(REPLACE "%" "%25" _path "${branch}")
+    string(REPLACE "#" "%23" _path "${_path}")
+    _github_get("the base branch ${owner}/${repo}:${branch}" OBJECT
+        "repos/${owner}/${repo}/git/ref/heads/${_path}" _json)
+    string(JSON _sha ERROR_VARIABLE _json_err GET "${_json}" object sha)
+    if(NOT _sha MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR
+            "GitHub named no commit for the base branch ${owner}/${repo}:${branch}. "
+            "Retry, or ${_override_hint}.")
+    endif()
+    set(${out_var} "${_sha}" PARENT_SCOPE)
 endfunction()
 
 # The commit HEAD forked from <base> at; fatal when there is none.
@@ -168,7 +190,7 @@ function(_resolve_diff_base)
                     "clang-format (changed): detached HEAD, so no pull request lookup; "
                     "for a stacked branch, ${_override_hint}.")
             else()
-                _find_pull_request("${_owner}" "${_repo}" "${_branch}" _number _ref _sha)
+                _find_pull_request("${_owner}" "${_repo}" "${_branch}" _number _ref)
             endif()
         endif()
     endif()
@@ -180,22 +202,15 @@ function(_resolve_diff_base)
     elseif(NOT _number STREQUAL "")
         set(_name "${_ref}")
         set(_source "base of pull request ${_number}")
-        _fork_point("${_sha}" "the base of pull request ${_number} (${_ref})" _fork)
-        # GitHub's base commit dates from the last push, so after a local rebase
-        # it sits behind the base branch's own ref. Every commit in either one
-        # belongs to the base, so the later fork point is the right one.
-        _git_query(_tracked merge-base "refs/remotes/origin/${_ref}" HEAD)
-        if(NOT _tracked STREQUAL "")
-            execute_process(
-                COMMAND git -C "${FORMAT_ROOT}" merge-base --is-ancestor
-                        "${_fork}" "${_tracked}"
-                RESULT_VARIABLE _ancestor_rc
-                ERROR_QUIET
-            )
-            if(_ancestor_rc EQUAL 0)
-                set(_fork "${_tracked}")
-            endif()
+        _find_branch_tip("${_owner}" "${_repo}" "${_ref}" _tip)
+        _git_query(_have_tip rev-parse --verify --quiet "${_tip}^{commit}")
+        if(_have_tip STREQUAL "")
+            message(FATAL_ERROR
+                "${_ref}, the base of pull request ${_number}, is at ${_tip} on "
+                "GitHub, which is not in ${FORMAT_ROOT}.\n"
+                "Run `git fetch origin ${_ref}`, or ${_override_hint}.")
         endif()
+        _fork_point("${_tip}" "the base of pull request ${_number} (${_ref})" _fork)
     else()
         _git_query(_default symbolic-ref --quiet refs/remotes/origin/HEAD)
         if(_default STREQUAL "")

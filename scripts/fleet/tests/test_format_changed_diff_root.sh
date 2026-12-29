@@ -70,16 +70,28 @@ TMPROOT=$(cmake_path "$(mktemp -d)")
 ENGINE="$TMPROOT/engine"
 CREATION="$TMPROOT/creation"
 
-# The only gh this suite can reach. It accepts the one request the resolver
-# makes, answers it from $GH_STUB/response when the requested head is the one in
-# $GH_STUB/head and with no pull requests otherwise, and fails anything else.
+# The only gh this suite can reach. It accepts the two requests the resolver
+# makes and fails anything else. A pull request list comes from
+# $GH_STUB/response when the requested head is the one in $GH_STUB/head, and is
+# empty otherwise. A branch comes from $GH_STUB/base when the path is the one in
+# $GH_STUB/base-path, and is not found otherwise.
 GH_STUB="$TMPROOT/gh-stub"
 mkdir -p "$GH_STUB/bin"
 cat > "$GH_STUB/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 state="${0%/bin/gh}"
 printf '%s\n' "$*" >> "$state/log"
-want='api --hostname github.com --method GET repos/fixture/topic/pulls -f state=open -f head='
+get='api --hostname github.com --method GET repos/fixture/topic'
+if [[ $# -eq 6 && "$*" == "$get/git/ref/heads/"* ]]; then
+    if [[ "$*" == "$get/git/ref/heads/$(cat "$state/base-path")" ]]; then
+        cat "$state/base"
+        exit
+    fi
+    echo '{"message":"Not Found","status":"404"}'
+    echo "gh stub: Not Found (HTTP 404)" >&2
+    exit 1
+fi
+want="$get/pulls -f state=open -f head="
 if [[ "$*" != "$want"* || $# -ne 10 ]]; then
     echo "gh stub: unexpected request: $*" >&2
     exit 1
@@ -291,6 +303,12 @@ answer() {
     printf 'fixture:topic' > "$GH_STUB/head"
     rm -f "$GH_STUB/log" "$GH_STUB/fail"
 }
+# base_at <url-path> <sha> — where GitHub has the base branch now.
+base_at() {
+    printf '%s' "$1" > "$GH_STUB/base-path"
+    printf '{"ref":"refs/heads/%s","object":{"sha":"%s","type":"commit"}}\n' "$1" "$2" \
+        > "$GH_STUB/base"
+}
 lookups() { cat "$GH_STUB/log" 2>/dev/null; }
 
 # Output with CMake's message wrapping undone.
@@ -311,6 +329,7 @@ configure "$BUILD_TOPIC" "$TOPIC" >/dev/null
 echo ""
 echo "T4: a pushed branch is diffed against its pull request's base, not itself"
 answer "$(pr_json 7 parent "$PARENT_AT_PUSH")"
+base_at parent "$PARENT_AT_PUSH"
 OUT=$(run_target "$BUILD_TOPIC")
 assert_eq "$?" "0" "the target succeeds"
 assert_only_topic_formatted "before rebase"
@@ -330,13 +349,14 @@ git -C "$TOPIC" checkout -q topic
 git -C "$TOPIC" rebase -q origin/parent
 assert_eq "$(tip refs/remotes/origin/topic)" "$TOPIC_PUSHED" \
     "control: the rebase is not pushed"
+base_at parent "$PARENT_NOW"
 
 echo " T5a: GitHub still reports the base commit of the last push"
 answer "$(pr_json 7 parent "$PARENT_AT_PUSH")"
 OUT=$(run_target "$BUILD_TOPIC")
 assert_only_topic_formatted "stale reported commit"
 assert_contains "$(flat "$OUT")" "from ${PARENT_NOW:0:12})" \
-    "the fork point is the one on the base branch's own ref"
+    "the fork point is on the base branch as GitHub has it now"
 restore "$TOPIC"
 
 echo " T5b: the local base ref is the stale side"
@@ -375,6 +395,46 @@ OUT=$(FORMAT_DIFF_BASE=HEAD run_target "$BUILD_TOPIC")
 assert_contains "$(flat "$OUT")" "no diff vs HEAD (override, from" \
     "a clean run names its base too"
 
+echo ""
+echo "T6b: a rewritten parent replaces the one the branch was built on"
+TOPIC_ON_OLD_PARENT=$(tip topic)
+git -C "$TOPIC" checkout -q --detach master
+write_source "$TOPIC/engine/parent_rewritten.cpp"
+commit_all "the parent's work, rewritten"
+PARENT_REWRITTEN=$(tip)
+git -C "$TOPIC" checkout -q topic
+base_at parent "$PARENT_REWRITTEN"
+PR_FILES=$(git -C "$TOPIC" diff --name-only "$PARENT_REWRITTEN...topic")
+assert_contains "$PR_FILES" "engine/parent_own.cpp" \
+    "control: the pull request now shows the old parent's files"
+# Which local source is stale: origin/parent alone, or the reported commit too.
+for reported in "$PARENT_REWRITTEN" "$PARENT_NOW"; do
+    answer "$(pr_json 7 parent "$reported")"
+    OUT=$(run_target "$BUILD_TOPIC")
+    assert_eq "$(git -C "$TOPIC" diff --name-only)" "$PR_FILES" \
+        "reported ${reported:0:12}: every file in the pull request is formatted"
+    assert_contains "$(flat "$OUT")" "from $(tip master | cut -c1-12))" \
+        "reported ${reported:0:12}: measured from the fork off the new parent"
+    restore "$TOPIC"
+done
+git -C "$TOPIC" rebase -q --onto "$PARENT_REWRITTEN" "$PARENT_NOW" topic
+run_target "$BUILD_TOPIC" >/dev/null
+assert_only_topic_formatted "restacked on the rewritten parent, not yet pushed"
+restore "$TOPIC"
+git -C "$TOPIC" reset -q --hard "$TOPIC_ON_OLD_PARENT"
+base_at parent "$PARENT_NOW"
+
+echo ""
+echo "T6c: a base branch name is escaped in the request path"
+answer "$(pr_json 7 'stack/a#1%2' "$PARENT_NOW")"
+base_at 'stack/a%231%252' "$PARENT_NOW"
+OUT=$(run_target "$BUILD_TOPIC")
+assert_only_topic_formatted "escaped base name"
+assert_contains "$(flat "$OUT")" "vs stack/a#1%2 (base of pull request #7" \
+    "the summary keeps the branch's own name"
+restore "$TOPIC"
+base_at parent "$PARENT_NOW"
+
 # assert_refused <msg-prefix> <diagnostic> [VAR=value]
 assert_refused() {
     local out rc
@@ -394,8 +454,14 @@ assert_refused "bad override" "FORMAT_DIFF_BASE does not resolve" FORMAT_DIFF_BA
 assert_refused "failed lookup" "cannot look up the pull request for fixture/topic:topic"
 answer "$(pr_json 7 parent "$PARENT_NOW")" "$(pr_json 8 master "$(tip master)")"
 assert_refused "two pull requests" "more than one open pull request (#7, #8)"
-answer "$(pr_json 7 parent 1111111111111111111111111111111111111111)"
-assert_refused "unfetched base commit" "does not resolve to a commit"
+answer "$(pr_json 7 parent "$PARENT_NOW")"
+base_at parent 1111111111111111111111111111111111111111
+assert_refused "unfetched base commit" "Run \`git fetch origin parent\`"
+base_at parent null
+assert_refused "a base with no commit" "GitHub named no commit for the base branch"
+base_at elsewhere "$PARENT_NOW"
+assert_refused "a deleted base branch" "cannot look up the base branch fixture/topic:parent"
+base_at parent "$PARENT_NOW"
 printf '{"message":"Not Found"}\n' > "$GH_STUB/response"
 assert_refused "a non-list answer" "cannot look up the pull request"
 

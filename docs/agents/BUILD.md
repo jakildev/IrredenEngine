@@ -161,10 +161,10 @@ fleet-build --target header-checks   # header-global / namespace bans
 
 `format-changed` rewrites only the lines your branch changed since it left its
 merge target, plus the working tree (new files in full; bare `format` is for
-cleanup PRs). Its summary names the base: `override` (`FORMAT_DIFF_BASE`, as
-`-D` or env), else `base of pull request #N` (via `gh`), else `default`
-(`origin/HEAD`, else `origin/master`). Set `FORMAT_DIFF_BASE=origin/<base>` for
-a stacked branch with no PR, a detached or fork checkout, or offline work.
+cleanup PRs). Its summary names the base: `override` (`FORMAT_DIFF_BASE`, `-D`
+or env), else `base of pull request #N` (its tip on GitHub: `git fetch` first),
+else `default` (`origin/HEAD` or `origin/master`). Override with `origin/<base>`
+for a stacked branch with no PR, a detached or fork checkout, or offline work.
 
 **Which tree it diffs.** The tree the build was configured *against*: on a
 [downstream-creation build](#downstream-creation-worktree-builds) the creation

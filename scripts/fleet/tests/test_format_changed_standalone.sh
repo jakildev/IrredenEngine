@@ -15,8 +15,7 @@
 #     never rewrites the generated GL wrapper or the Metal backend, which are
 #     excluded from formatting on purpose (.claude/rules/cpp-globals.md
 #     §Detection/Scope lists this call among the legitimate bare ones)
-#   - FORMAT_DIFF_BASE wins over the @{upstream} probe rather than losing to
-#     it, and moves BOTH the file set and the line ranges — parameterizing
+#   - FORMAT_DIFF_BASE is the base whatever branch HEAD tracks, and moves BOTH the file set and the line ranges — parameterizing
 #     only the three-dot file-list range yields a gate that picks the right
 #     files and the wrong lines
 #   - an unresolvable FORMAT_DIFF_BASE is fatal, not a silent "nothing to
@@ -437,7 +436,7 @@ assert_contains \
     "gl_wrap/ is left alone — bare collect, no INCLUDE_RENDER_BACKENDS"
 
 echo ""
-echo "T3: FORMAT_DIFF_BASE beats the @{upstream} probe and moves the LINE range"
+echo "T3: FORMAT_DIFF_BASE beats the tracking branch and moves the LINE range"
 # Two commits, each adding a separately misformatted line to the same file.
 # With the base at commit B only C's line is in range; with the derived base
 # (origin/master, at the init commit) both are. Same file either way, so a
