@@ -117,19 +117,10 @@ def replace_json(path: Path, value: dict) -> None:
             pass
 
 
-def read_json(path: Path) -> dict | None:
-    try:
-        with path.open(encoding="utf-8") as handle:
-            value = json.load(handle)
-        return value if isinstance(value, dict) else None
-    except (OSError, ValueError):
-        return None
-
-
 def read_present(path: Path) -> dict | None:
-    """As `read_json`, where a file that is absent and one that cannot be read differ.
+    """One read of `path`: None only when nothing is there, OSError or ValueError if unread.
 
-    None only when nothing is at `path`; OSError or ValueError otherwise.
+    What it holds may be damaged, so a caller that acts on it takes `read_agreed`.
     """
     try:
         with path.open(encoding="utf-8") as handle:
@@ -142,20 +133,21 @@ def read_present(path: Path) -> dict | None:
 
 
 def read_agreed(path: Path) -> dict | None:
-    """As `read_present`, for a file that is acted on where one damaged read would do harm.
+    """As `read_present`, for a value that one damaged read cannot change.
 
-    The value is one that two reads in a row show; ValueError where no two of
-    three do. Three cover a writer that replaces the file between two of them.
+    It is one that two reads in a row show; ValueError where no two of four
+    do. Four cover a damaged second read, and a writer that replaces the file
+    beside it.
     """
     last = read_present(path)
-    for _ in range(2):
+    for _ in range(3):
         value, last = last, read_present(path)
         if last == value:
             return value
     raise ValueError(f"{path}: no two reads agree")
 
 
-def read_settled(path: Path) -> dict | None:
+def read_json(path: Path) -> dict | None:
     """As `read_agreed`; None as well where the file cannot be read."""
     try:
         return read_agreed(path)
@@ -1519,7 +1511,7 @@ def settle_stop(stop: Path) -> bool:
     short leaves the finish one of the two to read. With no such window there is
     no report.
     """
-    held = read_settled(stop)
+    held = read_json(stop)
     outcome = continue_runtime(held)
     if outcome == UNDELIVERED:
         return absent(stop)
@@ -1586,7 +1578,7 @@ def release_runtimes(record: dict) -> tuple[list[str], bool]:
         return lost, True
     stops, settled = all_stops()
     for stop in stops:
-        held = read_settled(stop)
+        held = read_json(stop)
         if held is None:
             settled = settled and absent(stop)
             continue
@@ -1854,7 +1846,7 @@ def drop_rows(
 ) -> None:
     """Remove the lease's rows whose writer is gone, except `keep`, and the launcher's own."""
     for entry in parker_dir(path, meta).glob("*.json"):
-        row = read_settled(entry)
+        row = read_json(entry)
         if row is None or entry in keep:
             continue
         launched = launcher_token and row.get("launcher_token") == launcher_token
@@ -2292,7 +2284,7 @@ class InvalidRecord(OSError):
 def barrier_record(record_id: str) -> dict:
     path = RECORDS / record_id / "record.json"
     try:
-        row = read_present(path)
+        row = read_agreed(path)
         if not row or not REQUIRED_RECORD_FIELDS.issubset(row):
             raise ValueError("missing record or fields")
         if int(row["pid"]) <= 0 or row["phase"] not in ("waiting", "draining"):
@@ -2320,7 +2312,7 @@ def update_record(record_id: str, *, admission: bool = False, **values: object) 
     record (FileNotFoundError) from one whose read failed and must be retried.
     """
     path = RECORDS / record_id / "record.json"
-    record = barrier_record(record_id) if admission else read_present(path)
+    record = barrier_record(record_id) if admission else read_agreed(path)
     if not record:
         raise FileNotFoundError(record_id)
     record.update(values)
@@ -2597,11 +2589,11 @@ def read_entries(directory: Path) -> tuple[list[dict], bool]:
         if entry.suffix != ".json":
             continue
         try:
-            row = read_present(entry)
+            row = read_agreed(entry)
         except (OSError, ValueError):
             complete = False
             continue
-        if row:
+        if row is not None:
             rows.append(row)
     return rows, complete
 
@@ -2664,7 +2656,7 @@ def note_switch(rows: list[dict], unread: list[Path]) -> bool:
 def own_record(path: Path) -> tuple[dict | None, str]:
     """The record of the window at `path` for its own finish; else None and the cause to report."""
     try:
-        return read_present(path / "record.json"), OWNER_GONE_CAUSE
+        return read_agreed(path / "record.json"), OWNER_GONE_CAUSE
     except (OSError, ValueError):
         return None, RECORD_UNREAD_CAUSE
 
