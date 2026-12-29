@@ -385,13 +385,14 @@ template <> struct System<PERF_HUD> {
     void paintPanel(IRMath::ivec2 origin) {
         panelPos_ = origin - kPerfHudBgPadding;
         panelSize_ = contentSizeResolved() + 2 * kPerfHudBgPadding;
-        IRRender::fillRect(
+        IRPrefab::Widget::detail::fillOpaque(
             *canvas_,
             panelPos_,
             panelSize_,
             theme_.panelBackground_,
             IRRender::kWidgetBackgroundDistance,
-            scratch_
+            scratch_,
+            screenQueue_
         );
         IRRender::drawBorder(
             *canvas_,

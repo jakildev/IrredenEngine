@@ -42,8 +42,8 @@ inline void drawKeycap(
 ) {
     const IRMath::ivec2 size = keycapSize(shortcut, spec);
     IRRender::fillRect(canvas, pos, size, background, IRRender::kWidgetBorderDistance, scratch);
-    if (spec.native_.queue_ != nullptr && background.alpha_ == 255) {
-        Text::queueCover(*spec.native_.queue_, {pos, size});
+    if (spec.native_.queue_ != nullptr) {
+        Text::hideUnder(*spec.native_.queue_, {pos, size}, background.alpha_);
     }
     IRRender::drawBorder(
         canvas,

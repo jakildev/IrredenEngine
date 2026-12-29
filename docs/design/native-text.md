@@ -255,9 +255,15 @@ cover, and the cover is drawn between that run and the strip's own text. A
 cover that overlaps no earlier run is dropped on the CPU, so a static panel
 layout queues none. This needs no extra render target and no depth buffer.
 
-Translucent fills cannot use a cover (the canvas would be applied twice). Text
-under a translucent overlay shows through undimmed until that case gets its
-own instance type; the plan lists it as an open point.
+Translucent fills cannot use a cover (the canvas would be applied twice). A
+translucent fill instead erases what is queued under it on the CPU
+(`Text::eraseUnder`): an instance inside the rectangle is removed and one the
+rectangle crosses is cut on its own pixel grid, covers included, so the fill
+hides native text as it hides lattice text. `Text::hideUnder` picks between
+the two by the fill's alpha; the widget painter's `fillOpaque` and the
+standard chrome panels (help overlay, perf HUD, hover help) go through it. A
+fill that should leave earlier text showing, such as the dock drop preview,
+stays a plain `IRRender::fillRect`.
 
 On Metal the pass binds its instance buffer through the glyph command slot the
 text system already owns, since indices 0 to 30 are taken.

@@ -1120,11 +1120,9 @@ void initSystems() {
     std::list<IRSystem::SystemId> inputPipeline = {
         IRSystem::createSystem<IRSystem::HITBOX_MOUSE_TEST_GUI>(),
     };
+    using Kind = IRComponents::WidgetKind;
     auto widgetInputSystems = IRPrefab::Widget::inputSystems(
-        {IRComponents::WidgetKind::BUTTON,
-         IRComponents::WidgetKind::CHECKBOX,
-         IRComponents::WidgetKind::DROPDOWN,
-         IRComponents::WidgetKind::TEXT_INPUT}
+        {Kind::BUTTON, Kind::CHECKBOX, Kind::DROPDOWN, Kind::TEXT_INPUT}
     );
     widgetInputSystems.insert(std::next(widgetInputSystems.begin()), IRLauncher::g_dispatchId);
     widgetInputSystems.insert(
@@ -1149,20 +1147,22 @@ void initSystems() {
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::SYNC_VIEWPORT_SUBJECTS>());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
     auto widgetRenderSystems = IRPrefab::Widget::renderSystems(
-        {IRComponents::WidgetKind::PANEL,
-         IRComponents::WidgetKind::LABEL,
-         IRComponents::WidgetKind::BUTTON,
-         IRComponents::WidgetKind::TEXT_INPUT,
-         IRComponents::WidgetKind::CHECKBOX,
-         IRComponents::WidgetKind::DROPDOWN,
-         IRComponents::WidgetKind::IMAGE}
+        {Kind::PANEL,
+         Kind::LABEL,
+         Kind::BUTTON,
+         Kind::TEXT_INPUT,
+         Kind::CHECKBOX,
+         Kind::IMAGE,
+         Kind::DROPDOWN}
     );
     widgetRenderSystems.insert(
         std::next(widgetRenderSystems.begin()),
         IRSystem::createSystem<IRSystem::LAYOUT_COMPUTE>()
     );
+    // The dropdown renderer is the list's last entry, so an open strip covers the splitters.
+    const auto last = std::prev(widgetRenderSystems.end());
+    widgetRenderSystems.insert(last, IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create());
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    renderPipeline.push_back(IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create());
     renderPipeline.push_back(IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create());
     renderPipeline.splice(
         renderPipeline.end(),
