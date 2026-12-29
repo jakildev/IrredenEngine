@@ -2,7 +2,7 @@
 """Windows coverage for the quiet-window process model.
 
 The owner-token, MSYS process-map, park runtime-root, CPU-time, parker-row,
-reaped-child, overlapping-hold, ended-park, launcher-pin, lease-binding,
+reaped-child, overlapping-hold, ended-park, killed-park, launcher-pin, lease-binding,
 quiet-time, proven-lineage, hold-lock and record-scan cases run on every host; the
 ended-process cases read a Linux stat line and run everywhere but native
 Windows, and their macOS twins read libproc there; the classes gated on native
@@ -11,8 +11,10 @@ Windows drive real MSYS processes.
 
 import argparse
 import contextlib
+import functools
 import importlib.util
 import io
+import itertools
 import json
 import os
 import platform
@@ -218,7 +220,7 @@ class ParkRuntimeRootsTest(unittest.TestCase):
         real_replace_json = self.helper.replace_json
 
         def record(path, value):
-            if "parkers" in path.parts:
+            if "parkers" in path.parts and path.suffix == ".json":
                 written.append(dict(value))
             real_replace_json(path, value)
 
@@ -255,10 +257,13 @@ class ParkRuntimeRootsTest(unittest.TestCase):
                 self.assertEqual(set(runtime_roots), {RUNTIME, SECOND_RUNTIME})
 
     def park_with_replace(self, fail_first):
-        """park() with os.replace refusing its first `fail_first` calls like a held-open target."""
+        """park() with the first `fail_first` replaces of its row refused, as for an open target."""
         calls = []
 
         def replace(source, target):
+            if target.suffix != ".json":
+                os.replace(source, target)
+                return
             calls.append(target)
             if len(calls) <= fail_first:
                 raise PermissionError(5, "Access is denied", str(target))
@@ -378,7 +383,8 @@ class ParkerRowsTest(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def write(self, pid, **fields):
-        row = {"pid": pid, "owner_token": str(pid), "state": "parked", **fields}
+        row = {"pid": pid, "owner_token": str(pid), "state": "parked",
+               "note": f"{pid}-a.running", **fields}
         self.helper.atomic_json(self.parkers / f"{pid}.json", row)
 
     def drop(self, token):
@@ -726,9 +732,10 @@ class KilledParkTest(unittest.TestCase):
 
     The holder gains 2.0 CPU-seconds over one second, as much as the park had
     used, so a sample reads 0.0 where the park is credited and 2.0 where not.
+    An "older" parker, sampler or sweep is one from a checkout without notes.
     """
 
-    CALL_ROOT, PARKER, OTHER = 60, 61, 62
+    CALL_ROOT, PARKER, SAMPLER, OTHER = 60, 61, 62, 63
     START = 7
 
     def setUp(self):
@@ -738,10 +745,10 @@ class KilledParkTest(unittest.TestCase):
         self.path = self.helper.lease_path("pane")
         self.meta = {"id": "a" * 32, "tag": "pane", "holder_pid": HOLDER}
         self.helper.atomic_json(self.path / "lease.json", self.meta)
-        self.rows = self.helper.parker_dir(self.path, self.meta)
+        self.rows = self.helper.bind_parker(self.path, self.meta)
         # Each running process with its start stamp, None where that cannot be read.
         self.running = {}
-        self.row_of = {}
+        self.notes = {}
         for name, stand_in in (
             ("observed_alive", lambda pid, token, source: pid in self.running),
             ("process_start", lambda pid, token="": self.running.get(pid)),
@@ -750,41 +757,56 @@ class KilledParkTest(unittest.TestCase):
             patch = mock.patch.object(self.helper, name, side_effect=stand_in)
             patch.start()
             self.addCleanup(patch.stop)
-        self.park(self.PARKER)
 
-    def park(self, pid, **fields):
+    def row(self, pid):
+        return self.rows / f"{pid}.json"
+
+    def park(self, pid, *, token="run-a", older=False, **fields):
         """A new parker with the pid `pid` starts and writes its first row."""
-        with mock.patch.object(self.helper.os, "getpid", return_value=pid):
-            self.row_of[pid] = self.helper.own_row(self.rows)
         self.running[pid] = self.START
-        self.write(pid, **fields)
+        self.notes[pid] = None
+        if not older:
+            with mock.patch.object(self.helper.os, "getpid", return_value=pid):
+                self.notes[pid] = self.helper.write_note(self.rows, token)
+        self.write(pid, launcher_token=token, **fields)
 
     def write(self, pid, **fields):
-        self.helper.atomic_json(self.row_of[pid], {
-            "pid": pid, "state": "parked", "call_root": self.CALL_ROOT,
-            "start_time": self.START, "launcher_token": "run-a", **fields})
+        note = {"note": self.notes[pid].name} if self.notes[pid] else {}
+        self.helper.replace_json(self.row(pid), {
+            "pid": pid, "state": "parked", "start_time": self.START, "launcher_token": "run-a",
+            "call_root": self.CALL_ROOT if pid == self.PARKER else 0, **note, **fields})
 
-    def kill(self):
-        self.running.pop(self.PARKER)
+    def kill(self, pid=PARKER):
+        self.running.pop(pid)
 
-    def end(self):
-        self.row_of[self.PARKER].unlink()
-        self.kill()
+    def end(self, pid=PARKER):
+        self.row(pid).unlink(missing_ok=True)
+        if self.notes[pid]:
+            self.notes[pid].unlink()
+        self.kill(pid)
 
     def sweep(self):
         self.helper.drop_rows(self.path, self.meta)
 
-    def park_drop(self, token):
+    def older_sweep(self):
+        for entry in self.rows.glob("*.json"):
+            if self.helper.read_json(entry)["pid"] not in self.running:
+                entry.unlink()
+
+    def park_drop(self, token="run-a"):
         self.helper.cmd_park_drop(argparse.Namespace(tag="pane", launcher_token=token))
 
     def left(self, pattern="*"):
         return sorted(entry.name for entry in self.rows.glob(pattern))
 
-    def sample(self, *meanwhile):
+    def sample(self, *meanwhile, older=False):
         """The cores a sample reads when `meanwhile` happens between its two snapshots."""
         helper, parks = self.helper, {}
-        excluded = helper.excluded_roots(self.path, self.meta, 1, 0, parks)
+        self.park(self.SAMPLER, token="", older=older)
+        excluded = helper.excluded_roots(self.path, self.meta, self.SAMPLER, 0, parks)
         self.assertEqual(list(parks), [self.CALL_ROOT])
+        if older:
+            parks[self.CALL_ROOT] = self.row(self.PARKER)
         snapshots = iter([
             ({HOLDER: 1.0}, {self.CALL_ROOT: HOLDER, self.PARKER: self.CALL_ROOT}),
             ({HOLDER: 3.0}, {}),
@@ -797,20 +819,47 @@ class KilledParkTest(unittest.TestCase):
                 mock.patch.object(helper.time, "sleep",
                                   side_effect=lambda _: [step() for step in meanwhile]), \
                 mock.patch.object(helper.time, "time", side_effect=[0.0, 1.0]):
-            return helper.sample_cores(HOLDER, excluded, 1.0, parks=parks)[0]
+            cores = helper.sample_cores(HOLDER, excluded, 1.0, parks=parks)[0]
+        self.end(self.SAMPLER)
+        return cores
 
-    def test_a_killed_park_takes_nothing_off_after_another_process_swept_its_row(self):
-        self.end()
-        for name, sweep in (("session parker", self.sweep),
-                            ("another launcher", lambda: self.park_drop("run-b"))):
-            with self.subTest(name):
-                self.park(self.PARKER)
-                self.assertEqual(self.sample(self.kill, sweep), 2.0)
-                self.assertEqual(self.left("*.json"), [])
-                self.assertEqual(
-                    self.helper.live_parkers(self.path, self.meta, admission=True), [])
+    def test_a_park_is_credited_by_how_it_ended_in_every_order_of_events(self):
+        """Every order of a late start stamp, the end of the park and the sweeps of others.
+
+        An older sweep removes the only thing that an older parker or sampler
+        can tell a kill by, so it is left out where either of them is older.
+        """
+        def stamp():
+            self.write(self.PARKER)
+
+        def other_launcher():
+            self.park_drop("run-b")
+
+        ends = {"killed": (2.0, self.kill, None),
+                "ended by itself": (0.0, self.end, None),
+                "ended by its launcher": (0.0, self.kill, self.park_drop)}
+        runs = 0
+        for (how, (cores, end, drop)), older_park, older_sampler in itertools.product(
+                ends.items(), (False, True), (False, True)):
+            events = [event for event in (stamp, end, drop, self.sweep, other_launcher)
+                      if event]
+            if not older_park and not older_sampler:
+                events.append(self.older_sweep)
+            for order in itertools.permutations(events):
+                at = order.index(end)
+                if order.index(stamp) > at or (drop and order.index(drop) < at):
+                    continue
+                runs += 1
+                with self.subTest(how, older_park=older_park, older_sampler=older_sampler,
+                                  order=[event.__name__ for event in order]):
+                    self.park(self.PARKER, older=older_park, start_time=0)
+                    self.assertEqual(self.sample(*order, older=older_sampler), cores)
+                for entry in self.rows.iterdir():
+                    entry.unlink()
+        self.assertEqual(runs, 372)
 
     def test_a_park_killed_and_swept_between_two_samples_takes_nothing_off(self):
+        self.park(self.PARKER)
         helper, parks, trail = self.helper, {}, self.helper.Trail()
         parents = {self.CALL_ROOT: HOLDER, self.PARKER: self.CALL_ROOT}
         snapshots = iter([({HOLDER: 1.0}, parents)] * 2 + [({HOLDER: 3.0}, {})] * 2)
@@ -827,120 +876,114 @@ class KilledParkTest(unittest.TestCase):
                     step()
         self.assertEqual(trail.gap_cpu, 2.0)
 
-    def test_a_park_that_removed_its_own_row_is_credited(self):
-        self.assertEqual(self.sample(self.end, self.sweep), 0.0)
-        self.assertEqual(self.left(), [])
-
-    def test_a_park_whose_launcher_dropped_its_row_is_credited(self):
-        self.assertEqual(self.sample(self.kill, lambda: self.park_drop("run-a")), 0.0)
-        self.assertEqual(self.left(), [])
-
-    def test_a_launcher_takes_back_the_mark_another_process_made(self):
-        self.assertEqual(
-            self.sample(self.kill, self.sweep, lambda: self.park_drop("run-a")), 0.0)
-        self.assertEqual(self.left(), [])
-
-    def test_a_launcher_takes_back_a_mark_made_during_its_own_pass(self):
-        read, swept = self.helper.read_json, []
-
-        def swept_first(path):
-            if path.parent == self.rows and not swept:
-                swept.append(path)
-                self.sweep()
-            return read(path)
-
-        self.kill()
-        with mock.patch.object(self.helper, "read_json", side_effect=swept_first):
-            self.park_drop("run-a")
-        self.assertEqual((len(swept), self.left()), (1, []))
-
-    def test_the_mark_of_an_earlier_process_with_the_same_pid_denies_nothing(self):
+    def test_a_sweep_leaves_the_note_of_a_killed_park_and_no_row(self):
+        self.park(self.PARKER)
         self.kill()
         self.sweep()
-        self.assertEqual(len(self.left()), 1)
+        self.assertEqual(self.left(), [self.notes[self.PARKER].name])
+        self.assertEqual(self.helper.live_parkers(self.path, self.meta, admission=True), [])
+
+    def test_a_launcher_takes_the_row_and_the_note_of_its_own_park_only(self):
+        self.park(self.PARKER)
+        self.park(self.OTHER, token="run-b")
+        self.kill()
+        self.park_drop()
+        self.assertEqual(self.left(), sorted((self.row(self.OTHER).name,
+                                              self.notes[self.OTHER].name)))
+
+    def test_a_dead_row_stays_while_an_older_parker_runs(self):
+        self.park(self.PARKER)
+        self.park(self.OTHER, older=True, token="run-b")
+        self.kill()
+        self.sweep()
+        self.assertEqual(self.left("*.json"), ["61.json", "63.json"])
+        self.running[self.OTHER] = None
+        self.sweep()
+        self.assertEqual(self.left("*.json"), ["61.json", "63.json"])
+        self.kill(self.OTHER)
+        self.sweep()
+        self.assertEqual(self.left("*.json"), ["63.json"])
+
+    def test_an_older_parker_that_starts_during_a_sweep_keeps_the_row(self):
+        """It tracks the park, and the park is killed, after the sweep listed the rows."""
+        self.park(self.PARKER)
+        alive = self.helper.parker_alive
+
+        def started_first(row, *, source=None):
+            if row["pid"] == self.PARKER and self.PARKER in self.running:
+                self.park(self.OTHER, older=True, token="run-b")
+                self.kill()
+            return alive(row, source=source)
+
+        with mock.patch.object(self.helper, "parker_alive", side_effect=started_first):
+            self.sweep()
+        self.assertEqual(self.left("*.json"), ["61.json", "63.json"])
+
+    def test_the_note_of_an_earlier_process_with_the_same_pid_denies_nothing(self):
+        self.park(self.PARKER)
+        self.kill()
+        self.sweep()
         self.park(self.PARKER)
         self.assertEqual(self.sample(self.end), 0.0)
 
-    def test_a_writer_that_cannot_be_read_gets_no_mark(self):
+    def test_a_later_process_with_the_same_pid_does_not_clear_a_kill(self):
+        """It parks and ends by itself inside the sample in which the first one was killed."""
+        self.park(self.PARKER)
+        again = functools.partial(self.park, self.PARKER)
+        self.assertEqual(self.sample(self.kill, self.sweep, again, self.end), 2.0)
+
+    def test_a_writer_that_cannot_be_read_keeps_its_row_and_does_not_stop_the_pass(self):
+        self.park(self.PARKER)
         self.park(self.OTHER)
-        self.running.pop(self.OTHER)
+        self.kill(self.OTHER)
         self.running[self.PARKER] = None
         self.sweep()
-        self.assertEqual(self.left("*.json"), [self.row_of[self.PARKER].name])
-        self.assertEqual(len(self.left()), 2)
-        self.running[self.PARKER] = self.START
-        self.assertEqual(self.sample(self.end, self.sweep), 0.0)
-        self.assertEqual(len(self.left()), 1)
-
-    def test_a_start_stamp_written_late_changes_no_answer(self):
-        """The row has no stamp when the sample starts, and may gain one while it runs."""
-        def stamped():
-            self.write(self.PARKER)
-
-        self.end()
-        ends = {
-            "killed": (2.0, self.kill, self.sweep),
-            "ended by itself": (0.0, self.end, self.sweep),
-            "ended by its launcher": (0.0, self.kill, lambda: self.park_drop("run-a")),
-            "swept, then dropped by its launcher": (
-                0.0, self.kill, self.sweep, lambda: self.park_drop("run-a")),
-        }
-        for name, (cores, *steps) in ends.items():
-            for late in ((), (stamped,)):
-                with self.subTest(name, stamped=bool(late)):
-                    self.park(self.PARKER, start_time=0)
-                    self.assertEqual(self.sample(*late, *steps), cores)
-                    self.assertEqual(self.left("*.json"), [])
-
-    def test_a_sweep_that_read_the_row_before_its_stamp_hides_no_kill(self):
-        """The sweep holds a row without a stamp while a sample tracks the stamped one."""
-        self.write(self.PARKER, start_time=0)
-        read_json, held, resume = self.helper.read_json, threading.Event(), threading.Event()
-
-        def pause_after_read(path):
-            row = read_json(path)
-            if threading.current_thread() is sweeper and path == self.row_of[self.PARKER]:
-                self.assertEqual(row["start_time"], 0)
-                held.set()
-                resume.wait(30)
-            return row
-
-        def finish_sweep():
-            resume.set()
-            sweeper.join(30)
-
-        sweeper = threading.Thread(target=self.sweep, daemon=True)
-        with mock.patch.object(self.helper, "read_json", side_effect=pause_after_read):
-            sweeper.start()
-            self.assertTrue(held.wait(30))
-            self.write(self.PARKER)
-            self.assertEqual(self.sample(self.kill, finish_sweep), 2.0)
-        self.assertEqual((self.left("*.json"), len(self.left())), ([], 1))
+        self.assertEqual(self.left("*.json"), ["61.json"])
 
     def test_a_sweep_never_takes_the_row_of_a_later_parker_with_the_same_pid(self):
-        """The later parker starts after the sweep read the row of the killed one."""
-        read_json, first = self.helper.read_json, self.row_of[self.PARKER]
+        """The later parker starts once the sweep knows that the earlier one is dead."""
+        def replaced(rows):
+            self.park(self.PARKER, start_time=self.START + 1)
+            return False
 
-        def replaced_after_read(path):
-            row = read_json(path)
-            if path == first and self.row_of[self.PARKER] == first:
-                self.park(self.PARKER, start_time=self.START + 1)
-                self.running[self.PARKER] = self.START + 1
-            return row
-
+        self.park(self.PARKER)
         self.kill()
-        with mock.patch.object(self.helper, "read_json", side_effect=replaced_after_read):
+        with mock.patch.object(self.helper, "noteless_parker_may_run", side_effect=replaced):
             self.sweep()
-        self.assertEqual(self.left("*.json"), [self.row_of[self.PARKER].name])
-        self.assertEqual(self.sample(self.end), 0.0)
+        self.assertEqual(self.left("*.json"), ["61.json"])
 
-    def test_every_parker_process_writes_a_row_name_of_its_own(self):
-        """Two parkers with one pid, each run to the end of its window."""
-        names, replace_json = [], self.helper.replace_json
+    def test_a_row_that_cannot_be_removed_stays_for_the_next_pass(self):
+        self.park(self.PARKER)
+        self.park(self.OTHER)
+        self.running.clear()
+        unlink = Path.unlink
 
-        def record(path, value):
-            names[-1].add(path.name)
-            replace_json(path, value)
+        def refuse_one(path, missing_ok=False):
+            if path == self.row(self.PARKER):
+                raise PermissionError(13, "Permission denied")
+            unlink(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", autospec=True, side_effect=refuse_one):
+            self.sweep()
+        self.assertEqual(self.left("*.json"), ["61.json"])
+        self.sweep()
+        self.assertEqual(self.left("*.json"), [])
+
+    def run_parker(self):
+        """`cmd_park` through one held window; what the row directory held at each step."""
+        seen, unlink, write = [], Path.unlink, self.helper.write_parker
+
+        def note_state(step):
+            seen.append((step, len(self.left("*.json")), len(self.left("*.running"))))
+
+        def written(path, state):
+            write(path, state)
+            note_state("write")
+
+        def unlinked(path, missing_ok=False):
+            unlink(path, missing_ok=missing_ok)
+            if path.parent == self.rows and not path.name.startswith("."):
+                note_state("unlink")
 
         args = argparse.Namespace(
             tag="pane", measurement_root=0, measurement_root_token="", runtime_root="",
@@ -948,45 +991,28 @@ class KilledParkTest(unittest.TestCase):
         held = {"state": "held", "records": [
             {"state": "held", "settle_sample_seconds": 0.0, "settle_cpu": 0.5}]}
         off = {"state": "off"}
-        with mock.patch.object(self.helper, "replace_json", side_effect=record), \
-                mock.patch.object(self.helper, "sample_cores", return_value=(0.0, 1.0, 2.0)):
-            for _ in range(2):
-                names.append(set())
-                with mock.patch.object(self.helper, "status_payload",
-                                       side_effect=[held, off, off]):
-                    self.assertEqual(self.helper.cmd_park(args), 0)
-        self.assertEqual([len(each) for each in names], [1, 1])
-        self.assertTrue(names[0].isdisjoint(names[1]))
+        with mock.patch.object(self.helper, "sample_cores", return_value=(0.0, 1.0, 2.0)), \
+                mock.patch.object(self.helper, "status_payload", side_effect=[held, off, off]), \
+                mock.patch.object(self.helper, "write_parker", side_effect=written), \
+                mock.patch.object(Path, "unlink", autospec=True, side_effect=unlinked):
+            self.assertEqual(self.helper.cmd_park(args), 0)
+        return seen
 
-    def test_a_row_that_cannot_be_renamed_stays_for_the_next_pass(self):
-        self.park(self.OTHER)
-        self.running.clear()
-        replace = os.replace
+    def test_the_note_stands_from_before_the_first_row_until_after_the_last(self):
+        """A kill at any step then leaves the note wherever it leaves the row."""
+        self.assertEqual(self.run_parker(), [
+            ("write", 1, 1), ("write", 1, 1), ("write", 1, 1), ("unlink", 0, 1), ("unlink", 0, 0)])
 
-        def refuse_one(source, destination):
-            if Path(source) == self.row_of[self.PARKER]:
+    def test_a_parker_that_cannot_write_its_note_parks_with_its_row_alone(self):
+        replace = self.helper.replace_json
+
+        def refuse_notes(path, value):
+            if path.suffix == ".running":
                 raise OSError(28, "No space left on device")
-            replace(source, destination)
+            replace(path, value)
 
-        with mock.patch.object(self.helper.os, "replace", side_effect=refuse_one):
-            self.sweep()
-        self.assertEqual(self.left("*.json"), [self.row_of[self.PARKER].name])
-        self.sweep()
-        self.assertEqual((self.left("*.json"), len(self.left())), ([], 2))
-
-    def test_a_rename_between_the_two_looks_hides_neither(self):
-        parks = {}
-        self.helper.excluded_roots(self.path, self.meta, 1, 0, parks)
-        self.kill()
-        absent = self.helper.absent
-
-        def swept_after(path):
-            answer = absent(path)
-            self.sweep()
-            return answer
-
-        with mock.patch.object(self.helper, "absent", side_effect=swept_after):
-            self.assertTrue(self.helper.maybe_killed(parks[self.CALL_ROOT]))
+        with mock.patch.object(self.helper, "replace_json", side_effect=refuse_notes):
+            self.assertEqual({step[1:] for step in self.run_parker()}, {(1, 0), (0, 0)})
 
 
 class LauncherPinTest(unittest.TestCase):

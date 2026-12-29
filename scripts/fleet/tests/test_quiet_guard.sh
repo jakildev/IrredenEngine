@@ -334,8 +334,7 @@ leased_unflagged() {
         [[ -n "$row" ]] && break
         sleep 0.02
     done
-    row=$(basename "${row:-0-.json}")
-    echo "$acquire ${row%%-*}"
+    echo "$acquire $(basename "${row:-0.json}" .json)"
 }
 # wait_gone <pid> — polls up to 5 s for <pid> to exit; 0 when it did.
 wait_gone() {

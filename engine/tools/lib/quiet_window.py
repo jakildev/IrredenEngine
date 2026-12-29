@@ -46,8 +46,8 @@ LAST_LEASE = ROOT / "last-lease.json"
 STOPS = ROOT / "stops"
 RUNTIME_FILE = "runtime.json"
 RUNTIME_HELD_FILE = "runtime-held.json"
-# Not `.json`: no scan for parker rows may read a killed park's mark as one.
-MARK_SUFFIX = ".killed"
+# Not `.json`: no scan for parker rows may read a parker's note as one.
+NOTE_SUFFIX = ".running"
 # The report line of a runtime that died while a window had it stopped.
 RUNTIME_GONE = "runtime-gone"
 # A held runtime is stopped with a signal no process can ignore; native Windows
@@ -83,7 +83,7 @@ def now() -> float:
     return float(os.environ.get("IR_QUIET_NOW", time.time()))
 
 
-def replace_retrying_sharing_violation(source: str | Path, destination: Path) -> None:
+def replace_retrying_sharing_violation(source: str, destination: Path) -> None:
     """os.replace that outlasts a concurrent reader of the destination.
 
     Windows refuses the replace with ERROR_ACCESS_DENIED while any process
@@ -630,21 +630,6 @@ def tree_snapshot(
     return values, parents
 
 
-def killed_mark(row: Path) -> Path:
-    """What `drop_rows` renames the row of a killed parker to.
-
-    `own_row` gives every parker a name of its own, so the mark is that
-    parker's alone, whatever its row said when it was read.
-    """
-    return row.with_suffix(MARK_SUFFIX)
-
-
-def maybe_killed(row: Path) -> bool:
-    """Whether the ended park of `row` may have been killed: one that ended by itself has no row."""
-    # The row first: a rename between two looks in the other order hides both.
-    return not (absent(row) and absent(killed_mark(row)))
-
-
 def settled_snapshot(
     holder: int,
     excluded: set[int],
@@ -691,14 +676,14 @@ def ended_park_cpu(
     """The part of a sample's CPU that parks which ended inside it handed to their ancestors.
 
     An excluded park enters the sum when it is reaped, with all it ever used. A
-    park that ended by itself removed its row first. One that was killed left
-    the row, or the mark another process made of it, and was orphaned with its
-    launcher: nothing of it reached the tree, so taking it off would hide real
-    work. The credit is capped by what its nearest surviving ancestor gained.
+    park that ended by itself removed its file in `parks` first (`end_evidence`).
+    One that was killed left it, and was orphaned with its launcher: nothing of
+    it reached the tree, so taking it off would hide real work. The credit is
+    capped by what its nearest surviving ancestor gained.
     """
     credit: dict[int, float] = {}
     for root, used in seen.items():
-        if root in after_parents or maybe_killed(parks[root]):
+        if root in after_parents or not absent(parks[root]):
             continue
         heir = before_parents.get(root, 0)
         while heir and heir not in after:
@@ -760,7 +745,7 @@ def sample_cores(
 ) -> tuple[float, float, float]:
     """Cores the holder's tree used over `duration`, and when the sample began and ended.
 
-    `parks` maps the root pid of each excluded park to its row. A root that is
+    `parks` maps the root pid of each excluded park to its `end_evidence`. A root that is
     gone by the end of the sample is removed from it. `trail` receives what the
     tree used since the previous sample that was given it.
     """
@@ -945,14 +930,31 @@ def parker_dir(path: Path, meta: dict) -> Path:
     return path / "parkers" / str(meta.get("id", ""))
 
 
-def own_row(rows: Path) -> Path:
-    """A new row path for this parker, which no later process with its pid can share."""
-    return rows / f"{os.getpid()}-{uuid.uuid4().hex}.json"
+def write_note(rows: Path, launcher_token: str) -> Path | None:
+    """A new file that says this parker has not ended; None where it cannot be written.
+
+    Only the parker's own end and its launcher remove it, so whoever sweeps the
+    row of a killed parker, a helper from another checkout too, leaves the note.
+    Its name is this parker's alone: a later one with the same pid has another.
+    """
+    note = rows / f"{os.getpid()}-{uuid.uuid4().hex}{NOTE_SUFFIX}"
+    try:
+        replace_json(note, {"launcher_token": launcher_token})
+    except OSError:
+        return None
+    return note
 
 
-def live_rows(path: Path, meta: dict, *, admission: bool = False) -> dict[Path, dict]:
-    """The rows whose parker still runs, by their file."""
-    rows = {}
+def end_evidence(rows: Path, row: dict) -> Path:
+    """The file that is gone once the parker of `row` ended by itself, and left if it was killed.
+
+    A parker without a note (an older checkout's) has only its row to tell by.
+    """
+    return rows / str(row.get("note") or f"{int(row['pid'])}.json")
+
+
+def live_parkers(path: Path, meta: dict, *, admission: bool = False) -> list[dict]:
+    rows = []
     directory = parker_dir(path, meta)
     entries = admission_entries(directory) if admission else directory.glob("*.json")
     for entry in entries:
@@ -960,12 +962,8 @@ def live_rows(path: Path, meta: dict, *, admission: bool = False) -> dict[Path, 
             continue
         row = admission_row(entry, "pid") if admission else read_json(entry)
         if row and parker_alive(row, source=entry if admission else None):
-            rows[entry] = row
+            rows.append(row)
     return rows
-
-
-def live_parkers(path: Path, meta: dict, *, admission: bool = False) -> list[dict]:
-    return list(live_rows(path, meta, admission=admission).values())
 
 
 def settle_quiet(record: dict) -> float:
@@ -1725,10 +1723,10 @@ def excluded_roots(
     roots = {own_pid}
     if measurement_root > 0:
         roots.add(measurement_root)
-    for entry, row in live_rows(path, meta, admission=strict).items():
+    for row in live_parkers(path, meta, admission=strict):
         pid = int(row["pid"])
         if pid != own_pid:
-            parks[int(row.get("call_root", 0)) or pid] = entry
+            parks[int(row.get("call_root", 0)) or pid] = end_evidence(parker_dir(path, meta), row)
         root = int(row.get("measurement_root", 0))
         if root > 0:
             roots.add(root)
@@ -1962,16 +1960,29 @@ def windows_held(records: list[dict]) -> set[str]:
     return {str(row.get("path")) for row in records if row.get("phase") == "held"}
 
 
-def drop_rows(path: Path, meta: dict, launcher_token: str = "") -> None:
-    """Remove the launcher's own rows, and turn each whose writer is known gone into a mark.
+def noteless_parker_may_run(rows: Path) -> bool:
+    """Whether a parker without a note may still run: one of an older checkout, or one unread."""
+    for entry in rows.glob("*.json"):
+        row = read_json(entry)
+        try:
+            if row is None or ("note" not in row and parker_alive(row, source=entry)):
+                return True
+        except UNREAD_ERRORS:
+            return True
+    return False
 
-    A mark tells every parker's sample that the writer was killed, and lasts as
-    long as the lease. A row whose writer cannot be read, or that cannot be
-    renamed, stays for a later pass. The launcher ended its own parker and
-    collected it, so that parker's CPU did reach the tree: it gets no mark, and
-    loses one that another process made.
+
+def drop_rows(path: Path, meta: dict, launcher_token: str = "") -> None:
+    """Remove the lease's rows whose writer is known gone, and the launcher's own.
+
+    The note of a killed parker stays as long as the lease, and tells every
+    sample that it was killed. A parker of an older checkout tells that by the
+    row instead: a dead row stays while such a parker may run, and for good
+    where it has no note. The launcher ended its own parker and collected it, so
+    that parker's CPU did reach the tree, and its note goes as well.
     """
     rows = parker_dir(path, meta)
+    dead = {}
     for entry in rows.glob("*.json"):
         row = read_json(entry)
         if row is None:
@@ -1980,14 +1991,20 @@ def drop_rows(path: Path, meta: dict, launcher_token: str = "") -> None:
             entry.unlink(missing_ok=True)
             continue
         with contextlib.suppress(*UNREAD_ERRORS):
-            if not parker_alive(row, source=entry):
-                replace_retrying_sharing_violation(entry, killed_mark(entry))
-    if not launcher_token:
-        return
-    # After the rows, so that one renamed during that pass is found here.
-    for mark in rows.glob(f"*{MARK_SUFFIX}"):
-        if (read_json(mark) or {}).get("launcher_token") == launcher_token:
-            mark.unlink(missing_ok=True)
+            if "note" in row and not parker_alive(row, source=entry):
+                dead[entry] = row
+    # Asked after the deaths are known: a parker that tracked one of the dead
+    # wrote its own row while that one lived, so this look finds it.
+    if dead and not noteless_parker_may_run(rows):
+        for entry, row in dead.items():
+            # A later parker with the same pid writes its row to the same file.
+            if read_json(entry) == row:
+                with contextlib.suppress(OSError):
+                    entry.unlink(missing_ok=True)
+    if launcher_token:
+        for note in rows.glob(f"*{NOTE_SUFFIX}"):
+            if (read_json(note) or {}).get("launcher_token") == launcher_token:
+                note.unlink(missing_ok=True)
 
 
 def cmd_park(args: argparse.Namespace) -> int:
@@ -2056,7 +2073,8 @@ def cmd_park(args: argparse.Namespace) -> int:
         rows = bind_parker(path, meta)
     if rows is None:
         return 0
-    parker_path = own_row(rows)
+    parker_path = rows / f"{os.getpid()}.json"
+    note = None
     parks: dict[int, Path] = {}
     trail = Trail()
     failed = 0
@@ -2064,6 +2082,9 @@ def cmd_park(args: argparse.Namespace) -> int:
     windows: set[str] = set()
     excluded: set[int] = set()
     try:
+        note = write_note(rows, args.launcher_token)
+        if note:
+            state["note"] = note.name
         write_parker(parker_path, state)
         while True:
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
@@ -2219,10 +2240,13 @@ def cmd_park(args: argparse.Namespace) -> int:
             parker_path.unlink()
         except FileNotFoundError:
             pass
+        if note:
+            with contextlib.suppress(OSError):
+                note.unlink()
 
 
 def cmd_park_drop(args: argparse.Namespace) -> int:
-    """Remove the rows a killed parker could not: its launcher's, and any whose writer is gone.
+    """Remove what a killed parker could not: its launcher's row and note, and other dead rows.
 
     The launcher token matches a parker that is still dying, which the liveness
     sweep would keep. An empty token matches nothing, since every parker outside a

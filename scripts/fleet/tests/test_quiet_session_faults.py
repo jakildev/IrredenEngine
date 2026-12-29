@@ -290,7 +290,8 @@ class SessionFaults(QuietFaults):
                 "recycled": lambda: self.stamps.update({900: 2})}
         for name, end in ends.items():
             with self.subTest(name):
-                self.q.atomic_json(row, dict(pid=900, start_time=1, state="parked"))
+                self.q.atomic_json(row, dict(
+                    pid=900, start_time=1, state="parked", note="900-a.running"))
                 self.dead, self.states, self.stamps = set(), {}, {}
                 self.unreadable = (0, 0.0)
                 end()
