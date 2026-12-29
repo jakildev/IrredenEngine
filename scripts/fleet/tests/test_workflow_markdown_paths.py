@@ -48,10 +48,7 @@ READ_MARKDOWN = {
         # The catalog tests resolve this fixture through its manifest.
         "test/catalog/fixtures/root/docs/design/x.md",
     },
-    PERF: {
-        # test_stage_capture.py parses the documented example command.
-        "scripts/perf/README.md",
-    },
+    PERF: set(),
 }
 
 
@@ -98,6 +95,7 @@ ROWS = [
     (["engine/render/new.cpp", claude_md("engine/render")], {ENGINE, PERF}),
     ([claude_md("engine/render"), "engine/render/new.cpp"], {ENGINE, PERF}),
     (["creations/demos/new/main.cpp", claude_md("creations/demos")], {ENGINE}),
+    (["scripts/perf/README.md"], set()),
     (["scripts/perf/new.py", "scripts/perf/new.md"], {PERF}),
     *(([path], {EDITOR, ENGINE}) for path in EDITOR_CODE),
     *(([path], {EDITOR, ENGINE, PERF}) for path in EDITOR_ONLY_HEADERS),

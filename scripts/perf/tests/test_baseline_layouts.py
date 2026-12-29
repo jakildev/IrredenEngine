@@ -1179,13 +1179,13 @@ def arm_af_workflow_wiring(tmp: Path) -> None:
     workflow = (_REPO_ROOT / ".github" / "workflows" / "perf-gate.yml").read_text()
     checkout_at = workflow.index("      - name: Checkout")
     reset_at = workflow.index("      - name: Clear an inherited perf:improved label (PR)")
-    controls_at = workflow.index("      - name: Gate controls")
+    install_at = workflow.index("      - name: Install system dependencies")
     gate_at = workflow.index("      - name: Compare head against baseline (PR)")
     sync_at = workflow.index("      - name: Sync perf:improved to this head's verdict (PR)")
     fail_at = workflow.index("      - name: Fail check on regression (PR)")
     reset = workflow_step("Clear an inherited perf:improved label (PR)")
     sync = workflow_step("Sync perf:improved to this head's verdict (PR)")
-    check("AF", checkout_at < reset_at < controls_at and gate_at < sync_at < fail_at,
+    check("AF", checkout_at < reset_at < install_at and gate_at < sync_at < fail_at,
           "reset is immediately cheap and sync precedes the regression failure")
     check("AF", "if: github.event_name == 'pull_request'" in reset
           and "continue-on-error: true" in reset and "LABEL_PHASE: reset" in reset,
