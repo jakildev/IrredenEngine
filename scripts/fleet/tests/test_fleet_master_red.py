@@ -32,12 +32,21 @@ master_red = importlib.util.module_from_spec(_spec)
 _loader.exec_module(master_red)
 master_ci = master_red.master_ci
 master_reading = master_red.master_reading
+from test_fleet_github import make_gh  # noqa: E402
 
 SUITES = ("test_registry.py", "test_paths.sh")
 INCIDENT = 900
 NOW = 1_800_000_000
 FLEET_APP = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
              "performed_via_github_app": {"owner": {"login": "jakildev"}}}
+
+
+# A `gh` that reports the identity and tokens of its own process.
+IDENTITY_BODY = r'''
+import os
+print(os.environ.get("FLEET_GH_IDENTITY", "-"),
+      *("set" if os.environ.get(k) else "-" for k in ("GH_TOKEN", "GITHUB_TOKEN")))
+'''
 
 
 def _done(value):
@@ -1176,6 +1185,25 @@ class Revert(ReplayCase):
                          self.git("rev-parse", self.sha[6257] + "^{tree}"))
         self.github.writes.clear()
         self.refused("already open")
+
+    def test_the_revert_opens_as_the_user_and_the_rest_as_the_daemon(self):
+        launch, hub, seen = master_ci.fleet_github.run, self.github, {}
+        gh_dir = Path(make_gh(self.root / "identity", IDENTITY_BODY)).parent
+
+        def through_a_child(args, **kwargs):
+            child = launch(args, env=kwargs.get("env"), capture_output=True, text=True, timeout=60)
+            seen.setdefault(tuple(args[:2]), set()).add(child.stdout.strip())
+            return hub(args, **kwargs)
+
+        daemon = {"PATH": f"{gh_dir}{os.pathsep}{os.environ['PATH']}", "FLEET_GH_IDENTITY": "app",
+                  "GH_TOKEN": "ghs_SYNTHETIC", "GITHUB_TOKEN": "ghs_SYNTHETIC"}
+        with patch.dict(os.environ, daemon), patch.object(self, "github", through_a_child):
+            for name in master_ci.fleet_github.ACCOUNTING_ENV:
+                os.environ.pop(name, None)
+            self.tick()
+        self.assertEqual(hub.writes, ["create"])
+        self.assertEqual(seen.pop(("pr", "create")), {"user - -"})
+        self.assertEqual(set().union(*seen.values()), {"app set set"})
 
     def test_other_host_named_our_merge(self):
         self.github.comments.clear()

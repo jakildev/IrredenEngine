@@ -248,10 +248,10 @@ def alerted_issues(alerts_dir: Path) -> set[int] | None:
     return issues
 
 
-def _run(args: list[str]) -> subprocess.CompletedProcess:
+def _run(args: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
     try:
         result = fleet_github.run(
-            args, capture_output=True, text=True, timeout=GH_TIMEOUT
+            args, env=env, capture_output=True, text=True, timeout=GH_TIMEOUT
         )
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise MasterCiError(f"gh {' '.join(args[:2])}: {type(exc).__name__}: {exc}") from exc
@@ -488,7 +488,8 @@ def _public_text(body: str, git_root: Path) -> None:
         raise MasterCiError(f"public-text gate rejected tracker text: {detail}")
 
 
-def _send_body(args: list[str], body: str, git_root: Path) -> subprocess.CompletedProcess:
+def _send_body(args: list[str], body: str, git_root: Path,
+               env: dict | None = None) -> subprocess.CompletedProcess:
     _public_text(body, git_root)
     path = None
     try:
@@ -497,7 +498,7 @@ def _send_body(args: list[str], body: str, git_root: Path) -> subprocess.Complet
         ) as handle:
             handle.write(body)
             path = handle.name
-        return _run([*args, "--body-file", path])
+        return _run([*args, "--body-file", path], env)
     finally:
         if path:
             try:

@@ -372,10 +372,11 @@ def comment_args(kind, *args):
 
 
 def run(args, override_var=None, env=None, *, once=False, before_launch=None, **kwargs):
-    """`subprocess.run` of `gh <args>` through the resolver. `before_launch()`
-    is called with the command resolved and counted, so nothing but the launch
-    follows it; what it raises keeps the command from starting. A comment may
-    take several launches and accepts none."""
+    """`subprocess.run` of `gh <args>` through the resolver. `env`, when given,
+    is the child's whole environment. `before_launch()` is called with the
+    command resolved and counted, so nothing but the launch follows it; what it
+    raises keeps the command from starting. A comment may take several launches
+    and accepts none."""
     if args[:2] in (["issue", "comment"], ["pr", "comment"]):
         if before_launch is not None:
             raise ValueError("before_launch: a comment is not one launch")
@@ -383,7 +384,7 @@ def run(args, override_var=None, env=None, *, once=False, before_launch=None, **
     command = argv(args, override_var, env, stdin=kwargs.get("input"))
     if before_launch is not None:
         before_launch()
-    return subprocess.run(command, **kwargs)
+    return subprocess.run(command, env=env, **kwargs)
 
 
 def load_pages(text):

@@ -32,6 +32,7 @@ import fleet_master_ci as master_ci  # noqa: E402
 import fleet_master_reading as master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 import fleet_trial_merge  # noqa: E402
+from fleet_github_identity import user_environment  # noqa: E402
 from fleet_merge_class import SUITE_WORKFLOW  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
@@ -534,8 +535,10 @@ def try_revert(paths, number, culprit, suites, post, scratch):
     # still leave the eventual merge or closure discoverable.
     master_reading._write_atomic(paths.pending / f"{number}-{pr}-{head}.json", {
         "branch": branch, "incident": number, "pr": pr, "readings": readings})
+    # The merge lane takes a lane account's pull request, never the daemon App's.
     master_ci._send_body(["pr", "create", "--repo", REPO, "--base", "master",
-                          "--head", branch, "--title", title], body, root)
+                          "--head", branch, "--title", title], body, root,
+                         env=user_environment())
     return None
 
 
