@@ -82,7 +82,8 @@
 # A suite slot wait expires with status 75 before any suite runs.
 # Exit status:
 #   0  every selected suite passed or was skipped (or --list / --help)
-#   1  at least one suite failed, timed out, or none matched --only
+#   1  at least one suite failed, timed out or could not be shown to have left
+#      no process running, or none matched --only
 #   2  usage error
 #   129, 130, 143  stopped by HUP, INT or TERM, its running suites included
 #
@@ -295,10 +296,12 @@ fi
 # leader is also an anchor that such a process cannot leave: see find_anchor.
 # Where a host has no anchor (native Windows, or a macOS sandbox that allows no
 # second one inside it), such a process is owned only if an earlier reading of
-# the table saw it below the suite.
+# the table saw it below the suite. The run says so before its first suite.
 #
 # A leader ends what its suite left running, in whatever group, before it ends
-# itself: once it is gone, nothing ties those processes to this run.
+# itself: once it is gone, nothing ties those processes to this run. A suite
+# whose leader could not show that nothing was left has failed, whatever its own
+# exit status.
 
 # Reads the process table once and writes one row per process the caller owns
 # to file $2: pid, tab, pid/start time, tab, the line shown to a reader. $1 is
@@ -319,17 +322,24 @@ owned_processes() (
     (
         # MSYS ps has no -o. Its `-e` rows lead with the pid, the parent pid and
         # the group, after a state letter on some, and give no elapsed time.
+        # A macOS sandbox can refuse ps, which is set-uid, and still let a
+        # process read the table itself.
         if LC_ALL=C ps -axww -o pid=,ppid=,pgid=,stat=,etime=,lstart=,command= > "$2.table"; then
             form=posix
         elif LC_ALL=C ps -e > "$2.table"; then
             form=msys
+        elif LC_ALL=C python3 -B "$ANCHOR_TOOL" table > "$2.table"; then
+            form=posix
         else
             echo unread > "$2.done"
             exit
         fi
         : > "$2.marked"
-        [[ "$anchor" != mark ]] || awk '{ print $1 }' "$2.table" \
-            | python3 -B "$ANCHOR_TOOL" marked "$3" > "$2.marked"
+        if [[ "$anchor" == mark ]] && ! awk '{ print $1 }' "$2.table" \
+            | python3 -B "$ANCHOR_TOOL" marked "$3" > "$2.marked"; then
+            echo unread > "$2.done"
+            exit
+        fi
         touch "$2"
         LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" '
             BEGIN { split(held_pids, list); for (i in list) held[list[i]] = 1 }
@@ -374,9 +384,10 @@ owned_processes() (
                 root = (scope == "parent") ? parent[caller] : caller
                 if (root == "" || root + 0 <= 1) exit 1
                 leave_out(scope == "parent" ? caller : reader)
-                # The runner itself heads a group only when it was started that
-                # way, and the group then holds processes it did not start.
-                if (root != runner) heads[root] = 1
+                # A leader heads a group of its own. The runner does only when it
+                # was started that way, and the group then holds processes it
+                # did not start.
+                if (scope == "parent") heads[root] = 1
                 do {
                     grew = 0
                     for (i = 1; i <= count; i++) {
@@ -408,7 +419,7 @@ owned_processes() (
 
 # Ends the processes in rows file $2, which owned_processes has just read for
 # scope $1 and mark $3: TERM, then KILL for what still runs after $4 seconds.
-# Fails when a process is left, or when the table can no longer be read.
+# Returns 1 when a process is left, and 2 when the table can no longer be read.
 end_owned() {
     local signal=TERM deadline=$((SECONDS + $4)) kills=0 empty=0
     while :; do
@@ -429,7 +440,7 @@ end_owned() {
         fi
         sleep 0.1
         [[ $SECONDS -lt $deadline ]] || signal=KILL
-        owned_processes "$1" "$2" "$3" || return 1
+        owned_processes "$1" "$2" "$3" || return 2
     done
 }
 
@@ -460,7 +471,10 @@ watch_deadline() {
     : > "$2/timed-out"
     if owned_processes parent "$2/rows" "$mark.${2##*/}"; then
         cut -f3 "$2/rows" > "$2/tree"
-        ! end_owned parent "$2/rows" "$mark.${2##*/}" 5 || return 0
+        if end_owned parent "$2/rows" "$mark.${2##*/}" 5; then
+            : > "$2/drained"
+            return 0
+        fi
     fi
     signal_group TERM
     while [[ ! -e "$2/status" && $tries -lt 50 ]]; do
@@ -481,11 +495,22 @@ await_stop() {
     done
 }
 
-# Ends what the suite in directory $1 left running. The caller is its leader.
+# Ends what the suite in directory $1 left running, and creates $1/drained once
+# the process table has shown that nothing is left. The caller is its leader.
 drain_suite() {
+    local tries rc
     # The watcher's sleep is still in the group, and would fill the first reading.
     signal_group TERM
-    ( owned_processes parent "$1/rows" "$mark.${1##*/}" && end_owned parent "$1/rows" "$mark.${1##*/}" 2 )
+    # On a loaded host a reading can take longer than it is given.
+    for tries in 1 2 3; do
+        (
+            owned_processes parent "$1/rows" "$mark.${1##*/}" || exit 2
+            end_owned parent "$1/rows" "$mark.${1##*/}" 2
+        )
+        rc=$?
+        [[ "$rc" -ne 0 ]] || : > "$1/drained"
+        [[ "$rc" -eq 2 ]] || return
+    done
 }
 
 # The leader's body: runs the command after $2 with a deadline of $1 seconds (0
@@ -585,6 +610,18 @@ deadline_tree() {
     fi
     echo "running at the deadline (pid, parent pid, elapsed, command):"
     awk -v most="$TREE_ROWS" 'NR <= most; END { if (NR > most) printf "... %d more\n", NR - most }' "$1/tree"
+}
+
+# What the result block of a suite without a `drained` file ends with. $1 = the
+# suite's directory.
+undrained_note() {
+    echo "cleanup incomplete: processes this suite started may still run"
+    if [[ -s "$1/rows" ]]; then
+        echo "last seen (pid, parent pid, elapsed, command):"
+        cut -f3 "$1/rows" | head -n "$TREE_ROWS"
+    else
+        echo "the process table could not be read"
+    fi
 }
 
 # Sends signal $1 to the calling shell's running children, each with its group
@@ -694,6 +731,7 @@ mkfifo "$work/hold" 2>/dev/null
 ANCHOR_TOOL="$TESTS_DIR/suite_anchor.py"
 mark="fleet-run-all.${work##*/}"
 find_anchor
+[[ "$anchor" != none ]] || echo "$PROG: no process anchor on this host: a process that leaves its suite's group and loses its parent can outlive the suite"
 # A leader is a new shell, so it is handed the functions and values it uses.
 leader_script="set -uo pipefail
 $(declare -p work anchor ANCHOR_TOOL mark)
@@ -766,7 +804,7 @@ failure_identity() {  # $1 = exit status, $2 = suite output
 # result block. Sets suite_result to pass, skip, fail or mutated, and suite_id
 # to a failure's identity.
 run_suite() {
-    local name f out rc wall="" started=$SECONDS undeclared="" reads_rc=0 profile_dir
+    local name f out rc owned drained=1 wall="" started=$SECONDS undeclared="" reads_rc=0 profile_dir
     local -a interp suite_env
     name=$(basename "${suites[$1]}")
     f="$2/$name"
@@ -782,10 +820,15 @@ run_suite() {
     # its source.
     [[ "$check_reads" -eq 0 ]] || suite_env+=(PYTHONDONTWRITEBYTECODE=1)
 
-    run_owned "$work/owned/$name" "${suite_env[@]}" "${interp[@]}" "$f"
+    owned="$work/owned/$name"
+    run_owned "$owned" "${suite_env[@]}" "${interp[@]}" "$f"
     rc=$?
-    out=$(cat "$work/owned/$name/output" 2>/dev/null)
-    [[ ! -e "$work/owned/$name/timed-out" ]] || out="$(deadline_tree "$work/owned/$name")"$'\n'"$out"
+    out=$(cat "$owned/output" 2>/dev/null)
+    [[ ! -e "$owned/timed-out" ]] || out="$(deadline_tree "$owned")"$'\n'"$out"
+    if [[ ! -e "$owned/drained" ]]; then
+        drained=0
+        out="$out"$'\n'"$(undrained_note "$owned")"
+    fi
     [[ "$show_wall" -eq 0 ]] || wall=" (wall $((SECONDS - started))s)"
     # A clone's path differs by worker and by run; reported as the checkout's
     # own, a failure reads the same wherever its suite ran.
@@ -823,6 +866,11 @@ run_suite() {
         else
             printf 'FAIL  %s (exit %s)%s\n' "$name" "$rc" "$wall"
         fi
+        printf '%s\n' "$out" | sed 's/^/      | /'
+    elif [[ "$drained" -eq 0 ]]; then
+        suite_result=fail
+        suite_id="?"
+        printf 'FAIL  %s (cleanup incomplete)%s\n' "$name" "$wall"
         printf '%s\n' "$out" | sed 's/^/      | /'
     elif [[ "$reads_rc" -eq "$UNDECLARED_STATUS" ]]; then
         suite_result=fail

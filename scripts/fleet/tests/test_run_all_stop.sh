@@ -11,6 +11,8 @@ source "$SCRIPT_DIR/lib_preflight.sh"
 source "$SCRIPT_DIR/lib_run_all.sh"
 # shellcheck source=scripts/fleet/tests/lib_run_all_processes.sh
 source "$SCRIPT_DIR/lib_run_all_processes.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_leftovers.sh
+source "$SCRIPT_DIR/lib_run_all_leftovers.sh"
 
 # Starts sandbox $1's runner the way arm $2 names, sends it TERM once the
 # fixture is up, and sets rc to its exit status. The output is in
@@ -53,14 +55,12 @@ done
 
 echo "T36b: with no process table a stop ends the suite's group, and says what it could not check"
 d=$(new_repo_sandbox t36b)
-mkdir "$TMPROOT/t36b-bin"
-printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/t36b-bin/ps"
-chmod +x "$TMPROOT/t36b-bin/ps"
+no_table=$(no_table_bin no-table)
 printf '#!/usr/bin/env bash\nsleep 60 &\necho "child $!" >> "$TREE_DIR/pids"\n: > "$TREE_DIR/ready"\nwait\n' > "$d/test_group.sh"
 commit_sandbox "$d"
 for arm in timed jobs; do
     tree_env "$d" "no-table-$arm"
-    PATH="$TMPROOT/t36b-bin:$PATH" stop_run_of "$d" "$arm"
+    PATH="$no_table:$PATH" stop_run_of "$d" "$arm"
     assert_eq "$rc" "143" "T36b $arm: the exit status is the signal's"
     assert_contains "$(cat "$TREE_DIR/runner.out")" "$NO_TABLE" "T36b $arm: the runner says so"
     assert_eq "$(grep -c '^child [0-9]' "$TREE_DIR/pids")" "1" "T36b $arm: control: the child was started"
@@ -118,7 +118,7 @@ for arm in timed untimed jobs no-table; do
     set +m
     stale="$stranger child"
     if [[ "$arm" == no-table ]]; then
-        TREE_OWN_GROUP="" PATH="$TMPROOT/t36b-bin:$PATH" stop_run_of "$tree_repo" jobs
+        TREE_OWN_GROUP="" PATH="$no_table:$PATH" stop_run_of "$tree_repo" jobs
     else
         stop_run_of "$tree_repo" "$arm"
     fi
@@ -194,7 +194,7 @@ for arm in table no-table waiting; do
     tree_env "$d" "slots-$arm"
     slots=2 path="$PATH"
     case "$arm" in
-        no-table) path="$TMPROOT/t36b-bin:$PATH" ;;
+        no-table) path="$no_table:$PATH" ;;
         waiting) slots=1 ;;
     esac
     (
@@ -216,22 +216,7 @@ done
 
 echo "T42: a suite that has passed leaves nothing for the next one, or for a stop, to find"
 d=$(new_repo_sandbox t42)
-# A job with a group of its own, and where this host has an anchor a process
-# that also lost its parent.
-cat > "$d/test_a.sh" <<'EOF'
-#!/usr/bin/env bash
-set -m
-sleep 60 &
-echo "job $!" >> "$TREE_DIR/pids"
-[[ -z "$DETACH" ]] || python3 - "$TREE_DIR/pids" <<'PY'
-import subprocess, sys
-child = subprocess.Popen(["sleep", "60"], start_new_session=True, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-open(sys.argv[1], "a").write(f"detached {child.pid}\n")
-PY
-disown -a
-exit 0
-EOF
+write_leftover_suite "$d/test_a.sh" 0
 cat > "$d/test_b.sh" <<'EOF'
 #!/usr/bin/env bash
 while read -r role pid; do
@@ -244,12 +229,7 @@ printf 'test_a.sh goes first\ntest_b.sh looks for what it left\n' > "$d/serial_s
 mkdir "$d/fixture"
 cp "$tree_repo/fixture/tree-late" "$d/fixture/"
 commit_sandbox "$d"
-DETACH="" leftovers=1
-# With no process table the job in a group of its own cannot be found.
-[[ -n "${TREE_OWN_GROUP:-}" ]] || leftovers=0
-if [[ "$leftovers" -eq 1 ]] && anchors_work; then DETACH=1 leftovers=2; fi
-export DETACH
-if [[ "$leftovers" -eq 0 ]]; then
+if [[ -z "${TREE_OWN_GROUP:-}" ]]; then
     echo "T42: not run: this host shows no process table"
 else
     for arm in timed untimed jobs; do

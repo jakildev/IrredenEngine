@@ -11,6 +11,8 @@ source "$SCRIPT_DIR/lib_preflight.sh"
 source "$SCRIPT_DIR/lib_run_all.sh"
 # shellcheck source=scripts/fleet/tests/lib_run_all_processes.sh
 source "$SCRIPT_DIR/lib_run_all_processes.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_leftovers.sh
+source "$SCRIPT_DIR/lib_run_all_leftovers.sh"
 
 # Prints the row of process role $1 in the timed-out suite's result block $2.
 tree_row() { grep -nE "^ *$(tree_pid "$1") " <<<"$2" | head -n 1; }
@@ -50,6 +52,7 @@ for arm in serial jobs; do
             "T35 $arm: the result block says that no tree could be read"
     fi
     [[ -e "$TREE_DIR/termed" ]] && ok "T35 $arm: the child was asked to end" || bad "T35 $arm: the child was asked to end"
+    [[ -z "${TREE_OWN_GROUP:-}" ]] || assert_absent "$block" "cleanup incomplete" "T35 $arm: nothing was left"
     assert_absent "$block" "tree-late" "T35 $arm: the tree was read before the first signal"
     assert_contains "${block#*tree-child}" "tree suite output" "T35 $arm: the suite's own output follows"
     assert_eq "$(tree_survivors)" "" "T35 $arm: nothing the suite started survives"
@@ -66,13 +69,11 @@ assert_eq "$(tree_survivors)" "" "T35a nothing the suite started survives"
 
 echo "T35b: with no process table a hung suite is still ended and reported"
 d=$(new_sandbox t35b)
-mkdir "$TMPROOT/t35b-bin"
-printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/t35b-bin/ps"
-chmod +x "$TMPROOT/t35b-bin/ps"
 printf '#!/usr/bin/env bash\nsleep 60 &\necho $! > "%s/child.pid"\nwait\n' "$d" > "$d/test_hang.sh"
-out=$(PATH="$TMPROOT/t35b-bin:$PATH" bash "$d/run_all.sh" --timeout 1 2>&1); rc=$?
+out=$(PATH="$(no_table_bin no-table):$PATH" bash "$d/run_all.sh" --timeout 1 2>&1); rc=$?
 assert_eq "$rc" "1" "T35b the run fails"
 assert_contains "$out" "      | running at the deadline: the process table could not be read" "T35b the result block says so"
+assert_contains "$out" "      | cleanup incomplete: processes this suite started may still run" "T35b ... and that something may be left"
 child_pid=$(cat "$d/child.pid" 2>/dev/null)
 if [[ -n "$child_pid" ]] && ! kill -0 "$child_pid" 2>/dev/null; then
     ok "T35b the suite's child is gone"

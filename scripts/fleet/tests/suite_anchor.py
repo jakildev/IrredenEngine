@@ -3,6 +3,7 @@
 
     suite_anchor.py lead <program> [argument ...]
     suite_anchor.py marked <name>
+    suite_anchor.py table
 
 `lead` (Linux) replaces itself with <program>, which keeps this pid and is a
 child subreaper: a process below it whose parent has ended becomes its child.
@@ -10,12 +11,17 @@ child subreaper: a process below it whose parent has ended becomes its child.
 `marked` (macOS) reads pids on stdin and prints those that run in a sandbox
 refusing them the mach service <name>. Every process inherits its sandbox for
 life, so a name made up for one suite marks whatever that suite started.
+
+`table` (macOS) prints the running processes as `ps -axww -o
+pid=,ppid=,pgid=,stat=,etime=,lstart=,command=` does, for a sandbox that refuses
+to start ps.
 """
 
 import ctypes
 import os
 import signal
 import sys
+import time
 
 PR_SET_CHILD_SUBREAPER = 36
 SANDBOX_FILTER_GLOBAL_NAME = 2
@@ -53,11 +59,85 @@ def marked(name):
     return 0
 
 
+class ShortInfo(ctypes.Structure):
+    # struct proc_bsdshortinfo, which any process may read of any other.
+    _fields_ = [("pid", ctypes.c_uint32), ("ppid", ctypes.c_uint32), ("pgid", ctypes.c_uint32),
+                ("status", ctypes.c_uint32), ("comm", ctypes.c_char * 16),
+                ("flags_and_ids", ctypes.c_uint32 * 8)]
+
+
+class FullInfo(ctypes.Structure):
+    # struct proc_bsdinfo, which is refused for another user's process.
+    _fields_ = [("head", ctypes.c_char * 120), ("start_tvsec", ctypes.c_uint64),
+                ("start_tvusec", ctypes.c_uint64)]
+
+
+PROC_PIDTBSDINFO = 3
+PROC_PIDT_SHORTBSDINFO = 13
+CTL_KERN, KERN_PROCARGS2 = 1, 49
+ZOMBIE = 5
+
+
+def command_of(libc, pid, buffer):
+    """The arguments of pid on one line, or "" when they cannot be read."""
+    mib = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
+    size = ctypes.c_size_t(len(buffer))
+    if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, ctypes.c_size_t(0)) or size.value < 4:
+        return ""
+    # argc, the program's path, NULs up to a boundary, then the arguments.
+    data = ctypes.string_at(buffer, size.value)
+    arguments = data[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")
+    line = b" ".join(arguments[:int.from_bytes(data[:4], sys.byteorder)]).decode(errors="replace")
+    return "".join(letter if letter.isprintable() else "?" for letter in line)
+
+
+def elapsed(seconds):
+    minutes, seconds = divmod(max(int(seconds), 0), 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    text = f"{minutes:02}:{seconds:02}"
+    if days or hours:
+        text = f"{hours:02}:{text}"
+    return f"{days:02}-{text}" if days else text
+
+
+def table():
+    if sys.platform != "darwin":
+        return 1
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+
+    def info_of(pid, flavor, kind):
+        info = kind()
+        size = ctypes.sizeof(info)
+        read = libc.proc_pidinfo(pid, flavor, ctypes.c_uint64(0), ctypes.byref(info), size)
+        return info if read == size else None
+
+    room = libc.proc_listallpids(None, 0) * 2
+    pids = (ctypes.c_int * max(room, 1))()
+    count = libc.proc_listallpids(pids, ctypes.sizeof(pids))
+    buffer = ctypes.create_string_buffer(1 << 20)
+    now, seen_self = time.time(), False
+    for pid in pids[:max(count, 0)]:
+        info = info_of(pid, PROC_PIDT_SHORTBSDINFO, ShortInfo)
+        if info is None or info.pid != pid:
+            continue
+        seen_self = seen_self or pid == os.getpid()
+        full = info_of(pid, PROC_PIDTBSDINFO, FullInfo)
+        started = full.start_tvsec if full else 0
+        state = "Z" if info.status == ZOMBIE else "S"
+        command = command_of(libc, pid, buffer) or f"({info.comm.decode(errors='replace')})"
+        print(pid, info.ppid, info.pgid, state, elapsed(now - started),
+              time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(started)), command)
+    return 0 if seen_self else 1
+
+
 def main(argv):
     if argv[:1] == ["lead"] and len(argv) > 1:
         return lead(argv[1:])
     if argv[:1] == ["marked"] and len(argv) == 2:
         return marked(argv[1])
+    if argv == ["table"]:
+        return table()
     print(__doc__, file=sys.stderr)
     return 2
 

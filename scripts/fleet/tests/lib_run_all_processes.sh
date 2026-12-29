@@ -98,7 +98,7 @@ write_tree_fixture "$tree_repo"
 commit_sandbox "$tree_repo"
 # A sandbox can refuse the process table; the runner then reports that and ends
 # the suite by process group, so the fixture keeps to one group.
-if { ps -ax -o pid= || ps -e; } >/dev/null 2>&1; then
+if { ps -ax -o pid= || ps -e || python3 -B "$SCRIPT_DIR/suite_anchor.py" table; } >/dev/null 2>&1; then
     export TREE_OWN_GROUP=1
 else
     unset TREE_OWN_GROUP
