@@ -593,6 +593,11 @@ def computed_all_checks(slug, number, head, workflows, owed, superseded_run=None
         always_run = checks_aggregate.owed_always_run_workflows(
             api.get, slug, workflow_runs, always_run
         )
+        if superseded_run:
+            check_runs, workflow_runs = count_run_as_passed(superseded_run, check_runs,
+                                                            workflow_runs)
+        workflow_runs = checks_aggregate.settled_runs(api, slug, head, check_runs, workflow_runs,
+                                                      always_run, statuses, owed)
         # Last, so a push during any read above is seen.
         live = gh_json(["pr", "view", str(number), "--repo", slug, "--json", "headRefOid"],
                        timeout=checks_aggregate.API_TIMEOUT_SECONDS)["headRefOid"]
@@ -606,9 +611,6 @@ def computed_all_checks(slug, number, head, workflows, owed, superseded_run=None
         usable = ("pending", "success") + (("failure",) if superseded_run else ())
         if posted.get("state") not in usable:
             return False, f"status {context} is {str(posted.get('state') or '?').upper()}"
-        if superseded_run:
-            check_runs, workflow_runs = count_run_as_passed(superseded_run, check_runs,
-                                                            workflow_runs)
         state, description = checks_aggregate.verdict(check_runs, workflow_runs, always_run,
                                                       statuses, owed=owed)
         return state == "success", (

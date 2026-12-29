@@ -116,7 +116,16 @@ shorter than GitHub's count, never reads as the lane's.
    workflows has no run on the head, it is owed only if it was already
    always-run on master at the head's earliest `pull_request` run. The lane
    reads that historical master commit and workflow through the API; missing
-   or unreadable history fails closed. A computed `success`
+   or unreadable history fails closed. A cancelled newest run is waited for,
+   because it may be the only run of a later edit, with one exception:
+   `pr-closes-lint.yml`, whose green run can have the lower id of two started
+   by events a second apart (`settled_runs`). The lint reads the title and body
+   live, so a green lint job that started after the cancelled run was created
+   answers for it. That holds only when both runs belong to one pull request,
+   aimed at `master` since the green run was created and changing no file the
+   lint reads through; without that proof the head stays pending. The lane
+   never re-runs a workflow: its App has read access to Actions, and a re-run
+   needs write. A computed `success`
    merges, and the log and `--dry-run` say the verdict was computed, from
    which master commit, and what the stale status said since when. Everything
    else refuses: a computed `failure` or `pending`, with the module's own

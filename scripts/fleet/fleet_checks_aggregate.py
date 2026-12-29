@@ -27,8 +27,13 @@ owes it for (`fleet_owed_workflows`). An owed set that cannot be computed is
 `pending`. A workflow run with no check run of its own (a startup failure, or
 one still queued) is judged by its own status.
 
-`fleet-automerge` applies the same verdict, through `head_runs` and `verdict`,
-to a head whose posted status is still pending.
+One cancelled newest run is not waited for: that of `pr-closes-lint.yml`, when
+`settled_runs` can show that an older green run answered for it. The lint reads
+the pull request's title and body live, so a green lint job that started after
+the event behind the cancelled run read what that event left.
+
+`fleet-automerge` applies the same verdict, through `head_runs`, `settled_runs`
+and `verdict`, to a head whose posted status is still pending.
 
 The status is written only when it differs from the current one, and a run
 that starts from `success` writes `pending` before reading the checks, so a run
@@ -47,6 +52,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 import fleet_github
@@ -65,6 +71,26 @@ OWN_WORKFLOW = f"{WORKFLOW_DIR}/all-checks.yml"
 FAILED = {"failure", "timed_out", "startup_failure", "action_required"}
 GREEN = {"success", "skipped", "neutral"}
 
+LINT_WORKFLOW = f"{WORKFLOW_DIR}/pr-closes-lint.yml"
+LINT_JOB = "closes-lint"
+# What decides that a lint run reads the pull request's title and body live: the
+# workflow, the tool, and every module the tool imports. A lint run executes the
+# pull request's own copy of them.
+LINT_INPUTS = frozenset({LINT_WORKFLOW} | {f"scripts/fleet/{name}" for name in (
+    "fleet-pr-closes-lint",
+    "fleet_branch_match.py",
+    "fleet_codex_usage.py",
+    "fleet_decline.py",
+    "fleet_gh_fallback.py",
+    "fleet_github.py",
+    "fleet_github_identity.py",
+    "fleet_label_guard.py",
+    "fleet_public_text.py",
+    "fleet_runtime.py",
+    "fleet_trust.py",
+)})
+BASE_CHANGES = {"base_ref_changed", "automatic_base_change_succeeded"}
+
 # pull_request filters that keep a workflow off some head pushes. A `types`
 # list is a filter only when it drops one of GitHub's defaults.
 PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
@@ -74,6 +100,7 @@ MAX_PAGES = 10
 DESCRIPTION_LIMIT = 140
 API_TIMEOUT_SECONDS = 60
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
 class ApiError(Exception):
@@ -317,6 +344,110 @@ def verdict(check_runs, workflow_runs, always_run, statuses=None, owed=None):
 
 
 # ----------------------------------------------------------------------
+# A cancelled lint run that an older green run answers for
+# ----------------------------------------------------------------------
+class LintTwin(NamedTuple):
+    green: dict       # the lint run whose job passed
+    cancelled: tuple  # every newer lint run on the head, all cancelled
+
+
+def _time(row, key):
+    """`row[key]`, a UTC timestamp. Its fixed form orders as text."""
+    value = row[key]
+    if not TIME_RE.fullmatch(value):
+        raise ValueError(f"{key} {value!r} is not a UTC timestamp")
+    return value
+
+
+def lint_twin(sha, check_runs, workflow_runs):
+    """The `LintTwin` of a head whose newest lint run was cancelled, or None.
+    The green job must have started after each cancelled run was created. Its
+    finish proves nothing: it may have read the pull request before the edit."""
+    runs = sorted((r for r in workflow_runs if _workflow_path(r) == LINT_WORKFLOW),
+                  key=lambda r: r["id"])
+    if not runs or runs[-1].get("conclusion") != "cancelled":
+        return None
+    check = _newest(check_runs, key=lambda c: c["name"]).get(LINT_JOB) or {}
+    suite = (check.get("check_suite") or {}).get("id")
+    green = next((r for r in runs if suite and r.get("check_suite_id") == suite), None)
+    if green is None:
+        return None
+    cancelled = tuple(r for r in runs if r["id"] > green["id"])
+    readings = [(row.get("status"), row.get("conclusion")) for row in (check, green)]
+    if (readings != [("completed", "success")] * 2
+            or any((r.get("status"), r.get("conclusion")) != ("completed", "cancelled")
+                   for r in cancelled)
+            or any(r.get("event") != "pull_request" or r.get("head_sha") != sha
+                   for r in (green, *cancelled))):
+        return None
+    try:
+        started = _time(check, "started_at")
+        if not all(_time(r, "created_at") < started for r in (green, *cancelled)):
+            return None
+    except (LookupError, TypeError, ValueError):
+        return None
+    return LintTwin(green, cancelled)
+
+
+def _pull_of_run(pulls, run):
+    """The number of the one pull request whose event can have started `run`,
+    among every pull request there has been from its branch; None when several
+    can, or none."""
+    source = (run["head_repository"]["full_name"], run["head_branch"])
+    created = _time(run, "created_at")
+    numbers = {pull["number"] for pull in pulls
+               if (pull["head"]["repo"]["full_name"], pull["head"]["ref"]) == source
+               and _time(pull, "created_at") <= created
+               and (pull["closed_at"] is None or _time(pull, "closed_at") >= created)}
+    named = {pull["number"] for pull in run.get("pull_requests") or ()}
+    if len(numbers) != 1 or (named and named != numbers):
+        return None
+    return numbers.pop()
+
+
+def _read_live_by_one_pull(api, repo, sha, twin):
+    """True when the twin's runs are all of one pull request, and the green one
+    ran master's lint, which reads the title and body live: the pull request is
+    aimed at master, was when that run was created, and changes no lint input."""
+    owner = twin.green["head_repository"]["full_name"].split("/")[0]
+    head = quote(f"{owner}:{twin.green['head_branch']}", safe="")
+    pulls = list_all(api, f"repos/{repo}/pulls?state=all&head={head}")
+    numbers = {_pull_of_run(pulls, run) for run in (twin.green, *twin.cancelled)}
+    if len(numbers) != 1 or None in numbers:
+        return False
+    number = numbers.pop()
+    path = f"repos/{repo}/pulls/{number}"
+    pull = api.get(path)
+    if pull["head"]["sha"] != sha or pull["base"]["ref"] != owed_workflows.TRUNK:
+        return False
+    files = list_all(api, f"{path}/files", max_pages=owed_workflows.MAX_FILE_PAGES)
+    changed = {row["filename"] for row in files} | {row.get("previous_filename") for row in files}
+    if len(files) != pull["changed_files"] or changed & LINT_INPUTS:
+        return False
+    events = list_all(api, f"repos/{repo}/issues/{number}/events")
+    return not any(event["event"] in BASE_CHANGES
+                   and _time(event, "created_at") >= _time(twin.green, "created_at")
+                   for event in events)
+
+
+def settled_runs(api, repo, sha, check_runs, workflow_runs, always_run, statuses, owed=None):
+    """`workflow_runs` for `verdict`, without the cancelled lint runs an older
+    green one answers for. Anything short of proof leaves them in, so the head
+    stays pending. The proof takes four reads or more, made only when the head
+    would pass with it. An unreadable answer raises ApiError."""
+    twin = lint_twin(sha, check_runs, workflow_runs)
+    if twin is None:
+        return workflow_runs
+    kept = [run for run in workflow_runs if run not in twin.cancelled]
+    if verdict(check_runs, kept, always_run, statuses, owed)[0] != "success":
+        return workflow_runs
+    try:
+        return kept if _read_live_by_one_pull(api, repo, sha, twin) else workflow_runs
+    except (LookupError, TypeError, ValueError, AttributeError) as e:
+        raise ApiError(f"cancelled lint run: {type(e).__name__}: {e}") from e
+
+
+# ----------------------------------------------------------------------
 # Status read and write
 # ----------------------------------------------------------------------
 def commit_statuses(api, repo, sha):
@@ -382,7 +513,12 @@ def reconcile(api, repo, sha, root, target_url=None):
     always_run = owed_always_run_workflows(
         api.get, repo, workflow_runs, always_run_workflows(root)
     )
-    computed = verdict(check_runs, workflow_runs, always_run, statuses)
+    try:
+        workflow_runs = settled_runs(api, repo, sha, check_runs, workflow_runs, always_run,
+                                     statuses)
+        computed = verdict(check_runs, workflow_runs, always_run, statuses)
+    except ApiError as e:
+        computed = ("pending", f"cancelled lint run not settled: {e}"[:DESCRIPTION_LIMIT])
     # Only a head that would pass is asked what it owes: this runs once per
     # completed workflow, and the answer takes three reads or more.
     if computed[0] == "success":
