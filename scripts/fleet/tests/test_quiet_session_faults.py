@@ -6,6 +6,7 @@ raised at the file calls, so a case holds for any way the parker reads.
 
 import contextlib
 import errno
+import functools
 import importlib.util
 import io
 import itertools
@@ -47,18 +48,26 @@ class SessionFaults(unittest.TestCase):
         self.rows = []
         self.release = None
         self.reports = []
+        self.reads = None
+        # Other processes of the tree, with the CPU seconds each has used so far.
+        self.children = {}
         self.enterContext(patch.object(q.time, "time", lambda: self.clock))
         self.enterContext(patch.object(q.time, "sleep", self.advance))
         self.enterContext(patch.object(q, "pid_alive", lambda pid, _="": pid not in self.dead))
         self.enterContext(patch.object(q, "process_start", return_value=1))
         self.enterContext(patch.object(q, "windows_native_pid", return_value=42))
         self.enterContext(patch.object(q, "tree_snapshot", self.snapshot))
+        self.enterContext(patch.object(q, "cpu_times", lambda pids: {
+            pid: total for pid, total in self.children.items() if pid in pids}))
         self.enterContext(patch.object(q, "write_parker", self.publish))
         self.real_open, self.real_iterdir = Path.open, Path.iterdir
+        self.real_glob = Path.glob
         case = self
         self.enterContext(patch.object(
             Path, "open", lambda path, *args, **kwargs: case.opened(path, *args, **kwargs)))
         self.enterContext(patch.object(Path, "iterdir", lambda path: case.entries(path)))
+        self.enterContext(patch.object(
+            Path, "glob", lambda path, pattern: case.matches(path, pattern)))
         q.LEASES.mkdir(parents=True)
         q.RECORDS.mkdir(parents=True)
         self.lease = q.lease_path("pane")
@@ -78,11 +87,13 @@ class SessionFaults(unittest.TestCase):
         self.actions.append((stamp, action))
         self.actions.sort(key=lambda entry: entry[0])
 
-    def snapshot(self, *_):
+    def snapshot(self, _, excluded, *rest):
         used = sum(
             cores * max(0.0, min(self.clock, end) - start) for start, end, cores in self.work
         )
-        return {42: used}, {42: 1}
+        parents = {42: 1, **dict.fromkeys(self.children, 42)}
+        seen = {pid: total for pid, total in self.children.items() if pid not in excluded}
+        return {42: used, **seen}, parents
 
     def fault(self, kind):
         if not self.armed.get(kind):
@@ -106,7 +117,27 @@ class SessionFaults(unittest.TestCase):
         return [whole[:-1], whole + "0", "A" + whole[1:], "g" + whole[1:], whole + "\n",
                 whole[:-1] + ("1" if whole.endswith("0") else "0")]
 
+    def watch_poll(self, nth=None, act=None):
+        """List the reads up to the end of the next whole poll; `act` answers read `nth`."""
+        self.reads, self.nth, self.act = [], nth, act
+        self.watched_until = len(self.rows) + 2
+
+    def read(self, path, whole):
+        """`whole()`, or what the watched poll's fault makes of it."""
+        if self.reads is None or len(self.rows) >= self.watched_until:
+            return whole()
+        self.reads.append(path)
+        if len(self.reads) - 1 != self.nth:
+            return whole()
+        self.fired.append(self.clock)
+        return self.act(whole)
+
     def opened(self, path, *args, **kwargs):
+        if not args and "mode" not in kwargs:
+            return self.read(path, lambda: self.opened_file(path, **kwargs))
+        return self.real_open(path, *args, **kwargs)
+
+    def opened_file(self, path, *args, **kwargs):
         if path.name == LEASE and not args and self.damaged:
             self.fired.append(self.clock)
             self.rows_at_fault.append(len(self.rows))
@@ -116,9 +147,15 @@ class SessionFaults(unittest.TestCase):
         return self.real_open(path, *args, **kwargs)
 
     def entries(self, path):
-        if path == self.q.RECORDS:
-            self.fault(LISTING)
-        return self.real_iterdir(path)
+        def whole():
+            if path == self.q.RECORDS:
+                self.fault(LISTING)
+            return self.real_iterdir(path)
+
+        return self.read(path, whole)
+
+    def matches(self, path, pattern):
+        return self.read(path, lambda: self.real_glob(path, pattern))
 
     # --- The parts beside the parker ---
 
@@ -341,6 +378,147 @@ class SessionFaults(unittest.TestCase):
         self.at(1100.0, self.drop)
         self.park()
         self.assertEqual(self.reports, [["BREACH", "pane uncovered"]])
+
+    def test_a_tree_that_joins_or_leaves_the_sample_is_not_charged_for_its_past(self):
+        """A measured command's tree is left out while its park's row names it."""
+        for joins in (False, True):
+            with self.fresh(joins):
+                self.children = {77: 50.0}
+                meta = self.q.read_json(self.lease / LEASE)
+                row = self.q.parker_dir(self.lease, meta) / "900.json"
+
+                def name_it(row=row):
+                    self.q.atomic_json(row, dict(
+                        pid=900, start_time=1, state="parked", measurement_root=77))
+
+                if joins:
+                    name_it()
+                self.at(FAULT, row.unlink if joins else name_it)
+                self.one_hold()
+                self.assertEqual(self.reports, [["GUARDED"]])
+
+    # --- Every read of a poll ---
+
+    def watched_hold(self, nth=None, act=None, work=()):
+        """A hold with one poll watched, and a second hold after it; the reads of that poll."""
+        self.work += work
+        self.request()
+        self.at(BARRIER, self.hold)
+        self.at(FAULT, lambda: self.watch_poll(nth, act))
+        self.at(RELEASE, self.end_hold)
+        self.at(1040.0, lambda: self.request("later"))
+        self.at(1050.0, lambda: self.hold("later"))
+        self.at(1060.0, lambda: self.end_hold("later"))
+        self.at(1100.0, self.drop)
+        self.assertEqual(self.park(), 0)
+        self.assertGreaterEqual(self.ended_at, 1100.0)
+        self.assertEqual(len(self.reports), 2)
+        self.assertEqual(self.reports[1], ["GUARDED"])
+        return self.reads
+
+    # Work in the watched poll's own sample, which makes it read what a busy sample does.
+    SPIKE = ((FAULT + .2, FAULT + .9, 1),)
+
+    def each_read(self, act, check, work=()):
+        """The watched hold once per read of the poll, `act` at that read; `check` its report."""
+        with self.fresh("reads"):
+            count = len(self.watched_hold(work=work))
+            self.assertGreater(count, 2)
+        for nth in range(count):
+            with self.fresh(nth):
+                self.watched_hold(nth, act, work)
+                self.assertEqual(len(self.fired), 1)
+                check(self.reports[0])
+
+    def failed(self, _):
+        raise OSError(errno.EIO, "injected")
+
+    def guarded(self, report):
+        self.assertEqual(report, ["GUARDED"])
+
+    def breached(self, report):
+        self.assertEqual(report[0], "BREACH")
+
+    def names_the_gap(self, report):
+        self.assertEqual(report[:2], ["BREACH", "pane uncovered"])
+        self.assertRegex(report[2], r"^pane busy 0\.5")
+
+    def test_any_read_of_a_poll_may_fail(self):
+        self.each_read(self.failed, self.guarded)
+        self.each_read(self.failed, self.breached, self.SPIKE)
+
+    def test_work_inside_any_slow_read_is_named(self):
+        """Whether the read then fails or not, and whether or not the parker learns of it."""
+        for outcome in (self.failed, lambda whole: whole()):
+            def slow(whole, work=(), outcome=outcome):
+                self.stall(.5, *work)
+                return outcome(whole)
+
+            self.each_read(slow, self.guarded)
+            self.each_read(functools.partial(slow, work=((0, .5, 1),)), self.names_the_gap)
+
+    def test_a_slow_read_across_the_launch_is_exempt_only_up_to_a_sample(self):
+        for seconds, verdict in ((.8, "GUARDED"), (3, "BREACH")):
+            with self.fresh(seconds):
+                def slow(whole, seconds=seconds):
+                    self.stall(seconds, (0, seconds, 1))
+                    return whole()
+
+                meta = self.q.read_json(self.lease / LEASE)
+                self.q.atomic_json(self.lease / f"launch-{meta['id']}", {"at": START})
+                self.request(max_seconds=5000)
+                self.at(1580.0, self.hold)
+                self.at(START + 600.5 - seconds, lambda act=slow: self.watch_poll(0, act))
+                self.at(1630.0, self.end_hold)
+                self.at(1700.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), 1)
+                self.assertGreater(self.clock, START + 600)
+                self.assertEqual(self.reports[0][0], verdict)
+
+    def test_any_file_of_a_poll_may_read_damaged(self):
+        """Each file in turn cut short, not an object, or with one value of the wrong type."""
+        with self.fresh("reads"):
+            reads = self.watched_hold(work=self.SPIKE)
+        for nth, path in enumerate(reads):
+            if path.suffix != ".json":
+                continue
+            with self.fresh((nth, path.name, "fields")):
+                fields = []
+
+                def note(whole, fields=fields):
+                    with whole() as file:
+                        text = file.read()
+                    fields.extend(json.loads(text))
+                    return io.StringIO(text)
+
+                self.watched_hold(nth, note, self.SPIKE)
+            self.assertTrue(fields)
+            for damage in ("", "{", "[]", *itertools.product(fields, (None, "x", [], -1))):
+                with self.fresh((nth, path.name, damage)):
+                    def damaged(whole, damage=damage):
+                        with whole() as file:
+                            row = json.load(file)
+                        text = damage if isinstance(damage, str) else json.dumps(
+                            {**row, damage[0]: damage[1]})
+                        return io.StringIO(text)
+
+                    self.watched_hold(nth, damaged, self.SPIKE)
+                    self.assertEqual(self.reports[0][0], "BREACH")
+
+    def test_a_poll_reads_no_lease_but_its_own(self):
+        self.run_cmd("lease-create", "other", "--pid", "42")
+        reads = self.watched_hold()
+        self.assertEqual([path for path in reads if path.name == LEASE], [self.lease / LEASE])
+
+    def test_it_samples_nothing_while_the_switch_is_off(self):
+        self.request()
+        self.at(BARRIER, lambda: self.run_cmd("disable"))
+        self.at(1100.0, self.drop)
+        self.assertEqual(self.park(), 0)
+        self.assertEqual(self.rows[-1]["state"], "busy")
+        self.assertNotIn("held_since", self.rows[-1])
+        self.assertLess(self.rows[-1]["covered_through"], BARRIER + 2)
 
     # --- Start and end ---
 

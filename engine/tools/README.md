@@ -235,9 +235,10 @@ drain limit and settling rules unchanged.
   or carries another id, or when its dispatch ends, and tries anything it could
   not read, or read damaged, again at the next poll. While the fault lasts its
   row reads busy and its coverage stays at the last good sample. One failed poll
-  inside a hold is bridged: the retry interval is sampled too, the CPU used
-  while a read hung is judged as a sample of its own, and the hold stays covered
-  when these and the next good poll's sample are quiet. A second failure in a row, a
+  inside a hold is bridged: the retry interval is sampled too, and the hold
+  stays covered when it and the next good poll's sample are quiet. The CPU used
+  between any two of its samples is judged as a sample of its own, so a slow
+  read hides no work. A second failure in a row, a failed
   read that hung for longer than one sample, or a window both requested and held
   during the miss leaves `<tag> uncovered`; the dispatch's next hold is covered
   again. A dispatch whose session parker has ended all the same gets no other:

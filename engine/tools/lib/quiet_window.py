@@ -654,6 +654,8 @@ class Trail:
     def __init__(self) -> None:
         # The last snapshot of the latest sample; None when that sample failed.
         self.end: Snapshot | None = None
+        # The roots that sample left out.
+        self.excluded: set[int] = set()
         # CPU seconds the tree used between the two latest samples.
         self.gap_cpu = 0.0
 
@@ -701,7 +703,13 @@ def sample_cores(
     begin = settled_snapshot(holder, excluded, runtime_roots, parks)
     started = time.time()
     if previous:
-        trail.gap_cpu = cpu_used(previous, begin, parks)
+        # A subtree the last sample left out has no total there to start from.
+        values, parents, seen = begin
+        children = child_lists(parents)
+        joined = set().union(*(descendants(root, children) for root in trail.excluded))
+        values = {pid: used for pid, used in values.items() if pid not in joined}
+        trail.gap_cpu = cpu_used(previous, (values, parents, seen), parks)
+    trail.excluded = set(excluded)
     time.sleep(duration)
     end = settled_snapshot(holder, excluded, runtime_roots, parks)
     finished = time.time()
@@ -1248,7 +1256,7 @@ def status_payload(owner: str | None) -> dict:
     disabled = disabled_row()
     if disabled:
         return {"state": "disabled", "switch": disabled, "leases": lease_rows(), "guard": "off"}
-    records, unread = scan_records(owner)
+    records = record_rows(owner)
     in_force = [row for row in records if row["state"] not in {"expired"}]
     selected = min(in_force or records, key=lambda row: row["requested_at"], default=None)
     state = selected["state"] if selected else "off"
@@ -1257,7 +1265,6 @@ def status_payload(owner: str | None) -> dict:
         "state": state,
         "record": selected,
         "records": records,
-        "unread": [str(path) for path in unread],
         "leases": leases,
         "busy": sum(row["state"] == "busy" for row in leases),
         "parked": sum(row["state"] == "parked" for row in leases),
@@ -1723,8 +1730,9 @@ SESSION_POLL_SECONDS = 1.0
 # vouch for it. A longer fault leaves the hold uncovered.
 BRIDGED_POLLS = 1
 
-# What a read that a later poll can recover raises.
-UNREAD_ERRORS = (OSError, ValueError, IncompletePoll)
+# What a read that a later poll can recover raises, or the use of a value from
+# a damaged file.
+UNREAD_ERRORS = (OSError, ValueError, TypeError, KeyError, OverflowError, IncompletePoll)
 
 CLOSED_STATES = frozenset({"off", "expired", "disabled"})
 
@@ -1732,21 +1740,32 @@ CLOSED_STATES = frozenset({"off", "expired", "disabled"})
 LEASE_ID = re.compile(r"[0-9a-f]{32}")
 
 
-def session_payload(tag: str) -> dict:
-    """`status_payload` for a session parker; raises where a window's record cannot be read.
+def open_windows(tag: str) -> list[dict]:
+    """The windows in force for the session parker of `tag`; none with the switch off.
 
-    One session parker runs per dispatch, so with no record it skips the sweep
-    of every lease on the host.
+    Raises where a window's record cannot be read. A switch that cannot be read
+    counts as on, so sampling goes on. It reads no lease: the parker reads its
+    own, and nothing here depends on another.
     """
     entries = listed(RECORDS)
     if entries is None:
         raise IncompletePoll(f"{RECORDS} could not be listed")
     if not entries:
-        return {"state": "off"}
-    payload = status_payload(tag)
-    if payload.get("unread"):
-        raise IncompletePoll(f"{payload['unread']} could not be read")
-    return payload
+        return []
+    if switch_off():
+        return []
+    records, unread = scan_records(tag)
+    if unread:
+        raise IncompletePoll(f"{unread} could not be read")
+    return [row for row in records if row["state"] != "expired"]
+
+
+def settle_rule(records: list[dict]) -> tuple[float, float]:
+    """The sample length and the CPU threshold that satisfy every window in `records`."""
+    return (
+        min(float(row["settle_sample_seconds"]) for row in records),
+        min(float(row["settle_cpu"]) for row in records),
+    )
 
 
 def retry_unread(
@@ -1826,10 +1845,13 @@ def cmd_park(args: argparse.Namespace) -> int:
     A session parker outlives a read that fails: only a lease that is gone or
     replaced, or its launcher's end, ends it. A poll that fails publishes busy
     and leaves the coverage at the last good sample. Inside a hold its retry
-    interval is sampled like any other, and the time each read took is judged as
-    a sample of its own. The hold stays covered when all of these and the next
-    poll's sample are quiet. After more than `BRIDGED_POLLS` failures in a row it
-    does not.
+    interval is sampled like any other. The hold stays covered when that and the
+    next poll's sample are quiet. After more than `BRIDGED_POLLS` failures in a
+    row it does not.
+
+    Inside a hold the time between a session parker's samples is always judged as
+    a sample of its own, so no read can hide work, whether or not it reports
+    that it failed.
     """
     path = lease_path(args.tag)
     session = getattr(args, "session", False)
@@ -1885,6 +1907,7 @@ def cmd_park(args: argparse.Namespace) -> int:
     failed = 0
     sample = threshold = sampled_through = 0.0
     windows: set[str] = set()
+    excluded: set[int] = set()
     try:
         write_parker(parker_path, state)
         while True:
@@ -1895,14 +1918,24 @@ def cmd_park(args: argparse.Namespace) -> int:
             try:
                 if read_lease(path / "lease.json") != meta:
                     return 0
-                payload = session_payload(args.tag) if session else status_payload(args.tag)
+                if session:
+                    records = open_windows(args.tag)
+                    closed = not records
+                    if records:
+                        sample, threshold = settle_rule(records)
+                        excluded = excluded_roots(
+                            path, meta, os.getpid(), measurement_root, parks
+                        )
+                else:
+                    payload = status_payload(args.tag)
+                    closed = payload["state"] in CLOSED_STATES
                 failed = 0
             except UNREAD_ERRORS:
                 if not session:
                     raise
                 failed += 1
-            # With no record the sweep was skipped, and a stop can outlive the
-            # last record.
+                closed = False
+            # Its poll sweeps no lease, and a stop can outlive the last record.
             if session:
                 with contextlib.suppress(*UNREAD_ERRORS):
                     release_ended_holds()
@@ -1915,7 +1948,6 @@ def cmd_park(args: argparse.Namespace) -> int:
                 if "held_since" not in state:
                     time.sleep(SESSION_POLL_SECONDS)
                     continue
-            closed = not failed and payload["state"] in CLOSED_STATES
             if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
                 return PARK_DEADLINE
             if follow_call and closed:
@@ -1947,10 +1979,10 @@ def cmd_park(args: argparse.Namespace) -> int:
                 if payload["state"] in CLOSED_STATES:
                     return 0
                 continue
-            if not failed:
+            if not session:
                 records = [row for row in payload.get("records", []) if row["state"] != "expired"]
-                sample = min(float(row["settle_sample_seconds"]) for row in records)
-                threshold = min(float(row["settle_cpu"]) for row in records)
+                sample, threshold = settle_rule(records)
+            if not failed:
                 # A window that the last good poll did not see was not sampled
                 # by its own settings since.
                 if retried and not windows_held(records) <= windows:
@@ -1964,7 +1996,9 @@ def cmd_park(args: argparse.Namespace) -> int:
                     )
                     if os.name == "nt"
                     else int(meta["holder_pid"]),
-                    excluded_roots(path, meta, os.getpid(), measurement_root, parks),
+                    excluded | set(parks)
+                    if session
+                    else excluded_roots(path, meta, os.getpid(), measurement_root, parks),
                     sample,
                     runtime_roots,
                     parks=parks,
@@ -1974,10 +2008,9 @@ def cmd_park(args: argparse.Namespace) -> int:
                 measured = False
                 cores, started, finished = threshold, time.time(), time.time()
             intervals = [(cores, started, finished)]
-            if (failed or retried) and "held_since" in state:
-                # The hold's last sample ended before the read, and nothing has
-                # sampled the tree since. A read may not outlast one sample.
-                if started - sampled_through > sample:
+            if session and "held_since" in state:
+                # A failed read may not outlast one sample.
+                if (failed or retried) and started - sampled_through > sample:
                     state.pop("held_since")
                 intervals.insert(0, (trail.gap_cpu / max(sample, 0.001), sampled_through, started))
             sampled_through = finished
@@ -1986,6 +2019,8 @@ def cmd_park(args: argparse.Namespace) -> int:
                 # Settling always restarts. Only hold coverage may bridge a spike.
                 exempt = (
                     measured and math.isfinite(used)
+                    # The launch excuses no longer stretch than a sample.
+                    and ended - begun <= max(sample, finished - started)
                     and launch_overlap(path, meta, begun, ended)
                 )
                 detail = f"{used:.3f} {begun:.6f}-{ended:.6f}"
@@ -1994,7 +2029,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                     exempted = exempt and record_exemption(args.tag, detail)
                     if not exempted:
                         event("busy", args.tag, detail)
-                except OSError:
+                except UNREAD_ERRORS:
                     # The lease then reads uncovered, which names it as well.
                     if not session:
                         raise
@@ -2014,7 +2049,7 @@ def cmd_park(args: argparse.Namespace) -> int:
             if session:
                 # A killed park's row is what tells the next sample that it was
                 # killed, so it stays while the park is still being tracked.
-                with contextlib.suppress(OSError):
+                with contextlib.suppress(*UNREAD_ERRORS):
                     drop_rows(path, meta, keep=tuple(parks.values()))
     finally:
         # A session with no parker is uncovered; it is not left stopped as well.
