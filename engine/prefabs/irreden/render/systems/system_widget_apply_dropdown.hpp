@@ -177,26 +177,34 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
 
     // One strip is open at a time: the dropdown this pass opened closes every
     // other, whichever of them the pass visited first. A dropdown a caller
-    // opened directly is not one this pass opened, and closes nothing.
+    // opened directly is not one this pass opened, and closes nothing. The scan
+    // matches what `tick` matches, so a dropdown stripped of its hitbox is as
+    // untouched here as it is there.
     void endTick() {
         if (openedDropdown_ == IREntity::kNullEntity) {
             return;
         }
-        IREntity::forEachComponent<IRComponents::C_WidgetDropdown>(
-            [this](IREntity::EntityId &entityId, IRComponents::C_WidgetDropdown &dropdown) {
-                if (!dropdown.isOpen_ || entityId == openedDropdown_) {
-                    return;
-                }
-                auto &widget = IREntity::getComponent<IRComponents::C_Widget>(entityId);
-                closeDropdown(entityId, dropdown, *this);
-                collapseHitbox(
-                    IREntity::getComponent<IRComponents::C_HitBox2DGui>(entityId),
-                    widget
-                );
-                syncFloatingZOrder(widget, false);
-                IREntity::getComponent<IRComponents::C_WidgetState>(entityId).dragValue_ = -1.0f;
+        executeQuery<
+            IRComponents::C_Widget,
+            IRComponents::C_WidgetState,
+            IRComponents::C_WidgetDropdown,
+            IRComponents::C_HitBox2DGui,
+            IRComponents::C_GuiPosition>([this](
+                                             IREntity::EntityId entityId,
+                                             IRComponents::C_Widget &widget,
+                                             IRComponents::C_WidgetState &state,
+                                             IRComponents::C_WidgetDropdown &dropdown,
+                                             IRComponents::C_HitBox2DGui &hitbox,
+                                             const IRComponents::C_GuiPosition &
+                                         ) {
+            if (!dropdown.isOpen_ || entityId == openedDropdown_) {
+                return;
             }
-        );
+            closeDropdown(entityId, dropdown, *this);
+            collapseHitbox(hitbox, widget);
+            syncFloatingZOrder(widget, false);
+            state.dragValue_ = -1.0f;
+        });
     }
 
     void apply(

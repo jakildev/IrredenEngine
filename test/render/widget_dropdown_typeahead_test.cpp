@@ -568,4 +568,23 @@ TEST_F(WidgetDropdownTypeahead, OpeningOneDropdownClosesTheOther) {
     expectClosed(otherId);
 }
 
+TEST_F(WidgetDropdownTypeahead, OpeningADropdownSkipsAnOpenOneThePassDoesNotMatch) {
+    auto result = lua_.lua().safe_script(
+        "other = IRGui.makeDropdown(300, 100, 180, 20, { 'ALPHA', 'BETA', 'GAMMA' }, 1); "
+        "IRGui.setDropdownOpen(dd, true)",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << result.get<sol::error>().what();
+    const auto otherId = lua_.lua()["other"].get<IREntity::EntityId>();
+    frame();
+    IREntity::removeComponent<IRComponents::C_HitBox2DGui>(dropdownId_);
+
+    IRPrefab::Widget::focus(otherId);
+    frame();
+    tap(IRInput::kKeyButtonB);
+
+    EXPECT_TRUE(IREntity::getComponent<IRComponents::C_WidgetDropdown>(otherId).isOpen_);
+    EXPECT_TRUE(IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdownId_).isOpen_);
+}
+
 } // namespace
