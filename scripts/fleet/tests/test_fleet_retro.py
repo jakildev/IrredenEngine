@@ -78,6 +78,14 @@ class ReadPr(unittest.TestCase):
             pr(2, at(3), [(at(2, 1), RECHECK), (at(2, 2), OK), (at(2, 3), FIX)]))
         self.assertEqual((blocked["recheck_blocks"], approved_between["recheck_blocks"]), (1, 0))
 
+    def test_a_red_check_in_the_second_of_the_approval_counts_by_its_order(self):
+        after = retro.read_pr(pr(1, at(3), [(at(2, 1), OK), (at(2, 1), RED)]))
+        before = retro.read_pr(pr(2, at(3), [(at(2, 1), RED), (at(2, 1), OK)]))
+        later_again = retro.read_pr(pr(3, at(3), [(at(2, 1), RED), (at(2, 1), OK),
+                                                  (at(2, 1), FIX), (at(2, 1), RED)]))
+        self.assertEqual([row["approved_then_red"] for row in (after, before, later_again)],
+                         [True, False, True])
+
     def test_label_events_of_one_second_keep_their_timeline_order(self):
         blocked = retro.read_pr(pr(1, at(3), [(at(2, 1), RECHECK), (at(2, 1), FIX)]))
         reversed_ = retro.read_pr(pr(2, at(3), [(at(2, 1), FIX), (at(2, 1), RECHECK)]))
@@ -311,6 +319,50 @@ class Main(unittest.TestCase):
         self.assertIn("      instruction files, KiB: 8 (was 8)", text)
         self.assertIn("  most rounds: #3 (5 rounds, 50 lines)", text)
         self.assertNotIn("#4", text)
+
+    def test_a_retry_of_one_pass_keeps_the_first_runs_baseline(self):
+        self.run_main([pr(1, at(2), rounds(1))], at(8))
+        week = [pr(2, at(12), rounds(5, day=12))]
+        want = "WORSE blocking review rounds per merged PR: 5.0 (was 1.0)"
+        for until in (at(15, 8), at(15, 9), at(16, 1), at(18, 12)):
+            with self.subTest(until=until):
+                code, text, _ = self.run_main(week, until)
+                self.assertEqual(code, 0)
+                self.assertIn(want, text)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                         ["engine-7d-2030-01-08.json", "engine-7d-2030-01-15.json",
+                          "engine-7d-2030-01-16.json", "engine-7d-2030-01-18.json"])
+        code, text, _ = self.run_main(week, at(19, 0))
+        self.assertIn("5.0 (was 5.0)", text)
+
+    def test_a_file_that_is_not_a_record_is_never_the_baseline(self):
+        self.out.mkdir()
+        for name, text in (("engine-7d-2030-01-01.json", "[1, 2]"),
+                           ("engine-7d-2030-01-02.json", json.dumps({"days": 7})),
+                           ("engine-7d-2029-12-31.json",
+                            json.dumps({"days": 7, "numbers": {"rounds_per_pr": 1.0}})),
+                           ("engine-7d-2030-01-03.json",
+                            json.dumps({"days": 7, "until": "soon", "numbers": {}})),
+                           ("engine-7d-2030-01-04.json",
+                            json.dumps({"days": 7, "until": at(4), "numbers": []}))):
+            (self.out / name).write_text(text)
+        code, text, _ = self.run_main([pr(2, at(10), rounds(4))], at(15))
+        self.assertEqual(code, 0)
+        self.assertNotIn("(was", text)
+        (self.out / "engine-7d-2030-01-05.json").write_text(json.dumps(
+            {"days": 7, "until": at(5),
+             "numbers": {"rounds_per_pr": "1.0", "master_red_hours": True}}))
+        code, text, _ = self.run_main([pr(2, at(10), rounds(4))], at(15))
+        self.assertEqual(code, 0)
+        self.assertNotIn("WORSE", text)
+        self.assertNotIn("(was", text)
+
+    def test_a_record_that_cannot_be_written_exits_1(self):
+        self.out.write_text("a file where the directory should be")
+        code, text, err = self.run_main([pr(1, at(2), rounds(1))], at(8))
+        self.assertEqual(code, 1)
+        self.assertIn("fleet-retro: no record written:", err)
+        self.assertNotIn("record:", text)
 
     def test_other_period_lengths_and_later_records_are_not_the_previous_one(self):
         self.run_main([pr(1, at(2), rounds(1))], at(8), "--days", "3")

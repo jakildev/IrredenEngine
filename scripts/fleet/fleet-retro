@@ -9,9 +9,10 @@ Counts blocking review rounds from the label events of the pull requests
 merged in the period, the hours master was red from its incident issues, and
 the size of the instruction files and fleet tooling in this checkout. Writes
 one record, `<out>/<repo>-<days>d-<until date>.json` (default out:
-~/.fleet/reports/retro), and prints each number beside the previous record
-of the same repository and period length, marking `WORSE` a number that
-rose by more than a quarter.
+~/.fleet/reports/retro), and prints each number beside the baseline: the
+newest record of the same repository and period length whose period ended at
+least half a period before this one ends. `WORSE` marks a number that rose by
+more than a quarter.
 
   --days N     period length, default 7
   --until ISO  end of the period, default now (UTC)
@@ -20,13 +21,16 @@ rose by more than a quarter.
 
 What it must survive: a GitHub read that fails or is cut short writes no
 record and exits 1; a record is written whole or not at all; a pull request
-with no label events counts as zero rounds; a first run has no previous
-record and marks nothing; a master-red issue left open and untouched since
+with no label events counts as zero rounds; a first run has no baseline and
+marks nothing; a second run of the same pass, the same day or the next,
+keeps the first run's baseline; a file in the out directory that is not one
+of its records is skipped; a master-red issue left open and untouched since
 before the period still counts, and one closed and reopened counts only the
 time it was open; `--until` with an offset, or with none, is read as the same
 UTC moment. Out of scope: why a number moved (the reader's work, from the
-threads under `top_threads`), and the files, or the close and reopen events,
-past the first hundred of one pull request or issue.
+threads under `top_threads`), the files, or the close and reopen events,
+past the first hundred of one pull request or issue, and an `--until` in the
+future, whose open incidents are counted to that end.
 """
 
 from __future__ import annotations
@@ -234,6 +238,7 @@ def read_pr(pr):
     recheck_blocks = sum(
         1 for before, after in zip(verdict_like, verdict_like[1:])
         if before[1] == RECHECK and after[1] == NEEDS_FIX)
+    names = [name for _, name in events]
     approvals = [at for at, name in events if name == APPROVED]
     verdicts = [at for at, name in events if name in VERDICTS]
     fleet_lines = sum(lines for path, lines in pr["files"] if path.startswith(FLEET_TOOLING))
@@ -247,8 +252,8 @@ def read_pr(pr):
         "number": pr["number"], "title": pr["title"], "rounds": rounds,
         "changed": pr["additions"] + pr["deletions"],
         "recheck_blocks": recheck_blocks,
-        "approved_then_red": bool(approvals) and any(
-            name == CHECKS_RED and at > approvals[0] for at, name in events),
+        "approved_then_red": APPROVED in names
+                             and CHECKS_RED in names[names.index(APPROVED) + 1:],
         "fleet_tooling": listed > 0 and fleet_lines * 2 > listed,
         "first_verdict_minutes": first_verdict,
         "approval_to_merge_hours": approval_to_merge,
@@ -336,17 +341,23 @@ def footprint(listing):
     return {"instruction_kib": instruction // 1024, "fleet_tooling_kib": tooling // 1024}
 
 
-def previous_record(out_dir, repo, days, until_text):
-    """The newest earlier record of the same repository and period length."""
-    best = None
+def previous_record(out_dir, repo, days, until):
+    """The baseline for a period that ends at `until`: the newest record of the
+    same repository and period length that ended at least half a period
+    earlier. A record nearer than that covers mostly the same pull requests, so
+    a retry of one pass would compare a week with itself."""
+    latest = until - dt.timedelta(days=days) / 2
+    best = ended_best = None
     for path in sorted(Path(out_dir).glob(f"{repo}-*.json")):
         try:
             record = json.loads(path.read_text())
-        except (OSError, ValueError):
+            if record["days"] != days or not isinstance(record["numbers"], dict):
+                continue
+            ended = parse_until(record["until"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        if record.get("days") == days and record.get("until", "") < until_text:
-            if best is None or record["until"] > best["until"]:
-                best = record
+        if ended <= latest and (best is None or ended > ended_best):
+            best, ended_best = record, ended
     return best
 
 
@@ -356,6 +367,8 @@ def compare(record, previous):
     for key, label in WATCHED.items():
         now = record["numbers"][key]
         before = previous["numbers"].get(key) if previous else None
+        if isinstance(before, bool) or not isinstance(before, (int, float)):
+            before = None
         worse = before is not None and now > before * WORSE_RATIO
         rows.append((key, label, before, now, worse))
     return rows
@@ -392,8 +405,12 @@ def main(argv=None):
     path = Path(args.out) / f"{args.repo}-{args.days}d-{until.strftime('%Y-%m-%d')}.json"
     record = {"repo": args.repo, "days": args.days, "since": iso(since), "until": iso(until),
               "path": str(path), "numbers": numbers}
-    rows = compare(record, previous_record(args.out, args.repo, args.days, record["until"]))
-    fleet_decision_round.write_atomic(path, record)
+    rows = compare(record, previous_record(args.out, args.repo, args.days, until))
+    try:
+        fleet_decision_round.write_atomic(path, record)
+    except OSError as error:
+        print(f"fleet-retro: no record written: {error}", file=sys.stderr)
+        return 1
 
     print(f"{args.repo}: {numbers['merged']} merged, {numbers['rounds']} blocking rounds, "
           f"{args.days} days to {record['until']}")
