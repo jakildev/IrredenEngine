@@ -5,6 +5,7 @@
 
 #include <irreden/common/settings_registry.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/render/camera_gesture.hpp>
 #include <irreden/render/cursor_pivot.hpp>
 #include <irreden/render/hover_help.hpp>
 #include <irreden/render/settings_menu_state.hpp>
@@ -79,6 +80,10 @@ void driveObserver(State &demo) {
 void sendObserver(State &demo) {
     // Not a hovered-widget test: the menu's panel has no hitbox.
     if (IRPrefab::SettingsMenu::isOpen()) {
+        return;
+    }
+    const auto gesture = IRPrefab::Camera::gestureInput();
+    if (gesture.space_ || gesture.alt_) {
         return;
     }
     if (demo.observer_.marker_ == IREntity::kNullEntity) {

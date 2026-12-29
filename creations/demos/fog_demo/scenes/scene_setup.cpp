@@ -837,6 +837,8 @@ void initSceneEntities(State &demo) {
         return;
     }
 
+    registerObserverControls(demo);
+
     // VISIBLE state: a reveal circle around the origin. Everything inside
     // renders at full color.
     IRPrefab::Fog::revealRadius(0, 0, kRevealRadius);
