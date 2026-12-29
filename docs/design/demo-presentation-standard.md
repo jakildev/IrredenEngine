@@ -8,9 +8,10 @@ facilities that carry it. A person who launches a tracked demo should learn,
 without leaving the window, what it shows, how to drive it, and where the
 code is.
 
-Decisions were locked with the owner on 2026-12-23 (interview in the
-`opus-architect` pane); §"Decisions" records each one and who took it. The
-epic that implements the standard is filed from this document.
+The standard is in force for tracked demos. Run
+`python3 scripts/lint_demo_presentation.py` and
+`python3 scripts/presentation-verify.py --all`. Only tools can carry baseline debt.
+§"Decisions" records the owner's decisions.
 
 The standard is delivered as manifest keys, one stage suite and one
 hover-help prefab. It is not a demo framework: it owns no scene, no `main`,

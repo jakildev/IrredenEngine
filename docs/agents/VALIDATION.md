@@ -25,7 +25,7 @@ For fleet tests, [allow for the slot wait and retry on exit 75](FLEET-RUNTIME.md
 | Creation manifests | `creation.json` files; roster names in `fleet-run-targets` are CMake targets | `python3 scripts/lint_creation_manifests.py [--build-dir build]` | engine-tests.yml and header-checks.yml |
 | Creation pipelines | no raw suite-owned stage or empty tick | `python3 scripts/lint_creation_pipelines.py` | creation-pipelines.yml |
 | Demo presentation | tiers, fixture descriptions, R3 suite adoption, R5 hover help, R6 tunables, R7 plain launch, R8 visual defaults, R10 evidence, and shrink-only debt | `python3 scripts/lint_demo_presentation.py` | demo-presentation.yml |
-| Help probe sweep | presentation targets pass their `--help-probe` GUI assertions | `python3 scripts/presentation-verify.py --all` | none |
+| Help probe sweep | R10 help behavior after changes to showcases, examples, tools, the presentation suite, hover help, or the help panel | `python3 scripts/presentation-verify.py --all` | none |
 | Comment refs | no issue/PR numbers gained in code comments | `python3 scripts/lint_comment_refs.py [--against <ref>]` | comment-refs.yml on every PR, against its first parent |
 | Home paths | no personal home paths in Git files | `python3 scripts/lint_home_paths.py [--against <ref>]` | home-paths.yml; ratchet-tree.yml flat |
 | Duplicate functions | no new body cluster/copy; a stale baseline is a notice | `python3 scripts/lint_duplicate_functions.py [--against <ref>]` | duplicate-functions.yml on every PR |
