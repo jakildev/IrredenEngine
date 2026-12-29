@@ -50,6 +50,10 @@ DEFAULT_REPOS = frozenset({"engine"})
 REVERT_BRANCH = re.compile(r"fleet/revert-\d+-(\d+)-[0-9a-f]{12}")
 REVERT_TITLE_PREFIX = 'Revert "'
 REQUIRED_LABEL = "fleet:approved"
+# The owner's permit for a baseline raise (fleet_baseline_status.OWNER_LABEL).
+# It is the one `human:` label that refuses nothing: the `baseline-edits` gate
+# reads it, and fleet_label_guard.py keeps a dispatched session from writing it.
+BASELINE_RAISE_LABEL = "human:baseline-raise"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 MASTER_RED_LABEL = "fleet:master-red"
 # The merge-only hold (fleet_merge_hold.py): this name when a person applies it,
@@ -138,8 +142,9 @@ BLOCKING_EXACT = frozenset({
     "fleet:merger-cooldown", "fleet:sweep-cooldown", "fleet:auto-merged",
     MERGE_HOLD_LABEL,
 })
-# Prefixes that refuse a grant: every human-owned label (human:hold included),
-# every design state, every live claim lane, and every merge hold.
+# Prefixes that refuse a grant: every human-owned label but
+# BASELINE_RAISE_LABEL (human:hold included), every design state, every live
+# claim lane, and every merge hold.
 BLOCKING_PREFIXES = (
     "human:",
     "fleet:design-",
@@ -533,6 +538,8 @@ def covers(label):
     (a name ending in `-`) that one of the blocking prefixes subsumes."""
     if label.endswith("-"):
         return any(label.startswith(prefix) for prefix in BLOCKING_PREFIXES)
+    if label == BASELINE_RAISE_LABEL:
+        return False
     return label in BLOCKING_EXACT or label.startswith(BLOCKING_PREFIXES)
 
 
@@ -561,7 +568,7 @@ def label_block_reason(labels, smoke_waits=False, head=None):
     names = [str(x) for x in labels]
     if REQUIRED_LABEL not in names:
         return f"missing {REQUIRED_LABEL}"
-    admitted = {REQUIRED_LABEL} | holds_naming(names, head)
+    admitted = {REQUIRED_LABEL, BASELINE_RAISE_LABEL} | holds_naming(names, head)
     for name in sorted(names):
         if name in admitted:
             continue

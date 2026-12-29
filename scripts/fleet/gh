@@ -6,9 +6,9 @@
 # is refreshed through fleet-gh-token unless FLEET_GH_SHIM=0. The minter uses
 # curl, never gh, so refreshing cannot recurse. No token is printed here.
 #
-# It also refuses a dispatched session's write to the owner's `human:hold` label
-# (fleet_label_guard.py), whichever runtime the session is and whether or not
-# accounting is on.
+# It also refuses a dispatched session's write to the owner's `human:hold` and
+# `human:baseline-raise` labels (fleet_label_guard.py), whichever runtime the
+# session is and whether or not accounting is on.
 #
 # An unselected ghs_ token is assumed to belong to the fleet App; do not share
 # this shim with a self-hosted Actions runner or another installation token.

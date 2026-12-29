@@ -13,8 +13,9 @@
 # and trailing-slash spellings); argv/PATH/exit code pass-through; the
 # accounting launcher ahead of the shim on PATH is never taken for the real gh
 # (exported and sibling spellings); a dispatched session of either runtime
-# neither sets nor removes human:hold, through the shim, the Python launcher or
-# the REST fallback, while the owner's shell and other labels are untouched.
+# neither sets nor removes human:hold or human:baseline-raise, through the shim,
+# the Python launcher or the REST fallback, while the owner's shell and other
+# labels are untouched.
 
 set -euo pipefail
 
@@ -189,7 +190,7 @@ else
     bad "gh-accounting-bin/gh or python3 is missing; the sibling arm is unexercised"
 fi
 
-echo "T10: a dispatched session does not write the owner's human:hold label"
+echo "T10: a dispatched session does not write the owner's human:hold or human:baseline-raise label"
 # Every call goes through four launchers: the shim, the shim with accounting on
 # (a live pane, where it hands the call to the accounting launcher first),
 # `fleet_github.py launch` (what the exported gh function runs), and the REST
@@ -203,6 +204,8 @@ printf '{"labels":["fleet:has-nits"]}' > "$GUARD_DIR/other.json"
 printf '{"body":"text about human:hold"}' > "$GUARD_DIR/body.json"
 printf '{"query":"mutation($a:ID!){addLabelsToLabelable(input:{labelableId:$a,labelIds:[\\"L1\\"]}){clientMutationId}}"}' > "$GUARD_DIR/graphql.json"
 printf 'human:hold' > "$GUARD_DIR/label.txt"
+RAISE=human:baseline-raise
+printf '{"labels":["%s"]}' "$RAISE" > "$GUARD_DIR/add-raise.json"
 GQL_REMOVE='query=mutation{removeLabelsFromLabelable(input:{labelableId:"x",labelIds:["L1"]}){clientMutationId}}'
 GQL_READ='query=query{repository(owner:"o",name:"r"){labels(first:9){nodes{name}}}}'
 
@@ -296,7 +299,23 @@ done
 refused "$GUARD_DIR/graphql.json" "a GraphQL label mutation by stdin to a full URL" \
     -- api https://api.github.com/graphql --input -
 
+# The owner's permit for a baseline raise lets a merge through as the hold
+# keeps one back, so each way of naming a label refuses it too.
+refused - "add of the baseline permit"    -- pr edit 5 "${R[@]}" --add-label "$RAISE"
+refused - "remove of the baseline permit" -- issue edit 5 "${R[@]}" --remove-label "$RAISE"
+refused - "the baseline permit in a quoted CSV list, any case" \
+                                         -- pr edit 5 "${R[@]}" --add-label 'fleet:wip,"Human:Baseline-Raise"'
+refused - "deleting the baseline permit"  -- label delete "$RAISE" "${R[@]}" --yes
+refused - "renaming the baseline permit"  -- label edit "$RAISE" "${R[@]}" --name other
+refused - "a REST delete of the baseline permit" -- api -X DELETE "$I/labels/human%3Abaseline-raise"
+refused - "a REST rename onto the baseline permit" -- api -X PATCH repos/o/r/labels/other -f "new_name=$RAISE"
+refused - "a REST add of the baseline permit by input file" \
+                                         -- api -X POST "$I/labels" --input "$GUARD_DIR/add-raise.json"
+
 allowed - "an unrelated label"           -- pr edit 5 "${R[@]}" --add-label fleet:has-nits --remove-label fleet:wip
+allowed - "a label that only starts like the baseline permit" \
+                                         -- pr edit 5 "${R[@]}" --add-label human:baseline-raise-later
+allowed - "a read filtered by the baseline permit" -- pr list "${R[@]}" --label "$RAISE"
 allowed - "text that names the label"    -- pr edit 5 "${R[@]}" --body "waits for human:hold"
 allowed - "a read filtered by the label" -- pr list "${R[@]}" --label human:hold
 allowed - "a REST read of the labels"    -- api "$I/labels"
@@ -313,6 +332,8 @@ for how in shell accounted python; do
     failed=""
     guard_run "$how" owner - -- pr edit 5 "${R[@]}" --add-label human:hold
     [[ "$RC/$REACHED" == 0/1 ]] || failed+=" add"
+    guard_run "$how" owner - -- pr edit 5 "${R[@]}" --add-label "$RAISE"
+    [[ "$RC/$REACHED" == 0/1 ]] || failed+=" add-permit"
     guard_run "$how" owner - -- api -X DELETE "$I/labels/human%3Ahold"
     [[ "$RC/$REACHED" == 0/1 ]] || failed+=" delete"
     guard_run "$how" owner - -- api -X PUT "$I/labels" --input "$GUARD_DIR/other.json"

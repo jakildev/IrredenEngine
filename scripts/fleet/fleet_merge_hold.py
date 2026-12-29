@@ -13,8 +13,9 @@ condition:
   a receipt, a second comment that names this hold, the head the reading was
   taken on and the comment that holds the evidence.
 - `owner`: the owner's `human:baseline-raise` label, the one step only the
-  repository's owner can take. The merge is never one: an approval is the merge
-  decision.
+  repository's owner can take. It is met when that label is on the pull request,
+  which no dispatched session can bring about (`fleet_label_guard.py`). The merge
+  is never an owner step: an approval is the merge decision.
 
 Every hold has a label name of its own because GitHub removes a label by name
 and by nothing else. A release can therefore take off only the hold it read: a
@@ -48,12 +49,21 @@ head and its evidence are on the pull request. The lane asks `block_reason`
 before each merge request, and the digest and this tool use the same rule. The
 label's own text only spares the scout a read.
 
+An owner step that the pull request's labels meet holds nothing back either
+(`owner_met`): the lane and the digest leave its label out of what they judge
+(`met_labels`), so the merge does not wait for reconcile to take the label off.
+The record is the proof, as for a reading: a hold label with no record, or with
+any other condition, refuses whatever else the pull request carries.
+
 `fleet-claim reconcile` R17 lifts a hold whose condition GitHub shows as met. The
 item of a `merge` or `close` hold is read once more as the last call before the
 label comes off. An issue that opens again after that read is one that opened
-again after the release, which no hold covers. R17 never lifts an owner step:
-every fleet session shares the owner's login, so no comment can stand for the
-owner's word. Whatever cannot be read stays held.
+again after the release, which no hold covers. An owner step is met by the
+owner's `human:baseline-raise` on the pull request and by no comment: every
+fleet session shares the owner's login, so no comment can stand for the owner's
+word, and no dispatched session can write that label. The pull request's labels
+are read once more before the label comes off. Whatever cannot be read stays
+held.
 
 `fleet-merge-hold` is the command. `python3 fleet_merge_hold.py apply` is
 reconcile's apply arm: it reads one finding on stdin and re-reads everything
@@ -68,6 +78,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
@@ -286,14 +297,26 @@ def reading_state(hold, head, comments):
     return WAITING, ("its reading is for an older head" if receipts else "no reading is posted")
 
 
-def condition(hold, head, comments):
-    """`(state, why)` for an active hold, read live."""
+def owner_state(record, labels):
+    """`(state, why)` of an owner step, from the pull request's labels. A step
+    that names no label the owner adds is met by nothing on the pull request."""
+    permit = fleet_baseline_status.OWNER_LABEL
+    if not names_baseline_step(record["what"]):
+        return WAITING, "only the owner releases it"
+    if permit in labels:
+        return MET, f"the owner added {permit}"
+    return WAITING, f"the owner has not added {permit}"
+
+
+def condition(hold, head, comments, labels):
+    """`(state, why)` for an active hold, read live. `labels` are the pull
+    request's own."""
     kind = hold.record["kind"]
     if kind in ITEM_KINDS:
         return item_state(hold.record, read_item(hold.record["repo"], hold.record["number"]))
     if kind == READING:
         return reading_state(hold, head, comments)
-    return WAITING, "only the owner releases it"
+    return owner_state(hold.record, labels)
 
 
 def passes(hold, head, comments):
@@ -302,12 +325,35 @@ def passes(hold, head, comments):
             and reading_state(hold, head, comments)[0] == MET)
 
 
+def owner_met(hold, labels):
+    """Whether `hold` is an owner step that `labels`, the pull request's own,
+    meet."""
+    return (hold.state == ACTIVE and hold.record["kind"] == OWNER
+            and owner_state(hold.record, labels)[0] == MET)
+
+
+def admits(hold, head, comments, labels):
+    """Whether `hold` lets `head` merge as the pull request stands."""
+    return passes(hold, head, comments) or owner_met(hold, labels)
+
+
+def met_labels(repo, number, labels):
+    """The hold labels among `labels` whose owner step the pull request's own
+    labels meet, by their records. Nothing is read unless the owner's label and
+    a hold are both on."""
+    if fleet_baseline_status.OWNER_LABEL not in labels:
+        return frozenset()
+    holds, _ = fetch_holds(repo, number, labels)
+    return frozenset(label for hold in holds if owner_met(hold, labels)
+                     for label in hold.labels)
+
+
 def block_reason(repo, number, labels, head):
     """Why the holds among `labels` keep `head` from merging, or None."""
     holds, comments = fetch_holds(repo, number, labels)
     for hold in holds:
-        if not passes(hold, head, comments):
-            return f"blocked by label {hold.label}: {judge(hold, head, comments)[1]}"
+        if not admits(hold, head, comments, labels):
+            return f"blocked by label {hold.label}: {judge(hold, head, comments, labels)[1]}"
     return None
 
 
@@ -315,14 +361,14 @@ def comments_of(repo, number):
     return gh_api_list(f"repos/{repo}/issues/{number}/comments", max_pages=MAX_PAGES)
 
 
-def judge(hold, head, comments):
+def judge(hold, head, comments, labels):
     """`(state, why)` for any hold, read live."""
     if hold.state == BARE:
         return BROKEN, (f"{hold.label} has no record of what it waits for; take it off and "
                         f"use `{PROG} set`")
     if passes(hold, head, comments):
         return PASSED, "its reading is posted, and the current head may merge"
-    return condition(hold, head, comments)
+    return condition(hold, head, comments, labels)
 
 
 def assess(repo, number):
@@ -332,8 +378,9 @@ def assess(repo, number):
     if pull.get("state") != "open":
         return []
     head = pull["head"]["sha"]
-    holds, comments = fetch_holds(repo, number, labels_of(pull))
-    return [(replace(hold, head=head), *judge(hold, head, comments)) for hold in holds]
+    labels = labels_of(pull)
+    holds, comments = fetch_holds(repo, number, labels)
+    return [(replace(hold, head=head), *judge(hold, head, comments, labels)) for hold in holds]
 
 
 # --- writes --------------------------------------------------------------------
@@ -366,11 +413,15 @@ def _add_label(repo, number, label):
     return _confirm(repo, number, label)
 
 
-def _still_met(hold):
-    """Read the item `hold` waits for again; Unmet unless its condition is met."""
+def _still_met(repo, number, hold):
+    """Read what `hold` on `repo`#`number` waits for again; Unmet unless its
+    condition is met."""
+    record = hold.record
     try:
-        state, why = item_state(hold.record,
-                                read_item(hold.record["repo"], hold.record["number"]))
+        if record["kind"] == OWNER:
+            state, why = owner_state(record, labels_of(read_pull(repo, number)))
+        else:
+            state, why = item_state(record, read_item(record["repo"], record["number"]))
     except Unreadable as exc:
         raise Unmet(str(exc)) from exc
     if state != MET:
@@ -399,8 +450,9 @@ def _announce(repo, number, hold, why, done):
 
 
 def remove_met(repo, number, hold, why):
-    """Release a hold because its condition is met. An issue can open again after
-    any earlier read, so an item is read once more right before the removal. A
+    """Release a hold because its condition is met. An issue can open again and
+    the owner's label can come off after any earlier read, so either is read once
+    more right before the removal. A
     reading releases only the head it was judged on, and the lane reads its proof
     again: see the module docstring for why the new label goes on first, and why
     the labels that name a head stay."""
@@ -412,7 +464,7 @@ def remove_met(repo, number, hold, why):
                 _remove_label(repo, number, label)
         return _announce(repo, number, hold, f"{why} ({head}); a new head needs its own",
                          f"the head {head} may merge")
-    return remove(repo, number, hold, why, check=_still_met)
+    return remove(repo, number, hold, why, check=partial(_still_met, repo, number))
 
 
 def lift(repo, number, label):
@@ -439,7 +491,8 @@ def _json(value):
 def record_body(record, repo):
     how = {READING: f"`{PROG} reading` posts the receipt, and `fleet-claim reconcile` then "
                     "lifts the hold.",
-           OWNER: f"The owner lifts it with `{PROG} release <PR> --owner-done --hold <id>`.",
+           OWNER: f"`fleet-claim reconcile` lifts it once the owner has added "
+                  f"`{fleet_baseline_status.OWNER_LABEL}` to this pull request.",
            }.get(record["kind"], "`fleet-claim reconcile` lifts it when that happens.")
     return "\n".join([
         f"<!-- fleet-merge-hold {_json(record)} -->",

@@ -467,6 +467,9 @@ pr(708, waits("merge", 721, "o/other"))            # open there, merged here
 pr(709, waits("close", 725))                       # transferred: unreadable
 pr(710, waits("merge", 727))                       # unreadable
 pr(711, {"kind": "owner", "what": "a label"})      # the owner's
+key, _ = pr(736, {"kind": "owner", "what": "apply human:baseline-raise"})  # the owner's label is on
+gh.label_on(state, key, "human:baseline-raise")
+pr(737, {"kind": "owner", "what": "apply human:baseline-raise"})  # the owner's label is not on
 pr(712)                                            # bare
 pr(713, waits("merge", 721), login="stranger")     # an outside account's record
 pr(714, waits("merge", 721), bind=-1)              # a number that is no record
@@ -517,7 +520,7 @@ hold_writes() {
 assert_same() {
     if [[ "$1" == "$2" ]]; then ok "$3"; else bad "$3 (got: $1; want: $2)"; fi
 }
-want_first="701:lift 702:flag 703:flag 705:lift 706:flag 707:lift 712:flag 713:flag 714:flag 715:lift 718:lift 719:lift 733:flag 734:flag 735:flag"
+want_first="701:lift 702:flag 703:flag 705:lift 706:flag 707:lift 712:flag 713:flag 714:flag 715:lift 718:lift 719:lift 733:flag 734:flag 735:flag 736:lift"
 comment_call() { printf 'pr comment %s --repo jakildev/IrredenEngine --body-file - ' "$1"; }
 # hold_label <PR> <n>: the n-th record of a fixture PR, as its label.
 hold_label() {
@@ -542,7 +545,7 @@ bind_call() {
 
 hold_fixture
 HOLD_OUT=$(hold_reconcile)
-assert_same "$(r17)" "$want_first" "R17 report: met holds to lift, dead or unexplained ones flagged, waiting and owner ones silent"
+assert_same "$(r17)" "$want_first" "R17 report: met holds to lift, the owner's label among them, dead or unexplained ones flagged, waiting ones silent"
 assert_same "$(hold_writes)" "" "R17 report-only writes nothing"
 for n in 709 710; do
     if grep -q "R17 left the merge hold on jakildev/IrredenEngine PR#$n" <<<"$HOLD_OUT"; then
@@ -553,8 +556,8 @@ for n in 709 710; do
 done
 
 hold_reconcile --apply >/dev/null
-assert_same "$(hold_writes)" "$(lift_calls 701; lift_calls 705; lift_calls 707; bind_call 715; lift_calls 715; lift_calls 718; lift_calls 719 2)" \
-    "R17 --apply lifts exactly the met holds, of two on one PR only the met one, and a reading for its head"
+assert_same "$(hold_writes)" "$(lift_calls 701; lift_calls 705; lift_calls 707; lift_calls 736; bind_call 715; lift_calls 715; lift_calls 718; lift_calls 719 2)" \
+    "R17 --apply lifts exactly the met holds, of two on one PR only the met one, a reading for its head, and an owner step once the owner's label is on"
 
 # The six are released, and a dependency that merges or closes later is met on
 # the next pass. The PR list is read again from the changed labels.
@@ -593,7 +596,7 @@ python3 - "$FLEET_STATE_DIR/drift-persistence.json" <<'PY' && ok "a hold nothing
 import json, sys
 keys = {int(k.rsplit(":", 1)[1]) for k in json.load(open(sys.argv[1])) if k.startswith("R17:")}
 assert {702, 703, 706, 712, 713, 714, 733, 734, 735} <= keys, keys
-assert not keys & {708, 709, 710, 711, 716, 717, 718, 730, 731, 732}, keys
+assert not keys & {708, 709, 710, 711, 716, 717, 718, 730, 731, 732, 736, 737}, keys
 PY
 
 # A hold that is off by the time of the write, with another in its place.

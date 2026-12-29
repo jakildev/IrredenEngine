@@ -8,7 +8,8 @@
 # repository itself (fleet_merge_class.author_block_reason: the repository is
 # public, and nobody else's pull request is the lane's to merge), the
 # canonical label predicate (fleet_merge_class.label_block_reason:
-# `fleet:approved` present, nothing parked, held, claimed or human-owned, and
+# `fleet:approved` present, nothing parked, held, claimed or human-owned but
+# the owner's permit for a baseline raise and a merge hold that permit meets, and
 # no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
 # check rollup with every check SUCCESS or SKIPPED (an `all-checks`
 # status that is pending, or green for one pull request at the head only, is
@@ -340,7 +341,8 @@ def append_event(path, **fields):
 class Assessment:
     def __init__(self, number, title, kind, reason, eligible, head=None, body="",
                  provenance=None, touched=None, computed=None, trial=None, branch=None,
-                 superseded=None, through=None, fresh=None, deadline=None):
+                 superseded=None, through=None, fresh=None, deadline=None,
+                 permitted=False):
         self.number = number
         self.title = title
         self.kind = kind
@@ -363,6 +365,8 @@ class Assessment:
         self.fresh = fresh
         # When the comparison's and the trial's shared budget ends.
         self.deadline = deadline
+        # Whether the owner's baseline label was on when baseline-edits was read.
+        self.permitted = permitted
 
     @property
     def class_name(self):
@@ -1380,8 +1384,12 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     if reason:
         return refuse(reason)
     labels = [lab.get("name") for lab in view["labels"] if isinstance(lab, dict)]
-    reason = (mc.label_block_reason(labels, enablement.smoke_waits, head)
-              or hold_refusal(slug, number, labels, head))
+    try:
+        judged = judged_labels(slug, number, labels)
+    except fleet_gate_reader.Unreadable as exc:
+        return refuse(f"the merge hold is unreadable: {exc}")
+    reason = (mc.label_block_reason(judged, enablement.smoke_waits, head)
+              or hold_refusal(slug, number, judged, head))
     if reason:
         return refuse(reason)
     checks_reason = check_block_reason(view["statusCheckRollup"])
@@ -1472,7 +1480,8 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
             merged_through["timed_out"] = trial["timed_out_suites"]
     return Assessment(number, title, kind, summary, True, head, body, provenance,
                       mc.summarize_paths(files), computed, trial, view["headRefName"],
-                      superseded, merged_through, fresh, deadline)
+                      superseded, merged_through, fresh, deadline,
+                      permitted=mc.BASELINE_RAISE_LABEL in labels)
 
 
 def candidates(slug):
@@ -2126,6 +2135,15 @@ def hold_refusal(slug, number, labels, head):
         return f"the merge hold is unreadable: {exc}"
 
 
+def judged_labels(slug, number, labels):
+    """`labels` without the merge holds the owner's baseline label has met. Their
+    records are the proof, reconcile takes them off, and the merge does not wait
+    for that. Every other hold stays in and refuses as before. Unreadable when a
+    record cannot be read."""
+    met = fleet_merge_hold.met_labels(slug, number, labels)
+    return [label for label in labels if label not in met]
+
+
 def last_labels(slug, assessment, hosted):
     """The label names right before a merge request. For a merge that rests on a
     trial, the same answer shows master's tip and the run `hosted` spoke for.
@@ -2165,8 +2183,12 @@ def late_refusal(paths, slug, assessment, enablement, now, workflows):
     the assessment stops the request. They are judged for the assessed head, the
     one the request pins, whatever the head is by now. The hosted run a hang rests
     on is in the same answer, so neither is older than the other. Only this
-    host's records are read after it."""
-    proven = set()
+    host's records are read after it.
+
+    The owner's baseline label is an input of the baseline-edits answer the
+    assessment read, so the request stops when that label came or went since,
+    whatever else the labels admit."""
+    proven, met = set(), frozenset()
     while True:
         reason = stale_trial_refusal(paths, slug, assessment, enablement, now, workflows)
         if reason:
@@ -2178,12 +2200,22 @@ def late_refusal(paths, slug, assessment, enablement, now, workflows):
                 assessment.confirm(hosted=hosted)
         except GhError as exc:
             return str(exc)
-        reason = mc.label_block_reason(labels, enablement.smoke_waits, assessment.head)
+        if (mc.BASELINE_RAISE_LABEL in labels) != assessment.permitted:
+            return (f"{mc.BASELINE_RAISE_LABEL} was "
+                    f"{'removed' if assessment.permitted else 'added'} after "
+                    "baseline-edits was read")
         holds = set(filter(fleet_merge_hold.is_hold, labels))
+        if not holds <= proven:
+            try:
+                met = fleet_merge_hold.met_labels(slug, assessment.number, labels)
+            except fleet_gate_reader.Unreadable as exc:
+                return f"the merge hold is unreadable: {exc}"
+        judged = [label for label in labels if label not in met]
+        reason = mc.label_block_reason(judged, enablement.smoke_waits, assessment.head)
         if reason or holds <= proven:
             return reason
         # The proof takes reads of its own, so everything is read again after it.
-        reason = hold_refusal(slug, assessment.number, labels, assessment.head)
+        reason = hold_refusal(slug, assessment.number, judged, assessment.head)
         if reason:
             return reason
         proven |= holds
