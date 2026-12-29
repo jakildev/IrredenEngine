@@ -183,9 +183,10 @@ def pages(query, connection, since, owner, name):
 
 def open_spans(created, events):
     """[start, end] pairs an issue was open, from its (time, is_close) events;
-    the last end is None while it is open."""
+    the last end is None while it is open. Events of one second keep the order
+    they were given in, which is the timeline's."""
     spans, start = [], created
-    for moment, is_close in sorted(events):
+    for moment, is_close in sorted(events, key=lambda event: event[0]):
         if is_close and start is not None:
             spans.append([start, moment])
             start = None
@@ -224,8 +225,10 @@ def fetch(slug, since):
 
 
 def read_pr(pr):
-    """Counts for one merged pull request from its label events."""
-    events = sorted((parse_time(at), name) for at, name in pr["labels"])
+    """Counts for one merged pull request from its label events. Events of
+    one second keep the order they were given in, which is the timeline's."""
+    events = sorted(((parse_time(at), name) for at, name in pr["labels"]),
+                    key=lambda event: event[0])
     rounds = sum(1 for _, name in events if name == NEEDS_FIX)
     verdict_like = [(at, name) for at, name in events if name in VERDICTS + (RECHECK,)]
     recheck_blocks = sum(

@@ -78,6 +78,11 @@ class ReadPr(unittest.TestCase):
             pr(2, at(3), [(at(2, 1), RECHECK), (at(2, 2), OK), (at(2, 3), FIX)]))
         self.assertEqual((blocked["recheck_blocks"], approved_between["recheck_blocks"]), (1, 0))
 
+    def test_label_events_of_one_second_keep_their_timeline_order(self):
+        blocked = retro.read_pr(pr(1, at(3), [(at(2, 1), RECHECK), (at(2, 1), FIX)]))
+        reversed_ = retro.read_pr(pr(2, at(3), [(at(2, 1), FIX), (at(2, 1), RECHECK)]))
+        self.assertEqual((blocked["recheck_blocks"], reversed_["recheck_blocks"]), (1, 0))
+
     def test_red_checks_count_only_after_an_approval(self):
         after = retro.read_pr(pr(1, at(3), [(at(2, 1), OK), (at(2, 2), RED)]))
         before = retro.read_pr(pr(2, at(3), [(at(2, 1), RED), (at(2, 2), OK)]))
@@ -164,6 +169,16 @@ class Summarize(unittest.TestCase):
             retro.open_spans(at(2), [(at(5), reopen), (at(3), close), (at(4), close),
                                      (at(6), reopen)]),
             [[at(2), at(3)], [at(5), None]])
+
+    def test_a_close_and_reopen_in_one_second_keep_their_timeline_order(self):
+        close, reopen = True, False
+        events = [(at(2, 9), close), (at(2, 9), reopen), (at(2, 14), close)]
+        self.assertEqual(retro.open_spans(at(2, 8), events),
+                         [[at(2, 8), at(2, 9)], [at(2, 9), at(2, 14)]])
+        self.assertEqual(retro.open_spans(at(2, 8), [events[2], *events[:2]]),
+                         [[at(2, 8), at(2, 9)], [at(2, 9), at(2, 14)]])
+        got = self.numbers([], [red(1, (at(2, 8), at(2, 9)), (at(2, 9), at(2, 14)))])
+        self.assertEqual((got["master_red_hours"], got["master_red_issues"]), (6.0, 1))
 
 
 class FootprintAndCompare(unittest.TestCase):
