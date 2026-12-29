@@ -125,6 +125,35 @@ cardinal pose. A frame's class follows stage 1's branch on that frame, so an
 exact-cardinal frame reached during rotation remains budgeted and admits its
 unpaid chunks stale.
 
+## Occlusion-grid reuse with ambient occlusion
+
+Voxel ambient occlusion reads the same grid at every visible surface, so while
+it is on the box widens to the whole 256-cell window around the camera anchor.
+A large pool can lie entirely inside that window, which makes bounds admission
+useless there. The build instead keeps the finished voxel bitfield and skips
+its clear and chunk walk while every input of a full-window raster is
+unchanged:
+
+| Input | What names it |
+|---|---|
+| which pool | `C_VoxelPool::lifetimeIdentity()`, which follows a move and never a copy or a replacement at the same address |
+| voxel positions and alpha | `C_VoxelPool::getOccupancyRevision()`, advanced by every nonempty `markCullBoundsDirty` |
+| allocation and record edits | `C_VoxelPool::getContentGeneration()` |
+| the window | the freeze-aware camera anchor cell |
+| the canvas | its entity id |
+
+The pending cull bits, the upload queues and the per-frame write counters are
+not usable here: another consumer can empty each of them before the grid runs.
+The full-window raster does not depend on the lights, so a moving light keeps
+the grid.
+
+A frame that turns ambient occlusion off rasters the light box alone and drops
+the kept grid. So does a frame on which no canvas matched. A frame that writes
+any voxel pays the full walk, so a moving scene costs what it did without the
+reuse. World-AABB debt is paid at the same budget on both paths, blockers are
+rasterized every frame, and the header and voxel bitfield are uploaded every
+frame. The profile report counts a reused frame as zero chunks visited.
+
 ## Cost model
 
 One fixed union box favors localized lighting. Widely separated sources can
