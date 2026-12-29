@@ -623,7 +623,7 @@ def post_comment(args, override=None, env=None, *, once=False, fallback=False, *
         try:
             proc = subprocess.run(fleet_github.argv(args, override, env), capture_output=True,
                                   input=stdin.encode() if isinstance(stdin, str) else stdin,
-                                  timeout=timeout)
+                                  env=env, timeout=timeout)
         except (subprocess.TimeoutExpired, OSError):
             raise RestFailed("comment outcome unknown\n") from None
         if proc.returncode:

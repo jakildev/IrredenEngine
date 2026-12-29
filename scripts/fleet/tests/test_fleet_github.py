@@ -23,6 +23,7 @@ if not SUBJECT.is_file():
     sys.exit(3)
 sys.path.insert(0, str(FLEET_DIR))
 import fleet_github  # noqa: E402
+from fleet_github_identity import user_environment  # noqa: E402
 
 STUB_BODY = r'''
 import json, os, sys
@@ -45,6 +46,13 @@ TOKENS_BODY = r'''
 import os, sys
 print(" ".join("%s=%s" % (k, "set" if os.environ.get(k) else "-")
                for k in ("GH_TOKEN", "GITHUB_TOKEN")))
+'''
+
+# A "real gh" that reports the identity and tokens of its own process.
+IDENTITY_BODY = r'''
+import os
+print(os.environ.get("FLEET_GH_IDENTITY", "-"),
+      *("set" if os.environ.get(k) else "-" for k in ("GH_TOKEN", "GITHUB_TOKEN")))
 '''
 
 SECRETS = ("secret-owner", "secret-repo", "4242", "TITLE-SECRET", "BODY-SECRET",
@@ -420,6 +428,23 @@ class Launcher(Base):
             self.assertEqual(fleet_github._launch_depth({"FLEET_GH_LAUNCH_DEPTH": raw}), 0, raw)
         self.assertEqual(fleet_github._launch_depth({}), 0)
         self.assertEqual(fleet_github._launch_depth({"FLEET_GH_LAUNCH_DEPTH": "5"}), 5)
+
+
+class ChildEnvironment(Base):
+    def test_env_is_what_the_child_runs_with(self):
+        gh_dir = Path(make_gh(self.root / "identity", IDENTITY_BODY)).parent
+        daemon = {"PATH": str(gh_dir), "FLEET_GH_IDENTITY": "app",
+                  "GH_TOKEN": "ghs_SYNTHETIC", "GITHUB_TOKEN": "ghs_SYNTHETIC"}
+        calls = (["api", "user"], ["issue", "comment", "1", "--repo", "o/r", "--body", "x"])
+        with unittest.mock.patch.dict(os.environ, daemon):
+            for name in fleet_github.ACCOUNTING_ENV:
+                os.environ.pop(name, None)
+            for args in calls:
+                for env, want in ((user_environment(), "user - -"), (None, "app set set")):
+                    with self.subTest(args=args[:2], env=want):
+                        got = fleet_github.run(args, env=env, capture_output=True, text=True,
+                                               timeout=60)
+                        self.assertEqual(got.stdout.strip(), want, got.stderr)
 
 
 class LoadPages(unittest.TestCase):

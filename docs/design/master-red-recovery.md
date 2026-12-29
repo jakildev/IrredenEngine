@@ -187,6 +187,12 @@ in the daemon's `fleet-up.conf` (default 60 minutes, zero disables proposals),
 or pushes to master. An approved fix or an open revert of the same pull
 request takes precedence. An unapproved fix can race the revert.
 
+The pull request is opened as the user's account, not the daemon's GitHub App,
+because the merge lane takes only a lane account's pull request
+([`auto-merge-lane.md`](auto-merge-lane.md), gate 2). That one `pr create` call
+runs with `FLEET_GH_IDENTITY=user` and neither GitHub token. Every other call
+the tool makes keeps the daemon's identity.
+
 The standing section must name a culprit with a red reading and a green
 first parent. The host checks its own merge ledger for that exact commit,
 repository and pull request, and refuses a recorded rollback. The host that
