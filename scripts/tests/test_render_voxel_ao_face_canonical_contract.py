@@ -38,13 +38,29 @@ def assert_shader_contract(source):
         raise AssertionError("face-canonical AO must retain exactly four tangent candidates")
     if "if (cardinalFaceCanonicalVoxel)" not in source:
         raise AssertionError("marked cardinal pixels do not broadcast the face result")
-    if ("perAxisContact = perAxis && !decodeCutFace(imageLoad(trixelEntityIds, pixel).xy)"
+    if ("perAxisContact = perAxis && !decodeCutFace(receiverId)"
             not in compact(source)
             or "(perAxisContact || cardinalFaceCanonicalVoxel) &&" not in source
             or "else if (perAxisContact)" not in source):
         raise AssertionError("cut faces must skip both grid and fallback contacts")
     if "contactGridCoversFace" not in source or "crossAxisContactOcclusionFromStore" not in source:
         raise AssertionError("out-of-window receivers must preserve the prior AO lookup")
+
+
+def assert_contact_kind(source):
+    main = compact(extract_block(source, "void main()"))
+    loop = compact(extract_block(source, "for (int dir = 0; dir < 4; ++dir)"))
+    if ("receiverId = imageLoad(trixelEntityIds, pixel).xy;" not in main or
+            "receiverVoxel = decodeEntityIdCardinalVoxel(receiverId);" not in main):
+        raise AssertionError("contact kind must include fractional and cut voxels")
+    if ("if (facing <= 0.0) continue; if (!perAxis) { if ("
+            "decodeEntityIdCardinalVoxel(imageLoad(trixelEntityIds, samplePixel).xy) "
+            "!= receiverVoxel) { continue; }" not in loop):
+        raise AssertionError("single-canvas AO must reject mixed contacts after facing")
+    if ("dot(beyondPos3D - pos3D, worldOutward) > kAOStaircaseStepHeight && "
+            "decodeEntityIdCardinalVoxel(imageLoad(trixelEntityIds, beyondPixel).xy) "
+            "== receiverVoxel) { continue; }" not in loop):
+        raise AssertionError("a staircase must return to the same surface kind")
 
 
 def assert_overflow_contract(source):
@@ -97,11 +113,25 @@ def assert_lattice_contract(common, stage2):
 
 
 class VoxelAOFaceCanonicalContractTest(unittest.TestCase):
+    def test_single_canvas_contacts_and_stairs_match_receiver_kind(self):
+        source = (SHADERS / "c_compute_voxel_ao_body.glsl").read_text()
+        assert_contact_kind(source)
+        for guard, replacement in (
+            ("decodeEntityIdCardinalVoxel(receiverId)", "cardinalFaceCanonicalVoxel"),
+            ("decodeEntityIdCardinalVoxel(imageLoad(trixelEntityIds, samplePixel).xy) "
+             "!= receiverVoxel", "false"),
+            ("decodeEntityIdCardinalVoxel(imageLoad(trixelEntityIds, beyondPixel).xy) "
+             "== receiverVoxel", "true"),
+            ("trixelEntityIds, beyondPixel", "trixelEntityIds, samplePixel"),
+        ):
+            with self.subTest(guard=guard), self.assertRaises(AssertionError):
+                assert_contact_kind(replace_once(source, guard, replacement))
+
     def test_cut_faces_skip_grid_and_fallback_contacts(self):
         source = (SHADERS / "c_compute_voxel_ao_body.glsl").read_text()
         assert_shader_contract(source)
         for guard, replacement in (
-            (" && !decodeCutFace(imageLoad(trixelEntityIds, pixel).xy)", ""),
+            (" && !decodeCutFace(receiverId)", ""),
             ("perAxisContact ||", "perAxis ||"),
             ("else if (perAxisContact)", "else if (perAxis)"),
         ):

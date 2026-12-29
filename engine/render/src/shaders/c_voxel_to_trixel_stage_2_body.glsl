@@ -406,9 +406,10 @@ void main() {
     // the un-widened visible viewport but inside the shadow-feeder-widened cull
     // is a SHADOW FEEDER: it exists only to cast sun shadows onto on-screen
     // pixels through stage 1's distance bake, and is never displayed, lit, or
-    // picked. Stage 1 writes its full-resolution depth (the sun-shadow bake + AO
-    // read ONLY trixelDistances), so skipping its colour + entity-id taps leaves
-    // rendered output unchanged.
+    // picked. Stage 1 supplies depth for the sun bake. The four-iso-pixel
+    // margin covers the two-pixel footprint and AO's two-pixel neighbour
+    // reach. A four-pixel staircase probe can reach unmarked feeder depth
+    // at the low-y edge and miss a return on a fractional or cut voxel.
     //
     // Why no on-screen pixel resolves from a feeder (measured — not a proof): on
     // this route stage 1 emits each voxel through emitDeformedFace with identity

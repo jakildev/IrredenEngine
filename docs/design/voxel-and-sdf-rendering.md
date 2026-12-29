@@ -264,7 +264,11 @@ rule, its limits and its tests are in
 [Field normals under residual yaw](sdf-receiver-geometry.md#field-normals-under-residual-yaw).
 
 Ambient occlusion is local ambient visibility, separate from sun visibility and
-Lambert shading. A rotated voxel staircase has actual exposed faces and can have
+Lambert shading. On the main canvas, voxel and SDF surfaces do not cast contact
+AO on each other at any yaw. The [contact sampling rule](voxel-receiver-yaw-continuity.md#contact-ambient-occlusion)
+also keeps one kind from masking a crease on the other.
+
+A rotated voxel staircase has actual exposed faces and can have
 actual concave contacts. Do not erase those normals or darken every face solely
 because it is an X/Y/Z face. The quantized step of a tilted-flat surface is the
 exception: locally identical to a crease, it is told apart only by the surface
@@ -338,9 +342,9 @@ device-wide.
 
 These are open correctness gates, not approved visual baselines:
 
-1. Remove the hard AO contact bands while retaining real concave contact shading
-   and checking rotated GRID/revoxelized occupancy. Isolated ShapeDebug runs show
-   the lower cube band persists without sun shadows and disappears without AO.
+1. Preserve concave contact shading when checking rotated GRID and revoxelized
+   occupancy. In ShapeDebug the SDF floor below the voxel cube must match the
+   AO-off box fixture through each cardinal crossing.
 2. Mixed private SDF/voxel canvas density, local placement, owner rotation and
    atomic-depth lifecycle are gated
    ([mixed private canvas lifecycle](mixed-private-canvas-lifecycle.md)); the
