@@ -60,6 +60,7 @@ cat > "$TMPROOT/bin/git" <<'STUB'
 case "$1 $2" in
     "branch --show-current") echo child ;;
     "rev-parse refs/remotes/origin/child") echo oldsha ;;
+    "fetch origin") [[ "$3" == master ]] ;;
     "rebase --onto")
         echo rebase >> "$EVENT_LOG"
         [[ "$MODE" != "rebase-fail" ]]
@@ -138,18 +139,31 @@ raise SystemExit(91)
 STUB
 chmod +x "$TMPROOT/bin/gh"
 
+mkdir -p "$TMPROOT/scripts"
+cat > "$TMPROOT/scripts/short_checks.py" <<'STUB'
+import os
+import sys
+
+if sys.argv[1:] != ["--base", "origin/master"]:
+    sys.exit(90)
+with open(os.environ["EVENT_LOG"], "a") as log:
+    log.write("gate\n")
+sys.exit(int(os.environ.get("GATE_RC", 0)))
+STUB
+cd "$TMPROOT"
+
 echo "T1: stackable-on merged row replays and pushes before PR creation"
 export MODE=merged
 : > "$EVENT_LOG"
 bash -c 'source "$1"; source "$2"' _ "$TMPROOT/stackable.sh" "$TMPROOT/open.sh" >/dev/null
-assert_eq "$(cat "$EVENT_LOG")" $'rebase\npush\ncreate:master' \
+assert_eq "$(cat "$EVENT_LOG")" $'rebase\ngate\npush\ncreate:master' \
     "claim→open merged repair is ordered"
 
 echo "T1b: stackable-on retargets an existing PR before the replay push"
 export MODE=merged-existing
 : > "$EVENT_LOG"
 bash -c 'source "$1"; source "$2"' _ "$TMPROOT/stackable.sh" "$TMPROOT/open.sh" >/dev/null
-assert_eq "$(sed -n '1,3p' "$EVENT_LOG")" $'rebase\nretarget:master\npush' \
+assert_eq "$(sed -n '1,4p' "$EVENT_LOG")" $'rebase\ngate\nretarget:master\npush' \
     "existing claim→open repair retargets before push"
 
 echo "T2: stackable-on open row does not replay"
@@ -179,6 +193,23 @@ run_native() {
     fi
 }
 
+for GATE_RC in 1 2; do
+    export GATE_RC
+    for MODE in merged merged-existing; do
+        export MODE
+        : > "$EVENT_LOG"
+        rc=0
+        bash -c 'source "$1"; source "$2"' _ "$TMPROOT/stackable.sh" "$TMPROOT/open.sh" || rc=$?
+        assert_eq "$rc" "$GATE_RC" "$MODE propagates gate status"
+        assert_eq "$(cat "$EVENT_LOG")" $'rebase\ngate' "$MODE stops before publication"
+    done
+    rc=0
+    run_native merged || rc=$?
+    assert_eq "$rc" "$GATE_RC" "native replay propagates gate status"
+    assert_eq "$(cat "$EVENT_LOG")" $'rebase\ngate' "native replay stops before publication"
+done
+unset GATE_RC
+
 echo "T3: native link state table"
 for native_shell in bash zsh; do
     if [[ "$native_shell" == "zsh" ]] && ! command -v zsh >/dev/null; then
@@ -201,7 +232,7 @@ for native_shell in bash zsh; do
         "$native_shell: a missing open ancestor does not link a partial chain"
 done
 run_native merged
-assert_eq "$(cat "$EVENT_LOG")" $'rebase\nretarget:master\npush' \
+assert_eq "$(cat "$EVENT_LOG")" $'rebase\ngate\nretarget:master\npush' \
     "merged parent retargets before push"
 set +e
 run_native rebase-fail
