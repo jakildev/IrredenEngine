@@ -13,10 +13,10 @@
 #     fleet:wip label gets a warn sub-line; clean approved PRs get none
 #   - decisions: gated / design-blocked PRs and fleet:needs-human issues
 #   - a wip-only PR appears in no decision bucket
-#   - cues: coding-improvement count, untriaged count, unread feedback roles
+#   - cues: untriaged count, unread feedback roles, a stray
+#     coding-improvement ticket
 #     (file newer than .last-reviewed counts, older does not)
-#   - drain thresholds: coding-improvement cue flips to OVERDUE at >= 12
-#     open (informational below); untriaged cue flips to OVERDUE at >= 12
+#   - drain thresholds: untriaged cue flips to OVERDUE at >= 12
 #     awaiting (informational below); feedback cue flips to OVERDUE when the
 #     .last-reviewed marker is >= 14 days old or absent (informational when
 #     fresh) — both arms of each threshold exercised
@@ -495,8 +495,8 @@ assert_contains "$out" "issue #201 declares Blocked by: #204" "survey blocker im
 assert_contains "$out" "PR #108 declares Parked-until: #204" "survey park impact rendered"
 assert_contains "$out" "epic #208 has unchecked child #204" "survey epic impact rendered"
 assert_absent "$out" "issue #202 declares Blocked by: #204" "prose-only issue reference is not an impact"
-assert_contains "$out" "fleet:coding-improvement: 1 open — cue" "coding-improvement cue informational below drain threshold"
-assert_absent  "$out" "fleet:coding-improvement: 1 open — OVERDUE" "1 open never reads as overdue"
+assert_contains "$out" "fleet:coding-improvement: 1 open — the channel is retired" "a stray coding-improvement ticket is cued for closing"
+assert_absent  "$out" "triage-coding-improvements" "no cue names the retired skill"
 assert_contains "$out" "stale threshold 14d" "ancient .last-reviewed marker flips feedback cue to OVERDUE"
 assert_contains "$out" "untriaged (no state labels): 1" "untriaged cue counts label-less issue"
 assert_contains "$out" "engine #203" "untriaged cue names the issue"
@@ -857,30 +857,6 @@ assert_eq "$status" "0" "fresh-marker run exits 0"
 assert_contains "$out" "merger" "feedback file newer than fresh marker is still unread"
 assert_contains "$out" "cue \`review-fleet-feedback\`" "fresh-marker feedback cue still points at the skill"
 assert_absent  "$out" "stale threshold" "fresh marker keeps the feedback cue informational"
-
-# 12 open coding-improvement tickets: the cue flips to OVERDUE.
-python3 - "$TMP/engine-issues-many.json" << 'PYEOF'
-import json
-import sys
-
-issues = [
-    {
-        "number": 300 + i,
-        "title": f"improvement: rule {i}",
-        "url": "u",
-        "labels": [{"name": "fleet:coding-improvement"}],
-    }
-    for i in range(12)
-]
-with open(sys.argv[1], "w", encoding="utf-8") as f:
-    json.dump(issues, f)
-PYEOF
-
-status=$(GH_STUB_ENGINE_ISSUES="$TMP/engine-issues-many.json" run_decisions --repo=engine)
-out=$(cat "$TMP/out.txt")
-assert_eq "$status" "0" "threshold run exits 0"
-assert_contains "$out" "fleet:coding-improvement: 12 open — OVERDUE" "12 open flips the cue to OVERDUE"
-assert_contains "$out" "drain threshold 12" "overdue cue names the threshold"
 
 # 11 untriaged (label-less) issues: the cue stays informational, one under
 # the drain threshold.

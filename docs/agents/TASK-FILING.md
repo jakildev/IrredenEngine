@@ -115,8 +115,7 @@ or repository-boundary check is missing.
   unlabeled.
 - **The work is defect-shaped** — wrong, stale, missing, drifting. New
   capabilities, public-API additions, and design-direction changes are not.
-- **Not a routed-elsewhere class:** coding-improvement observations
-  (`fleet:coding-improvement`), architectural questions
+- **Not a routed-elsewhere class:** architectural questions
   (`fleet:design-blocked` on the PR), multi-issue stacks (`file-epic`),
   gated self-config (role docs, skills).
 - **No existing open issue covers it** — comment the new occurrence there

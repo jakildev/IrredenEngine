@@ -441,8 +441,8 @@ its lines:
 - **Reviews block on the big picture.** Needs-fix is for defects in what
   the code does; wording and comments are nits that never block
   (REVIEWER-PROTOCOL.md §"Nits vs needs-fix").
-- **Filing is rare.** A `fleet:coding-improvement` ticket needs a fired incident
-  and a validator shape; batch triage runs a few times a month, not per ticket.
+- **Filing is rare.** An improvement is filed only as a validator with the
+  incident that fired, as an ordinary follow-up ([`TASK-FILING.md`](TASK-FILING.md)).
 
 ## Fleet feedback channel
 
