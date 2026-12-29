@@ -611,7 +611,12 @@ only process that runs git in it.** A nested checkout is a `creations/<name>`
 that is a real directory holding a real `.git` directory: a private creation
 with a repository of its own, which the engine checkout ignores. That rule is
 the only source of a name; a worktree (whose `.git` is a file), a symlink and
-a deeper path are not nested checkouts. After the engine's own refresh, the
+a deeper path are not nested checkouts. Neither is one whose `.git` git
+cannot use as that directory's own repository: empty or damaged, with its
+files elsewhere, or sharing another repository's branches. Every git command
+in a nested checkout names its `.git`, because git left to look for a
+repository climbs to the engine checkout; one that breaks while the launcher
+runs makes the command fail. After the engine's own refresh, the
 Dock worker fetches each one and fast-forwards it to origin's branch of the
 same name. No pin is stored: the branch that is checked out is the branch
 followed. The checkout is left exactly as it was, with the reason reported,
@@ -1245,7 +1250,11 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     tracks survives a refresh and a switch with the file, index, HEAD and
     branches as they were, and the same refresh advances once it is gone. A
     terminal launch switches but does not fetch. With no nested checkout the
-    file is empty.
+    file is empty. With the engine checkout on another branch and behind
+    origin, a nested directory whose `.git` is empty, damaged, pointed at the
+    engine's files or sharing its branches is not listed, and neither a
+    refresh nor a switch request for it moves the engine checkout; nor does a
+    nested `.git` emptied just before the fast-forward or the switch.
   - **No leftovers.** After the script exits, no pid it logged is alive.
   - **Pass-through.** Any other exit code ends the loop with that code and no
     build. `--update` alone runs one update and exits non-zero on a failed

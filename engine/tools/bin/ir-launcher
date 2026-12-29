@@ -340,12 +340,26 @@ skip_refresh() {
     REFRESH_REASON="$1"
 }
 
+# git_in <dir> <git argument...> — git on the repository in <dir>, which is the
+# engine checkout (`.`) or a nested one. A nested one is named outright: left
+# to find its repository, git climbs out of a directory whose `.git` is
+# missing or incomplete, and would act on the engine checkout.
+git_in() {
+    local dir="$1"
+    shift
+    if [[ "$dir" == "." ]]; then
+        git "$@"
+    else
+        git -C "$dir" --git-dir=.git --work-tree=. "$@"
+    fi
+}
+
 # branch_at <dir> <symbolic ref> <prefix> — the branch the ref names, without
 # <prefix>; nothing when it names no branch there. `--short` is no substitute:
 # it answers `heads/main` once a tag is also called `main`.
 branch_at() {
     local ref
-    ref="$(git -C "$1" symbolic-ref --quiet "$2" 2>/dev/null)" || return 0
+    ref="$(git_in "$1" symbolic-ref --quiet "$2" 2>/dev/null)" || return 0
     [[ "$ref" != "$3"* ]] || printf '%s\n' "${ref#"$3"}"
 }
 
@@ -357,9 +371,12 @@ default_branch() {
     branch_at . refs/remotes/origin/HEAD refs/remotes/origin/
 }
 
-# A repack detached by `git maintenance` would outlive the supervisor.
-quiet_git() {
-    git -c gc.auto=0 -c maintenance.auto=false "$@"
+# quiet_git_in <dir> <git argument...> — git_in for a command that may start
+# maintenance: a repack detached by it would outlive the supervisor.
+quiet_git_in() {
+    local dir="$1"
+    shift
+    git_in "$dir" -c gc.auto=0 -c maintenance.auto=false "$@"
 }
 
 # fast_forward <ref> [<dir>] — a signal during the checkout would leave the
@@ -375,7 +392,7 @@ fast_forward() {
         rm -f "$WORKER_MERGING"
         return 1
     fi
-    quiet_git -C "${2:-.}" merge --ff-only --no-overwrite-ignore "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
+    quiet_git_in "${2:-.}" merge --ff-only --no-overwrite-ignore "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
     rm -f "$WORKER_MERGING"
     return "$rc"
 }
@@ -384,10 +401,10 @@ fast_forward() {
 # remote. A plain fetch keeps the remote-tracking ref of a branch origin has
 # deleted; --prune drops it, so what the checkout lists is what origin has.
 fetch_origin() {
-    env GIT_TERMINAL_PROMPT=0 \
+    GIT_TERMINAL_PROMPT=0 \
         GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
-        git -C "${1:-.}" -c credential.interactive=never -c http.lowSpeedLimit=1 \
-            -c http.lowSpeedTime=15 -c gc.auto=0 -c maintenance.auto=false \
+        quiet_git_in "${1:-.}" -c credential.interactive=never -c http.lowSpeedLimit=1 \
+            -c http.lowSpeedTime=15 \
             fetch ${2:+"$2"} origin >> "$LAUNCH_LOG" 2>&1
 }
 
@@ -431,6 +448,19 @@ refresh_source() {
 
 # --- Nested checkouts -----------------------------------------------------------
 
+# owns_repository <dir> — git, left to find the repository for <dir>, finds one
+# whose files start at <dir> and whose branches are its own. An empty or
+# damaged `.git` makes git find the engine checkout above it instead.
+owns_repository() {
+    local inside prefix git_dir common_dir
+    {
+        IFS= read -r inside && IFS= read -r prefix &&
+            IFS= read -r git_dir && IFS= read -r common_dir
+    } < <(git -C "$1" rev-parse --is-inside-work-tree --show-prefix --git-dir \
+        --git-common-dir 2>/dev/null) || return 1
+    [[ "$inside" == "true" && -z "$prefix" && "$git_dir" == "$common_dir" ]]
+}
+
 # nested_checkouts — one name per line: every creations/<name> that is a real
 # directory holding a repository of its own. A worktree's `.git` is a file,
 # so a worktree is not one. This rule is the only source of a name; nothing
@@ -445,6 +475,7 @@ nested_checkouts() {
         case "$name" in
             *$'\n'*|*=*) continue ;;
         esac
+        owns_repository "$dir" || continue
         printf '%s\n' "$name"
     done
     return 0
@@ -454,12 +485,12 @@ nested_checkouts() {
 # cannot be read is not clean.
 tree_is_clean() {
     local changes
-    changes="$(git -C "$1" --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null)" || return 1
+    changes="$(git_in "$1" --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null)" || return 1
     [[ -z "$changes" ]]
 }
 
 revision_in() {
-    git -C "$1" rev-parse HEAD 2>/dev/null || true
+    git_in "$1" rev-parse HEAD 2>/dev/null || true
 }
 
 # nested_options <name> — the branches the checkout offers, and the only ones a
@@ -471,9 +502,9 @@ nested_options() {
     local dir="creations/$1"
     {
         branch_in "$dir"
-        git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname)' refs/heads 2>/dev/null \
+        git_in "$dir" for-each-ref --sort=-committerdate --format='%(refname)' refs/heads 2>/dev/null \
             | sed 's|^refs/heads/||'
-        git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname)' \
+        git_in "$dir" for-each-ref --sort=-committerdate --format='%(refname)' \
             refs/remotes/origin 2>/dev/null | sed 's|^refs/remotes/origin/||' | grep -vx 'HEAD'
     } | awk -v max="$CHECKOUT_OPTIONS_MAX" \
         'NF && !/^-/ && !seen[$0]++ && shown < max { shown++; print }' || true
@@ -495,7 +526,7 @@ refresh_nested() {
         skip_nested "checkout has local changes"
         return 0
     fi
-    if ! git -C "$dir" remote get-url origin >/dev/null 2>&1; then
+    if ! git_in "$dir" remote get-url origin >/dev/null 2>&1; then
         skip_nested "checkout has no origin remote"
         return 0
     fi
@@ -509,7 +540,7 @@ refresh_nested() {
         skip_nested "checkout is not on a branch"
         return 0
     fi
-    if ! git -C "$dir" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+    if ! git_in "$dir" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
         skip_nested "branch is not on origin"
         return 0
     fi
@@ -518,13 +549,13 @@ refresh_nested() {
         skip_nested "checkout changed during fetch"
         return 0
     fi
-    if git -C "$dir" merge-base --is-ancestor "refs/remotes/origin/$branch" HEAD 2>/dev/null; then
-        if [[ "$before" != "$(git -C "$dir" rev-parse "refs/remotes/origin/$branch")" ]]; then
+    if git_in "$dir" merge-base --is-ancestor "refs/remotes/origin/$branch" HEAD 2>/dev/null; then
+        if [[ "$before" != "$(git_in "$dir" rev-parse "refs/remotes/origin/$branch")" ]]; then
             NESTED_WHY="branch has commits origin lacks"
         fi
         return 0
     fi
-    if ! git -C "$dir" merge-base --is-ancestor HEAD "refs/remotes/origin/$branch" 2>/dev/null; then
+    if ! git_in "$dir" merge-base --is-ancestor HEAD "refs/remotes/origin/$branch" 2>/dev/null; then
         skip_nested "local and remote history are not fast-forward compatible"
         return 0
     fi
@@ -652,14 +683,13 @@ switch_checkout() {
         note_switch "refused to switch $name to $branch: the checkout has local changes"
         return 0
     fi
-    switch=(git -c gc.auto=0 -c maintenance.auto=false -C "$dir" switch --no-guess
-        --no-overwrite-ignore)
-    if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
+    switch=(switch --no-guess --no-overwrite-ignore)
+    if git_in "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
         switch+=("$branch")
     else
         switch+=(--create "$branch" --track "refs/remotes/origin/$branch")
     fi
-    ( trap '' INT TERM; exec "${switch[@]}" ) >> "$LAUNCH_LOG" 2>&1 || rc=$?
+    ( trap '' INT TERM; quiet_git_in "$dir" "${switch[@]}" ) >> "$LAUNCH_LOG" 2>&1 || rc=$?
     if (( rc != 0 )); then
         note_switch "could not switch $name to $branch (git exit $rc); see $LAUNCH_LOG"
         return 0
