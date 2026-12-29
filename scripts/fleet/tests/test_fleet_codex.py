@@ -28,7 +28,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_policy as policy
-import fleet_codex_probes as probes
 
 
 class Transport(unittest.TestCase):
@@ -695,6 +694,8 @@ class Transport(unittest.TestCase):
         self.assertEqual(drivers, covered)
 
     def test_probe_matrix_uses_the_outer_driver_policy(self):
+        import fleet_codex_probes as probes
+
         commands = dict(probes.commands("out"))
         rules = policy.rules(Path("/work"), "worker", macos=True)
         for name, command in commands.items():
@@ -709,6 +710,8 @@ class Transport(unittest.TestCase):
                 self.assertTrue(any(script in command for command in commands.values()), script)
 
     def test_probe_reports_failed_launches_and_requires_evidence(self):
+        import fleet_codex_probes as probes
+
         self.assertEqual(probes.failure("guard", 0, "QUIET=guarded", 0), "")
         self.assertTrue(probes.failure("guard", 0, "QUIET=unguarded", 0))
         self.assertTrue(probes.failure("midi", 0, "Created MidiIn", 0))
