@@ -17,7 +17,7 @@ State labels (`fleet:task`, `fleet:queued`, `fleet:needs-plan`,
 `fleet:opus` / `fleet:sonnet`, …) belong to the triage and ingest lanes. An
 unlabeled trusted-author filing enters `projections/triage.json`: exact
 `recommend-approve` receives `fleet:agent-approved` plus its model and then
-passes through the normal planning gate. The five owner-only classes become
+passes through the normal planning gate. The six owner-only classes become
 one-read questions under `fleet:needs-human`; an outside or unreadable author
 never enters the lane ([`triage-protocol.md`](triage-protocol.md) § Graduation).
 The filer-owned exception is the agent-approved follow-up lane below.
@@ -35,8 +35,10 @@ an epic files under `stamp`, and the dated comment names the standing
 instruction. Nothing is filed to wait for a stamp. Work that turns on a
 product call only the owner can make is asked in the session, not filed
 unapproved. The standing approval never covers an issue an outside account
-wrote or an amendment to an objective (a pull request the owner merges),
-and gated self-config is applied in the session, not filed.
+wrote, an amendment to an objective (a pull request the owner merges), or a
+new fleet mechanism (asked in a decision round since 2026-12-29;
+[`triage-protocol.md`](triage-protocol.md) § Graduation), and gated
+self-config is applied in the session, not filed.
 
 The body carries these standalone lines (the scout's ingest and
 `fleet-claim`'s blocker gate parse them):
