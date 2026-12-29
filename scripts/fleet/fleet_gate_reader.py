@@ -1163,6 +1163,40 @@ class HostedSuites:
                 raise Unreadable(f"the hosted run on {hosted.commit[:9]} changed during the last "
                                  "reads, or is no longer among the newest")
 
+    def asked(self):
+        """Whether an answer was taken from the hosted run."""
+        return self.failing is not None
+
+    def run_node(self):
+        """The GraphQL id of the run an answer was taken from, or None."""
+        run = self._answer(self._run) if self.asked() else None
+        return run and self._answer(lambda: run["node_id"])
+
+    def confirm_unchanged(self, shown, newest):
+        """Unreadable unless GitHub's GraphQL answer shows the run that was read:
+        `shown` is that run's node, and `newest` the workflow's newest runs. The two
+        APIs name an unfinished run's state differently, so one that was unfinished
+        only has to be so still."""
+        run = self._answer(self._run)
+
+        def same():
+            if any(suite["commit"]["oid"] == self.commit
+                   and (suite["branch"] or {}).get("name") == self.reader.branch
+                   and (row["createdAt"], row["databaseId"]) > _run_order(run or {})
+                   for row in newest for suite in [row["checkSuite"]]):
+                return False
+            if not run:
+                return True
+            suite = shown["checkSuite"]
+            if run["status"] != "completed":
+                return shown["databaseId"] == run["id"] and suite["status"] != "COMPLETED"
+            return ([shown["databaseId"], shown["updatedAt"], suite["status"],
+                     suite["conclusion"]]
+                    == [run["id"], run["updated_at"], "COMPLETED", run["conclusion"].upper()])
+
+        if not self._answer(same):
+            raise Unreadable(f"the hosted run on {self.commit[:9]} changed during the last reads")
+
     def unfinished(self):
         """Whether the commit has a run that has not completed yet."""
         run = self._answer(self._run)

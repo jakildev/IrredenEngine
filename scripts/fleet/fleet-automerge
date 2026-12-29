@@ -83,6 +83,7 @@
 import argparse
 import base64
 import datetime as dt
+import functools
 import json
 import os
 import shutil
@@ -169,6 +170,27 @@ query($owner: String!, $name: String!) {
   }
 }
 """ % checks_aggregate.WORKFLOW_DIR
+
+# The last answer before a merge that a trial admits. The labels, master's tip and
+# the tip's hosted suite run come in one answer, so all three held at one moment.
+LAST_READ_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $asked: Boolean!, $ran: Boolean!,
+      $run: ID!, $workflow: URI!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { labels(first: 100) { totalCount nodes { name } } }
+    ref(qualifiedName: "refs/heads/master") { target { oid } }
+  }
+  run: node(id: $run) @include(if: $ran) {
+    ... on WorkflowRun { databaseId updatedAt checkSuite { status conclusion } }
+  }
+  workflow: resource(url: $workflow) @include(if: $asked) {
+    ... on Workflow {
+      runs(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) {
+        nodes { databaseId createdAt checkSuite { commit { oid } branch { name } } }
+      }
+    }
+  }
+}"""
 
 
 class GhError(Exception):
@@ -318,6 +340,8 @@ class Assessment:
         self.kind = kind
         self.reason = reason
         self.eligible = eligible
+        # The last check of its trial before a merge request.
+        self.confirm = None
         self.head = head
         self.body = body
         self.provenance = provenance or {}
@@ -441,14 +465,15 @@ def tip_answers_for(hosted, name, through):
     return bool(hosted.fails(name) or (through and hosted.unfinished()))
 
 
-def confirm_tip_failures(paths, slug, tip, shared, cited, compared=(), through=()):
+def confirm_tip_failures(paths, slug, tip, shared, cited, compared=(), through=(), hosted=None):
     """Ask again, right before a write that rests on them, whether master's `tip`
     still fails each of the `shared` suites, each hang confirmed by the run that
     `cited` has for it. GhError when anything differs, a record that another
     reader replaced included. So does a suite of `compared`, the named ones the
     trial was judged by, that a new comparison would count as shared too. The
-    records are read after GitHub's last answer."""
-    hosted = fleet_gate_reader.HostedSuites(slug, tip)
+    records are read after GitHub's last answer. Returns the HostedSuites it asked.
+    Given that as `hosted`, it reads the records alone again."""
+    hosted = hosted or fleet_gate_reader.HostedSuites(slug, tip)
     try:
         joining = {name for name in compared
                    if name not in shared and tip_answers_for(hosted, name, through)}
@@ -468,6 +493,7 @@ def confirm_tip_failures(paths, slug, tip, shared, cited, compared=(), through=(
         if now[suite] != cited.get(suite):
             raise GhError(f"what confirms that {suite} hangs on {tip[:9]} changed from "
                           f"{cited.get(suite)} to {now[suite]}")
+    return hosted
 
 
 def superseded_suite_run(paths, slug, head, run_id, *, take):
@@ -671,7 +697,11 @@ def master_tip(slug):
 def stale_trial_reason(slug, tip):
     """Why a trial taken on `tip` no longer answers for a merge, or None."""
     live = master_tip(slug)
-    return None if live == tip else f"trial stale: master moved from {tip[:9]} to {live[:9]}"
+    return None if live == tip else moved_tip_reason(tip, live)
+
+
+def moved_tip_reason(tip, live):
+    return f"trial stale: master moved from {tip[:9]} to {live[:9]}"
 
 
 def collision_pull_request(slug, commit):
@@ -1794,23 +1824,58 @@ def hold_refusal(slug, number, labels, head):
         return f"the merge hold is unreadable: {exc}"
 
 
+def last_labels(slug, assessment, hosted):
+    """The label names right before a merge request. For a merge that rests on a
+    trial, the same answer shows master's tip and the run `hosted` spoke for.
+    GhError when either changed, or when GitHub gives no whole answer."""
+    number = assessment.number
+    try:
+        if not hosted:
+            view = gh_json(["pr", "view", str(number), "--repo", slug, "--json", "labels"])
+            return [label.get("name") for label in view.get("labels") or ()]
+        owner, name = slug.split("/", 1)
+        asked, run = hosted.asked(), hosted.run_node() or ""
+        answer = gh_json(
+            ["api", "graphql", "-f", f"query={LAST_READ_QUERY}", "-f", f"owner={owner}",
+             "-f", f"name={name}", "-F", f"number={number}", "-F", f"asked={json.dumps(asked)}",
+             "-F", f"ran={json.dumps(bool(run))}", "-f", f"run={run}",
+             "-f", f"workflow=https://github.com/{slug}/actions/workflows/{mc.SUITE_WORKFLOW}"],
+            encoding="utf-8", timeout=checks_aggregate.API_TIMEOUT_SECONDS)["data"]
+        repository = answer["repository"]
+        labels = repository["pullRequest"]["labels"]
+        names = [label["name"] for label in labels["nodes"]]
+        if len(names) != labels["totalCount"]:
+            raise GhError(f"only {len(names)} of {labels['totalCount']} labels were listed")
+        live = repository["ref"]["target"]["oid"]
+        if asked:
+            hosted.confirm_unchanged(answer.get("run"), answer["workflow"]["runs"]["nodes"])
+    except (GhError, fleet_gate_reader.Unreadable, subprocess.TimeoutExpired, LookupError,
+            TypeError, AttributeError) as exc:
+        raise GhError(f"unreadable: {exc}") from exc
+    if live != hosted.commit:
+        raise GhError(moved_tip_reason(hosted.commit, live))
+    return names
+
+
 def late_refusal(paths, slug, assessment, enablement, now, workflows):
     """Why the assessment no longer admits a merge, or None. The labels are read
     last, trial or no trial, so a hold or a withdrawn approval that arrived since
     the assessment stops the request. They are judged for the assessed head, the
-    one the request pins, whatever the head is by now. That one read is all that
-    comes after the hosted run a hang rests on."""
+    one the request pins, whatever the head is by now. The hosted run a hang rests
+    on is in the same answer, so neither is older than the other. Only this
+    host's records are read after it."""
     proven = set()
     while True:
         reason = stale_trial_refusal(paths, slug, assessment, enablement, now, workflows)
         if reason:
             return reason
         try:
-            view = gh_json(["pr", "view", str(assessment.number), "--repo", slug,
-                            "--json", "labels"])
+            hosted = assessment.confirm() if assessment.trial else None
+            labels = last_labels(slug, assessment, hosted)
+            if hosted:
+                assessment.confirm(hosted=hosted)
         except GhError as exc:
-            return f"unreadable: {exc}"
-        labels = [lab.get("name") for lab in view.get("labels") or ()]
+            return str(exc)
         reason = mc.label_block_reason(labels, enablement.smoke_waits, assessment.head)
         holds = set(filter(fleet_merge_hold.is_hold, labels))
         if reason or holds <= proven:
@@ -1825,8 +1890,9 @@ def late_refusal(paths, slug, assessment, enablement, now, workflows):
 def stale_trial_refusal(paths, slug, assessment, enablement, now, workflows):
     """Why the assessment's trial no longer answers for a merge, or None. A
     merge request pins the head alone, so everything else the trial was
-    compared with is read again here, and what the tip fails after everything
-    else. The incidents of a head that shares no failure with the tip
+    compared with is read again here, but for what the tip fails:
+    `assessment.confirm` is set to that check, for the caller to make after
+    everything else. The incidents of a head that shares no failure with the tip
     are updated to the ones open now."""
     if not assessment.trial:
         return None
@@ -1855,14 +1921,12 @@ def stale_trial_refusal(paths, slug, assessment, enablement, now, workflows):
         return f"unreadable: {exc}"
     if stale:
         return stale
-    try:
-        # Last, over the suites the new comparison covers: the ones shared now
-        # are not all that a rerun can add.
-        confirm_tip_failures(paths, slug, tip, shared or [],
-                             assessment.trial.get("timed_out_suites") or {},
-                             again.trial.get("compared_suites") or [], live or [])
-    except GhError as exc:
-        return str(exc)
+    # Over the suites the new comparison covers: the ones shared now are not all
+    # that a rerun can add.
+    assessment.confirm = functools.partial(
+        confirm_tip_failures, paths, slug, tip, shared or [],
+        assessment.trial.get("timed_out_suites") or {},
+        again.trial.get("compared_suites") or [], live or [])
     if not shared:
         assessment.through = again.through
     return None

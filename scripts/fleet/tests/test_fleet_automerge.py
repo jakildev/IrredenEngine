@@ -121,6 +121,25 @@ WORKFLOW_QUERY = """query($owner: String!, $name: String!) {
       object { ... on Tree { entries { name object { ... on Blob { text isTruncated } } } } }
     } } } } } }"""
 
+LAST_READ_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $asked: Boolean!, $ran: Boolean!,
+      $run: ID!, $workflow: URI!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { labels(first: 100) { totalCount nodes { name } } }
+    ref(qualifiedName: "refs/heads/master") { target { oid } }
+  }
+  run: node(id: $run) @include(if: $ran) {
+    ... on WorkflowRun { databaseId updatedAt checkSuite { status conclusion } }
+  }
+  workflow: resource(url: $workflow) @include(if: $asked) {
+    ... on Workflow {
+      runs(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) {
+        nodes { databaseId createdAt checkSuite { commit { oid } branch { name } } }
+      }
+    }
+  }
+}"""
+
 def listing(state, argv):
     """One page of a head's REST listing: the combined status, its check runs,
     or its workflow runs. A head answers under `rec["head"]` or, once it has
@@ -168,6 +187,7 @@ def suite_run_read(state, path):
         return {"id": r["id"], "head_sha": r["sha"], "conclusion": r["conclusion"],
                 "status": "completed" if done else "in_progress",
                 "run_attempt": r.get("attempt", 1),
+                "node_id": "WFR_%d" % r["id"], "updated_at": updated(r),
                 "created_at": r.get("created_at", "2026-10-20T09:00:00Z"),
                 "path": ".github/workflows/fleet-tests.yml"}
     if not parts: return {"default_branch": "master"}
@@ -197,6 +217,51 @@ def suite_run_read(state, path):
         return {"status": "ahead", "total_commits": len(later),
                 "commits": [{"sha": sha} for sha in later]}
     die("unmodeled suite read " + path)
+
+def master_tip(state):
+    tips = state.get("master_tips")
+    if not tips:
+        return state.get("master_tip", "f" * 40)
+    tip = tips.pop(0) if len(tips) > 1 else tips[0]
+    save(state)
+    return tip
+
+def updated(run):
+    return "2026-10-20T10:%02d:00Z" % run.get("attempt", 1)
+
+def last_read(state, argv):
+    """LAST_READ_QUERY: a pull request's labels, master's tip and its suite run."""
+    given = [(argv[i], *argv[i + 1].split("=", 1)) for i in range(2, len(argv), 2)]
+    fields = {key: value for _, key, value in given}
+    typed = {key for flag, key, _ in given if flag == "-F"}
+    if len(argv) % 2 or typed != {"number", "asked", "ran"} or set(fields) - typed != {
+            "query", "owner", "name", "run", "workflow"} \
+            or fields["query"].split() != LAST_READ_QUERY.split() \
+            or fields["owner"] + "/" + fields["name"] != state["repo"] \
+            or fields["workflow"] != ("https://github.com/" + state["repo"]
+                                      + "/actions/workflows/fleet-tests.yml"):
+        die("unmodeled query " + " ".join(argv))
+    labels = [{"name": n} for n in state["pulls"][fields["number"]]["labels"]]
+    data = {"repository": {
+        "pullRequest": {"labels": {"totalCount": len(labels), "nodes": labels[:100]}},
+        "ref": {"target": {"oid": master_tip(state)}}}}
+    runs = state.get("suite_runs", [])
+    if fields["ran"] == "true":
+        run = next((r for r in runs if "WFR_%d" % r["id"] == fields["run"]), None)
+        if run is None:
+            print(json.dumps({"data": {**data, "run": None}, "errors": [{"type": "NOT_FOUND"}]}))
+            die("gh: Could not resolve to a node with the global id", 1)
+        done = run["conclusion"]
+        data["run"] = {"databaseId": run["id"], "updatedAt": updated(run),
+                       "checkSuite": {"status": "COMPLETED" if done else "IN_PROGRESS",
+                                      "conclusion": done and done.upper()}}
+    if fields["asked"] == "true":
+        data["workflow"] = {"runs": {"nodes": [
+            {"databaseId": r["id"], "createdAt": r.get("created_at", "2026-10-20T09:00:00Z"),
+             "checkSuite": {"commit": {"oid": r["sha"]},
+                            "branch": {"name": "feature" if r.get("base") else "master"}}}
+            for r in reversed(runs[-20:])]}}
+    print(json.dumps({"data": data}))
 
 def workflow_files(state, argv):
     fields = dict(argv[i + 1].split("=", 1) for i in range(2, len(argv), 2) if argv[i] == "-f")
@@ -432,7 +497,8 @@ def main():
             "merge_action": "direct_merge", "expected_head_sha": rec["head"]}}))
         return
     if argv[:2] == ["api", "graphql"]:
-        workflow_files(state, argv); return
+        last = any(arg.startswith("run=") for arg in argv)
+        (last_read if last else workflow_files)(state, argv); return
     if argv[:3] == ["api", "-X", "POST"] and "/statuses/" in argv[3]:
         parts = argv[3].split("/")
         if parts[:3] != ["repos", "jakildev", "IrredenEngine"] or parts[3] != "statuses":
@@ -475,14 +541,7 @@ def main():
             return
         parts = path.split("/")
         if parts == ["repos", "jakildev", "IrredenEngine", "commits", "master"]:
-            tips = state.get("master_tips")
-            if tips:
-                tip = tips.pop(0) if len(tips) > 1 else tips[0]
-                state["master_tips"] = tips
-                save(state)
-            else:
-                tip = state.get("master_tip", "f" * 40)
-            print(json.dumps({"sha": tip})); return
+            print(json.dumps({"sha": master_tip(state)})); return
         if (len(parts) == 6 and parts[:3] == ["repos", "jakildev", "IrredenEngine"]
                 and parts[3] == "commits" and parts[5] == "pulls"):
             collision_map = state.get("collision_prs")
@@ -1413,6 +1472,8 @@ class ComputedAllChecks(AutomergeCase):
                 self.head(files=self.FILES + [new], extra=extra, workflow_runs=runs)
                 self.refused("all-checks not computed: ApiError")
 
+    # The last read before a merge is a query too, and none of the workflow files.
+    @mock.patch.object(lane, "last_labels", lambda *_: ["fleet:approved"])
     def test_an_uncomputable_head_does_not_end_the_run(self):
         """A row the module cannot read refuses its own head only; the workflow
         files are read once for both."""
@@ -3718,16 +3779,26 @@ class MergeHold(AutomergeCase):
 
     def test_labels_that_cannot_be_read_at_the_request_refuse_it(self):
         gh_json = lane.gh_json
+        whole = {"repository": {"pullRequest": {"labels": {"totalCount": 1, "nodes": [
+            {"name": "fleet:approved"}]}}, "ref": {"target": {"oid": MASTER_TIP}}}}
+        cut = json.loads(json.dumps(whole))
+        cut["repository"]["pullRequest"]["labels"]["totalCount"] = 101
+        for trial, answer, says in (("off", None, "HTTP 502"), ("on", None, "HTTP 502"),
+                                    ("on", cut, "only 1 of 101 labels were listed"),
+                                    ("on", {"repository": None}, "")):
+            def answered(args, answer=answer, **kwargs):
+                if args[-1] != "labels" and "asked=false" not in args:
+                    return gh_json(args, **kwargs)
+                if answer is None:
+                    raise lane.GhError("HTTP 502")
+                return {"data": answer}
 
-        def unread(args, **kwargs):
-            if args[-1] == "labels":
-                raise lane.GhError("HTTP 502")
-            return gh_json(args, **kwargs)
-
-        with mock.patch.object(lane, "gh_json", unread):
-            merges, err = self.lane_pass()
-        self.assertEqual((merges, self.gh_calls("pr merge")), (0, []))
-        self.assertIn("refused at the merge request: unreadable", err)
+            with self.subTest(trial=trial, says=says):
+                self.write_conf(f"FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_TRIAL={trial}\n")
+                with mock.patch.object(lane, "gh_json", answered):
+                    merges, err = self.lane_pass()
+                self.assertEqual((merges, self.gh_calls("pr merge")), (0, []))
+                self.assertIn(f"refused at the merge request: unreadable: {says}", err)
 
     def assert_no_merge_while_held(self):
         """A pass during which a hold arrives makes no merge request."""
@@ -4587,9 +4658,10 @@ class SuiteThatHangs(SuiteCase):
                 self.assertRaisesRegex(lane.fleet_gate_reader.Unreadable, "run 610 changed"):
             hosted.fails(SLOW_SUITE)
 
-    def test_the_hosted_run_is_read_right_before_each_write_but_for_a_merges_labels(self):
-        """Also when a merge hold has to be proven, which takes reads of its own."""
-        labels = f"pr view 10 --repo {SLUG} --json labels"
+    def test_the_hosted_run_is_read_right_before_each_write(self):
+        """A merge request follows the one answer that also has the labels. Also when
+        a merge hold has to be proven, which takes reads of its own."""
+        last = "api graphql -f query=" + lane.LAST_READ_QUERY
         bound = ["fleet:approved", f"fleet:merge-hold-7.{HEAD_A[:12]}"]
         hosted = (f"api repos/{SLUG}/actions/workflows/fleet-tests.yml/runs"
                   f"?branch=master&head_sha={MASTER_TIP}&per_page=100")
@@ -4621,8 +4693,107 @@ class SuiteThatHangs(SuiteCase):
                 self.assertEqual([next(kind for kind in writes if calls[i].startswith(kind))
                                   for i in at], writes)
                 merges = [i for i in at if calls[i].startswith(("pr merge", "api -X PUT"))]
-                self.assertEqual([calls[i - 1] for i in merges], [labels] * len(merges))
+                self.assertTrue(merges)
+                for i in merges:
+                    self.assertTrue(calls[i - 1].startswith(last), calls[i - 1])
+                    self.assertIn("-F asked=true -F ran=true -f run=WFR_610", calls[i - 1])
                 self.assertEqual([calls[i - 1 - (i in merges)] for i in at], [hosted] * len(at))
+
+    def auto_with_change_at_the_last_read(self, request, change):
+        """Run once, calling `change` after everything before the last answer of
+        merge request `request` was read, and right before GitHub gives it."""
+        gh, reads = lane.gh, []
+
+        def answered(args, **kwargs):
+            if f"query={lane.LAST_READ_QUERY}" in args:
+                reads.append(args)
+                if len(reads) == request:
+                    calls = self.gh_log.read_text()
+                    change()
+                    self.gh_log.write_text(calls)
+            return gh(args, **kwargs)
+
+        with mock.patch.object(lane, "gh", answered):
+            err = self.auto()
+        self.assertGreaterEqual(len(reads), request)
+        return err
+
+    def test_what_changes_while_the_labels_are_read_stops_the_merge(self):
+        """The hosted run, the tip, this host's record and the labels, at each of
+        the two merge requests."""
+        changed = f"unreadable: the hosted run on {MASTER_TIP[:9]} changed during the last reads"
+        red = self.tip_run()
+        newer = {**self.master_run(MASTER_TIP, None, None, 611),
+                 "created_at": "2026-10-20T09:30:00Z"}
+        held = ["fleet:approved", "fleet:merge-hold-7"]
+        for name, runs, over, extra, record, reason in (
+                ("green", [self.tip_run(conclusion="success", failed=None)], {}, {}, None, changed),
+                ("cancelled", [self.tip_run("", "cancelled")], {}, {}, None, changed),
+                ("running", [self.tip_run(None, None)], {}, {}, None, changed),
+                ("red again", [{**red, "attempt": 2}], {}, {}, None, changed),
+                ("a newer run", [red, newer], {}, {}, None, changed),
+                ("the run is gone", [], {}, {}, None, "unreadable: "),
+                ("the tip moved", [red], {}, {"master_tips": ["9" * 40]}, None,
+                 "trial stale: master moved from"),
+                ("a pass on record", [red], {}, {}, "pass", self.GONE),
+                ("a plain failure on record", [red], {}, {}, "fail",
+                 f"what confirms that {SLOW_SUITE} hangs"),
+                ("a hold", [red], {"labels": held}, {}, None,
+                 "blocked by label fleet:merge-hold-7")):
+            for request, stack in ((1, {}), (2, {"stack": True})):
+                with self.subTest(name, request=request):
+                    self.on_record("timeout")
+                    self.heads(red, **stack)
+
+                    def change(runs=runs, over={**stack, **over}, extra=extra, record=record):
+                        self.heads(*runs, **over)
+                        self.state_file.write_text(json.dumps({**self.state(), **extra}))
+                        if record:
+                            self.on_record(record)
+
+                    self.assert_stale(self.auto_with_change_at_the_last_read(request, change),
+                                      request - 1, reason)
+
+    def test_what_leaves_the_evidence_alone_during_the_last_read_holds_nothing(self):
+        red = self.tip_run()
+        older = {**self.master_run(MASTER_TIP, "cancelled", None, 609),
+                 "created_at": "2026-10-20T08:00:00Z"}
+        branch = {**self.master_run(MASTER_TIP, None, None, 612), "base": TESTED_BASE,
+                  "created_at": "2026-10-20T09:30:00Z"}
+        other = {**self.master_run("9" * 40, None, None, 613),
+                 "created_at": "2026-10-20T09:30:00Z"}
+        for request, stack in ((1, {}), (2, {"stack": True})):
+            with self.subTest(request=request):
+                self.on_record("timeout")
+                self.heads(red, **stack)
+                self.auto_with_change_at_the_last_read(
+                    request, lambda stack=stack: self.heads(older, red, branch, other, **stack))
+                self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
+                self.ledger.unlink()
+
+    def test_a_failure_the_tip_has_while_its_run_is_unfinished_merges_until_it_ends(self):
+        """A plain failure needs no hosted run. The suites it was compared by do."""
+        for after, merges in ((self.tip_run(None, None), 1), (self.tip_run(), 0)):
+            with self.subTest(merges=merges):
+                self.on_record("pass")
+                self.on_record("pass", HEAD_A)
+                self.heads(self.tip_run(None, None))
+                err = self.auto_with_change_at_the_last_read(
+                    1, lambda after=after: self.heads(after))
+                self.assertEqual(len(self.events("merge")), merges, err)
+                if merges:
+                    self.ledger.unlink()
+
+    def test_a_run_that_starts_on_a_tip_without_one_stops_the_merge(self):
+        for after, merges in (((), 1), ((self.tip_run(None, None),), 0)):
+            with self.subTest(merges=merges):
+                self.on_record("pass", HEAD_A)
+                self.heads()
+                err = self.auto_with_change_at_the_last_read(
+                    1, lambda after=after: self.heads(*after))
+                self.assertEqual(len(self.events("merge")), merges, err)
+                if merges:
+                    self.ledger.unlink()
 
     def test_a_rerun_while_the_hosted_list_is_read_confirms_nothing(self):
         self.heads(self.tip_run())

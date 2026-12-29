@@ -226,7 +226,8 @@ Four limits, from how labels work on GitHub:
 - A hold label that is taken off by hand is off. Sessions use the tool.
 - GitHub's merge request pins the head and no label, so a hold that lands after
   the lane's last label read is too late. That read comes right before each merge
-  request, with trials on or off. Set the hold before the approval.
+  request, with trials on or off; with a trial, the same answer shows `master`'s tip
+  and the hosted run a hang rests on. Set the hold before the approval.
 - GitHub's label removal takes no condition. An issue that opens again after that
   last read counts as opened after the release, which no hold covers.
 - Every rule is judged on what GitHub answers at the read. A comment list that is
@@ -536,15 +537,18 @@ never taken from another commit, so a hang on a trial tree is always unread.
   record is used, and once more before each write that rests on it: the incident's
   post, the trial status, each merge request. That is the last read before the
   write, and the run's own state is the last part of it. Before a merge request
-  one read follows it, that of the labels (§ Merge holds): a merge over a hold
-  costs more than one that cites a run which has just restarted. A rerun that starts or
+  one GitHub answer follows it (`LAST_READ_QUERY`), which shows that run again
+  together with `master`'s tip and the labels (§ Merge holds). All three so held at
+  one moment, and neither a hold nor a rerun can arrive while the other is read. The
+  run has to be the one that was read, unchanged, with no newer one on the tip; an
+  unfinished one has to be unfinished still. A rerun that starts or
   turns green therefore stops the merge, even when an earlier run on the trial tree
   passed the suite. One that turns red after the trial stops it too, up to the
   merge request: the last read covers every named suite the trial compared with the
   tip, not only the ones that were shared. The next run tells the incident first.
-  GitHub has no conditional write, so a rerun between the last read of the run and
+  GitHub has no conditional write, so a rerun or a hold between the last answer and
   the write is not seen.
-- The host's own records are read right after the hosted run's state. Another reader can
+- The host's own records are read right after GitHub's last answer. Another reader can
   replace a hang with a pass once its hosted run is withdrawn, so a shared failure
   that is no longer on record, or not for the same hosted run, stops the write. A
   failure of the tip that was not shared stops it only when a new comparison would
