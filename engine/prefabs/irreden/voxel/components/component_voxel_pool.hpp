@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -109,6 +110,35 @@ inline void coalesceRanges(
 }
 
 } // namespace detail
+
+// Names one pool's contents for a consumer that retains what it derived from
+// them. A pool's address and revision counters cannot: a replacement can take
+// the address, and two pools written alike count alike. A move carries the
+// identity along with the storage. A copy starts a new one, because the two
+// pools' revisions advance independently from then on.
+class VoxelPoolIdentity {
+  public:
+    // A consumer holds the token itself, which keeps it from being reissued to
+    // a later pool.
+    using Token = std::shared_ptr<const std::byte>;
+
+    VoxelPoolIdentity()
+        : m_token{std::make_shared<const std::byte>()} {}
+    VoxelPoolIdentity(const VoxelPoolIdentity &)
+        : VoxelPoolIdentity{} {}
+    VoxelPoolIdentity(VoxelPoolIdentity &&) noexcept = default;
+    VoxelPoolIdentity &operator=(const VoxelPoolIdentity &) {
+        return *this = VoxelPoolIdentity{};
+    }
+    VoxelPoolIdentity &operator=(VoxelPoolIdentity &&) noexcept = default;
+
+    const Token &token() const {
+        return m_token;
+    }
+
+  private:
+    Token m_token;
+};
 
 struct C_VoxelPool {
   public:
@@ -358,6 +388,16 @@ struct C_VoxelPool {
     // count moving, and an in-place edit moves neither.
     std::uint64_t getContentGeneration() const {
         return m_contentGeneration;
+    }
+    // Advances on every nonempty `markCullBoundsDirty`, so on every position
+    // or alpha write, and is never consumed. `getContentGeneration` misses a
+    // moved voxel and this misses a record-only edit: a consumer retaining
+    // state derived from the slots compares both, with `lifetimeIdentity`.
+    std::uint64_t getOccupancyRevision() const {
+        return m_occupancyRevision;
+    }
+    const VoxelPoolIdentity &lifetimeIdentity() const {
+        return m_lifetimeIdentity;
     }
     // Notify an in-place rewrite of resident voxel records (color, alpha,
     // material, flags, bone, layer, reserved) in slots [start, start + count):
@@ -705,9 +745,11 @@ struct C_VoxelPool {
         if (count == 0) {
             return;
         }
-        // The write witness counts here, at the producer, before the chunk
-        // pending bit deduplicates the range and before a cache consumes it.
+        // The write witness and the revision count here, at the producer, before
+        // the chunk pending bit deduplicates the range and before a cache
+        // consumes it.
         ++m_cullRebuildCounters.writeNotifications_;
+        ++m_occupancyRevision;
         markCullChunksPending(start, count);
     }
 
@@ -1242,6 +1284,8 @@ struct C_VoxelPool {
 
     int m_voxelPoolIndex = 0;
     std::uint64_t m_contentGeneration = 0;
+    std::uint64_t m_occupancyRevision = 0;
+    VoxelPoolIdentity m_lifetimeIdentity;
     FogCarrierPolicy m_fogCarrierPolicy = FogCarrierPolicy::UNMANAGED;
     std::uint8_t m_fogBodyFactor = 0;
 
