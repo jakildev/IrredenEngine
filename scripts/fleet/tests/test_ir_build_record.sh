@@ -267,19 +267,38 @@ start_second_build() {
 }
 
 echo "T11: a build that finishes does not certify a later one that fails"
-build zero T11 --target alpha
-before="$(mtime "$ALPHA_EXE")"
-start_blocked_build "$FIXTURE/first.log"
-echo 'message(FATAL_ERROR "staging failed")' > "$HOOK"
+# The same directory by a link and, where the file system ignores case, by a name
+# that differs from its own only in case.
 ln -s "$BUILD" "$FIXTURE/build-link"
-start_second_build "$FIXTURE/build-link/"
-touch "$GO"
-first=0; wait "$BLOCKED_PID" || first=$?
-second=0; wait "$SECOND_PID" || second=$?
-assert_eq "$first" "0" "T11: the first build succeeds"
-assert_eq "$(( second != 0 ))" "1" "T11: the second build fails"
-assert_eq "$(mtime "$ALPHA_EXE")" "$before" "T11: neither relinked the executable"
-assert_eq "$(verdict alpha | grep -c 'did not finish')" "1" "T11: the target is refused"
+SPELLINGS=("$FIXTURE/build-link/")
+[[ ! "$FIXTURE/BUILD" -ef "$BUILD" ]] || SPELLINGS+=("$FIXTURE/BUILD")
+for spelling in "${SPELLINGS[@]}"; do
+    label="T11 ${spelling#"$FIXTURE/"}"
+    : > "$HOOK"
+    build zero "$label" --target alpha
+    before="$(mtime "$ALPHA_EXE")"
+    start_blocked_build "$FIXTURE/first.log"
+    cat > "$HOOK" <<HOOK_EOF
+file(WRITE "$BUILD/creations/pair/shaders/a.glsl" "half staged")
+message(FATAL_ERROR "staging failed")
+HOOK_EOF
+    start_second_build "$spelling"
+    assert_contains "$(cat "$FIXTURE/second.log")" "waiting for another build" \
+        "$label: the second build waits"
+    touch "$GO"
+    first=0; wait "$BLOCKED_PID" || first=$?
+    second=0; wait "$SECOND_PID" || second=$?
+    assert_eq "$first" "0" "$label: the first build succeeds"
+    assert_eq "$(( second != 0 ))" "1" "$label: the second build fails"
+    assert_eq "$(mtime "$ALPHA_EXE")" "$before" "$label: neither relinked the executable"
+    assert_contains "$(verdict alpha)" "did not finish" "$label: the target is refused"
+    : > "$HOOK"
+    IRREDEN_BUILD_DIR="$spelling" build zero "$label again" --target alpha
+    for checked in "$spelling" "$BUILD"; do
+        assert_contains "$(python3 "$IR_BUILD_RECORD" check --build-dir "$checked" alpha 2>&1)" \
+            "alpha: current" "$label: built through it, checked as ${checked#"$FIXTURE/"}"
+    done
+done
 
 echo "T12: a build that outlives its signalled wrapper still keeps others out"
 start_blocked_build "$FIXTURE/first.log"
@@ -292,6 +311,17 @@ first=0; wait "$BLOCKED_PID" || first=$?
 second=0; wait "$SECOND_PID" || second=$?
 assert_eq "$first $second" "143 0" "T12: exit statuses of the signalled build and the next"
 assert_eq "$(verdict alpha)" "current" "T12: the second build's record stands"
+start_blocked_build "$FIXTURE/first.log"
+mv "$BUILD" "$FIXTURE/build-aside"
+start_second_build "$BUILD"
+assert_contains "$(cat "$FIXTURE/second.log")" "waiting for another build" \
+    "T12: one that finds the directory gone waits too"
+kill -TERM "$SECOND_PID" 2>/dev/null || true
+wait "$SECOND_PID" || true
+[[ ! -d "$BUILD" ]] || rm -rf "$BUILD"
+mv "$FIXTURE/build-aside" "$BUILD"
+touch "$GO"
+wait "$BLOCKED_PID" || true
 
 echo "T13: a failed build of anything else drops the record too"
 STAGED_SHADER="$BUILD/creations/pair/shaders/a.glsl"
@@ -438,6 +468,11 @@ add_custom_command(OUTPUT note.c DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/note.text
     COMMAND ${CMAKE_COMMAND} -D "IN=${CMAKE_CURRENT_SOURCE_DIR}/note.text" -D OUT=note.c
         -P ${CMAKE_CURRENT_SOURCE_DIR}/embed.cmake)
 add_executable(delta alpha.c note.c)
+# Written by every build, and named by its full path in the build directory.
+add_custom_target(stamp COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_CURRENT_BINARY_DIR}/stamp)
+add_custom_command(TARGET stamp POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy
+    ${CMAKE_CURRENT_BINARY_DIR}/stamp ${CMAKE_CURRENT_BINARY_DIR}/stamp.copy)
+add_dependencies(delta stamp)
 set(EMBEDDED "${CMAKE_CURRENT_SOURCE_DIR}/Info #1.plist")
 set_property(TARGET delta APPEND PROPERTY LINK_DEPENDS ${EMBEDDED})
 if(APPLE)
@@ -454,6 +489,10 @@ echo "first-plist" > "$FIXTURE/creations/pair/Info #1.plist"
 DELTA_EXE="$(dirname "$ALPHA_EXE")/delta${EXE_NAME#alpha}"
 build zero T19 --target delta
 assert_eq "$(verdict delta)" "current" "T19: current after the build"
+for spelling in "${SPELLINGS[@]}"; do
+    assert_contains "$(python3 "$IR_BUILD_RECORD" check --build-dir "$spelling" delta 2>&1)" \
+        "delta: current" "T19: a file the build writes is no input, checked as ${spelling#"$FIXTURE/"}"
+done
 # rule_input <file> <new text> <whether the executable holds it>
 rule_input() {
     local before
@@ -507,26 +546,105 @@ if written.is_file():
 print(f"ran {ran}, certified {certified}")
 PY_EOF
 }
-for target in IRLauncher alpha; do
-    canonical="creations/launcher/$target.exe"
-    for present in "$canonical" "bin/$target" "bin/$target.exe" \
-        "$canonical bin/$target" "$canonical bin/$target.exe" "bin/$target bin/$target.exe"; do
-        other="$FIXTURE/windows"
-        for file in $present; do
-            mkdir -p "$other/$(dirname "$file")"
-            printf '#!/bin/sh\necho "launched %s"\n' "$file" > "$other/$file"
-            chmod +x "$other/$file"
-        done
-        choice="$(windows_choice "$other" "$target")"
-        if [[ "$present" == *" "* ]]; then
-            assert_contains "$choice" "certified nothing" "T20 $present: not certified"
-            [[ "$target $present" != "IRLauncher $canonical "* ]] \
-                || assert_contains "$choice" "ran $canonical," "T20 $present: ir-run takes the fixed path"
-        else
-            assert_eq "$choice" "ran $present, certified $present" "T20 $present: the one that runs"
-        fi
-        rm -rf "$other"
+# start_choice <target> <file>...: makes a tree of those files, OTHER, and works
+# out its windows_choice in the background, six at a time.
+CHOICES=0
+start_choice() {
+    local target="$1" file
+    shift
+    CHOICES=$(( CHOICES + 1 ))
+    OTHER="$FIXTURE/windows-$CHOICES"
+    for file in "$@"; do
+        mkdir -p "$OTHER/$(dirname "$file")"
+        printf '#!/bin/sh\necho "launched %s"\n' "$file" > "$OTHER/$file"
+        chmod +x "$OTHER/$file"
     done
-done
+    windows_choice "$OTHER" "$target" > "$OTHER.choice" 2>&1 &
+    (( CHOICES % 6 )) || wait
+}
+# next_choice: takes the results in the order the choices were started.
+next_choice() {
+    TAKEN=$(( TAKEN + 1 ))
+    OTHER="$FIXTURE/windows-$TAKEN"
+    choice="$(cat "$OTHER.choice")"
+}
+
+# both_spellings <function>: calls it with each target and the files of each layout.
+both_spellings() {
+    local target canonical
+    for target in IRLauncher alpha; do
+        canonical="creations/launcher/$target.exe"
+        "$1" "$target" "$canonical"
+        "$1" "$target" "bin/$target"
+        "$1" "$target" "bin/$target.exe"
+        "$1" "$target" "$canonical" "bin/$target"
+        "$1" "$target" "$canonical" "bin/$target.exe"
+        "$1" "$target" "bin/$target" "bin/$target.exe"
+    done
+}
+check_spelling() {
+    local target="$1" label="T20 ${*:2}"
+    next_choice
+    if (( $# == 2 )); then
+        assert_eq "$choice" "ran $2, certified $2" "$label: the one that runs"
+        return
+    fi
+    assert_contains "$choice" "certified nothing" "$label: not certified"
+    [[ "$2" != creations/launcher/IRLauncher.exe ]] \
+        || assert_contains "$choice" "ran $2," "$label: ir-run takes the fixed path"
+}
+
+# Where the file system ignores case, the launcher's fixed path opens a file
+# whose name on disk differs from it in case. A search compares names exactly.
+mixed_case() {
+    local present beside
+    for present in "creations/launcher/IRLauncher.EXE" "creations/launcher/irlauncher.exe" \
+        "creations/Launcher/IRLauncher.exe" "Creations/launcher/IRLauncher.EXE" \
+        "bin/IRLauncher.EXE"; do
+        "$1" IRLauncher "$present"
+        for beside in "creations/demos/other/IRLauncher.exe" "bin/IRLauncher"; do
+            "$1" IRLauncher "$present" "$beside"
+        done
+    done
+}
+check_mixed_case() {
+    local present="$2" beside="${3:-}" label="T20 ${*:2}" fixed="creations/launcher/IRLauncher.exe"
+    local expected
+    next_choice
+    if [[ "$OTHER/$fixed" -ef "$OTHER/$present" ]]; then
+        assert_contains "$choice" "ran $present," "$label: ir-run takes the fixed path"
+        expected="$([[ -n "$beside" ]] && echo nothing || tr '[:upper:]' '[:lower:]' <<<"$fixed")"
+        assert_eq "$(tr '[:upper:]' '[:lower:]' <<<"${choice#*, certified }")" "$expected" \
+            "$label: only the one that runs is certified"
+    elif [[ "$present" == */IRLauncher.exe && -n "$beside" ]]; then
+        assert_contains "$choice" "certified nothing" "$label: not certified"
+    else
+        expected="$beside"
+        [[ "$present" != */IRLauncher.exe ]] || expected="$present"
+        assert_eq "$choice" "ran $expected, certified ${expected:-nothing}" "$label: the one that runs"
+    fi
+}
+both_spellings start_choice
+mixed_case start_choice
+wait
+TAKEN=0
+both_spellings check_spelling
+mixed_case check_mixed_case
+assert_eq "$TAKEN" "$CHOICES" "T20: every layout was checked"
+
+echo "T21: a build is not recorded once another one has started"
+mkdir -p "$FIXTURE/overlap/bin"
+printf '#!/bin/sh\n' > "$FIXTURE/overlap/bin/$EXE_NAME"
+chmod +x "$FIXTURE/overlap/bin/$EXE_NAME"
+overlap() { python3 "$IR_BUILD_RECORD" "$1" --build-dir "$FIXTURE/overlap" "${@:2}" 2>&1 | tr -d '\r'; }
+earlier="$(overlap begin)"
+later="$(overlap begin)"
+assert_contains "$(overlap publish --start-ns "$earlier" -- --target alpha)" "another build" \
+    "T21: the earlier build says so"
+[[ ! -e "$FIXTURE/overlap/.ir-build/records/alpha.json" ]] \
+    && ok "T21: and records nothing" || bad "T21: the earlier build was recorded"
+overlap publish --start-ns "$later" -- --target alpha
+[[ -f "$FIXTURE/overlap/.ir-build/records/alpha.json" ]] \
+    && ok "T21: the later one is recorded" || bad "T21: the later build was not recorded"
 
 summarize "ir-build record tests (real cmake)"

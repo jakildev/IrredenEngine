@@ -133,8 +133,10 @@ BUILD_DIR="${IRREDEN_BUILD_DIR:-$(ir_default_build_dir "$WORKTREE_ROOT" "$BUILD_
 # that started after its own. A build always takes this before its CPU slots,
 # and nothing that holds CPU slots waits for it.
 #
-# The name comes from the physical path, so every spelling of one directory
-# meets the same lock. The directory need not exist yet.
+# Two locks, taken in this order. The first is named after the physical path, so
+# it also covers a directory that does not exist yet or is deleted and made
+# again. The second is named after the directory itself, so every spelling of it
+# meets the same lock, also on a file system that ignores case.
 ir_build_lock_name() {
     local dir="${BUILD_DIR%/}" tail="" sum
     case "$dir" in
@@ -149,6 +151,22 @@ ir_build_lock_name() {
     echo "${sum%%[[:space:]]*}"
 }
 
+ir_build_dir_id() {
+    stat -L -c 'dir-%d-%i' "$BUILD_DIR" 2>/dev/null || stat -L -f 'dir-%d-%i' "$BUILD_DIR"
+}
+
+ir_lock_build_dir() {
+    local lock="$IR_LOCK_ROOT/build/$1"
+    if ! _ir_lock_free "$lock"; then
+        echo "${IR_BUILD_TOOL_NAME:-ir-build}: waiting for another build of $BUILD_DIR" \
+             "(pid $(_ir_lock_holder "$lock" || echo "?"))" >&2
+    fi
+    if ! ir_acquire_exclusive "$1" build; then
+        echo "${IR_BUILD_TOOL_NAME:-ir-build}: could not get $BUILD_DIR to itself; not built" >&2
+        exit 1
+    fi
+}
+
 # A signal arm only ends the script, and bash runs it after the current
 # command. A build that outlives the signal therefore keeps the lock.
 trap ir_release_all EXIT
@@ -157,14 +175,10 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 BUILD_LOCK="$(ir_build_lock_name)"
-if ! _ir_lock_free "$IR_LOCK_ROOT/build/$BUILD_LOCK"; then
-    echo "${IR_BUILD_TOOL_NAME:-ir-build}: waiting for another build of $BUILD_DIR" \
-         "(pid $(_ir_lock_holder "$IR_LOCK_ROOT/build/$BUILD_LOCK" || echo "?"))" >&2
-fi
-if ! ir_acquire_exclusive "$BUILD_LOCK" build; then
-    echo "${IR_BUILD_TOOL_NAME:-ir-build}: could not get $BUILD_DIR to itself; not built" >&2
-    exit 1
-fi
+ir_lock_build_dir "$BUILD_LOCK"
+mkdir -p "$BUILD_DIR"
+BUILD_LOCK="$(ir_build_dir_id)"
+ir_lock_build_dir "$BUILD_LOCK"
 
 # --- Drop member-less static archives ---
 #
@@ -174,7 +188,7 @@ fi
 # look like a source regression. Deleting it makes make regenerate it.
 # `ar t` failing (not an archive at all) leaves the file alone.
 ir_remove_memberless_archives() {
-    [[ -d "$BUILD_DIR" ]] || return 0
+    [[ -n "$(ls -A "$BUILD_DIR")" ]] || return 0
     local archive members
     while IFS= read -r archive; do
         members="$(ar t "$archive" 2>/dev/null)" || continue
@@ -191,8 +205,7 @@ ir_remove_memberless_archives
 # The start is taken before the configure and the build, so an input edited
 # while either runs is newer than the recorded build. Taking it also makes old
 # each output that make would keep although its input changed, and waits out
-# the second of the last write (under one second, for back-to-back builds). It
-# creates the build dir, which the archive sweep must not see on a first build.
+# the second of the last write (under one second, for back-to-back builds).
 ir_record_warn() {
     echo "${IR_BUILD_TOOL_NAME:-ir-build}: warning: $1; --no-build verifier" \
          "runs will refuse these targets" >&2

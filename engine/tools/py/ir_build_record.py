@@ -113,6 +113,10 @@ PACKAGE_DIR = "package"
 # ir-run's own search depth, so both see the same set of executables.
 MAX_EXE_DEPTH = 8
 
+# The one target that ir-run opens by a fixed path on Windows, before any search.
+_LAUNCHER = "IRLauncher"
+_LAUNCHER_PARTS = ("creations", "launcher", f"{_LAUNCHER}.exe")
+
 _TARGET_RE = re.compile(r"[A-Za-z0-9_.+-]+")
 
 # Native build-tool options that leave a zero exit status meaning "every named
@@ -228,6 +232,20 @@ def read_cache(build_dir: Path) -> dict[str, str]:
     return entries
 
 
+def _as_configured(build_dir: Path) -> Path:
+    """``build_dir`` as CMake spells it in the makefiles, whose paths are compared with it.
+
+    A file system that ignores case also opens it under other names.
+    """
+    configured = read_cache(build_dir).get("CMAKE_CACHEFILE_DIR", "")
+    try:
+        if configured and os.path.samefile(configured, build_dir):
+            return Path(configured).resolve()
+    except OSError:
+        pass
+    return build_dir.resolve()
+
+
 def parse_build_args(args: list[str], environ: dict[str, str]) -> tuple[list[str], bool]:
     """``(explicit targets, whether exit 0 proves them built)``."""
     split = args.index("--") if "--" in args else len(args)
@@ -276,7 +294,9 @@ def find_executables(build_dir: Path, target: str,
                      ) -> list[Path]:
     """Every file ``ir-run`` could launch as ``target``, sorted.
 
-    On Windows both spellings count: which one runs depends on the target.
+    On Windows both spellings count: which one runs depends on the target. The
+    launcher's fixed path counts as the file system reads it, whatever the case of
+    the name on disk, while the search compares names exactly.
     """
     names = (target, f"{target}.exe") if windows else (target,)
     found: list[Path] = []
@@ -290,6 +310,12 @@ def find_executables(build_dir: Path, target: str,
         for name in names:
             if name in files and _is_executable(here / name, windows):
                 found.append(here / name)
+    if windows and target == _LAUNCHER:
+        fixed = build_dir.joinpath(*_LAUNCHER_PARTS)
+        linked = any(step.is_symlink() for step in (fixed.parent.parent, fixed.parent))
+        if (not linked and _is_executable(fixed, windows)
+                and str(fixed).lower() not in [str(exe).lower() for exe in found]):
+            found.append(fixed)
     return sorted(found)
 
 
@@ -340,11 +366,15 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
     """Record every named target with one executable; return notes on the rest.
 
     A target with no executable (``help``, ``format-changed``) is not an error and
-    gets no note.
+    gets no note. ``start_ns`` is what ``begin`` returned: nothing is recorded once
+    another build has started.
     """
     targets, certifies = parse_build_args(args, environ)
     if not certifies:
         return ["native build options do not prove the targets are up to date; "
+                "no build record written"]
+    if _generation_path(build_dir).stat().st_mtime_ns != start_ns:
+        return ["another build of the directory started during this one; "
                 "no build record written"]
     _records_dir(build_dir).mkdir(parents=True, exist_ok=True)
     cache = read_cache(build_dir)
@@ -861,6 +891,7 @@ def prove(build_dir: Path, targets: list[str]) -> Proof:
     The scan of the inputs takes time, so the proof is confirmed after it: what
     was read before the scan must still hold when it ends.
     """
+    build_dir = _as_configured(build_dir)
     generation = _generation(build_dir)
     builds = {}
     for target in targets:
@@ -889,7 +920,7 @@ def main(argv: list[str]) -> int:
         if name == "check":
             command.add_argument("targets", nargs="+")
     options = parser.parse_args(argv[:split])
-    build_dir = options.build_dir.resolve()
+    build_dir = _as_configured(options.build_dir)
 
     if options.command == "begin":
         try:

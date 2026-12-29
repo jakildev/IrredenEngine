@@ -112,8 +112,9 @@ What follows from the contract:
   that finished under `-- -k`: build the ones you need again. A dry run (`-- -n`)
   or a native option the module does not know counts as a build that did not
   finish.
-- **Builds of one directory run one at a time.** The second waits, so a record
-  never covers a build that started later. A raw `cmake --build` takes no lock
+- **Builds of one directory run one at a time**, whichever path names it: a link,
+  or on macOS and Windows another case. The second waits, so a record never covers
+  a build that started later. A raw `cmake --build` takes no lock
   and can still stage files under a current record. If it relinks the target,
   the target is refused, during a verifier run too.
 - **A verifier takes no lock, so do not build its directory while it runs.** A
@@ -136,7 +137,8 @@ What follows from the contract:
 - A target with no executable, such as `help`, gets no record of its own.
 - `<build>/package/` holds second copies of packaged executables. The records,
   the verifiers and `ir-run` skip it. Any other second executable with the
-  target's name is refused. On Windows `<T>` and `<T>.exe` count as the same name.
+  target's name is refused. On Windows `<T>` and `<T>.exe` count as the same name,
+  and so does the launcher's fixed path in any case.
 
 ## Three-layer config
 
