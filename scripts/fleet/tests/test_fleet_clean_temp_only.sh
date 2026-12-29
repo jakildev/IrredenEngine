@@ -334,6 +334,28 @@ gone "$TS/due" "T7 the pass runs again once the age is right"
 gone "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T7 and clears the alert"
 (unset FLEET_DISK_TEMP_ROOT; "$DISPATCHER" --auto-clean-tick >/dev/null 2>&1)
 assert_eq "$?" 2 "T7 the test hook refuses the live temp dir"
+# The switch is off in every refusal case, so a hook that does not refuse
+# deletes nothing in the live dir.
+: > "$FLEET_CONF"
+ln -s /tmp "$root/tmp-alias"
+for named in /tmp /tmp/ "$root/tmp-alias" "$root/absent/tmp"; do
+    FLEET_DISK_TEMP_ROOT="$named" "$DISPATCHER" --auto-clean-tick >/dev/null 2>&1
+    assert_eq "$?" 2 "T7 the test hook refuses $named"
+done
+mkdir -p "$root/conf-only/tmp"
+for assign in "" "export "; do
+    echo "${assign}FLEET_DISK_TEMP_ROOT='$root/conf-only/tmp'" > "$FLEET_CONF"
+    (unset FLEET_DISK_TEMP_ROOT; "$DISPATCHER" --auto-clean-tick >/dev/null 2>&1)
+    assert_eq "$?" 2 "T7 ${assign}FLEET_DISK_TEMP_ROOT in the conf alone does not satisfy the test hook"
+done
+# With both set, the directory that was checked is the one that is cleaned.
+mkdir "$root/conf-only/tmp/due"
+stale
+printf "FLEET_AUTO_CLEAN=1\nFLEET_DISK_TEMP_ROOT='%s'\n" "$root/conf-only/tmp" > "$FLEET_CONF"
+tick
+gone "$TS/due" "T7 the environment's temp dir is cleaned"
+exists "$root/conf-only/tmp/due" "T7 and the one in the conf is not"
+echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
 
 echo "T8: a write between the last look and the move"
 # The dispatch knows every entry, so only what it writes can keep one. The

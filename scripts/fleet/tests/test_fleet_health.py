@@ -457,11 +457,37 @@ class HostDisk(Env):
 
     def test_conf_floor(self):
         self.volumes["temp"] = (10 * GIB, 100 * GIB)
-        for text, warned in (("10", False), ("10.5", True), ("0", False), ("many", True)):
+        for text, warned in (("10", False), ("10.5", True), ("0", False), ("many", True),
+                             ("0 # disable admission", False), ("'0'  # off", False),
+                             ("$((4 + 5))", False), ("9; FLEET_DISK_MIN_GIB=11", True),
+                             ("${FLEET_DISK_MIN_GIB:-9}", False), ("", True)):
             with self.subTest(floor=text):
                 (self.root / "fleet-up.conf").write_text(f"FLEET_DISK_MIN_GIB={text}\n")
                 _, report = self.run_report()
                 self.assertEqual(bool(self.disk_warnings(report)), warned)
+
+    def test_conf_floor_wins_over_the_environment(self):
+        self.volumes["temp"] = (10 * GIB, 100 * GIB)
+        os.environ["FLEET_DISK_MIN_GIB"] = "11"
+        for text, warned in (("FLEET_DISK_MIN_GIB=9 # GiB", False), ("OTHER=1", True)):
+            with self.subTest(conf=text):
+                (self.root / "fleet-up.conf").write_text(text + "\n")
+                _, report = self.run_report()
+                self.assertEqual(bool(self.disk_warnings(report)), warned)
+
+    def test_test_seams_in_the_conf_are_ignored(self):
+        (self.root / "fleet-up.conf").write_text("export FLEET_DISK_TEMP_ROOT=/\n")
+        _, report = self.run_report()
+        self.assertEqual(report["disk"]["temp"]["path"], self.temp.resolve().as_posix())
+
+    def test_settings_that_cannot_be_read_warn(self):
+        def failed(_conf):
+            raise OSError("no shell")
+        self.addCleanup(setattr, fleet_host_disk, "conf_settings", fleet_host_disk.conf_settings)
+        fleet_host_disk.conf_settings = failed
+        _, report = self.run_report()
+        self.assertEqual(len(self.disk_warnings(report)), 2)
+        self.assertIn("cannot read the settings: OSError: no shell", self.disk_warnings(report)[0])
 
     def test_clones_root_set_only_in_the_conf(self):
         self.addCleanup(os.environ.__setitem__, "HOME", os.environ.get("HOME", ""))

@@ -290,6 +290,10 @@ for _key in "${_runtime_keys[@]}"; do
     [[ -v "$_key" ]] && _runtime_env[$_key]="${!_key}"
 done
 _env_engine_root="${FLEET_ENGINE_ROOT:-}"
+# Test seams of fleet_host_disk.py. The conf has no say: a value it left
+# unexported would reach this shell and not the helper.
+_env_disk_temp_root="${FLEET_DISK_TEMP_ROOT:-}"
+_env_disk_readings_file="${FLEET_DISK_READINGS_FILE:-}"
 if [[ -f "$FLEET_CONF" ]]; then
     # shellcheck disable=SC1090
     source "$FLEET_CONF"
@@ -304,7 +308,8 @@ unset _runtime_env _runtime_keys _key
 if [[ -n "$_env_engine_root" ]]; then
     FLEET_ENGINE_ROOT="$_env_engine_root"
 fi
-unset _env_engine_root
+export FLEET_DISK_TEMP_ROOT="$_env_disk_temp_root" FLEET_DISK_READINGS_FILE="$_env_disk_readings_file"
+unset _env_engine_root _env_disk_temp_root _env_disk_readings_file
 ENGINE="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
 GAME="$ENGINE/creations/game"
 # FLEET_MODEL_FABLE_PROBED is fleet-up's probe of an unpinned fable class. It
@@ -3017,7 +3022,8 @@ AUTO_CLEAN_INTERVAL_SECONDS=3600
 # Start a background fleet-clean pass over the fleet's temp dir when one is
 # due: at the first tick of a dispatcher process, then hourly. A self-reload
 # keeps the pid, so it does not make a pass due. The disk gate has no say here:
-# a full disk is what the pass is for.
+# a full disk is what the pass is for. $1 = the physical temp dir to clean,
+# default the fleet's own.
 auto_clean_tick() {
     [[ "${FLEET_AUTO_CLEAN:-0}" == 1 && "$DISPATCH_MODE" != dry-run ]] || return 0
     local now last="" pid=""
@@ -3035,18 +3041,20 @@ auto_clean_tick() {
         return 0
     fi
     unset "GATE_CLOSED_LOGGED[auto-clean-stamp]"
-    auto_clean_pass "$now" </dev/null &
+    auto_clean_pass "$now" "${1:-}" </dev/null &
 }
 
 auto_clean_pass() {
     local now="$1" alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/dispatcher-auto-clean"
-    local out="$AUTO_CLEAN_DIR/last.log" lock="$AUTO_CLEAN_DIR/lock.d" token root rc=0 last held
+    local out="$AUTO_CLEAN_DIR/last.log" lock="$AUTO_CLEAN_DIR/lock.d" token root="$2" rc=0 last held
     if ! fleet_pid_lock_acquire "$lock" "$BASHPID"; then
         log "auto clean: the previous pass is still running; not starting another"
         return 0
     fi
     token=$(cat "$lock/token" 2>/dev/null || true)
-    if root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>"$out" | tr -d '\r') && [[ -n "$root" ]]; then
+    [[ -n "$root" ]] \
+        || root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>"$out" | tr -d '\r') || root=""
+    if [[ -n "$root" ]]; then
         FLEET_STATE_DIR="$STATE_DIR" FLEET_CLEAN_NOW="$now" \
             "$BASH" "$FLEET_LIB_DIR/fleet-clean" --apply --temp-only --temp-scratch "$root" \
             --days "${FLEET_AUTO_CLEAN_DAYS:-1}" --root "$ENGINE" > "$out" 2>&1 || rc=$?
@@ -6268,10 +6276,12 @@ case "${1:-}" in
         ;;
     --auto-clean-tick)
         # Test/debug: one pass of the unattended temp cleanup's schedule, then
-        # wait for the pass it started. Refused without FLEET_DISK_TEMP_ROOT,
-        # so no test or diagnostic run reaches the live temp dir.
-        if [[ -z "${FLEET_DISK_TEMP_ROOT:-}" ]]; then
-            echo "fleet-dispatcher --auto-clean-tick: FLEET_DISK_TEMP_ROOT must name a temp dir" >&2
+        # wait for the pass it started. Refused unless the environment names a
+        # temp dir other than the live one, and the pass gets the directory
+        # that was checked.
+        _test_root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" test-temp-root | tr -d '\r') || _test_root=""
+        if [[ -z "$_test_root" ]]; then
+            echo "fleet-dispatcher --auto-clean-tick: refused, no temp dir of its own" >&2
             exit 2
         fi
         DISPATCH_MODE="$(read_dispatch_mode)"
@@ -6279,7 +6289,7 @@ case "${1:-}" in
             if [[ -n "${FLEET_DISPATCHER_TEST_TICK_HOOK:-}" ]]; then
                 "$FLEET_DISPATCHER_TEST_TICK_HOOK" "$((_tick + 1))"
             fi
-            auto_clean_tick
+            auto_clean_tick "$_test_root"
             wait
         done
         exit 0

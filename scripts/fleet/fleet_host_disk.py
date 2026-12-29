@@ -2,9 +2,12 @@
 
 `report` serves fleet-health, `gate` the dispatcher and fleet-gate-status, and
 `temp-root` names the directory every other reader of the temp dir must use.
+`test-temp-root` names it for a run that must not touch the live one.
 
 FLEET_DISK_MIN_GIB is the floor in GiB (default 32); 0 disables the hold.
 FLEET_ENGINE_ROOT names the main clone (default ~/src/IrredenEngine).
+The next two are for tests, and every tool takes them from the environment
+alone, whatever fleet-up.conf says:
 FLEET_DISK_TEMP_ROOT names the temp dir in place of the shell's /tmp.
 FLEET_DISK_READINGS_FILE replaces the volumes' readings in tests: a JSON file
 {"clones": [free, total], "temp": null}, in bytes, null for an unreadable one.
@@ -40,24 +43,44 @@ def temp_root():
     return physical(os.environ.get("FLEET_DISK_TEMP_ROOT") or "/tmp")
 
 
-def clones_root():
-    return physical(os.environ.get("FLEET_ENGINE_ROOT")
-                    or str(Path.home() / "src" / "IrredenEngine"))
+def test_temp_root():
+    """The temp dir of a test or diagnostic run; ValueError for the live one."""
+    named = os.environ.get("FLEET_DISK_TEMP_ROOT")
+    if not named:
+        raise ValueError("FLEET_DISK_TEMP_ROOT must name a temp dir, in the environment")
+    root = physical(named)
+    # The same directory can have two real paths: another case, or a mount.
+    if os.path.samefile(root, physical("/tmp")):
+        raise ValueError(f"FLEET_DISK_TEMP_ROOT names the live temp dir: {named}")
+    return root
 
 
-def conf_clones_root(conf):
-    """The main clone's root for a reader that has not sourced <conf>.
+def clones_root(named):
+    return physical(named or str(Path.home() / "src" / "IrredenEngine"))
 
-    fleet-dispatcher's precedence: the environment, then the conf, then the
-    default. Bash reads the conf, so an assignment expands as it does there.
+
+def settings():
+    """(floor in GiB, the main clone's root) as set, for a reader that has
+    sourced fleet-up.conf or takes the environment alone."""
+    return os.environ.get("FLEET_DISK_MIN_GIB"), os.environ.get("FLEET_ENGINE_ROOT")
+
+
+def conf_settings(conf):
+    """`settings` for a reader that has not sourced <conf>.
+
+    fleet-dispatcher's precedence: the conf wins for the floor, the environment
+    for the root. Bash reads the conf, so a value means what it means there.
     """
-    if os.environ.get("FLEET_ENGINE_ROOT") or not Path(conf).is_file():
-        return clones_root()
+    floor, root = settings()
+    if not Path(conf).is_file():
+        return floor, root
     done = subprocess.run(
         [shutil.which("bash") or "bash", "-c",
-         'source "$1" >/dev/null; printf %s "${FLEET_ENGINE_ROOT:-}"', "bash", str(conf)],
+         'source "$1" >/dev/null; '
+         'printf "%s\\0%s" "${FLEET_DISK_MIN_GIB:-}" "${FLEET_ENGINE_ROOT:-}"', "bash", str(conf)],
         capture_output=True, text=True, timeout=20, check=True)
-    return physical(done.stdout) if done.stdout else clones_root()
+    floor, conf_root = done.stdout.split("\0")
+    return floor, root or conf_root
 
 
 def floor_bytes(text):
@@ -80,16 +103,21 @@ def usage(name, path):
     return volume.free, volume.used, volume.total
 
 
-def report(floor_text=None, clones=clones_root):
-    """One row per volume; a row that could not be read carries `error`.
-
-    <clones> finds the main clone's root.
-    """
+def report(read_settings=settings):
+    """One row per volume; a row that could not be read carries `error`."""
     rows = {}
-    for name, locate in (("clones", clones), ("temp", temp_root)):
+    floor_text = root = unread = None
+    try:
+        floor_text, root = read_settings()
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        unread = f"cannot read the settings: {type(e).__name__}: {e}"
+    for name, locate in (("clones", lambda: clones_root(root)), ("temp", temp_root)):
         row = {"path": None, "free_bytes": None, "total_bytes": None,
                "used_percent": None, "floor_bytes": None, "error": None}
         rows[name] = row
+        if unread:
+            row["error"] = unread
+            continue
         try:
             row["floor_bytes"] = floor_bytes(floor_text)
         except ValueError:
@@ -136,9 +164,14 @@ def describe(rows):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["gate"]:
-        causes = shortfalls(report(os.environ.get("FLEET_DISK_MIN_GIB")))
+        causes = shortfalls(report())
         print("closed:" + "; ".join(causes) if causes else "open")
     elif sys.argv[1:] == ["temp-root"]:
         print(temp_root())
+    elif sys.argv[1:] == ["test-temp-root"]:
+        try:
+            print(test_temp_root())
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            sys.exit(str(e))
     else:
-        sys.exit("usage: fleet_host_disk.py gate|temp-root")
+        sys.exit("usage: fleet_host_disk.py gate|temp-root|test-temp-root")

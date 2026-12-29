@@ -1552,9 +1552,7 @@ def build_report(args):
     decision_rounds = collect_decision_rounds(state_dir, conf, report_now)
     report = {
         "window": {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": args.since or "boot"},
-        "disk": fleet_host_disk.report(
-            conf.get("FLEET_DISK_MIN_GIB", os.environ.get("FLEET_DISK_MIN_GIB")),
-            lambda: fleet_host_disk.conf_clones_root(conf_path)),
+        "disk": fleet_host_disk.report(lambda: fleet_host_disk.conf_settings(conf_path)),
         "host_load": host_load_report(state_dir, int(report_now.timestamp())),
         "daemons": daemons,
         "roles": roles,

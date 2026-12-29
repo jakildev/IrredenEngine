@@ -41,15 +41,19 @@ RATE_LIMIT_DIR="$STATE_DIR/rate-limit"
 # after the env is set, so a conf assignment wins as it does there): a
 # gate threshold or scope override set only in fleet-up.conf must read
 # the same here as in the dispatch decision. The clones' root is the
-# exception there and here: the environment wins.
+# exception there and here: the environment wins. The two FLEET_DISK_ test
+# seams come from the environment alone.
 FLEET_CONF="${FLEET_CONF:-$HOME/.fleet/fleet-up.conf}"
 _env_engine_root="${FLEET_ENGINE_ROOT:-}"
+_env_disk_temp_root="${FLEET_DISK_TEMP_ROOT:-}"
+_env_disk_readings_file="${FLEET_DISK_READINGS_FILE:-}"
 if [[ -f "$FLEET_CONF" ]]; then
     # shellcheck disable=SC1090
     source "$FLEET_CONF"
 fi
 export FLEET_ENGINE_ROOT="${_env_engine_root:-${FLEET_ENGINE_ROOT:-}}"
-unset _env_engine_root
+export FLEET_DISK_TEMP_ROOT="$_env_disk_temp_root" FLEET_DISK_READINGS_FILE="$_env_disk_readings_file"
+unset _env_engine_root _env_disk_temp_root _env_disk_readings_file
 
 # Same env vars and defaults as fleet-dispatcher, so output cannot
 # disagree with what the dispatcher actually evaluates.
@@ -181,7 +185,7 @@ from fleet_github_identity import LANES, quota_gate, user_environment
 from fleet_usage_retest import format_age, retest_status
 
 usage_dir = pathlib.Path(os.environ["USAGE_DIR"])
-disk = fleet_host_disk.report(os.environ.get("FLEET_DISK_MIN_GIB"))
+disk = fleet_host_disk.report()
 host_load = fleet_host_load.report(usage_dir.parent, int(time.time()))
 ratelimit_dir = pathlib.Path(os.environ["RATE_LIMIT_DIR"])
 stale_s = int(os.environ.get("USAGE_STALE_SECONDS", "3600"))

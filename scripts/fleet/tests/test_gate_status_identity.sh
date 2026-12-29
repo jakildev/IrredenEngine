@@ -195,4 +195,32 @@ assert_contains "$out" "launches held: clones volume ($env_clone)" "a clones' ro
 assert_contains "$(FLEET_ENGINE_ROOT="$env_clone" FLEET_CONF="$TMPROOT/clone.conf" \
     "$SCRIPT_DIR/fleet-dispatcher" --gate-status disk 2>/dev/null)" "clones volume ($env_clone)" "in the dispatcher too"
 
+# One floor and one temp dir for the three tools, however the conf spells them.
+mkdir -p "$TMPROOT/health/logs" "$TMPROOT/seam/tmp"
+seam=$(cd "$TMPROOT/seam/tmp" && pwd -P)
+echo '{"clones": [10737418240, 214748364800], "temp": [10737418240, 214748364800]}' > "$FLEET_DISK_READINGS_FILE"
+while IFS= read -r line; do
+    printf '%s\n' "$line" > "$TMPROOT/clone.conf"
+    verdicts=$(
+        export FLEET_ENGINE_ROOT="$env_clone" FLEET_CONF="$TMPROOT/clone.conf" FLEET_DISK_TEMP_ROOT="$seam"
+        "$SCRIPT_DIR/fleet-dispatcher" --gate-status disk 2>/dev/null | tr -d '\r'
+        GATE_UNCONFIGURED=1 status | tr -d '\r' \
+            | awk '/^  launches held: .* volume/ { sub(/^  launches held: /, ""); held = held (held ? "; " : "") $0 }
+                   END { print (held ? "closed:" held : "open") }'
+        { python3 "$SCRIPT_DIR/fleet-health" --logs-dir "$TMPROOT/health/logs" --json 2>/dev/null || true; } \
+            | python3 -c 'import json,sys
+w=[x.split(": ",1)[1] for x in json.load(sys.stdin)["warnings"] if x.startswith("Disk low")]
+print("closed:"+"; ".join(w) if w else "open")' | tr -d '\r'
+    )
+    assert_eq "$(wc -l <<<"$verdicts" | tr -d ' ')" 3 "three verdicts for: $line"
+    assert_eq "$(sort -u <<<"$verdicts" | wc -l | tr -d ' ')" 1 "and they agree"
+done <<'CONF'
+FLEET_DISK_MIN_GIB=0 # disable admission
+export FLEET_DISK_MIN_GIB="11"  # GiB
+FLEET_DISK_MIN_GIB=$((5 + 4))
+FLEET_DISK_TEMP_ROOT=/nowhere
+export FLEET_DISK_READINGS_FILE=/nowhere
+FLEET_DISK_MIN_GIB=many
+CONF
+
 summarize "fleet-gate-status identity labelling"
