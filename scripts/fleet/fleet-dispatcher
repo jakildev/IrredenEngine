@@ -3015,29 +3015,43 @@ sample_disk_gate() {
 
 # End the protection of scratch no dispatch can come back to, and the sessions
 # interrupted too long ago to come back. Runs only here, in the process that
-# publishes the dispatch records. What it cannot read holds the cleanup pass too,
-# which says so.
+# publishes the dispatch records. Whatever it leaves behind still protects.
+# The completion pass runs before the tick refreshes DISPATCH_MODE, so the mode is
+# read here.
 retire_scratch_inventories() {
-    end_old_sessions retire
+    local keep=()
+    [[ "$(read_dispatch_mode)" != dry-run ]] || keep=(--keep-sessions)
+    end_old_sessions retire ${keep[@]+"${keep[@]}"} || true
 }
 
 # The same limit for the one pane about to be launched, whatever else runs or is
 # cleaned up. Belongs before the first read of the pane's sidecar: gate, route,
-# claim and wrapper must all find the session there or all find it gone.
+# claim and wrapper must all find the session there or all find it gone. Fails
+# when it cannot tell or cannot end the session: nothing may launch there, the
+# wrapper would resume it. A dry-run launch resumes nothing and ends nothing.
 # $1 = the pane's worktree basename.
 expire_session() {
-    [[ -z "$1" || ! -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$1.session.json" ]] \
-        || end_old_sessions expire --agent "$1"
+    [[ "$DISPATCH_MODE" != dry-run ]] || return 0
+    end_old_sessions expire --agent "$1"
 }
 
-# $@ = the fleet_dispatch_scratch.py verb that ends them, and its arguments.
+# $@ = the fleet_dispatch_scratch.py verb that ends them, and its arguments. What
+# it prints is logged, a failure once until it changes or a run succeeds.
 end_old_sessions() {
-    local expired who
-    expired=$(FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
-        python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" "$@" --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r') || return 0
-    while IFS= read -r who; do
-        [[ -z "$who" ]] || log "$who is too old to resume: its sidecar is gone, the next launch is fresh"
-    done <<< "$expired"
+    local said line key="end-sessions $*" rc=0
+    said=$(FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
+        python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" "$@" --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r') || rc=$?
+    if (( rc == 0 )); then
+        unset "GATE_CLOSED_LOGGED[$key]"
+    else
+        said="${said:-the check of old sessions ($*) failed (exit $rc)}"
+        [[ "${GATE_CLOSED_LOGGED[$key]:-}" != "$said" ]] || return 1
+        GATE_CLOSED_LOGGED[$key]="$said"
+    fi
+    while IFS= read -r line; do
+        [[ -z "$line" ]] || log "$line"
+    done <<< "$said"
+    (( rc == 0 ))
 }
 
 AUTO_CLEAN_DIR="$STATE_DIR/auto-clean"
@@ -3494,9 +3508,10 @@ decline_standdown_count() {
 
 # Why the last "claim budget spent" tick actually stalled: route-failed,
 # claude-quota-closed, codex-unavailable, codex-cooldown, resume-route-failed,
-# no-projection-slice, or the mundane claim-attempts-exhausted. Set by
-# assign_for_pane and its dispatch_role callers before every assign_budget_hit;
-# consumed by note_gate_block so the log names the real cause.
+# session-expiry-failed, no-projection-slice, or the mundane
+# claim-attempts-exhausted. Set by assign_for_pane and its dispatch_role callers
+# before every assign_budget_hit; consumed by note_gate_block so the log names
+# the real cause.
 ASSIGN_BLOCK_REASON=""
 declare -A DISPATCH_GATE_REASON=()
 declare -A DISPATCH_GATE_COUNT=()
@@ -5081,7 +5096,9 @@ dispatch_role() {
         ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
         ASSIGN_AUTH_PRECHECKED="" ASSIGN_TARGET_EFFORT=""
         pane_basename=$(pane_worktree_basename "$pane_id") || pane_basename=""
-        expire_session "$pane_basename"
+        if ! expire_session "$pane_basename"; then
+            ASSIGN_BLOCK_REASON="session-expiry-failed"; assign_budget_hit=1; continue
+        fi
         if [[ -n "${ROLE_TARGET_BOUND[$role]+x}" && "$DISPATCH_MODE" == "live" ]]; then
             [[ -n "$pane_basename" ]] || continue
             if [[ "$role" != "worker" ]] || ! worktree_is_reserved "$pane_basename"; then

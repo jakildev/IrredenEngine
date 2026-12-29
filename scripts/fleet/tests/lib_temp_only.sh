@@ -2,8 +2,10 @@
 # test_fleet_clean_temp_only.sh (what goes and what stays),
 # test_fleet_clean_temp_only_schedule.sh (the dispatcher's schedule),
 # test_fleet_clean_temp_only_writes.sh (a write while an item is judged),
-# test_fleet_clean_temp_only_ownership.sh (dispatch evidence lost during a pass)
-# and test_fleet_clean_temp_only_resume.sh (a dispatch that resumes during one).
+# test_fleet_clean_temp_only_ownership.sh (dispatch evidence lost during a pass),
+# test_fleet_clean_temp_only_resume.sh (a dispatch that resumes during one),
+# test_fleet_clean_temp_only_resume_limit.sh (how long a session can be resumed)
+# and test_fleet_clean_temp_only_resume_faults.sh (a session that cannot be ended).
 # Sourced, never executed, after lib_assert.sh, with CLEAN, DISPATCHER and HELPER
 # set.
 #

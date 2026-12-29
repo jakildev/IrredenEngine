@@ -27,10 +27,12 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       session is launched again
   expire --agent <pane's worktree name> --now <epoch>
       for a pane with no dispatch: end its interrupted session if that can no
-      longer be resumed, and print a line that names it
-  retire --now <epoch>
+      longer be resumed, and print a line that names it; fail when it cannot be
+      read or ended
+  retire --now <epoch> [--keep-sessions]
       delete the inventories whose protection has ended, and print a line for
-      each interrupted session that can no longer be resumed
+      each interrupted session that can no longer be resumed; fail when one
+      cannot be ended. --keep-sessions ends none, so their inventories stay too
   protected --root <dir> [--root-id <id>]
       NUL-terminated fields: "known", the id of <dir>, the time of the oldest
       inventory (empty with none), then <entry name>, <what it appeared during>
@@ -494,37 +496,61 @@ def last_launch(sidecar):
 
 
 def give_up(sidecar, now):
-    """End the session of holder <sidecar> if it can no longer be resumed; whether
-    it was ended. Its inventory protects until `retire` finds it unnamed."""
+    """End the session of holder <sidecar> if it can no longer be resumed; a line
+    that says so, or None. Its inventory protects until `retire` finds it unnamed.
+    Raises OSError when it cannot be ended."""
     if now - last_launch(sidecar) <= RESUME_SECONDS:
-        return False
+        return None
     sidecar.path.unlink(missing_ok=True)
-    return True
+    return f"{sidecar.who} is too old to resume: its sidecar is gone, the next launch is fresh"
+
+
+def cannot_end(sidecar, error):
+    return (f"{sidecar.who} may be too old to resume and cannot be ended "
+            f"({type(error).__name__}: {error})")
 
 
 def expire(agent, now):
-    """Who was given up, or None."""
-    sidecar = interrupted(sessions_dir() / f"{agent}{SIDECAR_SUFFIX}")
-    return sidecar.who if sidecar and give_up(sidecar, now) else None
+    """The line of `give_up` for the session of <agent>, or None."""
+    try:
+        sidecar = interrupted(sessions_dir() / f"{agent}{SIDECAR_SUFFIX}")
+    except Unknown as e:
+        if isinstance(e.__cause__, OSError):
+            raise
+        # Nothing resumes from a damaged sidecar, and the launch replaces it.
+        return None
+    if sidecar is None:
+        return None
+    try:
+        return give_up(sidecar, now)
+    except OSError as e:
+        raise Unknown(cannot_end(sidecar, e)) from e
 
 
-def retire(now):
-    """Delete what no longer protects; return who can no longer be resumed."""
+def retire(now, keep_sessions=False):
+    """Delete what no longer protects; return the lines of the sessions that ended
+    and of those that could not be."""
     held = holders()
     panes = {holder.data.get("agent") for holder in held if holder.running}
-    kept, expired = set(), []
+    kept, expired, failed = set(), [], []
     for holder in held:
         # The wrapper of a launched pane may be writing its sidecar now, and a
         # record that names no pane may be that of any.
         pane = holder.path.name.removesuffix(SIDECAR_SUFFIX)
-        if not holder.running and all(panes) and pane not in panes and give_up(holder, now):
-            expired.append(holder.who)
+        ended = None
+        if not (keep_sessions or holder.running) and all(panes) and pane not in panes:
+            try:
+                ended = give_up(holder, now)
+            except OSError as e:
+                failed.append(cannot_end(holder, e))
+        if ended:
+            expired.append(ended)
         else:
             kept.add(holder.ident)
     for path in listed(inventory_dir(), ".json"):
         if path.stem not in kept:
             path.unlink(missing_ok=True)
-    return expired
+    return expired, failed
 
 
 def write_fields(*fields):
@@ -541,6 +567,7 @@ def main(argv):
     parser.add_argument("--now", type=int)
     parser.add_argument("--id")
     parser.add_argument("--agent")
+    parser.add_argument("--keep-sessions", action="store_true")
     parser.add_argument("--path")
     parser.add_argument("--cutoff", type=int)
     parser.add_argument("--to")
@@ -563,12 +590,15 @@ def main(argv):
         elif args.verb == "resume":
             resume(args.id, args.now)
         elif args.verb == "expire":
-            who = expire(args.agent, args.now)
-            if who:
-                print(who)
+            ended = expire(args.agent, args.now)
+            if ended:
+                print(ended)
         elif args.verb == "retire":
-            for who in retire(args.now):
-                print(who)
+            expired, failed = retire(args.now, args.keep_sessions)
+            for line in expired + failed:
+                print(line)
+            if failed:
+                return 1
         elif args.verb == "protected":
             try:
                 ident = held_root(args.root, args.root_id)

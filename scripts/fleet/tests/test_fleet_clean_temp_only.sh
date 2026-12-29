@@ -234,7 +234,8 @@ for agent in pool-2 ""; do
     exists "$sidecar" "T6 and so does the sidecar"
 done
 mv "$root/pool-1.json" "$RECORDS/pool-1.json"
-assert_eq "$(retire "$((NOW + 8 * 86400 + 1))" | tr -d '\r')" "the interrupted session on pool-2" \
+assert_eq "$(retire "$((NOW + 8 * 86400 + 1))" | tr -d '\r')" \
+    "the interrupted session on pool-2 is too old to resume: its sidecar is gone, the next launch is fresh" \
     "T6 after that the session is named as given up"
 gone "$second" "T6 its inventory goes"
 gone "$sidecar" "T6 and no launch can resume it"
