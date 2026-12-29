@@ -44,6 +44,8 @@ Thumbs.db
 # run_header_checks_standalone.cmake's scratch file list; it cleans up on
 # success, but a FATAL_ERROR on a real violation leaves it behind.
 .header-checks-files.cmake
+# Likewise run_clang_format_changed_standalone.cmake's.
+.format-changed-files.cmake
 __pycache__/
 
 # creations: keep demos, the voxel and font editors, and top-level CLAUDE.md; ignore private tools
