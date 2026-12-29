@@ -10,7 +10,8 @@
 #         --after-merge <PR>     that pull request has merged
 #         --after-close <issue>  that issue has closed
 #         --reading <what>       that reading is posted on this pull request
-#         --owner-step <what>    the owner has done this
+#         --owner-step "apply human:baseline-raise"
+#                                the owner has added that label; no other step
 #   fleet-merge-hold reading <PR> --evidence <comment> --head <sha> [--hold <id>] [--repo R]
 #   fleet-merge-hold release <PR> [--owner-done | --withdraw] [--hold <id>] [--repo R]
 #   fleet-merge-hold show <PR> [--repo R]

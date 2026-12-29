@@ -144,7 +144,7 @@
       "name": "fleet:approved",
       "scope": "pr",
       "color": "0e8a16",
-      "description": "Reviewer agent approved; safe for human merge"
+      "description": "Reviewer agent approved; the merge lane or the owner merges"
     },
     {
       "name": "fleet:has-nits",

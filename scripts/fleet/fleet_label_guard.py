@@ -35,7 +35,8 @@ EXIT_REFUSED = 3
 USE_INSTEAD = (
     "To keep an approved pull request from merging until one named thing has happened, run "
     "`fleet-merge-hold set <PR> --reason <why>` with one of --after-merge <PR>, "
-    "--after-close <issue>, --reading <what> or --owner-step <what>.")
+    "--after-close <issue>, --reading <what> or, for a baseline raise only the owner "
+    "permits, --owner-step \"apply human:baseline-raise\".")
 
 COMMANDS = ("pr", "issue", "label", "api")
 READ_VERBS = frozenset({"view", "list", "ls", "status", "diff", "checks"})

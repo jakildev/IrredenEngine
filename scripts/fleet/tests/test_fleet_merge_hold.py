@@ -144,6 +144,31 @@ class Set(HoldCase):
         record = hold.parse_record(self.row()["comments"][0])
         self.assertEqual((record["repo"], record["number"]), (REPO, 30))
 
+    def test_the_one_owner_step_is_the_baseline_label_and_never_the_merge(self):
+        for what in ("Decide whether to merge this policy change",
+                     "the owner authorizes merging this pull request",
+                     "Owner merge decision after Linux Fleet Tests completes",
+                     "Decide whether to merge this policy change (human:baseline-raise)",
+                     "apply human:baseline-raise, then decide the merge",
+                     "apply human:baseline-raise-later", "apply human:hold",
+                     "human:baseline-raise"):
+            with self.subTest(what=what):
+                self.run_refused("set", "10", *WHY, "--owner-step", what,
+                                 says="The merge is not an owner step")
+        self.assertEqual(self.row()["comments"], [])
+        self.run_ok("set", "10", *WHY, "--owner-step", "  apply   human:baseline-raise ")
+        record = hold.parse_record(self.row()["comments"][0])
+        self.assertEqual((record["kind"], record["what"]), ("owner", hold.OWNER_STEP))
+
+    def test_an_older_record_that_says_more_around_the_label_is_still_read(self):
+        body = hold.record_body({"v": 1, "kind": "owner", "reason": "x",
+                                 "what": "apply human:baseline-raise for the budget"}, REPO)
+        self.put_on(self.forge(body, login=gh.FLEET))
+        (found, state, _), = hold.assess(REPO, 10)
+        self.assertEqual((found.record["what"], state),
+                         ("apply human:baseline-raise for the budget", hold.WAITING))
+        self.assertTrue(hold.names_baseline_step(found.record["what"]))
+
     def test_a_blank_missing_or_second_condition_writes_nothing(self):
         for args, code in (
                 ((*WHY,), 2),
