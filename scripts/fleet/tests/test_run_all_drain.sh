@@ -145,4 +145,68 @@ EOF
     assert_eq "$(tree_survivors)" "" "T47 it does not survive"
 fi
 
+if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+    echo "T48: with no anchor, a process stays the suite's when the runner has ended its parent"
+    d=$(new_repo_sandbox t48)
+    # The holder is in the suite's group and its child is not. The holder ends at
+    # the first TERM. The child outlives it, and once its parent is gone it stops
+    # the runner, if the case asks for that.
+    cat > "$d/test_holder.sh" <<'EOF'
+#!/usr/bin/env bash
+bash "$FIXTURE_DIR/holder" &
+until [[ -e "$TREE_DIR/ready" ]]; do "$REAL_SLEEP" 0.05; done
+[[ "$HOLDER_SUITE" == ends ]] || wait
+EOF
+    mkdir "$d/fixture"
+    cp "$tree_repo/fixture/sleep" "$d/fixture/"
+    cat > "$d/fixture/holder" <<'EOF'
+#!/usr/bin/env bash
+echo "holder $$" >> "$TREE_DIR/pids"
+set -m
+bash "$FIXTURE_DIR/held" "$$" &
+wait
+EOF
+    cat > "$d/fixture/held" <<'EOF'
+#!/usr/bin/env bash
+echo "held $$" >> "$TREE_DIR/pids"
+on_term() {
+    trap '' TERM
+    while kill -0 "$1" 2>/dev/null; do "$REAL_SLEEP" 0.02; done
+    : > "$TREE_DIR/orphaned"
+    [[ -z "$HOLDER_STOPS" ]] || kill -TERM "$(cat "$TREE_DIR/runner.pid")"
+}
+trap 'on_term "$1"' TERM
+: > "$TREE_DIR/ready"
+for (( i = 0; i < 300; i++ )); do "$REAL_SLEEP" 0.2; done
+EOF
+    commit_sandbox "$d"
+    # $1 = whether the suite `ends` or `hangs`, $2 = `stops` when the runner is to
+    # be stopped, $3 = serial or jobs.
+    holder_run_of() {
+        local args=(--timeout 3) runner_pid
+        [[ "$1" == hangs ]] || args=(--timeout 600)
+        [[ "$3" == serial ]] || args+=(--jobs 2)
+        tree_env "$d" "holder-$1-${2:-runs}-$3"
+        # Written by the runner's own process before it becomes the runner.
+        HOLDER_SUITE="$1" HOLDER_STOPS="$2" PATH="$no_anchor:$FIXTURE_DIR:$PATH" bash -c \
+            'echo "$$" > "$TREE_DIR/runner.pid"; exec bash "$@"' _ "$d/run_all.sh" "${args[@]}" \
+            > "$TREE_DIR/runner.out" 2>&1
+        rc=$?
+        out=$(cat "$TREE_DIR/runner.out")
+    }
+    for arm in serial jobs; do
+        for suite in hangs ends; do
+            case_name="T48 $arm, a stop while a suite that $suite is being ended:"
+            holder_run_of "$suite" stops "$arm"
+            [[ -e "$TREE_DIR/orphaned" ]] && ok "$case_name control: the process was asked to end, and lost its parent" \
+                || bad "$case_name control: the process was asked to end, and lost its parent"
+            assert_eq "$rc" "143" "$case_name the exit status is the signal's"
+            assert_eq "$(tree_survivors)" "" "$case_name nothing survives"
+        done
+        holder_run_of ends "" "$arm"
+        assert_eq "$rc:$(result_lines "$out")" "0:PASS  test_holder.sh" "T48 $arm: a suite that ends by itself passes"
+        assert_eq "$(tree_survivors)" "" "T48 $arm: ... and nothing it started survives"
+    done
+fi
+
 summarize "run_all.sh drain tests"

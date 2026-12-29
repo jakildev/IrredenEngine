@@ -313,10 +313,11 @@ fi
 # `shell` for everything below the calling shell, or `parent` for everything
 # below the calling shell's parent, leaving the caller out. $3 is the mark of
 # the suite, or of the run for `shell`. A process named in the rows file by an
-# earlier call stays owned when its parent has ended. For `shell`, the runner's
-# own shells get no row: a pid in $work/held that is a child of the runner, or of
-# another such shell. Any other process with such a number got it after a leader
-# or a worker ended, and is shown.
+# earlier call stays owned when its parent has ended. For `shell` so does one
+# named in the rows file of any suite, whose leader may have ended that parent.
+# For `shell`, the runner's own shells get no row: a pid in $work/held that is a
+# child of the runner, or of another such shell. Any other process with such a
+# number got it after a leader or a worker ended, and is shown.
 # Fails when the table cannot be read within five seconds.
 owned_processes() (
     tries=0
@@ -346,6 +347,11 @@ owned_processes() (
             exit
         fi
         touch "$2"
+        # Read after the table: a leader publishes its rows before it signals, so
+        # a parent this table no longer shows had its children listed by now.
+        rows=("$2")
+        [[ "$1" != shell ]] || rows+=("$work"/owned/*/rows)
+        cat "${rows[@]}" > "$2.known"
         LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" '
             BEGIN { split(held_pids, list); for (i in list) held[list[i]] = 1 }
             FILENAME == ARGV[1] { reader = $1; next }
@@ -407,7 +413,7 @@ owned_processes() (
                     if ((order[i] in owned) && !(parent[order[i]] in owned)) show(order[i], 0)
                 for (i = 1; i <= count; i++)
                     if ((order[i] in owned) && !(order[i] in shown)) show(order[i], 0)
-            }' "$2.reader" "$2.marked" "$2" "$2.table" > "$2.new" \
+            }' "$2.reader" "$2.marked" "$2.known" "$2.table" > "$2.new" \
             && mv -f "$2.new" "$2" && echo read > "$2.done" || echo unread > "$2.done"
     ) </dev/null >/dev/null 2>&1 &
     reader=$!
@@ -473,13 +479,16 @@ signal_group() {
 
 # Runs inside the leader's group. After $1 seconds it records what the suite in
 # directory $2 is running, then ends it. It ignores TERM, so a group-wide signal
-# leaves it there to escalate.
+# leaves it there to escalate. USR1, from a leader whose suite has ended, ends it
+# and its sleep.
 watch_deadline() {
     local tries=0 left="$1" ends=$((SECONDS + $1))
     trap '' TERM
+    trap 'kill -KILL $(jobs -p); exit' USR1
     # Unlike this shell the sleep can be ended, which stop_run does. When the
-    # suite does it, by a signal to its group, the deadline still stands.
-    until (trap - TERM; exec sleep "$left"); do
+    # suite does it, by a signal to its group, the deadline still stands. In the
+    # background, for bash holds a trap back while a foreground child runs.
+    until (trap - TERM; exec sleep "$left") & wait "$!"; do
         left=$((ends - SECONDS))
         [[ $left -gt 0 && ! -e "$work/stopping" ]] || break
     done
@@ -516,8 +525,8 @@ await_stop() {
 # Ends what the suite in directory $1 left running, and creates $1/drained once
 # the process table has shown that nothing is left. The caller is its leader.
 drain_suite() {
-    # The watcher's sleep is still in the group, and would fill the first reading.
-    signal_group TERM
+    # No signal before the first reading: with no anchor, a process whose parent
+    # that signal ended would have no link left.
     ( end_linked parent "$1/rows" "$mark.${1##*/}" 2 ) && : > "$1/drained"
 }
 
@@ -541,7 +550,9 @@ lead_suite() {
             wait "$watcher"
         elif [[ -n "$watcher" ]]; then
             # A watcher that wakes from here on sees `status` and does nothing.
-            kill -KILL "$watcher" 2>/dev/null
+            # Not waited for: bash can miss a signal just before a `wait`. The
+            # drain then finds the watcher and its sleep, and ends them.
+            kill -USR1 "$watcher" 2>/dev/null
         fi
         [[ -e "$dir/timed-out" || -e "$work/stopping" ]] || drain_suite "$dir"
     fi
