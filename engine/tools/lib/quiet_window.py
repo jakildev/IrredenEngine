@@ -23,7 +23,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import IO, NamedTuple, TypeVar
+from typing import IO, TypeVar
 
 try:
     import fcntl
@@ -630,36 +630,26 @@ def tree_snapshot(
     return values, parents
 
 
-class Park(NamedTuple):
-    """An excluded park: its row's path, and the start stamp its process wrote there."""
+def killed_mark(row: Path) -> Path:
+    """What `drop_rows` renames the row of a killed parker to.
 
-    row: Path
-    start_time: int
+    `own_row` gives every parker a name of its own, so the mark is that
+    parker's alone, whatever its row said when it was read.
+    """
+    return row.with_suffix(MARK_SUFFIX)
 
-    @classmethod
-    def of(cls, row: Path, state: dict) -> Park:
-        return cls(row, int(state.get("start_time", 0)))
 
-    @property
-    def mark(self) -> Path:
-        """What `drop_rows` renames the row to; the stamp tells it from a later park's."""
-        return self.row.with_name(f"{self.row.stem}-{self.start_time}{MARK_SUFFIX}")
-
-    def killed(self) -> bool:
-        """Whether a park that has ended may have been killed: one that ended by itself has no row.
-
-        A park whose stamp could not be read counts as killed, since its mark
-        may carry the stamp that a later write of its row gained.
-        """
-        # The row first: a rename between two looks in the other order hides both.
-        return not (self.start_time and absent(self.row) and absent(self.mark))
+def maybe_killed(row: Path) -> bool:
+    """Whether the ended park of `row` may have been killed: one that ended by itself has no row."""
+    # The row first: a rename between two looks in the other order hides both.
+    return not (absent(row) and absent(killed_mark(row)))
 
 
 def settled_snapshot(
     holder: int,
     excluded: set[int],
     runtime_roots: tuple[Path, ...],
-    parks: dict[int, Park],
+    parks: dict[int, Path],
 ) -> tuple[dict[int, float], dict[int, int], dict[int, float]]:
     """Keep the holder and park totals on the same side of a reap."""
     while True:
@@ -670,7 +660,7 @@ def settled_snapshot(
 
 
 def park_cpu(
-    holder: int, parents: dict[int, int], parks: dict[int, Park]
+    holder: int, parents: dict[int, int], parks: dict[int, Path]
 ) -> dict[int, float] | None:
     """A missing process may have handed its CPU to an already-read ancestor."""
     # Windows never folds a child's CPU into its parent.
@@ -691,7 +681,7 @@ def park_cpu(
 
 
 def ended_park_cpu(
-    parks: dict[int, Park],
+    parks: dict[int, Path],
     seen: dict[int, float],
     before: dict[int, float],
     before_parents: dict[int, int],
@@ -708,7 +698,7 @@ def ended_park_cpu(
     """
     credit: dict[int, float] = {}
     for root, used in seen.items():
-        if root in after_parents or parks[root].killed():
+        if root in after_parents or maybe_killed(parks[root]):
             continue
         heir = before_parents.get(root, 0)
         while heir and heir not in after:
@@ -737,7 +727,7 @@ class Trail:
         self.gap_cpu = 0.0
 
 
-def cpu_used(begin: Snapshot, end: Snapshot, parks: dict[int, Park]) -> float:
+def cpu_used(begin: Snapshot, end: Snapshot, parks: dict[int, Path]) -> float:
     """CPU seconds the tree used from one snapshot to a later one."""
     before, before_parents, seen = begin
     after, after_parents, _ = end
@@ -765,13 +755,13 @@ def sample_cores(
     excluded: set[int],
     duration: float,
     runtime_roots: tuple[Path, ...] = (),
-    parks: dict[int, Park] | None = None,
+    parks: dict[int, Path] | None = None,
     trail: Trail | None = None,
 ) -> tuple[float, float, float]:
     """Cores the holder's tree used over `duration`, and when the sample began and ended.
 
-    `parks` holds each excluded park by its root pid. A root that is gone by the
-    end of the sample is removed from it. `trail` receives what the
+    `parks` maps the root pid of each excluded park to its row. A root that is
+    gone by the end of the sample is removed from it. `trail` receives what the
     tree used since the previous sample that was given it.
     """
     parks = {} if parks is None else parks
@@ -955,8 +945,14 @@ def parker_dir(path: Path, meta: dict) -> Path:
     return path / "parkers" / str(meta.get("id", ""))
 
 
-def live_parkers(path: Path, meta: dict, *, admission: bool = False) -> list[dict]:
-    rows = []
+def own_row(rows: Path) -> Path:
+    """A new row path for this parker, which no later process with its pid can share."""
+    return rows / f"{os.getpid()}-{uuid.uuid4().hex}.json"
+
+
+def live_rows(path: Path, meta: dict, *, admission: bool = False) -> dict[Path, dict]:
+    """The rows whose parker still runs, by their file."""
+    rows = {}
     directory = parker_dir(path, meta)
     entries = admission_entries(directory) if admission else directory.glob("*.json")
     for entry in entries:
@@ -964,8 +960,12 @@ def live_parkers(path: Path, meta: dict, *, admission: bool = False) -> list[dic
             continue
         row = admission_row(entry, "pid") if admission else read_json(entry)
         if row and parker_alive(row, source=entry if admission else None):
-            rows.append(row)
+            rows[entry] = row
     return rows
+
+
+def live_parkers(path: Path, meta: dict, *, admission: bool = False) -> list[dict]:
+    return list(live_rows(path, meta, admission=admission).values())
 
 
 def settle_quiet(record: dict) -> float:
@@ -1713,7 +1713,7 @@ def release_ended_holds() -> None:
 
 
 def excluded_roots(
-    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Park],
+    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path],
     *, strict: bool = False,
 ) -> set[int]:
     """The subtrees a sample leaves out; adds the lease's other live parks to `parks`.
@@ -1725,11 +1725,10 @@ def excluded_roots(
     roots = {own_pid}
     if measurement_root > 0:
         roots.add(measurement_root)
-    for row in live_parkers(path, meta, admission=strict):
+    for entry, row in live_rows(path, meta, admission=strict).items():
         pid = int(row["pid"])
         if pid != own_pid:
-            entry = parker_dir(path, meta) / f"{pid}.json"
-            parks[int(row.get("call_root", 0)) or pid] = Park.of(entry, row)
+            parks[int(row.get("call_root", 0)) or pid] = entry
         root = int(row.get("measurement_root", 0))
         if root > 0:
             roots.add(root)
@@ -1982,7 +1981,7 @@ def drop_rows(path: Path, meta: dict, launcher_token: str = "") -> None:
             continue
         with contextlib.suppress(*UNREAD_ERRORS):
             if not parker_alive(row, source=entry):
-                replace_retrying_sharing_violation(entry, Park.of(entry, row).mark)
+                replace_retrying_sharing_violation(entry, killed_mark(entry))
     if not launcher_token:
         return
     # After the rows, so that one renamed during that pass is found here.
@@ -2057,8 +2056,8 @@ def cmd_park(args: argparse.Namespace) -> int:
         rows = bind_parker(path, meta)
     if rows is None:
         return 0
-    parker_path = rows / f"{os.getpid()}.json"
-    parks: dict[int, Park] = {}
+    parker_path = own_row(rows)
+    parks: dict[int, Path] = {}
     trail = Trail()
     failed = 0
     sample = threshold = sampled_through = 0.0

@@ -261,7 +261,7 @@ start_heavy() {
     local pid
     if wait_until 25 test -s "$CASE/heavy.pid"; then
         pid=$(cat "$CASE/heavy.pid")
-        if wait_until 40 compgen -G "$IR_LOCK_ROOT/quiet/leases/pane/parkers/*/$pid.json" >/dev/null &&
+        if wait_until 40 compgen -G "$IR_LOCK_ROOT/quiet/leases/pane/parkers/*/$pid-*.json" >/dev/null &&
                 [[ ! -f "$CASE/held" ]]; then
             echo yes > "$CASE/heavy.registered"
         fi
