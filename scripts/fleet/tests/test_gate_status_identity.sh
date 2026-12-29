@@ -179,4 +179,20 @@ json=$(GATE_UNCONFIGURED=1 status --json)
 assert_eq "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["disk"]["temp"]["free_bytes"])' "$json")" \
     1073741824 "JSON carries the disk reading"
 
+# The clones' root set only in the conf, unexported; then one in the
+# environment as well, which wins. fleet-dispatcher names the same directory.
+mkdir "$TMPROOT/conf-clone" "$TMPROOT/env-clone"
+conf_clone=$(cd "$TMPROOT/conf-clone" && pwd -P) env_clone=$(cd "$TMPROOT/env-clone" && pwd -P)
+printf 'FLEET_ENGINE_ROOT="%s"\n' "$conf_clone" > "$TMPROOT/clone.conf"
+echo '{"clones": [1073741824, 214748364800], "temp": [107374182400, 214748364800]}' > "$FLEET_DISK_READINGS_FILE"
+unset FLEET_ENGINE_ROOT
+out=$(FLEET_CONF="$TMPROOT/clone.conf" GATE_UNCONFIGURED=1 status)
+assert_contains "$out" "launches held: clones volume ($conf_clone)" "a clones' root set only in the conf is the one read"
+assert_contains "$(FLEET_CONF="$TMPROOT/clone.conf" "$SCRIPT_DIR/fleet-dispatcher" --gate-status disk 2>/dev/null)" \
+    "clones volume ($conf_clone)" "the dispatcher reads that one too"
+out=$(FLEET_ENGINE_ROOT="$env_clone" FLEET_CONF="$TMPROOT/clone.conf" GATE_UNCONFIGURED=1 status)
+assert_contains "$out" "launches held: clones volume ($env_clone)" "a clones' root in the environment wins"
+assert_contains "$(FLEET_ENGINE_ROOT="$env_clone" FLEET_CONF="$TMPROOT/clone.conf" \
+    "$SCRIPT_DIR/fleet-dispatcher" --gate-status disk 2>/dev/null)" "clones volume ($env_clone)" "in the dispatcher too"
+
 summarize "fleet-gate-status identity labelling"

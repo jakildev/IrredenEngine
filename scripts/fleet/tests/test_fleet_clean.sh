@@ -593,6 +593,21 @@ if ln -s "$TS/deps-cache/head/CMakeCache.txt" "$TS/deps-bare/head/CMakeCache.txt
 else
     rm -f "$TS/deps-bare/head/CMakeCache.txt"
 fi
+# What no fetch leaves in a _deps/ beside a cache: a bare repository, a linked
+# checkout, a checkout below the clones' level, one under another name.
+for shape in linked nested named; do
+    mkdir -p "$TS/deps-$shape/head/_deps"
+    echo cache > "$TS/deps-$shape/head/CMakeCache.txt"
+done
+git init -q --bare "$TS/deps-bare-repo/head/_deps/example-src"
+echo cache > "$TS/deps-bare-repo/head/CMakeCache.txt"
+git -C "$ENGINE" worktree add -q --detach "$TS/deps-linked/head/_deps/example-src"
+rm -rf "$ENGINE/.git/worktrees/example-src"
+for shape in deps-nested/head/_deps/mine/example-src deps-named/head/_deps/example; do
+    git init -q "$TS/$shape"
+    git -C "$TS/$shape" config commit.gpgsign false
+    local_commit "$TS/$shape"
+done
 git -C "$ENGINE" worktree add -q --detach "$TS/wt-holder/wt-reg"
 git -C "$ENGINE" worktree add -q --detach "$TS/lost-wt/wt-lost"
 rm -rf "$ENGINE/.git/worktrees/wt-lost"
@@ -650,6 +665,14 @@ assert_contains "$out" "tmp/deps-bare  (checkout $TS/deps-bare/head/_deps/exampl
     "T7 a clone in a _deps/ with no CMake cache beside it keeps its entry"
 assert_contains "$out" "tmp/deps-beside  (checkout $TS/deps-beside/head/example-src: 1 commit(s)" \
     "T7 a clone beside _deps/ keeps its entry"
+assert_contains "$out" "tmp/deps-bare-repo  ($TS/deps-bare-repo/head/_deps/example-src is a bare repository)" \
+    "T7 a bare repository in a fetched clone's place keeps its entry"
+assert_contains "$out" "tmp/deps-linked  ($TS/deps-linked/head/_deps/example-src is a linked checkout)" \
+    "T7 a linked checkout in a fetched clone's place keeps its entry"
+assert_contains "$out" "tmp/deps-nested  (checkout $TS/deps-nested/head/_deps/mine/example-src: 1 commit(s)" \
+    "T7 a checkout deeper in a _deps/ keeps its entry"
+assert_contains "$out" "tmp/deps-named  (checkout $TS/deps-named/head/_deps/example: 1 commit(s)" \
+    "T7 a checkout in a _deps/ under no fetched name keeps its entry"
 assert_line temp-scratch "tmp/fleet-pool-1" "T7 an idle pane's stale scratch dir is reclaimable"
 assert_absent "$out" "tmp/fresh  (" "T7 an entry written after the others is not listed"
 assert_absent "$out" "tmp/mixed" "T7 an entry with one new file deep inside is not listed"
@@ -722,6 +745,8 @@ assert_gone "$TS/.hidden-old" "T8 the stale dot-entry removed"
 assert_gone "$TS/deps-cache" "T8 the entry holding only a fetched dependency removed"
 assert_exists "$TS/deps-bare/head/_deps/example-src/local.txt" "T8 the clone with no CMake cache kept"
 assert_exists "$TS/deps-beside/head/example-src/local.txt" "T8 the clone beside _deps/ kept"
+assert_exists "$TS/deps-bare-repo/head/_deps/example-src/HEAD" "T8 the bare repository in a _deps/ kept"
+assert_exists "$TS/deps-linked/head/_deps/example-src/.git" "T8 the linked checkout in a _deps/ kept"
 assert_gone "$TS/clone-clean" "T8 the clean pushed clone removed"
 assert_gone "$TS/fleet-pool-1" "T8 the idle pane's scratch dir removed"
 assert_gone "$TS/clone-dirty/build" "T8 the kept clone's stale build removed"

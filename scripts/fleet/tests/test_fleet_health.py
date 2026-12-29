@@ -463,6 +463,23 @@ class HostDisk(Env):
                 _, report = self.run_report()
                 self.assertEqual(bool(self.disk_warnings(report)), warned)
 
+    def test_clones_root_set_only_in_the_conf(self):
+        self.addCleanup(os.environ.__setitem__, "HOME", os.environ.get("HOME", ""))
+        os.environ["HOME"] = Path(self.tmp.name).as_posix()
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        conf = self.root / "fleet-up.conf"
+        for value in (f'"{other.as_posix()}"', '"$HOME/other"  # the data volume'):
+            with self.subTest(conf=value):
+                conf.write_text(f"echo noise\nFLEET_ENGINE_ROOT={value}\n")
+                os.environ["FLEET_ENGINE_ROOT"] = str(self.clones)
+                _, report = self.run_report()
+                self.assertEqual(report["disk"]["clones"]["path"], self.clones.resolve().as_posix())
+                del os.environ["FLEET_ENGINE_ROOT"]
+                _, report = self.run_report()
+                self.assertEqual(report["disk"]["clones"]["path"], other.resolve().as_posix())
+                self.assertEqual(self.measured["clones"], other.resolve().as_posix())
+
     def test_live_probe_reads_this_host(self):
         free, used, total = self._usage("temp", str(self.temp))
         self.assertGreater(total, 0)

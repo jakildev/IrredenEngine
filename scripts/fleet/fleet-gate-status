@@ -40,12 +40,16 @@ RATE_LIMIT_DIR="$STATE_DIR/rate-limit"
 # Source the conf the dispatcher sources, the same way (a plain `source`
 # after the env is set, so a conf assignment wins as it does there): a
 # gate threshold or scope override set only in fleet-up.conf must read
-# the same here as in the dispatch decision.
+# the same here as in the dispatch decision. The clones' root is the
+# exception there and here: the environment wins.
 FLEET_CONF="${FLEET_CONF:-$HOME/.fleet/fleet-up.conf}"
+_env_engine_root="${FLEET_ENGINE_ROOT:-}"
 if [[ -f "$FLEET_CONF" ]]; then
     # shellcheck disable=SC1090
     source "$FLEET_CONF"
 fi
+export FLEET_ENGINE_ROOT="${_env_engine_root:-${FLEET_ENGINE_ROOT:-}}"
+unset _env_engine_root
 
 # Same env vars and defaults as fleet-dispatcher, so output cannot
 # disagree with what the dispatcher actually evaluates.

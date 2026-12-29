@@ -4,6 +4,7 @@
 `temp-root` names the directory every other reader of the temp dir must use.
 
 FLEET_DISK_MIN_GIB is the floor in GiB (default 32); 0 disables the hold.
+FLEET_ENGINE_ROOT names the main clone (default ~/src/IrredenEngine).
 FLEET_DISK_TEMP_ROOT names the temp dir in place of the shell's /tmp.
 FLEET_DISK_READINGS_FILE replaces the volumes' readings in tests: a JSON file
 {"clones": [free, total], "temp": null}, in bytes, null for an unreadable one.
@@ -21,26 +22,42 @@ GIB = 1 << 30
 DEFAULT_FLOOR_GIB = 32
 
 
-def temp_root():
-    """The physical directory the fleet's shell calls /tmp.
+def physical(named):
+    """The real directory the fleet's shell calls <named>.
 
-    Under MSYS that is <msys root>/tmp, which a native python does not find
-    under the name /tmp; cygpath knows it.
+    Under MSYS a native python finds neither /tmp, which is <msys root>/tmp,
+    nor /c/...; cygpath knows both.
     """
-    named = os.environ.get("FLEET_DISK_TEMP_ROOT")
-    if not named:
-        named = "/tmp"
-        cygpath = shutil.which("cygpath")
-        if cygpath:
-            done = subprocess.run([cygpath, "-am", named], capture_output=True, text=True,
-                                  timeout=20, check=True)
-            named = done.stdout.strip()
+    cygpath = shutil.which("cygpath")
+    if cygpath:
+        done = subprocess.run([cygpath, "-am", named], capture_output=True, text=True,
+                              timeout=20, check=True)
+        named = done.stdout.strip()
     return Path(os.path.realpath(named)).as_posix()
+
+
+def temp_root():
+    return physical(os.environ.get("FLEET_DISK_TEMP_ROOT") or "/tmp")
 
 
 def clones_root():
-    named = os.environ.get("FLEET_ENGINE_ROOT") or Path.home() / "src" / "IrredenEngine"
-    return Path(os.path.realpath(named)).as_posix()
+    return physical(os.environ.get("FLEET_ENGINE_ROOT")
+                    or str(Path.home() / "src" / "IrredenEngine"))
+
+
+def conf_clones_root(conf):
+    """The main clone's root for a reader that has not sourced <conf>.
+
+    fleet-dispatcher's precedence: the environment, then the conf, then the
+    default. Bash reads the conf, so an assignment expands as it does there.
+    """
+    if os.environ.get("FLEET_ENGINE_ROOT") or not Path(conf).is_file():
+        return clones_root()
+    done = subprocess.run(
+        [shutil.which("bash") or "bash", "-c",
+         'source "$1" >/dev/null; printf %s "${FLEET_ENGINE_ROOT:-}"', "bash", str(conf)],
+        capture_output=True, text=True, timeout=20, check=True)
+    return physical(done.stdout) if done.stdout else clones_root()
 
 
 def floor_bytes(text):
@@ -63,10 +80,13 @@ def usage(name, path):
     return volume.free, volume.used, volume.total
 
 
-def report(floor_text=None):
-    """One row per volume; a row that could not be read carries `error`."""
+def report(floor_text=None, clones=clones_root):
+    """One row per volume; a row that could not be read carries `error`.
+
+    <clones> finds the main clone's root.
+    """
     rows = {}
-    for name, locate in (("clones", clones_root), ("temp", temp_root)):
+    for name, locate in (("clones", clones), ("temp", temp_root)):
         row = {"path": None, "free_bytes": None, "total_bytes": None,
                "used_percent": None, "floor_bytes": None, "error": None}
         rows[name] = row

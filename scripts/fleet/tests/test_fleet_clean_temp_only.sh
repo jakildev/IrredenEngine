@@ -309,4 +309,65 @@ gone "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T7 and clears the alert"
 (unset FLEET_DISK_TEMP_ROOT; "$DISPATCHER" --auto-clean-tick >/dev/null 2>&1)
 assert_eq "$?" 2 "T7 the test hook refuses the live temp dir"
 
+echo "T8: a write between the last look and the move"
+# The dispatch knows every entry, so only what it writes can keep one. The
+# wrapped python3 makes the write as the move starts.
+rm -rf "$FLEET_STATE_DIR"/scratch-inventory "$RECORDS"/*.json
+cmake_build "$TS/late/session/build"
+cmake_build "$TS/late-entry"
+echo x > "$TS/late-file"
+git -C "$ENGINE" worktree add -q --detach "$TS/late-wt"
+cmake_build "$TS/late-wt/build"
+mkdir "$TS/fleet-pool-3" "$TS/late-idle"
+echo keep > "$TS/late/session/keep"
+sleep 1
+began pool-6 "$(date +%s)"
+sleep 1
+echo now > "$TS/late/session/keep"
+real_python=$(command -v python3)
+cat > "$root/bin/python3" <<PY
+#!/usr/bin/env bash
+if [[ "\$2" == aside ]]; then
+    path=""
+    for ((n = 1; n < \$#; n++)); do
+        [[ "\${!n}" != --path ]] || { n=\$((n + 1)); path="\${!n}"; }
+    done
+    case "\$path" in
+        */session/build | */late-entry) echo late >> "\$path/CMakeCache.txt" ;;
+        */late-wt) echo late >> "\$path/build/CMakeCache.txt" ;;
+        */late-file) echo late >> "\$path" ;;
+        */fleet-pool-3) echo '{}' > "$HOME/.fleet/reservations/pool-3.json" ;;
+    esac
+fi
+exec "$real_python" "\$@"
+PY
+chmod +x "$root/bin/python3"
+mkdir -p "$HOME/.fleet/reservations"
+PATH="$root/bin:$PATH" clean --apply
+assert_eq "$rc" 0 "T8 skips are not failures"
+for f in late/session/build/CMakeCache.txt late-entry/CMakeCache.txt late-file late-wt/build/CMakeCache.txt; do
+    assert_contains "$(cat "$TS/$f" 2>/dev/null)" "late" "T8 the write in $f is still there"
+done
+for f in late/session/build late-entry late-file late-wt; do
+    assert_contains "$out" "$TS/$f (changed since discovery: written since discovery)" "T8 $f was put back, and says why"
+done
+assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/late-wt " "T8 the worktree is registered where it was"
+exists "$TS/fleet-pool-3" "T8 the scratch dir of a pane that turned busy is put back"
+assert_contains "$out" "fleet-pool-3 (changed since discovery: busy: reserved)" "T8 and says why"
+gone "$TS/late-idle" "T8 the entry nobody wrote to goes"
+assert_eq "$(find "$TS" -name '.fleet-clean-aside*')" "" "T8 no aside dir is left"
+rm -f "$root/bin/python3" "$HOME/.fleet/reservations/pool-3.json"
+ended pool-6
+
+echo "T9: a registered worktree's own age"
+git -C "$ENGINE" worktree add -q --detach "$TS/wt-stale"
+git -C "$ENGINE" worktree add -q --detach "$TS/wt-fresh"
+"$real_python" -c 'import os, sys; os.utime(sys.argv[1], (int(sys.argv[2]),) * 2)' "$TS/wt-fresh/.gitignore" "$LATER"
+clean --apply
+assert_eq "$rc" 0 "T9 apply with no dispatch running exits 0"
+gone "$TS/wt-stale" "T9 a clean worktree untouched for the age goes"
+exists "$TS/wt-fresh/.gitignore" "T9 one a session touched within it stays"
+assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/wt-fresh " "T9 and stays registered"
+assert_absent "$(git -C "$ENGINE" worktree list)" "tmp/wt-stale " "T9 the other's registration goes with it"
+
 summarize "fleet-clean temp-only tests"

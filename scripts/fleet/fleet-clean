@@ -50,11 +50,12 @@
 #                  registered worktree, the home dir or ~/.fleet; a checkout
 #                  that is dirty or has a commit on no remote-tracking ref, a
 #                  linked checkout or a bare repository (checkouts inside its
-#                  build dirs, and dependency clones in a _deps/ beside a
-#                  CMakeCache.txt, do not count); a socket, pipe or device; a
-#                  locks/ dir; when it is the scratch dir fleet-<pane> of a
-#                  busy pane; or when another user owns it. An entry that
-#                  stays gives up its build dirs under the scratch-build rule.
+#                  build dirs, and the clones CMake fetched as _deps/<name>-src
+#                  beside a CMakeCache.txt, do not count); a socket, pipe or
+#                  device; a locks/ dir; when it is the scratch dir
+#                  fleet-<pane> of a busy pane; or when another user owns it.
+#                  An entry that stays gives up its build dirs under the
+#                  scratch-build rule.
 #
 #   * For these two, age is the later of modification and change time. A
 #     tree unpacked or copied with its timestamps kept (tar, cp -a, a test
@@ -80,7 +81,8 @@
 # When that cannot be told for one running dispatch, nothing is deleted and
 # the exit status is 3. A session with no dispatch record (an architect pane,
 # a person's shell) has only its files' ages and the rules above. Each item is
-# moved aside inside the temp dir, checked once more, and only then deleted.
+# moved aside inside the temp dir, its ownership and its files' ages are read
+# once more, and it goes back when either changed.
 #
 # Never touched: a worktree that is busy (a reservation, a claim it owns, an
 # in-flight dispatch record naming it, a heartbeat within the hour, or, in the
@@ -247,7 +249,8 @@ if (( temp_only )); then
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fleet-clean.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+ASIDE_PENDING=""   # the item set_aside has moved and not yet judged
+trap '[[ -z "$ASIDE_PENDING" ]] || put_back "$ASIDE_PENDING" "$ASIDE" || true; rm -rf "$WORK"' EXIT
 
 # stamp_at <file> <epoch> — a reference file for `find -newer`, so the age
 # checks run on find's own mtime comparison on every host.
@@ -557,26 +560,21 @@ checkout_local_reason() {
     fi
 }
 
-# in_dependency_dir <path> <top> — <path> lies in a _deps/ below <top> that
-# sits beside a CMakeCache.txt: a clone CMake fetched, whatever its build tree
-# is called. Both must be what they are named, not links.
-in_dependency_dir() {
-    local p="$1" top="$2"
-    while [[ "$p" == "$top"/* ]]; do
-        if [[ "${p##*/}" == _deps && -d "$p" && ! -L "$p" \
-              && -f "${p%/*}/CMakeCache.txt" && ! -L "${p%/*}/CMakeCache.txt" ]]; then
-            return 0
-        fi
-        p="${p%/*}"
-    done
-    return 1
+# is_dependency_clone <repo> <top> — <repo> is a clone CMake fetched, whatever
+# its build tree is called: _deps/<name>-src below <top>, with a CMakeCache.txt
+# beside the _deps/. Both must be what they are named, not links.
+is_dependency_clone() {
+    local deps="${1%/*}"
+    [[ "$1" == *-src && "$deps" == "$2"/* && "${deps##*/}" == _deps && ! -L "$deps" \
+        && -f "${deps%/*}/CMakeCache.txt" && ! -L "${deps%/*}/CMakeCache.txt" ]]
 }
 
 # local_work_in <dir> [<trust-builds>] — why <dir> holds git work that exists
 # nowhere else: a checkout with local work, a linked checkout, or a bare
 # repository. With <trust-builds> (default 1) a build-named dir that is build
 # output is not searched: the checkouts in it are dependency fetches. Nor does
-# a clone in_dependency_dir knows count. Prints nothing and fails when there is
+# the local work of a clone is_dependency_clone knows count; a linked checkout
+# or a bare repository counts there too. Prints nothing and fails when there is
 # none. A walk that fails answers yes.
 local_work_in() {
     local dir="$1" trust="${2:-1}" hits g r reason
@@ -591,13 +589,12 @@ local_work_in() {
     while IFS= read -r g; do
         [[ -n "$g" ]] || continue
         r="${g%/*}"
-        in_dependency_dir "$r" "$dir" && continue
         case "${g##*/}" in
             .git)
                 if [[ -f "$g" ]]; then
                     printf '%s is a linked checkout' "$r"
                     return 0
-                elif reason=$(checkout_local_reason "$r"); then
+                elif ! is_dependency_clone "$r" "$dir" && reason=$(checkout_local_reason "$r"); then
                     printf 'checkout %s: %s' "$r" "$reason"
                     return 0
                 fi ;;
@@ -1163,15 +1160,42 @@ still_old() {
     done
 }
 
+# used_aside <i> <aside> — why item <i>, moved to <aside>, was in use when the
+# move came: its pane turned busy, or something in it was written after recheck
+# looked. The move itself changes the inode of the item, and git rewrites a
+# worktree's .git link, so those two do not count: a write to the item shows in
+# its modification time. Prints nothing and fails when it was not in use. A walk
+# that fails answers yes.
+used_aside() {
+    local ref="${ITEM_FRESH[$1]}" b="${ITEM_PATH[$1]##*/}" out link=()
+    load_busy
+    case "${ITEM_KIND[$1]}" in
+        temp-scratch) [[ "$b" == fleet-* ]] && b="${b#fleet-}" || b="" ;;
+        temp-worktree) link=(! -path "$2/.git") ;;
+        *) b="" ;;
+    esac
+    if [[ -n "$b" && -n "${BUSY[$b]+x}" ]]; then
+        printf 'busy: %s' "${BUSY[$b]}"
+        return 0
+    fi
+    if out=$(find "$2" -maxdepth 0 -newer "$ref" -print 2>/dev/null) && [[ -z "$out" ]] \
+        && out=$(find "$2" -mindepth 1 ${link[@]+"${link[@]}"} \
+            \( -newer "$ref" -o -cnewer "$ref" \) -print -quit 2>/dev/null) && [[ -z "$out" ]]; then
+        return 1
+    fi
+    printf 'written since discovery'
+}
+
 # set_aside <i> — --temp-only: move item <i> into a dir of this pass in the same
-# temp dir, so that nothing can be using what is then deleted. The running
-# dispatches are read before and after the move: a launch that published its
-# record in between, or an item that became another file, moves it back. Sets
+# temp dir, where nothing finds it by its path any more, and only then take the
+# last look at it. A launch that published its record meanwhile, an item that
+# became another file, or a write that came before the move puts it back. A
+# process that sits inside the item can still write to it after that look. Sets
 # ASIDE to where it is now, or fails with ASIDE_REASON; ASIDE_FAILED is set when
 # that is a failure and not a verdict.
 declare -A ASIDE_DIR=()   # temp dir -> this pass's dir in it
 set_aside() {
-    local i="$1" path="${ITEM_PATH[$1]}" t dir rc=0
+    local i="$1" path="${ITEM_PATH[$1]}" t dir rc=0 used=""
     ASIDE="" ASIDE_REASON="" ASIDE_FAILED=1
     if ! t=$(temp_dir_of "$path"); then
         ASIDE_REASON="not in a named temp dir"
@@ -1186,15 +1210,24 @@ set_aside() {
         ASIDE_DIR["$t"]="$dir"
     fi
     worktree_of "$i"
+    ASIDE="$dir/$i" ASIDE_PENDING="$i"
     ASIDE_REASON=$(python3 "$DISPATCH_SCRATCH" aside --root "$t" --path "$path" \
         --cutoff "$cutoff" --to "$dir/$i" ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1) || rc=$?
-    if (( rc == 0 )) && [[ "$(file_id "$dir/$i")" != "${ITEM_ID[$i]}" ]]; then
-        put_back "$i" "$dir/$i" || return 1
-        ASIDE_REASON="replaced since discovery"
+    if (( rc == 0 )); then
+        if [[ "$(file_id "$ASIDE")" != "${ITEM_ID[$i]}" ]]; then
+            used="replaced since discovery"
+        else
+            used=$(used_aside "$i" "$ASIDE") || used=""
+        fi
+    fi
+    if [[ -n "$used" ]]; then
+        put_back "$i" "$ASIDE" || { ASIDE_PENDING=""; return 1; }
+        ASIDE_REASON="$used"
         rc=4
     fi
+    ASIDE_PENDING=""
     case "$rc" in
-        0) ASIDE="$dir/$i" ASIDE_FAILED=0; return 0 ;;
+        0) ASIDE_FAILED=0; return 0 ;;
         3|4) ASIDE_FAILED=0 ;;
     esac
     return 1
@@ -1231,11 +1264,14 @@ for i in ${order[@]+"${order[@]}"}; do
     if [[ -n "${FLEET_CLEAN_APPLY_HOOK:-}" ]]; then
         bash "$FLEET_CLEAN_APPLY_HOOK" "$path"
     fi
+    # Measured before the checks: a walk between the last one and the deletion
+    # would leave time for a write.
+    kb=0
+    if (( temp_only )); then kb=$(size_kb "$path"); fi
     if reason=$(recheck "$i"); then
         echo "skipped: $path (changed since discovery: $reason)"
         continue
     fi
-    kb=0
     what="$path"
     if (( temp_only )); then
         if ! set_aside "$i"; then
@@ -1263,11 +1299,11 @@ for i in ${order[@]+"${order[@]}"}; do
         temp-worktree)
             # No --force: git itself refuses a worktree that went dirty or
             # locked after the re-check.
-            kb=$(size_kb "$path")
+            (( temp_only )) || kb=$(size_kb "$path")
             git -C "$arg" worktree remove "$path" >/dev/null 2>&1 && ok=1 || ok=0
             if (( ! ok && temp_only )); then put_back "$i" "$path" || path+=" ($ASIDE_REASON)"; fi ;;
         *)
-            kb=$(size_kb "$path")
+            (( temp_only )) || kb=$(size_kb "$path")
             rm -rf -- "$path" && ok=1 || ok=0 ;;
     esac
     if (( ok )); then
