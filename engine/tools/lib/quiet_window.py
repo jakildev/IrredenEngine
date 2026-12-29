@@ -647,7 +647,7 @@ def settled_snapshot(
     holder: int,
     excluded: set[int],
     runtime_roots: tuple[Path, ...],
-    parks: dict[int, Path],
+    parks: Parks,
 ) -> tuple[dict[int, float], dict[int, int], dict[int, float]]:
     """Keep the holder and park totals on the same side of a reap."""
     while True:
@@ -658,7 +658,7 @@ def settled_snapshot(
 
 
 def park_cpu(
-    holder: int, parents: dict[int, int], parks: dict[int, Path]
+    holder: int, parents: dict[int, int], parks: Parks
 ) -> dict[int, float] | None:
     """A missing process may have handed its CPU to an already-read ancestor."""
     # Windows never folds a child's CPU into its parent.
@@ -679,7 +679,7 @@ def park_cpu(
 
 
 def ended_park_cpu(
-    parks: dict[int, Path],
+    parks: Parks,
     seen: dict[int, float],
     before: dict[int, float],
     before_parents: dict[int, int],
@@ -689,14 +689,14 @@ def ended_park_cpu(
     """The part of a sample's CPU that parks which ended inside it handed to their ancestors.
 
     An excluded park enters the sum when it is reaped, with all it ever used. A
-    park that ended by itself removed its file in `parks` first (`end_evidence`).
-    One that was killed left it, and was orphaned with its launcher: nothing of
+    park that ended by itself removed its files in `parks` first (`end_evidence`).
+    One that was killed left one, and was orphaned with its launcher: nothing of
     it reached the tree, so taking it off would hide real work. The credit is
     capped by what its nearest surviving ancestor gained.
     """
     credit: dict[int, float] = {}
     for root, used in seen.items():
-        if root in after_parents or not absent(parks[root]):
+        if root in after_parents or not all(map(absent, parks[root])):
             continue
         heir = before_parents.get(root, 0)
         while heir and heir not in after:
@@ -710,6 +710,8 @@ def ended_park_cpu(
 
 
 # `settled_snapshot`'s totals, parents and park totals.
+# The root pid of each excluded park, with its `end_evidence`.
+Parks = dict[int, tuple[Path, ...]]
 Snapshot = tuple[dict[int, float], dict[int, int], dict[int, float]]
 
 
@@ -725,7 +727,7 @@ class Trail:
         self.gap_cpu = 0.0
 
 
-def cpu_used(begin: Snapshot, end: Snapshot, parks: dict[int, Path]) -> float:
+def cpu_used(begin: Snapshot, end: Snapshot, parks: Parks) -> float:
     """CPU seconds the tree used from one snapshot to a later one."""
     before, before_parents, seen = begin
     after, after_parents, _ = end
@@ -753,7 +755,7 @@ def sample_cores(
     excluded: set[int],
     duration: float,
     runtime_roots: tuple[Path, ...] = (),
-    parks: dict[int, Path] | None = None,
+    parks: Parks | None = None,
     trail: Trail | None = None,
 ) -> tuple[float, float, float]:
     """Cores the holder's tree used over `duration`, and when the sample began and ended.
@@ -952,27 +954,45 @@ def parker_dir(path: Path, meta: dict) -> Path:
     return path / "parkers" / str(meta.get("id", ""))
 
 
-def write_note(rows: Path, launcher_token: str) -> Path | None:
-    """A new file that says this parker has not ended; None where it cannot be written.
+def note_path(rows: Path) -> Path:
+    """Where this parker says that it has not ended; a later one with the same pid has another."""
+    return rows / f"{os.getpid()}-{uuid.uuid4().hex}{NOTE_SUFFIX}"
+
+
+def write_note(note: Path, launcher_token: str) -> dict:
+    """Write the note, and return what the parker's row says of it.
 
     Only the parker's own end and its launcher remove it, so whoever sweeps the
     row of a killed parker, a helper from another checkout too, leaves the note.
-    Its name is this parker's alone: a later one with the same pid has another.
+    Where it cannot be written the row stands in for it (`retire_row`).
     """
-    note = rows / f"{os.getpid()}-{uuid.uuid4().hex}{NOTE_SUFFIX}"
     try:
         replace_json(note, {"launcher_token": launcher_token})
     except OSError:
-        return None
-    return note
+        return {"note": note.name, "note_unwritten": True}
+    return {"note": note.name}
 
 
-def end_evidence(rows: Path, row: dict) -> Path:
-    """The file that is gone once the parker of `row` ended by itself, and left if it was killed.
+def end_evidence(rows: Path, row: dict) -> tuple[Path, ...]:
+    """The files that are all gone once the parker of `row` ended by itself; a killed one left one.
 
     A parker without a note (an older checkout's) has only its row to tell by.
+    A row that stands in for its note becomes that note in one step, so whoever
+    looks for the row first and the note second finds one of them.
     """
-    return rows / str(row.get("note") or f"{int(row['pid'])}.json")
+    published = rows / f"{int(row['pid'])}.json"
+    if "note" not in row:
+        return (published,)
+    note = rows / str(row["note"])
+    return (published, note) if row.get("note_unwritten") else (note,)
+
+
+def retire_row(entry: Path, row: dict) -> None:
+    """Take the dead parker's `row` away from `entry`, and leave what says that it was killed."""
+    if row.get("note_unwritten"):
+        replace_retrying_sharing_violation(str(entry), entry.with_name(str(row["note"])))
+    else:
+        entry.unlink(missing_ok=True)
 
 
 def live_parkers(path: Path, meta: dict, *, admission: bool = False) -> list[dict]:
@@ -1733,7 +1753,7 @@ def release_ended_holds() -> None:
 
 
 def excluded_roots(
-    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path],
+    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: Parks,
     *, strict: bool = False,
 ) -> set[int]:
     """The subtrees a sample leaves out; adds the lease's other live parks to `parks`.
@@ -1840,36 +1860,47 @@ def write_parker(path: Path, state: dict) -> bool:
 
 
 class OwnRow:
-    """The row of this parker, at a path that a dead parker with the same pid may have used."""
+    """The row and the note of this parker.
 
-    def __init__(self, path: Path) -> None:
+    A dead parker with the same pid may have used the path of the row. It is
+    `taken` once that one's row is no longer needed there.
+    """
+
+    def __init__(self, path: Path, note: Path) -> None:
         self.path = path
+        self.note = note
+        self.taken = False
         self.published = False
 
     def write(self, state: dict) -> None:
         """Write the row, under the rows' lock until one write has succeeded.
 
-        Until then the file is another's, and a `drop_row` may be about to
-        remove it. Where the lock cannot be had, the next write tries again.
+        Until then the file is another's: a `drop_row` may be about to remove
+        it, and it may be all that says that one was killed. Where the lock
+        cannot be had, or that row not be kept, the next write tries again.
         """
         if self.published:
             write_parker(self.path, state)
             return
         with contextlib.suppress(OSError), file_lock(self.path.with_name(ROWS_LOCK)):
+            if not self.taken:
+                earlier = read_json(self.path) or {}
+                if earlier.get("note_unwritten"):
+                    retire_row(self.path, earlier)
+                self.taken = True
             self.published = write_parker(self.path, state)
 
+    def drop(self) -> None:
+        """Remove what this parker published, as its end by itself.
 
-def drop_own(row: Path, note: Path | None) -> None:
-    """Remove what this parker published, as its end by itself.
-
-    The note goes last, and whatever became of the row: left behind, it says for
-    the rest of the lease that this parker was killed.
-    """
-    for left in filter(None, (row, note)):
-        retrying(functools.partial(left.unlink, missing_ok=True))
+        The note goes last, and whatever became of the row: left behind, it says
+        for the rest of the lease that this parker was killed.
+        """
+        for left in (self.path, self.note) if self.taken else (self.note,):
+            retrying(functools.partial(left.unlink, missing_ok=True))
 
 
-def end_on_launcher_signal(row: Path, note: Path | None) -> None:
+def end_on_launcher_signal(own: OwnRow) -> None:
     """Let SIGTERM, with which a launcher ends its parker, be an end by itself.
 
     The launcher's own `park-drop` may be an older checkout's, which knows no
@@ -1880,7 +1911,7 @@ def end_on_launcher_signal(row: Path, note: Path | None) -> None:
 
     def end(signum: int, _frame: object) -> None:
         if os.getppid() == launcher:
-            drop_own(row, note)
+            own.drop()
         os._exit(128 + signum)
 
     signal.signal(signal.SIGTERM, end)
@@ -2044,7 +2075,7 @@ def noteless_parker_may_run(rows: Path) -> bool:
 
 
 def drop_row(entry: Path, ours: Callable[[dict], bool]) -> None:
-    """Remove the row at `entry` if it is one of `ours`.
+    """Retire the row at `entry` if it is one of `ours`.
 
     A later parker with the same pid has the same file. It publishes its first
     row under the lock, so what is removed here is the row that was read.
@@ -2052,14 +2083,15 @@ def drop_row(entry: Path, ours: Callable[[dict], bool]) -> None:
     with file_lock(entry.with_name(ROWS_LOCK)):
         row = read_agreed(entry)
         if row is not None and ours(row):
-            entry.unlink(missing_ok=True)
+            retire_row(entry, row)
 
 
 def drop_launched(rows: Path, launcher_token: str) -> None:
     """Remove the row and the note of the parker that the launcher with this token ended.
 
     The launcher collected that parker, so its CPU did reach the tree. A note
-    left behind would say that it did not, so a refusal is tried again.
+    left behind would say that it did not, so a refusal is tried again. The
+    notes go second: a row may just have become one.
     """
     def launched(row: dict) -> bool:
         return row.get("launcher_token") == launcher_token
@@ -2092,7 +2124,8 @@ def drop_rows(path: Path, meta: dict, launcher_token: str = "") -> None:
             if row and "note" in row and not parker_alive(row, source=entry):
                 dead[entry] = row
     # Asked after the deaths are known: a parker that tracked one of the dead
-    # wrote its own row while that one lived, so this look finds it.
+    # wrote its own row while that one lived, so this look finds it unless that
+    # write was refused.
     if dead and not noteless_parker_may_run(rows):
         for entry, row in dead.items():
             with contextlib.suppress(OSError, ValueError):
@@ -2165,20 +2198,17 @@ def cmd_park(args: argparse.Namespace) -> int:
         rows = bind_parker(path, meta)
     if rows is None:
         return 0
-    own = OwnRow(rows / f"{os.getpid()}.json")
-    note = None
-    parks: dict[int, Path] = {}
+    own = OwnRow(rows / f"{os.getpid()}.json", note_path(rows))
+    parks: Parks = {}
     trail = Trail()
     failed = 0
     sample = threshold = sampled_through = 0.0
     windows: set[str] = set()
     excluded: set[int] = set()
     try:
-        note = write_note(rows, args.launcher_token)
-        if note:
-            state["note"] = note.name
+        state.update(write_note(own.note, args.launcher_token))
         if args.launcher_token:
-            end_on_launcher_signal(own.path, note)
+            end_on_launcher_signal(own)
         own.write(state)
         while True:
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
@@ -2330,7 +2360,7 @@ def cmd_park(args: argparse.Namespace) -> int:
             with hold_lock():
                 if read_json(path / "lease.json") == meta:
                     let_runtime_go(path)
-        drop_own(own.path, note)
+        own.drop()
 
 
 def cmd_park_drop(args: argparse.Namespace) -> int:

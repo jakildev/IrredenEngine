@@ -644,7 +644,7 @@ class EndedParkTest(unittest.TestCase):
             row = Path(temp) / "60.json"
             if row_left:
                 row.write_text("{}")
-            parks = {self.PARK: row}
+            parks = {self.PARK: (row,)}
             snapshots = iter([({HOLDER: 1.0}, before_parents), (after, after_parents)])
             with mock.patch.object(helper.platform, "system", return_value=system), \
                     mock.patch.object(helper, "tree_snapshot",
@@ -660,7 +660,7 @@ class EndedParkTest(unittest.TestCase):
         """The process disappears on its CPU read, after the holder was sampled."""
         with tempfile.TemporaryDirectory() as temp:
             helper = load_helper(Path(temp))
-            parks = {self.PARK: Path(temp) / "60.json"}
+            parks = {self.PARK: (Path(temp) / "60.json",)}
             parents = {self.PARK: HOLDER}
             if missing != self.PARK:
                 parents[missing] = self.PARK
@@ -754,7 +754,7 @@ class KilledParkTest(unittest.TestCase):
         self.rows = self.helper.bind_parker(self.path, self.meta)
         # Each running process with its start stamp, None where that cannot be read.
         self.running = {}
-        self.notes = {}
+        self.notes, self.told, self.own = {}, {}, {}
         for name, stand_in in (
             ("observed_alive", lambda pid, token, source: pid in self.running),
             ("process_start", lambda pid, token="": self.running.get(pid)),
@@ -767,26 +767,31 @@ class KilledParkTest(unittest.TestCase):
     def row(self, pid):
         return self.rows / f"{pid}.json"
 
-    def park(self, pid, *, token="run-a", older=False, **fields):
-        """A new parker with the pid `pid` starts and writes its first row."""
+    def park(self, pid, *, token="run-a", older=False, noted=True, **fields):
+        """A new parker with the pid `pid` starts, and writes its note and its first row."""
+        helper = self.helper
         self.running[pid] = self.START
-        self.notes[pid] = None
+        with mock.patch.object(helper.os, "getpid", return_value=pid):
+            self.notes[pid] = helper.note_path(self.rows)
+        self.own[pid] = helper.OwnRow(self.row(pid), self.notes[pid])
+        self.told[pid] = {}
         if not older:
-            with mock.patch.object(self.helper.os, "getpid", return_value=pid):
-                self.notes[pid] = self.helper.write_note(self.rows, token)
+            refused = contextlib.nullcontext() if noted else mock.patch.object(
+                helper, "replace_json", side_effect=OSError(28, "No space left on device"))
+            with refused:
+                self.told[pid] = helper.write_note(self.notes[pid], token)
         self.write(pid, launcher_token=token, **fields)
 
     def write(self, pid, **fields):
-        note = {"note": self.notes[pid].name} if self.notes[pid] else {}
-        self.helper.replace_json(self.row(pid), {
+        self.own[pid].write({
             "pid": pid, "state": "parked", "start_time": self.START, "launcher_token": "run-a",
-            "call_root": self.CALL_ROOT if pid == self.PARKER else 0, **note, **fields})
+            "call_root": self.CALL_ROOT if pid == self.PARKER else 0, **self.told[pid], **fields})
 
     def kill(self, pid=PARKER):
         self.running.pop(pid)
 
     def end(self, pid=PARKER):
-        self.helper.drop_own(self.row(pid), self.notes[pid])
+        self.own[pid].drop()
         self.kill(pid)
 
     def sweep(self):
@@ -817,7 +822,7 @@ class KilledParkTest(unittest.TestCase):
         excluded = helper.excluded_roots(self.path, self.meta, self.SAMPLER, 0, parks)
         self.assertEqual(list(parks), [self.CALL_ROOT])
         if older:
-            parks[self.CALL_ROOT] = self.row(self.PARKER)
+            parks[self.CALL_ROOT] = (self.row(self.PARKER),)
         snapshots = iter([
             ({HOLDER: 1.0}, {self.CALL_ROOT: HOLDER, self.PARKER: self.CALL_ROOT}),
             ({HOLDER: 3.0}, {}),
@@ -836,8 +841,10 @@ class KilledParkTest(unittest.TestCase):
     def test_a_park_is_credited_by_how_it_ended_in_every_order_of_events(self):
         """Every order of a late start stamp, the end of the park and the sweeps of others.
 
-        With an older park or sampler the row is all that tells a kill, so an
-        older sweep that follows one hides it, as it does with no new code at all.
+        With an older park or sampler, or a park that could not write its note,
+        the row is all that tells a kill, so an older sweep that follows one
+        hides it, as it does with no new code at all. The row of a new park is
+        safe from it once a new sweep came first.
         """
         def stamp():
             self.write(self.PARKER)
@@ -849,8 +856,9 @@ class KilledParkTest(unittest.TestCase):
                 "ended by itself": (0.0, self.end, None),
                 "ended by its launcher": (0.0, self.kill, self.park_drop)}
         runs = 0
-        for (how, (cores, end, drop)), older_park, older_sampler in itertools.product(
-                ends.items(), (False, True), (False, True)):
+        parks = {"new": {}, "no note": {"noted": False}, "older": {"older": True}}
+        for (how, (cores, end, drop)), (kind, park), older_sampler in itertools.product(
+                ends.items(), parks.items(), (False, True)):
             events = [event for event in (stamp, end, drop, self.sweep, other_launcher,
                                           self.older_sweep) if event]
             for order in itertools.permutations(events):
@@ -858,15 +866,18 @@ class KilledParkTest(unittest.TestCase):
                 if order.index(stamp) > at or (drop and order.index(drop) < at):
                     continue
                 runs += 1
-                hidden = (older_park or older_sampler) and order.index(self.older_sweep) > at
-                with self.subTest(how, older_park=older_park, older_sampler=older_sampler,
+                sweeps = [event for event in order[at:] if event in (
+                    self.sweep, other_launcher, self.older_sweep)]
+                kept = kind == "no note" and not older_sampler and sweeps[:1] != [self.older_sweep]
+                hidden = (park or older_sampler) and not kept and self.older_sweep in sweeps
+                with self.subTest(how, park=kind, older_sampler=older_sampler,
                                   order=[event.__name__ for event in order]):
-                    self.park(self.PARKER, older=older_park, start_time=0)
+                    self.park(self.PARKER, start_time=0, **park)
                     self.assertEqual(self.sample(*order, older=older_sampler),
                                      0.0 if hidden else cores)
                 for entry in self.rows.iterdir():
                     entry.unlink()
-        self.assertEqual(runs, 960)
+        self.assertEqual(runs, 1440)
 
     def test_a_park_that_its_launcher_stops_is_credited_after_an_older_cleanup_too(self):
         """The signal makes the park remove its files, so no cleanup has to know of its note.
@@ -889,7 +900,7 @@ class KilledParkTest(unittest.TestCase):
                     mock.patch.object(self.helper.os, "getppid", side_effect=[70, parent]), \
                     mock.patch.object(self.helper.os, "_exit", side_effect=sys.exit):
                 self.park(self.PARKER)
-                self.helper.end_on_launcher_signal(self.row(self.PARKER), self.notes[self.PARKER])
+                self.helper.end_on_launcher_signal(self.own[self.PARKER])
                 (number, handler), _ = installed.call_args
                 self.assertEqual(number, signal.SIGTERM)
                 self.assertEqual(self.sample(stop, older_drop), cores)
@@ -990,6 +1001,57 @@ class KilledParkTest(unittest.TestCase):
         again = functools.partial(self.park, self.PARKER)
         self.assertEqual(self.sample(self.kill, self.sweep, again, self.end), 2.0)
 
+    def test_the_row_of_a_park_without_a_note_goes_and_the_kill_is_still_known(self):
+        """The row becomes the note, by a sweep or by a later parker with the same pid."""
+        def again():
+            self.park(self.PARKER, noted=later_noted)
+
+        for swept, later_noted, refused in itertools.product((True, False), repeat=3):
+            meanwhile = (self.kill, *([self.sweep] if swept else []), again, self.end)
+            with self.subTest(swept=swept, later_noted=later_noted, refused=refused):
+                self.park(self.PARKER, noted=False)
+                name = self.told[self.PARKER]["note"]
+                with mock.patch.object(
+                        self.helper.os, "replace", side_effect=self.refuse_note(refused)):
+                    self.assertEqual(self.sample(*meanwhile), 2.0)
+                # A later parker that could not write its row left this one's.
+                self.sweep()
+                self.assertEqual(self.left(), [name])
+                self.rows.joinpath(name).unlink()
+
+    def test_a_row_that_becomes_the_note_between_two_looks_is_still_a_kill(self):
+        absent = self.helper.absent
+
+        def then_swept(path):
+            gone = absent(path)
+            self.sweep()
+            return gone
+
+        self.park(self.PARKER, noted=False)
+        with mock.patch.object(self.helper, "absent", side_effect=then_swept):
+            self.assertEqual(self.sample(self.kill), 2.0)
+
+    def refuse_note(self, refused):
+        """`os.replace`, of which the first that makes a note of a row may be refused."""
+        replace, refusals = os.replace, [refused]
+
+        def replaced(source, target):
+            if Path(source).suffix == ".json" and refusals.pop():
+                refusals.append(False)
+                raise OSError(28, "No space left on device")
+            replace(source, target)
+
+        return replaced
+
+    def test_a_row_that_cannot_become_the_note_stays_for_the_next_pass(self):
+        self.park(self.PARKER, noted=False)
+        self.kill()
+        with mock.patch.object(self.helper.os, "replace", side_effect=self.refuse_note(True)):
+            self.sweep()
+            self.assertEqual(self.left(), ["61.json"])
+        self.sweep()
+        self.assertEqual(self.left(), [self.told[self.PARKER]["note"]])
+
     def test_a_writer_that_cannot_be_read_keeps_its_row_and_does_not_stop_the_pass(self):
         self.park(self.PARKER)
         self.park(self.OTHER)
@@ -1010,7 +1072,8 @@ class KilledParkTest(unittest.TestCase):
                 self.park(self.PARKER)
                 self.kill()
                 steps, later = [], []
-                own = helper.OwnRow(self.row(self.PARKER))
+                own = helper.OwnRow(
+                    self.row(self.PARKER), self.rows / "61-later.running")
                 state = {"pid": self.PARKER, "start_time": self.START + 1,
                          "launcher_token": "run-c", "note": "61-later.running"}
                 if refused:
