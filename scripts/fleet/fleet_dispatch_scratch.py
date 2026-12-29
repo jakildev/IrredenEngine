@@ -25,15 +25,18 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       runs again once it is moved, and a move that a launch overtook is undone:
       a record published before the move is always seen.
   restore --path <path> --to <path>
-      move <path> back to <to>, never over something
+      move <path> back to <to> in one step that refuses a <to> that exists,
+      whoever made it and when; <path> then stays where it is
 For the last two, --worktree-of <clone> names the clone <path> is a registered
-worktree of, and git moves it.
+worktree of, so that its registration follows the move.
 
 Exit status: 0 done, 1 failed, 2 usage, 3 some running dispatch's scratch is
 not known (no inventory, an unreadable one, another directory's), 4 kept.
 """
 
 import argparse
+import ctypes
+import errno
 import json
 import os
 import re
@@ -184,10 +187,43 @@ def move(path, target, clone):
         raise OSError(f"git worktree move: {done.stderr.strip()}")
 
 
+def rename_new(path, target):
+    """Rename, refusing a <target> that exists in the same step.
+
+    os.rename replaces a file or an empty directory on POSIX, so a look before
+    it would leave time for one to appear. It never replaces on Windows.
+    """
+    if os.name == "nt":
+        os.rename(path, target)
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    source, new = os.fsencode(path), os.fsencode(target)
+    if hasattr(libc, "renamex_np"):
+        rename_excl = 4
+        failed = libc.renamex_np(source, new, ctypes.c_uint(rename_excl))
+    elif hasattr(libc, "renameat2"):
+        at_fdcwd, rename_noreplace = -100, 1
+        failed = libc.renameat2(at_fdcwd, source, at_fdcwd, new, ctypes.c_uint(rename_noreplace))
+    else:
+        raise OSError(errno.ENOSYS, "this host has no rename that refuses an existing target")
+    if failed:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
 def restore(path, target, clone=None):
-    if os.path.lexists(target):
-        raise OSError(f"{target} exists again; its previous content is at {path}")
-    move(path, target, clone)
+    try:
+        rename_new(path, target)
+    except OSError as e:
+        raise OSError(f"could not be moved back to {target} ({e.strerror}); "
+                      f"its content is at {path}") from e
+    if clone is None:
+        return
+    # `git worktree move` would put it inside a directory that came to exist.
+    done = subprocess.run(["git", "-C", clone, "worktree", "repair", target],
+                          capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise OSError(f"{target} is back, but git worktree repair: {done.stderr.strip()}")
 
 
 def aside(root, path, cutoff, target, clone=None):

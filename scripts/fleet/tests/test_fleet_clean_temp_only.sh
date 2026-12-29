@@ -370,4 +370,112 @@ exists "$TS/wt-fresh/.gitignore" "T9 one a session touched within it stays"
 assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/wt-fresh " "T9 and stays registered"
 assert_absent "$(git -C "$ENGINE" worktree list)" "tmp/wt-stale " "T9 the other's registration goes with it"
 
+echo "T10: the place of an item is taken before it is put back"
+# The wrapped python3 writes to an item as its move starts, so that it is put
+# back, and gives its path a new owner before the restore. There lexists
+# answers "absent", as it does for a path that appears right after the look.
+rm -rf "$TS"/* "$TS"/.[!.]*
+quarantined() { find "$TS" -path "*/.fleet-clean-aside.*/$1" -print 2>/dev/null; }
+cmake_build "$TS/took/session/build"
+echo keep > "$TS/took/session/keep"
+echo old > "$TS/took-file"
+mkdir "$TS/took-empty"
+echo old > "$TS/took-empty/f"
+git -C "$ENGINE" worktree add -q --detach "$TS/took-wt"
+cmake_build "$TS/took-wt/build"
+sleep 1
+began pool-6 "$(date +%s)"
+sleep 1
+echo now > "$TS/took/session/keep"
+cat > "$root/bin/python3" <<PY
+#!/usr/bin/env bash
+verb="\${2:-}" path="" to=""
+[[ "\$verb" == aside || "\$verb" == restore ]] || exec "$real_python" "\$@"
+for ((n = 1; n < \$#; n++)); do
+    next=\$((n + 1))
+    case "\${!n}" in --path) path="\${!next}" ;; --to) to="\${!next}" ;; esac
+done
+if [[ "\$verb" == aside ]]; then
+    case "\$path" in
+        */session/build) echo late >> "\$path/CMakeCache.txt" ;;
+        */took-file) echo late >> "\$path" ;;
+        */took-empty) echo late >> "\$path/f" ;;
+        */took-wt) echo late >> "\$path/build/CMakeCache.txt" ;;
+    esac
+    exec "$real_python" "\$@"
+fi
+case "\$to" in
+    */took-file) echo new > "\$to" ;;
+    */took-empty) mkdir "\$to" ;;
+    *) mkdir "\$to"; echo new > "\$to/f" ;;
+esac
+exec "$real_python" -c 'import os, runpy, sys
+os.path.lexists = lambda path: False
+del sys.argv[0]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")' "\$@"
+PY
+chmod +x "$root/bin/python3"
+PATH="$root/bin:$PATH" clean --apply
+assert_eq "$rc" 1 "T10 an item that cannot go back is a failure"
+assert_eq "$(cat "$TS/took-file" 2>/dev/null)" "new" "T10 the new file is untouched"
+assert_eq "$(ls -A "$TS/took-empty" 2>/dev/null)" "" "T10 the new empty dir is untouched"
+assert_eq "$(cat "$TS/took/session/build/f" 2>/dev/null)" "new" "T10 the new build dir is untouched"
+assert_eq "$(ls "$TS/took-wt" 2>/dev/null)" "f" "T10 the worktree is not put inside the new dir"
+held=$(find "$TS" -maxdepth 1 -name '.fleet-clean-aside*')
+assert_eq "$(find "$held" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" 4 "T10 all four moved copies survive"
+assert_eq "$(find "$held" -type f -exec grep -l late {} + | wc -l | tr -d ' ')" 4 "T10 each with its late write"
+for f in took-file took-empty took/session/build took-wt; do
+    assert_contains "$out" "could not be moved back to $TS/$f (" "T10 $f is reported"
+done
+assert_contains "$out" "its content is at $held/" "T10 with the place of its copy"
+rm -f "$root/bin/python3"
+ended pool-6
+before=$(find "$held" | sort)
+LATER=$((LATER + 30 * 86400)) clean --apply
+assert_eq "$rc" 1 "T10 a later pass still fails"
+assert_contains "$out" "$held  (holds what an earlier pass moved aside" "T10 and names the dir"
+assert_eq "$(find "$held" | sort)" "$before" "T10 and leaves everything in it, a build and a worktree included"
+LATER=$((LATER + 30 * 86400)) clean
+assert_eq "$rc" 0 "T10 a dry run only reports it"
+git -C "$ENGINE" worktree list --porcelain | sed -n 's/^worktree //p' | grep fleet-clean-aside \
+    | while IFS= read -r f; do git -C "$ENGINE" worktree remove --force "$f"; done
+rm -rf "$held"
+clean --apply
+assert_eq "$rc" 0 "T10 the next pass succeeds once a person removed it"
+
+echo "T11: a pass that died, and a deletion that failed"
+rm -rf "$TS"/* "$TS"/.[!.]*
+echo mine > "$TS/killed"
+cat > "$root/bin/python3" <<PY
+#!/usr/bin/env bash
+"$real_python" "\$@"
+status=\$?
+[[ "\${2:-}" != aside ]] || kill -9 "\$PPID"
+exit \$status
+PY
+chmod +x "$root/bin/python3"
+PATH="$root/bin:$PATH" clean --apply
+rm -f "$root/bin/python3"
+gone "$TS/killed" "T11 the pass died with the item moved aside"
+clean --apply
+assert_eq "$rc" 1 "T11 the next pass fails"
+assert_eq "$(cat "$(quarantined 0)" 2>/dev/null)" "mine" "T11 and keeps what the dead one moved"
+rm -rf "$TS"/.[!.]*
+echo x > "$TS/undeleted"
+real_rm=$(command -v rm)
+cat > "$root/bin/rm" <<RM
+#!/usr/bin/env bash
+[[ "\$*" != *fleet-clean-aside* ]] || exit 1
+exec "$real_rm" "\$@"
+RM
+chmod +x "$root/bin/rm"
+PATH="$root/bin:$PATH" clean --apply
+"$real_rm" -f "$root/bin/rm"
+assert_eq "$rc" 1 "T11 a failed deletion is a failure"
+exists "$(quarantined 0.judged)" "T11 what it left is marked as judged"
+clean --apply
+assert_eq "$rc" 0 "T11 the next pass succeeds"
+assert_eq "$(find "$TS" -mindepth 1)" "" "T11 and removes it"
+
 summarize "fleet-clean temp-only tests"
