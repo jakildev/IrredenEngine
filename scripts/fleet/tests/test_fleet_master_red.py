@@ -196,8 +196,12 @@ class ReplayCase(unittest.TestCase):
         failed = self.suite_answers[commit]
         skipped = self.suite_skips.get(commit, ())
         absent = self.suite_absent.get(commit, ())
-        return {name: "fail" if name in failed else "skip" if name in skipped
-                else "absent" if name in absent else "pass" for name in suites}
+        answers = {name: "fail" if name in failed else "skip" if name in skipped
+                   else "absent" if name in absent else "pass" for name in suites}
+        for name, value in answers.items():
+            master_red.fleet_trial_merge._record_suite(
+                self.root / ".fleet", master_ci.ENGINE_REPO, commit, None, name, value)
+        return answers
 
     def run_tool(self, now=NOW):
         seconds = now if now is not None else master_red.now_seconds()
@@ -416,6 +420,37 @@ class FirstBreak(ReplayCase):
 
     def test_a_hang_replaced_while_the_thread_is_read_is_not_cited(self):
         self.cites_no_hang_replaced_after(master_ci, "_comments", 2)
+
+    def test_a_hang_whose_new_record_is_lost_is_not_cited(self):
+        """The search has just read the hang. Its record goes as the search ends, or
+        as the thread is read before the section is written."""
+        run = self.hung_candidate()
+        for owner, name, last in ((master_red, "search_suites", 1), (master_ci, "_comments", 2)):
+            for status in ("completed", "in_progress"):
+                with self.subTest(name, status=status):
+                    self.record_suites({6256: {SUITES[0]: "timeout"}})
+                    read, reads = getattr(owner, name), []
+
+                    def lost(*args, read=read, reads=reads, last=last, status=status):
+                        answer = read(*args)
+                        reads.append(name)
+                        if len(reads) == last:
+                            master_red.fleet_trial_merge._suite_record_path(
+                                self.root / ".fleet", master_ci.ENGINE_REPO, self.sha[6256],
+                                None, SUITES[0]).unlink()
+                            run.update(status=status, conclusion=(
+                                "failure" if status == "completed" else None))
+                        return answer
+
+                    with patch.object(owner, name, lost):
+                        self.run_tool()
+                    self.assertGreaterEqual(len(reads), last)
+                    self.assertFalse([row for row in self.github.comments
+                                      if "**Culprit:**" in row["body"]])
+                    run.update(status="completed", conclusion="failure")
+        self.record_suites({6256: {SUITES[0]: "timeout"}})
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6256)
 
     def test_the_hosted_run_is_the_last_thing_read_before_the_section_is_written(self):
         self.hung_candidate()
@@ -1320,6 +1355,37 @@ class Revert(ReplayCase):
         with patch.object(master_red, "check_readings", rerun):
             self.tick(status=1)
         self.assertEqual(self.github.writes, [])
+
+    def test_a_hang_whose_new_record_is_lost_opens_nothing(self):
+        """The trial's own record of the tip's hang goes right after the suites ran,
+        or during the push, whatever the hosted run says from then on. The next pass
+        reads the tip again."""
+        started, run = self.hang("tip"), self.github.runs[self.sha[6245]]
+        check, minutes = master_red.check_readings, 61
+
+        def lose(status):
+            record, = (self.root / ".fleet/state/master-red-reverts/trials").glob(
+                f"*/*/trial-merge/*/suites/{self.sha[6245]}.*")
+            record.unlink()
+            run.update(status=status, conclusion="failure" if status == "completed" else None)
+
+        def checked(*args):
+            lose(status)
+            return check(*args)
+
+        for status in ("completed", "in_progress"):
+            for name, losing in (
+                    ("the trial", patch.object(master_red, "check_readings", checked)),
+                    ("the push", self.during_the_push(lambda status=status: lose(status)))):
+                with self.subTest(name, status=status), losing:
+                    self.tick(minutes, status=1)
+                    self.assertEqual(self.github.writes, [])
+                run.update(status="completed", conclusion="failure")
+                minutes += 1
+        self.tick(minutes)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertIn("hosted run 2 fails it too) fail → pass\n", self.github.pulls[0]["body"])
+        self.assertEqual(started, ["tip", "reverted"] + ["tip"] * 4)
 
     def test_a_hosted_rerun_during_the_last_reads_opens_nothing(self):
         self.hang("tip")

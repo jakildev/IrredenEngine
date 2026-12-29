@@ -5467,10 +5467,12 @@ class SuiteThatHangs(SuiteCase):
         stale = lane.stale_trial_reason
         red, green = self.tip_run(), self.tip_run(conclusion="success", failed=None)
         delivered = [(900, MASTER_TIP, [SLOW_SUITE])]
+        unread = self.UNREAD.removeprefix("trial unread: ")
         for before, after, record, told, reason in (
                 (green, red, "timeout", [], self.UNTOLD),
                 (green, self.tip_run(None, None), "fail", [], self.UNTOLD),
-                (red, green, "timeout", delivered, self.UNREAD.removeprefix("trial unread: ")),
+                (green, self.tip_run(None, None), "timeout", [], unread),
+                (red, green, "timeout", delivered, unread),
                 (red, green, "pass", delivered, self.GONE),
                 (red, red, "pass", delivered, self.GONE),
                 (red, red, "fail", delivered, f"what confirms that {SLOW_SUITE} hangs")):

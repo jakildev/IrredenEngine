@@ -460,12 +460,13 @@ def host_suites(paths, slug, commit, suites, *, take, head=None, hosted=None):
 def tip_timeouts(paths, slug, tip, suites):
     """`{suite: hosted run}` for each of `suites` whose failure on master's `tip`
     is a hang here that the hosted run confirms, asked of GitHub at this moment.
-    GhError when it no longer does."""
+    GhError when it no longer does, or when a suite's record is gone."""
     try:
-        return fleet_trial_merge.agreed_timeouts(
+        failures = fleet_trial_merge.known_failures(
             paths.fleet, slug, tip, suites, fleet_gate_reader.HostedSuites(slug, tip).fails)
     except (fleet_trial_merge.TrialMergeError, fleet_gate_reader.Unreadable) as exc:
         raise GhError(f"host suite reading: {exc}") from exc
+    return {name: run for name, run in failures.items() if run}
 
 
 def tip_answers_for(hosted, name, through):
@@ -484,15 +485,14 @@ def confirm_tip_failures(paths, slug, tip, shared, cited, compared=(), through=(
     still fails each of the `shared` suites, each hang confirmed by the run that
     `cited` has for it. GhError when anything differs, a record that another
     reader replaced included. So does a suite of `compared`, the named ones the
-    trial was judged by, that a new comparison would count as shared too, or that
-    it would read on the tip and no record answers for. The records are read after
-    GitHub's last answer. Returns the HostedSuites it asked. Given that as `hosted`,
-    it reads the records alone again."""
+    trial was judged by, that a new comparison would count as shared too, or would
+    read on the tip and find unread: no record of it, or a hang that the hosted run
+    does not confirm. The records are read after GitHub's last answer. Returns the
+    HostedSuites it asked. Given that as `hosted`, it reads the records alone again."""
     hosted = hosted or fleet_gate_reader.HostedSuites(slug, tip)
     try:
         joining = {name for name in compared
                    if name not in shared and tip_answers_for(hosted, name, through)}
-        fleet_trial_merge.agreed_timeouts(paths.fleet, slug, tip, shared, hosted.fails)
         now = fleet_trial_merge.known_failures(
             paths.fleet, slug, tip, sorted({*shared, *joining}), hosted.fails)
     except (fleet_trial_merge.TrialMergeError, fleet_gate_reader.Unreadable) as exc:

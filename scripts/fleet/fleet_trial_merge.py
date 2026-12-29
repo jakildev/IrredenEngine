@@ -495,50 +495,35 @@ def known_suites(
     return {name: _settled(name, value, hosted, commit, head) for name, value in known.items()}
 
 
-def agreed_timeouts(
-    fleet_root: Path, repository: str, commit: str, suites: list[str], hosted,
-) -> dict[str, str]:
-    """`{suite: the hosted run that fails it too}` for each of `suites` whose
-    failure on `commit` is a timeout on this host. TrialMergeError when `hosted`
-    no longer answers for one of them."""
-    known = _recorded_suites(fleet_root, repository, commit, suites, None)
-    agreed = {}
-    for name, value in known.items():
-        if value == TIMEOUT:
-            _settled(name, value, hosted, commit, None)
-            agreed[name] = hosted(name)
-    return agreed
-
-
 def known_failures(
     fleet_root: Path, repository: str, commit: str, suites: list[str], hosted,
 ) -> dict[str, str | None]:
     """`{suite: the hosted run that confirms its hang, or None for a plain
-    failure}` for each of `suites` that the records fail on `commit`. A timeout
-    `hosted` does not answer for is no failure, and is left out. TrialMergeError
-    when no record answers for one of them, or it cannot be read."""
+    failure}` for each of `suites` that the records fail on `commit`. Each record
+    is read once, so a hang never passes for a plain failure. TrialMergeError when
+    no record answers for one of them, or `hosted` does not for a hang."""
     known = _recorded_suites(fleet_root, repository, commit, suites, None)
     unread = [name for name in suites if name not in known]
     if unread:
         raise TrialMergeError(
             f"no reading on record answers for {', '.join(unread)} on {commit[:9]}")
-    answers = {name: hosted(name) if value == TIMEOUT else None
-               for name, value in known.items() if value in (FAIL, TIMEOUT)}
-    return {name: run for name, run in answers.items() if run or known[name] == FAIL}
+    return {name: hosted(name) if value == TIMEOUT else None for name, value in known.items()
+            if _settled(name, value, hosted, commit, None) == FAIL}
 
 
 def replaced_failures(
-    fleet_root: Path, repository: str, commit: str, cited: dict[str, str],
+    fleet_root: Path, repository: str, commit: str, cited: dict[str, str], *,
+    kept: bool = False,
 ) -> list[str]:
     """The suites of `cited`, `{suite: FAIL or TIMEOUT}` as a text says of
     `commit`, that the records now answer otherwise. A hang that became a plain
-    failure is among them, and so is a suite whose record gives no reading; a
-    suite without a record is not."""
+    failure is among them, and so is a suite whose record gives no reading. A
+    suite without a record is one only when the caller says they were `kept`."""
     known = _recorded_suites(fleet_root, repository, commit, list(cited), None)
     return sorted(
         name for name, value in cited.items()
         if (known[name] != value if name in known
-            else _suite_record_path(fleet_root, repository, commit, None, name).exists()))
+            else kept or _suite_record_path(fleet_root, repository, commit, None, name).exists()))
 
 
 def timeout_label(suite: str, run: str | None) -> str:

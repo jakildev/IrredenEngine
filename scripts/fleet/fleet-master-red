@@ -216,35 +216,33 @@ def read_suites_on_host(paths, commit, suites, seconds):
 def suite_labels(records, commit, suites, failed):
     """`{suite: its label}` for `suites`, a hang among the ones that `failed` on
     `commit` with the hosted run that fails it too, asked of GitHub at this
-    moment. Unread when none does any more, or when another reader has replaced on
-    record what a label says."""
+    moment. This run read each of `failed`, so each needs its record: without one
+    a hang could not be told from a plain failure. Unread when a record is gone or
+    no longer says it failed, or when no hosted run confirms a hang."""
     try:
-        agreed = fleet_trial_merge.agreed_timeouts(
+        runs = fleet_trial_merge.known_failures(
             records, REPO, commit, failed, fleet_gate_reader.HostedSuites(REPO, commit).fails)
     except fleet_trial_merge.TrialMergeError as exc:
         raise Unread(str(exc)) from exc
-    check_records(records, commit, {
-        name: fleet_trial_merge.TIMEOUT if name in agreed else fleet_trial_merge.FAIL
-        for name in failed})
-    return {name: fleet_trial_merge.timeout_label(f"`{name}`", agreed.get(name))
+    replaced = [name for name in failed if name not in runs]
+    if replaced:
+        raise Unread(replaced_reading(replaced, commit))
+    return {name: fleet_trial_merge.timeout_label(f"`{name}`", runs.get(name))
             for name in suites}
 
 
-def check_records(records, commit, cited):
-    """Unread when `records` now have another reading than `cited` for a suite, or
-    a record of it that gives none."""
-    replaced = fleet_trial_merge.replaced_failures(records, REPO, commit, cited)
-    if replaced:
-        raise Unread(f"the reading of {', '.join(replaced)} on {commit[:9]} was replaced "
-                     "on this host, or cannot be read")
+def replaced_reading(suites, commit):
+    return (f"the reading of {', '.join(suites)} on {commit[:9]} was replaced on this host, "
+            "or cannot be read")
 
 
-def confirm_hangs(*texts, between=lambda: None):
+def confirm_hangs(*texts, taken=None, between=lambda: None):
     """Ask GitHub again, right before a write that repeats each text of the
     `(records, commit, text)` triples, for every hosted run that one of them says
     confirms a hang on its commit. Unread unless they all still do at one moment,
     and each is still a hang in its `records`. `records` is None for a text of
-    another host, whose readings this one does not have.
+    another host, whose readings this one does not have. A text may outlive its
+    record, but not where this run took the reading: then `taken` is its `records`.
 
     Returns `between()`, which reads whatever else the write rests on. The runs
     are read before it and again after it, so all of it held at one moment."""
@@ -264,9 +262,11 @@ def confirm_hangs(*texts, between=lambda: None):
     answer = between()
     fleet_gate_reader.HostedSuites.check_together(answered)
     for (records, commit), hangs in cited.items():
-        if records:
-            check_records(records, commit,
-                          {name: fleet_trial_merge.TIMEOUT for name, _run in hangs})
+        replaced = records and fleet_trial_merge.replaced_failures(
+            records, REPO, commit, {name: fleet_trial_merge.TIMEOUT for name, _run in hangs},
+            kept=records == taken)
+        if replaced:
+            raise Unread(replaced_reading(replaced, commit))
     return answer
 
 
@@ -351,6 +351,7 @@ def update_incident(paths, row, gate, read_suites, now, clock):
             sha, workflow, set(suites), evidence, gate, paths.fleet, writer),
     )
     culprit, named_by = name_culprit(base, candidates, readings)
+    taken = None
     if culprit is None:
         if base is None:
             reason = f"none of the last {WALK_LIMIT} merges before the red has a green reading."
@@ -359,6 +360,7 @@ def update_incident(paths, row, gate, read_suites, now, clock):
         elif not suites:
             reason = "the red reading names no failed suite."
         else:
+            taken = paths.fleet
             culprit, named_by, reason = isolate_by_suites(
                 paths, base, candidates, suites, read_suites, now, clock, writer)
         # This host may have named it from readings it no longer has.
@@ -374,7 +376,7 @@ def update_incident(paths, row, gate, read_suites, now, clock):
     if not master_ci.put_culprit_section(
             number, body, paths.engine_root, writer,
             confirm=lambda: named_by and confirm_hangs(
-                (paths.fleet, culprit["sha"], "\n".join(named_by)))):
+                (paths.fleet, culprit["sha"], "\n".join(named_by)), taken=taken)):
         return False
     log(f"#{number}: " + (f"culprit {culprit['sha'][:9]}" if culprit
                           else f"{len(candidates)} candidate(s), not isolated"))
@@ -512,7 +514,7 @@ def try_revert(paths, number, culprit, suites, post, scratch):
     def confirm():
         return confirm_hangs(
             (paths.fleet if post["writer"] == writer else None, sha, "\n".join(evidence)),
-            (records, tip, "\n".join(labels.values())), between=standing)
+            (records, tip, "\n".join(labels.values())), taken=records, between=standing)
 
     # A fix can land, new evidence arrive or the owner disable proposals while
     # the suites run. None of those changes is covered by this trial.

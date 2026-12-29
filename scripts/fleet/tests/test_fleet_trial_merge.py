@@ -386,8 +386,8 @@ class TrialMergeCase(unittest.TestCase):
                                       hosted=hosted)
 
         def agreed(hosted):
-            return trial.agreed_timeouts(self.fleet, "example/repo", tip,
-                                         ["test_outside.sh", "test_gone.sh"], hosted)
+            return trial.known_failures(self.fleet, "example/repo", tip, ["test_outside.sh"],
+                                        hosted)
 
         self.assertEqual(known(self.hosted), {"test_outside.sh": "fail"})
         self.assertEqual(agreed(self.hosted), {"test_outside.sh": "hosted run 5"})
@@ -417,6 +417,10 @@ class TrialMergeCase(unittest.TestCase):
                 self.assertEqual(
                     trial.replaced_failures(self.fleet, "example/repo", tip,
                                             {"test_outside.sh": "timeout"}), replaced)
+                self.assertEqual(
+                    trial.replaced_failures(self.fleet, "example/repo", tip,
+                                            {"test_outside.sh": "timeout"}, kept=True),
+                    ["test_outside.sh"])
 
     def test_a_new_hang_is_settled_at_once(self):
         _head, tip = self.skewed_pair()

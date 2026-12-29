@@ -647,7 +647,9 @@ never taken from another commit, so a hang on a trial tree is always unread.
   that is no longer on record, or not for the same hosted run, stops the write. A
   failure of the tip that was not shared stops it only when a new comparison would
   share it. One whose hosted run does not name the suite says nothing about a head
-  that passes it on the trial tree.
+  that passes it on the trial tree. While an incident is open and the hosted run is
+  unfinished, the comparison reads such a suite on the tip first, so a hang there
+  that no hosted run confirms yet stops the merge.
 - A record that is gone or cannot be read is no pass. The check before a merge
   request compares from records alone, so it refuses when the trial itself has none,
   or when a suite that the tip's hosted run fails has no reading on the tip. The next
