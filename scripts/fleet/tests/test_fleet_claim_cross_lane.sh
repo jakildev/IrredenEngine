@@ -23,6 +23,8 @@ export FLEET_CLAIMS_DIR="$TMPROOT/claims"
 export FLEET_HEARTBEATS_DIR="$TMPROOT/heartbeats"
 export FLEET_AMEND_SNAPSHOTS_DIR="$TMPROOT/amend-snapshots"
 export FLEET_RESERVATIONS_DIR="$TMPROOT/reservations"
+export FLEET_STATE_DIR="$TMPROOT/state"
+export FLEET_ORPHANS_DIR="$TMPROOT/orphans"
 export FLEET_TEST_HOST=mac
 export FLEET_CLAIM_NO_SLEEP=1
 export FLEET_CLAIM_ACQUIRE_RETRIES=3
@@ -723,8 +725,59 @@ for held_ns in engine game; do
     assert_eq "$(held_labels "$held_dir/5001")" "$REVIEW_LABEL" "$held_ns held: its label survives"
 done
 
+echo "T16c2b: a marker with no repository belongs to the claim whose label is live"
+for held_ns in engine game; do
+    held_repo=jakildev/IrredenEngine held_dir="$ENGINE_TARGETS" other_ns=game other_dir="$GAME_TARGETS"
+    [[ "$held_ns" == engine ]] || {
+        held_repo=jakildev/irreden held_dir="$GAME_TARGETS" other_ns=engine other_dir="$ENGINE_TARGETS"
+    }
+    bare_markers() {
+        printf '5001\n' > "$MARKER"
+        printf '5001\n' > "$VERDICT_MARKER"
+    }
+    assert_bare_markers() {
+        assert_eq "$(cat "$MARKER" "$VERDICT_MARKER" 2>/dev/null | tr '\n' ' ')" "5001 5001 " "$1"
+    }
+    fresh_targets
+    "$FLEET_CLAIM" --repo "$held_ns" review-claim 5001 poolB >/dev/null 2>&1
+    bare_markers
+    second_claim --repo "$other_ns" review-release 5001 poolB --require-verdict
+    assert_exit "$SECOND_RC" 5 "$held_ns held: a bare verdict does not cover $other_ns #5001"
+    assert_bare_markers "$held_ns held: the refused release leaves both bare markers"
+    second_claim --repo "$other_ns" review-release 5001 poolB
+    assert_bare_markers "$held_ns held: an unguarded $other_ns release leaves them too"
+    second_claim --repo "$other_ns" review-claim 5002 poolB
+    assert_exit "$SECOND_RC" 1 "$held_ns held: so a second claim is still refused"
+    assert_contains "$(cat "$TMPROOT/t16.out")" "review claim on $held_repo#5001" \
+        "$held_ns held: and the refusal names the held claim"
+
+    echo "gh: Server Error (HTTP 502)" > "$held_dir/5001.fail"
+    second_claim --repo "$other_ns" review-release 5001 poolB --require-verdict
+    assert_exit "$SECOND_RC" 5 "$held_ns unreadable: the guarded $other_ns release is refused"
+    assert_contains "$(cat "$TMPROOT/t16.out")" "could not be read" "$held_ns unreadable: and says why"
+    second_claim --repo "$other_ns" review-release 5001 poolB
+    assert_bare_markers "$held_ns unreadable: the bare markers stay"
+    rm -f "$held_dir/5001.fail"
+
+    second_claim --repo "$held_ns" review-release 5001 poolB --require-verdict
+    assert_exit "$SECOND_RC" 0 "$held_ns held: its own guarded release succeeds"
+    [[ ! -e "$MARKER" && ! -e "$VERDICT_MARKER" ]] \
+        && ok "$held_ns held: and removes both bare markers" \
+        || bad "$held_ns held: its release left a bare marker"
+
+    fresh_targets
+    "$FLEET_CLAIM" --repo "$held_ns" review-claim 5001 poolB >/dev/null 2>&1
+    mkdir -p "$other_dir/5001"
+    race_labels_add "$other_dir/5001" "$REVIEW_LABEL"
+    bare_markers
+    second_claim --repo "$held_ns" review-release 5001 poolB --require-verdict
+    assert_exit "$SECOND_RC" 5 "both held: a bare verdict proves neither"
+    second_claim --repo "$held_ns" review-release 5001 poolB
+    assert_exit "$SECOND_RC" 0 "both held: the unguarded $held_ns release succeeds"
+    assert_bare_markers "both held: the markers stay for the $other_ns claim"
+done
+
 echo "T16c3: a failed release keeps the proof of the claim until the label is off"
-export FLEET_ORPHANS_DIR="$TMPROOT/t16-orphans"
 fresh_targets
 "$FLEET_CLAIM" review-claim 5001 poolB >/dev/null 2>&1
 printf 'jakildev/IrredenEngine#5001\n' > "$VERDICT_MARKER"
@@ -742,7 +795,41 @@ assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "" "and takes the label off"
     && ok "and removes both markers" || bad "the retried release left a marker"
 second_claim review-claim 5002 poolB
 assert_exit "$SECOND_RC" 0 "so the next claim is granted"
-unset FLEET_ORPHANS_DIR
+
+echo "T16c4: a failed release takes no later claim on the same target off"
+sweep_reviews() {  # $1 = when the label was added
+    CLAIM_ADDED_AT="$1" "$FLEET_CLAIM" cleanup --gh --repo jakildev/IrredenEngine \
+        >"$TMPROOT/sweep.out" 2>&1 || true
+}
+DISPATCH_RECORD="$FLEET_STATE_DIR/dispatch/pane-1.json"
+mkdir -p "${DISPATCH_RECORD%/*}" "$FLEET_ORPHANS_DIR"
+for again in after-retry while-still-held older-queue; do
+    fresh_targets
+    rm -f "$FLEET_ORPHANS_DIR"/*.json
+    "$FLEET_CLAIM" review-claim 5001 poolB >/dev/null 2>&1
+    echo "gh: Server Error (HTTP 502)" > "$ENGINE_TARGETS/5001.fail"
+    second_claim review-release 5001 poolB
+    assert_exit "$SECOND_RC" 1 "$again: the release fails"
+    rm -f "$ENGINE_TARGETS/5001.fail"
+    assert_eq "$(find "$FLEET_ORPHANS_DIR" -type f)" "" "$again: no removal is queued"
+    [[ "$again" == while-still-held ]] || "$FLEET_CLAIM" review-release 5001 poolB >/dev/null 2>&1 || true
+    second_claim review-claim 5001 poolB
+    assert_exit "$SECOND_RC" 0 "$again: the same target is claimed again"
+    [[ "$again" != older-queue ]] || printf \
+        '{"repo":"jakildev/IrredenEngine","issue":5001,"label":"%s"}\n' "$REVIEW_LABEL" \
+        > "$FLEET_ORPHANS_DIR/older.json"
+    printf '{"agent":"poolB","target":"review:engine:5001"}\n' > "$DISPATCH_RECORD"
+    sweep_reviews 2026-01-01T00:00:00Z
+    assert_contains "$(cat "$TMPROOT/sweep.out")" "owner live: dispatch review:engine:5001" \
+        "$again: the sweep finds the owner live"
+    assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "$REVIEW_LABEL" "$again: the new claim survives cleanup"
+    assert_eq "$(find "$FLEET_ORPHANS_DIR" -type f)" "" "$again: the queue is empty after it"
+    second_claim review-claim 5002 poolB
+    assert_refused_keeping_5001 "$again: a second target"
+    rm -f "$DISPATCH_RECORD"
+    sweep_reviews 2026-01-01T00:00:00Z
+    assert_eq "$(held_labels "$ENGINE_TARGETS/5001")" "" "$again: with its owner gone the sweep removes it"
+done
 
 echo "T16d: a marker whose label is gone is stale"
 fresh_targets
@@ -770,10 +857,6 @@ for broken in "gh: Server Error (HTTP 502)" "gh: API rate limit exceeded (HTTP 4
 done
 echo "T16f: the sweep reaches a claim on a target no open list holds"
 # The stub lists no open PR, as for a merged one a smoke run still claims.
-sweep_reviews() {  # $1 = when the label was added
-    CLAIM_ADDED_AT="$1" "$FLEET_CLAIM" cleanup --gh --repo jakildev/IrredenEngine \
-        >"$TMPROOT/t16f.out" 2>&1 || true
-}
 fresh_targets
 "$FLEET_CLAIM" review-claim 5001 poolB >/dev/null 2>&1
 sweep_reviews "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

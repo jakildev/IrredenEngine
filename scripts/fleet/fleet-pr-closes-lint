@@ -238,6 +238,8 @@ def main(argv=None):
         pr_slug = resolve_repo(args.repo)
         if args.head is not None and args.base is None:
             raise InputError("--head is only valid with --base")
+        if args.head is not None and not args.head.strip():
+            raise InputError("--head is empty; name the ref to scan")
         if args.pr is None and (args.title is None or args.body_file is None):
             raise InputError("--title and --body-file are required without --pr")
         oracle = None
@@ -245,7 +247,7 @@ def main(argv=None):
             title, body, commits = pr_inputs(args.pr, pr_slug)
             oracle = pr_oracle(args.pr, pr_slug)
         elif args.base is not None:
-            commits = base_commits(args.base, args.head or "HEAD")
+            commits = base_commits(args.base, "HEAD" if args.head is None else args.head)
         else:
             commits = load_messages(args.messages_file)
         if args.title is not None:

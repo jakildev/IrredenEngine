@@ -271,7 +271,8 @@ _ns_token() {
 # have a `worker-1` worktree.
 #
 # Stale label sweep runs from `fleet-claim cleanup --gh`; orphan sentinels
-# under ~/.fleet/orphans/ retry failed removals on the next cleanup pass.
+# under ~/.fleet/orphans/ retry failed removals on the next cleanup pass,
+# except a review claim's, which only the liveness-aware sweep retries.
 # `fleet:claim-*` labels are retained through the PR lifecycle and
 # preserved on closed issues as historical "who worked on this" record;
 # cleanup only sweeps them off OPEN issues whose claim is abandoned (no
@@ -387,9 +388,15 @@ _refuse_if_perf_capture_parked() {
 
 # write_orphan_sentinel <repo> <issue-or-pr> <label> <reason>
 #   Drops a JSON sentinel under ~/.fleet/orphans/ so the cleanup pass
-#   retries the failed --remove-label later.
+#   retries the failed --remove-label later. A review claim is never queued:
+#   its label has one name per agent, so the retry could take off a later claim
+#   on the same target. The sweep asks whether the owner is live first.
 write_orphan_sentinel() {
     local repo="$1" issue="$2" label="$3" reason="$4"
+    if [[ "$label" == fleet:reviewing-* ]]; then
+        echo "fleet-claim: WARN gh remove-label failed for '$label' on $repo#$issue; retry review-release, or this host's sweep removes it once its owner is gone" >&2
+        return 0
+    fi
     local orphans_dir="${FLEET_ORPHANS_DIR:-$HOME/.fleet/orphans}"
     mkdir -p "$orphans_dir"
     local ts safe
@@ -511,6 +518,7 @@ _remove_claim_label() {
 #   Exit 0 on successful removal (or label already absent). Exit 1 only
 #   after both attempts fail. Persistent PR ownership never queues a delayed
 #   removal: it could erase ownership reacquired before the orphan replay.
+#   Nor does a review claim (see write_orphan_sentinel).
 gh_release_label() {
     local repo="$1" issue="$2" label="$3" persistent_pr_owner="${4:-0}"
     if _remove_claim_label "$repo" "$issue" "$label"; then
@@ -3000,10 +3008,47 @@ cmd_release() {
 #   Whether a local claim or verdict marker records that target. A review marker
 #   reads `<owner/repo>#<number>`, because the repositories share numbers and one
 #   agent reviews in both; a bare number names no repository and matches either.
+#   Whoever trusts or deletes a review marker asks _review_marker_is_for instead.
 _claim_marker_names() {
     local recorded
     recorded=$(tr -d '\r\n' 2>/dev/null < "$1") || return 1
     [[ "$recorded" == "$2#$3" || "$recorded" == "$3" ]]
+}
+
+# _agent_holds_review <repo> <number> <agent>
+#   Exit 0: the agent's reviewing label is live there. 1: it is not, or this host
+#   cannot see the repository. 2: the read failed; the error is on stderr.
+_agent_holds_review() {
+    local repo="$1" number="$2" label labels err_file rc=1
+    label="fleet:reviewing-$(derive_host)-$3"
+    err_file=$(mktemp "${TMPDIR:-/tmp}/fleet-claim-held.XXXXXX") || return 2
+    if labels=$(_FETCH_LABELS_ERR="$err_file" \
+            _fetch_live_labels "$repo" "$number" "$label" 2>/dev/null); then
+        grep -qxF -- "$label" <<< "$labels" && rc=0
+    elif ! grep -qE 'HTTP 404|Resource not accessible' "$err_file"; then
+        echo "fleet-claim: could not read whether $3 holds a review claim on $repo#$number" >&2
+        sed 's/^/    /' "$err_file" >&2
+        rc=2
+    fi
+    rm -f "$err_file"
+    return "$rc"
+}
+
+# _review_marker_is_for <file> <repo> <number> <agent>
+#   Whether a review or verdict marker belongs to the claim on that target. A bare
+#   number does unless the agent holds the same number in the other repository.
+#   Exit 0: yes. 1: no. 2: the other repository could not be read.
+_review_marker_is_for() {
+    local file="$1" repo="$2" number="$3" agent="$4" other rc=0
+    _claim_marker_names "$file" "$repo" "$number" || return 1
+    ! grep -qF '#' "$file" || return 0
+    other=$(REPO_NS="$(_ns_of_repo "$repo")" other_repo_from_ns)
+    _agent_holds_review "$other" "$number" "$agent" || rc=$?
+    case "$rc" in
+        0) return 1 ;;
+        1) return 0 ;;
+        *) return 2 ;;
+    esac
 }
 
 _stamp_label_claim_liveness() {
@@ -3267,7 +3312,7 @@ _cmd_pr_label_release() {
     if [[ "$prefix" == "fleet:reviewing-" ]]; then
         local _marker
         for _marker in "$CLAIMS_DIR/_review-verdict-${agent}" "$CLAIMS_DIR/_prlabel-reviewing-${agent}"; do
-            if _claim_marker_names "$_marker" "$repo" "$pr"; then
+            if _review_marker_is_for "$_marker" "$repo" "$pr" "$agent"; then
                 rm -f "$_marker" 2>/dev/null || true
             fi
         done
@@ -3350,35 +3395,31 @@ _refuse_second_review_claim() {
     local target="$1" agent="$2"
     local marker="$CLAIMS_DIR/_prlabel-reviewing-$2"
     [[ "$target" =~ ^[0-9]+$ && -f "$marker" ]] || return 0
-    local held label ns repo wanted labels err_file release rc=0
+    local held ns repo wanted release held_rc
     held=$(tr -d '\r\n' < "$marker" 2>/dev/null) || return 0
     held="${held##*#}"
     [[ "$held" =~ ^[0-9]+$ ]] || return 0
     wanted="$(repo_from_ns)#$target"
-    label="fleet:reviewing-$(derive_host)-${agent}"
-    err_file=$(mktemp "${TMPDIR:-/tmp}/fleet-claim-held.XXXXXX") || return 1
     for ns in engine game; do
         repo=$(REPO_NS="$ns" repo_from_ns)
         [[ "$repo#$held" != "$wanted" ]] || continue
         _claim_marker_names "$marker" "$repo" "$held" || continue
-        if ! labels=$(_FETCH_LABELS_ERR="$err_file" \
-                _fetch_live_labels "$repo" "$held" "$label" 2>/dev/null); then
-            grep -qE 'HTTP 404|Resource not accessible' "$err_file" && continue
-            echo "fleet-claim review-claim: refused $wanted for $agent: could not read whether it still holds $repo#$held" >&2
-            sed 's/^/    /' "$err_file" >&2
-            rc=1
-            break
-        fi
-        if grep -qxF -- "$label" <<< "$labels"; then
-            release="fleet-claim review-release $held $agent"
-            [[ "$ns" == engine ]] || release="fleet-claim --repo $ns review-release $held $agent"
-            echo "fleet-claim review-claim: refused $wanted for $agent: it still holds the review claim on $repo#$held. Release it first: $release" >&2
-            rc=1
-            break
-        fi
+        held_rc=0
+        _agent_holds_review "$repo" "$held" "$agent" || held_rc=$?
+        case "$held_rc" in
+            0)
+                release="fleet-claim review-release $held $agent"
+                [[ "$ns" == engine ]] || release="fleet-claim --repo $ns review-release $held $agent"
+                echo "fleet-claim review-claim: refused $wanted for $agent: it still holds the review claim on $repo#$held. Release it first: $release" >&2
+                return 1
+                ;;
+            2)
+                echo "fleet-claim review-claim: refused $wanted for $agent: could not read whether it still holds $repo#$held" >&2
+                return 1
+                ;;
+        esac
     done
-    rm -f "$err_file"
-    return "$rc"
+    return 0
 }
 
 cmd_review_claim() {
@@ -3414,7 +3455,14 @@ cmd_review_release() {
     # exits (bail/stack gates, smoke,
     # and plan review) intentionally omit --require-verdict.
     if [[ "$require_verdict" -eq 1 ]]; then
-        if ! _claim_marker_names "$CLAIMS_DIR/_review-verdict-${agent}" "$(repo_from_ns)" "$pr"; then
+        local verdict_rc=0
+        _review_marker_is_for "$CLAIMS_DIR/_review-verdict-${agent}" "$(repo_from_ns)" "$pr" "$agent" \
+            || verdict_rc=$?
+        if [[ "$verdict_rc" -eq 2 ]]; then
+            echo "fleet-claim review-release: refusing to release PR#$pr: its verdict marker names no repository, and the other one could not be read. Retry the same release." >&2
+            return 5
+        fi
+        if [[ "$verdict_rc" -ne 0 ]]; then
             echo "fleet-claim review-release: refusing to release PR#$pr without a verdict stamped during this review claim." >&2
             echo "fleet-claim review-release: stamp the verdict, then retry with --require-verdict." >&2
             return 5
@@ -5035,6 +5083,12 @@ except Exception:
 
         if [[ -z "$repo" || -z "$issue" || -z "$label" ]]; then
             echo "replay_orphans: malformed sentinel $sentinel; removing" >&2
+            rm -f "$sentinel" 2>/dev/null || true
+            continue
+        fi
+
+        if [[ "$label" == fleet:reviewing-* ]]; then
+            echo "replay_orphans: dropped the queued remove of '$label' on $repo#$issue; the review sweep judges it"
             rm -f "$sentinel" 2>/dev/null || true
             continue
         fi

@@ -377,6 +377,16 @@ class RemedyExecutes(LintCase):
         self.assertExit(result, 2)
         self.assertIn("cannot resolve --head 'no-such-ref'", result.stderr)
 
+    def test_empty_head_is_exit_two_in_both_spellings(self):
+        for spelling in (("--head", ""), ("--head=",), ("--head", " ")):
+            with self.subTest(spelling=spelling):
+                result = self.run_lint("--base", "master", *spelling,
+                                       "--title", "docs: fixture",
+                                       "--body-file", self.write("body.md", "Closes #51\n"),
+                                       cwd=self.repo)
+                self.assertExit(result, 2)
+                self.assertIn("--head is empty", result.stderr)
+
     def test_head_without_base_is_exit_two(self):
         result = self.lint_named("feature", "--messages-file",
                                  self.write("messages.json", json.dumps(["docs: x"])))

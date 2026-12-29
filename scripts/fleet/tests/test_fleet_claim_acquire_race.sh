@@ -363,7 +363,7 @@ assert_eq "$(cat "$CLAIM_RUN/get-solo")" 2 "CRLF success still confirms twice"
 
 run_single cleanup-fail 1 "failed cleanup refuses success"
 orphan_count=$(find "$FLEET_ORPHANS_DIR" -name '*.json' -type f | wc -l | tr -d ' ')
-assert_eq "$orphan_count" 1 "failed cleanup records one orphan sentinel"
+assert_eq "$orphan_count" 0 "failed cleanup of a review claim queues no removal"
 assert_eq "$(grep -c '^POST ' "$CLAIM_LOG")" 1 "failed cleanup does not re-POST"
 
 echo "helper seams validate complete snapshots directly"
