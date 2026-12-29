@@ -1,5 +1,5 @@
 """Execute the SDF field-normal helper in both shader dialects against a
-double-precision oracle, and the lighting kernel's gate over its inputs.
+double-precision oracle, then check the lighting kernel's receiver inputs.
 
 The helper is one shared file; what differs per backend is everything it calls
 (`evaluateSDF`, the quaternion helpers, the entity-rotation test), so each
@@ -18,8 +18,6 @@ from pathlib import Path
 
 from shader_contract_helpers import extract_block, extract_function, read_include, replace_once
 
-ROOT = Path(__file__).resolve().parents[2]
-SHADERS = ROOT / "engine/render/src/shaders"
 COMPILER = shutil.which("c++")
 
 BOX, SPHERE, CYLINDER, ELLIPSOID, CURVED_PANEL, WEDGE, TAPERED_BOX, CUSTOM_SDF, CONE, TORUS = (
@@ -340,48 +338,135 @@ def failures(rows, normals):
     return sorted(missed)
 
 
-GATE_INPUTS = ("sourceMode", "detachedCanvas", "mainCanvas", "perAxisRoute", "residualYaw",
-               "spatialView", "shapeCount", "smoothYawStore")
-
-
-def kernel_gate(backend):
-    """The lighting kernel's field-normal condition as a C++ expression over
-    GATE_INPUTS, and the receiver it hands the owner's descriptor to."""
-    folder = SHADERS / ("metal" if backend == "metal" else "")
-    body = (folder / f"c_lighting_to_trixel_body.{backend}").read_text()
-    start = body.index("if (!sourceMode && !detachedCanvas &&")
-    block = extract_block(body, body[start:body.index("{", start)])
-    condition = block[block.index("(") + 1:block.index(") {")]
+def kernel_receiver(backend):
+    """Adapt only the resource names and the spatial-view query. Run the entire
+    receiver so a correct outer gate cannot hide a second exclusion inside it."""
+    body = read_include("c_lighting_to_trixel_body", backend)
+    block = extract_block(body, "if (!sourceMode && !detachedCanvas &&")
     for before, after in (
             ("voxelFrameData.", ""), ("frameData.", ""),
             ("spatialViewEnabled(cameraViewRotation)", "spatialView"),
             ("normalOptions.x", "mainCanvas"), ("shapeReceiverOptions.x", "shapeCount"),
-            ("shapeReceiverOptions.z", "smoothYawStore")):
-        condition = condition.replace(before, after)
-    return " ".join(condition.split()), block
+            ("shapeReceiverOptions.y", "finiteCoverage"),
+            ("shapeReceiverOptions.z", "smoothYawStore"),
+            ("lightingShapeOwners", "receiverOwners"), ("lightingShapeTiles", "receiverTiles"),
+            ("lightingShapes", "receiverShapes")):
+        block = block.replace(before, after)
+    return " ".join(as_cpp(re.sub(r"//.*", "", block)).split())
 
 
-def gate_program(condition):
-    loops = "".join(f"for (float {name} : {{0.0f, 1.0f}}) " if name == "residualYaw"
-                    else f"for (int {name} : {{0, 1}}) " for name in GATE_INPUTS)
-    reference = ("!sourceMode && !detachedCanvas && mainCanvas && !perAxisRoute && "
-                 "residualYaw != 0.0f && !spatialView && shapeCount && smoothYawStore")
-    return ("#include <cstdio>\n#include <initializer_list>\nint main() {\n int admitted = 0;\n "
-            + loops + "{\n"
-            f"  const bool gate = {condition};\n  const bool wanted = {reference};\n"
-            "  if (gate != wanted) return 1;\n  admitted += gate;\n }\n"
-            ' std::printf("admitted=%d of 256\\n", admitted);\n return admitted == 1 ? 0 : 2;\n}\n')
+# Observe the inverse and its inputs at the call boundary. Both inverses can
+# return the same position at zero yaw, even if the kernel chose the wrong one.
+RECEIVER_DRIVER = r"""
+#include <cstdlib>
+struct Pair { int x, y; };
+struct Tile { int shapeIndex; };
+template<class T> struct Buffer {
+    uint slot;
+    T value;
+    int reads = 0;
+    T operator[](uint i) {
+        if (i != slot) std::exit(1);
+        ++reads;
+        return value;
+    }
+};
+int main() {
+    const Pair pixel{2, 1}, size{4, 3}, trixelCanvasOffsetZ1{17, -9};
+    const vec2 frameCanvasOffset(0.25f, -0.75f);
+    const int rawDepth = 101;
+    int admitted = 0, checks = 0;
+    for (int mask = 0; mask < 256; ++mask) {
+        const bool sourceMode = mask & 1, detachedCanvas = mask & 2;
+        const bool mainCanvas = mask & 4, perAxisRoute = mask & 8;
+        const float residualYaw = mask & 16 ? -0.31f : 0.0f;
+        const bool spatialView = mask & 32;
+        const int shapeCount = mask & 64 ? 2 : 0;
+        const bool smoothYawStore = mask & 128;
+        const bool mainShape = !sourceMode && !detachedCanvas && mainCanvas &&
+                               !perAxisRoute && !spatialView && shapeCount > 0;
+        const bool cardinal = mainShape && !residualYaw && !smoothYawStore;
+        const bool smooth = mainShape && residualYaw && smoothYawStore;
+        bool usedField = false;
+        for (int q = 0; q < 4; ++q)
+        for (int mode : {0, 1, 2})
+        for (int n : {1, 3, 16})
+        for (bool finiteCoverage : {false, true})
+        for (int owner : {-2, -1, 1, 2}) {
+            const float rasterYaw = q * 1.5707963267948966f;
+            const float visualYaw = rasterYaw + residualYaw;
+            const Pair voxelRenderOptions{mode, n};
+            Buffer<uint> receiverOwners{6, owner == -2 ? 0xffffffffu : kShapeSamplesPerTile + 7};
+            Buffer<Tile> receiverTiles{1, {owner}};
+            Buffer<int> receiverShapes{1, 37};
+            const int expectedDepth = cardinal && finiteCoverage && mode && n > 1
+                ? rawDepth - (3 * n + 1) / 2 : rawDepth;
+            auto inverse = [&](Pair p, int depth, Pair origin, vec2 offset, Pair options) {
+                return p.x == 2 && p.y == 1 && depth == expectedDepth &&
+                       origin.x == 17 && origin.y == -9 && offset.x == 0.25f &&
+                       offset.y == -0.75f && options.x == mode && options.y == n;
+            };
+            auto trixelCanvasPixelToWorld3D = [&](Pair p, int d, Pair o, vec2 f, Pair v, int i) {
+                return cardinal && i == q && inverse(p, d, o, f, v);
+            };
+            auto trixelCanvasPixelToWorld3DSmoothYaw =
+                [&](Pair p, int d, Pair o, vec2 f, Pair v, float a) {
+                    return smooth && a == visualYaw && inverse(p, d, o, f, v);
+                };
+            int worldNormal = 0;
+            auto shapeFieldNormal = [&](int shape, bool position, vec3 view, int fallback) {
+                const float c = std::cos(visualYaw), s = std::sin(visualYaw);
+                return shape == 37 && position && !fallback &&
+                       abs(view.x - (c - s)) < 1e-5 && abs(view.y - (s + c)) < 1e-5 &&
+                       view.z == 1.0f ? 1 : -1;
+            };
+            RECEIVER_BLOCK
+            if (receiverOwners.reads != int(cardinal || smooth)) return 1;
+            if (receiverTiles.reads != int((cardinal || smooth) && owner != -2)) return 1;
+            if (worldNormal != int((cardinal || smooth) && owner == 1)) return 2;
+            usedField |= worldNormal == 1;
+            ++checks;
+        }
+        admitted += usedField;
+    }
+    std::cout << "admitted=" << admitted << "/256 checks=" << checks << '\n';
+    return admitted == 2 ? 0 : 3;
+}
+"""
 
 
-GATE_MUTATIONS = {
-    "cardinal_frames_admitted": lambda c: replace_once(
-        c, "residualYaw != 0.0", "residualYaw == 0.0"),
-    "residual_test_dropped": lambda c: re.sub(r"residualYaw != 0\.0f? && ", "", c, count=1),
-    "per_axis_route_admitted": lambda c: replace_once(c, "perAxisRoute == 0 && ", ""),
-    "detached_canvas_admitted": lambda c: replace_once(c, "!detachedCanvas && ", ""),
-    "source_faces_admitted": lambda c: replace_once(c, "!sourceMode && ", ""),
-    "spatial_view_admitted": lambda c: replace_once(c, "!spatialView && ", ""),
-    "cardinal_store_admitted": lambda c: replace_once(c, " && smoothYawStore != 0", ""),
+def receiver_program(backend, block):
+    iso = read_include("ir_iso_common", backend)
+    helpers = [extract_function(iso, name) for name in (
+        "cardinalRasterLatticeDepthOffset", "rasterYawCardinalIndex",
+        "rotateCardinalZInv", "rotateYawZInv")]
+    shapes = read_include("ir_shape_data", backend)
+    helpers.append(re.search(r"(?:const|constant) uint kShapeSamplesPerTile = [^;]+;", shapes)[0])
+    helpers.append(extract_function(shapes, "cardinalShapeReceiverDepth"))
+    return HARNESS + as_cpp("\n".join(helpers)) + RECEIVER_DRIVER.replace("RECEIVER_BLOCK", block)
+
+
+RECEIVER_MUTATIONS = {
+    "residual_only": ("(residualYaw != 0.0f) == ", "(residualYaw != 0.0f) && "),
+    "mismatched_store": ("(residualYaw != 0.0f) == ", "(residualYaw != 0.0f) != "),
+    "per_axis": ("perAxisRoute == 0 && ", ""),
+    "detached": ("!detachedCanvas && ", ""),
+    "source_faces": ("!sourceMode && ", ""),
+    "secondary_canvas": ("mainCanvas != 0 && ", ""),
+    "spatial": ("!spatialView && ", ""),
+    "empty_geometry": ("shapeCount > 0 &&", ""),
+    "empty_owner": ("fieldOwnerKey != 0xffffffffu", "true"),
+    "invalid_tile": ("fieldShapeIndex >= 0 && ", ""),
+    "out_of_range": (" && fieldShapeIndex < shapeCount", ""),
+    "wrong_inverse": ("if (smoothYawStore != 0)", "if (smoothYawStore == 0)"),
+    "raw_cardinal_depth": ("pixel, fieldDepth,", "pixel, rawDepth,"),
+    "double_offset": ("pixel, fieldDepth,", "pixel, 2 * fieldDepth - rawDepth,"),
+    "ignore_coverage": ("finiteCoverage != 0", "true"),
+    "subdivision_one": ("voxelRenderOptions.y > 1", "voxelRenderOptions.y >= 1"),
+    "coverage_required": ("shapeCount > 0 &&", "shapeCount > 0 && finiteCoverage &&"),
+    "wrong_quarter": ("rasterYawCardinalIndex(rasterYaw)", "0"),
+    "wrong_view": ("rotateCardinalZInv(vec3(1.0f), quarter)", "vec3(1.0f)"),
+    "wrong_smooth_yaw": ("voxelRenderOptions, visualYaw", "voxelRenderOptions, rasterYaw"),
 }
 
 
@@ -439,22 +524,21 @@ class ShapeFieldNormalTest(unittest.TestCase):
         self.assertEqual(failures(self.rows, self.normals("glsl", "broad", mutant)),
                          ["type 42 fallback", f"type {CUSTOM_SDF} fallback"])
 
-    def test_kernel_gate_admits_only_the_residual_yaw_main_canvas(self):
+    def test_kernel_uses_the_matching_store_and_inverse(self):
         for backend in ("glsl", "metal"):
-            condition, block = kernel_gate(backend)
+            block = kernel_receiver(backend)
             with self.subTest(backend=backend):
-                self.assertEqual(block.count("shapeFieldNormal("), 1)
-                self.assertIn("trixelCanvasPixelToWorld3DSmoothYaw(", block)
-                executable = compile_cpp(self.directory, f"{backend}_gate", gate_program(condition))
+                executable = compile_cpp(self.directory, f"{backend}_receiver",
+                                         receiver_program(backend, block))
                 run = subprocess.run([str(executable)], capture_output=True, text=True)
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            for name, mutate in GATE_MUTATIONS.items():
+                print(backend, run.stdout.strip())
+            for name, (before, after) in RECEIVER_MUTATIONS.items():
                 with self.subTest(backend=backend, mutation=name):
-                    mutant = mutate(condition)
-                    self.assertNotEqual(mutant, condition)
-                    executable = compile_cpp(self.directory, f"{backend}_gate_{name}",
-                                             gate_program(mutant))
-                    self.assertNotEqual(subprocess.run([str(executable)]).returncode, 0)
+                    mutant = replace_once(block, before, after)
+                    executable = compile_cpp(self.directory, f"{backend}_{name}",
+                                             receiver_program(backend, mutant))
+                    self.assertIn(subprocess.run([str(executable)]).returncode, (1, 2))
 
 
 if __name__ == "__main__":

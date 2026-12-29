@@ -338,28 +338,34 @@ The receiver tests execute production producer/consumer assignments and UNORM8
 roundtrips, with dropped carrier, consumer and sentinel mutations. Native evidence:
 [box lighting normals](https://github.com/jakildev/IrredenEngine/blob/d99aba4ccd648fd3c336b5b55fef85dbb8a8aceb/docs/pr-screenshots/codex/sdf-box-lighting-normal/README.md).
 
-## Field normals under residual yaw
+## Field normals through cardinal yaw
 
-The smooth-yaw shape store keeps one integer depth under three face slots, and
-the slot a texel displays changes as the surface turns. Lighting a curved shape
-by that slot's normal moves the texel between three Lambert tones from frame to
-frame. The display contract for the lit normal is therefore:
+A curved surface can change its winning face slot as the camera turns. Using
+that slot for lighting at an exact cardinal gives the surface three bands for
+one frame. The main canvas uses the same field gradient at rest and in motion
+for spheres, cylinders, ellipsoids, curved panels, wedges, tapered boxes, cones
+and tori.
 
-- On the main canvas, under residual camera yaw, a texel whose retained owner is
-  a shape with a field of its own (sphere, cylinder, ellipsoid, curved panel,
-  wedge, tapered box, cone, torus) is lit by the unit gradient of that shape's
-  field at the world position the kernel recovers from the stored depth.
-- A box, a custom SDF and any other type code evaluate as a box. They keep their
-  face slots, and a box keeps its exact face code from the section above.
-- Cardinal yaw, the per-axis route, detached canvases, source-face lighting, the
-  spatial view and a canvas with no valid retained owners are unchanged, so a
-  cardinal frame is byte-identical with and without this rule.
-- The normal feeds the Lambert term, the sky term and the `normals` overlay. The
-  sun-shadow kernel keeps the displayed slot normal for its sun-facing test
-  ([why](voxel-and-sdf-rendering.md#retained-curved-shadow-receivers)).
-- Stored depth, slot, colour, owner, ambient occlusion and shadow receiving are
-  not changed. The texel still shows one value; the rule changes which normal
-  shades it, and does not average or blur across texels.
+Lighting requires valid retained samples, a positive shape count, a nonempty
+owner key and an in-range shape index from its tile. Source faces, detached
+canvases, per-axis storage and spatial views are excluded. The yaw must match
+the store. Each inverse also defines the world direction of increasing depth
+used to orient hollow walls.
+
+- At zero residual yaw with cardinal storage, `cardinalShapeReceiverDepth`
+  removes the lattice offset once for a subdivided smooth-mode sample with
+  finite coverage. All other eligible samples use raw depth. Finite coverage
+  controls only that correction. `trixelCanvasPixelToWorld3D` uses the raster
+  quarter turn, frame offsets and raster density.
+- With nonzero residual yaw and smooth storage,
+  `trixelCanvasPixelToWorld3DSmoothYaw` uses raw depth and the full visual yaw.
+  Keeping the two gradient calls separate preserves smooth-yaw rounding on Metal.
+
+The normal feeds Lambert shading, sky lighting and the `normals` overlay.
+Boxes, custom SDFs and unknown types keep the slot normal, and an exact box
+face code takes precedence. Depth, slot, colour, owner, coverage, local-light
+sampling and AO stay unchanged. The sun-shadow kernel still uses the displayed
+slot normal for its [sun-facing test](voxel-and-sdf-rendering.md#retained-curved-shadow-receivers).
 
 `shapeFieldNormal` in `ir_shape_field_normal.glsl` is the one implementation for
 both backends. It takes the recovered position into the shape's frame (centre,
@@ -374,18 +380,16 @@ keeps the slot normal.
 
 The lighting kernel's two shape-receiver variants bind the retained descriptors
 at `kBufferIndex_ShapeDescriptors` beside the owner buffer and tile table they
-already read. No texture, dispatch, pass or binding slot is added. The cost is
-four field evaluations for each owned non-box texel while the camera is between
-cardinals.
+already read. No texture, dispatch, pass or binding slot is added. Each eligible
+own-field texel costs four field evaluations at any yaw.
 
-`test_render_shape_field_normal.py` executes the helper from the GLSL and the
-Metal text against a double-precision oracle for every own-field type, with a
-translated and rotated descriptor and both walls of a hollow shape. Its controls
-remove the inverse rotation, leave the normal in the shape's frame, ignore the
-centre, widen the type gate to every non-box code, and drop or invert the hollow
-turn, and each must fail. It also reads the kernel's gate from both bodies and
-requires exactly one of its 256 input combinations to pass. Native evidence is
-the [jitter baseline](jitter-validation-harness.md#cause-of-the-curved-sdf-crawl).
+`test_render_shape_field_normal.py` checks the [receiver and gradient](../agents/VALIDATION-RENDER-FEATURES.md)
+on both backends. To measure the crossing, run
+`fleet-run IRShapeDebug --spin-yaw --zoom 16 --auto-screenshot 720`, then
+`python3 scripts/render-yaw-lone-frame-metric.py <screenshot-dir>`.
+All eight yaws must pass at the default settings. The
+[rotation jitter sweep](jitter-validation-harness.md#cause-of-the-curved-sdf-crawl)
+measures sustained shimmer separately.
 
 ## Linear lighting composition contract
 
