@@ -776,7 +776,8 @@ def lease_path(tag: str) -> Path:
 def hold_lock() -> Iterator[None]:
     """Serialize a window's entry to its hold with every stop and continue of a runtime.
 
-    `cmd_enable` and `budget_spans` take it as well, so the budget a request
+    The creation of a lease takes it too: a hold must either cover the lease or
+    report it. `cmd_enable` and `budget_spans` take it as well, so the budget a request
     is admitted by is read before the switch goes or after its open time is
     final.
 
@@ -1358,20 +1359,26 @@ def event(kind: str, tag: str, detail: str = "") -> None:
 
 
 def cmd_lease_create(args: argparse.Namespace) -> int:
+    """Publish a lease, and tell every window that holds, as one step against a hold's start.
+
+    `enter_hold` then either finds the lease, or has marked its record held and
+    is told of it.
+    """
     path = lease_path(args.tag)
     discard_lease(path)
     lease_id = uuid.uuid4().hex
-    atomic_json(
-        path / "lease.json",
-        {
-            "id": lease_id,
-            "tag": args.tag,
-            "holder_pid": args.pid,
-            "owner_token": args.owner_token,
-            "created_at": now(),
-        },
-    )
-    event("lease-created", args.tag)
+    with hold_lock():
+        atomic_json(
+            path / "lease.json",
+            {
+                "id": lease_id,
+                "tag": args.tag,
+                "holder_pid": args.pid,
+                "owner_token": args.owner_token,
+                "created_at": now(),
+            },
+        )
+        event("lease-created", args.tag)
     if getattr(args, "print_id", False):
         print(lease_id)
     return 0
@@ -2517,18 +2524,37 @@ def no_hold_under(off: bool | None) -> bool:
     return False
 
 
-def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) -> bool:
+def unswept_lease(paths: list[Path], swept: list[dict]) -> bool:
+    """Whether a live lease among `paths` is none of `swept`, by its id: its tag can be reused.
+
+    IncompletePoll where one cannot be told.
+    """
+    known = {(row["tag"], row.get("id")) for row in swept}
+    for path in paths:
+        file = path / "lease.json"
+        meta = admission_row(file, "holder_pid")
+        if meta is None or (meta["tag"], meta.get("id")) in known:
+            continue
+        if observed_alive(int(meta["holder_pid"]), str(meta.get("owner_token", "")), file):
+            return True
+    return False
+
+
+def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) -> bool:
     """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
 
+    `swept` has the rows of the leases the caller found parked. A lease created
+    since that sweep is in no snapshot and got no event, so the hold does not
+    begin over it: False, and the caller sweeps again.
+
     An unreadable record raises `InvalidRecord`, and leases that cannot be listed
-    `IncompletePoll`. False while `holding_window`
-    names a cause or the requester's own runtime is stopped and this process
-    cannot continue it: its benchmark writes to that runtime, and would wait on
-    it inside the hold. False as well once `deadline` has passed and while the
-    switch cannot be read: `cmd_barrier` then ends by its own checks. A switch
-    read off raises `SwitchedOff`, since a False would have the caller ask
-    again, and a later answer can differ: the caller ends disabled, whatever
-    the deadline.
+    or read `IncompletePoll`. False while `holding_window` names a cause or the
+    requester's own runtime is stopped and this process cannot continue it: its
+    benchmark writes to that runtime, and would wait on it inside the hold. False
+    as well once `deadline` has passed and while the switch cannot be read:
+    `cmd_barrier` then ends by its own checks. A switch read off raises
+    `SwitchedOff`, since a False would have the caller ask again, and a later
+    answer can differ: the caller ends disabled, whatever the deadline.
 
     The hold begins at `held_at`, the stamp taken after every read that can
     refuse it; that stamp is what `deadline` bounds. The switch takes no lock,
@@ -2550,6 +2576,8 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         if own is None or not all([settle_stop(stop) for stop in own]):
             return False
         leases = admission_entries(LEASES)
+        if unswept_lease(leases, swept):
+            return False
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
         off = switch_off()
@@ -2562,7 +2590,7 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         # a stopped runtime go when its window is not held.
         held = update_record(
             record_id, admission=True, phase="held", barrier_at=barrier_at,
-            held_at=held_at, snapshot=snapshot,
+            held_at=held_at, snapshot=[row["tag"] for row in swept],
         )
         off = switch_off()
         if off is not False:
@@ -2626,7 +2654,7 @@ def drain_window(record_id: str) -> int:
             leases = lease_rows(settle_quiet(record), admission=True)
             incomplete = None
             parked = all(row["state"] == "parked" for row in leases)
-            if parked and enter_hold(record_id, [row["tag"] for row in leases], deadline):
+            if parked and enter_hold(record_id, leases, deadline):
                 return 0
         except IncompletePoll as error:
             incomplete = str(error)
