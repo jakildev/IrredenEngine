@@ -84,6 +84,51 @@ if "--session" in sys.orig_argv:
     pathlib.Path.open, pathlib.Path.iterdir = faulty_open, faulty_iterdir
 PY
 
+mkdir -p "$TMP_ROOT/work-sample"
+cat > "$TMP_ROOT/work-sample/sitecustomize.py" <<'PY'
+import os
+import pathlib
+import sys
+import time
+
+root = pathlib.Path(os.environ["FAULT_ROOT"])
+armed = False
+deadline = None
+
+
+def coordinate_sample(frame, event, value):
+    global armed, deadline
+    if frame.f_code.co_name == "excluded_roots" and event == "call":
+        armed = (root / "arm-sample").exists()
+        stale_row = root / "stale-row.json"
+        if armed and stale_row.exists():
+            # A prior poll's cleanup must not remove this row before exclusion reads it.
+            directory = frame.f_globals["parker_dir"](frame.f_locals["path"], frame.f_locals["meta"])
+            pid = (root / "worker.pid").read_text().strip()
+            stale_row.replace(directory / f"{pid}.json")
+            (root / "stale-row-published").touch()
+    if frame.f_code.co_name != "sample_cores":
+        return
+    if event == "c_call" and value is time.sleep and armed:
+        deadline = time.monotonic() + 9
+        (root / "sample-started").touch()
+    elif event == "c_return" and value is time.sleep and deadline is not None:
+        # Keep the ending snapshot after the work even when the fixture is
+        # descheduled. The real sampler still divides by the full elapsed time.
+        while time.monotonic() < deadline and not (root / "work-done").exists():
+            time.sleep(.02)
+    elif event == "return" and deadline is not None:
+        sys.setprofile(None)
+        if value is not None and (root / "work-done").exists() and time.monotonic() <= deadline:
+            cores, started, finished = value
+            (root / "work-sample").write_text(f"{cores:.3f} {started:.6f}-{finished:.6f}\n")
+            (root / "sample-finished").write_text(f"{finished!r}\n")
+
+
+if "--session" in sys.orig_argv:
+    sys.setprofile(coordinate_sample)
+PY
+
 cat > "$TMP_ROOT/runtime.py" <<'PY'
 """The stand-in runtime: one command per stdin line, ends with its input."""
 import os
@@ -97,12 +142,32 @@ import time
 root = pathlib.Path(sys.argv[1])
 heavy = sys.argv[2]
 hooks = {}
+worker = None
 
 
 def burn(seconds):
     end = time.process_time() + seconds
     while time.process_time() < end:
         pass
+
+
+def sample_work(kill=None):
+    deadline = time.monotonic() + 30
+    while not (root / "sample-started").exists():
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(.02)
+    if kill is not None:
+        stop_call(kill)
+        (root / "park-ended").write_text(f"{time.time():.6f}\n")
+    burn(1)
+    (root / "work-done").touch()
+
+
+def stop_call(name):
+    hook, waiter = hooks[name]
+    os.killpg(hook.pid, signal.SIGKILL)
+    waiter.join()
 
 
 def call(name, bound, weight="light"):
@@ -129,30 +194,34 @@ def call(name, bound, weight="light"):
     hooks[name] = (hook, waiter)
 
 
+if len(sys.argv) > 3:
+    sample_work()
+    # Keep this PID in the holder's tree through the ending snapshot.
+    sys.stdin.read()
+    sys.exit(0)
+
+
 for line in sys.stdin:
     verb, *args = line.split()
     if verb == "call":
         call(*args)
     elif verb == "kill":
-        hook, waiter = hooks[args[0]]
-        os.killpg(hook.pid, signal.SIGKILL)
-        waiter.join()
+        stop_call(args[0])
     elif verb == "join":
         hooks[args[0]][1].join()
     elif verb == "burn":
         burn(float(args[0]))
+    elif verb == "sample-work":
+        sample_work(*args)
     elif verb == "worker":
-        # A process of the tree that works once <root>/work appears.
         worker = subprocess.Popen(
-            [sys.executable, "-c",
-             "import pathlib, sys, time\n"
-             "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(.05)\n"
-             "end = time.process_time() + 1.5\n"
-             "while time.process_time() < end: pass\n"
-             "time.sleep(60)", str(root / "work")],
+            [sys.executable, __file__, str(root), heavy, "worker"],
+            stdin=subprocess.PIPE,
         )
         (root / "worker.pid").write_text(f"{worker.pid}\n")
     (root / "last").write_text(line)
+if worker is not None:
+    worker.communicate()
 for hook, _ in hooks.values():
     try:
         os.killpg(hook.pid, signal.SIGKILL)
@@ -282,6 +351,7 @@ case_heavy_bound() {
 }
 
 case_killed_then_work() {
+    use_work_sample
     open_case killed-then-work
     request_hold
     tell "call first 100"
@@ -290,30 +360,51 @@ case_killed_then_work() {
     sleep 3.5
     rows "sum(not alive(row) for row in rows)" > "$CASE/dead-rows"
     tell "call second 100"
-    tell "burn 1.5"
-    sleep 1.5
+    wait_until 15 rows_say "any(not row.get('session') and alive(row) for row in rows)"
+    echo "sample-work" >&3
+    finish_work_sample
     close_case
 }
 
 # case_work_beside_end <bound|kill> — the work shares a sample with a park's end.
 case_work_beside_end() {
+    if [[ "$1" == kill ]]; then
+        use_work_sample
+    fi
     open_case "work-beside-$1"
     request_hold
     if [[ "$1" == bound ]]; then
         start_heavy 40
         printf 'join heavy\nburn 1.5\n' >&3
+        wait_until 60 told "burn 1.5" || true
+        sleep 1.5
     else
         start_heavy 100
-        printf 'kill heavy\nburn 1.5\n' >&3
+        echo "sample-work heavy" >&3
+        finish_work_sample
     fi
-    wait_until 60 told "burn 1.5" || true
-    sleep 1.5
     close_case
 }
 
 # For a case that holds no call while its work is measured: no hook start has to
 # read quiet there, and work spread thin by a loaded host must still read busy.
 low_threshold() { export IR_QUIET_SETTLE_CPU=.1; }
+
+use_work_sample() {
+    low_threshold
+    PARKER_PYTHONPATH="$TMP_ROOT/work-sample"
+}
+
+session_sampled_through() {
+    rows_say "any(row.get('session') and row['covered_through'] >= $1 for row in rows)"
+}
+
+finish_work_sample() {
+    touch "$CASE/arm-sample"
+    wait_until 20 test -s "$CASE/sample-finished" &&
+        wait_until 10 session_sampled_through "$(cat "$CASE/sample-finished")" &&
+        touch "$CASE/sample-covered"
+}
 
 session_reads_parked() { rows_say "[row['state'] for row in rows] == ['parked']"; }
 
@@ -379,26 +470,24 @@ PY
 }
 
 case_recycled_row() {
+    use_work_sample
     open_case recycled-row
     tell "worker"
     request_hold
     tell "call spanning 100"
     wait_until 60 test -f "$CASE/held"
-    python3 - "$IR_LOCK_ROOT/quiet/leases/pane" "$(cat "$CASE/worker.pid")" <<'PY'
+    python3 - "$CASE" <<'PY'
 import json
 import pathlib
 import sys
 
-lease, pid = pathlib.Path(sys.argv[1]), int(sys.argv[2])
-rows = lease / "parkers" / json.loads((lease / "lease.json").read_text())["id"]
+root = pathlib.Path(sys.argv[1])
+pid = int((root / "worker.pid").read_text())
 row = {"pid": pid, "owner_token": str(pid), "start_time": 1, "state": "parked",
        "quiet_since": 0, "covered_through": 9999999999, "measurement_root": 0}
-(rows / f"{pid}.json").write_text(json.dumps(row))
+(root / "stale-row.json").write_text(json.dumps(row))
 PY
-    # The next sample is the first to start with the leftover row in place.
-    sleep 1.5
-    touch "$CASE/work"
-    sleep 4
+    finish_work_sample
     close_case
 }
 
@@ -498,6 +587,15 @@ wait "${CASE_PIDS[@]}"
 
 read_case() { cat "$TMP_ROOT/$1" 2>/dev/null; }
 
+assert_work_sample() {
+    local name="$1" sample
+    sample=$(read_case "$name/work-sample")
+    assert_eq "$(test -f "$TMP_ROOT/$name/held" && echo yes)" "yes" "the benchmark entered its hold"
+    assert_eq "$(test -f "$TMP_ROOT/$name/sample-covered" && echo yes)" "yes" "the coordinated sample completed in the hold"
+    assert_contains "$(read_case "$name/report")" "pane busy ${sample:-missing sample}" "the coordinated sample is named busy"
+    echo "EVIDENCE: $name sample=$sample kill=$(read_case "$name/park-ended") rc=$(read_case "$name/rc")"
+}
+
 echo "A session whose calls are killed, refused and reissued, with nothing run"
 assert_eq "$(read_case reentered/rc)" "0" "the hold exits 0"
 assert_eq "$(read_case reentered/report)" "GUARDED" "the hold reads GUARDED with no cause line"
@@ -535,6 +633,7 @@ assert_eq "$(read_case killed-then-work/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case killed-then-work/report)" "BREACH" "the hold reads BREACH"
 assert_contains "$(read_case killed-then-work/report)" "pane uncovered" "the lease is named uncovered"
 assert_contains "$(read_case killed-then-work/report)" "pane busy" "the work is named"
+assert_work_sample killed-then-work
 assert_eq "$(read_case killed-then-work/dead-rows)" "0" "the killed park's row is gone within three samples"
 
 for end in bound kill; do
@@ -543,6 +642,15 @@ for end in bound kill; do
     assert_eq "$(read_case "work-beside-$end/rc")" "76" "the hold exits 76"
     assert_contains "$(read_case "work-beside-$end/report")" "pane busy" "the work is named"
 done
+assert_work_sample work-beside-kill
+if awk -v killed="$(read_case work-beside-kill/park-ended)" '
+    { split($2, endpoints, "-"); inside = (endpoints[1] < killed && killed < endpoints[2]) }
+    END { exit !inside }
+' "$TMP_ROOT/work-beside-kill/work-sample"; then
+    ok "the park ended between the sample snapshots"
+else
+    bad "the park ended between the sample snapshots"
+fi
 
 echo "A session that waits with no held call for the quiet time"
 assert_eq "$(read_case waiting/rc)" "0" "the hold exits 0"
@@ -585,6 +693,8 @@ assert_refused short-quiet
 echo "A leftover row whose pid names another live process"
 assert_eq "$(read_case recycled-row/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case recycled-row/report)" "pane busy" "work under that process is sampled"
+assert_eq "$(test -f "$TMP_ROOT/recycled-row/stale-row-published" && echo yes)" "yes" "the recycled PID row was published"
+assert_work_sample recycled-row
 
 for read in lease records; do
     echo "One failed read of the $read in a session parker inside a hold"
