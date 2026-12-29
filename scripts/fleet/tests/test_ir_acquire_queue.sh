@@ -122,14 +122,16 @@ export IR_CPU_BUDGET=14
 "$ACQUIRE" cpu 8 -- sh -c 'echo $$ > "$1"; exec sleep 300' _ "$CASE/held-pid" & holder=$!
 PIDS+=("$holder")
 wait_for 5 test -f "$IR_LOCK_ROOT/cpu/slot-8/owner"
-"$ACQUIRE" --timeout 30 cpu 10 -- touch "$CASE/M" 2>"$CASE/err" & waiter=$!
+"$ACQUIRE" --timeout 40 cpu 10 -- touch "$CASE/M" 2>"$CASE/err" & waiter=$!
 PIDS+=("$waiter")
 wait_for 5 test -d "$IR_LOCK_ROOT/.held/$waiter"
-samples=0 seen=0 sample_end=$(( SECONDS + 3 ))
-until (( samples >= 50 && SECONDS >= sample_end )); do
+samples=0 seen=0
+sample_start=$SECONDS
+while (( SECONDS - sample_start < 20 && (SECONDS - sample_start < 3 || samples < 50) )); do
     samples=$(( samples + 1 ))
     [[ $'\n'"$(slot_owners)"$'\n' != *$'\n'"$waiter"$'\n'* ]] || seen=$(( seen + 1 ))
 done
+(( samples >= 50 )) && ok "the slots were read $samples times" || bad "only $samples reads"
 assert_eq "$seen" "0" "no read shows a slot the waiter took"
 small_rc=0
 "$ACQUIRE" --timeout 5 cpu 2 -- true 2>/dev/null || small_rc=$?
