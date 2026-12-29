@@ -30,6 +30,14 @@ Two configurations, both launched through this checkout's ``fleet-run``:
 (``--exit-after-frames 10``). The listing is backend-independent, so one host
 proves it.
 
+A stored listing belongs to one target, configuration and exact ``--demo-arg``
+sequence. A listing stored under the bare configuration name is one recorded
+without demo arguments; re-record it if it may come from a run that had some.
+
+``--no-build`` refuses an executable that is not a current build of its
+sources (``verify_common.require_fresh_builds``), as exit 2. So does a run whose
+build directory is built again before its output is recorded or graded.
+
 The same runs also count ``LIT-CANVAS`` warnings (``LIGHTING_TO_TRIXEL``
 registered with no canvas carrying its components); the count is reported,
 not graded.
@@ -41,15 +49,18 @@ Usage:
     python3 scripts/pipeline-verify.py --compare recorded.txt current.log
 
 Exit status: 0 every event IDENTICAL (or ``--record`` succeeded); 1 any FAIL;
-3 no FAIL but some CREATE-ORDER; 2 usage error, a failed run, or no recorded
-listing.
+3 no FAIL but some CREATE-ORDER; 2 usage error, a stale build, a failed run, or
+no recorded listing.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -186,19 +197,28 @@ def print_results(label: str, results: list[EventResult]) -> str:
 
 
 def run_target(*, fleet_run: str, target: str, config: str, timeout: int,
-               demo_args: list[str], worktree: Path, build_dir: Path | None) -> str:
-    cmd = [fleet_run]
-    if build_dir is not None:
-        cmd.extend(["--build-dir", str(build_dir.resolve())])
-    cmd.extend(["--timeout", str(timeout), target, *CONFIGS[config], *demo_args])
+               demo_args: list[str], worktree: Path, build_dir: Path,
+               confirm_builds: Callable[[], None]) -> str:
+    cmd = [fleet_run, "--build-dir", str(build_dir), "--timeout", str(timeout),
+           target, *CONFIGS[config], *demo_args]
     rc, output = verify_common.run_capture(cmd, cwd=worktree)
+    confirm_builds()
     if rc != 0:
         raise SystemExit(f"{PREFIX} {target} {config}: fleet-run exited {rc}")
     return output
 
 
-def listing_path(listing_dir: Path, target: str, config: str) -> Path:
-    return listing_dir / target / f"{config}.txt"
+def listing_path(listing_dir: Path, target: str, config: str,
+                 demo_args: list[str]) -> Path:
+    """Where the listing of one exact invocation is stored.
+
+    The digest is of the JSON array, which keeps argument boundaries, order
+    and repeats.
+    """
+    name = config
+    if demo_args:
+        name += "-" + hashlib.sha256(json.dumps(demo_args).encode()).hexdigest()[:16]
+    return listing_dir / target / f"{name}.txt"
 
 
 def _compare_files(recorded_file: Path, current_file: Path) -> int:
@@ -222,13 +242,16 @@ def argument_parser() -> argparse.ArgumentParser:
                     help="Run configuration(s) (default: both).")
     ap.add_argument("--listing-dir", default=None,
                     help="Where recorded listings live (default: <build-dir>/pipeline-listings).")
-    ap.add_argument("--build-dir", default=None, help="CMake build dir (default: <repo>/build).")
+    ap.add_argument("--build-dir", default=None,
+                    help="CMake build dir (default: $IRREDEN_BUILD_DIR, else <repo>/build).")
     ap.add_argument("--no-build", action="store_true",
-                    help="Skip `fleet-build`; assume the target is already built.")
+                    help="Skip `fleet-build`; refuse an executable that is not a "
+                         "current build.")
     ap.add_argument("--timeout", type=int, default=180,
                     help="Per-run fleet-run timeout in seconds (default: 180).")
     ap.add_argument("--demo-arg", action="append", default=[], metavar="ARG",
-                    help="Extra argument appended to every run (repeatable).")
+                    help="Extra argument appended to every run (repeatable). Each "
+                         "argument sequence has its own recorded listing.")
     ap.add_argument("--compare", nargs=2, metavar=("RECORDED", "CURRENT"),
                     help="Compare two files holding PIPELINE lines; launches nothing.")
     return ap
@@ -246,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_USAGE
 
     worktree = verify_common.detect_worktree_root(Path.cwd())
-    build_dir = Path(args.build_dir) if args.build_dir else worktree / "build"
+    build_dir = verify_common.resolve_build_dir(args.build_dir, worktree)
     listing_dir = Path(args.listing_dir) if args.listing_dir else build_dir / "pipeline-listings"
     try:
         fleet_run = verify_common.resolve_fleet_run()
@@ -256,18 +279,27 @@ def main(argv: list[str] | None = None) -> int:
     configs = list(CONFIGS) if args.config == "both" else [args.config]
 
     if not args.no_build:
-        verify_common.run(["fleet-build", "--target", args.target], cwd=worktree)
+        verify_common.build_targets([args.target], worktree, build_dir)
+    try:
+        return _run_configs(args, configs, fleet_run, listing_dir, worktree, build_dir)
+    except verify_common.StaleBuildExit as stale:
+        print(f"{PREFIX} {stale}", file=sys.stderr)
+        return EXIT_USAGE
 
+
+def _run_configs(args: argparse.Namespace, configs: list[str], fleet_run: str,
+                 listing_dir: Path, worktree: Path, build_dir: Path) -> int:
+    confirm_builds = verify_common.require_fresh_builds(build_dir, [args.target])
     verdicts = []
     for config in configs:
-        stored = listing_path(listing_dir, args.target, config)
+        stored = listing_path(listing_dir, args.target, config, args.demo_arg)
         if not args.record and not stored.is_file():
             print(f"{PREFIX} no recorded listing at {stored}; run with --record first",
                   file=sys.stderr)
             return EXIT_USAGE
         output = run_target(fleet_run=fleet_run, target=args.target, config=config,
                             timeout=args.timeout, demo_args=args.demo_arg, worktree=worktree,
-                            build_dir=Path(args.build_dir) if args.build_dir else None)
+                            build_dir=build_dir, confirm_builds=confirm_builds)
         current = parse_listing(output)
         warnings = lit_canvas_warning_count(output)
         if not current:

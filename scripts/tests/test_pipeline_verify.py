@@ -3,8 +3,8 @@
 The fixtures plant the three regressions the validator exists to catch: a
 swapped pair and a dropped stage (both FAIL), and a moved create rank
 (CREATE-ORDER, with the move printed). An id shift that moves no rank must
-stay IDENTICAL. No build, no launch: ``--compare`` and the pure functions are
-the whole surface under test.
+stay IDENTICAL. ``RecordedListingTest`` drives ``--record`` and a graded run
+with the launch replaced. No build, no launch.
 
 Positive control: with ``compare_listings`` reduced to comparing the name
 lists only, the CREATE-ORDER tests fail; with it comparing raw ids instead of
@@ -13,6 +13,8 @@ ranks, the id-shift test fails.
 import importlib.machinery
 import importlib.util
 import io
+import itertools
+import os
 import sys
 import tempfile
 import unittest
@@ -21,7 +23,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 _SCRIPTS = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_SCRIPTS))
+sys.path[:0] = [str(_SCRIPTS), str(_SCRIPTS / "tests")]
+
+from build_tree_fixture import NEWER_NS, BuildTree  # noqa: E402
 
 
 def _load(mod_name: str, file_name: str):
@@ -162,30 +166,152 @@ class LitCanvasCountTest(unittest.TestCase):
         self.assertEqual(_pv.lit_canvas_warning_count(RECORDED), 0)
 
 
-class LaunchArgvTest(unittest.TestCase):
-    def test_build_dir_is_forwarded_only_when_selected(self):
-        worktree = Path("/tmp/worktree")
-        build_dir = worktree / "second-build"
-        for selected, expected in (
-            (None, []),
-            (build_dir, ["--build-dir", str(build_dir.resolve())]),
+class RecordedListingTest(unittest.TestCase):
+    TARGET = "IRPipelineDebug"
+    OTHER = RECORDED.replace(" LodUpdate#0", "")
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.tree = self.build_tree()
+
+    def build_tree(self, build=None):
+        return BuildTree(self.root, {self.TARGET: "creations/demos/pipeline_debug"}, build)
+
+    def drive(self, *argv, output=RECORDED, env=None, no_build=True, on_launch=None):
+        def launch(*_args, **_kwargs):
+            if on_launch:
+                on_launch(self.launcher.call_count - 1)
+            return 0, output
+
+        out = io.StringIO()
+        environ = {k: v for k, v in os.environ.items() if k != "IRREDEN_BUILD_DIR"}
+        with patch.dict(os.environ, environ | (env or {}), clear=True), \
+                patch.object(_pv.verify_common, "detect_worktree_root",
+                             return_value=self.root), \
+                patch.object(_pv.verify_common, "run") as self.builder, \
+                patch.object(_pv.verify_common, "run_capture",
+                             side_effect=launch) as self.launcher, \
+                redirect_stdout(out), redirect_stderr(out):
+            rc = _pv.main(["--target", self.TARGET, *["--no-build"] * no_build, *argv])
+        return rc, out.getvalue()
+
+    @staticmethod
+    def demo_args(*values):
+        return [f"--demo-arg={value}" for value in values]
+
+    def test_each_demo_arg_sequence_has_its_own_recording(self):
+        for config in ("capture", "interactive"):
+            with self.subTest(config=config):
+                select = ("--config", config)
+                a = (*select, *self.demo_args("--a"))
+                b = (*select, *self.demo_args("--b"))
+                self.assertEqual(self.drive("--record", *a)[0], 0)
+                rc, out = self.drive(*b)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("no recorded listing", out)
+                self.assertEqual(self.launcher.call_count, 0)
+                self.assertEqual(self.drive("--record", *b, output=self.OTHER)[0], 0)
+                self.assertEqual(self.drive(*a)[0], 0)
+                self.assertEqual(self.drive(*b, output=self.OTHER)[0], 0)
+                self.assertEqual(self.drive(*a, output=self.OTHER)[0], 1)
+
+    def test_order_repeats_and_boundaries_select_different_recordings(self):
+        sequences = [("--a", "--b"), ("--b", "--a"), ("--a", "--a", "--b"), ("--a --b",),
+                     ("--a", "", "--b"), ("--a",), ()]
+        paths = {_pv.listing_path(self.root, self.TARGET, config, list(sequence))
+                 for sequence in sequences for config in _pv.CONFIGS}
+        self.assertEqual(len(paths), len(sequences) * len(_pv.CONFIGS))
+        for path in paths:
+            self.assertRegex(path.name, r"\A[a-z0-9.-]+\Z")
+
+    def test_run_without_demo_args_uses_the_bare_configuration_name(self):
+        self.assertEqual(self.drive("--record")[0], 0)
+        listings = self.tree.build / "pipeline-listings" / self.TARGET
+        self.assertEqual(sorted(p.name for p in listings.iterdir()),
+                         ["capture.txt", "interactive.txt"])
+        self.assertEqual(self.drive()[0], 0)
+        self.assertEqual(self.drive(*self.demo_args("--a"))[0], 2)
+
+    def test_stale_build_is_neither_recorded_nor_graded(self):
+        self.drive("--record")
+        listings = self.tree.build / "pipeline-listings" / self.TARGET
+        before = {p.name: p.read_text() for p in listings.iterdir()}
+        self.tree.write("engine/system/changed.cpp", NEWER_NS)
+        for argv in (("--record",), ()):
+            with self.subTest(argv=argv):
+                rc, out = self.drive(*argv, output=self.OTHER)
+                self.assertEqual(rc, 2)
+                self.assertIn("STALE-BUILD", out)
+                self.assertIn("engine/system/changed.cpp", out)
+                self.assertEqual(self.launcher.call_count, 0)
+        self.assertEqual({p.name: p.read_text() for p in listings.iterdir()}, before)
+
+    def test_a_build_during_the_run_is_neither_recorded_nor_graded(self):
+        self.assertEqual(self.drive("--record")[0], 0)
+        listings = self.tree.build / "pipeline-listings" / self.TARGET
+        recorded = {name: (listings / f"{name}.txt").read_text() for name in _pv.CONFIGS}
+        builds = {"failed": self.tree.start_build,
+                  "succeeded": lambda: self.tree.complete_build(self.TARGET)}
+        for argv, outcome, during in itertools.product(
+                ((), ("--record",)), builds, range(len(_pv.CONFIGS))):
+            with self.subTest(argv=argv, build=outcome, during=during):
+                for name, text in recorded.items():
+                    (listings / f"{name}.txt").write_text(text)
+                self.tree.complete_build(self.TARGET)
+                rc, out = self.drive(
+                    *argv, output=self.OTHER,
+                    on_launch=lambda index, during=during, outcome=outcome: (
+                        builds[outcome]() if index == during else None))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("another build of the directory started", out)
+                self.assertEqual(self.launcher.call_count, during + 1)
+                self.assertNotIn("VERDICT", out)
+                rewritten = [name for name, text in recorded.items()
+                             if (listings / f"{name}.txt").read_text() != text]
+                self.assertEqual(rewritten, list(_pv.CONFIGS)[:during] if argv else [])
+
+    def test_an_executable_replaced_during_the_check_is_never_launched(self):
+        self.assertEqual(self.drive("--record")[0], 0)
+        listings = self.tree.build / "pipeline-listings" / self.TARGET
+        before = {p.name: p.read_text() for p in listings.iterdir()}
+        record_module = _pv.verify_common.ir_build_record
+        newest = record_module._newest
+
+        def scan_then_relink(paths):
+            result = newest(paths)
+            self.tree.relink(self.TARGET, NEWER_NS)
+            return result
+
+        for argv in (("--record",), ()):
+            with self.subTest(argv=argv):
+                self.tree.relink(self.TARGET)
+                with patch.object(record_module, "_newest", side_effect=scan_then_relink):
+                    rc, out = self.drive(*argv, output=self.OTHER)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("executable was replaced", out)
+                self.assertEqual(self.launcher.call_count, 0)
+        self.assertEqual({p.name: p.read_text() for p in listings.iterdir()}, before)
+
+    def test_build_and_launch_are_pinned_to_the_selected_directory(self):
+        second = self.root / "second-build"
+        self.build_tree(second)
+        for name, build, argv, env in (
+            ("default", self.tree.build, (), None),
+            ("option", second, ("--build-dir", str(second)), None),
+            ("environment", second, (), {"IRREDEN_BUILD_DIR": str(second)}),
         ):
-            with self.subTest(selected=selected), patch.object(
-                _pv.verify_common, "run_capture", return_value=(0, RECORDED)
-            ) as run:
-                _pv.run_target(
-                    fleet_run="fleet-run",
-                    target="IRPipelineDebug",
-                    config="interactive",
-                    timeout=1,
-                    demo_args=[],
-                    worktree=worktree,
-                    build_dir=selected,
-                )
-            cmd = run.call_args.args[0]
-            self.assertEqual(cmd[1:3] if selected else [], expected)
-            if selected is None:
-                self.assertNotIn("--build-dir", cmd)
+            with self.subTest(source=name):
+                self.assertEqual(
+                    self.drive("--record", *argv, env=env, no_build=False)[0], 0)
+                pinned = str(build.resolve())
+                self.assertEqual(self.builder.call_args.kwargs["env"]["IRREDEN_BUILD_DIR"],
+                                 pinned)
+                self.assertEqual(self.builder.call_args.args[0][0],
+                                 (_SCRIPTS / "fleet/fleet-build").as_posix())
+                for call in self.launcher.call_args_list:
+                    self.assertEqual(call.args[0][1:3], ["--build-dir", pinned])
 
 
 class CompareCliTest(unittest.TestCase):

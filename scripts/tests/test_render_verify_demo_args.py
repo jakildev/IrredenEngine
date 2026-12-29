@@ -99,7 +99,7 @@ def _drive(manifest: dict, demo_arg: list[str], *, build_name: str = "build",
             exe.chmod(0o755)
 
         def fake_build(argv, *, cwd, env=None):
-            selected = Path(env["IRREDEN_BUILD_DIR"]) if env else cwd / "build"
+            selected = Path(env["IRREDEN_BUILD_DIR"])
             built = selected / "creations" / "demos" / "perf_grid" / TARGET
             built.parent.mkdir(parents=True, exist_ok=True)
             built.touch()
@@ -136,6 +136,7 @@ def _drive(manifest: dict, demo_arg: list[str], *, build_name: str = "build",
                              side_effect=lambda cmd: cmd), \
                 patch.object(_rv.verify_common, "run", side_effect=fake_build), \
                 patch.object(_rv.verify_common, "display_preflight", return_value=None), \
+                patch.object(_rv.verify_common, "require_fresh_builds"), \
                 patch.object(_rv, "evaluate_shots", return_value=[]), \
                 redirect_stdout(io.StringIO()):
             tally = _rv._verify_one(
