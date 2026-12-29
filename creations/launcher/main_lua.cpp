@@ -18,7 +18,9 @@
 // kUpdateRequestedExit from this process as "update me and relaunch".
 // It names the file in which it reports the update that runs behind this window
 // in kSupervisorStatusEnv; main.lua polls that file (scripts/update_status.lua).
-// `--update-failed` is the banner without a status file.
+// `--update-failed` is the banner without a status file. It also names its
+// report on the nested checkouts and the file a branch switch is asked for in
+// (scripts/checkouts.lua); this process never runs git.
 //
 // Sessions (python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>
 // --catalog-root creations/launcher/test/fixture_root):
@@ -50,6 +52,9 @@
 //   * update_status — the supervisor's skipped, failed, ready and current
 //     status files: the first two name the installed revision and say it is
 //     behind, ready turns Update into Restart, current shows no row.
+//   * checkout_switch — the Settings page over a committed file of four
+//     checkouts: Switch on the branch one is on asks for nothing; picking the
+//     fourth, then another branch, asks for exactly that checkout and branch.
 //   * multi_root (no --catalog-root) — over a generated base and worktree
 //     `.claude/worktrees/second`: discovery skips the invalid candidates, the
 //     settings panel adds the worktree, the root groups and the picker
@@ -133,11 +138,13 @@ namespace IRLauncher {
 /// The exit code `ir-launcher` treats as an update request. Kept apart from
 /// 0, 1, 2, ir-run's 75 and 76, and the signal range from 128 up.
 constexpr int kUpdateRequestedExit = 86;
+/// The exit code it treats as "switch a nested checkout", given a request file.
+constexpr int kCheckoutSwitchExit = 87;
 
 namespace {
 
 IRSystem::SystemId g_dispatchId = IRSystem::kNullSystemId;
-bool g_updateRequested = false;
+int g_exitCode = 0;
 int g_autoWarmupFrames = 0;
 Session g_session = Session::NONE;
 // The update_status session's shot, which picks its status fixture.
@@ -264,17 +271,22 @@ void useStubEditors() {
 // Set by `ir-launcher`. A creation this launcher runs inherits it, so it counts
 // only with --supervised.
 constexpr const char *kSupervisorStatusEnv = "IR_SUPERVISOR_STATUS";
+constexpr const char *kSupervisorCheckoutsEnv = "IR_SUPERVISOR_CHECKOUTS";
+constexpr const char *kSupervisorRequestEnv = "IR_SUPERVISOR_REQUEST";
 
-// The status file the launcher polls, or nothing without a supervisor. The
-// update_status session reads its committed fixtures instead, selected by the
+// The status file the launcher polls or, with @p checkouts, the report on the
+// nested checkouts; nothing without a supervisor. The update_status and
+// checkout_switch sessions read committed fixtures instead, selected by the
 // session, never by a Lua value.
-std::optional<std::string> readSupervisorStatus(const std::filesystem::path &root) {
+std::optional<std::string> readSupervisorFile(const std::filesystem::path &root, bool checkouts) {
     constexpr const char *kFixtures[] = {"skipped", "failed", "ready", "current"};
     std::string path;
     if (IREngine::args().getFlag("--supervised")) {
-        path = IRUtility::envString(kSupervisorStatusEnv);
+        path = IRUtility::envString(checkouts ? kSupervisorCheckoutsEnv : kSupervisorStatusEnv);
     }
-    if (g_session == Session::UPDATE_STATUS) {
+    if (checkouts && g_session == Session::CHECKOUT_SWITCH) {
+        path = "creations/launcher/test/checkouts/fixture.checkouts";
+    } else if (!checkouts && g_session == Session::UPDATE_STATUS) {
         path = fmt::format(
             "creations/launcher/test/update_status/{}.status",
             kFixtures[g_updateStatusShot]
@@ -498,6 +510,13 @@ const ReportCheck kStatusNoRow{"updateRow", "none"};
 const ReportCheck kStatusNoLog{"updateLog", "none"};
 const ReportCheck kUpdateButton{"updateButton", "Update"};
 const ReportCheck kRestartButton{"updateButton", "Restart"};
+const ReportCheck kCheckoutFirstShown{"checkouts", "4:fixture_nested:main:3"};
+const ReportCheck kCheckoutSkipLogged{"log", "CHECKOUT fixture_nested: Not updated: ", true};
+const ReportCheck kCheckoutSameRefused{"log", "fixture_nested: choose a branch it is not on", true};
+const ReportCheck kCheckoutNoRequest{"checkoutRequest", "none"};
+const ReportCheck kCheckoutFourthShown{"checkouts", "4:fixture_fourth:main:2"};
+const ReportCheck kCheckoutRequested{"checkoutRequest", "fixture_fourth|feature/fourth"};
+const ReportCheck kCheckoutSwitchLogged{"log", "fixture_fourth: switching to feature/fourth", true};
 
 #undef IR_LAUNCHER_FAVOURITE
 
@@ -660,6 +679,16 @@ const ShotAssertions kUpdateStatusAssertions[] = {
      predicate(&reportMatches, &kUpdateButton, "current_restores_update")},
 };
 
+const ShotAssertions kCheckoutSwitchAssertions[] = {
+    {predicate(&reportMatches, &kCheckoutFirstShown, "first_of_four_shown_with_its_branch"),
+     predicate(&reportMatches, &kCheckoutSkipLogged, "skip_logged"),
+     predicate(&reportMatches, &kCheckoutSameRefused, "same_branch_asks_for_nothing"),
+     predicate(&reportMatches, &kCheckoutNoRequest, "same_branch_writes_no_request")},
+    {predicate(&reportMatches, &kCheckoutFourthShown, "fourth_reachable_through_the_picker"),
+     predicate(&reportMatches, &kCheckoutRequested, "switch_names_fourth_checkout_and_branch"),
+     predicate(&reportMatches, &kCheckoutSwitchLogged, "switch_logged")},
+};
+
 const ShotAssertions kMultiRootAssertions[] = {
     {predicate(&reportMatches, &kMultiDiscovered, "invalid_candidates_skipped"),
      predicate(&reportMatches, &kMultiBaseOnly, "base_only_configured"),
@@ -729,6 +758,7 @@ const SessionTable kSessionTables[] = {
     {kMultiRootShots, kMultiRootAssertions},
     {kLayoutCloseShots, kLayoutCloseAssertions},
     {kLayoutReopenShots, kLayoutReopenAssertions},
+    {kCheckoutSwitchShots, kCheckoutSwitchAssertions},
 };
 static_assert(std::size(kSessionTables) == std::size(kSessionNames));
 
@@ -850,7 +880,8 @@ int main(int argc, char **argv) {
         IRLauncher::removeStubArchives();
     } else if (
         IRLauncher::g_session == IRLauncher::Session::SETTINGS_ROUNDTRIP ||
-        IRLauncher::g_session == IRLauncher::Session::CATALOG_TREE
+        IRLauncher::g_session == IRLauncher::Session::CATALOG_TREE ||
+        IRLauncher::g_session == IRLauncher::Session::CHECKOUT_SWITCH
     ) {
         IRLauncher::useStubEditors();
     } else if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
@@ -859,7 +890,7 @@ int main(int argc, char **argv) {
     initSystems();
     IREngine::runScript("main.lua");
     IREngine::gameLoop();
-    return IRLauncher::g_updateRequested ? IRLauncher::kUpdateRequestedExit : 0;
+    return IRLauncher::g_exitCode;
 }
 
 void registerLuaBindings() {
@@ -944,8 +975,8 @@ void registerLuaBindings() {
             std::string log = IREngine::args().getString("--update-failed");
             return log.empty() ? sol::nullopt : sol::optional<std::string>{std::move(log)};
         };
-        launcher["supervisorStatus"] = [root]() -> sol::optional<std::string> {
-            auto text = IRLauncher::readSupervisorStatus(root);
+        launcher["supervisorFile"] = [root](bool checkouts) -> sol::optional<std::string> {
+            auto text = IRLauncher::readSupervisorFile(root, checkouts);
             return text ? sol::optional<std::string>{std::move(*text)} : sol::nullopt;
         };
         launcher["runDir"] = []() -> sol::optional<std::string> {
@@ -1082,9 +1113,33 @@ void registerLuaBindings() {
         if (args.getFlag("--supervised") ||
             IRLauncher::g_session == IRLauncher::Session::UPDATE_STATUS) {
             launcher["requestUpdate"] = []() {
-                IRLauncher::g_updateRequested = true;
+                IRLauncher::g_exitCode = IRLauncher::kUpdateRequestedExit;
                 IRWindow::closeWindow();
             };
+        }
+        // Writes the request `ir-launcher` reads when this process exits with
+        // kCheckoutSwitchExit and closes the window. The supervisor checks both
+        // names against its own lists. Returns why it could not, or "".
+        if (args.getFlag("--supervised")) {
+            launcher["requestCheckoutSwitch"] =
+                [root](const std::string &id, const std::string &to) {
+                    const auto file = IRUtility::resolveContainedPath(
+                        root,
+                        IRUtility::envString(IRLauncher::kSupervisorRequestEnv)
+                    );
+                    std::string error = "the supervisor named no request file";
+                    if (file && !std::filesystem::is_directory(*file)) {
+                        error = IRUtility::writeFileAtomic(
+                            *file,
+                            fmt::format("checkout={}\nbranch={}\n", id, to)
+                        );
+                    }
+                    if (error.empty()) {
+                        IRLauncher::g_exitCode = IRLauncher::kCheckoutSwitchExit;
+                        IRWindow::closeWindow();
+                    }
+                    return error;
+                };
         }
 
         if (IRLauncher::g_session != IRLauncher::Session::NONE) {
