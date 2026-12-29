@@ -26,6 +26,7 @@ if not (HERE.parent / "fleet_review_transaction.py").exists():
 import fake_review_github as fake  # noqa: E402
 import fleet_review_replay as replay  # noqa: E402
 import fleet_review_transaction as tx  # noqa: E402
+from test_fleet_github import make_gh  # noqa: E402
 
 HEAD, NEXT_HEAD = "a" * 40, "b" * 40
 CLAIM = "fleet:reviewing-mac-pool-1"
@@ -323,6 +324,33 @@ class HeadMovesUnderAnApproval(TransactionCase):
         self.beside = lose_the_cursor
         self.assertEqual(self.approve(), 6)
         self.assertNotIn("fleet:approved", self.state["labels"])
+
+
+class OpenPendingEnvironment(unittest.TestCase):
+    def test_scout_lists_pending_reviews_as_user(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+            "PATH": tmp,
+            "FLEET_GH_IDENTITY": "app",
+            "GH_TOKEN": "synthetic-app-token",
+            "GITHUB_TOKEN": "synthetic-alternate-token",
+        }):
+            for key in tx.fleet_github.ACCOUNTING_ENV:
+                os.environ.pop(key, None)
+            make_gh(tmp, """\
+import json, os, sys
+from pathlib import Path
+
+if sys.argv[1:4] != ["api", "graphql", "--paginate"]:
+    sys.exit("unexpected gh command")
+snapshot = [os.environ.get(key) for key in
+            ("FLEET_GH_IDENTITY", "GH_TOKEN", "GITHUB_TOKEN")]
+Path(__file__).with_name("child-environment.json").write_text(
+    json.dumps(snapshot), encoding="utf-8")
+print('{"data":{"repository":{"pullRequests":{"nodes":[]}}}}')
+""")
+            self.assertEqual(tx.open_pending(fake.REPO), {})
+            snapshot = Path(tmp) / "child-environment.json"
+            self.assertEqual(json.loads(snapshot.read_text(encoding="utf-8")), ["user", None, None])
 
 
 class StandingPendingReviews(TransactionCase):
