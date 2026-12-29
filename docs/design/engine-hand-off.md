@@ -108,7 +108,8 @@ lease record (`$IR_LOCK_ROOT/leases/<token>/`) names the owner; every transition
 re-verifies that owner is alive. The control process holds the lock under its
 own pid while it frees it, or waits for its turn, and restamping it to the owner
 is the last thing a reacquire does to it, so an owner killed part way never
-costs the next holder its lock. Double transitions, an unknown token and a dead
+costs the next holder its lock, also when that holder runs an older copy of the
+tool. Double transitions, an unknown token and a dead
 owner are refused without touching the lock. The owner's exit trap takes the
 same mutex that serializes the transitions before it drops the lease and
 releases its locks, so a transition already past its checks finishes against a

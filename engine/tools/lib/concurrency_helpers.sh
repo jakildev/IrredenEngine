@@ -501,8 +501,8 @@ _ir_quiet_defer_nonbenchmark() {
 # `acquired_at` stay as single-line mirrors the owner writes once it holds
 # `owner`, so those copies read a live lock as held. A dir with `pid` but no
 # `owner` is such a copy's lock: judged from those files, adopted through
-# `ln owner` when its holder is dead, never removed. New code never reads a
-# mirror in a dir that has `owner`.
+# `ln owner` when its holder is dead, never removed. New code never judges a
+# holder by a mirror in a dir that has `owner`.
 #
 # Held resources are tracked in a per-process list under $IR_LOCK_ROOT/.held/
 # (see _ir_held_dir) — the trap in ir-acquire walks it on exit.
@@ -656,6 +656,28 @@ _ir_lock_mirror_one() {  # <lockdir> <name> <value> <nonce>
     return 0
 }
 
+# _ir_lock_mirror_lent <lockdir> <lender-pid> <lender-token> — points `pid` and
+# `winpid` at this process, which already owns `owner`. An older copy replaces
+# the whole dir as soon as `pid` names a dead process, so the dir is certainly
+# this one's only if the lender still lives after `pid` has moved. On failure
+# the caller must not touch the dir again. The files are renamed from unique
+# names inside the dir, so none can land in a dir that replaced it.
+_ir_lock_mirror_lent() {
+    local lockdir="$1" pid_tmp winpid_tmp
+    _ir_lock_rec_read "$lockdir/owner" || return 1
+    pid_tmp="$lockdir/.pid.$_IR_REC_NONCE" winpid_tmp="$lockdir/.winpid.$_IR_REC_NONCE"
+    if { [[ -z "$_IR_REC_TOKEN" ]] || echo "$_IR_REC_TOKEN" > "$winpid_tmp"; } 2>/dev/null &&
+            { echo "$_IR_REC_PID" > "$pid_tmp"; } 2>/dev/null &&
+            _ir_holder_alive "$2" "$3" &&
+            { [[ -z "$_IR_REC_TOKEN" ]] || _ir_retry_mv "$winpid_tmp" "$lockdir/winpid"; } &&
+            _ir_retry_mv "$pid_tmp" "$lockdir/pid" &&
+            _ir_holder_alive "$2" "$3"; then
+        return 0
+    fi
+    rm -f "$pid_tmp" "$winpid_tmp"
+    return 1
+}
+
 _ir_lock_holder() {
     local lockdir="$1"
     if _ir_lock_rec_read "$lockdir/owner"; then
@@ -694,8 +716,12 @@ _ir_lock_take() {
         rm -f "$marker"
         return 1
     fi
+    # A lender alive once the swap is linked proves that no older copy had
+    # replaced the dir before the link.
     swap="$lockdir/.swap.${_ir_rec##*/.rec.}"
-    if ln "$_ir_rec" "$swap" 2>/dev/null && _ir_retry_mv "$swap" "$lockdir/owner"; then
+    if ln "$_ir_rec" "$swap" 2>/dev/null &&
+            { [[ -z "${_ir_lent:-}" ]] || _ir_holder_alive "${_ir_lent%% *}" "${_ir_lent#* }"; } &&
+            _ir_retry_mv "$swap" "$lockdir/owner"; then
         return 0
     fi
     rm -f "$swap" "$marker"
@@ -703,26 +729,41 @@ _ir_lock_take() {
 }
 
 # _ir_lock_adopt <lockdir> <pid> <owner-token> — moves a lock stamped for that
-# process, dead or alive, to this one. The caller must know that the process
-# gives the lock up. A contender that finds it dead meanwhile needs the same
-# takeover marker, so one of the two gets the lock and the other is refused.
+# live process to this one. The caller must know that the process gives the lock
+# up. A contender that finds it dead meanwhile needs the same takeover marker,
+# so one of the two gets the lock and the other is refused. 0: this process
+# holds the lock and may release it. 1: refused. 2: `owner` names this process,
+# but an older copy may be replacing the dir, so it must be left alone; it reads
+# as a dead holder's once this process exits. A call after 2 tries again.
 _ir_lock_adopt() {
-    local _ir_lent="$2 $3"
-    _ir_lock_owned_by "$@" && _ir_try_lock "$1"
+    local lockdir="$1" _ir_lent="$2 $3" _ir_rec="" rc=0
+    if ! _ir_lock_owned_by "$lockdir" "$$" "$(ir_self_owner_token)"; then
+        _ir_lock_owned_by "$@" || return 1
+        _ir_lock_contend "$lockdir" || rc=1
+        [[ -z "$_ir_rec" ]] || rm -f "$_ir_rec"
+        (( rc == 0 )) || return 1
+    fi
+    _ir_lock_mirror_lent "$@" || return 2
 }
 
 # _ir_lock_hand_over <lockdir> <pid> <owner-token> — restamps a lock this
 # process holds for another one. On success the lock is no longer the caller's
 # to touch: that process may be dead already and a contender the holder. The
 # swap is linked before the mirrors name the new pid, so it is never put on a
-# lock that an older copy recreated.
+# lock that an older copy recreated. After a failure the mirrors may name that
+# process, so only an _ir_lock_adopt from it makes the lock safe to release.
 _ir_lock_hand_over() {
     local lockdir="$1" _ir_rec="" swap rc=1
     if _ir_lock_rec_ensure "$@"; then
         swap="$lockdir/.swap.${_ir_rec##*/.rec.}"
         if ln "$_ir_rec" "$swap" 2>/dev/null; then
             _ir_lock_mirror "$lockdir" "$_ir_rec"
-            if _ir_retry_mv "$swap" "$lockdir/owner"; then rc=0; else rm -f "$swap"; fi
+            _ir_read_line "$lockdir/pid"
+            if [[ "$_IR_LINE" == "$2" ]] && _ir_retry_mv "$swap" "$lockdir/owner"; then
+                rc=0
+            else
+                rm -f "$swap"
+            fi
         fi
         rm -f "$_ir_rec"
     fi
@@ -1574,14 +1615,17 @@ _ir_lease_release() {
     # The state flips before the lock goes: a release killed here leaves
     # RELEASED with the owner still stamped, which reacquire adopts.
     mkdir "$lease/released"
-    if ! _ir_lock_adopt "$lockdir" "$holder" "$owner"; then
+    local adopted=0
+    _ir_lock_adopt "$lockdir" "$holder" "$owner" || adopted=$?
+    if (( adopted == 1 )); then
         rmdir "$lease/released"
         echo "ir-acquire: could not take the gpu lock from lease owner $holder" >&2
         return 1
     fi
     rm -f "$(cat "$lease/held_dir")/gpu__lock" 2>/dev/null || true
-    # One that cannot be renamed frees when this process exits.
-    _ir_lock_detach "$lockdir" || true
+    # One that must be left alone, or cannot be renamed, frees when this
+    # process exits.
+    (( adopted != 0 )) || _ir_lock_detach "$lockdir" || true
 }
 
 # Only a grant ends the released state. A lock still stamped for the owner of a
@@ -1606,7 +1650,8 @@ _ir_lease_reacquire() {
     if _ir_lock_adopt "$lockdir" "$holder" "$owner"; then
         _ir_release_one "$lockdir"
     fi
-    # One that still cannot be renamed frees when this process exits.
+    # One that must be left alone, or still cannot be renamed, frees when this
+    # process exits.
     _ir_return_owed || true
     return 1
 }
@@ -1623,10 +1668,13 @@ _ir_lease_await_turn() {
         _ir_queue_refresh "$now" || return 1
         if _ir_return_owed && { _ir_lock_adopt "$lockdir" "$holder" "$owner" ||
                 { _ir_queue_turn gpu "$now" && _ir_try_lock "$lockdir"; }; }; then
-            if _ir_queue_turn gpu "$now" && _ir_lease_grant; then
+            if ! _ir_queue_turn gpu "$now"; then
+                _ir_release_one "$lockdir"
+            elif _ir_lease_grant; then
                 return 0
+            elif _ir_lock_adopt "$lockdir" "$holder" "$owner"; then
+                _ir_release_one "$lockdir"
             fi
-            _ir_release_one "$lockdir"
         fi
         ${nonblock:-false} && return 1
         if _ir_wait_expired "$(( now - started ))" "$timeout"; then

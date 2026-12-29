@@ -174,8 +174,10 @@ A `gpu` or `benchmark` hold can lend its gpu lock to a child run
 `ir-acquire --lease-reacquire <token>` waits for it and restamps it to the
 original holder. Only the process a lock is stamped for may remove it, so both
 verbs first take the lock over from the holder through a takeover marker, and
-restamping it is a reacquire's last write to it. The lease record lives under `leases/<token>/`, and the
-holder's exit trap drops it. Contract:
+restamping it is a reacquire's last write to it. A verb whose holder dies before
+the `pid` mirror names the verb leaves the lock alone, because an older helper
+copy may be replacing it. The lease record lives under `leases/<token>/`, and
+the holder's exit trap drops it. Contract:
 [`docs/design/engine-hand-off.md`](../../docs/design/engine-hand-off.md).
 
 The benchmark quiet window is **off by default**: `[quiet] guard = "off"` in

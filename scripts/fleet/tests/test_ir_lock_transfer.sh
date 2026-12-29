@@ -502,6 +502,82 @@ if have_pre_owner "mixed benchmarks"; then
     assert_eq "$(sort "$mixed/order")" $'current\nold' "mixed-version commands both enter alone"
 fi
 
+# lease_vs_older <release|reacquire|adopt> <file>: the lease owner is killed just
+# before the verb first renames a file onto the lock's <file>, or links its
+# `.swap`, and a waiting older copy gets up to 1 s to enter before the verb goes
+# on. `adopt` is a reacquire that finds the lock still stamped for the owner.
+# Prints whether the older copy was in by then, whether a third request is
+# granted while it is inside, and whether the lock is free after it.
+lease_vs_older() {
+    export CASE="$ROOT/lease-$1-$2"
+    export IR_LOCK_ROOT="$CASE/locks" IR_QUIET_GUARD=off
+    mkdir -p "$IR_LOCK_ROOT/gpu"
+    cat > "$CASE/older.sh" <<'EOS'
+source "$1"; set +e
+until _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"; do sleep 0.05; done
+: > "$CASE/in"
+while [[ ! -e "$CASE/end" ]]; do sleep 0.05; done
+_ir_release_one "$IR_LOCK_ROOT/gpu/lock"
+: > "$CASE/left"
+EOS
+    "$BASH" -c '
+        source "$1"
+        _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"
+        _ir_record_held "$IR_LOCK_ROOT/gpu/lock"
+        ir_gpu_lease_create > "$CASE/token.new"
+        mv "$CASE/token.new" "$CASE/token"
+        while [[ ! -e "$CASE/end" ]]; do sleep 0.05; done' _ "$HELPERS" &
+    local owner=$! i
+    for (( i = 0; i < 200; i++ )); do [[ -s "$CASE/token" ]] && break; sleep 0.05; done
+    "$BASH" -c '
+        source "$1"; set +e
+        case_verb="$2" case_file="$3" case_owner="$4" case_older="$5"
+        case_token="$(cat "$CASE/token")"
+        case "$case_verb" in
+            reacquire) _ir_lease_transition release "$case_token" ;;
+            adopt) mkdir "$IR_LOCK_ROOT/leases/$case_token/released"; case_verb=reacquire ;;
+        esac
+        case_step() {
+            if [[ "$1" == "$IR_LOCK_ROOT/gpu/lock/$case_file"* && ! -e "$CASE/killed" ]]; then
+                : > "$CASE/killed"
+                kill -KILL "$case_owner"
+                while kill -0 "$case_owner" 2>/dev/null; do sleep 0.05; done
+                "$BASH" "$CASE/older.sh" "$case_older" &
+                for (( case_try = 0; case_try < 20; case_try++ )); do
+                    [[ ! -e "$CASE/in" ]] || break
+                    sleep 0.05
+                done
+                [[ ! -e "$CASE/in" ]] || : > "$CASE/in-early"
+            fi
+        }
+        mv() { case_step "${!#}"; command mv "$@"; }
+        ln() { [[ "$case_file" != .swap ]] || case_step "${!#}"; command ln "$@"; }
+        _ir_lease_transition "$case_verb" "$case_token" --timeout 5
+    ' _ "$HELPERS" "$1" "$2" "$owner" "$PRE_OWNER"
+    for (( i = 0; i < 200; i++ )); do [[ -e "$CASE/in" ]] && break; sleep 0.05; done
+    [[ -e "$CASE/in-early" ]] && printf 'older in, ' || printf 'older not in, '
+    "$ACQUIRE" --nonblock gpu -- true && printf 'third granted, ' || printf 'third refused, '
+    : > "$CASE/end"
+    for (( i = 0; i < 200; i++ )); do [[ -e "$CASE/left" ]] && break; sleep 0.05; done
+    "$ACQUIRE" --nonblock gpu -- true && echo 'then granted' || echo 'then refused'
+}
+if have_pre_owner "lease verbs vs an older copy"; then
+    echo "== lease verbs vs an older copy"
+    rows=("release .swap" "release owner" "release pid" "adopt .swap" "adopt owner" "adopt pid"
+        "reacquire owner")
+    pids=()
+    for row in "${rows[@]}"; do
+        mkdir -p "$ROOT/lease-${row/ /-}"
+        ( lease_vs_older ${row} ) > "$ROOT/lease-${row/ /-}/out" 2>/dev/null &
+        pids+=("$!")
+    done
+    wait "${pids[@]}"
+    for row in "${rows[@]}"; do
+        assert_eq "$(cat "$ROOT/lease-${row/ /-}/out")" "older in, third refused, then granted" \
+            "lease ${row% *}: an older copy that enters just before the step on ${row#* } keeps the lock"
+    done
+fi
+
 if (( BASH_VERSINFO[0] > 3 )) && [[ -z "${IR_LOCK_TRANSFER_INNER:-}" ]]; then
     sys_major=""
     [[ -x /bin/bash ]] && sys_major=$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null || true)
