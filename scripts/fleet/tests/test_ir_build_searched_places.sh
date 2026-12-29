@@ -52,6 +52,20 @@ find_in prefixed gen/prefixed "$(options "-iprefix;\${here}/gen/pre;-iwithprefix
 find_in passed gen/passed "$(options "-Wp,-I,\${here}/gen/passed")"
 find_in listed gen/listed "$(options "@listed.options")"
 find_in defined gen/defined "$(options "@defined.options")" '#if ASKED'
+find_in nested gen/nested "$(options "@outer.options")" '#if ASKED'
+find_in wrapped gen/wrapped "$(options "-Wp,@wrapped.options")" '#if ASKED'
+find_in described gen/described \
+    "$(options "-Igen/described;-Wp,-DASKED=__has_include(<described.h>)")" '#if ASKED'
+# The first word after the compiler, as a target without any other option has it.
+find_in leading gen/leading "add_subdirectory(leading)" '#if ASKED'
+mkdir "$SOURCE/leading"
+cat > "$SOURCE/leading/CMakeLists.txt" <<'CMAKE_EOF'
+set(CMAKE_C_FLAGS "@${here}/leading.options")
+add_library(leading STATIC ../ask_leading.c)
+CMAKE_EOF
+find_in started gen/started "add_library(started STATIC @SOURCE@)
+set_target_properties(started PROPERTIES
+    C_COMPILER_LAUNCHER \"\${CMAKE_COMMAND};-E;env;CPATH=\${here}/gen/started\")"
 find_in named gen/named "$(options "-Igen/named;-DNAMED=<named.h>")" '#if __has_include(NAMED)'
 find_in environment gen/environment ""
 find_in computed gen/computed "" '#if __has_include(TEXT_OF(PLACE/LEAF.h))' \
@@ -87,12 +101,21 @@ find_in twin gen/elsewhere "$(options "-I\${here}/twins")" '#include <twin.h>
 #ifdef FROM_ELSEWHERE'
 UNTOLD_CASES=("${CASES[@]}")
 find_in added added ""
+echo 'const char *worded(void) { return WORDED; }' > "$SOURCE/worded.c"
+echo "'-DWORDED=\"first-word\"'" > "$SOURCE/word file.options"
+for word in first second; do
+    echo "const char *linked(void) { return \"$word-link\"; }" > "$OUTSIDE/$word.c"
+    "$COMPILER" -c "$OUTSIDE/$word.c" -o "$OUTSIDE/$word.o"
+done
+echo "\"$OUTSIDE/first.o\"" > "$SOURCE/link.options"
 ALL_CASES=("${BUILT_CASES[@]}" "${OUTSIDE_CASES[@]}" "${CASES[@]}")
 
 {
     echo "#include <stdio.h>"
     for row in "${ALL_CASES[@]}"; do echo "const char *ask_${row%%|*}(void);"; done
+    echo "const char *worded(void), *linked(void);"
     echo "int main(void) {"
+    echo "    puts(worded()); puts(linked());"
     for row in "${ALL_CASES[@]}"; do echo "    puts(ask_${row%%|*}());"; done
     echo "    return 0; }"
 } > "$SOURCE/main.c"
@@ -100,18 +123,28 @@ ALL_CASES=("${BUILT_CASES[@]}" "${OUTSIDE_CASES[@]}" "${CASES[@]}")
     cat <<CMAKE_EOF
 set(here \${CMAKE_CURRENT_BINARY_DIR})
 file(GLOB asks ask_*.c)
-list(REMOVE_ITEM asks \${CMAKE_CURRENT_SOURCE_DIR}/ask_launched.c)
+list(FILTER asks EXCLUDE REGEX "ask_(launched|leading|started)[.]c")
 file(WRITE \${here}/twins/twin.h "")
 file(WRITE \${here}/listed.options "-Igen/listed")
 file(WRITE \${here}/defined.options "-Igen/defined '-DASKED=__has_include(<defined.h>)'")
+file(WRITE \${here}/outer.options "-I @nested.options")
+file(WRITE \${here}/nested.options "gen/nested '-DASKED=__has_include(<nested.h>)'")
+file(WRITE \${here}/wrapped.options "-Igen/wrapped '-DASKED=__has_include(<wrapped.h>)'")
+file(WRITE \${here}/leading.options
+    "'-I\${here}/gen/leading' '-DASKED=__has_include(<leading.h>)'")
 file(WRITE \${here}/outside.options "\"-I$OUTSIDE/outside_listed\"")
 file(WRITE \${here}/launch.sh "#!/bin/sh\nexec \"\$@\" -I\${here}/gen/launched\n")
 file(CHMOD \${here}/launch.sh PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 add_library(launched STATIC launched.c)
-add_executable(late main.c \${asks})
+set_source_files_properties(launched.c PROPERTIES COMPILE_OPTIONS "@plain.options")
+file(WRITE \${here}/plain.options "-DPLAIN")
+add_executable(late main.c worded.c \${asks})
+set_source_files_properties(worded.c PROPERTIES
+    COMPILE_OPTIONS "@\${CMAKE_CURRENT_SOURCE_DIR}/word file.options")
 CMAKE_EOF
     printf '%s\n' "${SETTINGS[@]}"
-    echo "target_link_libraries(late launched)"
+    echo "target_link_libraries(late launched leading started)"
+    echo "target_link_options(late PRIVATE \"@\${CMAKE_CURRENT_SOURCE_DIR}/link.options\")"
     for row in "${BUILT_CASES[@]}" "${UNTOLD_CASES[@]}"; do
         echo "file(MAKE_DIRECTORY \"\${here}/$(dirname "${row#*|}")\")"
         echo "add_custom_command(TARGET late POST_BUILD COMMAND \${CMAKE_COMMAND} -E copy_if_different" \
@@ -132,6 +165,7 @@ for output in ir_build_record._compiled_too_early(Path(sys.argv[2])):
     print(f"{output.name.partition('.')[0]};")
 PY_EOF
 }
+launched_object() { find "$BINARY/CMakeFiles/launched.dir" -name "launched.c.o*" ! -name '*.d'; }
 object_of() { find "$BINARY/CMakeFiles/late.dir" -name "$1.c.o*" ! -name '*.d'; }
 
 rm -r "$BUILD"
@@ -163,6 +197,9 @@ before="$(mtime "$EXE")"
 build zero "a third build" --target late
 assert_eq "$(mtime "$EXE")" "$before" "a third build has nothing to do"
 
+# A new file makes CMake run again, and that writes each file of options again.
+before="$(mtime "$(launched_object)")"
+
 # install <header>: puts one there as a package manager does, dated when it was made.
 install() {
     sleep 1.1
@@ -189,5 +226,25 @@ install added/added.h
 build zero "added" --target late
 assert_eq "$(verdict)" "current" "added: the build is recorded"
 assert_contains "$("$EXE" | tr -d '\r')" "yes-added" "added: and finds the header"
+assert_eq "$(mtime "$(launched_object)")" "$before" \
+    "files of options with the same content: nothing is compiled again"
+
+# A file that only a command names is an input that make does not know. The check
+# leaves one in the build directory to the next build.
+# edit_named <file> <text> <what holds it>
+edit_named() {
+    sleep 1.1
+    echo "$2" > "$SOURCE/$1"
+    assert_contains "$(verdict)" "$1" "$1: the edit is refused by name"
+    build zero "$1" --target late
+    assert_eq "$(verdict)" "current" "$1: the build is recorded"
+    assert_contains "$("$EXE" | tr -d '\r')" "$3" "$1: and holds the edit"
+}
+edit_named "word file.options" "'-DWORDED=\"second-word\"'" "second-word"
+edit_named link.options "\"$OUTSIDE/second.o\"" "second-link"
+sleep 1.1
+echo "-Igen/nowhere" > "$BINARY/listed.options"
+build zero "one in the build directory is edited" --target late
+assert_contains "$("$EXE" | tr -d '\r')" "no-listed" "one in the build directory: and holds the edit"
 
 summarize "ir-build searched place tests (real cmake)"

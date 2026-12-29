@@ -112,9 +112,13 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 - **A build that writes a header after it compiled a file which looks for it is
   not recorded**, whether the header is new or has new content. `ir-build` names
   the output; build the target again. Where a file looks is read from its whole
-  compile command, options of a single source and `CPATH` included. A command
-  with an option the module does not know counts as looking anywhere in the
-  build directory.
+  compile command, options of a single source, files of options and `CPATH`
+  included. A command with any word the module does not know counts as looking
+  anywhere in the build directory.
+- **A file that only a command names counts as an input**: a file of options
+  (`@file`, `--config`), a launcher script, or a file on the link line. Make
+  does not know it, so after an edit the build makes the outputs of those
+  commands old.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.
   Delete it and build the target twice: such a file counts as an input too, so
