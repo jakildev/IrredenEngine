@@ -256,9 +256,11 @@ case "$verb" in
         ir_acquire_cpu "$count" ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     gpu)
+        ! ir_inherited_benchmark_need || _IR_QUEUE_KIND=holder
         ir_acquire_exclusive lock gpu ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     perf)
+        ! ir_inherited_benchmark_need || _IR_QUEUE_KIND=holder
         ir_acquire_exclusive lock perf ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     benchmark)
@@ -384,6 +386,7 @@ fi
 export IR_ACQUIRE_HOLDER_PID="$$" IR_ACQUIRE_HELD_VERB="$verb"
 IR_ACQUIRE_HOLDER_WINPID="$(ir_self_owner_token)"
 export IR_ACQUIRE_HOLDER_WINPID
+[[ "$verb" == gpu ]] || export IR_ACQUIRE_NEED_HOLDER="$$ $IR_ACQUIRE_HOLDER_WINPID"
 if [[ "$verb" == "gpu" || "$verb" == "benchmark" ]]; then
     lease_token="$(ir_gpu_lease_create)"
     IR_ACQUIRE_TOOL="$SCRIPT_DIR/ir-acquire"

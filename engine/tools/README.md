@@ -105,17 +105,18 @@ Three resource types, plus the gate that serializes CPU slot walks:
 - `perf/lock/` — single exclusive lock dir.
 
 Blocking GPU and perf requests, including GPU lease reacquisitions, take a
-numbered place under the resource's `queue/`. The first live waiter gets the
-next turn. A quiet-window park preserves the number but lets others pass.
-A heartbeat older than 30 seconds stops counting even if the pid is in use.
-A returning waiter refreshes its original number. Numbers follow the order in
-which places are published: `queue/used/` marks the numbers already passed, so
-a slow request never lands below a later one. A request reads its turn
-again once it holds the lock and gives the lock back to an earlier waiter that
-has returned. When the rename that gives it back fails, the request retries it
-before its next attempt; a lent GPU lock stays lent until its turn comes.
-`--nonblock` takes no place and refuses a queued exclusive lock. Older helpers
-share exclusion but do not participate in ordering.
+place under the resource's `queue/`. The first live waiter gets the next turn.
+A place is published by one line appended to `queue/arrivals`, and the order of
+those lines is the order of the queue. The file is never trimmed (about 25
+bytes a request; it goes with the lock root). A quiet-window park keeps the
+place but lets others pass. A heartbeat older than 30 seconds stops counting
+even if the pid is in use, and a returning waiter refreshes its original place.
+A request reads its turn again once it holds the lock and gives the lock back
+to an earlier waiter that has returned. When the rename that gives it back
+fails, the request retries it before its next attempt; a lent GPU lock stays
+lent until its turn comes. `--nonblock` takes no place and refuses a queued
+exclusive lock. Older helpers share exclusion but do not participate in
+ordering.
 
 An unguarded benchmark waits for its GPU turn without occupying CPU slots.
 Once the GPU is free, a CPU reservation lets earlier builds finish and
@@ -126,8 +127,11 @@ The reservation lasts up to `[concurrency] reservation_seconds` (300,
 drain. An earlier waiter that returns from a park goes first and ends the
 reservation. Once enough slots are free the benchmark tries all three
 resources together. A miss releases everything, including the reservation,
-and later captures must wait. A guarded benchmark or a benchmark recovering
-a lent GPU can still finish ahead of it to release the CPU slots it needs.
+and later captures must wait. A benchmark queued behind one that still lets
+captures pass holds none back itself. A request from inside a hold on CPU slots
+or `perf` (a guarded benchmark, a benchmark recovering a lent GPU, or a run
+nested in either) can still finish ahead of a queued benchmark, which needs
+what that hold keeps.
 
 The `ir-run` queue line shows a holder's pid, age and command name when
 available. Matching nonempty `IR_QUIET_OWNER` values identify the same

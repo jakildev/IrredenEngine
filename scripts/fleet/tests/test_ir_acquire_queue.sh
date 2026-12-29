@@ -42,7 +42,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-unset IR_QUIET_OWNER IR_RUN_LOCK_TOKEN IR_ACQUIRE_HOLDER_PID IR_ACQUIRE_HELD_VERB
+unset IR_QUIET_OWNER IR_RUN_LOCK_TOKEN IR_ACQUIRE_HOLDER_PID IR_ACQUIRE_HELD_VERB IR_ACQUIRE_NEED_HOLDER
 export FLEET_STATE_DIR="$TMP_ROOT/fleet-state"
 export FLEET_CONF=/dev/null
 export IR_QUIET_LINGER=0
@@ -53,7 +53,7 @@ export IR_QUIET_SETTLE_SAMPLE=0.05
 
 # case_root <name> — a fresh lock root, exported for the case.
 case_root() {
-    CASE="$TMP_ROOT/$1"
+    export CASE="$TMP_ROOT/$1"
     mkdir -p "$CASE"
     export IR_LOCK_ROOT="$CASE/locks"
 }
@@ -240,15 +240,29 @@ for wait_call in "ir_acquire_exclusive lock gpu" "ir_acquire_cpu 1" "_ir_lease_r
 done
 
 export IR_QUIET_GUARD=off IR_CPU_BUDGET=4 IR_QUEUE_TIMEOUT=12
+# place <queue> <pid>: whether <pid> has a published place there.
 place() {
-    local file pid
-    for file in "$IR_LOCK_ROOT/$1/queue"/[0-9]*; do
-        [[ -f "$file" ]] || continue
-        read -r pid < "$file"
+    local dir="$IR_LOCK_ROOT/$1/queue" name pid
+    [[ -f "$dir/arrivals" ]] || return 1
+    while read -r name; do
+        [[ -f "$dir/$name" ]] || continue
+        read -r pid < "$dir/$name"
         [[ "$pid" == "$2" ]] && return 0
-    done
+    done < "$dir/arrivals"
     return 1
 }
+# seed_place <name> <kind> <state> [<stamp>]: a GPU place of this live shell,
+# published on first use and refreshed after that.
+seed_place() {
+    local dir="$IR_LOCK_ROOT/gpu/queue"
+    mkdir -p "$dir/live"
+    printf '%s\n\n%s %s %s 0\n' "$$" "${4:-$(date +%s)}" "$2" "$3" > "$dir/.seed"
+    mv -f "$dir/.seed" "$dir/$1"
+    [[ ! -e "$dir/live/$1" ]] || return 0
+    : > "$dir/live/$1"
+    echo "$1" >> "$dir/arrivals"
+}
+unseed_place() { rm -f "$IR_LOCK_ROOT/gpu/queue/live/$1" "$IR_LOCK_ROOT/gpu/queue/$1"; }
 no_reservation() { ! place cpu "$bench"; }
 await_place() {
     if wait_for 2 place "$1" "$2"; then
@@ -281,11 +295,10 @@ wait
 assert_eq "$(cat "$CASE/order")" 12345 "five GPU waiters run in arrival order"
 
 case_root nonblock
-mkdir -p "$IR_LOCK_ROOT/gpu/queue"
-printf '%s\n\n%s ordinary waiting 0\n' "$$" "$(date +%s)" > "$IR_LOCK_ROOT/gpu/queue/1"
+seed_place 1 ordinary waiting
 "$ACQUIRE" --nonblock gpu -- true
 assert_eq "$?" 1 "a live waiter alone makes a free GPU contended"
-printf '%s\n\n1 ordinary waiting 0\n' "$$" > "$IR_LOCK_ROOT/gpu/queue/1"
+seed_place 1 ordinary waiting 1
 "$ACQUIRE" --nonblock gpu -- true
 assert_eq "$?" 0 "an expired place with a reused live pid does not block"
 
@@ -386,44 +399,99 @@ for mode in normal guarded; do
     assert_eq "$(cat "$CASE/order")" "$expected" "GPU miss gives priority to $mode turn"
 done
 
-# seed_place <number> <kind> <state>: a GPU place of this live shell.
-seed_place() {
-    mkdir -p "$IR_LOCK_ROOT/gpu/queue"
-    printf '%s\n\n%s %s %s 0\n' "$$" "$(date +%s)" "$2" "$3" > "$IR_LOCK_ROOT/gpu/queue/.seed"
-    mv -f "$IR_LOCK_ROOT/gpu/queue/.seed" "$IR_LOCK_ROOT/gpu/queue/$1"
-}
-yielding() { grep -q ' bundle yielding ' "$IR_LOCK_ROOT/gpu/queue/2"; }
+yielding() { grep -q " bundle yielding " "$IR_LOCK_ROOT/gpu/queue/"[0-9]* 2>/dev/null; }
 
-# join_request <tag> <marks> [pause]: queues for the GPU in the background and
-# records <tag> when granted. With `pause` it stops once, just before it
-# publishes its first place, until <tag>.go exists.
+# Later captures pass the first benchmark while running builds finish, so one
+# queued behind it must not stop them. A miss still ends that for all of them.
+case_root two-benchmarks
+hold_resource hog cpu 2
+record_grant U benchmark
+await_place cpu "$REQUEST" "the first benchmark"
+record_grant V benchmark
+await_place gpu "$REQUEST" "the second benchmark"
+wait_for 4 yielding || bad "the first benchmark lets captures pass"
+"$ACQUIRE" --timeout 3 gpu -- true
+assert_eq "$?" 0 "a capture runs while two benchmarks wait for a build"
+touch "$CASE/hog.go"
+wait
+assert_eq "$(cat "$CASE/order")" UV "both benchmarks run in order after the build"
+
+# A hold on what a queued benchmark needs (<hold...>) runs a capture inside it,
+# at depth <depth>. With <miss>, no benchmark lets captures pass any more.
+nested_case() {
+    local name="$1" depth="$2" miss="$3" started; shift 3
+    case_root "nested-$name"
+    "$ACQUIRE" "$@" -- bash -c '
+        [[ -z "${IR_RUN_LOCK_TOKEN:-}" ]] || "$IR_ACQUIRE_TOOL" --lease-release "$IR_RUN_LOCK_TOKEN"
+        touch "$CASE/lent"
+        until test -e "$CASE/go"; do sleep .05; done
+        inner=(sh -c "printf C >> \"\$CASE/order\"")
+        [[ "$2" == 1 ]] || inner=(bash -c '\''
+            "$IR_ACQUIRE_TOOL" --lease-release "$IR_RUN_LOCK_TOKEN"
+            "$1" --timeout 5 gpu -- sh -c "printf D >> \"\$CASE/order\"" || exit 1
+            "$IR_ACQUIRE_TOOL" --timeout 5 --lease-reacquire "$IR_RUN_LOCK_TOKEN" || exit 1
+            printf C >> "$CASE/order"'\'' _ "$1")
+        "$1" --timeout 5 gpu -- "${inner[@]}" || exit 1
+        [[ -z "${IR_RUN_LOCK_TOKEN:-}" ]] ||
+            "$IR_ACQUIRE_TOOL" --timeout 5 --lease-reacquire "$IR_RUN_LOCK_TOKEN" || exit 1
+        printf P >> "$CASE/order"' _ "$ACQUIRE" "$depth" & outer=$!
+    PIDS+=("$outer")
+    wait_for 5 test -e "$CASE/lent" || bad "$name: the outer hold starts"
+    if $miss; then seed_place 1 bundle waiting; fi
+    record_grant U benchmark
+    await_place gpu "$REQUEST" "$name: the first benchmark"
+    record_grant V benchmark
+    await_place gpu "$REQUEST" "$name: the second benchmark"
+    $miss || [[ "$1" == perf ]] || wait_for 4 yielding || bad "$name: a benchmark lets captures pass"
+    touch "$CASE/go"
+    wait "$outer"
+    assert_eq "$?" 0 "$name: the nested capture runs and the outer hold finishes"
+    unseed_place 1
+    wait
+    assert_eq "$(cat "$CASE/order")" "$( (( depth == 1 )) && echo CPUV || echo DCPUV)" \
+        "$name: both queued benchmarks run after the hold"
+}
+nested_case benchmark 1 false benchmark
+nested_case benchmark-miss 1 true benchmark
+nested_case benchmark-deep 2 true benchmark
+nested_case cpu-miss 1 true cpu 2
+nested_case perf 1 false perf
+
+# A claim to be nested counts only while the named process owns such a lock.
+case_root nested-stale
+seed_place 1 bundle waiting
+IR_ACQUIRE_NEED_HOLDER="$$ " "$ACQUIRE" --timeout 1 gpu -- true 2>/dev/null
+assert_eq "$?" 1 "a hold that is gone does not pass a queued benchmark"
+
+# join_request <tag> [<step>]: queues for the GPU in the background and records
+# <tag> when granted. It stops once until <tag>.go exists: with `before`, just
+# before the append that publishes its place, and with `after`, just after it.
 join_request() {
     bash -c '
-        source "$1"; tag="$2" _IR_QUEUE_MARKS="$3" pause="$4"
-        ln() {
-            if [[ -n "$pause" && "${2%/*}" == */gpu/queue ]]; then
-                pause=""
-                touch "$CASE/$tag.at"
-                until [[ -e "$CASE/$tag.go" ]]; do command sleep 0.02; done
-            fi
-            command ln "$@"
+        source "$1"; tag="$2" step="${3:-}"
+        eval "real$(declare -f _ir_queue_write)"
+        stop() {
+            [[ "$step" == "$1" ]] || return 0
+            touch "$CASE/$tag.at"
+            until [[ -e "$CASE/$tag.go" ]]; do command sleep 0.02; done
         }
+        _ir_queue_write() { real_ir_queue_write "$@"; stop before; step="${step#before}"; }
+        awk() { stop after; command awk "$@"; }
         ir_acquire_exclusive lock gpu && printf %s "$tag" >> "$CASE/order"
-    ' _ "$HELPERS" "$1" "$2" "${3:-}" & REQUEST=$!
+    ' _ "$HELPERS" "$@" & REQUEST=$!
     PIDS+=("$REQUEST")
 }
-export CASE
 
-# The last place leaves between the numbers two requests work out.
+# The last place leaves while two requests are joining.
 case_root join-drained
 hold_resource blocker gpu
 seed_place 5 ordinary waiting
-join_request A 100 pause
+join_request A before
 first=$REQUEST
-wait_for 5 test -e "$CASE/A.at" || bad "the first join stops at its link"
-rm -f "$IR_LOCK_ROOT/gpu/queue/5"
-join_request B 100 pause
-wait_for 5 test -e "$CASE/B.at" || bad "the second join stops at its link"
+wait_for 5 test -e "$CASE/A.at" || bad "the first join stops before its append"
+unseed_place 5
+join_request B before
+wait_for 5 test -e "$CASE/B.at" || bad "the second join stops before its append"
 touch "$CASE/A.go"
 await_place gpu "$first" "the first join"
 touch "$CASE/B.go"
@@ -432,33 +500,38 @@ touch "$CASE/blocker.go"
 wait
 assert_eq "$(cat "$CASE/order")" AB "two joins across a drained queue run in the order they were published"
 
-# A slow join lands on a number that was used and left while it was stopped.
-# With one mark kept, the mark of that number is gone as well.
-for marks in 100 1; do
-    case_root "join-stale-$marks"
+# Requests come and go while one join stands still. Stopped before its append
+# it has no place yet; stopped after it, its place is ahead of all of them.
+for step in before after; do
+    case_root "join-$step"
     hold_resource blocker gpu
-    seed_place 5 ordinary waiting
-    join_request L "$marks" pause
-    late=$REQUEST
-    wait_for 5 test -e "$CASE/L.at" || bad "the slow join stops at its link"
+    join_request A "$step"
+    slow=$REQUEST
+    wait_for 5 test -e "$CASE/A.at" || bad "$step: the slow join stops at its append"
+    join_request B
+    await_place gpu "$REQUEST" "$step: the second join"
     passing=()
-    for n in 6 7; do
-        join_request x "$marks"
-        await_place gpu "$REQUEST" "passing waiter $n"
+    for n in 1 2 3 4 5 6; do
+        join_request x
+        await_place gpu "$REQUEST" "$step: passing waiter $n"
         passing+=("$REQUEST")
     done
-    join_request E "$marks"
-    await_place gpu "$REQUEST" "the earlier waiter"
     kill -KILL "${passing[@]}"
     wait "${passing[@]}" 2>/dev/null
-    rm -f "$IR_LOCK_ROOT/gpu/queue"/[567]
-    assert_eq "$([[ -e "$IR_LOCK_ROOT/gpu/queue/used/6" ]] && echo kept || echo removed)" \
-        "$( (( marks == 1 )) && echo removed || echo kept)" "$marks marks: the mark of the reused number"
-    touch "$CASE/L.go"
-    await_place gpu "$late" "the slow join"
+    join_request C
+    await_place gpu "$REQUEST" "$step: the last join"
+    if [[ "$step" == after ]]; then
+        touch "$CASE/blocker.go"
+        wait "$HOLD"
+        sleep 0.5
+        assert_eq "$(cat "$CASE/order" 2>/dev/null)" "" "a free lock waits for a published request that is stopped"
+    fi
+    touch "$CASE/A.go"
+    await_place gpu "$slow" "$step: the slow join"
     touch "$CASE/blocker.go"
     wait
-    assert_eq "$(cat "$CASE/order")" EL "$marks marks: a slow join does not take a number below a waiter"
+    assert_eq "$(cat "$CASE/order")" "$([[ "$step" == after ]] && echo ABC || echo BCA)" \
+        "a join stopped $step its append runs in the order of the appends"
 done
 
 case_root returning
@@ -476,7 +549,7 @@ wait "$HOLD"
 assert_eq "$?" 0 "builds run while the returned waiter has its turn"
 sleep 1
 printf E >> "$CASE/order"
-rm -f "$IR_LOCK_ROOT/gpu/queue/1"
+unseed_place 1
 wait
 assert_eq "$(cat "$CASE/order")" EB "an earlier waiter that returns goes before a yielding benchmark"
 
@@ -504,7 +577,9 @@ return_at() {
         source "$1"; refusals="$2" refused="$2" queue="$3" step="$4"; shift 4
         export IR_CPU_BUDGET=3
         first="$IR_LOCK_ROOT/$queue/queue/1" back=false
-        mkdir -p "${first%/*}"
+        mkdir -p "${first%/*}/live"
+        : > "${first%/*}/live/1"
+        echo 1 > "${first%/*}/arrivals"
         printf "%s\n\n%s bundle parked 0\n" "$PPID" "$(date +%s)" > "$first"
         eval "real$(declare -f _ir_try_lock)"
         eval "real$(declare -f _ir_retry_mv)"
@@ -598,7 +673,8 @@ holder_turn() {
     seed_place 1 bundle "$1"
     seed_place 2 ordinary waiting
     bash -c 'source "$1"
-        _IR_QUEUE_KIND=holder _IR_PLACE_gpu="$IR_LOCK_ROOT/gpu/queue/3"
+        _IR_QUEUE_KIND=holder
+        _ir_queue_join gpu "$(date +%s)"
         _ir_queue_turn gpu "$(date +%s)" && echo runs || echo waits' _ "$HELPERS"
 }
 case_root holder-order

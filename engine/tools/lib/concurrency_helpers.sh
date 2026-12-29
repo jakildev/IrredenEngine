@@ -771,16 +771,18 @@ _ir_wait_expired() {
     (( $1 > $2 ))
 }
 
-# A numbered hard link publishes a complete place. Only its writer replaces
-# or unlinks it. An expired heartbeat stops counting even after pid reuse,
-# but a suspended writer can refresh the same number when it wakes.
+# A place is a file that only its writer replaces or unlinks. An expired
+# heartbeat stops counting even after pid reuse, but a suspended writer can
+# refresh the same place when it wakes.
 _IR_PLACE_gpu=""
 _IR_PLACE_perf=""
 _IR_PLACE_cpu=""
+_IR_AHEAD_gpu=""
+_IR_AHEAD_perf=""
+_IR_AHEAD_cpu=""
 _IR_QUEUE_KIND=ordinary
 _IR_QUEUE_STATE=waiting
 _IR_QUEUE_REFRESH=0
-_IR_QUEUE_MARKS=100
 
 _ir_queue_write() {
     local file="$1" state="$2" now="$3"
@@ -788,57 +790,36 @@ _ir_queue_write() {
         "$now" "$_IR_QUEUE_KIND" "$state" "${reserve_until:-0}" > "$file"
 }
 
-# _ir_queue_highest <dir>: sets _IR_HIGHEST to its highest number, or 0.
-_ir_queue_highest() {
-    local file
-    _IR_HIGHEST=0
-    for file in "$1"/[0-9]*; do
-        file=${file##*/}
-        [[ "$file" != *'*'* ]] || continue
-        (( file <= _IR_HIGHEST )) || _IR_HIGHEST=$file
-    done
-    return 0
-}
-
-# Places are numbered in the order they are published. A number goes out only
-# after the one below it has a mark in `used/`, and a place that lands on a
-# number already marked by another file is taken back: a higher number may have
-# gone out since this request looked. Marks _IR_QUEUE_MARKS below the highest
-# mark are removed, so a place that far down is taken back too.
+# One append to `arrivals` publishes a place, and the order of its lines is the
+# order of the queue. Appends never overlap, so a request stopped or killed at
+# any command blocks nobody and moves no other place. The file is never
+# trimmed: a request stopped just after its append has no other proof of its
+# turn. The files of a place exist before its line does, so the places ahead
+# are the lines above it that are still in `live/`; that set can only shrink.
+# `live/` is listed rather than the queue itself, where every refresh renames.
 _ir_queue_join() {
-    local resource="$1" now="$2" dir="$IR_LOCK_ROOT/$1/queue" n tries file tmp drop
+    local resource="$1" now="$2" dir="$IR_LOCK_ROOT/$1/queue" name file ahead live=()
     ${nonblock:-false} && return 0
-    mkdir -p "$dir/used" || return 1
+    mkdir -p "$dir/live" || return 1
     _IR_QUEUE_TOKEN="$(ir_self_owner_token)"
     _ir_lock_rand
-    tmp="$dir/.$$.$_IR_RAND"
-    _ir_queue_write "$tmp" waiting "$now" || return 1
-    drop=("$tmp")
-    for (( tries = 0; tries < 128; tries++ )); do
-        _ir_queue_highest "$dir/used"
-        n=$_IR_HIGHEST
-        _ir_queue_highest "$dir"
-        (( n >= _IR_HIGHEST )) || n=$_IR_HIGHEST
-        if (( n > 0 )) && [[ ! -e "$dir/used/$n" ]]; then
-            ln "$dir/$n" "$dir/used/$n" 2>/dev/null || [[ -e "$dir/used/$n" ]] || continue
-        fi
-        n=$((n + 1))
-        ln "$tmp" "$dir/$n" 2>/dev/null || continue
-        printf -v "_IR_PLACE_$resource" '%s' "$dir/$n"
-        # The mark is read first: one removed before that read shows in the second.
-        if [[ ! -e "$dir/used/$n" || "$dir/used/$n" -ef "$tmp" ]] &&
-                _ir_queue_highest "$dir/used" && (( _IR_HIGHEST - n < _IR_QUEUE_MARKS )); then
-            for file in "$dir/used"/[0-9]*; do
-                [[ -e "$file" ]] || continue
-                (( _IR_HIGHEST - ${file##*/} < _IR_QUEUE_MARKS )) || drop+=("$file")
-            done
-            rm -f "${drop[@]}"
+    name="$$.$_IR_RAND"
+    printf -v "_IR_PLACE_$resource" '%s' "$dir/$name"
+    if _ir_queue_write "$dir/$name" waiting "$now" && : > "$dir/live/$name" &&
+            printf '%s\n' "$name" >> "$dir/arrivals"; then
+        for file in "$dir/live"/*; do live+=("${file##*/}"); done
+        # `own ""` compares as text: a pid and hex digits can read as a number.
+        if ahead=$(printf '%s\n' "${live[@]}" | awk -v own="$name" '
+                NR == FNR { live[$0]; next }
+                $0 == own "" { found = 1; exit }
+                $0 in live
+                END { exit !found }' - "$dir/arrivals"); then
+            printf -v "_IR_AHEAD_$resource" '%s' "$ahead"
             return 0
         fi
-        _ir_queue_leave "$resource"
-    done
+    fi
     echo "ir-acquire: cannot publish a $resource queue place in $dir" >&2
-    rm -f "$tmp"
+    _ir_queue_leave "$resource"
     return 1
 }
 
@@ -846,8 +827,9 @@ _ir_queue_leave() {
     local var="_IR_PLACE_$1"
     [[ -n "${!var}" ]] || return 0
     local file="${!var}"
-    rm -f "$file" "${file%/*}/.refresh.${file##*/}"
+    rm -f "$file" "${file%/*}/live/${file##*/}" "${file%/*}/.refresh.${file##*/}"
     printf -v "$var" '%s' ""
+    printf -v "_IR_AHEAD_$1" '%s' ""
 }
 
 _ir_queue_drop() {
@@ -876,13 +858,18 @@ _ir_queue_refresh() {
 # grants is read while holding the lock: a waiter that returns after it finds
 # the lock taken.
 _ir_queue_turn() {
-    local resource="$1" now="$2" var="_IR_PLACE_$1" file pid token stamp kind state until
-    local own="${!var}" first_capture=0 first_bundle=0 number
-    for file in "$IR_LOCK_ROOT/$resource/queue"/[0-9]*; do
-        [[ -f "$file" ]] || continue
-        [[ -z "$own" ]] || (( ${file##*/} < ${own##*/} )) || continue
+    local resource="$1" now="$2" var="_IR_PLACE_$1" dir="$IR_LOCK_ROOT/$1/queue"
+    local names file pid token stamp kind state until yielding=false stuck=false
+    if [[ -n "${!var}" ]]; then
+        var="_IR_AHEAD_$resource"
+        names="${!var}"
+    else
+        names=""
+        for file in "$dir/live"/*; do names+=" ${file##*/}"; done
+    fi
+    for file in $names; do
         { IFS= read -r pid && IFS= read -r token && read -r stamp kind state until; } \
-            2>/dev/null < "$file" || continue
+            2>/dev/null < "$dir/$file" || continue
         [[ "$state" != parked ]] && (( now - stamp < 30 )) || continue
         case "$resource" in
             cpu)
@@ -893,30 +880,28 @@ _ir_queue_turn() {
                 else
                     (( now < until )) || continue
                 fi ;;
-            gpu)
-                if ! ${nonblock:-false}; then
-                    if [[ "$kind" == bundle && "$state" == yielding &&
-                            "$_IR_QUEUE_KIND" != bundle ]]; then
-                        continue
-                    fi
-                    if [[ "$_IR_QUEUE_KIND" == holder && "$kind" != holder ]]; then
-                        # A capture stuck behind a benchmark needing our slots
-                        # cannot run either. Preserve the order of captures
-                        # ahead of that benchmark and of slot holders.
+            gpu|perf)
+                if ! ${nonblock:-false} && [[ "$_IR_QUEUE_KIND" != bundle ]]; then
+                    if [[ "$kind" == bundle ]]; then
                         _ir_holder_alive "$pid" "$token" || continue
-                        number=${file##*/}
-                        if [[ "$kind" == bundle ]]; then
-                            (( first_bundle && first_bundle < number )) || first_bundle=$number
-                        else
-                            (( first_capture && first_capture < number )) || first_capture=$number
+                        # A benchmark behind a yielding one cannot run before
+                        # it, so it holds nobody back either. Any other one
+                        # stops all but a holder of what it still needs.
+                        if [[ "$state" == yielding ]]; then
+                            yielding=true
+                        elif ! $yielding; then
+                            [[ "$_IR_QUEUE_KIND" == holder ]] || return 1
+                            stuck=true
                         fi
                         continue
                     fi
+                    # A capture behind that benchmark cannot run either.
+                    ! $stuck || [[ "$kind" == holder ]] || continue
                 fi ;;
         esac
         _ir_holder_alive "$pid" "$token" && return 1
     done
-    (( !first_capture || (first_bundle && first_bundle < first_capture) ))
+    return 0
 }
 
 # Acquire a single named exclusive lock. Blocks until available or timeout.
@@ -1256,6 +1241,20 @@ ir_inherited_lock_covers() {
     return 0
 }
 
+# ir_inherited_benchmark_need — true when an enclosing ir-acquire, at any depth
+# and named by IR_ACQUIRE_NEED_HOLDER ("<pid> <owner-token>"), still holds CPU
+# slots or the perf lock. A queued benchmark needs those, so it can only run
+# after this request: it must not hold this request back.
+ir_inherited_benchmark_need() {
+    local pid="" token="" lockdir
+    read -r pid token <<< "${IR_ACQUIRE_NEED_HOLDER:-}" || true
+    [[ -n "$pid" ]] || return 1
+    for lockdir in "$IR_LOCK_ROOT/perf/lock" "$IR_LOCK_ROOT"/cpu/slot-*; do
+        _ir_lock_owned_by "$lockdir" "$pid" "$token" && return 0
+    done
+    return 1
+}
+
 # _ir_held_dir — this process's ledger of held locks. The pid alone does not
 # name a process on native Windows (the two Cygwin runtimes number their pids
 # independently), so the ledger is keyed "<pid>.<windows-pid>" there; two
@@ -1387,7 +1386,7 @@ ir_gpu_lease_create() {
     echo "$$" > "$lease/holder"
     _ir_write_winpid "$lease/winpid"
     _ir_held_dir > "$lease/held_dir"
-    [[ "${IR_QUIET_ACQUIRE_VERB:-}" != benchmark ]] || : > "$lease/benchmark"
+    [[ "$_IR_QUEUE_KIND" == ordinary ]] || : > "$lease/benchmark_need"
     echo "${_IR_COMMAND:-}" > "$lease/command"
     echo "$token"
 }
@@ -1544,7 +1543,7 @@ _ir_lease_reacquire() {
         echo "ir-acquire: lease is not released" >&2
         return 1
     fi
-    if [[ -f "$lease/benchmark" ]]; then _IR_QUEUE_KIND=holder; fi
+    if [[ -f "$lease/benchmark_need" ]]; then _IR_QUEUE_KIND=holder; fi
     if _ir_lease_await_turn; then
         mkdir -p "$helddir" 2>/dev/null || true
         : > "$helddir/gpu__lock"
