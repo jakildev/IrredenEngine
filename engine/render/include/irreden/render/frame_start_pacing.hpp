@@ -18,6 +18,10 @@ struct FrameStartPacingParameters {
     double sleepSliceSeconds_ = 0.001;
     // Long lead also needs the latest frame's own CPU sample at the ratio.
     bool longLeadNeedsLatestSample_ = false;
+    // A GPU sample enters the estimate at no more than this multiple of the
+    // estimate, or the preceding raw sample when that is larger: one long frame
+    // barely moves the estimate, and a second in a row counts as a load change.
+    double gpuSampleLimitRatio_ = std::numeric_limits<double>::infinity();
 };
 
 // An early GPU completion on OpenGL can miss the prediction by milliseconds.
@@ -59,8 +63,20 @@ class FrameStartPacing {
         updateEstimate(m_cpuSeconds, m_latestCpuSeconds);
     }
 
-    void recordGpuTime(double seconds) {
-        updateEstimate(m_submitToEndSeconds, seconds);
+    // Returns whether the sample limit replaced the sample.
+    bool recordGpuTime(double seconds) {
+        const double limit = m_submitToEndSeconds > 0.0
+                                 ? IRMath::max(
+                                       m_parameters.gpuSampleLimitRatio_ * m_submitToEndSeconds,
+                                       m_latestGpuSeconds
+                                   )
+                                 : std::numeric_limits<double>::infinity();
+        const bool limited = seconds > limit;
+        updateEstimate(m_submitToEndSeconds, limited ? limit : seconds);
+        if (seconds > 0.0) {
+            m_latestGpuSeconds = seconds;
+        }
+        return limited;
     }
 
     // Measurement only: fixes the lead mode; empty chooses it from the estimates.
@@ -170,6 +186,7 @@ class FrameStartPacing {
     double m_cpuSeconds = 0.0;
     double m_latestCpuSeconds = 0.0;
     double m_submitToEndSeconds = 0.0;
+    double m_latestGpuSeconds = 0.0;
     double m_shortLeadAdjustment = 0.0;
 };
 

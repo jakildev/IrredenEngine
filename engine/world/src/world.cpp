@@ -290,6 +290,15 @@ World::World(
     IRRender::device()->setOverlapLeadOverride(
         overlapLeadOverride(m_worldConfig["metal_overlap_test_lead_mode"].get_string())
     );
+    IRRender::device()->setGpuDelayInjection({
+        .delayMs_ = m_worldConfig["metal_test_gpu_delay_ms"].get_number(),
+        .firstFrame_ = static_cast<uint32_t>(
+            IRMath::max(m_worldConfig["metal_test_gpu_delay_first_frame"].get_integer(), 0)
+        ),
+        .frameInterval_ = static_cast<uint32_t>(
+            IRMath::max(m_worldConfig["metal_test_gpu_delay_frame_interval"].get_integer(), 0)
+        ),
+    });
     m_renderer.setPresentedPickPreviousCompletedFault(
         m_worldConfig["presented_pick_previous_completed_test_fault"].get_boolean()
     );
