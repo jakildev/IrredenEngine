@@ -81,10 +81,9 @@ presented frame stays on screen. Input aimed at the parent during the wait is
 queued by the OS and delivered when the loop resumes.
 
 **Lease lost.** If the reacquire fails (its queue timeout, or the owning
-`ir-acquire` died), or the release exits 3 (it could neither free the lock nor
-give it back), the parent must not render without the lock: `World`
-records the loss, `runMainLoopFrame` runs no further update or render, and
-`gameLoop` leaves through `end()`.
+`ir-acquire` died), or the release fails with any status but 1 or 2, the parent
+must not render without the lock: `World` records the loss, `runMainLoopFrame`
+runs no further update or render, and `gameLoop` leaves through `end()`.
 
 **Clock.** Without the re-baseline the whole hand-off interval would arrive
 as UPDATE lag (a clamped catch-up burst) and as one RENDER delta. The resume
@@ -113,15 +112,17 @@ costs the next holder its lock, also when that holder runs an older copy of the
 tool. A release that cannot free the lock for older copies too restamps it to
 the owner and exits 1, and the lease stays held. When it can do neither within
 three passes, it exits 3: the lease is lost, current copies can take the lock at
-once, and older ones when the owner has exited. A reacquire that times out in
-that state exits 1 with the same effect. Double
-transitions, an unknown token and a dead owner are refused without touching the
-lock. The owner's exit trap takes the same mutex that serializes the transitions
-before it drops the lease and releases its locks, so a transition already past
-its checks finishes against a live owner and cannot free a lock a contender took
-after the owner left. Once released, the parent's `IR_ACQUIRE_HOLDER_PID` no
-longer owns `gpu/lock`, so the nested `ir-run` queues on its own lock instead of
-riding the inherited hold. `ir-run` passes a token only to a run its lock covers.
+once, and older ones when the owner has exited. A release stopped by a signal
+may leave the same state, so its status (143 for SIGTERM) also means a lost
+lease. A reacquire that times out in that state exits 1 with the same effect.
+Double transitions, an unknown token and a dead owner are refused without
+touching the lock. The owner's exit trap takes the same mutex that serializes
+the transitions before it drops the lease and releases its locks, so a
+transition already past its checks finishes against a live owner and cannot free
+a lock a contender took after the owner left. Once released, the parent's
+`IR_ACQUIRE_HOLDER_PID` no longer owns `gpu/lock`, so the nested `ir-run` queues
+on its own lock instead of riding the inherited hold. `ir-run` passes a token
+only to a run its lock covers.
 
 A run with no gpu lease (macOS interactive runs, `IR_RUN_GL_EXCLUSIVE=0`) still
 drains and launches through the wrapper. Outside `ir-run` the call logs one

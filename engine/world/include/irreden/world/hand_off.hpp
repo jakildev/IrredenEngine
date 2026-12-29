@@ -81,8 +81,9 @@ struct HandOffOutcome {
     HandOffResult result_;
     /// The GPU was drained: the caller re-baselines its clock.
     bool suspended_ = false;
-    /// The lease could not be reacquired, or its release could neither finish
-    /// nor be undone: the caller must not run another update or render.
+    /// The lease could not be reacquired, or its release failed without
+    /// confirming that the owner kept it: the caller must not run another
+    /// update or render.
     bool leaseLost_ = false;
 };
 

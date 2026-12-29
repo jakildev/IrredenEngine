@@ -56,8 +56,9 @@
 # lock and take it back (IREngine.handOff). The lease verbs run in their own
 # process; a lock taken back is the ir-acquire shell's again, and its EXIT trap
 # drops the lease. Only the gpu lock is lent. --timeout bounds the reacquire wait.
-# A release that exits 1 left the lock with the holder; one that exits 3 could
-# neither free it nor give it back, and the holder must stop using the GPU.
+# A release that exits 1 or 2 did not take the lock from the holder. After any
+# other failure (3: it could neither free the lock nor give it back; a signal's
+# status: it was interrupted) the holder must stop using the GPU.
 
 set -euo pipefail
 

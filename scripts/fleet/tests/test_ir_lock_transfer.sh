@@ -680,6 +680,51 @@ if have_pre_owner "lease verbs with refused renames"; then
         "renames refused for good both ways: a reacquire ends at its timeout while the owner lives"
 fi
 
+# lease_release_stopped <signal>: the release verb gets <signal> just before it
+# renames a file onto the lock's `pid`, with `owner` already its own and the lease
+# owner alive. Prints the verb's status, then whether an older and a current copy
+# can take the lock.
+lease_release_stopped() {
+    export CASE="$ROOT/stopped-$1" CASE_SIGNAL="$1"
+    export IR_LOCK_ROOT="$CASE/locks"
+    mkdir -p "$IR_LOCK_ROOT/gpu" "$CASE/bin"
+    cat > "$CASE/bin/mv" <<'EOS'
+#!/bin/bash
+if [[ "${!#}" == "$IR_LOCK_ROOT/gpu/lock/pid" ]]; then
+    kill -s "$CASE_SIGNAL" "$PPID"
+    exit 1
+fi
+exec /bin/mv "$@"
+EOS
+    chmod +x "$CASE/bin/mv"
+    "$BASH" -c '
+        source "$1"
+        _ir_try_lock "$IR_LOCK_ROOT/gpu/lock"
+        _ir_record_held "$IR_LOCK_ROOT/gpu/lock"
+        ir_gpu_lease_create > "$CASE/token.new"
+        mv "$CASE/token.new" "$CASE/token"
+        exec sleep 60' _ "$HELPERS" &
+    local owner=$! i
+    echo "$owner" >> "$ROOT/live.pids"
+    for (( i = 0; i < 200; i++ )); do [[ -s "$CASE/token" ]] && break; sleep 0.05; done
+    PATH="$CASE/bin:$PATH" "$BASH" "$ACQUIRE" --lease-release "$(cat "$CASE/token")"
+    printf 'rc=%s' "$?"
+    lease_probe
+    kill -KILL "$owner"
+}
+# The engine reads every status but 0, 1 and 2 as a lost lease.
+if have_pre_owner "a lease release stopped by a signal"; then
+    echo "== a lease release stopped by a signal"
+    for signal in TERM HUP KILL; do
+        ( lease_release_stopped "$signal" ) > "$ROOT/stopped-$signal.out" 2>/dev/null &
+    done
+    wait
+    for signal in TERM:143 HUP:129 KILL:137; do
+        assert_eq "$(cat "$ROOT/stopped-${signal%:*}.out")" "rc=${signal#*:} busy free" \
+            "SIG${signal%:*} during a release: the status is the signal's, as the live owner may have lost the lock"
+    done
+fi
+
 if (( BASH_VERSINFO[0] > 3 )) && [[ -z "${IR_LOCK_TRANSFER_INNER:-}" ]]; then
     sys_major=""
     [[ -x /bin/bash ]] && sys_major=$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null || true)

@@ -439,15 +439,35 @@ TEST(HandOffControllerTest, FailedReleaseLaunchesNothing) {
     EXPECT_NE(outcome.result_.error_.find("release"), std::string::npos);
 }
 
-TEST(HandOffControllerTest, ReleaseThatCannotBeUndoneReportsTheLeaseLost) {
-    StubPlatform platform;
-    platform.release_ = ChildExit{true, 3, ""};
-    const HandOffOutcome outcome = runHandOff(takeRequest(), withLease(), platform);
+TEST(HandOffControllerTest, FailedReleaseKeepsTheLeaseOnlyWhenTheOwnerStillHoldsIt) {
+    struct Case {
+        const char *name_;
+        ChildExit release_;
+        bool leaseLost_;
+    };
+    const std::vector<Case> cases{
+        {"not started", {false, -1, "no such file"}, false},
+        {"refused", {true, 1, ""}, false},
+        {"usage error", {true, 2, ""}, false},
+        {"neither freed nor given back", {true, 3, ""}, true},
+        {"tool not runnable", {true, 127, ""}, true},
+        {"SIGHUP", {true, 129, ""}, true},
+        {"SIGINT", {true, 130, ""}, true},
+        {"SIGKILL", {true, 137, ""}, true},
+        {"SIGTERM", {true, 143, ""}, true},
+        {"unknown status", {true, -1, ""}, true},
+    };
+    for (const Case &testCase : cases) {
+        SCOPED_TRACE(testCase.name_);
+        StubPlatform platform;
+        platform.release_ = testCase.release_;
+        const HandOffOutcome outcome = runHandOff(takeRequest(), withLease(), platform);
 
-    EXPECT_EQ(platform.kinds(), (std::vector<std::string>{"drain", "release"}));
-    EXPECT_TRUE(outcome.leaseLost_);
-    EXPECT_FALSE(outcome.result_.ok_);
-    EXPECT_NE(outcome.result_.error_.find("release"), std::string::npos);
+        EXPECT_EQ(platform.kinds(), (std::vector<std::string>{"drain", "release"}));
+        EXPECT_EQ(outcome.leaseLost_, testCase.leaseLost_);
+        EXPECT_FALSE(outcome.result_.ok_);
+        EXPECT_NE(outcome.result_.error_.find("release"), std::string::npos);
+    }
 }
 
 TEST(HandOffControllerTest, FailedReacquireReportsTheLeaseLost) {

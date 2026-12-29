@@ -78,8 +78,12 @@ std::string describeExit(const ChildExit &exit) {
     return exit.started_ ? "exit " + std::to_string(exit.exitCode_) : exit.error_;
 }
 
-/// `ir-acquire --lease-release` could neither free the lock nor give it back.
-constexpr int kReleaseLostLeaseExit = 3;
+/// Whether a failed `ir-acquire --lease-release` left the lock with its owner. Only
+/// its refusals (1) and usage errors (2) say so. Any other exit, a signal's too, can
+/// come after the lock has left the owner.
+bool failedReleaseKeptLease(const ChildExit &exit) {
+    return !exit.started_ || exit.exitCode_ == 1 || exit.exitCode_ == 2;
+}
 
 constexpr double kMaxArgvIndex = 4294967295.0;
 
@@ -299,7 +303,7 @@ HandOffOutcome runHandOff(
         ));
         if (!exitedZero(release)) {
             result.error_ = "could not release the gpu lease (" + describeExit(release) + ")";
-            outcome.leaseLost_ = release.started_ && release.exitCode_ == kReleaseLostLeaseExit;
+            outcome.leaseLost_ = !failedReleaseKeptLease(release);
             if (outcome.leaseLost_) {
                 IRE_LOG_ERROR(
                     "IREngine.handOff: {}; closing without rendering again",
