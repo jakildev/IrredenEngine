@@ -289,9 +289,10 @@ assert_eq "$shown" "14 15 " "T43 the suite and its child are the only ones to en
 # 20 and 21 are the numbers of other processes, 21 with a child (22) in its group.
 # Group 23 lost its head and kept a member (24), and group 25 is gone.
 reading_of() (  # $1 = the process or group that `kill -0` still finds
+    ANCHOR_TOOL="$SCRIPT_DIR/suite_anchor.py"
     exists="$1" work="$TMPROOT/t43-reused$1" anchor=none
     mkdir -p "$work/held" "$work/owned/test_a.sh"
-    echo "20/Sun_Jan_1_00:00:00_2023" > "$work/owned/test_a.sh/rows.seen"
+    printf '%s\n' "20/Sun_Jan_1_00:00:00_2023" "24/Mon_Jan_1_00:00:00_2024" > "$work/owned/test_a.sh/rows.seen"
     printf '%s\n' 21 23 25 > "$work/owned/test_a.sh/rows.groups"
     kill() { [[ "$*" == "-0 -- $exists" ]]; }
     ps() {
@@ -305,5 +306,30 @@ reading_of() (  # $1 = the process or group that `kill -0` still finds
 )
 assert_eq "$(reading_of none)" "24 " "T43 a number that has passed on is not the suite's, a group without its head is"
 assert_eq "$(reading_of -25)" "unread " "T43 a table without the last member of a group that exists is not a reading"
+
+reused_group() (
+    ANCHOR_TOOL="$SCRIPT_DIR/suite_anchor.py"
+    work="$TMPROOT/t43-replacement" anchor=none
+    mkdir -p "$work/held"
+    kill() { return 1; }
+    ps() {
+        echo "$$ 1 $$ S 00:01 Mon Jan 1 00:00:00 2024 runner"
+        echo "$(cat "$work/rows.reader") $$ $$ S 00:01 Mon Jan 1 00:00:00 2024 reader"
+        case "$stage" in
+            original) echo "21 $$ 21 S 00:01 Mon Jan 1 00:00:00 2024 suite" ;;
+            replacement) echo "21 1 21 S 00:01 Mon Jan 1 01:00:00 2024 other"
+                         echo "22 21 21 S 00:01 Mon Jan 1 01:00:01 2024 child" ;;
+            orphan) echo "22 1 21 S 00:01 Mon Jan 1 01:00:01 2024 child" ;;
+        esac
+    }
+    for stage in "$@"; do
+        owned_processes shell "$work/rows" mark || echo unread
+        echo "$stage:$(cut -f1 "$work/rows"):$(cat "$work/rows.groups")"
+    done
+)
+assert_eq "$(reused_group original replacement orphan)" $'original:21:21\nreplacement::\norphan::' \
+    "T43 the replacement head retires the saved group even after that head exits"
+assert_eq "$(reused_group original orphan)" $'original:21:21\norphan::' \
+    "T43 a headless group with no evidence of continuity is not owned"
 
 summarize "run_all.sh stop tests"

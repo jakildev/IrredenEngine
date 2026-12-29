@@ -4,6 +4,13 @@
     suite_anchor.py lead <program> [argument ...]
     suite_anchor.py marked <name>
     suite_anchor.py table
+    suite_anchor.py session <program> [argument ...]
+    suite_anchor.py members <group-file>
+    suite_anchor.py resample
+
+On POSIX hosts without an anchor, `session` gives the leader its own session.
+`members` verifies members of previously owned headless groups against it.
+`resample` reads a fresh table independently of the primary enumeration.
 
 `lead` (Linux) replaces itself with <program>, which keeps this pid and is a
 child subreaper: a process below it whose parent has ended becomes its child.
@@ -29,10 +36,12 @@ SANDBOX_FILTER_GLOBAL_NAME = 2
 SANDBOX_CHECK_NO_REPORT = 0x40000000
 
 
-def lead(argv):
-    if not sys.platform.startswith("linux"):
+def lead(argv, *, session=False):
+    if session:
+        os.setsid()
+    elif not sys.platform.startswith("linux"):
         return 1
-    if ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):
+    elif ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):
         return 1
     # Python ignores these two, and an ignored signal stays ignored through exec.
     for ignored in (signal.SIGPIPE, signal.SIGXFSZ):
@@ -103,7 +112,7 @@ def elapsed(seconds):
     return f"{days:02}-{text}" if days else text
 
 
-def table():
+def table(known=()):
     if sys.platform != "darwin":
         return 1
     libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
@@ -121,7 +130,7 @@ def table():
     count = libc.proc_listallpids(pids, ctypes.sizeof(pids))
     buffer = ctypes.create_string_buffer(1 << 20)
     now, seen_self = time.time(), False
-    for pid in pids[:max(count, 0)]:
+    for pid in dict.fromkeys([*pids[:max(count, 0)], *known]):
         info, error = info_of(pid, PROC_PIDT_SHORTBSDINFO, ShortInfo)
         full, full_error = info_of(pid, PROC_PIDTBSDINFO, FullInfo)
         if errno.ESRCH in (error, full_error):
@@ -137,7 +146,35 @@ def table():
     return 0 if seen_self else 1
 
 
+def members(groups):
+    with open(groups) as stream:
+        headed = set(stream.read().split())
+    rows = [line.split(None, 3) for line in sys.stdin]
+    present = {row[0] for row in rows if row}
+    for row in rows:
+        if len(row) < 3 or row[2] not in headed or row[2] in present:
+            continue
+        try:
+            pid = int(row[0])
+            if os.getpgid(pid) == int(row[2]):
+                print(pid, os.getsid(pid))
+        except (ProcessLookupError, PermissionError):
+            continue
+    return 0
+
+
 def main(argv):
+    if argv[:1] == ["session"] and len(argv) > 1:
+        return lead(argv[1:], session=True)
+    if argv[:1] == ["members"] and len(argv) == 2:
+        return members(argv[1])
+    if argv == ["resample"]:
+        known = {int(line.split("/")[0]) for line in sys.stdin}
+        if sys.platform.startswith("linux"):
+            os.execlp("ps", "ps", "-eww", "-p", ",".join(map(str, known)), "-o",
+                      "pid=,ppid=,pgid=,stat=,etime=,lstart=,command=")
+        return table(known)
+
     if argv[:1] == ["lead"] and len(argv) > 1:
         return lead(argv[1:])
     if argv[:1] == ["marked"] and len(argv) == 2:

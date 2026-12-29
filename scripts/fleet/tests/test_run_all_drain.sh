@@ -152,7 +152,7 @@ fi
 no_anchor="$TMPROOT/no-anchor"
 mkdir "$no_anchor"
 printf '#!/bin/sh\nexit 1\n' > "$no_anchor/sandbox-exec"
-printf '#!/usr/bin/env bash\n[[ "${*: -1}" == table ]] || exit 1\nexec "%s" "$@"\n' \
+printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\nexec "%s" "$@"\n' \
     "$(command -v python3)" > "$no_anchor/python3"
 chmod +x "$no_anchor/"*
 out=$(PATH="$no_anchor:$PATH" bash "$d/run_all.sh" --only quick 2>&1)
@@ -231,15 +231,17 @@ table=$("$@") || exit 1
 if [[ -e "$TREE_DIR/orphaned" ]]; then
     echo reading >> "$TREE_DIR/readings"
     count=$(grep -c . "$TREE_DIR/readings")
-    [[ -z "$HOLDER_STOPS" || "$count" -ne $((HOLDER_HIDES + 1)) ]] || kill -TERM "$(cat "$TREE_DIR/runner.pid")"
+    stop_at=$((HOLDER_HIDES + 1))
+    [[ "$HOLDER_HIDES" != 99 ]] || stop_at=1
+    [[ -z "$HOLDER_STOPS" || "$count" -ne "$stop_at" ]] || kill -TERM "$(cat "$TREE_DIR/runner.pid")"
     [[ "$count" -gt "$HOLDER_HIDES" ]] || table=$(awk -v hidden="$(sed -n 's/^held //p' "$TREE_DIR/pids")" '$1 != hidden && $3 != hidden' <<<"$table")
 fi
 printf '%s\n' "$table"
 EOF
     printf '#!/usr/bin/env bash\n[[ "$1" == -axww ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
         "$real_ps" "$hiding" "$real_ps" > "$hiding/ps"
-    printf '#!/usr/bin/env bash\n[[ "${*: -1}" == table ]] || exit 1\nexec "%s/reading" "%s" "$@"\n' \
-        "$hiding" "$(command -v python3)" > "$hiding/python3"
+    printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\n[[ "$3" == table ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+        "$(command -v python3)" "$hiding" "$(command -v python3)" > "$hiding/python3"
     chmod +x "$hiding/"*
     # $1 = whether the suite `ends` or `hangs`, $2 = `stops` when the runner is to
     # be stopped, $3 = serial or jobs, $4 = how many tables leave the child out,
@@ -262,6 +264,7 @@ EOF
         "hangs stops jobs 0 held" "ends stops jobs 0 held" "ends - jobs 0 held"
         "hangs stops serial 1 held" "ends stops serial 1 held" "ends - serial 1 held"
         "hangs - serial 1 held" "ends - serial 2 held" "ends - serial 99 held"
+        "hangs - serial 99 held" "ends stops serial 99 held"
         "hangs stops serial 0 late" "ends stops serial 0 late" "ends - serial 0 late"
     )
     running=0
@@ -286,11 +289,7 @@ EOF
             *) want="0:PASS  test_holder.sh" ;;
         esac
         assert_eq "$(cat "$TREE_DIR/rc"):$(result_lines "$out")" "$want" "$case_name the result"
-        if [[ "$hides" == 99 ]]; then
-            assert_eq "$(tree_survivors)" "held $(tree_pid held)" "$case_name control: the child still runs"
-        else
-            assert_eq "$(tree_survivors)" "" "$case_name nothing survives"
-        fi
+        assert_eq "$(tree_survivors)" "" "$case_name nothing survives"
     done
 fi
 

@@ -335,7 +335,23 @@ owned_processes() (
         # the group, after a state letter on some, and give no elapsed time.
         # A macOS sandbox can refuse ps, which is set-uid, and still let a
         # process read the table itself.
-        if LC_ALL=C ps -axww -o pid=,ppid=,pgid=,stat=,etime=,lstart=,command= > "$2.table"; then
+        if [[ "${independent:-0}" == 1 && "$OSTYPE" == msys* ]]; then
+            # MSYS ps accepts one pid per query. The full list supplies
+            # parentage and includes the reader itself.
+            LC_ALL=C ps -e > "$2.table" || { echo unread > "$2.done"; exit; }
+            while IFS=/ read -r pid _; do
+                LC_ALL=C ps -p "$pid" >> "$2.table"
+            done < "$2.seen"
+            form=msys
+        elif [[ "${independent:-0}" == 1 ]]; then
+            # Bypass the enumeration that omitted a live identity. A fresh
+            # table still goes through the same pid/start and group checks.
+            if ! LC_ALL=C python3 -B "$ANCHOR_TOOL" resample < "$2.seen" > "$2.table"; then
+                echo unread > "$2.done"
+                exit
+            fi
+            form=posix
+        elif LC_ALL=C ps -axww -o pid=,ppid=,pgid=,stat=,etime=,lstart=,command= > "$2.table"; then
             form=posix
         elif LC_ALL=C ps -e > "$2.table"; then
             form=msys
@@ -358,17 +374,32 @@ owned_processes() (
         [[ "$1" != shell ]] || seen+=("$work"/owned/*/rows.seen) groups+=("$work"/owned/*/rows.groups)
         cat "${seen[@]}" > "$2.known"
         cat "${groups[@]}" > "$2.headed"
+        # A group number alone proves nothing once its head has gone. A
+        # previously unseen member can still be tied to the live leader by
+        # its private session. No process can join another session.
+        if [[ -s "$2.headed" && "$anchor" == none && "$form" == posix ]]; then
+            if ! LC_ALL=C python3 -B "$ANCHOR_TOOL" members "$2.headed" < "$2.table" >> "$2.marked"; then
+                echo unread > "$2.done"
+                exit
+            fi
+        fi
         if ! LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" \
             -v seen_file="$2.seen.new" -v groups_file="$2.groups.new" -v absent_file="$2.absent" '
             BEGIN { split(held_pids, list); for (i in list) held[list[i]] = 1 }
             FILENAME == ARGV[1] { reader = $1; next }
-            FILENAME == ARGV[2] { marked[$1] = 1; next }
+            FILENAME == ARGV[2] {
+                if (NF == 1) marked[$1] = 1
+                else session[$1] = $2
+                next
+            }
             FILENAME == ARGV[3] { known[$1] = 1; next }
             FILENAME == ARGV[4] { headed[$1] = 1; next }
             {
                 sub(/^[^0-9]*/, "")
                 if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/) next
-                pid = $1; order[++count] = pid; parent[pid] = $2; group[pid] = $3
+                pid = $1
+                if (!(pid in parent)) order[++count] = pid
+                parent[pid] = $2; group[pid] = $3
                 if (form == "posix") {
                     ended[pid] = ($4 ~ /^Z/); elapsed[pid] = $5
                     started = $6 "_" $7 "_" $8 "_" $9 "_" $10; lead = 10
@@ -407,8 +438,13 @@ owned_processes() (
                 # was started that way, and the group then holds processes it
                 # did not start.
                 if (scope == "parent") heads[root] = 1
-                # A group whose number is a running process again is headed by it.
-                for (g in headed) if (!(g in parent)) heads[g] = 1
+                for (p in session)
+                    if (scope == "parent" ? session[p] == root : is_held(session[p])) marked[p] = 1
+                for (g in headed) if (g in parent) delete headed[g]
+                # A surviving member witnesses continuity across the loss of
+                # the head. A replacement head invalidates that history.
+                for (p in parent)
+                    if ((group[p] in headed) && ((key[p] in known) || (p in marked))) heads[group[p]] = 1
                 do {
                     grew = 0
                     for (i = 1; i <= count; i++) {
@@ -435,7 +471,10 @@ owned_processes() (
                     split(k, identity, "/")
                     if (!(identity[1] in parent)) print identity[1] > absent_file
                 }
-                for (g in headed) if (g in has_member) print g > groups_file; else print "-" g > absent_file
+                for (g in headed) {
+                    if (!(g in has_member)) print "-" g > absent_file
+                    else if (g in heads) print g > groups_file
+                }
             }' "$2.reader" "$2.marked" "$2.known" "$2.headed" "$2.table" > "$2.new"; then
             echo unread > "$2.done"
             exit
@@ -494,7 +533,7 @@ end_owned() {
 # that fails is made again, up to three in all: on a loaded host one can take
 # longer than it is given, and once the anchors are gone nothing can be found.
 end_linked() {
-    local tries rc
+    local tries rc independent=0
     for tries in 1 2 3; do
         owned_processes "$1" "$2" "$3" || continue
         [[ -z "${5:-}" || -e "$5" ]] || cut -f3 "$2" > "$5"
@@ -502,6 +541,14 @@ end_linked() {
         rc=$?
         [[ "$rc" -eq 2 ]] || return "$rc"
     done
+    # A partial table cannot certify cleanup. Still end independently
+    # verified survivors before giving up the leader.
+    if [[ -s "$2.seen" ]]; then
+        independent=1
+        if owned_processes "$1" "$2" "$3"; then
+            end_owned "$1" "$2" "$3" 0
+        fi
+    fi
     return 2
 }
 
@@ -636,9 +683,15 @@ run_owned() {
         subreaper) anchored=(python3 -B "$ANCHOR_TOOL" lead) ;;
         mark) anchored=(sandbox-exec -p "$(mark_profile "$mark" "$mark.${dir##*/}")") ;;
     esac
-    set -m
-    # This shell and the new one both move the leader to its group, and macOS
-    # can fail the second of the two moves with a message on stderr.
+    # setsid creates the leader group too. Job control would make the
+    # child a group leader before setsid, which would then fail.
+    if [[ "$anchor" == none && -f "$ANCHOR_TOOL" && ( "$OSTYPE" == darwin* || "$OSTYPE" == linux* ) ]]; then
+        anchored=(python3 -B "$ANCHOR_TOOL" session)
+        set +m
+    else
+        set -m
+    fi
+    # Under job control macOS can report a redundant group move on stderr.
     { ${anchored[@]+"${anchored[@]}"} "$BASH" -c "$leader_script" "$PROG" "$per_timeout" "$dir" "$@" \
         </dev/null >/dev/null 2>&1 & } 2>/dev/null
     leader=$!
