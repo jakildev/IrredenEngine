@@ -81,7 +81,8 @@ presented frame stays on screen. Input aimed at the parent during the wait is
 queued by the OS and delivered when the loop resumes.
 
 **Lease lost.** If the reacquire fails (its queue timeout, or the owning
-`ir-acquire` died), the parent must not render without the lock: `World`
+`ir-acquire` died), or the release exits 3 (it could neither free the lock nor
+give it back), the parent must not render without the lock: `World`
 records the loss, `runMainLoopFrame` runs no further update or render, and
 `gameLoop` leaves through `end()`.
 
@@ -110,8 +111,10 @@ own pid while it frees it, or waits for its turn, and restamping it to the owner
 is the last thing a reacquire does to it, so an owner killed part way never
 costs the next holder its lock, also when that holder runs an older copy of the
 tool. A release that cannot free the lock for older copies too restamps it to
-the owner and fails, and the lease stays held. While a verb can do neither, it
-keeps the lock and goes on trying as long as the owner lives. Double
+the owner and exits 1, and the lease stays held. When it can do neither within
+three passes, it exits 3: the lease is lost, current copies can take the lock at
+once, and older ones when the owner has exited. A reacquire that times out in
+that state exits 1 with the same effect. Double
 transitions, an unknown token and a dead owner are refused without touching the
 lock. The owner's exit trap takes the same mutex that serializes the transitions
 before it drops the lease and releases its locks, so a transition already past

@@ -439,6 +439,17 @@ TEST(HandOffControllerTest, FailedReleaseLaunchesNothing) {
     EXPECT_NE(outcome.result_.error_.find("release"), std::string::npos);
 }
 
+TEST(HandOffControllerTest, ReleaseThatCannotBeUndoneReportsTheLeaseLost) {
+    StubPlatform platform;
+    platform.release_ = ChildExit{true, 3, ""};
+    const HandOffOutcome outcome = runHandOff(takeRequest(), withLease(), platform);
+
+    EXPECT_EQ(platform.kinds(), (std::vector<std::string>{"drain", "release"}));
+    EXPECT_TRUE(outcome.leaseLost_);
+    EXPECT_FALSE(outcome.result_.ok_);
+    EXPECT_NE(outcome.result_.error_.find("release"), std::string::npos);
+}
+
 TEST(HandOffControllerTest, FailedReacquireReportsTheLeaseLost) {
     StubPlatform platform;
     platform.reacquire_ = ChildExit{true, 1, ""};

@@ -78,6 +78,9 @@ std::string describeExit(const ChildExit &exit) {
     return exit.started_ ? "exit " + std::to_string(exit.exitCode_) : exit.error_;
 }
 
+/// `ir-acquire --lease-release` could neither free the lock nor give it back.
+constexpr int kReleaseLostLeaseExit = 3;
+
 constexpr double kMaxArgvIndex = 4294967295.0;
 
 bool containsNul(const std::vector<std::string> &argv) {
@@ -296,6 +299,13 @@ HandOffOutcome runHandOff(
         ));
         if (!exitedZero(release)) {
             result.error_ = "could not release the gpu lease (" + describeExit(release) + ")";
+            outcome.leaseLost_ = release.started_ && release.exitCode_ == kReleaseLostLeaseExit;
+            if (outcome.leaseLost_) {
+                IRE_LOG_ERROR(
+                    "IREngine.handOff: {}; closing without rendering again",
+                    result.error_
+                );
+            }
             midiRestore.restore();
             return outcome;
         }

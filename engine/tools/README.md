@@ -178,8 +178,9 @@ restamping it is a reacquire's last write to it. A verb whose holder dies before
 the `pid` mirror names the verb leaves the lock alone, because an older helper
 copy may be replacing it. A release that cannot move a mirror while the holder
 lives gives the lock back and fails, so the holder keeps its lease and may try
-again. A verb that can neither free the lock nor give it back keeps it and goes
-on trying, past a reacquire's timeout too. The lease record lives under
+again. A release that can neither free the lock nor give it back within three
+passes exits 3, and the holder must stop using the GPU and exit, as after a
+failed reacquire. The lease record lives under
 `leases/<token>/`, and the holder's exit trap drops it. Contract:
 [`docs/design/engine-hand-off.md`](../../docs/design/engine-hand-off.md).
 

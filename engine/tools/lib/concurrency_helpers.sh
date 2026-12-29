@@ -1576,7 +1576,7 @@ _ir_lease_lock_transition() {
 
 # _ir_lease_transition <release|reacquire> <token> [--timeout SECS] — one
 # guarded transition. Exit 2 for a malformed token, 1 for any refusal; a
-# refusal leaves the lock and the lease as they were.
+# refusal leaves the lock and the lease as they were. Exit 3 is _ir_lease_release's.
 _ir_lease_transition() {
     local op="$1" token="${2:-}"
     shift 2 || shift $#
@@ -1613,27 +1613,10 @@ _ir_lease_owner_alive() {
     _ir_holder_alive "$(cat "$lease/holder" 2>/dev/null || true)" "$(cat "$lease/winpid" 2>/dev/null || true)"
 }
 
-# _ir_lease_unsettled — pauses, then succeeds while a verb that can neither free
-# the lock nor restamp it has to go on trying: `owner` names the verb and a
-# mirror the live lender, so once the verb exits, older copies would read the
-# lock as held and current ones as free, and no exit status would be true. With
-# no mirror naming the lender, the verb's exit frees the lock for every copy. So
-# does the lender's; one that is exiting waits for this transition.
-# Reads the locals of the verb.
-_ir_lease_unsettled() {
-    [[ ! -d "$lease/dropping" ]] && _ir_lease_owner_alive "$lease" || return 1
-    _ir_read_line "$lockdir/pid"
-    if [[ "$_IR_LINE" != "$holder" ]]; then
-        _ir_read_line "$lockdir/winpid"
-        [[ -n "$owner" && "$_IR_LINE" == "$owner" ]] || return 1
-    fi
-    if [[ -z "${_IR_UNSETTLED_NOTED:-}" ]]; then
-        echo "ir-acquire: the gpu lock's files cannot be renamed yet; still trying" >&2
-        _IR_UNSETTLED_NOTED=1
-    fi
-    sleep 0.2
-}
-
+# Exits 3 when the lock could be neither freed for every copy of these helpers nor
+# given back. The lease then stays released: current copies can take the lock once
+# this process exits, older ones once the owner has too, so the owner must stop
+# using the GPU and exit.
 _ir_lease_release() {
     local lease="$1"
     local holder owner lockdir="$IR_LOCK_ROOT/gpu/lock"
@@ -1662,8 +1645,9 @@ _ir_lease_release() {
     _IR_COMMAND="$_IR_LINE"
     # A live lender that a mirror still names would hold the lock for older
     # copies after a release, so it gets the lock back and may try again.
-    local adopted
-    while true; do
+    # The owner waits for this verb, so the passes are bounded.
+    local adopted pass
+    for pass in 1 2 3; do
         adopted=0
         _ir_lock_adopt "$lockdir" "$holder" "$owner" || adopted=$?
         (( adopted == 2 )) || break
@@ -1671,7 +1655,7 @@ _ir_lease_release() {
             adopted=1
             break
         fi
-        _ir_lease_unsettled || break
+        _ir_lease_owner_alive "$lease" || break
     done
     if (( adopted == 1 )); then
         rmdir "$lease/released"
@@ -1679,6 +1663,10 @@ _ir_lease_release() {
         return 1
     fi
     rm -f "$(cat "$lease/held_dir")/gpu__lock" 2>/dev/null || true
+    if (( adopted == 2 )) && _ir_lease_owner_alive "$lease"; then
+        echo "ir-acquire: the gpu lock could be neither freed nor given back; lease owner $holder no longer holds it" >&2
+        return 3
+    fi
     # One that must be left alone, or cannot be renamed, frees when this
     # process exits.
     (( adopted != 0 )) || _ir_lock_detach "$lockdir" || true
@@ -1703,15 +1691,11 @@ _ir_lease_reacquire() {
         rmdir "$lease/released"
         return $?
     fi
-    local adopted
-    while true; do
-        adopted=0
-        _ir_lock_adopt "$lockdir" "$holder" "$owner" || adopted=$?
-        (( adopted == 2 )) && _ir_lease_unsettled || break
-    done
-    (( adopted != 0 )) || _ir_release_one "$lockdir"
+    if _ir_lock_adopt "$lockdir" "$holder" "$owner"; then
+        _ir_release_one "$lockdir"
+    fi
     # One that must be left alone, or still cannot be renamed, frees when this
-    # process exits.
+    # process exits; for older copies, once the owner has exited too.
     _ir_return_owed || true
     return 1
 }

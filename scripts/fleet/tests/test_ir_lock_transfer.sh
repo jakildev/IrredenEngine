@@ -625,7 +625,11 @@ EOS
             command mv "$@"
         }
         sleep() { command sleep 0.01; }
-        _ir_lease_transition "$case_verb" "$3" --timeout 5' _ "$HELPERS" "$1" "$token"
+        _ir_lease_transition "$case_verb" "$3" --timeout 5' _ "$HELPERS" "$1" "$token" &
+    local verb=$!
+    for (( i = 0; i < 600; i++ )); do kill -0 "$verb" 2>/dev/null || break; sleep 0.05; done
+    kill -KILL "$verb" 2>/dev/null && printf 'still running, '
+    wait "$verb" 2>/dev/null
     printf 'rc=%s ' "$?"
     printf 'by %s ' "$(sed -n 4p "$IR_LOCK_ROOT/gpu/lock/owner" 2>/dev/null)"
     [[ -d "$IR_LOCK_ROOT/leases/$token/released" ]] && printf 'released:' || printf 'held:'
@@ -653,6 +657,8 @@ if have_pre_owner "lease verbs with refused renames"; then
     ( lease_rename_refused adopt-winpid adopt winpid 1 9999 token ) > "$ROOT/refused-adopt-winpid.out" 2>/dev/null &
     # `winpid` moves, then 50 tries on `pid` and 50 on moving `winpid` back fail.
     ( lease_rename_refused release-both release "winpid pid" 2 120 token ) > "$ROOT/refused-release-both.out" 2>/dev/null &
+    ( lease_rename_refused release-stuck release "winpid pid" 2 9999 token ) > "$ROOT/refused-release-stuck.out" 2>/dev/null &
+    ( lease_rename_refused adopt-stuck adopt "winpid pid" 2 9999 token ) > "$ROOT/refused-adopt-stuck.out" 2>/dev/null &
     wait
     for file in pid winpid; do
         assert_eq "$(cat "$ROOT/refused-release-$file.out")" \
@@ -665,6 +671,13 @@ if have_pre_owner "lease verbs with refused renames"; then
     assert_eq "$(cat "$ROOT/refused-release-both.out")" \
         "rc=0 by  released: free free, owner gone: free free" \
         "refused renames both ways: a release goes on until the lock is free for both copies"
+    # The owner of a lost lease stops using the GPU, so a current copy may enter.
+    assert_eq "$(cat "$ROOT/refused-release-stuck.out")" \
+        "rc=3 by lender released: busy free, owner gone: free free" \
+        "renames refused for good both ways: a release ends with the lease lost while its owner lives"
+    assert_eq "$(cat "$ROOT/refused-adopt-stuck.out")" \
+        "rc=1 by lender released: busy free, owner gone: free free" \
+        "renames refused for good both ways: a reacquire ends at its timeout while the owner lives"
 fi
 
 if (( BASH_VERSINFO[0] > 3 )) && [[ -z "${IR_LOCK_TRANSFER_INNER:-}" ]]; then
