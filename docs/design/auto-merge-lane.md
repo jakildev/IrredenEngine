@@ -254,9 +254,9 @@ Five rules:
 5. **A release writes to the labels of its own PR and to nothing else.** It takes
    off only the hold it read, because GitHub removes a label by name and each hold
    has its own. The name stays in the repository's label list: deleting it there
-   would take it off every item that carries it.
+   would take it off every item that carries it, so only retirement does (below).
 
-Four limits, from how labels work on GitHub:
+Five limits, from how labels work on GitHub:
 
 - A hold label that is taken off by hand is off. Sessions use the tool.
 - GitHub's merge request pins the head and no label, so a hold that lands after
@@ -265,6 +265,9 @@ Four limits, from how labels work on GitHub:
   and the hosted run a hang rests on. Set the hold before the approval.
 - GitHub's label removal takes no condition. An issue that opens again after that
   last read counts as opened after the release, which no hold covers.
+- Neither does its deletion of a label name. A person who unarchives a name in the
+  web page and puts it on a PR after retirement's last read of it loses that label,
+  as does one who opens a closed PR again after the read right before its removal.
 - Every rule is judged on what GitHub answers at the read. A comment list that is
   behind keeps a hold on. A label list that is behind can miss a hold set a moment
   ago. A deleted receipt or evidence comment counts until the list shows it gone.
@@ -278,8 +281,18 @@ Around them:
   it has a reading of its own. No release removes a label that names a head, so
   one that is late, run again or beside another cannot leave the PR bare. The
   hold admits each head it has such a label for, by rule 2, and none while
-  `fleet:merge-hold-<id>` is on. The labels stay on the merged PR; `--withdraw`
-  takes them all off.
+  `fleet:merge-hold-<id>` is on. `--withdraw` takes them all off; after the PR
+  merges or closes, retirement does.
+- **Retirement is not a release.** A release writes to one open PR. R17 also clears
+  what old holds leave behind (`fleet_merge_hold_retire.py`): it takes generated
+  hold labels off a PR that a direct read shows merged or closed, and removes a
+  name from the repository's label list when nothing carries it. No single empty
+  answer decides that. The name is archived first, because GitHub adds an archived
+  label to nothing and keeps it, and so the hold, on whatever has it. It is
+  deleted by its node id after two more empty reads, five minutes or more apart,
+  with the same archive still standing. A carrier found meanwhile stays held and
+  this host's archive is undone. Nothing is retired from a dispatched session. A
+  PR that is closed and later opened again has lost its hold: set it again.
 - **A lifted hold restores nothing.** The lane reads every other gate again.
 - **An owner step that names `human:baseline-raise` keeps the approval.** Until
   the owner applies that label, R12 does not send the PR back for a red
@@ -906,7 +919,7 @@ has the lane's gates as its only merge guard.
 branch update and the suite-freshness refresh), `fleet_suite_freshness.py`, `fleet-dispatcher`
 (merger tick), `fleet-digest-tick`, `fleet-decisions`, `fleet-health`,
 `fleet-labels` / `fleet-state-machine.json`, `.claude/settings.json` and
-`fleet_codex_policy.py` (denials), `fleet_merge_hold.py` and
+`fleet_codex_policy.py` (denials), `fleet_merge_hold.py`, `fleet_merge_hold_retire.py` and
 `fleet-claim reconcile` R17 (merge holds), `docs/agents/FLEET.md` § Who merges,
 `REVIEWER-PROTOCOL.md` (approval is the merge decision for an enabled class),
 `CODEX.md` (adapter boundary), `CLAUDE-BASELINE.md` (hard rule).

@@ -41,7 +41,9 @@ The merge lane admits a head that one of these labels names and refuses every
 other, so the hold is back in force by itself when a new head arrives, and that
 head needs its own reading. No release removes a label that names a head, not
 even one for an older head. So no late, repeated or concurrent release can undo
-another, and only a withdrawal takes such a label off.
+another, and only a withdrawal takes such a label off an open pull request. What
+is left on closed ones, and in the repository's label list, is retired by
+`fleet_merge_hold_retire.py`.
 
 A label is never enough to let a head pass, because anyone who can label can
 write that name. `passes` is the one rule for that: the receipt for exactly this
