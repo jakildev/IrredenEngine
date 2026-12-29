@@ -11,6 +11,7 @@ import errno
 import functools
 import json
 import math
+import operator
 import os
 import platform
 import re
@@ -48,6 +49,8 @@ RUNTIME_FILE = "runtime.json"
 RUNTIME_HELD_FILE = "runtime-held.json"
 # Not `.json`: no scan for parker rows may read a parker's note as one.
 NOTE_SUFFIX = ".running"
+# Beside the rows: held for a parker's first row, and to remove another's.
+ROWS_LOCK = "rows.lock"
 # The report line of a runtime that died while a window had it stopped.
 RUNTIME_GONE = "runtime-gone"
 # A held runtime is stopped with a signal no process can ignore; native Windows
@@ -99,6 +102,16 @@ def replace_retrying_sharing_violation(source: str, destination: Path) -> None:
             if attempt == REPLACE_ATTEMPTS - 1:
                 raise
             time.sleep(REPLACE_BACKOFF_SECONDS)
+
+
+def retrying(action: Callable[[], T]) -> T | None:
+    """The answer of `action`, asked again while a file is refused or half read; None in the end."""
+    for attempt in range(REPLACE_ATTEMPTS):
+        if attempt:
+            time.sleep(REPLACE_BACKOFF_SECONDS)
+        with contextlib.suppress(OSError, ValueError):
+            return action()
+    return None
 
 
 def atomic_json(path: Path, value: dict) -> None:
@@ -785,12 +798,21 @@ def hold_lock() -> Iterator[None]:
     is admitted by is read before the switch goes or after its open time is
     final.
 
-    The kernel drops the lock with its process, so a killed helper leaves none.
     It is not re-entrant: `lease_rows` takes it, to dispose of a lease and to
     undo a stop, so no caller that holds it may sweep leases or read a budget.
     """
     ROOT.mkdir(parents=True, exist_ok=True)
-    with HOLD_LOCK.open("a") as handle:
+    with file_lock(HOLD_LOCK):
+        yield
+
+
+@contextlib.contextmanager
+def file_lock(path: Path) -> Iterator[None]:
+    """Hold `path`, created if need be, against every other holder.
+
+    The kernel drops the lock with its process, so a killed helper leaves none.
+    """
+    with path.open("a") as handle:
         if fcntl is not None:
             fcntl.flock(handle, fcntl.LOCK_EX)
             yield
@@ -1815,6 +1837,26 @@ def write_parker(path: Path, state: dict) -> None:
         print(f"ir-acquire: parker row write failed, parker continues: {error}", file=sys.stderr)
 
 
+def write_first_row(path: Path, state: dict) -> None:
+    """The write that may replace the row of a dead parker which had the same pid.
+
+    The lock keeps it out of a `drop_row` that is about to remove that row.
+    Where the lock cannot be had, the write after the first sample publishes.
+    """
+    with contextlib.suppress(OSError), file_lock(path.with_name(ROWS_LOCK)):
+        write_parker(path, state)
+
+
+def drop_own(row: Path, note: Path | None) -> None:
+    """Remove what this parker published, as its end by itself.
+
+    The note goes last, and whatever became of the row: left behind, it says for
+    the rest of the lease that this parker was killed.
+    """
+    for left in filter(None, (row, note)):
+        retrying(functools.partial(left.unlink, missing_ok=True))
+
+
 # `park --deadline` reached its deadline with the window still open; the
 # waiter's queue bound has run out (concurrency_helpers.sh
 # _ir_quiet_defer_nonbenchmark).
@@ -1972,39 +2014,60 @@ def noteless_parker_may_run(rows: Path) -> bool:
     return False
 
 
+def drop_row(entry: Path, ours: Callable[[dict], bool]) -> None:
+    """Remove the row at `entry` if it is one of `ours`.
+
+    A later parker with the same pid has the same file. It publishes its first
+    row under the lock, so what is removed here is the row that was read.
+    """
+    with file_lock(entry.with_name(ROWS_LOCK)):
+        row = read_agreed(entry)
+        if row is not None and ours(row):
+            entry.unlink(missing_ok=True)
+
+
+def drop_launched(rows: Path, launcher_token: str) -> None:
+    """Remove the row and the note of the parker that the launcher with this token ended.
+
+    The launcher collected that parker, so its CPU did reach the tree. A note
+    left behind would say that it did not, so a refusal is tried again.
+    """
+    def launched(row: dict) -> bool:
+        return row.get("launcher_token") == launcher_token
+
+    def drop_note(note: Path) -> None:
+        if launched(read_agreed(note) or {}):
+            note.unlink(missing_ok=True)
+
+    for entry in rows.glob("*.json"):
+        retrying(functools.partial(drop_row, entry, launched))
+    for note in rows.glob(f"*{NOTE_SUFFIX}"):
+        retrying(functools.partial(drop_note, note))
+
+
 def drop_rows(path: Path, meta: dict, launcher_token: str = "") -> None:
-    """Remove the lease's rows whose writer is known gone, and the launcher's own.
+    """Remove the lease's rows whose writer is known gone, and what the launcher's own parker left.
 
     The note of a killed parker stays as long as the lease, and tells every
     sample that it was killed. A parker of an older checkout tells that by the
     row instead: a dead row stays while such a parker may run, and for good
-    where it has no note. The launcher ended its own parker and collected it, so
-    that parker's CPU did reach the tree, and its note goes as well.
+    where it has no note.
     """
     rows = parker_dir(path, meta)
+    if launcher_token:
+        drop_launched(rows, launcher_token)
     dead = {}
     for entry in rows.glob("*.json"):
         row = read_json(entry)
-        if row is None:
-            continue
-        if launcher_token and row.get("launcher_token") == launcher_token:
-            entry.unlink(missing_ok=True)
-            continue
         with contextlib.suppress(*UNREAD_ERRORS):
-            if "note" in row and not parker_alive(row, source=entry):
+            if row and "note" in row and not parker_alive(row, source=entry):
                 dead[entry] = row
     # Asked after the deaths are known: a parker that tracked one of the dead
     # wrote its own row while that one lived, so this look finds it.
     if dead and not noteless_parker_may_run(rows):
         for entry, row in dead.items():
-            # A later parker with the same pid writes its row to the same file.
-            if read_json(entry) == row:
-                with contextlib.suppress(OSError):
-                    entry.unlink(missing_ok=True)
-    if launcher_token:
-        for note in rows.glob(f"*{NOTE_SUFFIX}"):
-            if (read_json(note) or {}).get("launcher_token") == launcher_token:
-                note.unlink(missing_ok=True)
+            with contextlib.suppress(OSError, ValueError):
+                drop_row(entry, functools.partial(operator.eq, row))
 
 
 def cmd_park(args: argparse.Namespace) -> int:
@@ -2085,7 +2148,7 @@ def cmd_park(args: argparse.Namespace) -> int:
         note = write_note(rows, args.launcher_token)
         if note:
             state["note"] = note.name
-        write_parker(parker_path, state)
+        write_first_row(parker_path, state)
         while True:
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
             over = launcher_over()
@@ -2236,13 +2299,7 @@ def cmd_park(args: argparse.Namespace) -> int:
             with hold_lock():
                 if read_json(path / "lease.json") == meta:
                     let_runtime_go(path)
-        try:
-            parker_path.unlink()
-        except FileNotFoundError:
-            pass
-        if note:
-            with contextlib.suppress(OSError):
-                note.unlink()
+        drop_own(parker_path, note)
 
 
 def cmd_park_drop(args: argparse.Namespace) -> int:
