@@ -116,9 +116,11 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   included. A command with any word the module does not know counts as looking
   anywhere in the build directory.
 - **A file that only a command names counts as an input**: a file of options
-  (`@file`, `--config`), a launcher script, or a file on the link line. Make
-  does not know it, so after an edit the build makes the outputs of those
-  commands old.
+  (`@file`, `--config`), a compiler or a script that starts it, and each object,
+  library, list or script that a link line leads to, also by `-l` or
+  `-framework`. Make does not know it, so after a change the build makes the
+  outputs of those commands old. When such a file is written after the program
+  was linked, as one of another target can be, the build is not recorded.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.
   Delete it and build the target twice: such a file counts as an input too, so
@@ -489,6 +491,7 @@ scripts/fleet/tests/test_ir_build_new_files.sh          # a new file an include 
 scripts/fleet/tests/test_ir_build_generated_files.sh    # the same for headers the build itself generates
 scripts/fleet/tests/test_ir_build_asked_headers.sh      # the same however a source asks whether a header exists
 scripts/fleet/tests/test_ir_build_searched_places.sh    # the same however a compile is told where to look
+scripts/fleet/tests/test_ir_build_link_inputs.sh        # new content in a file only a link line leads to
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
