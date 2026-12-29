@@ -124,9 +124,10 @@ shorter than GitHub's count, never reads as the lane's.
    answers for it. That holds only when both runs belong to the pull request
    being merged, aimed at `master` since the green run was created, and the
    merge commit the green job checked out (its log names it) joins the head to
-   a commit of `master` and changes no file the lint reads through. The posted
-   status covers every pull request at the head, so there no other open one may
-   share it. Without that proof the head stays pending. The lane
+   a commit of `master` and changes nothing the lint could load, new files on
+   its import path included (`can_change_lint`). The posted status covers every
+   pull request at the head, so there no other open one may share it. Without
+   that proof the head stays pending. The lane
    never re-runs a workflow: its App has read access to Actions, and a re-run
    needs write. A computed `success`
    merges, and the log and `--dry-run` say the verdict was computed, from

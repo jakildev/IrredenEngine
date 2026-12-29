@@ -885,8 +885,15 @@ class CancelledLintTwin(MainCase):
             "changes the workflow": files({"filename": LINT_PATH}),
             "changes the tool": files({"filename": "scripts/fleet/fleet-pr-closes-lint"}),
             "changes a module of it": files({"filename": "scripts/fleet/fleet_github.py"}),
+            "adds a module that hides one of Python's": files({
+                "filename": "scripts/fleet/json.py", "status": "added"}),
+            "adds a package that hides one of Python's": files({
+                "filename": "scripts/fleet/json/__init__.py", "status": "added"}),
+            "renames a file into a module": files({
+                "filename": "scripts/fleet/json.py", "status": "renamed",
+                "previous_filename": "docs/json.py"}),
             "renames the tool away": files({
-                "filename": "scripts/fleet/lint2",
+                "filename": "docs/lint2",
                 "previous_filename": "scripts/fleet/fleet-pr-closes-lint"}),
             "file list at GitHub's limit": files(*({"filename": f"f{n}"} for n in range(299))),
             "log names no checkout": ran(fetched=[]),
@@ -988,21 +995,44 @@ class LintReadsLive(unittest.TestCase):
                 self.assertEqual(run(), 1)
                 live[field] = before
 
-    def test_the_input_list_is_the_tools_whole_import_closure(self):
+    def test_whatever_the_lint_could_load_is_covered(self):
+        for name in ("json.py", "json", "json.cpython-314-x86_64-linux-gnu.so", "json/decoder.py",
+                     "fleet_new.py", "__pycache__/json.cpython-314.pyc", "tests",
+                     "gh-accounting-bin/gh", "fleet-pr-closes-lint"):
+            with self.subTest(name=name):
+                self.assertTrue(agg.can_change_lint(f"scripts/fleet/{name}"))
+        self.assertTrue(agg.can_change_lint(LINT_PATH))
+
+    def test_what_it_cannot_load_is_not(self):
+        for path in ("scripts/fleet/fleet-claim", "scripts/fleet/tests/test_json.py",
+                     "scripts/json.py", "scripts/fleet-json/json.py", "docs/json.py",
+                     ".github/workflows/other.yml"):
+            with self.subTest(path=path):
+                self.assertFalse(agg.can_change_lint(path))
+
+    def test_the_tool_imports_only_from_its_folder_and_from_python(self):
         folder, found, queue = self.TOOL.parent, set(), [self.TOOL.name]
         while queue:
             name = queue.pop()
             if name in found:
                 continue
             found.add(name)
-            for node in ast.walk(ast.parse((folder / name).read_text(encoding="utf-8"))):
+            text = (folder / name).read_text(encoding="utf-8")
+            # The one path it adds is its own folder.
+            self.assertEqual(re.findall(r"sys\.path\b.*", text), [] if name != self.TOOL.name else [
+                "sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))"])
+            for node in ast.walk(ast.parse(text)):
                 modules = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
                            else [node.module] if isinstance(node, ast.ImportFrom) else [])
-                queue += [f"{module}.py" for module in modules
-                          if (folder / f"{module}.py").is_file()]
+                for module in modules:
+                    if (folder / f"{module}.py").is_file():
+                        queue.append(f"{module}.py")
+                    else:
+                        self.assertIn(module.split(".")[0], sys.stdlib_module_names, name)
+        self.assertIn("fleet_github.py", found)
         self.assertEqual((agg.LINT_WORKFLOW, agg.LINT_JOB), (LINT_PATH, "closes-lint"))
-        self.assertEqual(agg.LINT_INPUTS,
-                         {LINT_PATH} | {f"scripts/fleet/{name}" for name in found})
+        for name in found:
+            self.assertTrue(agg.can_change_lint(f"scripts/fleet/{name}"), name)
 
 
 class AlwaysRun(unittest.TestCase):

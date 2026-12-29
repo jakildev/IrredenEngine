@@ -74,22 +74,8 @@ GREEN = {"success", "skipped", "neutral"}
 
 LINT_WORKFLOW = f"{WORKFLOW_DIR}/pr-closes-lint.yml"
 LINT_JOB = "closes-lint"
-# What decides that a lint run reads the pull request's title and body live: the
-# workflow, the tool, and every module the tool imports. A lint run executes the
-# copies in the merge commit it checked out.
-LINT_INPUTS = frozenset({LINT_WORKFLOW} | {f"scripts/fleet/{name}" for name in (
-    "fleet-pr-closes-lint",
-    "fleet_branch_match.py",
-    "fleet_codex_usage.py",
-    "fleet_decline.py",
-    "fleet_gh_fallback.py",
-    "fleet_github.py",
-    "fleet_github_identity.py",
-    "fleet_label_guard.py",
-    "fleet_public_text.py",
-    "fleet_runtime.py",
-    "fleet_trust.py",
-)})
+LINT_TOOL_DIR = "scripts/fleet"
+LINT_TOOL = f"{LINT_TOOL_DIR}/fleet-pr-closes-lint"
 BASE_CHANGES = {"base_ref_changed", "automatic_base_change_succeeded"}
 # The fetch line of a pull-request job's checkout: the merge commit, in full.
 MERGE_FETCH_RE = re.compile(r"\+([0-9a-f]{40}):refs/remotes/pull/(\d+)/merge\b")
@@ -414,11 +400,25 @@ def _pull_of_run(pulls, run):
     return numbers.pop()
 
 
+def can_change_lint(path):
+    """True when a change at `path` could change what a lint run executes: the
+    workflow, the tool, or anything in the tool's directory it could import or
+    launch. Python looks there before the standard library, so a file that did
+    not exist before counts as much as a module the tool names. A name that is
+    no identifier (`fleet-claim`) cannot be imported, and `tests` never is."""
+    if path in (LINT_WORKFLOW, LINT_TOOL):
+        return True
+    if not path.startswith(f"{LINT_TOOL_DIR}/"):
+        return False
+    name, _, inside = path[len(LINT_TOOL_DIR) + 1:].partition("/")
+    return name != "tests" if inside else name.split(".")[0].isidentifier()
+
+
 def _ran_masters_lint(api, repo, sha, job, number):
     """True when lint job `job` checked out pull request `number`'s merge of
-    `sha` into a commit of master, and that merge changed no lint input. The
-    pull request's current file list cannot show this: a change to an input
-    leaves the list once master has it too."""
+    `sha` into a commit of master, and that merge changed nothing the lint could
+    load. The pull request's current file list cannot show this: a change leaves
+    the list once master has it too."""
     log = api.get_text(f"repos/{repo}/actions/jobs/{job}/logs")
     fetched = set(MERGE_FETCH_RE.findall(log))
     if len(fetched) != 1:
@@ -433,8 +433,9 @@ def _ran_masters_lint(api, repo, sha, job, number):
     if onto["status"] not in ("ahead", "identical"):
         return False
     files = api.get(f"repos/{repo}/compare/{base}...{merge}")["files"]
-    changed = {row["filename"] for row in files} | {row.get("previous_filename") for row in files}
-    return len(files) < COMPARE_FILES_LIMIT and not changed & LINT_INPUTS
+    changed = [row["filename"] for row in files]
+    changed += [row["previous_filename"] for row in files if row.get("previous_filename")]
+    return len(files) < COMPARE_FILES_LIMIT and not any(map(can_change_lint, changed))
 
 
 def _read_live_by_one_pull(api, repo, sha, twin, number):
