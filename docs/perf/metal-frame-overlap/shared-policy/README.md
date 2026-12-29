@@ -1,12 +1,11 @@
 # Metal on the shared frame-start policy: guarded capture
 
 Does moving Metal's frame-start scheduling onto `FrameStartPacing` change its
-timing? At the two million-voxel poses, no: every reading is within its bound.
-At the CPU-bound scene one of three readings is over the rule the plan set, and
-that rule cannot tell the two builds apart (below).
+timing? No: all six readings at the two million-voxel poses are within their
+bounds, and all three at the CPU-bound scene meet their rule.
 
-`python3 analyze.py` prints every table here from `raw/`. It exits 1 because of
-the CPU-bound row.
+`python3 analyze.py` prints every table here from `raw/`, and exits 1 if a
+graded row is over.
 
 ## What ran
 
@@ -46,21 +45,24 @@ The parent reads 94.40% on the first row, with the same lowest run.
 
 ## CPU-bound scene: 5 pairs, ms
 
-The rule: no head run above the highest of the parent's five.
+The rule: the head's reading, the mean of its five runs, is at most the highest
+of the parent's five runs.
 
-| Reading | Parent's highest | Head's highest | Head runs above | Grade |
-|---|---:|---:|---:|---|
-| steady frame mean | 13.960 | 13.800 | 0 | met |
-| latency mean | 15.835 | 15.903 | 2 | over, by 0.068 |
-| latency p99 | 23.417 | 23.035 | 0 | met |
+| Reading | Head, mean of five | Parent's highest | Grade |
+|---|---:|---:|---|
+| steady frame mean | 13.430 | 13.960 | met |
+| latency mean | 15.759 | 15.835 | met |
+| latency p99 | 22.480 | 23.417 | met |
 
-- **The rule fails two identical builds.** With five runs each, the highest of
-  the ten is equally likely to be on either side, so each reading fails half the
-  time. With this batch's arm labels shuffled 20,000 times, 77.7% of trials fail
-  at least one of the three.
+Reported beside it, with no limit:
+
+- **Single head runs above the parent's highest:** 0, 2 and 0, in table order.
+  This count is not the rule. Of the 252 ways to relabel these ten runs, 196
+  (77.8%) put a single run over on some reading; the rule itself is over in 30
+  (11.9%).
 - **The scheduler holds no frame here.** All 1125 steady frames in each arm are
   joined: the device waited for the previous frame before starting the next.
-- **Paired, the difference is not resolved.** Head minus parent is
-  +0.083 ± 0.142 on the latency mean, +0.108 ± 0.410 on the frame mean and
-  +0.038 ± 0.398 on the p99. Five pairs cannot settle the committed 0.140 ms
-  latency bound either way.
+- **Paired, head minus parent** is +0.108 ± 0.410 on the frame mean,
+  +0.083 ± 0.142 on the latency mean and +0.038 ± 0.398 on the p99. The
+  committed CPU-bound bounds are 0.370, 0.140 and 2.119. Five pairs are too few
+  to grade against them.

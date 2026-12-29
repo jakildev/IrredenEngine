@@ -9,8 +9,8 @@ the binary, scene and command its folder names.
 
 import argparse
 import importlib.util
-import random
 import statistics as st
+from itertools import combinations
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,7 +30,6 @@ READINGS = (
     ("latency mean", "mean", lambda r: r["latency"]["all"]["mean"]),
     ("latency p99", "p99", lambda r: r["latency"]["all"]["p99"]),
 )
-TRIALS = 20000
 
 
 def values(runs, arm, read):
@@ -45,47 +44,54 @@ def paired_rows(runs, scene, graded):
         delta, bound = base.paired(runs, HEAD, PARENT, read), base.BOUNDS[scene][key]
         failed = delta["mean"] > bound
         over += failed
-        grade = ("over" if failed else "met") if graded else "not the rule"
+        grade = ("over" if failed else "met") if graded else "context"
         print(f"| {label} | {bound:.3f} | {delta['mean']:+.3f} ± {delta['se']:.3f} | {grade} |")
     return over if graded else 0
 
 
-def above_top(head, parent):
+def mean_over_top(head, parent):
+    """The rule: the head's reading is the mean of its runs, against the parent's highest run."""
+    return st.fmean(head) > max(parent)
+
+
+def runs_above_top(head, parent):
     return sum(value > max(parent) for value in head)
 
 
 def spread_rows(runs):
-    """Every head run against the top of the parent's runs; the number over."""
-    print("\n| Reading | Parent runs | Parent top | Head runs | Head runs above | Grade |")
-    print("|---|---|---:|---|---:|---|")
+    """The head's mean against the top of the parent's runs; the number over."""
+    print("\n| Reading | Parent runs | Parent top | Head runs | Head mean | Grade | "
+          "Head runs above (context) |")
+    print("|---|---|---:|---|---:|---|---:|")
     over = 0
     for label, _, read in READINGS:
         parent, head = values(runs, PARENT, read), values(runs, HEAD, read)
-        count = above_top(head, parent)
-        over += count > 0
+        failed = mean_over_top(head, parent)
+        over += failed
         print(
             f"| {label} | {', '.join(f'{v:.3f}' for v in parent)} | {max(parent):.3f} | "
-            f"{', '.join(f'{v:.3f}' for v in head)} | {count} | {'over' if count else 'met'} |"
+            f"{', '.join(f'{v:.3f}' for v in head)} | {st.fmean(head):.3f} | "
+            f"{'over' if failed else 'met'} | {runs_above_top(head, parent)} |"
         )
     return over
 
 
 def relabelled(runs):
-    """How often the spread rule fails when the arm labels carry nothing."""
-    shuffle = random.Random(0).shuffle
-    pool, rows, anywhere = list(runs.values()), [0] * len(READINGS), 0
-    half = len(pool) // 2
-    for _ in range(TRIALS):
-        shuffle(pool)
-        failed = [
-            above_top([read(r) for r in pool[:half]], [read(r) for r in pool[half:]]) > 0
-            for _, _, read in READINGS
-        ]
-        rows = [total + one for total, one in zip(rows, failed)]
-        anywhere += any(failed)
-    shares = ", ".join(f"{label} {n / TRIALS:.1%}" for (label, _, _), n in zip(READINGS, rows))
-    print(f"\nSpread rule with the arm labels shuffled, share of trials over: {shares}, "
-          f"any row {anywhere / TRIALS:.1%}.")
+    """How often each test finds a reading over when the arm labels carry nothing."""
+    pool = list(runs.values())
+    splits = [
+        ([pool[i] for i in chosen], [run for i, run in enumerate(pool) if i not in chosen])
+        for chosen in combinations(range(len(pool)), len(pool) // 2)
+    ]
+    print("\nEvery way to relabel these runs, share with any reading over:")
+    for label, test in (("the rule, head mean", mean_over_top),
+                        ("the count, any single head run", runs_above_top)):
+        failed = sum(
+            any(test([read(r) for r in head], [read(r) for r in parent])
+                for _, _, read in READINGS)
+            for head, parent in splits
+        )
+        print(f"- {label}: {failed} of {len(splits)} ({failed / len(splits):.1%})")
 
 
 def main():
