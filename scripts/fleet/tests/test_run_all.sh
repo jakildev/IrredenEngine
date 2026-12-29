@@ -222,7 +222,7 @@ WRAPPER="$SCRIPT_DIR/../fleet-dispatch-wrap"
 new_nested_sandbox() {  # $1 = sandbox name -> echoes the tests dir
     local d="$TMPROOT/$1/tests"
     mkdir -p "$d"
-    cp "$RUNNER" "$d/run_all.sh"
+    cp "$RUNNER" "$SCRUB_LIB" "$d/"
     cp "$WRAPPER" "$TMPROOT/$1/fleet-dispatch-wrap"
     echo "$d"
 }
@@ -461,7 +461,7 @@ run_with_live_accounting() {  # $1 = runner
 }
 d="$TMPROOT/t23a/tests"
 mkdir -p "$d"
-cp "$RUNNER" "$d/run_all.sh"
+cp "$RUNNER" "$SCRUB_LIB" "$d/"
 cp "$SCRIPT_DIR/../fleet_github.py" "$TMPROOT/t23a/fleet_github.py"
 fixture_gh_probe "$d"
 out=$(run_with_live_accounting "$d/run_all.sh")

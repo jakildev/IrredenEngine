@@ -28,6 +28,7 @@ class FastTier(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         shutil.copy2(_RUNNER, self.root / "run_all.sh")
+        shutil.copy2(_TESTS_DIR / "lib_scrub_env.sh", self.root / "lib_scrub_env.sh")
 
     def write(self, name, body):
         path = self.root / name

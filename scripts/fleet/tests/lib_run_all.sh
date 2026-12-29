@@ -4,10 +4,11 @@
 #
 #     source "$SCRIPT_DIR/lib_run_all.sh"
 #
-# Provides RUNNER, TMPROOT, sandboxes holding a copy of the runner beside
-# SYNTHETIC fixture suites, and readers for a run's result lines.
+# Provides RUNNER, SCRUB_LIB, TMPROOT, sandboxes holding a copy of the runner
+# beside SYNTHETIC fixture suites, and readers for a run's result lines.
 
 RUNNER="$SCRIPT_DIR/run_all.sh"
+SCRUB_LIB="$SCRIPT_DIR/lib_scrub_env.sh"
 source "$SCRIPT_DIR/lib_assert.sh"
 
 if [[ ! -x "$RUNNER" ]]; then
@@ -18,12 +19,12 @@ fi
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
 
-# Builds a sandbox dir holding a copy of the runner and of its helper; caller
+# Builds a sandbox dir holding a copy of the runner and of its helpers; caller
 # adds fixtures.
 new_sandbox() {  # $1 = sandbox name -> echoes the dir
     local d="$TMPROOT/$1"
     mkdir -p "$d"
-    cp "$RUNNER" "$d/run_all.sh"
+    cp "$RUNNER" "$SCRUB_LIB" "$d/"
     chmod +x "$d/run_all.sh"
     [[ ! -f "$SCRIPT_DIR/suite_anchor.py" ]] || cp "$SCRIPT_DIR/suite_anchor.py" "$d/"
     echo "$d"

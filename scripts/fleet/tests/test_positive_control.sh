@@ -1748,4 +1748,35 @@ assert_contains "$OUT" "reported 0 assertions" "the empty-run error names the ca
 assert_absent "$OUT" "VACUOUS" "an empty own-tally run never claims the suite failed to distinguish"
 rm -f "$OWNEMPTY"
 
+echo "--- neither run inherits the pane's fleet variables ---"
+# The fixture repository holds no dispatch wrapper, so the wrapper-assigned
+# name can only be dropped by reading the set beside the tool.
+SEEN="$TMPROOT/pane-env"
+PANE_SUITE=$(new_suite test_zz_tmp_pane_env.sh <<FIXTURE
+$FIXTURE_HEAD
+fn=unset; declare -F gh >/dev/null && fn=set
+echo "engine=\${FLEET_ENGINE_ROOT-unset} game=\${FLEET_GAME_ROOT-unset} identity=\${FLEET_GH_IDENTITY-unset}" \\
+    "model=\${FLEET_ROLE_MODEL-unset} events=\${FLEET_GH_EVENT_ROOT-unset} gh=\$fn keep=\${UNRELATED_KEEP-unset}" \\
+    >> "$SEEN"
+ok "ran"
+summarize
+FIXTURE
+)
+set +e
+OUT=$(
+    gh() { :; }
+    export -f gh
+    export FLEET_ENGINE_ROOT="$TMPROOT/decoy" FLEET_GAME_ROOT="$TMPROOT/decoy/game" \
+        FLEET_GH_IDENTITY=decoy FLEET_ROLE_MODEL=decoy FLEET_GH_EVENT_ROOT="$TMPROOT/decoy/events" \
+        UNRELATED_KEEP=yes
+    cd "$FIX" && "$WRAPPER" "$PANE_SUITE" HEAD 2>&1
+)
+RC=$?
+set -e
+assert_eq "$RC" "1" "the probe suite holds on both trees"
+clean="engine=unset game=unset identity=unset model=unset events=unset gh=unset keep=yes"
+assert_eq "$(cat "$SEEN" 2>/dev/null)" "$clean"$'\n'"$clean" \
+    "the ref run and the working-tree run both start without them"
+rm -f "$PANE_SUITE"
+
 summarize "fleet-positive-control tests"

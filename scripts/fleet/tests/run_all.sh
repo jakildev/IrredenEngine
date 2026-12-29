@@ -20,18 +20,9 @@
 # hermetic by the authoring rules (no live GitHub, no live ~/.fleet), so
 # this is safe to run unattended.
 #
-# The pane's own FLEET_* exports are removed from every suite's environment.
-# fleet-dispatch-wrap exports them into each dispatched pane, and a subject
-# that reads one would otherwise verdict on the pane instead of the fixture:
-# green in CI, red only for the agents who run the suites most. The name set
-# is read from the wrapper, so a new export is scrubbed with no edit here.
-# FLEET_ENGINE_ROOT and FLEET_GAME_ROOT are scrubbed too, wrapper or not: a
-# subject that mutates the clone they name (fleet-rebase's scratch worktree)
-# would otherwise reach a live clone from a suite that pinned only HOME.
-# So is GitHub CLI accounting (fleet_github.py's FLEET_GH_* names and the
-# exported `gh` function): with it live, a subject's gh call would write an
-# event into the fleet's real event root. Accounting suites opt back in with a
-# temp root.
+# The pane's own FLEET_* exports, clone roots and GitHub CLI accounting are
+# removed from every suite's environment; lib_scrub_env.sh holds the set.
+# Accounting suites opt back in with a temp root.
 #
 # Every suite also starts with USERPROFILE on an empty directory. A
 # native-Windows program takes `~` from it and ignores the HOME a suite pins,
@@ -101,28 +92,9 @@ jobs=1
 check_reads=0
 per_timeout=""
 
-# `env -u` arguments naming the clone roots and every FLEET_* variable the
-# dispatch wrapper assigns.
-scrub_args=(-u FLEET_ENGINE_ROOT -u FLEET_GAME_ROOT -u FLEET_GH_IDENTITY)
-dispatch_wrap="$TESTS_DIR/../fleet-dispatch-wrap"
-if [[ -f "$dispatch_wrap" ]]; then
-    while IFS= read -r scrub_name; do
-        [[ -n "$scrub_name" ]] && scrub_args+=(-u "$scrub_name")
-    done < <(grep -oE '(^|[^A-Za-z0-9_])FLEET_[A-Z0-9_]+=' "$dispatch_wrap" \
-                 | sed -E 's/^[^F]*//; s/=$//' | sort -u)
-fi
-scrub_args+=(-u 'BASH_FUNC_gh%%')
-# A Python that starts in the C locale exports these to the program it becomes.
-for scrub_name in LC_CTYPE __CF_USER_TEXT_ENCODING; do
-    [[ -n "${!scrub_name+set}" ]] || scrub_args+=(-u "$scrub_name")
-done
-gh_accounting="$TESTS_DIR/../fleet_github.py"
-if [[ -f "$gh_accounting" ]]; then
-    while IFS= read -r scrub_name; do
-        [[ -n "$scrub_name" ]] && scrub_args+=(-u "$scrub_name")
-    done < <(grep -oE '^ENV_[A-Z_]+ = "FLEET_GH_[A-Z0-9_]+"' "$gh_accounting" \
-                 | sed -E 's/^[^"]*"//; s/"$//' | sort -u)
-fi
+# shellcheck source=lib_scrub_env.sh
+source "$TESTS_DIR/lib_scrub_env.sh" || exit 2
+set_scrub_args "$TESTS_DIR/.."
 
 die_usage() {
     echo "$PROG: $1" >&2

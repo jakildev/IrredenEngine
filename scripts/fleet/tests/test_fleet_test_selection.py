@@ -283,7 +283,8 @@ class MergeDiff(Fixture):
 class ReadCheck(Fixture):
     def setUp(self):
         super().setUp()
-        for name in ("fleet_test_selection.py", "fleet_test_subjects.py", "tests/run_all.sh"):
+        for name in ("fleet_test_selection.py", "fleet_test_subjects.py", "tests/run_all.sh",
+                     "tests/lib_scrub_env.sh"):
             shutil.copy(FLEET / name, self.root / "scripts/fleet" / name)
         commit(self.root)
 
