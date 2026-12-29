@@ -350,8 +350,20 @@ def compare(
     diff_out: str | None = None,
     classify: bool = False,
 ) -> dict:
+    def meets_thresholds(match_pct: float, max_delta: int, psnr_db: float) -> bool:
+        return (
+            max_delta <= threshold_max_delta
+            and match_pct >= threshold_match_pct
+            and psnr_db >= threshold_psnr
+        )
+
     actual_data = _read_bytes(actual_path)
-    if actual_data == _read_bytes(reference_path):
+    # A negative tolerance matches no byte, not even an equal one.
+    if (
+        per_pixel_tol >= 0
+        and meets_thresholds(100.0, 0, float("inf"))
+        and actual_data == _read_bytes(reference_path)
+    ):
         # Equal files hold equal pixels, but only if the file is a readable image.
         _read_scanlines(actual_path, actual_data)
         result = {"pass": True, "match_pct": 100.0, "max_delta": 0, "psnr_db": "inf"}
@@ -401,11 +413,7 @@ def compare(
     mse = sse / n if n else 0.0
     psnr_db = float("inf") if mse == 0 else 20.0 * math.log10(255.0 / math.sqrt(mse))
 
-    passed = (
-        max_delta <= threshold_max_delta
-        and match_pct >= threshold_match_pct
-        and psnr_db >= threshold_psnr
-    )
+    passed = meets_thresholds(match_pct, max_delta, psnr_db)
 
     result = {
         "pass": passed,

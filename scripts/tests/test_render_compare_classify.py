@@ -119,6 +119,37 @@ class RenderCompareClassifyTest(unittest.TestCase):
                         equal_files, rc.compare(str(padded), str(reference), classify=classify)
                     )
 
+    def test_equal_files_obey_the_thresholds_of_a_full_comparison(self):
+        pixels = patterned_pixels(16, 16, 3)
+        actual, reference = self.write_pair(pixels, pixels, width=16, height=16)
+        # Bytes after IEND change the file and not the image.
+        padded = self.root / "padded.png"
+        padded.write_bytes(actual.read_bytes() + b"padding")
+        cases = {
+            "defaults": ([], 0),
+            "strictest passing": (["--per-pixel-tol", "0", "--threshold-match-pct", "100",
+                                   "--threshold-max-delta", "0", "--threshold-psnr", "inf"], 0),
+            "max delta": (["--threshold-max-delta", "-1"], 1),
+            "match pct": (["--threshold-match-pct", "100.1"], 1),
+            "psnr": (["--threshold-psnr", "nan"], 1),
+            "tolerance": (["--per-pixel-tol", "-1"], 1),
+        }
+        for name, (options, expected) in cases.items():
+            with self.subTest(name):
+                outcomes = []
+                for capture in (actual, padded):
+                    diff = self.root / "diff.png"
+                    diff.unlink(missing_ok=True)
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        code = rc._main([str(capture), str(reference), "--json", "--classify",
+                                         "--diff-out", str(diff), *options])
+                    outcomes.append((code, json.loads(out.getvalue()),
+                                     diff.read_bytes() if diff.exists() else None))
+                self.assertEqual(outcomes[0], outcomes[1])
+                self.assertEqual(outcomes[0][0], expected)
+                self.assertEqual(outcomes[0][2] is not None, expected == 1)
+
     def test_equal_unreadable_files_are_rejected_as_a_decode_rejects_them(self):
         def chunk(ctype, body):
             return struct.pack(">I", len(body)) + ctype + body + struct.pack(
