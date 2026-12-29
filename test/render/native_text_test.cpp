@@ -137,6 +137,36 @@ TEST_F(NativeTextTest, EraseRemovesWhatTheRectHoldsAndCutsWhatItCrosses) {
     EXPECT_TRUE(m_queue->instances_.empty());
 }
 
+TEST_F(NativeTextTest, EraseCutsACoverPastTheRunItHides) {
+    ASSERT_TRUE(queue("A"));
+    const auto glyph = m_queue->instances_[0];
+    IRPrefab::Text::queueCover(*m_queue, {{10, 20}, {20, 20}});
+    ASSERT_EQ(m_queue->instances_.size(), 2u);
+
+    // Target pixels x 80..87, y 60..63: inside the cover, clear of the glyph.
+    const IRPrefab::GuiRect hole{{80, 60}, {8, 4}};
+    IRPrefab::Text::eraseUnder(*m_queue, {{20, 30}, {2, 2}});
+    ASSERT_EQ(m_queue->instances_.size(), 5u);
+    EXPECT_EQ(m_queue->instances_[0].origin_, glyph.origin_);
+    EXPECT_EQ(m_queue->instances_[0].size_, glyph.size_);
+    int coveredPixels = 0;
+    for (std::size_t index = 1; index < 5; ++index) {
+        const auto &piece = m_queue->instances_[index];
+        EXPECT_EQ(piece.kind_, IRComponents::ScreenTextKind::COVER) << index;
+        EXPECT_FALSE(IRPrefab::intersects(hole, {piece.origin_, piece.size_})) << index;
+        coveredPixels += piece.size_.x * piece.size_.y;
+    }
+    EXPECT_EQ(coveredPixels, 80 * 40 - 8 * 4);
+}
+
+TEST_F(NativeTextTest, AnErasedInstanceIsNotADroppedOne) {
+    ASSERT_TRUE(queue("AA"));
+    IRPrefab::Text::eraseUnder(*m_queue, {{0, 0}, {100, 100}});
+    ASSERT_TRUE(m_queue->instances_.empty());
+    EXPECT_EQ(m_queue->demandInstances_, 2u);
+    EXPECT_EQ(m_queue->droppedInstances_, 0u);
+}
+
 TEST_F(NativeTextTest, EraseThroughTheMiddleLeavesFourPiecesInQueueOrder) {
     using Kind = IRComponents::ScreenTextKind;
     ASSERT_TRUE(queue("A", 24));
@@ -168,19 +198,12 @@ TEST_F(NativeTextTest, EraseThroughTheMiddleLeavesFourPiecesInQueueOrder) {
         }
     }
     EXPECT_EQ(m_queue->demandInstances_, 12u);
+    EXPECT_EQ(m_queue->droppedInstances_, 0u);
 }
 
 TEST_F(NativeTextTest, EraseCutsAScaledGlyphOnItsOwnGrid) {
-    const IRComponents::ScreenTextInstance scaled{
-        {0, 0},
-        {12, 24},
-        {5, 7},
-        {6, 12},
-        0,
-        IRComponents::ScreenTextKind::GLYPH,
-        2,
-        0
-    };
+    const IRComponents::ScreenTextInstance
+        scaled{{0, 0}, {12, 24}, {5, 7}, {6, 12}, 0, IRComponents::ScreenTextKind::GLYPH, 2, 0};
     IRComponents::ScreenTextInstance pieces[4];
     // Pixels 3..4 widen to the glyph's own 2..5.
     ASSERT_EQ(IRPrefab::Text::detail::cutInstance(scaled, {{3, 0}, {2, 24}}, pieces), 2);
@@ -202,6 +225,7 @@ TEST_F(NativeTextTest, EraseWithNoRoomForThePiecesDropsWhatItCrosses) {
     ASSERT_TRUE(queue(std::string(capacity, 'A')));
     ASSERT_EQ(m_queue->instances_.size(), capacity);
     const std::size_t demand = m_queue->demandInstances_;
+    ASSERT_EQ(m_queue->droppedInstances_, 1u);
 
     // Target pixels y 42..43 cross every glyph of the long run and leave two pieces of each.
     IRPrefab::Text::eraseUnder(*m_queue, {{0, 21}, {static_cast<int>(capacity) * 2, 1}});
@@ -210,6 +234,9 @@ TEST_F(NativeTextTest, EraseWithNoRoomForThePiecesDropsWhatItCrosses) {
     EXPECT_EQ(m_queue->instances_.data(), storage);
     EXPECT_EQ(m_queue->instances_.capacity(), capacity);
     EXPECT_GT(m_queue->demandInstances_, demand);
+    EXPECT_EQ(m_queue->droppedInstances_, 1u + 2u * (capacity - 1u));
+    IRPrefab::Text::resetScreenQueue(*m_queue, &m_fonts);
+    EXPECT_EQ(m_queue->droppedInstances_, 0u);
 }
 
 TEST_F(NativeTextTest, HideUnderCoversForAnOpaqueFillAndErasesForAnyOther) {

@@ -260,12 +260,11 @@ inline void resetScreenQueue(
     if (fonts != nullptr) {
         ++fonts->queueSerial_;
     }
-    if (queue.demandInstances_ > queue.instances_.size() ||
-        queue.demandRuns_ > queue.runBounds_.size()) {
+    if (queue.droppedInstances_ > 0 || queue.demandRuns_ > queue.runBounds_.size()) {
         IRE_LOG_WARN(
             "Screen text frame dropped {} of {} glyph/cover instances and merged {} of {} runs; "
             "reserving for them from the next frame",
-            queue.demandInstances_ - queue.instances_.size(),
+            queue.droppedInstances_,
             queue.demandInstances_,
             queue.demandRuns_ - queue.runBounds_.size(),
             queue.demandRuns_
@@ -275,6 +274,8 @@ inline void resetScreenQueue(
     queue.peakRuns_ = IRMath::max(queue.peakRuns_, queue.demandRuns_);
     queue.demandInstances_ = 0;
     queue.demandRuns_ = 0;
+    queue.droppedInstances_ = 0;
+    queue.coverBounds_ = {};
     queue.instances_.clear();
     queue.runBounds_.clear();
     queue.instances_.reserve(IRMath::max(kScreenTextMinInstances, queue.peakInstances_ * 2));
@@ -355,6 +356,8 @@ inline void appendInstance(
     ++queue.demandInstances_;
     if (queue.instances_.size() < queue.instances_.capacity()) {
         queue.instances_.push_back(instance);
+    } else {
+        ++queue.droppedInstances_;
     }
 }
 
@@ -861,7 +864,8 @@ inline GuiRect targetPixels(const IRComponents::C_ScreenTextQueue &pending, cons
     return {lo, hi - lo};
 }
 
-inline bool overlapsQueuedRun(const IRComponents::C_ScreenTextQueue &pending, const GuiRect &pixels) {
+inline bool
+overlapsQueuedRun(const IRComponents::C_ScreenTextQueue &pending, const GuiRect &pixels) {
     for (const GuiRect &run : pending.runBounds_) {
         if (intersects(pixels, run)) {
             return true;
@@ -926,6 +930,7 @@ inline void queueCover(IRComponents::C_ScreenTextQueue &pending, const GuiRect &
             pending,
             {pixels.pos_, pixels.size_, {}, {}, 0, IRComponents::ScreenTextKind::COVER, 1, 0}
         );
+        pending.coverBounds_ = boundingBox(pending.coverBounds_, pixels);
     }
 }
 
@@ -937,7 +942,8 @@ inline void eraseUnder(IRComponents::C_ScreenTextQueue &pending, const GuiRect &
         return;
     }
     const GuiRect hole = detail::targetPixels(pending, rect);
-    if (!detail::overlapsQueuedRun(pending, hole)) {
+    // A cover reaches past the runs it hides, so the runs alone do not bound the queue.
+    if (!detail::overlapsQueuedRun(pending, hole) && !intersects(hole, pending.coverBounds_)) {
         return;
     }
     auto &instances = pending.instances_;
@@ -954,8 +960,7 @@ inline void eraseUnder(IRComponents::C_ScreenTextQueue &pending, const GuiRect &
         }
     }
     pending.demandInstances_ += total - kept;
-    const bool cut = total <= instances.capacity();
-    if (!cut) {
+    if (total > instances.capacity()) {
         std::size_t whole = 0;
         for (std::size_t index = 0; index < kept; ++index) {
             if (!intersects(hole, {instances[index].origin_, instances[index].size_})) {
@@ -963,6 +968,7 @@ inline void eraseUnder(IRComponents::C_ScreenTextQueue &pending, const GuiRect &
             }
         }
         instances.resize(whole);
+        pending.droppedInstances_ += total - whole;
         return;
     }
     instances.resize(total);
@@ -983,9 +989,8 @@ inline void eraseUnder(IRComponents::C_ScreenTextQueue &pending, const GuiRect &
 // Hides the native text queued earlier under a GUI fill of `alpha`: an opaque
 // fill is redrawn over it, any other erases it, since a redrawn translucent
 // fill would composite twice.
-inline void hideUnder(
-    IRComponents::C_ScreenTextQueue &pending, const GuiRect &rect, std::uint8_t alpha
-) {
+inline void
+hideUnder(IRComponents::C_ScreenTextQueue &pending, const GuiRect &rect, std::uint8_t alpha) {
     if (alpha == 255) {
         queueCover(pending, rect);
     } else {

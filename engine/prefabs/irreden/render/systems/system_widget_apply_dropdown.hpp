@@ -14,8 +14,6 @@
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 
-#include <vector>
-
 namespace IRSystem {
 
 // The z-order bias below is `IRComponents::kWidgetDropdownOpenZBias`, declared
@@ -30,15 +28,12 @@ namespace IRSystem {
 // dropdown there always overlaps the row below it). Biased rather than assigned
 // so an authored z-order survives the round trip.
 //
-// **The bias does not order two dropdowns against each other.** Nothing closes
-// a dropdown when another opens (see the outside-click-to-close TODO below), so
-// two *simultaneously* expanded dropdowns both sit at base+bias and the
-// equal-zOrder tie-break this exists to break comes back for that pair — the
-// upper strip can lose to the lower dropdown it covers. Reachable in the
-// settings menu (expand DEBUG OVERLAY, then ROTATION PIVOT above it). Ordering
-// them needs an open-order rank, not a flat bias.
+// **The bias does not order two dropdowns against each other.** Input keeps one
+// open at a time, but two a caller opens directly both sit at base+bias, where
+// the equal-zOrder tie-break can give a press on the upper strip to the lower
+// dropdown it covers. Ordering them needs an open-order rank, not a flat bias.
 
-// Per-kind follower for dropdowns. Owns five pieces of behavior:
+// Per-kind follower for dropdowns. Owns these pieces of behavior:
 //   1. While open, grows the hitbox over the header and the strip where
 //      `C_WidgetDropdown::stripLayout` places it against the GUI canvas
 //      (offset upward for a strip above the header), and biases zOrder_ so
@@ -51,9 +46,8 @@ namespace IRSystem {
 //      render system to highlight.
 //   4. Handles click semantics — first click opens the dropdown; a
 //      second click on a row selects that row and closes; a click on
-//      the header while open closes without selection; a click outside
-//      while open also closes (handled via a press-released-outside
-//      check on the global mouse-button state).
+//      the header while open closes without selection; a press outside
+//      while open also closes.
 template <> struct System<WIDGET_APPLY_DROPDOWN> {
     IRMath::vec2 mouseGuiTrixel_ = IRMath::vec2(0.0f);
     // The GUI canvas height every strip of the frame is placed against.
@@ -68,8 +62,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
     IRMath::vec2 keyboardMousePosition_ = IRMath::vec2(0.0f);
     IRPrefab::Text::TextSpec themeText_;
     bool mouseLeftPressed_ = false;
-    // The dropdowns left open by this pass, and the one it opened.
-    std::vector<IREntity::EntityId> openDropdowns_;
+    // The dropdown this pass opened, if any.
     IREntity::EntityId openedDropdown_ = IREntity::kNullEntity;
 
     static int keyboardStartRow(const IRComponents::C_WidgetDropdown &dropdown) {
@@ -113,7 +106,6 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         typedText_ = frame.typedText_;
         wheelRows_ = -frame.wheelNotches_;
         mouseLeftPressed_ = frame.mouseLeftPressed_;
-        openDropdowns_.clear();
         openedDropdown_ = IREntity::kNullEntity;
     }
 
@@ -178,11 +170,7 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
     ) {
         const bool wasOpen = dd.isOpen_;
         apply(entityId, widget, state, dd, hitbox, guiPos);
-        if (!dd.isOpen_) {
-            return;
-        }
-        openDropdowns_.push_back(entityId);
-        if (!wasOpen) {
+        if (dd.isOpen_ && !wasOpen) {
             openedDropdown_ = entityId;
         }
     }
@@ -194,20 +182,21 @@ template <> struct System<WIDGET_APPLY_DROPDOWN> {
         if (openedDropdown_ == IREntity::kNullEntity) {
             return;
         }
-        for (const IREntity::EntityId entityId : openDropdowns_) {
-            if (entityId == openedDropdown_) {
-                continue;
+        IREntity::forEachComponent<IRComponents::C_WidgetDropdown>(
+            [this](IREntity::EntityId &entityId, IRComponents::C_WidgetDropdown &dropdown) {
+                if (!dropdown.isOpen_ || entityId == openedDropdown_) {
+                    return;
+                }
+                auto &widget = IREntity::getComponent<IRComponents::C_Widget>(entityId);
+                closeDropdown(entityId, dropdown, *this);
+                collapseHitbox(
+                    IREntity::getComponent<IRComponents::C_HitBox2DGui>(entityId),
+                    widget
+                );
+                syncFloatingZOrder(widget, false);
+                IREntity::getComponent<IRComponents::C_WidgetState>(entityId).dragValue_ = -1.0f;
             }
-            auto &widget = IREntity::getComponent<IRComponents::C_Widget>(entityId);
-            closeDropdown(
-                entityId,
-                IREntity::getComponent<IRComponents::C_WidgetDropdown>(entityId),
-                *this
-            );
-            collapseHitbox(IREntity::getComponent<IRComponents::C_HitBox2DGui>(entityId), widget);
-            syncFloatingZOrder(widget, false);
-            IREntity::getComponent<IRComponents::C_WidgetState>(entityId).dragValue_ = -1.0f;
-        }
+        );
     }
 
     void apply(
