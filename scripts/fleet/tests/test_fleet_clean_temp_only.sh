@@ -174,14 +174,13 @@ assert_eq "$(ls "$FLEET_STATE_DIR/scratch-inventory")" "$before" "T4 and retires
 rm -f "$RECORDS"
 mkdir "$TS/fleet-pool-4"
 echo x > "$HOME/.fleet/claims"
+refuses "claims that cannot be listed" "busy state unknown: cannot read $HOME/.fleet/claims"
+exists "$TS/fleet-pool-4" "T4 a pane's scratch dir stays too"
+rm -f "$HOME/.fleet/claims"
 clean --apply
 assert_eq "$rc" 0 "T4 no records dir means no dispatch: exit 0"
 gone "$TS/stale-4" "T4 and the stale entry goes"
-exists "$TS/fleet-pool-4" "T4 a pane's scratch dir stays while the claims cannot be listed"
-assert_contains "$out" "fleet-pool-4  (busy state unknown: cannot read $HOME/.fleet/claims)" "T4 and says why"
-rm -f "$HOME/.fleet/claims"
-clean --apply
-gone "$TS/fleet-pool-4" "T4 it goes once they can"
+gone "$TS/fleet-pool-4" "T4 and the idle pane's scratch dir"
 mv "$root/records" "$RECORDS"
 
 echo "T5: changes between discovery and deletion"
@@ -316,12 +315,12 @@ kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; holder=""
 echo '{"role":"worker","pane":"%1","agent":"pool-5"}' > "$RECORDS/pool-5.json"
 tick
 exists "$TS/due" "T7 a dispatch with no inventory holds the pass"
-assert_contains "$log" "auto clean: nothing deleted" "T7 and the log says so"
+assert_contains "$log" "auto clean: held; " "T7 and the log says so"
 tick
 gone "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T7 two held passes raise no alert"
 tick
-assert_contains "$(cat "$FLEET_ALERTS_DIR/dispatcher-auto-clean" 2>/dev/null)" "nothing in 3 passes" "T7 the third one does"
-assert_contains "$log" "WARNING: auto clean deleted nothing in 3 passes" "T7 and warns"
+assert_contains "$(cat "$FLEET_ALERTS_DIR/dispatcher-auto-clean" 2>/dev/null)" "was held in 3 passes" "T7 the third one does"
+assert_contains "$log" "WARNING: auto clean was held in 3 passes" "T7 and warns"
 tick
 assert_absent "$log" "WARNING" "T7 the fourth warns no more"
 ended pool-5
@@ -579,5 +578,117 @@ done
 assert_eq "$(find "$TS" -maxdepth 1 -name '.fleet-clean-aside*')" "" "T12 no aside dir is left"
 clean
 assert_absent "$out" "temp-worktree " "T12 a worktree committed to since the dispatch began is not offered again"
+
+echo "T13: ownership evidence lost while the pass deletes"
+# st-1 goes, the evidence is lost at st-2, and st-3 must not be judged at all.
+claims="$HOME/.fleet/claims"
+refill() {
+    rm -rf "$TS"/* "$TS"/.[!.]* "$RECORDS" "$claims"
+    mkdir "$RECORDS" "$TS/st-1" "$TS/st-2" "$TS/st-3"
+    echo mine | tee "$TS/st-2/f" > "$TS/st-3/f"
+}
+stopped() {
+    assert_eq "$rc" "$2" "T13 $1: exit $2"
+    gone "$TS/st-1" "T13 $1: what went before it is gone"
+    assert_eq "$(cat "$TS/st-3/f" 2>/dev/null)" "mine" "T13 $1: nothing after it is deleted"
+    assert_contains "$(tail -n 1 <<<"$out")" "in 1 item(s), then stopped with 2 left: $3" \
+        "T13 $1: the last line counts what went and names the reason"
+}
+back() {
+    assert_eq "$(cat "$TS/st-2/f" 2>/dev/null)" "mine" "T13 $1: the item itself stays"
+    assert_eq "$(find "$TS" -maxdepth 1 -name '.fleet-clean-aside*')" "" "T13 $1: no aside dir is left"
+}
+no_inventory='{"role":"worker","pane":"%1","agent":"pool-5"}'
+at_hook() {
+    printf 'case "$1" in */st-2) %s ;; esac\n' "$1" > "$root/hook.sh"
+    FLEET_CLEAN_APPLY_HOOK="$root/hook.sh" clean --apply
+}
+# at_move <commands> [<commands>] — run them once st-2 is moved, and the second
+# ones before it is put back.
+at_move() {
+    cat > "$root/bin/python3" <<PY
+#!/usr/bin/env bash
+[[ "\${2:-} \$*" != restore*/st-2* ]] || { ${2:-:}; }
+"$real_python" "\$@"
+status=\$?
+[[ "\${2:-} \$*" != aside*/st-2* ]] || { $1; }
+exit \$status
+PY
+    chmod +x "$root/bin/python3"
+    PATH="$root/bin:$PATH" clean --apply
+    rm -f "$root/bin/python3"
+}
+
+refill
+at_hook "rmdir '$RECORDS'; echo x > '$RECORDS'"
+stopped "a records dir lost before the check" 3 "busy state unknown: cannot read $RECORDS"
+back "a records dir lost before the check"
+rm -f "$RECORDS"
+refill
+at_hook "echo '$no_inventory' > '$RECORDS/pool-5.json'"
+stopped "a launch with no inventory" 3 "the dispatch on pool-5 has no scratch inventory"
+back "a launch with no inventory"
+refill
+at_move "echo x > '$claims'"
+stopped "claims lost after the move" 3 "busy state unknown: cannot read $claims"
+back "claims lost after the move"
+refill
+at_move "echo x > '$claims'" "mkdir '$TS/st-2'"
+stopped "claims lost and the place taken" 1 "busy state unknown: cannot read $claims; 1 failure(s)"
+assert_contains "$out" "FAILED: $TS/st-2 (temp-scratch): " "T13 claims lost and the place taken: the item is reported"
+assert_eq "$(cat "$(quarantined 1)/f" 2>/dev/null)" "mine" "T13 claims lost and the place taken: its copy survives"
+
+# The post-move check inside the helper: the wrapped git publishes the record.
+refill
+rm -rf "$TS"/st-*
+git -C "$ENGINE" worktree add -q --detach "$TS/wt-unknown"
+mkdir "$TS/st-3"
+cat > "$root/bin/git" <<GIT
+#!/usr/bin/env bash
+"$real_git" "\$@"
+status=\$?
+[[ "\$*" != *"worktree move"*fleet-clean-aside* ]] || echo '$no_inventory' > "$RECORDS/pool-5.json"
+exit \$status
+GIT
+chmod +x "$root/bin/git"
+PATH="$root/bin:$PATH" clean --apply
+assert_eq "$rc" 3 "T13 a launch with no inventory during the move: exit 3"
+assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/wt-unknown " "T13 and the worktree is back where it was"
+exists "$TS/wt-unknown/.gitignore" "T13 and whole"
+exists "$TS/st-3" "T13 and nothing after it is deleted"
+assert_contains "$(tail -n 1 <<<"$out")" "reclaimed: 0K in 0 item(s), then stopped with 2 left: " "T13 and nothing is counted"
+
+# A registry that cannot be read is a failure here, as it is at discovery.
+rm -f "$RECORDS/pool-5.json"
+cat > "$root/bin/git" <<GIT
+#!/usr/bin/env bash
+[[ "\$*" != *"worktree list"* || ! -e "$root/no-list" ]] || exit 1
+exec "$real_git" "\$@"
+GIT
+echo ": > '$root/no-list'" > "$root/hook.sh"
+PATH="$root/bin:$PATH" FLEET_CLEAN_APPLY_HOOK="$root/hook.sh" clean --apply
+rm -f "$root/bin/git" "$root/no-list"
+assert_eq "$rc" 1 "T13 a worktree list that fails at the check: exit 1"
+exists "$TS/wt-unknown/.gitignore" "T13 and the worktree stays"
+gone "$TS/st-3" "T13 and the entry that does not depend on it goes"
+
+# The dispatcher must not read such a pass as a recovery.
+echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
+echo "$LATER" > "$root/now"
+rm -rf "$FLEET_STATE_DIR/auto-clean" "$FLEET_ALERTS_DIR/dispatcher-auto-clean"
+printf 'case "$1" in */st-2) echo '"'%s' > '%s'"' ;; esac\n' "$no_inventory" "$RECORDS/pool-5.json" > "$root/hook.sh"
+for n in 1 2 3; do
+    refill
+    FLEET_CLEAN_APPLY_HOOK="$root/hook.sh" tick
+    gone "$TS/st-1" "T13 held pass $n removed something"
+    assert_contains "$log" "auto clean: held; reclaimed: " "T13 and pass $n is logged as held"
+done
+assert_contains "$(cat "$FLEET_ALERTS_DIR/dispatcher-auto-clean" 2>/dev/null)" "was held in 3 passes: reclaimed: " \
+    "T13 the third raises the alert"
+FLEET_CLEAN_APPLY_HOOK="$root/hook.sh" tick
+exists "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T13 the next held pass leaves it up"
+refill
+tick
+gone "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T13 a whole pass clears it"
 
 summarize "fleet-clean temp-only tests"

@@ -3059,17 +3059,18 @@ auto_clean_pass() {
             log "auto clean: $last"
             rm -f "$alert" "$AUTO_CLEAN_DIR/held" 2>/dev/null || true ;;
         3)
-            # A dispatch whose scratch is unknown ends by itself; a record that
-            # never does would stop every pass without a word.
+            # The pass could not tell what the running dispatches own, and
+            # stopped there. A dispatch whose scratch is unknown ends by itself;
+            # a record that never does would stop every pass without a word.
             held=$(cat "$AUTO_CLEAN_DIR/held" 2>/dev/null || true)
             [[ "$held" =~ ^[0-9]+$ ]] || held=0
             held=$((held + 1))
             printf '%s\n' "$held" > "$AUTO_CLEAN_DIR/held" 2>/dev/null || true
-            log "auto clean: nothing deleted; $last"
+            log "auto clean: held; $last"
             if (( held >= 3 )); then
-                (( held > 3 )) || log "WARNING: auto clean deleted nothing in $held passes; $last"
+                (( held > 3 )) || log "WARNING: auto clean was held in $held passes; $last"
                 mkdir -p "$(dirname "$alert")" 2>/dev/null || true
-                printf 'auto clean deleted nothing in %s passes: %s\n' "$held" "$last" > "$alert" 2>/dev/null || true
+                printf 'auto clean was held in %s passes: %s\n' "$held" "$last" > "$alert" 2>/dev/null || true
             fi ;;
         *)
             log "WARNING: auto clean failed (exit $rc): $last; see $out"

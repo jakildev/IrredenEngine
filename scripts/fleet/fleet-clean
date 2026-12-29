@@ -78,8 +78,9 @@
 # too. Scratch of a running dispatch stays whatever its age: every entry that
 # appeared since that dispatch began (fleet_dispatch_scratch.py), and, inside
 # older entries, everything changed since the oldest running dispatch began.
-# When that cannot be told for one running dispatch, nothing is deleted and
-# the exit status is 3. A session with no dispatch record (an architect pane,
+# When that cannot be told for one running dispatch, or a part of the busy state
+# below cannot be read, the pass deletes nothing from there on, says how much it
+# had reclaimed by then, and exits 3. A session with no dispatch record (an architect pane,
 # a person's shell) has only its files' ages and the rules above. Each item is
 # moved aside inside the temp dir, its ownership and every check above are read
 # once more there, and it goes back when any answer changed. A worktree's age
@@ -107,7 +108,8 @@
 #
 # Exit status: 0 success, 1 a deletion failed, a clone's worktrees could not be
 # listed or an earlier pass left something aside, 2 usage error, 3 --temp-only
-# deleted nothing because a running dispatch's scratch is not known.
+# stopped, at the start or between two deletions, because it could not tell
+# what the running dispatches own (1 when something failed before that too).
 #
 # FLEET_CLEAN_NOW (epoch seconds) pins the clock for tests.
 # FLEET_CLEAN_TEMP_ROOT names the one dir that counts as a temp dir for the
@@ -259,7 +261,7 @@ ASIDE_PENDING=""   # the item set_aside has moved and not yet judged
 on_exit() {
     if [[ -n "$ASIDE_PENDING" && ( -e "$ASIDE" || -L "$ASIDE" ) ]]; then
         put_back "$ASIDE_PENDING" "$ASIDE" \
-            || echo "FAILED: ${ITEM_PATH[$ASIDE_PENDING]}: $ASIDE_REASON" >&2
+            || echo "FAILED: ${ITEM_PATH[$ASIDE_PENDING]}: $WHY" >&2
     fi
     rm -rf "$WORK"
 }
@@ -408,13 +410,13 @@ BUSY_UNKNOWN=""   # a part of the busy state that could not be read
 # as if no pane held anything.
 note_unreadable() {
     local d="$1"
+    # Listed first: a claim released between the two looks is then absent.
+    [[ -d "$d" && -r "$d" && -x "$d" ]] && return 0
     if [[ ! -e "$d" && ! -L "$d" ]]; then
         # Absent only when the nearest dir above can be searched for it.
         while [[ ! -e "$d" && "$d" == */* ]]; do d="${d%/*}"; done
         [[ -n "$d" ]] || d=/
         [[ -d "$d" && -x "$d" ]] && return 0
-    elif [[ -d "$d" && -r "$d" && -x "$d" ]]; then
-        return 0
     fi
     BUSY_UNKNOWN="${BUSY_UNKNOWN:-$1}"
 }
@@ -841,6 +843,10 @@ game_listed=0
 failures=0
 
 load_busy
+if (( temp_only )) && [[ -n "$BUSY_UNKNOWN" ]]; then
+    echo "fleet-clean: ${temp_scratch[*]} left alone: busy state unknown: cannot read $BUSY_UNKNOWN"
+    exit 3
+fi
 
 temp_roots=()
 if (( temp_only )); then
@@ -1187,14 +1193,14 @@ game_worktree_named() {
 
 # recheck <i> [<at>] — why item <i> must no longer be deleted: its worktree
 # turned busy, dirty, locked, unregistered, or onto a branch, or something in it
-# was written since discovery. Busy state and the registry are re-read on every
-# call, so a change made while an earlier item was being deleted is seen. <at>
-# is where set_aside moved it: every check runs again on it there. The ages come
-# last, so that a write during the other checks is seen. Prints nothing and
-# fails when the discovery verdict still holds.
+# was written since discovery. The registry is re-read on every call, as look
+# does with the busy state, so a change made while an earlier item was being
+# deleted is seen. <at> is where set_aside moved it: every check runs again on it
+# there. The ages come last, so that a write during the other checks is seen.
+# Returns 1 and prints nothing when the discovery verdict still holds, 2 with the
+# reason when the registry could not be read.
 recheck() {
     local at="${2:-${ITEM_PATH[$1]}}" fresh="${ITEM_FRESH[$1]}" kind a b row head branch locked prunable tree
-    load_busy
     if (( temp_only )) && [[ "$(file_id "$at")" != "${ITEM_ID[$1]}" ]]; then
         printf 'replaced since discovery'
         return 0
@@ -1207,7 +1213,7 @@ recheck() {
             [[ "$kind" != temp ]] || tree="$at"
             if ! row=$(live_row "$a" "$tree"); then
                 printf 'worktree list failed in %s' "$a"
-                return 0
+                return 2
             fi
             if [[ -z "$row" ]]; then
                 printf 'worktree %s is no longer registered' "$b"
@@ -1280,44 +1286,74 @@ written_aside() {
     [[ -n "$out" ]]
 }
 
+# look <i> [<at>] — recheck item <i> against freshly read busy state. Returns 0
+# when it may go; else sets WHY and returns, with fleet_dispatch_scratch.py's
+# meanings, 4 when it must stay, 3 when --temp-only can no longer tell who owns
+# what, and 1 when it could not be judged.
+look() {
+    local rc=0
+    load_busy
+    if (( temp_only )) && [[ -n "$BUSY_UNKNOWN" ]]; then
+        WHY="busy state unknown: cannot read $BUSY_UNKNOWN"
+        return 3
+    fi
+    WHY=$(recheck "$@") || rc=$?
+    case "$rc" in
+        0) return 4 ;;
+        1) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # set_aside <i> — --temp-only: move item <i> into a dir of this pass in the same
 # temp dir, where nothing finds it by its path any more, and only then take the
-# last look at it, with all of recheck. A launch that published its record
-# meanwhile, or any answer that changed before the look, puts it back. A process
-# that sits inside the item can still write to it, or commit in it, after that
-# look. Sets ASIDE to where it is now, or fails with ASIDE_REASON; ASIDE_FAILED
-# is set when that is a failure and not a verdict.
+# last look at it. A launch that published its record meanwhile, or any answer
+# that changed before the look, puts it back. A process that sits inside the item
+# can still write to it, or commit in it, after that look. Sets ASIDE to where it
+# is now, or fails as look does.
 declare -A ASIDE_DIR=()   # temp dir -> this pass's dir in it
 set_aside() {
-    local i="$1" path="${ITEM_PATH[$1]}" t dir rc=0 used
-    ASIDE="" ASIDE_REASON="" ASIDE_FAILED=1
+    local i="$1" path="${ITEM_PATH[$1]}" t dir rc=0 why
+    ASIDE=""
     if ! t=$(temp_dir_of "$path"); then
-        ASIDE_REASON="not in a named temp dir"
+        WHY="not in a named temp dir"
         return 1
     fi
     dir="${ASIDE_DIR["$t"]:-}"
     if [[ -z "$dir" ]]; then
         if ! dir=$(mktemp -d "$t/.fleet-clean-aside.XXXXXX" 2>/dev/null); then
-            ASIDE_REASON="cannot make a dir in $t"
+            WHY="cannot make a dir in $t"
             return 1
         fi
         ASIDE_DIR["$t"]="$dir"
     fi
     worktree_of "$i"
     ASIDE="$dir/$i" ASIDE_PENDING="$i"
-    ASIDE_REASON=$(python3 "$DISPATCH_SCRATCH" aside --root "$t" --path "$path" \
+    WHY=$(python3 "$DISPATCH_SCRATCH" aside --root "$t" --path "$path" \
         --cutoff "$cutoff" --to "$dir/$i" ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1) || rc=$?
-    if (( rc == 0 )) && used=$(recheck "$i" "$ASIDE"); then
-        put_back "$i" "$ASIDE" || { ASIDE_PENDING=""; return 1; }
-        ASIDE_REASON="$used"
-        rc=4
+    WHY="${WHY//$'\r'/}"
+    if (( rc == 0 )); then
+        look "$i" "$ASIDE" || rc=$?
+        if (( rc != 0 )); then
+            why="$WHY"
+            if put_back "$i" "$ASIDE"; then
+                WHY="$why"
+            elif (( rc == 3 )); then
+                item_failed "$i"
+                WHY="$why"
+            else
+                rc=1
+            fi
+        fi
     fi
     ASIDE_PENDING=""
-    case "$rc" in
-        0) ASIDE_FAILED=0; return 0 ;;
-        3|4) ASIDE_FAILED=0 ;;
-    esac
-    return 1
+    return "$rc"
+}
+
+# item_failed <i> — report item <i> as failed, for the reason in WHY.
+item_failed() {
+    echo "FAILED: ${ITEM_PATH[$1]} (${ITEM_KIND[$1]}): $WHY" >&2
+    failures=$((failures + 1))
 }
 
 # worktree_of <i> — WORKTREE_OF = the option that makes git do the move, so a
@@ -1328,10 +1364,10 @@ worktree_of() {
 }
 
 # put_back <i> <aside> — undo set_aside's move, never over what took the item's
-# place. Fails with ASIDE_REASON, which says where the item is.
+# place. Fails with WHY, which says where the item is.
 put_back() {
     worktree_of "$1"
-    ASIDE_REASON=$(python3 "$DISPATCH_SCRATCH" restore --path "$2" --to "${ITEM_PATH[$1]}" \
+    WHY=$(python3 "$DISPATCH_SCRATCH" restore --path "$2" --to "${ITEM_PATH[$1]}" \
         ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1 | tr -d '\r')
 }
 
@@ -1345,8 +1381,12 @@ for i in "${!ITEM_KIND[@]}"; do
 done
 
 reclaimed=0
+removed=0
+left=${#order[@]}
+stopped=""   # why a --temp-only pass gave up before its last item
 for i in ${order[@]+"${order[@]}"}; do
     kind="${ITEM_KIND[$i]}" path="${ITEM_PATH[$i]}" arg="${ITEM_ARG[$i]}"
+    left=$((left - 1))
     if [[ -n "${FLEET_CLEAN_APPLY_HOOK:-}" ]]; then
         bash "$FLEET_CLEAN_APPLY_HOOK" "$path"
     fi
@@ -1354,23 +1394,24 @@ for i in ${order[@]+"${order[@]}"}; do
     # would leave time for a write.
     kb=0
     if (( temp_only )); then kb=$(size_kb "$path"); fi
-    if reason=$(recheck "$i"); then
-        echo "skipped: $path (changed since discovery: $reason)"
-        continue
-    fi
+    rc=0
+    look "$i" || rc=$?
+    if (( rc == 0 && temp_only )); then set_aside "$i" || rc=$?; fi
+    case "$rc" in
+        0) ;;
+        3)
+            stopped="$WHY"
+            left=$((left + 1))
+            break ;;
+        4)
+            echo "skipped: $path (changed since discovery: $WHY)"
+            continue ;;
+        *)
+            item_failed "$i"
+            continue ;;
+    esac
     what="$path"
-    if (( temp_only )); then
-        if ! set_aside "$i"; then
-            if (( ASIDE_FAILED )); then
-                echo "FAILED: $path (${ITEM_KIND[$i]}): $ASIDE_REASON" >&2
-                failures=$((failures + 1))
-            else
-                echo "skipped: $path (changed since discovery: $ASIDE_REASON)"
-            fi
-            continue
-        fi
-        path="$ASIDE"
-    fi
+    if (( temp_only )); then path="$ASIDE"; fi
     if is_list "$i"; then kind=list; fi
     case "$kind" in
         list)
@@ -1387,7 +1428,7 @@ for i in ${order[@]+"${order[@]}"}; do
             # locked after the re-check.
             (( temp_only )) || kb=$(size_kb "$path")
             git -C "$arg" worktree remove "$path" >/dev/null 2>&1 && ok=1 || ok=0
-            if (( ! ok && temp_only )); then put_back "$i" "$path" || path+=" ($ASIDE_REASON)"; fi ;;
+            if (( ! ok && temp_only )); then put_back "$i" "$path" || path+=" ($WHY)"; fi ;;
         *)
             (( temp_only )) || kb=$(size_kb "$path")
             # The new name tells later passes that what is left of it may go.
@@ -1398,6 +1439,7 @@ for i in ${order[@]+"${order[@]}"}; do
     if (( ok )); then
         echo "removed: $what"
         reclaimed=$((reclaimed + kb))
+        removed=$((removed + 1))
     else
         echo "FAILED: $path (${ITEM_KIND[$i]})" >&2
         failures=$((failures + 1))
@@ -1409,5 +1451,9 @@ done
 for clone in ${swept[@]+"${swept[@]}"}; do
     git -C "$clone" worktree prune --verbose 2>&1 | tr -d '\r' | sed "s|^|pruned: $clone: |" || true
 done
-echo "reclaimed: $(human_kb "$reclaimed")$( ((failures)) && echo "; $failures failure(s)")"
-exit $(( failures > 0 ))
+summary="reclaimed: $(human_kb "$reclaimed") in $removed item(s)"
+[[ -z "$stopped" ]] || summary+=", then stopped with $left left: $stopped"
+(( ! failures )) || summary+="; $failures failure(s)"
+echo "$summary"
+(( ! failures )) || exit 1
+[[ -z "$stopped" ]] || exit 3

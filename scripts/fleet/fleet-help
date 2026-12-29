@@ -456,7 +456,7 @@ Parallel-agent fleet (tmux + Claude)
                                  build/ and build-launcher/ always stay.
                                  --temp-only looks at the named temp dirs
                                  alone and keeps a running dispatch's scratch
-                                 (exit 3: that is not known, nothing deleted).
+                                 (exit 3: it could not tell, and stopped).
                                  Works on a full disk
   fleet-catchup-state start|record|batch-end|done|show|covered …
                                  the platform-catchup run record: selects or
