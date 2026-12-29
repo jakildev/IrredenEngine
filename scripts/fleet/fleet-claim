@@ -8197,6 +8197,17 @@ case "${1:-}" in
             exit 2
         }
         cmd_review_claim "$2" "$3"
+        # Finish acquisition before the live check: its refusal releases through
+        # the ordinary claim API, which must be able to take the agent lock.
+        if [[ "${FLEET_CLAIM_ADMIT:-}" == review:* && "${REPO_NS:-engine}" == engine &&
+              -n "${FLEET_REVIEW_SLICE:-}" ]]; then
+            if ! python3 "$FLEET_LIB_DIR/fleet_review_checks.py" "$FLEET_REVIEW_SLICE" "$2" \
+                    "${FLEET_CLAIM_ADMIT#*:}" "fleet:reviewing-$(derive_host)-$3"; then
+                cmd_review_release "$2" "$3"
+                echo "fleet-claim review-claim: short checks or live identity withheld PR $2" >&2
+                exit 1
+            fi
+        fi
         ;;
     review-release)
         require_agent_token "review-release" "${3:-}" || {
