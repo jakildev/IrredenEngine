@@ -185,7 +185,8 @@ query($owner: String!, $name: String!, $number: Int!, $asked: Boolean!, $ran: Bo
   }
   workflow: resource(url: $workflow) @include(if: $asked) {
     ... on Workflow {
-      runs(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) {
+      runs(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
+        pageInfo { hasNextPage }
         nodes { databaseId createdAt checkSuite { commit { oid } branch { name } } }
       }
     }
@@ -1848,7 +1849,7 @@ def last_labels(slug, assessment, hosted):
             raise GhError(f"only {len(names)} of {labels['totalCount']} labels were listed")
         live = repository["ref"]["target"]["oid"]
         if asked:
-            hosted.confirm_unchanged(answer.get("run"), answer["workflow"]["runs"]["nodes"])
+            hosted.confirm_unchanged(answer.get("run"), answer["workflow"]["runs"])
     except (GhError, fleet_gate_reader.Unreadable, subprocess.TimeoutExpired, LookupError,
             TypeError, AttributeError) as exc:
         raise GhError(f"unreadable: {exc}") from exc

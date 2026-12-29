@@ -133,7 +133,8 @@ query($owner: String!, $name: String!, $number: Int!, $asked: Boolean!, $ran: Bo
   }
   workflow: resource(url: $workflow) @include(if: $asked) {
     ... on Workflow {
-      runs(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) {
+      runs(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
+        pageInfo { hasNextPage }
         nodes { databaseId createdAt checkSuite { commit { oid } branch { name } } }
       }
     }
@@ -175,7 +176,7 @@ def suite_run_read(state, path):
     route, _, query = path.partition("?")
     parts = route.split("/")[3:]
     params = dict(kv.split("=", 1) for kv in query.split("&")) if query else {}
-    params.pop("per_page", None)
+    size = params.pop("per_page", None)
     runs = state.get("suite_runs", [])
 
     def run_of(job_id):
@@ -188,7 +189,7 @@ def suite_run_read(state, path):
                 "status": "completed" if done else "in_progress",
                 "run_attempt": r.get("attempt", 1),
                 "node_id": "WFR_%d" % r["id"], "updated_at": updated(r),
-                "created_at": r.get("created_at", "2026-10-20T09:00:00Z"),
+                "created_at": created(r),
                 "path": ".github/workflows/fleet-tests.yml"}
     if not parts: return {"default_branch": "master"}
     if parts == ["actions", "runs"] and set(params) == {"head_sha"}:
@@ -201,6 +202,8 @@ def suite_run_read(state, path):
         if params == {"status": "completed"}:
             return {"workflow_runs": [row(r) for r in runs if r["conclusion"]
                                       and not r.get("base")]}
+    if parts == ["actions", "workflows", "fleet-tests.yml", "runs"] and not params:
+        return {"workflow_runs": [row(r) for r in newest_first(runs)[:int(size)]]}
     if parts[:2] == ["actions", "runs"] and parts[3:] == ["jobs"] and not params:
         r = next((r for r in runs if r["id"] == int(parts[2])), None) or die("no run", 1)
         return {"jobs": [{"id": r["id"] * 10, "name": "fleet-tests", "steps": [{"number": 1}],
@@ -229,6 +232,12 @@ def master_tip(state):
 def updated(run):
     return "2026-10-20T10:%02d:00Z" % run.get("attempt", 1)
 
+def created(run):
+    return run.get("created_at", "2026-10-20T09:00:00Z")
+
+def newest_first(runs):
+    return sorted(runs, key=lambda r: (created(r), r["id"]), reverse=True)
+
 def last_read(state, argv):
     """LAST_READ_QUERY: a pull request's labels, master's tip and its suite run."""
     given = [(argv[i], *argv[i + 1].split("=", 1)) for i in range(2, len(argv), 2)]
@@ -256,11 +265,11 @@ def last_read(state, argv):
                        "checkSuite": {"status": "COMPLETED" if done else "IN_PROGRESS",
                                       "conclusion": done and done.upper()}}
     if fields["asked"] == "true":
-        data["workflow"] = {"runs": {"nodes": [
-            {"databaseId": r["id"], "createdAt": r.get("created_at", "2026-10-20T09:00:00Z"),
+        data["workflow"] = {"runs": {"pageInfo": {"hasNextPage": len(runs) > 100}, "nodes": [
+            {"databaseId": r["id"], "createdAt": created(r),
              "checkSuite": {"commit": {"oid": r["sha"]},
                             "branch": {"name": "feature" if r.get("base") else "master"}}}
-            for r in reversed(runs[-20:])]}}
+            for r in newest_first(runs)[:100]]}}
     print(json.dumps({"data": data}))
 
 def workflow_files(state, argv):
@@ -4753,6 +4762,69 @@ class SuiteThatHangs(SuiteCase):
 
                     self.assert_stale(self.auto_with_change_at_the_last_read(request, change),
                                       request - 1, reason)
+
+    def branch_runs(self, count, created_at, id_=800):
+        """`count` pull request runs, which share the workflow with master's."""
+        return [{**self.master_run("8" * 40, None, None, id_ + i), "base": TESTED_BASE,
+                 "created_at": created_at} for i in range(count)]
+
+    def test_a_newer_run_behind_runs_of_other_branches_stops_the_merge(self):
+        """The last answer lists the runs of all branches together, newest first and
+        100 at most. A run on the tip that the page may lack stops both requests."""
+        red = self.tip_run()
+        newer = {**self.master_run(MASTER_TIP, None, None, 611),
+                 "created_at": "2026-10-20T09:30:00Z"}
+        listed = f"unreadable: the hosted run on {MASTER_TIP[:9]} changed during the last reads"
+        beyond = "unreadable: GitHub's last answer does not list every newer hosted run"
+        for later, there, reason in (
+                (20, [newer], listed), (96, [newer], listed), (100, [newer], beyond),
+                # Nothing newer on the tip, which a full page cannot tell.
+                (100, [], beyond)):
+            for request, stack in ((1, {}), (2, {"stack": True})):
+                with self.subTest(later=later, newer=len(there), request=request):
+                    self.on_record("timeout")
+                    self.heads(red, **stack)
+                    rows = [red, *there, *self.branch_runs(later, "2026-10-20T09:31:00Z")]
+                    self.assert_stale(self.auto_with_change_at_the_last_read(
+                        request, lambda rows=rows, stack=stack: self.heads(*rows, **stack)),
+                        request - 1, reason)
+
+    def test_a_full_page_that_ends_within_the_noted_second_stops_the_merge(self):
+        """The noted run shares its second with a later run on the tip that the page cut."""
+        red, second = self.tip_run(), "2026-10-20T09:30:00Z"
+        noted = self.branch_runs(1, second, id_=690)
+        newer = {**self.master_run(MASTER_TIP, None, None, 611), "created_at": second}
+        self.on_record("timeout")
+        self.heads(red, *noted)
+        rows = [red, newer, *noted, *self.branch_runs(99, "2026-10-20T09:31:00Z")]
+        self.assert_stale(
+            self.auto_with_change_at_the_last_read(1, lambda: self.heads(*rows)), 0,
+            "unreadable: GitHub's last answer does not list every newer hosted run")
+
+    def test_a_last_answer_without_the_noted_run_stops_the_merge(self):
+        """GitHub's two APIs can lag each other, and then a newer run can be missing."""
+        red = self.tip_run()
+        self.on_record("timeout")
+        self.heads(red, *self.branch_runs(1, "2026-10-20T09:30:00Z"))
+        self.assert_stale(
+            self.auto_with_change_at_the_last_read(1, lambda: self.heads(red)), 0,
+            "unreadable: GitHub's last answer does not list every newer hosted run")
+
+    def test_a_tip_run_older_than_the_page_still_merges(self):
+        """The page has to reach back past the noted run only, not to the tip's."""
+        red = self.tip_run()
+        old, noted = (self.branch_runs(1, f"2026-10-20T09:{minute}:00Z", id_=id_)
+                      for minute, id_ in ((10, 680), (20, 690)))
+        during = self.branch_runs(98, "2026-10-20T09:31:00Z")
+        for request, stack in ((1, {}), (2, {"stack": True})):
+            with self.subTest(request=request):
+                self.on_record("timeout")
+                self.heads(red, *old, *noted, **stack)
+                self.auto_with_change_at_the_last_read(
+                    request,
+                    lambda stack=stack: self.heads(red, *old, *noted, *during, **stack))
+                self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
+                self.ledger.unlink()
 
     def test_what_leaves_the_evidence_alone_during_the_last_read_holds_nothing(self):
         red = self.tip_run()

@@ -541,9 +541,12 @@ never taken from another commit, so a hang on a trial tree is always unread.
   together with `master`'s tip and the labels (§ Merge holds). All three so held at
   one moment, and neither a hold nor a rerun can arrive while the other is read. The
   run has to be the one that was read, unchanged, with no newer one on the tip; an
-  unfinished one has to be unfinished still. A rerun that starts or
-  turns green therefore stops the merge, even when an earlier run on the trial tree
-  passed the suite. One that turns red after the trial stops it too, up to the
+  unfinished one has to be unfinished still. That answer lists the workflow's newest
+  100 runs of all branches together, so the lane notes the newest run of any branch
+  before it reads the tip's run for the last time. A page that does not reach back
+  past the noted run may lack a newer run on the tip, and refuses the merge.
+  A rerun that starts or turns green therefore stops the merge, even when an earlier
+  run on the trial tree passed the suite. One that turns red after the trial stops it too, up to the
   merge request: the last read covers every named suite the trial compared with the
   tip, not only the ones that were shared. The next run tells the incident first.
   GitHub has no conditional write, so a rerun or a hold between the last answer and

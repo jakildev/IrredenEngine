@@ -433,6 +433,12 @@ class GateReader:
         runs = sorted((body or {}).get("workflow_runs") or [], key=_run_order)
         return {run["head_sha"]: run for run in runs}
 
+    def newest_run(self, path):
+        """The newest run of `path` on any branch, or None."""
+        name = path.rsplit("/", 1)[-1]
+        body = gh_api(f"repos/{self.slug}/actions/workflows/{name}/runs?per_page=1")
+        return next(iter((body or {}).get("workflow_runs") or []), None)
+
     def run_grade(self, run):
         """Green, red, skipped, or None when a master run has no grade."""
         if not run or run.get("status") != "completed":
@@ -1103,6 +1109,7 @@ class HostedSuites:
         self.reader = GateReader(slug)
         self.failing = None
         self.seen = None
+        self.mark = None
 
     def _run(self):
         self.reader.load_branch()
@@ -1168,22 +1175,36 @@ class HostedSuites:
         return self.failing is not None
 
     def run_node(self):
-        """The GraphQL id of the run an answer was taken from, or None."""
-        run = self._answer(self._run) if self.asked() else None
+        """The GraphQL id of the run an answer was taken from, or None. That run is
+        read again, after the workflow's newest run on any branch: `confirm_unchanged`
+        needs a run that is older than the read."""
+        if not self.asked():
+            return None
+        self.mark = self._answer(lambda: self.reader.newest_run(self.PATH))
+        self.check_together([self])
+        run = self._answer(self._run)
         return run and self._answer(lambda: run["node_id"])
 
     def confirm_unchanged(self, shown, newest):
         """Unreadable unless GitHub's GraphQL answer shows the run that was read:
-        `shown` is that run's node, and `newest` the workflow's newest runs. The two
-        APIs name an unfinished run's state differently, so one that was unfinished
-        only has to be so still."""
+        `shown` is that run's node, and `newest` the page of the workflow's newest
+        runs. GitHub lists the runs of all branches together there, so the page has to
+        reach back past the run that `run_node` marked: only then does it have every
+        run since. The two APIs name an unfinished run's state differently, so one that
+        was unfinished only has to be so still."""
         run = self._answer(self._run)
+
+        def covered():
+            rows, mark = newest["nodes"], self.mark
+            return ((not mark or any(row["databaseId"] == mark["id"] for row in rows))
+                    and (not newest["pageInfo"]["hasNextPage"]
+                         or rows[-1]["createdAt"] < mark["created_at"]))
 
         def same():
             if any(suite["commit"]["oid"] == self.commit
                    and (suite["branch"] or {}).get("name") == self.reader.branch
                    and (row["createdAt"], row["databaseId"]) > _run_order(run or {})
-                   for row in newest for suite in [row["checkSuite"]]):
+                   for row in newest["nodes"] for suite in [row["checkSuite"]]):
                 return False
             if not run:
                 return True
@@ -1194,6 +1215,8 @@ class HostedSuites:
                      suite["conclusion"]]
                     == [run["id"], run["updated_at"], "COMPLETED", run["conclusion"].upper()])
 
+        if not self._answer(covered):
+            raise Unreadable("GitHub's last answer does not list every newer hosted run")
         if not self._answer(same):
             raise Unreadable(f"the hosted run on {self.commit[:9]} changed during the last reads")
 
