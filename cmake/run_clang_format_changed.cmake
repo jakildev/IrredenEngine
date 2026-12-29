@@ -48,8 +48,10 @@ set(_override_hint "set FORMAT_DIFF_BASE to the ref this branch will merge into"
 
 # Git's answer in the tree being formatted, empty when the command fails.
 function(_git_query out_var)
+    # ARGN would split an argument at a semicolon, which a ref name may contain.
+    cmake_parse_arguments(PARSE_ARGV 1 _git "" "" "")
     execute_process(
-        COMMAND git -C "${FORMAT_ROOT}" ${ARGN}
+        COMMAND git -C "${FORMAT_ROOT}" ${_git_UNPARSED_ARGUMENTS}
         OUTPUT_VARIABLE _out
         RESULT_VARIABLE _rc
         ERROR_QUIET
@@ -59,6 +61,16 @@ function(_git_query out_var)
         set(_out "")
     endif()
     set(${out_var} "${_out}" PARENT_SCOPE)
+endfunction()
+
+# <name> percent-encoded for a request path or query value, slashes kept. Every
+# other byte is encoded because `gh api` fills in `{owner}`, `{repo}` and
+# `{branch}` wherever they appear in a path, and all three are valid in a ref.
+function(_url_encode name out_var)
+    string(HEX "${name}" _encoded)
+    string(REGEX REPLACE "(..)" "%\\1" _encoded "${_encoded}")
+    string(REPLACE "%2f" "/" _encoded "${_encoded}")
+    set(${out_var} "${_encoded}" PARENT_SCOPE)
 endfunction()
 
 # GitHub's JSON answer to a GET of <path>, whose top level must be <json_type>;
@@ -71,7 +83,7 @@ function(_github_get what json_type path out_var)
             "Install it, or ${_override_hint}.")
     endif()
     execute_process(
-        COMMAND "${_gh_bin}" api --hostname github.com --method GET "${path}" ${ARGN}
+        COMMAND "${_gh_bin}" api --hostname github.com --method GET "${path}"
         OUTPUT_VARIABLE _json
         RESULT_VARIABLE _rc
         ERROR_VARIABLE _err
@@ -95,9 +107,9 @@ function(_find_pull_request owner repo branch number_var ref_var)
     set(${number_var} "" PARENT_SCOPE)
     set(${ref_var} "" PARENT_SCOPE)
 
+    _url_encode("${owner}:${branch}" _head)
     _github_get("the pull request for ${owner}/${repo}:${branch}" ARRAY
-        "repos/${owner}/${repo}/pulls" _json
-        -f state=open -f "head=${owner}:${branch}")
+        "repos/${owner}/${repo}/pulls?state=open&head=${_head}" _json)
 
     string(TOLOWER "${owner}/${repo}" _repo_lower)
     set(_numbers "")
@@ -134,10 +146,15 @@ endfunction()
 # `base.sha` can lag the branch, and once the branch is rewritten either one can
 # name a history the pull request no longer merges into.
 function(_find_branch_tip owner repo branch out_var)
-    string(REPLACE "%" "%25" _path "${branch}")
-    string(REPLACE "#" "%23" _path "${_path}")
+    _url_encode("${branch}" _path)
     _github_get("the base branch ${owner}/${repo}:${branch}" OBJECT
         "repos/${owner}/${repo}/git/ref/heads/${_path}" _json)
+    string(JSON _found ERROR_VARIABLE _json_err GET "${_json}" ref)
+    if(NOT _found STREQUAL "refs/heads/${branch}")
+        message(FATAL_ERROR
+            "GitHub answered for ${_found}, not the base branch "
+            "${owner}/${repo}:${branch}. Retry, or ${_override_hint}.")
+    endif()
     string(JSON _sha ERROR_VARIABLE _json_err GET "${_json}" object sha)
     if(NOT _sha MATCHES "^[0-9a-f]+$")
         message(FATAL_ERROR

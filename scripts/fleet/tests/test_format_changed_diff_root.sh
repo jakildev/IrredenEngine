@@ -71,19 +71,37 @@ ENGINE="$TMPROOT/engine"
 CREATION="$TMPROOT/creation"
 
 # The only gh this suite can reach. It accepts the two requests the resolver
-# makes and fails anything else. A pull request list comes from
-# $GH_STUB/response when the requested head is the one in $GH_STUB/head, and is
-# empty otherwise. A branch comes from $GH_STUB/base when the path is the one in
-# $GH_STUB/base-path, and is not found otherwise.
+# makes and fails anything else, including a name with a character left
+# unencoded: the real gh or GitHub would read some of those as syntax. It logs
+# and compares names decoded. A pull request list comes from $GH_STUB/response
+# when the requested head is the one in $GH_STUB/head, and is empty otherwise. A
+# branch comes from $GH_STUB/base when its name is the one in
+# $GH_STUB/base-name, and is not found otherwise.
 GH_STUB="$TMPROOT/gh-stub"
 mkdir -p "$GH_STUB/bin"
 cat > "$GH_STUB/bin/gh" <<'STUB'
 #!/usr/bin/env bash
+export LC_ALL=C
 state="${0%/bin/gh}"
-printf '%s\n' "$*" >> "$state/log"
-get='api --hostname github.com --method GET repos/fixture/topic'
-if [[ $# -eq 6 && "$*" == "$get/git/ref/heads/"* ]]; then
-    if [[ "$*" == "$get/git/ref/heads/$(cat "$state/base-path")" ]]; then
+unexpected() {
+    printf 'unexpected: %s\n' "$*" >> "$state/log"
+    echo "gh stub: unexpected request: $*" >&2
+    exit 1
+}
+[[ $# -eq 6 && "${*:1:5}" == "api --hostname github.com --method GET" ]] || unexpected "$@"
+branch_path='repos/fixture/topic/git/ref/heads/'
+pulls_path='repos/fixture/topic/pulls?state=open&head='
+case "$6" in
+    "$branch_path"*) route="$branch_path" ;;
+    "$pulls_path"*) route="$pulls_path" ;;
+    *) unexpected "$@" ;;
+esac
+encoded="${6#"$route"}"
+[[ "$encoded" != *[!A-Za-z0-9._~/%-]* ]] || unexpected "$@"
+name=$(printf '%b' "${encoded//%/\\x}")
+printf '%s%s\n' "$route" "$name" >> "$state/log"
+if [[ "$route" == "$branch_path" ]]; then
+    if [[ "$name" == "$(cat "$state/base-name")" ]]; then
         cat "$state/base"
         exit
     fi
@@ -91,16 +109,11 @@ if [[ $# -eq 6 && "$*" == "$get/git/ref/heads/"* ]]; then
     echo "gh stub: Not Found (HTTP 404)" >&2
     exit 1
 fi
-want="$get/pulls -f state=open -f head="
-if [[ "$*" != "$want"* || $# -ne 10 ]]; then
-    echo "gh stub: unexpected request: $*" >&2
-    exit 1
-fi
 if [[ -f "$state/fail" ]]; then
     echo "gh stub: HTTP 502" >&2
     exit 1
 fi
-if [[ "$*" == "$want$(cat "$state/head")" ]]; then
+if [[ "$name" == "$(cat "$state/head")" ]]; then
     cat "$state/response"
 else
     echo '[]'
@@ -291,22 +304,23 @@ git -C "$TOPIC" update-ref refs/remotes/origin/topic HEAD
 git -C "$TOPIC" branch -q --set-upstream-to=origin/topic
 TOPIC_PUSHED=$(tip)
 
-# pr_json <number> <base-ref> <base-sha> [<head-repo>]
+# pr_json <number> <base-ref> <base-sha> [<head-repo>] — headed by $HEAD_NAME.
+HEAD_NAME=topic
 pr_json() {
-    printf '{"number":%s,"body":"a; b","head":{"ref":"topic","repo":{"full_name":"%s"}},"base":{"ref":"%s","sha":"%s"}}' \
-        "$1" "${4:-fixture/topic}" "$2" "$3"
+    printf '{"number":%s,"body":"a; b","head":{"ref":"%s","repo":{"full_name":"%s"}},"base":{"ref":"%s","sha":"%s"}}' \
+        "$1" "$HEAD_NAME" "${4:-fixture/topic}" "$2" "$3"
 }
-# answer [<pr-json>...] — what GitHub returns for head=fixture:topic.
+# answer [<pr-json>...] — what GitHub returns for head=fixture:$HEAD_NAME.
 answer() {
     local IFS=,
     printf '[%s]\n' "$*" > "$GH_STUB/response"
-    printf 'fixture:topic' > "$GH_STUB/head"
+    printf 'fixture:%s' "$HEAD_NAME" > "$GH_STUB/head"
     rm -f "$GH_STUB/log" "$GH_STUB/fail"
 }
-# base_at <url-path> <sha> — where GitHub has the base branch now.
+# base_at <name> <sha> [<answered-name>] — where GitHub has the base branch now.
 base_at() {
-    printf '%s' "$1" > "$GH_STUB/base-path"
-    printf '{"ref":"refs/heads/%s","object":{"sha":"%s","type":"commit"}}\n' "$1" "$2" \
+    printf '%s' "$1" > "$GH_STUB/base-name"
+    printf '{"ref":"refs/heads/%s","object":{"sha":"%s","type":"commit"}}\n' "${3:-$1}" "$2" \
         > "$GH_STUB/base"
 }
 lookups() { cat "$GH_STUB/log" 2>/dev/null; }
@@ -425,14 +439,33 @@ git -C "$TOPIC" reset -q --hard "$TOPIC_ON_OLD_PARENT"
 base_at parent "$PARENT_NOW"
 
 echo ""
-echo "T6c: a base branch name is escaped in the request path"
-answer "$(pr_json 7 'stack/a#1%2' "$PARENT_NOW")"
-base_at 'stack/a%231%252' "$PARENT_NOW"
-OUT=$(run_target "$BUILD_TOPIC")
-assert_only_topic_formatted "escaped base name"
-assert_contains "$(flat "$OUT")" "vs stack/a#1%2 (base of pull request #7" \
-    "the summary keeps the branch's own name"
-restore "$TOPIC"
+echo "T6c: any valid branch name reaches GitHub and git whole"
+# Each name is used as the head and as the base. CMake splits a list at `;`
+# unless a `]` precedes it, and gh fills in the braced words.
+for name in 'feature/a;b' 'stack/{owner}' '{repo}/{branch}' 'a];b' 'a#1%2&x=+y' 'é/$(b)'; do
+    HEAD_NAME="$name"
+    git -C "$TOPIC" checkout -q -b "$name" topic
+    answer "$(pr_json 7 "base/$name" "$PARENT_NOW")"
+    base_at "base/$name" "$PARENT_NOW"
+    OUT=$(run_target "$BUILD_TOPIC")
+    assert_only_topic_formatted "$name"
+    assert_contains "$(flat "$OUT")" \
+        "vs base/$name (base of pull request #7, from ${PARENT_NOW:0:12})" \
+        "$name: the summary keeps the base branch's own name"
+    restore "$TOPIC"
+
+    rm -f "$GH_STUB/log"
+    git -C "$TOPIC" branch -q "base/$name" "$PARENT_NOW"
+    OUT=$(FORMAT_DIFF_BASE="base/$name" run_target "$BUILD_TOPIC")
+    assert_only_topic_formatted "$name as the override"
+    assert_contains "$(flat "$OUT")" "vs base/$name (override, from" \
+        "$name: reports the override"
+    restore "$TOPIC"
+    git -C "$TOPIC" checkout -q topic
+    git -C "$TOPIC" branch -q -D "$name" "base/$name"
+done
+HEAD_NAME=topic
+answer "$(pr_json 7 parent "$PARENT_NOW")"
 base_at parent "$PARENT_NOW"
 
 # assert_refused <msg-prefix> <diagnostic> [VAR=value]
@@ -459,6 +492,8 @@ base_at parent 1111111111111111111111111111111111111111
 assert_refused "unfetched base commit" "Run \`git fetch origin parent\`"
 base_at parent null
 assert_refused "a base with no commit" "GitHub named no commit for the base branch"
+base_at parent "$PARENT_NOW" elsewhere
+assert_refused "an answer for another branch" "GitHub answered for refs/heads/elsewhere"
 base_at elsewhere "$PARENT_NOW"
 assert_refused "a deleted base branch" "cannot look up the base branch fixture/topic:parent"
 base_at parent "$PARENT_NOW"
