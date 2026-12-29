@@ -8,6 +8,7 @@ namespace {
 using IRRender::detail::FrameStartPacing;
 using IRRender::detail::GpuSubmissionFences;
 using IRRender::detail::kMetalFrameStartPacing;
+using IRRender::detail::kOpenGLFrameStartPacing;
 
 struct SimulatedFrame {
     double time_ = 1.0;
@@ -84,7 +85,7 @@ TEST(FrameStartPacing, ShortCpuWorkStartsBeforeTheLaterInputDeadline) {
 }
 
 TEST(FrameStartPacing, OpenGLShortLeadLearnsEarlyCompletionButKeepsTheLateInputDeadline) {
-    SimulatedFrame frame{IRRender::detail::kOpenGLFrameStartPacing};
+    SimulatedFrame frame{kOpenGLFrameStartPacing};
     // Measured wall time includes a three-millisecond input hold. Only the two
     // milliseconds left are CPU construction, or this enters long-lead mode.
     frame.pacing_.recordCpuTime(0.005, 0.003);
@@ -187,18 +188,18 @@ TEST(FrameStartPacing, GpuSpikeDoesNotDelayTheNextFramePastCompletion) {
 
 TEST(FrameStartPacing, TheSleepSliceSetsHowSoonAnEarlyCompletionEndsTheWait) {
     constexpr double kCompletedAt = 1.010;
-    SimulatedFrame sliced;
+    SimulatedFrame openGL{kOpenGLFrameStartPacing};
     SimulatedFrame metal{kMetalFrameStartPacing};
-    for (SimulatedFrame *frame : {&sliced, &metal}) {
+    for (SimulatedFrame *frame : {&openGL, &metal}) {
         frame->pacing_.recordCpuTime(0.001);
         frame->pacing_.recordGpuTime(0.030);
         frame->completionTime_ = kCompletedAt;
         ASSERT_TRUE(frame->prepareCpu());
         EXPECT_TRUE(frame->pacing_.latestStart().endedByCompletion_);
     }
-    EXPECT_GT(sliced.sleeps_, 1);
-    EXPECT_LE(sliced.maxSleepSeconds_, 0.001);
-    EXPECT_LE(sliced.time_, kCompletedAt + 0.001003);
+    EXPECT_GT(openGL.sleeps_, 1);
+    EXPECT_LE(openGL.maxSleepSeconds_, 0.001);
+    EXPECT_LE(openGL.time_, kCompletedAt + 0.001003);
 
     EXPECT_EQ(metal.sleeps_, 1);
     EXPECT_NEAR(metal.sleepSeconds_, 0.030 - 0.19 * 0.001 - 0.002, 0.000003);
@@ -206,9 +207,9 @@ TEST(FrameStartPacing, TheSleepSliceSetsHowSoonAnEarlyCompletionEndsTheWait) {
 }
 
 TEST(FrameStartPacing, OnlyMetalNeedsTheLatestSampleToKeepLongLead) {
-    SimulatedFrame estimateOnly;
+    SimulatedFrame openGL{kOpenGLFrameStartPacing};
     SimulatedFrame metal{kMetalFrameStartPacing};
-    for (SimulatedFrame *frame : {&estimateOnly, &metal}) {
+    for (SimulatedFrame *frame : {&openGL, &metal}) {
         frame->pacing_.recordCpuTime(0.005);
         frame->pacing_.recordGpuTime(0.030);
         ASSERT_TRUE(frame->prepareCpu());
@@ -218,7 +219,7 @@ TEST(FrameStartPacing, OnlyMetalNeedsTheLatestSampleToKeepLongLead) {
         frame->time_ = 1.0;
         ASSERT_TRUE(frame->prepareCpu());
     }
-    EXPECT_TRUE(estimateOnly.pacing_.latestStart().longLead_);
+    EXPECT_TRUE(openGL.pacing_.latestStart().longLead_);
     EXPECT_FALSE(metal.pacing_.latestStart().longLead_);
     EXPECT_NEAR(metal.pacing_.latestStart().leadSeconds_, 0.19 * 0.00451, 0.000001);
 
