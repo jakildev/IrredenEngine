@@ -14,14 +14,17 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
 HELPERS="$REPO_ROOT/engine/tools/lib/concurrency_helpers.sh"
 ACQUIRE="$REPO_ROOT/engine/tools/bin/ir-acquire"
+QUIET_WINDOW="$REPO_ROOT/engine/tools/lib/quiet_window.py"
 
 # shellcheck source=lib_assert.sh
 source "$SCRIPT_DIR/lib_assert.sh"
 
-if [[ ! -x "$ACQUIRE" ]]; then
-    echo "SKIP: ir-acquire not found at $ACQUIRE" >&2
-    exit 3
-fi
+for subject in "$ACQUIRE" "$QUIET_WINDOW"; do
+    if [[ ! -f "$subject" ]]; then
+        echo "SKIP: subject not found at $subject" >&2
+        exit 3
+    fi
+done
 
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/ir-acquire-queue.XXXXXX")
 PIDS=()

@@ -171,7 +171,6 @@ engine/tools/lib/quiet_window.py                                 test_dispatch_w
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_bash32.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_concurrency.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_info.sh
-engine/tools/lib/quiet_window.py                                 test_ir_acquire_queue.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_dir_resolution.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_fit_jobs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_memberless_archive.sh
