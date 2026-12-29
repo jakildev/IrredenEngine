@@ -466,13 +466,26 @@ def _recorded_suites(fleet_root, repository, commit, suites, head):
     return {name: known[name] for name in suites if name in known}
 
 
+def _answered_suites(fleet_root, repository, commit, suites, hosted, head):
+    """`(what the records say of the suites, {suite: its hosted run or None})`, with
+    `hosted` asked only when one of them hung. Asking takes time, in which another
+    reader can replace a record, so the records are read after the last answer."""
+    known = _recorded_suites(fleet_root, repository, commit, suites, head)
+    if hosted is None or TIMEOUT not in known.values():
+        return known, {}
+    # Of every suite: one of the others can have hung by the second look.
+    runs = {name: hosted(name) for name in suites}
+    return _recorded_suites(fleet_root, repository, commit, suites, head), runs
+
+
 def _on_record(fleet_root, repository, commit, suite, hosted, head):
     """What the records answer for `suite`, or None when it has to be run.
     TrialMergeError while a timeout that `hosted` does not answer for is too
     recent for another run."""
-    value = _recorded_suites(fleet_root, repository, commit, [suite], head).get(suite)
+    known, runs = _answered_suites(fleet_root, repository, commit, [suite], hosted, head)
+    value = known.get(suite)
     try:
-        return value and _settled(suite, value, hosted, commit, head)
+        return value and _settled(suite, value, runs.get, commit, head)
     except TrialMergeError:
         if _timeout_stands(fleet_root, repository, commit, head, suite):
             raise
@@ -491,24 +504,25 @@ def known_suites(
     suite, or is None; a merged tree has no hosted run, so it goes without. A
     recorded timeout is a failure while `hosted` answers for it. Otherwise it
     raises TrialMergeError, however old it is: the suite was read, and hung."""
-    known = _recorded_suites(fleet_root, repository, commit, suites, head)
-    return {name: _settled(name, value, hosted, commit, head) for name, value in known.items()}
+    known, runs = _answered_suites(fleet_root, repository, commit, suites, hosted, head)
+    return {name: _settled(name, value, runs.get, commit, head) for name, value in known.items()}
 
 
 def known_failures(
     fleet_root: Path, repository: str, commit: str, suites: list[str], hosted,
 ) -> dict[str, str | None]:
     """`{suite: the hosted run that confirms its hang, or None for a plain
-    failure}` for each of `suites` that the records fail on `commit`. Each record
-    is read once, so a hang never passes for a plain failure. TrialMergeError when
-    no record answers for one of them, or `hosted` does not for a hang."""
-    known = _recorded_suites(fleet_root, repository, commit, suites, None)
+    failure}` for each of `suites` that the records fail on `commit`. One look at
+    the records, after the last answer of `hosted`, gives all of it, so a hang never
+    passes for a plain failure. TrialMergeError when no record answers for one of
+    them, or `hosted` does not for a hang."""
+    known, runs = _answered_suites(fleet_root, repository, commit, suites, hosted, None)
     unread = [name for name in suites if name not in known]
     if unread:
         raise TrialMergeError(
             f"no reading on record answers for {', '.join(unread)} on {commit[:9]}")
-    return {name: hosted(name) if value == TIMEOUT else None for name, value in known.items()
-            if _settled(name, value, hosted, commit, None) == FAIL}
+    return {name: runs[name] if value == TIMEOUT else None for name, value in known.items()
+            if _settled(name, value, runs.get, commit, None) == FAIL}
 
 
 def replaced_failures(

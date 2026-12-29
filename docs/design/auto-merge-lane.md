@@ -643,7 +643,8 @@ never taken from another commit, so a hang on a trial tree is always unread.
   GitHub has no conditional write, so a rerun or a hold between the last answer and
   the write is not seen.
 - The host's own records are read right after GitHub's last answer. Another reader can
-  replace a hang with a pass once its hosted run is withdrawn, so a shared failure
+  replace a hang with a pass once its hosted run is withdrawn, or while GitHub
+  answers, when its own run began before the hosted one failed. So a shared failure
   that is no longer on record, or not for the same hosted run, stops the write. A
   failure of the tip that was not shared stops it only when a new comparison would
   share it. One whose hosted run does not name the suite says nothing about a head

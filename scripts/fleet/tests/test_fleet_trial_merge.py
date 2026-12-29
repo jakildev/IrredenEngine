@@ -399,6 +399,45 @@ class TrialMergeCase(unittest.TestCase):
                     read(hosted)
         self.assertEqual((self.on_record(tip), self.runs()), ("timeout", 0))
 
+    def test_a_record_replaced_while_the_hosted_run_is_asked_is_the_one_that_counts(self):
+        """GitHub's answer takes time, and the retry of a hang can end in it."""
+        _head, tip = self.skewed_pair()
+        store, other, slow = (self.fleet, "example/repo", tip), "test_other.sh", "test_outside.sh"
+        hung, unread = "it timed out on this host", "no reading on record answers"
+
+        def record(*values):
+            for name, value in zip((other, slow), values):
+                trial._suite_record_path(*store, None, name).unlink(missing_ok=True)
+                if value:
+                    trial._record_suite(*store, None, name, value)
+
+        for before, after, known, failures in (
+                (("pass", "timeout"), ("pass", "pass"), {other: "pass", slow: "pass"}, {}),
+                (("pass", "timeout"), ("pass", "fail"), {other: "pass", slow: "fail"},
+                 {slow: None}),
+                (("pass", "timeout"), ("pass", None), {other: "pass"}, unread),
+                (("fail", "timeout"), ("pass", "timeout"), {other: "pass", slow: "fail"},
+                 {slow: "hosted run 5"}),
+                (("timeout", "pass"), ("pass", "timeout"), {other: "pass", slow: "fail"},
+                 {slow: "hosted run 5"}),
+                (("pass", "timeout"), ("timeout", "pass"), hung, hung)):
+            def hosted(suite, after=after):
+                record(*after)
+                return self.hosted(suite)
+
+            for read, expected in ((trial.known_suites, known), (trial.known_failures, failures)):
+                with self.subTest(read.__name__, before=before, after=after):
+                    record(*before)
+                    if isinstance(expected, str):
+                        with self.assertRaisesRegex(trial.TrialMergeError, expected):
+                            read(*store, [other, slow], hosted=hosted)
+                    else:
+                        self.assertEqual(read(*store, [other, slow], hosted=hosted), expected)
+        record("pass", "timeout")
+        self.assertEqual(self.suites(tip, [slow], hosted=lambda _suite: record("pass", "pass")),
+                         {slow: "pass"})
+        self.assertEqual(self.runs(), 0)
+
     def test_a_suite_no_record_answers_for_has_not_passed(self):
         """A write that rests on the records asks for each suite's reading. A text that
         cites one may outlive its record, but not a record that gives no reading."""

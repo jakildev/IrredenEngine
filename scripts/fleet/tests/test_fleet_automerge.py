@@ -5575,6 +5575,42 @@ class SuiteThatHangs(SuiteCase):
                     self.assertIn("-F asked=true -F ran=true -f run=WFR_610", calls[i - 1])
                 self.assertEqual([calls[i - 1 - (i in merges)] for i in at], [hosted] * len(at))
 
+    def test_a_hang_replaced_while_a_write_asks_its_hosted_run_is_not_written(self):
+        """The retry of an expired hang ends as the last GitHub answer before the incident's
+        post, or before the trial status, comes back. That run is as red as before."""
+        confirm, hosted = lane.confirm_tip_failures, lane.fleet_gate_reader.HostedSuites
+        run = hosted._run
+        for write, check, incident, record in (
+                ("the incident", 1, 900, "pass"), ("the incident", 1, 900, "fail"),
+                ("a new incident", 1, None, "pass"), ("a new incident", 1, None, "fail"),
+                # The first of these tells the incident, so the next run does not.
+                ("the status", 2, 900, "pass"), ("the status", 1, 900, "fail")):
+            with self.subTest(write, record=record):
+                self.on_record("timeout")
+                self.heads(self.tip_run(), incident=incident)
+                checks, answers = [], []
+
+                def checked(*args, checks=checks, **kwargs):
+                    checks.append(args)
+                    return confirm(*args, **kwargs)
+
+                def answered(asked, check=check, record=record, checks=checks, answers=answers):
+                    answer = run(asked)
+                    if len(checks) == check:
+                        answers.append(answer["conclusion"])
+                        if len(answers) == 2:
+                            self.on_record(record)
+                    return answer
+
+                with mock.patch.object(lane, "confirm_tip_failures", checked), \
+                        mock.patch.object(hosted, "_run", answered):
+                    self.refused()
+                self.assertEqual(answers, ["failure"] * 2)
+                self.assertEqual(len(checks), check)
+                self.assertNotIn("statuses", self.state())
+                self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])]
+                                 if write == "the status" else [])
+
     def auto_with_change_at_the_last_read(self, request, change):
         """Run once, calling `change` after everything before the last answer of
         merge request `request` was read, and right before GitHub gives it."""
