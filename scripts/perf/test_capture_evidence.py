@@ -115,6 +115,22 @@ class CaptureEvidenceTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0)
                 self.assertIn("set aside", result.stdout)
 
+    def test_a_truncated_manifest_is_refused_unless_it_is_not_counted(self):
+        target = self.one("breach")
+        manifest = target / "manifest.json"
+        manifest.write_text(manifest.read_text()[:200])
+        result = self.run_tool(str(target))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("invalid-json", result.stdout)
+        set_aside = self.root / "round.contaminated"
+        shutil.copytree(target, set_aside)
+        (target / "DIAGNOSTIC").write_text("cut short\n")
+        for path, reason in ((target, "diagnostic: cut short"), (set_aside, "set aside")):
+            with self.subTest(reason=reason):
+                result = self.run_tool(str(path))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(reason, result.stdout)
+
     def test_a_path_without_a_record_is_an_error(self):
         empty = self.root / "empty"
         empty.mkdir()
@@ -227,6 +243,20 @@ class RatchetTest(unittest.TestCase):
 
                 record.write_text(json.dumps({**document, key: value}))
                 self.commit("new capture")
+                result = self.run_tool()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("REFUSED", result.stdout)
+
+    def test_a_path_git_would_quote_is_graded(self):
+        for name in ("café", "two words", 'say "hi"'):
+            with self.subTest(name=name):
+                self.git("reset", "--hard", self.base)
+                target = self.records / name
+                try:
+                    shutil.copytree(FIXTURES / "breach", target)
+                except OSError:
+                    self.skipTest(f"this filesystem has no name {name!r}")
+                self.commit()
                 result = self.run_tool()
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("REFUSED", result.stdout)
