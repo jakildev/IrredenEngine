@@ -356,6 +356,70 @@ tick
 gone "$TS/due" "T7 the environment's temp dir is cleaned"
 exists "$root/conf-only/tmp/due" "T7 and the one in the conf is not"
 echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
+# Another directory takes the name of the checked one: before the pass, before
+# its first deletion, as the first move starts, or right after it. Both hold the
+# same names, so only the directory itself tells them apart; for "bare" the
+# other one, behind a link, has none of them.
+cat > "$root/swap" <<SWAP
+#!/usr/bin/env bash
+[[ ! -e "$root/one/was" ]] || exit 0
+mv "$root/one/tmp" "$root/one/was"
+if [[ "\$SWAP_FOR" != dir ]]; then ln -s "$root/two/tmp" "$root/one/tmp"; else mv "$root/two/tmp" "$root/one/tmp"; fi
+SWAP
+cat > "$root/swap-tick" <<HOOK
+#!/usr/bin/env bash
+[[ "\$SWAP_AT" != pass ]] || "$root/swap"
+HOOK
+echo "[[ \"\$SWAP_AT\" != deletion ]] || '$root/swap'" > "$root/swap-apply"
+chmod +x "$root/swap" "$root/swap-tick"
+cat > "$root/swap.py" <<'PY'
+import os, runpy, subprocess, sys
+rename, swap = os.rename, sys.argv[1]
+def moving(path, target):
+    if os.environ["SWAP_AT"] == "move":
+        subprocess.run([swap], check=True)
+    rename(path, target)
+    if os.environ["SWAP_AT"] == "moved":
+        subprocess.run([swap], check=True)
+if sys.argv[3] == "aside":
+    os.rename = moving
+del sys.argv[:2]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+mkdir -p "$root/swap-bin"
+cat > "$root/swap-bin/python3" <<PY
+#!/usr/bin/env bash
+[[ "\${2:-}" == aside ]] || exec "$(command -v python3)" "\$@"
+exec "$(command -v python3)" "$root/swap.py" "$root/swap" "\$@"
+PY
+chmod +x "$root/swap-bin/python3"
+for at in none pass deletion move moved; do
+    for for_ in link dir bare; do
+        label="T7 a $for_ takes the temp dir's name, at: $at"
+        rm -rf "$root/one" "$root/two" "$FLEET_STATE_DIR/auto-clean"
+        for d in one two; do
+            mkdir -p "$root/$d/tmp/due-1" "$root/$d/tmp/due-2"
+            echo "$d" > "$root/$d/tmp/due-1/f"
+            echo "$d" > "$root/$d/tmp/due-2/f"
+        done
+        [[ "$for_" != bare ]] || mv "$root/two/tmp"/due-* "$root/two/"
+        FLEET_DISK_TEMP_ROOT="$root/one/tmp" SWAP_AT="$at" SWAP_FOR="$for_" PATH="$root/swap-bin:$PATH" \
+            FLEET_DISPATCHER_TEST_TICK_HOOK="$root/swap-tick" FLEET_CLEAN_APPLY_HOOK="$root/swap-apply" tick
+        two=$(find "$root/one" "$root/two" -type f -name f -exec grep -lx two {} + | wc -l | tr -d ' ')
+        one=$(find "$root/one" -type f -name f -exec grep -lx one {} + | wc -l | tr -d ' ')
+        assert_eq "$two" 2 "$label: the other directory keeps everything"
+        if [[ "$at" == none ]]; then
+            assert_eq "$one" 0 "$label: nothing did, so the checked one is cleaned"
+            continue
+        fi
+        assert_eq "$one" 2 "$label: so does the checked one"
+        assert_contains "$(cat "$FLEET_STATE_DIR/auto-clean/last.log")" \
+            "$root/one/tmp is not the directory this pass was started on" "$label: the pass says why it stopped"
+        assert_absent "$log" "auto clean: reclaimed" "$label: and is no success"
+    done
+done
+rm -rf "$root/one" "$root/two" "$root/swap-bin" "$FLEET_ALERTS_DIR/dispatcher-auto-clean"
 
 echo "T8: a write between the last look and the move"
 # The dispatch knows every entry, so only what it writes can keep one. The
@@ -407,6 +471,96 @@ assert_eq "$(find "$TS" -name '.fleet-clean-aside*')" "" "T8 no aside dir is lef
 rm -f "$root/bin/python3" "$HOME/.fleet/reservations/pool-3.json"
 ended pool-6
 
+# A write that restores the modification time shows in the change time alone,
+# and the move sets that. "start" writes before the helper looks at the item,
+# "move" after its last look, as the rename begins.
+cat > "$root/hidden.py" <<'PY'
+import os, runpy, subprocess, sys
+rename, run = os.rename, subprocess.run
+def write(path):
+    kind = os.path.basename(path)
+    if kind == "build":
+        kind = "less"
+    before = os.lstat(path)
+    if kind == "copy":
+        run(["cp", "-p", os.environ["COPY_FROM"], path], check=True)
+    elif kind == "append":
+        with open(path, "a") as f:
+            f.write("late\n")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    elif kind == "less":
+        os.unlink(os.path.join(path, "extra"))
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    elif kind in ("mode", "wt-mode"):
+        os.chmod(path, 0o700)
+    if kind in ("copy", "append", "less"):
+        assert os.lstat(path).st_mtime_ns == before.st_mtime_ns, path
+def renamed(path, target):
+    write(path)
+    rename(path, target)
+def launched(argv, **options):
+    if "move" in argv:
+        write(argv[-2])
+    return run(argv, **options)
+if sys.argv[2] == "aside":
+    if os.environ["WRITE_AT"] == "move":
+        os.rename, subprocess.run = renamed, launched
+    else:
+        write(sys.argv[sys.argv.index("--path") + 1])
+del sys.argv[0]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+cat > "$root/bin/python3" <<PY
+#!/usr/bin/env bash
+[[ "\${2:-}" == aside ]] || exec "$real_python" "\$@"
+exec "$real_python" "$root/hidden.py" "\$@"
+PY
+chmod +x "$root/bin/python3"
+for at in start move; do
+    rm -rf "$TS"/* "$TS"/.[!.]* "$RECORDS"/*.json
+    git -C "$ENGINE" worktree prune
+    echo old > "$TS/copy"
+    echo new > "$root/copy-from"
+    touch -r "$TS/copy" "$root/copy-from"
+    touch -r "$root/copy-from" "$TS/copy"   # one precision for both
+    echo old > "$TS/append"
+    echo old > "$TS/idle-file"
+    for f in less mode idle-dir nest/build; do
+        cmake_build "$TS/$f"
+        echo x > "$TS/$f/extra"
+        chmod 755 "$TS/$f"
+    done
+    git -C "$ENGINE" worktree add -q --detach "$TS/wt-mode"
+    git -C "$ENGINE" worktree add -q --detach "$TS/wt-idle"
+    chmod 755 "$TS/wt-mode"
+    sleep 1
+    began pool-6 "$(date +%s)"
+    sleep 1
+    echo now > "$TS/nest/keep"   # so that only the build in it is stale
+    WRITE_AT="$at" COPY_FROM="$root/copy-from" PATH="$root/bin:$PATH" clean --apply
+    label="T8 a hidden write at the $at"
+    assert_eq "$rc" 0 "$label: exit 0"
+    assert_eq "$(cat "$TS/copy" 2>/dev/null)" "new" "$label: a time-preserving copy over a file survives"
+    assert_contains "$(cat "$TS/append" 2>/dev/null)" "late" "$label: so does an append"
+    for f in copy append less mode nest/build wt-mode; do
+        exists "$TS/$f" "$label: $f stays"
+        assert_contains "$out" "$TS/$f (changed since discovery: written since discovery)" "$label: $f says why"
+    done
+    assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/wt-mode " "$label: the worktree is registered where it was"
+    for f in idle-file idle-dir wt-idle; do gone "$TS/$f" "$label: $f, which nobody wrote to, goes"; done
+    assert_eq "$(find "$TS" -name '.fleet-clean-aside*')" "" "$label: no aside dir is left"
+done
+rm -f "$root/bin/python3"
+ended pool-6
+rm -rf "$TS"/* "$TS"/.[!.]*
+git -C "$ENGINE" worktree prune
+mkdir "$TS/a-vanishes" "$TS/b-stale"
+echo "rm -rf '$TS/a-vanishes'" > "$root/vanish.sh"
+FLEET_CLEAN_APPLY_HOOK="$root/vanish.sh" clean --apply
+assert_eq "$rc" 0 "T8 an entry its owner deletes first is no failure"
+gone "$TS/b-stale" "T8 and the pass goes on to the next"
+
 echo "T9: a registered worktree's own age"
 git -C "$ENGINE" worktree add -q --detach "$TS/wt-stale"
 git -C "$ENGINE" worktree add -q --detach "$TS/wt-fresh"
@@ -419,8 +573,9 @@ assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/wt-fresh " "T9 and stay
 assert_absent "$(git -C "$ENGINE" worktree list)" "tmp/wt-stale " "T9 the other's registration goes with it"
 
 echo "T10: the place of an item is taken before it is put back"
-# The wrapped python3 writes to an item as its move starts, so that it is put
-# back, and gives its path a new owner before the restore. There lexists
+# The wrapped python3 writes to an item as its move starts, or to the top-level
+# file once it is moved, so that it is put back, and gives its path a new owner
+# before the restore. There lexists
 # answers "absent", as it does for a path that appears right after the look.
 rm -rf "$TS"/* "$TS"/.[!.]*
 quarantined() { find "$TS" -path "*/.fleet-clean-aside.*/$1" -print 2>/dev/null; }
@@ -446,7 +601,11 @@ done
 if [[ "\$verb" == aside ]]; then
     case "\$path" in
         */session/build) echo late >> "\$path/CMakeCache.txt" ;;
-        */took-file) echo late >> "\$path" ;;
+        */took-file)
+            "$real_python" "\$@"
+            status=\$?
+            echo late >> "\$to"
+            exit \$status ;;
         */took-empty) echo late >> "\$path/f" ;;
         */took-wt) echo late >> "\$path/build/CMakeCache.txt" ;;
     esac

@@ -431,7 +431,7 @@ Parallel-agent fleet (tmux + Claude)
                                  contains a kept one; exit 0 clean / 1 leaks
                                  / 3 a clone's worktrees unlistable
   fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]...
-              [--temp-only] [--root <clone>]
+              [--temp-only [--temp-id <id>]] [--root <clone>]
                                  report (dry run) or reclaim regenerable disk:
                                  build / build-* / cmake-build-* dirs untouched
                                  N days (default 14) in pools, at the engine
@@ -457,6 +457,8 @@ Parallel-agent fleet (tmux + Claude)
                                  --temp-only looks at the named temp dirs
                                  alone and keeps a running dispatch's scratch
                                  (exit 3: it could not tell, and stopped).
+                                 --temp-id <id> makes it refuse any other
+                                 directory of that name.
                                  Works on a full disk
   fleet-catchup-state start|record|batch-end|done|show|covered …
                                  the platform-catchup run record: selects or

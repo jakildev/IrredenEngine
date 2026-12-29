@@ -2,7 +2,8 @@
 
 `report` serves fleet-health, `gate` the dispatcher and fleet-gate-status, and
 `temp-root` names the directory every other reader of the temp dir must use.
-`test-temp-root` names it for a run that must not touch the live one.
+`test-temp-root` prints "<id> <directory>" for a run that must not touch the
+live one: the id says which directory was checked, whatever has its name later.
 
 FLEET_DISK_MIN_GIB is the floor in GiB (default 32); 0 disables the hold.
 FLEET_ENGINE_ROOT names the main clone (default ~/src/IrredenEngine).
@@ -43,16 +44,25 @@ def temp_root():
     return physical(os.environ.get("FLEET_DISK_TEMP_ROOT") or "/tmp")
 
 
+def directory_id(info):
+    """Which directory an os.stat result is of, whatever its name."""
+    return f"{info.st_dev}:{info.st_ino}"
+
+
 def test_temp_root():
-    """The temp dir of a test or diagnostic run; ValueError for the live one."""
+    """(id, path) of the temp dir of a test or diagnostic run.
+
+    ValueError for the live one.
+    """
     named = os.environ.get("FLEET_DISK_TEMP_ROOT")
     if not named:
         raise ValueError("FLEET_DISK_TEMP_ROOT must name a temp dir, in the environment")
     root = physical(named)
+    info = os.stat(root)
     # The same directory can have two real paths: another case, or a mount.
-    if os.path.samefile(root, physical("/tmp")):
+    if os.path.samestat(info, os.stat(physical("/tmp"))):
         raise ValueError(f"FLEET_DISK_TEMP_ROOT names the live temp dir: {named}")
-    return root
+    return directory_id(info), root
 
 
 def clones_root(named):
@@ -170,7 +180,7 @@ if __name__ == "__main__":
         print(temp_root())
     elif sys.argv[1:] == ["test-temp-root"]:
         try:
-            print(test_temp_root())
+            print(*test_temp_root())
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             sys.exit(str(e))
     else:

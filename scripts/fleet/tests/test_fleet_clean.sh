@@ -836,7 +836,10 @@ mkdir -p "$ENGINE/tmp"
 for args in "--days" "--days=" "--days abc" "--root" "--root=" "--bogus" "--root $TMPROOT/nowhere" \
     "--temp-scratch" "--temp-scratch=" "--temp-scratch $TMPROOT/nowhere" "--temp-scratch $HOME" \
     "--temp-scratch $ENGINE/tmp" "--temp-only" "--temp-only --days 0 --temp-scratch $TS" \
-    "--temp-only --wipe-builds --temp-scratch $TS"; do
+    "--temp-only --wipe-builds --temp-scratch $TS" "--temp-id 1:2" "--temp-id 1:2 --temp-scratch $TS" \
+    "--temp-only --temp-scratch $TS --temp-id" "--temp-only --temp-scratch $TS --temp-id=" \
+    "--temp-only --temp-scratch $TS --temp-id 12" \
+    "--temp-only --temp-scratch $TS --temp-scratch $TS --temp-id=1:2"; do
     # shellcheck disable=SC2086
     run_clean $args
     assert_eq "$rc" "2" "T4 '$args' is a usage error"

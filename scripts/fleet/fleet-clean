@@ -3,7 +3,7 @@
 # clone and in the agents' scratch outside it.
 #
 #   fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]...
-#               [--temp-only] [--root <engine-clone>]
+#               [--temp-only [--temp-id <id>]] [--root <engine-clone>]
 #
 # Dry run by default: one line per reclaimable item with its size, then a total.
 # The clone is --root (default FLEET_ENGINE_ROOT, else ~/src/IrredenEngine) plus
@@ -88,7 +88,10 @@
 # taken by then, both stay: the item is reported with where it is now. What a
 # pass moved aside and neither judged nor put back stays in
 # .fleet-clean-aside.*/ at any age, in every mode, and each --temp-only --apply
-# pass fails until a person moved it back or deleted it.
+# pass fails until a person moved it back or deleted it. The pass also stops, as
+# above, when a named temp dir is no longer the directory it began on. --temp-id
+# <id>, with one --temp-scratch, says which one that must be, for a caller that
+# checked it earlier (fleet_host_disk.py test-temp-root prints the id).
 #
 # Never touched: a worktree that is busy (a reservation, a claim it owns, an
 # in-flight dispatch record naming it, a heartbeat within the hour, or, in the
@@ -109,7 +112,8 @@
 # Exit status: 0 success, 1 a deletion failed, a clone's worktrees could not be
 # listed or an earlier pass left something aside, 2 usage error, 3 --temp-only
 # stopped, at the start or between two deletions, because it could not tell
-# what the running dispatches own (1 when something failed before that too).
+# what the running dispatches own or the temp dir was replaced (1 when something
+# failed before that too).
 #
 # FLEET_CLEAN_NOW (epoch seconds) pins the clock for tests.
 # FLEET_CLEAN_TEMP_ROOT names the one dir that counts as a temp dir for the
@@ -129,7 +133,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fleet-common.sh"
 
 usage_error() {
     echo "fleet-clean: $1" >&2
-    echo "usage: fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]... [--temp-only] [--root <engine-clone>]" >&2
+    echo "usage: fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]... [--temp-only [--temp-id <id>]] [--root <engine-clone>]" >&2
     exit 2
 }
 
@@ -137,6 +141,7 @@ days=14
 apply=0
 wipe=0
 temp_only=0
+temp_id=""
 root="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
 temp_scratch=()
 while [[ $# -gt 0 ]]; do
@@ -144,6 +149,12 @@ while [[ $# -gt 0 ]]; do
         --apply) apply=1; shift ;;
         --wipe-builds) wipe=1; shift ;;
         --temp-only) temp_only=1; shift ;;
+        --temp-id)
+            [[ $# -ge 2 ]] || usage_error "--temp-id needs a value"
+            temp_id="$2"
+            [[ "$temp_id" =~ ^[0-9]+:[0-9]+$ ]] || usage_error "--temp-id wants <device>:<inode>, got '$temp_id'"
+            shift 2 ;;
+        --temp-id=*) set -- --temp-id "${1#--temp-id=}" "${@:2}" ;;
         --days)
             [[ $# -ge 2 ]] || usage_error "--days needs a value"
             days="$2"; shift 2 ;;
@@ -167,6 +178,9 @@ if (( temp_only )); then
     (( ${#temp_scratch[@]} > 0 )) || usage_error "--temp-only needs --temp-scratch"
     (( days > 0 )) || usage_error "--temp-only wants --days of at least 1, got '$days'"
     (( ! wipe )) || usage_error "--temp-only and --wipe-builds exclude each other"
+fi
+if [[ -n "$temp_id" ]]; then
+    (( temp_only && ${#temp_scratch[@]} == 1 )) || usage_error "--temp-id needs --temp-only and one --temp-scratch"
 fi
 [[ -n "$root" ]] || usage_error "--root needs a value"
 root="${root%/}"
@@ -231,13 +245,14 @@ DISPATCH_SCRATCH="$(cd "$(dirname "$self")" && pwd)/fleet_dispatch_scratch.py"
 # --temp-only: DISPATCH_OWNER[<temp dir>/<entry>] = the pane of the running
 # dispatch during which that entry appeared. The age cutoff moves back to the
 # start of the oldest running dispatch, which covers what it writes into
-# entries older than itself.
+# entries older than itself. TEMP_ID[<temp dir>] = which directory that is.
 cutoff=$((now - days * 86400))
-declare -A DISPATCH_OWNER=()
+declare -A DISPATCH_OWNER=() TEMP_ID=()
 if (( temp_only )); then
     for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
         t="${t%/}"
-        mapfile -d '' -t fields < <(python3 "$DISPATCH_SCRATCH" protected --root "$t")
+        mapfile -d '' -t fields < <(python3 "$DISPATCH_SCRATCH" protected --root "$t" \
+            ${temp_id:+--root-id "$temp_id"})
         case "${fields[0]:-}" in
             known) ;;
             unknown)
@@ -247,10 +262,11 @@ if (( temp_only )); then
                 echo "fleet-clean: error: could not read the running dispatches' scratch in $t" >&2
                 exit 1 ;;
         esac
-        if [[ -n "${fields[1]}" ]] && (( fields[1] < cutoff )); then
-            cutoff="${fields[1]}"
+        TEMP_ID["$t"]="${fields[1]}"
+        if [[ -n "${fields[2]}" ]] && (( fields[2] < cutoff )); then
+            cutoff="${fields[2]}"
         fi
-        for (( i = 2; i + 1 < ${#fields[@]}; i += 2 )); do
+        for (( i = 3; i + 1 < ${#fields[@]}; i += 2 )); do
             DISPATCH_OWNER["$t/${fields[i]}"]="${fields[i + 1]}"
         done
     done
@@ -363,8 +379,9 @@ file_id() {
     stat -c '%d:%i' -- "$1" 2>/dev/null || stat -f '%d:%i' -- "$1" 2>/dev/null || true
 }
 
+# size_kb <path> — its size; 0 for one that is gone, which is no error here.
 size_kb() {
-    du -sk "$1" 2>/dev/null | awk '{k = $1} END {print k + 0}'
+    { du -sk "$1" 2>/dev/null || true; } | awk '{k = $1} END {print k + 0}'
 }
 
 # File lists are newline-separated strings held in memory, never files: the
@@ -1274,7 +1291,8 @@ still_old() {
 # written_aside <guard kind> <at> <ref> — something in the item moved to <at> was
 # written after <ref>. The move itself changes the inode of the item, and git
 # rewrites a worktree's .git link, so those two do not count: a write to the
-# item shows in its modification time. A walk that fails answers yes.
+# item shows in its modification time, and fleet_dispatch_scratch.py compared
+# the item across the move. A walk that fails answers yes.
 written_aside() {
     local out
     out=$(find "$2" -maxdepth 0 -newer "$3" -print 2>/dev/null) && [[ -z "$out" ]] || return 0
@@ -1330,7 +1348,7 @@ set_aside() {
     fi
     worktree_of "$i"
     ASIDE="$dir/$i" ASIDE_PENDING="$i"
-    WHY=$(python3 "$DISPATCH_SCRATCH" aside --root "$t" --path "$path" \
+    WHY=$(python3 "$DISPATCH_SCRATCH" aside --root "$t" --root-id "${TEMP_ID["$t"]}" --path "$path" \
         --cutoff "$cutoff" --to "$dir/$i" ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1) || rc=$?
     WHY="${WHY//$'\r'/}"
     if (( rc == 0 )); then look "$i" "$ASIDE" || rc=$?; fi
@@ -1351,6 +1369,19 @@ set_aside() {
     fi
     ASIDE_PENDING=""
     return "$rc"
+}
+
+# temp_dir_replaced — why a named temp dir is not known to be the directory the
+# pass began on: an item gone or changed in it is then no verdict on that item.
+# Prints nothing and fails when each one is.
+temp_dir_replaced() {
+    local t why
+    for t in "${!TEMP_ID[@]}"; do
+        why=$(python3 "$DISPATCH_SCRATCH" held --root "$t" --root-id "${TEMP_ID["$t"]}" 2>&1) && continue
+        printf '%s' "${why//$'\r'/}"
+        return 0
+    done
+    return 1
 }
 
 # item_failed <i> — report item <i> as failed, for the reason in WHY.
@@ -1400,6 +1431,10 @@ for i in ${order[@]+"${order[@]}"}; do
     rc=0
     look "$i" || rc=$?
     if (( rc == 0 && temp_only )); then set_aside "$i" || rc=$?; fi
+    if (( temp_only && rc != 0 && rc != 3 )) && why=$(temp_dir_replaced); then
+        (( rc == 4 )) || item_failed "$i"
+        WHY="$why" rc=3
+    fi
     case "$rc" in
         0) ;;
         3)

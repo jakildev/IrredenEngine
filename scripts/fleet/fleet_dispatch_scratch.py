@@ -16,44 +16,53 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       write an inventory and print its id
   retire
       delete the inventories nothing names
-  protected --root <dir>
-      NUL-terminated fields: "known", the start of the oldest running dispatch
-      (empty with none), then <entry name>, <agent> for each protected entry;
-      or "unknown" and the reason, with exit status 3
-  aside --root <dir> --path <path> --cutoff <epoch> --to <path>
+  protected --root <dir> [--root-id <id>]
+      NUL-terminated fields: "known", the id of <dir>, the start of the oldest
+      running dispatch (empty with none), then <entry name>, <agent> for each
+      protected entry; or "unknown" and the reason, with exit status 3
+  held --root <dir> --root-id <id>
+      nothing, or exit 3 with the reason when <dir> is another directory by now
+  aside --root <dir> --root-id <id> --path <path> --cutoff <epoch> --to <path>
       move <path> to <to>, or exit 4 with the reason it must stay. The check
       runs again once it is moved, so a record published before the move is
-      always seen. Whatever the exit status, what is at <to> afterwards was
-      moved: a caller that got anything but 0 undoes that with restore.
+      always seen. So does a comparison of <path> itself, a file's content
+      included: the move hides a change time. Whatever the exit status, what is
+      at <to> afterwards was moved: a caller that got anything but 0 undoes that
+      with restore. <to> must be in a dir made in <root> for this pass, so that
+      the move fails in any other directory that takes the name <root>.
   restore --path <path> --to <path>
       move <path> back to <to> in one step that refuses a <to> that exists,
       whoever made it and when; <path> then stays where it is
 For the last two, --worktree-of <clone> names the clone <path> is a registered
-worktree of, so that its registration follows the move.
+worktree of, so that its registration follows the move. --root-id is the id a
+caller got for <dir> earlier (fleet_host_disk.directory_id).
 
 Exit status: 0 done, 1 failed, 2 usage, 3 some running dispatch's scratch is
 not known (no inventory, an unreadable one, another directory's, or records
-that cannot be listed), 4 kept.
+that cannot be listed) or <dir> is not the directory <id> names, 4 kept.
 """
 
 import argparse
 import ctypes
 import errno
+import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import uuid
 from pathlib import Path
 
+from fleet_host_disk import directory_id
 from fleet_runtime import atomic_json
 
 ID_RE = re.compile(r"[0-9a-f]{32}")
 
 
 class Unknown(Exception):
-    """A running dispatch whose scratch cannot be told from the rest."""
+    """What the running dispatches own in the temp dir cannot be told."""
 
 
 class Kept(Exception):
@@ -193,6 +202,52 @@ def check(root, name, identity, cutoff):
             raise Kept(f"the running dispatch on {agent} began before this pass's cutoff")
 
 
+def held_root(root, expected):
+    """The id of <root>; Unknown when it is not the <expected> one."""
+    try:
+        found = directory_id(os.stat(root))
+    except OSError as e:
+        raise Unknown(f"{root} cannot be read ({type(e).__name__})") from e
+    if expected and found != expected:
+        raise Unknown(f"{root} is not the directory this pass was started on")
+    return found
+
+
+def lasting(path):
+    """What a rename of <path> leaves alone and a write to it does not.
+
+    A write can restore the size and the modification time, so a file's content
+    counts too. What is inside a directory keeps its own change time.
+    """
+    info = os.lstat(path)
+    content = None
+    if stat.S_ISREG(info.st_mode):
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            while block := f.read(1 << 20):
+                digest.update(block)
+        content = digest.hexdigest()
+    elif stat.S_ISDIR(info.st_mode):
+        content = sorted(os.listdir(path))
+    return (identify(path), info.st_mode, info.st_uid, info.st_gid, info.st_nlink,
+            info.st_size, info.st_mtime_ns, content)
+
+
+def unwritten(path, cutoff):
+    """`lasting` of <path>; Kept when it was written after <cutoff>."""
+    try:
+        found = lasting(path)
+        # Read last: an old change time vouches for all that was read before it.
+        info = os.lstat(path)
+    except FileNotFoundError:
+        raise Kept("it is gone") from None
+    except OSError as e:
+        raise Kept(f"cannot be read ({type(e).__name__})") from e
+    if max(info.st_mtime_ns, info.st_ctime_ns) > cutoff * 10**9:
+        raise Kept("written since discovery")
+    return found
+
+
 def move(path, target, clone):
     if clone is None:
         os.rename(path, target)
@@ -242,16 +297,25 @@ def restore(path, target, clone=None):
         raise OSError(f"{target} is back, but git worktree repair: {done.stderr.strip()}")
 
 
-def aside(root, path, cutoff, target, clone=None):
+def aside(root, root_id, path, cutoff, target, clone=None):
+    held_root(root, root_id)
     name = top_level(root, path)
     try:
         identity = identify(os.path.join(root, name))
     except FileNotFoundError:
         raise Kept("it is gone") from None
     check(root, name, identity, cutoff)
+    before = unwritten(path, cutoff)
     move(path, target, clone)
     # Not undone here: a failure to undo it would take the place of the reason.
+    held_root(root, root_id)
     check(root, name, identity, cutoff)
+    try:
+        after = lasting(target)
+    except OSError as e:
+        raise Kept(f"cannot be read ({type(e).__name__})") from e
+    if after != before:
+        raise Kept("written since discovery")
 
 
 def retire():
@@ -272,8 +336,9 @@ def write_fields(*fields):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("verb", choices=("take", "retire", "protected", "aside", "restore"))
+    parser.add_argument("verb", choices=("take", "retire", "protected", "held", "aside", "restore"))
     parser.add_argument("--root")
+    parser.add_argument("--root-id")
     parser.add_argument("--now", type=int)
     parser.add_argument("--path")
     parser.add_argument("--cutoff", type=int)
@@ -281,11 +346,12 @@ def main(argv):
     parser.add_argument("--worktree-of")
     args = parser.parse_args(argv)
     needs = {"take": ("root", "now"), "retire": (), "protected": ("root",),
-             "aside": ("root", "path", "cutoff", "to"),
+             "held": ("root", "root_id"),
+             "aside": ("root", "root_id", "path", "cutoff", "to"),
              "restore": ("path", "to")}[args.verb]
     for name in needs:
         if getattr(args, name) in (None, ""):
-            parser.error(f"{args.verb} needs --{name}")
+            parser.error(f"{args.verb} needs --{name.replace('_', '-')}")
     try:
         if args.verb == "take":
             print(take(args.root, args.now))
@@ -293,14 +359,17 @@ def main(argv):
             retire()
         elif args.verb == "protected":
             try:
+                ident = held_root(args.root, args.root_id)
                 start, owners = protection(args.root)
             except Unknown as e:
                 write_fields("unknown", str(e))
                 return 3
-            write_fields("known", "" if start is None else str(start),
+            write_fields("known", ident, "" if start is None else str(start),
                          *(field for row in owners.items() for field in row))
+        elif args.verb == "held":
+            held_root(args.root, args.root_id)
         elif args.verb == "aside":
-            aside(args.root, args.path, args.cutoff, args.to, args.worktree_of)
+            aside(args.root, args.root_id, args.path, args.cutoff, args.to, args.worktree_of)
         else:
             restore(args.path, args.to, args.worktree_of)
     except Unknown as e:

@@ -3023,7 +3023,7 @@ AUTO_CLEAN_INTERVAL_SECONDS=3600
 # due: at the first tick of a dispatcher process, then hourly. A self-reload
 # keeps the pid, so it does not make a pass due. The disk gate has no say here:
 # a full disk is what the pass is for. $1 = the physical temp dir to clean,
-# default the fleet's own.
+# default the fleet's own; $2 = the id of the only directory it may be.
 auto_clean_tick() {
     [[ "${FLEET_AUTO_CLEAN:-0}" == 1 && "$DISPATCH_MODE" != dry-run ]] || return 0
     local now last="" pid=""
@@ -3041,7 +3041,7 @@ auto_clean_tick() {
         return 0
     fi
     unset "GATE_CLOSED_LOGGED[auto-clean-stamp]"
-    auto_clean_pass "$now" "${1:-}" </dev/null &
+    auto_clean_pass "$now" "${1:-}" "${2:-}" </dev/null &
 }
 
 auto_clean_pass() {
@@ -3057,7 +3057,7 @@ auto_clean_pass() {
     if [[ -n "$root" ]]; then
         FLEET_STATE_DIR="$STATE_DIR" FLEET_CLEAN_NOW="$now" \
             "$BASH" "$FLEET_LIB_DIR/fleet-clean" --apply --temp-only --temp-scratch "$root" \
-            --days "${FLEET_AUTO_CLEAN_DAYS:-1}" --root "$ENGINE" > "$out" 2>&1 || rc=$?
+            ${3:+--temp-id "$3"} --days "${FLEET_AUTO_CLEAN_DAYS:-1}" --root "$ENGINE" > "$out" 2>&1 || rc=$?
     else
         rc=1
     fi
@@ -6278,9 +6278,9 @@ case "${1:-}" in
         # Test/debug: one pass of the unattended temp cleanup's schedule, then
         # wait for the pass it started. Refused unless the environment names a
         # temp dir other than the live one, and the pass gets the directory
-        # that was checked.
-        _test_root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" test-temp-root | tr -d '\r') || _test_root=""
-        if [[ -z "$_test_root" ]]; then
+        # that was checked, with its id: another one can take its name.
+        _test_dir=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" test-temp-root | tr -d '\r') || _test_dir=""
+        if [[ -z "$_test_dir" ]]; then
             echo "fleet-dispatcher --auto-clean-tick: refused, no temp dir of its own" >&2
             exit 2
         fi
@@ -6289,7 +6289,7 @@ case "${1:-}" in
             if [[ -n "${FLEET_DISPATCHER_TEST_TICK_HOOK:-}" ]]; then
                 "$FLEET_DISPATCHER_TEST_TICK_HOOK" "$((_tick + 1))"
             fi
-            auto_clean_tick "$_test_root"
+            auto_clean_tick "${_test_dir#* }" "${_test_dir%% *}"
             wait
         done
         exit 0
