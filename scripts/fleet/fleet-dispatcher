@@ -290,6 +290,10 @@ for _key in "${_runtime_keys[@]}"; do
     [[ -v "$_key" ]] && _runtime_env[$_key]="${!_key}"
 done
 _env_engine_root="${FLEET_ENGINE_ROOT:-}"
+# Test seams of fleet_host_disk.py. The conf has no say: a value it left
+# unexported would reach this shell and not the helper.
+_env_disk_temp_root="${FLEET_DISK_TEMP_ROOT:-}"
+_env_disk_readings_file="${FLEET_DISK_READINGS_FILE:-}"
 if [[ -f "$FLEET_CONF" ]]; then
     # shellcheck disable=SC1090
     source "$FLEET_CONF"
@@ -304,7 +308,8 @@ unset _runtime_env _runtime_keys _key
 if [[ -n "$_env_engine_root" ]]; then
     FLEET_ENGINE_ROOT="$_env_engine_root"
 fi
-unset _env_engine_root
+export FLEET_DISK_TEMP_ROOT="$_env_disk_temp_root" FLEET_DISK_READINGS_FILE="$_env_disk_readings_file"
+unset _env_engine_root _env_disk_temp_root _env_disk_readings_file
 ENGINE="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
 GAME="$ENGINE/creations/game"
 # FLEET_MODEL_FABLE_PROBED is fleet-up's probe of an unpinned fable class. It
@@ -1373,12 +1378,16 @@ write_dispatch_record() {
     # concurrency-cap key, which a routed launch can legitimately differ from.
     local launch_class="${7:-}"
     local retest_record="${8:-}" retest_observed="${9:-}" retest_started="${10:-}" retest_token="${11:-}"
+    # ${12} = the temp dir inventory that tells this dispatch's scratch from
+    # the rest (fleet_dispatch_scratch.py).
+    local scratch_inventory="${12:-}"
     local ts epoch extra="" shadow=""
     ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
     epoch=$(date +%s)   # read back by cleanup_stale_dispatches for the empty-exit streak
     extra=$(printf ',"runtime":"%s"' "$runtime")
     [[ -n "$agent" ]] && extra+=$(printf ',"agent":"%s"' "$agent")
     [[ -n "$launch_class" ]] && extra+=$(printf ',"launch_class":"%s"' "$launch_class")
+    [[ -n "$scratch_inventory" ]] && extra+=$(printf ',"scratch_inventory":"%s"' "$scratch_inventory")
     if [[ -n "$retest_record" && "$retest_observed" =~ ^[0-9]+$ \
           && "$retest_started" =~ ^[0-9]+$ && -n "$retest_token" ]]; then
         extra+=$(printf ',"usage_retest_record":"%s","usage_retest_observed":%s,"usage_retest_started":%s,"usage_retest_token":"%s"' \
@@ -2322,7 +2331,7 @@ cleanup_stale_dispatches() {
         return
     fi
     local file role pane dispatched_epoch class claimed target agent verdict updated detail runtime shadow wrapper_pid
-    local retest_record retest_observed retest_started retest_token retest_result
+    local retest_record retest_observed retest_started retest_token retest_result completed=""
     for file in "$DISPATCH_DIR"/*.json; do
         [[ -e "$file" ]] || continue
         role=$(sed -n 's/.*"role":"\([^"]*\)".*/\1/p' "$file" | head -n 1)
@@ -2435,7 +2444,9 @@ cleanup_stale_dispatches() {
         [[ -n "$role" ]] && cap_release_note_completion "$role"
         log "dispatch for $role on $pane completed (pane returned to shell${claimed:+, outcome=$claimed}${target:+, target=$target}${verdict:+, verdict=$verdict}${runtime:+, runtime=$runtime})"
         rm -f "$file"
+        completed=1
     done
+    [[ -z "$completed" ]] || retire_scratch_inventories
     assess_pass_end
     expire_abandon_pins
 }
@@ -2970,6 +2981,172 @@ sample_load_gate() {
     fi
 }
 
+# The disk floor. Under it, or with a volume that cannot be read, nothing is
+# launched, not even a resume or a refill of the load floor.
+disk_gate_status() {
+    local status
+    status=$(FLEET_DISK_MIN_GIB="${FLEET_DISK_MIN_GIB:-}" FLEET_ENGINE_ROOT="$ENGINE" \
+        python3 "$FLEET_LIB_DIR/fleet_host_disk.py" gate 2>/dev/null | tr -d '\r') || status=""
+    [[ "$status" == open || "$status" == closed:* ]] || status="closed:the disk probe failed"
+    echo "$status"
+}
+
+DISK_GATE=open
+DISK_GATE_CLOSED_TICKS=0
+sample_disk_gate() {
+    local alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/dispatcher-disk"
+    DISK_GATE=$(disk_gate_status)
+    log_gate_transition disk "$DISK_GATE" "disk gate" "holding every launch" "launches resumed"
+    if [[ "$DISK_GATE" == open ]]; then
+        DISK_GATE_CLOSED_TICKS=0
+        [[ ! -f "$alert" ]] || rm -f "$alert" 2>/dev/null || true
+        return 0
+    fi
+    DISK_GATE_CLOSED_TICKS=$((DISK_GATE_CLOSED_TICKS + 1))
+    if (( DISK_GATE_CLOSED_TICKS == 3 )); then
+        log "WARNING: disk gate $DISK_GATE; every launch is held until the space is back"
+        mkdir -p "$(dirname "$alert")" 2>/dev/null || true
+        printf 'every launch is held: %s\n' "${DISK_GATE#closed:}" > "$alert" 2>/dev/null || true
+    fi
+    return 0
+}
+
+# --- Unattended temp cleanup -----------------------------------------------
+
+# End the protection of scratch no dispatch can come back to, and the sessions
+# interrupted too long ago to come back. Runs only here, in the process that
+# publishes the dispatch records. Whatever it leaves behind still protects.
+# The completion pass runs before the tick refreshes DISPATCH_MODE, so the mode is
+# read here.
+retire_scratch_inventories() {
+    local keep=()
+    [[ "$(read_dispatch_mode)" != dry-run ]] || keep=(--keep-sessions)
+    end_old_sessions retire ${keep[@]+"${keep[@]}"} || true
+}
+
+# The same limit for the one pane about to be launched, whatever else runs or is
+# cleaned up. Belongs before the first read of the pane's sidecar: gate, route,
+# claim and wrapper must all find the session there or all find it gone. Fails
+# when it cannot tell or cannot end the session: nothing may launch there, the
+# wrapper would resume it. A dry-run launch resumes nothing and ends nothing.
+# $1 = the pane's worktree basename.
+expire_session() {
+    [[ "$DISPATCH_MODE" != dry-run ]] || return 0
+    end_old_sessions expire --agent "$1"
+}
+
+# $@ = the fleet_dispatch_scratch.py verb that ends them, and its arguments. What
+# it prints is logged, a failure once until it changes or a run succeeds.
+end_old_sessions() {
+    local said line key="end-sessions $*" rc=0
+    said=$(FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
+        python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" "$@" --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r') || rc=$?
+    if (( rc == 0 )); then
+        unset "GATE_CLOSED_LOGGED[$key]"
+    else
+        said="${said:-the check of old sessions ($*) failed (exit $rc)}"
+        [[ "${GATE_CLOSED_LOGGED[$key]:-}" != "$said" ]] || return 1
+        GATE_CLOSED_LOGGED[$key]="$said"
+    fi
+    while IFS= read -r line; do
+        [[ -z "$line" ]] || log "$line"
+    done <<< "$said"
+    (( rc == 0 ))
+}
+
+AUTO_CLEAN_DIR="$STATE_DIR/auto-clean"
+AUTO_CLEAN_INTERVAL_SECONDS=3600
+
+# Start a background fleet-clean pass over the fleet's temp dir when one is
+# due: at the first tick of a dispatcher process, then hourly. A self-reload
+# keeps the pid, so it does not make a pass due. The disk gate has no say here:
+# a full disk is what the pass is for. $1 = the physical temp dir to clean,
+# default the fleet's own; $2 = the id of the only directory it may be.
+auto_clean_tick() {
+    [[ "${FLEET_AUTO_CLEAN:-0}" == 1 && "$DISPATCH_MODE" != dry-run ]] || return 0
+    local now last="" pid=""
+    now=$(dispatcher_now)
+    read -r last pid < "$AUTO_CLEAN_DIR/started" 2>/dev/null || true
+    if [[ "$pid" == "$$" && "$last" =~ ^[0-9]+$ ]] \
+        && (( now >= last && now - last < AUTO_CLEAN_INTERVAL_SECONDS )); then
+        return 0
+    fi
+    if ! { mkdir -p "$AUTO_CLEAN_DIR" && printf '%s %s\n' "$now" "$$" > "$AUTO_CLEAN_DIR/started"; } 2>/dev/null; then
+        # A pass that cannot be stamped would start again on every tick.
+        [[ -n "${GATE_CLOSED_LOGGED[auto-clean-stamp]:-}" ]] \
+            || log "auto clean: cannot write $AUTO_CLEAN_DIR/started; no pass starts"
+        GATE_CLOSED_LOGGED[auto-clean-stamp]=1
+        return 0
+    fi
+    unset "GATE_CLOSED_LOGGED[auto-clean-stamp]"
+    retire_scratch_inventories
+    auto_clean_pass "$now" "${1:-}" "${2:-}" </dev/null &
+}
+
+auto_clean_pass() {
+    local now="$1" alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/dispatcher-auto-clean"
+    local out="$AUTO_CLEAN_DIR/last.log" lock="$AUTO_CLEAN_DIR/lock.d" token root="$2" rc=0 last held
+    if ! fleet_pid_lock_acquire "$lock" "$BASHPID"; then
+        log "auto clean: the previous pass is still running; not starting another"
+        return 0
+    fi
+    token=$(cat "$lock/token" 2>/dev/null || true)
+    [[ -n "$root" ]] \
+        || root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>"$out" | tr -d '\r') || root=""
+    if [[ -n "$root" ]]; then
+        FLEET_STATE_DIR="$STATE_DIR" FLEET_SESSIONS_DIR="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}" \
+            FLEET_CLEAN_NOW="$now" \
+            "$BASH" "$FLEET_LIB_DIR/fleet-clean" --apply --temp-only --temp-scratch "$root" \
+            ${3:+--temp-id "$3"} --days "${FLEET_AUTO_CLEAN_DAYS:-1}" --root "$ENGINE" > "$out" 2>&1 || rc=$?
+    else
+        rc=1
+    fi
+    last=$(tail -n 1 "$out" 2>/dev/null || true)
+    case "$rc" in
+        0)
+            log "auto clean: $last"
+            rm -f "$alert" "$AUTO_CLEAN_DIR/held" 2>/dev/null || true ;;
+        3)
+            # The pass could not tell what the dispatches own, and
+            # stopped there. A dispatch whose scratch is unknown ends by itself;
+            # a record that never does would stop every pass without a word.
+            held=$(cat "$AUTO_CLEAN_DIR/held" 2>/dev/null || true)
+            [[ "$held" =~ ^[0-9]+$ ]] || held=0
+            held=$((held + 1))
+            printf '%s\n' "$held" > "$AUTO_CLEAN_DIR/held" 2>/dev/null || true
+            log "auto clean: held; $last"
+            if (( held >= 3 )); then
+                (( held > 3 )) || log "WARNING: auto clean was held in $held passes; $last"
+                mkdir -p "$(dirname "$alert")" 2>/dev/null || true
+                printf 'auto clean was held in %s passes: %s\n' "$held" "$last" > "$alert" 2>/dev/null || true
+            fi ;;
+        *)
+            log "WARNING: auto clean failed (exit $rc): $last; see $out"
+            mkdir -p "$(dirname "$alert")" 2>/dev/null || true
+            printf 'auto clean failed (exit %s): %s; see %s\n' "$rc" "$last" "$out" > "$alert" 2>/dev/null || true ;;
+    esac
+    [[ -z "$token" ]] || fleet_pid_lock_release "$lock" "$token" || true
+}
+
+# The id of the temp dir inventory a launch's record carries: the first one of
+# the session the wrapper will resume, else a new one. $1 = role, $2 = the pane's
+# worktree basename, $3 = runtime, $4 = target. Prints nothing when there is none
+# to name, and automatic cleanup then deletes nothing while the launch runs.
+launch_scratch_inventory() {
+    local sidecar="${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$2.session.json" root id
+    if [[ -n "$2" && -f "$sidecar" \
+          && -n "$(resumed_session_field "$sidecar" "$1" session_id "$3" "$4")" ]]; then
+        id=$(resumed_session_field "$sidecar" "$1" scratch_inventory "$3" "$4")
+        [[ -n "$id" ]] || return 0
+        ! FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" readable \
+            --id "$id" >/dev/null 2>&1 || echo "$id"
+        return 0
+    fi
+    root=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" temp-root 2>/dev/null | tr -d '\r') || return 0
+    FLEET_STATE_DIR="$STATE_DIR" python3 "$FLEET_LIB_DIR/fleet_dispatch_scratch.py" take \
+        --root "$root" --now "$(dispatcher_now)" 2>/dev/null | tr -d '\r' || true
+}
+
 quiet_gate_status() {
     if ! command -v ir-acquire >/dev/null 2>&1; then
         echo "off"
@@ -3328,9 +3505,10 @@ decline_standdown_count() {
 
 # Why the last "claim budget spent" tick actually stalled: route-failed,
 # claude-quota-closed, codex-unavailable, codex-cooldown, resume-route-failed,
-# no-projection-slice, or the mundane claim-attempts-exhausted. Set by
-# assign_for_pane and its dispatch_role callers before every assign_budget_hit;
-# consumed by note_gate_block so the log names the real cause.
+# session-expiry-failed, no-projection-slice, or the mundane
+# claim-attempts-exhausted. Set by assign_for_pane and its dispatch_role callers
+# before every assign_budget_hit; consumed by note_gate_block so the log names
+# the real cause.
 ASSIGN_BLOCK_REASON=""
 declare -A DISPATCH_GATE_REASON=()
 declare -A DISPATCH_GATE_COUNT=()
@@ -4511,7 +4689,7 @@ dispatch_role() {
     if [[ ! -f "$trigger_file" ]]; then
         return
     fi
-    if [[ "$LOAD_GATE" == closed:* ]] || ! quiet_gate_open; then
+    if [[ "$LOAD_GATE" == closed:* || "$DISK_GATE" == closed:* ]] || ! quiet_gate_open; then
         return
     fi
 
@@ -4914,10 +5092,12 @@ dispatch_role() {
         ASSIGN_RUNTIME="" ASSIGN_MODEL="" ASSIGN_EFFORT="" ASSIGN_CLASS=""
         ASSIGN_PINNED="" ASSIGN_PIN_MODEL="" ASSIGN_PIN_EPOCH=""
         ASSIGN_AUTH_PRECHECKED="" ASSIGN_TARGET_EFFORT=""
+        pane_basename=$(pane_worktree_basename "$pane_id") || pane_basename=""
+        if ! expire_session "$pane_basename"; then
+            ASSIGN_BLOCK_REASON="session-expiry-failed"; assign_budget_hit=1; continue
+        fi
         if [[ -n "${ROLE_TARGET_BOUND[$role]+x}" && "$DISPATCH_MODE" == "live" ]]; then
-            if ! pane_basename=$(pane_worktree_basename "$pane_id"); then
-                continue
-            fi
+            [[ -n "$pane_basename" ]] || continue
             if [[ "$role" != "worker" ]] || ! worktree_is_reserved "$pane_basename"; then
                 assign_for_pane "$role" "$pane_basename" "$pane_key" && assign_rc=0 || assign_rc=$?
                 assignment_walked=1
@@ -5111,9 +5291,8 @@ dispatch_role() {
         # remains as defense-in-depth.
         # Publish the record before send-keys so the wrapper can stamp its PID
         # immediately; writing it afterward races a fast-starting pane.
-        # Only the target-bound branch above resolves the basename; every
-        # record carries it, so a targetless launch resolves it here.
-        [[ -n "$pane_basename" ]] || pane_basename=$(pane_worktree_basename "$pane_id") || true
+        local scratch_inventory
+        scratch_inventory=$(launch_scratch_inventory "$role" "$pane_basename" "$launch_runtime" "$target_arg")
         if ! fleet_pid_lock_acquire "$DISPATCH_ADMISSION_LOCK" "$$"; then
             ASSIGN_BLOCK_REASON="capture-admission-lock-held"
             assign_budget_hit=1
@@ -5133,7 +5312,8 @@ dispatch_role() {
         fi
         write_dispatch_record "$role" "$pane_id" "$(dispatch_class_key "$role")" "$target_arg" \
             "$pane_basename" "$launch_runtime" "${ASSIGN_RUNTIME:+$ASSIGN_CLASS}" \
-            "$USAGE_RETEST_RECORD" "$USAGE_RETEST_OBSERVED" "$USAGE_RETEST_STARTED" "$USAGE_RETEST_TOKEN"
+            "$USAGE_RETEST_RECORD" "$USAGE_RETEST_OBSERVED" "$USAGE_RETEST_STARTED" "$USAGE_RETEST_TOKEN" \
+            "$scratch_inventory"
         fleet_pid_lock_release "$DISPATCH_ADMISSION_LOCK" "$admission_token" || {
             rm -f "$(dispatch_record "$pane_id")"
             ASSIGN_BLOCK_REASON="capture-admission-release-failed"
@@ -5894,6 +6074,8 @@ main() {
         # this tick's Codex launches.
         codex_usage_probe
 
+        auto_clean_tick
+        sample_disk_gate
         sample_load_gate
         # Fleet-wide usage gate. Closed → skip the dispatch_role pass
         # entirely; triggers stay in place for next tick. The
@@ -6060,6 +6242,7 @@ case "${1:-}" in
                 "$FLEET_DISPATCHER_TEST_TICK_HOOK" "$((_tick + 1))"
                 cleanup_stale_dispatches
             fi
+            sample_disk_gate
             sample_load_gate
             if [[ -n "${FLEET_DISPATCHER_TEST_USAGE_GATE_OPEN:-}" ]] \
                 && ! usage_gate_open; then
@@ -6086,6 +6269,7 @@ case "${1:-}" in
         fi
         DISPATCH_MODE="$(read_dispatch_mode)"
         for (( _tick = 0; _tick < ${2:-1}; _tick++ )); do
+            sample_disk_gate
             sample_load_gate
             codex_usage_probe
             for _role in "${DISPATCHED_ROLES[@]}"; do
@@ -6130,6 +6314,26 @@ case "${1:-}" in
         CLAIM_ATTEMPTS_LEFT=$CLAIM_ATTEMPTS_PER_TICK
         assign_for_pane "$2" "$3" "test-$3" || true
         echo "target=$ASSIGNMENT"
+        exit 0
+        ;;
+    --auto-clean-tick)
+        # Test/debug: one pass of the unattended temp cleanup's schedule, then
+        # wait for the pass it started. Refused unless the environment names a
+        # temp dir other than the live one, and the pass gets the directory
+        # that was checked, with its id: another one can take its name.
+        _test_dir=$(python3 "$FLEET_LIB_DIR/fleet_host_disk.py" test-temp-root | tr -d '\r') || _test_dir=""
+        if [[ -z "$_test_dir" ]]; then
+            echo "fleet-dispatcher --auto-clean-tick: refused, no temp dir of its own" >&2
+            exit 2
+        fi
+        DISPATCH_MODE="$(read_dispatch_mode)"
+        for (( _tick = 0; _tick < ${2:-1}; _tick++ )); do
+            if [[ -n "${FLEET_DISPATCHER_TEST_TICK_HOOK:-}" ]]; then
+                "$FLEET_DISPATCHER_TEST_TICK_HOOK" "$((_tick + 1))"
+            fi
+            auto_clean_tick "${_test_dir#* }" "${_test_dir%% *}"
+            wait
+        done
         exit 0
         ;;
     --clear-tmux-token)
@@ -6285,9 +6489,10 @@ case "${1:-}" in
         case "${2:-all}" in
             all|shared|daemon) usage_gate_status "${2:-all}" ;;
             claude|scoped) usage_gate_status "$2" "${3:-}" ;;
+            disk) disk_gate_status ;;
             load) python3 "$FLEET_LIB_DIR/fleet_host_load.py" status "$(dispatcher_now)" ;;
             quiet) quiet_gate_status ;;
-            *) echo "usage: fleet-dispatcher --gate-status [all|claude|shared|daemon|scoped|quiet|load] [<model>]" >&2; exit 2 ;;
+            *) echo "usage: fleet-dispatcher --gate-status [all|claude|shared|daemon|scoped|quiet|load|disk] [<model>]" >&2; exit 2 ;;
         esac
         exit 0
         ;;

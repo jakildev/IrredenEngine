@@ -51,3 +51,7 @@ hermetic_poison_gh_env() {
     export GH_TOKEN="hermetic-test-invalid"
     export GH_HOST="invalid.invalid"
 }
+
+# A dispatcher under test launches whatever the host's free space is. A suite
+# that exercises the disk floor unsets this after sourcing.
+export FLEET_DISK_MIN_GIB=0

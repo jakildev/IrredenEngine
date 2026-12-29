@@ -19,6 +19,7 @@ import unittest
 import uuid
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 SUBJECT = Path(__file__).resolve().parents[1] / "fleet-health"
@@ -37,10 +38,18 @@ sys.path.insert(0, str(SUBJECT.parent))
 import fleet_host_load  # noqa: E402
 
 try:
+    import fleet_host_disk  # noqa: E402
+except ImportError:
+    fleet_host_disk = None
+
+try:
     from fleet_perf_capture import write_capture_status  # noqa: E402
 except ImportError:
     def write_capture_status(state_dir, value):
         (state_dir / "perf-capture-status.json").write_text(json.dumps(value))
+
+
+GIB = 1 << 30
 
 
 def _line(ts, source, msg):
@@ -254,11 +263,21 @@ class Env(unittest.TestCase):
         fleet_health.scout_process_count = lambda: 1
         # The worktree sweep reads the live clones; pin it to the clean reading.
         self._sweep = fleet_health.collect_worktree_leaks
+        self._saved.update({k: os.environ.pop(k, None) for k in
+                            ("FLEET_DISK_MIN_GIB", "FLEET_DISK_TEMP_ROOT", "FLEET_ENGINE_ROOT")})
+        # The host's own volumes may be under the floor; pin both to a roomy one.
+        self.volumes = {"clones": (100 * GIB, 200 * GIB), "temp": (100 * GIB, 200 * GIB)}
+        self.measured = {}
+        if fleet_host_disk:
+            self._usage = fleet_host_disk.usage
+            fleet_host_disk.usage = self.usage
         fleet_health.collect_worktree_leaks = lambda: {"leaks": [], "error": None}
 
     def tearDown(self):
         fleet_health.scout_process_count = self._probe
         fleet_health.collect_worktree_leaks = self._sweep
+        if fleet_host_disk:
+            fleet_host_disk.usage = self._usage
         self.tmp.cleanup()
         for k, v in self._saved.items():
             # Pop first: a test that pins one of these must not leak it into
@@ -268,6 +287,14 @@ class Env(unittest.TestCase):
                 os.environ[k] = v
         if hasattr(time, "tzset"):
             time.tzset()
+
+    def usage(self, name, path):
+        self.measured[name] = path
+        reading = self.volumes[name]
+        if isinstance(reading, Exception):
+            raise reading
+        free, total = reading
+        return free, total - free, total
 
     def run_report(self, *args):
         out = io.StringIO()
@@ -402,6 +429,112 @@ class HostLoad(Env):
                 self.assertIn(f"cores=14 offered=14 gate={gate}", fleet_health.render_text(report))
                 _, later = self.run_report_at(fixture_clock(4))
                 self.assertEqual(later["host_load"]["hour"]["samples"], 0)
+
+
+class HostDisk(Env):
+    def disk_warnings(self, report):
+        return [w for w in report["warnings"] if w.startswith("Disk low")]
+
+    def setUp(self):
+        super().setUp()
+        self.clones = Path(self.tmp.name) / "clones"
+        self.temp = Path(self.tmp.name) / "agents" / "tmp"
+        self.clones.mkdir()
+        self.temp.mkdir(parents=True)
+        os.environ["FLEET_ENGINE_ROOT"] = str(self.clones)
+        os.environ["FLEET_DISK_TEMP_ROOT"] = str(self.temp)
+
+    def test_readings_of_separate_volumes(self):
+        self.volumes = {"clones": (50 * GIB, 200 * GIB), "temp": (90 * GIB, 100 * GIB)}
+        _, report = self.run_report()
+        self.assertEqual(report["disk"], {
+            "clones": {"path": self.clones.resolve().as_posix(), "free_bytes": 50 * GIB,
+                       "total_bytes": 200 * GIB, "used_percent": 75.0,
+                       "floor_bytes": 32 * GIB, "error": None},
+            "temp": {"path": self.temp.resolve().as_posix(), "free_bytes": 90 * GIB,
+                     "total_bytes": 100 * GIB, "used_percent": 10.0,
+                     "floor_bytes": 32 * GIB, "error": None}})
+        self.assertEqual(self.measured, {name: row["path"] for name, row in report["disk"].items()})
+        self.assertEqual(self.disk_warnings(report), [])
+        self.assertIn("Disk: clones 50.0 GiB free (75% used); temp 90.0 GiB free (10% used); "
+                      "launch floor 32 GiB", fleet_health.render_text(report))
+
+    def test_boundary_names_the_volume(self):
+        at, below = (32 * GIB, 100 * GIB), (32 * GIB - 1, 100 * GIB)
+        for volumes, named in (((at, at), []), ((below, at), ["clones"]), ((at, below), ["temp"]),
+                               ((below, below), ["clones", "temp"])):
+            with self.subTest(named=named):
+                self.volumes = dict(zip(("clones", "temp"), volumes))
+                rc, report = self.run_report()
+                warnings = self.disk_warnings(report)
+                self.assertEqual([w.split(": ")[1].split()[0] for w in warnings], named)
+                for warning in warnings:
+                    self.assertIn("floor 32 GiB", warning)
+                    self.assertEqual(rc, 1)
+
+    def test_unreadable_volume_warns(self):
+        self.volumes["temp"] = PermissionError("no")
+        _, report = self.run_report()
+        self.assertIsNone(report["disk"]["temp"]["free_bytes"])
+        self.assertEqual(len(self.disk_warnings(report)), 1)
+        self.assertIn("cannot read the volume: PermissionError", self.disk_warnings(report)[0])
+        self.assertIn("temp unreadable", fleet_health.render_text(report))
+
+    def test_conf_floor(self):
+        self.volumes["temp"] = (10 * GIB, 100 * GIB)
+        for text, warned in (("10", False), ("10.5", True), ("0", False), ("many", True),
+                             ("0 # disable admission", False), ("'0'  # off", False),
+                             ("$((4 + 5))", False), ("9; FLEET_DISK_MIN_GIB=11", True),
+                             ("${FLEET_DISK_MIN_GIB:-9}", False), ("", True)):
+            with self.subTest(floor=text):
+                (self.root / "fleet-up.conf").write_text(f"FLEET_DISK_MIN_GIB={text}\n")
+                _, report = self.run_report()
+                self.assertEqual(bool(self.disk_warnings(report)), warned)
+
+    def test_conf_floor_wins_over_the_environment(self):
+        self.volumes["temp"] = (10 * GIB, 100 * GIB)
+        os.environ["FLEET_DISK_MIN_GIB"] = "11"
+        for text, warned in (("FLEET_DISK_MIN_GIB=9 # GiB", False), ("OTHER=1", True)):
+            with self.subTest(conf=text):
+                (self.root / "fleet-up.conf").write_text(text + "\n")
+                _, report = self.run_report()
+                self.assertEqual(bool(self.disk_warnings(report)), warned)
+
+    def test_test_seams_in_the_conf_are_ignored(self):
+        (self.root / "fleet-up.conf").write_text("export FLEET_DISK_TEMP_ROOT=/\n")
+        _, report = self.run_report()
+        self.assertEqual(report["disk"]["temp"]["path"], self.temp.resolve().as_posix())
+
+    def test_settings_that_cannot_be_read_warn(self):
+        def failed(_conf):
+            raise OSError("no shell")
+        self.addCleanup(setattr, fleet_host_disk, "conf_settings", fleet_host_disk.conf_settings)
+        fleet_host_disk.conf_settings = failed
+        _, report = self.run_report()
+        self.assertEqual(len(self.disk_warnings(report)), 2)
+        self.assertIn("cannot read the settings: OSError: no shell", self.disk_warnings(report)[0])
+
+    def test_clones_root_set_only_in_the_conf(self):
+        self.addCleanup(os.environ.__setitem__, "HOME", os.environ.get("HOME", ""))
+        os.environ["HOME"] = Path(self.tmp.name).as_posix()
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        conf = self.root / "fleet-up.conf"
+        for value in (f'"{other.as_posix()}"', '"$HOME/other"  # the data volume'):
+            with self.subTest(conf=value):
+                conf.write_text(f"echo noise\nFLEET_ENGINE_ROOT={value}\n")
+                os.environ["FLEET_ENGINE_ROOT"] = str(self.clones)
+                _, report = self.run_report()
+                self.assertEqual(report["disk"]["clones"]["path"], self.clones.resolve().as_posix())
+                del os.environ["FLEET_ENGINE_ROOT"]
+                _, report = self.run_report()
+                self.assertEqual(report["disk"]["clones"]["path"], other.resolve().as_posix())
+                self.assertEqual(self.measured["clones"], other.resolve().as_posix())
+
+    def test_live_probe_reads_this_host(self):
+        free, used, total = self._usage("temp", str(self.temp))
+        self.assertGreater(total, 0)
+        self.assertLessEqual(free + used, total)
 
 
 class Dispatches(Env):
@@ -1466,7 +1599,10 @@ class SessionParkers(Env):
         self.parker = self.process()
         self.call = self.process()
         self.slept = []
-        self.enterContext(patch.object(fleet_health.time, "sleep", self.recheck))
+        # fleet-health's own name for the module: subprocess sleeps through the
+        # shared one while it waits for a child.
+        self.enterContext(patch.object(fleet_health, "time",
+                                       SimpleNamespace(**{**vars(time), "sleep": self.recheck})))
         self.on_recheck = lambda: None
         self.dispatch()
         self.meta = self.lease()

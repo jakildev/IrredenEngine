@@ -286,11 +286,11 @@ every dispatched role is resume-eligible, `fleet-up` preserves reserved /
 dirty / unpushed `claude/*` worktrees and seeds a trigger for a surviving
 sidecar, and the boot claim sweep keeps the GitHub claim label on any
 issue a local reservation will resume. A resume that fails on quota keeps
-the sidecar; any other failure gets one more attempt before the next
-dispatch goes fresh. A fresh launch also starts without the gitignored
-scratch bodies (`.review-body.md`, `.pr-body.md`, `.merger-body.md`, …):
-the wrapper removes them, so no iteration inherits a stale one. It also starts
-from a clean pane — the wrapper backs up and discards any tracked modifications
+the sidecar; any other failure gets one more attempt before the next dispatch
+goes fresh, as does one over 8 days after the last launch. A fresh launch also
+starts without the gitignored scratch bodies (`.review-body.md`,
+`.pr-body.md`, `.merger-body.md`, …): the wrapper removes them, so no iteration
+inherits a stale one. It also starts from a clean pane — the wrapper backs up and discards any tracked modifications
 a prior lane left and drops stale untracked `.retry-*.sh` scripts, unless the
 session is resumed or a reservation shows in-flight work (a recorded branch or a
 checked-out task branch; the dispatch's own branchless pre-claim does not exempt
