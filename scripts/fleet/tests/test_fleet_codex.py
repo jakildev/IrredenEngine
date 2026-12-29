@@ -726,9 +726,18 @@ class Transport(unittest.TestCase):
         self.assertIn('approval_policy="never"', fresh)
         self.assertIn('sandbox_mode="workspace-write"', fresh)
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", fresh)
-        self.assertEqual(resumed[-3:], ["resume", "abc", "task"])
+        self.assertEqual(fresh[-3:-1], ["-C", "/work"])
+        self.assertEqual(resumed[-3:-1], ["resume", "abc"])
         self.assertNotIn("-C", resumed)
         for args in (fresh, resumed):
+            with self.subTest(launch=args[-3]):
+                message = args[-1]
+                self.assertTrue(message.startswith("task "))
+                self.assertIn("Script running", message)
+                self.assertIn("quiet window", message)
+                self.assertIn("waiting on the same call", message)
+                self.assertIn("was not run", message)
+                self.assertIn("issue it again", message)
             self.assertEqual(args.count("--dangerously-bypass-hook-trust"), 1)
             overrides = [value for value in args if value.startswith("hooks.PreToolUse=")]
             self.assertEqual(len(overrides), 1)
@@ -829,6 +838,7 @@ class Transport(unittest.TestCase):
             interactive = codex.command("gpt-6-astra", "xhigh", "/work",
                                         ["/work"], "task", interactive=True)
         for args in (ownerless, interactive):
+            self.assertEqual(args[-1], "task")
             self.assertNotIn("--dangerously-bypass-hook-trust", args)
             self.assertFalse(any(value.startswith("hooks.PreToolUse=") for value in args))
 
@@ -866,6 +876,7 @@ class Transport(unittest.TestCase):
             unexpected = worktree / ".codex/hooks.json"
             unexpected.write_text("{}\n")
             guarded, guarded_stderr = printed_launch()
+            self.assertEqual(guarded[-1], "task")
             self.assertEqual(codex.unexpected_codex_paths(worktree), [unexpected])
             self.assertNotIn("--dangerously-bypass-hook-trust", guarded)
             self.assertFalse(any(value.startswith("hooks.PreToolUse=") for value in guarded))
