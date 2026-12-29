@@ -1,6 +1,6 @@
 -- The supervisor's nested checkouts: the `key=value` file `ir-launcher` names
 -- in IR_SUPERVISOR_CHECKOUTS, what changed between two reads of it, and the
--- text of the Settings rows. A nested checkout is a creations/<name> directory
+-- text of the Settings block. A nested checkout is a creations/<name> directory
 -- with a repository of its own. Only the supervisor runs git: this module
 -- reads its report and picks the branch a switch request names.
 
@@ -66,10 +66,26 @@ function M.currentOption(record)
     return 0
 end
 
--- Whether option @p index names a branch @p record is not already on.
-function M.canSwitch(record, index)
+-- Each name is one line of the request file, of which the supervisor reads
+-- at most 1024 bytes.
+local REQUEST_VALUE_MAX = 400
+
+local function fitsRequest(value)
+    return value ~= "" and #value <= REQUEST_VALUE_MAX and not value:find("%c")
+end
+
+-- Why @p record cannot be asked onto option @p index, or nil when it can:
+-- the option must name a branch it is not already on, and both names must fit
+-- a line of the request.
+function M.refusal(record, index)
     local option = record.options[index]
-    return option ~= nil and option ~= record.branch
+    if option == nil or option == record.branch then
+        return "choose a branch it is not on"
+    end
+    if not (fitsRequest(record.id) and fitsRequest(option)) then
+        return "that name cannot go in a request"
+    end
+    return nil
 end
 
 function M.new()

@@ -52,7 +52,7 @@ which otherwise follows the display; a layout change passes every session at bot
 - `scripts/update_status.lua` — turns the status file `IR_SUPERVISOR_STATUS`
   names, or `--update-failed` without one, into the header row.
 - `scripts/checkouts.lua` — the nested checkouts `IR_SUPERVISOR_CHECKOUTS`
-  reports: the Settings rows, the log lines, and when to rescan.
+  reports: the Settings block, the log lines, and when to rescan.
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;

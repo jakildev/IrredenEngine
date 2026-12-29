@@ -39,12 +39,22 @@ assert(describe("advanced", "", "2222222bbbb") == "Updated to 2222222")
 assert(describe("skipped", "checkout has local changes") == "Not updated: checkout has local changes")
 assert(describe("a_state_from_later") == "Checking")
 
-local record = { branch = "main", options = { "main", "feature/demo" } }
+local record = { id = "inner", branch = "main", options = { "main", "feature/demo" } }
 assert(checkouts.currentOption(record) == 1)
 assert(checkouts.currentOption({ branch = "", options = { "main" } }) == 0, "a detached HEAD selects nothing")
-assert(not checkouts.canSwitch(record, 1), "the branch it is on is no switch")
-assert(checkouts.canSwitch(record, 2))
-assert(not checkouts.canSwitch(record, 0) and not checkouts.canSwitch(record, 3))
+local SAME = "choose a branch it is not on"
+local UNFIT = "that name cannot go in a request"
+assert(checkouts.refusal(record, 1) == SAME, "the branch it is on is no switch")
+assert(checkouts.refusal(record, 2) == nil)
+assert(checkouts.refusal(record, 0) == SAME and checkouts.refusal(record, 3) == SAME)
+local function named(id, option)
+    return checkouts.refusal({ id = id, branch = "main", options = { "main", option } }, 2)
+end
+assert(named("inner", "feature/x") == nil)
+assert(named("inner", string.rep("x", 400)) == nil, "a name of 400 bytes fits")
+assert(named("inner", string.rep("x", 401)) == UNFIT, "a longer one does not")
+assert(named("inner", "") == UNFIT and named("", "topic") == UNFIT, "an empty name")
+assert(named("inner", "a\tb") == UNFIT and named("in\127ner", "topic") == UNFIT, "a control character")
 
 local reads, text = 0, nil
 local function read() reads = reads + 1; return text end

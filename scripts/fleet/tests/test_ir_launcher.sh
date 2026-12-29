@@ -1479,6 +1479,73 @@ nested_none() {
     assert_absent "$(cat "$LAUNCH_LOG")" " nested checkout=" "a plain directory and a worktree are not nested checkouts"
 }
 
+nested_pruned() {
+    echo "T16: a branch origin deleted is neither followed nor offered"
+    dock_fixture nested-pruned
+    add_nested inner
+    git -C "$N" switch -q -c gone
+    git -C "$N" push -q -u origin gone
+    advance_nested gone "gone B"
+    advance_nested stale-remote "stale work"
+    git -C "$N" fetch -q origin
+    assert_eq "$(git -C "$N" rev-parse refs/remotes/origin/gone)" "$(origin_head gone)" \
+        "the checkout has fetched the newer tip of the branch it is on"
+    git --git-dir="$N_REMOTE" update-ref -d refs/heads/gone
+    git --git-dir="$N_REMOTE" update-ref -d refs/heads/stale-remote
+    nested_skips "a branch deleted at origin" "branch is not on origin"
+    assert_absent "$(cat "$STUB_FIX/checkouts-settled-1")" "option=stale-remote" \
+        "a branch only origin had is no longer offered"
+    assert_contains "$(cat "$STUB_FIX/checkouts-settled-1")" "option=gone" \
+        "the local branch is still offered"
+}
+
+# track_upstream <branch> — origin's <branch>, created from main when origin
+# has none, starts tracking local.cfg.
+track_upstream() {
+    git -C "$N_WORK" fetch -q origin
+    if git -C "$N_WORK" show-ref --verify --quiet "refs/remotes/origin/$1"; then
+        git -C "$N_WORK" checkout -q -B "$1" "origin/$1"
+    else
+        git -C "$N_WORK" checkout -q -B "$1" origin/main
+    fi
+    echo "theirs" > "$N_WORK/local.cfg"
+    git -C "$N_WORK" add local.cfg
+    git -C "$N_WORK" commit -qm "track local.cfg"
+    git -C "$N_WORK" push -q origin "$1"
+}
+
+nested_ignored() {
+    echo "T16: an ignored local file survives a refresh and a switch"
+    local before
+    dock_fixture nested-ignored
+    add_nested inner
+    mkdir -p "$N/.git/info"
+    echo 'local.cfg' >> "$N/.git/info/exclude"
+    echo "mine" > "$N/local.cfg"
+    assert_eq "$(git -C "$N" status --porcelain --untracked-files=normal)" "" \
+        "git status does not show the ignored file"
+
+    track_upstream tracked
+    git -C "$N" fetch -q origin
+    before=$(nested_state)
+    switch_request 'checkout=inner\nbranch=tracked\n'
+    dock_session switch settle
+    assert_eq "$RC $(launches)" "0 2" "a switch onto a branch that tracks the file reopens the launcher once"
+    assert_eq "$(nested_state)" "$before" "the switch leaves the file, the index, HEAD and the branches as they were"
+    assert_eq "$(cat "$N/local.cfg")" "mine" "the ignored file keeps its content"
+    assert_contains "$(checkout_field "$STUB_FIX/checkouts-settled-2" notice)" \
+        "could not switch inner to tracked (git exit 1)" "the next window is told the switch failed"
+
+    track_upstream main
+    nested_skips "an ignored file origin now tracks" "fast-forward failed"
+    assert_eq "$(cat "$N/local.cfg")" "mine" "the ignored file keeps its content"
+
+    rm -f "$N/local.cfg"
+    dock_session settle
+    assert_eq "$(nested_head) $(cat "$N/local.cfg")" "$(origin_head main) theirs" \
+        "with the file gone the same refresh advances"
+}
+
 # switch_request <text> — what the stub launcher asks the supervisor for.
 switch_request() { printf '%b' "$1" > "$STUB_FIX/request"; }
 # switch_refused <label> <notice> — the request changes nothing and the next
@@ -1537,6 +1604,12 @@ nested_switch() {
     switch_refused "a request with one line" "ignored a branch switch request that could not be read"
     switch_request 'checkout=inner\nbranch=main\nbranch=feature\n'
     switch_refused "a request with three lines" "ignored a branch switch request that could not be read"
+    switch_request 'checkout=inner\nbranch=main\n\n'
+    switch_refused "a blank third line" "ignored a branch switch request that could not be read"
+    switch_request 'checkout=inner\nbranch=main\n\nbranch=feature\n'
+    switch_refused "lines after a blank third line" "ignored a branch switch request that could not be read"
+    switch_request 'checkout=inner\nbranch=main\nx'
+    switch_refused "an unterminated third line" "ignored a branch switch request that could not be read"
     switch_request "checkout=inner\\nbranch=$(printf 'x%.0s' $(seq 1 1100))\\n"
     switch_refused "an oversized request" "ignored a branch switch request that could not be read"
     echo "new" > "$N/untracked"
@@ -1579,6 +1652,8 @@ case "$("$REAL_UNAME" -s)" in
         nested_refresh
         nested_offline
         nested_none
+        nested_pruned
+        nested_ignored
         nested_switch
         ;;
 esac

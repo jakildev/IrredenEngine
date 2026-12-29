@@ -271,25 +271,34 @@ local function updateSettings(details)
     L.settings = settings
 end
 
--- The Settings rows of @p count nested checkouts, between the buttons and
--- the worktrees: a title, then for each a caption line over a branch dropdown
--- and its Switch button, which goes under the dropdown in a leaf too narrow
--- for both. `roots` is the worktree geometry moved down by their height.
-function L.checkoutRows(count)
+-- The Settings block for @p count nested checkouts, between the buttons and
+-- the worktrees: a title, a dropdown that picks the checkout when there is
+-- more than one, a caption line, then the branch dropdown and its Switch
+-- button, which goes under the dropdown in a leaf too narrow for both. One
+-- checkout is shown at a time, so every one is reachable in any leaf.
+-- `roots` is the worktree geometry moved down by the block's height.
+function L.checkoutBlock(count)
     local d, r, b = L.details, L.settings.roots, L.bodyH
-    local rows = math.min(count, 3)
-    if rows == 0 then
-        return { rows = 0, roots = r }
+    if count == 0 then
+        return { shown = false, roots = r }
     end
     local w, control = d.w - 20, b + 12
-    local switchW = math.min(L.width("Switch") + 28, w)
-    local dropW = math.min(128 + 18 * L.width("M"), w - switchW - 6)
-    local switchDx, switchDy = dropW + 6, b + 6
-    if dropW < 8 * L.width("M") then
-        dropW, switchDx, switchDy = w, 0, b + 6 + control + 4
+    local wide = math.min(128 + 18 * L.width("M"), w)
+    local x, y = r.x, r.title.y + b + 10
+    local picker
+    if count > 1 then
+        picker = rect(x, y, wide, control)
+        y = y + control + 6
     end
-    local step = switchDy + control + 8
-    local shift = b + 10 + rows * step + 6
+    local caption = { x = x, y = y, w = w }
+    y = y + b + 6
+    local switchW = math.min(L.width("Switch") + 28, w)
+    local dropW = math.min(wide, w - switchW - 6)
+    local dropdown, switch = rect(x, y, dropW, control), rect(x + dropW + 6, y, switchW, control)
+    if dropW < 8 * L.width("M") then
+        dropdown, switch = rect(x, y, w, control), rect(x, y + control + 4, switchW, control)
+    end
+    local shift = switch.y + control + 14 - r.title.y
     local roots = {}
     for key, value in pairs(r) do
         roots[key] = value
@@ -299,11 +308,8 @@ function L.checkoutRows(count)
     roots.more = rect(r.more.x, r.more.y + shift, r.more.w, r.more.h)
     roots.rows = math.max(1, math.floor((d.y + d.h - roots.top - 4) / r.step))
     return {
-        rows = rows, x = r.x, top = r.title.y + b + 10, step = step,
-        title = { x = r.title.x, y = r.title.y, w = w },
-        dropdown = { dy = b + 6, w = dropW, h = control },
-        switch = { dx = switchDx, dy = switchDy, w = switchW, h = control },
-        roots = roots,
+        shown = true, title = { x = r.title.x, y = r.title.y, w = w }, picker = picker,
+        caption = caption, dropdown = dropdown, switch = switch, roots = roots,
     }
 end
 

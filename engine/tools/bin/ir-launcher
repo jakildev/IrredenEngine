@@ -359,7 +359,9 @@ quiet_git() {
 # fast_forward <ref> [<dir>] — a signal during the checkout would leave the
 # user's tree half updated, so stop_jobs waits while $WORKER_MERGING exists.
 # Each side writes its own file before it reads the other's, so either this
-# sees the stop or stop_jobs sees the merge.
+# sees the stop or stop_jobs sees the merge. git status hides an ignored file,
+# and by default a merge replaces one the incoming revision tracks; with
+# --no-overwrite-ignore the merge stops and the file stays.
 fast_forward() {
     local rc=0
     : > "$WORKER_MERGING"
@@ -367,18 +369,20 @@ fast_forward() {
         rm -f "$WORKER_MERGING"
         return 1
     fi
-    quiet_git -C "${2:-.}" merge --ff-only "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
+    quiet_git -C "${2:-.}" merge --ff-only --no-overwrite-ignore "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
     rm -f "$WORKER_MERGING"
     return "$rc"
 }
 
-# fetch_origin [<dir>] — never prompts and never waits on a dead remote.
+# fetch_origin [<dir> [--prune]] — never prompts and never waits on a dead
+# remote. A plain fetch keeps the remote-tracking ref of a branch origin has
+# deleted; --prune drops it, so what the checkout lists is what origin has.
 fetch_origin() {
     env GIT_TERMINAL_PROMPT=0 \
         GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
         git -C "${1:-.}" -c credential.interactive=never -c http.lowSpeedLimit=1 \
             -c http.lowSpeedTime=15 -c gc.auto=0 -c maintenance.auto=false \
-            fetch origin >> "$LAUNCH_LOG" 2>&1
+            fetch ${2:+"$2"} origin >> "$LAUNCH_LOG" 2>&1
 }
 
 # refresh_source — sets REFRESH (unchanged, advanced, skipped) and
@@ -493,7 +497,7 @@ refresh_nested() {
     fi
     branch="$(branch_in "$dir")"
     before="$(revision_in "$dir")"
-    if ! fetch_origin "$dir"; then
+    if ! fetch_origin "$dir" --prune; then
         skip_nested "fetch failed; continuing offline"
         return 0
     fi
@@ -592,9 +596,12 @@ read_request() {
     {
         IFS= read -r first || return 1
         IFS= read -r second || return 1
-        IFS= read -r extra || true
+        # A third read that succeeds found a third line, blank or not.
+        if IFS= read -r extra || [[ -n "$extra" ]]; then
+            return 1
+        fi
     } < "$REQUEST"
-    [[ -z "$extra" && "$first" == checkout=?* && "$second" == branch=?* ]] || return 1
+    [[ "$first" == checkout=?* && "$second" == branch=?* ]] || return 1
     REQUEST_NAME="${first#checkout=}"
     REQUEST_BRANCH="${second#branch=}"
 }
@@ -645,7 +652,8 @@ switch_checkout() {
         note_switch "refused to switch $name to $branch: the checkout has local changes"
         return 0
     fi
-    switch=(git -c gc.auto=0 -c maintenance.auto=false -C "$dir" switch --no-guess)
+    switch=(git -c gc.auto=0 -c maintenance.auto=false -C "$dir" switch --no-guess
+        --no-overwrite-ignore)
     if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
         switch+=("$branch")
     else

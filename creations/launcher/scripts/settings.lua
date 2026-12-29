@@ -223,6 +223,7 @@ end
 function M.close(settings)
     WidgetList.clear(settings.widgets)
     settings.dropdown = nil
+    settings.checkoutPicker = nil
     settings.open = false
 end
 
@@ -263,40 +264,48 @@ local function showWorktrees(app, settings, r)
     end
 end
 
--- One row per nested checkout the supervisor reports: what its last refresh
+-- The nested checkouts the supervisor reports, one at a time: a dropdown
+-- picks the checkout when there is more than one, then what its last refresh
 -- did, its branches with the one it is on selected, and the button that asks
--- the supervisor to switch. The button exists only under a supervisor that
--- takes the request. Absent when no checkout is reported.
+-- the supervisor to switch. The choice is kept by name, so a report that
+-- drops or reorders checkouts keeps it. Absent when no checkout is reported.
 local function showCheckouts(app, settings, c)
-    local records, shown = app.checkouts.records, {}
-    if c.rows == 0 then
+    local records, chosen, ids = app.checkouts.records, 1, {}
+    settings.checkoutPicker = nil
+    if not c.shown then
         return
     end
-    local title = c.rows < #records and string.format("Nested checkouts %d of %d", c.rows, #records)
-        or "Nested checkouts"
-    add(settings, IRGui.makeLabel(c.title.x, c.title.y,
-        L.pick({ title, "Checkouts" }, c.title.w), L.section, SMALL))
-    for slot = 1, c.rows do
-        local record = records[slot]
-        local y = c.top + (slot - 1) * c.step
-        add(settings, IRGui.makeLabel(c.x, y,
-            L.fit(record.id .. "  " .. Checkouts.describe(record), c.title.w), nil, SMALL))
-        if #record.options > 0 then
-            local d, s = c.dropdown, c.switch
-            local dropdown = add(settings, WidgetList.mark("checkout" .. slot - 1,
-                IRGui.makeDropdown(c.x, y + d.dy, d.w, d.h, L.dropdownItems(record.options, d.w),
-                    Checkouts.currentOption(record), d.h, SMALL)))
-            if IRLauncher.requestCheckoutSwitch then
-                add(settings, WidgetList.mark("checkoutSwitch" .. slot - 1,
-                    IRGui.makeButton(c.x + s.dx, y + s.dy, s.w, s.h, "Switch", function()
-                        app.switchCheckout(record, IRGui.dropdownSelected(dropdown))
-                    end, SMALL)))
-            end
+    for index, record in ipairs(records) do
+        ids[index] = record.id
+        if record.id == settings.checkoutId then
+            chosen = index
         end
-        shown[#shown + 1] = string.format("%s:%s:%d", record.id, record.branch, #record.options)
+    end
+    local record = records[chosen]
+    settings.checkoutId, settings.checkoutIds, settings.checkoutChosen = record.id, ids, chosen
+    add(settings, IRGui.makeLabel(c.title.x, c.title.y,
+        L.pick({ "Nested checkouts", "Checkouts" }, c.title.w), L.section, SMALL))
+    if c.picker then
+        local p = c.picker
+        settings.checkoutPicker = add(settings, WidgetList.mark("checkoutPick",
+            IRGui.makeDropdown(p.x, p.y, p.w, p.h, L.dropdownItems(ids, p.w), chosen, p.h, SMALL)))
+    end
+    add(settings, IRGui.makeLabel(c.caption.x, c.caption.y,
+        L.fit((c.picker and "" or record.id .. "  ") .. Checkouts.describe(record), c.caption.w),
+        nil, SMALL))
+    if #record.options > 0 then
+        local d, s = c.dropdown, c.switch
+        local dropdown = add(settings, WidgetList.mark("checkoutBranch",
+            IRGui.makeDropdown(d.x, d.y, d.w, d.h, L.dropdownItems(record.options, d.w),
+                Checkouts.currentOption(record), d.h, SMALL)))
+        add(settings, WidgetList.mark("checkoutSwitch",
+            IRGui.makeButton(s.x, s.y, s.w, s.h, "Switch", function()
+                app.switchCheckout(record, IRGui.dropdownSelected(dropdown))
+            end, SMALL)))
     end
     if IRTest then
-        IRTest.report("checkouts", table.concat(shown, "|"))
+        IRTest.report("checkouts", string.format("%d:%s:%s:%d", #records, record.id,
+            record.branch, #record.options))
     end
 end
 
@@ -326,9 +335,9 @@ function M.show(app, settings)
     settings.favouritesLabel = add(settings, IRGui.makeLabel(L.settings.favourites.x,
         L.settings.favourites.y, "", nil, SMALL))
     M.refreshFavourites(settings)
-    local checkoutRows = L.checkoutRows(#app.checkouts.records)
-    showCheckouts(app, settings, checkoutRows)
-    showWorktrees(app, settings, checkoutRows.roots)
+    local checkoutBlock = L.checkoutBlock(#app.checkouts.records)
+    showCheckouts(app, settings, checkoutBlock)
+    showWorktrees(app, settings, checkoutBlock.roots)
     local function button(name, r, text, fn)
         add(settings, WidgetList.mark(name, IRGui.makeButton(r.x, r.y, r.w, r.h, text, fn, SMALL)))
     end
@@ -348,17 +357,25 @@ function M.refreshFavourites(settings)
     end
 end
 
--- Takes the dropdown's choice into the model.
+-- Takes the dropdowns' choices into the model. Returns true when another
+-- nested checkout was picked, which the panel must be shown again for.
 function M.poll(settings)
-    if not settings.dropdown then
-        return
+    if settings.dropdown then
+        local selected = IRGui.dropdownSelected(settings.dropdown)
+        if selected ~= settings.selected and selected > 0 then
+            settings.selected = selected
+            settings.editor = settings.editors[selected].name
+            M.report(settings)
+        end
     end
-    local selected = IRGui.dropdownSelected(settings.dropdown)
-    if selected ~= settings.selected and selected > 0 then
-        settings.selected = selected
-        settings.editor = settings.editors[selected].name
-        M.report(settings)
+    if settings.checkoutPicker then
+        local chosen = IRGui.dropdownSelected(settings.checkoutPicker)
+        if chosen ~= settings.checkoutChosen and chosen > 0 then
+            settings.checkoutId = settings.checkoutIds[chosen]
+            return true
+        end
     end
+    return false
 end
 
 return M

@@ -163,19 +163,24 @@ constexpr Step kAssetPrefabEvents[] = {
     IR_LAUNCHER_CLICK(8, kAssetRow0),
 };
 constexpr Step kOpenSettingsEvents[] = {IR_LAUNCHER_CLICK(0, kSettings)};
-// checkout_switch: the fixture's first checkout is on its first branch.
-constexpr Target kCheckoutBranch{"checkout0"};
-constexpr Target kCheckoutBranchItem2{"checkout0", Spot::DROPDOWN_ITEM, 1};
-constexpr Target kCheckoutSwitch{"checkoutSwitch0"};
+// checkout_switch: every fixture checkout is on its first branch.
+constexpr Target kCheckoutPick{"checkoutPick"};
+constexpr Target kCheckoutPickItem4{"checkoutPick", Spot::DROPDOWN_ITEM, 3};
+constexpr Target kCheckoutBranch{"checkoutBranch"};
+constexpr Target kCheckoutBranchItem2{"checkoutBranch", Spot::DROPDOWN_ITEM, 1};
+constexpr Target kCheckoutSwitch{"checkoutSwitch"};
 constexpr Step kCheckoutSameEvents[] = {
-    IR_LAUNCHER_CLICK(0, kCheckoutSwitch),
-    move(8, kAwayFromWidgets),
+    IR_LAUNCHER_CLICK(0, kSettings),
+    IR_LAUNCHER_CLICK(8, kCheckoutSwitch),
+    move(16, kAwayFromWidgets),
 };
-constexpr Step kCheckoutSwitchEvents[] = {
-    IR_LAUNCHER_CLICK(0, kCheckoutBranch),
-    IR_LAUNCHER_CLICK(8, kCheckoutBranchItem2),
-    IR_LAUNCHER_CLICK(16, kCheckoutSwitch),
-    move(24, kAwayFromWidgets),
+constexpr Step kCheckoutFourthEvents[] = {
+    IR_LAUNCHER_CLICK(0, kCheckoutPick),
+    IR_LAUNCHER_CLICK(8, kCheckoutPickItem4),
+    IR_LAUNCHER_CLICK(16, kCheckoutBranch),
+    IR_LAUNCHER_CLICK(24, kCheckoutBranchItem2),
+    IR_LAUNCHER_CLICK(32, kCheckoutSwitch),
+    move(40, kAwayFromWidgets),
 };
 constexpr Step kSaveEvents[] = {
     IR_LAUNCHER_CLICK(0, kSettings),
@@ -348,9 +353,8 @@ constexpr SessionShot kUpdateStatusShots[] = {
 };
 
 constexpr SessionShot kCheckoutSwitchShots[] = {
-    shot("checkout_listed", kOpenSettingsEvents),
     shot("checkout_same_branch", kCheckoutSameEvents),
-    shot("checkout_switch_requested", kCheckoutSwitchEvents),
+    shot("checkout_fourth_switch", kCheckoutFourthEvents),
 };
 
 constexpr SessionShot kMultiRootShots[] = {

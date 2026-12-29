@@ -562,15 +562,18 @@ end
 -- The window closes; the supervisor switches and opens the launcher again.
 function app.switchCheckout(record, index)
     local what = "CHECKOUT " .. record.id
-    if not checkouts.canSwitch(record, index) then
-        app.log(what .. ": choose a branch it is not on")
+    local refusal = checkouts.refusal(record, index)
+    if refusal then
+        app.log(what .. ": " .. refusal)
         return
     end
     if busy(what) or app.pendingRun then return end
     local branch = record.options[index]
     settingsModule.save(app.settings)
-    local ok, reason = IRLauncher.requestCheckoutSwitch(record.id, branch)
-    app.log(what .. (ok and ": switching to " .. branch or ": " .. tostring(reason)))
+    if IRTest then IRTest.report("checkoutRequest", record.id .. "|" .. branch) end
+    local request = IRLauncher.requestCheckoutSwitch
+    local failure = request and request(record.id, branch) or (IRTest and "" or "no supervisor takes the request")
+    app.log(what .. (failure == "" and ": switching to " .. branch or ": " .. failure))
 end
 
 function app.revertSettings()
@@ -666,7 +669,7 @@ end
 -- Returns true when the supervisor's status changed.
 local function pollUpdateStatus()
     local status = updateStatus.poll(app.updateStatus, IRLauncher.startupSeconds(),
-        IRLauncher.scripted(), IRLauncher.supervisorStatus)
+        IRLauncher.scripted(), function() return IRLauncher.supervisorFile(false) end)
     if not status then
         return false
     end
@@ -682,7 +685,7 @@ end
 -- catalog is read again; a move during the startup scan waits for its end.
 local function pollCheckouts()
     local change = checkouts.poll(app.checkouts, IRLauncher.startupSeconds(),
-        IRLauncher.scripted(), IRLauncher.supervisorCheckouts)
+        IRLauncher.scripted(), function() return IRLauncher.supervisorFile(true) end)
     if not change then
         return
     end
@@ -708,6 +711,7 @@ local function fitWindow(metricsChanged)
     buildHeader(width)
 end
 pollUpdateStatus()
+if IRTest then IRTest.report("checkoutRequest", "none") end
 pollCheckouts()
 fitWindow()
 
@@ -857,7 +861,7 @@ local function poll()
         end
     end
     details.pollPresets(app, app.details)
-    settingsModule.poll(app.settings)
+    if settingsModule.poll(app.settings) then settingsModule.show(app, app.settings) end
     assetsModule.poll(app.assetBrowser)
     logPanel.render(app.logView)
 end
