@@ -176,8 +176,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]).parent))
 import ir_build_record
 
-for output in ir_build_record._compiled_too_early(Path(sys.argv[2])):
-    print(f"{output.name.partition('.')[0]};")
+for rule, _ in ir_build_record._ran_too_early(Path(sys.argv[2])):
+    print(f"{rule.output.name.partition('.')[0]};")
 PY_EOF
 }
 launched_object() { find "$BINARY/CMakeFiles/launched.dir" -name "launched.c.o*" ! -name '*.d'; }

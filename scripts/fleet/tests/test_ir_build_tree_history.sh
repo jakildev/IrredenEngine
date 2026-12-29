@@ -44,7 +44,7 @@ sys.path.insert(0, sys.argv[1])
 import ir_build_record as record
 
 
-def stop(_, outputs):
+def stop(_, outputs, __):
     if list(outputs):
         raise KeyboardInterrupt
 

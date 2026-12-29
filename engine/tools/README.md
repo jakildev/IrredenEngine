@@ -116,6 +116,14 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   compile command, options of a single source, files of options and `CPATH`
   included. A command with any word the module does not know counts as looking
   anywhere in the build directory.
+- **A target is recorded only with what the build staged for it as it is now.** In one
+  build of several targets, a target that copies or generates from another's output
+  can run before that output is written again. `ir-build` then names the file and
+  does not record the target; build it again. The next build also repeats a copy
+  that make would not, because its rule does not list the file: it relinks a
+  program whose post-build step copies it, and deletes an output whose rule lists
+  nothing. A copy that another target of the creation makes counts in the build
+  that wrote the file. Only `cmake -E copy` commands and files a rule lists are seen.
 - **A file that only a command names counts as an input**: a file of options
   (`@file`, `--config`), a compiler or a script that starts it, and each object,
   library, list or script that a link line leads to, also by `-l` or
@@ -503,6 +511,7 @@ scripts/fleet/tests/test_ir_build_searched_places.sh    # the same however a com
 scripts/fleet/tests/test_ir_build_link_inputs.sh        # new content in a file only a link line leads to
 scripts/fleet/tests/test_ir_build_link_outputs.sh       # a file that one link writes and another one reads
 scripts/fleet/tests/test_ir_build_sibling_targets.sh    # what other targets read, write or copy
+scripts/fleet/tests/test_ir_build_staged_copies.sh      # a staged file that is written again after its copy
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts

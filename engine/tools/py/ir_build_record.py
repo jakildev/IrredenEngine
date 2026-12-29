@@ -63,9 +63,17 @@ A build also writes files that its own compiles read, and may do so too late.
 ``settled`` therefore lists the build directory as well. An object is out of date
 when a file it looked for has appeared there since, and it did not read that file,
 or when one it did read has been given other content after the object was written.
-A linked output is out of date when a file its line leads to was written after it.
-``publish`` looks for all three, and then records no target that such an output is part
-of. The next ``begin`` makes those outputs old.
+A linked output is out of date when a file its line leads to was written after it, and
+one that a command of the project generates, when that is so for a file its rule lists.
+One that ran after everything that writes the file has left its output alone, and is not.
+
+A recipe can also copy a file that its rule does not list, so that make does not run it
+again, or have no output, so that nothing dates it. There the copy itself tells. It is out
+of date if it differs from the file and is not newer.
+
+``publish`` looks for all of these, whichever targets the build was given and in
+whatever order it ran them, and then records no target that such an output is part of.
+The next ``begin`` makes those outputs old, or deletes one whose rule lists nothing.
 
 Only files in the build directory are ever changed. A hard link shares its times
 with every other name of the file, so such an output is replaced by a copy first.
@@ -76,10 +84,10 @@ next one looks again.
 Any build can run any target's staging recipes: a default build does, and so
 does a target that depends on another. ``begin`` therefore sets every record of
 the directory aside, and ``publish`` brings back those of the targets it was not
-given, unless the build wrote a file that one of them is made from. A failed or interrupted build leaves no record at all. Neither does a dry
-run, or a native option this module does not know. The caller keeps every other
-build of the directory out from ``begin`` to ``publish``: a record says nothing
-about a build that ran beside its own.
+given, unless the build wrote a file that one of them is made from. A failed or
+interrupted build leaves no record at all. Neither does a dry run, or a native option
+this module does not know. The caller keeps every other build of the directory out from
+``begin`` to ``publish``: a record says nothing about a build that ran beside its own.
 
 A reader takes no lock, so a build can start while it scans, waits or runs a
 target. ``begin`` names each build in ``<build>/.ir-build/generation``. A proof
@@ -115,11 +123,11 @@ the linker knows of, or one that an object rather than the link line asks for. N
 they see a directory outside the build directory that only the compiler, its
 configuration or a script that starts it knows of, a search variable such as ``CPATH``
 that is not what it was in the last build, a file that a custom command reads but its
-rule does not list, or an input that a link line gives as a file to write, if something
-other than a link writes it in the build that links it. Such an input that another link
-writes while this one runs goes unseen too, as does a header that is rewritten while a
-file that includes it compiles: only a missing dependency between the two lets that
-happen.
+rule does not list, unless ``cmake -E copy`` or a relative of it copies the file, or an
+input that a link line gives as a file to write, if something other than a link writes it
+in the build that links it. Such an input that another link writes while this one runs
+goes unseen too, as does a header that is rewritten while a file that includes it
+compiles: only a missing dependency between the two lets that happen.
 
 Usage:
     ir_build_record.py begin   --build-dir DIR
@@ -134,6 +142,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import filecmp
 import functools
 import hashlib
 import itertools
@@ -147,7 +156,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -184,7 +193,7 @@ _CMAKE_LISTS = "CMakeLists.txt"
 _SHARED_CODE_DIRS = ("engine", "cmake", "tools")
 _SHARED_FILES = (_CMAKE_LISTS, "CMakePresets.json", "CMakeUserPresets.json")
 # A generated makefile's copy command: its operands, the last one the destination.
-_STAGE_COMMAND_RE = re.compile(r" -E copy(?:_[a-z_]+)? (.+)")
+_STAGE_COMMAND_RE = re.compile(r" -E copy(_directory)?(?:_[a-z_]+)? (.+)")
 # One that runs the link line which CMake keeps in a file.
 _LINK_COMMAND_RE = re.compile(r" -E cmake_link_script (.+)")
 # A line that names an output. CMake writes one for each prerequisite, and one
@@ -228,7 +237,7 @@ _JOINED_LINE_RE = re.compile(r"\\(?:\r?\n|(.))", re.DOTALL)
 _SHELL_RE = re.compile(r"[|;&<>]")
 # This the shell replaces in double quotes too.
 _EXPANDED_RE = re.compile(r"(?<!\\)[$`]")
-_CHANGE_DIRECTORY_RE = re.compile(r"""cd (?:/d )?(?:"[^"]*"|(?:\\.|[^ \t"\\])+) && """)
+_CHANGE_DIRECTORY_RE = re.compile(r"""cd (?:/d )?("[^"]*"|(?:\\.|[^ \t"\\])+) && """)
 _LAUNCHERS = frozenset({"ccache", "sccache", "distcc"})
 # What a script needs in it to give the compiler another place to search.
 _GIVES_OPTIONS_RE = re.compile(
@@ -617,9 +626,13 @@ def begin(build_dir: Path) -> int:
     scan = _Scan(before, build_dir)
     made = _made(build_dir, before)
     aged = [*unusable, *_unproven(build_dir, targets, rules, commands, scan, made, written_s)]
-    _make_old(build_dir, aged)
+    _make_old(build_dir, aged, {rule.output for rule in rules
+                                if rule.copies and not rule.prerequisites})
     for path in {str(output) for output in aged} & made.keys():
-        info = os.stat(path)
+        info = _lstat(Path(path))
+        if info is None:
+            del made[path]
+            continue
         made[path] = _Made(info.st_mtime_ns, info.st_ctime_ns, made[path].digest)
     _store_settled(build_dir, _Settled(start_ns, frozenset(scan.roots), scan.files, made,
                                        frozenset(scan.exposed)))
@@ -641,7 +654,7 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
     _records_dir(build_dir).mkdir(parents=True, exist_ok=True)
     held = {path.stem: path for path in _held_dir(build_dir).glob("*.json")
             if path.stem not in targets}
-    late = _held_up(build_dir, _compiled_too_early(build_dir), start_ns, targets, list(held))
+    late = _held_up(build_dir, start_ns, targets, list(held))
     for target in held.keys() - late.keys():
         os.replace(held[target], _records_dir(build_dir) / held[target].name)
     _discard_held(build_dir)
@@ -649,8 +662,7 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
     notes = []
     for target in targets:
         if target in late:
-            notes.append(f"{late[target]} may have been compiled before this build wrote a file "
-                         f"that it looks for; no build record written for {target}, build the "
+            notes.append(f"{late[target]}; no build record written for {target}, build the "
                          "target again")
             continue
         executables = find_executables(build_dir, target)
@@ -705,6 +717,35 @@ def _creation_dir(exe: Path, build_dir: Path, source_root: Path) -> Path | None:
 
 
 @dataclass(frozen=True)
+class _Copy:
+    """One copy command of a recipe."""
+
+    sources: list[Path]
+    destination: Path
+    # Whether it copies what the sources hold, and not the sources themselves.
+    is_content: bool
+
+    @classmethod
+    def of(cls, words: list[str], here: Path, *, is_content: bool) -> _Copy:
+        """The copy of ``words``, what follows the command's name, when it runs in ``here``."""
+        ends = [index for index, word in enumerate(words) if _SHELL_RE.match(word)]
+        words = words[:ends[0]] if ends else words
+        if "-t" in words[:-1]:
+            at = words.index("-t")
+            return cls([here / word for word in (*words[:at], *words[at + 2:])],
+                       here / words[at + 1], is_content)
+        return cls([here / word for word in words[:-1]], here / words[-1] if words else here,
+                   is_content)
+
+    def place_of(self, source: Path, path: str) -> str:
+        """Where the copy of ``path`` lies, one of the files that a copy of ``source`` takes."""
+        if self.is_content:
+            return os.path.join(self.destination, os.path.relpath(path, source))
+        return str(self.destination / source.name if self.destination.is_dir()
+                   else self.destination)
+
+
+@dataclass(frozen=True)
 class _Rule:
     """One output of a generated makefile, or a name that stands for no file."""
 
@@ -712,18 +753,31 @@ class _Rule:
     # Where its recipe runs, and its listed inputs are relative to.
     binary: Path
     prerequisites: list[Path]
-    # What its recipe copies, which make does not compare with the output.
-    staged: list[Path]
+    # What its recipe copies, in that order.
+    copies: list[_Copy]
     # What the compiler or tool wrote down as read, if it does.
     depfile: Path | None = None
     # What it compiles. No search leads to it, unlike the rest of the depfile.
     source: str = ""
     # Where the makefiles keep the options that a target's compiles share.
     rule_dir: Path | None = None
-    # The commands that make it, if it has a depfile.
+    # The commands that make it, but for those that only show a message.
     recipe: list[str] = field(default_factory=list)
     # The files that hold its link lines.
     links: list[Path] = field(default_factory=list)
+
+    @property
+    def staged(self) -> list[Path]:
+        """What its recipe copies, which make does not compare with the output."""
+        return [source for copy in self.copies for source in copy.sources]
+
+    @property
+    def is_generated(self) -> bool:
+        """Whether commands of the project make it from files that the rule lists."""
+        return (not self.source and not self.links and self.rule_dir is not None
+                and bool(self.prerequisites and self.recipe)
+                # Those are steps of CMake's own.
+                and self.output.parent != self.rule_dir)
 
 
 def _listed_rule_dirs(build_dir: Path) -> list[Path]:
@@ -789,15 +843,17 @@ def _read_rules(build_dir: Path, binary: Path, rule_dir: Path) -> list[_Rule]:
     for line in text.split("\n"):
         if line.startswith("\t"):
             # One that make does not show is a progress message.
-            if rule and rule.depfile and not line.startswith("\t@"):
+            if rule and not line.startswith("\t@"):
                 rule.recipe.append(line[1:])
             link = _LINK_COMMAND_RE.search(line) if rule else None
             if rule and link:
                 rule.links.append(binary / _command_words(_made_plain(link[1]))[0])
             command = _STAGE_COMMAND_RE.search(line) if rule else None
             if rule and command:
-                operands = _command_words(_made_plain(command[1]))
-                rule.staged.extend(binary / word for word in operands[:-1])
+                moved = _CHANGE_DIRECTORY_RE.match(line, 1)
+                here = binary / _command_words(_made_plain(moved[1]))[0] if moved else binary
+                rule.copies.append(_Copy.of(_command_words(_made_plain(command[2])), here,
+                                            is_content=bool(command[1])))
             continue
         header = _RULE_RE.fullmatch(line)
         if not header:
@@ -848,12 +904,19 @@ def _last_written(rules: list[_Rule], now_s: int) -> tuple[int, list[Path]]:
     return latest_s, future
 
 
-def _make_old(build_dir: Path, outputs: list[Path]) -> None:
-    """Date ``outputs`` before any source, or raise ``OutsideOutput`` and change none."""
+def _make_old(build_dir: Path, outputs: list[Path], unlisted: set[Path]) -> None:
+    """Date ``outputs`` before any source, or raise ``OutsideOutput`` and change none.
+
+    Those that are ``unlisted``, whose rule lists nothing it is made from, are deleted: make
+    keeps one of any age.
+    """
     outside = [output for output in outputs if not output.resolve().is_relative_to(build_dir)]
     if outside:
         raise OutsideOutput(outside)
-    for output in outputs:
+    for output in set(outputs):
+        if output in unlisted:
+            output.unlink()
+            continue
         if output.stat().st_nlink > 1:
             _unshare(build_dir, output)
         os.utime(output, ns=(_OLDEST_NS, _OLDEST_NS))
@@ -971,6 +1034,7 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
         yield from (rule.output for rule in rules)
         return
 
+    copied = _Copied(build_dir)
     # By file number: a compiler may spell a path in another case.
     unseen = {(info.st_dev, info.st_ino) for info in scan.changed.values()
               if stat.S_ISLNK(info.st_mode) or info.st_mtime_ns // _SECOND_NS <= written_s}
@@ -986,6 +1050,7 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
         yield _configured(build_dir)
     for rule in rules:
         if (any(restaged[source, left[rule.output]] for source in rule.staged)
+                or copied.older(rule)
                 or renamed and not renamed.isdisjoint(commands.named_by(rule))):
             yield rule.output
         elif unseen or names:
@@ -995,7 +1060,8 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
                     or any(is_unseen(str(path)) for path in rule.prerequisites)
                     or any(map(is_unseen, compiles.inputs(rule)))):
                 yield rule.output
-    yield from _outdated(compiles, scan.before, made)
+    yield from (rule.output for rule, _ in _outdated(
+        compiles, scan.before, made, [rule for rule in rules if rule.is_generated]))
 
 
 def _lstat(path: Path) -> os.stat_result | None:
@@ -1504,6 +1570,7 @@ class _Dependencies:
         self._rules: dict[str, list[_Rule]] = {}
         # Of each output that is there. Every target has rules for some that never are.
         self._makers: dict[str, list[_Rule]] = {}
+        self._written: dict[str, set[str]] | None = None
         for rule in rules:
             if rule.rule_dir:
                 self._rules.setdefault(self.real(rule.rule_dir), []).append(rule)
@@ -1521,16 +1588,49 @@ class _Dependencies:
                               for name in names)
             self._needed.setdefault(target, set()).add(needed)
 
+    def needed_by(self, targets: set[str]) -> set[str]:
+        """The rule directories ``targets``, and those of every target that they depend on."""
+        found = set(targets)
+        pending = list(targets)
+        while pending:
+            needed = self._needed.get(pending.pop(), set()) - found
+            found |= needed
+            pending += needed
+        return found
+
+    def named(self, names: list[str]) -> set[str]:
+        """The rule directories of the targets with these names."""
+        wanted = {f"{name}.dir" for name in names}
+        return {target for target in self._rules if os.path.basename(target) in wanted}
+
+    def runs_after(self, rule: _Rule, path: str) -> bool:
+        """Whether a build that runs ``rule`` has run whatever writes ``path`` before it."""
+        if rule.rule_dir is None:
+            return False
+        return self.is_written_by(self.needed_by({self.real(rule.rule_dir)}), path)
+
+    def is_written_by(self, targets: Set[str], path: str) -> bool:
+        """Whether ``path`` is known to be written, and by none but ``targets``: as an output,
+        by a copy or by a link."""
+        if self._written is None:
+            self._written = {}
+            for makers in self._rules.values():
+                for rule in makers:
+                    written = {copy.place_of(source, str(source)) for copy in rule.copies
+                               if not copy.is_content for source in copy.sources}
+                    if str(rule.output) in self._makers:
+                        written |= {str(rule.output), *self.commands.left_by(rule)}
+                    for output in written:
+                        self._written.setdefault(output, set()).add(self.real(rule.rule_dir))
+        writers = self._written.get(path, set())
+        return bool(writers) and writers <= targets
+
     def of(self, exe: Path) -> _Parts | None:
         """What ``exe`` is made from, or ``None`` if that is not known."""
         targets = {self.real(rule.rule_dir) for rule in self._makers.get(str(exe), ())}
         if not targets:
             return None
-        pending = list(targets)
-        while pending:
-            needed = self._needed.get(pending.pop(), set()) - targets
-            targets |= needed
-            pending += needed
+        targets = self.needed_by(targets)
         outputs: set[str] = set()
         rules = [rule for target in targets for rule in self._rules.get(target, ())]
         while rules:
@@ -1988,6 +2088,87 @@ def _entries(directory: str, build_dir: str,
             yield from _entries(entry.path, build_dir, (*above, real))
 
 
+def _files_below(directory: str) -> Iterator[str]:
+    """Every file that a copy of the content of ``directory`` takes, links followed."""
+    for here, dirs, files in os.walk(directory):
+        yield from (os.path.join(here, name) for name in files)
+        real = Path(os.path.realpath(here))
+        for name in dirs:
+            path = os.path.join(here, name)
+            if os.path.islink(path) and not real.is_relative_to(os.path.realpath(path)):
+                yield from _files_below(path)
+
+
+class _Copied:
+    """Which files of the build directory the rules copy, and whether their copies are new.
+
+    Many targets copy the same directories, so each is listed once.
+    """
+
+    def __init__(self, build_dir: Path) -> None:
+        self.build_dir = build_dir
+        self._files: dict[tuple[Path, bool], list[tuple[str, int]]] = {}
+
+    def _taken(self, source: Path, *, is_content: bool) -> list[tuple[str, int]]:
+        """``(path, when it was written or put there)`` of each file in the build directory
+        that a copy of ``source`` takes."""
+        found = self._files.get((source, is_content))
+        if found is None:
+            real = functools.cache(os.path.realpath)
+            found = self._files[source, is_content] = []
+            for path in _files_below(str(source)) if is_content else [str(source)]:
+                end = (real(path) if os.path.islink(path)
+                       else os.path.join(real(os.path.dirname(path)), os.path.basename(path)))
+                if end.startswith(os.path.join(self.build_dir, "")):
+                    found.append((path, _touched_ns(path)))
+        return found
+
+    def older(self, rule: _Rule, since_ns: int = 0) -> str:
+        """A file that ``rule`` copies, if what it made is an older one.
+
+        The copy itself tells, so it does not matter whether make knows of the file, or in
+        which order the build ran. A copy made after the file is taken for a good one, as
+        the recipe may have changed it since. So is a missing one if its directory was
+        changed after the file.
+
+        With ``since_ns`` only a file counts that was written, or put there, then or later,
+        and only if the rule has run before.
+        """
+        for copy in rule.copies:
+            for source in copy.sources:
+                for path, written_ns in self._taken(source, is_content=copy.is_content):
+                    if written_ns < since_ns:
+                        continue
+                    if self._is_older(rule, copy.place_of(source, path), path, written_ns,
+                                      has_run=bool(since_ns)):
+                        return path
+        return ""
+
+    @staticmethod
+    def _is_older(rule: _Rule, place: str, path: str, written_ns: int, *, has_run: bool) -> bool:
+        try:
+            return written_ns >= os.stat(place).st_mtime_ns and not _is_same(path, place)
+        except OSError:
+            if has_run and not rule.output.exists():
+                return False
+        while not os.path.exists(place):
+            place = os.path.dirname(place)
+        return written_ns >= os.stat(place).st_mtime_ns
+
+
+def _touched_ns(path: str) -> int:
+    """When ``path``, or the file that it leads to, was last written or put there."""
+    found = [info for info in (_lstat(Path(path)), _lstat(Path(os.path.realpath(path)))) if info]
+    return max((max(info.st_mtime_ns, info.st_ctime_ns) for info in found), default=0)
+
+
+def _is_same(one: str, other: str) -> bool:
+    try:
+        return os.path.samefile(one, other) or filecmp.cmp(one, other, shallow=False)
+    except OSError:
+        return False
+
+
 def _names(directory: Path, build_dir: Path) -> Iterator[Path]:
     return (Path(entry.path) for entry in _entries(str(directory), str(build_dir)))
 
@@ -2044,9 +2225,13 @@ def _may_be_header(path: str) -> bool:
         return True
 
 
-def _outdated(compiles: _Compiles, before: _Settled,
-              made: dict[str, _Made]) -> Iterator[Path]:
-    """Each output compiled without what the build directory has held since ``before``.
+def _outdated(compiles: _Compiles, before: _Settled, made: dict[str, _Made],
+              generated: list[_Rule]) -> Iterator[tuple[_Rule, list[str]]]:
+    """Each rule that ran without what the build directory has held since ``before``.
+
+    With it come the files that it was given earlier, or none for one it only looked for.
+    Of the rules ``generated``, which are no compiles or links, only what they list is
+    known. One without an output may have run at any time.
 
     A new file counts whenever it was written. No time tells whether a compile
     looked before it was there, as an object is dated by its end. One that came
@@ -2058,13 +2243,17 @@ def _outdated(compiles: _Compiles, before: _Settled,
                  and not made[path].is_as(before.made[path])}
     if not new and not rewritten:
         return
-    ids = {path: _file_id(path) for path in compiles.every_input()}
+    listed = {rule.output: set(map(str, rule.prerequisites)) for rule in generated}
+    ids = {path: _file_id(path) for path in compiles.every_input().union(*listed.values())}
     new_ids = {path: _file_id(path) for path in new}
-    written_ns = {file_id: max(made[path].mtime_ns, made[path].ctime_ns)
-                  for path, file_id in [*new_ids.items(),
-                                        *((path, _file_id(path)) for path in rewritten)]}
+    changed_ns = {path: max(made[path].mtime_ns, made[path].ctime_ns)
+                  for path in new | rewritten}
+    # A new link to a file changes nothing for those who open it by another path.
+    written_ns = {new_ids.get(path) or _file_id(path): at_ns
+                  for path, at_ns in changed_ns.items() if not os.path.islink(path)}
     fresh = set(new_ids.values())
-    late_inputs = {path: written_ns[ids[path]] for path in ids if ids[path] in written_ns}
+    late_inputs = {path: at_ns for path, file_id in ids.items()
+                   if (at_ns := max(changed_ns.get(path, 0), written_ns.get(file_id, 0)))}
     rules = {rule.output: rule for rule in [*compiles.rules, *compiles.links]}
     output_ns = {output: output.stat().st_mtime_ns for output in rules}
     for rule in rules.values() if late_inputs else ():
@@ -2073,10 +2262,16 @@ def _outdated(compiles: _Compiles, before: _Settled,
             continue
         told = compiles.told(rule)
         read = {path for path in compiles.inputs(rule) if ids[path] not in fresh}
-        late = {ids[path] for path in (read | told) & late_inputs.keys()
-                if late_inputs[path] >= at_ns}
+        late = sorted(path for path in (read | told) & late_inputs.keys()
+                      if late_inputs[path] >= at_ns)
         if late:
-            yield rule.output
+            yield rule, late
+    for rule in generated if late_inputs else ():
+        output = _lstat(rule.output)
+        late = sorted(path for path in listed[rule.output] & late_inputs.keys()
+                      if output is None or late_inputs[path] >= output.st_mtime_ns)
+        if late:
+            yield rule, late
 
     if not new:
         return
@@ -2137,11 +2332,11 @@ def _outdated(compiles: _Compiles, before: _Settled,
         if any(new_ids[path] not in read and may_find(path, spelling, search, places, frameworks)
                for spelling in spellings
                for path in (headers() if spelling == _ANY_NAME else by_name[_name(spelling)])):
-            yield rule.output
+            yield rule, []
 
 
-def _compiled_too_early(build_dir: Path) -> list[Path]:
-    """The outputs this build may have compiled before it wrote a file they look for.
+def _ran_too_early(build_dir: Path) -> list[tuple[_Rule, list[str]]]:
+    """The rules this build may have run before it wrote a file they need, as ``_outdated``.
 
     Also keeps what the links of the build wrote.
     """
@@ -2152,47 +2347,82 @@ def _compiled_too_early(build_dir: Path) -> list[Path]:
     rules = _rules(build_dir, targets)
     commands = _Commands(rules, build_dir, _load_linked(build_dir), before.start_ns)
     late = list(_outdated(_Compiles(_existing(rules), commands), before,
-                          _made(build_dir, before)))
+                          _made(build_dir, before), [rule for rule in rules if rule.is_generated]))
     # The scan above reads no link line if nothing in the build directory has changed.
     commands.named()
     _store_linked(build_dir, commands.linked)
     return late
 
 
-def _held_up(build_dir: Path, late: list[Path], start_ns: int, targets: list[str],
-             others: list[str]) -> dict[str, Path]:
-    """Each of ``targets`` and ``others`` that is out of date, with an output that shows it.
+@dataclass(frozen=True)
+class _Flaw:
+    """A rule whose result this build left behind what is there now."""
 
-    One of the outputs ``late`` is part of it, or for one of ``others``, which the build was
-    not asked for, one that a later build has to generate or copy again.
+    rule: _Rule
+    reason: str
+    # What it copied, if this build wrote that.
+    copied: str = ""
+
+
+def _flaws(build_dir: Path, start_ns: int, late: list[tuple[_Rule, list[str]]],
+           rules: list[_Rule], dependencies: _Dependencies, ran: set[str]) -> Iterator[_Flaw]:
+    """What the build that started at ``start_ns`` and ran the targets ``ran`` left behind."""
+    for rule, inputs in late:
+        if not rule.is_generated or not inputs:
+            yield _Flaw(rule, f"{rule.output} may have been compiled before this build wrote "
+                        "a file that it looks for")
+            continue
+        # One that ran after all that writes the file has left its output alone.
+        if dependencies.real(rule.rule_dir) in ran:
+            inputs = [path for path in inputs if not dependencies.runs_after(rule, path)]
+        if inputs:
+            yield _Flaw(rule, f"{rule.output} may have been made before this build wrote "
+                        f"{inputs[0]}")
+    copied = _Copied(build_dir)
+    for rule in rules:
+        source = copied.older(rule)
+        if source:
+            yield _Flaw(rule, f"{source} was written after {rule.output} was made, and the copy "
+                        "of it is an older one", copied.older(rule, start_ns))
+
+
+def _held_up(build_dir: Path, start_ns: int, targets: list[str],
+             others: list[str]) -> dict[str, str]:
+    """Why each of ``targets``, which the build was asked for, or ``others`` is out of date.
+
+    A part of it was compiled too early, or generated or copied from a file that has other
+    content now. What another target of the creation copies counts too, in the build that
+    wrote the file, as demos that share a directory find it there. It does not for the
+    target that writes the file: building that again would change nothing.
     """
-    rules = _rules(build_dir, list(_with_sources(_present_rule_dirs(build_dir))))
-    outputs = set(late)
-    late_rules = [rule for rule in rules if rule.output in outputs]
-    left_rules = [rule for rule in rules if others and _is_left_behind(rule, start_ns)]
-    if not late_rules and not left_rules:
-        return {}
+    # First, as it keeps what the links wrote, which the rest reads.
+    late = _ran_too_early(build_dir)
+    tree = list(_with_sources(_present_rule_dirs(build_dir)))
+    rules = _rules(build_dir, tree)
     dependencies = _Dependencies(build_dir, rules,
                                  _Commands(rules, build_dir, _load_linked(build_dir)))
+    flaws = list(_flaws(build_dir, start_ns, late, rules, dependencies,
+                        dependencies.needed_by(dependencies.named(targets))))
+    if not flaws:
+        return {}
+    source_root = Path(read_cache(build_dir).get("CMAKE_HOME_DIRECTORY", build_dir))
+    sources = {binary: source for source, binary, _ in tree}
     found = {}
     for target in (*targets, *others):
         executables = find_executables(build_dir, target)
-        parts = dependencies.of(executables[0]) if len(executables) == 1 else None
-        for rule in late_rules if target in targets else [*late_rules, *left_rules]:
-            if dependencies.is_part(rule, parts):
-                found[target] = rule.output
+        if not executables and target in targets:
+            continue
+        is_one = len(executables) == 1
+        parts = dependencies.of(executables[0]) if is_one else None
+        creation = _creation_dir(executables[0], build_dir, source_root) if is_one else None
+        for flaw in flaws:
+            source = sources.get(flaw.rule.binary)
+            if dependencies.is_part(flaw.rule, parts) or (
+                    flaw.copied and creation and source and source.is_relative_to(creation)
+                    and not dependencies.is_written_by(parts.targets, flaw.copied)):
+                found[target] = flaw.reason
                 break
     return found
-
-
-def _is_left_behind(rule: _Rule, start_ns: int) -> bool:
-    """Whether the build since ``start_ns`` wrote a file that ``rule`` generates from, or copies,
-    and did not run ``rule`` after that."""
-    inputs = rule.staged if rule.source or rule.links else [*rule.staged, *rule.prerequisites]
-    output = _lstat(rule.output) if inputs else None
-    return output is not None and any(
-        info.st_mtime_ns >= max(start_ns, output.st_mtime_ns)
-        for info in map(_lstat, inputs) if info)
 
 
 def _source_roots(build_dir: Path, targets: list[tuple[Path, Path, Path]]) -> list[Path]:
