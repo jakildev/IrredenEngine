@@ -26,7 +26,7 @@
 #
 # Part 5 — a failed push: a transport failure, a push that landed although git
 # reported failure, a lost race and a deleted branch are told apart by the head
-# at the push destination.
+# at the push destination, without running the pre-push hook a second time.
 #
 # Hermetic: part 1 `git init`s two sandbox repos (a "main clone" whose toplevel
 # lacks the /.claude/worktrees/ segment, and a worktree-shaped one) and drives
@@ -725,6 +725,49 @@ for shape in ff rewrite; do
     assert_eq "$(remote_head "landed-$shape")" "$FAIL_HEAD" "$shape: the remote holds HEAD"
 done
 
+# hook_once <refuse-first|allow-first>: a pre-push hook that logs every call and
+# refuses each one after the first, and the first too under refuse-first.
+FAIL_HOOKS="$TMPROOT/fail-hooks"
+mkdir -p "$FAIL_HOOKS"
+hook_once() {
+    rm -f "$FAIL_HOOKS/calls"
+    cat > "$FAIL_HOOKS/pre-push" <<HOOK
+#!/usr/bin/env bash
+echo call >> "$FAIL_HOOKS/calls"
+[[ "$1" == allow-first && \$(grep -c call "$FAIL_HOOKS/calls") -eq 1 ]]
+HOOK
+    chmod +x "$FAIL_HOOKS/pre-push"
+    git -C "$FAIL_WT" config core.hooksPath "$FAIL_HOOKS"
+}
+unhook() { git -C "$FAIL_WT" config --unset core.hooksPath; }
+hook_calls() { grep -c call "$FAIL_HOOKS/calls"; }
+
+for shape in ff rewrite continue; do
+    echo "push lands but reports failure, and the pre-push hook allows one call ($shape)"
+    args=()
+    commit_shape="$shape"
+    if [[ "$shape" == continue ]]; then
+        args=(--continue)
+        commit_shape=ff
+    fi
+    fail_setup "hooked-$shape" "$commit_shape"
+    hook_once allow-first
+    rc=$(fail_push AFTER_PUSH=1 -- ${args[@]+"${args[@]}"})
+    unhook
+    assert_eq "$rc" "0" "$shape: a landed push is a success whatever the hook says next"
+    assert_contains "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "$shape: the sentinel is spent"
+    assert_eq "$(remote_head "hooked-$shape")" "$FAIL_HEAD" "$shape: the remote holds HEAD"
+    assert_eq "$(hook_calls)" "1" "$shape: only the real push ran the hook"
+
+    echo "the pre-push hook refuses the push itself ($shape)"
+    fail_setup "refused-$shape" "$commit_shape"
+    hook_once refuse-first
+    rc=$(fail_push -- ${args[@]+"${args[@]}"})
+    unhook
+    assert_transport_report "$shape push refused by its hook" "$rc" "refused-$shape"
+    assert_eq "$(hook_calls)" "1" "$shape: the refusal is not asked again"
+done
+
 echo "the fetch URL is at HEAD but the push URL is not: nothing landed"
 fail_setup split ff
 git -C "$FAIL_WT" push -q origin "HEAD:refs/heads/split"
@@ -793,9 +836,12 @@ done
 echo "another agent pushes between the fetch and a fast-forward push"
 fail_setup raced ff
 git clone -q "$FAIL_ORIGIN" "$FAIL_OTHER" 2>/dev/null
+hook_once allow-first
 rc=$(fail_push "BEFORE_PUSH=git -C '$FAIL_OTHER' checkout -q --detach origin/raced && git -C '$FAIL_OTHER' -c user.name=o -c user.email=o@o commit -q --allow-empty -m theirs && git -C '$FAIL_OTHER' push -q origin HEAD:raced" --)
+unhook
 assert_eq "$rc" "1" "a lost fast-forward race exits 1"
 assert_contains "$(cat "$TMPROOT/fail-out")" "another agent pushed" "a moved branch is reported as moved"
+assert_eq "$(hook_calls)" "1" "a lost race runs the hook once"
 assert_eq "$(remote_head raced)" "$(git -C "$FAIL_OTHER" rev-parse HEAD)" "their commit survives"
 assert_absent "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "the sentinel stays unspent"
 

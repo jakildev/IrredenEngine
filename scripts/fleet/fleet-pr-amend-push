@@ -147,10 +147,11 @@ mark_consumed() {
 
 # preview_push [push-option...] — git's dry run of the push, as one porcelain
 # flag per push destination that answered. Status non-zero when a destination
-# refused or could not be reached.
+# refused or could not be reached. The pre-push hook is left out: the real push
+# already ran it, and its refusal would hide what the destination holds.
 preview_push() {
     local report status=0
-    report=$(git push --dry-run --porcelain "$@" origin "HEAD:refs/heads/$head_ref" 2>/dev/null) || status=$?
+    report=$(git push --dry-run --no-verify --porcelain "$@" origin "HEAD:refs/heads/$head_ref" 2>/dev/null) || status=$?
     awk -F'\t' -v dst=":refs/heads/$head_ref" \
         'NF >= 3 && substr($2, length($2) - length(dst) + 1) == dst {print $1}' <<< "$report"
     return "$status"
