@@ -80,8 +80,8 @@ local function togglePause()
     end
 end
 
--- fadeOut ends in a stopped sound, so bringing the track back prepares a new
--- one. stop() reclaims the old handle first, whether its ramp is running or done.
+-- A faded track is reaped once its ramp ends, so bringing it back prepares a new
+-- one. stop() drops a ramp still running and is a no-op on a reaped handle.
 local function toggleFade()
     if fadedOut then
         IRAudio.stop(music)

@@ -60,7 +60,8 @@ class AudioPlayback {
 
     /// Loads @p path fully into memory (decode-on-load) and plays it once
     /// through @p bus. Use for short SFX. @p loop keeps it repeating until
-    /// @ref stop. Returns the handle, or @ref kInvalidSoundHandle on failure.
+    /// @ref stop or @ref fadeOut. Returns the handle, or
+    /// @ref kInvalidSoundHandle on failure.
     SoundHandle
     playSound(const std::string &path, AudioBus bus, float volume = 1.0f, bool loop = false);
     /// Streams @p path from disk through the `Music` bus (no full decode).
@@ -131,8 +132,8 @@ class AudioPlayback {
     /// Moves the single engine listener.
     void setListenerPosition(const IRMath::vec3 &position);
 
-    /// Reclaims finished non-looping sounds on the main thread (a prepared or
-    /// paused sound is kept). Called once per
+    /// Reclaims finished one-shots and faded-out sounds, looping ones included,
+    /// on the main thread (a prepared or paused sound is kept). Called once per
     /// frame from the INPUT drain (next to `MidiIn::tick`); cheap when idle.
     void tickPlayback();
 

@@ -405,6 +405,45 @@ TEST_F(AudioPlaybackTransportTest, FinishedSoundIsReaped) {
     EXPECT_FALSE(playback.isPlaying(handle));
 }
 
+TEST_F(AudioPlaybackTransportTest, FadedOutLoopingSoundIsReaped) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle handle = prepareTone(true);
+    ASSERT_NE(handle, kInvalidSoundHandle);
+    playback.start(handle);
+    sleepMs(100);
+    playback.tickPlayback();
+    EXPECT_TRUE(playback.isPlaying(handle));
+
+    playback.fadeOut(handle, 500u);
+    playback.tickPlayback();
+    ASSERT_TRUE(playback.position(handle).has_value());
+
+    const Clock::time_point faded = Clock::now();
+    while (playback.position(handle).has_value() && secondsSince(faded) < 3.0) {
+        sleepMs(10);
+        playback.tickPlayback();
+    }
+    EXPECT_EQ(playback.position(handle), std::nullopt);
+    EXPECT_EQ(playback.duration(handle), std::nullopt);
+    EXPECT_FALSE(playback.isPlaying(handle));
+}
+
+TEST_F(AudioPlaybackTransportTest, HeldLoopingSoundsSurviveTheReaper) {
+    ASSERT_TRUE(playback.isInitialized());
+    const SoundHandle prepared = prepareTone(true);
+    const SoundHandle paused = prepareTone(true);
+    ASSERT_NE(prepared, kInvalidSoundHandle);
+    ASSERT_NE(paused, kInvalidSoundHandle);
+    playback.start(paused);
+    sleepMs(100);
+    playback.pause(paused);
+    const double pausedAt = positionOf(paused);
+    sleepMs(100);
+    playback.tickPlayback();
+    EXPECT_EQ(positionOf(prepared), 0.0);
+    EXPECT_EQ(positionOf(paused), pausedAt);
+}
+
 TEST_F(AudioPlaybackTransportTest, PlaybackRateScalesThePositionClock) {
     ASSERT_TRUE(playback.isInitialized());
     const SoundHandle handle = prepareTone();
