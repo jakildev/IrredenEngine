@@ -4833,8 +4833,8 @@ class SupersededSuiteRun(SuiteCase):
         (merge,) = self.events("merge")
         self.assertEqual((merge["pr"], merge["head"]), (10, HEAD_A))
         self.assertEqual(merge["superseded_run"], {
-            "run": SUITE_RUN, "suites": [suite], "base": TESTED_BASE,
-            "base_reading": "hosted run 600"})
+            "run": SUITE_RUN, "attempt": 1, "suites": [suite],
+            "base": TESTED_BASE, "base_reading": "hosted run 600"})
         for command in ("pr close", "pr reopen", "pr update-branch"):
             self.assertEqual(self.gh_calls(command), [])
         if child:
