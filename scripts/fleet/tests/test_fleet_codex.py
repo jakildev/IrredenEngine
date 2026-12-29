@@ -725,6 +725,19 @@ class Transport(unittest.TestCase):
             self.assertEqual(probes.failure("capture", 0, "", 0), "")
             self.assertTrue(probes.failure("capture", 0, "", capture.stat().st_mtime_ns + 1))
 
+    def test_probe_reports_a_nested_lock_timeout_instead_of_the_wrapper_exit(self):
+        import fleet_codex_probes as probes
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            child = root / "timing_controls/round-1/run-1.log"
+            child.parent.mkdir(parents=True)
+            timeout = "ir-acquire: timeout waiting for 13 CPU slots (600s)"
+            child.write_text(timeout + "\nir-run: RESULT=LOCK-FAILED exe=IRPerfGrid exit=1\n")
+            with patch.object(probes, "launch", return_value=["driver"]), \
+                    patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1)):
+                self.assertEqual(probes.probe("timing_controls", "driver", root), timeout)
+
     def test_lease_grants_name_the_child_and_only_native_metal_scripts(self):
         root = Path("/work")
         rules = policy.rules(root, "worker", macos=True)

@@ -24,7 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SHAPE = Path("build/creations/demos/shape_debug")
 GPU = "ir-acquire gpu -- "
 GUARD = "ir-acquire --quiet-guard benchmark -- "
-DEVICE_FAILURE = re.compile(r"NO-DISPLAY|No Metal device|Metal device unavailable", re.I)
+LAUNCH_FAILURE = re.compile(
+    r"NO-DISPLAY|No Metal device|Metal device unavailable|ir-acquire: timeout|RESULT=LOCK-FAILED",
+    re.I)
 
 
 def commands(output, parent_release="build-release", parent_commit="HEAD"):
@@ -155,7 +157,7 @@ def failure(name, code, log, started):
     if code:
         lines = [line for line in log.splitlines() if line.strip()]
         for line in reversed(lines):
-            if DEVICE_FAILURE.search(line) or re.search(
+            if LAUNCH_FAILURE.search(line) or re.search(
                     r"not permitted|no pane:|ENV-FAIL|STALE-BUILD", line, re.I):
                 return line
         return lines[-1] if lines else f"exit {code}"
@@ -205,7 +207,7 @@ def probe(name, command, directory):
         if result.returncode:
             for child in (directory / name).rglob("*.log"):
                 for line in child.read_text(errors="replace").splitlines():
-                    if DEVICE_FAILURE.search(line):
+                    if LAUNCH_FAILURE.search(line):
                         return line
         return failure(name, result.returncode, text, started)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
