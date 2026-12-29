@@ -186,6 +186,11 @@ class SessionFaults(QuietFaults):
 
     # --- A launcher that cannot be read ---
 
+    def export_lease(self):
+        """The id and the tag of its lease, as a dispatch exports them."""
+        os.environ["FLEET_QUIET_LEASE_ID"] = self.q.read_json(self.lease / LEASE)["id"]
+        os.environ["IR_QUIET_OWNER"] = "pane"
+
     def unread_launcher(self, seconds):
         self.unreadable = (42, self.clock + seconds)
 
@@ -256,10 +261,10 @@ class SessionFaults(QuietFaults):
             "lease deleted": self.drop,
             "lease replaced": self.create_lease,
         }
-        for bound, end in itertools.product((False, True), ends):
-            if not bound and end == "lease replaced":
-                continue
-            with self.fresh((bound, end)):
+        for bound, exported, end in itertools.product((False, True), (False, True), ends):
+            with self.fresh((bound, exported, end)):
+                if exported:
+                    self.export_lease()
                 # An exit shows without the stat; these two show once it can be read.
                 readable = 1020.0 if end in ("not collected", "recycled") else 1200.0
                 hide = functools.partial(setattr, self, "unreadable", (42, readable))
@@ -268,6 +273,8 @@ class SessionFaults(QuietFaults):
                 else:
                     hide()
                 self.at(1020.0, ends[end])
+                # A parker that missed the end stops here, and fails the case.
+                self.at(1300.0, self.drop)
                 self.assertEqual(self.park(), 0)
                 self.assertTrue(self.unread)
                 self.assertEqual(bool(self.rows), bound)
@@ -419,8 +426,7 @@ class SessionFaults(QuietFaults):
         for exported, count, nth in cases:
             with self.fresh((exported, count, nth)):
                 if exported:
-                    os.environ["FLEET_QUIET_LEASE_ID"] = self.q.read_json(self.lease / LEASE)["id"]
-                    os.environ["IR_QUIET_OWNER"] = "pane"
+                    self.export_lease()
                 self.damage(count, id=None if nth is None else self.damaged_ids()[nth])
                 self.at(1100.0, self.drop)
                 self.assertEqual(self.park(), 0)

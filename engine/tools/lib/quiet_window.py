@@ -1857,17 +1857,51 @@ def read_session_lease(file: Path, bound: dict | None = None) -> dict | None:
     return meta
 
 
-def session_lease(path: Path) -> dict | None:
-    """The lease a session parker binds to; None when the lease of its dispatch is gone.
+def session_lease(path: Path, seen: dict | None = None) -> dict | None:
+    """The lease a parker binds to; None when the lease of its dispatch is gone.
 
     The dispatch exports the id of its lease beside its tag, so a start that
-    outlasts the lease does not bind to the one that took the tag.
+    outlasts the lease does not bind to the one that took the tag. Without that
+    id, `seen`, the lease an earlier read of the same start found, tells them apart.
     """
-    meta = read_session_lease(path / "lease.json")
+    meta = read_session_lease(path / "lease.json", seen)
+    if seen and meta != seen:
+        return None
     own = os.environ.get("FLEET_QUIET_LEASE_ID", "")
     if meta and own and os.environ.get("IR_QUIET_OWNER") == path.name and meta["id"] != own:
         return None
     return meta
+
+
+def pin_start(
+    path: Path, pid: int, owner_token: str
+) -> tuple[tuple[int, str, int | None], dict] | None:
+    """The launcher and the lease of a parker, once both can be read; None once either is over.
+
+    Each turn asks after both, so one that cannot be read never hides the end of
+    the other.
+    """
+    launcher = meta = None
+    while True:
+        unread = False
+        try:
+            if launcher is None:
+                launcher = pin_launcher(pid, owner_token)
+                if launcher is None:
+                    return None
+            elif launcher_ended(launcher):
+                return None
+        except UNREAD_ERRORS:
+            unread = True
+        try:
+            meta = session_lease(path, meta)
+            if meta is None:
+                return None
+        except UNREAD_ERRORS:
+            unread = True
+        if not unread:
+            return launcher, meta
+        time.sleep(SESSION_POLL_SECONDS)
 
 
 def windows_held(records: list[dict]) -> set[str]:
@@ -1916,19 +1950,15 @@ def cmd_park(args: argparse.Namespace) -> int:
         if args.launcher_pid <= 0:
             print("ir-acquire: park --follow-call/--session needs --launcher-pid", file=sys.stderr)
             return 2
-        launcher = retry_unread(
-            lambda: absent(path / "lease.json"),
-            lambda: pin_launcher(args.launcher_pid, args.launcher_owner_token),
-        )
-        if launcher is None:
+        pinned = pin_start(path, args.launcher_pid, args.launcher_owner_token)
+        if pinned is None:
             return 0
-    launcher_over = functools.partial(launcher_ended, launcher) if launcher else lambda: False
-    if session:
-        meta = retry_unread(launcher_over, lambda: session_lease(path))
+        launcher, meta = pinned
     else:
         meta = read_json(path / "lease.json")
-    if not meta:
-        return 0
+        if not meta:
+            return 0
+    launcher_over = functools.partial(launcher_ended, launcher) if launcher else lambda: False
     measurement_root = args.measurement_root
     runtime_roots: tuple[Path, ...] = ()
     if os.name == "nt":
