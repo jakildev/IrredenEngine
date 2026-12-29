@@ -54,8 +54,6 @@ int main(int argc, char **argv) {
     IRDefaultCreation::registerLuaBindings();
     IREngine::init(argc, argv);
     initSystems();
-    // IRCommand.registerSuite binds the settings menu's key but registers no row.
-    IRPrefab::Text::registerTextScaleSetting();
     IREngine::runScript("commands.lua");
     IREngine::runScript("main.lua");
     IRPrefab::Presentation::applyDefaultView(kDefaultView);
