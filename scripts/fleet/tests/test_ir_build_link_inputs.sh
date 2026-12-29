@@ -59,6 +59,7 @@ options() { echo "target_link_options(@ PRIVATE \"$1\")"; }
 listed() { echo "$2" > "$SOURCE/$1.options"; }
 
 rm -r "$BUILD"
+listed blank ""
 listed response "\"$OUTSIDE/response/in.o\""
 listed outer "&$SOURCE/inner.options"
 sed -i.bak 's/&/@/' "$SOURCE/outer.options"
@@ -76,9 +77,15 @@ printf '%1200000s"%s"\n' "" "$OUTSIDE/large/in.o" > "$SOURCE/large.options"
 link_with large "$OUTSIDE/large/in.o" "$AT \"\${at}$HERE/large.options\")"
 echo "$OUTSIDE/\\esc\\aped/in\\.o" > "$SOURCE/escaped.options"
 link_with escaped "$OUTSIDE/escaped/in.o" "$AT \"\${at}$HERE/escaped.options\")"
+# Text that begins as a program does.
+echo "int seed;" > "$OUTSIDE/seed.c"
+"$COMPILER" -c "$OUTSIDE/seed.c" -o "$SOURCE/MZseed.o"
+printf 'MZseed.o %s -g\0' "$OUTSIDE/seeded/in.o" > "$SOURCE/seeded.options"
+link_with seeded "$OUTSIDE/seeded/in.o" "$AT \"\${at}$HERE/seeded.options\")"
 link_with archive "$OUTSIDE/archive/libin.a" "$AT \"\${at}$HERE/archive.options\")"
 link_with searched "$OUTSIDE/searched/libsearched.a" "$AT \"\${at}$HERE/searched.options\")"
 link_with passed "$OUTSIDE/passed/in.o" "$(options "-Wl,$OUTSIDE/passed/in.o")"
+link_with divided "$OUTSIDE/one=two/in.o" "$(options "-Wl,$OUTSIDE/one=two/in.o,$HERE/MZseed.o")"
 link_with wrapped "$OUTSIDE/wrapped/in.o" "$AT \"-Wl,\${at}$HERE/wrapped.options\")"
 link_with library "$OUTSIDE/library/liblibrary.a" \
     "target_link_directories(@ PRIVATE \"$OUTSIDE/library\")
@@ -89,7 +96,21 @@ link_with environment "$OUTSIDE/environment/libenvironment.a" "$(options "-lenvi
 link_with member "$OUTSIDE/member/in.o" "add_library(member STATIC unused.c)
 set_target_properties(member PROPERTIES STATIC_LIBRARY_OPTIONS \"$OUTSIDE/member/in.o\")
 target_link_libraries(@ member)"
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *)
+        # This blank is a character of a name to everything that reads it.
+        blank=$'\xc2\xa0'
+        echo "-g $OUTSIDE/no${blank}break\"/in.o\" -g" > "$SOURCE/unbroken.options"
+        link_with unbroken "$OUTSIDE/no${blank}break/in.o" "$AT \"\${at}$HERE/unbroken.options\")"
+        link_with unbroken_line "$OUTSIDE/line${blank}break/in.o" \
+            "$(options "$OUTSIDE/line${blank}break/in.o")" ;;
+esac
 if [[ "$(uname -s)" == Darwin ]]; then
+    printf '%s\n' MZseed.o "$OUTSIDE/seeded list/in.o" > "$SOURCE/seeded.text"
+    link_with seeded_list "$OUTSIDE/seeded list/in.o" "$(options "-Wl,-filelist,$HERE/seeded.text")"
+    printf '%s\n' "# it's a comment" "$OUTSIDE/configured/in.o" > "$SOURCE/configured.options"
+    link_with configured "$OUTSIDE/configured/in.o" "$(options "--config=$HERE/configured.options")"
     echo "$OUTSIDE/file list/in.o" > "$SOURCE/files.text"
     link_with file_list "$OUTSIDE/file list/in.o" "$(options "-Wl,-filelist,$HERE/files.text")"
     # GCC does not read this encoding.
@@ -97,6 +118,10 @@ if [[ "$(uname -s)" == Darwin ]]; then
     link_with wide "$OUTSIDE/wide/in.o" "$AT \"\${at}$HERE/wide.options\")"
     link_with framework "$OUTSIDE/Some.framework/Some" "$(options "SHELL:-F$OUTSIDE -framework Some")"
 elif [[ "$(uname -s)" == Linux ]]; then
+    printf -- '-g\f%s\f-g\n' "$OUTSIDE/fed/in.o" > "$SOURCE/fed.options"
+    link_with fed "$OUTSIDE/fed/in.o" "$AT \"\${at}$HERE/fed.options\")"
+    echo "/* it's a comment */ INPUT(MZseed.o $OUTSIDE/noted/in.o)" > "$SOURCE/noted.text"
+    link_with noted "$OUTSIDE/noted/in.o" "$(options "$HERE/noted.text")"
     echo "INPUT($OUTSIDE/script/in.o)" > "$SOURCE/script.text"
     link_with script "$OUTSIDE/script/in.o" "$(options "$HERE/script.text")"
 fi
@@ -111,7 +136,9 @@ link_with built_library "$BINARY/libs/libbuilt.a" "$(options "-L$BINARY/libs;-lb
     echo '  add_link_options(-Wl,-u,word)'
     echo 'endif()'
     echo 'file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/built.options DESTINATION ${CMAKE_CURRENT_BINARY_DIR})'
+    echo 'file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/MZseed.o DESTINATION ${CMAKE_CURRENT_BINARY_DIR})'
     echo 'add_executable(late main.c)'
+    echo 'target_link_options(late PRIVATE "${at}${CMAKE_CURRENT_SOURCE_DIR}/blank.options")'
     echo 'add_library(beside OBJECT other.c)'
     echo 'target_link_options(late PRIVATE $<TARGET_OBJECTS:beside>)'
     echo 'add_dependencies(late beside)'

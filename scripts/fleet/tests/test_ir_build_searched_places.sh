@@ -74,12 +74,20 @@ find_in computed gen/computed "" '#if __has_include(TEXT_OF(PLACE/LEAF.h))' \
 echo "const char *launched(void) { return 0; }" > "$SOURCE/launched.c"
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) ;;
-    *) find_in launched gen/launched "target_sources(launched PRIVATE @SOURCE@)
-set_target_properties(launched PROPERTIES C_COMPILER_LAUNCHER \"\${here}/launch.sh\")" ;;
+    *)
+        find_in launched gen/launched "target_sources(launched PRIVATE @SOURCE@)
+set_target_properties(launched PROPERTIES C_COMPILER_LAUNCHER \"\${here}/launch.sh\")"
+        # This blank is a character of a name to everything that reads it.
+        blank=$'\xc2\xa0'
+        find_in unbroken "gen/no${blank}break" "$(options "-I\${here}/gen/no${blank}break")"
+        find_in unbroken_list "gen/list${blank}break" "$(options "@unbroken.options")" ;;
 esac
 if [[ "$(uname -s)" == Darwin ]]; then
     find_in framework gen/Some.framework/Headers "$(options "-F\${here}/gen")" \
         '#if __has_include(<Some/framework.h>)'
+    if [[ -d "${SOURCE%/late}/LATE" ]]; then
+        find_in cased gen/cased "$(options "-I\${here}/gen/CASED")"
+    fi
 fi
 BUILT_CASES=("${CASES[@]}")
 
@@ -87,9 +95,13 @@ BUILT_CASES=("${CASES[@]}")
 CASES=()
 find_in outside outside "$(options "-I$OUTSIDE/outside")"
 find_in outside_listed outside_listed "$(options "@outside.options")"
+if [[ -n "${blank:-}" ]]; then
+    find_in outside_unbroken "no${blank}break" "$(options "@outside_unbroken.options")"
+fi
 if [[ "$(uname -s)" == Darwin ]]; then
     find_in outside_framework frameworks/Other.framework/Headers "$(options "-F$OUTSIDE/frameworks")" \
         '#if __has_include(<Other/outside_framework.h>)'
+    find_in outside_configured configured "$(options "--config=\${here}/configured.options")"
 fi
 OUTSIDE_CASES=("${CASES[@]}")
 
@@ -133,6 +145,9 @@ file(WRITE \${here}/wrapped.options "-Igen/wrapped '-DASKED=__has_include(<wrapp
 file(WRITE \${here}/leading.options
     "'-I\${here}/gen/leading' '-DASKED=__has_include(<leading.h>)'")
 file(WRITE \${here}/outside.options "\"-I$OUTSIDE/outside_listed\"")
+file(WRITE \${here}/unbroken.options "-Igen/list${blank:-}break")
+file(WRITE \${here}/outside_unbroken.options "-I$OUTSIDE/no${blank:-}break")
+file(WRITE \${here}/configured.options "# it's a comment\n-I$OUTSIDE/configured\n")
 file(WRITE \${here}/launch.sh "#!/bin/sh\nexec \"\$@\" -I\${here}/gen/launched\n")
 file(CHMOD \${here}/launch.sh PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 add_library(launched STATIC launched.c)

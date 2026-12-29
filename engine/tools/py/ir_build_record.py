@@ -117,6 +117,7 @@ import argparse
 import codecs
 import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -126,7 +127,8 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+import unicodedata
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -165,16 +167,15 @@ _SHARED_FILES = (_CMAKE_LISTS, "CMakePresets.json", "CMakeUserPresets.json")
 # A generated makefile's copy command: its operands, the last one the destination.
 _STAGE_COMMAND_RE = re.compile(r" -E copy(?:_[a-z_]+)? (.+)")
 # One that runs the link line which CMake keeps in a file.
-_LINK_COMMAND_RE = re.compile(r' -E cmake_link_script ("[^"]*"|\S+)')
-_OPERAND_RE = re.compile(r'"[^"]*"|(?:\\ |[^\s"])+')
+_LINK_COMMAND_RE = re.compile(r" -E cmake_link_script (.+)")
 # A line that names an output. CMake writes one for each prerequisite, and one
 # without any for a recipe that always runs.
-_RULE_RE = re.compile(r"([^#\s].*?):(?: (.+))?")
+_RULE_RE = re.compile(r"([^# \t].*?):(?: (.+))?")
 _MAKE_ESCAPE_RE = re.compile(r"\\([ #])|\$(\$)")
 # A row of DependInfo.cmake: source, output, format, and the file that lists
 # what the compiler or tool read to make the output.
 _DEPFILE_ROW_RE = re.compile(r'^  "([^"]*)" "([^"]+)" "[^"]*" "([^"]+)"', re.MULTILINE)
-_DEPFILE_WORD_RE = re.compile(r"(?:\\[ #\\]|[^\s])+")
+_DEPFILE_WORD_RE = re.compile(r"(?:\\[ #\\]|[^ \t\r\n])+")
 _DEPFILE_ESCAPE_RE = re.compile(r"\\([ #\\])|\$(\$)")
 _FLAGS_FILE = "flags.make"
 # What a linker read, where CMake has it say so.
@@ -185,22 +186,28 @@ _SEARCH_IN_OPTIONS_RE = re.compile(
 _COMMENT_LINE_RE = re.compile(rb"^#.*$", re.MULTILINE)
 _VARIABLE_RE = re.compile(r"^(\w+) = ?(.*)$", re.MULTILINE)
 _REFERENCE_RE = re.compile(r"\$\((\w+)\)")
-_SHELL_WORD_RE = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])+""")
+# A blank that is not ASCII is a character of a word like any other, here as in every
+# other text that make, a shell, a compiler or a linker reads.
+_SHELL_WORD_RE = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^ \t\r\n"'\\])+""")
 # A quoted part of a word, or a character that a backslash keeps from the shell. On
 # Windows a backslash before any other character separates directories.
 _SHELL_QUOTE_RE = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\([\\"' ()<>#;&|$`*])""")
 # A word of a file of options, which has rules of its own: an open quote runs to the
-# end, and a backslash keeps any character, or with the end of a line stands for nothing.
-_LISTED_WORD_RE = re.compile(
-    r"""(?:\\.|"(?:\\.|[^"\\])*(?:"|\\?\Z)|'(?:\\.|[^'\\])*(?:'|\\?\Z)|[^\s\0"'\\])+""", re.DOTALL)
+# end, and a backslash keeps any character. Clang and GCC differ in the blanks.
+_LISTED_WORD_RE, _LISTED_WORD_GNU_RE = (re.compile(
+    r"""(?:\\.|"(?:\\.|[^"\\])*(?:"|\\?\Z)|'(?:\\.|[^'\\])*(?:'|\\?\Z)|[^%s"'\\]|\\\Z)+""" % blanks,
+    re.DOTALL) for blanks in (r" \t\r\n\0", r" \t\v\f\r\n\0"))
 _LISTED_QUOTE_RE = re.compile(
-    r"""\\(\r?\n|.)|"((?:\\.|[^"\\])*)"?|'((?:\\.|[^'\\])*)'?""", re.DOTALL)
-_LISTED_ESCAPE_RE = re.compile(r"\\(\r?\n|.)", re.DOTALL)
+    r"""\\(.)|"((?:\\.|[^"\\])*)"?|'((?:\\.|[^'\\])*)'?""", re.DOTALL)
+_LISTED_ESCAPE_RE = re.compile(r"\\(.)", re.DOTALL)
+# A line of a configuration file, with those that a backslash joins to it, but for comments.
+_CONFIGURED_LINE_RE = re.compile(r"[ \t\r\n]+|#[^\n]*|((?:\\\r?\n|\\.|[^\\\n]|\\\Z)+)", re.DOTALL)
+_JOINED_LINE_RE = re.compile(r"\\(?:\r?\n|(.))", re.DOTALL)
 # What makes of a command more than one program with its arguments.
 _SHELL_RE = re.compile(r"[|;&<>]")
 # This the shell replaces in double quotes too.
 _EXPANDED_RE = re.compile(r"(?<!\\)[$`]")
-_CHANGE_DIRECTORY_RE = re.compile(r"""cd (?:/d )?(?:"[^"]*"|(?:\\.|[^\s"\\])+) && """)
+_CHANGE_DIRECTORY_RE = re.compile(r"""cd (?:/d )?(?:"[^"]*"|(?:\\.|[^ \t"\\])+) && """)
 _LAUNCHERS = frozenset({"ccache", "sccache", "distcc"})
 # What a script needs in it to give the compiler another place to search.
 _GIVES_OPTIONS_RE = re.compile(
@@ -230,6 +237,10 @@ _WORD_PART_RE = re.compile(rf"[,=]|{re.escape(os.pathsep)}")
 _TO_LINKER_RE = re.compile(r"-Xlinker|-Wl")
 # What the parts of a word of a link line, or of a file that it names, stand between.
 _LINK_PART_RE = re.compile(rf"[,=;()\[\]{{}}\"']|{re.escape(os.pathsep)}")
+# The same text as a linker script or a list has it, where a quote may only be a character.
+_SCRIPT_WORD_RE = re.compile(r"[^ \t\v\f\r\n\0]+")
+_SCRIPT_QUOTED_RE = re.compile(r"""(?=(["'])(.*?)\1)""")
+_SCRIPT_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 # The options of a link whose value is a file that it writes.
 _LINK_OUTPUT_RE = re.compile(
     r"-o|--?(?:output|out-implib|output-def|Map|map|dependency-file|dependency_info"
@@ -280,8 +291,10 @@ _MENTION_RE = re.compile(rb"\b(?:defined\s*\(?|define|undef|(?:el)?ifn?def)\s*\Z
 _ARGUMENT_RE = rb'\\?"[^"\n]*"|<[^>\n]*>|\w+'
 _ARGUMENTS_RE = re.compile(
     rb"\s*\(\s*((?:%s)(?:\s*,\s*(?:%s))*)\s*\)" % (_ARGUMENT_RE, _ARGUMENT_RE))
-# How a program begins, which a rule can list as read when it runs it.
+# How a program begins, which a rule can list as read when it runs it. Text can begin
+# with the same characters, but a program has a NUL soon after them.
 _PROGRAM_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+_HEAD_LENGTH = 4096
 # This macro stands for an underscore on some systems, and no file says so.
 _UNDERSCORE_MACRO = b"__USER_LABEL_PREFIX__"
 # Stands for a computed name, which can be any.
@@ -290,10 +303,11 @@ _CMAKE_DEPENDS_RE = re.compile(r"set\(CMAKE_MAKEFILE_DEPENDS\n(.*?)\n  \)", re.D
 # How a library of objects begins.
 _ARCHIVE_MAGIC = b"!<arch>"
 # How a file begins that names no other for a linker to read: a program, a library, or
-# an object for Windows or of LLVM. The names in a stub of a library are for the loader.
-_NO_LIST_MAGIC = (*_PROGRAM_MAGIC, _ARCHIVE_MAGIC, b"--- !tapi", b"BC\xc0\xde", b"\xde\xc0\x17\x0b",
+# an object for Windows or of LLVM.
+_NO_LIST_MAGIC = (*_PROGRAM_MAGIC, _ARCHIVE_MAGIC, b"BC\xc0\xde", b"\xde\xc0\x17\x0b",
                   b"d\x86", b"d\xaa", b"L\x01", b"\0\0\xff\xff")
-_MAGIC_LENGTH = max(map(len, _NO_LIST_MAGIC))
+# A stub of a library, which is text. Those of a system name only what it comes with.
+_STUB_MAGIC = b"--- !tapi"
 # What make keeps of the depfiles.
 _KEPT_DEPFILES = ("compiler_depend.internal", "compiler_depend.make")
 # Rewritten by every compile and too many to read again; no digest means changed.
@@ -356,14 +370,31 @@ def _record_path(build_dir: Path, target: str) -> Path:
     return _records_dir(build_dir) / f"{target}.json"
 
 
+def _decoded(text: bytes) -> str:
+    """``text`` as names in it are given to the system, whatever its bytes are."""
+    if os.name == "nt":
+        return text.decode("utf-8", errors="surrogateescape")
+    return os.fsdecode(text)
+
+
+def _text(path: Path) -> str:
+    """The content of a file that CMake, make or a compiler wrote."""
+    return _decoded(path.read_bytes()).replace("\r\n", "\n")
+
+
+def _is_binary(text: bytes, magic: tuple[bytes, ...]) -> bool:
+    """Whether what begins with ``text`` is of a kind in ``magic``, and no text."""
+    return text.startswith(magic) and b"\0" in text[:_HEAD_LENGTH]
+
+
 def read_cache(build_dir: Path) -> dict[str, str]:
     """``CMakeCache.txt`` as ``{name: value}``; empty when the tree is not configured."""
     try:
-        text = (build_dir / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+        text = _text(build_dir / "CMakeCache.txt")
     except OSError:
         return {}
     entries = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):
         name, separator, value = line.partition("=")
         if separator and not line.startswith(("#", "//")):
             entries[name.partition(":")[0]] = value
@@ -591,10 +622,10 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
 def _source_dir(binary: Path) -> Path | None:
     """The source of a binary directory, which its ``cmake_install.cmake`` names."""
     try:
-        text = (binary / "cmake_install.cmake").read_text(encoding="utf-8", errors="replace")
+        text = _text(binary / "cmake_install.cmake")
     except OSError:
         return None
-    named = text.partition("\n")[0].partition("directory: ")[2].strip()
+    named = text.partition("\n")[0].partition("directory: ")[2]
     return Path(named) if named else None
 
 
@@ -645,7 +676,7 @@ def _listed_rule_dirs(build_dir: Path) -> list[Path]:
     Raises ``FileNotFoundError`` when it generated no makefiles.
     """
     listing = build_dir / "CMakeFiles" / "TargetDirectories.txt"
-    return [Path(line) for line in listing.read_text(encoding="utf-8").splitlines()]
+    return [Path(line) for line in _text(listing).split("\n") if line]
 
 
 def _present_rule_dirs(build_dir: Path) -> list[Path]:
@@ -691,26 +722,26 @@ def _existing(rules: list[_Rule]) -> list[_Rule]:
 def _read_rules(build_dir: Path, binary: Path, rule_dir: Path) -> list[_Rule]:
     """The rules of one target's makefile."""
     try:
-        listed = (rule_dir / "DependInfo.cmake").read_text(encoding="utf-8", errors="replace")
+        listed = _text(rule_dir / "DependInfo.cmake")
     except OSError:
         listed = ""
     compiled = {build_dir / output: (build_dir / depfile, source)
                 for source, output, depfile in _DEPFILE_ROW_RE.findall(listed)}
     rules: dict[str, _Rule] = {}
     rule = None
-    text = (rule_dir / "build.make").read_text(encoding="utf-8", errors="replace")
-    for line in text.splitlines():
+    text = _text(rule_dir / "build.make")
+    for line in text.split("\n"):
         if line.startswith("\t"):
             # One that make does not show is a progress message.
             if rule and rule.depfile and not line.startswith("\t@"):
                 rule.recipe.append(line[1:])
             link = _LINK_COMMAND_RE.search(line) if rule else None
             if rule and link:
-                rule.links.append(binary / link[1].strip('"'))
+                rule.links.append(binary / _command_words(_made_plain(link[1]))[0])
             command = _STAGE_COMMAND_RE.search(line) if rule else None
             if rule and command:
-                rule.staged.extend(binary / word.strip('"').replace("\\ ", " ")
-                                   for word in _OPERAND_RE.findall(command[1])[:-1])
+                operands = _command_words(_made_plain(command[1]))
+                rule.staged.extend(binary / word for word in operands[:-1])
             continue
         header = _RULE_RE.fullmatch(line)
         if not header:
@@ -736,7 +767,7 @@ def _configure_rules(build_dir: Path) -> list[_Rule]:
     """The rule by which CMake itself decides to generate the tree again."""
     files = build_dir / "CMakeFiles"
     try:
-        text = (files / "Makefile.cmake").read_text(encoding="utf-8", errors="replace")
+        text = _text(files / "Makefile.cmake")
     except FileNotFoundError:
         return []
     depends = _CMAKE_DEPENDS_RE.search(text)
@@ -915,9 +946,15 @@ def _lstat(path: Path) -> os.stat_result | None:
         return None
 
 
+def _folded(name: str) -> str:
+    """What two spellings share that some file system takes for one name."""
+    return (name.lower() if name.isascii()
+            else unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold()))
+
+
 def _name(path: str) -> str:
     """What two paths must share for one ``#include`` to find either."""
-    return os.path.basename(path).lower()
+    return _folded(os.path.basename(path))
 
 
 def _new_names(scan: _Scan, build_dir: Path) -> set[str]:
@@ -1176,16 +1213,16 @@ def _read_texts(paths: set[str]) -> dict[str, bytes]:
                 text = stream.read()
         except OSError:
             continue
-        if not text.startswith(_PROGRAM_MAGIC):
+        if not _is_binary(text, _PROGRAM_MAGIC):
             texts[path] = _CONTINUED_RE.sub(b"", text)
     return texts
 
 
 def _spellings(text: bytes, names: set[str]) -> set[str]:
     """How ``text`` spells each of ``names`` that it has in quotes or brackets."""
-    return {os.fsdecode(whole).replace("\\", "/").strip()
+    return {_decoded(whole).replace("\\", "/").strip(" \t")
             for operand in set(_OPERAND_NAME_RE.findall(text))
-            if os.fsdecode(operand).strip().lower() in names
+            if _folded(_decoded(operand).strip(" \t")) in names
             for whole in re.findall(_SPELLED_RE % re.escape(operand), text)}
 
 
@@ -1273,7 +1310,7 @@ class _Commands:
     def _linked(self, rule: _Rule, path: Path) -> set[str]:
         """Every file that a link line leads to, but for those that the link writes."""
         link = _Link(self, str(rule.binary), {str(path), str(rule.output), str(rule.depfile)})
-        link.take(str(path))
+        link.take_line(str(path))
         return link.named()
 
     def variables(self, rule_dir: Path) -> dict[str, str]:
@@ -1283,7 +1320,7 @@ class _Commands:
             found = self._variables[rule_dir] = {}
             for name in ("build.make", _FLAGS_FILE):
                 try:
-                    text = (rule_dir / name).read_text(encoding="utf-8", errors="replace")
+                    text = _text(rule_dir / name)
                 except OSError:
                     continue
                 found.update(_VARIABLE_RE.findall(text))
@@ -1307,8 +1344,8 @@ def _keeps_options(path: str, is_compiler: bool) -> bool:
     """
     try:
         with open(path, "rb") as stream:
-            text = stream.read(_MAGIC_LENGTH)
-            if text.startswith(_PROGRAM_MAGIC):
+            text = stream.read(_HEAD_LENGTH)
+            if _is_binary(text, _PROGRAM_MAGIC):
                 return is_compiler or Path(path).stem.lower() in _LAUNCHERS
             text += stream.read()
     except OSError:
@@ -1316,38 +1353,71 @@ def _keeps_options(path: str, is_compiler: bool) -> bool:
     return not _GIVES_OPTIONS_RE.search(text)
 
 
-def _link_text(path: str) -> str:
-    """What ``path`` says, if a linker may read it as text that names more files."""
+def _link_text(path: str, is_options: bool) -> str:
+    """What ``path`` says, if a linker may read it as text that names more files.
+
+    A file of options is always read, as the compiler does.
+    """
     try:
         with open(path, "rb") as stream:
-            text = stream.read(_MAGIC_LENGTH)
-            if text.startswith(_NO_LIST_MAGIC):
+            text = stream.read(_HEAD_LENGTH)
+            if not is_options and (
+                    _is_binary(text, _NO_LIST_MAGIC)
+                    or (text.startswith(_STUB_MAGIC) and _SYSTEM_ROOT_RE.search(path))):
                 return ""
             text += stream.read()
     except OSError:
         return ""
-    return _decoded(text)
+    return _options_text(text)
 
 
-def _decoded(text: bytes) -> str:
+def _options_text(text: bytes) -> str:
     """``text`` as a compiler takes it from a file of options."""
     if text.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return text.decode("utf-16", errors="replace")
-    return os.fsdecode(text.removeprefix(codecs.BOM_UTF8))
+    return _decoded(text.removeprefix(codecs.BOM_UTF8))
 
 
-def _listed_words(text: str) -> list[str]:
-    """The words in a file of options, as the program gets them."""
-    def kept(found: re.Match[str]) -> str:
-        return "" if found[1].endswith("\n") else found[1]
+def _clang_words(text: str) -> list[str]:
+    """The words in a file of options, as Clang takes them."""
+    return _listed_words(_LISTED_WORD_RE, text)
 
+
+def _gnu_words(text: str) -> list[str]:
+    """The words in a file of options, as GCC and the GNU tools take them."""
+    return _listed_words(_LISTED_WORD_GNU_RE, text)
+
+
+def _configured_words(text: str) -> list[str]:
+    """The words in a configuration file of Clang."""
+    lines = (_JOINED_LINE_RE.sub(lambda found: found[0] if found[1] else "", line)
+             for line in _CONFIGURED_LINE_RE.findall(text) if line)
+    return [word for line in lines for word in _clang_words(line)]
+
+
+# Which program reads a file is not known here, so each of these counts.
+_READERS = (_clang_words, _gnu_words, _configured_words)
+
+
+def _listed_words(pattern: re.Pattern[str], text: str) -> list[str]:
     def plain(found: re.Match[str]) -> str:
-        if found[1] is not None:
-            return kept(found)
-        return _LISTED_ESCAPE_RE.sub(kept, found[2] if found[2] is not None else found[3])
+        return found[1] or _LISTED_ESCAPE_RE.sub(r"\1", found[2] or found[3] or "")
 
-    return [word if word.isalnum() else _LISTED_QUOTE_RE.sub(plain, word)
-            for word in _LISTED_WORD_RE.findall(text)]
+    # To the program a word ends at a NUL.
+    return [word if word.isalnum() else _LISTED_QUOTE_RE.sub(plain, word).partition("\0")[0]
+            for word in pattern.findall(text)]
+
+
+def _spans(word: str) -> list[str]:
+    """Every part of ``word`` between two places where it may be divided.
+
+    One of several lines is what an open quote took in, and is read in other ways too.
+    """
+    if "\n" in word:
+        return [word, *_LINK_PART_RE.split(word)]
+    cuts = [(-1, 0), *(found.span() for found in _LINK_PART_RE.finditer(word)), (len(word), 0)]
+    return [word[start:end] for at, (_, start) in enumerate(cuts)
+            for end, _ in cuts[at + 1:] if end > start]
 
 
 class _Link:
@@ -1369,40 +1439,60 @@ class _Link:
             self.places.update(os.path.join(binary, place)
                                for place in os.environ.get(name, "").split(os.pathsep) if place)
         self.names: set[str] = set()
+        # Those that a word gives as files of options.
+        self._options: set[str] = set()
         self._texts: set[str] = set()
 
     def named(self) -> set[str]:
         """The files, found again until none of them names another."""
         while True:
-            found = {path for place in self.places for name in self.names
-                     if self.commands.is_file(path := os.path.normpath(os.path.join(place, name)))}
-            found = {path for path in found if self.commands.real(path) not in self.written}
-            texts = {path for path in found - self._texts if self.commands.link_text(path)}
+            found = self._found(self.names)
+            options = self._found(self._options)
+            texts = {path for path in found - self._texts
+                     if self.commands.link_text(path, path in options)}
             if not texts:
                 return found
             for path in texts:
-                self.take(path)
+                self.take(path, is_options=path in options)
 
-    def take(self, path: str) -> None:
+    def _found(self, names: set[str]) -> set[str]:
+        found = {path for place in self.places for name in names
+                 if self.commands.is_file(path := os.path.normpath(os.path.join(place, name)))}
+        return {path for path in found if self.commands.real(path) not in self.written}
+
+    def take_line(self, path: str) -> None:
+        """Take in the names in the link line itself, which a shell reads."""
+        self._texts.add(path)
+        self._take_words(_command_words(self.commands.link_text(path, True)), writes=True)
+
+    def take(self, path: str, *, is_options: bool) -> None:
         """Take in the names in one file, whose own directory they can be relative to."""
         self._texts.add(path)
-        text = self.commands.link_text(path)
-        if self._texts == {path}:
-            words = [_unquoted(word) for word in _SHELL_WORD_RE.findall(text)]
-        else:
-            self.places.add(os.path.dirname(path))
-            words = _listed_words(text)
-            # A list of files has one a line, spaces and all.
-            for line in text.splitlines():
-                self._take_name(line.strip())
+        self.places.add(os.path.dirname(path))
+        text = self.commands.link_text(path, is_options)
+        for read in _READERS:
+            self._take_words(read(text), writes=is_options)
+        # A list of files has one a line, spaces and all.
+        for line in text.split("\n"):
+            self._take_name(line)
+            self._take_name(line.strip(" \t\r"))
+        # A script has quotes and comments of its own.
+        for script in {text, _SCRIPT_COMMENT_RE.sub(" ", text)}:
+            self._take_words([*_SCRIPT_WORD_RE.findall(script),
+                              *(quoted for _, quoted in _SCRIPT_QUOTED_RE.findall(script))],
+                             writes=False)
+
+    def _take_words(self, words: list[str], *, writes: bool) -> None:
+        """Take in the words of a command; with ``writes`` it can say what the link writes."""
         parts = []
         for word in words:
-            self._take_name(word)
+            for span in _spans(word):
+                self._take_name(span)
             parts += [part for part in (word, *_LINK_PART_RE.split(word))
                       if part and not _TO_LINKER_RE.fullmatch(part)]
-        for part, following in zip(parts, [*parts[1:], ""], strict=True):
+        for part, following in itertools.zip_longest(parts, parts[1:], fillvalue=""):
             library = _LIBRARY_RE.fullmatch(part)
-            if _LINK_OUTPUT_RE.fullmatch(part):
+            if writes and _LINK_OUTPUT_RE.fullmatch(part):
                 self.written.add(self.commands.real(os.path.join(self.binary, following)))
             elif library:
                 name = library["name"] or following
@@ -1410,10 +1500,11 @@ class _Link:
                                   else [form.format(name) for form in _LIBRARY_FORMS])
             elif _FRAMEWORK_RE.fullmatch(part):
                 self.names.update(form.format(following) for form in _FRAMEWORK_FORMS)
-            self._take_name(part)
 
     def _take_name(self, word: str) -> None:
         """Take in ``word``, and what stands in it after ``@`` or an option such as ``-L``."""
+        if word.startswith("@"):
+            self._options.add(word[1:])
         absolute = _PATH_START_RE.search(word)
         starts = (0, 1, 2, absolute.start() if absolute else 0)
         for name in {word[start:] for start in starts} - {""}:
@@ -1448,8 +1539,7 @@ class _Reading:
             words += [(each, False) for each in shared] if shared is not None else [(word, True)]
         plain = []
         for word, own in words:
-            # Make reads this before the shell does.
-            word = word.replace("$$", "$").replace("\\#", "#")
+            word = _made_plain(word)
             if _SHELL_RE.search(_SHELL_QUOTE_RE.sub("", word)) or _EXPANDED_RE.search(word):
                 self.anywhere = True
             plain.append((_unquoted(word), own))
@@ -1496,8 +1586,11 @@ class _Reading:
 
     def _take_options(self, words: list[tuple[str, bool]]) -> None:
         """Take in options; those with ``True`` belong to this compile alone."""
-        following = iter([each for each in self._expanded(words)
-                          if not _PASSING_ON_RE.fullmatch(each[0])])
+        for expanded in dict.fromkeys(tuple(self._expanded(words, read)) for read in _READERS):
+            self._take_expanded(expanded)
+
+    def _take_expanded(self, words: tuple[tuple[str, bool], ...]) -> None:
+        following = iter([each for each in words if not _PASSING_ON_RE.fullmatch(each[0])])
         for word, own in following:
             option = _SEARCH_OPTION_RE.fullmatch(word)
             root = _ROOT_OPTION_RE.fullmatch(word)
@@ -1522,7 +1615,7 @@ class _Reading:
             else:
                 self._take_unknown(word, own)
 
-    def _expanded(self, words: list[tuple[str, bool]],
+    def _expanded(self, words: list[tuple[str, bool]], read: Callable[[str], list[str]],
                   above: tuple[str, ...] = ()) -> Iterator[tuple[str, bool]]:
         """``words`` with those of each file of options in place of its name.
 
@@ -1534,14 +1627,14 @@ class _Reading:
                 continue
             path = os.path.join(self.binary, word[1:])
             try:
-                text = _decoded(Path(path).read_bytes())
+                text = _options_text(Path(path).read_bytes())
             except OSError:
                 text = None
             if text is None or path in above:
                 self.anywhere = True
                 continue
             self.named.add(path)
-            yield from self._expanded([(each, True) for each in _listed_words(text)],
+            yield from self._expanded([(each, True) for each in read(text)], read,
                                       (*above, path))
 
     def _take_place(self, option: re.Match[str], value: str) -> None:
@@ -1592,6 +1685,16 @@ class _Reading:
                 else:
                     continue
                 break
+
+
+def _made_plain(text: str) -> str:
+    """Text of a recipe as make hands it to the shell."""
+    return text.replace("$$", "$").replace("\\#", "#")
+
+
+def _command_words(text: str) -> list[str]:
+    """The words of a command as the program gets them."""
+    return [_unquoted(word) for word in _SHELL_WORD_RE.findall(text)]
 
 
 def _unquoted(word: str) -> str:
@@ -1684,8 +1787,7 @@ def _may_be_header(path: str) -> bool:
         return False
     try:
         with open(path, "rb") as stream:
-            return not stream.read(len(_ARCHIVE_MAGIC)).startswith(
-                (*_PROGRAM_MAGIC, _ARCHIVE_MAGIC))
+            return not _is_binary(stream.read(_HEAD_LENGTH), (*_PROGRAM_MAGIC, _ARCHIVE_MAGIC))
     except OSError:
         return True
 
@@ -1732,11 +1834,13 @@ def _outdated(compiles: _Compiles, before: _Settled,
     by_name: dict[str, list[str]] = {}
     for path in new:
         by_name.setdefault(_name(path), []).append(path)
-    above = {path: set(map(str, Path(path).parents)) for path in new}
+    # Two spellings that a file system may take for one path count as one here.
+    above = {path: {_folded(str(parent)) for parent in Path(path).parents} for path in new}
+    exposed_places = set(map(_folded, before.exposed))
     exposed = {path for path in new
-               if path in before.exposed or not above[path].isdisjoint(before.exposed)}
+               if _folded(path) in exposed_places or not above[path].isdisjoint(exposed_places)}
     parents = {path: os.path.dirname(path) for path in ids}
-    resolved = {parent: os.path.realpath(parent) for parent in set(parents.values())}
+    resolved = {parent: _folded(os.path.realpath(parent)) for parent in set(parents.values())}
 
     @functools.cache
     def headers() -> list[str]:
@@ -1745,12 +1849,14 @@ def _outdated(compiles: _Compiles, before: _Settled,
     @functools.cache
     def origins(path: str, spelling: str) -> tuple[frozenset[str], str]:
         """The directories below which ``spelling`` may lead to ``path``, and its plain form."""
-        plain = os.path.normpath(spelling)
-        sought = os.path.join(os.sep, plain).lower()
+        plain = _folded(os.path.normpath(spelling))
+        sought = os.path.join(os.sep, plain)
+        whole = _folded(path)
         return (frozenset(place for place in above[path]
-                          if sought.endswith(path[len(place.rstrip(os.sep)):].lower())), plain)
+                          if sought.endswith(whole[len(place.rstrip(os.sep)):])), plain)
 
-    def may_find(path: str, spelling: str, search: _Search, places: set[str]) -> bool:
+    def may_find(path: str, spelling: str, search: _Search, places: set[str],
+                 frameworks: set[str]) -> bool:
         """Whether a compile that looks for ``spelling`` may come upon ``path``.
 
         Demos may each generate a header of one name, and find only their own.
@@ -1761,14 +1867,15 @@ def _outdated(compiles: _Compiles, before: _Settled,
         if path in exposed or search.anywhere or spelling == _ANY_NAME:
             return True
         # A framework keeps its headers further down than their names say.
-        if not above[path].isdisjoint(search.frameworks):
+        if not above[path].isdisjoint(frameworks):
             return True
         below, plain = origins(path, spelling)
         if not below.isdisjoint(places):
             return True
         if not plain.startswith(os.pardir):
-            return plain == path
-        return any(os.path.normpath(os.path.join(place, plain)) == path for place in places)
+            return plain == _folded(path)
+        return any(os.path.normpath(os.path.join(place, plain)) == _folded(path)
+                   for place in places)
 
     for rule, spellings in compiles.seeking(set(by_name)):
         if output_ns[rule.output] == _OLDEST_NS:
@@ -1776,8 +1883,9 @@ def _outdated(compiles: _Compiles, before: _Settled,
         inputs = compiles.inputs(rule)
         read = {ids[path] for path in inputs}
         search = compiles.commands.search(rule)
-        places = search.places.union(resolved[parents[path]] for path in inputs)
-        if any(new_ids[path] not in read and may_find(path, spelling, search, places)
+        places = {*map(_folded, search.places), *(resolved[parents[path]] for path in inputs)}
+        frameworks = set(map(_folded, search.frameworks))
+        if any(new_ids[path] not in read and may_find(path, spelling, search, places, frameworks)
                for spelling in spellings
                for path in (headers() if spelling == _ANY_NAME else by_name[_name(spelling)])):
             yield rule.output
@@ -1821,11 +1929,11 @@ def _depfile_words(rule: _Rule) -> set[str]:
     """
     if rule.depfile is None:
         return set()
-    text = rule.depfile.read_text(encoding="utf-8", errors="replace")
+    text = _text(rule.depfile)
     # The output comes first, and its colon is the only one before a space.
-    listed = re.split(r":\s", text.replace("\\\n", " "), maxsplit=1)[-1]
+    listed = re.split(r":[ \t\n]", text.replace("\\\n", " "), maxsplit=1)[-1]
     if "\\" not in listed and "$" not in listed:
-        return set(listed.split())
+        return set(listed.replace("\n", " ").replace("\t", " ").split(" ")) - {""}
     return {_DEPFILE_ESCAPE_RE.sub(r"\1\2", word) for word in _DEPFILE_WORD_RE.findall(listed)}
 
 
