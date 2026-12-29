@@ -90,9 +90,10 @@ READS = {
         2, "records checks from_fleet before parsing and deleting duplicates, "
            "the issue read uses labels only"),
     "fleet-automerge": (
-        4, "approval provenance counts only a lane account's review; comment_present "
+        5, "approval provenance counts only a lane account's review; comment_present "
            "counts a marker only from the fleet's accounts (from_fleet); the red-master "
-           "list keeps numbers only; the GraphQL query reads master's workflow files"),
+           "list keeps numbers only; one GraphQL query reads master's workflow files, "
+           "the other label names, master's tip and workflow runs"),
     "fleet-campaign-status": (1, "issues_naming passes over an outside account's issue"),
     "fleet-claim": (
         5, "fetch_issue_info and reservation-role refuse a body no trusted account "
@@ -177,6 +178,9 @@ READS = {
         2, "no fetch: the endpoint patterns its thread-read rule refuses"),
     "fleet_master_ci.py": (
         3, "a tracker counts only when opened_by_fleet; its comments keep from_fleet rows"),
+    "fleet_merge_hold.py": (
+        2, "records, receipts and evidence each check from_fleet; the issue row "
+           "gives its state and labels, never its text"),
     "fleet_pr_stamp.py": (
         1, "_pr_fields takes its field list as an argument; its callers ask for a pull "
            "request's labels, draft state and head only"),

@@ -1,5 +1,6 @@
 #include <irreden/render/metal/metal_render_impl.hpp>
 #include <irreden/render/buffer.hpp>
+#include <irreden/render/frame_start_pacing.hpp>
 #include <irreden/render/gpu_encoder_intervals.hpp>
 #include <irreden/render/input_latency.hpp>
 #include <irreden/render/metal/metal_cocoa_bridge.hpp>
@@ -17,6 +18,7 @@
 #include <cstring>
 #include <mach/mach_time.h>
 #include <memory>
+#include <optional>
 #include <pthread.h>
 #include <string>
 #include <thread>
@@ -34,15 +36,6 @@ constexpr NS::UInteger kTimestampAttachmentIndex = 0;
 // buffers exist, so a stage grows its own buffer instead of taking one per
 // encoder. The largest stage at the million rotated control creates 72 encoders.
 constexpr NS::UInteger kTimestampEncoderPairCapacity = 128;
-constexpr double kShortCpuOverlapFraction = 0.19;
-constexpr double kLongCpuOverlapFraction = 0.55;
-constexpr double kLongCpuEnterRatio = 0.07;
-constexpr double kLongCpuExitRatio = 0.05;
-constexpr double kShortLeadMissStepSeconds = 0.000005;
-constexpr double kShortLeadHitStepSeconds = 0.0000005;
-constexpr double kMaxShortLeadAdjustmentSeconds = 0.0001;
-constexpr double kShortInputLeadSeconds = 0.00002;
-constexpr double kPacingSpinSeconds = 0.002;
 
 std::int16_t currentCpuNumber() {
     std::size_t cpu = 0;
@@ -393,13 +386,8 @@ class MetalRenderDevice final : public RenderDevice {
         m_liveResizePresent = false;
         m_overlap = false;
         m_timingStarted = false;
-        m_cpuSeconds = 0.0;
-        m_latestCpuSeconds = 0.0;
-        m_submitToEndSeconds = 0.0;
         m_cpuStartSeconds = 0.0;
-        m_longCpuLead = false;
-        m_cpuBound = false;
-        m_shortLeadAdjustmentSeconds = 0.0;
+        m_pacing = detail::FrameStartPacing{detail::kMetalFrameStartPacing};
         initializeMetalRuntime(device, layer);
         bindMetalDefaultRenderTarget();
         m_timestampCounterSet = findTimestampCounterSet(device);
@@ -546,7 +534,11 @@ class MetalRenderDevice final : public RenderDevice {
     }
 
     void setOverlapLeadOverride(OverlapLeadOverride leadOverride) override {
-        m_leadOverride = leadOverride;
+        m_pacing.pinLongLead(
+            leadOverride == OverlapLeadOverride::PREDICTED
+                ? std::nullopt
+                : std::optional(leadOverride == OverlapLeadOverride::LONG)
+        );
     }
 
     void prepareCpuFrame(bool overlap) override {
@@ -556,67 +548,25 @@ class MetalRenderDevice final : public RenderDevice {
         const double waitStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
         if (m_submittedFrame != nullptr && overlap) {
             record.start_ = IRProfile::FrameOverlapStart::UNPACED;
-            record.hasEstimates_ = m_cpuSeconds > 0.0 && m_submitToEndSeconds > 0.0;
-            record.cpuEstimateMs_ = toMs(m_cpuSeconds);
-            record.gpuEstimateMs_ = toMs(m_submitToEndSeconds);
+            record.hasEstimates_ = m_pacing.cpuEstimate() > 0.0 && m_pacing.gpuEstimate() > 0.0;
+            record.cpuEstimateMs_ = toMs(m_pacing.cpuEstimate());
+            record.gpuEstimateMs_ = toMs(m_pacing.gpuEstimate());
         }
         if (!overlap) {
             collectSubmittedFrame(true);
-        } else if (m_submittedFrame != nullptr && m_submitToEndSeconds > m_cpuSeconds &&
-                   m_cpuSeconds > 0.0) {
-            if (m_leadOverride != OverlapLeadOverride::PREDICTED) {
-                m_longCpuLead = m_leadOverride == OverlapLeadOverride::LONG;
-            } else {
-                // The smoothed estimate alone lags a placement change by many
-                // frames: an efficiency-core sample, or the settle frames'
-                // estimate, would keep it above the threshold. Long lead also
-                // needs the latest frame's own CPU time to support it.
-                const double threshold = m_longCpuLead ? kLongCpuExitRatio : kLongCpuEnterRatio;
-                m_longCpuLead = m_cpuSeconds / m_submitToEndSeconds >= threshold &&
-                                m_latestCpuSeconds / m_submitToEndSeconds >= threshold;
-            }
-            const double cpuOverlapFraction =
-                m_longCpuLead ? kLongCpuOverlapFraction : kShortCpuOverlapFraction;
-            const double cpuLead = cpuOverlapFraction * m_cpuSeconds +
-                                   (m_longCpuLead ? 0.0 : m_shortLeadAdjustmentSeconds);
-            const double deadline = m_submitSeconds + m_submitToEndSeconds - cpuLead;
-            const double delay = deadline - steadyClockSeconds();
-            record.start_ = m_longCpuLead ? IRProfile::FrameOverlapStart::LONG_LEAD
-                                          : IRProfile::FrameOverlapStart::SHORT_LEAD;
-            record.leadMs_ = toMs(cpuLead);
-            // Coalesced sleeps can overshoot a sub-millisecond CPU frame, so
-            // bounded spinning trades a little CPU time for input timing.
-            if (delay > kPacingSpinSeconds && !m_overlapStartWaitSpinOnly) {
-                const double sleepUntil = deadline - kPacingSpinSeconds;
-                double remaining = sleepUntil - steadyClockSeconds();
-                while (remaining > 0.0) {
-                    const double duration = m_overlapStartSleepSliceSeconds > 0.0
-                                                ? IRMath::min(
-                                                      remaining, m_overlapStartSleepSliceSeconds
-                                                  )
-                                                : remaining;
-                    std::this_thread::sleep_for(std::chrono::duration<double>(duration));
-                    remaining = sleepUntil - steadyClockSeconds();
-                }
-            }
-            while (steadyClockSeconds() < deadline) {
-                const auto status = m_submittedFrame->status();
-                if (isFinished(status)) {
-                    record.startWaitEndedByCompletion_ = true;
-                    break;
-                }
-            }
-            if (!m_longCpuLead) {
-                const auto status = m_submittedFrame->status();
-                const bool completed = isFinished(status);
-                m_shortLeadAdjustmentSeconds = completed
-                    ? IRMath::min(
-                          m_shortLeadAdjustmentSeconds + kShortLeadMissStepSeconds,
-                          kMaxShortLeadAdjustmentSeconds
-                      )
-                    : IRMath::max(
-                          m_shortLeadAdjustmentSeconds - kShortLeadHitStepSeconds, 0.0
-                      );
+        } else if (m_submittedFrame != nullptr) {
+            const auto delay = m_pacing.prepareCpuFrame(
+                m_submitSeconds,
+                steadyClockSeconds,
+                [this](double seconds) { waitForStart(seconds); },
+                [this] { return submittedFrameFinished(); }
+            );
+            if (delay) {
+                const auto &start = m_pacing.latestStart();
+                record.start_ = start.longLead_ ? IRProfile::FrameOverlapStart::LONG_LEAD
+                                                : IRProfile::FrameOverlapStart::SHORT_LEAD;
+                record.leadMs_ = toMs(start.leadSeconds_);
+                record.startWaitEndedByCompletion_ = start.endedByCompletion_;
             }
         }
         collectSubmittedFrame(false);
@@ -669,22 +619,15 @@ class MetalRenderDevice final : public RenderDevice {
     }
 
     void prepareInput() override {
-        if (!m_overlap || m_longCpuLead || m_submittedFrame == nullptr ||
-            m_submitToEndSeconds <= 0.0 || (m_overlapCpuBoundFrames && m_cpuBound)) {
+        if (!m_overlap || m_submittedFrame == nullptr) {
             return;
         }
-        const double deadline = m_submitSeconds + m_submitToEndSeconds - kShortInputLeadSeconds;
-        const double holdStartSeconds = steadyClockSeconds();
-        double now = holdStartSeconds;
-        while (now < deadline) {
-            const auto status = m_submittedFrame->status();
-            if (isFinished(status)) {
-                break;
-            }
-            now = steadyClockSeconds();
-        }
-        if (m_frameCompletions.enabled()) {
-            m_pendingOverlapRecord.inputWaitMs_ += toMs(steadyClockSeconds() - holdStartSeconds);
+        const double holdSeconds =
+            m_pacing.prepareInput(m_submitSeconds, steadyClockSeconds, [this] {
+                return submittedFrameFinished();
+            });
+        if (holdSeconds > 0.0 && m_frameCompletions.enabled()) {
+            m_pendingOverlapRecord.inputWaitMs_ += toMs(holdSeconds);
             ++m_pendingOverlapRecord.inputWaits_;
         }
     }
@@ -702,13 +645,13 @@ class MetalRenderDevice final : public RenderDevice {
             record.presentCore_ = currentCpuNumber();
         }
         if (m_cpuStartSeconds > 0.0) {
-            m_cpuSeconds = m_cpuSeconds == 0.0 ? cpuSeconds : 0.9 * m_cpuSeconds + 0.1 * cpuSeconds;
-            m_latestCpuSeconds = cpuSeconds;
+            // The interval keeps the input hold and the drawable wait.
+            m_pacing.recordCpuTime(cpuSeconds);
         }
         const double joinStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
         collectSubmittedFrame(true);
         if (recordOverlap) {
-            record.cpuEstimateAfterMs_ = toMs(m_cpuSeconds);
+            record.cpuEstimateAfterMs_ = toMs(m_pacing.cpuEstimate());
             record.submitJoinMs_ = toMs(steadyClockSeconds() - joinStartSeconds);
         }
         beginFrameTiming();
@@ -743,10 +686,9 @@ class MetalRenderDevice final : public RenderDevice {
         setMetalCommandBuffer(nullptr);
         // A CPU-bound frame keeps the serialized cadence: otherwise more frames
         // reuse the preceding fixed update's input poll and input latency rises.
-        // prepareInput() reads the same classification, so both hooks treat
-        // the frame alike.
-        m_cpuBound = m_submitToEndSeconds > 0.0 && m_cpuSeconds >= m_submitToEndSeconds;
-        const bool serialize = !m_overlap || (m_cpuBound && !m_overlapCpuBoundFrames);
+        // The pacing hooks never delay a CPU-bound frame either.
+        const bool cpuBound = m_pacing.cpuBound();
+        const bool serialize = !m_overlap || (cpuBound && !m_overlapCpuBoundFrames);
         const double serializeStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
         if (serialize) {
             collectSubmittedFrame(true);
@@ -756,7 +698,7 @@ class MetalRenderDevice final : public RenderDevice {
         if (recordOverlap) {
             record.serializeJoinMs_ =
                 serialize ? toMs(steadyClockSeconds() - serializeStartSeconds) : 0.0f;
-            record.cpuBound_ = m_cpuBound;
+            record.cpuBound_ = cpuBound;
             record.leftInFlight_ = !serialize;
             m_frameOverlapRecord = record;
         }
@@ -1481,6 +1423,29 @@ class MetalRenderDevice final : public RenderDevice {
         }
     }
 
+    bool submittedFrameFinished() const {
+        return isFinished(m_submittedFrame->status());
+    }
+
+    // The policy's sleep before the active tail. The measurement switches
+    // change how the thread waits, never when the frame may start.
+    void waitForStart(double seconds) const {
+        const double wakeAt = steadyClockSeconds() + seconds;
+        if (m_overlapStartWaitSpinOnly) {
+            while (steadyClockSeconds() < wakeAt && !submittedFrameFinished()) {
+            }
+            return;
+        }
+        const double slice =
+            m_overlapStartSleepSliceSeconds > 0.0 ? m_overlapStartSleepSliceSeconds : seconds;
+        for (double remaining = seconds; remaining > 0.0;
+             remaining = wakeAt - steadyClockSeconds()) {
+            std::this_thread::sleep_for(
+                std::chrono::duration<double>(IRMath::min(remaining, slice))
+            );
+        }
+    }
+
     void collectSubmittedFrame(bool wait) {
         if (m_submittedFrame == nullptr) {
             return;
@@ -1496,10 +1461,8 @@ class MetalRenderDevice final : public RenderDevice {
         recordCompletedFrameBuffer(m_submittedFrame, m_submittedFrameNumber);
         const double submitToEndSeconds = m_submittedFrame->GPUEndTime() - hostTimeSeconds() +
                                           steadyClockSeconds() - m_submitSeconds;
-        if (status == MTL::CommandBufferStatusCompleted && submitToEndSeconds > 0.0) {
-            m_submitToEndSeconds = m_submitToEndSeconds == 0.0
-                ? submitToEndSeconds
-                : 0.9 * m_submitToEndSeconds + 0.1 * submitToEndSeconds;
+        if (status == MTL::CommandBufferStatusCompleted) {
+            m_pacing.recordGpuTime(submitToEndSeconds);
         }
         m_completedSerial = m_submittedSerial;
         completeMetalSubmission();
@@ -1576,22 +1539,14 @@ class MetalRenderDevice final : public RenderDevice {
     MTL::CommandBuffer *m_submittedFrame = nullptr;
     bool m_overlap = false;
     bool m_timingStarted = false;
-    bool m_longCpuLead = false;
-    bool m_cpuBound = false;
     bool m_overlapStartWaitSpinOnly = false;
-    OverlapLeadOverride m_leadOverride = OverlapLeadOverride::PREDICTED;
     IRProfile::FrameOverlapRecord m_pendingOverlapRecord;
     double m_cpuStartThreadSeconds = 0.0;
     bool m_overlapCpuBoundFrames = false;
-    double m_shortLeadAdjustmentSeconds = 0.0;
     double m_overlapStartSleepSliceSeconds = 0.0;
     double m_submitSeconds = 0.0;
     double m_cpuStartSeconds = 0.0;
-    double m_cpuSeconds = 0.0;
-    // Qualifies long lead only; the lead size and CPU-bound admission read
-    // the smoothed m_cpuSeconds.
-    double m_latestCpuSeconds = 0.0;
-    double m_submitToEndSeconds = 0.0;
+    detail::FrameStartPacing m_pacing{detail::kMetalFrameStartPacing};
     GpuTimestampHandle m_nextTimestampHandle = 1;
     std::vector<MetalTimestampPair> m_timestamps;
     MTL::CounterSet *m_timestampCounterSet = nullptr;

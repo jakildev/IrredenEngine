@@ -77,6 +77,9 @@ class AudioManager {
   private:
     Audio m_audio;
     SyntheticAudioCaptureSource m_syntheticAudioCaptureSource;
+    std::shared_ptr<detail::MidiControl> m_midiControl = detail::rtMidiControl();
+    const detail::MidiDeadline m_midiStartupDeadline =
+        detail::AudioControl::Clock::now() + m_midiControl->startup_;
     MidiIn m_midiIn;
     MidiOut m_midiOut;
     // Declared after m_midiOut: its thread writes through m_midiOut and must

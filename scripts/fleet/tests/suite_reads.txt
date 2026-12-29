@@ -223,6 +223,7 @@ scripts/ratchet_against.py                                       test_lint_tick_
 scripts/ratchet_against.py                                       test_ratchet_baseline_policy.py
 scripts/ratchet_registry.py                                      test_digest_tick.sh
 scripts/ratchet_registry.py                                      test_fleet_automerge_rebase_workflow.py
+scripts/ratchet_registry.py                                      test_fleet_master_red.py
 scripts/ratchet_registry.py                                      test_fleet_merge_class.py
 scripts/ratchet_registry.py                                      test_fleet_ratchet_tighten.py
 scripts/ratchet_registry.py                                      test_fleet_up_config_routes.py

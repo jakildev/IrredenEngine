@@ -643,7 +643,9 @@
 # ~/.fleet/automerge.off on a host stop the lane regardless.
 # FLEET_AUTOMERGE_HOLD_SECS=0
 # `on` (default) runs the fast fleet tier on the exact head-on-master trial
-# tree before merging. `off` is the owner's fail-open switch for this gate.
+# tree before merging, once the PR's green suite run is known to have tested every
+# change master made to a file the PR changes too. `off` is the owner's fail-open
+# switch for both.
 # FLEET_AUTOMERGE_TRIAL="on"
 # `through` (default): while every open fleet:master-red incident is for the
 # suite workflow, a PR still merges when its trial fails no suite that master's

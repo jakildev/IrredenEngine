@@ -81,11 +81,13 @@ class FilterIngestProjection(unittest.TestCase):
             "pending_issues": [{"number": 1, "repo": "engine"}, {"number": 2, "repo": "game"}],
             "unblock_issues": [{"number": 3, "repo": "game"}],
             "retract_issues": [{"number": 4}],
+            "generated_at": "2026-08-08T00:00:00Z",
         }
         out = _mod._filter_ingest_projection(projection, ["engine"])
         self.assertEqual(out["pending_issues"], [{"number": 1, "repo": "engine"}])
         self.assertEqual(out["unblock_issues"], [])
         self.assertEqual(out["retract_issues"], [{"number": 4}], "a missing repo reads engine")
+        self.assertEqual(out["generated_at"], "2026-08-08T00:00:00Z", "not an issue list")
         self.assertEqual(projection["pending_issues"][1]["repo"], "game", "input untouched")
 
 

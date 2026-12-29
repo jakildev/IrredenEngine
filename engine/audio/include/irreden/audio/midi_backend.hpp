@@ -2,6 +2,8 @@
 #define MIDI_BACKEND_H
 
 #include <irreden/ir_profile.hpp>
+#include <irreden/audio/audio_control.hpp>
+#include <irreden/audio/ir_audio_types.hpp>
 
 #include <exception>
 #include <functional>
@@ -68,51 +70,131 @@ template <typename Ports> int allocateMidiLogicalHandle(int backendIndex, const 
     return handle;
 }
 
-// The port-table algorithm both MidiIn and MidiOut run over their own name list
-// and port slots. `direction` ("In" / "Out") labels every log line. `attach`
-// runs as `attach(backend, port)` after the backend opens and before the port
-// takes ownership of it: input points the driver callback at the port's ring,
-// output does nothing. The caller owns any locking.
+struct MidiControl {
+    std::chrono::milliseconds startup_ = kMidiStartupDeadline;
+    std::chrono::milliseconds teardown_ = kAudioInputBackendDeadline;
+    AudioControl thread_;
+};
 
-// A client-init failure leaves `names` empty: the no-MIDI state, never a throw.
+std::shared_ptr<MidiControl> rtMidiControl();
+
+using MidiDeadline = AudioControl::Clock::time_point;
+
 template <typename Factory>
 void refreshMidiPortNames(
-    const Factory &factory, std::vector<std::string> &names, const char *direction
+    MidiControl &control,
+    MidiDeadline deadline,
+    const Factory &factory,
+    std::vector<std::string> &names,
+    const char *direction
 ) {
-    try {
-        enumerateMidiPorts(factory, names);
-    } catch (const std::exception &error) {
-        names.clear();
-        IRE_LOG_WARN("MIDI {}: client init failed ({}); disabled", direction, error.what());
+    names.clear();
+    struct Listing {
+        std::vector<std::string> names_;
+        std::string error_;
+    };
+    auto listing = std::make_shared<Listing>();
+    const auto completion = control.thread_.run(deadline, [factory, listing](const auto &) {
+        try {
+            enumerateMidiPorts(factory, listing->names_);
+        } catch (const std::exception &error) {
+            listing->names_.clear();
+            listing->error_ = error.what();
+        }
+    });
+    if (completion != AudioControl::Completion::DONE) {
+        IRE_LOG_WARN(
+            "MIDI {}: client unavailable ({} ms limit); disabled",
+            direction,
+            control.startup_.count()
+        );
+    } else if (!listing->error_.empty()) {
+        IRE_LOG_WARN("MIDI {}: client init failed ({}); disabled", direction, listing->error_);
+    } else {
+        names = std::move(listing->names_);
     }
 }
 
-// Leaves `port` untouched on failure.
+// A fresh slot keeps late callbacks isolated from a subsequent restore.
+template <typename Port> std::shared_ptr<Port> midiSlot(const Port &port) {
+    auto slot = std::make_shared<Port>();
+    slot->name_ = port.name_;
+    slot->logicalHandle_ = port.logicalHandle_;
+    slot->occurrence_ = port.occurrence_;
+    slot->backendIndex_ = -1;
+    return slot;
+}
+
+template <typename Port>
+void releaseMidiPorts(
+    MidiControl &control, MidiDeadline deadline, std::vector<std::shared_ptr<Port>> &ports
+) {
+    std::vector<std::shared_ptr<Port>> closing;
+    for (auto &port : ports) {
+        if (port->backend_) {
+            closing.push_back(std::exchange(port, midiSlot(*port)));
+        }
+    }
+    if (!closing.empty()) {
+        control.thread_.close(deadline, [closing = std::move(closing)] {
+            for (const auto &port : closing) {
+                port->backend_.reset();
+            }
+        });
+    }
+}
+
 template <typename Factory, typename Port, typename Attach>
 bool openMidiBackend(
+    MidiControl &control,
+    MidiDeadline deadline,
     const Factory &factory,
-    Port &port,
+    std::shared_ptr<Port> &port,
     int backendIndex,
-    const Attach &attach,
+    Attach attach,
     const char *direction
 ) {
-    try {
-        auto backend = factory();
-        backend->openPort(static_cast<unsigned int>(backendIndex));
-        attach(*backend, port);
-        port.backendIndex_ = backendIndex;
-        port.backend_ = std::move(backend);
-        return true;
-    } catch (const std::exception &error) {
+    if (AudioControl::Clock::now() >= deadline) {
+        return false;
+    }
+    auto candidate = midiSlot(*port);
+    auto error = std::make_shared<std::string>();
+    const auto completion = control.thread_.run(
+        deadline,
+        [factory, candidate, backendIndex, attach, error](const auto &) {
+            try {
+                auto backend = factory();
+                backend->openPort(static_cast<unsigned int>(backendIndex));
+                attach(*backend, *candidate);
+                candidate->backendIndex_ = backendIndex;
+                candidate->backend_ = std::move(backend);
+            } catch (const std::exception &exception) {
+                *error = exception.what();
+            }
+        },
+        [candidate] { candidate->backend_.reset(); }
+    );
+    if (completion != AudioControl::Completion::DONE) {
+        IRE_LOG_WARN(
+            "MIDI {} port {} unavailable ({} ms limit)",
+            direction,
+            backendIndex,
+            control.startup_.count()
+        );
+        return false;
+    }
+    if (!candidate->backend_) {
         IRE_LOG_WARN(
             "Failed to open MIDI {} port {} ({}): {}",
             direction,
             backendIndex,
-            port.name_,
-            error.what()
+            port->name_,
+            *error
         );
         return false;
     }
+    port = std::move(candidate);
+    return true;
 }
 
 // Opens the first port whose name contains `portNameSubstring`, reopening a
@@ -122,14 +204,16 @@ bool openMidiBackend(
 // handle, or -1.
 template <typename Factory, typename Port, typename Attach>
 int openMidiPort(
+    MidiControl &control,
+    MidiDeadline deadline,
     const Factory &factory,
     std::vector<std::string> &names,
-    std::vector<std::unique_ptr<Port>> &ports,
+    std::vector<std::shared_ptr<Port>> &ports,
     const std::string &portNameSubstring,
     const Attach &attach,
     const char *direction
 ) {
-    refreshMidiPortNames(factory, names, direction);
+    refreshMidiPortNames(control, deadline, factory, names, direction);
     for (int i = 0; i < static_cast<int>(names.size()); ++i) {
         const std::string &name = names[i];
         if (name.find(portNameSubstring) == std::string::npos) {
@@ -155,7 +239,7 @@ int openMidiPort(
                 }
                 return port->logicalHandle_;
             }
-            if (!openMidiBackend(factory, *port, i, attach, direction)) {
+            if (!openMidiBackend(control, deadline, factory, port, i, attach, direction)) {
                 return -1;
             }
             IRE_LOG_INFO("Reopened MIDI {} port {}: {}", direction, port->logicalHandle_, name);
@@ -164,11 +248,9 @@ int openMidiPort(
         if (tryLaterDuplicate) {
             continue;
         }
-        // The port exists before its backend opens: an input ring's address
-        // must be stable before the driver thread is handed it.
-        auto port = std::make_unique<Port>();
+        auto port = std::make_shared<Port>();
         port->name_ = name;
-        if (!openMidiBackend(factory, *port, i, attach, direction)) {
+        if (!openMidiBackend(control, deadline, factory, port, i, attach, direction)) {
             return -1;
         }
         port->logicalHandle_ = allocateMidiLogicalHandle(i, ports);
@@ -192,13 +274,15 @@ int openMidiPort(
 // the slots that stay closed.
 template <typename Factory, typename Port, typename Attach>
 std::vector<std::string> restoreMidiPorts(
+    MidiControl &control,
+    MidiDeadline deadline,
     const Factory &factory,
     std::vector<std::string> &names,
-    std::vector<std::unique_ptr<Port>> &ports,
+    std::vector<std::shared_ptr<Port>> &ports,
     const Attach &attach,
     const char *direction
 ) {
-    refreshMidiPortNames(factory, names, direction);
+    refreshMidiPortNames(control, deadline, factory, names, direction);
     std::vector<std::string> lost;
     std::unordered_set<int> consumed;
     for (auto &port : ports) {
@@ -217,7 +301,8 @@ std::vector<std::string> restoreMidiPorts(
                 break;
             }
         }
-        if (match >= 0 && openMidiBackend(factory, *port, match, attach, direction)) {
+        if (match >= 0 &&
+            openMidiBackend(control, deadline, factory, port, match, attach, direction)) {
             consumed.insert(match);
             IRE_LOG_INFO(
                 "Reopened MIDI {} port {}: {}",
@@ -240,7 +325,7 @@ std::vector<std::string> restoreMidiPorts(
 }
 
 template <typename Port>
-std::vector<int> openMidiHandles(const std::vector<std::unique_ptr<Port>> &ports) {
+std::vector<int> openMidiHandles(const std::vector<std::shared_ptr<Port>> &ports) {
     std::vector<int> handles;
     for (const auto &port : ports) {
         if (port->backend_) {

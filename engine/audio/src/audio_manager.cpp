@@ -4,6 +4,13 @@
 
 namespace IRAudio {
 
+// RtMidi shares an unguarded process-wide CoreMIDI client. Its creator
+// must stay alive for device notifications, including between Worlds.
+std::shared_ptr<detail::MidiControl> detail::rtMidiControl() {
+    static const auto control = std::make_shared<MidiControl>();
+    return control;
+}
+
 namespace {
 
 // The clock's port writer. The pulses reach it on the clock thread, so it
@@ -26,8 +33,8 @@ MidiClock::RealtimeSend midiClockObserveTransport(AudioManager &manager) {
 
 AudioManager::AudioManager()
     : m_audio{}
-    , m_midiIn{}
-    , m_midiOut{}
+    , m_midiIn{detail::rtMidiInBackendFactory(), m_midiControl, m_midiStartupDeadline}
+    , m_midiOut{detail::rtMidiOutBackendFactory(), m_midiControl, m_midiStartupDeadline}
     , m_midiClock{midiClockWrite(*this), midiClockObserveTransport(*this)}
     , m_audioPlayback{} {
     g_audioManager = this;
@@ -40,8 +47,8 @@ AudioManager::AudioManager(
     detail::AudioInputDeadlines deadlines
 )
     : m_audio{std::move(inputBackend), std::move(outputBackend), deadlines}
-    , m_midiIn{}
-    , m_midiOut{}
+    , m_midiIn{detail::rtMidiInBackendFactory(), m_midiControl, m_midiStartupDeadline}
+    , m_midiOut{detail::rtMidiOutBackendFactory(), m_midiControl, m_midiStartupDeadline}
     , m_midiClock{midiClockWrite(*this), midiClockObserveTransport(*this)}
     , m_audioPlayback{} {
     g_audioManager = this;
@@ -53,8 +60,9 @@ AudioManager::AudioManager(
     detail::MidiOutBackendFactory midiOutBackendFactory
 )
     : m_audio{}
-    , m_midiIn{std::move(midiInBackendFactory)}
-    , m_midiOut{std::move(midiOutBackendFactory)}
+    , m_midiControl{std::make_shared<detail::MidiControl>()}
+    , m_midiIn{std::move(midiInBackendFactory), m_midiControl, m_midiStartupDeadline}
+    , m_midiOut{std::move(midiOutBackendFactory), m_midiControl, m_midiStartupDeadline}
     , m_midiClock{midiClockWrite(*this), midiClockObserveTransport(*this)}
     , m_audioPlayback{} {
     g_audioManager = this;
@@ -62,8 +70,7 @@ AudioManager::AudioManager(
 }
 
 AudioManager::~AudioManager() {
-    m_midiClock.stop();
-    m_midiOut.sendAllNotesOff();
+    releaseMidiPorts();
     if (g_audioManager == this) {
         g_audioManager = nullptr;
     }
@@ -73,13 +80,15 @@ AudioManager::~AudioManager() {
 void AudioManager::releaseMidiPorts() {
     m_midiClock.stop();
     m_midiOut.sendAllNotesOff();
-    m_midiIn.releasePorts();
-    m_midiOut.releasePorts();
+    const auto deadline = detail::AudioControl::Clock::now() + m_midiControl->teardown_;
+    m_midiIn.releaseBy(deadline);
+    m_midiOut.releaseBy(deadline);
 }
 
 std::vector<std::string> AudioManager::restoreMidiPorts() {
-    std::vector<std::string> lost = m_midiIn.restorePorts();
-    std::vector<std::string> outputLost = m_midiOut.restorePorts();
+    const auto deadline = detail::AudioControl::Clock::now() + m_midiControl->startup_;
+    std::vector<std::string> lost = m_midiIn.restoreBy(deadline);
+    std::vector<std::string> outputLost = m_midiOut.restoreBy(deadline);
     lost.insert(lost.end(), outputLost.begin(), outputLost.end());
     return lost;
 }

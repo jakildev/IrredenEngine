@@ -40,6 +40,9 @@ constexpr unsigned int kAudioInputDefaultBufferFrames = 1024;
 /// Longest the main thread waits on the audio-input backend for one arm
 /// attempt (device lookup, open, start) or for one teardown (stop, close).
 constexpr std::chrono::milliseconds kAudioInputBackendDeadline{2'000};
+constexpr std::chrono::milliseconds kAudioInputStartupDeadline{5'000};
+constexpr std::chrono::milliseconds kMidiStartupDeadline{10'000};
+constexpr std::chrono::milliseconds kPlaybackStartupDeadline{5'000};
 
 /// Most input channels an arm opens and the level meter reports.
 constexpr unsigned int kAudioInputMaxChannels = 2;

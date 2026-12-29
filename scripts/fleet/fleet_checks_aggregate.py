@@ -27,8 +27,17 @@ owes it for (`fleet_owed_workflows`). An owed set that cannot be computed is
 `pending`. A workflow run with no check run of its own (a startup failure, or
 one still queued) is judged by its own status.
 
-`fleet-automerge` applies the same verdict, through `head_runs` and `verdict`,
-to a head whose posted status is still pending.
+One cancelled newest run is not waited for: that of `pr-closes-lint.yml`, when
+`settled_runs` can show that an older green run answered for it. The lint reads
+the pull request's title and body live, so a green lint job that started after
+the event behind the cancelled run read what that event left. The status covers
+every open pull request at the head, so each of them must be the one linted. A
+pull request can still open or reopen there once the status is green, so that
+success carries `ONE_PULL_NOTE`, and `passes_every_pull` is false for it.
+
+`fleet-automerge` applies the same verdict, through `head_runs`, `settled_runs`
+and `verdict`, to a head whose posted status is still pending or a success for one pull
+request.
 
 The status is written only when it differs from the current one, and a run
 that starts from `success` writes `pending` before reading the checks, so a run
@@ -47,6 +56,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 import fleet_github
@@ -65,6 +75,16 @@ OWN_WORKFLOW = f"{WORKFLOW_DIR}/all-checks.yml"
 FAILED = {"failure", "timed_out", "startup_failure", "action_required"}
 GREEN = {"success", "skipped", "neutral"}
 
+LINT_WORKFLOW = f"{WORKFLOW_DIR}/pr-closes-lint.yml"
+LINT_JOB = "closes-lint"
+LINT_TOOL_DIR = "scripts/fleet"
+LINT_TOOL = f"{LINT_TOOL_DIR}/fleet-pr-closes-lint"
+BASE_CHANGES = {"base_ref_changed", "automatic_base_change_succeeded"}
+# The fetch line of a pull-request job's checkout: the merge commit, in full.
+MERGE_FETCH_RE = re.compile(r"\+([0-9a-f]{40}):refs/remotes/pull/(\d+)/merge\b")
+# GitHub lists no more files than this in one comparison, and does not say so.
+COMPARE_FILES_LIMIT = 300
+
 # pull_request filters that keep a workflow off some head pushes. A `types`
 # list is a filter only when it drops one of GitHub's defaults.
 PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
@@ -74,6 +94,9 @@ MAX_PAGES = 10
 DESCRIPTION_LIMIT = 140
 API_TIMEOUT_SECONDS = 60
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+EVERY_PULL_SUCCESS_RE = re.compile(r"\d+ checks? passed")
+ONE_PULL_NOTE = "; PR Closes Lint read one pull request only"
+TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
 class ApiError(Exception):
@@ -88,6 +111,9 @@ class GhApi:
             return json.loads(self._call(["api", path]) or "null")
         except ValueError as e:
             raise ApiError(f"gh api {path.split('?')[0]}: not JSON") from e
+
+    def get_text(self, path):
+        return self._call(["api", path])
 
     def post(self, path, fields):
         args = ["api", "--method", "POST", path]
@@ -317,6 +343,156 @@ def verdict(check_runs, workflow_runs, always_run, statuses=None, owed=None):
 
 
 # ----------------------------------------------------------------------
+# A cancelled lint run that an older green run answers for
+# ----------------------------------------------------------------------
+class LintTwin(NamedTuple):
+    green: dict       # the lint run whose job passed
+    job: int          # the id of that job, which is its check run's
+    cancelled: tuple  # every newer lint run on the head, all cancelled
+
+
+def _time(row, key):
+    """`row[key]`, a UTC timestamp. Its fixed form orders as text."""
+    value = row[key]
+    if not TIME_RE.fullmatch(value):
+        raise ValueError(f"{key} {value!r} is not a UTC timestamp")
+    return value
+
+
+def lint_twin(sha, check_runs, workflow_runs):
+    """The `LintTwin` of a head whose newest lint run was cancelled, or None.
+    The green job must have started after each cancelled run was created. Its
+    finish proves nothing: it may have read the pull request before the edit."""
+    runs = sorted((r for r in workflow_runs if _workflow_path(r) == LINT_WORKFLOW),
+                  key=lambda r: r["id"])
+    if not runs or runs[-1].get("conclusion") != "cancelled":
+        return None
+    check = _newest(check_runs, key=lambda c: c["name"]).get(LINT_JOB) or {}
+    suite = (check.get("check_suite") or {}).get("id")
+    green = next((r for r in runs if suite and r.get("check_suite_id") == suite), None)
+    if green is None:
+        return None
+    cancelled = tuple(r for r in runs if r["id"] > green["id"])
+    readings = [(row.get("status"), row.get("conclusion")) for row in (check, green)]
+    if (readings != [("completed", "success")] * 2
+            or any((r.get("status"), r.get("conclusion")) != ("completed", "cancelled")
+                   for r in cancelled)
+            or any(r.get("event") != "pull_request" or r.get("head_sha") != sha
+                   for r in (green, *cancelled))):
+        return None
+    try:
+        started = _time(check, "started_at")
+        if not all(_time(r, "created_at") < started for r in (green, *cancelled)):
+            return None
+    except (LookupError, TypeError, ValueError):
+        return None
+    return LintTwin(green, check["id"], cancelled)
+
+
+def _pull_of_run(pulls, run):
+    """The number of the one pull request whose event can have started `run`,
+    among every pull request there has been from its branch; None when several
+    can, or none."""
+    source = (run["head_repository"]["full_name"], run["head_branch"])
+    created = _time(run, "created_at")
+    numbers = {pull["number"] for pull in pulls
+               if (pull["head"]["repo"]["full_name"], pull["head"]["ref"]) == source
+               and _time(pull, "created_at") <= created
+               and (pull["closed_at"] is None or _time(pull, "closed_at") >= created)}
+    named = {pull["number"] for pull in run.get("pull_requests") or ()}
+    if len(numbers) != 1 or (named and named != numbers):
+        return None
+    return numbers.pop()
+
+
+def can_change_lint(path):
+    """True when a change at `path` could change what a lint run executes: the
+    workflow, the tool, or anything in the tool's directory it could import or
+    launch. Python looks there before the standard library, so a file that did
+    not exist before counts as much as a module the tool names. A name that is
+    no identifier (`fleet-claim`) cannot be imported, and `tests` never is."""
+    if path in (LINT_WORKFLOW, LINT_TOOL):
+        return True
+    if not path.startswith(f"{LINT_TOOL_DIR}/"):
+        return False
+    name, _, inside = path[len(LINT_TOOL_DIR) + 1:].partition("/")
+    return name != "tests" if inside else name.split(".")[0].isidentifier()
+
+
+def _ran_masters_lint(api, repo, sha, job, number):
+    """True when lint job `job` checked out pull request `number`'s merge of
+    `sha` into a commit of master, and that merge changed nothing the lint could
+    load. The pull request's current file list cannot show this: a change leaves
+    the list once master has it too."""
+    log = api.get_text(f"repos/{repo}/actions/jobs/{job}/logs")
+    fetched = set(MERGE_FETCH_RE.findall(log))
+    if len(fetched) != 1:
+        return False
+    merge, pull = fetched.pop()
+    parents = [row["sha"] for row in api.get(f"repos/{repo}/git/commits/{merge}")["parents"]]
+    if int(pull) != number or len(parents) != 2 or parents[1] != sha:
+        return False
+    base = parents[0]
+    # The second page of a comparison carries no files, which are not needed.
+    onto = api.get(f"repos/{repo}/compare/{base}...{owed_workflows.TRUNK}?per_page=1&page=2")
+    if onto["status"] not in ("ahead", "identical"):
+        return False
+    files = api.get(f"repos/{repo}/compare/{base}...{merge}")["files"]
+    changed = [row["filename"] for row in files]
+    changed += [row["previous_filename"] for row in files if row.get("previous_filename")]
+    return len(files) < COMPARE_FILES_LIMIT and not any(map(can_change_lint, changed))
+
+
+def _read_live_by_one_pull(api, repo, sha, twin, number):
+    """True when the twin's runs are all of one pull request, the one the
+    verdict is for, and the green one ran master's lint, which reads the title
+    and body live. `number` is that pull request; None stands for every open one
+    at `sha`."""
+    owner = twin.green["head_repository"]["full_name"].split("/")[0]
+    head = quote(f"{owner}:{twin.green['head_branch']}", safe="")
+    pulls = list_all(api, f"repos/{repo}/pulls?state=all&head={head}")
+    linted = {_pull_of_run(pulls, run) for run in (twin.green, *twin.cancelled)}
+    if len(linted) != 1 or None in linted:
+        return False
+    judged = {number} if number is not None else {
+        pull["number"] for pull in list_all(api, f"repos/{repo}/pulls?state=open")
+        if pull["head"]["sha"] == sha}
+    if judged - linted:
+        return False
+    number = linted.pop()
+    pull = api.get(f"repos/{repo}/pulls/{number}")
+    if pull["head"]["sha"] != sha or pull["base"]["ref"] != owed_workflows.TRUNK:
+        return False
+    events = list_all(api, f"repos/{repo}/issues/{number}/events")
+    if any(event["event"] in BASE_CHANGES
+           and _time(event, "created_at") >= _time(twin.green, "created_at")
+           for event in events):
+        return False
+    return _ran_masters_lint(api, repo, sha, twin.job, number)
+
+
+def settled_runs(api, repo, sha, check_runs, workflow_runs, always_run, statuses, owed=None,
+                 number=None):
+    """`workflow_runs` for `verdict`, without the cancelled lint runs an older
+    green one answers for. `number` is the pull request the verdict is for; None
+    makes it every open one at `sha`, as a commit status is. Anything short of
+    proof leaves the runs in, so the head stays pending. The proof takes seven
+    reads or more, made only when the head would pass with it. An unreadable
+    answer raises ApiError."""
+    twin = lint_twin(sha, check_runs, workflow_runs)
+    if twin is None:
+        return workflow_runs
+    kept = [run for run in workflow_runs if run not in twin.cancelled]
+    if verdict(check_runs, kept, always_run, statuses, owed)[0] != "success":
+        return workflow_runs
+    try:
+        proved = _read_live_by_one_pull(api, repo, sha, twin, number)
+    except (LookupError, TypeError, ValueError, AttributeError) as e:
+        raise ApiError(f"cancelled lint run: {type(e).__name__}: {e}") from e
+    return kept if proved else workflow_runs
+
+
+# ----------------------------------------------------------------------
 # Status read and write
 # ----------------------------------------------------------------------
 def commit_statuses(api, repo, sha):
@@ -329,6 +505,14 @@ def current_status(api, repo, sha, statuses=None):
         if status.get("context") == CONTEXT:
             return status.get("state"), status.get("description") or ""
     return None
+
+
+def passes_every_pull(current):
+    """True when `current`, a `(state, description)` or None, is a success for
+    any pull request at the head. A success in other words than `verdict`'s own
+    is not: one with `ONE_PULL_NOTE` rests on the lint of one pull request."""
+    return (current is not None and current[0] == "success"
+            and EVERY_PULL_SUCCESS_RE.fullmatch(current[1]) is not None)
 
 
 def head_workflow_runs(api, repo, sha):
@@ -382,7 +566,14 @@ def reconcile(api, repo, sha, root, target_url=None):
     always_run = owed_always_run_workflows(
         api.get, repo, workflow_runs, always_run_workflows(root)
     )
-    computed = verdict(check_runs, workflow_runs, always_run, statuses)
+    one_pull = False
+    try:
+        settled = settled_runs(api, repo, sha, check_runs, workflow_runs, always_run, statuses)
+        one_pull = len(settled) < len(workflow_runs)
+        workflow_runs = settled
+        computed = verdict(check_runs, workflow_runs, always_run, statuses)
+    except ApiError as e:
+        computed = ("pending", f"cancelled lint run not settled: {e}"[:DESCRIPTION_LIMIT])
     # Only a head that would pass is asked what it owes: this runs once per
     # completed workflow, and the answer takes three reads or more.
     if computed[0] == "success":
@@ -393,6 +584,8 @@ def reconcile(api, repo, sha, root, target_url=None):
                 computed = verdict(check_runs, workflow_runs, always_run, statuses, owed)
         except owed_workflows.OwedError as e:
             computed = ("pending", f"owed workflows not computed: {e}"[:DESCRIPTION_LIMIT])
+    if one_pull and computed[0] == "success":
+        computed = ("success", computed[1] + ONE_PULL_NOTE)
     if computed != current:
         write_status(api, repo, sha, *computed, target_url)
     return computed

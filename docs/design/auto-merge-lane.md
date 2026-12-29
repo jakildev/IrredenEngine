@@ -45,7 +45,8 @@ enabling `docs` in another repo first confirms that repo's tiers are covered.
 lane's predicate, a reviewer's instructions or a CI workflow merges on the
 same approval as any other. The ledger flags those merges (`fleet-control`,
 `instructions`) and the digest calls them out; `human:hold` on a PR and the
-narrower classes are the ways to keep one for a human click.
+narrower classes are the ways to keep one for a human click. A PR that has to
+wait for one named thing takes a merge hold (§ Merge holds).
 
 ### Objective files
 
@@ -84,7 +85,7 @@ shorter than GitHub's count, never reads as the lane's.
    own holds (`fleet:has-nits`, `fleet:needs-opus-recheck`,
    `fleet:changes-made`, `fleet:awaiting-upstream-review`,
    `fleet:human-amending`, `fleet:stalled`, `fleet:merger-cooldown`,
-   `fleet:sweep-cooldown`, `fleet:auto-merged`). A drift test fails when
+   `fleet:sweep-cooldown`, `fleet:merge-hold*`, `fleet:auto-merged`). A drift test fails when
    either existing park set gains a label the predicate lacks.
    `fleet:human-deferred` does not block. Smoke debt (`fleet:needs-*-smoke`)
    does not block either, the ledger rule of
@@ -115,8 +116,24 @@ shorter than GitHub's count, never reads as the lane's.
    workflows has no run on the head, it is owed only if it was already
    always-run on master at the head's earliest `pull_request` run. The lane
    reads that historical master commit and workflow through the API; missing
-   or unreadable history fails closed. A computed `success`
-   merges, and the log and `--dry-run` say the verdict was computed, from
+   or unreadable history fails closed. A cancelled newest run is waited for,
+   because it may be the only run of a later edit, with one exception:
+   `pr-closes-lint.yml`, whose green run can have the lower id of two started
+   by events a second apart (`settled_runs`). The lint reads the title and body
+   live, so a green lint job that started after the cancelled run was created
+   answers for it. That holds only when both runs belong to the pull request
+   being merged, aimed at `master` since the green run was created, and the
+   merge commit the green job checked out (its log names it) joins the head to
+   a commit of `master` and changes nothing the lint could load, new files on
+   its import path included (`can_change_lint`). The posted status covers every
+   pull request at the head, so no other open one may share it. Another can
+   open or reopen there once the status is green, so that success says in its
+   description that it rests on the lint of one pull request
+   (`ONE_PULL_NOTE`). The lane reads the description of a green `all-checks`
+   and computes the verdict for its own candidate unless the words are those of
+   an ordinary pass (`verdict_unsettled`). Without the proof the head stays
+   pending. The lane never re-runs a workflow: its App has read access to
+   Actions, and a re-run needs write. A computed `success` merges, and the log and `--dry-run` say the verdict was computed, from
    which master commit, and what the stale status said since when. Everything
    else refuses: a computed `failure` or `pending`, with the module's own
    description; an API error; a listing still full at its page limit; a
@@ -163,13 +180,96 @@ shorter than GitHub's count, never reads as the lane's.
    `FLEET_AUTOMERGE_HOLD_SECS` old; no event in the history refuses. Default
    0.
 10. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
-   `human:hold` on the PR (covered by gate 3; never removed by an agent).
+   `human:hold` on the PR (covered by gate 3). A dispatched session neither
+   sets nor removes that label: `fleet_label_guard.py` refuses the write in the
+   `gh` shim, both launchers and the REST fallback, and with it any write that
+   does not show which labels it changes.
 
 A missing, empty or unreadable field refuses. A refusal is logged with the
 decisive reason and the class; `--dry-run` prints the same partition for the
 whole merge queue and writes nothing. The candidate read walks every page of
 the open-PR list, so no queue length hides an approved PR; an unreadable list
 merges nothing and exits 1.
+
+### Merge holds
+
+A merge hold keeps an approved PR from merging and stops nothing else: its
+label is in the lane's predicate and in no other skip set. `fleet-merge-hold
+set` posts one comment with the reason and exactly one condition, then adds
+the label `fleet:merge-hold-<id of that comment>`; the module docstring of
+`fleet_merge_hold.py` has the record format.
+
+| Condition | Met when | Who lifts it |
+|---|---|---|
+| `--after-merge <PR>` | that PR merged; closing it unmerged never counts | reconcile R17 |
+| `--after-close <issue>` | that issue closed | R17 |
+| `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
+| `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done`, with `--hold <id>` when two wait |
+
+Five rules:
+
+1. **A hold is its label and the record that label names.**
+   `fleet:merge-hold-<id>` means what record `<id>` says, however often and
+   whenever it went on. Nothing is read from the PR's event list, or from the
+   time or order of label writes: GitHub gives a label on a PR no application to
+   bind to, and that list can lag behind the labels.
+2. **Letting a head pass takes proof that is on the PR.** Only the head-bound
+   label of a reading can admit a head, only the head it names, and only while
+   the record, a receipt for exactly that head and the evidence it names are
+   there, each from a fleet account: anyone can comment on a public PR. They are
+   read at the assessment and before each merge request. What is missing or
+   unreadable holds. The digest uses the same rule (`passes` in
+   `fleet_merge_hold.py`); the scout reads the name alone, and only to wake the
+   merger.
+3. **Lifting takes proof read at the write:** the PR merged, the issue closed, or
+   a receipt for the current head. An owner step is lifted by the owner's command
+   and by nothing else, because every fleet session posts under the owner's login
+   and no comment can stand for the owner's word. A label that was put back is
+   judged by this rule again. The PR or issue is read once more as the last call
+   before the label comes off, after any work on other holds.
+4. **A label alone is enough to hold.** Every `fleet:merge-hold` label refuses
+   every head unless rule 2 admits it. One with no valid record, such as the bare
+   name a person can pick in the web page, names no condition: it blocks, R17
+   flags it, and only a withdrawal takes it off. R17 also flags a condition that
+   can no longer be met.
+5. **A release writes to the labels of its own PR and to nothing else.** It takes
+   off only the hold it read, because GitHub removes a label by name and each hold
+   has its own. The name stays in the repository's label list: deleting it there
+   would take it off every item that carries it.
+
+Four limits, from how labels work on GitHub:
+
+- A hold label that is taken off by hand is off. Sessions use the tool.
+- GitHub's merge request pins the head and no label, so a hold that lands after
+  the lane's last label read is too late. That read comes right before each merge
+  request, with trials on or off; with a trial, the same answer shows `master`'s tip
+  and the hosted run a hang rests on. Set the hold before the approval.
+- GitHub's label removal takes no condition. An issue that opens again after that
+  last read counts as opened after the release, which no hold covers.
+- Every rule is judged on what GitHub answers at the read. A comment list that is
+  behind keeps a hold on. A label list that is behind can miss a hold set a moment
+  ago. A deleted receipt or evidence comment counts until the list shows it gone.
+
+Around them:
+
+- **The label of a released reading says which head it was taken on.** A push can
+  land between any check and any write, so this release never leaves the PR
+  without a label. It first adds `fleet:merge-hold-<id>.<first 12 of the head>`,
+  then removes `fleet:merge-hold-<id>`. A new head is held again by itself until
+  it has a reading of its own. No release removes a label that names a head, so
+  one that is late, run again or beside another cannot leave the PR bare. The
+  hold admits each head it has such a label for, by rule 2, and none while
+  `fleet:merge-hold-<id>` is on. The labels stay on the merged PR; `--withdraw`
+  takes them all off.
+- **A lifted hold restores nothing.** The lane reads every other gate again.
+- **An owner step that names `human:baseline-raise` keeps the approval.** Until
+  the owner applies that label, R12 does not send the PR back for a red
+  `baseline-edits`. Any other failure of its own still does.
+
+`fleet-decisions` lists an owner step under Decisions with its reason and age,
+the other holds on one status line, and no held PR in a merge queue. A reason
+or condition that names a private repository is refused on a public PR; use
+`--reading` with wording that can be published.
 
 ## Enablement
 
@@ -319,9 +419,97 @@ that. Repeated
 evidence, the culprit section and the incident's place in the election are in
 [`master-red-recovery.md`](master-red-recovery.md).
 
+### Suite run freshness
+
+A green suite run tested the head merged into the `master` of its day, and the
+trial below reads the fast tier alone. So a suite outside the tier can break
+when `master` later changes a file the pull request changes too, with both runs
+green. Before the trial, the engine lane asks whether the head's green run
+already tested every such change:
+
+1. The run is the newest `pull_request` run of `fleet-tests.yml` on the head,
+   from the pull request's branch, that passed. A failed run after it does not
+   replace it. Every run on the head is judged from the same listing: one that is
+   not finished refuses, and so does a newest run that did not pass, unless it is
+   the very attempt § Superseded suite run excuses. The pull request's own checks
+   were read earlier and may not show that run yet.
+2. Its checkout log must name this pull request, the head, and the `master`
+   commit it merged. A log that names no pull request does not count: two can
+   share a head. The merge base is not used: it can be older than what the run
+   tested.
+3. The pull request's changed paths, both names of a rename, are cut to those
+   the suite workflow reads: its detector's filter in the workflow file of the
+   tip itself, and the trees whose every file runs all suites. A copy read
+   earlier in the lane run does not count for a later tip.
+4. Each first-parent commit of `master` after that tested commit, up to and with
+   the tip, is read for the paths it touched. A change that a later commit
+   reverts still counts.
+
+No path in both sets: the run still answers, and the trial follows. A shared
+path refuses the head without a trial. The reason names each path and the pull
+request, or for a direct push the commit, that changed it. A tested commit that
+is not on `master`'s first-parent line, as after a retarget, refuses the same
+way. A comparison that cannot be read refuses for this run; three in a row write
+the `suite-freshness-unread-<repository>` alert. The comparison, the trial and
+the assessment right before the merge request share the trial's 300 seconds. The
+time is checked again as the last step before each merge command starts, with the
+request's file written and the `gh` command found and counted. Past the limit no
+such command starts, answers on record included; the next run starts a new count
+and reuses what is on record. A command that has started runs to its end.
+
+A comparison is kept per pull request, head and tip and holds for one attempt of
+one run. The assessment right before each merge request must rest on the same
+evidence: a moved tip, another run, or a green run where there was none refuses
+there, and the next lane run compares it. That assessment reads the pull request,
+then the head's suite runs, then the tip, each once and last. What GitHub shows
+only after its own last read is not seen. The check has no switch of its own: it
+runs whenever the trial does. A head that touches no covered path, or that the
+workflow never owed a run, is not compared, but its runs are judged all the same:
+the workflow starts for every pull request. A green run that appears late changes
+nothing for a head with no covered path and no hold. A head that touches a covered
+path, owes a run and has no green one refuses, unless its failed run is
+superseded.
+
+**The hold.** A refusal is recorded in
+`$FLEET_STATE_DIR/suite-freshness/<owner_repo>.<pr>.hold.json` and outlives the
+head. The pull request then owes a green run of its own: a refreshed head whose
+run fails is not merged as a superseded run (§ Superseded suite run), whatever
+`master` fails. Such a run cannot show whether the shared change broke the
+suite. The hold names the paths that were compared, and those stay compared while
+the pull request changes them, also when the tip's detector no longer covers them.
+A green run that answers for the tip answers the hold for its head. The file then
+asks for nothing, but its paths stay compared for that head until the merge: a
+newer green run from before the shared change, or a later change to those paths,
+holds the head again. A hold answered on an earlier head is over.
+
+**The refresh.** `fleet-rebase` answers a hold with a branch update, under the
+bounds of
+[`fleet-tooling-contracts.md` § Refreshing a held suite run](fleet-tooling-contracts.md#refreshing-a-held-suite-run).
+A pull request gets at most two, over all its heads. Nothing merges because time
+ran out.
+
+**The owner.** `~/.fleet/alerts/fleet-automerge-suite-freshness-<owner_repo>`
+lists each held pull request that no refresh will free, with its move:
+
+| The alert says | Do |
+|---|---|
+| open child pull requests | rebase and push the whole stack together; the lane never pushes a parent under its children |
+| refreshed 2 times already | update the branch, wait for its suite run, and merge by hand |
+| 3 refreshes failed | rebase the branch by hand; the update conflicts or changes the file set |
+| push the branch to get a new suite run | push it; the run names no commit or no pull request, or another head or pull request |
+
+A green run on the pushed head that answers for the tip also answers the hold, and
+the lane merges.
+
+**The limit.** Two pull requests that share no file can still break a suite
+together, for example a changed function and a new caller elsewhere. This check
+does not see that, and the trial sees it only for a suite in the fast tier. The
+hosted suite run on `master` after the merge finds the rest.
+
 ### Trial merge gate
 
-After every cheaper candidate gate passes, the engine lane reads master's tip
+After every cheaper candidate gate passes, and the suite run is fresh, the
+engine lane reads master's tip
 from GitHub, fetches that exact commit and the candidate head into the owned
 reading clone, and builds their tree with `git merge-tree --write-tree`. It
 runs the fast tier from that synthetic merge tree under one 300-second budget,
@@ -332,9 +520,10 @@ nothing else. That assessment reads every candidate gate, the failed suite run,
 the open suite incidents and, last, the tip. Any of them that
 changed against the trial or cannot be read refuses the head for this run, with
 no `merge-failed` and no count toward the refusal hold, and the next assessment
-starts over. The kill switch is read after all of it, before each request of any
-head, so a stop set during those reads still counts. Once GitHub has accepted an
-asynchronous request, the lane cannot hold it back.
+starts over. The kill switch and the 300 seconds are checked after all of it, and
+only the launch of the merge command follows, for each request of any head. A stop
+set during those reads still counts, and so does the time they took. A command
+that has started, or an asynchronous request GitHub has accepted, runs to its end.
 `FLEET_AUTOMERGE_TRIAL=on` is the default; `off` skips this gate. A repository
 without the fast-tier manifest keeps its existing merge behavior.
 
@@ -395,7 +584,8 @@ gate owns it; only a red trial's failed status routes the head to its author
 through R12.
 
 `--dry-run` runs no suite and writes nothing. It reports a cached trial for the
-exact head and tip when one exists, otherwise `trial: not taken`.
+exact head and tip when one exists, otherwise `trial: not taken`, and likewise a
+comparison on record, otherwise `suite run not compared with master`.
 
 ### Superseded suite run
 
@@ -420,12 +610,13 @@ when all of these hold:
 4. The trial of the head on `master`'s tip passes the fast tier and each named
    suite. A named suite outside the tier is run on the trial tree as well. One
    the runner skips has not passed, though the runner exits 0: the trial is
-   unread.
+   unread. So is one that hangs there.
 5. The `all-checks` verdict, computed as gate 4 computes a pending one but with
    that run counted as passed, is `success`.
 
 Together 3 and 4 are the evidence a new head's green run would give, without a
-push. They are read after gates 5 to 9, and the trial last. Host and hosted
+push. A pull request under a suite-freshness hold is the exception: it needs the
+green run itself. They are read after gates 5 to 9, and the trial last. Host and hosted
 readings are compared by suite name, because a failure's identity differs
 between hosts. Anything unreadable refuses, and so does a lane with the trial
 off. A refusal keeps gate 4's reason and adds the condition that failed.
@@ -441,6 +632,56 @@ reading. A tree's full reading does answer for the suites it lists as passed or
 failed; one it skipped, or a record that lists no passes, is read by name. A
 failure counts only when a second run repeats it.
 
+**A suite that hangs.** A named suite gets at most 180 seconds
+(`SUITE_LIMIT_SECONDS`) of the 300-second budget, so its runner can still report
+the timeout. A busy host makes a healthy suite slow, so a timeout that only the
+host saw is no reading. It is a failure when `master`'s hosted run on that exact
+commit is completed, red, and names the suite in a well-formed list. A name given
+only for an undeclared read or a changed checkout does not count. A hosted run is
+never taken from another commit, so a hang on a trial tree is always unread.
+
+- The record says `timeout`, never `fail`. The hosted run is asked each time the
+  record is used, and once more before each write that rests on it: the incident's
+  post, the trial status, each merge request. That is the last read before the
+  write, and the run's own state is the last part of it. Before a merge request
+  one GitHub answer follows it (`LAST_READ_QUERY`), which shows that run again
+  together with `master`'s tip and the labels (§ Merge holds). All three so held at
+  one moment, and neither a hold nor a rerun can arrive while the other is read. The
+  run has to be the one that was read, unchanged, with no newer one on the tip; an
+  unfinished one has to be unfinished still. That answer lists the workflow's newest
+  100 runs of all branches together, so the lane notes the newest run of any branch
+  before it reads the tip's run for the last time. A page that does not reach back
+  past the noted run may lack a newer run on the tip, and refuses the merge.
+  A rerun that starts or turns green therefore stops the merge, even when an earlier
+  run on the trial tree passed the suite. One that turns red after the trial stops it too, up to the
+  merge request: the last read covers every named suite the trial compared with the
+  tip, not only the ones that were shared. The next run tells the incident first.
+  GitHub has no conditional write, so a rerun or a hold between the last answer and
+  the write is not seen.
+- The host's own records are read right after GitHub's last answer. Another reader can
+  replace a hang with a pass once its hosted run is withdrawn, or while GitHub
+  answers, when its own run began before the hosted one failed. So a shared failure
+  that is no longer on record, or not for the same hosted run, stops the write. A
+  failure of the tip that was not shared stops it only when a new comparison would
+  share it. One whose hosted run does not name the suite says nothing about a head
+  that passes it on the trial tree. While an incident is open and the hosted run is
+  unfinished, the comparison reads such a suite on the tip first, so a hang there
+  that no hosted run confirms yet stops the merge.
+- A record that is gone or cannot be read is no pass. The check before a merge
+  request compares from records alone, so it refuses when the trial itself has none,
+  or when a suite that the tip's hosted run fails has no reading on the tip. The next
+  run takes what is missing.
+- A recorded timeout costs no run for an hour (`TIMEOUT_RETRY_SECONDS`). It turns
+  into a failure as soon as the hosted run confirms it. After the hour an
+  unconfirmed one is run once more; a confirmed one is not. One suite on one tree
+  so costs at most one 180-second run an hour, whichever tool reads it: the lane
+  and the culprit search hold different locks, so each suite on a tree has a lock
+  of its own. A second reader waits for the first inside its own budget, then uses
+  its record.
+- A run that had less than 180 seconds says nothing when it times out, and is not
+  recorded. The repeat of a plain failure does count, whatever time it had.
+- A hosted run that cannot be read refuses as unreadable, not as a disagreement.
+
 ### Merging through a suite incident
 
 While every open `fleet:master-red` incident is for `fleet-tests.yml`, by the
@@ -450,6 +691,14 @@ suites the trial fails on the tip itself and refuses for any that pass there,
 naming them; the collision search and the comment cover those suites alone.
 Condition 4 above then reads: passes each named suite, or the tip fails it too.
 A PR that closes any open incident is judged as before, on a green trial.
+
+A hang on the tip that the hosted run confirms is such a failure (§ Superseded
+suite run). On the trial tree nothing can confirm it, so the lane reads the tip
+first for each named suite that the tip's hosted run fails, and for every named
+suite while that run is unfinished and an incident is open. One the tip fails is
+shared, and is not run on the trial tree. The log line, the trial status and the
+audit comment then say that the suite timed out on the host, and name the hosted
+run.
 
 The trial vouches for suites and nothing else, so an incident for any other
 workflow, or one whose workflow cannot be read, holds every merge but its own
@@ -536,7 +785,8 @@ Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `files`, `areas`, `flags`, `trial_tree`, `trial_duration`; `branch` for
 synchronous merges; `superseded_run` with `run`, `suites`, `base` and
 `base_reading` when a suite run was superseded; `merged_through` with
-`incidents` and the `suites` the tip fails too when an incident was open),
+`incidents` and the `suites` the tip fails too when an incident was open, plus
+`timed_out`, the hosted run for each of them that hung on the host),
 `branch-settled` (`repo`, `pr`, `head`, `branch`, `reason`, and the current
 `tip` when it moved), `merge-pending` (the `merge` fields less `merge_sha` and
 `branch`, plus the request `uuid`), `audit-complete` (`steps`, `nit_closed`),
@@ -629,9 +879,10 @@ has the lane's gates as its only merge guard.
 
 `scripts/fleet/fleet-automerge`, `fleet-merge-preview` (the role-allowed
 `--dry-run`), `fleet_merge_class.py`, `fleet-rebase` (the workflow
-branch update), `fleet-dispatcher`
+branch update and the suite-freshness refresh), `fleet_suite_freshness.py`, `fleet-dispatcher`
 (merger tick), `fleet-digest-tick`, `fleet-decisions`, `fleet-health`,
 `fleet-labels` / `fleet-state-machine.json`, `.claude/settings.json` and
-`fleet_codex_policy.py` (denials), `docs/agents/FLEET.md` § Who merges,
+`fleet_codex_policy.py` (denials), `fleet_merge_hold.py` and
+`fleet-claim reconcile` R17 (merge holds), `docs/agents/FLEET.md` § Who merges,
 `REVIEWER-PROTOCOL.md` (approval is the merge decision for an enabled class),
 `CODEX.md` (adapter boundary), `CLAUDE-BASELINE.md` (hard rule).

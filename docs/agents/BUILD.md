@@ -404,12 +404,12 @@ offer, or bundle an LGPL-only FFmpeg (no x264/x265; needs another H.264 encoder)
   The FFmpeg closure dominates the DLL payload: the `IRShapeDebug`
   debug-preset bundle is ~104 DLLs / ~168 MiB uncompressed (~59 MiB
   compressed) beside a ~278 MiB debug exe, a ~124 MiB zip.
-- **macOS** — `cmake/macos_bundle_dylibs.cmake` uses CMake's Mach-O runtime
-  resolver to copy the complete non-system dylib closure next to the exe. It
-  rewrites every non-system load edge and copied install ID to
-  `@loader_path/<leaf>`, removes package-manager-prefix rpaths, and ad-hoc
-  signs each dylib before signing the executable. Unresolved dependencies or
-  conflicting leaf names fail before archive creation.
+- **macOS** — Fetched libraries link statically. [Scan and rebuild legacy
+  creations](VALIDATION-PACKAGING.md#macos-build-tree) once. Packaging uses
+  `cmake/macos_bundle_dylibs.cmake` to stage the non-system closure, rewrite
+  load edges and install IDs to `@loader_path/<leaf>`, remove package-manager
+  rpaths and ad-hoc sign libraries before the exe. Unresolved dependencies
+  and conflicting leaf names fail before archive creation.
 
 **Closure check.** After packaging, `python3 scripts/package-verify.py
 [--target <target>]` probes the resolver over the built exe and audits the

@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -4450,7 +4451,8 @@ def _automerge_takes(lane, pr, labels):
     if fleet_merge_class.author_block_reason(pr.get("author"), pr.get("isCrossRepository"),
                                              frozenset(lane["authors"])):
         return False
-    return fleet_merge_class.label_block_reason(labels, lane["smoke_waits"]) is None
+    return fleet_merge_class.label_block_reason(labels, lane["smoke_waits"],
+                                                pr.get("headRefOid")) is None
 
 
 def pending_reverts():
@@ -6966,13 +6968,24 @@ def _settle_lane(lane, repo_key):
     _owed_path(lane, repo_key).unlink(missing_ok=True)
 
 
-def _filter_ingest_projection(projection, repo_keys):
-    """The ingest slice restricted to issues of `repo_keys`."""
+def _filter_ingest_projection(sliced, repo_keys):
+    """`slice_queue_manager_ingest`'s dict with its issue lists restricted to
+    `repo_keys`. A key that holds no list passes through unchanged."""
     allowed = set(repo_keys)
     return {
-        key: [item for item in items if item.get("repo", "engine") in allowed]
-        for key, items in projection.items()
+        key: [item for item in value if item.get("repo", "engine") in allowed]
+        if isinstance(value, list) else value
+        for key, value in sliced.items()
     }
+
+
+def _describe_tick_failure(e):
+    """One log line for a caught tick exception: its type, the innermost
+    frame, and the message. One line because an outage fails every tick."""
+    frame, lineno = list(traceback.walk_tb(e.__traceback__))[-1]
+    code = frame.f_code
+    where = f"{code.co_name} ({os.path.basename(code.co_filename)}:{lineno})"
+    return f"{type(e).__name__} in {where}: {' '.join(str(e).split())}"
 
 
 def decline_waits(state, now):
@@ -7363,10 +7376,13 @@ def tick_once():
                     for key in held_repos:
                         _owe_lane(role, key)
                     healthy_keys = [key for key, _slug in healthy_repos]
+                    # The slice, not `projection`: the hash input is a flat
+                    # list, and fleet-queue-ingest reads the slice's three keys.
+                    sliced = slice_queue_manager_ingest(state)
                     filtered_path = PROJECTIONS_DIR / f"{role}.healthy.json"
                     write_atomic(
                         filtered_path,
-                        json.dumps(_filter_ingest_projection(projection, healthy_keys),
+                        json.dumps(_filter_ingest_projection(sliced, healthy_keys),
                                    indent=2, sort_keys=True) + "\n",
                     )
                     ingest_env = {**os.environ, "FLEET_INGEST_PROJECTION": str(filtered_path)}
@@ -7558,7 +7574,7 @@ def main():
             try:
                 tick_once()
             except Exception as e:
-                log(f"tick failed: {e}")
+                log(f"tick failed: {_describe_tick_failure(e)}")
             for _ in range(args.interval):
                 if TERMINATE.is_set() or SHUTDOWN_FLAG.exists():
                     break

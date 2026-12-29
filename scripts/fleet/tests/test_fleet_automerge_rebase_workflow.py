@@ -1,4 +1,5 @@
-"""The merge lane and the rebase lane on one workflow-permission refusal.
+"""The merge lane and the rebase lane on one workflow-permission refusal, and on
+one head whose green suite run predates a master change to a path it changes.
 
 Both real programs run over one temp HOME, one `gh` stub (test_fleet_automerge's)
 and a local bare repository. The hold record fleet-rebase reads is always the
@@ -28,7 +29,7 @@ CHILD = "claude/11-child"
 BASE_LINES = [f"line {n}" for n in range(1, 21)]
 
 
-class WorkflowUpdate(harness.WorkflowHoldCase):
+class LanePair(harness.WorkflowHoldCase):
     def setUp(self):
         super().setUp()
         self.engine = self.dir / "engine"
@@ -78,16 +79,6 @@ class WorkflowUpdate(harness.WorkflowHoldCase):
     def remote_head(self, branch=BRANCH):
         return self.git(self.remote, "rev-parse", f"refs/heads/{branch}")
 
-    def refuse_branch(self, **over):
-        """One lane run in which GitHub refuses the branch's head."""
-        head = self.remote_head()
-        self.set_state({"10": harness.workflow_pr(
-            10, head, branch=BRANCH, refusals=[harness.WORKFLOW_REFUSAL, harness.POLICY_REFUSAL],
-            **over)})
-        self.auto()
-        self.assertTrue(self.record()["workflow_hold"])
-        return head
-
     def edit_pr(self, **over):
         state = self.state()
         state["pulls"]["10"].update(over)
@@ -99,6 +90,18 @@ class WorkflowUpdate(harness.WorkflowHoldCase):
                               env={**self.env, **env}, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stderr
+
+
+class WorkflowUpdate(LanePair):
+    def refuse_branch(self, **over):
+        """One lane run in which GitHub refuses the branch's head."""
+        head = self.remote_head()
+        self.set_state({"10": harness.workflow_pr(
+            10, head, branch=BRANCH, refusals=[harness.WORKFLOW_REFUSAL, harness.POLICY_REFUSAL],
+            **over)})
+        self.auto()
+        self.assertTrue(self.record()["workflow_hold"])
+        return head
 
     def assert_owner(self, reason):
         """fleet-rebase answered "owner", and the lane says so once."""
@@ -232,6 +235,73 @@ class WorkflowUpdate(harness.WorkflowHoldCase):
         self.assertIn("3 refusals; holding head", out)
         self.rebase()
         self.assertEqual(self.remote_head(), head)
+
+
+class SuiteFreshness(LanePair):
+    """The hold fleet-rebase answers is the one fleet-automerge wrote."""
+
+    def judge(self, base, run_id):
+        """One lane run with the branch's head green on a merge into `base`."""
+        head = self.remote_head()
+        self.set_state(
+            {"10": harness.eligible_pr(10, head, branch=BRANCH, files=[harness.WORKFLOW_FILE])},
+            master_tip=self.remote_head("master"),
+            suite_runs=[{"id": run_id, "sha": head, "base": base, "conclusion": "success"}],
+            workflow_files=[harness.workflow_file(
+                "fleet-tests.yml", harness.TrialMergeGate.SUITE_YML)])
+        return self.auto().stderr
+
+    def move_master(self, text):
+        self.write_workflow([text, *BASE_LINES[1:]])
+        self.commit_and_push(f"{text} (#77)", "master")
+
+    def setUp(self):
+        super().setUp()
+        slice_file = self.state_dir / "projections" / "merger.json"
+        slice_file.parent.mkdir(parents=True, exist_ok=True)
+        slice_file.write_text('{"prs": []}', encoding="utf-8")
+
+    def test_a_retargeted_head_that_holds_master_gets_a_new_run(self):
+        old_parent = self.remote_head()
+        self.git(self.author, "checkout", "-q", BRANCH)
+        with mock.patch.dict(self.env, {"GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}):
+            self.write_workflow([*BASE_LINES[:-1], "the child's last line"])
+            self.commit_and_push("child edit", BRANCH)
+        held = self.remote_head()
+        self.assertIn("which is not a commit of master", self.judge(old_parent, 1))
+        out = self.rebase()
+        new = self.remote_head()
+        self.assertNotEqual(new, held, out)
+        self.assertIn("suite-freshness refresh admitted", out)
+        self.assertEqual(self.git(self.remote, "diff", held, new), "")
+        self.assertEqual(self.git(self.remote, "rev-list", "--count", f"master..{new}"), "2")
+        pushes = json.loads(next((self.state_dir / "suite-freshness").glob(
+            "*.pushes.json")).read_text(encoding="utf-8"))
+        self.assertEqual([row["from"] for row in pushes["pushes"]], [held])
+        self.judge(self.remote_head("master"), 2)
+        self.assertEqual(self.events("merge")[0]["head"], new)
+
+    def test_two_refreshes_then_the_owner(self):
+        base = self.remote_head("master")
+        for turn in (1, 2):
+            self.move_master(f"master {turn}")
+            self.assertIn(f"{harness.WORKFLOW_FILE}: changed by #77", self.judge(base, turn))
+            old, out = self.remote_head(), self.rebase()
+            self.assertNotEqual(self.remote_head(), old, out)
+            self.assertIn("suite-freshness refresh admitted", out)
+            base = self.remote_head("master")
+        self.move_master("master 3")
+        self.assertIn("owner: refreshed 2 times already", self.judge(base, 3))
+        old = self.remote_head()
+        self.rebase()
+        self.assertEqual(self.remote_head(), old)
+        alert = self.home / ".fleet" / "alerts" / harness.TrialMergeGate.FRESHNESS_ALERT
+        self.assertIn(f"PR #10 head={old} ", alert.read_text(encoding="utf-8"))
+        self.assertEqual(self.events("merge"), [])
+        self.judge(self.remote_head("master"), 4)
+        self.assertEqual(self.events("merge")[0]["head"], old)
+        self.assertFalse(alert.exists())
+        self.assertEqual(list((self.state_dir / "suite-freshness").iterdir()), [])
 
 
 if __name__ == "__main__":

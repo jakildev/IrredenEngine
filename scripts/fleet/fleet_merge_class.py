@@ -52,6 +52,17 @@ REVERT_TITLE_PREFIX = 'Revert "'
 REQUIRED_LABEL = "fleet:approved"
 REREVIEW_WORKFLOW_PREFIX = "Auto re-review"
 MASTER_RED_LABEL = "fleet:master-red"
+# The merge-only hold (fleet_merge_hold.py): this name when a person applies it,
+# and `<this>-<record id>` for each hold the tool sets. Only the lane refuses
+# them; no other skip set does, so review, amend and rebase work go on. A hold
+# whose reading is posted carries `<this>-<record id>.<head>` instead, one for
+# each head that has a reading, and refuses every head none of them names. For
+# such a head the names prove nothing: fleet_merge_hold.block_reason reads the
+# record behind them.
+MERGE_HOLD_LABEL = "fleet:merge-hold"
+MERGE_HOLD_HEAD_CHARS = 12
+_HOLD_NAME_RE = re.compile(
+    rf"{MERGE_HOLD_LABEL}-(\d+)(?:\.([0-9a-f]{{{MERGE_HOLD_HEAD_CHARS}}}))?")
 SMOKE_DEBT_POLICIES = ("merge", "wait")
 MASTER_RED_POLICIES = ("through", "hold")
 # The one workflow whose failures are itemized by suite and can be read again
@@ -125,9 +136,10 @@ BLOCKING_EXACT = frozenset({
     "fleet:has-nits", "fleet:needs-opus-recheck", "fleet:changes-made",
     "fleet:awaiting-upstream-review", "fleet:human-amending", "fleet:stalled",
     "fleet:merger-cooldown", "fleet:sweep-cooldown", "fleet:auto-merged",
+    MERGE_HOLD_LABEL,
 })
 # Prefixes that refuse a grant: every human-owned label (human:hold included),
-# every design state, and every live claim lane.
+# every design state, every live claim lane, and every merge hold.
 BLOCKING_PREFIXES = (
     "human:",
     "fleet:design-",
@@ -135,6 +147,7 @@ BLOCKING_PREFIXES = (
     "fleet:amending-",
     "fleet:resolving-",
     "fleet:reviewing-",
+    f"{MERGE_HOLD_LABEL}-",
 )
 
 
@@ -523,15 +536,34 @@ def covers(label):
     return label in BLOCKING_EXACT or label.startswith(BLOCKING_PREFIXES)
 
 
-def label_block_reason(labels, smoke_waits=False):
-    """None when the label set admits a grant, else the first refusing reason.
+def hold_name(label):
+    """`(record id, head prefix or None)` of a merge hold's label, or None."""
+    match = _HOLD_NAME_RE.fullmatch(label)
+    return (int(match[1]), match[2]) if match else None
+
+
+def holds_naming(labels, head):
+    """The merge-hold labels that do not refuse `head` by their names: every
+    label of a hold that has one for `head` and none that names no head."""
+    named = {label: name for label in labels if (name := hold_name(label))}
+    here = {record for record, bound in named.values()
+            if bound and str(head or "").startswith(bound)}
+    waiting = {record for record, bound in named.values() if not bound}
+    return {label for label, (record, _) in named.items() if record in here - waiting}
+
+
+def label_block_reason(labels, smoke_waits=False, head=None):
+    """None when the label set admits a grant of `head`, else the first refusing
+    reason. `head` is the commit the merge would pin; without it a merge hold
+    bound to a head refuses like any other.
     A `fleet:needs-<host>-smoke` label is debt that rides onto the merged PR
     unless `smoke_waits`, the lane's opt-in to leave such a PR alone."""
     names = [str(x) for x in labels]
     if REQUIRED_LABEL not in names:
         return f"missing {REQUIRED_LABEL}"
+    admitted = {REQUIRED_LABEL} | holds_naming(names, head)
     for name in sorted(names):
-        if name == REQUIRED_LABEL:
+        if name in admitted:
             continue
         if name in BLOCKING_EXACT:
             return f"blocked by label {name}"

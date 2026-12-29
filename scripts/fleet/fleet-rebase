@@ -55,6 +55,11 @@
 #     stale is refreshed after live eligibility checks. At most one branch is
 #     refreshed per pass, and none while FLEET_REBASE_STALE_REFRESH_MAX
 #     (default 2) heads refreshed earlier still have an unfinished run.
+#   - A PR fleet-automerge holds because master changed a path the PR changes
+#     too after the PR's green suite run (fleet_suite_freshness.py) is refreshed
+#     within that same one-a-pass allowance, memo and bound, ahead of the stale
+#     heads. At most two such refreshes are made for one PR, whatever its head. A
+#     head that already holds master gets the same commits under new names.
 #   - A PR whose merge GitHub refused because the fleet's App lacks the
 #     `workflows` permission (the hold record fleet-automerge writes) is
 #     rebased when master changed one of its workflow files since it branched:
@@ -674,6 +679,25 @@ preflight_pr() {
     return 0
 }
 
+# Whether branch $3 of PR $2 is no open pull request's base, asked right before a
+# push that only refreshes the PR: a child opened since it was classified would be
+# left on the old parent. An unread list refuses too. CHILD_HELD says it did.
+no_open_child() {
+    local repo_slug="$1" pr="$2" head="$3" encoded children
+    CHILD_HELD=1
+    encoded=$(jq -rn --arg head "$head" '$head | @uri' | tr -d '\r')
+    if ! children=$(gh api "repos/$repo_slug/pulls?state=open&base=$encoded&per_page=100" \
+            --paginate --jq '.[].number' 2>/dev/null | tr -d '\r'); then
+        log "$repo_slug#$pr: open child pull requests unreadable; not pushed"
+        return 1
+    fi
+    if [[ -n "$children" ]]; then
+        log "$repo_slug#$pr: open child pull request(s) $(sed 's/^/#/' <<< "$children" | paste -sd' ' -); not pushed — refresh the stack together"
+        return 1
+    fi
+    CHILD_HELD=0
+}
+
 # Print: <state> [<parent-number> <parent-head-sha> <parent-merge-sha>].
 # The stack list is deliberately paged: the default GitHub page is too small
 # to prove that a child has no live native-stack membership.
@@ -1140,6 +1164,7 @@ attempt_pr() {
     local expected_head_sha="${6:-}"
     local repo_slug wt
     PUSHED_HEAD=""
+    CHILD_HELD=0
     repo_slug=$(repo_slug_for "$repo_key")
 
     # Hard safety: never operate on the default branch itself.
@@ -1212,10 +1237,16 @@ attempt_pr() {
         }
     fi
 
-    # Already up to date? Nothing to do.
-    if git -C "$wt" merge-base --is-ancestor "origin/$target" "origin/$head" 2>/dev/null; then
-        log "$repo_key#$pr: already based on origin/$target; nothing to do"
-        return 0
+    # Already up to date? Nothing to do, unless the caller needs a new head: a
+    # rerun repeats the merge the old run tested, and only a push starts one on
+    # the base of now.
+    local already_current=0
+    if git -C "$wt" merge-base --is-ancestor "origin/$target" "$head_sha" 2>/dev/null; then
+        if (( ! ${NEEDS_NEW_HEAD:-0} )); then
+            log "$repo_key#$pr: already based on origin/$target; nothing to do"
+            return 0
+        fi
+        already_current=1
     fi
 
     # Anchor everything to the SHA we just fetched. The remote-tracking
@@ -1250,6 +1281,7 @@ attempt_pr() {
     local pre_files post_files dropped=""
     local onto="origin/$target"
     local -a rebase_args=("$onto")
+    (( already_current )) && rebase_args=(--force-rebase "$onto")
     if [[ "$target" == "master" ]]; then
         pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
     else
@@ -1297,6 +1329,12 @@ attempt_pr() {
         return 1
     fi
 
+    # Commits written again within the second they were made keep their names.
+    if [[ "$(git -C "$wt" rev-parse HEAD)" == "$head_sha" ]]; then
+        log "$repo_key#$pr: the rebase made no new head; nothing pushed"
+        return 1
+    fi
+
     if (( DRY_RUN )); then
         log "$repo_key#$pr: clean rebase onto origin/$target (dry-run; not pushed)"
         return 0
@@ -1305,6 +1343,14 @@ attempt_pr() {
     if ! preflight_pr "$repo_slug" "$pr" "$target" "$claim_scope"; then
         log "$repo_key#$pr: pre-push re-verify failed (state/base/labels changed since the scout tick); leaving for LLM"
         return 1
+    fi
+    if [[ "$claim_scope" == "all" ]] && ! no_open_child "$repo_slug" "$pr" "$head"; then
+        return 3
+    fi
+    if [[ -n "${BEFORE_PUSH:-}" ]] \
+            && ! "$BEFORE_PUSH" "$pr" "$head_sha" "$(git -C "$wt" rev-parse HEAD)"; then
+        log "$repo_key#$pr: the push could not be recorded; not pushed"
+        return 3
     fi
 
     if git -C "$wt" push origin "HEAD:refs/heads/$head" \
@@ -1380,8 +1426,107 @@ stale_bound_all_clear() {
     clear_repeated_skip "$STALE_BOUND_COUNTER" "$STALE_BOUND_ALERT"
 }
 
+# Spend this pass's refresh on one classified head. Returns 1 with the pass
+# unspent when the head was already tried on this master, 2 when the bound
+# withholds every refresh. ATTEMPT_RESULT is attempt_pr's.
+admit_refresh() {
+    local repo_key="$1" pr="$2" head="$3" head_sha="$4" master_sha="$5" what="$6"
+    local memo memo_master=""
+    ATTEMPT_RESULT=""
+    memo="$STALE_REFRESH_DIR/$repo_key-$pr"
+    if [[ -f "$memo" ]]; then
+        IFS= read -r memo_master < "$memo" || true
+    fi
+    if [[ "$memo_master" == "$master_sha" ]]; then
+        log "$repo_key#$pr: $what refresh already attempted on master $master_sha"
+        return 1
+    fi
+    list_outstanding_refreshes
+    if (( ${#OUTSTANDING[@]} >= STALE_REFRESH_MAX )); then
+        note_stale_bound_skip "$repo_key"
+        return 2
+    fi
+    stale_bound_all_clear
+    record_stale_refresh "$repo_key" "$pr" "$master_sha"
+    ATTEMPT_RESULT=0
+    attempt_pr "$repo_key" "$pr" "$head" master all "$head_sha" || ATTEMPT_RESULT=$?
+    if [[ -n "$PUSHED_HEAD" ]]; then
+        record_stale_refresh "$repo_key" "$pr" "$master_sha" "$PUSHED_HEAD"
+    elif (( CHILD_HELD && ! DRY_RUN )); then
+        # A child closing moves no master, so the memo must not wait for one.
+        rm -f "$memo"
+    fi
+    if (( ATTEMPT_RESULT == 0 )); then
+        log "$repo_key#$pr: $what refresh admitted on master $master_sha"
+    elif (( CHILD_HELD )); then
+        log "$repo_key#$pr: $what refresh held back; the next pass looks again"
+    else
+        log "$repo_key#$pr: $what refresh attempt failed mechanically (exit $ATTEMPT_RESULT); memo retained"
+    fi
+    return 0
+}
+
+FRESHNESS_RETRY_SECONDS=300
+
+freshness_records() {  # $1 = subcommand, then its own flags
+    local command="$1"
+    shift
+    python3 "$FLEET_LIB_DIR/fleet_suite_freshness.py" "$command" --state-dir "$STATE_DIR" \
+        --repo "$(repo_slug_for engine)" "$@"
+}
+
+intend_freshness_push() {
+    freshness_records intend --pr "$1" --from "$2" --to "$3"
+}
+
+# Refresh one head fleet-automerge holds for a new suite run. Returns 1 when that
+# left the pass unspent.
+refresh_one_held_head() {
+    local rows kind pr head head_sha master_sha="" admitted
+    local -a dry=()
+    (( DRY_RUN )) && dry=(--dry-run)
+    if ! rows=$(freshness_records requests ${dry[@]+"${dry[@]}"} | tr -d '\r'); then
+        log "engine: suite-freshness requests unreadable; they wait"
+        defer_tier0 "$FRESHNESS_RETRY_SECONDS"
+        return 1
+    fi
+    while IFS=$'\t' read -r kind pr head head_sha; do
+        [[ -n "$kind" ]] || continue
+        if [[ "$kind" == note ]]; then
+            log "engine$pr"
+            continue
+        fi
+        if [[ -z "$master_sha" ]] && ! master_sha=$(gh api \
+                "repos/$(repo_slug_for engine)/commits/master" --jq '.sha' 2>/dev/null | tr -d '\r'); then
+            log "engine: suite-freshness master head unreadable; requests wait"
+            defer_tier0 "$FRESHNESS_RETRY_SECONDS"
+            return 1
+        fi
+        admitted=0
+        BEFORE_PUSH=intend_freshness_push
+        NEEDS_NEW_HEAD=1
+        admit_refresh engine "$pr" "$head" "$head_sha" "$master_sha" suite-freshness \
+            || admitted=$?
+        BEFORE_PUSH=""
+        NEEDS_NEW_HEAD=0
+        (( admitted == 1 )) && continue
+        defer_tier0 "$FRESHNESS_RETRY_SECONDS"
+        if (( admitted == 0 && ! DRY_RUN )); then
+            if [[ -n "$PUSHED_HEAD" ]]; then
+                freshness_records pushed --pr "$pr" \
+                    || log "engine#$pr: suite-freshness push not confirmed; the next pass settles it"
+            elif (( ATTEMPT_RESULT < 3 )); then
+                freshness_records failed --pr "$pr" --from "$head_sha" \
+                    || log "engine#$pr: failed suite-freshness refresh not counted"
+            fi
+        fi
+        return 0
+    done <<< "$rows"
+    return 1
+}
+
 refresh_one_stale_head() {
-    local repo_key repo_slug repo_path rows row pr head head_sha master_sha memo memo_master result
+    local repo_key repo_slug repo_path rows row pr head head_sha master_sha
     local unread=0
     for repo_key in engine game; do
         repo_slug=$(repo_slug_for "$repo_key")
@@ -1403,33 +1548,10 @@ refresh_one_stale_head() {
             pr=$(jq -r '.number' <<< "$row")
             head=$(jq -r '.headRefName' <<< "$row")
             head_sha=$(jq -r '.headRefOid' <<< "$row")
-            memo="$STALE_REFRESH_DIR/$repo_key-$pr"
-            memo_master=""
-            if [[ -f "$memo" ]]; then
-                IFS= read -r memo_master < "$memo" || true
-            fi
-            if [[ "$memo_master" == "$master_sha" ]]; then
-                log "$repo_key#$pr: stale-check refresh already attempted on master $master_sha"
-                continue
-            fi
-            list_outstanding_refreshes
-            if (( ${#OUTSTANDING[@]} >= STALE_REFRESH_MAX )); then
-                note_stale_bound_skip "$repo_key"
+            if admit_refresh "$repo_key" "$pr" "$head" "$head_sha" "$master_sha" stale-check \
+                    || (( $? == 2 )); then
                 return 0
             fi
-            stale_bound_all_clear
-            record_stale_refresh "$repo_key" "$pr" "$master_sha"
-            result=0
-            attempt_pr "$repo_key" "$pr" "$head" master all "$head_sha" || result=$?
-            if [[ -n "$PUSHED_HEAD" ]]; then
-                record_stale_refresh "$repo_key" "$pr" "$master_sha" "$PUSHED_HEAD"
-            fi
-            if (( result == 0 )); then
-                log "$repo_key#$pr: stale-check refresh admitted on master $master_sha"
-            else
-                log "$repo_key#$pr: stale-check refresh attempt failed mechanically (exit $result); memo retained"
-            fi
-            return 0
         done < <(jq -c '.[]' <<< "$rows")
         log "$repo_key: no stale-check refresh candidate admitted"
     done
@@ -1571,7 +1693,9 @@ if [[ ! -f "$SLICE" ]]; then
     exit 0
 fi
 
-refresh_one_stale_head
+if ! refresh_one_held_head; then
+    refresh_one_stale_head
+fi
 
 # Triage the slice. One line per PR:
 #   <repo> <number> <head> <base> <verdict>

@@ -11,6 +11,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -126,9 +127,11 @@ class FakeGitHub:
         if path == f"issues/{INCIDENT}/comments":
             return self.comments
         if path.startswith("actions/workflows/"):
-            sha = query.split("head_sha=")[1].split("&")[0]
-            run = self.runs.get(sha)
-            return {"workflow_runs": [run] if run else []}
+            rows = [{**run, "head_sha": sha} for sha, run in self.runs.items()]
+            if "head_sha=" in query:
+                sha = query.split("head_sha=")[1].split("&")[0]
+                rows = [row for row in rows if row["head_sha"] == sha]
+            return {"workflow_runs": rows}
         if path.startswith("actions/runs/"):
             run = self._run_by_id(int(path.split("/")[2]))
             jobs = [{"id": run["id"], "name": "fleet-tests", "conclusion": run["conclusion"],
@@ -193,8 +196,12 @@ class ReplayCase(unittest.TestCase):
         failed = self.suite_answers[commit]
         skipped = self.suite_skips.get(commit, ())
         absent = self.suite_absent.get(commit, ())
-        return {name: "fail" if name in failed else "skip" if name in skipped
-                else "absent" if name in absent else "pass" for name in suites}
+        answers = {name: "fail" if name in failed else "skip" if name in skipped
+                   else "absent" if name in absent else "pass" for name in suites}
+        for name, value in answers.items():
+            master_red.fleet_trial_merge._record_suite(
+                self.root / ".fleet", master_ci.ENGINE_REPO, commit, None, name, value)
+        return answers
 
     def run_tool(self, now=NOW):
         seconds = now if now is not None else master_red.now_seconds()
@@ -221,6 +228,23 @@ class ReplayCase(unittest.TestCase):
     def assert_not_isolated(self):
         self.assertIn("<!-- fleet-master-red culprit=none -->", self.section())
         self.assertIn("The culprit is not isolated yet", self.section())
+
+    def last_reads(self, run):
+        """`run()` with GitHub's calls noted: for each write, its first two words
+        and the commit whose hosted runs were listed right before it, or that
+        call when it was another one."""
+        github, calls = self.github, []
+
+        def noted(args, **kwargs):
+            calls.append(" ".join(args))
+            return github(args, **kwargs)
+
+        with patch.object(self, "github", noted):
+            self.assertEqual(run(), 0)
+        return [(" ".join(call.split()[:2]),
+                 before.split("head_sha=")[1].split("&")[0] if "head_sha=" in before else before)
+                for before, call in zip(calls, calls[1:])
+                if call.startswith(("issue ", "pr create", "api --method"))]
 
     def candidates(self):
         return [line.split()[1] for line in self.section().split("Candidates, ")[1].splitlines()
@@ -278,6 +302,228 @@ class FirstBreak(ReplayCase):
                 patch.object(master_reading, "reference_repository", lambda _root: None):
             self.assertEqual(self.run_tool(), 0)
         self.assert_culprit(6245)
+
+    def record_suites(self, readings):
+        for number, answers in readings.items():
+            for name in SUITES:
+                master_red.fleet_trial_merge._record_suite(
+                    self.root / ".fleet", master_ci.ENGINE_REPO, self.sha[number], None, name,
+                    answers.get(name, "pass"))
+
+    def test_a_hang_names_the_culprit_when_the_hosted_run_fails_the_suite_too(self):
+        """Two candidates: the suite passes on the first and hangs on the second,
+        where the red hosted run names it."""
+        self.record_suites({6245: {}, 6256: {SUITES[0]: "timeout"}})
+        hosted = self.github.runs[self.sha[6256]]
+        with patch.object(self, "read_suites", None), \
+                patch.object(master_reading, "_run_process", side_effect=AssertionError), \
+                patch.object(master_reading, "origin_url", lambda _root: "unused"), \
+                patch.object(master_reading, "reference_repository", lambda _root: None):
+            for conclusion, failed in (("cancelled", SUITES), ("failure", SUITES[1:])):
+                hosted.update(conclusion=conclusion, failed=list(failed))
+                self.assertEqual(self.run_tool(), 0)
+                self.assert_not_isolated()
+            self.assertEqual(self.candidates(), ["#6245", "#6256"])
+            hosted.update(conclusion="failure", failed=list(SUITES))
+            self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6256)
+        self.assertIn(f"- Red on that merge: fleet-host suite run: `{SUITES[0]}` (timed out on "
+                      "this host, and hosted run 3 fails it too)\n", self.section())
+        self.assertIn("- Green on its first parent: fleet-host suite run\n", self.section())
+
+    def test_a_hosted_rerun_during_the_search_names_nobody(self):
+        """The hosted run that confirms the hang starts again while the search
+        reads the first parent."""
+        self.record_suites({6245: {}, 6256: {SUITES[0]: "timeout"}})
+        read = master_red.fleet_trial_merge.read_suites
+
+        def rerun(repository, commit, *args, **kwargs):
+            answer = read(repository, commit, *args, **kwargs)
+            if commit == self.sha[6245] and self.sha[6256] in asked:
+                self.github.runs[self.sha[6256]].update(status="in_progress", conclusion=None)
+            asked.append(commit)
+            return answer
+
+        asked = []
+        with patch.object(self, "read_suites", None), \
+                patch.object(master_red.fleet_trial_merge, "read_suites", rerun), \
+                patch.object(master_red, "search_suites", lambda _base, candidates, reader: [
+                    reader(merge["sha"]) for merge in reversed(candidates)]), \
+                patch.object(master_reading, "origin_url", lambda _root: "unused"), \
+                patch.object(master_reading, "reference_repository", lambda _root: None):
+            self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(asked, [self.sha[6256], self.sha[6245]])
+        self.assert_not_isolated()
+
+    def hung_candidate(self):
+        """The suite passes on the first candidate and hangs on the second, with
+        no reader but the records. Returns the hosted run that fails it there."""
+        self.record_suites({6245: {}, 6256: {SUITES[0]: "timeout"}})
+        for patcher in (patch.object(self, "read_suites", None),
+                        patch.object(master_reading, "_run_process", side_effect=AssertionError),
+                        patch.object(master_reading, "origin_url", lambda _root: "unused"),
+                        patch.object(master_reading, "reference_repository", lambda _root: None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return self.github.runs[self.sha[6256]]
+
+    def test_a_hosted_rerun_while_the_thread_is_read_posts_no_culprit(self):
+        run, read, reads = self.hung_candidate(), master_ci._comments, []
+
+        def rerun(number):
+            answer = read(number)
+            reads.append(number)
+            if len(reads) == 2:
+                run.update(status="in_progress", conclusion=None)
+            return answer
+
+        with patch.object(master_ci, "_comments", rerun):
+            self.assertEqual(self.run_tool(), 1)
+        self.assertEqual((len(reads), self.github.writes), (2, []))
+        run.update(status="completed", conclusion="failure")
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6256)
+
+    def cites_no_hang_replaced_after(self, owner, name, last, named=()):
+        """Another reader replaces the hang with a pass or a plain failure as call
+        `last` of `name` returns, though the hosted run still fails the suite. That
+        pass names the culprit only for a reading in `named`, and it and the next
+        one cite the plain failure, not the hang."""
+        self.hung_candidate()
+        read = getattr(owner, name)
+        for value in ("pass", "fail"):
+            self.record_suites({6256: {SUITES[0]: "timeout"}})
+            self.github.comments.clear()
+            reads = []
+
+            def replaced(*args, value=value, reads=reads):
+                answer = read(*args)
+                reads.append(name)
+                if len(reads) == last:
+                    self.record_suites({6256: {SUITES[0]: value}})
+                return answer
+
+            with self.subTest(value=value):
+                with patch.object(owner, name, replaced):
+                    self.run_tool()
+                self.assertEqual(len(reads), last)
+                posted = str(self.github.comments)
+                self.assertEqual(f"culprit={self.sha[6256]}" in posted, value in named)
+                self.assertNotIn("timed out", posted)
+        self.run_tool()
+        self.assert_culprit(6256)
+        self.assertIn(f"- Red on that merge: fleet-host suite run: `{SUITES[0]}`\n",
+                      self.section())
+
+    def test_a_hang_replaced_during_the_search_is_not_cited(self):
+        self.cites_no_hang_replaced_after(master_red, "search_suites", 1, named=("fail",))
+
+    def test_a_hang_replaced_while_the_thread_is_read_is_not_cited(self):
+        self.cites_no_hang_replaced_after(master_ci, "_comments", 2)
+
+    def test_a_hang_whose_new_record_is_lost_is_not_cited(self):
+        """The search has just read the hang. Its record goes as the search ends, or
+        as the thread is read before the section is written."""
+        run = self.hung_candidate()
+        for owner, name, last in ((master_red, "search_suites", 1), (master_ci, "_comments", 2)):
+            for status in ("completed", "in_progress"):
+                with self.subTest(name, status=status):
+                    self.record_suites({6256: {SUITES[0]: "timeout"}})
+                    read, reads = getattr(owner, name), []
+
+                    def lost(*args, read=read, reads=reads, last=last, status=status):
+                        answer = read(*args)
+                        reads.append(name)
+                        if len(reads) == last:
+                            master_red.fleet_trial_merge._suite_record_path(
+                                self.root / ".fleet", master_ci.ENGINE_REPO, self.sha[6256],
+                                None, SUITES[0]).unlink()
+                            run.update(status=status, conclusion=(
+                                "failure" if status == "completed" else None))
+                        return answer
+
+                    with patch.object(owner, name, lost):
+                        self.run_tool()
+                    self.assertGreaterEqual(len(reads), last)
+                    self.assertFalse([row for row in self.github.comments
+                                      if "**Culprit:**" in row["body"]])
+                    run.update(status="completed", conclusion="failure")
+        self.record_suites({6256: {SUITES[0]: "timeout"}})
+        self.assertEqual(self.run_tool(), 0)
+        self.assert_culprit(6256)
+
+    def test_the_hosted_run_is_the_last_thing_read_before_the_section_is_written(self):
+        self.hung_candidate()
+        self.assertEqual(self.last_reads(self.run_tool), [("issue comment", self.sha[6256])])
+        self.github.comments[0]["body"] = self.section().replace(
+            f"culprit={self.sha[6256]}", "culprit=none")
+        self.assertEqual(self.last_reads(self.run_tool), [("api --method", self.sha[6256])])
+        self.assert_culprit(6256)
+
+    def test_a_spare_section_is_deleted_after_the_section_is_written(self):
+        """This host's spare section arrives while the suites run, behind another
+        host's search that names nobody."""
+        self.on_other_host()
+        self.script_suites()
+        read = self.read_suites
+        spare = re.sub("writer=[^ ]+", f"writer={master_ci.writer_id(master_red.Paths().state)}",
+                       self.section())
+
+        def arrives(*args):
+            if len(self.github.comments) == 1:
+                self.github.add_comment(spare)
+            return read(*args)
+
+        with patch.object(self, "read_suites", arrives):
+            self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.github.writes, ["comment", "comment", "delete"])
+        self.on_other_host()
+        self.assert_culprit(6245)
+
+    def test_the_lane_and_the_search_start_an_expired_hang_once(self):
+        """The two tools hold different locks, and share the record of a suite."""
+        loader = importlib.machinery.SourceFileLoader(
+            "fleet_automerge", str(FLEET / "fleet-automerge"))
+        spec = importlib.util.spec_from_loader("fleet_automerge", loader)
+        lane = importlib.util.module_from_spec(spec)
+        loader.exec_module(lane)
+        trial, tip = master_red.fleet_trial_merge, self.sha[6256]
+        self.github.runs[tip]["conclusion"] = "cancelled"
+        with patch.object(master_reading, "_utc_now", lambda: "2026-12-24T01:00:00Z"):
+            self.record_suites({6256: {SUITES[0]: "timeout"}})
+        started, second, answers = [], threading.Event(), []
+
+        def hung(_clone, suite, *_args):
+            started.append(suite)
+            if len(started) == 2:
+                second.set()
+            second.wait(1)
+            return trial.TIMEOUT
+
+        def lane_reads():
+            lane.host_suites(lane.Paths(), master_red.REPO, tip, [SUITES[0]], take=True)
+
+        def search_reads():
+            master_red.read_suites_on_host(master_red.Paths(), tip, [SUITES[0]], 60)
+
+        def reads(reader):
+            try:
+                reader()
+            except (lane.GhError, master_red.Unread) as exc:
+                answers.append(str(exc))
+
+        with patch.object(master_ci.fleet_github, "run", self.github), \
+                patch.object(trial, "_read_suite", hung), \
+                patch.object(master_reading, "origin_url", lambda _root: str(self.origin)), \
+                patch.object(master_reading, "_utc_now", lambda: "2026-12-24T02:00:00Z"):
+            threads = [threading.Thread(target=reads, args=(reader,))
+                       for reader in (lane_reads, search_reads)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(started, [SUITES[0]])
+        self.assertEqual(["it timed out on this host" in answer for answer in answers], [True] * 2)
 
     def test_a_search_reads_in_its_own_clone(self):
         self.script_suites()
@@ -1063,6 +1309,406 @@ class Revert(ReplayCase):
                 self.tick()
         self.assertEqual(calls[4:], [sorted(SUITES)[1]])
         self.assertEqual(self.github.writes, ["create"])
+
+    def hang(self, *where):
+        """The failed suite hangs on master's tip, and on the reverted tree when
+        `where` has it. Returns the commits a suite was started on."""
+        trial = master_red.fleet_trial_merge
+        started, read = [], trial._read_suite
+
+        def hung(clone, suite, *args):
+            commit = self.git("rev-parse", "HEAD", cwd=clone)
+            started.append("tip" if commit == self.sha[6245] else "reverted")
+            return trial.TIMEOUT if started[-1] in where else read(clone, suite, *args)
+        patcher = patch.object(trial, "_read_suite", hung)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return started
+
+    def test_a_hang_on_the_tip_the_hosted_run_confirms(self):
+        started = self.hang("tip")
+        self.tick()
+        self.assertEqual((self.github.writes, started), (["create"], ["tip", "reverted"]))
+        pr, = self.github.pulls
+        self.assertIn(f"- `{SUITES[0]}` (timed out on this host, and hosted run 2 fails it too) "
+                      "fail → pass\n", pr["body"])
+
+    def test_a_hang_on_the_tip_no_hosted_run_confirms(self):
+        started = self.hang("tip")
+        run = self.github.runs[self.sha[6245]]
+        run["conclusion"] = "cancelled"
+        for minutes, runs in ((61, 1), (120, 1), (122, 2)):
+            self.tick(minutes, status=1)
+            self.assertEqual((self.github.writes, started), ([], ["tip"] * runs), minutes)
+        run["conclusion"] = "failure"
+        self.tick(123)
+        self.assertEqual((self.github.writes, started), (["create"], ["tip"] * 2 + ["reverted"]))
+
+    def test_a_hosted_rerun_during_the_trial_opens_nothing(self):
+        self.hang("tip")
+        check = master_red.check_readings
+
+        def rerun(*args):
+            self.github.runs[self.sha[6245]].update(status="in_progress", conclusion=None)
+            return check(*args)
+
+        with patch.object(master_red, "check_readings", rerun):
+            self.tick(status=1)
+        self.assertEqual(self.github.writes, [])
+
+    def test_a_hang_whose_new_record_is_lost_opens_nothing(self):
+        """The trial's own record of the tip's hang goes right after the suites ran,
+        or during the push, whatever the hosted run says from then on. The next pass
+        reads the tip again."""
+        started, run = self.hang("tip"), self.github.runs[self.sha[6245]]
+        check, minutes = master_red.check_readings, 61
+
+        def lose(status):
+            record, = (self.root / ".fleet/state/master-red-reverts/trials").glob(
+                f"*/*/trial-merge/*/suites/{self.sha[6245]}.*")
+            record.unlink()
+            run.update(status=status, conclusion="failure" if status == "completed" else None)
+
+        def checked(*args):
+            lose(status)
+            return check(*args)
+
+        for status in ("completed", "in_progress"):
+            for name, losing in (
+                    ("the trial", patch.object(master_red, "check_readings", checked)),
+                    ("the push", self.during_the_push(lambda status=status: lose(status)))):
+                with self.subTest(name, status=status), losing:
+                    self.tick(minutes, status=1)
+                    self.assertEqual(self.github.writes, [])
+                run.update(status="completed", conclusion="failure")
+                minutes += 1
+        self.tick(minutes)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertIn("hosted run 2 fails it too) fail → pass\n", self.github.pulls[0]["body"])
+        self.assertEqual(started, ["tip", "reverted"] + ["tip"] * 4)
+
+    def test_a_hosted_rerun_during_the_last_reads_opens_nothing(self):
+        self.hang("tip")
+        pending = master_red.pending_fix
+        calls = []
+
+        def rerun(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                self.github.runs[self.sha[6245]].update(status="in_progress", conclusion=None)
+            return pending(*args)
+
+        with patch.object(master_red, "pending_fix", rerun):
+            self.tick(status=1)
+        self.assertEqual((len(calls), self.github.writes), (2, []))
+        self.assertEqual(self.git("branch", "--list", "fleet/*"), "")
+
+    def test_a_hosted_rerun_during_the_push_opens_nothing(self):
+        self.hang("tip")
+        run, git = self.github.runs[self.sha[6245]], master_red._git
+
+        def rerun(root, *args, **kwargs):
+            answer = git(root, *args, **kwargs)
+            if args[0] == "push":
+                run.update(status="in_progress", conclusion=None)
+            return answer
+
+        with patch.object(master_red, "_git", rerun):
+            self.tick(status=1)
+        self.assertEqual(self.github.writes, [])
+        self.assertEqual(list((self.root / ".fleet/state/master-red-reverts").glob("*.json")), [])
+        pushed = self.git("branch", "--list", "fleet/*")
+        self.assertTrue(pushed)
+        run.update(status="completed", conclusion="failure")
+        self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertEqual(self.git("branch", "--list", "fleet/*"), pushed)
+
+    def test_the_hosted_run_is_the_last_thing_read_before_the_revert_opens(self):
+        self.hang("tip")
+
+        def tick():
+            self.tick()
+            return 0
+
+        self.assertEqual(self.last_reads(tick), [("pr create", self.sha[6245])])
+
+    def hung_culprit(self):
+        """A later merge is master's tip, and the culprit's evidence is a hang that
+        hosted run 2 confirms. Returns that run and the evidence."""
+        self.change(6300, "pass", "test_other.py")
+        self.git("fetch", "-q", "origin", cwd=self.root / "engine")
+        row, run = self.github.comments[0], self.github.runs[self.sha[6245]]
+        label = f"`{SUITES[0]}` (timed out on this host, and hosted run 2 fails it too)"
+        row["body"] = row["body"].replace(f"hosted run 2: `{SUITES[0]}`",
+                                          f"fleet-host suite run: {label}")
+        self.assertIn(label, row["body"])
+        return run, label
+
+    def test_a_revert_that_cites_two_hosted_runs_opens_while_both_agree_at_once(self):
+        """Either run starts again right after any one GitHub call between the push
+        and the pull request, or is too old for the listing that shows both."""
+        culprit, label = self.hung_culprit()
+        self.github.add_run(self.sha[6300], 3, "failure", SUITES[:1])
+        tip = self.github.runs[self.sha[6300]]
+        trial = master_red.fleet_trial_merge
+        read = trial._read_suite
+
+        def hung(clone, suite, *args):
+            at_tip = self.git("rev-parse", "HEAD", cwd=clone) == self.sha[6300]
+            return trial.TIMEOUT if at_tip else read(clone, suite, *args)
+
+        git, github = master_red._git, self.github
+        calls, change = [], [None, 0]
+
+        def pushed(root, *args, **kwargs):
+            answer = git(root, *args, **kwargs)
+            if args[0] == "push":
+                calls.append("push")
+            return answer
+
+        def noted(args, **kwargs):
+            answer = github(args, **kwargs)
+            if calls:
+                calls.append(" ".join(args))
+                if len(calls) - 1 == change[1]:
+                    change[0].update(status="in_progress", conclusion=None)
+            return answer
+
+        with patch.object(master_red, "update_incident"), \
+                patch.object(trial, "_read_suite", hung), \
+                patch.object(master_red, "_git", pushed), patch.object(self, "github", noted):
+            minutes, at = 61, 0
+            for run in (culprit, tip):
+                at = 0
+                while True:
+                    at += 1
+                    calls.clear()
+                    change[:] = run, at
+                    self.tick(minutes, status=1)
+                    self.assertEqual(github.writes, [], calls)
+                    run.update(status="completed", conclusion="failure")
+                    minutes += 1
+                    if "head_sha" not in calls[-1] and "/runs?" in calls[-1]:
+                        break
+            self.assertGreater(at, 2)
+            calls.clear()
+            change[:] = None, 0
+            row = github.runs.pop(self.sha[6245])
+            self.assertEqual(row, culprit)
+            self.tick(minutes, status=1)
+            self.assertEqual(github.writes, [])
+            github.runs[self.sha[6245]] = row
+            self.tick(minutes + 1)
+        self.assertEqual(github.writes, ["create"])
+        self.assertIn(label, github.pulls[0]["body"])
+        self.assertIn("hosted run 3 fails it too", github.pulls[0]["body"])
+
+    def test_a_revert_repeats_no_hang_the_culprits_hosted_run_withdrew(self):
+        run, label = self.hung_culprit()
+        with patch.object(master_red, "update_incident"):
+            run["conclusion"] = "cancelled"
+            self.tick(status=1)
+            self.assertEqual(self.github.writes, [])
+            run["conclusion"] = "failure"
+            self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertIn(label, self.github.pulls[0]["body"])
+
+    def record_culprit(self, value):
+        master_red.fleet_trial_merge._record_suite(
+            self.root / ".fleet", master_red.REPO, self.sha[6245], None, SUITES[0], value)
+
+    def test_a_revert_repeats_no_hang_replaced_on_record(self):
+        self.hung_culprit()
+        with patch.object(master_red, "update_incident"):
+            for minutes, value in ((61, "pass"), (62, "fail")):
+                self.record_culprit(value)
+                self.tick(minutes, status=1)
+                self.assertEqual(self.github.writes, [], value)
+            self.record_culprit("timeout")
+            self.tick(63)
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_a_hang_replaced_during_the_push_opens_nothing(self):
+        self.hung_culprit()
+        git = master_red._git
+        with patch.object(master_red, "update_incident"):
+            for minutes, value in ((61, "pass"), (62, "fail")):
+                self.record_culprit("timeout")
+
+                def replaced(root, *args, value=value, **kwargs):
+                    answer = git(root, *args, **kwargs)
+                    if args[0] == "push":
+                        self.record_culprit(value)
+                    return answer
+
+                with patch.object(master_red, "_git", replaced):
+                    self.tick(minutes, status=1)
+                self.assertEqual(self.github.writes, [], value)
+                self.assertTrue(self.git("branch", "--list", "fleet/*"))
+
+    def test_a_revert_repeats_no_hang_whose_record_is_damaged(self):
+        """A record that is gone leaves the section's word for it. A damaged one may
+        have replaced the hang."""
+        self.hung_culprit()
+        self.record_culprit("timeout")
+        record = master_red.fleet_trial_merge._suite_record_path(
+            self.root / ".fleet", master_red.REPO, self.sha[6245], None, SUITES[0])
+        with patch.object(master_red, "update_incident"):
+            record.write_text("{", encoding="utf-8")
+            self.tick(61, status=1)
+            self.assertEqual(self.github.writes, [])
+            record.unlink()
+            self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_a_revert_repeats_another_hosts_hang_whatever_this_host_read(self):
+        """The section is another host's, so its hang is in that host's records."""
+        _run, label = self.hung_culprit()
+        row = self.github.comments[0]
+        row["body"], count = re.subn("writer=[^ ]+", "writer=feedfacecafe", row["body"])
+        self.assertEqual(count, 1)
+        self.record_culprit("fail")
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertIn(label, self.github.pulls[0]["body"])
+
+    def test_a_revert_repeats_no_evidence_the_section_dropped_during_the_trial(self):
+        """Another host's section names the same culprit by a plain failure once the
+        suites have run here."""
+        _run, label = self.hung_culprit()
+        row, check = self.github.comments[0], master_red.check_readings
+        row["body"] = re.sub("writer=[^ ]+", "writer=feedfacecafe", row["body"])
+
+        def edited(*args):
+            row["body"] = row["body"].replace(label, f"`{SUITES[0]}`")
+            return check(*args)
+
+        with patch.object(master_red, "check_readings", edited):
+            self.tick()
+        self.assertEqual(self.github.writes, [])
+        self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertNotIn("timed out", self.github.pulls[0]["body"])
+
+    def during_the_push(self, change):
+        """A patch that calls `change()` right after the branch is pushed."""
+        git = master_red._git
+
+        def pushed(root, *args, **kwargs):
+            answer = git(root, *args, **kwargs)
+            if args[0] == "push":
+                change()
+            return answer
+
+        return patch.object(master_red, "_git", pushed)
+
+    def test_a_section_another_host_edits_during_the_push_opens_nothing(self):
+        """The culprit stays the same and hosted run 2 still names the suite."""
+        _run, label = self.hung_culprit()
+        row = self.github.comments[0]
+        row["body"] = re.sub("writer=[^ ]+", "writer=feedfacecafe", row["body"])
+
+        def edited():
+            row["body"] = row["body"].replace(label, f"`{SUITES[0]}`")
+
+        with self.during_the_push(edited):
+            self.tick()
+        self.assertEqual(self.github.writes, [])
+        pushed = self.git("branch", "--list", "fleet/*")
+        self.assertTrue(pushed)
+        self.tick(62)
+        self.assertEqual(self.github.writes, ["create"])
+        self.assertNotIn("timed out", self.github.pulls[0]["body"])
+        self.assertEqual(self.git("branch", "--list", "fleet/*"), pushed)
+
+    def test_a_spare_section_is_not_deleted_between_the_push_and_the_request(self):
+        """This host signed a spare section during the push. The other host edits
+        the standing one as the spare is deleted."""
+        _run, label = self.hung_culprit()
+        row, github = self.github.comments[0], self.github
+        mine = row["body"]
+        row["body"] = re.sub("writer=[^ ]+", "writer=feedfacecafe", mine)
+
+        def answer(args, **kwargs):
+            done = github(args, **kwargs)
+            if args[:3] == ["api", "--method", "DELETE"]:
+                row["body"] = row["body"].replace(label, f"`{SUITES[0]}`")
+            return done
+
+        with self.during_the_push(lambda: github.add_comment(mine)), \
+                patch.object(self, "github", answer):
+            self.tick()
+        self.assertEqual(github.writes, ["create"])
+        self.assertIn(label, row["body"])
+        self.assertIn(label, github.pulls[0]["body"])
+        self.tick(62)
+        self.assertEqual(github.writes[:2], ["create", "delete"])
+        self.assertEqual(master_ci._culprit_posts(github.comments),
+                         master_ci._culprit_posts([row]))
+
+    def test_nothing_the_trial_was_judged_by_may_change_during_the_push(self):
+        fix = {"number": 33, "title": "fix", "state": "open", "branch": "fix",
+               "labels": [{"name": "fleet:approved"}]}
+        self.github.closed[33] = [INCIDENT]
+        ledger = self.ledger.read_text(encoding="utf-8")
+        rollback = json.dumps(dict(self.event, event="rollback")) + "\n"
+        section = self.github.comments[0]
+        body = section["body"]
+        changes = {
+            "incident closed": (lambda: self.issue.update(state="closed"),
+                                lambda: self.issue.update(state="open"), []),
+            "another failure told": (
+                lambda: self.github.add_comment(master_ci._evidence(
+                    "fleet-tests.yml", {"databaseId": 3, "headSha": self.sha[6245], "url": "url"},
+                    {"failed_suites": ["test_other.py"]}, "red")),
+                lambda: self.github.comments.pop(), []),
+            "section gone": (self.github.comments.clear,
+                             lambda: self.github.comments.append(section), []),
+            "section signed by another host": (
+                lambda: section.update(body=re.sub("writer=[^ ]+", "writer=feedfacecafe", body)),
+                lambda: section.update(body=body), []),
+            "merge rolled back": (
+                lambda: self.ledger.write_text(ledger + rollback, encoding="utf-8"),
+                lambda: self.ledger.write_text(ledger, encoding="utf-8"), []),
+            "proposals disabled": (
+                lambda: self.conf.write_text("FLEET_MASTER_RED_REVERT_MINS=0", encoding="utf-8"),
+                lambda: self.conf.write_text("", encoding="utf-8"), []),
+            "fix approved": (lambda: self.github.pulls.append(fix),
+                             self.github.pulls.clear, ["comment"]),
+            "tip moved": (lambda: self.merge(6300), lambda: None, []),
+        }
+        for minutes, (name, (change, restore, writes)) in enumerate(changes.items(), 61):
+            with self.subTest(name), self.during_the_push(change):
+                self.tick(minutes)
+                self.assertEqual(self.github.writes, writes)
+            restore()
+            self.github.writes.clear()
+        self.tick(70)
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_the_hosted_run_is_the_same_before_and_after_the_last_read_of_the_section(self):
+        self.hang("tip")
+        github, calls = self.github, []
+
+        def noted(args, **kwargs):
+            calls.append(" ".join(args))
+            return github(args, **kwargs)
+
+        with patch.object(self, "github", noted):
+            self.tick()
+        self.assertEqual(github.writes, ["create"])
+        last = max(at for at, call in enumerate(calls) if f"/{INCIDENT}/comments" in call)
+        create = max(at for at, call in enumerate(calls) if call.startswith("pr create"))
+        self.assertEqual(create, last + 2, calls[last:])
+        for around in (calls[:last], calls[last:create]):
+            self.assertTrue(any(f"head_sha={self.sha[6245]}" in call for call in around))
+
+    def test_a_hang_on_the_reverted_tree(self):
+        self.hang("tip", "reverted")
+        self.tick(status=1)
+        self.assertEqual(self.github.writes, [])
 
     def test_rejected_revert_stays_closed_even_on_new_tip(self):
         self.tick()
