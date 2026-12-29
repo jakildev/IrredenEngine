@@ -77,6 +77,7 @@ trap 'rm -rf "$TMPROOT"' EXIT
 REAL_HOME="${HOME:-}"
 export HOME="$TMPROOT/home"
 mkdir -p "$HOME"
+unset FORMAT_DIFF_BASE
 
 # A misformatted line, distinctive enough to grep for before and after.
 BAD_B='int  b( int x ){return x   +2;}'
@@ -458,21 +459,22 @@ assert_eq "$UPSTREAM_OK" "up" "fixture really does carry an upstream to be ignor
 
 OUT=$(run_shim "$REPO" -DFORMAT_DIFF_BASE="$B_SHA")
 BODY=$(cat "$TARGET")
-assert_contains "$OUT" "vs $B_SHA" "runs against the supplied base, not @{upstream}"
+assert_contains "$OUT" "vs $B_SHA (override" "runs against the supplied base, and says so"
 assert_absent "$BODY" "$BAD_C" "the line changed since the supplied base IS formatted"
 assert_contains "$BODY" "$BAD_B" \
     "the line changed BEFORE the supplied base is left alone (line range moved too)"
 
 echo ""
-echo "T3b: control — the same tree with the derived base formats both lines"
+echo "T3b: control — the same tree with the default base formats both lines"
 REPO="$TMPROOT/t3b"; mkdir -p "$REPO"; make_fixture "$REPO"
 TARGET="$REPO/engine/include/irreden/plain.hpp"
 printf '#pragma once\nint a(int x) { return x + 1; }\n%s\n' "$BAD_B" > "$TARGET"
 git -C "$REPO" commit -qam "B: add a misformatted line"
 printf '#pragma once\nint a(int x) { return x + 1; }\n%s\n%s\n' "$BAD_B" "$BAD_C" > "$TARGET"
 git -C "$REPO" commit -qam "C: add another misformatted line"
-run_shim "$REPO" >/dev/null
+OUT=$(run_shim "$REPO")
 BODY=$(cat "$TARGET")
+assert_contains "$OUT" "vs origin/master (default" "reports the default base"
 assert_absent "$BODY" "$BAD_B" "without the override both lines are in range (B formatted)"
 assert_absent "$BODY" "$BAD_C" "without the override both lines are in range (C formatted)"
 

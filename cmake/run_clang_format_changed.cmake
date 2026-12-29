@@ -34,62 +34,184 @@ if(QUALITY_FILES STREQUAL "")
     return()
 endif()
 
-# Build the set of files changed on the current branch — committed
-# vs the upstream tracking branch (typically origin/master) plus
-# anything dirty in the working tree. Matches the worker's intuition:
-# "format the files my PR touches", not the engine-wide reformat
-# that the bare `format` target produces.
-
-# Pick a useful base for the committed-diff range:
-#   - FORMAT_DIFF_BASE if the caller supplied one (CI: the PR's base commit);
-#   - upstream tracking branch if one is set (the common case for an
-#     agent-owned worktree branched off origin/master);
-#   - fall back to origin/master.
+# The diff base is the branch's merge target, never its tracking ref: a pushed
+# branch tracks itself, which hides its pushed commits and, after a rebase,
+# charges it with everything the target gained. In order:
 #
-# The caller's base is tested FIRST, not as a further fallback after the
-# probe: a CI checkout still carries an upstream (actions/checkout sets one),
-# so probing first would silently ignore the base CI actually asked for and
-# gate the wrong line range. Only `_diff_base` is set here, and both consumers
-# read it — the three-dot file-list range below and the two-dot `git
-# merge-base` call that produces the --lines= ranges — so there is no way to
-# parameterize the file set and leave the line set on the derived base.
-if(DEFINED FORMAT_DIFF_BASE AND NOT FORMAT_DIFF_BASE STREQUAL "")
-    string(REPLACE "\"" "" FORMAT_DIFF_BASE "${FORMAT_DIFF_BASE}")
-    # An explicit base that does not resolve must be fatal. Left to the
-    # diff calls below it would be silent: `git diff <bogus>...HEAD` exits
-    # non-zero, _collect_git_diff maps that to an empty list, and the run
-    # reports "nothing to format" and exits 0 — a gate that passes because
-    # it looked at nothing, which is the failure mode this whole file's
-    # CI path exists to close. The base must resolve in the tree being
-    # formatted, which is FORMAT_ROOT's repository — a creation-rooted run
-    # resolves it in the creation clone, not in the engine's.
+#   1. -DFORMAT_DIFF_BASE, then the FORMAT_DIFF_BASE environment variable;
+#   2. the base of the open pull request for this branch on a GitHub `origin`;
+#   3. the default branch, `origin/HEAD` or else `origin/master`.
+#
+# A base that cannot be determined is fatal. Guessing one would either look at
+# nothing and pass, or rewrite lines this branch never touched.
+set(_override_hint "set FORMAT_DIFF_BASE to the ref this branch will merge into")
+
+# Git's answer in the tree being formatted, empty when the command fails.
+function(_git_query out_var)
     execute_process(
-        COMMAND git -C "${FORMAT_ROOT}" rev-parse --verify --quiet
-                "${FORMAT_DIFF_BASE}^{commit}"
-        RESULT_VARIABLE _base_rc
-        OUTPUT_QUIET
-        ERROR_QUIET
-    )
-    if(NOT _base_rc EQUAL 0)
-        message(FATAL_ERROR
-            "FORMAT_DIFF_BASE does not resolve to a commit in ${FORMAT_ROOT}: "
-            "${FORMAT_DIFF_BASE}")
-    endif()
-    set(_diff_base "${FORMAT_DIFF_BASE}")
-else()
-    execute_process(
-        COMMAND git -C "${FORMAT_ROOT}" rev-parse --abbrev-ref "@{upstream}"
-        OUTPUT_VARIABLE _upstream
-        RESULT_VARIABLE _upstream_rc
+        COMMAND git -C "${FORMAT_ROOT}" ${ARGN}
+        OUTPUT_VARIABLE _out
+        RESULT_VARIABLE _rc
         ERROR_QUIET
         OUTPUT_STRIP_TRAILING_WHITESPACE
     )
-    if(_upstream_rc EQUAL 0 AND NOT _upstream STREQUAL "")
-        set(_diff_base "${_upstream}")
-    else()
-        set(_diff_base "origin/master")
+    if(NOT _rc EQUAL 0)
+        set(_out "")
     endif()
-endif()
+    set(${out_var} "${_out}" PARENT_SCOPE)
+endfunction()
+
+# Sets <number_var>, <ref_var> and <sha_var> from the open pull request whose
+# head is <owner>/<repo>:<branch>, or leaves all three empty when there is none.
+function(_find_pull_request owner repo branch number_var ref_var sha_var)
+    set(${number_var} "" PARENT_SCOPE)
+    set(${ref_var} "" PARENT_SCOPE)
+    set(${sha_var} "" PARENT_SCOPE)
+
+    find_program(_gh_bin NAMES gh)
+    if(NOT _gh_bin)
+        message(FATAL_ERROR
+            "cannot look up the pull request for ${branch}: gh is not on PATH. "
+            "Install it, or ${_override_hint}.")
+    endif()
+    execute_process(
+        COMMAND "${_gh_bin}" api --hostname github.com --method GET
+                "repos/${owner}/${repo}/pulls"
+                -f state=open -f "head=${owner}:${branch}"
+        OUTPUT_VARIABLE _json
+        RESULT_VARIABLE _rc
+        ERROR_VARIABLE _err
+        TIMEOUT 60
+    )
+    set(_type "")
+    if(_rc EQUAL 0)
+        string(JSON _type ERROR_VARIABLE _json_err TYPE "${_json}")
+    endif()
+    if(NOT _type STREQUAL "ARRAY")
+        message(FATAL_ERROR
+            "cannot look up the pull request for ${owner}/${repo}:${branch} "
+            "(gh: ${_rc}) ${_err}\nRetry, or ${_override_hint}.")
+    endif()
+
+    string(TOLOWER "${owner}/${repo}" _repo_lower)
+    set(_numbers "")
+    string(JSON _length LENGTH "${_json}")
+    set(_index 0)
+    while(_index LESS _length)
+        string(JSON _head_ref ERROR_VARIABLE _json_err GET "${_json}" ${_index} head ref)
+        string(JSON _head_repo ERROR_VARIABLE _json_err
+            GET "${_json}" ${_index} head repo full_name)
+        string(TOLOWER "${_head_repo}" _head_repo)
+        if(_head_ref STREQUAL branch AND _head_repo STREQUAL _repo_lower)
+            string(JSON _number GET "${_json}" ${_index} number)
+            string(JSON _ref GET "${_json}" ${_index} base ref)
+            string(JSON _sha GET "${_json}" ${_index} base sha)
+            list(APPEND _numbers "#${_number}")
+        endif()
+        math(EXPR _index "${_index} + 1")
+    endwhile()
+
+    list(LENGTH _numbers _match_count)
+    if(_match_count GREATER 1)
+        list(JOIN _numbers ", " _numbers)
+        message(FATAL_ERROR
+            "${branch} has more than one open pull request (${_numbers}); "
+            "${_override_hint}.")
+    endif()
+    if(_match_count EQUAL 1)
+        set(${number_var} "${_numbers}" PARENT_SCOPE)
+        set(${ref_var} "${_ref}" PARENT_SCOPE)
+        set(${sha_var} "${_sha}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+# The commit HEAD forked from <base> at; fatal when there is none.
+function(_fork_point base description out_var)
+    _git_query(_commit rev-parse --verify --quiet "${base}^{commit}")
+    if(_commit STREQUAL "")
+        message(FATAL_ERROR
+            "${description} does not resolve to a commit in ${FORMAT_ROOT}: ${base}\n"
+            "Fetch it, or ${_override_hint}.")
+    endif()
+    _git_query(_fork merge-base "${_commit}" HEAD)
+    if(_fork STREQUAL "")
+        message(FATAL_ERROR
+            "no merge base between HEAD and ${description} ${base} in ${FORMAT_ROOT}. "
+            "A shallow clone needs `git fetch --unshallow`; otherwise ${_override_hint}.")
+    endif()
+    set(${out_var} "${_fork}" PARENT_SCOPE)
+endfunction()
+
+# Sets _range_base, the commit the changed files and lines are measured from,
+# and _base_label, which names that base and how it was chosen.
+function(_resolve_diff_base)
+    set(_override "${FORMAT_DIFF_BASE}")
+    if(_override STREQUAL "")
+        set(_override "$ENV{FORMAT_DIFF_BASE}")
+    endif()
+    string(REPLACE "\"" "" _override "${_override}")
+
+    set(_number "")
+    set(_branch "")
+    if(_override STREQUAL "")
+        _git_query(_head symbolic-ref --quiet HEAD)
+        string(REGEX REPLACE "^refs/heads/" "" _branch "${_head}")
+        _git_query(_url remote get-url origin)
+        string(REGEX REPLACE "/+$" "" _url "${_url}")
+        string(REGEX REPLACE "\\.git$" "" _url "${_url}")
+        if(_url MATCHES
+                "^([A-Za-z+]+://)?([^/@]*@)?(ssh\\.)?github\\.com(:[0-9]*)?[:/]+([^/]+)/([^/]+)$")
+            set(_owner "${CMAKE_MATCH_5}")
+            set(_repo "${CMAKE_MATCH_6}")
+            if(_branch STREQUAL "")
+                message(STATUS
+                    "clang-format (changed): detached HEAD, so no pull request lookup; "
+                    "for a stacked branch, ${_override_hint}.")
+            else()
+                _find_pull_request("${_owner}" "${_repo}" "${_branch}" _number _ref _sha)
+            endif()
+        endif()
+    endif()
+
+    if(NOT _override STREQUAL "")
+        set(_name "${_override}")
+        set(_source "override")
+        _fork_point("${_override}" "FORMAT_DIFF_BASE" _fork)
+    elseif(NOT _number STREQUAL "")
+        set(_name "${_ref}")
+        set(_source "base of pull request ${_number}")
+        _fork_point("${_sha}" "the base of pull request ${_number} (${_ref})" _fork)
+        # GitHub's base commit dates from the last push, so after a local rebase
+        # it sits behind the base branch's own ref. Every commit in either one
+        # belongs to the base, so the later fork point is the right one.
+        _git_query(_tracked merge-base "refs/remotes/origin/${_ref}" HEAD)
+        if(NOT _tracked STREQUAL "")
+            execute_process(
+                COMMAND git -C "${FORMAT_ROOT}" merge-base --is-ancestor
+                        "${_fork}" "${_tracked}"
+                RESULT_VARIABLE _ancestor_rc
+                ERROR_QUIET
+            )
+            if(_ancestor_rc EQUAL 0)
+                set(_fork "${_tracked}")
+            endif()
+        endif()
+    else()
+        _git_query(_default symbolic-ref --quiet refs/remotes/origin/HEAD)
+        if(_default STREQUAL "")
+            set(_default "refs/remotes/origin/master")
+        endif()
+        string(REGEX REPLACE "^refs/remotes/" "" _name "${_default}")
+        set(_source "default")
+        _fork_point("${_default}" "the default base" _fork)
+    endif()
+
+    string(SUBSTRING "${_fork}" 0 12 _short)
+    set(_range_base "${_fork}" PARENT_SCOPE)
+    set(_base_label "${_name} (${_source}, from ${_short})" PARENT_SCOPE)
+endfunction()
+
+_resolve_diff_base()
 
 function(_collect_git_diff range out_var)
     # `range` is passed as a CMake unquoted variable below; any
@@ -118,7 +240,7 @@ function(_collect_git_diff range out_var)
 endfunction()
 
 set(_changed_files "")
-_collect_git_diff("${_diff_base}...HEAD" _committed)
+_collect_git_diff("${_range_base}...HEAD" _committed)
 list(APPEND _changed_files ${_committed})
 # `git diff --name-only HEAD` covers both staged and unstaged
 # working-tree edits in a single call.
@@ -141,11 +263,11 @@ endif()
 
 if(NOT _changed_files)
     # The count is always zero here, and that is the point: "no diff vs
-    # origin/master" alone reads as "clean" whether the run looked at the right
+    # <base>" alone reads as "clean" whether the run looked at the right
     # tree or at no tree at all. Stating the examined count in the same shape
     # as the other zero-result line below keeps the two distinguishable.
     message(STATUS
-        "clang-format (changed): no diff vs ${_diff_base} in ${FORMAT_ROOT} "
+        "clang-format (changed): no diff vs ${_base_label} in ${FORMAT_ROOT} "
         "(0 changed file(s) examined); nothing to format.")
     return()
 endif()
@@ -181,7 +303,7 @@ endforeach()
 if(NOT _targets)
     list(LENGTH _changed_files _changed_count)
     message(STATUS
-        "clang-format (changed): diff vs ${_diff_base} touches no formattable "
+        "clang-format (changed): diff vs ${_base_label} touches no formattable "
         "sources (${_changed_count} changed file(s) examined, 0 on the "
         "quality list).")
     return()
@@ -190,48 +312,18 @@ endif()
 # Line ranges must be expressed in WORKING-TREE coordinates, because that
 # is the text clang-format rewrites. So the diff that produces them needs
 # the working tree as its post-image: `git diff <merge-base>` (two-dot,
-# commit vs working tree) covers committed AND uncommitted edits in one
-# pass, while still excluding commits the base gained after we branched —
-# the reason the file-list pass above uses three-dot `...HEAD`.
-execute_process(
-    COMMAND git -C "${FORMAT_ROOT}" merge-base "${_diff_base}" HEAD
-    OUTPUT_VARIABLE _range_base
-    RESULT_VARIABLE _range_base_rc
-    ERROR_QUIET
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-)
-if(NOT _range_base_rc EQUAL 0 OR _range_base STREQUAL "")
-    set(_range_base "")
-    message(STATUS
-        "clang-format (changed): no merge-base vs ${_diff_base}; "
-        "falling back to whole-file formatting.")
-endif()
+# commit vs working tree) covers committed AND uncommitted edits in one pass.
 
 # Keep rename detection outside the per-file loop: a changed branch may have
 # many format targets, but all of their old-to-new mappings come from this
 # one diff.
-set(_rename_status "")
-if(NOT _range_base STREQUAL "")
-    execute_process(
-        COMMAND git -C "${FORMAT_ROOT}" diff --name-status -M "${_range_base}"
-        OUTPUT_VARIABLE _rename_status
-        RESULT_VARIABLE _rename_status_rc
-        ERROR_QUIET
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-    )
-    if(NOT _rename_status_rc EQUAL 0)
-        set(_rename_status "")
-    endif()
-endif()
+_git_query(_rename_status diff --name-status -M "${_range_base}")
 
 # Changed line ranges for one file, as repeated `--lines=<start>:<end>`
 # arguments — clang-format's own scoping mechanism, and how upstream
 # git-clang-format restricts its rewrites.
 function(_collect_line_ranges file out_var)
     set(${out_var} "" PARENT_SCOPE)
-    if(_range_base STREQUAL "")
-        return()
-    endif()
 
     # A new-path-only pathspec prevents Git from pairing a rename, turning a
     # rename-plus-edit into a whole-file addition. Ask for the paired old path
@@ -304,7 +396,7 @@ set(_skipped 0)
 foreach(_file IN LISTS _targets)
     set(_line_args "")
     list(FIND _untracked_abs "${_file}" _untracked_idx)
-    if(_untracked_idx EQUAL -1 AND NOT _range_base STREQUAL "")
+    if(_untracked_idx EQUAL -1)
         _collect_line_ranges("${_file}" _line_args)
         if(NOT _line_args)
             # Tracked, but no post-image line ranges: a mode-only or
@@ -328,7 +420,7 @@ foreach(_file IN LISTS _targets)
     endif()
 endforeach()
 
-message(STATUS "clang-format (changed) formatted ${_count} file(s) vs ${_diff_base}, "
+message(STATUS "clang-format (changed) formatted ${_count} file(s) vs ${_base_label}, "
     "scoped to changed lines (${_skipped} skipped: no changed lines).")
 
 if(_failed)

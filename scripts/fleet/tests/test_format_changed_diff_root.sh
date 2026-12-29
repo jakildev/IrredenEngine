@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Tests for the format-changed diff root.
+# Tests for the format-changed diff root and diff base, through the configured
+# target.
 #
-# The subject is cmake/ir_quality_tools.cmake — irreden_add_quality_targets
-# and the _irreden_resolve_format_root helper it calls. Like its sibling
+# The subjects are cmake/ir_quality_tools.cmake — irreden_add_quality_targets
+# and the _irreden_resolve_format_root helper it calls — and the base resolution
+# in cmake/run_clang_format_changed.cmake. Like its sibling
 # test_format_changed_line_scoping.sh, the subject lives outside scripts/ but
 # is reached exclusively through `fleet-build --target format-changed`, and
 # this directory holds the only shell-test harness in the repo.
@@ -58,6 +60,8 @@ if ! resolve_pinned_clang_format "$SCRIPT_DIR"; then
     exit 0
 fi
 
+unset FORMAT_DIFF_BASE
+
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
 trap cleanup EXIT
@@ -65,6 +69,33 @@ TMPROOT=$(cmake_path "$(mktemp -d)")
 
 ENGINE="$TMPROOT/engine"
 CREATION="$TMPROOT/creation"
+
+# The only gh this suite can reach. It accepts the one request the resolver
+# makes, answers it from $GH_STUB/response when the requested head is the one in
+# $GH_STUB/head and with no pull requests otherwise, and fails anything else.
+GH_STUB="$TMPROOT/gh-stub"
+mkdir -p "$GH_STUB/bin"
+cat > "$GH_STUB/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+state="${0%/bin/gh}"
+printf '%s\n' "$*" >> "$state/log"
+want='api --hostname github.com --method GET repos/fixture/topic/pulls -f state=open -f head='
+if [[ "$*" != "$want"* || $# -ne 10 ]]; then
+    echo "gh stub: unexpected request: $*" >&2
+    exit 1
+fi
+if [[ -f "$state/fail" ]]; then
+    echo "gh stub: HTTP 502" >&2
+    exit 1
+fi
+if [[ "$*" == "$want$(cat "$state/head")" ]]; then
+    cat "$state/response"
+else
+    echo '[]'
+fi
+STUB
+chmod +x "$GH_STUB/bin/gh"
+export PATH="$GH_STUB/bin:$PATH"
 
 # Misformatted on purpose: whether a run actually reached a file is then
 # visible in the file's own text, not only in the run's own status line.
@@ -204,4 +235,228 @@ assert_edit_formatted "$ENGINE/engine/engine_src.cpp" \
 assert_eq "$(git -C "$CREATION" status --porcelain)" "" \
     "the creation tree (restored in T2) is not disturbed by the engine-rooted run"
 
-summarize "format-changed diff root (#2675)"
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        # CMake launches gh through CreateProcess, which cannot run an
+        # extensionless bash stub.
+        echo "SKIP: T4+ pull request arms — CMake cannot launch a bash stub on native Windows" >&2
+        summarize "format-changed diff root and base"
+        exit
+        ;;
+esac
+
+# A creation worktree with a GitHub origin that also carries what the standalone
+# entry point needs, so both routes can run on one tree. The engine above has no
+# origin, so a base resolved there would never reach the stub.
+TOPIC="$TMPROOT/topic"
+TOPIC_SRC="$TOPIC/engine/topic.cpp"
+DRIFT_LINE='int  a( int x ){return x   +1;}'
+mkdir -p "$TOPIC/engine"
+cp -R "$SCRIPT_DIR/cmake" "$TOPIC/cmake"
+cp "$STYLE_FILE" "$TOPIC/.clang-format"
+cp "$SCRIPT_DIR/requirements-dev.txt" "$TOPIC/requirements-dev.txt"
+printf '# probe creation\n' > "$TOPIC/CMakeLists.txt"
+write_source "$TOPIC_SRC"
+init_repo "$TOPIC"
+git -C "$TOPIC" remote add origin git@github.com:fixture/topic.git
+
+commit_all() {
+    git -C "$TOPIC" add -A
+    git -C "$TOPIC" commit -qm "$1"
+}
+tip() { git -C "$TOPIC" rev-parse "${1:-HEAD}"; }
+
+git -C "$TOPIC" checkout -q -b parent
+write_source "$TOPIC/engine/parent_own.cpp"
+commit_all "parent's own work"
+git -C "$TOPIC" update-ref refs/remotes/origin/parent HEAD
+PARENT_AT_PUSH=$(tip)
+
+git -C "$TOPIC" checkout -q -b topic
+edit_marker "$TOPIC_SRC"
+commit_all "topic hunk"
+git -C "$TOPIC" update-ref refs/remotes/origin/topic HEAD
+git -C "$TOPIC" branch -q --set-upstream-to=origin/topic
+TOPIC_PUSHED=$(tip)
+
+# pr_json <number> <base-ref> <base-sha> [<head-repo>]
+pr_json() {
+    printf '{"number":%s,"body":"a; b","head":{"ref":"topic","repo":{"full_name":"%s"}},"base":{"ref":"%s","sha":"%s"}}' \
+        "$1" "${4:-fixture/topic}" "$2" "$3"
+}
+# answer [<pr-json>...] — what GitHub returns for head=fixture:topic.
+answer() {
+    local IFS=,
+    printf '[%s]\n' "$*" > "$GH_STUB/response"
+    printf 'fixture:topic' > "$GH_STUB/head"
+    rm -f "$GH_STUB/log" "$GH_STUB/fail"
+}
+lookups() { cat "$GH_STUB/log" 2>/dev/null; }
+
+# Output with CMake's message wrapping undone.
+flat() { printf '%s' "$1" | tr -s ' \n' ' '; }
+
+# assert_only_topic_formatted <msg-prefix>
+assert_only_topic_formatted() {
+    assert_eq "$(git -C "$TOPIC" status --porcelain)" " M engine/topic.cpp" \
+        "$1: only the topic file is rewritten"
+    assert_edit_formatted "$TOPIC_SRC" "$1: the branch's pushed hunk is formatted"
+    assert_contains "$(cat "$TOPIC_SRC")" "$DRIFT_LINE" \
+        "$1: the drift beside it is left alone"
+}
+
+BUILD_TOPIC="$TMPROOT/build-topic"
+configure "$BUILD_TOPIC" "$TOPIC" >/dev/null
+
+echo ""
+echo "T4: a pushed branch is diffed against its pull request's base, not itself"
+answer "$(pr_json 7 parent "$PARENT_AT_PUSH")"
+OUT=$(run_target "$BUILD_TOPIC")
+assert_eq "$?" "0" "the target succeeds"
+assert_only_topic_formatted "before rebase"
+assert_contains "$(flat "$OUT")" \
+    "vs parent (base of pull request #7, from ${PARENT_AT_PUSH:0:12})" \
+    "the summary names the base and how it was chosen"
+restore "$TOPIC"
+
+echo ""
+echo "T5: after a rebase onto a base that gained 50 files, only the branch's lines"
+git -C "$TOPIC" checkout -q parent
+for i in $(seq 1 50); do write_source "$TOPIC/engine/landed_$i.cpp"; done
+commit_all "50 files land on the parent"
+git -C "$TOPIC" update-ref refs/remotes/origin/parent HEAD
+PARENT_NOW=$(tip)
+git -C "$TOPIC" checkout -q topic
+git -C "$TOPIC" rebase -q origin/parent
+assert_eq "$(tip refs/remotes/origin/topic)" "$TOPIC_PUSHED" \
+    "control: the rebase is not pushed"
+
+echo " T5a: GitHub still reports the base commit of the last push"
+answer "$(pr_json 7 parent "$PARENT_AT_PUSH")"
+OUT=$(run_target "$BUILD_TOPIC")
+assert_only_topic_formatted "stale reported commit"
+assert_contains "$(flat "$OUT")" "from ${PARENT_NOW:0:12})" \
+    "the fork point is the one on the base branch's own ref"
+restore "$TOPIC"
+
+echo " T5b: the local base ref is the stale side"
+git -C "$TOPIC" update-ref refs/remotes/origin/parent "$PARENT_AT_PUSH"
+answer "$(pr_json 7 parent "$PARENT_NOW")"
+run_target "$BUILD_TOPIC" >/dev/null
+assert_only_topic_formatted "stale base ref"
+CONFIGURED_DIFF=$(git -C "$TOPIC" diff)
+restore "$TOPIC"
+git -C "$TOPIC" update-ref refs/remotes/origin/parent "$PARENT_NOW"
+
+echo " T5c: the standalone entry point, given that commit, rewrites the same hunks"
+run_standalone() {
+    cmake -DPROJECT_ROOT="$TOPIC" "$@" \
+        -P "$TOPIC/cmake/run_clang_format_changed_standalone.cmake" 2>&1
+}
+rm -f "$GH_STUB/log"
+OUT=$(FORMAT_DIFF_BASE=no-such-ref run_standalone -DFORMAT_DIFF_BASE="$PARENT_NOW")
+assert_eq "$?" "0" "-D wins over the environment variable"
+assert_eq "$(git -C "$TOPIC" diff)" "$CONFIGURED_DIFF" \
+    "the two routes produce the same rewrite"
+assert_contains "$(flat "$OUT")" "vs $PARENT_NOW (override, from" "reports the override"
+assert_eq "$(lookups)" "" "no pull request lookup"
+restore "$TOPIC"
+
+echo ""
+echo "T6: the environment override reaches the configured target"
+answer "$(pr_json 7 parent "$PARENT_AT_PUSH")"
+OUT=$(FORMAT_DIFF_BASE=master run_target "$BUILD_TOPIC")
+assert_contains "$(flat "$OUT")" "vs master (override, from" "reports the override"
+assert_contains "$(git -C "$TOPIC" status --porcelain)" "engine/parent_own.cpp" \
+    "the override, not the pull request, sets the range"
+assert_eq "$(lookups)" "" "no pull request lookup"
+restore "$TOPIC"
+OUT=$(FORMAT_DIFF_BASE=HEAD run_target "$BUILD_TOPIC")
+assert_contains "$(flat "$OUT")" "no diff vs HEAD (override, from" \
+    "a clean run names its base too"
+
+# assert_refused <msg-prefix> <diagnostic> [VAR=value]
+assert_refused() {
+    local out rc
+    out=$(env "${@:3}" cmake --build "$BUILD_TOPIC" --target format-changed 2>&1)
+    rc=$?
+    assert_eq "$([[ $rc -ne 0 ]] && echo failed || echo passed)" "failed" \
+        "$1: exits non-zero"
+    assert_contains "$(flat "$out")" "$2" "$1: says why"
+    assert_eq "$(git -C "$TOPIC" status --porcelain)" "" "$1: rewrites nothing"
+}
+
+echo ""
+echo "T7: a base that cannot be determined stops the run before formatting"
+answer "$(pr_json 7 parent "$PARENT_NOW")"
+assert_refused "bad override" "FORMAT_DIFF_BASE does not resolve" FORMAT_DIFF_BASE=no-such-ref
+: > "$GH_STUB/fail"
+assert_refused "failed lookup" "cannot look up the pull request for fixture/topic:topic"
+answer "$(pr_json 7 parent "$PARENT_NOW")" "$(pr_json 8 master "$(tip master)")"
+assert_refused "two pull requests" "more than one open pull request (#7, #8)"
+answer "$(pr_json 7 parent 1111111111111111111111111111111111111111)"
+assert_refused "unfetched base commit" "does not resolve to a commit"
+printf '{"message":"Not Found"}\n' > "$GH_STUB/response"
+assert_refused "a non-list answer" "cannot look up the pull request"
+
+echo ""
+echo "T8: a successful empty lookup uses the repository's default branch"
+git -C "$TOPIC" checkout -q -b main master
+write_source "$TOPIC/engine/main_only.cpp"
+commit_all "main is ahead of master"
+git -C "$TOPIC" update-ref refs/remotes/origin/main HEAD
+git -C "$TOPIC" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+MAIN_TIP=$(tip)
+git -C "$TOPIC" checkout -q -b solo
+edit_marker "$TOPIC_SRC"
+commit_all "solo hunk"
+answer
+OUT=$(run_target "$BUILD_TOPIC")
+assert_only_topic_formatted "no pull request"
+assert_contains "$(flat "$OUT")" "vs origin/main (default, from ${MAIN_TIP:0:12})" \
+    "reports the default and its name"
+assert_contains "$(lookups)" "head=fixture:solo" "asks for the branch by its own name"
+restore "$TOPIC"
+
+echo ""
+echo "T9: a fork's branch of the same name is not this branch's pull request"
+git -C "$TOPIC" checkout -q topic
+answer "$(pr_json 9 parent "$PARENT_NOW" someone/topic)"
+OUT=$(run_target "$BUILD_TOPIC")
+assert_contains "$(flat "$OUT")" "vs origin/main (default, from" "falls to the default"
+restore "$TOPIC"
+
+echo ""
+echo "T10: a detached HEAD names no branch, so it says so and takes the default"
+git -C "$TOPIC" checkout -q --detach solo
+rm -f "$GH_STUB/log"
+OUT=$(run_target "$BUILD_TOPIC")
+assert_contains "$(flat "$OUT")" "detached HEAD, so no pull request lookup" "says so"
+assert_contains "$(flat "$OUT")" "vs origin/main (default, from" "takes the default"
+assert_eq "$(lookups)" "" "no pull request lookup"
+restore "$TOPIC"
+
+echo ""
+echo "T11: every spelling of a GitHub origin is looked up, and no other host is"
+git -C "$TOPIC" checkout -q solo
+for url in \
+    https://github.com/fixture/topic \
+    https://x-access-token:t@github.com/fixture/topic.git \
+    ssh://git@ssh.github.com:443/fixture/topic.git \
+    git@github.com:fixture/topic/; do
+    git -C "$TOPIC" remote set-url origin "$url"
+    rm -f "$GH_STUB/log"
+    run_target "$BUILD_TOPIC" >/dev/null
+    assert_contains "$(lookups)" "repos/fixture/topic/pulls" "looked up: $url"
+    restore "$TOPIC"
+done
+for url in git@example.com:fixture/topic.git https://notgithub.com/fixture/topic "$TMPROOT/engine"; do
+    git -C "$TOPIC" remote set-url origin "$url"
+    rm -f "$GH_STUB/log"
+    OUT=$(run_target "$BUILD_TOPIC")
+    assert_contains "$(flat "$OUT")" "vs origin/main (default, from" "default for: $url"
+    assert_eq "$(lookups)" "" "no lookup for: $url"
+    restore "$TOPIC"
+done
+
+summarize "format-changed diff root and base"

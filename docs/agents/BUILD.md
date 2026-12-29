@@ -159,10 +159,25 @@ fleet-build --target lint            # clang-tidy
 fleet-build --target header-checks   # header-global / namespace bans
 ```
 
-`format-changed` rewrites only the lines your branch modified (committed vs
-`@{upstream}` plus working tree), so a touched file's pre-existing drift
-stays out of your diff; brand-new files are formatted in full. Bare `format`
-is for intentional cleanup PRs only.
+`format-changed` rewrites only the lines your branch modified (commits since it
+left its merge target, plus the working tree), so a touched file's pre-existing
+drift stays out of your diff; brand-new files are formatted in full. Bare
+`format` is for intentional cleanup PRs only.
+
+**Which base it diffs against.** The summary line names it and how it was
+chosen:
+
+1. `override`: `-DFORMAT_DIFF_BASE=<ref>`, then the `FORMAT_DIFF_BASE`
+   environment variable.
+2. `base of pull request #N`: the open PR whose head is this branch on a GitHub
+   `origin`, looked up with `gh`.
+3. `default`: `origin/HEAD`, else `origin/master`, when there is no such PR.
+
+The tracking branch plays no part. Set the variable for a stacked branch with no
+PR yet, a detached checkout of a stacked PR, a PR opened from a fork, or
+offline work: `FORMAT_DIFF_BASE=origin/<base> fleet-build --target
+format-changed`. A failed or ambiguous lookup, or a base this clone lacks, stops
+the run before any file is rewritten.
 
 **Which tree it diffs.** `format-changed` diffs the tree the build was
 configured *against*: on a downstream-creation build
