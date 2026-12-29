@@ -49,6 +49,11 @@ command names is an input of its own, which make knows nothing of.
 So is each file that a link line leads to, unless its rule lists it: an object or a
 library, named by its path, by an option, or in a list or a script that the line
 names, and one that ``-l`` or ``-framework`` finds in a directory that they name.
+A link can write files besides its output, such as a map, but its words alone do not
+settle which: the value of one option can look like another. So a file counts as one
+that a link wrote only if every way to read the words says so, and the build that made
+the output wrote the file too. ``linked`` in the state directory keeps what each was
+then. One that is no longer as it was left is an input again.
 
 A build also writes files that its own compiles read, and may do so too late.
 ``settled`` therefore lists the build directory as well. An object is out of date
@@ -98,9 +103,11 @@ headers or a system's own frameworks, a library found by name in a directory tha
 the linker knows of, or one that an object rather than the link line asks for. Nor do
 they see a directory outside the build directory that only the compiler, its
 configuration or a script that starts it knows of, a search variable such as ``CPATH``
-that is not what it was in the last build, or a file that a custom command reads but its
-rule does not list. A header that is rewritten while a file that includes it compiles
-goes unseen too: only a missing dependency between the two lets that happen.
+that is not what it was in the last build, a file that a custom command reads but its
+rule does not list, or an input that a link line gives as a file to write, if something
+else writes it while the build that links it runs. A header that is rewritten while a
+file that includes it compiles goes unseen too: only a missing dependency between the
+two lets that happen.
 
 Usage:
     ir_build_record.py begin   --build-dir DIR
@@ -366,6 +373,10 @@ def _settled_path(build_dir: Path) -> Path:
     return build_dir / STATE_DIR / "settled"
 
 
+def _linked_path(build_dir: Path) -> Path:
+    return build_dir / STATE_DIR / "linked"
+
+
 def _record_path(build_dir: Path, target: str) -> Path:
     return _records_dir(build_dir) / f"{target}.json"
 
@@ -529,6 +540,30 @@ def _store_settled(build_dir: Path, settled: _Settled) -> None:
     os.replace(stream.name, _settled_path(build_dir))
 
 
+def _left_state(path: str) -> list[int] | None:
+    """What tells a file that a link wrote from another in its place."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return [info.st_mtime_ns, info.st_size, info.st_ino]
+
+
+def _load_linked(build_dir: Path) -> dict[str, list[int]]:
+    """The state in which links left the files they wrote besides their outputs."""
+    try:
+        return dict(json.loads(_linked_path(build_dir).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _store_linked(build_dir: Path, linked: dict[str, list[int]]) -> None:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=build_dir / STATE_DIR,
+                                     prefix="linked.", delete=False) as stream:
+        json.dump(linked, stream)
+    os.replace(stream.name, _linked_path(build_dir))
+
+
 def begin(build_dir: Path) -> int:
     """Set every record aside, name the build and return its start time.
 
@@ -547,7 +582,7 @@ def begin(build_dir: Path) -> int:
     targets = list(_with_sources(_present_rule_dirs(build_dir)))
     all_rules = _rules(build_dir, targets)
     rules = _existing(all_rules)
-    commands = _Commands(all_rules, build_dir)
+    commands = _Commands(all_rules, build_dir, _load_linked(build_dir))
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=state,
                                      prefix="generation.", delete=False) as stream:
         stream.write(secrets.token_hex(16))
@@ -1253,8 +1288,13 @@ class _Commands:
     the same options say.
     """
 
-    def __init__(self, rules: list[_Rule], build_dir: Path) -> None:
+    def __init__(self, rules: list[_Rule], build_dir: Path, linked: dict[str, list[int]],
+                 built_ns: int | None = None) -> None:
+        """``built_ns`` is when the build started that has just ended, if one has."""
         self.build_dir = build_dir
+        # The files that links wrote besides their outputs, as they left them.
+        self.linked = linked
+        self.built_ns = built_ns
         self.rules = [rule for rule in rules if self._is_compile(rule)]
         self.links = [rule for rule in rules if rule.links]
         self._named: dict[Path, frozenset[str]] = {}
@@ -1309,9 +1349,30 @@ class _Commands:
 
     def _linked(self, rule: _Rule, path: Path) -> set[str]:
         """Every file that a link line leads to, but for those that the link writes."""
-        link = _Link(self, str(rule.binary), {str(path), str(rule.output), str(rule.depfile)})
+        link = _Link(self, str(rule.binary), {str(path), str(rule.output), str(rule.depfile)},
+                     self._is_built(rule.output))
         link.take_line(str(path))
         return link.named()
+
+    def _is_built(self, output: Path) -> bool:
+        """Whether the build that has just ended made ``output``."""
+        try:
+            return self.built_ns is not None and output.stat().st_mtime_ns >= self.built_ns
+        except OSError:
+            return False
+
+    def is_left(self, path: str, *, is_built: bool) -> bool:
+        """Whether a file that a link line seems to write is as a link left it.
+
+        ``is_built`` says that the link has just run. What it wrote is then new, and is
+        kept in ``linked``; an older file is one that it can only have read.
+        """
+        state = _left_state(path)
+        if state is None:
+            return False
+        if is_built and self.built_ns is not None and state[0] >= self.built_ns:
+            self.linked[path] = state
+        return self.linked.get(path) == state
 
     def variables(self, rule_dir: Path) -> dict[str, str]:
         """What the makefiles of one target define."""
@@ -1408,6 +1469,19 @@ def _listed_words(pattern: re.Pattern[str], text: str) -> list[str]:
             for word in pattern.findall(text)]
 
 
+def _link_parts(words: list[str]) -> list[str]:
+    """The words of a link's command, and what stands between the commas of each."""
+    return [part for word in words for part in (word, *_LINK_PART_RE.split(word))
+            if part and not _TO_LINKER_RE.fullmatch(part)]
+
+
+def _link_outputs(words: list[str]) -> set[str]:
+    """The files that a link's command seems to say it writes."""
+    parts = _link_parts(words)
+    return {following for part, following in zip(parts, parts[1:])
+            if _LINK_OUTPUT_RE.fullmatch(part)}
+
+
 def _spans(word: str) -> list[str]:
     """Every part of ``word`` between two places where it may be divided.
 
@@ -1429,11 +1503,15 @@ class _Link:
     directory that one of them names. That can only relink too often.
     """
 
-    def __init__(self, commands: _Commands, binary: str, written: set[str]) -> None:
+    def __init__(self, commands: _Commands, binary: str, known: set[str],
+                 is_built: bool) -> None:
         self.commands = commands
         self.binary = binary
-        # What the link itself writes, and its own line.
-        self.written = {commands.real(path) for path in written}
+        self.is_built = is_built
+        # What CMake says the link writes, and its own line.
+        self.known = {commands.real(path) for path in known}
+        # What its words seem to say that it writes.
+        self.claimed: set[str] = set()
         self.places = {binary}
         for name in _LIBRARY_VARIABLES:
             self.places.update(os.path.join(binary, place)
@@ -1458,20 +1536,32 @@ class _Link:
     def _found(self, names: set[str]) -> set[str]:
         found = {path for place in self.places for name in names
                  if self.commands.is_file(path := os.path.normpath(os.path.join(place, name)))}
-        return {path for path in found if self.commands.real(path) not in self.written}
+        return {path for path in found if not self._is_written(self.commands.real(path))}
+
+    def _is_written(self, path: str) -> bool:
+        return path in self.known or (
+            path in self.claimed and self.commands.is_left(path, is_built=self.is_built))
+
+    def _claim(self, names: set[str]) -> None:
+        self.claimed.update(self.commands.real(os.path.join(self.binary, name)) for name in names)
 
     def take_line(self, path: str) -> None:
         """Take in the names in the link line itself, which a shell reads."""
         self._texts.add(path)
-        self._take_words(_command_words(self.commands.link_text(path, True)), writes=True)
+        words = _command_words(self.commands.link_text(path, True))
+        self._take_words(words)
+        self._claim(_link_outputs(words))
 
     def take(self, path: str, *, is_options: bool) -> None:
         """Take in the names in one file, whose own directory they can be relative to."""
         self._texts.add(path)
         self.places.add(os.path.dirname(path))
         text = self.commands.link_text(path, is_options)
-        for read in _READERS:
-            self._take_words(read(text), writes=is_options)
+        readings = [read(text) for read in _READERS]
+        for words in readings:
+            self._take_words(words)
+        if is_options:
+            self._claim(set.intersection(*map(_link_outputs, readings)))
         # A list of files has one a line, spaces and all.
         for line in text.split("\n"):
             self._take_name(line)
@@ -1479,22 +1569,16 @@ class _Link:
         # A script has quotes and comments of its own.
         for script in {text, _SCRIPT_COMMENT_RE.sub(" ", text)}:
             self._take_words([*_SCRIPT_WORD_RE.findall(script),
-                              *(quoted for _, quoted in _SCRIPT_QUOTED_RE.findall(script))],
-                             writes=False)
+                              *(quoted for _, quoted in _SCRIPT_QUOTED_RE.findall(script))])
 
-    def _take_words(self, words: list[str], *, writes: bool) -> None:
-        """Take in the words of a command; with ``writes`` it can say what the link writes."""
-        parts = []
+    def _take_words(self, words: list[str]) -> None:
         for word in words:
             for span in _spans(word):
                 self._take_name(span)
-            parts += [part for part in (word, *_LINK_PART_RE.split(word))
-                      if part and not _TO_LINKER_RE.fullmatch(part)]
+        parts = _link_parts(words)
         for part, following in itertools.zip_longest(parts, parts[1:], fillvalue=""):
             library = _LIBRARY_RE.fullmatch(part)
-            if writes and _LINK_OUTPUT_RE.fullmatch(part):
-                self.written.add(self.commands.real(os.path.join(self.binary, following)))
-            elif library:
+            if library:
                 name = library["name"] or following
                 self.names.update([name[1:]] if name.startswith(":")
                                   else [form.format(name) for form in _LIBRARY_FORMS])
@@ -1892,14 +1976,22 @@ def _outdated(compiles: _Compiles, before: _Settled,
 
 
 def _compiled_too_early(build_dir: Path) -> list[Path]:
-    """The outputs this build may have compiled before it wrote a file they look for."""
+    """The outputs this build may have compiled before it wrote a file they look for.
+
+    Also keeps what the links of the build wrote.
+    """
     before = _load_settled(build_dir)
     if before is None:
         return []
     targets = list(_with_sources(_present_rule_dirs(build_dir)))
     rules = _rules(build_dir, targets)
-    compiles = _Compiles(_existing(rules), _Commands(rules, build_dir))
-    return list(_outdated(compiles, before, _made(build_dir, before)))
+    commands = _Commands(rules, build_dir, _load_linked(build_dir), before.start_ns)
+    late = list(_outdated(_Compiles(_existing(rules), commands), before,
+                          _made(build_dir, before)))
+    # The scan above reads no link line if nothing in the build directory has changed.
+    commands.named()
+    _store_linked(build_dir, commands.linked)
+    return late
 
 
 def _source_roots(build_dir: Path, targets: list[tuple[Path, Path, Path]]) -> list[Path]:
@@ -1957,6 +2049,7 @@ def _makefile_inputs(build_dir: Path, source_root: Path,
     staged: dict[Path, None] = {}
     prerequisites: dict[Path, None] = {}
     readable = False
+    linked = _load_linked(build_dir)
     try:
         for source, binary, rule_dir in _with_sources(_listed_rule_dirs(build_dir)):
             in_creation = source.is_relative_to(creation)
@@ -1964,7 +2057,8 @@ def _makefile_inputs(build_dir: Path, source_root: Path,
                 continue
             readable = readable or in_creation
             rules = _read_rules(build_dir, binary, rule_dir)
-            prerequisites.update(dict.fromkeys(map(Path, _Commands(rules, build_dir).named())))
+            commands = _Commands(rules, build_dir, linked)
+            prerequisites.update(dict.fromkeys(map(Path, commands.named())))
             for rule in rules:
                 prerequisites.update(dict.fromkeys(rule.prerequisites))
                 if in_creation:

@@ -121,6 +121,8 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   `-framework`. Make does not know it, so after a change the build makes the
   outputs of those commands old. When such a file is written after the program
   was linked, as one of another target can be, the build is not recorded.
+  A map or another file that the link itself writes does not count while it is as
+  the link left it. Edit one, and the target is refused until it is linked again.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.
   Delete it and build the target twice: such a file counts as an input too, so

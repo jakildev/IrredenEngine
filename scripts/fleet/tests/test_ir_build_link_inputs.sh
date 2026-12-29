@@ -69,6 +69,8 @@ listed searched "-L$OUTSIDE/searched -lsearched"
 listed wrapped "$OUTSIDE/wrapped/in.o"
 listed built "built/in.o"
 HERE='${CMAKE_CURRENT_SOURCE_DIR}'
+printf '%s\n' "-Wl,-rpath,\"/one" "-o $BINARY/rewritten.o" "/two\"" "$BINARY/rewritten.o" \
+    > "$SOURCE/rewritten.options"
 AT="target_link_options(@ PRIVATE"
 link_with plain "$OUTSIDE/plain/in.o" "$(options "$OUTSIDE/plain/in.o")"
 link_with response "$OUTSIDE/response/in.o" "$AT \"\${at}$HERE/response.options\")"
@@ -87,6 +89,18 @@ link_with searched "$OUTSIDE/searched/libsearched.a" "$AT \"\${at}$HERE/searched
 link_with passed "$OUTSIDE/passed/in.o" "$(options "-Wl,$OUTSIDE/passed/in.o")"
 link_with divided "$OUTSIDE/one=two/in.o" "$(options "-Wl,$OUTSIDE/one=two/in.o,$HERE/MZseed.o")"
 link_with wrapped "$OUTSIDE/wrapped/in.o" "$AT \"-Wl,\${at}$HERE/wrapped.options\")"
+# Words that only look as if they gave the object as a file to write: part of a quoted
+# word of several lines, and the value of another option.
+printf '%s\n' "-Wl,-rpath,\"/one" "-o $OUTSIDE/quoted/in.o" "/two\"" "$OUTSIDE/quoted/in.o" \
+    > "$SOURCE/quoted.options"
+link_with quoted "$OUTSIDE/quoted/in.o" "$AT \"\${at}$HERE/quoted.options\")"
+link_with valued "$OUTSIDE/valued/in.o" "$(options "-Wl,-rpath,-Map,$OUTSIDE/valued/in.o")"
+# A file that the link does write, in every build and maybe after the program.
+case "$(uname -s)" in Darwin) MAP=-map ;; *) MAP=-Map ;; esac
+link_with mapped "$OUTSIDE/mapped/in.o" \
+    "$(options "-Wl,$MAP,$OUTSIDE/mapped/link.map;$OUTSIDE/mapped/in.o")"
+listed charted "-Wl,$MAP,creations/late/charted.map $OUTSIDE/charted/in.o"
+link_with charted "$OUTSIDE/charted/in.o" "$AT \"\${at}$HERE/charted.options\")"
 link_with library "$OUTSIDE/library/liblibrary.a" \
     "target_link_directories(@ PRIVATE \"$OUTSIDE/library\")
 target_link_libraries(@ library)"
@@ -147,7 +161,7 @@ link_with built_library "$BINARY/libs/libbuilt.a" "$(options "-L$BINARY/libs;-lb
     echo 'add_executable(aside main.c other.c)'
     echo 'target_link_libraries(aside common)'
     echo 'add_executable(rewritten main.c)'
-    echo "target_link_options(rewritten PRIVATE \"$BINARY/rewritten.o\")"
+    echo "target_link_options(rewritten PRIVATE \"\${at}$HERE/rewritten.options\")"
     for step in "PRE_LINK first" "POST_BUILD second"; do
         echo "add_custom_command(TARGET rewritten ${step% *} COMMAND \${CMAKE_COMMAND} -E copy" \
             "\"$OUTSIDE/${step#* }.o\" \"$BINARY/rewritten.o\")"
