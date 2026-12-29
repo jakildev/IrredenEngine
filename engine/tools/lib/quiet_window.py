@@ -21,15 +21,17 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import IO
+from typing import IO, TypeVar
 
 try:
     import fcntl
 except ImportError:
     fcntl = None
     import msvcrt
+
+T = TypeVar("T")
 
 ROOT = Path(os.environ["IR_LOCK_ROOT"]) / "quiet"
 RECORDS = ROOT / "records"
@@ -38,6 +40,8 @@ DROPPED = ROOT / "dropped"
 DISABLED = ROOT / "disabled"
 LEDGER = ROOT / "ledger"
 HOLD_LOCK = ROOT / "hold.lock"
+# The id and tag of the last lease created on the host, written before the lease.
+LAST_LEASE = ROOT / "last-lease.json"
 # Stops no process could undo before their lease went or named another runtime.
 STOPS = ROOT / "stops"
 RUNTIME_FILE = "runtime.json"
@@ -115,19 +119,10 @@ def replace_json(path: Path, value: dict) -> None:
             pass
 
 
-def read_json(path: Path) -> dict | None:
-    try:
-        with path.open(encoding="utf-8") as handle:
-            value = json.load(handle)
-        return value if isinstance(value, dict) else None
-    except (OSError, ValueError):
-        return None
-
-
 def read_present(path: Path) -> dict | None:
-    """As `read_json`, where a file that is absent and one that cannot be read differ.
+    """One read of `path`: None only when nothing is there, OSError or ValueError if unread.
 
-    None only when nothing is at `path`; OSError or ValueError otherwise.
+    What it holds may be damaged, so a caller that acts on it takes `read_agreed`.
     """
     try:
         with path.open(encoding="utf-8") as handle:
@@ -139,24 +134,57 @@ def read_present(path: Path) -> dict | None:
     return value
 
 
-def absent(path: Path) -> bool:
-    """Nothing is at `path`; False where that cannot be told."""
+def agreed(read: Callable[[], T], source: Path | str) -> T:
+    """The answer of `read` that two calls in a row give, so one wrong answer changes nothing.
+
+    ValueError where no two of four agree. Four cover a wrong second answer, and
+    a writer that changes what is read beside it.
+    """
+    last = read()
+    for _ in range(3):
+        value, last = last, read()
+        if last == value:
+            return value
+    raise ValueError(f"{source}: no two reads agree")
+
+
+def read_agreed(path: Path) -> dict | None:
+    """As `read_present`, for a value, or an absence, that one damaged read cannot change."""
+    return agreed(functools.partial(read_present, path), path)
+
+
+def read_json(path: Path) -> dict | None:
+    """As `read_agreed`; None as well where the file cannot be read."""
     try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
+        return read_agreed(path)
+    except (OSError, ValueError):
+        return None
+
+
+def absent(path: Path) -> bool:
+    """Nothing is at `path`, by two looks in a row; False where that cannot be told."""
+    for _ in range(2):
+        try:
+            os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return False
         return False
-    return False
+    return True
 
 
 def listed(directory: Path) -> list[Path] | None:
     """The entries of `directory`, none when it is not there; None when it cannot be listed."""
+    def once() -> list[Path]:
+        try:
+            return sorted(directory.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+
     try:
-        return sorted(directory.iterdir())
-    except (FileNotFoundError, NotADirectoryError):
-        return []
-    except OSError:
+        return agreed(once, directory)
+    except (OSError, ValueError):
         return None
 
 
@@ -172,19 +200,24 @@ def owner_token_root(owner_token: str) -> str:
 
 
 def windows_native_alive(pid: int, *, strict: bool = False) -> bool:
+    """Whether `pid` still runs.
+
+    One that cannot be read counts as running, or raises OSError with `strict`.
+    """
     library = kernel32()
     handle = library.OpenProcess(0x1000, False, pid)
     if not handle:
         # ERROR_INVALID_PARAMETER is the result for a PID that no longer exists.
-        if strict and ctypes.get_last_error() != 87:
-            raise ctypes.WinError(ctypes.get_last_error())
-        return False
+        error = ctypes.get_last_error()
+        if strict and error != 87:
+            raise ctypes.WinError(error)
+        return error != 87
     try:
         code = ctypes.c_ulong()
         if not library.GetExitCodeProcess(handle, ctypes.byref(code)):
             if strict:
                 raise ctypes.WinError(ctypes.get_last_error())
-            return False
+            return True
         return code.value == 259
     finally:
         library.CloseHandle(handle)
@@ -448,11 +481,8 @@ def windows_process_start(pid: int) -> int | None:
     return times[0] if times else None
 
 
-def process_start(pid: int, owner_token: str = "") -> int | None:
-    """An opaque start stamp, comparable only with another from this host.
-
-    None if unreadable, and for a process that has ended.
-    """
+def read_start(pid: int, owner_token: str = "") -> int | None:
+    """One read of the stamp `process_start` returns; None as well where that read failed."""
     if os.name == "nt":
         return windows_process_start(windows_native_pid(pid, owner_token))
     system = platform.system()
@@ -476,6 +506,24 @@ def process_start(pid: int, owner_token: str = "") -> int | None:
             return None
         return int(info.start_tvsec) * 1_000_000 + int(info.start_tvusec)
     return None
+
+
+def process_start(pid: int, owner_token: str = "") -> int | None:
+    """An opaque start stamp, comparable only with another from this host.
+
+    None for a process that has ended, and for one that cannot be read:
+    `process_gone` tells the two apart. One failed read changes nothing, since
+    the answer is one that two reads in a row give, as in `read_agreed`.
+    """
+    try:
+        return agreed(functools.partial(read_start, pid, owner_token), f"pid {pid}")
+    except ValueError:
+        return None
+
+
+def own_start() -> int:
+    """This process's start stamp; 0 when it cannot be read."""
+    return process_start(os.getpid(), str(os.getpid())) or 0
 
 
 def process_ended(pid: int) -> bool:
@@ -505,33 +553,37 @@ def process_ended(pid: int) -> bool:
     return False
 
 
-def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int | None] | None:
+def pin_launcher(pid: int, owner_token: str) -> tuple[int, str, int] | None:
     """The launcher pinned to its start stamp; None when it is already gone.
 
+    IncompletePoll where that cannot be told, and where the stamp cannot be read:
+    pinned by its pid alone, a launcher is followed to whatever takes that pid.
     The launcher started before this process, so a pid stamped later is a
     recycled one.
     """
-    if not pid_alive(pid, owner_token):
+    source = f"launcher pid={pid}"
+    if not observed_alive(pid, owner_token, source):
         return None
     stamp = process_start(pid, owner_token)
-    own = process_start(os.getpid())
-    if stamp is not None and own is not None and stamp > own:
-        return None
-    # Where stamps are read, a launcher without one has ended and only waits to
-    # be collected; pinned by its pid alone it would be followed to whatever
-    # takes that pid. Windows cannot always map a launcher's pid to a stamp.
-    if stamp is None and own is not None and os.name != "nt":
+    own = own_start()
+    if stamp is None:
+        if process_gone(pid, owner_token, source):
+            return None
+        raise IncompletePoll(f"{source} start time could not be read")
+    if not own:
+        raise IncompletePoll("this process's own start time could not be read")
+    if stamp > own:
         return None
     return pid, owner_token, stamp
 
 
-def launcher_alive(launcher: tuple[int, str, int | None] | None) -> bool:
-    if launcher is None:
-        return False
+def launcher_ended(launcher: tuple[int, str, int]) -> bool | None:
+    """Whether the launcher is gone, or its pid another's; None when it cannot be told."""
     pid, owner_token, stamp = launcher
-    if not pid_alive(pid, owner_token):
-        return False
-    return stamp is None or process_start(pid, owner_token) == stamp
+    try:
+        return not same_process(pid, owner_token, stamp, f"launcher pid={pid}")
+    except IncompletePoll:
+        return None
 
 
 def descendants(root: int, children: dict[int, list[int]]) -> set[int]:
@@ -642,28 +694,30 @@ def ended_park_cpu(
     )
 
 
-def sample_cores(
-    holder: int,
-    excluded: set[int],
-    duration: float,
-    runtime_roots: tuple[Path, ...] = (),
-    parks: dict[int, Path] | None = None,
-) -> tuple[float, float, float]:
-    """Cores the holder's tree used over `duration`, and when the sample began and ended.
+# `settled_snapshot`'s totals, parents and park totals.
+Snapshot = tuple[dict[int, float], dict[int, int], dict[int, float]]
 
-    `parks` maps the root pid of each excluded park to its row. A root that is
-    gone by the end of the sample is removed from it.
-    """
-    parks = {} if parks is None else parks
-    before, before_parents, seen = settled_snapshot(holder, excluded, runtime_roots, parks)
-    started = time.time()
-    time.sleep(duration)
-    after, after_parents, _ = settled_snapshot(holder, excluded, runtime_roots, parks)
-    finished = time.time()
+
+class Trail:
+    """What links one sample of a tree to the next."""
+
+    def __init__(self) -> None:
+        # The last snapshot of the latest sample; None when that sample failed.
+        self.end: Snapshot | None = None
+        # The roots that sample left out.
+        self.excluded: set[int] = set()
+        # CPU seconds the tree used between the two latest samples.
+        self.gap_cpu = 0.0
+
+
+def cpu_used(begin: Snapshot, end: Snapshot, parks: dict[int, Path]) -> float:
+    """CPU seconds the tree used from one snapshot to a later one."""
+    before, before_parents, seen = begin
+    after, after_parents, _ = end
     if platform.system() != "Windows":
         # A process missing from the table can still have a readable total
         # while its runtime is stopped and cannot reap it.
-        after.update(cpu_times(before.keys() - after.keys()))
+        after = {**after, **cpu_times(before.keys() - after.keys())}
     used = sum(max(0.0, value - before.get(pid, 0.0)) for pid, value in after.items())
     if platform.system() != "Windows":
         # A child that was visible in the first snapshot and reaped before the
@@ -676,8 +730,43 @@ def sample_cores(
         )
         parked = ended_park_cpu(parks, seen, before, before_parents, after, after_parents)
         used = max(0.0, used - reaped_seen - parked)
-    for root in [root for root in parks if root not in after_parents]:
+    return used
+
+
+def sample_cores(
+    holder: int,
+    excluded: set[int],
+    duration: float,
+    runtime_roots: tuple[Path, ...] = (),
+    parks: dict[int, Path] | None = None,
+    trail: Trail | None = None,
+) -> tuple[float, float, float]:
+    """Cores the holder's tree used over `duration`, and when the sample began and ended.
+
+    `parks` maps the root pid of each excluded park to its row. A root that is
+    gone by the end of the sample is removed from it. `trail` receives what the
+    tree used since the previous sample that was given it.
+    """
+    parks = {} if parks is None else parks
+    trail = Trail() if trail is None else trail
+    previous, trail.end, trail.gap_cpu = trail.end, None, 0.0
+    begin = settled_snapshot(holder, excluded, runtime_roots, parks)
+    started = time.time()
+    if previous:
+        # A subtree the last sample left out has no total there to start from.
+        values, parents, seen = begin
+        children = child_lists(parents)
+        joined = set().union(*(descendants(root, children) for root in trail.excluded))
+        values = {pid: used for pid, used in values.items() if pid not in joined}
+        trail.gap_cpu = cpu_used(previous, (values, parents, seen), parks)
+    trail.excluded = set(excluded)
+    time.sleep(duration)
+    end = settled_snapshot(holder, excluded, runtime_roots, parks)
+    finished = time.time()
+    used = cpu_used(begin, end, parks)
+    for root in [root for root in parks if root not in end[1]]:
         del parks[root]
+    trail.end = end
     return used / max(finished - started, 0.001), started, finished
 
 
@@ -689,7 +778,8 @@ def lease_path(tag: str) -> Path:
 def hold_lock() -> Iterator[None]:
     """Serialize a window's entry to its hold with every stop and continue of a runtime.
 
-    `cmd_enable` and `budget_spans` take it as well, so the budget a request
+    The creation of a lease takes it too: a hold must either cover the lease or
+    report it. `cmd_enable` and `budget_spans` take it as well, so the budget a request
     is admitted by is read before the switch goes or after its open time is
     final.
 
@@ -771,7 +861,7 @@ def admission_entries(directory: Path) -> list[Path]:
 
 def admission_row(path: Path, pid_key: str) -> dict | None:
     try:
-        row = read_present(path)
+        row = read_agreed(path)
         if row is None:
             return None
         if int(row[pid_key]) <= 0:
@@ -785,7 +875,7 @@ def admission_row(path: Path, pid_key: str) -> dict | None:
         raise IncompletePoll(f"{path} could not be read: {error}") from error
 
 
-def observed_alive(pid: int, token: str, source: Path | None) -> bool:
+def observed_alive(pid: int, token: str, source: Path | str | None) -> bool:
     if source is None:
         return pid_alive(pid, token)
     try:
@@ -799,24 +889,34 @@ def observed_alive(pid: int, token: str, source: Path | None) -> bool:
         raise IncompletePoll(f"{source} pid={pid} liveness unknown: {error}") from error
 
 
+def process_gone(pid: int, token: str, source: Path | str) -> bool:
+    """Whether a process without a start stamp has ended; False when it only cannot be read."""
+    if os.name == "nt":
+        return not observed_alive(pid, token, source)
+    return process_ended(pid)
+
+
+def same_process(pid: int, token: str, stamp: int | None, source: Path | str | None) -> bool:
+    """`pid` still runs and has the start stamp `stamp`, where there is one to compare.
+
+    With a `source`, IncompletePoll that names it where that cannot be told.
+    """
+    if not observed_alive(pid, token, source):
+        return False
+    if not stamp:
+        return True
+    actual = process_start(pid, token)
+    if actual is None and source is not None and not process_gone(pid, token, source):
+        raise IncompletePoll(f"{source} pid={pid} start time could not be read")
+    return actual == stamp
+
+
 def parker_alive(row: dict, *, source: Path | None = None) -> bool:
     """The row's writer is still running: a pid recycled to another process is not."""
-    pid = int(row.get("pid", 0))
-    owner_token = str(row.get("owner_token", ""))
-    if not observed_alive(pid, owner_token, source):
-        return False
-    start_time = int(row.get("start_time", 0))
-    if not start_time:
-        return True
-    actual = process_start(pid, owner_token)
-    if actual is None and source is not None:
-        if os.name == "nt":
-            ended = not observed_alive(pid, owner_token, source)
-        else:
-            ended = process_ended(pid)
-        if not ended:
-            raise IncompletePoll(f"{source} pid={pid} start time could not be read")
-    return actual == start_time
+    return same_process(
+        int(row.get("pid", 0)), str(row.get("owner_token", "")),
+        int(row.get("start_time", 0)), source,
+    )
 
 
 def parker_dir(path: Path, meta: dict) -> Path:
@@ -985,7 +1085,9 @@ def scan_records(owner: str | None = None) -> tuple[list[dict], list[Path]]:
     """Every window's row, and the records that are there and could not be read.
 
     An unread record may be a window that holds, so a reader that would begin a
-    hold or continue a runtime does neither while there is one. A record whose
+    hold or continue a runtime does neither while there is one. A record counts
+    as read only by `read_agreed`: one damaged read can lack a field, or show a
+    window that has ended, and must not retire a window that holds. A record whose
     owner has ended and that could not be retired is still a row: its window
     holds until the record is gone.
     """
@@ -995,7 +1097,7 @@ def scan_records(owner: str | None = None) -> tuple[list[dict], list[Path]]:
     stamp = now()
     for path in paths or []:
         try:
-            row = read_present(path / "record.json")
+            row = read_agreed(path / "record.json")
         except (OSError, ValueError):
             unread.append(path)
             continue
@@ -1259,20 +1361,30 @@ def event(kind: str, tag: str, detail: str = "") -> None:
 
 
 def cmd_lease_create(args: argparse.Namespace) -> int:
+    """Publish a lease, and tell every window that holds, as one step against a hold's start.
+
+    `enter_hold` then either finds the lease, or has marked its record held. The
+    finish of that hold finds `LAST_LEASE` changed, which is written first: no
+    lease is published without it, and the event, which can fail, only adds the
+    names of the leases before the last.
+    """
     path = lease_path(args.tag)
     discard_lease(path)
     lease_id = uuid.uuid4().hex
-    atomic_json(
-        path / "lease.json",
-        {
-            "id": lease_id,
-            "tag": args.tag,
-            "holder_pid": args.pid,
-            "owner_token": args.owner_token,
-            "created_at": now(),
-        },
-    )
-    event("lease-created", args.tag)
+    with hold_lock():
+        atomic_json(LAST_LEASE, {"id": lease_id, "tag": args.tag})
+        atomic_json(
+            path / "lease.json",
+            {
+                "id": lease_id,
+                "tag": args.tag,
+                "holder_pid": args.pid,
+                "owner_token": args.owner_token,
+                "created_at": now(),
+            },
+        )
+        with contextlib.suppress(OSError):
+            event("lease-created", args.tag)
     if getattr(args, "print_id", False):
         print(lease_id)
     return 0
@@ -1352,8 +1464,10 @@ def stops_runtimes(record: dict) -> bool:
     return HOLDS_RUNTIMES and record.get("hold_runtimes") != "off"
 
 
-def stop_runtimes(record: dict) -> None:
-    """Stop every lease's registered runtime for the hold of `record`; the caller has the hold lock.
+def stop_runtimes(record: dict, leases: list[Path]) -> None:
+    """Stop the registered runtime of each of `leases` for the hold of `record`.
+
+    The caller has the hold lock.
 
     The lease that asked for the window keeps its runtime: its benchmark writes
     to it. Each stop is written to the lease before it is sent, so one whose
@@ -1363,7 +1477,7 @@ def stop_runtimes(record: dict) -> None:
     """
     if not stops_runtimes(record):
         return
-    for path in LEASES.iterdir() if LEASES.exists() else []:
+    for path in leases:
         meta = read_json(path / "lease.json")
         row = read_json(path / RUNTIME_FILE)
         if not meta or not row or row.get("lease") != meta.get("id"):
@@ -1572,17 +1686,19 @@ def release_ended_holds() -> None:
 
 
 def excluded_roots(
-    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path]
+    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path],
+    *, strict: bool = False,
 ) -> set[int]:
     """The subtrees a sample leaves out; adds the lease's other live parks to `parks`.
 
     A park already in `parks` stays excluded after its row is gone, until the
-    process that held the call has exited too.
+    process that held the call has exited too. IncompletePoll where a row cannot
+    be read, for a caller that is `strict`: what it leaves out is then unknown.
     """
     roots = {own_pid}
     if measurement_root > 0:
         roots.add(measurement_root)
-    for row in live_parkers(path, meta):
+    for row in live_parkers(path, meta, admission=strict):
         pid = int(row["pid"])
         if pid != own_pid:
             parks[int(row.get("call_root", 0)) or pid] = parker_dir(path, meta) / f"{pid}.json"
@@ -1638,8 +1754,12 @@ def resolve_measurement_root(measurement_root: int, runtime_roots: tuple[Path, .
     return 0
 
 
-def bind_parker(path: Path, meta: dict) -> Path | None:
+def bind_parker(
+    path: Path, meta: dict, read: Callable[[Path], dict | None] = read_json
+) -> Path | None:
     """The row directory of the lease `meta` describes, created; None when that lease is gone.
+
+    With a `read` that raises, a lease that cannot be read raises instead.
 
     Reading `meta` again after the directory exists proves which lease holds it.
     The directory goes away with its lease and no writer recreates it, so a row
@@ -1651,7 +1771,7 @@ def bind_parker(path: Path, meta: dict) -> Path | None:
         rows.mkdir(exist_ok=True)
     except FileNotFoundError:
         return None
-    return rows if read_json(path / "lease.json") == meta else None
+    return rows if read(path / "lease.json") == meta else None
 
 
 def write_parker(path: Path, state: dict) -> None:
@@ -1683,24 +1803,152 @@ FOLLOW_CALL_POLL_SECONDS = 0.25
 # whole length.
 SESSION_POLL_SECONDS = 1.0
 
+# How many polls in a row a session parker may fail inside a hold and still
+# vouch for it. A longer fault leaves the hold uncovered.
+BRIDGED_POLLS = 1
+
+# What a read that a later poll can recover raises, or the use of a value from
+# a damaged file.
+UNREAD_ERRORS = (OSError, ValueError, TypeError, KeyError, OverflowError, IncompletePoll)
+
 CLOSED_STATES = frozenset({"off", "expired", "disabled"})
 
+# The form `cmd_lease_create` gives an id.
+LEASE_ID = re.compile(r"[0-9a-f]{32}")
 
-def any_record() -> bool:
-    return RECORDS.exists() and any(RECORDS.iterdir())
+
+def open_windows(tag: str) -> list[dict]:
+    """The windows in force for the session parker of `tag`; none with the switch off.
+
+    Raises where a window's record cannot be read. A switch that cannot be read
+    counts as on, so sampling goes on. It reads no lease: the parker reads its
+    own, and nothing here depends on another.
+    """
+    entries = listed(RECORDS)
+    if entries is None:
+        raise IncompletePoll(f"{RECORDS} could not be listed")
+    if not entries:
+        return []
+    if switch_off():
+        return []
+    records, unread = scan_records(tag)
+    if unread:
+        raise IncompletePoll(f"{unread} could not be read")
+    return [row for row in records if row["state"] != "expired"]
+
+
+def settle_rule(records: list[dict]) -> tuple[float, float]:
+    """The sample length and the CPU threshold that satisfy every window in `records`."""
+    return (
+        min(float(row["settle_sample_seconds"]) for row in records),
+        min(float(row["settle_cpu"]) for row in records),
+    )
+
+
+def retry_unread(
+    ended: Callable[[], bool | None], attempt: Callable[[], T | None]
+) -> T | None:
+    """What `attempt` returns once it can be read; None once `ended` is true."""
+    while not ended():
+        try:
+            return attempt()
+        except UNREAD_ERRORS:
+            time.sleep(SESSION_POLL_SECONDS)
+    return None
+
+
+def read_session_lease(file: Path, bound: dict | None = None) -> dict | None:
+    """The lease in `file`; None only when it is gone.
+
+    OSError or ValueError for one that cannot be read or is damaged, so that
+    neither passes for a replaced lease. So does one that carries the id of
+    `bound` and differs from it. An absence, or a lease other than `bound`, that
+    a second read does not confirm raises as well: damage can leave an id that
+    has the right form.
+    """
+    meta = read_present(file)
+    if (meta is None or meta != bound) and read_present(file) != meta:
+        raise ValueError(f"{file}: two reads differ")
+    if meta is None:
+        return None
+    if not (
+        isinstance(meta.get("id"), str) and LEASE_ID.fullmatch(meta["id"])
+        and meta.get("tag") == file.parent.name
+        and isinstance(meta.get("owner_token"), str)
+        and type(meta.get("holder_pid")) is int and meta["holder_pid"] > 0
+        and type(meta.get("created_at")) in (int, float)
+    ):
+        raise ValueError(f"{file}: not a whole lease")
+    if bound and meta["id"] == bound["id"] and meta != bound:
+        raise ValueError(f"{file}: differs from the lease of the same id")
+    return meta
+
+
+def session_lease(path: Path, seen: dict | None = None) -> dict | None:
+    """The lease a parker binds to; None when the lease of its dispatch is gone.
+
+    The dispatch exports the id of its lease beside its tag, so a start that
+    outlasts the lease does not bind to the one that took the tag. Without that
+    id, `seen`, the lease an earlier read of the same start found, tells them apart.
+    """
+    meta = read_session_lease(path / "lease.json", seen)
+    if seen and meta != seen:
+        return None
+    own = os.environ.get("FLEET_QUIET_LEASE_ID", "")
+    if meta and own and os.environ.get("IR_QUIET_OWNER") == path.name and meta["id"] != own:
+        return None
+    return meta
+
+
+def pin_start(
+    path: Path, pid: int, owner_token: str
+) -> tuple[tuple[int, str, int], dict] | None:
+    """The launcher and the lease of a parker, once both can be read; None once either is over.
+
+    Each turn asks after both, so one that cannot be read never hides the end of
+    the other.
+    """
+    launcher = meta = None
+    while True:
+        unread = False
+        try:
+            if launcher is None:
+                launcher = pin_launcher(pid, owner_token)
+                if launcher is None:
+                    return None
+            elif launcher_ended(launcher):
+                return None
+        except UNREAD_ERRORS:
+            unread = True
+        try:
+            meta = session_lease(path, meta)
+            if meta is None:
+                return None
+        except UNREAD_ERRORS:
+            unread = True
+        if not unread:
+            return launcher, meta
+        time.sleep(SESSION_POLL_SECONDS)
+
+
+def windows_held(records: list[dict]) -> set[str]:
+    return {str(row.get("path")) for row in records if row.get("phase") == "held"}
 
 
 def drop_rows(
     path: Path, meta: dict, launcher_token: str = "", keep: tuple[Path, ...] = ()
 ) -> None:
-    """Remove the lease's rows whose writer is gone, except `keep`, and the launcher's own."""
+    """Remove the lease's rows whose writer is known gone, except `keep`, and the launcher's own."""
     for entry in parker_dir(path, meta).glob("*.json"):
         row = read_json(entry)
         if row is None or entry in keep:
             continue
         launched = launcher_token and row.get("launcher_token") == launcher_token
-        if launched or not parker_alive(row):
-            entry.unlink(missing_ok=True)
+        try:
+            if launched or not parker_alive(row, source=entry):
+                entry.unlink(missing_ok=True)
+        except IncompletePoll:
+            continue
 
 
 def cmd_park(args: argparse.Namespace) -> int:
@@ -1708,11 +1956,36 @@ def cmd_park(args: argparse.Namespace) -> int:
 
     `--follow-call` and `--session` outlive a closed window and end with their
     launcher. A session row belongs to the dispatch, not to a call it holds.
+
+    A session parker outlives a read that fails: only a lease that is gone or
+    replaced, or its launcher's end, ends it. A launcher that cannot be read has
+    not ended, and is a failed poll of its own. A poll that fails publishes busy
+    and leaves the coverage at the last good sample. Inside a hold its retry
+    interval is sampled like any other. The hold stays covered when that and the
+    next poll's sample are quiet. After more than `BRIDGED_POLLS` failures in a
+    row it does not.
+
+    Inside a hold the time between a session parker's samples is always judged as
+    a sample of its own, so no read can hide work, whether or not it reports
+    that it failed.
     """
     path = lease_path(args.tag)
-    meta = read_json(path / "lease.json")
-    if not meta:
-        return 0
+    session = getattr(args, "session", False)
+    follow_call = session or getattr(args, "follow_call", False)
+    launcher = None
+    if follow_call:
+        if args.launcher_pid <= 0:
+            print("ir-acquire: park --follow-call/--session needs --launcher-pid", file=sys.stderr)
+            return 2
+        pinned = pin_start(path, args.launcher_pid, args.launcher_owner_token)
+        if pinned is None:
+            return 0
+        launcher, meta = pinned
+    else:
+        meta = read_json(path / "lease.json")
+        if not meta:
+            return 0
+    launcher_over = functools.partial(launcher_ended, launcher) if launcher else lambda: False
     measurement_root = args.measurement_root
     runtime_roots: tuple[Path, ...] = ()
     if os.name == "nt":
@@ -1720,21 +1993,11 @@ def cmd_park(args: argparse.Namespace) -> int:
         named = (owner_token_root(str(meta.get("owner_token", ""))), args.runtime_root)
         runtime_roots = tuple({Path(root) for root in named if root})
     measurement_root = resolve_measurement_root(measurement_root, runtime_roots)
-    session = getattr(args, "session", False)
-    follow_call = session or getattr(args, "follow_call", False)
     call_root = getattr(args, "call_root", 0)
     # Windows folds no reaped child into its parent, and the caller's pid there
     # is not a native one.
     if os.name == "nt" or call_root <= 0 or not is_ancestor(call_root, runtime_roots):
         call_root = 0
-    launcher = None
-    if follow_call:
-        if args.launcher_pid <= 0:
-            print("ir-acquire: park --follow-call/--session needs --launcher-pid", file=sys.stderr)
-            return 2
-        launcher = pin_launcher(args.launcher_pid, args.launcher_owner_token)
-        if launcher is None:
-            return 0
     state = {
         "pid": os.getpid(),
         "owner_token": str(os.getpid()) if os.name == "nt" else "",
@@ -1745,31 +2008,67 @@ def cmd_park(args: argparse.Namespace) -> int:
         "launcher_token": args.launcher_token,
         "session": session,
         "call_root": call_root,
-        "start_time": process_start(os.getpid(), str(os.getpid())) or 0,
+        "start_time": own_start(),
     }
-    rows = bind_parker(path, meta)
+    read_lease = functools.partial(read_session_lease, bound=meta) if session else read_json
+    if session:
+        rows = retry_unread(launcher_over, lambda: bind_parker(path, meta, read_lease))
+    else:
+        rows = bind_parker(path, meta)
     if rows is None:
         return 0
     parker_path = rows / f"{os.getpid()}.json"
     parks: dict[int, Path] = {}
+    trail = Trail()
+    failed = 0
+    sample = threshold = sampled_through = 0.0
+    windows: set[str] = set()
+    excluded: set[int] = set()
     try:
         write_parker(parker_path, state)
         while True:
-            if read_json(path / "lease.json") != meta:
-                return 0
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
-            if follow_call and not launcher_alive(launcher):
+            over = launcher_over()
+            if over:
                 return 0
-            # One session parker runs per dispatch, so with no record it skips
-            # the sweep of every lease on the host.
-            payload = (
-                {"state": "off"} if session and not any_record() else status_payload(args.tag)
-            )
-            closed = payload["state"] in CLOSED_STATES
-            # With no record the sweep was skipped, and a stop can outlive the
-            # last record.
+            retried = failed
+            # A row without a stamp vouches for whatever takes its pid.
+            state["start_time"] = state["start_time"] or own_start()
+            try:
+                if read_lease(path / "lease.json") != meta:
+                    return 0
+                if session:
+                    if over is None:
+                        raise IncompletePoll("the launcher could not be read")
+                    records = open_windows(args.tag)
+                    closed = not records
+                    if records:
+                        sample, threshold = settle_rule(records)
+                        excluded = excluded_roots(
+                            path, meta, os.getpid(), measurement_root, parks, strict=True
+                        )
+                else:
+                    payload = status_payload(args.tag)
+                    closed = payload["state"] in CLOSED_STATES
+                failed = 0
+            except UNREAD_ERRORS:
+                if not session:
+                    raise
+                failed += 1
+                closed = False
+            # Its poll sweeps no lease, and a stop can outlive the last record.
             if session:
-                release_ended_holds()
+                with contextlib.suppress(*UNREAD_ERRORS):
+                    release_ended_holds()
+            if failed:
+                if failed > BRIDGED_POLLS:
+                    state.pop("held_since", None)
+                state["state"] = "busy"
+                state["quiet_since"] = now()
+                write_parker(parker_path, state)
+                if "held_since" not in state:
+                    time.sleep(SESSION_POLL_SECONDS)
+                    continue
             if args.deadline and time.time() >= args.deadline and (follow_call or not closed):
                 return PARK_DEADLINE
             if follow_call and closed:
@@ -1801,9 +2100,15 @@ def cmd_park(args: argparse.Namespace) -> int:
                 if payload["state"] in CLOSED_STATES:
                     return 0
                 continue
-            records = [row for row in payload.get("records", []) if row["state"] != "expired"]
-            sample = min(float(row["settle_sample_seconds"]) for row in records)
-            threshold = min(float(row["settle_cpu"]) for row in records)
+            if not session:
+                records = [row for row in payload.get("records", []) if row["state"] != "expired"]
+                sample, threshold = settle_rule(records)
+            if not failed:
+                # A window that the last good poll did not see was not sampled
+                # by its own settings since.
+                if retried and not windows_held(records) <= windows:
+                    state.pop("held_since", None)
+                windows = {str(row.get("path")) for row in records}
             measured = True
             try:
                 cores, started, finished = sample_cores(
@@ -1812,37 +2117,61 @@ def cmd_park(args: argparse.Namespace) -> int:
                     )
                     if os.name == "nt"
                     else int(meta["holder_pid"]),
-                    excluded_roots(path, meta, os.getpid(), measurement_root, parks),
+                    excluded | set(parks)
+                    if session
+                    else excluded_roots(path, meta, os.getpid(), measurement_root, parks),
                     sample,
                     runtime_roots,
                     parks=parks,
+                    trail=trail,
                 )
             except (OSError, ValueError, subprocess.SubprocessError):
                 measured = False
                 cores, started, finished = threshold, time.time(), time.time()
-            if cores < threshold:
+            intervals = [(cores, started, finished)]
+            if session and "held_since" in state:
+                # A failed read may not outlast one sample.
+                if (failed or retried) and started - sampled_through > sample:
+                    state.pop("held_since")
+                intervals.insert(0, (trail.gap_cpu / max(sample, 0.001), sampled_through, started))
+            sampled_through = finished
+            busy = [interval for interval in intervals if not interval[0] < threshold]
+            for used, begun, ended in busy:
+                # Settling always restarts. Only hold coverage may bridge a spike.
+                exempt = (
+                    measured and math.isfinite(used)
+                    # The launch excuses no longer stretch than a sample.
+                    and ended - begun <= max(sample, finished - started)
+                    and launch_overlap(path, meta, begun, ended)
+                )
+                detail = f"{used:.3f} {begun:.6f}-{ended:.6f}"
+                exempted = False
+                try:
+                    exempted = exempt and record_exemption(args.tag, detail)
+                    if not exempted:
+                        event("busy", args.tag, detail)
+                except UNREAD_ERRORS:
+                    # The lease then reads uncovered, which names it as well.
+                    if not session:
+                        raise
+                if not exempted:
+                    state.pop("held_since", None)
+            if busy:
+                state["state"] = "busy"
+                state["quiet_since"] = finished
+            elif not failed:
                 if state["state"] != "parked":
                     state["quiet_since"] = started
                 state["state"] = "parked"
                 state.setdefault("held_since", started)
-            else:
-                # Settling always restarts. Only hold coverage may bridge a spike.
-                exempt = (
-                    measured and math.isfinite(cores)
-                    and launch_overlap(path, meta, started, finished)
-                )
-                detail = f"{cores:.3f} {started:.6f}-{finished:.6f}"
-                if not (exempt and record_exemption(args.tag, detail)):
-                    event("busy", args.tag, detail)
-                    state.pop("held_since", None)
-                state["state"] = "busy"
-                state["quiet_since"] = finished
-            state["covered_through"] = finished
+            if not failed:
+                state["covered_through"] = finished
             write_parker(parker_path, state)
             if session:
                 # A killed park's row is what tells the next sample that it was
                 # killed, so it stays while the park is still being tracked.
-                drop_rows(path, meta, keep=tuple(parks.values()))
+                with contextlib.suppress(*UNREAD_ERRORS):
+                    drop_rows(path, meta, keep=tuple(parks.values()))
     finally:
         # A session with no parker is uncovered; it is not left stopped as well.
         if session:
@@ -2058,7 +2387,7 @@ class InvalidRecord(OSError):
 def barrier_record(record_id: str) -> dict:
     path = RECORDS / record_id / "record.json"
     try:
-        row = read_present(path)
+        row = read_agreed(path)
         if not row or not REQUIRED_RECORD_FIELDS.issubset(row):
             raise ValueError("missing record or fields")
         if int(row["pid"]) <= 0 or row["phase"] not in ("waiting", "draining"):
@@ -2086,7 +2415,7 @@ def update_record(record_id: str, *, admission: bool = False, **values: object) 
     record (FileNotFoundError) from one whose read failed and must be retried.
     """
     path = RECORDS / record_id / "record.json"
-    record = barrier_record(record_id) if admission else read_present(path)
+    record = barrier_record(record_id) if admission else read_agreed(path)
     if not record:
         raise FileNotFoundError(record_id)
     record.update(values)
@@ -2201,17 +2530,45 @@ def no_hold_under(off: bool | None) -> bool:
     return False
 
 
-def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) -> bool:
+def unswept_lease(paths: list[Path], swept: list[dict]) -> bool:
+    """Whether a live lease among `paths` is none of `swept`, by its id: its tag can be reused.
+
+    IncompletePoll where one cannot be told.
+    """
+    known = {(row["tag"], row.get("id")) for row in swept}
+    for path in paths:
+        file = path / "lease.json"
+        meta = admission_row(file, "holder_pid")
+        if meta is None or (meta["tag"], meta.get("id")) in known:
+            continue
+        if observed_alive(int(meta["holder_pid"]), str(meta.get("owner_token", "")), file):
+            return True
+    return False
+
+
+def last_lease() -> dict | None:
+    """What `LAST_LEASE` says; None before the first lease. IncompletePoll where it is unread."""
+    try:
+        return read_agreed(LAST_LEASE)
+    except (OSError, ValueError) as error:
+        raise IncompletePoll(f"{LAST_LEASE} could not be read: {error}") from error
+
+
+def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) -> bool:
     """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
 
-    An unreadable record raises `InvalidRecord`. False while `holding_window`
-    names a cause or the requester's own runtime is stopped and this process
-    cannot continue it: its benchmark writes to that runtime, and would wait on
-    it inside the hold. False as well once `deadline` has passed and while the
-    switch cannot be read: `cmd_barrier` then ends by its own checks. A switch
-    read off raises `SwitchedOff`, since a False would have the caller ask
-    again, and a later answer can differ: the caller ends disabled, whatever
-    the deadline.
+    `swept` has the rows of the leases the caller found parked. A lease created
+    since that sweep is in no snapshot and got no event, so the hold does not
+    begin over it: False, and the caller sweeps again.
+
+    An unreadable record raises `InvalidRecord`, and leases that cannot be listed
+    or read `IncompletePoll`. False while `holding_window` names a cause or the
+    requester's own runtime is stopped and this process cannot continue it: its
+    benchmark writes to that runtime, and would wait on it inside the hold. False
+    as well once `deadline` has passed and while the switch cannot be read:
+    `cmd_barrier` then ends by its own checks. A switch read off raises
+    `SwitchedOff`, since a False would have the caller ask again, and a later
+    answer can differ: the caller ends disabled, whatever the deadline.
 
     The hold begins at `held_at`, the stamp taken after every read that can
     refuse it; that stamp is what `deadline` bounds. The switch takes no lock,
@@ -2232,6 +2589,10 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         own = requester_stops(record)
         if own is None or not all([settle_stop(stop) for stop in own]):
             return False
+        leases = admission_entries(LEASES)
+        if unswept_lease(leases, swept):
+            return False
+        last = last_lease()
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
         off = switch_off()
@@ -2244,12 +2605,12 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         # a stopped runtime go when its window is not held.
         held = update_record(
             record_id, admission=True, phase="held", barrier_at=barrier_at,
-            held_at=held_at, snapshot=snapshot,
+            held_at=held_at, snapshot=[row["tag"] for row in swept], last_lease=last,
         )
         off = switch_off()
         if off is not False:
             return no_hold_under(off)
-        stop_runtimes(held)
+        stop_runtimes(held, leases)
         off = switch_off()
         if off is not False:
             release_runtimes({**held, "path": str(RECORDS / record_id)})
@@ -2308,7 +2669,7 @@ def drain_window(record_id: str) -> int:
             leases = lease_rows(settle_quiet(record), admission=True)
             incomplete = None
             parked = all(row["state"] == "parked" for row in leases)
-            if parked and enter_hold(record_id, [row["tag"] for row in leases], deadline):
+            if parked and enter_hold(record_id, leases, deadline):
                 return 0
         except IncompletePoll as error:
             incomplete = str(error)
@@ -2363,11 +2724,11 @@ def read_entries(directory: Path) -> tuple[list[dict], bool]:
         if entry.suffix != ".json":
             continue
         try:
-            row = read_present(entry)
+            row = read_agreed(entry)
         except (OSError, ValueError):
             complete = False
             continue
-        if row:
+        if row is not None:
             rows.append(row)
     return rows, complete
 
@@ -2430,9 +2791,27 @@ def note_switch(rows: list[dict], unread: list[Path]) -> bool:
 def own_record(path: Path) -> tuple[dict | None, str]:
     """The record of the window at `path` for its own finish; else None and the cause to report."""
     try:
-        return read_present(path / "record.json"), OWNER_GONE_CAUSE
+        return read_agreed(path / "record.json"), OWNER_GONE_CAUSE
     except (OSError, ValueError):
         return None, RECORD_UNREAD_CAUSE
+
+
+def untold_lease(record: dict, lines: list[str]) -> list[str]:
+    """The report line of a lease created inside the hold of `record` that no event in `lines` names.
+
+    The caller has the hold lock, which a creation takes too. A record without
+    the field was held by another checkout's barrier: there is nothing to compare.
+    """
+    if "last_lease" not in record:
+        return []
+    try:
+        last = last_lease()
+    except IncompletePoll:
+        return [LEASES_UNREAD_CAUSE]
+    if last == record["last_lease"]:
+        return []
+    line = f"{(last or {}).get('tag', '-')} lease-created"
+    return [] if line in lines else [line]
 
 
 def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
@@ -2469,6 +2848,9 @@ def close_hold(record: dict, released_at: float) -> tuple[list[str], bool]:
             if current is None:
                 failures.append(cause)
             else:
+                failures.extend(
+                    line for line in untold_lease(current, lines) if line not in failures
+                )
                 lost, closed = release_runtimes({**current, "path": str(path)})
                 if not closed:
                     failures.append(STOPS_UNSETTLED_CAUSE)

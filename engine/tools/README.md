@@ -200,8 +200,12 @@ one of the other conditions below failed. `ir-run` reports these as
 
 `GUARDED` requires one live sampler per snapshot lease to span the barrier
 through release. No lease may be created or dropped, the cap and budget must
-hold, and the switch must stay on. The session parker,
-`ir-acquire --quiet-session <tag> <holder-pid>`, runs for the whole dispatch.
+hold, and the switch must stay on. A lease created while the barrier begins the
+hold either sends the barrier back to its drain or counts as created inside it.
+The finish finds a lease created inside the hold by itself, from
+`last-lease.json`, so one whose creation could not tell the window still counts.
+The session parker, `ir-acquire --quiet-session <tag> <holder-pid>`, runs for
+the whole dispatch.
 Call parks hold individual calls in a tool hook, a deferred
 `ir-acquire`, the wrapper at launch or a queued benchmark.
 
@@ -230,6 +234,19 @@ drain limit and settling rules unchanged.
   that was already running in that session wakes and works, the hold ends exit 76
   with the lease named. While a window is open, `ir-acquire --quiet-status`
   reads leases by the same rule.
+- A session parker outlives a read that fails. It ends when its lease is gone
+  or carries another id, or when its dispatch ends, and tries anything it could
+  not read, or read damaged, again at the next poll. A dispatch whose process it
+  cannot read has not ended: that is a failed poll. While the fault lasts its
+  row reads busy and its coverage stays at the last good sample. One failed poll
+  inside a hold is bridged: the retry interval is sampled too, and the hold
+  stays covered when it and the next good poll's sample are quiet. The CPU used
+  between any two of its samples is judged as a sample of its own, so a slow
+  read hides no work. A second failure in a row, a failed
+  read that hung for longer than one sample, or a window both requested and held
+  during the miss leaves `<tag> uncovered`; the dispatch's next hold is covered
+  again. A dispatch whose session parker has ended all the same gets no other:
+  `fleet-health` warns with its pane and the time.
 - A park that is killed and re-entered with nothing run between leaves the hold
   `GUARDED`. Other busy samples cause `BREACH` with
   `<tag> busy <cores> <from>-<to>`. A lease without continuous coverage
@@ -241,6 +258,11 @@ drain limit and settling rules unchanged.
   whose hook reaches its registered timeout, so each registration passes a bound
   at least 60 s below it: 540 of 600 for Codex, 900 of 1,500 for Claude Code.
   A deferred `ir-acquire` has no bound, since its call is already running.
+- `fleet-dispatch-wrap` starts no runtime until its lease is registered. A
+  creation that fails is tried again every 2 s, and the pane waits, its target
+  claimed. From the third failure on it keeps an alert,
+  `~/.fleet/alerts/quiet-lease-<worktree>`, until one lands. A host with no
+  `ir-acquire` launches without a lease.
 - A lease may name its *runtime*, the process whose own work no hook gates:
   `ir-acquire --quiet-lease <tag> runtime <pid>`. A model runtime takes a turn
   whenever a call it waits on returns or a hook's park ends, and that turn can
@@ -273,7 +295,11 @@ drain limit and settling rules unchanged.
   window whose owner ended holds until its record is removed, so no window is
   admitted while that removal fails. A record that is there and cannot be read
   counts as a window that holds: no sweep continues a runtime and no barrier
-  begins a hold beside it, and the barrier's refusal names it. A refusal that
+  begins a hold beside it, and the barrier's refusal names it. A lease,
+  record, stop, event or parker row, and a process' start time, counts as read
+  only once two reads in a row agree, and so do a listing and a file that is not
+  there. So one damaged or absent read retires no window, drops no stop and
+  changes no report. A refusal that
   cannot read its record, or that leaves a recorded stop unsettled, leaves the
   record where it is, for the sweep after its owner's end. A stop that cannot
   be examined counts as there: it is kept when its lease is removed. A finish that

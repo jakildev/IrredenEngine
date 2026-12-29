@@ -1,0 +1,470 @@
+"""A session parker whose reads fail, for every read it makes.
+
+The subject is engine/tools/lib/quiet_window.py; `lib_quiet_faults` is its simulated host.
+"""
+
+import functools
+import itertools
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from lib_quiet_faults import (
+    BARRIER,
+    FAULT,
+    LEASE,
+    LISTING,
+    RECORD,
+    RELEASE,
+    START,
+    QuietFaults,
+)
+
+
+class SessionFaults(QuietFaults):
+    # --- Inside a hold ---
+
+    def test_control(self):
+        self.one_hold()
+        self.assertEqual(self.reports, [["GUARDED"]])
+
+    def test_one_failed_read_is_bridged(self):
+        for kind in (LEASE, LISTING, RECORD):
+            with self.fresh(kind):
+                self.one_hold(kind)
+                self.assertEqual(self.reports, [["GUARDED"]])
+                # The last good poll, the miss, its sampled retry, and the poll after.
+                at = self.rows_at_fault[0]
+                rows = self.rows[at - 1:at + 3]
+                states = [row["state"] for row in rows]
+                self.assertEqual(states, ["parked", "busy", "busy", "parked"])
+                self.assertEqual(len({row["covered_through"] for row in rows[:3]}), 1)
+                self.assertGreater(rows[3]["covered_through"], rows[2]["covered_through"])
+                self.assertGreater(rows[3]["quiet_since"], rows[0]["covered_through"])
+
+    def test_two_failed_reads_uncover_the_hold_and_not_the_next(self):
+        for kind in (LEASE, LISTING, RECORD):
+            with self.fresh(kind):
+                self.at(1040.0, lambda: self.request("later"))
+                self.at(1050.0, lambda: self.hold("later"))
+                self.at(1060.0, lambda: self.end_hold("later"))
+                self.one_hold(kind, count=2)
+                self.assertEqual(self.reports, [["BREACH", "pane uncovered"], ["GUARDED"]])
+                first, second = self.rows_at_fault
+                self.assertEqual({row["state"] for row in self.rows[first:second + 1]}, {"busy"})
+                covered = {row["covered_through"] for row in self.rows[first - 1:second + 1]}
+                self.assertEqual(len(covered), 1)
+
+    def test_failures_with_a_good_poll_between_are_each_bridged(self):
+        self.at(FAULT + 5, lambda: self.arm(LEASE, 1))
+        self.request()
+        self.at(BARRIER, self.hold)
+        self.at(FAULT, lambda: self.arm(LEASE, 1))
+        self.at(RELEASE, self.end_hold)
+        self.at(1100.0, self.drop)
+        self.park()
+        self.assertEqual(len(self.fired), 2)
+        self.assertEqual(self.reports, [["GUARDED"]])
+
+    def work_in_retry(self):
+        start = self.clock
+        self.work.append((start + .1, start + .9, .5))
+
+    def test_work_in_the_retry_interval_is_named(self):
+        for kind in (LEASE, LISTING, RECORD):
+            with self.fresh(kind):
+                self.on_fault = self.work_in_retry
+                self.one_hold(kind)
+                self.assertEqual(self.reports[0][:2], ["BREACH", "pane uncovered"])
+                self.assertRegex(self.reports[0][2], r"^pane busy 0\.4")
+                self.assertEqual(self.rows[self.rows_at_fault[0] + 2]["state"], "parked")
+
+    def test_work_in_the_retry_interval_can_be_exempt(self):
+        meta = self.q.read_json(self.lease / LEASE)
+        self.q.atomic_json(self.lease / f"launch-{meta['id']}", {"at": START})
+        shift = 600.0
+        self.on_fault = self.work_in_retry
+        self.at(START + .5, self.request)
+        self.at(BARRIER + shift - 15, self.hold)
+        self.at(START + shift + 2, lambda: self.arm(LEASE, 1))
+        self.at(RELEASE + shift, self.end_hold)
+        self.at(1100.0 + shift, self.drop)
+        self.park()
+        self.assertEqual(len(self.fired), 1)
+        self.assertEqual(self.reports[0][0], "GUARDED")
+        self.assertRegex(self.reports[0][1], r"^pane exempt 0\.4")
+
+    def test_a_read_that_hung_is_not_bridged(self):
+        self.on_fault = lambda: self.advance(5)
+        self.one_hold(LEASE)
+        self.assertEqual(self.reports, [["BREACH", "pane uncovered"]])
+
+    def test_a_short_stall_is_bridged(self):
+        for kind in (LEASE, LISTING, RECORD):
+            with self.fresh(kind):
+                self.on_fault = lambda: self.stall(.5)
+                self.one_hold(kind)
+                self.assertEqual(self.reports, [["GUARDED"]])
+
+    def test_work_inside_the_failed_read_is_named(self):
+        for kind in (LEASE, LISTING, RECORD):
+            with self.fresh(kind):
+                self.on_fault = lambda: self.stall(.5, (0, .5, 1))
+                self.one_hold(kind)
+                self.assertEqual(self.reports[0][:2], ["BREACH", "pane uncovered"])
+                self.assertRegex(self.reports[0][2], r"^pane busy 0\.5")
+                self.assertEqual(self.rows[self.rows_at_fault[0] + 2]["state"], "parked")
+
+    def test_work_before_the_poll_after_the_retry_is_named(self):
+        """The good poll's own reads can be slow as well."""
+        sweep = self.q.release_ended_holds
+
+        def slow():
+            sweep()
+            if self.fired and self.clock > self.fired[0] + .9 and not self.slowed:
+                self.slowed = True
+                self.stall(.5, (0, .5, 1))
+
+        self.slowed = False
+        with patch.object(self.q, "release_ended_holds", slow):
+            self.one_hold(LEASE)
+        self.assertTrue(self.slowed)
+        self.assertEqual(self.reports[0][:2], ["BREACH", "pane uncovered"])
+        self.assertRegex(self.reports[0][2], r"^pane busy 0\.5")
+
+    def test_a_damaged_lease_is_not_a_replaced_one(self):
+        changes = [{"id": None}, {"id": ""}, {"id": 7}, {"created_at": 1.0}]
+        changes += [{"id": damaged} for damaged in self.damaged_ids()]
+        changes += [{"id": "f" * 32, **damage} for damage in (
+            {"tag": "other"}, {"holder_pid": None}, {"holder_pid": "42"}, {"holder_pid": 0},
+            {"owner_token": None}, {"created_at": None})]
+        for change in changes:
+            with self.fresh(change):
+                self.request()
+                self.at(BARRIER, self.hold)
+                self.at(FAULT, lambda change=change: self.damage(1, **change))
+                self.at(RELEASE, self.end_hold)
+                self.at(1100.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), 1)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
+                self.assertEqual(self.reports, [["GUARDED"]])
+
+    def test_a_window_that_began_in_the_miss_is_not_covered(self):
+        def replace_window():
+            self.run_cmd("refuse", "hold")
+            self.hold("successor")
+
+        self.on_fault = lambda: self.at(self.clock + .5, replace_window)
+        self.request()
+        self.at(BARRIER, self.hold)
+        self.at(FAULT, lambda: self.arm(LEASE, 1))
+        self.at(RELEASE, lambda: self.end_hold("successor"))
+        self.at(1100.0, self.drop)
+        self.park()
+        self.assertEqual(self.reports, [["BREACH", "pane uncovered"]])
+
+    def test_a_tree_that_joins_or_leaves_the_sample_is_not_charged_for_its_past(self):
+        """A measured command's tree is left out while its park's row names it."""
+        for joins in (False, True):
+            with self.fresh(joins):
+                self.children = {77: 50.0}
+                meta = self.q.read_json(self.lease / LEASE)
+                row = self.q.parker_dir(self.lease, meta) / "900.json"
+
+                def name_it(row=row):
+                    self.q.atomic_json(row, dict(
+                        pid=900, start_time=1, state="parked", measurement_root=77))
+
+                if joins:
+                    name_it()
+                self.at(FAULT, row.unlink if joins else name_it)
+                self.one_hold()
+                self.assertEqual(self.reports, [["GUARDED"]])
+
+    # --- A launcher that cannot be read ---
+
+    def export_lease(self):
+        """The id and the tag of its lease, as a dispatch exports them."""
+        os.environ["FLEET_QUIET_LEASE_ID"] = self.q.read_json(self.lease / LEASE)["id"]
+        os.environ["IR_QUIET_OWNER"] = "pane"
+
+    def unread_launcher(self, seconds):
+        self.unreadable = (42, self.clock + seconds)
+
+    def test_a_launcher_unread_for_one_poll_is_bridged(self):
+        self.at(FAULT, lambda: self.unread_launcher(1))
+        self.one_hold()
+        self.assertTrue(self.unread)
+        self.assertEqual(self.reports, [["GUARDED"]])
+        at = self.unread[0]
+        self.assertEqual([row["state"] for row in self.rows[at - 1:at + 3]],
+                         ["parked", "busy", "busy", "parked"])
+
+    def test_a_launcher_unread_for_longer_uncovers_that_hold_only(self):
+        self.at(FAULT, lambda: self.unread_launcher(4))
+        self.at(1040.0, lambda: self.request("later"))
+        self.at(1050.0, lambda: self.hold("later"))
+        self.at(1060.0, lambda: self.end_hold("later"))
+        self.one_hold()
+        self.assertTrue(self.unread)
+        self.assertEqual(self.reports, [["BREACH", "pane uncovered"], ["GUARDED"]])
+
+    def test_work_while_the_launcher_is_unread_is_named(self):
+        def begin():
+            self.unread_launcher(1)
+            self.work.append((self.clock + 1.1, self.clock + 1.9, .5))
+
+        self.at(FAULT, begin)
+        self.one_hold()
+        self.assertTrue(self.unread)
+        self.assertEqual(self.reports[0][:2], ["BREACH", "pane uncovered"])
+        self.assertRegex(self.reports[0][2], r"^pane busy 0\.[34]")
+
+    def test_one_fault_of_a_process_read_changes_no_hold(self):
+        def watched(nth, act):
+            meta = self.q.read_json(self.lease / LEASE)
+            self.q.atomic_json(self.q.parker_dir(self.lease, meta) / "900.json", dict(
+                pid=900, start_time=1, state="parked"))
+            return self.watched_hold(nth, act)
+
+        self.each_stat_fault(watched, lambda: self.guarded(self.reports[0]))
+
+    def test_it_starts_once_its_launcher_can_be_read(self):
+        for pid, seconds in itertools.product((42, os.getpid()), (.5, 3)):
+            with self.fresh((pid, seconds)):
+                self.unreadable = (pid, START + seconds)
+                self.at(1100.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertTrue(self.unread)
+                self.assertTrue(self.rows)
+                self.assertEqual(self.rows[0]["start_time"], 1)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
+
+    def test_a_row_without_a_stamp_gets_one_later(self):
+        stamps = iter((1, 0))
+        self.at(1100.0, self.drop)
+        with patch.object(self.q, "own_start", lambda: next(stamps, 1)):
+            self.request()
+            self.assertEqual(self.park(), 0)
+        self.assertEqual(self.rows[0]["start_time"], 0)
+        self.assertEqual(self.rows[-1]["start_time"], 1)
+
+    def test_an_unread_launcher_hides_no_end(self):
+        """Its own end, its pid taken by another process, or the end of the lease."""
+        ends = {
+            "exited": lambda: self.dead.add(42),
+            "not collected": lambda: self.states.update({42: "Z"}),
+            "recycled": lambda: self.stamps.update({42: 2}),
+            "lease deleted": self.drop,
+            "lease replaced": self.create_lease,
+        }
+        for mode, bound, exported, end in itertools.product(
+                ("--session", "--follow-call"), (False, True), (False, True), ends):
+            with self.fresh((mode, bound, exported, end)):
+                if exported:
+                    self.export_lease()
+                # An exit shows without the stat; these two show once it can be read.
+                readable = 1020.0 if end in ("not collected", "recycled") else 1200.0
+                hide = functools.partial(setattr, self, "unreadable", (42, readable))
+                if bound:
+                    self.at(1010.0, hide)
+                else:
+                    hide()
+                self.at(1020.0, ends[end])
+                # A parker that missed the end stops here, and fails the case.
+                self.at(1300.0, self.drop)
+                self.assertEqual(self.park(mode), 0)
+                self.assertTrue(self.unread)
+                self.assertEqual(bool(self.rows), bound)
+                self.assertGreaterEqual(self.ended_at, 1020.0)
+                self.assertLess(self.ended_at, 1023.0)
+
+    def test_a_row_stays_while_its_writer_cannot_be_read(self):
+        meta = self.q.read_json(self.lease / LEASE)
+        row = self.q.parker_dir(self.lease, meta) / "900.json"
+        ends = {"unread": lambda: setattr(self, "unreadable", (900, 2000.0)),
+                "exited": lambda: self.dead.add(900),
+                "not collected": lambda: self.states.update({900: "Z"}),
+                "recycled": lambda: self.stamps.update({900: 2})}
+        for name, end in ends.items():
+            with self.subTest(name):
+                self.q.atomic_json(row, dict(pid=900, start_time=1, state="parked"))
+                self.dead, self.states, self.stamps = set(), {}, {}
+                self.unreadable = (0, 0.0)
+                end()
+                self.q.drop_rows(self.lease, meta)
+                self.assertEqual(row.exists(), name == "unread")
+
+    # --- Every read of a poll ---
+
+    def each_read(self, act, check, work=()):
+        """The watched hold once per read of the poll, `act` at that read; `check` its report."""
+        with self.fresh("reads"):
+            count = len(self.watched_hold(work=work))
+            self.assertGreater(count, 2)
+        for nth in range(count):
+            with self.fresh(nth):
+                self.watched_hold(nth, act, work)
+                self.assertEqual(len(self.fired), 1)
+                check(self.reports[0])
+
+    def names_the_gap(self, report):
+        self.assertEqual(report[:2], ["BREACH", "pane uncovered"])
+        self.assertRegex(report[2], r"^pane busy 0\.5")
+
+    def test_any_read_of_a_poll_may_fail(self):
+        self.each_read(self.failed, self.guarded)
+        self.each_read(self.failed, self.breached, self.SPIKE)
+
+    def test_a_file_that_one_read_finds_gone_changes_no_hold(self):
+        self.each_absence(self.watched_hold, lambda: self.guarded(self.reports[0]))
+
+    def test_work_inside_any_slow_read_is_named(self):
+        """Whether the read then fails or not, and whether or not the parker learns of it."""
+        for outcome in (self.failed, lambda whole: whole()):
+            def slow(whole, work=(), outcome=outcome):
+                self.stall(.5, *work)
+                return outcome(whole)
+
+            self.each_read(slow, self.guarded)
+            self.each_read(functools.partial(slow, work=((0, .5, 1),)), self.names_the_gap)
+
+    def test_a_slow_read_across_the_launch_is_exempt_only_up_to_a_sample(self):
+        for seconds, verdict in ((.8, "GUARDED"), (3, "BREACH")):
+            with self.fresh(seconds):
+                def slow(whole, seconds=seconds):
+                    self.stall(seconds, (0, seconds, 1))
+                    return whole()
+
+                meta = self.q.read_json(self.lease / LEASE)
+                self.q.atomic_json(self.lease / f"launch-{meta['id']}", {"at": START})
+                self.request(max_seconds=5000)
+                self.at(1580.0, self.hold)
+                self.at(START + 600.5 - seconds, lambda act=slow: self.watch_poll(0, act))
+                self.at(1630.0, self.end_hold)
+                self.at(1700.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), 1)
+                self.assertGreater(self.clock, START + 600)
+                self.assertEqual(self.reports[0][0], verdict)
+
+    def test_a_poll_reads_no_lease_but_its_own(self):
+        self.run_cmd("lease-create", "other", "--pid", "42")
+        reads = self.watched_hold()
+        self.assertEqual([path for path in reads if path.name == LEASE], [self.lease / LEASE])
+
+    def test_it_samples_nothing_while_the_switch_is_off(self):
+        self.request()
+        self.at(BARRIER, lambda: self.run_cmd("disable"))
+        self.at(1100.0, self.drop)
+        self.assertEqual(self.park(), 0)
+        self.assertEqual(self.rows[-1]["state"], "busy")
+        self.assertNotIn("held_since", self.rows[-1])
+        self.assertLess(self.rows[-1]["covered_through"], BARRIER + 2)
+
+    # --- Start and end ---
+
+    def test_a_failed_first_read_is_tried_again(self):
+        for count in (1, 2, 3):
+            with self.fresh(count):
+                self.arm(LEASE, count)
+                self.at(1100.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), count)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
+
+    def test_a_damaged_first_read_is_tried_again(self):
+        """With and without the id its dispatch exports, which a damaged one differs from.
+
+        An id of the wrong form is refused however often it is read.
+        """
+        last = len(self.damaged_ids()) - 1
+        cases = [(exported, *case) for exported in (False, True)
+                 for case in ((2, None), *((2, nth) for nth in range(last)), (1, last))]
+        for exported, count, nth in cases:
+            with self.fresh((exported, count, nth)):
+                if exported:
+                    self.export_lease()
+                self.damage(count, id=None if nth is None else self.damaged_ids()[nth])
+                self.at(1100.0, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), count)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
+
+    def test_a_file_that_one_read_finds_gone_does_not_end_the_start(self):
+        def watched(nth, act):
+            self.at(1100.0, self.drop)
+            self.reads, self.nth, self.act, self.watched_until = [], nth, act, 1
+            self.assertEqual(self.park(), 0)
+            return self.reads
+
+        self.each_absence(watched, lambda: self.assertGreaterEqual(self.ended_at, 1100.0))
+
+    def test_a_failed_read_while_it_binds_is_tried_again(self):
+        mkdir = Path.mkdir
+        begins = [("failed", lambda: self.arm(LEASE, 1)),
+                  ("no id", lambda: self.damage(1, id=None))]
+        begins += [(f"damaged id {nth}",
+                    lambda nth=nth: self.damage(1, id=self.damaged_ids()[nth]))
+                   for nth in range(len(self.damaged_ids()))]
+        for name, begin in begins:
+            with self.fresh(name):
+                def bind(path, *args, begin=begin, **kwargs):
+                    if path.name == "parkers" and not self.fired:
+                        begin()
+                    return mkdir(path, *args, **kwargs)
+
+                self.at(1100.0, self.drop)
+                with patch.object(Path, "mkdir", bind):
+                    self.assertEqual(self.park(), 0)
+                self.assertEqual(len(self.fired), 1)
+                self.assertGreaterEqual(self.ended_at, 1100.0)
+
+    def test_it_does_not_start_on_another_dispatchs_lease(self):
+        os.environ["FLEET_QUIET_LEASE_ID"] = self.q.read_json(self.lease / LEASE)["id"]
+        for owner, bound in (("pane", False), ("outer", True)):
+            with self.subTest(owner=owner):
+                os.environ["IR_QUIET_OWNER"] = owner
+                self.rows.clear()
+                self.arm(LEASE, 1)
+                self.on_fault = self.create_lease
+                self.actions.clear()
+                self.at(self.clock + 50, self.drop)
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(bool(self.rows), bound)
+                self.create_lease()
+
+    def test_it_ends_with_its_lease_or_launcher(self):
+        cases = itertools.product(
+            ("deleted", "replaced", "launcher ended"), (False, True))
+        for end, faulty in cases:
+            with self.fresh((end, faulty)):
+                if faulty:
+                    self.at(1010.0, lambda: self.arm(LISTING, 1000))
+                self.at(1020.0, {
+                    "deleted": self.drop,
+                    "replaced": self.create_lease,
+                    "launcher ended": lambda: self.dead.add(42),
+                }[end])
+                self.assertEqual(self.park(), 0)
+                self.assertGreaterEqual(self.ended_at, 1020.0)
+                self.assertLess(self.ended_at, 1023.0)
+
+    def test_the_launchers_end_is_seen_while_the_lease_cannot_be_read(self):
+        for bound in (False, True):
+            with self.fresh(bound):
+                if bound:
+                    self.at(1010.0, lambda: self.arm(LEASE, 1000))
+                else:
+                    self.arm(LEASE, 1000)
+                self.at(1020.0, lambda: self.dead.add(42))
+                self.assertEqual(self.park(), 0)
+                self.assertEqual(bool(self.rows), bound)
+                self.assertGreaterEqual(self.ended_at, 1020.0)
+                self.assertLess(self.ended_at, 1023.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

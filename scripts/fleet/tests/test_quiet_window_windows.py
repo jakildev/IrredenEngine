@@ -372,7 +372,7 @@ class ParkerRowsTest(unittest.TestCase):
         self.alive = mock.Mock(return_value=True)
         for patch in (
             mock.patch.object(self.helper, "os", NativeWindowsOs()),
-            mock.patch.object(self.helper, "pid_alive", self.alive),
+            mock.patch.object(self.helper, "windows_native_alive", self.alive),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -394,7 +394,7 @@ class ParkerRowsTest(unittest.TestCase):
     def test_park_drop_sweeps_dead_writers_whatever_their_token(self):
         self.write(11, launcher_token="run-a")
         self.write(12, launcher_token="run-b")
-        self.alive.side_effect = lambda pid, token="": pid != 12
+        self.alive.side_effect = lambda pid, strict=False: pid != 12
         self.assertEqual(self.drop("run-c"), [11])
 
     def test_empty_token_drops_no_live_row(self):
@@ -420,6 +420,29 @@ class ParkerRowsTest(unittest.TestCase):
         fake = FakeKernel32({11, 12}, starts={11: PARKER_START, 12: PARKER_START + 1})
         with mock.patch.object(self.helper, "kernel32", return_value=fake):
             self.assertEqual(self.drop("run-a"), [11])
+
+    def test_a_writer_that_cannot_be_read_keeps_its_row(self):
+        self.write(11, start_time=PARKER_START)
+        with mock.patch.object(self.helper, "windows_process_start", return_value=None):
+            self.assertEqual(self.drop("run-a"), [11])
+        self.alive.side_effect = OSError(5, "Access is denied")
+        self.assertEqual(self.drop("run-a"), [11])
+
+    def test_a_launcher_that_cannot_be_read_has_not_ended(self):
+        launcher = (11, "11", PARKER_START)
+        with mock.patch.object(
+                self.helper, "windows_process_start", return_value=PARKER_START) as start:
+            self.assertIs(self.helper.launcher_ended(launcher), False)
+            self.alive.side_effect = OSError(5, "Access is denied")
+            self.assertIsNone(self.helper.launcher_ended(launcher))
+            with self.assertRaises(self.helper.IncompletePoll):
+                self.helper.pin_launcher(11, "11")
+            self.alive.side_effect = None
+            start.return_value = None
+            self.assertIsNone(self.helper.launcher_ended(launcher))
+            self.alive.return_value = False
+            self.assertIs(self.helper.launcher_ended(launcher), True)
+            self.assertIsNone(self.helper.pin_launcher(11, "11"))
 
 
 class ReapedChildTest(unittest.TestCase):
@@ -711,7 +734,7 @@ class LauncherPinTest(unittest.TestCase):
     def test_live_launcher_is_pinned_and_alive(self):
         launcher = self.helper.pin_launcher(os.getpid(), "")
         self.assertIsNotNone(launcher)
-        self.assertTrue(self.helper.launcher_alive(launcher))
+        self.assertIs(self.helper.launcher_ended(launcher), False)
 
     def test_pid_started_after_the_parker_is_not_its_launcher(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
@@ -721,12 +744,12 @@ class LauncherPinTest(unittest.TestCase):
 
     def test_recycled_pid_reads_dead(self):
         pid, token, stamp = self.helper.pin_launcher(os.getpid(), "")
-        self.assertFalse(self.helper.launcher_alive((pid, token, stamp + 1)))
+        self.assertIs(self.helper.launcher_ended((pid, token, stamp + 1)), True)
 
     def test_exited_launcher_reads_dead(self):
         child = subprocess.Popen([sys.executable, "-c", "pass"])
         child.wait()
-        self.assertFalse(self.helper.launcher_alive((child.pid, "", None)))
+        self.assertIs(self.helper.launcher_ended((child.pid, "", None)), True)
 
 
 class ParkerLeaseBindingTest(unittest.TestCase):
@@ -1867,7 +1890,7 @@ class RecordScanTest(unittest.TestCase):
 
         returned, stops, said = [], [], io.StringIO()
 
-        def stop(row):
+        def stop(row, leases):
             as_it_stops()
             stops.append(row)
 
