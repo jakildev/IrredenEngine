@@ -89,7 +89,8 @@
 # pass moved aside and neither judged nor put back stays in
 # .fleet-clean-aside.*/ at any age, in every mode, and each --temp-only --apply
 # pass fails until a person moved it back or deleted it. The pass also stops, as
-# above, when a named temp dir is no longer the directory it began on. --temp-id
+# above, when a named temp dir is no longer the directory it began on or cannot
+# be listed, and asks that once more before it reports success. --temp-id
 # <id>, with one --temp-scratch, says which one that must be, for a caller that
 # checked it earlier (fleet_host_disk.py test-temp-root prints the id).
 #
@@ -112,8 +113,9 @@
 # Exit status: 0 success, 1 a deletion failed, a clone's worktrees could not be
 # listed or an earlier pass left something aside, 2 usage error, 3 --temp-only
 # stopped, at the start or between two deletions, because it could not tell
-# what the running dispatches own or the temp dir was replaced (1 when something
-# failed before that too).
+# what the running dispatches own, or found at any point, the end included, that
+# the temp dir was replaced or cannot be listed (1 when something failed before
+# that too).
 #
 # FLEET_CLEAN_NOW (epoch seconds) pins the clock for tests.
 # FLEET_CLEAN_TEMP_ROOT names the one dir that counts as a temp dir for the
@@ -1153,7 +1155,26 @@ for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
     done
 done
 
+# temp_dir_replaced — why a named temp dir is not known to be the directory the
+# pass began on: an item gone or changed in it is then no verdict on that item,
+# and nothing found in it is no clean temp dir. Prints nothing and fails when
+# each one is.
+temp_dir_replaced() {
+    local t why
+    for t in "${!TEMP_ID[@]}"; do
+        why=$(python3 "$DISPATCH_SCRATCH" held --root "$t" --root-id "${TEMP_ID["$t"]}" 2>&1) && continue
+        printf '%s' "${why//$'\r'/}"
+        return 0
+    done
+    return 1
+}
+
 if (( ! apply )); then
+    if why=$(temp_dir_replaced); then
+        echo "fleet-clean: stopped: $why"
+        (( ! failures )) || exit 1
+        exit 3
+    fi
     for clone in ${swept[@]+"${swept[@]}"}; do
         git -C "$clone" worktree prune --dry-run --verbose 2>&1 | tr -d '\r' \
             | sed "s|^|  prune         $clone: |" || true
@@ -1291,7 +1312,7 @@ still_old() {
 # written_aside <guard kind> <at> <ref> — something in the item moved to <at> was
 # written after <ref>. The move itself changes the inode of the item, and git
 # rewrites a worktree's .git link, so those two do not count: a write to the
-# item shows in its modification time, and fleet_dispatch_scratch.py compared
+# item shows in its modification time, and fleet_dispatch_scratch.py watched
 # the item across the move. A walk that fails answers yes.
 written_aside() {
     local out
@@ -1369,19 +1390,6 @@ set_aside() {
     fi
     ASIDE_PENDING=""
     return "$rc"
-}
-
-# temp_dir_replaced — why a named temp dir is not known to be the directory the
-# pass began on: an item gone or changed in it is then no verdict on that item.
-# Prints nothing and fails when each one is.
-temp_dir_replaced() {
-    local t why
-    for t in "${!TEMP_ID[@]}"; do
-        why=$(python3 "$DISPATCH_SCRATCH" held --root "$t" --root-id "${TEMP_ID["$t"]}" 2>&1) && continue
-        printf '%s' "${why//$'\r'/}"
-        return 0
-    done
-    return 1
 }
 
 # item_failed <i> — report item <i> as failed, for the reason in WHY.
@@ -1489,6 +1497,9 @@ done
 for clone in ${swept[@]+"${swept[@]}"}; do
     git -C "$clone" worktree prune --verbose 2>&1 | tr -d '\r' | sed "s|^|pruned: $clone: |" || true
 done
+# A pass that found no item, or lost the directory after its last one, asked no
+# item's check about it.
+if [[ -z "$stopped" ]] && why=$(temp_dir_replaced); then stopped="$why"; fi
 summary="reclaimed: $(human_kb "$reclaimed") in $removed item(s)"
 [[ -z "$stopped" ]] || summary+=", then stopped with $left left: $stopped"
 (( ! failures )) || summary+="; $failures failure(s)"

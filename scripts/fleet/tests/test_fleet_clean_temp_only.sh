@@ -356,7 +356,8 @@ tick
 gone "$TS/due" "T7 the environment's temp dir is cleaned"
 exists "$root/conf-only/tmp/due" "T7 and the one in the conf is not"
 echo FLEET_AUTO_CLEAN=1 > "$FLEET_CONF"
-# Another directory takes the name of the checked one: before the pass, before
+# Another directory takes the name of the checked one: before the pass, between
+# its first look at the directory and its search for items ("snapshot"), before
 # its first deletion, as the first move starts, or right after it. Both hold the
 # same names, so only the directory itself tells them apart; for "bare" the
 # other one, behind a link, has none of them.
@@ -390,20 +391,30 @@ PY
 mkdir -p "$root/swap-bin"
 cat > "$root/swap-bin/python3" <<PY
 #!/usr/bin/env bash
+if [[ "\${2:-}" == protected && "\$SWAP_AT" == snapshot ]]; then
+    "$(command -v python3)" "\$@"
+    rc=\$?
+    "$root/swap"
+    exit "\$rc"
+fi
 [[ "\${2:-}" == aside ]] || exec "$(command -v python3)" "\$@"
 exec "$(command -v python3)" "$root/swap.py" "$root/swap" "\$@"
 PY
 chmod +x "$root/swap-bin/python3"
-for at in none pass deletion move moved; do
+swap_roots() {
+    local d
+    rm -rf "$root/one" "$root/two" "$FLEET_STATE_DIR/auto-clean"
+    for d in one two; do
+        mkdir -p "$root/$d/tmp/due-1" "$root/$d/tmp/due-2"
+        echo "$d" > "$root/$d/tmp/due-1/f"
+        echo "$d" > "$root/$d/tmp/due-2/f"
+    done
+    [[ "$1" != bare ]] || mv "$root/two/tmp"/due-* "$root/two/"
+}
+for at in none pass snapshot deletion move moved; do
     for for_ in link dir bare; do
         label="T7 a $for_ takes the temp dir's name, at: $at"
-        rm -rf "$root/one" "$root/two" "$FLEET_STATE_DIR/auto-clean"
-        for d in one two; do
-            mkdir -p "$root/$d/tmp/due-1" "$root/$d/tmp/due-2"
-            echo "$d" > "$root/$d/tmp/due-1/f"
-            echo "$d" > "$root/$d/tmp/due-2/f"
-        done
-        [[ "$for_" != bare ]] || mv "$root/two/tmp"/due-* "$root/two/"
+        swap_roots "$for_"
         FLEET_DISK_TEMP_ROOT="$root/one/tmp" SWAP_AT="$at" SWAP_FOR="$for_" PATH="$root/swap-bin:$PATH" \
             FLEET_DISPATCHER_TEST_TICK_HOOK="$root/swap-tick" FLEET_CLEAN_APPLY_HOOK="$root/swap-apply" tick
         two=$(find "$root/one" "$root/two" -type f -name f -exec grep -lx two {} + | wc -l | tr -d ' ')
@@ -419,6 +430,28 @@ for at in none pass deletion move moved; do
         assert_absent "$log" "auto clean: reclaimed" "$label: and is no success"
     done
 done
+for for_ in link bare; do
+    swap_roots "$for_"
+    SWAP_AT=snapshot SWAP_FOR="$for_" PATH="$root/swap-bin:$PATH" TS="$root/one/tmp" clean
+    assert_eq "$rc" 3 "T7 a dry run whose temp dir became another ($for_): exit 3"
+    assert_absent "$out" "total: " "T7 and it reports no total ($for_)"
+done
+# A temp dir that cannot be listed looks empty to a glob. Root can list any.
+swap_roots link
+chmod 300 "$root/one/tmp"
+if ! ls "$root/one/tmp" >/dev/null 2>&1; then
+    FLEET_DISK_TEMP_ROOT="$root/one/tmp" tick
+    assert_contains "$log" "auto clean: held; " "T7 a temp dir that cannot be listed holds the pass"
+    chmod 700 "$root/one/tmp"
+    # An alert is up; the directory becomes unlistable after the first look.
+    mkdir -p "$FLEET_ALERTS_DIR"
+    echo held > "$FLEET_ALERTS_DIR/dispatcher-auto-clean"
+    printf '#!/usr/bin/env bash\nchmod 300 "%s"\n' "$root/one/tmp" > "$root/swap"
+    FLEET_DISK_TEMP_ROOT="$root/one/tmp" SWAP_AT=snapshot PATH="$root/swap-bin:$PATH" tick
+    assert_contains "$log" "auto clean: held; reclaimed: 0K in 0 item(s)" "T7 so does one that stops being listable"
+    exists "$FLEET_ALERTS_DIR/dispatcher-auto-clean" "T7 and an earlier alert stays up"
+fi
+chmod 700 "$root/one/tmp"
 rm -rf "$root/one" "$root/two" "$root/swap-bin" "$FLEET_ALERTS_DIR/dispatcher-auto-clean"
 
 echo "T8: a write between the last look and the move"
@@ -471,8 +504,8 @@ assert_eq "$(find "$TS" -name '.fleet-clean-aside*')" "" "T8 no aside dir is lef
 rm -f "$root/bin/python3" "$HOME/.fleet/reservations/pool-3.json"
 ended pool-6
 
-# A write that restores the modification time shows in the change time alone,
-# and the move sets that. "start" writes before the helper looks at the item,
+# A write that restores the modification time, or is to an attribute or the
+# access list, shows in the change time alone, and the move sets that. "start" writes before the helper looks at the item,
 # "move" after its last look, as the rename begins.
 cat > "$root/hidden.py" <<'PY'
 import os, runpy, subprocess, sys
@@ -480,7 +513,7 @@ rename, run = os.rename, subprocess.run
 def write(path):
     kind = os.path.basename(path)
     if kind == "build":
-        kind = "less"
+        kind = "attr-build" if "attr-nest" in path else "less"
     before = os.lstat(path)
     if kind == "copy":
         run(["cp", "-p", os.environ["COPY_FROM"], path], check=True)
@@ -493,7 +526,18 @@ def write(path):
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     elif kind in ("mode", "wt-mode"):
         os.chmod(path, 0o700)
-    if kind in ("copy", "append", "less"):
+    elif kind == "same":
+        with open(path, "r+") as f:
+            f.write("old\n")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    elif kind.startswith("attr-"):
+        if hasattr(os, "setxattr"):
+            os.setxattr(path, "user.late", b"late", follow_symlinks=False)
+        else:
+            run(["xattr", "-s", "-w", "user.late", "late", path], check=True)
+    elif kind.startswith("acl-"):
+        run(["chmod", "+a", "everyone allow read", path], check=True)
+    if kind in ("copy", "append", "less", "same") or kind.startswith(("attr-", "acl-")):
         assert os.lstat(path).st_mtime_ns == before.st_mtime_ns, path
 def renamed(path, target):
     write(path)
@@ -517,6 +561,20 @@ cat > "$root/bin/python3" <<PY
 exec "$real_python" "$root/hidden.py" "\$@"
 PY
 chmod +x "$root/bin/python3"
+attribute() {
+    if [[ "$OSTYPE" == darwin* ]]; then xattr -p user.late "$1" 2>/dev/null; return; fi
+    "$real_python" -c 'import os, sys; print(os.getxattr(sys.argv[1], "user.late").decode())' "$1" 2>/dev/null
+}
+hidden=(same)
+case "$OSTYPE" in
+    darwin*) hidden+=(attr-file attr-dir attr-link attr-nest/build attr-wt acl-file acl-dir) ;;
+    linux*)
+        # Not every filesystem takes user attributes; a symbolic link never does.
+        if "$real_python" -c 'import os, sys; os.setxattr(sys.argv[1], "user.late", b"x")' "$TS" 2>/dev/null; then
+            hidden+=(attr-file attr-dir attr-nest/build attr-wt)
+        fi ;;
+    *) hidden=() ;;   # nothing there reports such a write
+esac
 for at in start move; do
     rm -rf "$TS"/* "$TS"/.[!.]* "$RECORDS"/*.json
     git -C "$ENGINE" worktree prune
@@ -534,21 +592,33 @@ for at in start move; do
     git -C "$ENGINE" worktree add -q --detach "$TS/wt-mode"
     git -C "$ENGINE" worktree add -q --detach "$TS/wt-idle"
     chmod 755 "$TS/wt-mode"
+    ln -s "$root/copy-from" "$TS/idle-link"
+    for f in ${hidden[@]+"${hidden[@]}"}; do
+        case "$f" in
+            same | *-file) echo old > "$TS/$f" ;;
+            *-link) ln -s "$root/copy-from" "$TS/$f" ;;
+            *-wt) git -C "$ENGINE" worktree add -q --detach "$TS/$f" ;;
+            *) cmake_build "$TS/$f" ;;
+        esac
+    done
     sleep 1
     began pool-6 "$(date +%s)"
     sleep 1
     echo now > "$TS/nest/keep"   # so that only the build in it is stale
+    [[ ! -d "$TS/attr-nest" ]] || echo now > "$TS/attr-nest/keep"
     WRITE_AT="$at" COPY_FROM="$root/copy-from" PATH="$root/bin:$PATH" clean --apply
     label="T8 a hidden write at the $at"
     assert_eq "$rc" 0 "$label: exit 0"
     assert_eq "$(cat "$TS/copy" 2>/dev/null)" "new" "$label: a time-preserving copy over a file survives"
     assert_contains "$(cat "$TS/append" 2>/dev/null)" "late" "$label: so does an append"
-    for f in copy append less mode nest/build wt-mode; do
+    for f in copy append less mode nest/build wt-mode ${hidden[@]+"${hidden[@]}"}; do
         exists "$TS/$f" "$label: $f stays"
         assert_contains "$out" "$TS/$f (changed since discovery: written since discovery)" "$label: $f says why"
+        [[ "$f" != attr-* || "$f" == attr-link ]] \
+            || assert_eq "$(attribute "$TS/$f")" "late" "$label: $f still has its attribute"
     done
     assert_contains "$(git -C "$ENGINE" worktree list)" "tmp/wt-mode " "$label: the worktree is registered where it was"
-    for f in idle-file idle-dir wt-idle; do gone "$TS/$f" "$label: $f, which nobody wrote to, goes"; done
+    for f in idle-file idle-dir idle-link wt-idle; do gone "$TS/$f" "$label: $f, which nobody wrote to, goes"; done
     assert_eq "$(find "$TS" -name '.fleet-clean-aside*')" "" "$label: no aside dir is left"
 done
 rm -f "$root/bin/python3"

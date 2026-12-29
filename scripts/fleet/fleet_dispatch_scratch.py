@@ -22,14 +22,16 @@ Verbs (FLEET_STATE_DIR and FLEET_SESSIONS_DIR locate the fleet's state):
       protected entry; or "unknown" and the reason, with exit status 3
   held --root <dir> --root-id <id>
       nothing, or exit 3 with the reason when <dir> is another directory by now
+      or cannot be listed
   aside --root <dir> --root-id <id> --path <path> --cutoff <epoch> --to <path>
       move <path> to <to>, or exit 4 with the reason it must stay. The check
       runs again once it is moved, so a record published before the move is
-      always seen. So does a comparison of <path> itself, a file's content
-      included: the move hides a change time. Whatever the exit status, what is
-      at <to> afterwards was moved: a caller that got anything but 0 undoes that
-      with restore. <to> must be in a dir made in <root> for this pass, so that
-      the move fails in any other directory that takes the name <root>.
+      always seen. The move hides a change time, so <path> itself is compared
+      across it, a file's content included, and watched for writes (not on
+      Windows). Whatever the exit status, what is at <to> afterwards was moved:
+      a caller that got anything but 0 undoes that with restore. <to> must be in
+      a dir made in <root> for this pass, so that the move fails in any other
+      directory that takes the name <root>.
   restore --path <path> --to <path>
       move <path> back to <to> in one step that refuses a <to> that exists,
       whoever made it and when; <path> then stays where it is
@@ -49,7 +51,9 @@ import hashlib
 import json
 import os
 import re
+import select
 import stat
+import struct
 import subprocess
 import sys
 import uuid
@@ -203,9 +207,11 @@ def check(root, name, identity, cutoff):
 
 
 def held_root(root, expected):
-    """The id of <root>; Unknown when it is not the <expected> one."""
+    """The id of <root>; Unknown when it is not the <expected> one or cannot be
+    listed, because a shell glob silently finds nothing in such a directory."""
     try:
-        found = directory_id(os.stat(root))
+        with os.scandir(root):
+            found = directory_id(os.stat(root))
     except OSError as e:
         raise Unknown(f"{root} cannot be read ({type(e).__name__})") from e
     if expected and found != expected:
@@ -231,6 +237,59 @@ def lasting(path):
         content = sorted(os.listdir(path))
     return (identify(path), info.st_mode, info.st_uid, info.st_gid, info.st_nlink,
             info.st_size, info.st_mtime_ns, content)
+
+
+def watch(path):
+    """A call that tells whether <path> itself was written to since.
+
+    The kernel reports every kind of write, one to an extended attribute or an
+    access list included, and follows the item through a rename, which is none.
+    It does not report a write through a memory map, nor, for a directory on
+    Linux, a change of what is in it: `lasting` covers both. The answer is always
+    False on a host without such a report. The descriptors stay open until this
+    process ends.
+    """
+    try:
+        if sys.platform == "darwin":
+            fd = os.open(path, os.O_EVTONLY | os.O_SYMLINK | os.O_NONBLOCK)
+            queue = select.kqueue()
+            writes = (select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND | select.KQ_NOTE_ATTRIB
+                      | select.KQ_NOTE_LINK | select.KQ_NOTE_DELETE | select.KQ_NOTE_REVOKE)
+            queue.control([select.kevent(fd, select.KQ_FILTER_VNODE, select.KQ_EV_ADD, writes)], 0)
+            return lambda: bool(queue.control(None, 1, 0))
+        if sys.platform.startswith("linux"):
+            libc = ctypes.CDLL(None, use_errno=True)
+            in_modify, in_attrib, in_delete_self, in_dont_follow = 0x2, 0x4, 0x400, 0x2000000
+            events = in_modify | in_attrib | in_delete_self | in_dont_follow
+            fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+            if fd < 0 or libc.inotify_add_watch(fd, os.fsencode(path), ctypes.c_uint32(events)) < 0:
+                code = ctypes.get_errno()
+                raise OSError(code, os.strerror(code))
+            return lambda: reported_itself(fd)
+    except FileNotFoundError:
+        raise Kept("it is gone") from None
+    except OSError as e:
+        raise Kept(f"cannot be watched for writes ({e.strerror})") from e
+    return lambda: False
+
+
+def reported_itself(fd):
+    """Whether inotify <fd> holds an event of the watched item itself.
+
+    One of a directory's children carries that child's name.
+    """
+    header = struct.Struct("iIII")
+    while True:
+        try:
+            events = os.read(fd, 1 << 16)
+        except BlockingIOError:
+            return False
+        at = 0
+        while at < len(events):
+            *_, name_length = header.unpack_from(events, at)
+            if not name_length:
+                return True
+            at += header.size + name_length
 
 
 def unwritten(path, cutoff):
@@ -305,6 +364,7 @@ def aside(root, root_id, path, cutoff, target, clone=None):
     except FileNotFoundError:
         raise Kept("it is gone") from None
     check(root, name, identity, cutoff)
+    written = watch(path)
     before = unwritten(path, cutoff)
     move(path, target, clone)
     # Not undone here: a failure to undo it would take the place of the reason.
@@ -314,7 +374,7 @@ def aside(root, root_id, path, cutoff, target, clone=None):
         after = lasting(target)
     except OSError as e:
         raise Kept(f"cannot be read ({type(e).__name__})") from e
-    if after != before:
+    if after != before or written():
         raise Kept("written since discovery")
 
 
