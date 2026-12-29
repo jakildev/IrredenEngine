@@ -747,8 +747,23 @@ class CancelledLintTwin(MainCase):
                 if re.search("/(pulls|issues|jobs|git|compare)/|/pulls[?]", path)]
 
     def test_the_recorded_pair_posts_success(self):
-        self.assertEqual(self.posted(), ("success", "2 checks passed"))
+        self.assertEqual(self.posted(), (
+            "success", "2 checks passed; PR Closes Lint read one pull request only"))
         self.assertEqual(self.proof_reads(), self.twin.paths())
+
+    def test_only_a_success_without_the_exception_is_every_pull_requests(self):
+        """A pull request can open at the head after the status turned green."""
+        self.assertFalse(agg.passes_every_pull(self.posted()))
+        self.twin.checks.remove(self.twin.cancelled_check)
+        self.twin.runs.remove(self.twin.cancelled)
+        self.assertTrue(agg.passes_every_pull(self.posted()))
+        one = agg.verdict([check(1, "lint")], [wrun(10, "Always")], ALWAYS)
+        self.assertEqual(one, ("success", "1 check passed"))
+        self.assertTrue(agg.passes_every_pull(one))
+        for current in (None, ("pending", "2 checks passed"), ("success", ""),
+                        ("success", "set by hand")):
+            with self.subTest(current=current):
+                self.assertFalse(agg.passes_every_pull(current))
 
     def test_every_newer_cancelled_run_must_be_answered_for(self):
         second = {**self.twin.cancelled, "id": 52121599450, "check_suite_id": 3}

@@ -126,11 +126,14 @@ shorter than GitHub's count, never reads as the lane's.
    merge commit the green job checked out (its log names it) joins the head to
    a commit of `master` and changes nothing the lint could load, new files on
    its import path included (`can_change_lint`). The posted status covers every
-   pull request at the head, so there no other open one may share it. Without
-   that proof the head stays pending. The lane
-   never re-runs a workflow: its App has read access to Actions, and a re-run
-   needs write. A computed `success`
-   merges, and the log and `--dry-run` say the verdict was computed, from
+   pull request at the head, so no other open one may share it. Another can
+   open or reopen there once the status is green, so that success says in its
+   description that it rests on the lint of one pull request
+   (`ONE_PULL_NOTE`). The lane reads the description of a green `all-checks`
+   and computes the verdict for its own candidate unless the words are those of
+   an ordinary pass (`verdict_unsettled`). Without the proof the head stays
+   pending. The lane never re-runs a workflow: its App has read access to
+   Actions, and a re-run needs write. A computed `success` merges, and the log and `--dry-run` say the verdict was computed, from
    which master commit, and what the stale status said since when. Everything
    else refuses: a computed `failure` or `pending`, with the module's own
    description; an API error; a listing still full at its page limit; a

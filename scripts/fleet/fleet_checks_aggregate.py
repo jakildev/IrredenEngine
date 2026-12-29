@@ -31,10 +31,13 @@ One cancelled newest run is not waited for: that of `pr-closes-lint.yml`, when
 `settled_runs` can show that an older green run answered for it. The lint reads
 the pull request's title and body live, so a green lint job that started after
 the event behind the cancelled run read what that event left. The status covers
-every open pull request at the head, so each of them must be the one linted.
+every open pull request at the head, so each of them must be the one linted. A
+pull request can still open or reopen there once the status is green, so that
+success carries `ONE_PULL_NOTE`, and `passes_every_pull` is false for it.
 
 `fleet-automerge` applies the same verdict, through `head_runs`, `settled_runs`
-and `verdict`, to a head whose posted status is still pending.
+and `verdict`, to a head whose posted status is still pending or a success for one pull
+request.
 
 The status is written only when it differs from the current one, and a run
 that starts from `success` writes `pending` before reading the checks, so a run
@@ -91,6 +94,8 @@ MAX_PAGES = 10
 DESCRIPTION_LIMIT = 140
 API_TIMEOUT_SECONDS = 60
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+EVERY_PULL_SUCCESS_RE = re.compile(r"\d+ checks? passed")
+ONE_PULL_NOTE = "; PR Closes Lint read one pull request only"
 TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
@@ -502,6 +507,14 @@ def current_status(api, repo, sha, statuses=None):
     return None
 
 
+def passes_every_pull(current):
+    """True when `current`, a `(state, description)` or None, is a success for
+    any pull request at the head. A success in other words than `verdict`'s own
+    is not: one with `ONE_PULL_NOTE` rests on the lint of one pull request."""
+    return (current is not None and current[0] == "success"
+            and EVERY_PULL_SUCCESS_RE.fullmatch(current[1]) is not None)
+
+
 def head_workflow_runs(api, repo, sha):
     return list_all(api, f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
 
@@ -553,9 +566,11 @@ def reconcile(api, repo, sha, root, target_url=None):
     always_run = owed_always_run_workflows(
         api.get, repo, workflow_runs, always_run_workflows(root)
     )
+    one_pull = False
     try:
-        workflow_runs = settled_runs(api, repo, sha, check_runs, workflow_runs, always_run,
-                                     statuses)
+        settled = settled_runs(api, repo, sha, check_runs, workflow_runs, always_run, statuses)
+        one_pull = len(settled) < len(workflow_runs)
+        workflow_runs = settled
         computed = verdict(check_runs, workflow_runs, always_run, statuses)
     except ApiError as e:
         computed = ("pending", f"cancelled lint run not settled: {e}"[:DESCRIPTION_LIMIT])
@@ -569,6 +584,8 @@ def reconcile(api, repo, sha, root, target_url=None):
                 computed = verdict(check_runs, workflow_runs, always_run, statuses, owed)
         except owed_workflows.OwedError as e:
             computed = ("pending", f"owed workflows not computed: {e}"[:DESCRIPTION_LIMIT])
+    if one_pull and computed[0] == "success":
+        computed = ("success", computed[1] + ONE_PULL_NOTE)
     if computed != current:
         write_status(api, repo, sha, *computed, target_url)
     return computed
