@@ -253,8 +253,8 @@ whole-line pass after the `--help` pass, before any value is parsed, so
 `--help` wins in either order. It prints `describe()` to stdout and exits 0,
 before any window, graphics, audio or simulation work.
 
-`irreden_args_descriptor(<target>)` (`cmake/ir_functions.cmake`, opt-in,
-called after the target's asset and DLL staging) adds a last POST_BUILD step
+`irreden_args_descriptor(<target>)` (`cmake/ir_functions.cmake`, called after
+the target's asset and DLL staging) adds a last POST_BUILD step
 that writes the last non-empty stdout line to
 `<exe dir>/<target>.irargs.json` through a temp file and a rename
 (`cmake/run_args_descriptor.cmake`). The line must be JSON with
@@ -262,6 +262,14 @@ that writes the last non-empty stdout line to
 the old file and never fails the build. Descriptor launches and Windows DLL
 staging share a runtime-directory lock. The launcher never runs a target to
 ask for its options.
+
+Every target a `creation.json` lists makes that call; `irreden_lua_creation`
+makes it for its target. Each call records its target, and the configure
+writes the recorded names to `<build dir>/irargs_descriptor_targets.txt`.
+`lint_creation_manifests.py --build-dir` fails a manifest target that the
+file does not name, and fails a build directory that has no such file. A
+target without the call still runs: the launcher logs
+`launch options from source scan (descriptor missing)` and scans its source.
 
 The descriptor reports the parser state at `parse()`. An option registered
 before `IREngine::init(argc, argv)` appears with `scope: "target"` regardless
@@ -1179,7 +1187,9 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
 - `python3 scripts/lint_creation_manifests.py` — every directory under
   `creations/demos` and `creations/editors` has a valid manifest and every
   `targets[].name` is a target the configured tree knows (CI runs it after
-  configure). It applies the same value checks as `parseCreationManifest`.
+  configure). With `--build-dir`, every one of those targets also calls
+  `irreden_args_descriptor` (§"Launch descriptor"). It applies the same value
+  checks as `parseCreationManifest`.
   Its test and the `CreationManifest` ctest read one shared corpus of
   invalid manifests, so the lint and the launcher cannot disagree about
   what is invalid. It also checks existence, which the scan does not: every

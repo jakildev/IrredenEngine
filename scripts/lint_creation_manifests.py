@@ -27,6 +27,9 @@ ROSTER_OUTSIDE_TREE = {
 CMAKE_FILE_PATTERN = re.compile(r"(?:^|/)(?:CMakeLists\.txt|[^/]+\.cmake)$")
 # The project browser's deprecated per-creation link list, replaced by `shared`.
 LEGACY_LINKS_NAME = "launcher.assets"
+# Written at configure time by irreden_args_descriptor (cmake/ir_functions.cmake): the
+# targets that write an IRArgs launch descriptor, one per line.
+DESCRIPTOR_TARGETS_NAME = "irargs_descriptor_targets.txt"
 
 
 def creation_dirs(root: Path) -> list[Path]:
@@ -301,6 +304,18 @@ def build_targets(build_dir: Path) -> set[str]:
     return names
 
 
+def descriptor_targets(build_dir: Path) -> set[str] | None:
+    path = build_dir / DESCRIPTOR_TARGETS_NAME
+    try:
+        return set(path.read_text().split())
+    except OSError:
+        fail(
+            path,
+            "missing; configure the build so irreden_args_descriptor records its targets",
+        )
+        return None
+
+
 def roster_names(root: Path) -> list[str] | None:
     try:
         text = (root / RUN_TARGETS_SCRIPT).read_text()
@@ -352,9 +367,10 @@ def main() -> int:
     args = parser.parse_args()
     args.root = args.root.resolve()
     target_names = build_targets(args.build_dir) if args.build_dir else None
+    descriptor_names = descriptor_targets(args.build_dir) if args.build_dir else None
     tracked_files = git_tracked_files(args.root)
     manifests = 0
-    valid = True
+    valid = descriptor_names is not None or not args.build_dir
     declared: dict[str, Path] = {}
     for directory in creation_dirs(args.root):
         manifest = directory / "creation.json"
@@ -376,6 +392,13 @@ def main() -> int:
             for name, package in targets:
                 if name not in target_names:
                     fail(manifest, f"unknown build target: {name}")
+                    valid = False
+                elif descriptor_names is not None and name not in descriptor_names:
+                    fail(
+                        manifest,
+                        f"{name} writes no launch descriptor; call "
+                        f"irreden_args_descriptor({name}) after its asset and DLL staging",
+                    )
                     valid = False
                 package_target = f"{name}Package"
                 if package and package_target not in target_names:

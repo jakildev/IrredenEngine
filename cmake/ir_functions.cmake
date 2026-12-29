@@ -248,14 +248,28 @@ endfunction()
 # irreden_args_descriptor — POST_BUILD-write <target>.irargs.json, the
 # target's IRArgs launch descriptor (`<exe> --describe-args`), next to its
 # executable. The launcher catalog trusts the file only while it is at least as
-# new as the executable. Opt-in per target.
+# new as the executable. Every target a creation.json lists calls it:
+# scripts/lint_creation_manifests.py --build-dir fails a listed target that
+# does not. irreden_lua_creation calls it for its target.
 #
 # Call it AFTER the target's irreden_bundle_assets / irreden_stage_runtime_dlls
 # so it is the last POST_BUILD step: on Windows the executable cannot start
 # before its DLLs are copied, and nothing may touch the executable after the
 # descriptor is written. A run that fails only warns, and removes any old
 # descriptor; it never fails the build (cmake/run_args_descriptor.cmake).
+#
+# Each call also records its target. When the top-level directory finishes
+# configuring, irreden_write_args_descriptor_targets writes the sorted names,
+# one per line, to <build dir>/irargs_descriptor_targets.txt for the lint.
 function(irreden_args_descriptor target)
+    set_property(GLOBAL APPEND PROPERTY IRREDEN_ARGS_DESCRIPTOR_TARGETS ${target})
+    get_property(_list_scheduled GLOBAL PROPERTY IRREDEN_ARGS_DESCRIPTOR_LIST_SCHEDULED)
+    if(NOT _list_scheduled)
+        set_property(GLOBAL PROPERTY IRREDEN_ARGS_DESCRIPTOR_LIST_SCHEDULED TRUE)
+        cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR}
+            CALL irreden_write_args_descriptor_targets)
+    endif()
+
     add_custom_command(
         TARGET ${target}
         POST_BUILD
@@ -266,6 +280,13 @@ function(irreden_args_descriptor target)
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${target}>
         VERBATIM
     )
+endfunction()
+
+function(irreden_write_args_descriptor_targets)
+    get_property(_targets GLOBAL PROPERTY IRREDEN_ARGS_DESCRIPTOR_TARGETS)
+    list(SORT _targets)
+    list(JOIN _targets "\n" _lines)
+    file(WRITE ${CMAKE_BINARY_DIR}/irargs_descriptor_targets.txt "${_lines}\n")
 endfunction()
 
 # irreden_add_generated_metal — generate the Metal source of every program in
