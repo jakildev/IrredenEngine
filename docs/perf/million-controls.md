@@ -21,11 +21,12 @@ python3 scripts/perf/million_controls.py --tree build --tree build-release \
 
 Repeat the command with `--resume save_files/perf/million-controls` in
 place of `--output save_files/perf/million-controls`. Keep the same trees
-in the same order and the same run options. The driver checks the binary,
-shaders, runtime scripts and power source against completed results before
-launching. It skips only accepted, clean runs whose report matches the
-manifest and is the scene and arm its case names. It preserves every other run
-under `partial-round-*` and runs that case again. Resume times go in the
+in the same order and the same run options. Before launching, the driver
+checks the binary, shaders, runtime scripts and power source against every run
+the runner accepted, including one it will repeat or has already set aside. It
+skips only accepted, clean runs whose report matches the manifest and is the
+scene and arm its case names. It preserves every other run under
+`partial-round-*` and runs that case again. Resume times go in the
 summary because drift may favor one group of cases.
 
 Resume refuses when accepted runs disagree on the culled counts at one pose,

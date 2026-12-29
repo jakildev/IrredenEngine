@@ -456,15 +456,22 @@ def configured_trees(paths: list[Path]) -> dict[str, Path]:
 
 
 def accepted_manifest(directory: Path) -> dict | None:
+    """The manifest of a run the runner accepted, whatever became of its report."""
     try:
         manifest = json.loads((directory / "manifest.json").read_text())
         run, = manifest["runs"]
-        if run["clean"] is not True or run["accepted"] is not True:
-            return None
-        digest = hashlib.sha256((directory / "run-1.txt").read_bytes()).hexdigest()
-        return manifest if digest == run["report_sha256"] else None
+        return manifest if run["clean"] is True and run["accepted"] is True else None
     except (FileNotFoundError, KeyError, TypeError, ValueError):
         return None
+
+
+def verify_saved_run(directory: Path, manifest: dict) -> None:
+    """The report is the one the runner accepted, and the scene and arm its case names."""
+    report = directory / "run-1.txt"
+    digest = hashlib.sha256(report.read_bytes()).hexdigest() if report.exists() else None
+    if digest is None or digest != manifest["runs"][0].get("report_sha256"):
+        raise ValueError(f"{directory.parent.name}: the accepted report is missing or changed")
+    verify_cases([directory / "manifest.json"])
 
 
 def prepare_resume(output: Path, trees: dict[str, Path], recipe: dict) -> set[Path]:
@@ -476,24 +483,31 @@ def prepare_resume(output: Path, trees: dict[str, Path], recipe: dict) -> set[Pa
     for key in ("shader_sha256", "runtime_scripts_sha256", "host_power"):
         if len({identity[key] for identity in current.values()}) != 1:
             raise ValueError(f"Build trees disagree on {key} before resume")
-    completed = set()
-    partial = []
-    for directory in output.glob("*/round-*"):
+    # Every accepted run witnesses what the matrix measured, even one that is run
+    # again or was set aside by an earlier resume. Judge no run before this check.
+    accepted = {}
+    for directory in output.glob("*/*round-*"):
         manifest = accepted_manifest(directory)
         if manifest is None:
-            partial.append(directory)
-            continue
-        try:
-            verify_cases([directory / "manifest.json"])
-        except ValueError as error:
-            print(f"running {directory.name} again: {error}", file=sys.stderr)
-            partial.append(directory)
             continue
         build = directory.parent.name.split("-profiling-")[0]
         for key, value in current[build].items():
             if key not in manifest or manifest[key] != value:
                 raise ValueError(f"{directory}: {key} changed before resume")
-        completed.add(directory)
+        accepted[directory] = manifest
+
+    completed = set()
+    partial = []
+    for directory in output.glob("*/round-*"):
+        try:
+            if directory not in accepted:
+                raise ValueError(f"{directory.parent.name}: no accepted run")
+            verify_saved_run(directory, accepted[directory])
+        except ValueError as error:
+            print(f"running {directory.name} again: {error}", file=sys.stderr)
+            partial.append(directory)
+        else:
+            completed.add(directory)
 
     # Even a partial in the last round would be read by the first round's
     # verifier. Move all of them only after the entire preflight succeeds.

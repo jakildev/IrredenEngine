@@ -525,6 +525,7 @@ class ResumeTest(unittest.TestCase):
         self.binary.write_bytes(b"binary")
         self.calls = []
         self.stop_at = None
+        self.change_after = None
         self.reports = {}
 
     def launch(self, command, *, check, env):
@@ -544,6 +545,8 @@ class ResumeTest(unittest.TestCase):
             report_sha256=hashlib.sha256((directory / "run-1.txt").read_bytes()).hexdigest(),
         )
         path.write_text(json.dumps(manifest))
+        if len(self.calls) == self.change_after:
+            self.binary.write_bytes(b"changed")
 
     def matrix(self, *extra, resume=False, environment=None, power="AC"):
         argv = ["controls", "--resume" if resume else "--output", str(self.output),
@@ -573,10 +576,10 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(len(list(self.output.glob("*/partial-*/partial.log"))), 1)
         self.assertIn("Resumed at ", (self.output / "summary.md").read_text())
 
-    def test_remeasure_missing_dirty_refused_unjudged_and_truncated(self):
+    def test_remeasure_missing_dirty_refused_unjudged_truncated_and_edited(self):
         self.matrix("--quiet-guard")
         self.assertEqual({limit for _, limit in self.calls}, {None})
-        paths = [path for path, _ in self.calls[:5]]
+        paths = [path for path, _ in self.calls[:6]]
         (paths[0] / "run-1.txt").unlink()
         for directory, key in zip(paths[1:4], ["clean", "accepted", "accepted"]):
             path = directory / "manifest.json"
@@ -587,6 +590,8 @@ class ResumeTest(unittest.TestCase):
                 manifest["runs"][0][key] = False
             path.write_text(json.dumps(manifest))
         (paths[4] / "run-1.txt").write_text("truncated")
+        with (paths[5] / "run-1.txt").open("a") as report:
+            report.write("\n")
         self.calls.clear()
         self.matrix("--quiet-guard", resume=True)
         self.assertEqual([path for path, _ in self.calls], paths)
@@ -617,17 +622,70 @@ class ResumeTest(unittest.TestCase):
             shutil.rmtree(self.output)
             self.calls.clear()
 
-    def test_a_refused_run_does_not_excuse_changed_artifacts(self):
+    def stop_after_first(self, **fault):
+        """A matrix with one accepted run, which the matrix refuses when given a fault."""
+        first = [self.output / name / "round-1" for name in cases(["debug"])][0]
+        self.reports = {first: fault}
+        self.stop_at = 2
+        with self.assertRaises(InterruptedError):
+            self.matrix()
+        self.stop_at = None
+        return first
+
+    def refuse_changed_artifacts(self, witness, power="AC"):
+        """Resume starts nothing, and the run that recorded the change stays in place."""
+        recorded = (witness / "manifest.json").read_text()
+        directories = set(self.output.glob("*/*"))
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, f"{witness.name}: .* changed before resume"):
+            self.matrix(resume=True, power=power)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(set(self.output.glob("*/*")), directories)
+        self.assertEqual((witness / "manifest.json").read_text(), recorded)
+        self.assertFalse((self.output / "resumes.txt").exists())
+
+    def test_a_refused_run_alone_witnesses_changed_artifacts(self):
+        first = self.stop_after_first(entities=262_144)
+        self.refuse_changed_artifacts(first, power="Battery")
+        for path in (self.binary, self.binary.parent / "shaders/x",
+                     self.binary.parent / "scripts/x"):
+            with self.subTest(path=path.name):
+                before = path.read_bytes() if path.exists() else None
+                path.write_bytes(b"changed")
+                self.refuse_changed_artifacts(first)
+                if before is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(before)
+        self.reports = {}
+        self.matrix(resume=True)
+        self.assertEqual(self.calls[0][0], first)
+
+    def test_a_binary_changed_after_a_refused_run_is_not_forgotten(self):
         first = [self.output / name / "round-1" for name in cases(["debug"])][0]
         self.reports = {first: {"entities": 262_144}}
-        with self.assertRaisesRegex(ValueError, "preset did not load"):
+        self.change_after = 1
+        with self.assertRaisesRegex(ValueError, "binary changed during the matrix"):
             self.matrix()
-        self.calls.clear()
+        self.refuse_changed_artifacts(first)
+
+    def test_a_run_with_a_lost_report_still_witnesses_changed_artifacts(self):
+        first = self.stop_after_first()
+        (first / "run-1.txt").write_text("truncated")
         self.binary.write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "binary"):
+        self.refuse_changed_artifacts(first)
+
+    def test_a_run_set_aside_earlier_still_witnesses_changed_artifacts(self):
+        first = self.stop_after_first(entities=262_144)
+        self.calls.clear()
+        self.stop_at = 1
+        with self.assertRaises(InterruptedError):
             self.matrix(resume=True)
-        self.assertEqual(self.calls, [])
-        self.assertTrue((first / "run-1.txt").exists())
+        self.stop_at = None
+        (self.output / "resumes.txt").unlink()
+        moved = next(first.parent.glob("partial-round-1-*/manifest.json")).parent
+        self.binary.write_bytes(b"changed")
+        self.refuse_changed_artifacts(moved)
 
     def test_runs_that_disagree_on_the_scene_are_refused_not_chosen(self):
         self.reports = {self.output / "debug-profiling-on-yaw0/round-2": {"visible": 8.0}}
