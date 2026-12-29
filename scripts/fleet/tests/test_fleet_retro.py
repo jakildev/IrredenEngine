@@ -295,6 +295,9 @@ class Main(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
+        # The caller's own feedback directory is never this fixture's: the
+        # environment patch above puts it back when the case ends.
+        os.environ.pop("FLEET_FEEDBACK_DIR", None)
 
     def run_main(self, prs, until, *extra):
         source = self.root / "input.json"
@@ -373,13 +376,18 @@ class Main(unittest.TestCase):
     def test_a_run_with_no_out_writes_under_the_feedback_directory(self):
         source = self.root / "input.json"
         source.write_text(json.dumps({"prs": [pr(1, at(2), rounds(1))], "red_issues": []}))
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            code = retro.main(["--input", str(source), "--until", at(8)])
-        self.assertEqual(code, 0)
-        record = self.root / ".fleet" / "feedback" / "retro" / "engine-7d-2030-01-08.json"
-        self.assertTrue(record.is_file())
-        self.assertIn(f"record: {record}", stdout.getvalue())
+        configured = self.root / "configured"
+        for extra, feedback in (({}, self.root / ".fleet" / "feedback"),
+                                ({"FLEET_FEEDBACK_DIR": str(configured)}, configured)):
+            with self.subTest(extra=extra), mock.patch.dict(os.environ, extra):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    code = retro.main(["--input", str(source), "--until", at(8)])
+                self.assertEqual(code, 0)
+                record = feedback / "retro" / "engine-7d-2030-01-08.json"
+                self.assertTrue(record.is_file())
+                self.assertIn(f"record: {record}", stdout.getvalue())
+        self.assertEqual(sorted(p.name for p in configured.iterdir()), ["retro"])
 
     def test_the_game_record_has_no_size_rows_of_this_checkout(self):
         with mock.patch.object(retro, "tree_listing",
