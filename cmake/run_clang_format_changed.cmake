@@ -131,7 +131,7 @@ endfunction()
 
 # The commit <branch> points at on GitHub now. Neither local source can stand in
 # for it: `origin/<branch>` dates from the last fetch and a pull request's
-# `base.sha` from its last push, and once the branch is rewritten either one can
+# `base.sha` can lag the branch, and once the branch is rewritten either one can
 # name a history the pull request no longer merges into.
 function(_find_branch_tip owner repo branch out_var)
     string(REPLACE "%" "%25" _path "${branch}")

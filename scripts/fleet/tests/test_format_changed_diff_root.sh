@@ -351,7 +351,7 @@ assert_eq "$(tip refs/remotes/origin/topic)" "$TOPIC_PUSHED" \
     "control: the rebase is not pushed"
 base_at parent "$PARENT_NOW"
 
-echo " T5a: GitHub still reports the base commit of the last push"
+echo " T5a: GitHub still reports an older base commit"
 answer "$(pr_json 7 parent "$PARENT_AT_PUSH")"
 OUT=$(run_target "$BUILD_TOPIC")
 assert_only_topic_formatted "stale reported commit"
