@@ -885,6 +885,14 @@ reading names a PR as the lane's only under `all`, since the digest does not
 compute path classes; `fleet-merge-preview` is the lane's own partition. Whatever the lane's
 state, a PR opened by another account or from a fork is listed under
 `## Outside pull requests` and counted as waiting: no fleet lane merges it.
+
+With trials enabled, the digest also reads the [suite run hold](#suite-run-freshness)
+for each approved PR the lane serves. An unanswered owner action puts the PR
+under **held** with its reason and the recorded action, even if a workflow
+update is pending. After a push, the digest names the original head and reason
+and waits for a green run on the current head. An unreadable record holds only
+that PR. Answered holds and refreshes left to the fleet do not change the queue.
+
 On GitHub, `is:pr is:merged label:fleet:auto-merged` is every merge the lane
 made. `fleet-health`
 reports `enabled`, `repos`, runs, refusals, merges, rollbacks and partial

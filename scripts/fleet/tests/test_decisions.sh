@@ -49,7 +49,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # The digest reads these from the environment before fleet-up.conf, so a
 # caller's exports would choose the runtimes and models the fixtures choose.
-unset FLEET_RUNTIMES FLEET_DISPATCH_ID "${!FLEET_CODEX_MODEL_@}"
+unset FLEET_STATE_DIR FLEET_RUNTIMES FLEET_DISPATCH_ID "${!FLEET_CODEX_MODEL_@}"
 
 # --- fixtures ---------------------------------------------------------------
 

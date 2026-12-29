@@ -71,6 +71,32 @@ section_of() {
     printf '%s\n' "$1" | awk -v head="$2" 'index($0, head) == 1 {p=1; print; next} /^## /{p=0} p'
 }
 
+suite_record() {
+    PYTHONPATH="$SCRIPT_DIR" python3 - "${FLEET_STATE_DIR:-$TMP/fleet-home/state}" "$@" << 'PYEOF'
+import sys
+from fleet_suite_freshness import Records
+
+state, action = sys.argv[1:]
+records = Records(state, "jakildev/IrredenEngine")
+head = "aaaaaaaaa1010000000000000000000000000000"
+if action == "answer":
+    records.answer_hold(401, head)
+elif action == "damage":
+    records.hold_path(401).write_text("{", encoding="utf-8")
+elif action == "clear":
+    records.forget(401)
+else:
+    records.write_hold({
+        "pr": 401, "head": "b" * 40 if action == "prior" else head,
+        "reason": "master also changed fleet-common.sh", "refresh": action != "push",
+        "owner": {"stack": "refresh the stack together: open child pull request(s) #6763",
+                  "push": "push the branch to get a new suite run",
+                  "prior": "refresh the stack together", "fleet": ""}[action],
+    })
+PYEOF
+}
+
+suite_record stack
 rm -f "$LANE_CONF"
 out=$(run_lane)
 assert_absent "$out" "auto-merge lane" "with the lane off no PR carries a lane reading"
@@ -84,6 +110,40 @@ assert_contains "$outside" "no fleet lane merges it: review and merge it yoursel
 assert_absent "$outside" "#401" "the owner's PR, in any letter case, is not outside"
 assert_absent "$outside" "#405" "a PR whose author this digest cannot read is not called outside"
 lane_off_total=$(printf '%s\n' "$out" | head -1 | awk '{print $2}')
+
+assert_absent "$out" "#6763" "lane off ignores the suite hold"
+printf 'FLEET_AUTOMERGE_CLASSES=all\nFLEET_AUTOMERGE_TRIAL=off\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "#401" "trial off bypasses the suite hold"
+assert_absent "$out" "#6763" "trial off leaves no stack instruction"
+
+printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
+out=$(run_lane)
+assert_contains "$out" "(3 ready to merge, 1 held, 1 auto-merging)" "owner suite hold moves just its PR"
+assert_eq "$(printf '%s\n' "$out" | head -1 | awk '{print $2}')" "$((lane_off_total - 1))" "one suite decision waits alongside the ready PRs"
+held=$(section_of "$out" "## Merge queue: held")
+assert_contains "$held" "engine PR #401" "the stale stack parent is held"
+assert_contains "$held" "master also changed fleet-common.sh" "suite hold gives the shared path"
+assert_contains "$held" "refresh the stack together: open child pull request(s) #6763" "suite hold gives the owner's stack action"
+assert_absent "$held" "auto-merge lane merges" "no automatic merge promise on the held parent"
+taking=$(section_of "$out" "## Merge queue: auto-merging")
+assert_contains "$taking" "engine PR #402" "the other PR sharing this head stays automatic"
+assert_absent "$taking" "#6763" "the stack action belongs only to the parent"
+
+suite_record prior
+held=$(section_of "$(run_lane)" "## Merge queue: held")
+assert_contains "$held" "bbbbbbbbb: master also changed fleet-common.sh" "the reason belongs to the original head"
+assert_contains "$held" "waiting for a green suite run on the current head" "a push still owes a green run"
+assert_absent "$held" "refresh the stack" "a push does not ask for another refresh"
+suite_record answer
+assert_contains "$(section_of "$(run_lane)" "## Merge queue: auto-merging")" "#401" "the new head's answer clears the hold"
+suite_record fleet
+assert_contains "$(section_of "$(run_lane)" "## Merge queue: auto-merging")" "#401" "a fleet refresh asks nothing of the owner"
+suite_record damage
+out=$(run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: held")" "suite run hold unreadable" "damage is visible as a hold"
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "#402" "damage leaves other PRs alone"
+suite_record clear
 
 printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
 out=$(run_lane)
@@ -154,6 +214,10 @@ assert_contains "$taking" "engine PR #401" "a pending workflow update is the fle
 assert_contains "$taking" "the fleet updates this branch, then the auto-merge lane merges it" "the row says what the fleet does next"
 assert_absent "$(section_of "$out" "## Merge queue: ready")" "#401" "a pending workflow update is not in the owner's list"
 assert_absent "$out" "refusing to allow" "GitHub's workflow text is shown nowhere"
+FLEET_STATE_DIR="$TMP/custom-state" suite_record push
+out=$(FLEET_STATE_DIR="$TMP/custom-state" run_lane)
+assert_contains "$(section_of "$out" "## Merge queue: held")" "push the branch to get a new suite run" "owner action in the configured state directory wins over a pending workflow update"
+assert_absent "$out" "the fleet updates this branch" "no workflow update promise while the owner owes a run"
 printf 'FLEET_AUTOMERGE_CLASSES=rebless\n' > "$LANE_CONF"
 assert_contains "$(section_of "$(run_lane)" "## Merge queue: auto-merging")" "engine PR #401" "a pending update is the fleet's under a narrower class too"
 printf 'FLEET_AUTOMERGE_CLASSES=all\n' > "$LANE_CONF"
