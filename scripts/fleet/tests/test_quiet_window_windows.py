@@ -1890,7 +1890,7 @@ class RecordScanTest(unittest.TestCase):
 
         returned, stops, said = [], [], io.StringIO()
 
-        def stop(row):
+        def stop(row, leases):
             as_it_stops()
             stops.append(row)
 

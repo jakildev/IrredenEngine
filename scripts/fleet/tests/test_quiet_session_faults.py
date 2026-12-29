@@ -15,7 +15,6 @@ from lib_quiet_faults import (
     FAULT,
     LEASE,
     LISTING,
-    MISSING,
     RECORD,
     RELEASE,
     START,
@@ -300,9 +299,6 @@ class SessionFaults(QuietFaults):
 
     # --- Every read of a poll ---
 
-    # Work in the watched poll's own sample, which makes it read what a busy sample does.
-    SPIKE = ((FAULT + .2, FAULT + .9, 1),)
-
     def each_read(self, act, check, work=()):
         """The watched hold once per read of the poll, `act` at that read; `check` its report."""
         with self.fresh("reads"):
@@ -321,6 +317,9 @@ class SessionFaults(QuietFaults):
     def test_any_read_of_a_poll_may_fail(self):
         self.each_read(self.failed, self.guarded)
         self.each_read(self.failed, self.breached, self.SPIKE)
+
+    def test_a_file_that_one_read_finds_gone_changes_no_hold(self):
+        self.each_absence(self.watched_hold, lambda: self.guarded(self.reports[0]))
 
     def test_work_inside_any_slow_read_is_named(self):
         """Whether the read then fails or not, and whether or not the parker learns of it."""
@@ -350,46 +349,6 @@ class SessionFaults(QuietFaults):
                 self.assertEqual(len(self.fired), 1)
                 self.assertGreater(self.clock, START + 600)
                 self.assertEqual(self.reports[0][0], verdict)
-
-    def test_any_file_of_a_poll_may_read_damaged(self):
-        """Each file in turn cut short, not an object, or with one value of the wrong type."""
-        self.each_damage(
-            lambda nth, act: self.watched_hold(nth, act, self.SPIKE), (None, "x", [], -1),
-            lambda: self.breached(self.reports[0]), ("", "{", "[]"))
-
-    def test_a_damaged_read_alone_does_not_uncover_the_hold(self):
-        """A record that lacks a field, or shows a window that has ended, retires no window."""
-        self.each_damage(
-            self.watched_hold, (MISSING, -1, "released"),
-            lambda: self.guarded(self.reports[0]), ("", "{", "[]"))
-
-    def test_a_damaged_row_leaves_the_measured_command_left_out(self):
-        """The measured command works all through the hold, and only its park's row names it."""
-        def watched(nth, act):
-            self.children = {77: 0.0}
-            meta = self.q.read_json(self.lease / LEASE)
-            self.q.atomic_json(self.q.parker_dir(self.lease, meta) / "900.json", dict(
-                pid=900, start_time=1, state="parked", measurement_root=77))
-            for step in range(100):
-                self.at(BARRIER + step * .25, lambda: self.children.update(
-                    {77: self.children[77] + .25}))
-            return self.watched_hold(nth, act)
-
-        self.each_damage(watched, (MISSING, None, -1),
-                         lambda: self.guarded(self.reports[0]), ("", "{"), {"900.json"})
-
-    def test_a_damaged_row_of_a_live_parker_is_not_removed(self):
-        meta = self.q.read_json(self.lease / LEASE)
-        row = self.q.parker_dir(self.lease, meta) / "900.json"
-        for damage in ("", *itertools.product(("pid", "start_time"), (MISSING, 0, -1))):
-            for nth in (0, 1):
-                with self.subTest(damage=damage, nth=nth):
-                    self.q.atomic_json(row, dict(pid=900, start_time=1, state="parked"))
-                    self.dead = {0, -1}
-                    with self.damaged_at(row, nth, damage) as reads:
-                        self.q.drop_rows(self.lease, meta)
-                    self.assertGreater(len(reads), nth)
-                    self.assertTrue(row.exists())
 
     def test_a_poll_reads_no_lease_but_its_own(self):
         self.run_cmd("lease-create", "other", "--pid", "42")
@@ -433,6 +392,15 @@ class SessionFaults(QuietFaults):
                 self.assertEqual(self.park(), 0)
                 self.assertEqual(len(self.fired), count)
                 self.assertGreaterEqual(self.ended_at, 1100.0)
+
+    def test_a_file_that_one_read_finds_gone_does_not_end_the_start(self):
+        def watched(nth, act):
+            self.at(1100.0, self.drop)
+            self.reads, self.nth, self.act, self.watched_until = [], nth, act, 1
+            self.assertEqual(self.park(), 0)
+            return self.reads
+
+        self.each_absence(watched, lambda: self.assertGreaterEqual(self.ended_at, 1100.0))
 
     def test_a_failed_read_while_it_binds_is_tried_again(self):
         mkdir = Path.mkdir

@@ -22,11 +22,6 @@ class OnWindows:
 
 
 class WindowsSessionFaults(OnWindows, test_quiet_session_faults.SessionFaults):
-    # File damage, which no process reader sees.
-    test_any_file_of_a_poll_may_read_damaged = None
-    test_a_damaged_read_alone_does_not_uncover_the_hold = None
-    test_a_damaged_row_leaves_the_measured_command_left_out = None
-
     def test_a_launcher_unread_at_start_is_not_followed_to_its_pids_next_owner(self):
         for mode, call, count in itertools.product(
                 ("--session", "--follow-call"), CALLS, range(7)):

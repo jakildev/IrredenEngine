@@ -132,19 +132,23 @@ def read_present(path: Path) -> dict | None:
     return value
 
 
-def read_agreed(path: Path) -> dict | None:
-    """As `read_present`, for a value that one damaged read cannot change.
+def agreed(read: Callable[[], T], source: Path | str) -> T:
+    """The answer of `read` that two calls in a row give, so one wrong answer changes nothing.
 
-    It is one that two reads in a row show; ValueError where no two of four
-    do. Four cover a damaged second read, and a writer that replaces the file
-    beside it.
+    ValueError where no two of four agree. Four cover a wrong second answer, and
+    a writer that changes what is read beside it.
     """
-    last = read_present(path)
+    last = read()
     for _ in range(3):
-        value, last = last, read_present(path)
+        value, last = last, read()
         if last == value:
             return value
-    raise ValueError(f"{path}: no two reads agree")
+    raise ValueError(f"{source}: no two reads agree")
+
+
+def read_agreed(path: Path) -> dict | None:
+    """As `read_present`, for a value, or an absence, that one damaged read cannot change."""
+    return agreed(functools.partial(read_present, path), path)
 
 
 def read_json(path: Path) -> dict | None:
@@ -156,23 +160,29 @@ def read_json(path: Path) -> dict | None:
 
 
 def absent(path: Path) -> bool:
-    """Nothing is at `path`; False where that cannot be told."""
-    try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
+    """Nothing is at `path`, by two looks in a row; False where that cannot be told."""
+    for _ in range(2):
+        try:
+            os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return False
         return False
-    return False
+    return True
 
 
 def listed(directory: Path) -> list[Path] | None:
     """The entries of `directory`, none when it is not there; None when it cannot be listed."""
+    def once() -> list[Path]:
+        try:
+            return sorted(directory.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+
     try:
-        return sorted(directory.iterdir())
-    except (FileNotFoundError, NotADirectoryError):
-        return []
-    except OSError:
+        return agreed(once, directory)
+    except (OSError, ValueError):
         return None
 
 
@@ -503,12 +513,10 @@ def process_start(pid: int, owner_token: str = "") -> int | None:
     `process_gone` tells the two apart. One failed read changes nothing, since
     the answer is one that two reads in a row give, as in `read_agreed`.
     """
-    last = read_start(pid, owner_token)
-    for _ in range(3):
-        value, last = last, read_start(pid, owner_token)
-        if last == value:
-            return value
-    return None
+    try:
+        return agreed(functools.partial(read_start, pid, owner_token), f"pid {pid}")
+    except ValueError:
+        return None
 
 
 def own_start() -> int:
@@ -1443,8 +1451,10 @@ def stops_runtimes(record: dict) -> bool:
     return HOLDS_RUNTIMES and record.get("hold_runtimes") != "off"
 
 
-def stop_runtimes(record: dict) -> None:
-    """Stop every lease's registered runtime for the hold of `record`; the caller has the hold lock.
+def stop_runtimes(record: dict, leases: list[Path]) -> None:
+    """Stop the registered runtime of each of `leases` for the hold of `record`.
+
+    The caller has the hold lock.
 
     The lease that asked for the window keeps its runtime: its benchmark writes
     to it. Each stop is written to the lease before it is sent, so one whose
@@ -1454,7 +1464,7 @@ def stop_runtimes(record: dict) -> None:
     """
     if not stops_runtimes(record):
         return
-    for path in LEASES.iterdir() if LEASES.exists() else []:
+    for path in leases:
         meta = read_json(path / "lease.json")
         row = read_json(path / RUNTIME_FILE)
         if not meta or not row or row.get("lease") != meta.get("id"):
@@ -1839,10 +1849,13 @@ def read_session_lease(file: Path, bound: dict | None = None) -> dict | None:
 
     OSError or ValueError for one that cannot be read or is damaged, so that
     neither passes for a replaced lease. So does one that carries the id of
-    `bound` and differs from it, and one other than `bound` that a second read
-    does not confirm: damage can leave an id that has the right form.
+    `bound` and differs from it. An absence, or a lease other than `bound`, that
+    a second read does not confirm raises as well: damage can leave an id that
+    has the right form.
     """
     meta = read_present(file)
+    if (meta is None or meta != bound) and read_present(file) != meta:
+        raise ValueError(f"{file}: two reads differ")
     if meta is None:
         return None
     if not (
@@ -1855,8 +1868,6 @@ def read_session_lease(file: Path, bound: dict | None = None) -> dict | None:
         raise ValueError(f"{file}: not a whole lease")
     if bound and meta["id"] == bound["id"] and meta != bound:
         raise ValueError(f"{file}: differs from the lease of the same id")
-    if meta != bound and read_present(file) != meta:
-        raise ValueError(f"{file}: two reads differ")
     return meta
 
 
@@ -2509,7 +2520,8 @@ def no_hold_under(off: bool | None) -> bool:
 def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) -> bool:
     """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
 
-    An unreadable record raises `InvalidRecord`. False while `holding_window`
+    An unreadable record raises `InvalidRecord`, and leases that cannot be listed
+    `IncompletePoll`. False while `holding_window`
     names a cause or the requester's own runtime is stopped and this process
     cannot continue it: its benchmark writes to that runtime, and would wait on
     it inside the hold. False as well once `deadline` has passed and while the
@@ -2537,6 +2549,7 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         own = requester_stops(record)
         if own is None or not all([settle_stop(stop) for stop in own]):
             return False
+        leases = admission_entries(LEASES)
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
         off = switch_off()
@@ -2554,7 +2567,7 @@ def enter_hold(record_id: str, snapshot: list[str], deadline: float = math.inf) 
         off = switch_off()
         if off is not False:
             return no_hold_under(off)
-        stop_runtimes(held)
+        stop_runtimes(held, leases)
         off = switch_off()
         if off is not False:
             release_runtimes({**held, "path": str(RECORDS / record_id)})

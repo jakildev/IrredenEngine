@@ -288,8 +288,9 @@ drain limit and settling rules unchanged.
   counts as a window that holds: no sweep continues a runtime and no barrier
   begins a hold beside it, and the barrier's refusal names it. A lease,
   record, stop, event or parker row, and a process' start time, counts as read
-  only once two reads in a row agree, so one damaged read retires no window,
-  drops no stop and changes no report. A refusal that
+  only once two reads in a row agree, and so do a listing and a file that is not
+  there. So one damaged or absent read retires no window, drops no stop and
+  changes no report. A refusal that
   cannot read its record, or that leaves a recorded stop unsettled, leaves the
   record where it is, for the sweep after its owner's end. A stop that cannot
   be examined counts as there: it is kept when its lease is removed. A finish that

@@ -1,4 +1,4 @@
-"""One damaged read of a file changes no barrier, sweep, refusal or finish of a quiet window.
+"""One read that finds a file damaged or gone changes no barrier, sweep, refusal or finish.
 
 The subject is engine/tools/lib/quiet_window.py; `lib_quiet_faults` is its simulated host.
 """
@@ -122,6 +122,7 @@ class WindowEndFaults(QuietFaults):
                          lambda: self.assertEqual(self.left, whole), ("{}",))
         self.each_damage(watched, (), unread, ("", "{", "[]"))
         self.each_stat_fault(watched, lambda: self.assertEqual(self.left, whole))
+        self.each_absence(watched, lambda: self.assertEqual(self.left, whole))
         return whole
 
     def test_a_damaged_read_changes_no_finish(self):
@@ -171,6 +172,8 @@ class WindowEndFaults(QuietFaults):
         self.assertEqual((whole["code"], whole["signalled"]), (0, [400, 500]))
         self.assertEqual(whole["stopped"], [False, True])
         self.each_stat_fault(watched, lambda: self.assertEqual(self.left, whole))
+        self.each_absence(watched, lambda: self.assertEqual(self.left, whole))
+        self.each_failed_listing(watched, lambda: self.assertEqual(self.left, whole))
         self.each_damage(watched, (MISSING, None, -1, "released"),
                          lambda: self.assertEqual(self.left, whole), ("{}",))
 

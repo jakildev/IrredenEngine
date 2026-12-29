@@ -172,6 +172,10 @@ class QuietFaults(unittest.TestCase):
             Path, "read_text", lambda path, *args, **kwargs: case.text(path, *args, **kwargs)))
         self.enterContext(patch.object(
             Path, "glob", lambda path, pattern: case.matches(path, pattern)))
+        self.real_exists, self.real_lstat = Path.exists, os.lstat
+        self.enterContext(patch.object(Path, "exists", lambda path: case.exists(path)))
+        self.enterContext(patch.object(
+            os, "lstat", lambda path, **kwargs: case.looked_at(path, **kwargs)))
         q.LEASES.mkdir(parents=True)
         q.RECORDS.mkdir(parents=True)
         self.lease = q.lease_path("pane")
@@ -259,7 +263,22 @@ class QuietFaults(unittest.TestCase):
         return self.read(path, whole)
 
     def matches(self, path, pattern):
-        return self.read(path, lambda: self.real_glob(path, pattern))
+        try:
+            return self.read(path, lambda: self.real_glob(path, pattern))
+        except FileNotFoundError:
+            return iter(())
+
+    def exists(self, path):
+        try:
+            return self.read(path / "exists", lambda: self.real_exists(path))
+        except OSError:
+            return False
+
+    def looked_at(self, path, **kwargs):
+        """An `lstat` of the helper's; the library names a descriptor or a plain string."""
+        if kwargs or not isinstance(path, Path):
+            return self.real_lstat(path, **kwargs)
+        return self.read(path / "lstat", lambda: self.real_lstat(path))
 
     def text(self, path, *args, **kwargs):
         if path.name != STAT:
@@ -358,6 +377,9 @@ class QuietFaults(unittest.TestCase):
 
     # --- One read of many ---
 
+    # Work in the watched poll's own sample, which makes it read what a busy sample does.
+    SPIKE = ((FAULT + .2, FAULT + .9, 1),)
+
     def watched_hold(self, nth=None, act=None, work=()):
         """A hold with one poll watched, and a second hold after it; the reads of that poll."""
         self.work += work
@@ -377,6 +399,9 @@ class QuietFaults(unittest.TestCase):
 
     def failed(self, _):
         raise OSError(errno.EIO, "injected")
+
+    def gone(self, _):
+        raise FileNotFoundError(errno.ENOENT, "injected")
 
     def guarded(self, report):
         self.assertEqual(report, ["GUARDED"])
@@ -423,6 +448,31 @@ class QuietFaults(unittest.TestCase):
                     watched(nth, functools.partial(self.damaged_file, damage=damage))
                     self.assertEqual(len(self.fired), 1)
                     check()
+
+    def each_absence(self, watched, check):
+        """`watched(nth, act)` once per file and listing it reads, which that read finds gone."""
+        with self.fresh("reads"):
+            reads = watched(None, None)
+        for nth, path in enumerate(reads):
+            if path.parts[1] == "proc":
+                # A process that is gone has ended.
+                continue
+            with self.fresh((nth, path.name)):
+                watched(nth, self.gone)
+                self.assertEqual(len(self.fired), 1)
+                check()
+
+    def each_failed_listing(self, watched, check):
+        """`watched(nth, act)` once per listing of the leases, which fails; `check` after each."""
+        with self.fresh("reads"):
+            reads = watched(None, None)
+        nths = [nth for nth, path in enumerate(reads) if path == self.q.LEASES]
+        self.assertTrue(nths)
+        for nth in nths:
+            with self.fresh((nth, "listing failed")):
+                watched(nth, self.failed)
+                self.assertEqual(len(self.fired), 1)
+                check()
 
     def each_stat_fault(self, watched, check):
         """`watched(nth, act)` once per fault of each process it reads; `check` after each."""
