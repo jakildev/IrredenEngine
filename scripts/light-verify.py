@@ -64,7 +64,6 @@ Assumes this file lives at ``<repo>/scripts/light-verify.py``.
 from __future__ import annotations
 
 import argparse
-import filecmp
 import fnmatch
 import os
 import re
@@ -102,7 +101,7 @@ TRIGGER_FILES = {
 PASSES = ("light-domain-matrix", "light-boundary-sweep", "hover-sweep")
 
 # Upper bound on concurrent render-compare.py subprocesses per pass. One
-# full-resolution pair costs ~5 s of single-core stdlib Python, so a serial
+# full-resolution pair that differs costs ~5 s of single-core stdlib Python, so a serial
 # 36-shot pass is minutes of silence; more than 4 buys little and doubles the
 # CPU burst on a shared fleet host.
 COMPARE_WORKERS = 4
@@ -117,15 +116,6 @@ LIGHT_VERIFY_THRESHOLDS: dict[str, Any] = {
     "match_pct": 99.5,
     "max_delta": 200,
     "psnr_db": 28.0,
-}
-
-# What render-compare.py reports for two identical images.
-IDENTICAL_RESULT: dict[str, Any] = {
-    "pass": True,
-    "match_pct": 100.0,
-    "max_delta": 0,
-    "psnr_db": "inf",
-    "difference_class": "identical",
 }
 
 # Assertion 5. Per-target, per-shot-label-glob expected gather state. A fixture
@@ -541,9 +531,6 @@ def _compare_pass(
     stdout is a block-buffered file, so an unflushed line would surface only
     when the next pass starts. A ``SystemExit`` from the comparator cancels
     the queued comparisons before it propagates.
-
-    A capture whose file equals its reference passes without the comparator,
-    which decodes and walks every byte of both images to reach that verdict.
     """
     total = len(rows)
     results: list[dict[str, Any] | None] = [None] * total
@@ -565,13 +552,11 @@ def _compare_pass(
     pending = []
     for index, (image, label) in enumerate(rows):
         reference = baseline_dir / f"{label}.png"
-        if not reference.exists():
+        if reference.exists():
+            pending.append((index, image, reference, label))
+        else:
             report(index, {"pass": False, "match_pct": 0.0, "max_delta": -1,
                            "psnr_db": "n/a", "error": "no reference"})
-        elif filecmp.cmp(image, reference, shallow=False):
-            report(index, dict(IDENTICAL_RESULT))
-        else:
-            pending.append((index, image, reference, label))
 
     if pending:
         workers = min(COMPARE_WORKERS, os.cpu_count() or 1, len(pending))

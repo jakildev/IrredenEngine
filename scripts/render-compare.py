@@ -46,13 +46,17 @@ def _paeth(a: int, b: int, c: int) -> int:
     return c
 
 
-def read_png(path: str) -> Tuple[int, int, int, bytes]:
-    """Decode a PNG file. Returns (width, height, bytes_per_pixel, pixel_bytes).
-
-    Supports 8-bit RGB (color type 2) and RGBA (color type 6), non-interlaced.
-    """
+def _read_bytes(path: str) -> bytes:
     with open(path, "rb") as f:
-        data = f.read()
+        return f.read()
+
+
+def _read_scanlines(path: str, data: bytes) -> Tuple[int, int, int, bytes]:
+    """Inflate a PNG's scanlines without undoing their filters.
+
+    Returns (width, height, bytes_per_pixel, filtered_rows) and raises for every
+    file ``read_png`` cannot decode, at a small part of a full decode's cost.
+    """
     if data[:8] != PNG_SIGNATURE:
         raise ValueError(f"{path}: not a PNG (bad signature)")
 
@@ -96,7 +100,19 @@ def read_png(path: str) -> Tuple[int, int, int, bytes]:
         raise ValueError(
             f"{path}: decompressed size {len(raw)} != expected {expected}"
         )
+    for y, filt in enumerate(raw[::stride + 1]):
+        if filt > 4:
+            raise ValueError(f"{path}: unknown filter type {filt} at row {y}")
+    return width, height, bpp, raw
 
+
+def read_png(path: str) -> Tuple[int, int, int, bytes]:
+    """Decode a PNG file. Returns (width, height, bytes_per_pixel, pixel_bytes).
+
+    Supports 8-bit RGB (color type 2) and RGBA (color type 6), non-interlaced.
+    """
+    width, height, bpp, raw = _read_scanlines(path, _read_bytes(path))
+    stride = width * bpp
     pixels = bytearray(stride * height)
     for y in range(height):
         fpos = y * (stride + 1)
@@ -118,10 +134,8 @@ def read_png(path: str) -> Tuple[int, int, int, bytes]:
                 pred = up
             elif filt == 3:
                 pred = (left + up) // 2
-            elif filt == 4:
-                pred = _paeth(left, up, upleft)
             else:
-                raise ValueError(f"{path}: unknown filter type {filt} at row {y}")
+                pred = _paeth(left, up, upleft)
             out[i] = (row[i] + pred) & 0xff
         pixels[y * stride:(y + 1) * stride] = out
 
@@ -336,6 +350,15 @@ def compare(
     diff_out: str | None = None,
     classify: bool = False,
 ) -> dict:
+    actual_data = _read_bytes(actual_path)
+    if actual_data == _read_bytes(reference_path):
+        # Equal files hold equal pixels, but only if the file is a readable image.
+        _read_scanlines(actual_path, actual_data)
+        result = {"pass": True, "match_pct": 100.0, "max_delta": 0, "psnr_db": "inf"}
+        if classify:
+            result["difference_class"] = "identical"
+        return result
+
     aw, ah, abpp, apix = read_png(actual_path)
     rw, rh, rbpp, rpix = read_png(reference_path)
 

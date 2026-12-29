@@ -490,7 +490,7 @@ class LightVerifyTargetSelectionTest(unittest.TestCase):
                 for label in self.labels(flag):
                     (root / flag / f"{label}.png").write_bytes(self.pixels(target, flag, label))
 
-    def drive(self, *argv, compare_result=None):
+    def drive(self, *argv):
         """Run ``main``; returns (exit code, stdout, targets in capture order)."""
         captured = []
 
@@ -509,8 +509,10 @@ class LightVerifyTargetSelectionTest(unittest.TestCase):
             return 0, PASS_LOGS[flag] + self.tokens.get(target, CLEAN), images
 
         def compare(image, reference, diff_out, thresholds, classify=False):
+            if image.read_bytes() == reference.read_bytes():
+                return {"pass": True}
             diff_out.write_bytes(b"diff")
-            return compare_result or {"pass": False, "match_pct": 90.0, "max_delta": 20,
+            return {"pass": False, "match_pct": 90.0, "max_delta": 20,
                                       "psnr_db": 20.0, "difference_class": "local"}
 
         out = io.StringIO()
@@ -523,7 +525,7 @@ class LightVerifyTargetSelectionTest(unittest.TestCase):
                 patch.object(lv.verify_common, "require_fresh_builds", create=True,
                              return_value=lambda: None), \
                 patch.object(lv.verify_common, "run_pass", side_effect=run_pass), \
-                patch.object(lv.verify_common, "compare", side_effect=compare) as self.comparator, \
+                patch.object(lv.verify_common, "compare", side_effect=compare), \
                 patch.object(lv, "_if_changed_requires_run", return_value=True), \
                 redirect_stdout(out), redirect_stderr(io.StringIO()):
             result = lv.main(list(argv))
@@ -591,27 +593,16 @@ class LightVerifyTargetSelectionTest(unittest.TestCase):
         self.assertEqual(lv._baselined_targets(self.references),
                          [lv.DEFAULT_TARGET, "IRLightingAO", self.COMBINED])
 
-    def test_only_rows_that_differ_reach_the_comparator(self):
-        self.bless(lv.DEFAULT_TARGET)
-        self.assertEqual(self.drive()[0], 0)
-        self.comparator.assert_not_called()
-
-        self.changed_rows = {(lv.DEFAULT_TARGET, "domain_z1_yaw0_band")}
-        result, _, _ = self.drive(compare_result={"pass": True, "match_pct": 100.0,
-                                                  "max_delta": 1, "psnr_db": 90.0})
-        self.assertEqual(result, 0)
-        self.assertEqual([call.args[1].stem for call in self.comparator.call_args_list],
-                         ["domain_z1_yaw0_band"])
-
-    def test_identical_result_is_what_the_comparator_reports(self):
-        from render_metric_util import write_png
-
-        image = self.root / "image.png"
-        write_png(str(image), 2, 2, bytes(range(12)), 3)
-        self.assertEqual(
-            lv.verify_common.compare(image, image, None, lv.LIGHT_VERIFY_THRESHOLDS, classify=True),
-            lv.IDENTICAL_RESULT,
-        )
+    def test_an_unreadable_capture_equal_to_its_reference_does_not_pass(self):
+        image = self.root / "capture.png"
+        baseline_dir = self.root / "baselines"
+        baseline_dir.mkdir()
+        for content in (b"", b"not an image"):
+            image.write_bytes(content)
+            (baseline_dir / "shot_000.png").write_bytes(content)
+            with self.subTest(content=content), redirect_stdout(io.StringIO()), \
+                    self.assertRaisesRegex(SystemExit, "not a PNG"):
+                lv._compare_pass("hover-sweep", [(image, "shot_000")], baseline_dir, self.root)
 
 
 if __name__ == "__main__":
