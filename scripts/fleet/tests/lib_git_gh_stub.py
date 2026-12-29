@@ -250,27 +250,31 @@ def get(state, route, query):
     return miss("route")
 
 
-def workflow_files():
-    """Master's commit and the text of its workflow files, in GraphQL's shape."""
+def workflow_files(at):
+    """The commit `at` names and the text of its workflow files, in GraphQL's
+    shape."""
     directory = os.path.dirname(WORKFLOW)
-    names = git("ls-tree", "--name-only", f"refs/heads/master:{directory}").splitlines()
+    names = git("ls-tree", "--name-only", f"{at}:{directory}").splitlines()
     entries = [{"name": name, "object": {
-        "text": git("cat-file", "blob", f"refs/heads/master:{directory}/{name}"),
+        "text": git("cat-file", "blob", f"{at}:{directory}/{name}"),
         "isTruncated": False}} for name in names]
-    return {"data": {"repository": {"ref": {"target": {
-        "oid": object_id("refs/heads/master"), "file": {"object": {"entries": entries}}}}}}}
+    return {"data": {"repository": {"object": {
+        "oid": object_id(at), "file": {"object": {"entries": entries}}}}}}
 
 
 def graphql(fields):
-    """The one query a consumer sends: master's workflow files."""
+    """The one query a consumer sends: the workflow files of master, by its ref
+    or by the commit it is at."""
     query = fields.get("query", "")
     asked = (f'file(path: "{os.path.dirname(WORKFLOW)}")',
-             'ref(qualifiedName: "refs/heads/master")')
-    if set(fields) != {"query", "owner", "name"} or not all(part in query for part in asked):
+             "object(expression: $at)")
+    if set(fields) != {"query", "owner", "name", "at"} or not all(part in query for part in asked):
         miss("graphql query")
     if f"{fields['owner']}/{fields['name']}" != SLUG:
         miss("repository")
-    return workflow_files()
+    if fields["at"] not in ("refs/heads/master", object_id("refs/heads/master")):
+        miss("graphql commit")
+    return workflow_files(fields["at"])
 
 
 def approved_numbers(rows):

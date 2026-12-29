@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end stale-check refresh, once-per-master memo and outstanding-bound
-# coverage.
+# End-to-end stale-check and suite-freshness refresh, once-per-master memo and
+# outstanding-bound coverage.
 
 set -euo pipefail
 
@@ -93,6 +93,14 @@ elif [[ "$test_case" == bound ]]; then
     second=$(git --git-dir="$TEST_REMOTE" rev-parse refs/heads/feature-bound-b)
     extra_prs=',{"number":16,"createdAt":"2026-01-01T02:00:00Z","headRefName":"feature-bound-b","headRefOid":"'"$second"'","baseRefName":"master","mergeable":"MERGEABLE","labels":[{"name":"fleet:approved"}]}'
     extra_census=',{"number":16}'
+elif [[ "$test_case" == held ]]; then
+    pr=20
+    branch=feature-held
+    head_conclusion=success
+    child_census="${TEST_CHILD:+,{\"number\":$TEST_CHILD\}}"
+    if [[ -n "${TEST_CHILD:-}" ]]; then
+        child=',{"number":'"$TEST_CHILD"',"createdAt":"2026-01-01T01:00:00Z","headRefName":"child","headRefOid":"child-sha","baseRefName":"feature-held","mergeable":"MERGEABLE","labels":[]}'
+    fi
 elif [[ "$test_case" == leave_* ]]; then
     pr=9
     branch=feature-leave
@@ -155,6 +163,11 @@ case "$path" in
         ;;
     repos/jakildev/IrredenEngine/pulls\?state=open\&per_page=100*)
         printf '[{"number":%s}%s%s]\n' "$pr" "$child_census" "$extra_census"
+        ;;
+    repos/jakildev/IrredenEngine/pulls\?state=open\&base=*\&per_page=100)
+        [[ "$*" == *" --paginate --jq .[].number" ]] || exit 2
+        [[ -z "${TEST_CHILD_LIST_FAILS:-}" ]] || exit 1
+        [[ "$path" != *"base=${branch}&"* ]] || printf '%s' "${TEST_LATE_CHILD:+$TEST_LATE_CHILD$'\n'}"
         ;;
     repos/jakildev/*/actions/runs\?status=queued*)
         echo "$path" >> "$TEST_STRAY_QUEUE_READS"
@@ -558,6 +571,163 @@ TEST_CASE=leave_green $REBASE --auto >/dev/null 2>&1
 [[ ! -e "$bound_alert" ]] \
     && ok "a pass with no candidate clears the alert" \
     || bad "alert survived a pass with no candidate"
+
+# --- a head the merge lane holds for a new suite run --------------------------
+
+git -C "$AUTHOR" checkout -q -b feature-held master
+echo held > "$AUTHOR/held.txt"
+git -C "$AUTHOR" add held.txt
+git -C "$AUTHOR" commit -q -m held
+git -C "$AUTHOR" push -q origin feature-held
+git -C "$AUTHOR" checkout -q master
+pushes="$FLEET_STATE_DIR/suite-freshness/jakildev_IrredenEngine.20.pushes.json"
+
+held_pass() {  # a newer master, nothing outstanding, and a hold for head $1
+    fresh_pass_state
+    unset TEST_CHILD TEST_LATE_CHILD TEST_CHILD_LIST_FAILS
+    export TEST_CASE=held
+    hold_head "${1:-$(remote_head feature-held)}"
+}
+
+hold_head() {
+    mkdir -p "$FLEET_STATE_DIR/suite-freshness"
+    jq -n --arg head "$1" '{repo: "jakildev/IrredenEngine", pr: 20, head: $head, refresh: true,
+        owner: "", reason: "fixture", since: "2026-01-01T00:00:00Z"}' \
+        > "$FLEET_STATE_DIR/suite-freshness/jakildev_IrredenEngine.20.hold.json"
+}
+
+intend_push() {  # $1 = the head the push replaces
+    python3 "$SCRIPT_DIR/fleet_suite_freshness.py" intend --state-dir "$FLEET_STATE_DIR" \
+        --repo jakildev/IrredenEngine --pr 20 --from "$1" --to "$held_one" \
+        || bad "an intended push is recorded"
+}
+
+push_count() { jq -r '.pushes | length' "$pushes" 2>/dev/null | tr -d '\r' || true; }
+
+# The branch did not move: $1 = head before the pass, $2 = message.
+assert_held_unmoved() { assert_eq "$(remote_head feature-held)" "$1" "$2"; }
+
+held_pass 9999999999999999999999999999999999999999
+held_before=$(remote_head feature-held)
+$REBASE --auto >/dev/null 2>&1
+assert_held_unmoved "$held_before" "a hold for a head the branch has left refreshes nothing"
+
+held_pass
+export TEST_CHILD=21
+child_known=$($REBASE --auto 2>&1)
+assert_held_unmoved "$held_before" "a parent with an open child is not refreshed"
+assert_contains "$child_known" "engine#20: suite-freshness refresh waits: open child" \
+    "and the pass says why"
+unset TEST_CHILD
+export TEST_LATE_CHILD=21
+child_late=$($REBASE --auto 2>&1)
+assert_held_unmoved "$held_before" "a child opened after classification blocks the push"
+assert_contains "$child_late" "open child pull request(s) #21; not pushed" "the child is named"
+unset TEST_LATE_CHILD
+export TEST_CHILD_LIST_FAILS=1
+child_unread=$($REBASE --auto 2>&1)
+assert_held_unmoved "$held_before" "an unreadable child list blocks the push"
+assert_contains "$child_unread" "open child pull requests unreadable; not pushed" \
+    "and the pass says so"
+unset TEST_CHILD_LIST_FAILS
+export TEST_UNFINISHED_SHAS="$held_before"
+running=$($REBASE --auto 2>&1)
+assert_held_unmoved "$held_before" "a head with an unfinished run is not refreshed"
+assert_contains "$running" "waits: the head has an unfinished run" "and the pass says so"
+unset TEST_UNFINISHED_SHAS
+dry=$($REBASE --auto --dry-run 2>&1)
+assert_held_unmoved "$held_before" "a dry run pushes nothing"
+assert_contains "$dry" "engine#20: clean rebase onto origin/master (dry-run; not pushed)" \
+    "a dry run reaches the held head"
+assert_eq "$(push_count)" "" "none of these passes counts a refresh"
+
+# The child is gone and master has not moved: the same tip admits the head now.
+one=$($REBASE --auto 2>&1)
+held_one=$(remote_head feature-held)
+[[ "$held_one" != "$held_before" ]] && ok "the held head is refreshed" || bad "held head did not move: $one"
+assert_contains "$one" "engine#20: suite-freshness refresh admitted" "the refresh is logged"
+git --git-dir="$REMOTE" merge-base --is-ancestor refs/heads/master refs/heads/feature-held \
+    && ok "the refreshed head holds the master tip" || bad "held head lacks master"
+assert_eq "$(push_count)" 1 "one refresh is counted"
+$REBASE --auto >/dev/null 2>&1
+assert_held_unmoved "$held_one" "the same request is not answered twice"
+assert_eq "$(push_count)" 1 "and not counted twice"
+
+# The hosted run the refresh started holds the shared bound.
+export TEST_UNFINISHED_SHAS="$held_one" FLEET_REBASE_STALE_REFRESH_MAX=1 TEST_CASE=bound
+rm -f "$memo_dir/engine-15"
+before_a=$(remote_head feature-bound-a)
+shared=$($REBASE --auto 2>&1)
+assert_eq "$(remote_head feature-bound-a)" "$before_a" \
+    "a stale head waits while the refreshed head's run is unfinished"
+assert_contains "$shared" "engine#20@${held_one:0:9}" "the skip names the refreshed head"
+
+held_pass
+seed_memo engine-90 "$sha_one"
+seed_memo engine-91 "$sha_two"
+export TEST_UNFINISHED_SHAS="$sha_one $sha_two"
+$REBASE --auto >/dev/null 2>&1
+assert_held_unmoved "$held_one" "two outstanding stale refreshes withhold a held head"
+assert_eq "$(push_count)" 1 "a withheld refresh is not counted"
+
+# A run killed between its push and the record: the push is in the file already.
+held_pass
+intend_push "$held_one"
+$REBASE --auto --dry-run >/dev/null 2>&1
+assert_eq "$(jq -r '.pending.from' "$pushes" | tr -d '\r')" "$held_one" \
+    "a dry run settles nothing"
+intend_push "$held_before"
+killed=$($REBASE --auto 2>&1)
+assert_eq "$(push_count)" 2 "a push whose run died before recording it is counted"
+assert_held_unmoved "$held_one" "so the pull request has had its two refreshes"
+assert_contains "$killed" "engine#20: suite-freshness refresh waits: refreshed 2 times already" \
+    "the third one is the owner's"
+
+# An intended push that never landed leaves the count alone.
+jq -nc --arg first "$held_before" --arg head "$held_one" \
+    '{pushes: [{from: $first, to: $head, at: "x"}],
+      pending: {from: $head, to: "never-landed", at: "x"}}' > "$pushes"
+two=$($REBASE --auto 2>&1)
+held_two=$(remote_head feature-held)
+[[ "$held_two" != "$held_one" ]] && ok "a push that never landed costs no refresh" || bad "no second refresh: $two"
+assert_eq "$(push_count)" 2 "the second refresh is counted"
+for _ in 1 2; do
+    held_pass
+    $REBASE --auto >/dev/null 2>&1
+    assert_held_unmoved "$held_two" "a new master and a new run change nothing after two refreshes"
+done
+
+# A refresh that cannot be made: the branch conflicts with master.
+rm -f "$pushes"
+echo theirs > "$AUTHOR/held.txt"
+git -C "$AUTHOR" add held.txt
+for tries in 1 2 3; do
+    held_pass
+    $REBASE --auto >/dev/null 2>&1
+    assert_eq "$(jq -r '.failures.count' "$pushes" | tr -d '\r')" "$tries" "failed refresh $tries is counted"
+done
+held_pass
+gave_up=$($REBASE --auto 2>&1)
+assert_contains "$gave_up" "waits: 3 refreshes of this head failed" "three failures end the attempts"
+assert_held_unmoved "$held_two" "a conflicting head is never pushed"
+
+# A damaged record stops the held heads, never the stale ones.
+held_pass
+echo '{' > "$FLEET_STATE_DIR/suite-freshness/jakildev_IrredenEngine.20.hold.json"
+export TEST_CASE=bound
+damaged=$($REBASE --auto 2>&1)
+assert_contains "$damaged" "suite-freshness requests unreadable; they wait" "a damaged record is said"
+assert_contains "$damaged" "engine#15: stale-check refresh admitted" "and the stale pass goes on"
+rm -f "$pushes" "$FLEET_STATE_DIR"/suite-freshness/*.hold.json
+
+# The same last look guards a stale-check refresh.
+fresh_pass_state
+export TEST_CASE=bound TEST_LATE_CHILD=21
+before_a=$(remote_head feature-bound-a)
+stale_child=$($REBASE --auto 2>&1)
+assert_eq "$(remote_head feature-bound-a)" "$before_a" "a late child blocks a stale-check refresh too"
+assert_contains "$stale_child" "#15: open child pull request(s) #21" "and is named"
+unset TEST_LATE_CHILD
 
 header=$($REBASE --help)
 assert_absent "$header" "queued Actions work is used" "the header drops the queue gate"

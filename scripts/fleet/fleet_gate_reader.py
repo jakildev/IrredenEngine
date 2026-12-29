@@ -292,7 +292,7 @@ class GateReader:
         self.master_listings = {}
         self.master_by_sha = {}
         self.jobs = {}
-        self.run_bases = {}
+        self.run_checkouts = {}
         self.run_pulls = {}
         self.around = {}
         self.created_listings = {}
@@ -378,13 +378,14 @@ class GateReader:
             self.master[key] = graded
         return self.master[key]
 
-    def run_base(self, run):
-        """The master commit a pull-request run's checkout merged into, or None
-        when no log still names it. Unreadable when a log that could name it was
-        not served."""
+    def run_checkout(self, run):
+        """What a pull-request run's checkout merged: `{"head", "base", "pull"}`
+        with `pull` None when the log does not name it, or None when no log
+        still names the merge. Unreadable when a log that could name it was not
+        served."""
         run_id = run["id"]
-        if run_id not in self.run_bases:
-            base = unserved = None
+        if run_id not in self.run_checkouts:
+            found = unserved = None
             jobs = self.run_jobs(run_id)
             for job in jobs:
                 try:
@@ -400,15 +401,22 @@ class GateReader:
                 if pull:
                     self.run_pulls[run_id] = int(pull.group(1))
                 match = re.search(
-                    r"\bMerge [0-9a-f]{7,40} into ([0-9a-f]{40})\b", text
+                    r"\bMerge ([0-9a-f]{7,40}) into ([0-9a-f]{40})\b", text
                 )
                 if match:
-                    base = match.group(1)
+                    found = {"head": match.group(1), "base": match.group(2),
+                             "pull": self.run_pulls.get(run_id)}
                     break
-            if base is None and unserved is not None:
+            if found is None and unserved is not None:
                 raise unserved
-            self.run_bases[run_id] = base
-        return self.run_bases[run_id]
+            self.run_checkouts[run_id] = found
+        return self.run_checkouts[run_id]
+
+    def run_base(self, run):
+        """The master commit a pull-request run's checkout merged into, or None
+        when no log still names it. Unreadable as `run_checkout` is."""
+        checkout = self.run_checkout(run)
+        return checkout["base"] if checkout else None
 
     def master_run_at(self, path, sha):
         """The newest run of `path` on one master commit, including unfinished runs."""
