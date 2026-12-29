@@ -257,6 +257,9 @@ jobs:
       - name: Assert the cardinal shape-shadow depth contract executed
         run: grep -a -E '^PASS  test_render_cardinal_shape_shadow_depth\.py \([1-9][0-9]* tests\)$' run_all.log
 
+      - name: Assert the shape field-normal contract executed
+        run: grep -a -E '^PASS  test_render_shape_field_normal\.py \([1-9][0-9]* tests\)$' run_all.log
+
       - name: Assert the cardinal voxel receiver contract executed
         run: grep -a -E '^PASS  test_render_cardinal_voxel_receiver\.py \([1-9][0-9]* tests\)$' run_all.log
 
