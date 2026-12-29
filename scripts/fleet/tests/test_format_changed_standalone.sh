@@ -449,8 +449,7 @@ git -C "$REPO" commit -qam "B: add a misformatted line"
 B_SHA=$(git -C "$REPO" rev-parse HEAD)
 printf '#pragma once\nint a(int x) { return x + 1; }\n%s\n%s\n' "$BAD_B" "$BAD_C" > "$TARGET"
 git -C "$REPO" commit -qam "C: add another misformatted line"
-# An upstream that resolves to the init commit, so the probe has a real answer
-# to give — the override has to be tested BEFORE it, not after.
+# A tracking branch at the init commit, which would put both lines in range.
 git -C "$REPO" branch -q up refs/remotes/origin/master
 git -C "$REPO" branch -q --set-upstream-to=up >/dev/null 2>&1
 UPSTREAM_OK=$(git -C "$REPO" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || true)
