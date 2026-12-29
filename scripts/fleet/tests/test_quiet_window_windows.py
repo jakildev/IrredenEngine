@@ -1095,17 +1095,61 @@ class KilledParkTest(unittest.TestCase):
         self.end()
         self.assertEqual(self.left(), [])
 
-    def test_a_row_that_becomes_the_note_between_two_looks_is_still_a_kill(self):
-        absent = self.helper.absent
+    def test_the_row_of_a_later_parker_says_nothing_of_an_earlier_one(self):
+        """The first could not write its note, so its row stood in for it at the same path.
 
-        def then_swept(path):
-            gone = absent(path)
-            self.sweep()
-            return gone
+        A later parker of an older checkout keeps no note of the row it writes
+        over. Its row may hide a kill, so it still denies the credit.
+        """
+        def launcher_end():
+            self.kill()
+            self.park_drop()
+
+        ends = {"killed": (2.0, self.kill), "ended by itself": (0.0, self.end),
+                "ended by its launcher": (0.0, launcher_end)}
+        later = {"new": {}, "no note": {"noted": False}, "older": {"older": True}}
+        after = {"runs": (), "killed": (self.kill,), "killed and swept": (self.kill, self.sweep)}
+        for (how, (cores, end)), (kind, park), (then, steps) in itertools.product(
+                ends.items(), later.items(), after.items()):
+            again = functools.partial(
+                self.park, self.PARKER, token="run-b", call_root=64, start_time=8, **park)
+            with self.subTest(how, later=kind, then=then):
+                self.park(self.PARKER, noted=False)
+                self.assertEqual(self.sample(end, again, *steps),
+                                 2.0 if kind == "older" else cores)
+            self.running.clear()
+            for entry in self.rows.iterdir():
+                entry.unlink()
+
+    def test_a_row_that_cannot_be_read_at_the_end_of_a_sample_denies_the_credit(self):
+        read = self.helper.read_present
+
+        def refused(path):
+            if path == self.row(self.PARKER) and self.PARKER not in self.running:
+                raise OSError(13, "Permission denied")
+            return read(path)
 
         self.park(self.PARKER, noted=False)
-        with mock.patch.object(self.helper, "absent", side_effect=then_swept):
+        with mock.patch.object(self.helper, "read_present", side_effect=refused):
             self.assertEqual(self.sample(self.kill), 2.0)
+
+    def test_a_row_that_becomes_the_note_between_two_looks_is_still_a_kill(self):
+        looks = []
+
+        def then_swept(look, path):
+            seen = look(path)
+            if self.PARKER not in self.running and not looks:
+                looks.append(path)
+                self.sweep()
+            return seen
+
+        self.park(self.PARKER, noted=False)
+        with mock.patch.object(self.helper, "absent", side_effect=functools.partial(
+                then_swept, self.helper.absent)), \
+                mock.patch.object(self.helper, "read_agreed", side_effect=functools.partial(
+                    then_swept, self.helper.read_agreed)):
+            self.assertEqual(self.sample(self.kill), 2.0)
+        self.assertEqual(looks, [self.row(self.PARKER)])
 
     def refuse_note(self, refused):
         """`os.replace`, of which the first that makes a note of a row may be refused."""

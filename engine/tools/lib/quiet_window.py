@@ -678,6 +678,25 @@ def park_cpu(
     return seen
 
 
+def ended_by_itself(evidence: tuple[Path, ...]) -> bool:
+    """Whether nothing is left of a park's `end_evidence`; False where that cannot be told.
+
+    A row that stands in for its note is the park's own while it names that note.
+    One that names another is a later parker's with the same pid, which wrote the
+    note first where the park was killed. One that names none is a parker's of an
+    older checkout, which writes over the row of a killed park and says nothing.
+    """
+    *stand_in, last = evidence
+    for path in stand_in:
+        try:
+            row = read_agreed(path)
+        except (OSError, ValueError):
+            return False
+        if row is not None and row.get("note", last.name) == last.name:
+            return False
+    return absent(last)
+
+
 def ended_park_cpu(
     parks: Parks,
     seen: dict[int, float],
@@ -696,7 +715,7 @@ def ended_park_cpu(
     """
     credit: dict[int, float] = {}
     for root, used in seen.items():
-        if root in after_parents or not all(map(absent, parks[root])):
+        if root in after_parents or not ended_by_itself(parks[root]):
             continue
         heir = before_parents.get(root, 0)
         while heir and heir not in after:
@@ -974,7 +993,7 @@ def write_note(note: Path, launcher_token: str) -> dict:
 
 
 def end_evidence(rows: Path, row: dict) -> tuple[Path, ...]:
-    """The files that are all gone once the parker of `row` ended by itself; a killed one left one.
+    """The files that tell how the parker of `row` ended: a killed one left one (`ended_by_itself`).
 
     A parker without a note (an older checkout's) has only its row to tell by.
     A row that stands in for its note becomes that note in one step, so whoever
