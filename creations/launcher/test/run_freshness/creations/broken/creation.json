@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "Broken Build",
+  "description": "Out of date, and its stub build fails.",
+  "group": "fresh",
+  "kind": "demo",
+  "targets": [
+    {
+      "name": "IRFreshBroken",
+      "display": "Stub target",
+      "presets": [
+        { "name": "First", "args": [] }
+      ]
+    }
+  ]
+}

@@ -29,6 +29,7 @@ enum class Session {
     LAYOUT_CLOSE,
     LAYOUT_REOPEN,
     CHECKOUT_SWITCH,
+    RUN_FRESHNESS,
 };
 
 /// The `--gui-session` spellings, in `Session` order.
@@ -46,7 +47,8 @@ constexpr const char *kSessionNames[] = {
     "multi_root",
     "layout_close",
     "layout_reopen",
-    "checkout_switch"
+    "checkout_switch",
+    "run_freshness"
 };
 
 // Steps name the control they click; the scripts mark each one as they build
@@ -280,6 +282,34 @@ constexpr Step kMultiReselectEvents[] = {
     IR_LAUNCHER_CLICK(12, treeRow(kSecondOneRow)),
     move(18, kAwayFromWidgets),
 };
+// run_freshness: one group row, then its creations by name.
+constexpr int kFreshBrokenRow = 1;
+constexpr int kFreshCurrentRow = 2;
+constexpr int kFreshLoaderRow = 3;
+constexpr int kFreshStaleRow = 4;
+constexpr Step kFreshCurrentEvents[] = {
+    IR_LAUNCHER_CLICK(0, treeRow(kFreshCurrentRow)),
+    IR_LAUNCHER_CLICK(6, kRunFirstTarget),
+    move(60, kAwayFromWidgets),
+};
+constexpr Step kFreshStaleEvents[] = {
+    IR_LAUNCHER_CLICK(0, treeRow(kFreshStaleRow)),
+    IR_LAUNCHER_CLICK(6, kPresetHeader),
+    IR_LAUNCHER_CLICK(12, kPresetItem2),
+    IR_LAUNCHER_CLICK(20, kRunFirstTarget),
+    move(120, kAwayFromWidgets),
+};
+constexpr Step kFreshBrokenEvents[] = {
+    IR_LAUNCHER_CLICK(0, treeRow(kFreshBrokenRow)),
+    move(6, kAwayFromWidgets),
+    IR_LAUNCHER_KEY(8, IRInput::kKeyButtonEnter),
+    move(90, kAwayFromWidgets),
+};
+constexpr Step kFreshLoaderEvents[] = {
+    IR_LAUNCHER_CLICK(0, treeRow(kFreshLoaderRow)),
+    IR_LAUNCHER_CLICK(6, kRunFirstTarget),
+    move(60, kAwayFromWidgets),
+};
 // Frames for main.lua to read the shot's status file and rebuild the header.
 constexpr Step kStatusEvents[] = {move(0, kAwayFromWidgets), move(12, kAwayFromWidgets)};
 // The worktree is deleted before this shot's first event (onGuiAssertFrame).
@@ -369,6 +399,14 @@ constexpr SessionShot kMultiRootShots[] = {
     shot("multi_root_vanished", kMultiVanishedEvents),
 };
 constexpr int kMultiRootVanishedShot = 6;
+
+constexpr SessionShot kRunFreshnessShots[] = {
+    shot("run_freshness_marks"),
+    shot("run_freshness_current", kFreshCurrentEvents),
+    shot("run_freshness_stale", kFreshStaleEvents),
+    shot("run_freshness_failed_build", kFreshBrokenEvents),
+    shot("run_freshness_missing_library", kFreshLoaderEvents),
+};
 
 } // namespace IRLauncher
 

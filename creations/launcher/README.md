@@ -18,8 +18,19 @@ than its executable, or when a newer Lua script differs from its staged copy.
 The check includes shared native engine inputs and the target's source
 directory when it mirrors its build output directory. This is a timestamp
 estimate for the build shown by the catalog. Press F5 to refresh
-after editing or building outside the launcher. Use **Build + Run** to build
-before running.
+after editing or building outside the launcher.
+
+**Run** builds a target marked **Rebuild** first, says so in the Activity
+panel, and starts it only when that build succeeds. An unmarked target starts
+at once; **Build + Run** builds either kind. The mark can be wrong: a newer
+header the target never includes sets it, and a build that relinks nothing
+leaves the executable's time unchanged, so each Run repeats a build with
+nothing to do.
+
+When a program cannot start because a library it links is gone, **Last run**
+names the library. Building the target links it to the installed one. macOS and
+Linux report the name; Windows shows its own dialog and the launcher shows only
+the exit code.
 
 ## Run options
 

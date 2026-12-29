@@ -43,7 +43,10 @@ local r = IREngine.handOff{
   before the GPU drain and before any child process starts.
 - With a configured tool root, hand-off requests
   `<toolRoot>/build/ir-run-results/<target>.last.json`; `r.verdict` is the
-  parsed `RESULT=` class, or nil when no result file was written. Without a
+  parsed `RESULT=` class, or nil when no result file was written. When that
+  file says the dynamic loader stopped the child, `r.error` is
+  `missing library <file name>`; a lease that could not be reacquired still
+  wins. Without a
   tool root, the child inherits `IRREDEN_BUILD_DIR` and no result file is
   requested.
 
@@ -134,7 +137,11 @@ lease change.
 Every printed result class can also be persisted with `ir-run --result-file
 <path>` or `IR_RUN_RESULT_FILE`. The wrapper creates the parent directory and
 writes `{ verdict, exe, exit, signal, argv, at }` atomically. The stdout line
-remains the compatibility surface for existing consumers.
+remains the compatibility surface for existing consumers. A `CRASH` the dynamic
+loader caused adds `reason=missing-library library=<file name>` to the line and
+the same two string fields to the file. It is read from the loader's message on
+stderr together with its exit status (macOS dyld 134, glibc 127), never from the
+status alone. Native Windows names no library.
 
 ## Constraints
 
@@ -166,7 +173,8 @@ remains the compatibility surface for existing consumers.
 - `bash scripts/fleet/tests/run_all.sh --only ir_run_handoff_lock` — the real
   wrapper lending its lock to one nested `ir-run` and taking it back.
 - `bash scripts/fleet/tests/run_all.sh --only ir_run_result_file` — CLEAN,
-  CRASH, ALIVE-TIMEOUT and TERM-IGNORED stdout/JSON verdict parity.
+  CRASH, ALIVE-TIMEOUT and TERM-IGNORED stdout/JSON verdict parity;
+  `ir_run_loader_stop` covers the loader reason in both.
 - `fleet-run --timeout 120 IRLuaWidgetsDemo --hand-off-fixture auto` — the
   round trip end to end: `LUA_WIDGETS HANDOFF before` and `resumed` print equal
   `frame=` / `tick=` readings, the child's verdict, then the parent's.

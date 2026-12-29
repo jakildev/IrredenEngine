@@ -175,13 +175,15 @@ function app.applyCatalog(result)
     end
     settingsModule.migrateLegacyPresets(app.settings, app.creations)
     if IRTest then
-        local lastRuns = {}
+        local lastRuns, rebuilds = {}, {}
         for _, creation in ipairs(app.creations) do
             for _, target in ipairs(creation.targets) do
                 lastRuns[#lastRuns + 1] = creation.root .. ":" .. target.name .. "=" ..
                     (target.lastRun and target.lastRun.exe or "-")
+                rebuilds[#rebuilds + 1] = target.name .. "=" .. tostring(target.rebuildSuggested)
             end
         end
+        IRTest.report("rebuilds", table.concat(rebuilds, "|"))
         IRTest.report("lastRuns", table.concat(lastRuns, "|"))
     end
     if app.selectedDir and not app.byDir[app.selectedDir] then
@@ -463,11 +465,14 @@ function app.run(index, forceBuild)
     local function queue()
         app.pendingRun = { target = target.name, argv = argv, root = creation.root }
     end
-    if target.built and not forceBuild then
-        queue()
-    else
-        app.log("RUN " .. target.name .. (forceBuild and ": building first" or ": not built yet, building first"))
+    local buildFirst = forceBuild and "building first"
+        or not target.built and "not built yet, building first"
+        or target.rebuildSuggested and "out of date, building first"
+    if buildFirst then
+        app.log("RUN " .. target.name .. ": " .. buildFirst)
         app.build(creation, target.name, queue)
+    else
+        queue()
     end
 end
 
@@ -485,10 +490,14 @@ local function handOff(pending)
         text = pending.target .. " not run: hand-off is unavailable outside ir-run" ..
             " (start the launcher with ir-launcher)"
     else
-        text = string.format("%s verdict %s exit %s", pending.target,
+        local outcome = string.format("verdict %s exit %s",
             tostring(result.verdict or "-"), tostring(result.exitCode or "-"))
-        if result.error and result.error ~= "" then
-            text = text .. " (" .. result.error .. ")"
+        local problem = result.error or ""
+        if problem:find("^missing library ") then
+            -- The result label is cut at its width, so the cause comes first.
+            text = string.format("%s %s, %s", pending.target, problem, outcome)
+        else
+            text = pending.target .. " " .. outcome .. (problem ~= "" and " (" .. problem .. ")" or "")
         end
     end
     app.log("RUN " .. text)

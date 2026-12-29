@@ -97,7 +97,11 @@ end
 function M.setResult(log, text)
     log.lastResult = "Last run   " .. text
     if log.result then
-        IRGui.setLabelText(log.result, L.fit(log.lastResult, L.log.width))
+        local shown = L.fit(log.lastResult, L.log.width)
+        IRGui.setLabelText(log.result, shown)
+        if IRTest then
+            IRTest.report("lastRunShown", shown)
+        end
     end
 end
 

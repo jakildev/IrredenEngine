@@ -275,6 +275,70 @@ TEST(HandOffTest, OversizedResultFileYieldsNoVerdict) {
     EXPECT_FALSE(outcome.result_.verdict_.has_value());
 }
 
+// Runs a hand-off whose child exits 134 after writing @p json as its result.
+HandOffOutcome crashWithResult(
+    const std::string &json, StubPlatform &platform, const HandOffEnvironment &environment
+) {
+    const IRTest::ScopedTempDir rootDir("handoff-crash-result");
+    std::filesystem::create_directories(rootDir.path() / "build");
+    platform.child_ = ChildExit{true, 134, ""};
+    platform.childHook_ = [&json](const std::vector<std::string> &argv) {
+        const auto result = std::ranges::find(argv, "--result-file");
+        ASSERT_NE(result, argv.end());
+        std::ofstream(std::filesystem::path{*std::next(result)}) << json;
+    };
+    return runHandOff(HandOffRequest{{"IRDemo"}}, environment, platform, rootDir.path());
+}
+
+TEST(HandOffTest, MissingLibraryIsTheError) {
+    StubPlatform platform;
+    const HandOffOutcome outcome = crashWithResult(
+        R"({"verdict":"CRASH","reason":"missing-library","library":"libfmtd.10.dylib"})",
+        platform,
+        wrapperOnly()
+    );
+
+    EXPECT_FALSE(outcome.result_.ok_);
+    EXPECT_EQ(outcome.result_.verdict_, "CRASH");
+    EXPECT_EQ(outcome.result_.exitCode_, 134);
+    EXPECT_EQ(outcome.result_.error_, "missing library libfmtd.10.dylib");
+}
+
+TEST(HandOffTest, ResultWithoutAUsableLibraryKeepsTheVerdictAndTheGenericError) {
+    const std::string tooLong(129, 'x');
+    for (const std::string &fields :
+         {std::string{},
+          std::string{R"(,"reason":"missing-library")"},
+          std::string{R"(,"library":"libfmtd.10.dylib")"},
+          std::string{R"(,"reason":"other","library":"libfmtd.10.dylib")"},
+          std::string{R"(,"reason":7,"library":"libfmtd.10.dylib")"},
+          std::string{R"(,"reason":"missing-library","library":["libfmtd.10.dylib"])"},
+          std::string{R"(,"reason":"missing-library","library":"")"},
+          std::string{R"(,"reason":"missing-library","library":"lib\nfmt")"},
+          R"(,"reason":"missing-library","library":")" + tooLong + "\""}) {
+        StubPlatform platform;
+        const HandOffOutcome outcome =
+            crashWithResult(R"({"verdict":"CRASH")" + fields + "}", platform, wrapperOnly());
+
+        EXPECT_EQ(outcome.result_.verdict_, "CRASH") << fields;
+        EXPECT_EQ(outcome.result_.error_, "the child exited with 134") << fields;
+    }
+}
+
+TEST(HandOffTest, LostLeaseWinsOverAMissingLibrary) {
+    StubPlatform platform;
+    platform.reacquire_ = ChildExit{true, 1, ""};
+    const HandOffOutcome outcome = crashWithResult(
+        R"({"verdict":"CRASH","reason":"missing-library","library":"libfmtd.10.dylib"})",
+        platform,
+        withLease()
+    );
+
+    EXPECT_TRUE(outcome.leaseLost_);
+    EXPECT_NE(outcome.result_.error_.find("reacquire"), std::string::npos);
+    EXPECT_EQ(outcome.result_.error_.find("missing library"), std::string::npos);
+}
+
 TEST(HandOffTest, WithoutToolRootUsesNoBuildDirOrResultFile) {
     StubPlatform platform;
     const HandOffOutcome outcome = runHandOff(HandOffRequest{{"IRDemo"}}, wrapperOnly(), platform);
