@@ -68,13 +68,14 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 A record of target T is current while all of these hold:
 
 1. A build that named T through `ir-build` succeeded, and no build of the
-   directory has failed since. A later one that succeeds without naming T keeps
-   the record.
+   directory has started since.
 2. The executable that `ir-run` would launch is the file that build left.
 3. No input is newer than that build's start. The inputs are the code of the
    engine, of the shared build files and of T's creation, every file the
-   makefiles of these list as read or copied, and every link followed to reach
-   one. Files in the build directory are outputs and are not compared.
+   makefiles of these list as read or copied, every file CMake read to generate
+   the tree, and every link followed to reach one. The `CMakeLists.txt` files of
+   other creations are left out. Files in the build directory are outputs and
+   are not compared.
 4. An edit that make's comparison of times can miss still reaches the program.
 
 **The record takes the build's dependency lists as complete**: the rules CMake
@@ -102,11 +103,14 @@ What follows from the contract:
 - **The first build in a tree without a usable `.ir-build/settled` compiles its
   target in full**, and so does the first build of each other target after it.
   Nothing shows what the tree's outputs were made from, so none of them is kept.
-- **A failed or interrupted build leaves no records in its directory**, for any
-  target: it may have staged part of one it was not asked for. That covers
-  targets that finished under `-- -k`. Rerun `fleet-build --target <T>` for each
-  one you need. A dry run (`-- -n`) or a native option the module does not know
-  counts as a build that did not finish.
+- **Each build drops every record of its directory**, whatever it was asked for:
+  it can change what any target staged or reads. Name all the targets you need in
+  one build, `fleet-build --target <T1> <T2>`. A target that is already built
+  usually costs a few seconds.
+- **A failed or interrupted build leaves no records at all.** That covers targets
+  that finished under `-- -k`: build the ones you need again. A dry run (`-- -n`)
+  or a native option the module does not know counts as a build that did not
+  finish.
 - **Builds of one directory run one at a time.** The second waits, so a record
   never covers a build that started later. A raw `cmake --build` takes no lock
   and can still stage files under a current record. If it relinks the target,

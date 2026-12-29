@@ -38,7 +38,7 @@ class BuildTree:
             self._configured(self.build / creation, source / creation)
             self.stage(target)
             self.relink(target)
-            self.complete_build(target)
+        self.complete_build(*creations)
 
     @staticmethod
     def _configured(binary: Path, source: Path) -> None:
@@ -72,6 +72,12 @@ class BuildTree:
         with listing.open("a") as stream:
             stream.write(f"{rules.parent}\n")
 
+    def configured_from(self, *paths: Path) -> None:
+        """The list configure writes of the files that generated the tree."""
+        names = "".join(f'  "{path}"\n' for path in paths)
+        (self.build / "CMakeFiles" / "Makefile.cmake").write_text(
+            f"set(CMAKE_MAKEFILE_DEPENDS\n{names}  )\n")
+
     def depend(self, target: str, *paths: Path) -> None:
         """The makefile configure generates for ``target``'s link, which depends on ``paths``."""
         creation = self.creations[target]
@@ -96,26 +102,24 @@ class BuildTree:
         state.mkdir(exist_ok=True)
         (state / "generation").write_text(secrets.token_hex(16))
 
-    def complete_build(self, target: str, start_ns: int = START_NS) -> None:
-        """Record a successful build that did not relink the executable.
+    def complete_build(self, *targets: str, start_ns: int = START_NS) -> None:
+        """Record a successful build of ``targets`` that relinked no executable.
 
-        The records of the other targets stay, as they do after such a build.
+        No other target keeps a record.
         """
-        records = {path: path.read_text() for path in self.record(target).parent.glob("*.json")}
         self.start_build()
-        self.record(target).parent.mkdir()
-        for path, text in records.items():
-            path.write_text(text)
-        info = self.exe(target).stat()
-        self.record(target).write_text(json.dumps({
-            "version": 1,
-            "target": target,
-            "source_root": str(self.source),
-            "build_type": "Debug",
-            "start_ns": start_ns,
-            "executable": {
-                "path": self.exe(target).relative_to(self.build).as_posix(),
-                "size": info.st_size,
-                "mtime_ns": info.st_mtime_ns,
-            },
-        }))
+        for target in targets:
+            self.record(target).parent.mkdir(exist_ok=True)
+            info = self.exe(target).stat()
+            self.record(target).write_text(json.dumps({
+                "version": 1,
+                "target": target,
+                "source_root": str(self.source),
+                "build_type": "Debug",
+                "start_ns": start_ns,
+                "executable": {
+                    "path": self.exe(target).relative_to(self.build).as_posix(),
+                    "size": info.st_size,
+                    "mtime_ns": info.st_mtime_ns,
+                },
+            }))

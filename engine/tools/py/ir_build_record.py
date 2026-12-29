@@ -11,14 +11,14 @@ each launch.
 A record is current while all of these hold:
 
 - A build that named the target succeeded, and no build of the directory has
-  failed since. A later one that succeeds without naming the target keeps the
-  record.
+  started since.
 - The executable that ``ir-run`` would launch is the file that build left.
 - No input is newer than that build's start. The inputs are the code of the
   engine, of the shared build files and of the target's creation, every file
-  that the makefiles of these list as read or copied, and every symbolic link
-  followed to reach one. What lies in the build directory is output, which only
-  a build changes, so it is not compared.
+  that the makefiles of these list as read or copied, every file that CMake
+  read to generate the tree, and every symbolic link followed to reach one. The
+  ``CMakeLists.txt`` files of other creations are left out. What lies in the
+  build directory is output, which only a build changes, so it is not compared.
 - An edit that make's comparison of times can miss still reaches the program.
 
 The build's start is what inputs are compared with, not the executable's
@@ -57,19 +57,19 @@ When an output that lies elsewhere, also by a symbolic link, would have to be
 made old, ``begin`` raises ``OutsideOutput``: that build gets no record, and the
 next one looks again.
 
-Any build can run any target's staging recipes: a default build does, and so
-does a target that depends on another. ``begin`` therefore sets every record of
-the directory aside, and ``publish`` brings back those of the targets it was not
-given. A failed or interrupted build leaves no record at all. Neither does a dry
-run, or a native option this module does not know. The caller keeps every other
-build of the directory out from ``begin`` to ``publish``: a record says nothing
-about a build that ran beside its own.
+Any build can change what another target staged or reads: it can run that
+target's staging recipes, or write a file that they copy. ``begin`` therefore
+drops every record of the directory, and ``publish`` writes one for each target
+it was given. A failed or interrupted build leaves no record at all. Neither does
+a dry run, or a native option this module does not know. The caller keeps every
+other build of the directory out from ``begin`` to ``publish``: a record says
+nothing about a build that ran beside its own.
 
 A reader takes no lock, so a build can start while it scans, waits or runs a
 target. ``begin`` names each build in ``<build>/.ir-build/generation``. A proof
 keeps the name it read before anything else, and holds only while that is still
 the latest build and each target still has the record and the executable the
-proof first read. ``begin`` writes the name after it moves the records and before
+proof first read. ``begin`` writes the name after it drops the records and before
 anything in the tree changes, so a reader sees no record, a new name, or a tree
 that no later build has touched.
 
@@ -181,11 +181,6 @@ class OutsideOutput(Exception):
 
 def _records_dir(build_dir: Path) -> Path:
     return build_dir / STATE_DIR / "records"
-
-
-def _held_dir(build_dir: Path) -> Path:
-    """Where the records wait while a build runs."""
-    return build_dir / STATE_DIR / "held"
 
 
 def _generation_path(build_dir: Path) -> Path:
@@ -304,16 +299,8 @@ def _identity(exe: Path, build_dir: Path) -> dict[str, Any]:
             "size": info.st_size, "mtime_ns": info.st_mtime_ns}
 
 
-def _discard_held(build_dir: Path) -> None:
-    held = _held_dir(build_dir)
-    if held.exists():
-        shutil.rmtree(held)
-
-
 def begin(build_dir: Path) -> int:
-    """Set every record aside, name the build and return its start time.
-
-    Records still held from an earlier build belong to one that did not finish.
+    """Drop every record, name the build and return its start time.
 
     The time is the modification time of the file that holds the name, so it
     comes from the clock that stamps the sources rather than the host's.
@@ -322,9 +309,8 @@ def begin(build_dir: Path) -> int:
     """
     state = build_dir / STATE_DIR
     state.mkdir(parents=True, exist_ok=True)
-    _discard_held(build_dir)
     if _records_dir(build_dir).exists():
-        os.replace(_records_dir(build_dir), _held_dir(build_dir))
+        shutil.rmtree(_records_dir(build_dir))
     rules = [rule for rule in (*_configure_rules(build_dir),
                                *(rule for _, binary, rule_dir
                                  in _with_sources(_present_rule_dirs(build_dir))
@@ -353,19 +339,14 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
             environ: dict[str, str]) -> list[str]:
     """Record every named target with one executable; return notes on the rest.
 
-    The records of the other targets come back as they were. A target with no
-    executable (``help``, ``format-changed``) is not an error and gets no note.
+    A target with no executable (``help``, ``format-changed``) is not an error and
+    gets no note.
     """
     targets, certifies = parse_build_args(args, environ)
     if not certifies:
-        _discard_held(build_dir)
         return ["native build options do not prove the targets are up to date; "
-                "no build record written, and earlier ones dropped"]
+                "no build record written"]
     _records_dir(build_dir).mkdir(parents=True, exist_ok=True)
-    for held in _held_dir(build_dir).glob("*.json"):
-        if held.stem not in targets:
-            os.replace(held, _records_dir(build_dir) / held.name)
-    _discard_held(build_dir)
     cache = read_cache(build_dir)
     notes = []
     for target in targets:
@@ -665,7 +646,7 @@ class _MakefileInputs:
 
 def _makefile_inputs(build_dir: Path, source_root: Path,
                      creation: Path) -> _MakefileInputs | None:
-    """What the rules of ``creation`` copy, and what they and the engine's read.
+    """What the rules of ``creation`` and of the engine copy and read, and what CMake read.
 
     Demos that share an executable directory stage through one of the targets,
     so the whole creation's rules apply to each of them. ``None`` when the
@@ -687,10 +668,15 @@ def _makefile_inputs(build_dir: Path, source_root: Path,
                 read.update(dict.fromkeys(rule.prerequisites))
                 if rule.depfile and rule.depfile.is_file():
                     words.setdefault(binary, set()).update(_depfile_words(rule.depfile))
-                if in_creation:
-                    staged.update(dict.fromkeys(rule.staged))
+                staged.update(dict.fromkeys(rule.staged))
     except FileNotFoundError:
         return None
+    # Every creation is configured in the one tree, and only its own CMakeLists.txt counts.
+    others = source_root / "creations"
+    read.update((path, None) for rule in _configure_rules(build_dir)
+                for path in rule.prerequisites
+                if path.name != _CMAKE_LISTS or path.is_relative_to(creation)
+                or not path.is_relative_to(others))
     read.update((binary / word, None) for binary, listed in words.items() for word in listed)
     return _MakefileInputs(list(staged), list(read)) if readable else None
 
@@ -819,8 +805,8 @@ def _recorded_build(build_dir: Path, target: str) -> _RecordedBuild:
                     record["build_type"])
         identity = record["executable"]
     except FileNotFoundError:
-        raise StaleBuild(target, "no completed build of the target is recorded, or a later "
-                         "build of the directory did not finish") from None
+        raise StaleBuild(target, "the latest build of the directory did not name the target, "
+                         "or did not finish") from None
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise StaleBuild(target, f"the build record is not readable ({error!r})") from None
     if recorded != (RECORD_VERSION, target, source_root, cache.get("CMAKE_BUILD_TYPE", "")):

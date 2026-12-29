@@ -241,21 +241,29 @@ def resolve_build_dir(explicit: str | None, worktree: Path) -> Path:
     return Path(selected).resolve()
 
 
-def build_target(target: str, worktree: Path, build_dir: Path) -> None:
-    """Build ``target`` into ``build_dir`` through this checkout's wrapper."""
-    run([resolve_fleet_build(), "--target", target], cwd=worktree,
+def build_targets(targets: list[str], worktree: Path, build_dir: Path) -> None:
+    """Build ``targets`` into ``build_dir`` through this checkout's wrapper.
+
+    In one build, because each build drops the records of the one before it.
+    """
+    run([resolve_fleet_build(), "--target", *dict.fromkeys(targets)], cwd=worktree,
         env={**os.environ, "IRREDEN_BUILD_DIR": str(build_dir.resolve())})
 
 
 class StaleBuildExit(SystemExit):
-    """A target is not a current build; the message names the rebuild command."""
+    """A target is not a current build; the message names the rebuild command.
 
-    def __init__(self, build_dir: Path, stale: ir_build_record.StaleBuild) -> None:
+    The command names every one of ``targets``: a build of one drops the
+    records of the rest.
+    """
+
+    def __init__(self, build_dir: Path, targets: list[str],
+                 stale: ir_build_record.StaleBuild) -> None:
         newer = f"\n  changed: {stale.newer}" if stale.newer else ""
         super().__init__(
             f"STALE-BUILD: {stale.target} in {build_dir}: {stale.reason}{newer}\n"
             f"  rebuild: IRREDEN_BUILD_DIR={shlex.quote(str(build_dir))} "
-            f"{shlex.quote(resolve_fleet_build())} --target {stale.target}")
+            f"{shlex.quote(resolve_fleet_build())} --target {' '.join(targets)}")
 
 
 def require_fresh_builds(build_dir: Path, targets: list[str]) -> Callable[[], None]:
@@ -268,14 +276,15 @@ def require_fresh_builds(build_dir: Path, targets: list[str]) -> Callable[[], No
     function after each launch, before it reads the exit status, grades or
     stores anything. It raises too if a build has started since this check.
     """
+    targets = list(dict.fromkeys(targets))
+
     def exit_if_stale(check: Callable[[], Any]) -> Any:
         try:
             return check()
         except ir_build_record.StaleBuild as stale:
-            raise StaleBuildExit(build_dir, stale) from None
+            raise StaleBuildExit(build_dir, targets, stale) from None
 
-    proof = exit_if_stale(
-        lambda: ir_build_record.prove(build_dir, list(dict.fromkeys(targets))))
+    proof = exit_if_stale(lambda: ir_build_record.prove(build_dir, targets))
     return lambda: exit_if_stale(proof.confirm)
 
 

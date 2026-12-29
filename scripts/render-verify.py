@@ -1472,13 +1472,9 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     if verify_common.display_preflight("[render-verify] ") is not None:
         return tally(verify_common.EXIT_ENV_FAIL)
 
-    if not args.no_build:
-        verify_common.build_target(target, worktree, build_dir)
-        for extra in extra_runs:
-            pass_target = extra.get("target") or target
-            if pass_target != target:
-                verify_common.build_target(pass_target, worktree, build_dir)
     launched = [e.get("target") or target for e in extra_runs]
+    if not args.no_build:
+        verify_common.build_targets([target, *launched], worktree, build_dir)
     if run_default:
         launched.insert(0, target)
     confirm_builds = verify_common.require_fresh_builds(build_dir, launched)

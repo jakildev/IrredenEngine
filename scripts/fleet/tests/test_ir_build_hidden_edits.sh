@@ -33,9 +33,13 @@ beside.txt|$(basename "$EXE")
 placed.text|placed.txt
 ROWS_EOF
     # CMake compares its own inputs with the file its last generate wrote.
-    round=$(( round + 1 ))
-    hide_edit CMakeLists.txt "round$round-first" "../../CMakeFiles/cmake.check_cache" "$when"
-    expect_held "CMakeLists.txt, $when" "round$round-first"
+    for file in CMakeLists.txt ../../assets/options.cmake; do
+        round=$(( round + 1 ))
+        label="$file, $when"
+        hide_edit "$file" "round$round-first" "../../CMakeFiles/cmake.check_cache" "$when"
+        assert_contains "$(verdict)" "${file#../../}" "$label: refused by name"
+        expect_held "$label" "round$round-first"
+    done
 done
 
 # What a recipe line copies, in each form that CMake and make give it.

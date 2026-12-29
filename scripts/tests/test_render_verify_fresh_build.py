@@ -4,6 +4,7 @@ Drives ``main()`` over a synthetic source tree and build tree. The launch is
 replaced by a stub that writes the screenshots, so nothing is built or run.
 """
 
+import functools
 import importlib.machinery
 import importlib.util
 import io
@@ -59,7 +60,7 @@ class RenderFixture(unittest.TestCase):
             path.write_bytes(b"reference")
         return refs / BACKEND
 
-    def drive(self, *argv, results=None, frames=1):
+    def drive(self, *argv, results=None, frames=1, no_build=True):
         def fake_pass(command, **_kwargs):
             self.commands.append(command)
             build = Path(command[command.index("--build-dir") + 1])
@@ -90,7 +91,7 @@ class RenderFixture(unittest.TestCase):
                 patch.object(_rv.verify_common, "detect_backend", return_value=BACKEND), \
                 patch.object(_rv.verify_common, "display_preflight", return_value=None), \
                 redirect_stdout(out), redirect_stderr(err):
-            rc = _rv.main(["--no-build", *argv])
+            rc = _rv.main([*["--no-build"] * no_build, *argv])
         return rc, out.getvalue()
 
 
@@ -260,7 +261,7 @@ class StaleBuildTest(RenderFixture):
         self.commands.clear()
         os.utime(embedded, ns=(NEWER_NS, NEWER_NS))
         self.assert_refused("--target", MAIN, mentions=(str(embedded),))
-        tree.complete_build(MAIN, NEWER_NS + 1)
+        tree.complete_build(MAIN, start_ns=NEWER_NS + 1)
         self.assertEqual(self.drive("--target", MAIN)[0], 0)
 
     def test_build_tree_that_does_not_say_what_it_stages_is_refused(self):
@@ -277,12 +278,51 @@ class StaleBuildTest(RenderFixture):
                                       "shots": ["b"]}])
         update = ("--target", MAIN, "--update-references", "--force")
         tree.record(EXTRA).unlink()
-        self.assert_refused(*update, mentions=(EXTRA, "no completed build"))
+        self.assert_refused(*update, mentions=(
+            EXTRA, "did not name the target", f"--target {MAIN} {EXTRA}"))
         self.assertEqual({p.read_bytes() for p in refs.rglob("*.png")}, {b"reference"})
 
-        tree.complete_build(EXTRA)
+        tree.complete_build(MAIN, EXTRA)
         self.assertEqual(self.drive(*update)[0], 0)
         self.assertEqual({p.read_bytes() for p in refs.rglob("*.png")}, {b"capture"})
+
+    def test_one_build_names_every_target_of_the_run(self):
+        """A second build would drop the record that the first one wrote."""
+        tree = BuildTree(self.head, {MAIN: "creations/demos/fake",
+                                     EXTRA: "creations/demos/fake"})
+        self.demo("fake", MAIN, shots=["a"], references=["a", f"{EXTRA}/b"],
+                  extra_runs=[{"name": "extra", "target": EXTRA, "demo_args": [],
+                               "shots": ["b"]}])
+        shutil.rmtree(tree.build / ".ir-build")
+        builds = []
+
+        def build(command, **_kwargs):
+            builds.append(command[1:])
+            tree.complete_build(*command[2:])
+
+        with patch.object(_rv.verify_common, "run", side_effect=build):
+            self.assertEqual(self.drive("--target", MAIN, no_build=False)[0], 0)
+        self.assertEqual(builds, [["--target", MAIN, EXTRA]])
+
+    def test_files_cmake_read_to_generate_the_tree_are_inputs(self):
+        """All but the CMakeLists.txt files of other creations."""
+        tree = BuildTree(self.head, {MAIN: "creations/demos/fake", EXTRA: "creations/other"})
+        self.demo("fake", MAIN, shots=["a"], references=["a"])
+        counts = {"assets/options.cmake": True, "assets/version.txt": True,
+                  "creations/other/shared.cmake": True, "creations/demos/fake/CMakeLists.txt": True,
+                  "creations/other/CMakeLists.txt": False}
+        tree.configured_from(*map(tree.write, counts), tree.build / "generated.cmake")
+        (tree.build / "generated.cmake").write_text("newer than every record\n")
+        self.assertEqual(self.drive("--target", MAIN)[0], 0)
+        for name, is_input in counts.items():
+            with self.subTest(changed=name):
+                self.commands.clear()
+                changed = tree.write(name, NEWER_NS)
+                if is_input:
+                    self.assert_refused("--target", MAIN, mentions=(str(changed),))
+                else:
+                    self.assertEqual(self.drive("--target", MAIN)[0], 0)
+                tree.write(name)
 
     def test_only_the_selected_extra_target_must_be_current(self):
         tree = BuildTree(self.head, {MAIN: "creations/demos/fake",
@@ -329,8 +369,7 @@ class BuildDuringTheRunTest(RenderFixture):
             path = self.refs / f"{name}.png"
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(b"reference")
-        self.tree.complete_build(MAIN)
-        self.tree.complete_build(EXTRA)
+        self.tree.complete_build(MAIN, EXTRA)
         self.commands.clear()
         self.compared.clear()
         archive = self.head.with_name("archive")
@@ -435,26 +474,33 @@ class BuildDuringTheRunTest(RenderFixture):
                                  {*self.SHOTS[:max(launched - 1, 0)]} - {None})
 
     def test_no_step_of_a_starting_build_leaves_a_proof_that_holds(self):
-        """Every interleaving of begin's three writes with the four reads of a proof."""
+        """Every interleaving of begin's three changes with the four reads of a proof."""
         build = self.tree.build
-        replace, generation = os.replace, record_module._generation
+        changes = {"replace": os.replace, "rmtree": shutil.rmtree}
+        generation = record_module._generation
         recorded = record_module._recorded_build
-        # How many of begin's writes are done before each of the proof's reads.
+        # How many of begin's changes are done before each of the proof's reads.
         for before in itertools.combinations_with_replacement(range(4), 4):
             with self.subTest(done_before_each_read=before):
                 self.prepare("compare")
                 writes = []
-                with patch.object(record_module.os, "replace",
-                                  side_effect=lambda *move, writes=writes: writes.append(move)):
+
+                def later(name, writes=writes):
+                    return lambda *args: writes.append(
+                        functools.partial(changes[name], *args))
+
+                with patch.object(record_module.os, "replace", side_effect=later("replace")), \
+                        patch.object(record_module.shutil, "rmtree", side_effect=later("rmtree")):
                     record_module.begin(build)
-                self.assertEqual(len(writes), 3)
+                self.assertEqual([write.func for write in writes],
+                                 [shutil.rmtree, os.replace, os.replace])
                 reads = iter(before)
                 done = 0
 
                 def catch_up(writes=writes, reads=reads):
                     nonlocal done
-                    for move in writes[done:(done := next(reads))]:
-                        replace(*move)
+                    for write in writes[done:(done := next(reads))]:
+                        write()
 
                 def read_generation(*args, catch_up=catch_up):
                     catch_up()
@@ -471,8 +517,8 @@ class BuildDuringTheRunTest(RenderFixture):
                         proof = record_module.prove(build, [MAIN])
                     except record_module.StaleBuild:
                         pass
-                for move in writes[done:]:
-                    replace(*move)
+                for write in writes[done:]:
+                    write()
                 if before == (0, 0, 0, 0):
                     self.assertIsNotNone(proof)
                 if proof is not None:

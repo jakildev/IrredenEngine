@@ -279,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     configs = list(CONFIGS) if args.config == "both" else [args.config]
 
     if not args.no_build:
-        verify_common.build_target(args.target, worktree, build_dir)
+        verify_common.build_targets([args.target], worktree, build_dir)
     try:
         return _run_configs(args, configs, fleet_run, listing_dir, worktree, build_dir)
     except verify_common.StaleBuildExit as stale:

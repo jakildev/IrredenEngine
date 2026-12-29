@@ -52,12 +52,14 @@ BUILD_LOG="$FIXTURE/build.log"
 SHADER="$FIXTURE/engine/render/src/shaders/a.glsl"
 UNUSED_HEADER="$FIXTURE/engine/unused.hpp"
 OUTSIDE_ASSET="$FIXTURE/assets/shared/scene.txt"
+ENGINE_ASSET="$FIXTURE/assets/payload/item.txt"
 HOOK="$FIXTURE/hook.cmake"
 
 mkdir -p "$FIXTURE/engine/render/src/shaders" "$FIXTURE/engine/render/data" \
     "$FIXTURE/engine/data" "$FIXTURE/assets/shared" "$FIXTURE/creations/pair" \
-    "$FIXTURE/elsewhere/pack"
+    "$FIXTURE/elsewhere/pack" "$FIXTURE/assets/payload"
 echo "one" > "$SHADER"
+echo "one" > "$ENGINE_ASSET"
 echo "one" > "$OUTSIDE_ASSET"
 echo "one" > "$FIXTURE/elsewhere/pack/scene.txt"
 ln -s "$FIXTURE/elsewhere/pack" "$FIXTURE/assets/pack"
@@ -69,7 +71,12 @@ cmake_minimum_required(VERSION 3.20)
 project(probe C)
 include("$SCRIPT_DIR/cmake/ir_functions.cmake")
 add_custom_target(hook COMMAND \${CMAKE_COMMAND} -P "$HOOK")
+add_subdirectory(engine)
 add_subdirectory(creations/pair)
+CMAKE_EOF
+cat > "$FIXTURE/engine/CMakeLists.txt" <<'CMAKE_EOF'
+add_custom_target(engineAssets COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${PROJECT_SOURCE_DIR}/assets/payload ${CMAKE_CURRENT_BINARY_DIR}/payload)
 CMAKE_EOF
 cat > "$FIXTURE/creations/pair/CMakeLists.txt" <<'CMAKE_EOF'
 foreach(name alpha beta)
@@ -78,7 +85,7 @@ foreach(name alpha beta)
         ${PROJECT_SOURCE_DIR}/assets/pack pack)
     add_custom_command(TARGET ${name}Assets POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy
         ${PROJECT_SOURCE_DIR}/assets/single.txt ${CMAKE_CURRENT_BINARY_DIR}/single.txt)
-    add_dependencies(${name} hook)
+    add_dependencies(${name} hook engineAssets)
 endforeach()
 # They stage into one directory, which two at a time would remove under each other.
 add_dependencies(betaAssets alphaAssets)
@@ -145,6 +152,9 @@ assert_eq "$(tail -1 "$BUILD/creations/pair/shaders/a.glsl")" "// edited" \
     "T2 shader: the edit was staged"
 edit_and_rebuild "T2 unused header" "$UNUSED_HEADER"
 edit_and_rebuild "T2 directory staged from outside the creation" "$OUTSIDE_ASSET"
+edit_and_rebuild "T2 directory staged by an engine rule" "$ENGINE_ASSET"
+assert_eq "$(tail -1 "$BUILD/engine/payload/item.txt")" "// edited" \
+    "T2 directory staged by an engine rule: the edit was staged"
 
 echo "T3: a build of one target does not certify the other"
 assert_contains "$(verdict beta)" "stale" "T3: beta still needs its own build"
@@ -269,7 +279,7 @@ second=0; wait "$SECOND_PID" || second=$?
 assert_eq "$first" "0" "T11: the first build succeeds"
 assert_eq "$(( second != 0 ))" "1" "T11: the second build fails"
 assert_eq "$(mtime "$ALPHA_EXE")" "$before" "T11: neither relinked the executable"
-assert_eq "$(verdict alpha | grep -c 'no completed build')" "1" "T11: the target is refused"
+assert_eq "$(verdict alpha | grep -c 'did not finish')" "1" "T11: the target is refused"
 
 echo "T12: a build that outlives its signalled wrapper still keeps others out"
 start_blocked_build "$FIXTURE/first.log"
@@ -300,14 +310,19 @@ HOOK_EOF
     assert_contains "$(verdict alpha)" "did not finish" "$label: alpha is refused"
 done
 
-echo "T14: a build that succeeds brings back the other records, but none from a failed one"
+echo "T14: a build leaves records of the targets it named and of no other"
 : > "$HOOK"
-build zero T14 --target beta
-assert_eq "$(recorded alpha) $(recorded beta)" "no yes" "T14: alpha needs its own build"
-build zero "T14 alpha" --target alpha
-assert_eq "$(verdict beta)" "current" "T14: beta stays current beside alpha's build"
-build zero "T14 default"
-assert_eq "$(verdict alpha) $(verdict beta)" "current current" "T14: both survive a default build"
+for args in "--target alpha beta" "--target beta" "--target alpha" "--target alpha beta" ""; do
+    label="T14 '${args:-no target}'"
+    # shellcheck disable=SC2086  # word splitting builds the argument list
+    build zero "$label" $args
+    for target in alpha beta; do
+        expected=no
+        [[ "$args" != *"$target"* ]] || expected=yes
+        assert_eq "$(recorded "$target")" "$expected" "$label: whether $target is recorded"
+    done
+done
+assert_contains "$(verdict alpha)" "did not name the target" "T14: the refusal says why"
 
 echo "T15: everything copy_directory stages is checked, through links too"
 LINKED="$FIXTURE/elsewhere"
@@ -398,7 +413,7 @@ assert_contains "$(prove_across 'message(FATAL_ERROR "staging failed")')" \
 build zero "T17 again" --target alpha
 assert_contains "$(prove_across '')" \
     "succeeded another build of the directory started" "T17: a build that succeeds"
-assert_eq "$(verdict alpha)" "current" "T17: and a new check accepts what it left"
+assert_contains "$(verdict alpha)" "did not name the target" "T17: and a new check refuses it too"
 
 echo "T18: no character of the build directory's name hides the packaged copy"
 for name in 'build[1]' 'b*d' 'b?d' 'build 2' '-build' 'b(1)'; do

@@ -37,9 +37,9 @@
 # A successful build of explicitly named targets is recorded in the build dir
 # (engine/tools/py/ir_build_record.py): the build's start time and the
 # executable it left. The verifiers' --no-build refuses a target without a
-# current record. A failed or interrupted build, whatever it was asked for,
-# leaves the build dir with no records, because it may have staged part of any
-# target; build the ones you need again by name. In a tree built before records
+# current record. Every build first drops all records of the build dir, whatever
+# it was asked for, because it can change what any target staged or reads. Name
+# every target you need in one build. In a tree built before records
 # existed, the first build of each target compiles it in full. Recording never
 # changes the exit status.
 #
@@ -201,10 +201,9 @@ RECORD_START=""
 if ! RECORD_START="$(python3 "$IR_BUILD_RECORD" begin --build-dir "$BUILD_DIR" |
         tr -d '\r')"; then
     RECORD_START=""
-    # An earlier record must not outlive a build that could not set it aside.
+    # An earlier record must not outlive a build that could not drop it.
     # `settled` stays: it tells the next build which edits it must still check.
-    rm -rf "$BUILD_DIR/.ir-build/records" "$BUILD_DIR/.ir-build/held" \
-        "$BUILD_DIR/.ir-build/generation"
+    rm -rf "$BUILD_DIR/.ir-build/records" "$BUILD_DIR/.ir-build/generation"
     ir_record_warn "could not start a build record"
 fi
 

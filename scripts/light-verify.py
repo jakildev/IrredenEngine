@@ -673,7 +673,7 @@ def _verify_target(
     print(f"\n[light-verify] target={args.target}  backend={backend}")
 
     if not args.no_build:
-        verify_common.build_target(args.target, worktree, build_dir)
+        verify_common.build_targets([args.target], worktree, build_dir)
     confirm_builds = verify_common.require_fresh_builds(build_dir, [args.target])
 
     exe = verify_common.find_exe(build_dir, args.target, DEMO_NAME)

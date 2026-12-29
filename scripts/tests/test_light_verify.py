@@ -240,7 +240,7 @@ class LightVerifyCompletionTest(unittest.TestCase):
                 record.write_text(text)
                 self.assert_refused("build record")
         record.unlink()
-        self.assert_refused("no completed build")
+        self.assert_refused("did not name the target")
 
     def test_replaced_executable_is_refused(self):
         self.tree.relink(TARGET, NEWER_NS)
