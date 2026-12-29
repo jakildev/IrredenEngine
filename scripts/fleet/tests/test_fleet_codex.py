@@ -27,7 +27,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_policy as policy
-import fleet_dispatch_scratch as scratch
 
 
 class Transport(unittest.TestCase):
@@ -300,9 +299,12 @@ class Transport(unittest.TestCase):
             session = json.dumps({"session_id": "existing-session", **times})
 
             def ends(sidecar, launched=launched):
-                with patch.object(scratch, "sessions_dir", return_value=sidecar.parent):
-                    return [bool(scratch.expire("pool-1", launched + since))
-                            for since in (8 * day, 8 * day + 1)]
+                return [bool(subprocess.run(
+                    [sys.executable, Path(codex.__file__).with_name("fleet_dispatch_scratch.py"),
+                     "expire", "--agent", "pool-1", "--now", str(launched + since)],
+                    env={**os.environ, "FLEET_SESSIONS_DIR": str(sidecar.parent)},
+                    check=True, capture_output=True, text=True).stdout)
+                    for since in (8 * day, 8 * day + 1)]
 
             with self.subTest(times=times):
                 self.assertEqual(self._resume(session, spawn=refused, look=ends, modified=launched),
