@@ -64,8 +64,8 @@ A build also writes files that its own compiles read, and may do so too late.
 when a file it looked for has appeared there since, and it did not read that file,
 or when one it did read has been given other content after the object was written.
 A linked output is out of date when a file its line leads to was written after it.
-``publish`` looks for all three, and then records nothing. The next ``begin`` makes
-those outputs old.
+``publish`` looks for all three, and then records no target that such an output is part
+of. The next ``begin`` makes those outputs old.
 
 Only files in the build directory are ever changed. A hard link shares its times
 with every other name of the file, so such an output is replaced by a copy first.
@@ -76,7 +76,7 @@ next one looks again.
 Any build can run any target's staging recipes: a default build does, and so
 does a target that depends on another. ``begin`` therefore sets every record of
 the directory aside, and ``publish`` brings back those of the targets it was not
-given. A failed or interrupted build leaves no record at all. Neither does a dry
+given, unless the build wrote a file that one of them is made from. A failed or interrupted build leaves no record at all. Neither does a dry
 run, or a native option this module does not know. The caller keeps every other
 build of the directory out from ``begin`` to ``publish``: a record says nothing
 about a build that ran beside its own.
@@ -93,6 +93,13 @@ The makefiles CMake generated name what no file name shows to be an input:
 files staged from outside a creation, and every file a rule depends on, such as
 one the linker embeds. So this works for a tree configured by any version of the
 engine.
+
+They also name what a target is made from: its own rules, those of every target it
+depends on, and the rule of each output of another target that one of these names. What
+these list, name or have written down as read counts, headers outside the source tree
+included. What any other target compiles or links does not. What another target of the
+creation copies or generates does, since demos that share a directory find it there,
+except for a file that a link of the checked target itself wrote.
 
 An input is what a build opens, by whatever path: the file, and every symbolic
 link followed to reach it. One rule leaves things out: what lies in the build
@@ -196,6 +203,8 @@ _LINK_DEPFILE = "link.d"
 _SEARCH_IN_OPTIONS_RE = re.compile(
     rb'(?:^|\s)-(?:I|isystem|iquote|idirafter)\s*("[^"]*"|(?:\\ |[^\s"])+)', re.MULTILINE)
 _COMMENT_LINE_RE = re.compile(rb"^#.*$", re.MULTILINE)
+# One target that another depends on, in CMake's makefile of targets.
+_DEPENDENCY_RE = re.compile(r"^(\S.*\.dir)/all: (.+\.dir)/all$", re.MULTILINE)
 _VARIABLE_RE = re.compile(r"^(\w+) = ?(.*)$", re.MULTILINE)
 _REFERENCE_RE = re.compile(r"\$\((\w+)\)")
 # A blank that is not ASCII is a character of a word like any other, here as in every
@@ -629,19 +638,21 @@ def publish(build_dir: Path, start_ns: int, args: list[str],
         _discard_held(build_dir)
         return ["native build options do not prove the targets are up to date; "
                 "no build record written, and earlier ones dropped"]
-    late = _compiled_too_early(build_dir)
-    if late:
-        _discard_held(build_dir)
-        return [f"{late[0]} may have been compiled before this build wrote a file that it "
-                "looks for; no build record written, build the target again"]
     _records_dir(build_dir).mkdir(parents=True, exist_ok=True)
-    for held in _held_dir(build_dir).glob("*.json"):
-        if held.stem not in targets:
-            os.replace(held, _records_dir(build_dir) / held.name)
+    held = {path.stem: path for path in _held_dir(build_dir).glob("*.json")
+            if path.stem not in targets}
+    late = _held_up(build_dir, _compiled_too_early(build_dir), start_ns, targets, list(held))
+    for target in held.keys() - late.keys():
+        os.replace(held[target], _records_dir(build_dir) / held[target].name)
     _discard_held(build_dir)
     cache = read_cache(build_dir)
     notes = []
     for target in targets:
+        if target in late:
+            notes.append(f"{late[target]} may have been compiled before this build wrote a file "
+                         f"that it looks for; no build record written for {target}, build the "
+                         "target again")
+            continue
         executables = find_executables(build_dir, target)
         if len(executables) > 1:
             notes.append(f"{target} matches {len(executables)} executables "
@@ -947,8 +958,11 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
     for directory in _outermost(commands.searched()):
         if not directory.is_relative_to(build_dir) and not _reached(directory, roots):
             scan.look(_names(directory, build_dir), f"names {directory}", searched=True)
-    restaged = {source: scan.look(_walk(source, build_dir, code_only=False), f"all {source}")
-                for source in {source for rule in rules for source in rule.staged}}
+    # A rule can copy what its own link wrote just before.
+    left = {rule.output: commands.left_by(rule) for rule in rules if rule.staged}
+    restaged = {(source, own): scan.look(_staged(source, own, build_dir), f"all {source}")
+                for source, own in {(source, left[rule.output])
+                                    for rule in rules for source in rule.staged}}
     renamed = {path for path in commands.named()
                if not Path(path).is_relative_to(build_dir)
                and scan.look(_opened(Path(path), build_dir), named=True)}
@@ -971,7 +985,7 @@ def _unproven(build_dir: Path, targets: list[tuple[Path, Path, Path]], rules: li
     if scan.new and _configured(build_dir).is_file():
         yield _configured(build_dir)
     for rule in rules:
-        if (any(restaged[source] for source in rule.staged)
+        if (any(restaged[source, left[rule.output]] for source in rule.staged)
                 or renamed and not renamed.isdisjoint(commands.named_by(rule))):
             yield rule.output
         elif unseen or names:
@@ -1185,6 +1199,15 @@ class _Compiles:
         self._inputs: dict[Path, frozenset[str]] = {}
         self._joined: dict[Path, dict[str, str]] = {}
 
+    def told(self, rule: _Rule) -> frozenset[str]:
+        """What a compile or a link takes in besides what it wrote down as read.
+
+        Another rule may leave its output alone when it comes out the same, so that it is
+        older than what the rule lists proves nothing.
+        """
+        named = self.commands.named_by(rule)
+        return named.union(map(str, rule.prerequisites)) if rule.source or rule.links else named
+
     def inputs(self, rule: _Rule) -> frozenset[str]:
         found = self._inputs.get(rule.output)
         if found is None:
@@ -1197,7 +1220,7 @@ class _Compiles:
 
     def every_input(self) -> set[str]:
         return set().union(*map(self.inputs, self.rules),
-                           *map(self.commands.named_by, [*self.rules, *self.links]))
+                           *map(self.told, [*self.rules, *self.links]))
 
     def seeking(self, names: set[str]) -> Iterator[tuple[_Rule, set[str]]]:
         """Each compile that may have looked for one of ``names``, and the spellings it used.
@@ -1394,6 +1417,11 @@ class _Commands:
             left[path] = state
         return left.get(path) == state
 
+    def left_by(self, rule: _Rule) -> frozenset[str]:
+        """The files besides its output that the link of ``rule`` wrote, those still as it left."""
+        return frozenset(path for path, state in self.linked.get(str(rule.output), {}).items()
+                         if _left_state(path) == state)
+
     def _is_claimed_later(self, rule: _Rule, path: str) -> bool:
         """Whether the build made another output, not before that of ``rule``, whose link may
         write ``path``.
@@ -1448,6 +1476,81 @@ class _Commands:
                 return None
             words = self._words[rule_dir, name] = _SHELL_WORD_RE.findall(text)
         return words
+
+
+@dataclass(frozen=True)
+class _Parts:
+    """What an executable is made from."""
+
+    # The rule directories of its target and of every target that one depends on.
+    targets: frozenset[str]
+    # The outputs of other targets that a rule of those names, and what those name.
+    outputs: frozenset[str]
+
+
+class _Dependencies:
+    """Which rules decide whether an executable is current.
+
+    Those of its target and of the targets that one depends on, and the rule of each
+    other output that one of these names. What another target compiles or links is not
+    part of the executable. What it copies or generates may be, as demos that share a
+    directory find it there.
+    """
+
+    def __init__(self, build_dir: Path, rules: list[_Rule], commands: _Commands) -> None:
+        self.commands = commands
+        self.real = commands.real
+        self._needed: dict[str, set[str]] = {}
+        self._rules: dict[str, list[_Rule]] = {}
+        # Of each output that is there. Every target has rules for some that never are.
+        self._makers: dict[str, list[_Rule]] = {}
+        for rule in rules:
+            if rule.rule_dir:
+                self._rules.setdefault(self.real(rule.rule_dir), []).append(rule)
+        for rule in _existing(rules):
+            if rule.rule_dir:
+                self._makers.setdefault(str(rule.output), []).append(rule)
+        try:
+            text = _text(build_dir / "CMakeFiles" / "Makefile2")
+        except OSError:
+            # Without it no target is known to be apart from another.
+            self._makers.clear()
+            return
+        for names in _DEPENDENCY_RE.findall(text):
+            target, needed = (self.real(build_dir / _MAKE_ESCAPE_RE.sub(r"\1\2", name))
+                              for name in names)
+            self._needed.setdefault(target, set()).add(needed)
+
+    def of(self, exe: Path) -> _Parts | None:
+        """What ``exe`` is made from, or ``None`` if that is not known."""
+        targets = {self.real(rule.rule_dir) for rule in self._makers.get(str(exe), ())}
+        if not targets:
+            return None
+        pending = list(targets)
+        while pending:
+            needed = self._needed.get(pending.pop(), set()) - targets
+            targets |= needed
+            pending += needed
+        outputs: set[str] = set()
+        rules = [rule for target in targets for rule in self._rules.get(target, ())]
+        while rules:
+            rule = rules.pop()
+            for path in (*map(str, rule.prerequisites), *self.commands.named_by(rule)):
+                makers = self._makers.get(path, [])
+                if path not in outputs and not any(self.real(maker.rule_dir) in targets
+                                                   for maker in makers):
+                    outputs.update(str(maker.output) for maker in makers)
+                    rules += makers
+        return _Parts(frozenset(targets), frozenset(outputs))
+
+    def is_part(self, rule: _Rule, parts: _Parts | None) -> bool:
+        """Whether ``rule`` makes a part of what ``parts`` is the answer of ``of`` for."""
+        return (parts is None or str(rule.output) in parts.outputs
+                or (rule.rule_dir is not None and self.real(rule.rule_dir) in parts.targets))
+
+    def decides(self, rule: _Rule, parts: _Parts | None) -> bool:
+        """Whether an old output of ``rule`` makes that out of date."""
+        return self.is_part(rule, parts) or not (rule.source or rule.links)
 
 
 def _keeps_options(path: str, is_compiler: bool) -> bool:
@@ -1968,13 +2071,10 @@ def _outdated(compiles: _Compiles, before: _Settled,
         at_ns = output_ns[rule.output]
         if at_ns == _OLDEST_NS:
             continue
-        named = compiles.commands.named_by(rule)
+        told = compiles.told(rule)
         read = {path for path in compiles.inputs(rule) if ids[path] not in fresh}
-        late = {ids[path] for path in (read | named) & late_inputs.keys()
+        late = {ids[path] for path in (read | told) & late_inputs.keys()
                 if late_inputs[path] >= at_ns}
-        # Make remakes an output that this build left alone for a prerequisite.
-        if late and at_ns <= before.start_ns:
-            late -= set(map(_file_id, map(str, rule.prerequisites)))
         if late:
             yield rule.output
 
@@ -2059,6 +2159,42 @@ def _compiled_too_early(build_dir: Path) -> list[Path]:
     return late
 
 
+def _held_up(build_dir: Path, late: list[Path], start_ns: int, targets: list[str],
+             others: list[str]) -> dict[str, Path]:
+    """Each of ``targets`` and ``others`` that is out of date, with an output that shows it.
+
+    One of the outputs ``late`` is part of it, or for one of ``others``, which the build was
+    not asked for, one that a later build has to generate or copy again.
+    """
+    rules = _rules(build_dir, list(_with_sources(_present_rule_dirs(build_dir))))
+    outputs = set(late)
+    late_rules = [rule for rule in rules if rule.output in outputs]
+    left_rules = [rule for rule in rules if others and _is_left_behind(rule, start_ns)]
+    if not late_rules and not left_rules:
+        return {}
+    dependencies = _Dependencies(build_dir, rules,
+                                 _Commands(rules, build_dir, _load_linked(build_dir)))
+    found = {}
+    for target in (*targets, *others):
+        executables = find_executables(build_dir, target)
+        parts = dependencies.of(executables[0]) if len(executables) == 1 else None
+        for rule in late_rules if target in targets else [*late_rules, *left_rules]:
+            if dependencies.is_part(rule, parts):
+                found[target] = rule.output
+                break
+    return found
+
+
+def _is_left_behind(rule: _Rule, start_ns: int) -> bool:
+    """Whether the build since ``start_ns`` wrote a file that ``rule`` generates from, or copies,
+    and did not run ``rule`` after that."""
+    inputs = rule.staged if rule.source or rule.links else [*rule.staged, *rule.prerequisites]
+    output = _lstat(rule.output) if inputs else None
+    return output is not None and any(
+        info.st_mtime_ns >= max(start_ns, output.st_mtime_ns)
+        for info in map(_lstat, inputs) if info)
+
+
 def _source_roots(build_dir: Path, targets: list[tuple[Path, Path, Path]]) -> list[Path]:
     """The source tree, and every source directory a walk of it does not reach."""
     source_root = Path(read_cache(build_dir).get("CMAKE_HOME_DIRECTORY", build_dir))
@@ -2098,39 +2234,62 @@ def _depfile_words(rule: _Rule) -> set[str]:
 class _MakefileInputs:
     """The inputs the generated makefiles name."""
 
-    staged: list[Path]
+    # Each with the files below it that do not count.
+    staged: dict[Path, frozenset[str]]
     prerequisites: list[Path]
 
 
-def _makefile_inputs(build_dir: Path, source_root: Path,
-                     creation: Path) -> _MakefileInputs | None:
-    """What the rules of ``creation`` copy, and what they and the engine's depend on.
+def _makefile_inputs(build_dir: Path, source_root: Path, creation: Path,
+                     exe: Path) -> _MakefileInputs | None:
+    """What the rules that ``exe`` is made by depend on, and what those of ``creation`` copy.
 
-    Demos that share an executable directory stage through one of the targets,
-    so the whole creation's rules apply to each of them. ``None`` when the
-    generated makefiles do not say what is staged.
+    Demos that share an executable directory stage through one of the targets, so the
+    whole creation's rules for that apply to each of them. What the links of ``exe``
+    wrote is no input of theirs: the next build of ``exe`` would change nothing for
+    them. ``None`` when the generated makefiles do not say what is staged.
     """
     shared = [source_root / name for name in _SHARED_CODE_DIRS]
-    staged: dict[Path, None] = {}
-    prerequisites: dict[Path, None] = {}
-    readable = False
-    linked = _load_linked(build_dir)
+    rules: list[_Rule] = []
+    in_creation: set[Path | None] = set()
+    near: set[Path | None] = set()
     try:
         for source, binary, rule_dir in _with_sources(_listed_rule_dirs(build_dir)):
-            in_creation = source.is_relative_to(creation)
-            if not in_creation and not any(source.is_relative_to(root) for root in shared):
-                continue
-            readable = readable or in_creation
-            rules = _read_rules(build_dir, binary, rule_dir)
-            commands = _Commands(rules, build_dir, linked)
-            prerequisites.update(dict.fromkeys(map(Path, commands.named())))
-            for rule in rules:
-                prerequisites.update(dict.fromkeys(rule.prerequisites))
-                if in_creation:
-                    staged.update(dict.fromkeys(rule.staged))
+            rules += _read_rules(build_dir, binary, rule_dir)
+            if source.is_relative_to(creation):
+                in_creation.add(rule_dir)
+            if any(source.is_relative_to(root) for root in (creation, *shared)):
+                near.add(rule_dir)
     except FileNotFoundError:
         return None
-    return _MakefileInputs(list(staged), list(prerequisites)) if readable else None
+    if not in_creation:
+        return None
+    commands = _Commands(rules, build_dir, _load_linked(build_dir))
+    dependencies = _Dependencies(build_dir, rules, commands)
+    parts = dependencies.of(exe)
+    made_by = [rule for rule in rules if dependencies.is_part(rule, parts)
+               and (parts is not None or rule.rule_dir in near)]
+    written: frozenset[str] = frozenset()
+    if parts is not None:
+        written = written.union(*map(commands.left_by, made_by))
+    prerequisites = {path for rule in made_by
+                     for path in (*rule.prerequisites, *map(Path, commands.named_by(rule)))}
+    read: dict[Path, set[str]] = {}
+    for rule in made_by:
+        if rule.depfile and rule.depfile.is_file():
+            read.setdefault(rule.binary, set()).update(_depfile_words(rule))
+    prerequisites.update(binary / word for binary, words in read.items() for word in words)
+    staged: dict[Path, frozenset[str]] = {}
+    for rule in rules:
+        is_part = dependencies.is_part(rule, parts)
+        if rule.rule_dir in near and not is_part and dependencies.decides(rule, parts):
+            prerequisites.update(
+                path for path in (*rule.prerequisites, *map(Path, commands.named_by(rule)))
+                if commands.real(path) not in written)
+        if rule.rule_dir in in_creation:
+            own = commands.left_by(rule) if is_part else written
+            for path in rule.staged:
+                staged[path] = staged.get(path, own) & own
+    return _MakefileInputs(staged, list(prerequisites))
 
 
 def _follow(path: Path) -> tuple[list[Path], Path]:
@@ -2200,6 +2359,11 @@ def _walk(root: Path, build_dir: Path, *, code_only: bool) -> Iterator[Path]:
             yield from (here / name for name in files if here / name not in linked)
 
 
+def _staged(source: Path, own: frozenset[str], build_dir: Path) -> Iterator[Path]:
+    """The inputs below ``source``, which a rule copies, but for the files ``own``."""
+    return (path for path in _walk(source, build_dir, code_only=False) if str(path) not in own)
+
+
 def _opened(path: Path, build_dir: Path) -> Iterator[Path]:
     """``path`` itself, as make compares it, and the links followed to it."""
     links, end = _follow(path)
@@ -2211,8 +2375,8 @@ def _input_files(source_root: Path, creation: Path, named: _MakefileInputs,
     for name in (*_SHARED_FILES, f"creations/{_CMAKE_LISTS}", *_SHARED_CODE_DIRS):
         yield from _walk(source_root / name, build_dir, code_only=True)
     yield from _walk(creation, build_dir, code_only=True)
-    for path in named.staged:
-        yield from _walk(path, build_dir, code_only=False)
+    for path, own in named.staged.items():
+        yield from _staged(path, own, build_dir)
     for path in named.prerequisites:
         yield from _opened(path, build_dir)
 
@@ -2280,7 +2444,7 @@ def _check_inputs(build_dir: Path, target: str, build: _RecordedBuild) -> None:
     creation = _creation_dir(build.exe, build_dir, build.source_root)
     if creation is None:
         raise StaleBuild(target, "the target's source directory is not known")
-    named = _makefile_inputs(build_dir, build.source_root, creation)
+    named = _makefile_inputs(build_dir, build.source_root, creation, build.exe)
     if named is None:
         raise StaleBuild(target, "the build tree has no makefile that names the files it stages")
     modified, path = _newest(_input_files(build.source_root, creation, named, build_dir))

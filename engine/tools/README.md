@@ -74,7 +74,8 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
 - **A failed or interrupted build leaves no records in its directory**, for any
   target: it may have staged part of one it was not asked for. That covers
   targets that finished under `-- -k`. Rerun `fleet-build --target <T>` for each
-  one you need. A build that succeeds keeps the other targets' records.
+  one you need. A build that succeeds keeps the other targets' records, except
+  those of targets made from a file it changed.
 - **Builds of one directory run one at a time.** The second waits, so a record
   never covers a build that started later. A raw `cmake --build` takes no lock
   and can still stage files under a current record. If it relinks the target,
@@ -109,8 +110,8 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   that is asked for, or the `__has_include` itself, any new file in a searched
   directory, or anywhere in the build directory, counts. CMake runs again too, because a glob may list the file. A new
   file that nothing can ask for compiles nothing.
-- **A build that writes a header after it compiled a file which looks for it is
-  not recorded**, whether the header is new or has new content. `ir-build` names
+- **A build that writes a header after it compiled a file which looks for it does
+  not record the programs made from that file**, whether the header is new or has new content. `ir-build` names
   the output; build the target again. Where a file looks is read from its whole
   compile command, options of a single source, files of options and `CPATH`
   included. A command with any word the module does not know counts as looking
@@ -120,10 +121,15 @@ python3 engine/tools/py/ir_build_record.py check --build-dir build IRShapeDebug
   library, list or script that a link line leads to, also by `-l` or
   `-framework`. Make does not know it, so after a change the build makes the
   outputs of those commands old. When such a file is written after the program
-  was linked, as one of another target can be, the build is not recorded.
+  was linked, as one of another target can be, that program is not recorded.
   A map or another file that the link itself writes does not count while it is as
   the link left it. Edit one, and the target is refused until it is linked again.
   Two programs that both write one map may never be current together.
+- **Another target's own inputs do not make a target out of date.** What counts is
+  what the target and its dependencies compile, link and copy, headers outside
+  the source tree included, and what the rest of its creation copies or generates.
+  A build that changes a file other targets are made from drops their records
+  and keeps the rest.
 - **An output a rule writes outside the build directory is never changed.** If
   it may be stale, the build runs but is not recorded, and `ir-build` names it.
   Delete it and build the target twice: such a file counts as an input too, so
@@ -496,6 +502,7 @@ scripts/fleet/tests/test_ir_build_asked_headers.sh      # the same however a sou
 scripts/fleet/tests/test_ir_build_searched_places.sh    # the same however a compile is told where to look
 scripts/fleet/tests/test_ir_build_link_inputs.sh        # new content in a file only a link line leads to
 scripts/fleet/tests/test_ir_build_link_outputs.sh       # a file that one link writes and another one reads
+scripts/fleet/tests/test_ir_build_sibling_targets.sh    # what other targets read, write or copy
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts

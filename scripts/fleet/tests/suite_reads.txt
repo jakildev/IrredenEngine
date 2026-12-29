@@ -113,6 +113,7 @@ engine/tools/bin/ir-acquire                                      test_ir_build_n
 engine/tools/bin/ir-acquire                                      test_ir_build_outside_outputs.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_record.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_searched_places.sh
+engine/tools/bin/ir-acquire                                      test_ir_build_sibling_targets.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_stale_target_real_cmake.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_stale_target_retry.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_tree_history.sh
@@ -151,6 +152,7 @@ engine/tools/concurrency.toml                                    test_ir_build_n
 engine/tools/concurrency.toml                                    test_ir_build_outside_outputs.sh
 engine/tools/concurrency.toml                                    test_ir_build_record.sh
 engine/tools/concurrency.toml                                    test_ir_build_searched_places.sh
+engine/tools/concurrency.toml                                    test_ir_build_sibling_targets.sh
 engine/tools/concurrency.toml                                    test_ir_build_stale_target_real_cmake.sh
 engine/tools/concurrency.toml                                    test_ir_build_stale_target_retry.sh
 engine/tools/concurrency.toml                                    test_ir_build_tree_history.sh
@@ -181,6 +183,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_ir_build_n
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_outside_outputs.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_record.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_searched_places.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_build_sibling_targets.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_stale_target_real_cmake.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_stale_target_retry.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_tree_history.sh
@@ -213,6 +216,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_build_n
 engine/tools/lib/quiet_window.py                                 test_ir_build_outside_outputs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_record.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_searched_places.sh
+engine/tools/lib/quiet_window.py                                 test_ir_build_sibling_targets.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_stale_target_real_cmake.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_stale_target_retry.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_tree_history.sh
