@@ -104,8 +104,8 @@ writable. Unattended sessions need preconfigured permissions for the
 assigned worktree, required git metadata, fleet state, build/test tools,
 and GitHub operations; a blocked command produces a recoverable failure,
 never a claim-and-retry loop or a prompt a human must answer
-mid-iteration. Keep authoring and reviewer capabilities distinct and the
-human merge boundary intact; run interpreters and tests inside the
+mid-iteration. Keep authoring and reviewer capabilities distinct and never
+run a merge ([`FLEET.md`](FLEET.md) § Who merges); run interpreters and tests inside the
 workspace sandbox and approve specific external operations separately;
 never copy Claude's broad interpreter permissions into unsandboxed rules;
 never silently switch from a saved subscription login to API billing.

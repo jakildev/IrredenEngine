@@ -204,7 +204,7 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 | `--after-merge <PR>` | that PR merged; closing it unmerged never counts | reconcile R17 |
 | `--after-close <issue>` | that issue closed | R17 |
 | `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
-| `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done`, with `--hold <id>` when two wait |
+| `--owner-step "apply human:baseline-raise"` (the one owner step; the merge is never one) | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done`, with `--hold <id>` when two wait |
 
 Five rules:
 

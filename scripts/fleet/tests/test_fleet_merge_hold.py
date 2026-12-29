@@ -144,6 +144,20 @@ class Set(HoldCase):
         record = hold.parse_record(self.row()["comments"][0])
         self.assertEqual((record["repo"], record["number"]), (REPO, 30))
 
+    def test_an_owner_step_names_the_baseline_label_and_never_the_merge(self):
+        for what in ("Decide whether to merge this policy change",
+                     "the owner authorizes merging this pull request",
+                     "Owner merge decision after Linux Fleet Tests completes",
+                     "apply human:baseline-raise-later", "apply human:hold"):
+            with self.subTest(what=what):
+                self.run_refused("set", "10", *WHY, "--owner-step", what,
+                                 says="The merge is not an owner step")
+        self.run_ok("set", "10", *WHY, "--owner-step",
+                    "apply  human:baseline-raise for the launcher budget")
+        record = hold.parse_record(self.row()["comments"][0])
+        self.assertEqual((record["kind"], record["what"]),
+                         ("owner", "apply human:baseline-raise for the launcher budget"))
+
     def test_a_blank_missing_or_second_condition_writes_nothing(self):
         for args, code in (
                 ((*WHY,), 2),

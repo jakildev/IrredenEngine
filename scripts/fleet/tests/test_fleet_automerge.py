@@ -4292,7 +4292,8 @@ class MergeHold(AutomergeCase):
     LABEL = "fleet:merge-hold"
     CONDITIONS = {
         "merge": ("--after-merge", "#20"), "close": ("--after-close", "#30"),
-        "reading": ("--reading", "a frame time"), "owner": ("--owner-step", "apply the label")}
+        "reading": ("--reading", "a frame time"),
+        "owner": ("--owner-step", "apply human:baseline-raise")}
 
     def hold_tool(self, *args, change=None):
         """`fleet-merge-hold <args>` over its own GitHub, whose label state the
@@ -4394,7 +4395,7 @@ class MergeHold(AutomergeCase):
 
     def test_a_merge_hold_without_one_condition_is_refused_with_no_writes(self):
         why = ("--reason", "it goes second")
-        for args in (why, (*why, "--owner-step", " "), ("--owner-step", "apply the label"),
+        for args in (why, (*why, "--owner-step", " "), self.CONDITIONS["owner"],
                      (*why, *self.CONDITIONS["merge"], *self.CONDITIONS["close"])):
             with self.subTest(args=args):
                 status, err, wrote = self.hold_tool("set", "10", *args)

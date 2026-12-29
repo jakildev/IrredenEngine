@@ -12,7 +12,9 @@ condition:
 - `reading`: evidence that has to be posted on this pull request. It arrives as
   a receipt, a second comment that names this hold, the head the reading was
   taken on and the comment that holds the evidence.
-- `owner`: a step only the repository's owner can take.
+- `owner`: the owner's `human:baseline-raise` label, the one step only the
+  repository's owner can take. The merge is never one: an approval is the merge
+  decision.
 
 Every hold has a label name of its own because GitHub removes a label by name
 and by nothing else. A release can therefore take off only the hold it read: a
@@ -70,6 +72,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_baseline_status  # noqa: E402
 import fleet_branch_match  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_label_guard  # noqa: E402
@@ -517,6 +520,15 @@ def parse_ref(text, default_repo):
     return slug, int(match.group("n"))
 
 
+_BASELINE_STEP_RE = re.compile(
+    rf"(?<![\w:-]){re.escape(fleet_baseline_status.OWNER_LABEL)}(?![\w:-])")
+
+
+def names_baseline_step(what):
+    """Whether an owner step's text names the owner's baseline label."""
+    return bool(_BASELINE_STEP_RE.search(what))
+
+
 def build_record(args, repo):
     """The record the `set` arguments describe, its item checked live."""
     # The nonce tells this record from an equal one of an earlier hold.
@@ -530,6 +542,11 @@ def build_record(args, repo):
         if value is not None:
             if not value.strip():
                 raise Refused("the condition is blank")
+            if kind == OWNER and not names_baseline_step(value):
+                raise Refused(
+                    f"an owner step names {fleet_baseline_status.OWNER_LABEL}, the one thing "
+                    "only the owner adds. The merge is not an owner step: an approval is the "
+                    "merge decision, so approve with no hold or send the change back")
             return {**record, "kind": kind, "what": " ".join(value.split())}
     kind = MERGE if args.after_merge is not None else CLOSE
     slug, number = parse_ref(args.after_merge if kind == MERGE else args.after_close, repo)
@@ -730,7 +747,8 @@ def build_parser():
     until.add_argument("--after-merge", metavar="PR", help="until this pull request has merged")
     until.add_argument("--after-close", metavar="ISSUE", help="until this issue has closed")
     until.add_argument("--reading", metavar="WHAT", help="until this reading is posted here")
-    until.add_argument("--owner-step", metavar="WHAT", help="until the owner has done this")
+    until.add_argument("--owner-step", metavar="WHAT",
+                       help="until the owner has applied human:baseline-raise")
     reading = command("reading", cmd_reading, "Post the receipt for an awaited reading.")
     reading.add_argument("--evidence", required=True, metavar="COMMENT",
                          help="URL or id of the comment that holds the reading")
