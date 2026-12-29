@@ -263,12 +263,6 @@ endfunction()
 # one per line, to <build dir>/irargs_descriptor_targets.txt for the lint.
 function(irreden_args_descriptor target)
     set_property(GLOBAL APPEND PROPERTY IRREDEN_ARGS_DESCRIPTOR_TARGETS ${target})
-    get_property(_list_scheduled GLOBAL PROPERTY IRREDEN_ARGS_DESCRIPTOR_LIST_SCHEDULED)
-    if(NOT _list_scheduled)
-        set_property(GLOBAL PROPERTY IRREDEN_ARGS_DESCRIPTOR_LIST_SCHEDULED TRUE)
-        cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR}
-            CALL irreden_write_args_descriptor_targets)
-    endif()
 
     add_custom_command(
         TARGET ${target}
@@ -288,6 +282,10 @@ function(irreden_write_args_descriptor_targets)
     list(JOIN _targets "\n" _lines)
     file(WRITE ${CMAKE_BINARY_DIR}/irargs_descriptor_targets.txt "${_lines}\n")
 endfunction()
+# Scheduled here, not by the first call: a configure with no calls left must
+# still replace the list the previous configure wrote.
+cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR}
+    CALL irreden_write_args_descriptor_targets)
 
 # irreden_add_generated_metal — generate the Metal source of every program in
 # engine/render/src/shaders/generated_metal.json from its GLSL, at build time.

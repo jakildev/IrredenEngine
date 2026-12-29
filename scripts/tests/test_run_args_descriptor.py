@@ -223,6 +223,9 @@ class ArgsDescriptorTargetListTest(unittest.TestCase):
         self.configure("IRAlpha")
         self.assertEqual(recorded.read_text(), "IRAlpha\n")
 
+        self.configure()
+        self.assertEqual(recorded.read_text().split(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
