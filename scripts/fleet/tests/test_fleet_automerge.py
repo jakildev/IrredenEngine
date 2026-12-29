@@ -1001,6 +1001,18 @@ class Gates(AutomergeCase):
         self.mutate(labels=["fleet:approved", "human:hold"])
         self.assert_refused("blocked by label human:hold")
 
+    def test_the_owners_baseline_permit_merges_once_its_answer_is_graded_with_it(self):
+        labels = ["fleet:approved", "human:baseline-raise"]
+        self.mutate(labels=labels)
+        self.assert_refused("label input changed")
+        self.gh_log.write_text("")
+        self.mutate(labels=labels, baseline_status={
+            "context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:master;l:1;r:{REGISTRY_OID};c:{CHECKER_OID}"})
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [10])
+
     def test_missing_approval_never_lists(self):
         self.mutate(labels=["fleet:needs-macos-smoke"])
         dry = self.run_tool("--dry-run", "--repo", SLUG)

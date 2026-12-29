@@ -8,7 +8,8 @@
 # repository itself (fleet_merge_class.author_block_reason: the repository is
 # public, and nobody else's pull request is the lane's to merge), the
 # canonical label predicate (fleet_merge_class.label_block_reason:
-# `fleet:approved` present, nothing parked, held, claimed or human-owned, and
+# `fleet:approved` present, nothing parked, held, claimed or human-owned but
+# the owner's permit for a baseline raise, and
 # no smoke still owed where FLEET_AUTOMERGE_SMOKE_DEBT=wait), a non-empty
 # check rollup with every check SUCCESS or SKIPPED (an `all-checks`
 # status that is pending, or green for one pull request at the head only, is

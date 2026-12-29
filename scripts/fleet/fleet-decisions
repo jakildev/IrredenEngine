@@ -113,8 +113,9 @@
 # An approved PR under a merge hold (fleet:merge-hold, fleet_merge_hold.py) is
 # in no merge queue, since the lane merges it once the hold is off. A hold whose
 # reading is posted for the current head counts as off. A hold that
-# waits for an owner step is a decision, with the step, the reason and the age;
-# every other hold is on one status line with what it waits for.
+# waits for an owner step is a decision, with the step, the reason and the age,
+# until the owner's label is on; every other hold is on one status line with
+# what it waits for.
 #
 # Read-only on GitHub: changes no labels. It writes two kinds of host-local
 # state. ~/.fleet/state/codex-models.json is the Codex catalog reading, taken at
@@ -840,9 +841,16 @@ def merge_hold_readings(repo, reader, pr, labels):
         if hold.record["kind"] != fleet_merge_hold.OWNER:
             texts.append(f"{name} waits for {waits}")
             continue
+        state, why = fleet_merge_hold.owner_state(hold.record, labels)
+        if state == fleet_merge_hold.MET:
+            texts.append(f"{name}: {why}, and reconcile lifts its hold")
+            continue
+        done = ("nothing more, the label lifts it"
+                if fleet_merge_hold.names_baseline_step(hold.record["what"]) else
+                f"fleet-merge-hold release {pr['number']} --repo {repo} --owner-done "
+                f"--hold {hold.comment}")
         tags.append(f"merge hold waits for {waits}; reason: {hold.record['reason']}; "
-                    f"{hold_age(hold.since)}; when done: fleet-merge-hold release "
-                    f"{pr['number']} --repo {repo} --owner-done --hold {hold.comment}")
+                    f"{hold_age(hold.since)}; when done: {done}")
     return tags, texts
 
 

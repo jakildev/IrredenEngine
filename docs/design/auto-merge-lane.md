@@ -77,7 +77,8 @@ shorter than GitHub's count, never reads as the lane's.
    fork's pull request alone too
    ([`fleet-tooling-contracts.md` § Pull requests from forks](fleet-tooling-contracts.md#pull-requests-from-forks)).
 3. The canonical label predicate (`label_block_reason`): `fleet:approved`
-   present; refuses every `human:*` label (`human:hold` included), every
+   present; refuses every `human:*` label (`human:hold` included) but
+   `human:baseline-raise`, the owner's permit that gate 5 reads, every
    `fleet:design-*`, every live `fleet:claim-*` / `fleet:amending-*` /
    `fleet:resolving-*` / `fleet:reviewing-*` claim, and the exact set that
    unions `fleet_launch_admission::MERGER_PROJECTION_SKIP_LABELS`,
@@ -204,7 +205,7 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 | `--after-merge <PR>` | that PR merged; closing it unmerged never counts | reconcile R17 |
 | `--after-close <issue>` | that issue closed | R17 |
 | `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
-| `--owner-step "apply human:baseline-raise"` (the one owner step; the merge is never one) | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done`, with `--hold <id>` when two wait |
+| `--owner-step "apply human:baseline-raise"` (the one owner step; the merge is never one) | that label is on the PR | R17 |
 
 Five rules:
 
@@ -221,12 +222,15 @@ Five rules:
    unreadable holds. The digest uses the same rule (`passes` in
    `fleet_merge_hold.py`); the scout reads the name alone, and only to wake the
    merger.
-3. **Lifting takes proof read at the write:** the PR merged, the issue closed, or
-   a receipt for the current head. An owner step is lifted by the owner's command
-   and by nothing else, because every fleet session posts under the owner's login
-   and no comment can stand for the owner's word. A label that was put back is
-   judged by this rule again. The PR or issue is read once more as the last call
-   before the label comes off, after any work on other holds.
+3. **Lifting takes proof read at the write:** the PR merged, the issue closed, a
+   receipt for the current head, or the owner's `human:baseline-raise` on the PR.
+   No comment lifts an owner step, because every fleet session posts under the
+   owner's login and none can stand for the owner's word. The label can:
+   `fleet_label_guard.py` refuses a dispatched session's write to it, as to
+   `human:hold`. A hold label that was put back is
+   judged by this rule again. The PR or issue, or for an owner step the PR's own
+   labels, is read once more as the last call before the label comes off, after
+   any work on other holds.
 4. **A label alone is enough to hold.** Every `fleet:merge-hold` label refuses
    every head unless rule 2 admits it. One with no valid record, such as the bare
    name a person can pick in the web page, names no condition: it blocks, R17
@@ -266,8 +270,12 @@ Around them:
   the owner applies that label, R12 does not send the PR back for a red
   `baseline-edits`. Any other failure of its own still does.
 
-`fleet-decisions` lists an owner step under Decisions with its reason and age,
-the other holds on one status line, and no held PR in a merge queue. A reason
+`fleet-decisions` lists an owner step under Decisions with its reason and age
+until the label is on, the other holds on one status line, and no held PR in a
+merge queue. The label is the owner's whole step: it turns `baseline-edits`
+green, lifts the hold and passes the label predicate, and the lane merges the PR
+like any other. It permits the PR and not one head, so a later push that widens
+the raise merges on its next approval. A reason
 or condition that names a private repository is refused on a public PR; use
 `--reading` with wording that can be published.
 

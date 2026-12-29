@@ -17,7 +17,9 @@ if not (ROOT / "fleet_merge_class.py").is_file():
     print("SKIP: fleet_merge_class.py subject absent", file=sys.stderr)
     sys.exit(3)
 sys.path.insert(0, str(ROOT))
+import fleet_baseline_status  # noqa: E402
 import fleet_gate_reader  # noqa: E402
+import fleet_label_guard  # noqa: E402
 import fleet_launch_admission as admission  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 
@@ -363,9 +365,26 @@ class LabelPredicate(unittest.TestCase):
                     ["fleet:approved", *labels], head=on) or "")
 
     def test_human_hold_and_human_approved_refuse(self):
-        for label in ("human:hold", "human:approved", "human:owned"):
+        for label in ("human:hold", "human:approved", "human:owned",
+                      "human:baseline-raise-later", "human:baseline"):
             with self.subTest(label=label):
                 self.assertIsNotNone(mc.label_block_reason(["fleet:approved", label]))
+                self.assertTrue(mc.covers(label))
+
+    def test_the_owners_baseline_permit_refuses_nothing_and_grants_nothing(self):
+        permit = fleet_baseline_status.OWNER_LABEL
+        self.assertIsNone(mc.label_block_reason(["fleet:approved", permit]))
+        self.assertFalse(mc.covers(permit))
+        self.assertEqual(mc.label_block_reason([permit]), "missing fleet:approved")
+        self.assertEqual(mc.label_block_reason(["fleet:approved", permit, "human:hold"]),
+                         "blocked by label human:hold")
+        self.assertEqual(mc.BASELINE_RAISE_LABEL, permit)
+
+    def test_the_label_guard_covers_every_human_label_the_lane_acts_on(self):
+        """`human:hold` refuses a merge and the permit lets a raise through, so
+        a dispatched session may write neither."""
+        self.assertEqual(fleet_label_guard.OWNER_LABELS,
+                         {"human:hold", mc.BASELINE_RAISE_LABEL})
 
     def test_checks_red_is_information_only(self):
         """The auto-merge lane reads the rollup itself; the label never gates it."""

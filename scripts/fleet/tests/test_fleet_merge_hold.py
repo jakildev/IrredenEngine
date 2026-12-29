@@ -29,6 +29,7 @@ import lib_merge_hold_gh as gh  # noqa: E402
 
 REPO = "jakildev/IrredenEngine"
 PR = f"{REPO}#10"
+PERMIT = "human:baseline-raise"
 OLD, NEW = "a" * 40, "b" * 40
 WHY = ("--reason", "the baseline moves first")
 COMMENT = f"pr comment 10 --repo {REPO} --body-file -"
@@ -282,7 +283,7 @@ class Release(HoldCase):
 
     def test_an_owner_step_is_released_only_as_done(self):
         self.set_hold("owner")
-        self.run_refused("release", "10", says="only the owner releases it")
+        self.run_refused("release", "10", says=f"the owner has not added {PERMIT}")
         self.run_ok("release", "10", "--owner-done")
         self.assertFalse(self.held())
 
@@ -421,11 +422,12 @@ class PutBack(HoldCase):
         self.put_on(label)
         (_, state, _), = hold.assess(REPO, 10)
         self.assertEqual(state, hold.WAITING)
-        self.run_refused("release", "10", says="only the owner releases it")
+        self.run_refused("release", "10", says=f"the owner has not added {PERMIT}")
         with self.assertRaises(hold.Refused):
             hold.lift(REPO, 10, label)
         self.run_ok("release", "10", "--owner-done")
         self.assertEqual(self.held(), [])
+
 
     def test_a_head_bound_label_lets_its_head_pass_with_the_proof_there(self):
         self.set_hold("reading")
@@ -456,6 +458,59 @@ class PutBack(HoldCase):
         self.assertEqual(len(self.held()), 1)
         self.assertIsNone(self.refused())
         self.assertIn("blocked by label", self.refused(NEW))
+
+
+class OwnerLabel(HoldCase):
+    """The owner's label on the pull request is the whole owner step."""
+
+    def test_the_label_meets_the_step_and_reconcile_lifts_it(self):
+        self.set_hold("owner")
+        label, = self.held()
+        (_, state, why), = hold.assess(REPO, 10)
+        self.assertEqual((state, why), (hold.WAITING, f"the owner has not added {PERMIT}"))
+        row = self.row()
+        self.assertEqual(hold.block_reason(REPO, 10, row["labels"], row["head"]),
+                         f"blocked by label {label}: the owner has not added {PERMIT}")
+        self.put_on(PERMIT)
+        (_, state, why), = hold.assess(REPO, 10)
+        self.assertEqual((state, why), (hold.MET, f"the owner added {PERMIT}"))
+        self.assertIn(f"blocked by label {label}", self.refused())
+        self.assertIn("lifted", hold.lift(REPO, 10, label))
+        self.assertEqual(self.held(), [])
+        self.assertIsNone(self.refused())
+
+    def test_the_label_taken_off_before_the_removal_keeps_the_hold(self):
+        self.set_hold("owner")
+        label, = self.held()
+        self.put_on(PERMIT)
+        (held, _, why), = hold.assess(REPO, 10)
+        self.edit(lambda state: gh.label_off(state, PR, PERMIT))
+        with self.assertRaises(hold.Unmet):
+            hold.remove_met(REPO, 10, held, why)
+        self.assertEqual(self.held(), [label])
+
+    def test_a_step_that_names_no_label_is_met_by_nothing_on_the_pull_request(self):
+        body = hold.record_body({"v": 1, "kind": "owner", "what": "decide the merge",
+                                 "reason": "x"}, REPO)
+        label = self.forge(body, login=gh.FLEET)
+        self.put_on(label)
+        self.put_on(PERMIT)
+        (_, state, why), = hold.assess(REPO, 10)
+        self.assertEqual((state, why), (hold.WAITING, "only the owner releases it"))
+        with self.assertRaises(hold.Refused):
+            hold.lift(REPO, 10, label)
+        self.run_ok("release", "10", "--owner-done")
+        self.assertEqual(self.held(), [])
+
+    def test_no_comment_meets_the_step(self):
+        self.set_hold("owner")
+        label, = self.held()
+        self.edit(lambda state: gh.comment(state, PR, f"The owner added {PERMIT}."))
+        (_, state, _), = hold.assess(REPO, 10)
+        self.assertEqual(state, hold.WAITING)
+        with self.assertRaises(hold.Refused):
+            hold.lift(REPO, 10, label)
+        self.assertEqual(self.held(), [label])
 
 
 class Interleaved(HoldCase):
@@ -971,7 +1026,14 @@ class Dispatched(HoldCase):
         self.set_hold("owner")
         for how in ("--owner-done", "--withdraw"):
             self.run_refused("release", "10", how, says="owner step")
+        self.run_refused("release", "10", says=f"the owner has not added {PERMIT}")
         self.assertTrue(self.held())
+
+    def test_it_lifts_an_owner_step_the_owners_label_has_met(self):
+        self.set_hold("owner")
+        self.put_on(PERMIT)
+        self.run_ok("release", "10")
+        self.assertFalse(self.held())
 
     def test_it_withdraws_only_its_own_hold(self):
         self.set_hold("merge")

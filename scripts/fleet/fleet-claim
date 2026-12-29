@@ -6080,8 +6080,9 @@ if incidents and checks_red.master_watch_fresh(state_dir, now=now):
                 "report-only (R16)", escalate=False)
 
 # ---- R17: a merge hold whose condition is met, or can never be ----
-# The record, its trust rule and the live reads are fleet_merge_hold.py's. A
-# hold that still waits is expected state and draws no finding. A hold nothing
+# The record, its trust rule and the live reads are fleet_merge_hold.py's. An
+# owner step is met by the owner's label on the pull request and by no comment.
+# A hold that still waits is expected state and draws no finding. A hold nothing
 # can lift (no valid record, or a condition that cannot be met)
 # is flag-only and accrues to the drift tracker.
 import fleet_merge_hold as merge_hold
@@ -8472,8 +8473,9 @@ commands:
                                         reading leaves a label that lets only
                                         the head it was taken on merge. No
                                         valid record, or a condition that can
-                                        no longer be met: flag-only. Never
-                                        lifts an owner step.
+                                        no longer be met: flag-only. An owner
+                                        step lifts when the owner's
+                                        human:baseline-raise is on the PR.
                                 R2 (orphaned WIP/feedback PR with no claim,
                                 read as R7 reads it for a WIP PR, naming any
                                 host pin that keeps it off this host;
