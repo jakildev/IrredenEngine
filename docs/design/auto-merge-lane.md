@@ -292,9 +292,11 @@ Around them:
   adds an archived label to no issue or PR and keeps it, and so the hold, on
   whatever has it. It is deleted by its node id after two more empty reads, with
   the same archive still standing; the second starts five minutes or more after
-  the first has ended. A carrier found meanwhile keeps its label and this host's
-  archive is undone. Nothing is retired from a dispatched session. A PR that is
-  closed and later opened again has lost its hold: set it again.
+  the first has ended. A carrier found meanwhile keeps its label, and the name stays
+  archived: another host may be about to delete it, so no host makes it assignable
+  again. A second PR that needs a hold gets its own from `set`. Nothing is retired
+  from a dispatched session. A PR that is closed and later opened again has lost its
+  hold: set it again.
 - **A lifted hold restores nothing.** The lane reads every other gate again.
 - **An owner step that names `human:baseline-raise` keeps the approval.** Until
   the owner applies that label, R12 does not send the PR back for a red

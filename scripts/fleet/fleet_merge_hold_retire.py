@@ -20,11 +20,16 @@ A name is therefore retired in steps, at most one in a pass over it:
    the same name has another id and survives.
 
 A carrier, a read that fails or a label that is not the one seen before starts
-the two readings again. A carrier also undoes the archive this host made. An
-open pull request, an issue and a discussion keep the label whatever else happens.
+the two readings again. An open pull request, an issue and a discussion keep the
+label whatever else happens.
+
+No archive is ever undone here, not even over a carrier. The label counts there as
+before, and only a name that stays archived is safe to delete: another host may be
+between its last read and its delete, and a name unarchived in that moment could
+go on an open pull request and be deleted off it.
 
 The evidence is this host's own file. An archive made by another host counts
-from what GitHub shows, starts two readings here, and is not undone here.
+from what GitHub shows and starts two readings here.
 
 The label itself is read last before the delete. A person who unarchives it in the
 web page and puts it on an item after that read loses it, because GitHub's delete
@@ -181,11 +186,10 @@ def _gh(args, action):
     raise Refused(f"{action} failed: {' '.join(done.stderr.split())}")
 
 
-def _set_archived(repo, name, archived):
-    """Archive or unarchive a label; its identity after it, None when it is gone."""
-    action = f"{'' if archived else 'un'}archiving {name}"
-    out = _gh(["api", "-X", "PATCH", _label_path(repo, name),
-               "-F", f"archived={str(archived).lower()}"], action)
+def _archive_label(repo, name):
+    """Archive a label; its identity after it, None when it is gone."""
+    action = f"archiving {name}"
+    out = _gh(["api", "-X", "PATCH", _label_path(repo, name), "-F", "archived=true"], action)
     if out is None:
         return None
     try:
@@ -206,8 +210,8 @@ def _detach(repo, number, name):
 
 class Name:
     """One hold name in one pass, with this host's evidence about it: `row` holds
-    its identity, `ours` when this host archived it, `empty_at` of the end of the
-    first empty reading, and `refused` when GitHub did not archive it."""
+    its identity, `empty_at` of the end of the first empty reading, and `refused`
+    when GitHub did not archive it."""
 
     def __init__(self, repo, name, seen, row, clock, apply):
         self.repo, self.name, self.clock, self.apply = repo, name, clock, apply
@@ -232,56 +236,34 @@ class Name:
     def _carried(self, items):
         self.row["empty_at"] = None
         lines = []
-        if self.row.get("ours"):
-            lines.append(self._attempt(self._unarchive))
         for item in items:
             number = item["number"]
             if item.get("pull_request") is None or item.get("state") != "closed":
-                if self.row["archived_at"] and not self.row.get("ours"):
-                    lines.append(f"{self.name} is archived, not by this host, and is still on "
-                                 f"#{number}, where it counts as before")
+                if self.row["archived_at"]:
+                    lines.append(f"{self.name} is archived and still on #{number}, "
+                                 "where it counts as before")
             elif self.apply:
-                lines.append(self._attempt(lambda n=number: _detach(self.repo, n, self.name)))
+                lines.append(self._take_off(number))
             else:
                 lines.append(f"would take {self.name} off #{number}, which is closed")
         return lines
 
-    def _attempt(self, write):
-        """One write among several: its failure leaves the others to be tried."""
+    def _take_off(self, number):
+        """One removal among several: its failure leaves the others to be tried."""
         try:
-            return write()
+            return _detach(self.repo, number, self.name)
         except (Unreadable, Refused) as exc:
-            return f"left {self.name} as it is: {exc}"
-
-    def _same_label(self):
-        """Read the label again; whether it is still the one in the evidence."""
-        live = _read_identity(self.repo, self.name)
-        self.gone = live is None
-        if live and live != {key: self.row[key] for key in live}:
-            self.row = live
-            return False
-        return not self.gone
-
-    def _unarchive(self):
-        if not self.apply:
-            return f"would unarchive {self.name}, which is in use"
-        if not self._same_label():
-            return f"left {self.name} alone: it changed since this host archived it"
-        after = _set_archived(self.repo, self.name, False)
-        if after and after["archived_at"]:
-            raise Refused(f"{self.name} is still archived")
-        self.gone, self.row = after is None, after or self.row
-        return f"unarchived {self.name}, which is in use"
+            return f"left {self.name} on #{number}: {exc}"
 
     def _archive(self):
         if not self.apply:
             return f"would archive {self.name}, which nothing carries"
-        after = _set_archived(self.repo, self.name, True)
+        after = _archive_label(self.repo, self.name)
         if after is None:
             self.gone = True
             return f"{self.name} is already gone"
         done = bool(after["archived_at"])
-        self.row = {**after, "ours": done, "refused": not done}
+        self.row = {**after, "refused": not done}
         return (f"archived {self.name}, which nothing carries" if done else
                 f"left {self.name} in the label list: GitHub did not archive it")
 
@@ -298,9 +280,13 @@ class Name:
         return [self._delete()]
 
     def _delete(self):
-        if not self._same_label():
-            return f"{self.name} is already gone" if self.gone else (
-                f"left {self.name} in the label list: it changed since the first reading")
+        live = _read_identity(self.repo, self.name)
+        if live is None:
+            self.gone = True
+            return f"{self.name} is already gone"
+        if live != {key: self.row[key] for key in live}:
+            self.row = live
+            return f"left {self.name} in the label list: it changed since the first reading"
         node = self.row["node_id"]
         try:
             if _gh(["api", "graphql", "-f", f"query={DELETE_LABEL}", "-f", f"id={node}"],
@@ -326,7 +312,7 @@ def _valid(row):
             and (row.get("empty_at") is None or type(row["empty_at"]) in (int, float)
                  and math.isfinite(row["empty_at"]))
             and type(row.get("visited", 0)) is int
-            and all(type(row.get(key, False)) is bool for key in ("ours", "refused")))
+            and type(row.get("refused", False)) is bool)
 
 
 def load(path):

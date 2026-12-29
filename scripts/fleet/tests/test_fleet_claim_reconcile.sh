@@ -672,8 +672,8 @@ names 1010 --apply >/dev/null
 assert_contains_once "$(hold_writes)" "labels/fleet%3Amerge-hold-14 -F archived=true" \
     "one empty answer over an open pull request archives its name"
 names 1020 --apply >/dev/null
-assert_contains_once "$(hold_writes)" "labels/fleet%3Amerge-hold-14 -F archived=false" \
-    "R17 undoes that archive on the next pass"
+assert_same "$(hold_writes | grep -c "archived=false")" "0" \
+    "R17 leaves that archive standing on the next pass"
 names 1309 --apply >/dev/null
 if grep -q "WRITE api graphql" "$HOLD_GH_LOG"; then
     bad "R17 deletes no name before its two readings"
@@ -766,6 +766,9 @@ def held():
     reason = fleet_merge_class.label_block_reason(gh.load()["items"][OPEN]["labels"])
     return reason == f"blocked by label {NAME}"
 
+def unarchives():
+    return [call for call in gh.writes() if "archived=false" in call]
+
 def deletes():
     return [call for call in gh.writes() if "deleteLabel" in call]
 
@@ -828,7 +831,7 @@ def _():
     one_pass(0)
     change(lambda state: state.update(discussions={"4": [NAME]}))
     passes(10, 400, 800, 1200)
-    assert gh.load()["discussions"]["4"] == [NAME] and not archived() and not deletes()
+    assert gh.load()["discussions"]["4"] == [NAME] and not unarchives() and not deletes()
 
 @case("a discussion that gets the name between the readings keeps it")
 def _():
@@ -836,7 +839,7 @@ def _():
     passes(0, 10)
     change(lambda state: state.update(discussions={"4": [NAME]}))
     passes(400, 800, 1200)
-    assert gh.load()["discussions"]["4"] == [NAME] and not archived() and not deletes()
+    assert gh.load()["discussions"]["4"] == [NAME] and not unarchives() and not deletes()
 
 @case("a discussion on a later page keeps the name, and pages without it do not")
 def _():
@@ -895,15 +898,16 @@ for number in (1, 2, 3):
                 change(put_on)
             one_pass(now)
             assert left() and (held() or number > 1 and turn == 1)
-        assert not deletes() and not archived()
+        assert not deletes() and not unarchives()
 
-@case("a label put on right before the archive stays on, and the archive is undone")
+@case("a label put on right before the archive stays on and holds, archived")
 def _():
     start()
     one_pass(0, ahead(put_on, "archived=true"))
     assert archived() and held()
-    passes(10, 400, 800)
-    assert held() and not archived() and not deletes()
+    lines = passes(10, 400, 800)
+    assert held() and archived() and len(gh.writes()) == 1
+    assert "still on #1, where it counts as before" in lines[0]
 
 @case("an archived name is refused to a new pull request, and set says so")
 def _():
@@ -944,6 +948,15 @@ def _():
     change(lambda state: state.update(fail=["pulls/2"]))
     passes(*ALL)
     assert gh.load()["items"][CLOSED]["labels"] == [NAME] and not gh.writes()
+
+@case("a closed pull request that cannot be read does not keep the next one waiting")
+def _():
+    start(carried=[CLOSED])
+    change(lambda state: state["items"].update({f"{R}#5": gh.item(state="closed", labels=[NAME])}))
+    change(lambda state: state.update(fail=["pulls/2"]))
+    lines = one_pass(0)
+    assert gh.load()["items"][CLOSED]["labels"] == [NAME] and "HTTP 502" in lines[0]
+    assert gh.load()["items"][f"{R}#5"]["labels"] == []
 
 @case("a carrier and a name on a later page are found")
 def _():
@@ -1009,6 +1022,16 @@ def _():
     one_pass(400, ahead(again, f"query={catalog.DELETE}"))   # deletes the old id, which is gone
     assert held() and left()
 
+@case("a name unarchived right before the last read of it is not deleted")
+def _():
+    start()
+    passes(0, 10)
+    def free(state):
+        state["catalog"][NAME]["archived_at"] = None
+        put_on(state)
+    one_pass(400, ahead(free, f"repos/{R}/labels/fleet%3Amerge-hold-101"))
+    assert held() and not deletes()
+
 @case("a name that was unarchived and archived again starts its readings again")
 def _():
     start()
@@ -1017,7 +1040,7 @@ def _():
     one_pass(400)
     assert left() and not deletes()
 
-@case("a name another host archived gets two readings here, and its archive is not undone")
+@case("a name another host archived gets two readings here")
 def _():
     start()
     change(lambda state: state["catalog"][NAME].update(archived_at="2026-10-20T09:00:00Z"))
@@ -1029,7 +1052,7 @@ def _():
     change(lambda state: state["catalog"][NAME].update(archived_at="2026-10-20T09:00:00Z"))
     lines = passes(0, 400, 800)
     assert held() and archived() and not gh.writes()
-    assert "not by this host" in lines[0]
+    assert "is archived and still on #1" in lines[0]
 
 @case("a carrier seen between the readings starts them again")
 def _():
@@ -1067,6 +1090,38 @@ def _():
     lines = one_pass(400, first, path=other)
     assert not left() and "already gone" in lines[0]
     assert passes(410) == [] and json.loads(EVIDENCE.read_text()) == {R: {}}
+
+@case("a host that saw a carrier frees no name another host is about to delete")
+def _():
+    import subprocess
+    start()
+    other = Path(str(EVIDENCE) + ".other")
+    other.unlink(missing_ok=True)
+    one_pass(0, ahead(lambda state: put_on(state, ISSUE), "archived=true"))
+    change(lambda state: state.update(empty_reads=[state["carrier_reads"] + 1]))
+    one_pass(10, path=other)                      # the one false empty answer
+    # This host reads the carrier and is held up before it acts on it.
+    seen = catalog.run(["api", f"repos/{R}/issues?labels={NAME}&state=all&per_page=100&page=1"])
+    assert json.loads(seen.stdout)[0]["number"] == 3
+    change(lambda state: gh.label_off(state, ISSUE, NAME))
+    refusals = []
+    def resume(args, *rest, **kwargs):
+        if any("state=all" in word for word in args):
+            return subprocess.CompletedProcess(args, 0, seen.stdout, "")
+        return catalog.run(args, *rest, **kwargs)
+    def between(argv):
+        """After the other host's last read, right ahead of its delete."""
+        if f"query={catalog.DELETE}" not in argv:
+            return
+        with mock.patch.object(fleet_github, "run", resume):
+            list(subject.retire(R, EVIDENCE, lambda: 410, True))
+            try:
+                fleet_merge_hold._add_label(R, 1, NAME)
+            except fleet_merge_hold.Refused as exc:
+                refusals.append(str(exc))
+    one_pass(400, between, path=other)
+    assert len(deletes()) == 1
+    assert held() or refusals and "HTTP 422" in refusals[0], "the open pull request lost its hold"
 
 @case("a refused delete leaves the name, reads it again, and tries nothing else")
 def _():
