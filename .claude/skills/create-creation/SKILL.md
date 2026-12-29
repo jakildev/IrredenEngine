@@ -190,6 +190,8 @@ int main(int argc, char **argv) {
     IREngine::init(argc, argv);
     initSystems();
     initCommands();
+    initEntities(); // or IREngine::runScript("main.lua") when Lua builds the scene
+    IRPrefab::Presentation::applyDefaultView(kShots[0]); // after the scene exists
     IREngine::gameLoop();
     return 0;
 }
