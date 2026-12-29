@@ -1,3 +1,4 @@
+#include <irreden/audio/audio_control.hpp>
 #include <irreden/audio/audio_playback.hpp>
 #include <irreden/audio/sound_position_clock.hpp>
 
@@ -189,71 +190,102 @@ struct AudioPlayback::Impl {
             contextInitialized_ = false;
         }
     }
+    std::string error_;
+    void open(PlaybackOutput output);
+    void close();
 };
 
-AudioPlayback::AudioPlayback(PlaybackOutput output)
-    : m_impl(std::make_unique<Impl>()) {
+void AudioPlayback::Impl::open(PlaybackOutput output) {
     ma_engine_config config = ma_engine_config_init();
     if (output == PlaybackOutput::SILENT) {
-        if (!m_impl->initSilentContext()) {
-            IRE_LOG_WARN("AudioPlayback: null backend failed to init; file playback disabled");
+        if (!initSilentContext()) {
+            error_ = "null backend failed to init";
             return;
         }
-        config.pContext = &m_impl->context_;
+        config.pContext = &context_;
     }
-    const ma_result result = ma_engine_init(&config, &m_impl->engine_);
+    const ma_result result = ma_engine_init(&config, &engine_);
     if (result != MA_SUCCESS) {
-        m_impl->uninitContext();
-        // No device / init failure is non-fatal: playback is simply absent.
-        IRE_LOG_WARN(
-            "AudioPlayback: ma_engine_init failed (error {}); file playback disabled",
-            static_cast<int>(result)
-        );
+        uninitContext();
+        error_ = "ma_engine_init failed (error " + std::to_string(result) + ")";
         return;
     }
     for (int i = 0; i < kNumAudioBuses; ++i) {
-        if (ma_sound_group_init(
-                &m_impl->engine_,
-                0,
-                nullptr,
-                &m_impl->buses_[static_cast<std::size_t>(i)]
-            ) != MA_SUCCESS) {
-            IRE_LOG_WARN("AudioPlayback: failed to init bus group {}; file playback disabled", i);
+        if (ma_sound_group_init(&engine_, 0, nullptr, &buses_[static_cast<std::size_t>(i)]) !=
+            MA_SUCCESS) {
+            error_ = "failed to init bus group " + std::to_string(i);
             // Tear down groups already created + the engine, stay disabled.
             for (int j = 0; j < i; ++j) {
-                ma_sound_group_uninit(&m_impl->buses_[static_cast<std::size_t>(j)]);
+                ma_sound_group_uninit(&buses_[static_cast<std::size_t>(j)]);
             }
-            ma_engine_uninit(&m_impl->engine_);
-            m_impl->uninitContext();
+            ma_engine_uninit(&engine_);
+            uninitContext();
             return;
         }
     }
     const ma_uint32 processingFrames =
-        ma_node_graph_get_processing_size_in_frames(ma_engine_get_node_graph(&m_impl->engine_));
-    const ma_uint32 engineRate = ma_engine_get_sample_rate(&m_impl->engine_);
+        ma_node_graph_get_processing_size_in_frames(ma_engine_get_node_graph(&engine_));
+    const ma_uint32 engineRate = ma_engine_get_sample_rate(&engine_);
     if (processingFrames > 0 && engineRate > 0) {
-        m_impl->devicePeriodSeconds_ =
+        devicePeriodSeconds_ =
             static_cast<double>(processingFrames) / static_cast<double>(engineRate);
     }
-    m_impl->initialized_ = true;
-    IRE_LOG_INFO("AudioPlayback: file playback engine up ({} buses)", kNumAudioBuses);
+    initialized_ = true;
 }
 
-AudioPlayback::~AudioPlayback() {
-    if (!m_impl->initialized_) {
+void AudioPlayback::Impl::close() {
+    if (!initialized_) {
         return;
     }
     // Stop + free every live sound BEFORE the groups and engine die — mirrors
     // the MIDI stop-callbacks-before-teardown discipline.
-    for (auto &entry : m_impl->sounds_) {
+    for (auto &entry : sounds_) {
         ma_sound_uninit(entry.second.sound());
     }
-    m_impl->sounds_.clear();
+    sounds_.clear();
     for (int i = 0; i < kNumAudioBuses; ++i) {
-        ma_sound_group_uninit(&m_impl->buses_[static_cast<std::size_t>(i)]);
+        ma_sound_group_uninit(&buses_[static_cast<std::size_t>(i)]);
     }
-    ma_engine_uninit(&m_impl->engine_);
-    m_impl->uninitContext();
+    ma_engine_uninit(&engine_);
+    uninitContext();
+}
+
+AudioPlayback::AudioPlayback(PlaybackOutput output)
+    : AudioPlayback(output, {}) {}
+
+AudioPlayback::AudioPlayback(PlaybackOutput output, detail::PlaybackStartup startup)
+    : m_control(std::make_unique<detail::AudioControl>())
+    , m_impl(std::make_shared<Impl>()) {
+    const auto result = m_control->run(
+        PlaybackClock::now() + startup.limit_,
+        [impl = m_impl, output, beforeOpen = std::move(startup.beforeOpen_)](const auto &) {
+            if (beforeOpen) {
+                beforeOpen();
+            }
+            impl->open(output);
+        },
+        [impl = m_impl] { impl->close(); }
+    );
+    if (result != detail::AudioControl::Completion::DONE) {
+        m_impl = std::make_shared<Impl>();
+        IRE_LOG_WARN(
+            "AudioPlayback: engine open timed out after {} ms; file playback disabled",
+            startup.limit_.count()
+        );
+    } else if (!m_impl->initialized_) {
+        IRE_LOG_WARN("AudioPlayback: {}; file playback disabled", m_impl->error_);
+    } else {
+        IRE_LOG_INFO("AudioPlayback: file playback engine up ({} buses)", kNumAudioBuses);
+    }
+}
+
+AudioPlayback::~AudioPlayback() {
+    if (m_impl->initialized_) {
+        m_control->close(
+            PlaybackClock::now() + kAudioInputBackendDeadline,
+            [impl = std::move(m_impl)] { impl->close(); }
+        );
+    }
 }
 
 bool AudioPlayback::isInitialized() const {

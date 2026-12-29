@@ -30,6 +30,10 @@ class DetachedMidiInBackend final : public detail::IMidiInBackend {
 };
 
 struct MidiInTestAccess {
+    static std::vector<std::weak_ptr<MidiInPort>> observePorts(MidiIn &input) {
+        return {input.m_ports.begin(), input.m_ports.end()};
+    }
+
     static MidiInPort &attachPort(MidiIn &midiIn, int portIndex) {
         auto port = std::make_unique<MidiInPort>();
         port->logicalHandle_ = portIndex;
@@ -46,6 +50,191 @@ struct MidiInTestAccess {
 namespace {
 
 using namespace IRAudio;
+
+using namespace std::chrono_literals;
+using MidiClockTime = std::chrono::steady_clock;
+
+struct MidiProbe {
+    std::atomic<bool> holdFactory_{false};
+    std::atomic<bool> holdOpen_{false};
+    std::atomic<bool> holdClose_{false};
+    std::atomic<int> creates_{0};
+    std::atomic<int> opens_{0};
+    std::atomic<int> closes_{0};
+    std::vector<std::thread::id> calls_;
+    std::thread::id sender_;
+    IRAudio::detail::MidiCallback callback_ = nullptr;
+    void *rings_[2]{};
+
+    void record() {
+        calls_.push_back(std::this_thread::get_id());
+    }
+
+    static void release(std::atomic<bool> &hold) {
+        hold = false;
+        hold.notify_all();
+    }
+};
+
+class ProbeBackend final : public IRAudio::detail::IMidiInBackend,
+                           public IRAudio::detail::IMidiOutBackend {
+  public:
+    explicit ProbeBackend(std::shared_ptr<MidiProbe> probe)
+        : m_probe(std::move(probe)) {
+        m_probe->record();
+        ++m_probe->creates_;
+        m_probe->holdFactory_.wait(true);
+    }
+    ~ProbeBackend() override {
+        m_probe->record();
+        if (m_index >= 0) {
+            m_probe->holdClose_.wait(true);
+            ++m_probe->closes_;
+        }
+    }
+    unsigned int portCount() override {
+        m_probe->record();
+        return 2;
+    }
+    std::string portName(unsigned int index) override {
+        m_probe->record();
+        return std::to_string(index);
+    }
+    void openPort(unsigned int index) override {
+        m_probe->record();
+        m_index = static_cast<int>(index);
+        ++m_probe->opens_;
+        m_probe->holdOpen_.wait(true);
+    }
+    void setCallback(IRAudio::detail::MidiCallback callback, void *ring) override {
+        m_probe->record();
+        m_probe->callback_ = callback;
+        m_probe->rings_[m_index] = ring;
+    }
+    void sendMessage(const std::vector<unsigned char> &) override {
+        m_probe->sender_ = std::this_thread::get_id();
+    }
+
+  private:
+    std::shared_ptr<MidiProbe> m_probe;
+    int m_index = -1;
+};
+
+class MidiDeadlineTest : public ::testing::Test {
+  protected:
+    std::shared_ptr<MidiProbe> probe = std::make_shared<MidiProbe>();
+    std::shared_ptr<IRAudio::detail::MidiControl> control =
+        std::make_shared<IRAudio::detail::MidiControl>();
+    std::function<std::unique_ptr<ProbeBackend>()> factory = [state = probe] {
+        return std::make_unique<ProbeBackend>(state);
+    };
+
+    void SetUp() override {
+        control->startup_ = 200ms;
+        control->teardown_ = 200ms;
+    }
+
+    void TearDown() override {
+        MidiProbe::release(probe->holdFactory_);
+        MidiProbe::release(probe->holdOpen_);
+        MidiProbe::release(probe->holdClose_);
+        awaitCleanup();
+    }
+
+    void awaitCleanup() {
+        const auto end = MidiClockTime::now() + 5s;
+        while (control->thread_.isQuarantined() && MidiClockTime::now() < end) {
+            std::this_thread::sleep_for(1ms);
+        }
+        ASSERT_FALSE(control->thread_.isQuarantined());
+    }
+};
+
+TEST_F(MidiDeadlineTest, HeldFactoryCostsOneDeadlineAndCanRecover) {
+    probe->holdFactory_ = true;
+    const auto start = MidiClockTime::now();
+    const auto deadline = start + control->startup_;
+    MidiIn input(factory, control, deadline);
+    MidiOut output(factory, control, deadline);
+    EXPECT_TRUE(input.getPortNames().empty());
+    EXPECT_TRUE(output.getPortNames().empty());
+    EXPECT_EQ(input.openPort("0"), -1);
+    EXPECT_EQ(output.openPort("0"), -1);
+    EXPECT_LT(MidiClockTime::now() - start, 350ms);
+    EXPECT_EQ(probe->creates_, 1);
+    MidiProbe::release(probe->holdFactory_);
+    ASSERT_NO_FATAL_FAILURE(awaitCleanup());
+    EXPECT_EQ(input.openPort("0"), 0);
+}
+
+TEST_F(MidiDeadlineTest, BothDirectionsShareOneThreadExceptSends) {
+    MidiIn input(factory, control);
+    MidiOut output(factory, control);
+    EXPECT_EQ(input.openPort("0"), 0);
+    EXPECT_EQ(output.openPort("1"), 1);
+    output.sendMessage({0x90, 60, 90});
+    EXPECT_EQ(probe->sender_, std::this_thread::get_id());
+    input.releasePorts();
+    output.releasePorts();
+    EXPECT_EQ(probe->closes_, 2);
+    ASSERT_FALSE(probe->calls_.empty());
+    EXPECT_NE(probe->calls_.front(), std::this_thread::get_id());
+    for (const auto id : probe->calls_) {
+        EXPECT_EQ(id, probe->calls_.front());
+    }
+}
+
+TEST_F(MidiDeadlineTest, LateOpenAndRestoreCloseWithoutPublishing) {
+    MidiIn input(factory, control);
+    probe->holdOpen_ = true;
+    const auto start = MidiClockTime::now();
+    EXPECT_EQ(input.openPort("0"), -1);
+    EXPECT_LT(MidiClockTime::now() - start, 350ms);
+    EXPECT_EQ(probe->opens_, 1);
+    MidiProbe::release(probe->holdOpen_);
+    ASSERT_NO_FATAL_FAILURE(awaitCleanup());
+    EXPECT_TRUE(input.getOpenPortIndices().empty());
+    EXPECT_EQ(probe->closes_, 1);
+    EXPECT_EQ(input.openPort("0"), 0);
+    input.releasePorts();
+    probe->holdOpen_ = true;
+    EXPECT_EQ(input.restorePorts(), (std::vector<std::string>{"0"}));
+    MidiProbe::release(probe->holdOpen_);
+    ASSERT_NO_FATAL_FAILURE(awaitCleanup());
+    EXPECT_TRUE(input.getOpenPortIndices().empty());
+    EXPECT_EQ(probe->closes_, 3);
+}
+
+TEST_F(MidiDeadlineTest, HeldCloseRetainsBothRingsAndQueuedOutput) {
+    auto input = std::make_unique<MidiIn>(factory, control);
+    MidiOut output(factory, control);
+    ASSERT_EQ(input->openPort("0"), 0);
+    ASSERT_EQ(input->openPort("1"), 1);
+    ASSERT_EQ(output.openPort("0"), 0);
+    const auto ports = MidiInTestAccess::observePorts(*input);
+    probe->holdClose_ = true;
+    const auto start = MidiClockTime::now();
+    input.reset();
+    output.releasePorts();
+    EXPECT_LT(MidiClockTime::now() - start, 350ms);
+    EXPECT_EQ(probe->closes_, 0);
+    ASSERT_EQ(ports.size(), 2u);
+    for (int i = 0; i < 2; ++i) {
+        auto port = ports[i].lock();
+        ASSERT_TRUE(port);
+        ASSERT_EQ(probe->rings_[i], &port->ring_);
+        std::vector<unsigned char> bytes{0x90, 60, 90};
+        probe->callback_(0, &bytes, probe->rings_[i]);
+        int received = 0;
+        port->ring_.drain([&](const auto &) { ++received; });
+        EXPECT_EQ(received, 1);
+    }
+    MidiProbe::release(probe->holdClose_);
+    ASSERT_NO_FATAL_FAILURE(awaitCleanup());
+    EXPECT_EQ(probe->closes_, 3);
+    EXPECT_TRUE(ports[0].expired());
+    EXPECT_TRUE(ports[1].expired());
+}
 
 constexpr int kPortIndex = 3;
 constexpr MidiChannel kChannel = 4;

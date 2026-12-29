@@ -42,21 +42,38 @@ MidiOutBackendFactory rtMidiOutBackendFactory() {
 } // namespace detail
 
 MidiOut::MidiOut()
-    : MidiOut(detail::rtMidiOutBackendFactory()) {}
+    : MidiOut(detail::rtMidiOutBackendFactory(), detail::rtMidiControl()) {}
 
 MidiOut::MidiOut(detail::MidiOutBackendFactory backendFactory)
-    : m_backendFactory(std::move(backendFactory)) {
-    detail::refreshMidiPortNames(m_backendFactory, m_portNames, kDirection);
+    : MidiOut(std::move(backendFactory), std::make_shared<detail::MidiControl>()) {}
+
+MidiOut::MidiOut(
+    detail::MidiOutBackendFactory backendFactory,
+    std::shared_ptr<detail::MidiControl> control,
+    std::optional<detail::MidiDeadline> deadline
+)
+    : m_control(std::move(control))
+    , m_backendFactory(std::move(backendFactory)) {
+    detail::refreshMidiPortNames(
+        *m_control,
+        deadline.value_or(detail::AudioControl::Clock::now() + m_control->startup_),
+        m_backendFactory,
+        m_portNames,
+        kDirection
+    );
     IRE_LOG_INFO("Created MidiOut");
 }
 
 MidiOut::~MidiOut() {
     sendAllNotesOff();
+    releasePorts();
 }
 
 int MidiOut::openPort(const std::string &portNameSubstring) {
     std::lock_guard<std::mutex> lock(m_portsMutex);
     const int handle = detail::openMidiPort(
+        *m_control,
+        detail::AudioControl::Clock::now() + m_control->startup_,
         m_backendFactory,
         m_portNames,
         m_ports,
@@ -121,19 +138,23 @@ void MidiOut::sendAllNotesOff() {
 }
 
 void MidiOut::releasePorts() {
+    releaseBy(detail::AudioControl::Clock::now() + m_control->teardown_);
+}
+
+void MidiOut::releaseBy(detail::MidiDeadline deadline) {
     std::lock_guard<std::mutex> lock(m_portsMutex);
-    for (auto &port : m_ports) {
-        if (port->backend_) {
-            IRE_LOG_INFO("Closed MIDI Out port {}: {}", port->logicalHandle_, port->name_);
-            port->backend_.reset();
-            port->backendIndex_ = -1;
-        }
-    }
+    detail::releaseMidiPorts(*m_control, deadline, m_ports);
 }
 
 std::vector<std::string> MidiOut::restorePorts() {
+    return restoreBy(detail::AudioControl::Clock::now() + m_control->startup_);
+}
+
+std::vector<std::string> MidiOut::restoreBy(detail::MidiDeadline deadline) {
     std::lock_guard<std::mutex> lock(m_portsMutex);
     return detail::restoreMidiPorts(
+        *m_control,
+        deadline,
         m_backendFactory,
         m_portNames,
         m_ports,

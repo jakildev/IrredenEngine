@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,11 @@ class MidiOut {
   public:
     MidiOut();
     explicit MidiOut(detail::MidiOutBackendFactory backendFactory);
+    MidiOut(
+        detail::MidiOutBackendFactory backendFactory,
+        std::shared_ptr<detail::MidiControl> control,
+        std::optional<detail::MidiDeadline> deadline = std::nullopt
+    );
     ~MidiOut();
 
     // Opens an output port by device-name substring. Returns a session-local
@@ -48,12 +54,13 @@ class MidiOut {
     std::vector<std::string> restorePorts();
 
   private:
-    // Enumeration probe only — never opened for output. Null when the RtMidi
-    // client failed to init (no MIDI server available); degraded state is
-    // 0 ports, every query/tick path already tolerates that.
+    friend class AudioManager;
+    void releaseBy(detail::MidiDeadline deadline);
+    std::vector<std::string> restoreBy(detail::MidiDeadline deadline);
+    std::shared_ptr<detail::MidiControl> m_control;
     detail::MidiOutBackendFactory m_backendFactory;
     std::vector<std::string> m_portNames;
-    std::vector<std::unique_ptr<MidiOutPort>> m_ports;
+    std::vector<std::shared_ptr<MidiOutPort>> m_ports;
     int m_defaultHandle = -1;
     // One lock over the port list and every send: the MidiClock thread writes
     // its pulses to a port the main thread is sending notes and CC to.

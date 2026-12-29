@@ -1,4 +1,5 @@
 #include <irreden/audio/audio.hpp>
+#include <irreden/audio/audio_control.hpp>
 #include <irreden/audio/audio_input_meter.hpp>
 #include <irreden/audio/audio_monitor_ring.hpp>
 
@@ -6,12 +7,9 @@
 
 #include <algorithm>
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
-#include <mutex>
 #include <optional>
 #include <sstream>
-#include <thread>
 #include <utility>
 
 namespace {
@@ -259,108 +257,54 @@ struct AudioInputBackendStream {
     bool open_ = false;
 };
 
-// Owns the backend and the one thread that calls into it. The thread holds a
-// reference to the session, so a call that never returns keeps the backend
-// alive without anything else waiting on it.
 class AudioInputSession {
   public:
-    using Clock = std::chrono::steady_clock;
-    // `abandoned` turns true once the caller has stopped waiting. A task must
-    // not log or reach any engine global: it can still be running after the
-    // caller and every manager are gone.
-    using Task =
-        std::function<void(AudioInputBackendStream &stream, const std::atomic<bool> &abandoned)>;
+    using Clock = AudioControl::Clock;
+    using Completion = AudioControl::Completion;
 
-    enum class Completion { DONE, TIMED_OUT, QUARANTINED };
-
-    // A null `injected` builds the RtAudio backend on the control thread, so
-    // the COM apartment RtAudio's constructor enters on Windows belongs to the
-    // thread that makes every later call and runs its destructor.
     static std::shared_ptr<AudioInputSession> create(std::unique_ptr<IAudioInputBackend> injected) {
         auto session = std::make_shared<AudioInputSession>();
-        session->m_thread = std::thread([session, backend = std::move(injected)]() mutable {
-            session->controlLoop(std::move(backend));
-        });
+        session->m_stream->backend_ = std::move(injected);
         return session;
     }
 
-    // Runs `task` on the control thread and waits for it until `deadline`
-    // (forever when unset). TIMED_OUT quarantines the session: no task is
-    // accepted until the pending one has returned and the control thread has
-    // closed whatever stream it left open.
-    Completion run(std::optional<Clock::time_point> deadline, Task task) {
-        std::unique_lock<std::mutex> lock(m_mutex);
-        if (m_quarantined) {
-            return Completion::QUARANTINED;
-        }
-        m_task = std::move(task);
-        m_taskOutstanding = true;
-        m_wake.notify_one();
-        const auto finished = [this] { return !m_taskOutstanding; };
-        if (!deadline) {
-            m_finished.wait(lock, finished);
-            return Completion::DONE;
-        }
-        if (m_finished.wait_until(lock, *deadline, finished)) {
-            return Completion::DONE;
-        }
-        m_quarantined = true;
-        return Completion::TIMED_OUT;
+    template <typename Task> Completion run(Clock::time_point deadline, Task task) {
+        return m_control.run(
+            deadline,
+            [stream = m_stream, task = std::move(task)](const auto &abandoned) {
+                // RtAudio enters COM on Windows. Construction and destruction
+                // belong on the thread that performs stream operations.
+                if (!stream->backend_) {
+                    stream->backend_ = std::make_unique<RtAudioInputBackend>();
+                }
+                task(*stream, abandoned);
+            },
+            [stream = m_stream] { closeOpenStream(*stream); }
+        );
     }
 
-    // Hands an open stream to the control thread to close, without waiting.
     void quarantine() {
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_quarantined = true;
-        }
-        m_wake.notify_one();
+        m_control.close(Clock::now(), [stream = m_stream] { closeOpenStream(*stream); });
     }
 
     [[nodiscard]] bool isQuarantined() const {
-        return m_quarantined;
+        return m_control.isQuarantined();
     }
 
-    // Caller side, valid only while a stream is open: an open stream means no
-    // task is running and the session is not quarantined, so the control
-    // thread is idle.
     [[nodiscard]] long streamLatencyFrames() {
-        return m_stream.backend_->getStreamLatency();
+        return m_stream->backend_->getStreamLatency();
     }
 
-    // Ends the control thread. Returns true when the backend was destroyed
-    // before `deadline`; otherwise the control thread destroys it whenever its
-    // pending call returns.
     bool release(Clock::time_point deadline) {
-        const Completion completion =
-            run(deadline, [](AudioInputBackendStream &stream, const std::atomic<bool> &) {
-                closeOpenStream(stream);
-                stream.backend_.reset();
-            });
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_released = true;
-        }
-        m_wake.notify_one();
-        if (completion != Completion::DONE) {
-            m_thread.detach();
-            return false;
-        }
-        m_thread.join();
-        return true;
+        return m_control.close(deadline, [stream = std::move(m_stream)] {
+            closeOpenStream(*stream);
+            stream->backend_.reset();
+        });
     }
 
   private:
-    std::mutex m_mutex;
-    std::condition_variable m_wake;
-    std::condition_variable m_finished;
-    Task m_task;
-    bool m_taskOutstanding = false;
-    // Written under m_mutex; a running task reads it without the lock.
-    std::atomic<bool> m_quarantined = false;
-    bool m_released = false;
-    AudioInputBackendStream m_stream;
-    std::thread m_thread;
+    AudioControl m_control;
+    std::shared_ptr<AudioInputBackendStream> m_stream = std::make_shared<AudioInputBackendStream>();
 
     static void closeOpenStream(AudioInputBackendStream &stream) {
         if (!stream.open_) {
@@ -371,36 +315,6 @@ class AudioInputSession {
         } catch (...) {
         }
         stream.open_ = false;
-    }
-
-    void controlLoop(std::unique_ptr<IAudioInputBackend> injected) {
-        if (injected) {
-            m_stream.backend_ = std::move(injected);
-        } else {
-            m_stream.backend_ = std::make_unique<RtAudioInputBackend>();
-        }
-        std::unique_lock<std::mutex> lock(m_mutex);
-        for (;;) {
-            m_wake.wait(lock, [this] { return m_task || m_quarantined || m_released; });
-            if (m_task) {
-                Task task = std::exchange(m_task, nullptr);
-                lock.unlock();
-                task(m_stream, m_quarantined);
-                task = nullptr;
-                lock.lock();
-                m_taskOutstanding = false;
-                m_finished.notify_all();
-            } else if (m_quarantined) {
-                lock.unlock();
-                closeOpenStream(m_stream);
-                lock.lock();
-                m_quarantined = false;
-            } else {
-                break;
-            }
-        }
-        lock.unlock();
-        m_stream.backend_.reset();
     }
 };
 
@@ -655,14 +569,21 @@ Audio::~Audio() {
 
 void Audio::enumerateDevices() {
     auto devices = std::make_shared<std::unordered_map<unsigned int, RtAudio::DeviceInfo>>();
-    m_session->run(
-        std::nullopt,
+    const Completion completion = m_session->run(
+        Clock::now() + m_deadlines.startup_,
         [devices](detail::AudioInputBackendStream &stream, const std::atomic<bool> &) {
             for (const unsigned int id : stream.backend_->getDeviceIds()) {
                 devices->insert({id, stream.backend_->getDeviceInfo(id)});
             }
         }
     );
+    if (completion != Completion::DONE) {
+        IRE_LOG_WARN(
+            "Audio input enumeration timed out after {} ms; no devices available",
+            m_deadlines.startup_.count()
+        );
+        return;
+    }
     m_deviceInfo = std::move(*devices);
     m_numDevices = static_cast<int>(m_deviceInfo.size());
     IRE_LOG_INFO("Number of devices found: {}", m_numDevices);

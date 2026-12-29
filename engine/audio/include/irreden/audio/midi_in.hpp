@@ -10,6 +10,7 @@
 #include <irreden/audio/components/component_midi_message.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,7 @@ namespace IRAudio {
 // thread, in processMidiMessageQueue) message ring, so two devices can feed
 // the engine at once without one openPort replacing another.
 //
-// rtMidiIn_ is declared last so it destructs first: closing the port stops the
+// backend_ is declared last so it destructs first: closing the port stops the
 // callback thread before ring_ (its write target) is torn down.
 struct MidiInPort {
     MidiMessageRing ring_;
@@ -38,7 +39,14 @@ class MidiIn {
   public:
     MidiIn();
     explicit MidiIn(detail::MidiInBackendFactory backendFactory);
+    MidiIn(
+        detail::MidiInBackendFactory backendFactory,
+        std::shared_ptr<detail::MidiControl> control,
+        std::optional<detail::MidiDeadline> deadline = std::nullopt
+    );
     ~MidiIn();
+    MidiIn(const MidiIn &) = delete;
+    MidiIn &operator=(const MidiIn &) = delete;
 
     void tick();
 
@@ -81,15 +89,15 @@ class MidiIn {
     void insertCCMessage(int portIndex, MidiChannel channel, const C_MidiMessage &midiMessage);
 
   private:
-    // Defined only by the engine test suite to attach a detached input port.
     friend struct MidiInTestAccess;
 
-    // Enumeration probe only — never opened for input. Null when the RtMidi
-    // client failed to init (no MIDI server available); degraded state is
-    // 0 ports, every query/tick path already tolerates that.
+    friend class AudioManager;
+    void releaseBy(detail::MidiDeadline deadline);
+    std::vector<std::string> restoreBy(detail::MidiDeadline deadline);
+    std::shared_ptr<detail::MidiControl> m_control;
     detail::MidiInBackendFactory m_backendFactory;
     std::vector<std::string> m_portNames;
-    std::vector<std::unique_ptr<MidiInPort>> m_ports;
+    std::vector<std::shared_ptr<MidiInPort>> m_ports;
     MidiInputFrameBuffer m_frameBuffer;
 
     void clearPreviousMessages();
