@@ -47,12 +47,6 @@ unset _launch_name
 # which child python processes inherit. No-op on Linux/macOS.
 export PYTHONUTF8="${PYTHONUTF8:-1}"
 
-# Engine main-clone location. Defaults to the Linux/macOS fleet layout
-# ($HOME/src/IrredenEngine); override with FLEET_ENGINE_ROOT for hosts that
-# clone elsewhere — e.g. the native-Windows fleet at
-# /c/Users/<you>/.../IrredenEngine (set it in ~/.fleet/fleet-up.conf).
-ENGINE="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
-GAME="$ENGINE/creations/game"
 SESSION="fleet"
 
 # Main-clone freshness helper: advances the shared main clone's
@@ -300,10 +294,38 @@ _env_dispatch_roles="${FLEET_DISPATCH_ROLES-__unset__}"
 _env_pinned_only="${FLEET_WORKER_HOST_PINNED_ONLY:-}"
 _env_catchup_on_boot="${FLEET_CATCHUP_ON_BOOT-__unset__}"
 _env_triage="${FLEET_TRIAGE-__unset__}"
+_env_engine_root="${FLEET_ENGINE_ROOT:-}"
+# The scout takes these from its environment only, so they cross on its launch
+# line.
+_scout_conf_keys=(FLEET_RENDER_WATCH FLEET_RENDER_WATCH_INTERVAL_SECS
+    FLEET_RENDER_WATCH_PRESET FLEET_DISPATCHER_USAGE_STALE_SECONDS
+    FLEET_DISPATCHER_RESET_GRACE_SECONDS FLEET_DISPATCHER_USAGE_GATE
+    FLEET_DISPATCHER_USAGE_GATE_GITHUB_CORE
+    FLEET_DISPATCHER_USAGE_GATE_GITHUB_GRAPHQL)
+declare -A _scout_env_override=()
+for _key in "${_scout_conf_keys[@]}"; do
+    if [[ -v "$_key" ]]; then _scout_env_override[$_key]="${!_key}"; fi
+done
 if [[ -f "$FLEET_CONF" ]]; then
     # shellcheck disable=SC1090
     source "$FLEET_CONF"
 fi
+_scout_env=()
+for _key in "${_scout_conf_keys[@]}"; do
+    if [[ -v "_scout_env_override[$_key]" ]]; then
+        printf -v "$_key" '%s' "${_scout_env_override[$_key]}"
+    fi
+    if [[ -v "$_key" ]]; then _scout_env+=("$_key=${!_key}"); fi
+done
+unset _scout_env_override _scout_conf_keys _key
+# Engine main-clone location. Defaults to the Linux/macOS fleet layout
+# ($HOME/src/IrredenEngine); FLEET_ENGINE_ROOT, from the environment or the
+# conf, overrides it for hosts that clone elsewhere.
+if [[ -n "$_env_engine_root" ]]; then
+    FLEET_ENGINE_ROOT="$_env_engine_root"
+fi
+ENGINE="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
+GAME="$ENGINE/creations/game"
 # Host-profile knobs restored over the conf source; the block after the
 # early arg loop resolves `--satellite` on top of them.
 if [[ "$_env_dispatch_roles" != "__unset__" ]]; then
@@ -352,7 +374,8 @@ unset _env_worker _env_opus_worker _env_sonnet_author _env_sonnet_reviewer \
       _env_effort_opus_architect _env_effort_game_architect \
       _env_model_fable _env_model_opus _env_model_sonnet \
       _env_model_merger _env_model_opus_reviewer _env_model_fable_fallback \
-      _env_dispatch_roles _env_pinned_only _env_catchup_on_boot _env_triage
+      _env_dispatch_roles _env_pinned_only _env_catchup_on_boot _env_triage \
+      _env_engine_root
 export FLEET_CONCURRENCY_WORKER
 export FLEET_CONCURRENCY_OPUS_WORKER FLEET_CONCURRENCY_SONNET_AUTHOR  # deprecated
 export FLEET_CONCURRENCY_SONNET_REVIEWER FLEET_CONCURRENCY_OPUS_REVIEWER
@@ -1521,7 +1544,7 @@ else
     # revision is in state.json's `scout_source_rev`; see
     # docs/agents/FLEET-CACHE.md §"Daemon source staleness".
     nohup env ${_gh_daemon_env[@]+"${_gh_daemon_env[@]}"} FLEET_GH_ACTOR=scout \
-        "$scout_cmd" >>"$scout_log" 2>&1 &
+        ${_scout_env[@]+"${_scout_env[@]}"} "$scout_cmd" >>"$scout_log" 2>&1 &
     disown
     echo "fleet-up: launched fleet-state-scout (pid $!, log $scout_log)"
 

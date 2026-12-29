@@ -6,12 +6,15 @@ a `200 []` over a populated label-filtered slice held for one tick and
 written through only when the next tick repeats it;
 a snapshot read before the current author screen republished by neither arm;
 the degraded SKIP in the scout-spawned lanes leaving pending work intact;
-and periodic claim cleanup independent of queue projection changes.
+the half-degraded ingest lane handing over only the healthy repo's issues;
+periodic claim cleanup independent of queue projection changes;
+and the failed-tick log line naming where the tick failed.
 """
 import importlib.machinery
 import importlib.util
 import json
 import tempfile
+import threading
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -620,14 +623,16 @@ class _ScoutTickHarness:
         does not test the master-CI lane, which is then replaced by a no-op so
         no tick reaches the real `gh`; the master-CI suite passes
         `(gh_run, workflows)` to mock `fleet_github.run` and the workflow
-        listing instead. `repos` seeds the built state's repos and
+        listing instead. `degraded` is True for the engine alone, or the list
+        of degraded fields. `repos` seeds the built state's repos and
         `projectors` replaces the two fixed-projection lanes, for a suite that
         runs a real projector over the tick's state. Returns nothing —
         assertions read those lists and the seen-hash files under tmp.
         """
         state = {"generated_at": "2026-08-08T00:00:00Z", "repos": repos or {}}
         if degraded:
-            state["degraded"] = ["engine.tasks"]
+            state["degraded"] = (
+                ["engine.tasks"] if degraded is True else list(degraded))
         # write_atomic keeps its temp beside the target, so every directory it
         # writes into has to exist (production creates these at startup).
         for sub in ("seen-hashes", "triggers", "projections", "alerts"):
@@ -653,6 +658,7 @@ class _ScoutTickHarness:
             p(patch.object(_mod, "SEEN_DIR", Path(tmp) / "seen-hashes"))
             p(patch.object(_mod, "TRIGGERS_DIR", Path(tmp) / "triggers"))
             p(patch.object(_mod, "PROJECTIONS_DIR", Path(tmp) / "projections"))
+            p(patch.object(_mod, "DEGRADED_OWED_DIR", Path(tmp) / "degraded-owed"))
             # Keep the alert file out of the real ~/.fleet/alerts.
             p(patch.object(_mod, "_alerts_dir", lambda: Path(tmp) / "alerts"))
             p(patch.object(_mod, "PROJECTORS", projectors))
@@ -753,6 +759,126 @@ class TestDegradedSkipPreservesEdge(_ScoutTickHarness, unittest.TestCase):
 
             self._tick(tmp, ["issue-1"], degraded=False, spawns=spawns)
             self.assertEqual(len(self._ingest_spawns(spawns)), 1)
+
+
+class TestHalfDegradedIngest(_ScoutTickHarness, unittest.TestCase):
+    """One repo held, the other ingested, through the real projector and slicer.
+
+    The lane hashes the projector's flat list and hands over the slicer's dict,
+    so a fixed projection would hide a mix-up of the two shapes.
+    """
+
+    LANE = "queue-manager-ingest"
+    KEYS = ("pending_issues", "unblock_issues", "retract_issues")
+    AFTER = "role-after-ingest"
+
+    @staticmethod
+    def _repo(base):
+        """A repo state with one candidate in each arm of the ingest set."""
+        return {
+            "human_approved": [{"number": base + 1, "title": "t",
+                                "labels": ["human:approved"]}],
+            "tasks": {
+                "open": [{"issue": f"#{base + 2}", "blocked": True,
+                          "blocked_by": "(none)"}],
+                "in_progress": [],
+                "plan_gated": [base + 3],
+            },
+        }
+
+    def _run(self, tmp, degraded, spawns, envs):
+        game = Path(tmp) / "game"
+        (game / ".git").mkdir(parents=True, exist_ok=True)
+
+        def _popen(argv, *a, env=None, **kw):
+            spawns.append(argv)
+            if self._ingest_spawns([argv]):
+                envs.append(env)
+
+        self._tick(
+            tmp, None, degraded=degraded, spawns=spawns, popen=_popen,
+            game_dir=game, repos={"engine": self._repo(100), "game": self._repo(200)},
+            projectors={self.LANE: _mod.project_queue_manager_ingest,
+                        self.AFTER: lambda _s: ["item"]})
+
+    def test_only_the_healthy_repos_issues_are_handed_over(self):
+        for field, healthy, base in (("game.plan_review", "engine", 100),
+                                     ("engine.plan_review", "game", 200)):
+            with self.subTest(degraded=field), tempfile.TemporaryDirectory() as tmp:
+                spawns, envs = [], []
+                self._run(tmp, [field], spawns, envs)
+
+                self.assertEqual(len(envs), 1, "the healthy half is ingested")
+                handed = json.loads(
+                    Path(envs[0]["FLEET_INGEST_PROJECTION"]).read_text())
+                self.assertEqual(
+                    {key: [(row["repo"], row["number"]) for row in handed[key]]
+                     for key in self.KEYS},
+                    {key: [(healthy, base + n)]
+                     for n, key in enumerate(self.KEYS, start=1)})
+                self.assertTrue((Path(tmp) / "triggers" / self.AFTER).exists(),
+                                "the roles after the lane still run")
+
+    def test_held_repo_is_ingested_on_its_next_healthy_tick(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spawns, envs = [], []
+            self._run(tmp, ["game.plan_review"], spawns, envs)
+            self._run(tmp, [], spawns, envs)
+            self.assertEqual(len(envs), 2, "owed, on an unchanged projection")
+            self.assertIsNone(envs[1], "a healthy tick reads the full slice")
+            self._run(tmp, [], spawns, envs)
+            self.assertEqual(len(envs), 2, "settled")
+
+
+class TestTickFailureLine(unittest.TestCase):
+    """The daemon loop's only record of a failed tick is one log line."""
+
+    def _failed_tick_line(self, tick):
+        """Run the real main() loop for one tick of `tick`."""
+        logs = []
+        stop = threading.Event()
+
+        def _tick():
+            stop.set()
+            tick()
+
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as es:
+            p = es.enter_context
+            root = Path(tmp)
+            for name in ("STATE_DIR", "SEEN_DIR", "TRIGGERS_DIR", "PROJECTIONS_DIR",
+                         "PRS_DIR", "DIFFS_DIR", "ISSUES_DIR", "ETAG_DIR", "ENGINE"):
+                p(patch.object(_mod, name, root))
+            p(patch.object(_mod, "SHUTDOWN_FLAG", root / "no-shutdown"))
+            p(patch.object(_mod, "TERMINATE", stop))
+            p(patch.object(_mod, "POLL_CFG", None))
+            p(patch.object(_mod, "LEADER_SERVER", None))
+            p(patch.object(_mod.fleet_poll_topology, "read_poll_config"))
+            p(patch.object(_mod.fleet_poll_topology, "start_leader_server",
+                           return_value=None))
+            for name in ("write_pid_file", "cleanup_pid_file", "check_source_reload"):
+                p(patch.object(_mod, name))
+            p(patch.object(_mod.signal, "signal"))
+            p(patch.object(_mod.sys, "argv", ["fleet-state-scout"]))
+            p(patch.object(_mod, "log", lambda msg: logs.append(str(msg))))
+            p(patch.object(_mod, "tick_once", _tick))
+            _mod.main()
+        lines = [line for line in logs if line.startswith("tick failed:")]
+        self.assertEqual(len(lines), 1, logs)
+        return lines[0]
+
+    def test_line_names_the_exception_type_and_the_raising_function(self):
+        def innermost():
+            raise AttributeError("no such\nattribute")
+
+        def tick():
+            innermost()
+
+        line = self._failed_tick_line(tick)
+        self.assertIn("AttributeError", line)
+        self.assertIn("innermost", line)
+        self.assertRegex(line, r"test_scout_degraded_fetch\.py:\d+")
+        self.assertIn("no such attribute", line, "one line, message kept")
+        self.assertNotIn("\n", line)
 
 
 class TestPeriodicClaimCleanup(_ScoutTickHarness, unittest.TestCase):

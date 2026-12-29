@@ -144,11 +144,6 @@ struct LoftToolState {
     std::vector<bool> maskYZ_;
 };
 
-struct HelpEntry {
-    IREntity::EntityId widget_ = IREntity::kNullEntity;
-    const char *text_ = nullptr;
-};
-
 struct JointToolState {
     bool active_ = false;
     IREntity::EntityId rigRoot_ = IREntity::kNullEntity;
@@ -236,7 +231,6 @@ struct EditorState {
     IREntity::EntityId resetLayoutButton_ = IREntity::kNullEntity;
     int initialFocusDelay_ = 0;
     std::string documentStatus_;
-    IREntity::EntityId helpPanel_ = IREntity::kNullEntity;
     IREntity::EntityId documentStatusLabel_ = IREntity::kNullEntity;
     Workspace workspace_ = Workspace::ALL;
     std::vector<IREntity::EntityId> workspaceButtons_;
@@ -384,7 +378,6 @@ struct EditorState {
     IREntity::EntityId jointRenameBtn_ = IREntity::kNullEntity;
     IREntity::EntityId jointReparentInput_ = IREntity::kNullEntity;
     IREntity::EntityId jointReparentBtn_ = IREntity::kNullEntity;
-    std::vector<HelpEntry> helpEntries_;
     std::vector<IRMath::ivec3> mirrorScratch_;
     JointToolState jointTool_;
     RecipeHandleState recipeHandles_;

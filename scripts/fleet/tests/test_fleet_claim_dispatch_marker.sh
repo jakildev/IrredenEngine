@@ -40,6 +40,10 @@ TMPROOT=""
 cleanup_tmp() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
 trap cleanup_tmp EXIT
 TMPROOT=$(mktemp -d)
+# A sandbox HOME: an arm that misses a state override writes here, where T11
+# sees it, and a working fleet's claims cannot change what the suite reads.
+export HOME="$TMPROOT/home"
+mkdir -p "$HOME"
 
 # fleet-claim keeps state in THREE dirs, each with its own override. Setting
 # only FLEET_CLAIMS_DIR looks hermetic and is not: `reserve` writes to
@@ -68,17 +72,6 @@ claim_run_undispatched() {
     FLEET_STATE_DIR="$scratch/state" \
         env -u FLEET_CLAIM_FLAG "$CLAIM" "$@"
 }
-
-# Fingerprint the live dirs so the run can prove it never touched them.
-live_fingerprint() {
-    local d
-    for d in "${HERMETIC_DIRS[@]}"; do
-        printf '%s:' "$d"
-        ls -1 "$HOME/.fleet/$d" 2>/dev/null | sort | tr '\n' ','
-        printf '\n'
-    done
-}
-LIVE_BEFORE=$(live_fingerprint)
 
 assert_stamped() {
     if [[ -f "$FLAG" ]]; then ok "$1"; else bad "$1"; echo "        no marker at: $FLAG"; fi
@@ -235,7 +228,10 @@ echo "T11: the suite itself stayed hermetic"
 # Not a formality. fleet-claim has three state dirs behind three separate
 # overrides; miss one and the suite mutates the live fleet while every
 # assertion still passes. This is the check that fails instead.
-assert_eq "$(live_fingerprint)" "$LIVE_BEFORE" \
-    "live ~/.fleet claims/molecules/reservations unchanged by this run"
+leaked=""
+for d in "${HERMETIC_DIRS[@]}"; do
+    [[ ! -e "$HOME/.fleet/$d" ]] || leaked="${leaked:+$leaked }$d"
+done
+assert_eq "$leaked" "" "no claims/molecules/reservations directory under the sandbox HOME"
 
 summarize "fleet-claim dispatch-marker tests"

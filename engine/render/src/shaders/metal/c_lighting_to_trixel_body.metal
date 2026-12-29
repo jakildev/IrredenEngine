@@ -17,6 +17,9 @@
 #include "ir_world_lighting.metal"
 #include "ir_surface_light_volume.metal"
 #include "ir_surface_material.metal"
+#if IR_SHAPE_RECEIVER
+#include "../ir_shape_field_normal.glsl"
+#endif
 
 // Mirrors shaders/c_lighting_to_trixel.glsl.
 
@@ -65,6 +68,7 @@ void writeLitTrixel(texture2d<float, access::read_write> canvas,
 kernel void IR_LIGHTING_KERNEL_NAME(
     device SourceVoxelFaces& sourceFaces [[buffer(8)]],
 #if IR_SHAPE_RECEIVER
+    device const ShapeDescriptor *receiverShapes [[buffer(20)]],
     device const uint *receiverOwners [[buffer(22)]],
     device const ShapeTileDescriptor *receiverTiles [[buffer(30)]],
 #endif
@@ -269,6 +273,30 @@ kernel void IR_LIGHTING_KERNEL_NAME(
     }
 
 #if IR_SHAPE_RECEIVER
+    // The smooth-yaw store keeps one integer depth under three face slots, and
+    // the slot a texel displays changes as the surface turns. The owner's field
+    // normal at the recovered position does not depend on that slot.
+    if (!sourceMode && !detachedCanvas && frameData.normalOptions.x != 0 &&
+        voxelFrameData.perAxisRoute == 0 && voxelFrameData.residualYaw != 0.0f &&
+        !spatialViewEnabled(voxelFrameData.cameraViewRotation) &&
+        frameData.shapeReceiverOptions.x > 0 && frameData.shapeReceiverOptions.z != 0) {
+        const uint fieldOwnerKey = receiverOwners[uint(pixel.y * size.x + pixel.x)];
+        const int fieldShapeIndex = fieldOwnerKey != 0xffffffffu
+            ? receiverTiles[fieldOwnerKey / kShapeSamplesPerTile].shapeIndex
+            : -1;
+        if (fieldShapeIndex >= 0) {
+            worldNormal = shapeFieldNormal(
+                receiverShapes[fieldShapeIndex],
+                trixelCanvasPixelToWorld3DSmoothYaw(
+                    pixel, rawDepth, voxelFrameData.trixelCanvasOffsetZ1,
+                    voxelFrameData.frameCanvasOffset, voxelFrameData.voxelRenderOptions,
+                    voxelFrameData.visualYaw
+                ),
+                rotateYawZInv(float3(1.0f), voxelFrameData.visualYaw),
+                worldNormal
+            );
+        }
+    }
     worldNormal = receiverFaceNormal(canvasSunShadow.read(uint2(pixel)).a, worldNormal);
 #endif
     if (frameData.debugOverlayMode == 8) {

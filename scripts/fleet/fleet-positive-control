@@ -97,6 +97,7 @@
 # is the first kind alone.
 #
 # Exit status:
+#   75 suite slot wait expired before either stage ran
 #   0  control is meaningful — at least one case fails only on the old code
 #   1  control is VACUOUS — no case fails only on the old code, so the suite
 #      does not test the fix
@@ -325,6 +326,11 @@ case "$TEST_REL" in
     *.py) KIND=python; INTERP=(python3); SUMMARY_FORM="unittest's \"Ran N tests\" line and its OK/FAILED trailer" ;;
     *)    die "unsupported suite type: $(basename "$TEST_FILE") — this tool drives .sh (bash) and .py (python3) suites, matching tests/run_all.sh" ;;
 esac
+
+if [[ -f "$_PC_DIR/suite_slots.sh" ]]; then
+    source "$_PC_DIR/suite_slots.sh"
+    fleet_suite_enter
+fi
 
 # --- Stages -----------------------------------------------------------------
 # Git's own spelling, not the canonical one: git reads both paths back.

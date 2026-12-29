@@ -6,6 +6,7 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
 source "$SCRIPT_DIR/lib_assert.sh"
+source "$SCRIPT_DIR/lib_quiet_record.sh"
 
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/fleet-quiet-wait.XXXXXX")
 HOLDER_PID=""
@@ -29,15 +30,18 @@ export IR_QUIET_LINGER=0 IR_QUIET_MAX=10 IR_QUIET_DRAIN=3
 export IR_QUIET_SETTLE_CPU=.25 IR_QUIET_SETTLE_SAMPLE=.05
 export PATH="$REPO_ROOT/engine/tools/bin:$REPO_ROOT/scripts/fleet:$PATH"
 
+# The bound separates a hook that returns from one that waits. It has to clear
+# the process starts of the path on native Windows, about 200 ms for each Python.
+# The shell's own `time` adds no process start to the span.
 assert_quick_wait() {
-    local label="$1" limit_ms="$2" started finished elapsed_ms out rc
-    started=$(python3 -c 'import time; print(time.monotonic_ns())')
-    out=$(fleet-quiet-wait 2>&1)
+    local label="$1" limit_ms="$2" elapsed elapsed_ms rc
+    local TIMEFORMAT=%3R
+    elapsed=$( { time fleet-quiet-wait >"$TMP_ROOT/quick.out" 2>&1; } 2>&1 )
     rc=$?
-    finished=$(python3 -c 'import time; print(time.monotonic_ns())')
-    elapsed_ms=$(( (finished - started) / 1000000 ))
+    # Seconds with three decimals, in the locale's decimal mark.
+    elapsed_ms=$(( 10#${elapsed//[!0-9]/} ))
     assert_eq "$rc" "0" "$label returns successfully"
-    assert_eq "$out" "" "$label writes no output"
+    assert_eq "$(cat "$TMP_ROOT/quick.out")" "" "$label writes no output"
     if (( elapsed_ms < limit_ms )); then
         ok "$label stays below ${limit_ms} ms (${elapsed_ms} ms)"
     else
@@ -45,7 +49,7 @@ assert_quick_wait() {
     fi
 }
 
-assert_quick_wait "unset-owner fast path" 100
+assert_quick_wait "unset-owner fast path" 500
 
 # A bound the hook cannot read is no bound; a parker that fails is no refusal.
 STUB_ROOT="$TMP_ROOT/stub"
@@ -90,7 +94,8 @@ sleep 30 &
 HOLDER_PID=$!
 export IR_QUIET_OWNER=live-lease
 ir-acquire --quiet-lease "$IR_QUIET_OWNER" create "$HOLDER_PID"
-HOOK_COMMAND=$(python3 -c "import sys; sys.path.insert(0, '$REPO_ROOT/scripts/fleet'); import fleet_codex; print(fleet_codex.quiet_hook_command())")
+HOOK_COMMAND=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fleet_codex; print(fleet_codex.quiet_hook_command())' \
+    "$REPO_ROOT/scripts/fleet" | tr -d '\r')
 IR_QUIET_REPORT_FILE="$TMP_ROOT/report" ir-acquire benchmark -- \
     sh -c "touch '$TMP_ROOT/command.started'; while [ ! -f '$TMP_ROOT/command.release' ]; do sleep .05; done" \
     >"$TMP_ROOT/benchmark.out" 2>&1 &
@@ -100,7 +105,7 @@ for _attempt in $(seq 1 100); do
     [[ "$STATUS" == *'"state": "waiting"'* || "$STATUS" == *'"state": "draining"'* ]] && break
     sleep 0.02
 done
-env -i HOME="$HOME" sh -c "$HOOK_COMMAND" >"$TMP_ROOT/hook.out" 2>&1 &
+env -i HOME="$HOME" "$(command -v sh)" -c "$HOOK_COMMAND" >"$TMP_ROOT/hook.out" 2>&1 &
 HOOK_PID=$!
 for _attempt in $(seq 1 100); do
     STATUS=$(ir-acquire --quiet-status --json 2>&1)
@@ -131,9 +136,7 @@ STATUS=$(ir-acquire --quiet-status --json 2>&1)
 assert_contains "$STATUS" '"busy": 1' "lease becomes busy before the hook returns"
 
 requester_pid="$BASHPID"
-record_one=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$requester_pid" --owner foreign-one --linger 0 --maximum 10 \
-    --drain 3 --settle-cpu .25 --settle-sample .05)
+record_one=$(create_quiet_record "$requester_pid" --owner foreign-one --linger 0 --maximum 10 --drain 3)
 IR_QUIET_TEST_UNPARK_HOLD="$TMP_ROOT/unpark-hold" \
     fleet-quiet-wait >"$TMP_ROOT/race-hook.out" 2>&1 &
 HOOK_PID=$!
@@ -149,9 +152,7 @@ for _attempt in $(seq 1 100); do
 done
 STATUS=$(ir-acquire --quiet-status --json 2>&1)
 assert_contains "$STATUS" '"busy": 1' "hook writes busy before checking for a new window"
-record_two=$(python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" record-create \
-    --pid "$requester_pid" --owner foreign-two --linger 0 --maximum 10 \
-    --drain 3 --settle-cpu .25 --settle-sample .05)
+record_two=$(create_quiet_record "$requester_pid" --owner foreign-two --linger 0 --maximum 10 --drain 3)
 touch "$TMP_ROOT/unpark-hold.release"
 for _attempt in $(seq 1 100); do
     STATUS=$(ir-acquire --quiet-status --json 2>&1)
@@ -169,11 +170,12 @@ wait "$HOOK_PID"
 HOOK_PID=""
 assert_eq "$(cat "$TMP_ROOT/race-hook.out")" "" "unpark-race hook keeps stdout empty"
 
-record_expired=$(IR_QUIET_NOW=100 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
-    record-create --pid "$BASHPID" --owner expired-owner --linger 0 --maximum 1 \
-    --drain 1 --settle-cpu .25 --settle-sample .05)
+record_expired=$(IR_QUIET_NOW=100 \
+    create_quiet_record "$requester_pid" --owner expired-owner --linger 0 --maximum 1 --drain 1)
 export IR_QUIET_NOW=102
-assert_quick_wait "expired hook" 500
+assert_contains "$(ir-acquire --quiet-status --json 2>&1)" '"state": "expired"' \
+    "the hook meets an expired window"
+assert_quick_wait "expired hook" 1500
 unset IR_QUIET_NOW
 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" refuse "$record_expired"
 

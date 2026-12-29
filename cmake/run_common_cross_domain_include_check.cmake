@@ -21,6 +21,8 @@ endif()
 string(REPLACE "\"" "" PROJECT_ROOT "${PROJECT_ROOT}")
 get_filename_component(PROJECT_ROOT "${PROJECT_ROOT}" ABSOLUTE)
 
+include("${CMAKE_CURRENT_LIST_DIR}/ir_quality_tools.cmake")
+
 set(prefab_include_root "${PROJECT_ROOT}/engine/prefabs")
 set(common_domain_dir "engine/prefabs/irreden/common")
 set(ratchet_baseline_root "${PROJECT_ROOT}")
@@ -149,10 +151,5 @@ if(NOT failures STREQUAL "")
 endif()
 
 if(UPDATE_RATCHET_BASELINES)
-    list(SORT tightened_rows)
-    string(JOIN "\n" tightened_body ${tightened_rows})
-    file(WRITE "${common_domain_baseline}"
-        "# Shrink-only baseline for run_common_cross_domain_include_check.cmake:\n"
-        "# <repo-relative path> <count of cross-domain prefab includes>.\n"
-        "${tightened_body}\n")
+    _irreden_write_ratchet_rows("${common_domain_baseline}" ${tightened_rows})
 endif()

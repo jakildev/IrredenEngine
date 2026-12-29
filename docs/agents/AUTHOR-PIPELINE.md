@@ -32,11 +32,12 @@ its evidence is the later terminal `wait`.
 Run `python3 scripts/light-verify.py --if-changed` unpiped (or as its
 detached job) before publishing every author change. The script includes committed, staged, unstaged, and
 untracked paths in its trigger decision and runs for engine, lighting-demo,
-render-harness, and build-system inputs. A capture/domain failure that remains
-after one rerun blocks the PR. For an image failure, compare the same row on
-the base: a row moved by the PR must be fixed or re-blessed in the same PR with
-`--update-baselines --force` and its cause recorded; an inherited row may
-proceed only when the PR body shows matching head/base metrics and names an
+render-harness, and build-system inputs. It grades every lighting target that
+has committed baselines. A capture/domain failure that remains after one rerun
+blocks the PR. For an image failure, compare the same row on the base: a row
+moved by the PR must be fixed or re-blessed in the same PR with
+`--target <name> --update-baselines --force` and its cause recorded; an inherited row
+may proceed only when the PR body shows matching head/base metrics and names an
 open macOS re-bless issue (file one per TASK-FILING.md if none exists). A host
 without image baselines still runs the command because the domain assertions
 apply there; no display is recorded as `unverifiable on <host>`.

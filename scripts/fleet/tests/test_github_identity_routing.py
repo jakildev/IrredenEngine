@@ -405,6 +405,34 @@ main
                     poll.assert_not_called()
             self.sample(identity, "graphql")
 
+    def test_app_gate_reads_quota_timing_as_the_dispatcher_does(self):
+        scout = self.scout()
+        stale, grace = ("FLEET_DISPATCHER_USAGE_STALE_SECONDS",
+                        "FLEET_DISPATCHER_RESET_GRACE_SECONDS")
+        for settings, expected in (
+                ({}, (3600, 600)),
+                ({stale: "", grace: ""}, (3600, 600)),
+                ({stale: "1h", grace: "600s"}, (3600, 600)),
+                ({stale: "-1", grace: "-1"}, (3600, 600)),
+                ({stale: "1234", grace: "0"}, (1234, 0)),
+                ({stale: "+7200", grace: "+900"}, (7200, 600)),
+                ({stale: " 7200 ", grace: " 900 "}, (7200, 600)),
+                ({stale: "7_200", grace: "9_00"}, (7200, 600)),
+                ({stale: "0900", grace: "0900"}, (900, 900))):
+            env = {**self.env, "FLEET_GH_IDENTITY": "app", **settings}
+            with self.subTest(settings=settings), \
+                    patch.dict(os.environ, env, clear=True), \
+                    patch.object(scout, "_refresh_gh_token", return_value=True), \
+                    patch.object(scout, "sample_github_rate_limit"), \
+                    patch.object(scout, "_spawn_ok"), \
+                    patch.object(scout, "quota_gate", wraps=scout.quota_gate) as gate, \
+                    patch.object(scout, "build_state",
+                                 side_effect=RuntimeError("poll reached")):
+                with self.assertRaisesRegex(RuntimeError, "poll reached"):
+                    scout.tick_once()
+                self.assertEqual((gate.call_args.kwargs["stale_s"],
+                                  gate.call_args.kwargs["reset_grace_s"]), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

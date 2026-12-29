@@ -25,7 +25,7 @@ BUILD_ROOTS: Tuple[str, ...] = (
     "engine/", "creations/", "cmake/", "CMakeLists.txt", "CMakePresets.json",
 )
 
-# The Python files the workflow runs outside "Gate controls". What they import
+# The Python files the workflow runs. What they import
 # belongs in CAPTURE_INPUTS too; test_ci_scope.py derives that closure.
 PYTHON_ENTRYPOINTS: Tuple[str, ...] = (
     "scripts/perf/build_input_census.py", "scripts/perf/check_regression.py",
@@ -72,7 +72,7 @@ def decide(event: str, changed: Optional[Sequence[str]]) -> Tuple[bool, str]:
         if is_build_input(path):
             return True, f"`{path}` is an input of the measured build"
     return False, (f"none of the {len(changed)} changed file(s) is an input of the measured "
-                   "build or of the measurement; only the gate controls run")
+                   "build or of the measurement")
 
 
 def main() -> None:

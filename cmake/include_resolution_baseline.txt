@@ -1,2 +1,1 @@
 # One <repo-relative file>:<irreden/include/path> per unresolved include.
-creations/demos/default/main.cpp:irreden/render/systems/system_gui_elements.hpp

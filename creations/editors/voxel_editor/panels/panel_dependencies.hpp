@@ -114,9 +114,7 @@
 // Camera prefab namespace (Z-yaw API)
 #include <irreden/render/camera.hpp>
 
-// Registry-driven command help overlay
-#include <irreden/render/help_overlay.hpp>
-#include <irreden/render/perf_hud.hpp>
+#include <irreden/render/hover_help_state.hpp>
 
 // Frame-based animation state
 #include "../animation.hpp"

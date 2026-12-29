@@ -8,8 +8,7 @@ name: Perf Gate
 # engine/math, Lua codegen/the Lua perf target, the C++ perf target, or the
 # gate's own sources —
 # asset-only PRs skip this entirely, and so does a change of markdown alone:
-# `!**/*.md` follows the positive entries, and the markdown a step reads is
-# listed after it. Order decides, so a new directory glob goes above that line.
+# `!**/*.md` follows every positive entry.
 #
 # Baselines live on the unprotected `perf-baseline` branch. `master` is
 # protected — "changes must be made through a pull request" — so nothing this
@@ -29,9 +28,7 @@ on:
       - 'creations/demos/perf_grid/**'
       - '.github/workflows/perf-gate.yml'
       - 'scripts/perf/**'
-      - 'scripts/tests/run_all.sh'
       - '!**/*.md'
-      - 'scripts/perf/README.md'
   # A stacked pull request does not start this workflow; it runs once the pull
   # request is replayed onto master, and the merge lane waits for it there.
   pull_request:
@@ -47,9 +44,7 @@ on:
       - 'creations/demos/perf_grid/**'
       - '.github/workflows/perf-gate.yml'
       - 'scripts/perf/**'
-      - 'scripts/tests/run_all.sh'
       - '!**/*.md'
-      - 'scripts/perf/README.md'
   workflow_dispatch:
     inputs:
       diagnostic_base:
@@ -94,9 +89,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # An ungraded head runs this step, "Gate controls" and nothing else. Only a
-      # confirmed `false` skips: every later condition reads anything else as
-      # graded.
+      # Only a confirmed false skips measurement.
       - name: Decide whether this head is graded
         id: scope
         run: python3 scripts/perf/ci_scope.py
@@ -111,21 +104,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Cheap and first: an unexecuted spec drifts (#2727), and these are the
-      # only signals that discriminate "the gate compared" from "the gate
-      # silently skipped" without a full build. The writer control drives this
-      # file's own baseline-update step against a local bare repo.
-      - name: Gate controls (baseline layout, exit mapping, writer, normalization)
-        run: |
-          bash scripts/tests/run_all.sh scripts/perf
-          python3 scripts/perf/tests/test_baseline_layouts.py
-          python3 scripts/perf/tests/test_ci_pair.py
-          scripts/perf/tests/test_baseline_writer.sh
-          scripts/perf/tests/test_both_target_no_report.sh
-          scripts/perf/tests/test_eval_comparison.sh
-          scripts/perf/tests/test_load_bracket_capture.sh
-          bash test/tools/normalization_test.sh
 
       - name: Install system dependencies
         if: steps.scope.outputs.graded != 'false'

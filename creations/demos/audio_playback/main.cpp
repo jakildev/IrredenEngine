@@ -1,14 +1,13 @@
-// audio_playback demo — exercises the file-playback substrate
-// (IRAudio.playSound / playMusic / bus + master volume / fade) end-to-end from
-// Lua. The C++ side registers `bindLuaDrivenEcs()` (which wires the IRAudio Lua
-// table), composes a minimal voxel render pipeline so the run has a frame to
-// capture, spawns one voxel cube, then runs `scripts/audio_demo.lua`. The Lua
-// script does all the audio work. `--auto-screenshot N` runs N warmup frames,
-// captures, and closes the window — the headless run+exit path.
+// audio_playback demo — the IRAudio file-playback substrate (sounds, music,
+// buses, fades) driven from Lua. The C++ side composes the pipelines and
+// spawns one voxel cube; `scripts/audio_demo.lua` does all the audio work and
+// builds the three actions, the panel and the bus-level settings rows.
 
+#include <irreden/ir_command.hpp>
 #include <irreden/ir_engine.hpp>
 #include <irreden/ir_video.hpp>
 
+#include <irreden/common/command_suite_capture.hpp>
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
@@ -16,12 +15,17 @@
 #include <irreden/render/pipeline_suite_present.hpp>
 #include <irreden/render/pipeline_suite_unlit_world.hpp>
 #include <irreden/render/pipeline_suite_voxel_update.hpp>
+#include <irreden/render/presentation.hpp>
+#include <irreden/render/systems/system_screen_text.hpp>
+#include <irreden/render/systems/system_text_to_trixel.hpp>
+#include <irreden/render/systems/system_widget_lua_dispatch.hpp>
+
+#include <list>
 
 namespace {
 
-constexpr IRVideo::AutoScreenshotShot kShots[] = {
-    {1.0f, vec2(0, 0), 0.0f, "audio_playback_zoom1"},
-};
+constexpr IRVideo::AutoScreenshotShot kDefaultView{4.0f, vec2(0, 0), 0.0f, "default_view"};
+constexpr IRVideo::AutoScreenshotShot kShots[] = {kDefaultView};
 
 void initSystems() {
     IRSystem::registerPipeline(
@@ -35,10 +39,29 @@ void initSystems() {
         )
     );
 
-    auto renderPipeline = IRPrefab::Camera::standardControlSystems();
+    std::list<IRSystem::SystemId> inputPipeline = IRPrefab::Presentation::inputSystems();
+    inputPipeline.push_back(IRSystem::System<IRSystem::WIDGET_LUA_DISPATCH>::create());
+    IRSystem::registerPipeline(IRTime::Events::INPUT, inputPipeline);
+
+    std::list<IRSystem::SystemId> renderPipeline = IRPrefab::Camera::standardControlSystems();
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::unlitWorld());
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::Pipeline::present());
+    renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
+    renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Pipeline::present({
+            .with_ = {IRPrefab::Pipeline::stage<IRSystem::SCREEN_TEXT>()},
+        })
+    );
+    IREngine::appendCaptureSystems(renderPipeline, kShots);
+    IRPrefab::Presentation::appendProbeIfRequested(renderPipeline);
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
+}
+
+void initCommands() {
+    IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
+    IRCommand::registerCaptureCommands();
+    IRPrefab::Presentation::registerCommands();
 }
 
 void initEntities() {
@@ -53,33 +76,18 @@ void initEntities() {
 int main(int argc, char **argv) {
     IR_LOG_INFO("Starting creation: audio_playback");
 
-    int autoWarmupFrames = 0;
-    // Wire the Lua-driven ECS surface, which now also exposes the IRAudio
-    // file-playback table consumed by audio_demo.lua.
-    IREngine::registerLuaBindings([](IRScript::LuaScript &script) { script.bindLuaDrivenEcs(); });
+    IREngine::registerLuaBindings([](IRScript::LuaScript &script) {
+        script.bindLuaDrivenEcs();
+        script.bindLuaCommands();
+        script.bindLuaSettings();
+    });
 
     IREngine::init(argc, argv, "config.lua");
-    autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
     initSystems();
+    initCommands();
     initEntities();
+    IRPrefab::Presentation::applyDefaultView(kDefaultView);
     IREngine::runScript("audio_demo.lua");
-
-    if (autoWarmupFrames > 0) {
-        // The RENDER pipeline was already registered by the Lua-composed
-        // scripts above, so this appends post-hoc via appendToPipeline rather
-        // than pushing into a not-yet-registered pipeline vector — the
-        // one-table-vector shape appendAutoScreenshotIfRequested assumes
-        // doesn't apply here (engine/video/CLAUDE.md "Auto-screenshot
-        // helper").
-        IRVideo::AutoScreenshotConfig cfg{};
-        cfg.warmupFrames_ = autoWarmupFrames;
-        cfg.settleFrames_ = 3;
-        IRVideo::setAutoScreenshotShots(cfg, kShots);
-        IRSystem::appendToPipeline(
-            IRTime::Events::RENDER,
-            IRVideo::createAutoScreenshotSystem(cfg)
-        );
-    }
 
     IREngine::gameLoop();
     return 0;

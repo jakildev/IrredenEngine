@@ -103,6 +103,7 @@ struct FakeBackendState {
         std::atomic<bool> held_ = false;
         std::atomic<bool> entered_ = false;
     };
+    Hold holdQuery_;
     Hold holdOpen_;
     Hold holdStart_;
     Hold holdStop_;
@@ -121,6 +122,7 @@ struct FakeBackendState {
     }
 
     void releaseAll() {
+        release(holdQuery_);
         release(holdOpen_);
         release(holdStart_);
         release(holdStop_);
@@ -164,6 +166,7 @@ class FakeAudioInputBackend final : public IRAudio::detail::IAudioInputBackend {
     }
 
     std::vector<unsigned int> getDeviceIds() override {
+        m_state->pass(m_state->holdQuery_);
         m_state->enumerationThread_ = std::this_thread::get_id();
         std::vector<unsigned int> ids{m_state->inputDeviceId_};
         if (m_state->hasSeparateOutputDevice_) {
@@ -345,6 +348,35 @@ int countOf(const std::string &text, const std::string &needle) {
         ++count;
     }
     return count;
+}
+
+TEST(AudioStartupTest, HeldDeviceQueryDoesNotBlockConstructionOrDestruction) {
+    auto state = std::make_shared<FakeBackendState>();
+    state->hold(state->holdQuery_);
+    EngineLogCapture log;
+    std::unique_ptr<Audio> audio;
+    const IRAudio::detail::AudioInputDeadlines deadlines{
+        kShortDeadline,
+        kShortDeadline,
+        kShortDeadline
+    };
+    EXPECT_LT(
+        elapsedOf([&] {
+            audio =
+                std::make_unique<Audio>(std::make_unique<FakeAudioInputBackend>(state), deadlines);
+        }),
+        kRoomyDeadline
+    );
+    EXPECT_TRUE(state->holdQuery_.entered_);
+    EXPECT_TRUE(audio->deviceSummaries().empty());
+    EXPECT_EQ(countOf(log.text(), "Audio input enumeration timed out after 100 ms"), 1);
+    EXPECT_FALSE(audio->armInput("", 44100).armed_);
+    EXPECT_EQ(state->openCalls_, 0);
+    EXPECT_EQ(state->deviceInfoCalls_, 0);
+    EXPECT_LT(elapsedOf([&] { audio.reset(); }), kRoomyDeadline);
+    EXPECT_FALSE(state->destroyed_);
+    state->releaseAll();
+    EXPECT_TRUE(state->waitUntil([&] { return state->destroyed_.load(); }));
 }
 
 Audio::AudioInputCallback countDeliveredFrames(int &deliveredFrames) {

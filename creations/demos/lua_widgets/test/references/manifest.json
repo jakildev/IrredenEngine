@@ -1,0 +1,7 @@
+{
+  "demo": "lua_widgets",
+  "target": "IRLuaWidgetsDemo",
+  "sweep_backends": ["macos-debug"],
+  "screenshot_subdir": "save_files/screenshots",
+  "shots": ["default_view"]
+}

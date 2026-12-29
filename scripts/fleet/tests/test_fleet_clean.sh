@@ -268,10 +268,22 @@ run_clean() {
     set -e
 }
 
+# report_has <regex> [<text>...] — one line of $out matches <regex> and holds
+# every <text>. No grep here may stop early on a pipe: under pipefail the
+# writer's broken pipe would read as "no such line".
+report_has() {
+    local lines text
+    lines=$(grep -E -- "$1" <<<"$out") || return 1
+    shift
+    for text in "$@"; do
+        lines=$(grep -F -- "$text" <<<"$lines") || return 1
+    done
+}
+
 # assert_line <kind> <path-suffix> <msg> — a report line of <kind> whose path
 # ends in <path-suffix>.
 assert_line() {
-    if printf '%s\n' "$out" | grep -E "^  $1 " | grep -qF "$2  ("; then
+    if report_has "^  $1 " "$2  ("; then
         ok "$3"
     else
         bad "$3"
@@ -280,6 +292,19 @@ assert_line() {
 }
 assert_exists() { [[ -e "$1" ]] && ok "$2" || bad "$2"; }
 assert_gone() { [[ ! -e "$1" ]] && ok "$2" || bad "$2"; }
+
+# --- T0: the report matcher ----------------------------------------------------
+# Every line of a report far larger than a pipe buffer matches the regex, and
+# only its first line holds the text.
+echo "T0: report matcher"
+out="  kept  -  /first  (busy: reserved)
+$(seq -f '  kept  -  /padding/worktree-%.0f  (locked)' 1 20000)"
+report_has "^  kept " "/first  (" "reserved" \
+    && ok "T0 a match at the top of a long report is found" \
+    || bad "T0 a match at the top of a long report is found"
+report_has "^  kept " "/first  (" "locked" \
+    && bad "T0 texts on different lines are not one match" \
+    || ok "T0 texts on different lines are not one match"
 
 # --- T1: dry run ---------------------------------------------------------------
 echo "T1: dry run"
@@ -475,8 +500,7 @@ assert_exists "$TMPROOT/hook-fired" "T5 the apply hook ran"
 # assert_skipped <path-suffix> <reason> <msg> — discovery listed the item, then
 # --apply skipped it for <reason> and left it on disk.
 assert_skipped() {
-    if printf '%s\n' "$out" | grep -qF "$1  (" \
-        && printf '%s\n' "$out" | grep -F "skipped: " | grep -F "$1 (" | grep -qF "$2"; then
+    if report_has "." "$1  (" && report_has "skipped: " "$1 (" "$2"; then
         ok "$3"
     else
         bad "$3"

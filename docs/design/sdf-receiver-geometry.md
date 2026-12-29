@@ -330,6 +330,55 @@ The receiver tests execute production producer/consumer assignments and UNORM8
 roundtrips, with dropped carrier, consumer and sentinel mutations. Native evidence:
 [box lighting normals](https://github.com/jakildev/IrredenEngine/blob/d99aba4ccd648fd3c336b5b55fef85dbb8a8aceb/docs/pr-screenshots/codex/sdf-box-lighting-normal/README.md).
 
+## Field normals under residual yaw
+
+The smooth-yaw shape store keeps one integer depth under three face slots, and
+the slot a texel displays changes as the surface turns. Lighting a curved shape
+by that slot's normal moves the texel between three Lambert tones from frame to
+frame. The display contract for the lit normal is therefore:
+
+- On the main canvas, under residual camera yaw, a texel whose retained owner is
+  a shape with a field of its own (sphere, cylinder, ellipsoid, curved panel,
+  wedge, tapered box, cone, torus) is lit by the unit gradient of that shape's
+  field at the world position the kernel recovers from the stored depth.
+- A box, a custom SDF and any other type code evaluate as a box. They keep their
+  face slots, and a box keeps its exact face code from the section above.
+- Cardinal yaw, the per-axis route, detached canvases, source-face lighting, the
+  spatial view and a canvas with no valid retained owners are unchanged, so a
+  cardinal frame is byte-identical with and without this rule.
+- The normal feeds the Lambert term, the sky term and the `normals` overlay. The
+  sun-shadow kernel keeps the displayed slot normal for its sun-facing test
+  ([why](voxel-and-sdf-rendering.md#retained-curved-shadow-receivers)).
+- Stored depth, slot, colour, owner, ambient occlusion and shadow receiving are
+  not changed. The texel still shows one value; the rule changes which normal
+  shades it, and does not average or blur across texels.
+
+`shapeFieldNormal` in `ir_shape_field_normal.glsl` is the one implementation for
+both backends. It takes the recovered position into the shape's frame (centre,
+then inverse entity rotation), differences `evaluateSDF` at four tetrahedral taps
+1/32 of a cell away, and rotates the gradient back to world space. The recovered
+position can lie up to a cell off the drawn surface; the gradient of the field
+there is still the direction of the nearest surface. At a sharp rim (a cylinder's
+or a cone's cap edge) the nearest surface can be the adjoining face, so a line one
+or two texels wide along the rim takes that face's tone. A hollow shape can show
+either wall, so its normal is turned to face the viewer. A vanishing gradient
+keeps the slot normal.
+
+The lighting kernel's two shape-receiver variants bind the retained descriptors
+at `kBufferIndex_ShapeDescriptors` beside the owner buffer and tile table they
+already read. No texture, dispatch, pass or binding slot is added. The cost is
+four field evaluations for each owned non-box texel while the camera is between
+cardinals.
+
+`test_render_shape_field_normal.py` executes the helper from the GLSL and the
+Metal text against a double-precision oracle for every own-field type, with a
+translated and rotated descriptor and both walls of a hollow shape. Its controls
+remove the inverse rotation, leave the normal in the shape's frame, ignore the
+centre, widen the type gate to every non-box code, and drop or invert the hollow
+turn, and each must fail. It also reads the kernel's gate from both bodies and
+requires exactly one of its 256 input combinations to pass. Native evidence is
+the [jitter baseline](jitter-validation-harness.md#cause-of-the-curved-sdf-crawl).
+
 ## Linear lighting composition contract
 
 `ir_surface_lighting` is shared by canvas/overflow compute lighting and source-face

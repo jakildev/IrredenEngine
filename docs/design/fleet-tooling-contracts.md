@@ -433,6 +433,34 @@ live preflight therefore cannot loop against the same master head. Unreadable
 classification, child/compare reads, and a pass at the bound do not consume that
 memo.
 
+### Refreshing a held suite run
+
+`fleet-automerge` holds a pull request whose green suite run is older than a
+`master` change to a file the pull request changes too
+([`auto-merge-lane.md` § Suite run freshness](auto-merge-lane.md#suite-run-freshness)).
+The hold file is the request, for one head; tier-0 is the only pusher. Before
+the stale failed checks, each pass reads the requests and takes the first it can
+serve. It shares everything above with them: one refresh a pass, the memo per
+`master` SHA, and the outstanding bound.
+
+- A request for a head the branch has left is ignored. The head's shape, claims
+  and runs are read live, and one with an unfinished run waits.
+- Right before the push, tier-0 lists the open pull requests based on the
+  branch. A child, or an unreadable list, stops the push and drops the memo, so
+  the next pass looks again. The stale-check refresh and the workflow branch
+  update make this check too.
+- A head that already holds `master`, as after a retarget, is rebased in place:
+  the same changes under new commit names. A rerun would repeat the merge the old
+  run tested, so only a push gets a run on the base of now.
+- At most two refreshes are pushed for one pull request, counted over all its
+  heads in `suite-freshness/<owner_repo>.<pr>.pushes.json`. The push is recorded
+  before it is made. After a crash the next pass reads the branch: still at the
+  old head means no push, any other head counts as one.
+- Three mechanical failures on one head end the attempts for it.
+
+`fleet-automerge` tells the owner about the last two cases and about an open
+child. It deletes both files when it merges the pull request.
+
 ## Restarting workflows after a push-before-retarget
 
 A force-pushed head followed by a base change can receive no `pull_request`
@@ -615,6 +643,22 @@ every suite ([below](#which-fleet-suites-a-pull-request-runs)).
 - It never makes a carried failure a stale-refresh candidate. Tier-0's
   stale classification reads only the head's own runs, so a carried red stays
   a hold until the head runs the gate itself.
+
+## Timing captures are guarded and budgeted
+
+The quiet guard is opt-in because it closes one host's dispatch while a
+benchmark drains and runs. On 2026-12-18, after repeated windows closed the
+macOS host for hours, timing captures were removed from ordinary worker work.
+The owner's 2026-12-24 decision replaces that ruling on every host: a worker
+may run the capture an accepted plan names, with the guard enabled for its one
+command, and only a guarded record is evidence. The host-wide rolling budget
+bounds both one long window and a series of retries without making unguarded
+timings acceptable.
+
+The native-Windows cells of #6014 on PR #6246 were allowed once on the same
+day. Under the replacement rule they are no longer an exception: they are an
+ordinary plan-named guarded capture. The operational rule and plan fields live
+in [`VALIDATION-PERF.md` § Timing captures](../agents/VALIDATION-PERF.md#timing-captures).
 
 ## Pull requests from forks
 

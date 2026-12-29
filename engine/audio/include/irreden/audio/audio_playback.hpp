@@ -5,11 +5,20 @@
 
 #include <irreden/math/ir_math_types.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 
 namespace IRAudio {
+
+namespace detail {
+class AudioControl;
+struct PlaybackStartup {
+    std::chrono::milliseconds limit_ = kPlaybackStartupDeadline;
+    std::function<void()> beforeOpen_;
+};
+} // namespace detail
 
 /// The output an @ref AudioPlayback opens. `SILENT` runs the mixer in real
 /// time on miniaudio's null backend — no hardware, no sound — so a headless
@@ -34,6 +43,7 @@ enum class PlaybackOutput { DEFAULT_DEVICE, SILENT };
 class AudioPlayback {
   public:
     explicit AudioPlayback(PlaybackOutput output = PlaybackOutput::DEFAULT_DEVICE);
+    AudioPlayback(PlaybackOutput output, detail::PlaybackStartup startup);
     ~AudioPlayback();
 
     // Owns the audio device + a miniaudio engine — non-copyable, non-movable.
@@ -128,7 +138,8 @@ class AudioPlayback {
 
   private:
     struct Impl;
-    std::unique_ptr<Impl> m_impl;
+    std::unique_ptr<detail::AudioControl> m_control;
+    std::shared_ptr<Impl> m_impl;
 };
 
 } // namespace IRAudio

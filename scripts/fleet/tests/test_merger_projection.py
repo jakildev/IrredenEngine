@@ -440,6 +440,50 @@ class AutoMergeLaneWake(unittest.TestCase):
                 self.assertEqual(project_merger(_lane_state([pr])), [])
         self.assertEqual(project_merger(_lane_state([_ready(1, labels=[])])), [])
 
+    def test_a_merge_hold_withdraws_the_row_until_it_is_released(self):
+        free, held = (_lane_state([_ready(1, labels=["fleet:approved", *extra])])
+                      for extra in ((), ("fleet:merge-hold-7",)))
+        self.assertEqual(project_merger(held), [])
+        self.assertEqual(_signals(free), {("engine", 1): "auto-merge"})
+        self.assertNotEqual(_hash(held), _hash(free))
+
+    def test_a_merge_hold_bound_to_a_head_withdraws_the_row_of_any_other(self):
+        pr = _ready(1, labels=["fleet:approved", f"fleet:merge-hold-7.{'a' * 12}"])
+        for head, rows in (("a" * 40, {("engine", 1): "auto-merge"}), ("b" * 40, {})):
+            with self.subTest(head=head):
+                self.assertEqual(_signals(_lane_state([{**pr, "headRefOid": head}])), rows)
+        self.assertEqual(_signals(_lane_state([pr])), {})
+
+    def test_a_merge_hold_leaves_conflict_and_rebase_work_alone(self):
+        for over in ({"mergeable": "CONFLICTING"},
+                     {"mergeable": "CONFLICTING", "labels": []},
+                     {"mergeable": "CONFLICTING", "base": "claude/parent"}):
+            with self.subTest(over=over):
+                labels = over.pop("labels", ["fleet:approved"])
+                free, held = (_lane_state([_ready(1, labels=[*labels, *extra], **over)])
+                              for extra in ((), ("fleet:merge-hold-7",)))
+                self.assertEqual(project_merger(held), project_merger(free))
+                candidates = [[(row["repo"], row["number"]) for row in
+                               slice_merger(state)["merger_candidates"]] for state in (held, free)]
+                self.assertEqual(candidates[0], candidates[1])
+                self.assertTrue(candidates[0])
+
+    def test_a_merge_hold_leaves_review_and_amend_work_alone(self):
+        for label in ("fleet:needs-fix", "fleet:has-nits", "human:needs-fix"):
+            with self.subTest(label=label):
+                free, held = (_state([_pr(1, labels=[label, *extra])])
+                              for extra in ((), ("fleet:merge-hold-7",)))
+                self.assertTrue(project_worker(free))
+                self.assertEqual(project_worker(held), project_worker(free))
+        for project, labels in ((_mod.project_sonnet_reviewer, []),
+                                (_mod.project_sonnet_reviewer, ["human:re-review"]),
+                                (_mod.project_opus_reviewer, ["fleet:needs-opus-recheck"])):
+            with self.subTest(project=project.__name__, labels=labels):
+                free, held = (_state([_pr(1, labels=[*labels, *extra])])
+                              for extra in ((), ("fleet:merge-hold-7",)))
+                self.assertTrue(project(free))
+                self.assertEqual(project(held), project(free))
+
     def test_smoke_debt_follows_the_lanes_policy(self):
         pr = _ready(1, labels=["fleet:approved", "fleet:needs-windows-smoke"])
         self.assertEqual(_signals(_lane_state([pr])), {("engine", 1): "auto-merge"})

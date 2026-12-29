@@ -15,7 +15,7 @@ label at any age. What vouches for an owner depends on the lane:
 | `fleet:reviewing-*` | a `review`, `smoke`, `planreview` or `verdict-replay` record names the owner on this item |
 | `fleet:resolving-*` | a `conflict` record names the owner on this item |
 | `fleet:planning-*` | a `plan` record names the owner on this item |
-| `fleet:stewarding-*` | the dispatch that stamped the claim (`$CLAIMS_DIR/_steward-<ns>-<N>-<agent>.json`) is the pane's current one, and its record shows an epic-steward or design-answerer |
+| `fleet:stewarding-*` | the label names this umbrella and the tag of the pane's current dispatch, whose record shows an epic-steward or design-answerer (a label without a token: its stamp, `$CLAIMS_DIR/_steward-<ns>-<N>-<agent>.json`, names that dispatch) |
 
 A record exists only while its pane is occupied, so a dead dispatch stops
 vouching at once and the label ages out on its TTL.
@@ -33,14 +33,15 @@ stretch of evidence work with no build step leans on the dispatch record.
 |---|---|---|
 | `FLEET_CLAIM_STALE_SECS` | 1800 | PR-label TTL (review/amend/resolve), `reconcile` R1, and the heartbeat window those sweeps accept |
 | `FLEET_CLAIM_STALE_SECS_ISSUES` | 7200 | issue-claim TTL and its heartbeat window |
-| `FLEET_CLAIM_CROSSHOST_STALE_SECS` | 43200 | backstop for another host's PR, planning or issue claim |
+| `FLEET_CLAIM_CROSSHOST_STALE_SECS` | 43200 | backstop for another host's PR, planning, steward or issue claim |
 | `FLEET_CLAIM_SWEPT_COOLDOWN_SECS` | 1800 | dispatcher deferral after an age-only sweep |
 
 The authoritative poller runs the full `cleanup --gh`; every follower runs
 `cleanup --gh --own-host` on the same cadence, over labels naming its own
-host, including planning. Another host’s PR, planning and issue claims can
-remain for 12 h after a crash. Recover on that host with `fleet-up` or remove
-a confirmed dead label manually. Local heartbeat, label, lock and abandon-pin
+host, including planning and steward claims. Another host’s PR, planning,
+steward and issue claims can remain for 12 h after a crash. Recover on that
+host with `fleet-up` (a steward label ages out on the host's own sweep instead)
+or remove a confirmed dead label manually. Local heartbeat, label, lock and abandon-pin
 ages exclude measured sleep on this boot. Missing boot data means wall time.
 Remote hosts cannot measure the owner's sleep and use wall time.
 
@@ -50,6 +51,17 @@ withholds that PR's `feedback` / `conflict` target until its `updatedAt` is
 older than the cooldown, logging `deferring <target>: claim swept <age>s ago`
 once. A won claim clears the label
 ([`fleet-labels-reference.md`](fleet-labels-reference.md) § `fleet:sweep-cooldown`).
+
+GitHub removes a label by name only, and a removal can land after its client gave
+up on it. So every steward claim posts a label of its own,
+`fleet:stewarding-<host>-<agent>.<umbrella>-<token>`, and a late or replayed
+removal can only hit the claim it was issued for. The token starts with the
+claiming dispatch's tag and ends in the host's next claim number
+(`~/.fleet/state/steward-claim-serial`), so no name repeats when the clock steps
+back. `steward-release` takes only its own dispatch's labels, and `steward-claim`
+is refused over a label of the pane's live dispatch. A leftover of an ended
+dispatch goes with the pane's next claim or the sweep. Removing one deletes the repository
+label: `gh label delete <label>`.
 
 ## Why an amending claim's marker is the dispatch, not the heartbeat
 

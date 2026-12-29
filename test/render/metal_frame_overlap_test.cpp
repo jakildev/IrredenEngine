@@ -564,21 +564,26 @@ TEST_F(MetalFrameOverlapTest, ASpinOnlyStartWaitSpendsItsWaitOnTheCpu) {
     double sleepingWall = 0.0;
     double sleepingCpu = 0.0;
     double spinningWall = 0.0;
-    double spinningCpu = 0.0;
+    std::uint32_t sleepingSleeps = 0;
+    std::uint32_t spinningSleeps = 0;
     for (std::size_t i = 2; i < 6; ++i) {
         sleepingWall += sleeping[i].startWallSeconds_;
         sleepingCpu += sleeping[i].startCpuSeconds_;
         spinningWall += spinning[i].startWallSeconds_;
-        spinningCpu += spinning[i].startCpuSeconds_;
+        ASSERT_TRUE(sleeping[i].record_.has_value());
         ASSERT_TRUE(spinning[i].record_.has_value());
+        sleepingSleeps += sleeping[i].record_->startWaitSleeps_;
+        spinningSleeps += spinning[i].record_->startWaitSleeps_;
         EXPECT_NE(spinning[i].record_->start_, IRProfile::FrameOverlapStart::JOINED);
     }
     EXPECT_GT(sleepingWall, 0.02);
     EXPECT_GT(spinningWall, 0.02);
-    // A spinning thread can still be preempted, so the bound is a share of
-    // the wall time, set well apart from the sleeping arm's.
+    // A busy host may give a spinning thread any share of a core, so the
+    // spin-only arm is judged by its sleep count, not its CPU time. One
+    // default frame can start past its deadline, so the counts are totals.
+    EXPECT_GT(sleepingSleeps, 0u);
+    EXPECT_EQ(spinningSleeps, 0u);
     EXPECT_LT(sleepingCpu, 0.25 * sleepingWall) << sleepingCpu << " of " << sleepingWall;
-    EXPECT_GT(spinningCpu, 0.5 * spinningWall) << spinningCpu << " of " << spinningWall;
     device_->setGpuFrameTimingEnabled(false);
 }
 
@@ -656,6 +661,40 @@ TEST_F(MetalFrameOverlapTest, AShortLatestSampleKeepsShortLeadUnderALongEstimate
     ASSERT_TRUE(pinned[5].record_.has_value());
     EXPECT_EQ(pinned[5].record_->start_, IRProfile::FrameOverlapStart::SHORT_LEAD);
     EXPECT_GT(countFramesHeldShort(predicted, 1, false), 0);
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+// Admission: with no GPU estimate the first overlapped frame stays in flight.
+// Once the estimate exists, a frame whose CPU interval covers it joins in
+// present() unless the measurement switch overlaps CPU-bound frames.
+TEST_F(MetalFrameOverlapTest, CpuBoundAdmissionWaitsForAGpuEstimate) {
+    using namespace IRRender;
+    device_->setGpuFrameTimingEnabled(true);
+    device_->setOverlapCpuBoundFrames(false);
+    const std::array<std::uint32_t, 4> bytes{11, 22, 33, 44};
+    Buffer source(bytes.data(), sizeof(bytes), BUFFER_STORAGE_DYNAMIC);
+    Buffer snapshot(nullptr, sizeof(bytes), BUFFER_STORAGE_DYNAMIC);
+    const auto cpuBoundFrame = [&](int frame) {
+        device_->prepareCpuFrame(true);
+        device_->copyBufferSubData(&source, 0, &snapshot, 0, sizeof(bytes));
+        // Far longer than a four-word copy takes on the GPU.
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        device_->setPresentingFrame(frame);
+        device_->present();
+    };
+
+    cpuBoundFrame(1);
+    EXPECT_EQ(device_->framesInFlight(), 1u);
+    cpuBoundFrame(2);
+    EXPECT_EQ(device_->framesInFlight(), 0u);
+
+    device_->setOverlapCpuBoundFrames(true);
+    cpuBoundFrame(3);
+    EXPECT_EQ(device_->framesInFlight(), 1u);
+
+    device_->setOverlapCpuBoundFrames(false);
+    device_->finish();
+    EXPECT_EQ(device_->framesInFlight(), 0u);
     device_->setGpuFrameTimingEnabled(false);
 }
 

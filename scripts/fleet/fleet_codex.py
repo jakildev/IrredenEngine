@@ -32,10 +32,19 @@ QUIET_HOOK_TIMEOUT_SECONDS = 600
 QUIET_PARK_SECONDS = 540
 
 
+def posix_path(path):
+    """The Bash spelling of an absolute path: a PATH splits at a drive's colon."""
+    return re.sub(r"^([A-Za-z]):", lambda drive: f"/{drive[1].lower()}", Path(path).as_posix())
+
+
 def quiet_hook_command():
     owner = os.environ.get("IR_QUIET_OWNER", "")
     lock_root = os.environ.get("IR_LOCK_ROOT", "")
-    path = f"{ROOT / 'engine/tools/bin'}:{ROOT / 'scripts/fleet'}:/usr/bin:/bin"
+    entries = [ROOT / "engine/tools/bin", ROOT / "scripts/fleet"]
+    if os.name == "nt":
+        # The native Python is in neither system directory of the Bash runtime.
+        entries.append(Path(sys.executable).parent)
+    path = ":".join([*map(posix_path, entries), "/usr/bin", "/bin"])
     values = {
         "IR_QUIET_OWNER": owner,
         "IR_LOCK_ROOT": lock_root,

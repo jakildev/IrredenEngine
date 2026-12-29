@@ -5,6 +5,8 @@
 #include "tools/tools.hpp"
 #include "viewport.hpp"
 
+#include <irreden/render/presentation.hpp>
+
 namespace IRVoxelEditor {
 
 using namespace IRComponents;
@@ -12,6 +14,10 @@ using namespace IRMath;
 
 namespace {
 EditorState g_editor;
+constexpr IRPrefab::Presentation::Options kEditorPresentation{
+    .escape_ = IRPrefab::Presentation::EscapeKey::UNBOUND,
+    .widgets_ = IRPrefab::Presentation::WidgetOwner::CREATION
+};
 } // namespace
 
 void finishPartEdits() {
@@ -807,12 +813,10 @@ void initSystems(IRVoxelEditor::EditorState &editor) {
     );
     widgetRenderSystems.insert(std::prev(widgetRenderSystems.end()), renderControllers.helpRender_);
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
-    // Registry-driven command help overlay: draws every named PRESSED
-    // binding, including the ad-hoc lambdas above now that they pass
-    // name/description. Must land after TEXT_TO_TRIXEL (already registered
-    // above) and before the composite.
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::PerfHud::systems());
-    renderPipeline.splice(renderPipeline.end(), IRPrefab::HelpOverlay::systems());
+    renderPipeline.splice(
+        renderPipeline.end(),
+        IRPrefab::Presentation::renderSystems(IRVoxelEditor::kEditorPresentation)
+    );
     std::list<IRSystem::SystemId> presentPipeline = IRPrefab::Pipeline::present(
         {.with_ = {
              IRPrefab::Pipeline::stage<IRSystem::ENTITY_CANVAS_TO_FRAMEBUFFER>(),
@@ -858,6 +862,10 @@ void initSystems(IRVoxelEditor::EditorState &editor) {
         renderPipeline.push_back(IRVideo::createGuiTestSystem(cfg));
     }
 
+    IRPrefab::Presentation::appendProbeIfRequested(
+        renderPipeline,
+        IRVoxelEditor::kEditorPresentation
+    );
     if (IRVoxelEditor::g_editor.profileFrames_ > 0)
         renderPipeline.push_back(IRVoxelEditor::createShadowProfileSystem(IRVoxelEditor::g_editor));
     IRSystem::registerPipeline(IRTime::Events::RENDER, renderPipeline);
@@ -866,6 +874,7 @@ void initSystems(IRVoxelEditor::EditorState &editor) {
 void initCommands() {
     using namespace IRVoxelEditor;
     registerHistoryCommands(g_editor);
+    IRPrefab::Presentation::registerCommands(kEditorPresentation);
     registerViewCommands(g_editor);
     registerSculptCommands(g_editor);
     registerFrameCommands(g_editor);

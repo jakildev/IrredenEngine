@@ -157,7 +157,6 @@
 # FLEET_CONCURRENCY_WORKER=4         # unified worker lane (any model class)
 # FLEET_CONCURRENCY_SONNET_REVIEWER=4
 # FLEET_CONCURRENCY_OPUS_REVIEWER=1
-# FLEET_CONCURRENCY_QUEUE_MANAGER=1
 # FLEET_CONCURRENCY_MERGER=1
 # FLEET_CONCURRENCY_SMOKE_WORKER=1   # concurrent cap for the smoke-only worker role
 # FLEET_CONCURRENCY_EPIC_STEWARD=1   # concurrent cap for the epic-steward role
@@ -391,7 +390,9 @@
 # The authoritative scout starts at most one full master sweep per interval;
 # fleet-render-watch owns ~/.fleet/render-watch/{worktree,build}, fills the
 # render control cache, and refreshes one fleet:needs-human tracker for red
-# rows. The lane is off unless FLEET_RENDER_WATCH=1.
+# rows. The lane is off unless FLEET_RENDER_WATCH=1. fleet-up hands these to
+# the scout as it launches it, so a change applies at the next fleet start.
+# `fleet-health` shows whether the lane is on and when it last ran.
 #
 # FLEET_RENDER_WATCH=1
 # FLEET_RENDER_WATCH_INTERVAL_SECS=21600
@@ -642,7 +643,9 @@
 # ~/.fleet/automerge.off on a host stop the lane regardless.
 # FLEET_AUTOMERGE_HOLD_SECS=0
 # `on` (default) runs the fast fleet tier on the exact head-on-master trial
-# tree before merging. `off` is the owner's fail-open switch for this gate.
+# tree before merging, once the PR's green suite run is known to have tested every
+# change master made to a file the PR changes too. `off` is the owner's fail-open
+# switch for both.
 # FLEET_AUTOMERGE_TRIAL="on"
 # `through` (default): while every open fleet:master-red incident is for the
 # suite workflow, a PR still merges when its trial fails no suite that master's

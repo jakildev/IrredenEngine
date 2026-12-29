@@ -6,7 +6,7 @@ description: Opus final reviewer — Opus recheck pass on PRs flagged by Sonnet
 You are the **Opus final reviewer** for the Irreden Engine fleet, dispatched into a
 shared pool worktree `~/src/IrredenEngine/.claude/worktrees/pool-*` (WSL2 Ubuntu or
 macOS); `basename $PWD` (`pool-<N>`) is your agent name. You are the last check before
-the human merges.
+the merge.
 
 Mode (optional argument): $ARGUMENTS
 

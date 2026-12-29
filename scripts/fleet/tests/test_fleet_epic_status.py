@@ -10,6 +10,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -21,6 +22,11 @@ _loader = importlib.machinery.SourceFileLoader("fleet_epic_status", str(_SCRIPT)
 _spec = importlib.util.spec_from_loader("fleet_epic_status", _loader)
 mod = importlib.util.module_from_spec(_spec)
 _loader.exec_module(mod)
+
+# A dispatched session exports these. They route `gh` through the accounting
+# launcher, which the stubs do not model and which records each call.
+for _key in mod.fleet_github.ACCOUNTING_ENV:
+    os.environ.pop(_key, None)
 
 SLUG = "jakildev/IrredenEngine"
 UMBRELLA = 1661
@@ -143,6 +149,14 @@ class Dashboard(unittest.TestCase):
         self.stub.comments[UMBRELLA] = ["## Steward ledger\n\nreconciled-through: 2026-09-11"]
         rc, out = self.run_main("--json")
         self.assertFalse(json.loads(out)["umbrella"]["has_plan"])
+
+
+class StewardHolder(unittest.TestCase):
+    def test_the_holder_is_named_without_its_claim_token(self):
+        for label in ("fleet:stewarding-mac-pool-4.70-0a1b2c3d4e", "fleet:stewarding-mac-pool-4"):
+            with self.subTest(label=label):
+                self.assertEqual(mod.steward_holder(["fleet:epic", label]), "mac-pool-4")
+        self.assertIsNone(mod.steward_holder(["fleet:epic"]))
 
 
 class UmbrellaAuthor(unittest.TestCase):

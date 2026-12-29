@@ -6,6 +6,7 @@
 # released automatically on exit (normal, signal, or process death).
 #
 # Usage:
+#   ir-acquire suite PID COMMAND         # probe a suite slot for a live caller
 #   ir-acquire cpu N -- <cmd...>          # take N CPU slots, run cmd, release
 #   ir-acquire gpu -- <cmd...>            # take the GPU lock, run cmd, release
 #   ir-acquire perf -- <cmd...>           # take the perf lock, run cmd, release
@@ -69,6 +70,12 @@ if [[ ! -f "$HELPERS" ]]; then
 fi
 # shellcheck source=../lib/concurrency_helpers.sh
 source "$HELPERS"
+
+if [[ "${1:-}" == suite ]]; then
+    [[ $# == 3 && "$2" =~ ^[1-9][0-9]*$ ]] || exit 2
+    ir_suite_probe "$2" "$3"
+    exit 0
+fi
 
 quiet_record=""
 quiet_parker_pid=""
@@ -317,10 +324,13 @@ case "$verb" in
             python3 "$IR_QUIET_HELPER" barrier "$quiet_record"
             barrier_status=$?
             set -e
-            if (( barrier_status == 75 )); then
+            if (( barrier_status != 0 && barrier_status != 77 )); then
+                if (( barrier_status != 75 )); then
+                    echo "ir-acquire: QUIET-REFUSED unexpected barrier status $barrier_status" >&2
+                fi
                 refuse_args=("$quiet_record")
                 [[ -n "$quiet_report" ]] && refuse_args+=(--report "$quiet_report")
-                python3 "$IR_QUIET_HELPER" refuse "${refuse_args[@]}"
+                python3 "$IR_QUIET_HELPER" refuse "${refuse_args[@]}" || echo "ir-acquire: refusal cleanup failed" >&2
                 exit 75
             fi
             if (( barrier_status == 77 )); then

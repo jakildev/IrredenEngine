@@ -12,7 +12,7 @@
     {
       "name": "IRVoxelEditor",
       "display": "Voxel editor",
-      "description": "Launches the voxel editor and its scripted authoring workspace.",
+      "description": "Build voxel parts, assemble entity scenes, and animate rigs and frames. Choose Sculpt, Assemble, Generate, Animate or All tools. Hover over a control to see what it does.",
       "presets": [
         {
           "name": "Interactive",
@@ -28,5 +28,9 @@
       ]
     }
   ],
-  "tier": "tool"
+  "tier": "tool",
+  "source": [
+    {"path": "creations/editors/voxel_editor/CLAUDE.md", "note": "workspaces, sessions and the picking contract"},
+    {"path": "creations/editors/voxel_editor/main.cpp", "note": "entry point and pipeline order"}
+  ]
 }

@@ -83,7 +83,7 @@ local portrait = IRRender.createViewport({ x = 50, y = 370, width = 180, height 
 IRRender.setViewportSubject(portrait, firstSubject)
 IRTest.setPortrait(portrait, firstSubject, secondSubject)
 
-IRGui.makeButton(260, 500, 240, 100, "RETARGET", function(id)
+local retargetButton = IRGui.makeButton(260, 500, 240, 100, "RETARGET", function(id)
     local x, y, width, height, zoom = 60, 380, 160, 240, 8
     IRRender.setViewportRect(portrait, x, y, width, height)
     IRRender.setViewportCamera(portrait, zoom, 0)
@@ -123,7 +123,7 @@ end
 for slot = 1, SCROLL_VISIBLE do
     scrollLabels[slot] = IRGui.makeLabel(270, 326 + slot * 16, scrollRowText(slot))
 end
-IRGui.makeHitRegion(260, 335, 330, 70, {
+local scrollRegion = IRGui.makeHitRegion(260, 335, 330, 70, {
     onHover = function() scrollHovered = true end,
     onUnhover = function() scrollHovered = false end,
 })
@@ -184,7 +184,8 @@ local dropdownItems = {}
 for i = 1, 20 do
     dropdownItems[i] = string.format("OPTION %02d", i)
 end
-IRTest.setDropdown(IRGui.makeDropdown(510, 450, 120, 20, dropdownItems))
+local dropdown = IRGui.makeDropdown(510, 450, 120, 20, dropdownItems)
+IRTest.setDropdown(dropdown)
 
 -- A 40-item dropdown near the canvas bottom: its 8-row window has no room
 -- below the header, so the strip opens upward and stays on the canvas. Alt+P
@@ -196,7 +197,7 @@ local longDropdownItems = {
     "SHAPE", "SLOPE", "RANGE", "OFFSET", "SPEED", "AMOUNT", "THRESHOLD", "RATIO",
     "KNEE", "MAKEUP", "INPUT", "OUTPUT", "BYPASS", "LINK"
 }
-local longDropdown = IRGui.makeDropdown(20, 690, 180, 20, longDropdownItems, 1, 20, IRText.Size.SMALL)
+local longDropdown = IRGui.makeDropdown(20, 664, 180, 20, longDropdownItems, 1, 20, IRText.Size.SMALL)
 IRGui.setHotkey(longDropdown, { key = IRInput.Key.P, mods = IRInput.Modifier.ALT })
 IRTest.setLongDropdown(longDropdown)
 
@@ -242,6 +243,26 @@ local hotkeySlider = IRGui.makeSlider(20, 498, 180, 28, "HOTKEY SLIDER", 0, 10, 
 IRGui.setHotkey(hotkeyButton, { key = IRInput.Key.B, mods = IRInput.Modifier.ALT, hint = "B" })
 IRGui.setHotkey(hotkeyCheckbox, { key = IRInput.Key.C, mods = IRInput.Modifier.ALT, hint = "C" })
 IRGui.setHotkey(hotkeySlider, { key = IRInput.Key.S, mods = IRInput.Modifier.ALT, hint = "S" })
+
+IRCommand.registerSuite(IRCommand.Suite.PRESENTATION)
+local portraitRegion = IRGui.makeHitRegion(50, 370, 180, 260, { zOrder = -1 })
+IRGui.setHelp(onClickButton, "Click to count a press in a Lua callback.")
+IRGui.setHelp(pollButton, "Click to register a press that a Lua system polls.")
+IRGui.setHelp(pairedSlider, "Drag to change the value shown in the number field.")
+IRGui.setHelp(pairedField, "Edit the number to adjust the paired slider.")
+IRGui.setHelp(portraitRegion, "Preview the selected cube through a separate camera.")
+IRGui.setHelp(retargetButton, "Switch the portrait camera to the second cube.")
+IRGui.setHelp(rowRegion, "Click anywhere on the highlighted row to select it.")
+IRGui.setHelp(scrollRegion, "Scroll here to page through the twelve rows.")
+IRGui.setHelp(undoSlider, "Drag to change a value that you can undo and redo.")
+IRGui.setHelp(dropdown, "Open the menu to choose one of twenty options.")
+IRGui.setHelp(longDropdown, "Open the upward menu to browse forty effects.")
+IRGui.setHelp(longList, "Scroll through sixty rows and click one to select it.")
+IRGui.setHelp(pulseButton, "Run the Lua action that counts one pulse.")
+IRGui.setHelp(hotkeyButton, "Activate this button to record a click.")
+IRGui.setHelp(hotkeyCheckbox, "Toggle the checkbox on or off.")
+IRGui.setHelp(hotkeySlider, "Adjust this slider in steps of one.")
+IRGui.setSceneHelp("The two voxel cubes are subjects for the portrait camera.")
 
 -- Hand-off fixture (--hand-off-fixture button|auto; absent, nothing below runs).
 -- HAND OFF hands this process to a GUI-test take of the same demo and resumes

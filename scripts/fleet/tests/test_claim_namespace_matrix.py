@@ -437,7 +437,7 @@ def support_fixtures(
         )
         and bool(
             re.search(
-                r'cmd_steward_claim\(\).*?_cmd_pr_label_claim.*?"issue"',
+                r'cmd_steward_claim\(\) \{\n(?:(?!\}).*\n)*?.*_cmd_pr_label_claim.*"issue"',
                 claim_source,
             )
         )

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -341,6 +342,207 @@ class TrialMergeCase(unittest.TestCase):
                 self.suites(tip, ["test_outside.sh"], head=head, runner=runner)
         self.assertEqual(self.suites(tip, ["test_outside.sh"], head=head),
                          {"test_outside.sh": "fail"})
+
+    HANG = "timed out after {timeout}s"
+
+    def scripted(self, *replies, takes=0):
+        """`(runner, clock, limits)`: the suite runner answers each call with the
+        next failure kind, `takes` seconds later, and `limits` gets the timeout
+        it was given."""
+        replies, limits, seconds = list(replies), [], [0.0]
+
+        def runner(args, cwd, deadline, env, clock):
+            if not any(str(arg).endswith("run_all.sh") for arg in args):
+                return master_reading._run_process(args, cwd, time.monotonic() + 60, env)
+            limits.append(int(args[args.index("--timeout") + 1]))
+            seconds[0] += takes
+            kind = replies.pop(0).format(timeout=limits[-1])
+            return subprocess.CompletedProcess(args, 1, f"FAIL  {args[3]} ({kind})\n", "")
+        return runner, lambda: seconds[0], limits
+
+    def hang(self, commit, *replies, takes=0, hosted=None, **over):
+        """Read test_outside.sh through `scripted`; the limits it was given."""
+        runner, clock, limits = self.scripted(*replies, takes=takes)
+        with self.assertRaisesRegex(trial.TrialMergeError, "no usable reading of test_outside"):
+            self.suites(commit, ["test_outside.sh"], runner=runner, clock=clock, hosted=hosted,
+                        **over)
+        return limits
+
+    def on_record(self, commit):
+        return trial._suite_record(
+            self.fleet, "example/repo", commit, None, "test_outside.sh").get("reading")
+
+    @staticmethod
+    def hosted(suite):
+        return {"test_outside.sh": "hosted run 5"}.get(suite)
+
+    def test_a_hang_is_a_failure_while_the_hosted_run_fails_the_suite(self):
+        _head, tip = self.skewed_pair()
+        self.assertEqual(self.hang(tip, self.HANG), [180])
+        self.assertEqual(self.on_record(tip), "timeout")
+
+        def known(hosted):
+            return trial.known_suites(self.fleet, "example/repo", tip, ["test_outside.sh"],
+                                      hosted=hosted)
+
+        def agreed(hosted):
+            return trial.known_failures(self.fleet, "example/repo", tip, ["test_outside.sh"],
+                                        hosted)
+
+        self.assertEqual(known(self.hosted), {"test_outside.sh": "fail"})
+        self.assertEqual(agreed(self.hosted), {"test_outside.sh": "hosted run 5"})
+        self.assertEqual(self.suites(tip, ["test_outside.sh"], hosted=self.hosted),
+                         {"test_outside.sh": "fail"})
+        for read in (known, agreed):
+            for hosted in (None, lambda _suite: None):
+                with self.assertRaisesRegex(trial.TrialMergeError, "it timed out on this host"):
+                    read(hosted)
+        self.assertEqual((self.on_record(tip), self.runs()), ("timeout", 0))
+
+    def test_a_record_replaced_while_the_hosted_run_is_asked_is_the_one_that_counts(self):
+        """GitHub's answer takes time, and the retry of a hang can end in it."""
+        _head, tip = self.skewed_pair()
+        store, other, slow = (self.fleet, "example/repo", tip), "test_other.sh", "test_outside.sh"
+        hung, unread = "it timed out on this host", "no reading on record answers"
+
+        def record(*values):
+            for name, value in zip((other, slow), values):
+                trial._suite_record_path(*store, None, name).unlink(missing_ok=True)
+                if value:
+                    trial._record_suite(*store, None, name, value)
+
+        for before, after, known, failures in (
+                (("pass", "timeout"), ("pass", "pass"), {other: "pass", slow: "pass"}, {}),
+                (("pass", "timeout"), ("pass", "fail"), {other: "pass", slow: "fail"},
+                 {slow: None}),
+                (("pass", "timeout"), ("pass", None), {other: "pass"}, unread),
+                (("fail", "timeout"), ("pass", "timeout"), {other: "pass", slow: "fail"},
+                 {slow: "hosted run 5"}),
+                (("timeout", "pass"), ("pass", "timeout"), {other: "pass", slow: "fail"},
+                 {slow: "hosted run 5"}),
+                (("pass", "timeout"), ("timeout", "pass"), hung, hung)):
+            def hosted(suite, after=after):
+                record(*after)
+                return self.hosted(suite)
+
+            for read, expected in ((trial.known_suites, known), (trial.known_failures, failures)):
+                with self.subTest(read.__name__, before=before, after=after):
+                    record(*before)
+                    if isinstance(expected, str):
+                        with self.assertRaisesRegex(trial.TrialMergeError, expected):
+                            read(*store, [other, slow], hosted=hosted)
+                    else:
+                        self.assertEqual(read(*store, [other, slow], hosted=hosted), expected)
+        record("pass", "timeout")
+        self.assertEqual(self.suites(tip, [slow], hosted=lambda _suite: record("pass", "pass")),
+                         {slow: "pass"})
+        self.assertEqual(self.runs(), 0)
+
+    def test_a_suite_no_record_answers_for_has_not_passed(self):
+        """A write that rests on the records asks for each suite's reading. A text that
+        cites one may outlive its record, but not a record that gives no reading."""
+        _head, tip = self.skewed_pair()
+        path = trial._suite_record_path(self.fleet, "example/repo", tip, None, "test_outside.sh")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for name, text, replaced in (("no record", None, []),
+                                     ("damaged", "{", ["test_outside.sh"]),
+                                     ("no reading", "{}", ["test_outside.sh"])):
+            with self.subTest(name):
+                if text is not None:
+                    path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(trial.TrialMergeError, "no reading on record answers"):
+                    trial.known_failures(self.fleet, "example/repo", tip, ["test_outside.sh"],
+                                         self.hosted)
+                self.assertEqual(
+                    trial.replaced_failures(self.fleet, "example/repo", tip,
+                                            {"test_outside.sh": "timeout"}), replaced)
+                self.assertEqual(
+                    trial.replaced_failures(self.fleet, "example/repo", tip,
+                                            {"test_outside.sh": "timeout"}, kept=True),
+                    ["test_outside.sh"])
+
+    def test_a_new_hang_is_settled_at_once(self):
+        _head, tip = self.skewed_pair()
+        runner, clock, limits = self.scripted(self.HANG)
+        self.assertEqual(self.suites(tip, ["test_outside.sh"], runner=runner, clock=clock,
+                                     hosted=self.hosted), {"test_outside.sh": "fail"})
+        self.assertEqual((self.on_record(tip), limits), ("timeout", [180]))
+
+    def test_a_hang_is_run_again_after_an_hour(self):
+        _head, tip = self.skewed_pair()
+        for stamp, limits in (("12:00:00", [180]), ("12:59:59", []), ("13:00:00", [180]),
+                              ("13:00:01", []), ("12:59:59", [180])):
+            with self.subTest(stamp), patch.object(
+                    master_reading, "_utc_now", lambda stamp=stamp: f"2026-12-27T{stamp}Z"):
+                self.assertEqual(self.hang(tip, self.HANG), limits)
+        with patch.object(master_reading, "_utc_now", lambda: "2026-12-27T14:00:00Z"):
+            self.assertEqual(self.suites(tip, ["test_outside.sh"]), {"test_outside.sh": "pass"})
+        self.assertEqual(self.on_record(tip), "pass")
+
+    def test_a_suite_another_reader_runs_is_not_started(self):
+        """A second reader takes the record of the first, and gives up when its
+        own deadline comes first."""
+        _head, tip = self.skewed_pair()
+
+        def held():
+            return trial._reading_lock(self.fleet, "example/repo", tip, None, "test_outside.sh", 0)
+
+        with held(), self.assertRaisesRegex(trial.TrialMergeError, "another run on this host"):
+            self.suites(tip, ["test_outside.sh"], deadline_seconds=3, clock=lambda: 0.0)
+        for value, answer in (("pass", "pass"), ("timeout", None)):
+            with self.subTest(value):
+                trial._suite_record_path(self.fleet, "example/repo", tip, None,
+                                         "test_outside.sh").unlink(missing_ok=True)
+                lock = held()
+                lock.__enter__()
+
+                def recorded(*args, value=value, lock=lock, prepare=trial._prepare):
+                    clone = prepare(*args)
+                    trial._record_suite(
+                        self.fleet, "example/repo", tip, None, "test_outside.sh", value)
+                    lock.__exit__()
+                    return clone
+
+                with patch.object(trial, "_prepare", recorded):
+                    if answer:
+                        self.assertEqual(self.suites(tip, ["test_outside.sh"]),
+                                         {"test_outside.sh": answer})
+                    else:
+                        with self.assertRaisesRegex(trial.TrialMergeError, "it timed out"):
+                            self.suites(tip, ["test_outside.sh"])
+        self.assertEqual(self.runs(), 0)
+
+    def test_a_hang_that_had_less_than_the_limit_says_nothing(self):
+        _head, tip = self.skewed_pair()
+        for _attempt in range(2):
+            self.assertEqual(self.hang(tip, self.HANG, deadline_seconds=100, hosted=self.hosted),
+                             [90])
+            self.assertIsNone(self.on_record(tip))
+
+    def test_the_repeat_of_a_failure_that_hangs_is_a_hang_whatever_it_had(self):
+        _head, tip = self.skewed_pair()
+        self.assertEqual(self.hang(tip, "exit 1", self.HANG, takes=150), [180, 140])
+        self.assertEqual(self.on_record(tip), "timeout")
+
+    def test_the_runner_reports_a_hang_before_the_budget_stops_it(self):
+        """The real runner over a suite that fails, then never ends."""
+        for name in ("tests/run_all.sh", "fleet-dispatch-wrap"):
+            shutil.copy(ROOT / name, self.repo / "scripts/fleet" / name)
+        suite = self.repo / "scripts/fleet/tests/test_outside.sh"
+        suite.write_text(f"[[ -e {self.count} ]] && exec sleep 60\ntouch {self.count}\nexit 1\n",
+                         encoding="utf-8")
+        tip = self.commit("a suite that hangs")
+        with patch.object(trial, "REPORT_SECONDS", 14), \
+                self.assertRaisesRegex(trial.TrialMergeError, "it timed out on this host"):
+            self.suites(tip, ["test_outside.sh"], deadline_seconds=16)
+        self.assertEqual(self.on_record(tip), "timeout")
+
+    def test_only_the_runners_own_report_is_a_hang(self):
+        _head, tip = self.skewed_pair()
+        for kind in ("timed out after 179s", "wrote into the profile directory"):
+            with self.subTest(kind):
+                self.hang(tip, kind, hosted=self.hosted)
+                self.assertIsNone(self.on_record(tip))
 
     def test_merge_commit_reuses_the_tried_tree_without_running_a_suite(self):
         self.checkout("master-side", self.base)

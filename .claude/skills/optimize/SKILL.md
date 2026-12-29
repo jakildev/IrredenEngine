@@ -63,8 +63,11 @@ structure.
    effectiveness, and top CPU systems, flagging regressions ≥ 10% and
    improvements ≥ 5% (`--regress-pct`, `--improve-pct`). A fix that does not
    move the needle is reverted.
-6. **Report** — paste the comparator output into the PR body; the skill's own
-   report is:
+6. **Report** — paste the comparator output into the PR body as a diagnostic.
+   It ran unguarded and is not acceptance evidence: a speed criterion is met
+   only by the capture its plan names
+   ([`VALIDATION-PERF.md` § Timing captures](../../../docs/agents/VALIDATION-PERF.md#timing-captures)).
+   The skill's own report is:
 
    ```
    optimize: <N> hot-path file(s) profiled

@@ -252,6 +252,17 @@ The [torus ownership probe](https://github.com/jakildev/IrredenEngine/blob/d99ab
 retains the unresolved face-coverage evidence. An explicit finite-face display
 contract must precede changes to those bands; normal averaging is not a repair.
 
+### Lit normal of a curved shape under residual yaw
+
+Which of the three face slots a curved-shape texel displays changes from frame
+to frame as the camera turns, so the slot's normal is not a stable lighting
+input between cardinals. The lighting kernel lights such a texel by the gradient
+of its owner's field at the recovered position instead; the store, the displayed
+slot, coverage and the shadow receiver above are unchanged, and nothing is
+averaged across texels. Boxes and cardinal frames keep their face normals. The
+rule, its limits and its tests are in
+[Field normals under residual yaw](sdf-receiver-geometry.md#field-normals-under-residual-yaw).
+
 Ambient occlusion is local ambient visibility, separate from sun visibility and
 Lambert shading. A rotated voxel staircase has actual exposed faces and can have
 actual concave contacts. Do not erase those normals or darken every face solely

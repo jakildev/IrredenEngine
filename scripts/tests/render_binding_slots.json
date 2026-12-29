@@ -212,6 +212,12 @@
   {
     "backend": "glsl",
     "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
+    "name": "LightingShapes",
+    "constant": "kBufferIndex_ShapeDescriptors"
+  },
+  {
+    "backend": "glsl",
+    "path": "engine/render/src/shaders/c_lighting_to_trixel_body.glsl",
     "name": "PerAxisCellCompacted",
     "constant": "kBufferIndex_PerAxisCellCompacted"
   },
@@ -1318,6 +1324,12 @@
     "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
     "name": "receiverOwners",
     "constant": "kBufferIndex_ShapeSampleOwners"
+  },
+  {
+    "backend": "metal",
+    "path": "engine/render/src/shaders/metal/c_lighting_to_trixel_body.metal",
+    "name": "receiverShapes",
+    "constant": "kBufferIndex_ShapeDescriptors"
   },
   {
     "backend": "metal",

@@ -141,8 +141,6 @@ fi
 # fleet-script fix that merges mid-session goes live without a fleet-up restart
 # (fleet-up alone is insufficient — drift recurs across scout cycles in one
 # session). FLEET_LIB_DIR is symlink-resolved, so the helper is the real file.
-ENGINE="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
-GAME="$ENGINE/creations/game"
 if [[ -f "$FLEET_LIB_DIR/fleet-clone-freshness.sh" ]]; then
     # shellcheck source=/dev/null
     source "$FLEET_LIB_DIR/fleet-clone-freshness.sh"
@@ -287,10 +285,11 @@ declare -A _runtime_env=()
 _runtime_keys=(FLEET_RUNTIMES FLEET_CROSS_PROVIDER_REVIEW FLEET_WORKER_RUNTIME
     FLEET_CODEX_MODEL_FABLE FLEET_CODEX_MODEL_OPUS FLEET_CODEX_MODEL_SONNET
     FLEET_CODEX_EFFORT_FABLE FLEET_CODEX_EFFORT_OPUS FLEET_CODEX_EFFORT_SONNET
-    FLEET_CODEX_EFFORT_REVIEW)
+    FLEET_CODEX_EFFORT_REVIEW FLEET_REVIEW_FIRST_PASS_CLASS)
 for _key in "${_runtime_keys[@]}"; do
     [[ -v "$_key" ]] && _runtime_env[$_key]="${!_key}"
 done
+_env_engine_root="${FLEET_ENGINE_ROOT:-}"
 if [[ -f "$FLEET_CONF" ]]; then
     # shellcheck disable=SC1090
     source "$FLEET_CONF"
@@ -302,6 +301,12 @@ for _key in "${_runtime_keys[@]}"; do
     [[ -v "$_key" ]] && export "$_key"
 done
 unset _runtime_env _runtime_keys _key
+if [[ -n "$_env_engine_root" ]]; then
+    FLEET_ENGINE_ROOT="$_env_engine_root"
+fi
+unset _env_engine_root
+ENGINE="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
+GAME="$ENGINE/creations/game"
 # FLEET_MODEL_FABLE_PROBED is fleet-up's probe of an unpinned fable class. It
 # ranks below the conf, so a pin added to the conf takes effect on reload.
 FLEET_MODEL_FABLE="${_env_model_fable:-${FLEET_MODEL_FABLE:-${FLEET_MODEL_FABLE_PROBED:-}}}"

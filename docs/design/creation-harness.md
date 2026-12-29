@@ -408,7 +408,7 @@ Render regression: 389 shot rows in 13 manifests, 117 extra runs.
 
 | Other gate | What it pins |
 |---|---|
-| Lighting regression | `IRLightingEmissive` by default: 46 `macos-debug` images in three passes at match 99.5%, max delta 200 (`scripts/light-verify.py:83`, `:112-117`). `IRLightingOccludedBoundary` and `IRLightingPerLightFalloff` run only by `--target` and have no image baselines. `--if-changed` decides whether to run, not which targets |
+| Lighting regression | `IRLightingEmissive` by default, and with `--if-changed` every target that has committed baselines (`_baselined_targets` in `scripts/light-verify.py`): `IRLightingEmissive` and `IRLightingCombined`, 46 `macos-debug` images each in three passes at match 99.5%, max delta 200 (`LIGHT_VERIFY_THRESHOLDS`). `IRLightingOccludedBoundary` and `IRLightingPerLightFalloff` run only by `--target` and have no image baselines |
 | GUI behaviour | `IRVoxelEditor`, `IRLuaWidgetsDemo`, `IRUIWidgetsDemo`, `IRUIDockspace`, `IRZYawInteractive`, `IRShapeDebug`, `IRCanvasStress`, `IRFontMaker`, `IRLauncher` |
 | Perf gate | `IRPerfGrid` and `IRLuaPerfGrid` in CI, and the `scripts/perf/*_controls.py` drivers; an added or reordered stage is a measured change even when pixels are identical |
 | Per-voxel occlusion cull, Cull regression, Render metrics | `IRPerfGrid`; `IRShapeDebug`; `IRShapeDebug`, `IRCanvasStress`, `IRZYawCoverage` and `IRSpriteDemo` (the last also in `.github/workflows/engine-tests.yml:85-90`) |

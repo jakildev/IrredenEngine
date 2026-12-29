@@ -31,6 +31,9 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 #include "ir_world_lighting.glsl"
 #include "ir_surface_light_volume.glsl"
 #include "ir_surface_material.glsl"
+#if IR_SHAPE_RECEIVER
+#include "ir_shape_field_normal.glsl"
+#endif
 
 #include "ir_lighting_frame_data.glsl"
 #include "ir_frame_data_voxel_to_trixel.glsl"
@@ -93,6 +96,9 @@ layout(std430, binding = 8) buffer SourceVoxelFaces {
 };
 
 #if IR_SHAPE_RECEIVER
+layout(std430, binding = 20) readonly buffer LightingShapes {
+    ShapeDescriptor lightingShapes[];
+};
 layout(std430, binding = 22) readonly buffer LightingShapeOwners {
     uint lightingShapeOwners[];
 };
@@ -273,6 +279,28 @@ void main() {
     }
 
 #if IR_SHAPE_RECEIVER
+    // The smooth-yaw store keeps one integer depth under three face slots, and
+    // the slot a texel displays changes as the surface turns. The owner's field
+    // normal at the recovered position does not depend on that slot.
+    if (!sourceMode && !detachedCanvas && normalOptions.x != 0 && perAxisRoute == 0 &&
+        residualYaw != 0.0 && !spatialViewEnabled(cameraViewRotation) &&
+        shapeReceiverOptions.x > 0 && shapeReceiverOptions.z != 0) {
+        const uint fieldOwnerKey = lightingShapeOwners[uint(pixel.y * size.x + pixel.x)];
+        const int fieldShapeIndex = fieldOwnerKey != 0xffffffffu
+            ? lightingShapeTiles[fieldOwnerKey / kShapeSamplesPerTile].shapeIndex
+            : -1;
+        if (fieldShapeIndex >= 0) {
+            worldNormal = shapeFieldNormal(
+                lightingShapes[fieldShapeIndex],
+                trixelCanvasPixelToWorld3DSmoothYaw(
+                    pixel, rawDepth, trixelCanvasOffsetZ1, frameCanvasOffset,
+                    voxelRenderOptions, visualYaw
+                ),
+                rotateYawZInv(vec3(1.0), visualYaw),
+                worldNormal
+            );
+        }
+    }
     worldNormal = receiverFaceNormal(imageLoad(canvasSunShadow, pixel).a, worldNormal);
 #endif
     // Alpha is preserved so text/overlay antialiasing composites unchanged.

@@ -39,11 +39,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from package_walk import (  # noqa: E402
+    MACOS_WALK_SCRIPT,
+    Walk,
+    parse_walk_output,
+    report_failures,
+    run_report_walk,
+)
 from verify_common import select_package_zip  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WINDOWS_WALK_SCRIPT = REPO_ROOT / "cmake" / "windows_dll_walk.cmake"
-MACOS_WALK_SCRIPT = REPO_ROOT / "cmake" / "macos_bundle_dylibs.cmake"
 LINUX_WALK_SCRIPT = REPO_ROOT / "cmake" / "linux_bundle_so.cmake"
 LINUX_ALLOWLIST = REPO_ROOT / "cmake" / "linux_system_library_allowlist.txt"
 
@@ -65,15 +71,6 @@ FFMPEG_LINUX_ROOT_RES = {
     "avutil": r"^libavutil\.so\.[0-9]+$",
     "swscale": r"^libswscale\.so\.[0-9]+$",
 }
-
-
-@dataclass
-class Walk:
-    resolved: list[str] = field(default_factory=list)
-    unresolved: list[str] = field(default_factory=list)
-    conflicts: list[str] = field(default_factory=list)
-    owned: list[str] = field(default_factory=list)
-    promoted: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -126,22 +123,6 @@ def under(path: str, root: str) -> bool:
     return norm(path).startswith(norm(root).rstrip("/") + "/")
 
 
-def parse_walk_output(output: str) -> Walk:
-    walk = Walk()
-    for line in output.splitlines():
-        if line.startswith("-- R "):
-            walk.resolved.append(line[5:])
-        elif line.startswith("-- U "):
-            walk.unresolved.append(line[5:])
-        elif line.startswith("-- C "):
-            walk.conflicts.append(line[5:])
-        elif line.startswith("-- B "):
-            walk.owned.append(line[5:])
-        elif line.startswith("-- P "):
-            walk.promoted.append(line[5:])
-    return walk
-
-
 def run_windows_walk(cmake: str, objdump: str, exe: Path, dirs: list[Path],
                      library_dir: Path | None = None,
                      skip: list[str] | None = None) -> Walk:
@@ -158,20 +139,6 @@ def run_windows_walk(cmake: str, objdump: str, exe: Path, dirs: list[Path],
         print(proc.stdout + proc.stderr, file=sys.stderr)
         fail_usage(f"dependency walk failed (rc={proc.returncode}) for {exe}")
     return parse_walk_output(proc.stdout)
-
-
-def run_report_walk(cmake: str, script: Path, tool: str, exe: Path) -> Walk:
-    """Run a package helper in report mode; ``tool`` is its ``NAME=path`` setting."""
-    cmd = [cmake, f"-DEXE={exe.as_posix()}", f"-D{tool}",
-           "-DREPORT_ONLY=ON", "-P", str(script)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                          stdin=subprocess.DEVNULL)
-    output = proc.stdout + proc.stderr
-    walk = parse_walk_output(output)
-    if proc.returncode != 0 and not (walk.unresolved or walk.conflicts):
-        print(output, file=sys.stderr)
-        fail_usage(f"dependency walk failed (rc={proc.returncode}) for {exe}")
-    return walk
 
 
 def find_built_exe(build_dir: Path, target: str, suffix: str) -> Path:
@@ -191,15 +158,6 @@ def windows_search_dirs(cache: dict[str, str], exe_dir: Path) -> list[Path]:
         dirs.append(Path(ffmpeg_root) / "bin")
     dirs.append(Path(cache["CMAKE_CXX_COMPILER"]).parent)
     return dirs
-
-
-def report_failures(walk: Walk, noun: str) -> list[str]:
-    failures = []
-    if walk.unresolved:
-        failures.append(f"unresolved {noun}: {walk.unresolved}")
-    if walk.conflicts:
-        failures.append(f"conflicting library names: {walk.conflicts}")
-    return failures
 
 
 def check_windows_probe(cache: dict[str, str], cmake: str, build_dir: Path,
@@ -749,4 +707,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except RuntimeError as error:
+        fail_usage(str(error))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ratchet the tracked creations toward the demo presentation standard."""
+"""Enforce the demo presentation standard and ratchet tool debt."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ RULES = {
     "fixture": (),
     "tool": ("R2", "R3", "R4", "R5", "R8"),
 }
+# The fleet launcher check treats a standalone quoted fleet-run as a launch.
 HARNESS_NAMES = tuple(
     "render-verify gui-verify light-verify pipeline-verify cull-verify "
     "perf engine-tests fleet-run".split()
@@ -30,6 +31,7 @@ HARNESS_NAME = re.compile(rf"\b(?:{'|'.join(re.escape(name) for name in HARNESS_
 SOURCE_SUFFIXES = (".cpp", ".hpp", ".h", ".lua")
 POLLED_KEY = re.compile(r"\b(?:IRInput::)?checkKeyMouseButton\s*\(")
 COMMAND = re.compile(r"\bIRCommand::createCommand\s*\(")
+CPP_NUMBER = re.compile(r"\b[0-9][\w.]*(?:'[A-Za-z0-9_][\w.]*)*")
 
 
 class LintError(Exception):
@@ -135,6 +137,9 @@ def mask_comments_and_literals(text: str) -> str:
                 delimiter = text[index + 2 : delimiter_end]
                 found = text.find(")" + delimiter + '"', delimiter_end + 1)
                 end = len(text) if found < 0 else found + len(delimiter) + 2
+        elif number := CPP_NUMBER.match(text, index):
+            index = number.end()
+            continue
         elif text[index] in ('"', "'"):
             quote = text[index]
             end = index + 1
@@ -365,11 +370,14 @@ def _r10_unmet(creation: str, target: str, texts: dict[str, str], tracked: set[s
     return 1
 
 
-def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], dict[str, str]]:
+def scan(
+    texts: dict[str, str],
+) -> tuple[dict[str, dict[str, int]], list[str], dict[str, str], set[str]]:
     tracked = set(texts)
     counts: dict[str, dict[str, int]] = {}
     hard_failures: list[str] = []
     target_creations: dict[str, str] = {}
+    tools: set[str] = set()
     for manifest_path in manifest_paths(set(texts)):
         try:
             manifest = json.loads(texts[manifest_path])
@@ -387,6 +395,8 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
             if tier not in TIERS:
                 hard_failures.append(f"{name}: R1 tier is not declared")
                 continue
+            if tier == "tool":
+                tools.add(name)
             description = effective(target, manifest, "description", "")
             declared_sources = effective(target, manifest, "source", [])
             if tier == "fixture":
@@ -449,7 +459,7 @@ def scan(texts: dict[str, str]) -> tuple[dict[str, dict[str, int]], list[str], d
                 elif rule == "R10":
                     row[rule] = _r10_unmet(creation, name, texts, tracked)
             counts[name] = {rule: value for rule, value in row.items() if value > 0}
-    return counts, hard_failures, target_creations
+    return counts, hard_failures, target_creations, tools
 
 
 def parse_baseline(text: str) -> dict[str, dict[str, int]]:
@@ -486,7 +496,7 @@ def failures(counts: dict[str, dict[str, int]], baseline: dict[str, dict[str, in
 
 
 def report_flat(
-    counts: dict[str, dict[str, int]], hard: list[str], baseline: dict[str, dict[str, int]]
+    counts: dict[str, dict[str, int]], hard: list[str], baseline: dict[str, dict[str, int]],
 ) -> int:
     for line in hard:
         print(line)
@@ -495,7 +505,7 @@ def report_flat(
         print(line)
     if hard or exceeded:
         return 1
-    print(f"demo presentation: {len(counts)} target(s) within rule budgets")
+    print(f"demo presentation: {len(counts)} target(s) meet presentation checks")
     return 0
 
 
@@ -506,9 +516,10 @@ def report_against(
     hard: list[str],
     baseline: dict[str, dict[str, int]],
 ) -> int:
-    base_counts, base_hard, _ = scan(ref_texts(root, ref))
+    base_counts, base_hard, _, base_tools = scan(ref_texts(root, ref))
     baseline_text = ratchet_against.ref_text(root, ref, f"scripts/{BASELINE_NAME}")
-    base = parse_baseline(baseline_text) if baseline_text is not None else {}
+    base_rows = parse_baseline(baseline_text) if baseline_text is not None else {}
+    base = {target: row for target, row in base_rows.items() if target in base_tools}
     raised: list[str] = []
     if baseline_text is not None:
         for target, row in sorted(baseline.items()):
@@ -526,7 +537,7 @@ def report_against(
         for rule, count in sorted(row.items()):
             head_budget = baseline.get(target, {}).get(rule, 0)
             before = None
-            if target in base_counts:
+            if target in base_tools:
                 before = (
                     base_counts[target].get(rule, 0),
                     base.get(target, {}).get(rule, 0),
@@ -553,7 +564,7 @@ def report_against(
         for line in inherited:
             print(line)
     else:
-        print(f"demo presentation: {len(counts)} target(s) within rule budgets")
+        print(f"demo presentation: {len(counts)} target(s) meet presentation checks")
     return 1 if introduced or (tight and raised) else 0
 
 
@@ -619,16 +630,24 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     try:
         texts = current_texts(root)
-        counts, hard, creations = scan(texts)
+        counts, hard, creations, tools = scan(texts)
         baseline, existed = load_baseline(root)
+        for target in sorted(baseline.keys() - tools):
+            print(f"note: ignoring non-tool baseline row for {target}", file=sys.stderr)
         if args.list:
             return list_targets(counts, hard, creations, args.target, args.creation)
+        hard_rules = failures({name: row for name, row in counts.items() if name not in tools}, {})
+        if hard_rules:
+            for line in hard_rules:
+                print(line, file=sys.stderr)
+            return 1
+        baseline = {target: row for target, row in baseline.items() if target in tools}
         if args.update_baseline:
             if hard:
                 for line in hard:
                     print(line, file=sys.stderr)
                 return 1
-            return update_baseline(root, counts, baseline, existed)
+            return update_baseline(root, {name: counts[name] for name in tools}, baseline, existed)
         if args.against:
             return report_against(root, args.against, counts, hard, baseline)
         return report_flat(counts, hard, baseline)

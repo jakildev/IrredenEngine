@@ -23,6 +23,7 @@ POLICY = {
     "auto-rereview.yml": NO_GROUP,
     "baseline-edits.yml": SERIAL,
     "baseline-edits-label.yml": SERIAL_JOB,
+    "capture-evidence.yml": PR_REPLACE,
     "comment-refs.yml": PR_REPLACE,
     "creation-pipelines.yml": PR_REPLACE,
     "creation-size.yml": PR_REPLACE,

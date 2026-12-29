@@ -70,7 +70,6 @@ set(header_using_directive_baseline
     "engine/prefabs/irreden/update/components/component_goto_easing_3d.hpp=1"
     "engine/prefabs/irreden/update/components/component_hitbox_rect.hpp=1"
     "engine/prefabs/irreden/update/components/component_lerp_component.hpp=1"
-    "engine/prefabs/irreden/update/components/component_overlap_contact_batch.hpp=1"
     "engine/prefabs/irreden/update/components/component_periodic_idle.hpp=1"
     "engine/prefabs/irreden/update/components/component_procedural_animation.hpp=1"
     "engine/prefabs/irreden/update/components/component_rhythmic_launch.hpp=1"

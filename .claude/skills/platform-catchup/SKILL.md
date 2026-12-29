@@ -66,8 +66,6 @@ and exit.
 Built but not run-gated:
 
 - `IRMetalClearTest` — Metal only; never built on Linux / Windows.
-- `IRCreationDefault` — no `--auto-screenshot`; interactive, never exits.
-- `IRZYawInteractive` — mouse-driven, no `--auto-screenshot`.
 - `DemoMidiDevice` — needs a USB MIDI controller.
 
 Run-gated on an exit-code contract, not a screenshot. Neither services a

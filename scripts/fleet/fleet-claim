@@ -409,18 +409,115 @@ EOF
     echo "fleet-claim: WARN gh remove-label failed for '$label' on $repo#$issue; wrote sentinel $sentinel" >&2
 }
 
+# A steward claim's label ends in a token of its own,
+# fleet:stewarding-<host>-<agent>.<umbrella>-<token>, and no other claim has that
+# name. GitHub removes a label by name only, and a removal whose client timed out
+# can still land minutes later; with one name per claim it can only hit the claim
+# it was issued for. The umbrella is in the name because deleting a label takes it
+# off every issue that carries it. The token starts with the claiming dispatch's
+# five-character tag, so the label itself says whose claim it is.
+# keep in sync with fleet_claim_liveness.py _CLAIM_TOKEN_RE
+STEWARD_LABEL_RE='^fleet:stewarding-(mac|linux|windows)-.+\.([0-9]+)-[0-9a-z]{10}$'
+
+# _new_steward_label <fleet:stewarding-host-agent> <umbrella>
+#   The token ends in this host's next claim number, so a name is never made twice,
+#   whatever the clock does.
+_new_steward_label() {
+    local stem serial
+    stem=$(_steward_label_stem "$1" "$2") || return 1
+    serial=$(_next_steward_serial) || return 1
+    [[ "$serial" =~ ^[0-9a-z]{5}$ ]] || return 1
+    if (( ${#stem} + ${#serial} > 50 )); then
+        echo "fleet-claim: '$stem$serial' is over GitHub's 50 characters for a label; claim under a shorter agent name" >&2
+        return 1
+    fi
+    printf '%s%s\n' "$stem" "$serial"
+}
+
+# _next_steward_serial
+#   This host's next steward claim number, as five base-36 characters. The highest
+#   file name in the directory is the last number given out. A number counts as
+#   taken once its file is created and no higher one exists, and only then are the
+#   lower files deleted, so callers at the same moment, or one that dies here,
+#   cannot make a number come back. The first number is the time in milliseconds,
+#   so a lost directory starts again above the old numbers.
+#   Deliberately outside $CLAIMS_DIR, which fleet-down's clear-all wipes.
+_next_steward_serial() {
+    python3 -c '
+import os, string, sys, time
+root = sys.argv[1]
+os.makedirs(root, exist_ok=True)
+def taken():
+    return [int(name) for name in os.listdir(root) if name.isdigit()]
+while True:
+    number = max(taken(), default=time.time_ns() // 10**6) + 1
+    try:
+        os.close(os.open(os.path.join(root, str(number)), os.O_CREAT | os.O_EXCL))
+    except FileExistsError:
+        continue
+    used = taken()
+    if max(used) == number:
+        break
+for old in used:
+    if old < number:
+        try:
+            os.unlink(os.path.join(root, str(old)))
+        except FileNotFoundError:
+            pass
+digits = string.digits + string.ascii_lowercase
+print("".join(digits[number // 36**place % 36] for place in (4, 3, 2, 1, 0)))
+' "${FLEET_STATE_DIR:-$HOME/.fleet/state}/steward-claim-serial" | tr -d '\r'
+}
+
+# _steward_label_stem <fleet:stewarding-host-agent> <umbrella>
+#   What the labels of the calling dispatch's claims on this umbrella start with.
+#   Callers without a dispatch id share one tag.
+_steward_label_stem() {
+    local tag
+    tag=$(python3 "$FLEET_LIB_DIR/fleet_claim_liveness.py" dispatch-tag "${FLEET_DISPATCH_ID:-}" | tr -d '\r')
+    if ! [[ "$tag" =~ ^[0-9a-z]{5}$ ]]; then
+        echo "fleet-claim: could not work out the claim tag of this dispatch" >&2
+        return 1
+    fi
+    printf '%s.%s-%s\n' "$1" "$2" "$tag"
+}
+
+# _steward_label_is_ours <label> <stem> <umbrella> <agent>
+#   Whether the calling dispatch made this steward claim. An older fleet-claim
+#   put no token in the label and wrote its dispatch id to a stamp file instead.
+#   keep in sync with fleet_claim_liveness.py steward_stamp_path
+_steward_label_is_ours() {
+    [[ "$1" == "$2"* ]] && return 0
+    [[ ! "$1" =~ $STEWARD_LABEL_RE && -n "${FLEET_DISPATCH_ID:-}" ]] || return 1
+    grep -qsF "\"dispatch_id\":\"$FLEET_DISPATCH_ID\"" \
+        "$CLAIMS_DIR/_steward-$(_ns_of_repo "$(repo_from_ns)")-$3-$4.json"
+}
+
+# _remove_claim_label <repo> <issue-or-pr> <label>
+#   One removal attempt. A steward label that names this umbrella is on no other
+#   one, so it is deleted from the repository, which also takes it off the
+#   umbrella; one that is already gone counts as removed.
+_remove_claim_label() {
+    local err
+    if [[ "$3" =~ $STEWARD_LABEL_RE && "${BASH_REMATCH[2]}" == "$2" ]]; then
+        err=$(gh label delete "$3" --repo "$1" --yes 2>&1) || [[ "$err" == *"HTTP 404"* ]]
+    else
+        gh issue edit "$2" --repo "$1" --remove-label "$3" >/dev/null 2>&1
+    fi
+}
+
 # gh_release_label <repo> <issue-or-pr> <label> [persistent-pr-owner]
-#   Retry-once-then-sentinel policy for removing a fleet:reviewing-* label.
+#   Retry-once-then-sentinel policy for removing a claim label.
 #   Exit 0 on successful removal (or label already absent). Exit 1 only
 #   after both attempts fail. Persistent PR ownership never queues a delayed
 #   removal: it could erase ownership reacquired before the orphan replay.
 gh_release_label() {
     local repo="$1" issue="$2" label="$3" persistent_pr_owner="${4:-0}"
-    if gh issue edit "$issue" --repo "$repo" --remove-label "$label" >/dev/null 2>&1; then
+    if _remove_claim_label "$repo" "$issue" "$label"; then
         return 0
     fi
     sleep 2
-    if gh issue edit "$issue" --repo "$repo" --remove-label "$label" >/dev/null 2>&1; then
+    if _remove_claim_label "$repo" "$issue" "$label"; then
         return 0
     fi
     if [[ "$persistent_pr_owner" == 1 ]]; then
@@ -1020,7 +1117,8 @@ sys.exit(1 if foreign else 0)
 #   never vouches alone). <ns> is engine|game, <number> the PR or issue the
 #   label is on, and <ttl-secs> the CALLING sweep's TTL — the window the
 #   heartbeat must fall in. Planning, reviewing and resolving are vouched for
-#   only by their exact live dispatch record, stewarding by its claim stamp.
+#   only by their exact live dispatch record, stewarding by its label's tag, or
+#   by its stamp file if an older fleet-claim named it.
 #
 #     0  LIVE          — the owner is working; never sweep.
 #     1  CANNOT VOUCH  — fall through to the caller's age rule. Also what a
@@ -1096,7 +1194,8 @@ _awake_age() {
     fi
 }
 
-# No local evidence can vouch for a remote owner.
+# The age limit for another host's claim label (amending, issue, reviewing,
+# resolving, planning, stewarding): no local evidence can vouch for its owner.
 _crosshost_backstop_secs() {
     echo "${FLEET_CLAIM_CROSSHOST_STALE_SECS:-43200}"
 }
@@ -1380,8 +1479,11 @@ _read_claim_decision() {
 #   with at most one extra POST beyond the retry-count floor per pass. Before retrying or
 #   failing, the transient candidate must be removed; failed cleanup records an
 #   orphan and ends the attempt rather than issuing another POST.
+#
+#   For fleet:stewarding- <label> is the part before the claim's own token
+#   (STEWARD_LABEL_RE), and each POST uses a new one.
 _acquire_label_on() {
-    local repo="$1" target="$2" label="$3" prefix="$4"
+    local repo="$1" target="$2" label="$3" prefix="$4" base="$3"
     local retries="${FLEET_CLAIM_ACQUIRE_RETRIES:-3}"
     # The settle window is in whole seconds and defaults to five.
     local settle_secs="${FLEET_CLAIM_ACQUIRE_SETTLE_SECS:-5}"
@@ -1398,6 +1500,11 @@ _acquire_label_on() {
     settle_deadline=0
     for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
         attempts_made=$attempt
+        # Every attempt, since an earlier one's own removal can still land.
+        if [[ "$prefix" == "fleet:stewarding-" ]] && ! label=$(_new_steward_label "$base" "$target"); then
+            echo "fleet-claim: could not make a label name for a steward claim on $repo#$target" >&2
+            return 1
+        fi
         local post_output
         if ! post_output=$(gh api "repos/${repo}/issues/${target}/labels" \
                 --method POST -f "labels[]=${label}" 2>&1); then
@@ -2889,38 +2996,9 @@ cmd_release() {
     fi
 }
 
-# _cmd_pr_label_claim <prefix> <cmd-name> <pr-num> <agent> [target-word]
-#   Shared implementation for review-claim, resolving-claim,
-#   amending-claim, and steward-claim. All use the same lex-min
-#   tie-break logic with different label prefixes; extract here to
-#   avoid 100% structural duplication. PRs and issues share GitHub's
-#   labels endpoint, so the target may be either; <target-word>
-#   (default "PR") only adjusts the messages.
-# keep in sync with fleet_claim_liveness.py steward_stamp_path
-_steward_stamp_path() {
-    printf '%s\n' "$CLAIMS_DIR/_steward-$(_ns_of_repo "$(repo_from_ns)")-$1-$2.json"
-}
-
 _stamp_label_claim_liveness() {
     local prefix="$1" target="$2" agent="$3" keep_baseline="${4:-0}"
     case "$prefix" in
-        fleet:stewarding-)
-            # A steward dispatch has no target, so this stamp is the only tie
-            # between the umbrella and the iteration holding it. Without an id
-            # a stamp could vouch for nothing; drop any earlier pass's.
-            local stamp staged
-            stamp=$(_steward_stamp_path "$target" "$agent")
-            mkdir -p "$CLAIMS_DIR"
-            if [[ -z "${FLEET_DISPATCH_ID:-}" ]]; then
-                rm -f "$stamp" 2>/dev/null || true
-                return 0
-            fi
-            staged="$stamp.$$"
-            printf '{"umbrella":%s,"repo":"%s","agent":"%s","dispatch_id":"%s"}\n' \
-                "$target" "$(_ns_of_repo "$(repo_from_ns)")" "$agent" "$FLEET_DISPATCH_ID" \
-                > "$staged" 2>/dev/null && mv -f "$staged" "$stamp" 2>/dev/null \
-                || rm -f "$staged" "$stamp" 2>/dev/null || true
-            ;;
         fleet:amending-)
             # Written only by the lock's current owner (see _amend_lock_acquire):
             # a holder that resumed after a steal would overwrite the record a
@@ -2944,6 +3022,13 @@ _stamp_label_claim_liveness() {
     esac
 }
 
+# _cmd_pr_label_claim <prefix> <cmd-name> <pr-num> <agent> [target-word]
+#   Shared implementation for review-claim, resolving-claim,
+#   amending-claim, and steward-claim. All use the same lex-min
+#   tie-break logic with different label prefixes; extract here to
+#   avoid 100% structural duplication. PRs and issues share GitHub's
+#   labels endpoint, so the target may be either; <target-word>
+#   (default "PR") only adjusts the messages.
 _cmd_pr_label_claim() {
     local prefix="$1" cmd_name="$2" pr="$3" agent="${4:-unknown}" target_word="${5:-PR}"
     if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
@@ -2978,8 +3063,8 @@ _cmd_pr_label_claim() {
     # _write_amend_ownership). Planning is here
     # because it is sole-holder over a fleet:needs-plan issue: without a marker an
     # orphaned label strands that issue for every planner on every host, and the
-    # leak is indistinguishable from a live claim. Stewarding writes its
-    # dispatch id instead of a marker, since no target names its umbrella.
+    # leak is indistinguishable from a live claim. A stewarding label names
+    # its dispatch itself.
     _stamp_label_claim_liveness "$prefix" "$pr" "$agent" || return 1
 
     echo "${cmd_name} acquired: $repo ${target_word}#$pr ($agent)"
@@ -3137,14 +3222,30 @@ _cmd_pr_label_release() {
             local _tag="${prefix#fleet:}"; _tag="${_tag%-}"
             rm -f "$CLAIMS_DIR/_prlabel-${_tag}-${agent}" 2>/dev/null || true
             ;;
-        fleet:stewarding-)
-            rm -f "$(_steward_stamp_path "$pr" "$agent")" 2>/dev/null || true
-            ;;
     esac
 
     if [[ -z "$repo" ]] || ! command -v gh >/dev/null 2>&1; then
         echo "${cmd_name}: no gh / unknown namespace; nothing to do" >&2
         return 0
+    fi
+    if [[ "$prefix" == "fleet:stewarding-" ]]; then
+        # A release can be retried after its dispatch ended and the pane claimed
+        # again, so it takes only the labels of the dispatch that calls it.
+        local held stem rc=0
+        stem=$(_steward_label_stem "$label" "$pr") || return 1
+        if ! held=$(_own_steward_labels "$repo" "$pr" "$agent"); then
+            echo "${cmd_name}: could not read the labels of $repo ${target_word}#$pr; this host's sweep removes the claim once it is past the steward TTL" >&2
+            return 1
+        fi
+        while IFS= read -r label; do
+            [[ -n "$label" ]] || continue
+            if ! _steward_label_is_ours "$label" "$stem" "$pr" "$agent"; then
+                echo "${cmd_name}: left '$label' on $repo ${target_word}#$pr; another dispatch of this pane claimed it" >&2
+                continue
+            fi
+            gh_release_label "$repo" "$pr" "$label" || rc=1
+        done <<< "$held"
+        return "$rc"
     fi
     gh_release_label "$repo" "$pr" "$label" "$persistent_pr_owner"
 }
@@ -3521,7 +3622,46 @@ _amend_clear_tiers() {
 # other host sees). NOT fleet:claim-*: that class has issue-lifecycle
 # semantics (retained as audit trail, blocker/model gating in cmd_claim)
 # that mismatch a transient stewardship session.
-cmd_steward_claim()   { _cmd_pr_label_claim   "fleet:stewarding-" "steward-claim"   "${1:-}" "${2:-unknown}" "issue"; }
+#
+# An own label an earlier pass left behind would contend with this claim, so it
+# goes first; if it cannot be ruled out, the claim is refused. A label of the
+# pane's live dispatch is no leftover to anyone else: a claim retried after its
+# own dispatch ended is refused.
+cmd_steward_claim() {
+    local umbrella="${1:-}" agent="${2:-unknown}" repo held label stem
+    repo=$(repo_from_ns)
+    if [[ "$umbrella" =~ ^[0-9]+$ && -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
+        stem=$(_steward_label_stem "fleet:stewarding-$(derive_host)-$agent" "$umbrella") || return 1
+        held=$(_own_steward_labels "$repo" "$umbrella" "$agent") || return 1
+        while IFS= read -r label; do
+            [[ -n "$label" ]] || continue
+            if ! _steward_label_is_ours "$label" "$stem" "$umbrella" "$agent" \
+                    && _claim_owner_live "$label" "$(_ns_of_repo "$repo")" "$umbrella" 0; then
+                echo "steward-claim: '$label' on issue#$umbrella belongs to this pane's live dispatch (refusing)" >&2
+                return 1
+            fi
+            if ! _remove_claim_label "$repo" "$umbrella" "$label"; then
+                echo "steward-claim: could not clear '$label' left by an earlier pass on issue#$umbrella (refusing)" >&2
+                return 1
+            fi
+        done <<< "$held"
+    fi
+    _cmd_pr_label_claim "fleet:stewarding-" "steward-claim" "$umbrella" "$agent" "issue"
+}
+
+# _own_steward_labels <repo> <umbrella> <agent>
+#   Print this agent's steward labels on the umbrella: one per claim, and the
+#   token-less name an older fleet-claim used. Exit 1: they could not be read.
+_own_steward_labels() {
+    local own="fleet:stewarding-$(derive_host)-$3" live label
+    live=$(_fetch_live_labels "$1" "$2" "") || live=$(_fetch_live_labels "$1" "$2" "") || return 1
+    while IFS= read -r label; do
+        if [[ "$label" == "$own" || ( "$label" =~ $STEWARD_LABEL_RE && "${label%.*}" == "$own" ) ]]; then
+            printf '%s\n' "$label"
+        fi
+    done <<< "$live"
+}
+
 cmd_steward_release() { _cmd_pr_label_release "fleet:stewarding-" "steward-release" "${1:-}" "${2:-unknown}" "issue"; }
 
 # Planning claims target a fleet:needs-plan ISSUE before a planner reads the
@@ -4206,8 +4346,8 @@ open_issue_claim_labels() {
 # cmd_cleanup_gh <repo> [<repo> ...]
 #   Five-pass GitHub label sweep — see help text for the full contract.
 #   With CLEANUP_OWN_HOST=1 (`cleanup --gh --own-host`, the follower form the
-#   scout spawns) it runs passes 1, 2 and 4 over labels naming this host only and
-#   skips passes 3 and 5, which stay with the authoritative poller's full run.
+#   scout spawns) it runs passes 1–4 over labels naming this host only and
+#   skips pass 5, which stays with the authoritative poller's full run.
 CLEANUP_OWN_HOST=0
 cmd_cleanup_gh() {
     if ! command -v gh >/dev/null 2>&1; then
@@ -4432,7 +4572,6 @@ for issue in issues:
     # claims live on issues.
     local steward_stale_secs="${FLEET_CLAIM_STALE_SECS_STEWARD:-3600}"
     for repo in "${repos[@]}"; do
-        (( CLEANUP_OWN_HOST )) && break
         local steward_plan
         steward_plan=$(gh issue list --repo "$repo" --state open \
             --label "fleet:epic" \
@@ -4456,28 +4595,36 @@ for issue in issues:
         while IFS=$'\t' read -r issue_num label_name; do
             [[ -z "$issue_num" || -z "$label_name" ]] && continue
 
+            local steward_host
+            steward_host=$(_label_host "$label_name")
+            if (( CLEANUP_OWN_HOST )) && [[ "$steward_host" != "$this_host" ]]; then
+                continue
+            fi
+
             local added_epoch
             added_epoch=$(label_added_epoch "$repo" "$issue_num" "$label_name")
             [[ "$added_epoch" -eq 0 ]] && continue
 
             local age=$(( now - added_epoch ))
-            if [[ "$(_label_host "$label_name")" == "$this_host" ]]; then
+            local steward_ttl="$steward_stale_secs"
+            if [[ "$steward_host" == "$this_host" ]]; then
                 age=$(_awake_age "$added_epoch" "$now")
+            else
+                steward_ttl=$(_crosshost_backstop_secs)
             fi
-            [[ $age -lt $steward_stale_secs ]] && continue
+            [[ $age -lt $steward_ttl ]] && continue
             if _claim_owner_live "$label_name" "$(_ns_of_repo "$repo")" \
                     "$issue_num" "$steward_stale_secs"; then
                 echo "cleanup --gh: skipping '$label_name' on $repo issue#$issue_num — same-host owning dispatch still live (owner live: ${_OWNER_LIVE_ARM:-?})"
                 continue
             fi
 
-            if gh issue edit "$issue_num" --repo "$repo" \
-                    --remove-label "$label_name" >/dev/null 2>&1; then
+            # Never queued: the next sweep asks again whether the owner is live.
+            if _remove_claim_label "$repo" "$issue_num" "$label_name"; then
                 echo "cleanup --gh: removed stale '$label_name' on $repo issue#$issue_num (age: $((age / 60))m)"
                 total_removed=$((total_removed + 1))
             else
-                write_orphan_sentinel "$repo" "$issue_num" "$label_name" \
-                    "cleanup --gh: steward remove-label failed"
+                echo "cleanup --gh: WARN could not remove '$label_name' from $repo issue#$issue_num; the next sweep judges it again" >&2
             fi
         done <<< "$steward_plan"
     done
@@ -4813,7 +4960,16 @@ except Exception:
             continue
         fi
 
-        if gh issue edit "$issue" --repo "$repo" --remove-label "$label" >/dev/null 2>&1; then
+        # An older fleet-claim queued steward labels that carry no claim token. A
+        # host still running it can hold a newer claim under the same name, so the
+        # sweep judges the label instead.
+        if [[ "$label" == fleet:stewarding-* && ! "$label" =~ $STEWARD_LABEL_RE ]]; then
+            echo "replay_orphans: dropped the queued remove of '$label' on $repo#$issue; the steward sweep judges it"
+            rm -f "$sentinel" 2>/dev/null || true
+            continue
+        fi
+
+        if _remove_claim_label "$repo" "$issue" "$label"; then
             rm -f "$sentinel" 2>/dev/null || true
             echo "replay_orphans: replayed remove of '$label' on $repo#$issue"
             replayed=$((replayed + 1))
@@ -4956,8 +5112,9 @@ cmd_check_stale() {
 # marks a fleet PR ready when it is a GitHub draft without a WIP label, and
 # escalates like R2 when the repair keeps failing; R16 reports, and never acts
 # on, an open issue a merged PR names with `Refs` and a queued master-red
-# incident whose workflow is green again. The periodic scout spawn
-# lives in fleet-state-scout.
+# incident whose workflow is green again; R17 lifts a fleet:merge-hold whose
+# named condition is met, and flags one with no valid record or a condition that
+# can no longer be met. The periodic scout spawn lives in fleet-state-scout.
 
 # reconcile_fs_claims_json
 #   Emit the host-local FS claim set as a JSON array, one object per claim
@@ -5026,8 +5183,9 @@ cmd_reconcile() {
     # Usage: fleet-claim reconcile [--apply] [--repo <owner/repo>] ...
     # Report-only by default (detect + report, mutate nothing). With --apply,
     # perform only the host-local, TTL/corroboration-gated auto-fixes
-    # (R1/R3/R4/R5/R7-R10, R14, R15), R12's live-confirmed handoff and R13's
-    # live-confirmed close; R2, R6, R11 and R16 stay report-only.
+    # (R1/R3/R4/R5/R7-R10, R14, R15), R12's live-confirmed handoff, R13's
+    # live-confirmed close and R17's live-confirmed lift; R2, R6, R11 and R16
+    # stay report-only.
     local do_apply=0
     local -a repos=()
     while [[ $# -gt 0 ]]; do
@@ -5921,6 +6079,34 @@ if incidents and checks_red.master_watch_fresh(state_dir, now=now):
                 "green on master, not closed by a PR; check which merge fixed it",
                 "report-only (R16)", escalate=False)
 
+# ---- R17: a merge hold whose condition is met, or can never be ----
+# The record, its trust rule and the live reads are fleet_merge_hold.py's. A
+# hold that still waits is expected state and draws no finding. A hold nothing
+# can lift (no valid record, or a condition that cannot be met)
+# is flag-only and accrues to the drift tracker.
+import fleet_merge_hold as merge_hold
+for repo in repos:
+    for pr in repo_data[repo]["prs"]:
+        n = pr.get("number")
+        if not any(map(merge_hold.is_hold, labelset(pr))):
+            continue
+        try:
+            found = merge_hold.assess(repo, n)
+        except merge_hold.Unreadable as exc:
+            print("fleet-claim reconcile: R17 left the merge hold on %s PR#%s: %s"
+                  % (repo, n, exc), file=sys.stderr)
+            continue
+        for hold, state, why in found:
+            if state == merge_hold.MET:
+                add("R17", repo, n, "pr", ["label", "pr"],
+                    "merge hold met: %s; release %s" % (why, hold.label),
+                    "the record its label names, condition read live",
+                    apply={"type": merge_hold.LIFT, "repo": repo, "pr": n,
+                           "label": hold.label})
+            elif state == merge_hold.BROKEN:
+                add("R17", repo, n, "pr", ["label", "pr"],
+                    "merge hold cannot lift itself: %s" % why, "flag-only (R17)")
+
 for f in findings:
     print(json.dumps(f))
 PYEOF
@@ -6166,6 +6352,14 @@ PYEOF
                     if [[ -n "$m_outcome" ]]; then
                         printf 'R15:%s:pr:%s %s\n' "$m_repo" "$m_pr" "$m_outcome" >> "$work/repair-outcomes"
                     fi
+                    ;;
+                lift_merge_hold)
+                    # R17: the module reads the hold and its condition again
+                    # before it writes, and prints what it did.
+                    local l_line
+                    l_line=$(printf '%s' "$line" | python3 "$FLEET_LIB_DIR/fleet_merge_hold.py" apply 2>&1 \
+                        | tr -d '\r') || true
+                    echo "  reconcile --apply: $l_line"
                     ;;
                 # heal_design_unblock (R7) is deliberately NOT applied here — it
                 # is persistence-gated, handled by reconcile_heal_design_unblock
@@ -8051,7 +8245,8 @@ commands:
                                     default 3600s), unless the steward
                                     or design-answerer dispatch that
                                     stamped the claim still holds its
-                                    pane,
+                                    pane; another host's label waits
+                                    out the 43200s backstop,
                                 (4) stale fleet:planning-* labels off
                                     open fleet:needs-plan issues (age >
                                     FLEET_CLAIM_STALE_SECS_PLANNING,
@@ -8070,8 +8265,8 @@ commands:
                                 issues are preserved as a historical
                                 "who worked on this" record.
                                 --own-host (the scout's follower form)
-                                runs (1), (2), (4) for this host
-                                and skips (3) and (5).
+                                runs (1)-(4) for this host
+                                and skips (5).
   review-claim <pr> <agent>     atomically claim a PR for review/smoke
                                 work via a
                                 fleet:reviewing-<host>-<agent> label. With
@@ -8146,12 +8341,13 @@ commands:
   steward-claim <umbrella-issue> <agent>
                                 atomically claim an epic UMBRELLA ISSUE
                                 for a stewardship session via a
-                                fleet:stewarding-<host>-<agent> label
+                                fleet:stewarding-<host>-<agent>.<umbrella>-<token>
+                                label, named anew for every claim
                                 (per-epic mutex for the epic-steward
                                 role; swept by cleanup --gh after
                                 FLEET_CLAIM_STALE_SECS_STEWARD).
   steward-release <umbrella-issue> <agent>
-                                release a stewardship claim.
+                                release this dispatch's stewardship claim.
   planning-claim <needs-plan-issue> <agent> [--replan]
                                 atomically claim a fleet:needs-plan ISSUE
                                 before planning via a
@@ -8268,7 +8464,16 @@ commands:
                                         its age in days, and a queued
                                         fleet:master-red issue no standing
                                         alert names while this host's
-                                        master-CI watch is fresh.
+                                        master-CI watch is fresh;
+                                  R17   fleet:merge-hold whose recorded
+                                        condition is met (PR merged, issue
+                                        closed, reading posted) → remove the
+                                        label after a second live read; a
+                                        reading leaves a label that lets only
+                                        the head it was taken on merge. No
+                                        valid record, or a condition that can
+                                        no longer be met: flag-only. Never
+                                        lifts an owner step.
                                 R2 (orphaned WIP/feedback PR with no claim,
                                 read as R7 reads it for a WIP PR, naming any
                                 host pin that keeps it off this host;

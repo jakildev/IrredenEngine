@@ -70,6 +70,47 @@ class RatchetTightenTest(unittest.TestCase):
         green = {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}
         self.assertIsNone(MODULE.refresh_reason(self.pr(self.OLD, rollup=[green]), self.MASTER))
 
+    @staticmethod
+    def closes_lint(conclusion, started):
+        return {
+            "__typename": "CheckRun",
+            "workflowName": "PR Closes Lint",
+            "name": "closes-lint",
+            "status": "COMPLETED",
+            "conclusion": conclusion,
+            "startedAt": started,
+        }
+
+    def test_a_cancelled_run_that_a_later_green_run_replaced_is_no_failure(self):
+        cancelled = self.closes_lint("CANCELLED", "2026-12-28T02:09:51Z")
+        replaced = self.closes_lint("SUCCESS", "2026-12-28T02:10:41Z")
+        for rollup in ([cancelled, replaced], [replaced, cancelled]):
+            with self.subTest(first=rollup[0]["conclusion"]):
+                self.assertIsNone(
+                    MODULE.refresh_reason(self.pr(self.OLD, rollup=rollup), self.MASTER)
+                )
+
+    def test_a_run_still_going_holds_the_rebuild_wherever_it_is_listed(self):
+        queued = {**self.closes_lint("", "2026-12-28T02:10:41Z"), "status": "QUEUED"}
+        for conclusion in ("CANCELLED", "FAILURE"):
+            ended = self.closes_lint(conclusion, "2026-12-28T02:09:51Z")
+            for rollup in ([ended, queued], [queued, ended]):
+                with self.subTest(rows=[row["conclusion"] or "QUEUED" for row in rollup]):
+                    self.assertIsNone(
+                        MODULE.refresh_reason(self.pr(self.OLD, rollup=rollup), self.MASTER)
+                    )
+
+    def test_a_cancelled_run_with_no_later_green_run_still_rebuilds(self):
+        cancelled = self.closes_lint("CANCELLED", "2026-12-28T02:09:51Z")
+        earlier = self.closes_lint("SUCCESS", "2026-12-28T02:00:00Z")
+        later_failure = self.closes_lint("FAILURE", "2026-12-28T02:10:41Z")
+        for rollup in ([cancelled], [earlier, cancelled], [cancelled, later_failure]):
+            with self.subTest(rows=[row["conclusion"] for row in rollup]):
+                self.assertEqual(
+                    MODULE.refresh_reason(self.pr(self.OLD, rollup=rollup), self.MASTER),
+                    "check closes-lint failed after master moved",
+                )
+
     def test_remote_branch_oid_distinguishes_absent_leftover_and_error(self):
         with mock.patch.object(
             MODULE, "run", return_value=subprocess.CompletedProcess([], 2, "", "")
@@ -485,6 +526,7 @@ class NewUpdaterTest(TightenFixture):
             "scripts/fleet/fleet_github.py",
             "scripts/fleet/fleet_gh_fallback.py",
             "scripts/fleet/fleet_github_identity.py",
+            "scripts/fleet/fleet_label_guard.py",
             "scripts/fleet/fleet_runtime.py",
             "scripts/fleet/fleet_decline.py",
             "scripts/fleet/fleet_codex_usage.py",

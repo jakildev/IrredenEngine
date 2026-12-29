@@ -75,6 +75,7 @@ on:
       - 'engine/tools/bin/ir-run'
       - 'engine/tools/py/ir_build_record.py'
       - 'cmake/ir_functions.cmake'
+      - 'cmake/macos_bundle_dylibs.cmake'
       - 'cmake/run_args_descriptor.cmake'
       - 'cmake/stage_runtime_dlls.cmake'
       - 'engine/render/src/shaders/**'
@@ -134,6 +135,7 @@ on:
       - 'engine/tools/bin/ir-run'
       - 'engine/tools/py/ir_build_record.py'
       - 'cmake/ir_functions.cmake'
+      - 'cmake/macos_bundle_dylibs.cmake'
       - 'cmake/run_args_descriptor.cmake'
       - 'cmake/stage_runtime_dlls.cmake'
       - 'engine/render/src/shaders/**'
@@ -256,6 +258,9 @@ jobs:
 
       - name: Assert the cardinal shape-shadow depth contract executed
         run: grep -a -E '^PASS  test_render_cardinal_shape_shadow_depth\.py \([1-9][0-9]* tests\)$' run_all.log
+
+      - name: Assert the shape field-normal contract executed
+        run: grep -a -E '^PASS  test_render_shape_field_normal\.py \([1-9][0-9]* tests\)$' run_all.log
 
       - name: Assert the cardinal voxel receiver contract executed
         run: grep -a -E '^PASS  test_render_cardinal_voxel_receiver\.py \([1-9][0-9]* tests\)$' run_all.log

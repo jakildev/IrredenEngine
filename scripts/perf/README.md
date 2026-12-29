@@ -15,9 +15,9 @@ The benchmark quiet guard is off by default (`[quiet] guard`,
 [`engine/tools/README.md`](../../engine/tools/README.md)), so a bare
 `ir-acquire benchmark` or `ir-run --auto-profile` reports `QUIET=unguarded`.
 `capacity_envelope.py` and `repeat_profile.py`'s shape scenes accept only
-`QUIET=guarded` runs: a capture that needs them, run at the owner's cue,
-prefixes the one command with `IR_QUIET_GUARD=on`, and a hand-wrapped command
-uses `ir-acquire --quiet-guard benchmark -- …`.
+`QUIET=guarded` runs. Capture ownership and evidence rules are in
+[`VALIDATION-PERF.md` § Timing captures](../../docs/agents/VALIDATION-PERF.md#timing-captures).
+A hand-wrapped command uses `ir-acquire --quiet-guard benchmark -- …`.
 `--quiet-guard` on `repeat_profile.py`, `stage_capture.py`, `ir-perf-grid` or any
 driver here that launches `repeat_profile.py` does the same without a prefix, for
 the launches that tool makes and nothing else; a run or hold that then reads
@@ -312,8 +312,8 @@ and `profile_matrix.py` label older-format stage rows `(window)`.
 
 ## Interleaved stage capture
 
-A PR's speed reading is one capture, run by the architect session at the
-owner's cue and posted on the PR; a worker never runs it to prove a criterion.
+A PR's speed reading is one capture under the ownership and evidence contract
+in [`VALIDATION-PERF.md` § Timing captures](../../docs/agents/VALIDATION-PERF.md#timing-captures).
 A plan's speed criterion names the configurations that dispatch the changed
 code. `stage_capture.py` runs a base and a head checkout over those
 configurations, interleaved, inside one `ir-acquire benchmark` hold, and reads
@@ -583,13 +583,13 @@ OpenGL reports device-wide capacity and availability only when
 **Which pull requests are graded.** `ci_scope.py` reads the diff from the merge
 commit's first parent and grades the head when it changes either set below.
 Markdown never counts, and a diff that cannot be read, a push and a dispatch are
-always graded. Every other head runs "Gate controls", prints the rule that
+always graded. Every other head prints the rule that
 applied and ends green with no build, matrix, comment or label change.
 
 | Set | Holds |
 |---|---|
 | Build inputs | `engine/`, `creations/`, `cmake/`, the root `CMakeLists.txt` and `CMakePresets.json`, and any `CMakeLists.txt` or `*.cmake` elsewhere, since the configure step reads the whole tree's |
-| `CAPTURE_INPUTS` | the workflow, the scripts it runs outside "Gate controls", and what those import or source |
+| `CAPTURE_INPUTS` | the workflow, the scripts it runs, and what those import or source |
 
 A capture tool that only the controls import, such as `collider_controls.py`, is
 in neither. After each graded pull-request build, `build_input_census.py` lists

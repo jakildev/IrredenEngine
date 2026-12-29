@@ -8,8 +8,6 @@
 #include <irreden/ir_platform.hpp>
 #include <irreden/common/undo.hpp>
 #include <irreden/render/camera_controls.hpp>
-#include <irreden/render/help_overlay.hpp>
-#include <irreden/render/perf_hud.hpp>
 
 namespace IRVoxelEditor {
 
@@ -129,13 +127,6 @@ void registerHistoryCommands(EditorState &editor) {
 }
 
 void registerViewCommands(EditorState &editor) {
-    // F1 opens the registry-driven command help overlay. Every
-    // named PRESSED binding registered below appears automatically.
-    IRPrefab::HelpOverlay::registerToggleCommand();
-    IRPrefab::HelpOverlay::registerToggleCommand(IRInput::kKeyButtonGraveAccent);
-    // F3 shows the frame-rate HUD.
-    IRPrefab::PerfHud::registerToggleCommand();
-
     IRCommand::createCommand(
         IRInput::KEY_MOUSE,
         IRInput::PRESSED,

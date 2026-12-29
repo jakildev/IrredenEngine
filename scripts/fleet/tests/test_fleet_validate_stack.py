@@ -16,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -46,6 +47,11 @@ _cli_spec = importlib.util.spec_from_loader("fleet_validate_stack_cli",
                                             _cli_loader)
 _cli = importlib.util.module_from_spec(_cli_spec)
 _cli_loader.exec_module(_cli)
+
+# A dispatched session exports these. They route `gh` through the accounting
+# launcher, which the stubs do not model and which records each call.
+for _key in _cli.fleet_github.ACCOUNTING_ENV:
+    os.environ.pop(_key, None)
 
 
 def _msgs(findings):
