@@ -633,12 +633,13 @@ git -C "$FAIL_WT" commit -qm "failed-push root"
 FAIL_ROOT=$(git -C "$FAIL_WT" rev-parse HEAD)
 
 # A push shim: BEFORE_PUSH moves the remote ahead of the real push; AFTER_PUSH
-# reports failure for a push that reached the remote.
+# reports failure for a push that reached the remote. The wrapper's dry runs pass
+# through untouched.
 FAIL_SHIM_DIR="$TMPROOT/fail-shim"
 mkdir -p "$FAIL_SHIM_DIR"
 cat > "$FAIL_SHIM_DIR/git" <<'SHIM'
 #!/usr/bin/env bash
-if [[ "${1:-}" == "push" ]]; then
+if [[ "${1:-}" == "push" && "${2:-}" != "--dry-run" ]]; then
     [[ -z "${BEFORE_PUSH:-}" ]] || bash -c "$BEFORE_PUSH" >/dev/null 2>&1
     if [[ -n "${AFTER_PUSH:-}" ]]; then
         "$REAL_GIT" "$@"
@@ -748,15 +749,46 @@ assert_eq "$rc" "0" "a push seen at the push URL is a success"
 assert_eq "$(git -C "$FAIL_MIRROR" rev-parse refs/heads/landed-split)" "$FAIL_HEAD" "the push URL holds HEAD"
 assert_eq "$(remote_head landed-split)" "$FAIL_TIP" "control: the fetch URL does not"
 
-echo "the branch was deleted on the remote"
-fail_setup deleted rewrite
-rc=$(fail_push "BEFORE_PUSH=git -C '$FAIL_ORIGIN' update-ref -d refs/heads/deleted" --)
-assert_eq "$rc" "1" "a deleted branch exits 1"
-out=$(cat "$TMPROOT/fail-out")
-assert_contains "$out" "does not exist on the remote" "the branch is reported as gone"
-assert_contains "$out" "git branch amend-wip-" "the report keeps the commit on a branch"
-assert_absent "$out" "another agent pushed" "a deleted branch blames no other agent"
-assert_absent "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "the sentinel stays unspent"
+echo "a push URL that a read would rewrite again is judged where the push goes"
+# rewrite_urls <push-side>: send pushes there, and have a read of that URL
+# answered by the fetch side.
+rewrite_urls() {
+    git -C "$FAIL_WT" config "url.$1.pushInsteadOf" "$FAIL_ORIGIN"
+    git -C "$FAIL_WT" config "url.$FAIL_ORIGIN.insteadOf" "$1"
+}
+unrewrite_urls() {
+    git -C "$FAIL_WT" config --unset "url.$1.pushInsteadOf"
+    git -C "$FAIL_WT" config --unset "url.$FAIL_ORIGIN.insteadOf"
+}
+fail_setup rewritten ff
+git -C "$FAIL_WT" push -q origin "HEAD:refs/heads/rewritten"
+FAIL_TIP="$FAIL_HEAD"
+rewrite_urls "$TMPROOT/no-such-remote.git"
+assert_contains "$(git -C "$FAIL_WT" ls-remote "$TMPROOT/no-such-remote.git" refs/heads/rewritten)" "$FAIL_HEAD" \
+    "control: a read of the missing push URL is answered by the fetch side"
+rc=$(fail_push --)
+unrewrite_urls "$TMPROOT/no-such-remote.git"
+assert_transport_report "rewritten URL, push side unreachable" "$rc" rewritten
+fail_setup landed-rewritten ff
+git -C "$FAIL_WT" push -q "$FAIL_MIRROR" "$FAIL_TIP:refs/heads/landed-rewritten"
+rewrite_urls "$FAIL_MIRROR"
+rc=$(fail_push AFTER_PUSH=1 --)
+unrewrite_urls "$FAIL_MIRROR"
+assert_eq "$rc" "0" "a push that landed at the rewritten push URL is a success"
+assert_eq "$(git -C "$FAIL_MIRROR" rev-parse refs/heads/landed-rewritten)" "$FAIL_HEAD" "the rewritten push URL holds HEAD"
+assert_eq "$(remote_head landed-rewritten)" "$FAIL_TIP" "control: the fetch side does not"
+
+for shape in ff rewrite; do
+    echo "the branch was deleted on the remote ($shape)"
+    fail_setup "deleted-$shape" "$shape"
+    rc=$(fail_push "BEFORE_PUSH=git -C '$FAIL_ORIGIN' update-ref -d refs/heads/deleted-$shape" --)
+    assert_eq "$rc" "1" "$shape: a deleted branch exits 1"
+    out=$(cat "$TMPROOT/fail-out")
+    assert_contains "$out" "does not exist on the remote" "$shape: the branch is reported as gone"
+    assert_contains "$out" "git branch amend-wip-" "$shape: the report keeps the commit on a branch"
+    assert_absent "$out" "another agent pushed" "$shape: a deleted branch blames no other agent"
+    assert_absent "$(sed -n '3p' "$FAIL_SENTINEL")" "consumed" "$shape: the sentinel stays unspent"
+done
 
 echo "another agent pushes between the fetch and a fast-forward push"
 fail_setup raced ff

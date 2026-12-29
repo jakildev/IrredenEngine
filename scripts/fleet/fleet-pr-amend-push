@@ -145,30 +145,32 @@ mark_consumed() {
     fi
 }
 
-# settle_failed_push <expected-remote-tip> — explain a failed push from the
-# head at every push destination as it is now, never from git's stderr. The
-# destinations are asked by URL: the name `origin` reads the fetch URL, which a
-# push need not go to. 0: the push landed anyway.
+# preview_push [push-option...] — git's dry run of the push, as one porcelain
+# flag per push destination that answered. Status non-zero when a destination
+# refused or could not be reached.
+preview_push() {
+    local report status=0
+    report=$(git push --dry-run --porcelain "$@" origin "HEAD:refs/heads/$head_ref" 2>/dev/null) || status=$?
+    awk -F'\t' -v dst=":refs/heads/$head_ref" \
+        'NF >= 3 && substr($2, length($2) - length(dst) + 1) == dst {print $1}' <<< "$report"
+    return "$status"
+}
+
+# settle_failed_push <expected-remote-tip> — explain a failed push from what
+# every push destination holds now, never from git's stderr. A dry run of the
+# push asks them: a separate read of the destination's URL can be answered by
+# another repository (pushurl, insteadOf). 0: the push landed anyway.
 settle_failed_push() {
-    local expected="$1" head urls url listing now landed=1 moved=0 gone=0
-    head=$(git rev-parse HEAD) || return 1
-    urls=$(git remote get-url --push --all origin 2>/dev/null) || urls=""
-    [[ -n "$urls" ]] || landed=0
-    while IFS= read -r url; do
-        [[ -n "$url" ]] || continue
-        if ! listing=$(git ls-remote "$url" "refs/heads/$head_ref" 2>/dev/null); then
-            landed=0
-            continue
-        fi
-        now=${listing%%[[:space:]]*}
-        [[ "$now" != "$head" ]] || continue
-        landed=0
-        if [[ -z "$now" ]]; then
-            gone=1
-        elif [[ -n "$expected" && "$now" != "$expected" ]]; then
-            moved=1
-        fi
-    done <<< "$urls"
+    local expected="$1" flags landed=0 moved=0 gone=0
+    if flags=$(preview_push) && [[ -n "$flags" ]] && ! grep -qv '^=$' <<< "$flags"; then
+        landed=1
+    fi
+    if grep -q '^\*$' <<< "$flags"; then
+        gone=1
+    elif (( ! landed )) && [[ -n "$expected" ]]; then
+        flags=$(preview_push "--force-with-lease=refs/heads/$head_ref:$expected") || true
+        if grep -q '^!$' <<< "$flags"; then moved=1; fi
+    fi
     if (( landed )); then
         echo "fleet-pr-amend-push: git reported a failure, but origin/$head_ref is at HEAD: the push landed." >&2
         return 0
