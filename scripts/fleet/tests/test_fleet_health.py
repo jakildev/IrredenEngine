@@ -176,6 +176,30 @@ STATE_JSON = {
 }
 
 
+# Four worker dispatches on one pane, after an earlier one that never logged a
+# completion. The dispatcher reloads in place while the last of the four runs.
+UNPAIRED_START = _line("2026-06-25T10:00:00Z", "dispatcher", "dispatching worker -> %0")
+PAIRED_DISPATCHES = [
+    _line(f"2026-12-26T{ts}Z", "dispatcher", msg)
+    for ts, msg in (
+        ("21:00:57", "dispatching worker -> %0"),
+        ("21:09:11", "dispatch for worker on %0 completed (pane returned to "
+                     "shell, outcome=yes, verdict=finished)"),
+        ("21:22:26", "dispatching worker -> %0"),
+        ("21:29:27", "dispatch for worker on %0 completed (pane returned to "
+                     "shell, outcome=yes, verdict=finished)"),
+        ("21:41:45", "dispatching worker -> %0"),
+        ("21:47:41", "dispatch for worker on %0 completed (pane returned to "
+                     "shell, outcome=yes, verdict=finished)"),
+        ("22:34:54", "dispatching worker -> %0"),
+        ("22:37:22", "started (pid=4242, interval=10s)"),
+        ("22:56:19", "dispatch for worker on %0 completed (pane returned to "
+                     "shell, outcome=yes, verdict=finished)"),
+    )
+]
+PAIRED_SECONDS = [494, 421, 356, 1285]
+
+
 def build_fleet_dir(root, conf="FLEET_RUNTIMES=\"claude,codex\"\nFLEET_CROSS_PROVIDER_REVIEW=1\n"):
     root = Path(root)
     (root / "logs").mkdir(parents=True)
@@ -455,6 +479,53 @@ class Dispatches(Env):
         text = fleet_health.render_text(rep)
         self.assertIn("over-cap=1", text)
         self.assertNotIn("over-cap=0", text)
+
+
+class UnpairedDispatches(Env):
+    def report(self, lines, since="2026-12-26T20:00:00Z"):
+        (self.root / "logs" / "dispatcher.log").write_text("\n".join(lines) + "\n")
+        return self.run_report_at("2026-12-26T23:00:00Z", "--since", since)[1]
+
+    def test_an_unpaired_start_leaves_later_pairing_alone(self):
+        worker = self.report([UNPAIRED_START, *PAIRED_DISPATCHES])["roles"]["worker"]
+        self.assertEqual(
+            (worker["dispatches"], worker["productive"], worker["lost"],
+             worker["median_s"], worker["max_s"]),
+            (4, 4, 0, 458, 1285))
+
+    def test_an_unpaired_start_inside_the_window_is_lost(self):
+        rep = self.report([UNPAIRED_START, *PAIRED_DISPATCHES], since="2026-06-01T00:00:00Z")
+        self.assertEqual(
+            [(d["outcome"], d["seconds"]) for d in rep["dispatches"][1:]],
+            [("yes", s) for s in PAIRED_SECONDS])
+        self.assertEqual(rep["dispatches"][0]["outcome"], "lost")
+
+    def test_only_the_open_dispatch_of_a_pane_reads_as_running(self):
+        (self.root / "state" / "dispatch" / "pane-0.json").write_text(
+            json.dumps({"role": "worker", "pane": "%0", "runtime": "claude"}))
+        rep = self.report([
+            UNPAIRED_START,
+            _line("2026-12-26T22:00:00Z", "dispatcher", "dispatching worker -> %0"),
+        ], since="2026-06-01T00:00:00Z")
+        self.assertEqual([d["outcome"] for d in rep["dispatches"]], ["lost", "running"])
+
+    def test_a_dispatch_of_another_role_ends_the_unpaired_one(self):
+        rep = self.report([
+            UNPAIRED_START,
+            _line("2026-12-26T20:10:00Z", "dispatcher", "dispatching merger -> %0"),
+            _line("2026-12-26T20:11:00Z", "dispatcher",
+                  "dispatch for merger on %0 completed (pane returned to shell, "
+                  "outcome=no)"),
+            *PAIRED_DISPATCHES[:2],
+        ])
+        self.assertEqual(rep["roles"]["merger"]["max_s"], 60)
+        self.assertEqual(rep["roles"]["worker"]["max_s"], 494)
+
+    def test_a_completion_after_a_dispatcher_start_pairs_with_its_own_start(self):
+        rep = self.report([UNPAIRED_START, *PAIRED_DISPATCHES[-3:]])
+        self.assertEqual(
+            [(d["outcome"], d["seconds"]) for d in rep["dispatches"]],
+            [("yes", PAIRED_SECONDS[-1])])
 
 
 class TriggersAndLadder(Env):

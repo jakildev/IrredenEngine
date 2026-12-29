@@ -372,7 +372,10 @@ def load_conf(path):
 # --- Dispatch pairing ---------------------------------------------------------
 
 def collect_dispatches(log_lines, since, sessions_dir, dispatch_dir):
-    """Pair `dispatching` with `completed` per (role, pane), FIFO.
+    """Pair `dispatching` with `completed` per pane, one open dispatch at a time.
+
+    A dispatch still open when its pane takes another is lost. One open at the
+    end of the log is running if the pane's live record carries its role.
 
     Runtime attribution prefers the log's own `runtime=` (dispatcher records it
     on both lines). A dispatch older than that field falls back to the session
@@ -398,8 +401,17 @@ def collect_dispatches(log_lines, since, sessions_dir, dispatch_dir):
             continue
         live_records[d.get("pane", "")] = d
 
-    open_ = {}
+    open_ = {}  # pane -> the dispatch awaiting its completion
     rows = []
+
+    def close_unpaired(rec, live):
+        rec["completed"] = None
+        rec["outcome"] = "running" if live and live.get("role") == rec["role"] else "lost"
+        rec["seconds"] = (now_utc() - rec["started"]).total_seconds()
+        if live and not rec["runtime"]:
+            rec["runtime"] = live.get("runtime", "")
+        rows.append(rec)
+
     for ts, source, msg in log_lines:
         if source != "dispatcher":
             continue
@@ -409,21 +421,23 @@ def collect_dispatches(log_lines, since, sessions_dir, dispatch_dir):
             bracket = bracket or ""
             cm = ROLE_CLASS_RE.search(bracket)
             tm = TARGET_RE.search(bracket)
-            open_.setdefault((role, pane), []).append({
+            if pane in open_:
+                close_unpaired(open_[pane], None)
+            open_[pane] = {
                 "started": ts, "role": role, "pane": pane,
                 "class": cm.group(1) if cm else "",
                 "target": tm.group(1) if tm else "",
                 "runtime": runtime or "",
                 "over_cap": bool(OVER_CAP_RE.search(bracket)),
-            })
+            }
             continue
         m = RE_COMPLETE.match(msg)
         if m:
             role, pane, rest = m.groups()
-            queue = open_.get((role, pane)) or []
-            if not queue:
+            rec = open_.get(pane)
+            if rec is None or rec["role"] != role:
                 continue
-            rec = queue.pop(0)
+            del open_[pane]
             fields = kv(rest.replace(",", " "))
             rec["completed"] = ts
             rec["outcome"] = fields.get("outcome", "")
@@ -432,15 +446,8 @@ def collect_dispatches(log_lines, since, sessions_dir, dispatch_dir):
             rec["runtime"] = rec["runtime"] or fields.get("runtime", "")
             rec["seconds"] = (ts - rec["started"]).total_seconds()
             rows.append(rec)
-    for queue in open_.values():
-        for rec in queue:
-            live = live_records.get(rec["pane"])
-            rec["completed"] = None
-            rec["outcome"] = "running" if live and live.get("role") == rec["role"] else "lost"
-            rec["seconds"] = (now_utc() - rec["started"]).total_seconds()
-            if live and not rec["runtime"]:
-                rec["runtime"] = live.get("runtime", "")
-            rows.append(rec)
+    for pane, rec in open_.items():
+        close_unpaired(rec, live_records.get(pane))
     for rec in rows:
         if rec["runtime"]:
             continue
