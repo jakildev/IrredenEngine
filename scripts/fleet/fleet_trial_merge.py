@@ -7,15 +7,18 @@ keep separate records, so a few suites never pass for a tree's full reading.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import time
 import urllib.parse
 from pathlib import Path
 
+import fleet_master_ci
 import fleet_master_reading as reading
 
 DEFAULT_DEADLINE_SECONDS = 300
@@ -24,6 +27,16 @@ FAIL = "fail"
 SKIP = "skip"
 ABSENT = "absent"
 SUITE_READINGS = (PASS, FAIL, SKIP, ABSENT)
+# What a record says of a suite that hung on this host. It is no reading: a busy
+# host makes a healthy suite slow. `_settled` turns it into FAIL, or raises.
+TIMEOUT = "timeout"
+# The time a named suite gets. Below the budget, so the runner reports a hang
+# itself, and above what a healthy suite takes on a loaded host.
+SUITE_LIMIT_SECONDS = 180
+# What the runner keeps of the budget to report a suite it stopped.
+REPORT_SECONDS = 10
+# How long a recorded timeout stands before the suite is run again.
+TIMEOUT_RETRY_SECONDS = 3600
 # For the trial commit alone: a suite that reads the Git identity has to answer
 # as it does in the hosted run and in the reading after a merge.
 TRIAL_IDENTITY = {
@@ -337,14 +350,15 @@ def find_collision(
 
 
 def _read_suite(clone, suite, deadline, env, runner, clock):
-    """One of SUITE_READINGS for one suite of a prepared checkout, else what
-    went wrong. A failure counts only when a second run repeats it. The
-    whole deadline is the suite's timeout: a suite outside the fast tier may
-    need minutes."""
+    """One of SUITE_READINGS or TIMEOUT for one suite of a prepared checkout,
+    else what went wrong. A failure counts only when a second run repeats it.
+    TIMEOUT takes the runner's own report of a run that had the whole
+    SUITE_LIMIT_SECONDS, or of the repeat of a failure, whatever time that had."""
     if not (clone / reading.RUNNER.parent / suite).is_file():
         return ABSENT
     for attempt in range(2):
-        timeout = max(1, math.ceil(reading._remaining(deadline, clock)))
+        left = math.floor(reading._remaining(deadline, clock)) - REPORT_SECONDS
+        timeout = max(1, min(SUITE_LIMIT_SECONDS, left))
         result = runner(
             [shutil.which("bash") or "bash", str(reading.RUNNER), "--only", suite,
              "--timeout", str(timeout)],
@@ -354,6 +368,10 @@ def _read_suite(clone, suite, deadline, env, runner, clock):
             value = PASS if suite in reading.passed_suites(result) else SKIP
             return value if attempt == 0 else f"it failed once, then read {value}"
         failures = reading._failures(result)
+        if result.returncode == 1 and failures == [(suite, f"timed out after {timeout}s")]:
+            if attempt or timeout == SUITE_LIMIT_SECONDS:
+                return TIMEOUT
+            return f"it timed out after the {timeout}s that were left of its {SUITE_LIMIT_SECONDS}s"
         if (result.returncode != 1 or [name for name, _kind in failures] != [suite]
                 or not failures[0][1].startswith("exit ")):
             return f"the runner exited {result.returncode} without one plain failure"
@@ -370,16 +388,15 @@ def _suite_record_path(fleet_root, repository, commit, head, suite):
     return Path(fleet_root) / "trial-merge" / key / "suites" / name
 
 
-def _recorded_suite(fleet_root, repository, commit, head, suite):
+def _suite_record(fleet_root, repository, commit, head, suite):
     try:
         record = json.loads(
             _suite_record_path(fleet_root, repository, commit, head, suite)
             .read_text(encoding="utf-8")
         )
     except (OSError, ValueError):
-        return None
-    value = record.get("reading") if isinstance(record, dict) else None
-    return value if value in SUITE_READINGS else None
+        return {}
+    return record if isinstance(record, dict) else {}
 
 
 def _record_suite(fleet_root, repository, commit, head, suite, value):
@@ -396,17 +413,47 @@ def _record_suite(fleet_root, repository, commit, head, suite, value):
     )
 
 
-def known_suites(
-    fleet_root: Path, repository: str, commit: str, suites: list[str], *,
-    head: str | None = None,
-) -> dict[str, str]:
-    """`{suite: one of SUITE_READINGS}` for each of `suites` that a record
-    already answers on `commit`, or on `head` merged onto it. A tier reading
-    answers only for the suites it says passed or failed."""
+def _timeout_stands(fleet_root, repository, commit, head, suite):
+    """Whether the recorded timeout is too recent for the suite to run again."""
+    record = _suite_record(fleet_root, repository, commit, head, suite)
+    try:
+        now, then = (dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                     for stamp in (reading._utc_now(), record["attempted_at"]))
+        return 0 <= (now - then).total_seconds() < TIMEOUT_RETRY_SECONDS
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _reading_lock(fleet_root, repository, commit, head, suite, wait_seconds):
+    """One reader of a suite on a tree at a time, whichever tool it runs for."""
+    record = _suite_record_path(fleet_root, repository, commit, head, suite)
+    return fleet_master_ci.tool_lock(
+        f"{record.parent.parent.name}.{record.stem}", Path(fleet_root) / "state", wait_seconds)
+
+
+def _where(commit, head):
+    return f"{head[:9]} on {commit[:9]}" if head else commit[:9]
+
+
+def _settled(suite, value, hosted, commit, head):
+    """`value` as one of SUITE_READINGS. A timeout is a failure when `hosted`
+    answers for the suite, and otherwise no usable reading."""
+    if value != TIMEOUT:
+        return value
+    if hosted is not None and hosted(suite):
+        return FAIL
+    raise TrialMergeError(
+        f"no usable reading of {suite} on {_where(commit, head)}: it timed out on this host, "
+        "and no hosted run of that commit fails it")
+
+
+def _recorded_suites(fleet_root, repository, commit, suites, head):
+    """What the records say of `suites`: SUITE_READINGS values, or TIMEOUT."""
     known = {
         name: value
         for name in suites
-        if (value := _recorded_suite(fleet_root, repository, commit, head, name))
+        if (value := _suite_record(fleet_root, repository, commit, head, name).get("reading"))
+        in (*SUITE_READINGS, TIMEOUT)
     }
     tier = (
         read_trial(fleet_root, repository, head, commit)
@@ -419,6 +466,92 @@ def known_suites(
     return {name: known[name] for name in suites if name in known}
 
 
+def _answered_suites(fleet_root, repository, commit, suites, hosted, head):
+    """`(what the records say of the suites, {suite: its hosted run or None})`, with
+    `hosted` asked only when one of them hung. Asking takes time, in which another
+    reader can replace a record, so the records are read after the last answer."""
+    known = _recorded_suites(fleet_root, repository, commit, suites, head)
+    if hosted is None or TIMEOUT not in known.values():
+        return known, {}
+    # Of every suite: one of the others can have hung by the second look.
+    runs = {name: hosted(name) for name in suites}
+    return _recorded_suites(fleet_root, repository, commit, suites, head), runs
+
+
+def _on_record(fleet_root, repository, commit, suite, hosted, head):
+    """What the records answer for `suite`, or None when it has to be run.
+    TrialMergeError while a timeout that `hosted` does not answer for is too
+    recent for another run."""
+    known, runs = _answered_suites(fleet_root, repository, commit, [suite], hosted, head)
+    value = known.get(suite)
+    try:
+        return value and _settled(suite, value, runs.get, commit, head)
+    except TrialMergeError:
+        if _timeout_stands(fleet_root, repository, commit, head, suite):
+            raise
+        return None
+
+
+def known_suites(
+    fleet_root: Path, repository: str, commit: str, suites: list[str], *,
+    head: str | None = None, hosted=None,
+) -> dict[str, str]:
+    """`{suite: one of SUITE_READINGS}` for each of `suites` that a record
+    already answers on `commit`, or on `head` merged onto it. A tier reading
+    answers only for the suites it says passed or failed.
+
+    `hosted(suite)` names the hosted run of exactly `commit` that fails the
+    suite, or is None; a merged tree has no hosted run, so it goes without. A
+    recorded timeout is a failure while `hosted` answers for it. Otherwise it
+    raises TrialMergeError, however old it is: the suite was read, and hung."""
+    known, runs = _answered_suites(fleet_root, repository, commit, suites, hosted, head)
+    return {name: _settled(name, value, runs.get, commit, head) for name, value in known.items()}
+
+
+def known_failures(
+    fleet_root: Path, repository: str, commit: str, suites: list[str], hosted,
+) -> dict[str, str | None]:
+    """`{suite: the hosted run that confirms its hang, or None for a plain
+    failure}` for each of `suites` that the records fail on `commit`. One look at
+    the records, after the last answer of `hosted`, gives all of it, so a hang never
+    passes for a plain failure. TrialMergeError when no record answers for one of
+    them, or `hosted` does not for a hang."""
+    known, runs = _answered_suites(fleet_root, repository, commit, suites, hosted, None)
+    unread = [name for name in suites if name not in known]
+    if unread:
+        raise TrialMergeError(
+            f"no reading on record answers for {', '.join(unread)} on {commit[:9]}")
+    return {name: runs[name] if value == TIMEOUT else None for name, value in known.items()
+            if _settled(name, value, runs.get, commit, None) == FAIL}
+
+
+def replaced_failures(
+    fleet_root: Path, repository: str, commit: str, cited: dict[str, str], *,
+    kept: bool = False,
+) -> list[str]:
+    """The suites of `cited`, `{suite: FAIL or TIMEOUT}` as a text says of
+    `commit`, that the records now answer otherwise. A hang that became a plain
+    failure is among them, and so is a suite whose record gives no reading. A
+    suite without a record is one only when the caller says they were `kept`."""
+    known = _recorded_suites(fleet_root, repository, commit, list(cited), None)
+    return sorted(
+        name for name, value in cited.items()
+        if (known[name] != value if name in known
+            else kept or _suite_record_path(fleet_root, repository, commit, None, name).exists()))
+
+
+def timeout_label(suite: str, run: str | None) -> str:
+    """`suite`, with where its failure comes from when it hung here and the
+    hosted `run` fails it too."""
+    return f"{suite} (timed out on this host, and {run} fails it too)" if run else suite
+
+
+def labelled_timeouts(text: str) -> dict[str, str]:
+    """`{suite: run}` for each `timeout_label` of a suite in backticks in `text`."""
+    return dict(re.findall(
+        r"`([^`]+)` \(timed out on this host, and (hosted run \d+) fails it too\)", text))
+
+
 def read_suites(
     repository: str,
     commit: str,
@@ -427,6 +560,7 @@ def read_suites(
     fleet_root: Path,
     *,
     head: str | None = None,
+    hosted=None,
     deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
     runner=reading._run_process,
     clock=time.monotonic,
@@ -437,12 +571,19 @@ def read_suites(
     """`{suite: one of SUITE_READINGS}` for every one of `suites` on `commit`,
     or on `head` merged onto it. Raises TrialMergeError when any of them has no
     usable reading; the ones read before it are kept for the next call. `clone`
-    is a caller's own checkout to read in, instead of the merge lane's."""
-    known = known_suites(fleet_root, repository, commit, suites, head=head)
+    is a caller's own checkout to read in, instead of the merge lane's.
+    `hosted` is as in `known_suites`. A timeout it does not answer for is run
+    again once TIMEOUT_RETRY_SECONDS have passed, and costs no run before. A
+    suite that another reader is running is waited for, inside the deadline, and
+    its record then answers here too."""
+    def on_record(name):
+        return _on_record(fleet_root, repository, commit, name, hosted, head)
+
+    known = {name: value for name in suites if (value := on_record(name))}
     missing = [name for name in suites if name not in known]
     if not missing:
         return known
-    where = f"{head[:9]} on {commit[:9]}" if head else commit[:9]
+    deadline = clock() + deadline_seconds
     fixture_path = os.environ.get("FLEET_TRIAL_MERGE_FIXTURE")
     if fixture_path:
         fixture = json.loads(Path(fixture_path).read_text(encoding="utf-8"))
@@ -451,7 +592,6 @@ def read_suites(
         def read(suite):
             return str(rows.get(suite))
     else:
-        deadline = clock() + deadline_seconds
         child_env = _child_env(env)
         clone = _prepare(
             repository, head, commit, origin_url, fleet_root, deadline, child_env,
@@ -464,9 +604,16 @@ def read_suites(
         def read(suite):
             return _read_suite(clone, suite, deadline, child_env, runner, clock)
     for suite in missing:
-        value = read(suite)
-        if value not in SUITE_READINGS:
-            raise TrialMergeError(f"no usable reading of {suite} on {where}: {value}")
-        _record_suite(fleet_root, repository, commit, head, suite, value)
-        known[suite] = value
+        unusable = f"no usable reading of {suite} on {_where(commit, head)}"
+        try:
+            with _reading_lock(fleet_root, repository, commit, head, suite, deadline - clock()):
+                known[suite] = on_record(suite)
+                if known[suite] is None:
+                    value = read(suite)
+                    if value not in (*SUITE_READINGS, TIMEOUT):
+                        raise TrialMergeError(f"{unusable}: {value}")
+                    _record_suite(fleet_root, repository, commit, head, suite, value)
+                    known[suite] = _settled(suite, value, hosted, commit, head)
+        except fleet_master_ci.LockHeld as exc:
+            raise TrialMergeError(f"{unusable}: another run on this host still reads it") from exc
     return known

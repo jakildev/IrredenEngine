@@ -226,7 +226,8 @@ Four limits, from how labels work on GitHub:
 - A hold label that is taken off by hand is off. Sessions use the tool.
 - GitHub's merge request pins the head and no label, so a hold that lands after
   the lane's last label read is too late. That read comes right before each merge
-  request, with trials on or off. Set the hold before the approval.
+  request, with trials on or off; with a trial, the same answer shows `master`'s tip
+  and the hosted run a hang rests on. Set the hold before the approval.
 - GitHub's label removal takes no condition. An issue that opens again after that
   last read counts as opened after the release, which no hold covers.
 - Every rule is judged on what GitHub answers at the read. A comment list that is
@@ -593,7 +594,7 @@ when all of these hold:
 4. The trial of the head on `master`'s tip passes the fast tier and each named
    suite. A named suite outside the tier is run on the trial tree as well. One
    the runner skips has not passed, though the runner exits 0: the trial is
-   unread.
+   unread. So is one that hangs there.
 5. The `all-checks` verdict, computed as gate 4 computes a pending one but with
    that run counted as passed, is `success`.
 
@@ -615,6 +616,56 @@ reading. A tree's full reading does answer for the suites it lists as passed or
 failed; one it skipped, or a record that lists no passes, is read by name. A
 failure counts only when a second run repeats it.
 
+**A suite that hangs.** A named suite gets at most 180 seconds
+(`SUITE_LIMIT_SECONDS`) of the 300-second budget, so its runner can still report
+the timeout. A busy host makes a healthy suite slow, so a timeout that only the
+host saw is no reading. It is a failure when `master`'s hosted run on that exact
+commit is completed, red, and names the suite in a well-formed list. A name given
+only for an undeclared read or a changed checkout does not count. A hosted run is
+never taken from another commit, so a hang on a trial tree is always unread.
+
+- The record says `timeout`, never `fail`. The hosted run is asked each time the
+  record is used, and once more before each write that rests on it: the incident's
+  post, the trial status, each merge request. That is the last read before the
+  write, and the run's own state is the last part of it. Before a merge request
+  one GitHub answer follows it (`LAST_READ_QUERY`), which shows that run again
+  together with `master`'s tip and the labels (§ Merge holds). All three so held at
+  one moment, and neither a hold nor a rerun can arrive while the other is read. The
+  run has to be the one that was read, unchanged, with no newer one on the tip; an
+  unfinished one has to be unfinished still. That answer lists the workflow's newest
+  100 runs of all branches together, so the lane notes the newest run of any branch
+  before it reads the tip's run for the last time. A page that does not reach back
+  past the noted run may lack a newer run on the tip, and refuses the merge.
+  A rerun that starts or turns green therefore stops the merge, even when an earlier
+  run on the trial tree passed the suite. One that turns red after the trial stops it too, up to the
+  merge request: the last read covers every named suite the trial compared with the
+  tip, not only the ones that were shared. The next run tells the incident first.
+  GitHub has no conditional write, so a rerun or a hold between the last answer and
+  the write is not seen.
+- The host's own records are read right after GitHub's last answer. Another reader can
+  replace a hang with a pass once its hosted run is withdrawn, or while GitHub
+  answers, when its own run began before the hosted one failed. So a shared failure
+  that is no longer on record, or not for the same hosted run, stops the write. A
+  failure of the tip that was not shared stops it only when a new comparison would
+  share it. One whose hosted run does not name the suite says nothing about a head
+  that passes it on the trial tree. While an incident is open and the hosted run is
+  unfinished, the comparison reads such a suite on the tip first, so a hang there
+  that no hosted run confirms yet stops the merge.
+- A record that is gone or cannot be read is no pass. The check before a merge
+  request compares from records alone, so it refuses when the trial itself has none,
+  or when a suite that the tip's hosted run fails has no reading on the tip. The next
+  run takes what is missing.
+- A recorded timeout costs no run for an hour (`TIMEOUT_RETRY_SECONDS`). It turns
+  into a failure as soon as the hosted run confirms it. After the hour an
+  unconfirmed one is run once more; a confirmed one is not. One suite on one tree
+  so costs at most one 180-second run an hour, whichever tool reads it: the lane
+  and the culprit search hold different locks, so each suite on a tree has a lock
+  of its own. A second reader waits for the first inside its own budget, then uses
+  its record.
+- A run that had less than 180 seconds says nothing when it times out, and is not
+  recorded. The repeat of a plain failure does count, whatever time it had.
+- A hosted run that cannot be read refuses as unreadable, not as a disagreement.
+
 ### Merging through a suite incident
 
 While every open `fleet:master-red` incident is for `fleet-tests.yml`, by the
@@ -624,6 +675,14 @@ suites the trial fails on the tip itself and refuses for any that pass there,
 naming them; the collision search and the comment cover those suites alone.
 Condition 4 above then reads: passes each named suite, or the tip fails it too.
 A PR that closes any open incident is judged as before, on a green trial.
+
+A hang on the tip that the hosted run confirms is such a failure (§ Superseded
+suite run). On the trial tree nothing can confirm it, so the lane reads the tip
+first for each named suite that the tip's hosted run fails, and for every named
+suite while that run is unfinished and an incident is open. One the tip fails is
+shared, and is not run on the trial tree. The log line, the trial status and the
+audit comment then say that the suite timed out on the host, and name the hosted
+run.
 
 The trial vouches for suites and nothing else, so an incident for any other
 workflow, or one whose workflow cannot be read, holds every merge but its own
@@ -710,7 +769,8 @@ Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `files`, `areas`, `flags`, `trial_tree`, `trial_duration`; `branch` for
 synchronous merges; `superseded_run` with `run`, `suites`, `base` and
 `base_reading` when a suite run was superseded; `merged_through` with
-`incidents` and the `suites` the tip fails too when an incident was open),
+`incidents` and the `suites` the tip fails too when an incident was open, plus
+`timed_out`, the hosted run for each of them that hung on the host),
 `branch-settled` (`repo`, `pr`, `head`, `branch`, `reason`, and the current
 `tip` when it moved), `merge-pending` (the `merge` fields less `merge_sha` and
 `branch`, plus the request `uuid`), `audit-complete` (`steps`, `nit_closed`),

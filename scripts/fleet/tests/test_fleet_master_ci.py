@@ -678,6 +678,66 @@ class TrackerCase(unittest.TestCase):
         self.assertTrue(self.other_host(fake, self.suite_reading("c", "green", x, y)).stale)
         self.assertTrue(self.other_host(fake, self.suite_reading("e", "green", x, y)).applied)
 
+    def test_every_host_write_is_confirmed_after_the_last_read(self):
+        """Each kind of write follows `confirm` with no call to GitHub between
+        them, and a `confirm` that raises leaves the incident and the alert alone."""
+        x, y = "test_x.py", "test_y.py"
+        red, green = (lambda commit, *suites, verdict=verdict: self.suite_reading(
+            commit, verdict, *suites) for verdict in ("red", "green"))
+        cases = {
+            "create": ((), red("b", x), ["issue create"]),
+            "comment": ((red("a", x),), red("b", y), ["issue comment"]),
+            "repeat in the own post": ((red("a", x),), red("b", x), ["api --method"]),
+            "repeat in a new post": ((("other", red("a", x)),), red("b", x), ["issue comment"]),
+            "green": ((red("a", x),), green("b", x), ["issue comment"]),
+            "repeated green": ((red("a", x), green("b", x)), green("c", x), ["api --method"]),
+        }
+
+        def setup(earlier):
+            fake = FakeGitHub()
+            fake.history = "abc"
+            for reading in earlier:
+                if isinstance(reading, tuple):
+                    self.other_host(fake, reading[1])
+                else:
+                    self.call_host(fake, reading)
+            return fake
+
+        def deliver(fake, reading, confirm, alerts):
+            seen = []
+
+            def called(args, **kwargs):
+                seen.append(" ".join(args[:2]))
+                return fake(args, **kwargs)
+
+            def confirmed():
+                seen.append("confirm")
+                confirm()
+
+            with patch.object(tracker.fleet_github, "run", called):
+                try:
+                    tracker.apply_host_reading(
+                        "fleet-tests.yml", reading, ROOT.parent, alerts,
+                        state_dir=self.root, confirm=confirmed)
+                except LookupError:
+                    seen.append("stopped")
+            return seen
+
+        kinds = ("issue create", "issue comment", "api --method")
+        for name, (earlier, reading, writes) in cases.items():
+            with self.subTest(name):
+                seen = deliver(setup(earlier), reading, lambda: None, self.root / "alerts")
+                at = [i for i, call in enumerate(seen) if call in kinds]
+                self.assertEqual([seen[i] for i in at], writes)
+                self.assertEqual([seen[i - 1] for i in at], ["confirm"] * len(at))
+                fake = setup(earlier)
+                before = json.dumps([fake.issues, fake.comments])
+                alerts = self.root / name
+                seen = deliver(fake, reading, lambda: (_ for _ in ()).throw(LookupError), alerts)
+                self.assertEqual(seen[-2:], ["confirm", "stopped"])
+                self.assertEqual(json.dumps([fake.issues, fake.comments]), before)
+                self.assertFalse(alerts.exists() and list(alerts.iterdir()))
+
     def test_a_repeat_told_again_is_told_once(self):
         """The hosted run on C repeats X, then a host tells Y on C. The scout
         gives the run again on every pass."""

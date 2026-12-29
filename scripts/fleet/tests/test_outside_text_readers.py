@@ -90,9 +90,10 @@ READS = {
         2, "records checks from_fleet before parsing and deleting duplicates, "
            "the issue read uses labels only"),
     "fleet-automerge": (
-        4, "approval provenance counts only a lane account's review; comment_present "
+        5, "approval provenance counts only a lane account's review; comment_present "
            "counts a marker only from the fleet's accounts (from_fleet); the red-master "
-           "list keeps numbers only; the GraphQL query reads master's workflow files"),
+           "list keeps numbers only; one GraphQL query reads master's workflow files, "
+           "the other label names, master's tip and workflow runs"),
     "fleet-campaign-status": (1, "issues_naming passes over an outside account's issue"),
     "fleet-claim": (
         5, "fetch_issue_info and reservation-role refuse a body no trusted account "

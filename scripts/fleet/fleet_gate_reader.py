@@ -22,6 +22,12 @@ DEFAULT_PR_TYPES = owed_workflows.DEFAULT_PR_TYPES
 WORKFLOW_DIR = owed_workflows.WORKFLOW_DIR
 SUITES_ANNOTATION_TITLE = "fleet-tests failed suites"
 UNITEMIZED = "?"
+# run_all.sh's identity for a suite that changed the checkout. The runner stops
+# there, so its list says nothing about the suites after it.
+SUITE_LIST_CUT_SHORT = "host-worktree-mutation"
+# run_all.sh's identity for a suite that failed `--check-reads` alone. No
+# reading on this host runs that check, so none can vouch for such a suite.
+UNDECLARED_READ = "undeclared-read-"
 # run_all.sh in a job log, whose lines lead with a time: its closing count of
 # passed suites, and its line for each one.
 PASSED_TALLY_RE = re.compile(
@@ -424,6 +430,22 @@ class GateReader:
             runs = (body or {}).get("workflow_runs") or []
             self.master_by_sha[key] = max(runs, key=_run_order, default=None)
         return self.master_by_sha[key]
+
+    def newest_master_runs(self, path):
+        """`{sha: its newest run}` of `path` on master, unfinished ones included,
+        from one listing: every run in it has the state of the same moment. A
+        commit older than the listing is not in it."""
+        name = path.rsplit("/", 1)[-1]
+        body = gh_api(
+            f"repos/{self.slug}/actions/workflows/{name}/runs?branch={self.branch}&per_page=100")
+        runs = sorted((body or {}).get("workflow_runs") or [], key=_run_order)
+        return {run["head_sha"]: run for run in runs}
+
+    def newest_run(self, path):
+        """The newest run of `path` on any branch, or None."""
+        name = path.rsplit("/", 1)[-1]
+        body = gh_api(f"repos/{self.slug}/actions/workflows/{name}/runs?per_page=1")
+        return next(iter((body or {}).get("workflow_runs") or []), None)
 
     def run_grade(self, run):
         """Green, red, skipped, or None when a master run has no grade."""
@@ -1081,6 +1103,135 @@ class GateReader:
                 return [], "head has only inherited failures"
             return [], "head has no failed run"
         return stale, ""
+
+
+class HostedSuites:
+    """What master's hosted suite run on exactly one commit says of its suites,
+    read once. An answer is never carried from another commit. Unreadable when
+    GitHub gives none."""
+
+    PATH = f"{WORKFLOW_DIR}/{fleet_merge_class.SUITE_WORKFLOW}"
+
+    def __init__(self, slug, commit):
+        self.commit = commit
+        self.reader = GateReader(slug)
+        self.failing = None
+        self.seen = None
+        self.mark = None
+
+    def _run(self):
+        self.reader.load_branch()
+        return self.reader.master_run_at(self.PATH, self.commit)
+
+    def _failing(self):
+        """A failed run is read again after its jobs and its list, so that its
+        state is the last thing read: a rerun can start in between."""
+        run = self._run()
+        self.seen = self._state(run)
+        if not run or run.get("status") != "completed" or run.get("conclusion") not in FAILED:
+            return {}
+        failing = {} if not self.reader.known_started(run) else {
+            suite: f"hosted run {run['id']}"
+            for suite, identity in self.reader.listed_suites(run["id"]) or ()
+            if identity != SUITE_LIST_CUT_SHORT and not identity.startswith(UNDECLARED_READ)
+        }
+        self.reader.master_by_sha.clear()
+        if self._state(self._run()) != self.seen:
+            raise Unreadable(f"hosted run {run['id']} changed while its suites were read")
+        return failing
+
+    @staticmethod
+    def _state(run):
+        return run and [run.get(key) for key in ("id", "run_attempt", "status", "conclusion")]
+
+    @staticmethod
+    def _answer(read):
+        try:
+            return read()
+        except (LookupError, TypeError, ValueError, AttributeError) as exc:
+            raise Unreadable(f"hosted suite run: {type(exc).__name__}: {exc}") from exc
+
+    def fails(self, suite):
+        """`hosted run <id>` when that completed red run says the suite failed,
+        else None. A suite it names only for an undeclared read or a changed
+        checkout did not fail."""
+        if self.failing is None:
+            self.failing = self._answer(self._failing)
+        return self.failing.get(suite)
+
+    @classmethod
+    def check_together(cls, answered):
+        """Unreadable unless what each of `answered` said still holds at one
+        moment. Each has read the runs of its own commit only, so the first can
+        change while the last is read, or while the caller reads something else;
+        one listing then has to show them all."""
+        if not answered:
+            return
+        reader = answered[0].reader
+        if len(answered) == 1:
+            reader.master_by_sha.clear()
+            newest = {answered[0].commit: cls._answer(answered[0]._run)}
+        else:
+            newest = cls._answer(lambda: reader.newest_master_runs(cls.PATH))
+        for hosted in answered:
+            if cls._state(newest.get(hosted.commit)) != hosted.seen:
+                raise Unreadable(f"the hosted run on {hosted.commit[:9]} changed during the last "
+                                 "reads, or is no longer among the newest")
+
+    def asked(self):
+        """Whether an answer was taken from the hosted run."""
+        return self.failing is not None
+
+    def run_node(self):
+        """The GraphQL id of the run an answer was taken from, or None. That run is
+        read again, after the workflow's newest run on any branch: `confirm_unchanged`
+        needs a run that is older than the read."""
+        if not self.asked():
+            return None
+        self.mark = self._answer(lambda: self.reader.newest_run(self.PATH))
+        self.check_together([self])
+        run = self._answer(self._run)
+        return run and self._answer(lambda: run["node_id"])
+
+    def confirm_unchanged(self, shown, newest):
+        """Unreadable unless GitHub's GraphQL answer shows the run that was read:
+        `shown` is that run's node, and `newest` the page of the workflow's newest
+        runs. GitHub lists the runs of all branches together there, so the page has to
+        reach back past the run that `run_node` marked: only then does it have every
+        run since. The two APIs name an unfinished run's state differently, so one that
+        was unfinished only has to be so still."""
+        run = self._answer(self._run)
+
+        def covered():
+            rows, mark = newest["nodes"], self.mark
+            return ((not mark or any(row["databaseId"] == mark["id"] for row in rows))
+                    and (not newest["pageInfo"]["hasNextPage"]
+                         or rows[-1]["createdAt"] < mark["created_at"]))
+
+        def same():
+            if any(suite["commit"]["oid"] == self.commit
+                   and (suite["branch"] or {}).get("name") == self.reader.branch
+                   and (row["createdAt"], row["databaseId"]) > _run_order(run or {})
+                   for row in newest["nodes"] for suite in [row["checkSuite"]]):
+                return False
+            if not run:
+                return True
+            suite = shown["checkSuite"]
+            if run["status"] != "completed":
+                return shown["databaseId"] == run["id"] and suite["status"] != "COMPLETED"
+            return ([shown["databaseId"], shown["updatedAt"], suite["status"],
+                     suite["conclusion"]]
+                    == [run["id"], run["updated_at"], "COMPLETED", run["conclusion"].upper()])
+
+        if not self._answer(covered):
+            raise Unreadable("GitHub's last answer does not list every newer hosted run")
+        if not self._answer(same):
+            raise Unreadable(f"the hosted run on {self.commit[:9]} changed during the last reads")
+
+    def unfinished(self):
+        """Whether the commit has a run that has not completed yet."""
+        run = self._answer(self._run)
+        return run is not None and run.get("status") != "completed"
 
 
 def carried_by_source(carried):
