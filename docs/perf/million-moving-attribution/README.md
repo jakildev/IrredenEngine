@@ -11,7 +11,7 @@ difference is CPU time. The GPU does the same work in both arms.
 
 | Extra ms per frame, moving minus frozen | yaw 0 | sweep | Follow-up |
 |---|---:|---:|---|
-| UPDATE systems, at 1.60 and 1.34 updates per frame | +8.83 | +7.59 | #6532 |
+| UPDATE systems, at 1.60 and 1.34 updates per frame | +8.83 | +7.59 | #6532, measured after in [moving-update-systems](../moving-update-systems/README.md) |
 | Rebuilding the bounds of every voxel chunk | +2.61 | +2.37 | #6533, measured after in [chunk-bounds-on-workers](../chunk-bounds-on-workers/README.md) |
 | `UpdateVoxelSetChildren` | +1.42 | +1.44 | #6534 |
 | `update` outside its systems | +0.86 | +0.87 | none: scene start-up, not motion |
