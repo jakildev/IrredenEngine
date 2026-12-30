@@ -99,8 +99,16 @@ case "${1:-}" in
         [[ -f "$b/Makefile" ]] || { echo "stub cmake: no build files in $b" >&2; exit 1; }
         if [[ -e "$F/build-hold" ]]; then
             touch "$F/build-up"
-            i=0
-            while [[ ! -e "$F/build-release" ]] && (( i < 1200 )); do sleep 0.05; i=$(( i + 1 )); done
+            i=0 said=0
+            # A held build prints each line the test adds to build-says, once.
+            while [[ ! -e "$F/build-release" ]] && (( i < 1200 )); do
+                lines=$(wc -l < "$F/build-says" 2>/dev/null || echo 0)
+                if (( lines > said )); then
+                    sed -n "$(( said + 1 )),${lines}p" "$F/build-says"
+                    said=$lines
+                fi
+                sleep 0.05; i=$(( i + 1 ))
+            done
         fi
         n=$(( $(cat "$F/builds" 2>/dev/null || echo 0) + 1 ))
         echo "$n" > "$F/builds"
@@ -1134,6 +1142,63 @@ dock_update_while_building() {
     assert_eq "$(launcher_builds)" "1" "no second build starts"
 }
 
+progress_is() { [[ "$(status_field "$STATUS" percent)" == "$1" ]]; }
+
+dock_build_progress() {
+    echo "T14: the status file follows the build"
+    dock_fixture progress-old-copy
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-hold"
+    echo "[ 42%] Building CXX object b.o" > "$STUB_FIX/build-says"
+    set_codes hold
+    start_supervisor
+    wait_for "$STUB_FIX/build-up" 150 || bad "the background build never started"
+    wait_until 50 status_is updating || bad "the update never started"
+    cp "$STATUS" "$STUB_FIX/status-at-start"
+    sleep 2.5
+    assert_eq "$(cat "$STATUS")" "$(cat "$STUB_FIX/status-at-start")" \
+        "a copy that cannot show progress is told none"
+    touch "$STUB_FIX/build-release"
+    wait_until 200 status_is ready || bad "the old copy's update was never staged"
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 200
+    assert_eq "$RC" "0" "the old copy's session ends with the launcher's code"
+
+    dock_fixture progress
+    # The line live_shows_progress looks for in the live copy.
+    echo 'percent = "", elapsed = ""' > "$INST/$(current)/scripts/update_status.lua"
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-hold"
+    set_codes hold
+    start_supervisor
+    wait_for "$STUB_FIX/build-up" 150 || bad "the background build never started"
+    wait_until 50 status_is updating || bad "the update never started"
+    assert_eq "$(status_field "$STATUS" percent)" "" "no percent before the build prints one"
+    echo "[1/4] Building CXX object a.o" >> "$STUB_FIX/build-says"
+    wait_until 100 progress_is 25 && ok "a ninja step count reads as a percent" \
+        || bad "percent after [1/4]: '$(status_field "$STATUS" percent)'"
+    echo "[ 42%] Building CXX object b.o" >> "$STUB_FIX/build-says"
+    wait_until 100 progress_is 42 && ok "a make percent is read" \
+        || bad "percent after [ 42%]: '$(status_field "$STATUS" percent)'"
+    assert_eq "$(status_field "$STATUS" state) $(status_field "$STATUS" reason)" \
+        "updating the installed copy is behind the source" "the progress keeps the state and the reason"
+    [[ "$(status_field "$STATUS" elapsed)" =~ ^[0-9]+$ ]] && ok "the elapsed seconds are written" \
+        || bad "elapsed: '$(status_field "$STATUS" elapsed)'"
+    echo "[ 30%] Built target c" >> "$STUB_FIX/build-says"
+    sleep 2.5
+    assert_eq "$(status_field "$STATUS" percent)" "42" "the percent never falls"
+    echo "[100%] Linking CXX executable IRLauncher" >> "$STUB_FIX/build-says"
+    wait_until 100 progress_is 99 && ok "a build still running stops at 99" \
+        || bad "percent after [100%]: '$(status_field "$STATUS" percent)'"
+    touch "$STUB_FIX/build-release"
+    wait_until 200 status_is ready || bad "the update was never staged"
+    assert_eq "$(status_field "$STATUS" percent)|$(status_field "$STATUS" elapsed)" "|" \
+        "a staged copy carries no progress"
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 200
+    assert_eq "$RC" "0" "the session ends with the launcher's code"
+}
+
 dock_broken_copy() {
     echo "T14: a broken installed copy is replaced"
     dock_fixture broken
@@ -1904,6 +1969,7 @@ case "$("$REAL_UNAME" -s)" in
         dock_hanging_remote
         dock_cancel
         dock_update_while_building
+        dock_build_progress
         dock_broken_copy
         dock_first_build
         dock_nothing_survives

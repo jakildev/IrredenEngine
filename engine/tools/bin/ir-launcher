@@ -115,6 +115,7 @@ REOPENED=0
 RECORDING=0
 INSTALLED_REVISION=""
 SOURCE_REVISION=""
+UPDATE_REASON=""  # why the worker is building, for the status watch_build rewrites
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --update) MODE="update" ;;
@@ -304,13 +305,18 @@ start_log() {
     return 0
 }
 
-# write_status <state> [<reason>] [<log>] — the file IR_SUPERVISOR_STATUS
-# names. One writer at a time: the worker while it runs, else the supervisor.
+# write_status <state> [<reason>] [<log>] [<percent>] [<elapsed>] — the file
+# IR_SUPERVISOR_STATUS names. One writer at a time: the worker while it runs,
+# else the supervisor. <percent> and <elapsed> seconds describe a build in
+# flight and are written only when given.
 write_status() {
-    local state="$1" reason="${2:-}" log="${3:-$LAUNCH_LOG}"
-    if ! { printf 'state=%s\ninstalled=%s\nsource=%s\nreason=%s\nlog=%s\n' "$state" \
+    local state="$1" reason="${2:-}" log="${3:-$LAUNCH_LOG}" percent="${4:-}" elapsed="${5:-}"
+    if ! { { printf 'state=%s\ninstalled=%s\nsource=%s\nreason=%s\nlog=%s\n' "$state" \
             "${INSTALLED_REVISION:-unknown}" "${SOURCE_REVISION:-unknown}" \
-            "${reason//$'\n'/ }" "$log" > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"; }; then
+            "${reason//$'\n'/ }" "$log" && \
+            { [[ -z "$percent" ]] || printf 'percent=%s\n' "$percent"; } && \
+            { [[ -z "$elapsed" ]] || printf 'elapsed=%s\n' "$elapsed"; }; } > "$STATUS.tmp" && \
+            mv -f "$STATUS.tmp" "$STATUS"; }; then
         say "could not write $STATUS"
     fi
     return 0
@@ -1000,10 +1006,54 @@ drop_unfinished_configure() {
     return 0
 }
 
+# build_percent — how far the build log says the build is: the last `[ 42%]`
+# make printed or `[42/100]` ninja did. Nothing until the log has one.
+build_percent() {
+    tail -c 4096 "$LOG" 2>/dev/null | awk '
+        match($0, /^\[ *[0-9]+%\]/) { seen = 1; percent = substr($0, 2, RLENGTH - 3) + 0 }
+        match($0, /^\[[0-9]+\/[0-9]+\]/) {
+            split(substr($0, 2, RLENGTH - 2), step, "/")
+            if (step[2] > 0) { seen = 1; percent = int(step[1] * 100 / step[2]) }
+        }
+        END { if (seen) print percent }'
+}
+
+# live_shows_progress — whether the live copy's header reads `percent` and
+# `elapsed`. A copy that does not takes each rewrite of the status for news: it
+# logs the reason again and builds its header again. The text looked for is
+# those keys' line in the copy's scripts/update_status.lua, which that
+# script's own test pins.
+live_shows_progress() {
+    [[ -n "$LIVE" ]] && \
+        grep -qF 'percent = "", elapsed = ""' "$INST/$LIVE/scripts/update_status.lua" 2>/dev/null
+}
+
+# watch_build <pid> — keeps the status file's percent and elapsed seconds
+# current until the build <pid> exits. It writes only when the percent or the
+# minute changes, which is when the header's text does. The percent never
+# falls and stops at 99: the last steps all print 100, and `ready` is what
+# says the build is done.
+watch_build() {
+    local pid="$1" began=$SECONDS percent="" now elapsed shown=""
+    while kill -0 "$pid" 2>/dev/null; do
+        now="$(build_percent)"
+        if [[ -n "$now" ]] && (( now > ${percent:--1} )); then
+            percent=$(( now < 99 ? now : 99 ))
+        fi
+        elapsed=$(( SECONDS - began ))
+        if [[ "$percent/$(( elapsed / 60 ))" != "$shown" ]]; then
+            shown="$percent/$(( elapsed / 60 ))"
+            write_status updating "$UPDATE_REASON" "" "$percent" "$elapsed"
+        fi
+        sleep 1
+    done
+    return 0
+}
+
 # stage_new — update steps 1 and 2: builds, and leaves a complete
 # installed/<id>.staging/ without save_files, named by $STAGED.
 stage_new() {
-    local built staging jobs rc=0
+    local built staging jobs rc=0 pid
     local -a build
     rm -f "$STAGED"
     PENDING=""
@@ -1016,7 +1066,12 @@ stage_new() {
     # An explicit -j: ir-build narrows a build that names none to the free
     # slots, and this one waits for its whole share.
     build=(env IRREDEN_BUILD_DIR="$ROOT/$TREE" "$IR_BUILD" --target IRLauncher -j"$jobs")
-    if (( IN_WORKER )); then
+    if (( IN_WORKER )) && live_shows_progress; then
+        "${build[@]}" > "$LOG" 2>&1 &
+        pid=$!
+        watch_build "$pid"
+        wait "$pid" || rc=$?
+    elif (( IN_WORKER )); then
         "${build[@]}" > "$LOG" 2>&1 || rc=$?
     else
         run_child "${build[@]}" > "$LOG" 2>&1 || rc=$?
@@ -1098,6 +1153,7 @@ worker_refresh() {
 
 worker_build() {
     record "decision update=yes $(revisions) reason=$1"
+    UPDATE_REASON="$1"
     write_status updating "$1"
     stage_new || return 1
     write_status ready "$1"

@@ -604,8 +604,16 @@ finds its name in `IR_SUPERVISOR_STATUS`
 (`build-launcher/launch-status`): `key=value` lines
 `state` (`checking`, `current`, `updating`, `ready`, `skipped`, `failed`),
 `installed`, `source`, `reason` and `log`, written before the launcher starts
-and replaced atomically. The launcher polls it at most once a second and
-ignores unknown keys. When the installed revision differs from the source or
+and replaced atomically. While its build runs the worker adds `percent`, the
+last progress the build printed, and `elapsed` seconds, and writes the file
+again when the percent or the minute changes. The percent never falls and
+stops at 99, because the last build steps all print 100 and `ready` is what
+says the build is done. The header shows both after "Updating" and redraws
+only that text, so an open worktree picker stays open. The worker writes them
+only for a live copy whose `scripts/update_status.lua` reads them: an older
+copy takes every rewrite for a new status, logs it and builds its header
+again. The launcher polls the file at most once a second and ignores unknown
+keys. When the installed revision differs from the source or
 is unknown, the header says so with the state; `ready` turns "Update" into
 "Restart". `failed` shows at an unchanged revision too, since an update can be
 requested for local work. The name is an environment variable and not an
