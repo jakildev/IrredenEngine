@@ -188,7 +188,16 @@ OpenGL uses 15% entry and 12% exit thresholds for long-lead mode. Its
 short-lead controller adds 0.38 ms on a miss and removes 0.02 ms on a hit,
 up to a 4 ms adjustment. The 19:1 step ratio targets a 95% hit rate when
 the controller operates within its bounds. Both devices use the same 19%
-and 55% lead fractions and 20 μs short-mode input deadline.
+short-lead fraction and 20 μs short-mode input deadline.
+
+The long-lead fraction differs: 74% on OpenGL and 55% on Metal
+(`FrameStartPacingParameters::longFraction_`). The CPU work outside that share
+runs after the predicted GPU end and delays the next submission by as much. On
+an RTX 3060 Ti with CPU work at half the GPU frame, a paced frame takes 2.064 ms
+longer than an unpaced one at 55% and 0.955 ms longer at 74%. Mean input latency
+above the serialized arm is 0.068 ms at 55% and 0.273 ms at 74%: a frame's
+submit-to-end interval lengthens as the gap before it closes
+([record](../perf/input-latency/README.md#half-cpu-load-2026-12-30)).
 
 On OpenGL the CPU construction estimate excludes the intentional waits
 before event polls. Metal's estimate keeps them, along with the

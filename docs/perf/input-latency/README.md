@@ -95,7 +95,7 @@ Reports, summaries and manifests: [`baseline/`](baseline/). The manifests'
 ## Positive control
 
 `configs/perf/input-latency-delay-20ms.lua` is `sdf-off.lua` plus
-`input_latency_test_delay_ms = 20.0`, a sleep between each frame's last OS-event
+`input_latency_test_delay_ms = 20.0`, a delay between each frame's last OS-event
 poll and its RENDER. Light scene, Debug, three interleaved pairs, every run
 `QUIET=guarded` with 225 of 225 samples:
 
@@ -459,6 +459,88 @@ GPU estimate, and `flush n` calls `glFlush` after every n compute dispatches.
   short mode throughout still exceeded both mean limits.
 - **Not tried:** other long-mode thresholds, controller steps, or smoothing
   weights.
+
+### Half-CPU load, 2026-12-30
+
+When CPU work is about half the GPU frame, a paced frame takes **0.955 ms
+longer** than an unpaced one at OpenGL's 0.74 long-lead share, against 2.064 ms
+at 0.55. Its mean input latency is 0.273 ms above the serialized arm's, which is
+over that row's 0.173 ms limit.
+
+The scene is the million scene plus a fixed 5.3 ms busy-wait on the CPU
+(`configs/perf/million-half-<arm>.lua`). The paced arm's estimates read 6.586 ms
+of CPU against 13.500 ms of GPU, a ratio of 0.49. Every paced start is in long
+mode. The only difference between the two sides is OpenGL's long-lead share:
+the part of the predicted CPU time that runs before the predicted GPU end.
+
+| Side | Head | Long-lead share |
+|---|---|---:|
+| [Baseline](opengl/half-cpu/baseline/) | `bf3ff2e79` | 0.55 |
+| [Final](opengl/half-cpu/final/) | `81fdb5676` | 0.74 |
+
+Both sides ran on the host above, with one Release binary per side and five
+interleaved rounds. All thirty runs recorded `QUIET=guarded` and `RESULT=CLEAN`.
+Run the following once per cell. The arm order starts as serialized, unpaced,
+paced and rotates one place to the left each round:
+
+```text
+python scripts/perf/repeat_profile.py --build-dir <release-tree> --target IRPerfGrid --quiet-guard --allow-unsupported-gpu-frame --repeats 1 --output <directory> -- --auto-profile 300 --config-preset configs/perf/million-half-<arm>.lua --yaw 0 --no-overlay --pivot-origin --window-mode offscreen --wave-freeze
+```
+
+Graded rows, in ms. The input rows cover steady frames with an update tick and
+compare with the serialized arm. Their limit is that arm's five-round spread. The
+wall row covers every steady frame and compares with the unpaced arm.
+
+| Row | Baseline rise | Baseline limit | Final rise | Final limit | Final result |
+|---|---:|---:|---:|---:|---|
+| Wall mean | 2.064 | 1.0 | 0.955 | 1.0 | pass |
+| Input mean | 0.068 | 0.139 | 0.273 | 0.173 | **over by 0.100** |
+| Input p99 | 0.318 | 0.415 | 0.428 | 0.666 | pass |
+
+Arm means, with the five-round spread in brackets:
+
+| Side | Arm | Wall mean ms | Input mean ms | Input p99 ms | CPU sample ms | Submit to GPU end ms | Submission gap ms | GPU idle ms | Frames with no tick |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Baseline | Serialized | 20.156 (0.175) | 20.006 (0.139) | 20.990 (0.415) | 6.626 | 13.408 | 6.771 | 6.174 | 0/1125 |
+| Baseline | Unpaced | 14.380 (0.085) | 28.661 (0.140) | 30.450 (1.272) | 6.473 | 22.183 | 0.000 | 0.028 | 154/1125 |
+| Baseline | Paced | 16.444 (0.055) | 20.074 (0.060) | 21.308 (0.659) | 6.584 | 13.497 | 2.971 | 0.061 | 19/1125 |
+| Final | Serialized | 20.103 (0.184) | 19.959 (0.173) | 20.933 (0.666) | 6.593 | 13.393 | 6.733 | 6.148 | 0/1125 |
+| Final | Unpaced | 14.396 (0.116) | 28.696 (0.227) | 30.479 (0.939) | 6.501 | 22.185 | 0.000 | 0.028 | 151/1125 |
+| Final | Paced | 15.351 (0.191) | 20.231 (0.322) | 21.362 (0.318) | 6.569 | 13.663 | 1.710 | 0.108 | 87/1125 |
+
+Each run recorded 225 steady starts. The unpaced and paced runs recorded 224 GPU
+ends, because the last frame was still in flight when reporting stopped. The
+serialized runs recorded 225. The unpaced submit-to-end interval includes queue
+time.
+
+- **Where the cost came from.** The baseline's mean submission gap of 2.971 ms
+  matches the 45% of CPU work (2.96 ms) left after the predicted GPU end.
+- **The idle column understates idle time.** The driver flushes a frame's first
+  command early, so its begin timestamp does not show the wait that follows.
+- **Where the latency comes from.** In the final paced arm the time from input to
+  submission is within 0.002 ms of the serialized arm's. The submit-to-end
+  interval is 0.271 ms longer, and no frame was submitted before its
+  predecessor ended, so this is not queueing.
+- **It follows the gap.** Submit-to-end averages 13.475 ms in the fifth of final
+  paced frames with the widest gap (2.256 ms) and 13.894 ms in the fifth with the
+  narrowest (1.166 ms). The baseline shows the same trend.
+
+The share came from a diagnostic sweep of unguarded runs, whose reports are not
+committed. Shares 0.72 to 0.76 had five interleaved rounds and the others had two.
+Figures are rises in ms over the same controls:
+
+| Share | Wall mean | Input mean | Input p99 | Submission gap ms |
+|---:|---:|---:|---:|---:|
+| 0.55 | 2.047 | 0.107 | 0.206 | 3.029 |
+| 0.70 | 1.115 | 0.092 | 0.290 | 1.967 |
+| 0.72 | 0.975 | 0.200 | 0.338 | 1.872 |
+| 0.74 | 0.896 | 0.157 | 0.098 | 1.727 |
+| 0.76 | 0.778 | 0.214 | 0.229 | 1.594 |
+| 0.80 | 0.582 | 0.221 | 0.870 | 1.335 |
+| 0.90 | 0.147 | 0.506 | 1.174 | 0.752 |
+
+No share in the sweep met the wall limit and its own input mean limit (0.114 ms
+over the five-round sweep, 0.037 ms over the two-round one).
 
 ## Not measured here
 
