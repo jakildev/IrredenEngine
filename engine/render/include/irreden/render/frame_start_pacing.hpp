@@ -18,6 +18,9 @@ struct FrameStartPacingParameters {
     double sleepSliceSeconds_ = 0.001;
     // Long lead also needs the latest frame's own CPU sample at the ratio.
     bool longLeadNeedsLatestSample_ = false;
+    // Share of the CPU estimate that long lead runs before the predicted GPU
+    // end. The rest delays the next submission past that end.
+    double longFraction_ = 0.55;
 };
 
 // An early GPU completion on OpenGL can miss the prediction by milliseconds.
@@ -28,6 +31,7 @@ inline constexpr FrameStartPacingParameters kOpenGLFrameStartPacing{
     .missStepSeconds_ = 0.00038,
     .hitStepSeconds_ = 0.00002,
     .maxAdjustmentSeconds_ = 0.004,
+    .longFraction_ = 0.74,
 };
 
 // One sleep, not slices: on an M4 Max at the million scene, 1 ms slices raised
@@ -78,7 +82,7 @@ class FrameStartPacing {
         }
         m_start.longLead_ = m_pinnedLongLead.value_or(estimatesSupportLongLead());
         m_start.leadSeconds_ = m_start.longLead_
-                                   ? kLongFraction * m_cpuSeconds
+                                   ? m_parameters.longFraction_ * m_cpuSeconds
                                    : kShortFraction * m_cpuSeconds + m_shortLeadAdjustment;
         const double deadline = submittedAt + m_submitToEndSeconds - m_start.leadSeconds_;
         const double start = now();
@@ -140,7 +144,6 @@ class FrameStartPacing {
 
   private:
     static constexpr double kShortFraction = 0.19;
-    static constexpr double kLongFraction = 0.55;
     static constexpr double kInputLeadSeconds = 0.00002;
     // A coalesced sleep can overshoot a sub-millisecond CPU frame, so the last
     // 2 ms before the deadline spin instead.
