@@ -99,6 +99,17 @@ TEST(InputLatencyAccumulator, PairsTheEndWithItsFrame) {
     EXPECT_NEAR(summary.clockMappingErrorMs_, 0.002, 1e-9);
 }
 
+TEST(InputLatencyAccumulator, PositionalInitializersLeaveTheBeginTimeEmpty) {
+    const FrameCompletion end{7, 1.010, 1.020, 1.0201, 0.000002, true};
+    EXPECT_TRUE(end.valid_);
+    EXPECT_DOUBLE_EQ(end.mappingErrorSeconds_, 0.000002);
+    EXPECT_FALSE(end.beginSeconds_);
+
+    const IRProfile::InputLatencyFrame frame{0.0f, 0.0f, 0.0f, 0.0f, 1.0, 2.0, 0.000002};
+    EXPECT_DOUBLE_EQ(frame.mappingErrorSeconds_, 0.000002);
+    EXPECT_FALSE(frame.gpuBeginSeconds_);
+}
+
 TEST(InputLatencyAccumulator, AFrameWithNoPollOfItsOwnKeepsTheEarlierPoll) {
     InputLatencyAccumulator latency;
     latency.reset(true, 16);

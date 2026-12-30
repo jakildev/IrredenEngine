@@ -311,10 +311,6 @@ struct InputLatencyFrame {
     float submitToEndMs_ = 0.0f;
     double cpuStartSeconds_ = 0.0;
     double gpuEndSeconds_ = 0.0;
-    /// When the GPU reached the frame's first command; empty on a backend that
-    /// does not time it. A driver may flush part of a frame early, so this can
-    /// precede the frame's submission.
-    std::optional<double> gpuBeginSeconds_;
     double mappingErrorSeconds_ = 0.0;
     std::optional<FrameStartPacingSample> pacing_;
     std::optional<FrameOverlapRecord> overlap_;
@@ -324,6 +320,10 @@ struct InputLatencyFrame {
     uint32_t framesInFlight_ = 0;
     bool ended_ = false;
     bool drawableWaited_ = false;
+    /// When the GPU reached the frame's first command; empty on a backend that
+    /// does not time it. A driver may flush part of a frame early, so this can
+    /// precede the frame's submission.
+    std::optional<double> gpuBeginSeconds_;
 };
 
 /// The input latency probe's run. `frames_` runs parallel to the report's

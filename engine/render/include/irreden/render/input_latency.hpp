@@ -34,8 +34,8 @@ struct FrameCompletion {
     double endSeconds_ = 0.0;
     double observedSeconds_ = 0.0;
     double mappingErrorSeconds_ = 0.0;
-    std::optional<double> beginSeconds_;
     bool valid_ = false;
+    std::optional<double> beginSeconds_;
 };
 
 namespace detail {
