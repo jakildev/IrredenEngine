@@ -259,7 +259,8 @@ enum class FrameOverlapStart : uint8_t {
 /// frame's start read, before its own sample; `hasEstimates_` is false when
 /// the start read none. `cpuSampleMs_` is the predictor's raw CPU sample, an
 /// elapsed interval from the CPU start to the top of present();
-/// `cpuOnCpuMs_` is the main thread's on-CPU time over the same interval.
+/// `cpuOnCpuMs_` is the main thread's on-CPU time over the same interval,
+/// empty on a backend that does not measure it.
 /// Present-side fields are meaningless when `presented_` is false. A core
 /// number of -1 is unavailable.
 struct FrameOverlapRecord {
@@ -283,8 +284,9 @@ struct FrameOverlapRecord {
     bool presented_ = false;
     float cpuSampleMs_ = 0.0f;
     float cpuEstimateAfterMs_ = 0.0f;
-    float cpuOnCpuMs_ = 0.0f;
-    /// The join on the preceding submission at the top of present().
+    std::optional<float> cpuOnCpuMs_;
+    /// present()'s wait for the preceding submission: before this frame's
+    /// commit on Metal, after it on OpenGL.
     float submitJoinMs_ = 0.0f;
     /// The wait for this frame's own submission when present() serializes.
     float serializeJoinMs_ = 0.0f;
@@ -321,6 +323,10 @@ struct InputLatencyFrame {
     uint32_t framesInFlight_ = 0;
     bool ended_ = false;
     bool drawableWaited_ = false;
+    /// When the GPU reached the frame's first command; empty on a backend that
+    /// does not time it. A driver may flush part of a frame early, so this can
+    /// precede the frame's submission.
+    std::optional<double> gpuBeginSeconds_;
 };
 
 /// The input latency probe's run. `frames_` runs parallel to the report's

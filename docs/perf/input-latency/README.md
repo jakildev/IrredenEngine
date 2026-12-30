@@ -343,6 +343,123 @@ from 0.0571 to 0.5719 ms. The largest single mapping bound in the million
 serialized control was 5.9332 ms in round 4. Each row's spread above comes
 from the five run statistics, independently of that timestamp uncertainty.
 
+### Tuning baseline, 2026-12-24
+
+On the million scene pacing passes both latency rows. A paced frame takes
+**0.607 ms longer** than an unpaced one, which is an accepted cost: it exceeds
+the former 0.144 ms limit, and no schedule tried in the
+[sweep](#diagnostic-sweep-2026-12-29) met that limit and both latency limits.
+The latency limits count only the frames that ran an update tick; a frame
+without one never polls input, so pacing cannot move its latency.
+
+The fifteen runs used one Release binary built at `04c8924f1`, before any
+change to the pacing schedule, with the command, presets and rotation above.
+Every run recorded `QUIET=guarded` and `RESULT=CLEAN`.
+[Reports, summaries and manifests](opengl/frame-start-pacing/2026-12-24-baseline/)
+
+Graded rows. The latency rows cover steady frames with an update tick, and the
+wall row covers every steady frame:
+
+| Row | Control | Paced | Rise ms | Limit ms | Result |
+|---|---:|---:|---:|---:|---|
+| Input mean, against serialized | 16.446 | 16.455 | 0.009 | 0.192 | pass |
+| Input p99, against serialized | 18.231 | 18.655 | 0.424 | 0.680 | pass |
+| Wall mean, against unpaced | 15.668 | 16.276 | 0.607 | 0.144 (former) | over, accepted |
+
+Each limit is the control arm's five-round spread. Over every steady frame,
+reported with no limit on the latency columns:
+
+| Arm | Input mean ms (spread) | Input p99 ms (spread) | Wall mean ms (spread) | Steady frames with no tick |
+|---|---:|---:|---:|---:|
+| Serialized | 16.747 (0.306) | 32.495 (0.412) | 16.548 (0.197) | 21/1125 |
+| Unpaced | 32.130 (0.214) | 46.625 (1.045) | 15.668 (0.144) | 66/1125 |
+| Paced | 16.803 (0.102) | 31.965 (0.593) | 16.276 (0.219) | 26/1125 |
+
+`scripts/perf/frame_overlap_records.py` prints both sets of latency readings
+for each report: `latency` and `latency_p99` over every steady frame,
+`updated_latency` and `updated_latency_p99` over those with a tick, and
+`no_update` for the count without one.
+
+Pacing was active on all 225 steady frames of every paced run, and every one
+started in short mode. By timestamp, 93.78% to 95.11% of them started before
+the preceding GPU end.
+
+**Throughput.** The GPU waits for a submission that arrives after the
+preceding frame has ended.
+
+- The mean positive gap from the preceding GPU end to the submission is
+  1.308 ms over paced steady frames, and zero on the unpaced arm.
+- Frames that overlapped the preceding one carry 94.5% of that gap. The 51
+  that missed the overlap carry 5.5%, so missed predictions are not the cost.
+- Not all of the gap is idle GPU time. A frame's first GPU command runs
+  1.205 ms before its submission is stamped, on average, so the driver has
+  already flushed part of the frame.
+- The GPU's end-to-end interval grows by about 0.4 ms per ms of gap. It
+  averages 15.971 ms in the fifth of frames with the smallest gap (0.459 ms)
+  and 16.647 ms in the fifth with the largest (1.912 ms).
+
+**Frames with no tick.** The loop polls OS events only when an update tick is
+due. A frame faster than the 16.667 ms tick sometimes has none due, keeps the
+previous frame's poll, and so reads one frame older.
+
+| Arm | Frames with a tick, ms | Frames with no tick, ms |
+|---|---|---|
+| Serialized | 15.802 to 18.642 | 32.221 to 33.850 |
+| Unpaced | 29.536 to 34.666 | 45.792 to 48.644 |
+| Paced | 15.573 to 20.423 | 31.342 to 33.773 |
+
+The ranges do not overlap within any arm. The all-frame p99 is the third
+highest of a run's 224 or 225 samples, so it reads about 32 ms as soon as
+three steady frames run no tick. Two of the five serialized runs had exactly
+three, so that figure follows the tick count, not the pacing.
+
+### Diagnostic sweep, 2026-12-29
+
+No setting met all three baseline limits, so the schedule did not change. These
+are single runs without the quiet guard: they show direction, not exact sizes,
+and their reports are not committed.
+
+The change under test released input earlier in short mode, ahead of the
+predicted GPU end by a share of the estimated CPU time between the input poll
+and the submission. The runs skipped an occlusion-grid rebuild that cost about
+6 ms of CPU per frame at the time and has since been removed.
+
+Each figure is a rise in ms over its control, as in the graded rows above. The
+limits are 0.192 for the input mean, 0.680 for the input p99 and 0.144 for the
+wall mean. Three interleaved rounds:
+
+| Setting | Input mean | Input p99 | Wall mean | Submission gap ms | Steady starts, short / long |
+|---|---:|---:|---:|---:|---:|
+| Current schedule | 0.401 | 1.108 | 0.398 | 1.113 | 97 / 578 |
+| Scale 0.5 | 0.345 | 0.495 | 0.376 | 0.929 | 604 / 71 |
+| Scale 0.75 | 0.669 | 2.674 | 0.352 | 0.951 | 305 / 370 |
+| Scale 1.0, exec | 0.517 | 1.187 | 0.324 | 0.895 | 83 / 592 |
+
+An earlier single round covered more settings:
+
+| Setting | Input mean | Input p99 | Wall mean |
+|---|---:|---:|---:|
+| Current schedule | 0.222 | 0.335 | 0.528 |
+| Scale 0.25 | 0.267 | 1.238 | 0.206 |
+| Scale 0.5 | 0.121 | 1.018 | 0.227 |
+| Scale 1.0 | 0.603 | 1.169 | 0.019 |
+| Scale 1.0, exec | 0.279 | 0.336 | 0.206 |
+| Flush 1 | 2.058 | 4.676 | 1.689 |
+| Flush 4 | 0.422 | 0.459 | 0.377 |
+
+`Scale` is the share of that CPU time, `exec` also leaves queue time out of the
+GPU estimate, and `flush n` calls `glFlush` after every n compute dispatches.
+
+- **The trade-off.** Scale 1.0 was the only setting within the wall limit, and
+  it added 0.603 ms of input latency.
+- **The gap is a weak lever.** Narrowing it from 1.113 to 0.929 ms saved
+  0.022 ms of frame time.
+- **The scene sits on the mode threshold.** The same setting landed on
+  different sides of it from run to run. Two scale 0.5 runs that stayed in
+  short mode throughout still exceeded both mean limits.
+- **Not tried:** other long-mode thresholds, controller steps, or smoothing
+  weights.
+
 ## Not measured here
 
 - **OpenGL presentation time.** A visible OpenGL window also reports
