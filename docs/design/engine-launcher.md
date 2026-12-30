@@ -590,6 +590,18 @@ session are kept. How a session ends:
 | fails | staged or running | finish, commit, reopen once |
 | exits 87 with a request | any | cancel a running update, commit a staged one, switch the branch, reopen |
 
+**A build that matches the installed copy is no update.** Most commits change
+nothing the launcher holds, and their build comes out as the installed copy
+already is. The worker compares the staged copy with the live one, leaving out
+the two things only an installed copy has (`irreden-source-revision` and
+`save_files/`). When they match it drops the staged copy, moves the live
+copy's revision to the source it built, and writes `current`, so the header
+asks for no restart and the next launch builds nothing. Only the background
+update does this: an update asked for from the window or by `--update` is
+installed whatever it holds. The revision is therefore the newest source the
+copy is known to equal a build of, and no longer always the one it was
+compiled from.
+
 The "fails" row is how a broken installed copy is replaced from the Dock. "Once"
 survives the `exec` as an internal flag. A staged copy whose supervisor was
 interrupted is kept by recovery and committed by the next launch.

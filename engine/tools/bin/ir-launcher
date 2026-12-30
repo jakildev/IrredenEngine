@@ -32,7 +32,10 @@
 # A Dock launch opens the installed copy first and then refreshes the source,
 # builds and stages an update in a background worker. The launcher reads the
 # worker's progress from build-launcher/launch-status. A launcher that closes
-# before the update is staged cancels it; the objects it compiled stay.
+# before the update is staged cancels it; the objects it compiled stay. A
+# build that comes out as the installed copy already is, as one does after
+# commits that change nothing the launcher holds, is no update: the worker
+# drops it and moves the installed copy's revision to the source it built.
 #
 # One writer per checkout: the supervisor holds build-launcher/lock/ for its
 # whole life and `--update` holds it from recovery to cleanup. A second
@@ -944,7 +947,7 @@ recover() {
         [[ -n "$PENDING" && "$dir" == "$INST/$PENDING.staging" ]] && continue
         remove_dir "$dir"
     done
-    rm -f "$INST/current.tmp" 2>/dev/null || true
+    rm -f "$INST/current.tmp" "$INST/revision.tmp" 2>/dev/null || true
     read_current
     if [[ -n "$LIVE" ]]; then
         remove_others "$LIVE"
@@ -1098,6 +1101,37 @@ stage_new() {
     return 0
 }
 
+# staged_is_live — whether the copy stage_new just left holds what the live
+# copy does. The two differ by construction in what only an installed copy
+# has: its revision and its save_files. Silence is the answer, not the exit
+# status alone: Apple's diff exits 0 after an entry it could not read.
+staged_is_live() {
+    local found
+    [[ -n "$LIVE" ]] || return 1
+    found="$(diff -rq -x irreden-source-revision -x save_files \
+        "$INST/$LIVE" "$INST/$NEW_ID.staging" 2>&1)" || return 1
+    [[ -z "$found" ]]
+}
+
+# keep_live — drops the copy stage_new just left and moves the live copy's
+# revision to the source that copy was built from, so the next launch does not
+# build it again. Nothing reads the revision while a launcher is open, and it
+# is replaced by one `mv -f` from outside the copy: a file left inside it would
+# make every later build read as different. A revision that cannot be written
+# costs the next launch one more build that ends here.
+keep_live() {
+    rm -f "$STAGED"
+    remove_dir "$INST/$NEW_ID.staging"
+    if { printf '%s\n' "$SOURCE_REVISION" > "$INST/revision.tmp" && \
+            mv -f "$INST/revision.tmp" "$INST/$LIVE/irreden-source-revision"; } 2>/dev/null; then
+        INSTALLED_REVISION="$SOURCE_REVISION"
+    else
+        rm -f "$INST/revision.tmp" 2>/dev/null || true
+        say "could not record $SOURCE_REVISION as the revision of $INST/$LIVE"
+    fi
+    return 0
+}
+
 # commit_staged — update steps 3 to 5 for the copy $STAGED names. Runs with no
 # launcher open, so the settings it carries are the session's last. On
 # failure LIVE still names the old copy and the new one is removed. With no
@@ -1138,6 +1172,10 @@ commit_staged() {
 # A worker is this script forked into its own process group. It refreshes the
 # source, builds and stages; it never writes `current` and never takes or
 # releases the lock. It exits 1 only when an update failed.
+#
+# Only the background update compares its build with the live copy. A build
+# the user asked for is installed whatever it holds, and the supervisor that
+# waits for one takes a missing staged copy for a failure.
 
 worker_begin() {
     trap - EXIT INT TERM
@@ -1151,17 +1189,25 @@ worker_refresh() {
     record "refresh result=$REFRESH reason=${REFRESH_REASON:-none}"
 }
 
-worker_build() {
+worker_stage() {
     record "decision update=yes $(revisions) reason=$1"
     UPDATE_REASON="$1"
     write_status updating "$1"
-    stage_new || return 1
+    stage_new
+}
+
+worker_ready() {
     write_status ready "$1"
     record "outcome state=ready $(revisions)"
 }
 
+worker_build() {
+    worker_stage "$1" || return 1
+    worker_ready "$1"
+}
+
 background_update() {
-    local blocker
+    local blocker reason="the installed copy is behind the source"
     worker_begin
     worker_refresh
     refresh_checkouts
@@ -1186,7 +1232,14 @@ background_update() {
         record "outcome state=skipped $(revisions) reason=$blocker"
         return 0
     fi
-    worker_build "the installed copy is behind the source"
+    worker_stage "$reason" || return 1
+    if staged_is_live; then
+        keep_live
+        write_status current
+        record "outcome state=current $(revisions) reason=the build matches the installed copy"
+    else
+        worker_ready "$reason"
+    fi
 }
 
 first_build() {

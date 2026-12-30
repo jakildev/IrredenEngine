@@ -119,8 +119,11 @@ case "${1:-}" in
             echo "error: stub compile failure" >&2
             exit 1
         fi
-        echo "v$n" > "$out/scripts/version"
+        # build-same: a build with nothing to compile leaves its output as it was.
+        [[ -e "$F/build-same" ]] || echo "v$n" > "$out/scripts/version"
         echo "data" > "$out/data/x"
+        # build-unreadable: an entry no comparison can read.
+        [[ ! -e "$F/build-unreadable" ]] || ln -sf "$out/data/nothing-here" "$out/data/dangling"
         echo "obj" > "$out/CMakeFiles/main.o"
         cp "$STUB_LAUNCHER_SRC" "$out/IRLauncher"
         chmod +x "$out/IRLauncher"
@@ -225,6 +228,12 @@ case "$src" in
             touch "$F/mv-ready"
             i=0
             while [[ ! -e "$F/mv-release" ]] && (( i < 1200 )); do sleep 0.05; i=$(( i + 1 )); done
+        fi
+        ;;
+    */installed/revision.tmp|installed/revision.tmp)
+        if [[ -e "$F/mv-revision-fail" ]]; then
+            echo "mv: stub replace failure" >&2
+            exit 1
         fi
         ;;
 esac
@@ -1199,6 +1208,79 @@ dock_build_progress() {
     assert_eq "$RC" "0" "the session ends with the launcher's code"
 }
 
+dock_same_build() {
+    echo "T14: a build that matches the installed copy is no update"
+    local id old new again
+    dock_fixture same-build
+    id=$(current)
+    old=$(git -C "$R" rev-parse HEAD)
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-same"
+    set_codes settle
+    : > "$STUB_FIX/cmake.log"
+    launch --app-supervise
+    new=$(git -C "$R" rev-parse HEAD)
+    assert_eq "$RC" "0" "the session ends with the launcher's code"
+    [[ "$new" != "$old" ]] && ok "the source advanced under the open copy" || bad "the source did not advance"
+    assert_eq "$(launcher_builds)" "1" "the new source is built once"
+    assert_eq "$(status_field "$STUB_FIX/settled" state)" "current" "the window is told the copy is current"
+    assert_eq "$(status_field "$STUB_FIX/settled" installed) $(status_field "$STUB_FIX/settled" source)" \
+        "$new $new" "and that it is at the new revision"
+    assert_eq "$(current) $(installed_dirs)" "$id $id " "the open copy stays the only copy"
+    [[ ! -e "$R/build-launcher/staged" ]] && ok "nothing is left staged" || bad "a staged copy is still named"
+    assert_eq "$(cat "$INST/$id/irreden-source-revision")" "$new" "the copy records the source that was built"
+    assert_contains "$(cat "$LAUNCH_LOG")" "outcome state=current installed=$new source=$new reason=the build matches the installed copy" \
+        "the log says why no update followed the build"
+    assert_eq "$(grep -c ' launch n=' "$STUB_FIX/events.log")" "1" "nothing reopens"
+    set_codes settle
+    launch --app-supervise
+    assert_eq "$(launcher_builds)" "1" "the next launch builds nothing"
+    assert_eq "$(status_field "$STUB_FIX/settled" state)" "current" "and reads current"
+
+    # An update the user asks for is installed whatever it holds.
+    set_codes settle86 0
+    launch --app-supervise
+    assert_eq "$RC" "0" "a requested update of an unchanged copy ends cleanly"
+    again=$(current)
+    [[ "$again" != "$id" ]] && ok "a requested update installs its build" || bad "the requested build was dropped"
+    assert_eq "$(installed_dirs)" "$again " "and replaces the old copy"
+
+    advance_remote "revision C"
+    touch "$STUB_FIX/mv-revision-fail"
+    set_codes settle
+    : > "$STUB_FIX/cmake.log"
+    launch --app-supervise
+    assert_eq "$(status_field "$STUB_FIX/settled" state)" "current" "a revision that cannot be written still ends current"
+    assert_eq "$(cat "$INST/$again/irreden-source-revision")" "$new" "the copy keeps its old revision"
+    [[ ! -e "$INST/revision.tmp" ]] && ok "no half-written revision is left" || bad "revision.tmp was left behind"
+    rm -f "$STUB_FIX/mv-revision-fail"
+    set_codes settle
+    launch --app-supervise
+    assert_eq "$(launcher_builds)" "2" "the next launch builds that source again"
+    assert_eq "$(cat "$INST/$again/irreden-source-revision")" "$(git -C "$R" rev-parse HEAD)" "and records it"
+
+    rm -f "$STUB_FIX/build-same"
+    advance_remote "revision D"
+    set_codes settle
+    launch --app-supervise
+    assert_eq "$(status_field "$STUB_FIX/settled" state)" "ready" "a build that differs is still an update"
+    [[ "$(current)" != "$again" ]] && ok "which a normal quit installs" || bad "the differing build was not installed"
+
+    # The first build puts the entry in the installed copy, the second meets it there.
+    touch "$STUB_FIX/build-same" "$STUB_FIX/build-unreadable"
+    advance_remote "revision E"
+    set_codes settle
+    launch --app-supervise
+    again=$(current)
+    [[ -L "$INST/$again/data/dangling" ]] && ok "the installed copy holds an entry that cannot be read" \
+        || bad "the fixture's unreadable entry was not installed"
+    advance_remote "revision F"
+    set_codes settle
+    launch --app-supervise
+    assert_eq "$(status_field "$STUB_FIX/settled" state)" "ready" \
+        "a copy the comparison could not read through is not called the same"
+}
+
 dock_broken_copy() {
     echo "T14: a broken installed copy is replaced"
     dock_fixture broken
@@ -1970,6 +2052,7 @@ case "$("$REAL_UNAME" -s)" in
         dock_cancel
         dock_update_while_building
         dock_build_progress
+        dock_same_build
         dock_broken_copy
         dock_first_build
         dock_nothing_survives
