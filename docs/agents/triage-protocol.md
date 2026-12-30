@@ -251,15 +251,13 @@ skipped with no line. Neither `list` nor `apply` closes anything.
 
 ### 6. Extended sweep — backlog drains
 
-Two sibling human-gated backlogs — the `fleet:coding-improvement` pile and
-the `~/.fleet/feedback/` channel — have cue-only drain skills
-(`triage-coding-improvements`, `review-fleet-feedback`); the opt-in
+The `~/.fleet/feedback/` channel has a cue-only drain skill
+(`review-fleet-feedback`); the opt-in
 [`feedback-review`](feedback-review-protocol.md) batch pass separately handles
-weekly verified defects and owner proposals. `fleet-decisions`
-flips their cues to OVERDUE past the thresholds (12 open tickets; a
-`.last-reviewed` marker 14+ days old or absent). After step 5, check
-`fleet-decisions` and run each drain whose cue shows, issues first. The
-sweep cue carries the drain cues; dispatched triage never runs them.
+weekly verified defects and owner proposals. `fleet-decisions` flips the cue
+to OVERDUE once the `.last-reviewed` marker is 14+ days old or absent. After
+step 5, check `fleet-decisions` and run the drain when its cue shows. The
+sweep cue carries the drain cue; dispatched triage never runs it.
 
 ## Graduation
 

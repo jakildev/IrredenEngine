@@ -30,7 +30,7 @@
       "name": "fleet:coding-improvement",
       "scope": "issue",
       "color": "c2e0c6",
-      "description": "Worker-filed: a fix revealed a generalizable rule for the fleet's dev procedures; human triages"
+      "description": "Retired, no longer filed: close an open one, or refile a fired defect as a task"
     },
     {
       "name": "fleet:triage-recommend",

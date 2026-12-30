@@ -6,11 +6,9 @@
 # requests from outside the lane accounts, parked decisions
 # (fleet:needs-human, fleet:gated, fleet:design-blocked, fleet:steward-proposal,
 # fleet:state-drift), backlog cues
-# (fleet:coding-improvement, untriaged issues), and unread feedback-channel
-# entries. Backlog cues flip to OVERDUE past their drain thresholds
-# (coding-improvement count, untriaged count, feedback-marker age) — the
-# informational cue alone let the coding-improvement backlog reach 54 before
-# its first drain.
+# (untriaged issues, a stray fleet:coding-improvement ticket), and unread
+# feedback-channel entries. Backlog cues flip to OVERDUE past their drain
+# thresholds (untriaged count, feedback-marker age).
 #
 # Each approved PR also gets a CI gate reading, keyed on (head sha, workflow
 # path): a `hold:` line for every gate with no completed run on the head, and
@@ -294,9 +292,7 @@ SHORT = {"jakildev/IrredenEngine": "engine", "jakildev/irreden": "game"}
 WIP_TITLE_RE = re.compile(r"\[WIP\]")
 
 # Drain thresholds: past these, a backlog cue flips to OVERDUE. Batches past
-# ~a dozen tickets cost a full architect session, and rules sit unabsorbed
-# while their mistakes recur.
-CI_DRAIN_THRESHOLD = 12
+# ~a dozen tickets cost a full architect session.
 UNTRIAGED_DRAIN_THRESHOLD = 12
 FEEDBACK_STALE_DAYS = 14
 PERF_CAPTURE_OVERDUE_SECONDS = int(os.environ.get("FLEET_CAPTURE_OVERDUE_SECONDS", "7200"))
@@ -1264,18 +1260,10 @@ if automerges:
 cues = []
 if model_check.get("cue"):
     cues.append(model_check["cue"])
-if coding_improvements >= CI_DRAIN_THRESHOLD:
+if coding_improvements:
     cues.append(
-        f"fleet:coding-improvement: {coding_improvements} open — OVERDUE "
-        f"(drain threshold {CI_DRAIN_THRESHOLD}): triage cost grows with "
-        "batch size and filed rules sit unabsorbed while their mistakes "
-        "recur; cue `triage-coding-improvements` (or an architect extended "
-        "sweep, triage-protocol.md) now"
-    )
-elif coding_improvements:
-    cues.append(
-        f"fleet:coding-improvement: {coding_improvements} open — "
-        "cue `triage-coding-improvements` when ready"
+        f"fleet:coding-improvement: {coding_improvements} open — the channel "
+        "is retired: close each, or refile a fired defect as a task"
     )
 if untriaged:
     newest = ", ".join(

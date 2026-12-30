@@ -14,9 +14,8 @@ Run from the worktree: the installed symlink uses the main clone.
 ## Issue/PR labeling discipline (applies everywhere, all agents)
 
 File issues and PRs with **no state labels**. Every label has an owner and a
-filing agent is not one. Three deliberate exceptions, each the filer's own:
-`fleet:coding-improvement` (a classification tag), and the agent-approved
-follow-up lane's `fleet:agent-approved` plus either `fleet:no-plan` or
+filing agent is not one. The deliberate exceptions, each the filer's own, are
+the agent-approved follow-up lane's `fleet:agent-approved` plus either `fleet:no-plan` or
 `fleet:plan-review` ([`TASK-FILING.md § Agent-approved follow-up
 lane`](TASK-FILING.md)). Acting inside your own lane (a reviewer stamping its
 verdict) is not filing.
@@ -55,8 +54,8 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   meets the lane's bar ([`TASK-FILING.md`](TASK-FILING.md)), or **triage** on a graduated class ([`triage-protocol.md`](triage-protocol.md) § Graduation). Approval-equivalent
   to `human:approved` and never removed (`gh issue list --label
   fleet:agent-approved` is the audit trail of work that queued without human
-  triage). Never on another agent's issue, a `fleet:coding-improvement` ticket,
-  an epic, or gated-self-config work. Human veto: close, or park with
+  triage). Never on another agent's issue, an epic, or gated-self-config
+  work. Human veto: close, or park with
   `human:owned` / `fleet:needs-human`.
 - `fleet:epic` — **human**. Umbrella whose body lists `- [ ] #N` children
   under `## Children`. Ingest skips it; children ingest individually. The
@@ -123,12 +122,9 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   claim` / `stack` / `planning-claim`, and (on a PR) the merger's own skip sets skip it too. Not for a PR whose merge alone waits: that is a merge hold.
 - `fleet:needs-perf-capture` — **human/architect**, on an engine issue or PR with one authorized JSON capture fence. It parks every lane; the no-model macOS daemon removes only this label after a clean, fully posted report. Body edits require reapplication; one disturbed attempt retries.
 - `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references #N, so the scope landed elsewhere. Set with a comment citing the PR; ingest skips it; the human closes after verifying coverage.
-- `fleet:coding-improvement` — **anyone**, only for a validator-shaped
-  improvement (a check, ratchet, lint, or test) with the incident that
-  fired; prose-rule proposals are not filed (FLEET.md §"Improvement
-  posture"). Classification tag only: no `human:approved` /
-  `fleet:queued`; the human-cued `triage-coding-improvements` batch
-  drains it, accepting a validator or closing.
+- `fleet:coding-improvement` — **retired**, no longer filed. An open one is
+  closed, or refiled as an ordinary task when it names a fired defect a check
+  can catch (FLEET.md §"Improvement posture").
 - `fleet:triage-recommend` — **triage role**
   ([`triage-protocol.md`](triage-protocol.md)), with a `## Triage` comment, on
   every verdict that is not a graduated stamp. Inert; routes the issue into

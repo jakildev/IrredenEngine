@@ -383,8 +383,8 @@ every path.
 ### Step i — exit
 
 Exit; do not call `start-next-task` from the feedback path. There is no
-reflection step: a fix that revealed a class of defect files a
-`fleet:coding-improvement` ticket only when the improvement is a validator
+reflection step: a fix that revealed a class of defect files a follow-up
+([`TASK-FILING.md`](TASK-FILING.md)) only when the improvement is a validator
 (a check, ratchet, or test the fleet can execute) and the defect fired —
 FLEET.md §"Improvement posture". A rule, a reminder, or a preference is
 not filed.
