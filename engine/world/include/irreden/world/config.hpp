@@ -273,9 +273,9 @@ class WorldConfig {
             "max_update_ticks_per_frame",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(8)
         );
-        // Test-only positive control for the input latency probe: sleep this
-        // many milliseconds between a frame's last OS-event poll and its
-        // RENDER. 0 (the default) never sleeps.
+        // Test-only fixed CPU load: busy-wait this many milliseconds between
+        // a frame's last OS-event poll and its RENDER. 0 (the default) adds
+        // nothing.
         m_config.addEntry(
             "input_latency_test_delay_ms",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::NUMBER>>(0.0)
