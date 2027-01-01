@@ -439,6 +439,10 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   )
 endif()
 
+if(IRREDEN_SANITIZE)
+  target_compile_definitions(IrredenEngineTest PRIVATE IR_TEST_SANITIZE)
+endif()
+
 FetchContent_Declare(
     googletest
     GIT_REPOSITORY ${IR_PIN_GOOGLETEST_REPOSITORY}
@@ -479,10 +483,6 @@ target_compile_definitions(IrredenEngineTest PRIVATE
     IR_CREATION_MANIFEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/asset/fixtures/creation_manifest"
     IR_CATALOG_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/catalog/fixtures"
 )
-
-if(IRREDEN_SANITIZE)
-  target_compile_definitions(IrredenEngineTest PRIVATE IR_TEST_SANITIZE)
-endif()
 
 # Build lua_component_codegen_fixtures.hpp from the sibling .lua
 # schema and add the include path. The hand-test demo for the codegen
