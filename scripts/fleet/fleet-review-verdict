@@ -46,10 +46,11 @@
 # Replay (`verdict-replay` dispatch targets): an interrupted --submit is
 #   published when its journal proves the edge landed and no later verdict
 #   event stands, and withdrawn otherwise. A parked verdict can also finish
-#   its interrupted label change under the replay claim, and takes its own
-#   park labels back off when it is withdrawn, as it is after a push. With
-#   no journal, the PR's newest submitted review on the current head is a fleet
-#   review posted without one, whose edge never landed. That edge is
+#   its interrupted label change under the replay claim. Once its park has
+#   landed it is published whatever label or push came later. Before that, a
+#   later label or push withdraws it with no label written. With no journal,
+#   the PR's newest submitted review on the current head is a fleet review
+#   posted without one, whose edge never landed. That edge is
 #   read from that body (fleet_review_replay.verdict_edge: `**Verdict:**
 #   needs-fix` -> verdict-needs-fix; `approve` -> verdict-needs-opus-recheck
 #   when a line starts `Opus recheck required:`, else verdict-approve-nits

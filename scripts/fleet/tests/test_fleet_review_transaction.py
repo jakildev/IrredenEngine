@@ -7,6 +7,7 @@ that edits the fake's labels from the same state-machine file.
 import argparse
 import contextlib
 import copy
+import functools
 import io
 import itertools
 import json
@@ -39,6 +40,7 @@ TEXT = ("## Review\n\n**Verdict:** needs-fix\n\nBroken.\n\n"
 
 APPROVE_TEXT = TEXT.replace("needs-fix", "approve")
 BEFORE = ["fleet:changes-made", "fleet:needs-opus-recheck"]
+EDGE_LABELS = functools.cache(tx.edge_labels)
 
 
 class Died(BaseException):
@@ -54,13 +56,16 @@ class TransactionCase(unittest.TestCase):
                                          "label": {"name": name}})
         self.transitions = []
         self.die_at = None
+        self.adds_first = True
         self.beside = lambda: None
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.body = Path(tmp.name) / "body.md"
         self.body.write_text(TEXT, encoding="utf-8")
-        for target, value in ((tx.fleet_github, self.gh), (tx.subprocess, self.transition)):
-            patcher = mock.patch.object(target, "run", value)
+        for target, name, value in ((tx.fleet_github, "run", self.gh),
+                                    (tx.subprocess, "run", self.transition),
+                                    (tx, "edge_labels", EDGE_LABELS)):
+            patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -75,10 +80,11 @@ class TransactionCase(unittest.TestCase):
         self.transitions.append(argv[2])
         self._maybe_die("before-edge", argv)
         add, remove = tx.edge_labels(argv[2])
-        for name in sorted(remove):
-            fake.set_label(self.state, name, False)
-        for name in sorted(add):
-            fake.set_label(self.state, name)
+        halves = [(remove, False), (add, True)]
+        for names, on in halves[::-1] if self.adds_first else halves:
+            for name in sorted(names):
+                fake.set_label(self.state, name, on)
+            self._maybe_die("half-edge", argv)
         self._maybe_die("after-edge", argv)
         self.beside()
         return subprocess.CompletedProcess(argv, 0, "", "")
@@ -222,6 +228,7 @@ class Budget(TransactionCase):
         answerer's, and return its published count."""
         self.setUp()
         self.seed(3)
+        self.edge = "verdict-over-budget-owner" if owner else "verdict-over-budget"
         if owner:
             self.seed(4)
             fake.set_label(self.state, "fleet:design-blocked")
@@ -268,87 +275,199 @@ class Budget(TransactionCase):
                 self.sweep(self.submit, finish, check)
 
     # One edit by a person: the label, and whether it goes on or comes off.
-    EDITS = [("human:re-review", True), ("fleet:changes-made", False), ("fleet:approved", True),
-             ("fleet:needs-fix", True), ("fleet:design-blocked", True),
-             ("fleet:design-blocked", False), ("fleet:design-unblocked", True),
-             ("fleet:wip", True), ("fleet:wip", False), ("fleet:needs-gl-host", True),
-             ("fleet:needs-human", True), ("fleet:needs-human", False)]
+    EDITS = [(label, on) for label in (
+        "human:re-review", "fleet:changes-made", "fleet:approved", "fleet:needs-fix",
+        "fleet:design-blocked", "fleet:design-unblocked", "fleet:wip", "fleet:needs-gl-host",
+        "fleet:needs-human") for on in (True, False)]
+    PUSHED = "9" * 40
 
-    def test_a_label_edit_at_any_point_leaves_findings_or_no_park(self):
-        """The edit lands after each call of a routed submit that either ends
-        there or runs on, then one retry or replay finishes it."""
-        for owner in (False, True):
+    def starts(self):
+        """(name, published count) of each start, with the state set to it."""
+        for owner, extra in itertools.product(
+                (False, True), ((), ("fleet:approved", "human:re-review"), ("fleet:wip",))):
             count = self.over_budget(owner)
-            initial = copy.deepcopy(self.state)
-            points = []
-            self.die_at = lambda point, args: points.append(point)
-            self.assertEqual(self.submit(), 0)
+            for label in extra:
+                fake.set_label(self.state, label)
+            yield f"{self.edge} {extra}", count
+
+    def act(self, *acts):
+        for act in acts:
+            if act == "push":
+                self.state["head"] = self.PUSHED
+            elif act:
+                fake.set_label(self.state, *act, "evin-other")
+
+    def check_serial(self, start, count, acts):
+        """The run ends as if the submission had finished at one moment among
+        the people's acts, or had never started. Returns which."""
+        self.assertEqual(self.pending(), [])
+        add, remove = tx.edge_labels(self.edge)
+
+        def labels(landed_at):
+            live = set(start["labels"])
+            for index, act in enumerate([*acts, None]):
+                if index == landed_at:
+                    live = live - remove | add
+                if act and act != "push":
+                    live = live | {act[0]} if act[1] else live - {act[0]}
+            return sorted(live)
+
+        ends = sorted(self.state["labels"])
+        if len(self.published()) == count:
+            self.assertEqual(ends, labels(None))
+            return "withdrawn"
+        self.assertEqual(len(self.published()), count + 1)
+        self.assertEqual(self.published()[-1]["commit_id"], HEAD)
+        self.assertIn(ends, [labels(at) for at in range(len(acts) + 1)])
+        return "published"
+
+    def points_of(self, run):
+        """Every point `run` passes, leaving the state as it was."""
+        start, points = copy.deepcopy(self.state), []
+        self.die_at = lambda point, args: points.append(point)
+        self.assertEqual(run(), 0)
+        self.die_at, self.state = None, start
+        return points
+
+    def at(self, index, acts, dies):
+        """Let `acts` happen once the run has passed `index` points."""
+        calls = itertools.count()
+
+        def reached(*_):
+            if next(calls) != index:
+                return False
+            self.act(*acts)
+            return dies
+
+        self.die_at = reached
+
+    def finish(self, via_replay):
+        if via_replay:
+            code = self.recover()
+            if code != tx.NO_JOURNAL:
+                self.assertEqual(code, 0, self.said.getvalue())
+                return
+        standing = bool(self.pending())
+        code = self.submit()
+        finished = self.state["head"] == HEAD or standing and self.landed()
+        self.assertEqual(code, 0 if finished else 6, self.said.getvalue())
+
+    def landed(self):
+        return any(replay.has_journal(r["body"]) for r in self.published())
+
+    def test_an_edit_and_a_push_at_any_point_leave_a_whole_submission_or_none(self):
+        """After each call of a routed submit that ends there or runs on, a
+        person edits a label, pushes, or both. One retry or replay follows."""
+        for name, count in self.starts():
+            start, points = copy.deepcopy(self.state), self.points_of(self.submit)
+            self.assertIn("half-edge", points)
             outcomes = set()
-            for (label, on), dies, via_replay, index in itertools.product(
-                    self.EDITS, (True, False), (True, False), range(len(points))):
-                with self.subTest(owner=owner, label=label, on=on, dies=dies,
-                                  via_replay=via_replay, index=index, point=points[index]):
-                    self.state = copy.deepcopy(initial)
-                    calls = itertools.count()
-
-                    def edit(*_):
-                        if next(calls) != index:
-                            return False
-                        fake.set_label(self.state, label, on, "evin-other")
-                        return dies
-
-                    self.die_at = edit
+            for edit, push, dies, via_replay, index in itertools.product(
+                    (None, *self.EDITS), ((), ("push",)), (True, False), (True, False),
+                    range(len(points))):
+                with self.subTest(name, edit=edit, push=push, dies=dies, via_replay=via_replay,
+                                  index=index, point=points[index]):
+                    self.state = copy.deepcopy(start)
+                    acts = (edit, *push)
+                    self.at(index, acts, dies)
                     with contextlib.suppress(Died):
                         self.submit()
                     self.die_at = None
+                    self.assertEqual(tx.live_pending(fake.REPO, 7) is not None,
+                                     bool(self.pending()))
                     if dies or self.pending():
-                        code = self.recover() if via_replay else tx.NO_JOURNAL
-                        if code == tx.NO_JOURNAL:
-                            code = self.submit()
-                        self.assertEqual(code, 0, self.said.getvalue())
-                    outcomes.add(self.check_edited(count, label, on))
+                        self.finish(via_replay)
+                    outcomes.add(self.check_serial(start, count, acts))
             self.assertEqual(outcomes, {"published", "withdrawn"})
 
-    def check_edited(self, count, label, on):
-        labels = set(self.state["labels"])
-        self.assertEqual(self.pending(), [])
-        park = {"fleet:design-blocked", "fleet:wip"}
-        if len(self.published()) == count + 1:
-            self.assertLessEqual(park - ({label} if not on else set()), labels)
-            return "published"
-        self.assertEqual(len(self.published()), count)
-        self.assertLessEqual(labels & (park | {"fleet:needs-human"}), {label} if on else set())
-        if label == "human:re-review":
-            self.assertIn(label, labels)
-        decides = park | {"fleet:needs-human", "fleet:approved", "fleet:needs-fix",
-                          "fleet:design-unblocked"}
-        if not on or label not in decides:
-            lanes = fleet_launch_admission
-            self.assertIn(None, [lanes.review_refusal(labels - {CLAIM}, lane)
-                                 for lane in (lanes.SONNET_LANE, lanes.OPUS_LANE)],
-                          f"no review lane takes {sorted(labels)}")
-        return "withdrawn"
+    def test_a_recovery_met_by_more_edits_or_its_own_end_is_finished_by_the_next(self):
+        for name, count in self.starts():
+            start = copy.deepcopy(self.state)
+            for stop, first, dies in itertools.product(
+                    (writes("POST"), lambda p, _a: p == "before-edge",
+                     lambda p, _a: p == "half-edge", lambda p, _a: p == "after-edge",
+                     writes("PUT")),
+                    ((), ("push",), (("fleet:needs-human", True),), (("fleet:approved", False),),
+                     (("human:re-review", True), "push")),
+                    (True, False)):
+                self.state = copy.deepcopy(start)
+                self.die_at = stop
+                with self.assertRaises(Died):
+                    self.submit()
+                self.act(*first)
+                stopped, points = copy.deepcopy(self.state), self.points_of(self.recover)
+                for index, more in itertools.product(range(len(points)), (
+                        (), ("push",), (("fleet:design-blocked", False),),
+                        (("fleet:needs-human", True),), (("fleet:approved", True),))):
+                    with self.subTest(name, first=first, more=more, dies=dies, index=index):
+                        self.state = copy.deepcopy(stopped)
+                        self.at(index, more, dies)
+                        with contextlib.suppress(Died):
+                            self.assertEqual(self.recover(), 0, self.said.getvalue())
+                        self.die_at = None
+                        if self.pending():
+                            self.assertEqual(self.recover(), 0, self.said.getvalue())
+                        self.check_serial(start, count, (*first, *more))
 
-    def test_a_withdrawal_that_ends_at_any_point_is_finished_by_the_next(self):
+    def test_an_edge_that_ends_after_its_removals_leaves_a_reviewable_pull_request(self):
+        """The removals alone do not park, so an edit or a push withdraws the
+        review. What they took off is not put back: nothing says whose it was."""
+        for name, count in self.starts():
+            start = copy.deepcopy(self.state)
+            _add, remove = tx.edge_labels(self.edge)
+            for acts, via_replay in itertools.product(
+                    ((), ("push",), (("human:re-review", True),),
+                     (("fleet:needs-human", True), "push")), (True, False)):
+                with self.subTest(name, acts=acts, via_replay=via_replay):
+                    self.state, self.adds_first = copy.deepcopy(start), False
+                    self.die_at = lambda point, _a: point == "half-edge"
+                    with self.assertRaises(Died):
+                        self.submit()
+                    self.act(*acts)
+                    self.finish(via_replay)
+                    if not acts:
+                        self.assertEqual(self.check_serial(start, count, acts), "published")
+                        continue
+                    self.assertEqual((len(self.published()), self.pending()), (count, []))
+                    asked = {act[0] for act in acts if act != "push"}
+                    self.assertEqual(set(self.state["labels"]),
+                                     set(start["labels"]) - remove | asked)
+                    if not {"fleet:needs-human", "fleet:wip"} & set(self.state["labels"]):
+                        self.assertIsNone(fleet_launch_admission.review_refusal(
+                            set(self.state["labels"]) - {CLAIM},
+                            fleet_launch_admission.SONNET_LANE))
+
+    def test_a_new_heads_review_waits_for_the_stale_park_then_lands(self):
         for owner in (False, True):
             count = self.over_budget(owner)
-            self.die_at = writes("PUT")
+            self.die_at = lambda point, _a: point == "after-edge"
             with self.assertRaises(Died):
                 self.submit()
-            fake.set_label(self.state, "human:re-review")
-            initial, points = copy.deepcopy(self.state), []
-            self.die_at = lambda point, args: points.append(point)
+            self.act("push")
+            parked = copy.deepcopy(self.state)
+            self.assertEqual(self.recover(dry_run=True), 0)
+            self.assertEqual(self.state, parked)
+            self.body.write_text(TEXT.replace("d1", "d2"), encoding="utf-8")
+            self.assertEqual(self.submit(head=self.PUSHED, dispatch="d2"), 7)
+            self.assertIn("verdict-replay finishes it", self.said.getvalue())
             self.assertEqual(self.recover(), 0)
-            for index in range(len(points)):
-                with self.subTest(owner=owner, index=index):
-                    self.state = copy.deepcopy(initial)
-                    calls = itertools.count()
-                    self.die_at = lambda *_: next(calls) == index
-                    with self.assertRaises(Died):
-                        self.recover()
-                    self.assertIn(self.recover(), (0, tx.NO_JOURNAL))
-                    self.assertEqual(self.check_edited(count, "human:re-review", True),
-                                     "withdrawn")
+            self.assertEqual(self.submit(head=self.PUSHED, dispatch="d2"), 0)
+            self.assertEqual([r["commit_id"] for r in self.published()[count:]],
+                             [HEAD, self.PUSHED])
+
+    def test_a_dispatch_that_rewrites_its_review_finishes_its_park_first(self):
+        for stop in (writes("POST"), lambda point, _a: point == "after-edge", writes("PUT")):
+            for text in (TEXT.replace("Broken", "Still broken"), APPROVE_TEXT):
+                count = self.over_budget(False)
+                self.die_at = stop
+                with self.assertRaises(Died):
+                    self.submit()
+                self.body.write_text(text, encoding="utf-8")
+                self.assertEqual(self.submit(edge=replay.verdict_edge(text)[0]), 0)
+                self.assertEqual(self.pending(), [])
+                self.assertEqual([replay.journal_text(r["body"])
+                                  for r in self.published()[count:]], [TEXT, text])
+                self.assertIn("fleet:design-blocked", self.state["labels"])
 
     def test_a_draft_whose_labels_never_matched_its_cursor_is_withdrawn(self):
         for label, via_replay in itertools.product(
@@ -379,119 +498,29 @@ class Budget(TransactionCase):
         journal = replay.parse_journal(self.published()[-1]["body"])
         self.assertIn("human:re-review", journal["labels"])
 
-    def test_a_park_whose_labels_lag_its_events_keeps_the_draft(self):
-        self.over_budget(False)
-        stale = list(self.state["labels"])
-        self.die_at = writes("PUT")
-        with self.assertRaises(Died):
-            self.submit()
-        with mock.patch.object(tx.PullRequest, "head_and_labels", lambda _pull: (HEAD, stale)):
-            self.assertEqual(self.recover(), 1)
-        self.assertEqual(len(self.pending()), 1)
-        self.assertEqual(self.recover(), 0)
-        self.assertEqual(self.pending(), [])
-        self.assertIn("fleet:design-blocked", self.state["labels"])
-
-    def test_a_head_that_moves_under_a_replayed_park_leaves_nothing(self):
-        for match in ("GET events", "PUT reviews"):
-            with self.subTest(match):
+    def test_events_read_behind_a_park_never_withdraw_it(self):
+        for push, labels_too in itertools.product(((), ("push",)), (False, True)):
+            with self.subTest(push=push, labels_too=labels_too):
                 count = self.over_budget(False)
-                labels = sorted(self.state["labels"])
+                start = copy.deepcopy(self.state)
                 self.die_at = lambda point, _a: point == "after-edge"
                 with self.assertRaises(Died):
                     self.submit()
-                self.state["faults"] = [{"match": match, "mode": "ok",
-                                         "then": [["head", "9" * 40]]}]
-                self.assertEqual(self.recover(), 6)
-                self.assertEqual((len(self.published()), self.pending()), (count, []))
-                self.assertEqual(sorted(self.state["labels"]), labels)
-
-    PUSHED = "9" * 40
-
-    def finish_after_a_push(self, finisher):
-        """One lane's whole answer to a push over an interrupted park."""
-        if finisher == "replay":
-            self.assertIn(self.recover(), (0, tx.NO_JOURNAL), self.said.getvalue())
-        elif finisher == "retry":
-            self.assertEqual(self.submit(), 6)
-        else:
-            standing = bool(self.pending())
-            self.body.write_text(TEXT.replace("d1", "d2"), encoding="utf-8")
-            code = self.submit(head=self.PUSHED, dispatch="d2")
-            self.body.write_text(TEXT, encoding="utf-8")
-            if standing:
-                self.assertEqual(code, 7)
-                self.assertIn("verdict-replay finishes it", self.said.getvalue())
-                self.assertIsNotNone(tx.live_pending(fake.REPO, 7))
-                self.assertEqual(self.recover(), 0)
-
-    def test_a_push_between_an_interruption_and_its_recovery_strands_no_park(self):
-        """A person may also edit one label before the push. A published review
-        keeps its park; an unpublished one leaves neither draft nor park."""
-        for owner in (False, True):
-            count = self.over_budget(owner)
-            initial, points = copy.deepcopy(self.state), []
-            self.die_at = lambda point, args: points.append(point)
-            self.assertEqual(self.submit(), 0)
-            outcomes = set()
-            for edit, finisher, index in itertools.product(
-                    (None, *self.EDITS), ("replay", "retry"), range(len(points))):
-                with self.subTest(owner=owner, edit=edit, finisher=finisher, index=index,
-                                  point=points[index]):
-                    self.state = copy.deepcopy(initial)
-                    calls = itertools.count()
-                    self.die_at = lambda *_: next(calls) == index
-                    with self.assertRaises(Died):
-                        self.submit()
-                    if edit:
-                        fake.set_label(self.state, *edit, "evin-other")
-                    self.state["head"] = self.PUSHED
-                    self.assertEqual(tx.live_pending(fake.REPO, 7) is not None,
-                                     bool(self.pending()))
-                    self.finish_after_a_push(finisher)
-                    outcomes.add(self.check_edited(count, *(edit or ("none", True))))
-                    if not edit and len(self.published()) == count:
-                        self.assertEqual(sorted(self.state["labels"]), sorted(initial["labels"]))
-            self.assertEqual(outcomes, {"published", "withdrawn"})
-
-    def test_a_new_heads_review_waits_for_the_stale_park_then_lands(self):
-        for owner in (False, True):
-            count = self.over_budget(owner)
-            self.die_at = lambda point, _a: point == "after-edge"
-            with self.assertRaises(Died):
-                self.submit()
-            self.state["head"] = self.PUSHED
-            self.finish_after_a_push("new review")
-            self.assertEqual((len(self.published()), self.pending()), (count, []))
-            self.assertEqual(self.submit(head=self.PUSHED), 0)
-            self.assertEqual(self.transitions[-1], "verdict-over-budget-owner" if owner
-                             else "verdict-over-budget")
-            self.assertEqual(len(self.published()), count + 1)
-
-    def test_a_stale_park_recovery_that_ends_at_any_point_is_finished_by_the_next(self):
-        for owner in (False, True):
-            count = self.over_budget(owner)
-            labels = sorted(self.state["labels"])
-            self.die_at = lambda point, _a: point == "after-edge"
-            with self.assertRaises(Died):
-                self.submit()
-            self.state["head"] = self.PUSHED
-            parked = copy.deepcopy(self.state)
-            self.assertEqual(self.recover(dry_run=True), 0)
-            self.assertEqual(self.state, parked)
-            points = []
-            self.die_at = lambda point, args: points.append(point)
-            self.assertEqual(self.recover(), 0)
-            for index in range(len(points)):
-                with self.subTest(owner=owner, index=index):
-                    self.state = copy.deepcopy(parked)
-                    calls = itertools.count()
-                    self.die_at = lambda *_: next(calls) == index
-                    with self.assertRaises(Died):
-                        self.recover()
-                    self.assertIn(self.recover(), (0, tx.NO_JOURNAL))
-                    self.assertEqual((len(self.published()), self.pending()), (count, []))
-                    self.assertEqual(sorted(self.state["labels"]), labels)
+                self.act(*push)
+                pull, real = tx.PullRequest, tx.PullRequest.head_and_labels
+                behind = [1] * (1 if labels_too else tx.SETTLE_READS)
+                events = pull.events
+                with mock.patch.object(pull, "events", lambda p: (
+                        start["events"] if behind and behind.pop() else events(p))), \
+                        mock.patch.object(pull, "head_and_labels", lambda p: (
+                            real(p)[0], start["labels"] if behind and labels_too
+                            else real(p)[1])):
+                    code = self.recover()
+                if not labels_too:
+                    self.assertEqual((code, len(self.pending())), (1, 1))
+                    code = self.recover()
+                self.assertEqual(code, 0)
+                self.assertEqual(self.check_serial(start, count, push), "published")
 
     def test_a_repeat_review_of_a_ruled_head_spends_no_round(self):
         self.seed(4)
@@ -611,16 +640,16 @@ class Budget(TransactionCase):
         self.assertEqual(self.submit(), 0)
         self.assertEqual(self.transitions[-1], "verdict-over-budget")
 
-    def test_moved_head_retracts_the_park(self):
+    def test_a_head_that_moves_under_the_edge_keeps_the_findings(self):
         self.seed(3)
         pull = tx.PullRequest(fake.REPO, 7)
         self.assertEqual(tx.budget_edge(pull, self.published(), HEAD, TEXT),
                          "verdict-over-budget")
         self.assertEqual(tx.rulings(pull), {})
         self.beside = lambda: self.state.update(head=NEXT_HEAD)
-        self.assertEqual(self.submit(), 6)
-        self.assertEqual(sorted(self.state["labels"]), sorted([*BEFORE, CLAIM]))
-        self.assertEqual(len(self.state["reviews"]), 3)
+        self.assertEqual(self.submit(), 0)
+        self.assertEqual([r["commit_id"] for r in self.published()[3:]], [HEAD])
+        self.assertIn("fleet:design-blocked", self.state["labels"])
 
 
 class Submit(TransactionCase):

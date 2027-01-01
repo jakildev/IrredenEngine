@@ -172,8 +172,8 @@ line stays last); `--submit` refuses a body without its own dispatch's marker.
 **Verdict replay.** A review interrupted before it was published, or posted
 without its edge, is the sonnet lane's `verdict-replay:<repo>:<N>`, which runs
 `fleet-review-verdict --replay <N> --agent <your-worktree-name>`. Replay
-can finish a budget park. It publishes only proved, unsuperseded verdicts
-and withdraws other drafts ([`FLEET-RUNTIME.md`](FLEET-RUNTIME.md) § "The dispatch target").
+finishes a budget park and publishes a landed one. Other verdicts publish only
+when proved and unsuperseded, else it withdraws the draft ([`FLEET-RUNTIME.md`](FLEET-RUNTIME.md) § "The dispatch target").
 
 ---
 

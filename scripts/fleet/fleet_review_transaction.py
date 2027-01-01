@@ -28,17 +28,18 @@ before publication ends the submission: its own edge comes back off (`retract`)
 and the draft is withdrawn, so no verdict stands on a commit nobody reviewed.
 auto-rereview cannot do this. It acts only on an approval already in place at
 the push, and a push can land between the last head read and the edge. A pane
-that dies before its own retraction leaves the edge standing. No replay adopts
-an ordinary stale draft, and fleet-automerge refuses the head for want of a
-review. A parked verdict's replay retracts it, because a park keeps every
-review lane off the new head.
+that dies inside that window leaves its edge standing: the draft is stale, so
+no replay adopts it, and fleet-automerge refuses the head for want of a review.
 
-Recovery can finish a parked verdict under the replay claim. Otherwise
-it writes no label. It submits a proved journal, and deletes one whose
-edge is unproved or has been followed by another verdict event. A parked
-verdict is withdrawn only after its own park labels come off (`withdraw`): a
-design block whose findings nobody can read has no one to answer it. A
-submitted journaled review is final; nothing replays it.
+Recovery of a verdict edge writes no label. It submits a proved journal, and
+deletes one whose edge is unproved or has been followed by another verdict
+event. A submitted journaled review is final; nothing replays it.
+
+A budget park (`replay.ROUTES`) is never taken back, because the events cannot
+tell its labels from a person's. Once it has landed its findings are published,
+on whatever head and beside whatever label came later. Before that the draft is
+withdrawn and no label is written. So an interrupted park always ends as if the
+submission had finished before the later edit or push, or had never started.
 
 GitHub shows a pending review only to its author. Reviews are written under
 the panes' login while the daemons run as the App, so every read here uses the
@@ -68,7 +69,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
-import fleet_launch_admission  # noqa: E402
 import fleet_review_replay as replay  # noqa: E402
 from fleet_github_identity import user_environment  # noqa: E402
 
@@ -330,9 +330,8 @@ def cancel(pull, review_id, journal, why):
 def own_edge_labels(journal, events, labels):
     """(off, back, settled): the labels to remove and to restore so nothing of
     the journal's edge is left. A label another actor has touched since the
-    cursor is theirs, and beside one only a re-review they asked for and the
-    edge consumed is restored. `settled` is False while the labels and the
-    events disagree about a change."""
+    cursor is theirs, and beside one nothing is restored. `settled` is False
+    while a label shows a change the event list does not carry yet."""
     add, remove = edge_labels(journal["edge"])
     before, live = frozenset(journal["labels"]), frozenset(labels)
     added, removed = add - before, remove & before
@@ -350,20 +349,15 @@ def own_edge_labels(journal, events, labels):
     foreign = any(seen != ours.get(label, [])[:len(seen)] for label, seen in made.items())
     off = {label for label in added & live if made.get(label) == ["labeled"]}
     back = {label for label in removed - live if made.get(label) == ["unlabeled"]}
-    asked = {label for label in (remove & fleet_launch_admission.RECHECK_LABELS) - before - live
-             if made.get(label) == ["labeled", "unlabeled"]}
-    behind = {label for label, seen in made.items() if (seen[-1] == "labeled") != (label in live)}
     unread = ((added & live) | (removed - live)) - set(made)
-    if unread and accounts_for(rows, live & tracked_labels(journal["edge"])):
-        unread = set()
-    return off, asked if foreign else back, not (behind or unread)
+    return off, set() if foreign else back, not unread
 
 
-def retract(pull, review_id, journal, why="the head moved"):
-    """Take this submission's edge off the PR, then withdraw its draft. The
-    draft is deleted last: while it stands, the same command finds it and
-    finishes the retraction. One read never settles it, because the first can
-    still be behind the edge."""
+def retract(pull, review_id, journal):
+    """Take this submission's edge off a PR whose head has moved, then
+    withdraw its draft. The draft is deleted last: while it stands, the same
+    command finds it and finishes the retraction. One read never settles it,
+    because the first can still be behind the edge."""
     for attempt in range(SETTLE_READS):
         if attempt:
             pull.sleep(2)
@@ -374,14 +368,9 @@ def retract(pull, review_id, journal, why="the head moved"):
         elif settled and attempt:
             break
     else:
-        raise Stop(FAILED, f"could not take {journal['edge']} back off #{pull.number} ({why}); "
-                           "run the same command again")
-    cancel(pull, review_id, journal, f"{why} and {journal['edge']} no longer stands")
-
-
-def withdraw(pull, review_id, journal, why):
-    """Withdraw a draft that a newer event on its own head overtook."""
-    (retract if journal["edge"] in replay.ROUTES else cancel)(pull, review_id, journal, why)
+        raise Stop(FAILED, f"could not take {journal['edge']} back off #{pull.number}, whose "
+                           "head moved; run the same command again")
+    cancel(pull, review_id, journal, f"the head moved and {journal['edge']} no longer stands")
 
 
 def advance(pull, review_id, journal, ids, text):
@@ -394,19 +383,24 @@ def advance(pull, review_id, journal, ids, text):
     return proven
 
 
-def publish(pull, review_id, journal, text):
-    """Submit an edge-proven journal, or withdraw it when a verdict event has
-    landed since the proof. Writes no label but to take a park back off."""
-    state, _ids = settle(pull, journal, lambda s: s == PROVEN)
-    if state != PROVEN:
-        withdraw(pull, review_id, journal, "a newer verdict event stands")
-        return
+def post(pull, review_id, journal, text):
+    """Submit an edge-proven journal."""
     proc = pull.submit(review_id, replay.render_journal(journal, text))
     live = _find(pull.reviews(), review_id)
     if live is None or str(live.get("state")).upper() == "PENDING":
         raise Stop(FAILED, f"could not publish review {review_id} on #{pull.number}: "
                            f"{proc.stderr.strip()}")
     say(f"published the review on #{pull.number} with {journal['edge']} already in place.")
+
+
+def publish(pull, review_id, journal, text):
+    """Submit an edge-proven journal, or withdraw it when a verdict event has
+    landed since the proof. Writes no label."""
+    state, _ids = settle(pull, journal, lambda s: s == PROVEN)
+    if state != PROVEN:
+        cancel(pull, review_id, journal, "a newer verdict event stands")
+        return
+    post(pull, review_id, journal, text)
 
 
 def check_body(text, edge, dispatch, agent):
@@ -530,13 +524,77 @@ def land(pull, args, review_id, journal, text):
         elif state == UNSETTLED:
             state, ids = settle(pull, journal, lambda s: s == PROVEN)
         if state == DIVERGED:
-            withdraw(pull, review_id, journal, "another verdict event landed beside this one")
+            cancel(pull, review_id, journal, "another verdict event landed beside this one")
             return
         if state != PROVEN:
             raise Stop(FAILED, f"{args.edge} is {state} on #{args.pr}; the review stays "
                                "unpublished")
         journal = advance(pull, review_id, journal, ids, text)
     publish(pull, review_id, journal, text)
+
+
+def read_park(journal, events, labels):
+    """(landed, left, behind) of a budget park. It landed once every label it
+    had to add has been added since the cursor, whoever did it and whatever
+    came after. `left` is what it still has to remove: labels nobody has
+    touched since. `behind` is True while a label of the park is on and the
+    event list does not carry it yet."""
+    add, remove = edge_labels(journal["edge"])
+    before, live = frozenset(journal["labels"]), frozenset(labels)
+    rows = label_events(events, tracked_labels(journal["edge"]))
+    suffix = None if rows is None else suffix_after(rows, journal["cursor"])
+    if suffix is None:
+        return add <= live, frozenset(), False
+    added = {label for _id, event, label in suffix if event == "labeled"}
+    touched = {label for _id, _event, label in suffix}
+    return (add - before <= added, (remove & before & live) - touched,
+            bool((add - before) & live - touched)
+            and not accounts_for(rows, live & tracked_labels(journal["edge"])))
+
+
+def park(pull, args, journal):
+    """The suffix ids once the park has landed, or None when it has not and
+    something newer stands: a pushed head or a label event not of this edge.
+    None needs two readings, because one can be behind the edge."""
+    applied = absent = False
+    for attempt in range(SETTLE_READS):
+        if attempt:
+            pull.sleep(2)
+        head, labels = pull.head_and_labels()
+        events = pull.events()
+        state, ids = classify(journal, events, labels)
+        landed, left, behind = read_park(journal, events, labels)
+        overtaken = head != journal["head"] or state == DIVERGED
+        if landed and not left:
+            return ids
+        if not overtaken and not applied and state in (PRISTINE, PARTIAL):
+            try:
+                _apply_edge(pull, args, journal)
+                applied = True
+            except Stop as stop:
+                if stop.code != HEAD_MOVED:
+                    raise
+        elif landed:
+            pull.edit_labels((), left)
+        elif overtaken and not (applied or behind or state == UNSETTLED):
+            if absent:
+                return None
+            absent = True
+    raise Stop(FAILED, f"{journal['edge']} is unsettled on #{pull.number}; the review stays "
+                       "unpublished")
+
+
+def finish_park(pull, args, review_id, journal, text):
+    """Publish a routed review whose park landed, whatever happened since, and
+    return True. Withdraw one whose park never did and return False."""
+    if journal["phase"] == replay.PHASE_PREPARED:
+        ids = park(pull, args, journal)
+        if ids is None:
+            cancel(pull, review_id, journal, f"{journal['edge']} was overtaken before it landed")
+            return False
+        journal = advance(pull, review_id, journal, ids, text)
+    post(pull, review_id, journal, text)
+    return True
 
 
 def submit(args, sleep=time.sleep):
@@ -548,10 +606,15 @@ def submit(args, sleep=time.sleep):
     head, _labels = pull.head_and_labels()
     reviews = pull.reviews()
     draft_id, draft = own_draft(reviews, login, args)
-    if draft and draft["head"] != head and not args.dry_run:
-        # This dispatch's own submission, stopped between the move and the end
-        # of its retraction.
-        retract(pull, draft_id, draft)
+    if draft and not args.dry_run and (draft["edge"] in replay.ROUTES or draft["head"] != head):
+        # This dispatch's own submission, stopped before its end.
+        if draft["edge"] in replay.ROUTES:
+            held = replay.journal_text(_find(reviews, draft_id)["body"])
+            posted = finish_park(pull, args, draft_id, draft, held)
+            if draft["head"] == args.head and held == text and (posted or head == args.head):
+                return OK
+        else:
+            retract(pull, draft_id, draft)
         head, _labels = pull.head_and_labels()
         reviews = pull.reviews()
     if head != args.head:
@@ -616,6 +679,10 @@ def submit(args, sleep=time.sleep):
                                f"{proc.stderr.strip()}")
         review_id = created[0]["id"]
 
+    if args.edge in replay.ROUTES:
+        if not finish_park(pull, args, review_id, journal, text):
+            labels_on(pull, journal)
+        return OK
     try:
         land(pull, args, review_id, journal, text)
     except Stop as stop:
@@ -653,26 +720,11 @@ def recover(args, sleep=time.sleep):
         return NO_JOURNAL
     review = own_pending(reviews, login)[0]
     text = replay.journal_text(review.get("body"))
-    if journal["head"] != head:
-        if args.dry_run:
-            say(f"(dry-run) would withdraw the {journal['edge']} of {journal['head']} from "
-                f"#{args.pr}, which is now at {head}.")
-        else:
-            retract(pull, review["id"], journal)
-        return OK
     if args.dry_run:
         say(f"(dry-run) would finish the {journal['phase']} review on #{args.pr}.")
         return OK
     if journal["edge"] in replay.ROUTES:
-        args.edge = journal["edge"]
-        try:
-            land(pull, args, review["id"], journal, text)
-        except Stop as stop:
-            if stop.code == HEAD_MOVED:
-                standing = _find(pull.reviews(), review["id"]) or {}
-                retract(pull, review["id"],
-                        replay.parse_journal(standing.get("body")) or journal)
-            raise
+        finish_park(pull, args, review["id"], journal, text)
         return OK
     if journal["phase"] == replay.PHASE_PREPARED:
         state, ids = settle(pull, journal, lambda s: s in (PROVEN, PRISTINE))

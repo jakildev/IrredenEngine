@@ -272,7 +272,7 @@ def pending_journal(reviews, head_oid, actors=None):
     """The journal of the one pending review a replay acts on, or None.
     Two pending reviews, another login's and an unreadable journal are all
     None. So is one pinned to another head than `head_oid`, unless it parks
-    the PR: the park outlives a push, and only its replay takes it off."""
+    the PR: the park outlives a push, and only its replay publishes why."""
     actors = actors or review_actors()
     pending = [rev for rev in reviews or () if _fields(rev)[3] == "PENDING"]
     if not head_oid or len(pending) != 1:
