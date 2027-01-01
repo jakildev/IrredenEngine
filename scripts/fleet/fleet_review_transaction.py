@@ -17,7 +17,8 @@ and the labels are its result:
   PARTIAL    some of the edge's events and no other
   UNSETTLED  the events and the labels disagree (a read behind a write)
   PROVEN     exactly the edge's events, and its labels
-  DIVERGED   any other event, or a cursor the list no longer carries in place
+  DIVERGED   any other event, a cursor the list no longer carries in place, or
+             recorded labels that the events show never stood at the cursor
 
 Events are compared by identity and position, never by time or by the label
 set alone: a newer decision that restores the same labels still diverges.
@@ -30,9 +31,16 @@ the push, and a push can land between the last head read and the edge. A pane
 that dies inside that window leaves its edge standing: the draft is stale, so
 no replay adopts it, and fleet-automerge refuses the head for want of a review.
 
-Recovery writes no label. It submits a proved journal, and deletes one whose
-edge is unproved or has been followed by another verdict event. A submitted
-journaled review is final; nothing replays it.
+Recovery of a verdict edge writes no label. It submits a proved journal, and
+deletes one whose edge is unproved or has been followed by another verdict
+event. A submitted journaled review is final; nothing replays it.
+
+A budget park (`replay.ROUTES`) is never taken back, because the events cannot
+tell its labels from a person's. Once it has landed its findings are published,
+on whatever head and beside whatever label came later. Before that the draft is
+withdrawn and no label is written. Its edge is `add_first` in the state machine,
+so one that has not landed has removed nothing. So an interrupted park always ends as if the
+submission had finished before the later edit or push, or had never started.
 
 GitHub shows a pending review only to its author. Reviews are written under
 the panes' login while the daemons run as the App, so every read here uses the
@@ -41,9 +49,10 @@ user identity.
 CLI:
   submit  --repo S --pr N --head OID --edge E --body-file F --dispatch D
           --agent A --host H --transition-bin PATH [--dry-run]
-  recover --repo S --pr N
+  rule --repo S --pr N --choice bound|replace|split --body-file F --transition-bin PATH
+  recover --repo S --pr N --agent A --host H --transition-bin PATH
   state   --repo S --pr N --dispatch D    `none`, `pending` or `landed <edge>`
-  pending --repo S --pr N                 the adoptable journal's summary, or null
+  pending --repo S --pr N                 the replayable journal's summary, or null
 
 Exit: 0 done; 1 a GitHub call failed or its effect could not be confirmed (run
 the same command again, it resumes); 2 bad input; 3 (recover) no journal to
@@ -53,6 +62,7 @@ pending review stands on the PR.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -127,6 +137,12 @@ def suffix_after(rows, cursor):
     return rows[cursor["n"]:] if at < len(rows) and rows[at][0] == cursor["id"] else None
 
 
+def accounts_for(rows, live):
+    """True when the events say exactly the `live` tracked labels are on."""
+    return {label for label, event in {row[2]: row[1] for row in rows}.items()
+            if event == "labeled"} == live
+
+
 def classify(journal, events, labels):
     """(state, suffix ids) of `journal` against the live events and labels."""
     add, remove = edge_labels(journal["edge"])
@@ -146,10 +162,13 @@ def classify(journal, events, labels):
         return DIVERGED, ids
     if journal["phase"] == replay.PHASE_EDGE_PROVEN and ids != journal["suffix"]:
         return DIVERGED, ids
+    # Events that explain the live labels are not behind them, so a mismatch
+    # is the journal's: no later read can settle it.
+    mismatch = DIVERGED if accounts_for(rows, live) else UNSETTLED
     if set(made) == expected:
-        return (PROVEN if live == after else UNSETTLED), ids
+        return (PROVEN if live == after else mismatch), ids
     if not made:
-        return (PRISTINE if live == before else UNSETTLED), ids
+        return (PRISTINE if live == before else mismatch), ids
     return PARTIAL, ids
 
 
@@ -198,6 +217,15 @@ class PullRequest:
         return self._read("the reviews", [
             "api", f"repos/{self.repo}/pulls/{self.number}/reviews?per_page=100",
             "--paginate"], replay.load_review_pages)
+
+    def comments(self):
+        return self._read("the rulings", [
+            "api", f"repos/{self.repo}/issues/{self.number}/comments?per_page=100",
+            "--paginate"], replay.load_review_pages)
+
+    def comment(self, body):
+        return self._gh(["api", "-X", "POST", f"repos/{self.repo}/issues/{self.number}/comments",
+                         "--input", "-"], {"body": body})
 
     def edit_labels(self, add, remove):
         args = ["pr", "edit", str(self.number), "--repo", self.repo]
@@ -265,6 +293,25 @@ def settle(pull, journal, done):
         if state == DIVERGED or done(state):
             break
     return state, ids
+
+
+def snapshot(pull, head, edge):
+    """(cursor, tracked labels) as they stood together. The two come from
+    separate reads, so a label edit between them shows up as events that do not
+    account for the labels. A reading that repeats is taken as it is: GitHub
+    makes no event when a label is deleted from the repository."""
+    tracked, previous = tracked_labels(edge), None
+    for attempt in range(SETTLE_READS):
+        if attempt:
+            pull.sleep(2)
+        live = frozenset(labels_on(pull, {"head": head})) & tracked
+        rows = label_events(pull.events(), tracked)
+        if rows is None:
+            raise Stop(FAILED, f"the label events of #{pull.number} carry no usable identity")
+        if accounts_for(rows, live) or (rows, live) == previous:
+            return cursor_of(rows), sorted(live)
+        previous = rows, live
+    raise Stop(FAILED, f"the labels of #{pull.number} keep changing; nothing was written")
 
 
 def cancel(pull, review_id, journal, why):
@@ -337,6 +384,16 @@ def advance(pull, review_id, journal, ids, text):
     return proven
 
 
+def post(pull, review_id, journal, text):
+    """Submit an edge-proven journal."""
+    proc = pull.submit(review_id, replay.render_journal(journal, text))
+    live = _find(pull.reviews(), review_id)
+    if live is None or str(live.get("state")).upper() == "PENDING":
+        raise Stop(FAILED, f"could not publish review {review_id} on #{pull.number}: "
+                           f"{proc.stderr.strip()}")
+    say(f"published the review on #{pull.number} with {journal['edge']} already in place.")
+
+
 def publish(pull, review_id, journal, text):
     """Submit an edge-proven journal, or withdraw it when a verdict event has
     landed since the proof. Writes no label."""
@@ -344,12 +401,7 @@ def publish(pull, review_id, journal, text):
     if state != PROVEN:
         cancel(pull, review_id, journal, "a newer verdict event stands")
         return
-    proc = pull.submit(review_id, replay.render_journal(journal, text))
-    live = _find(pull.reviews(), review_id)
-    if live is None or str(live.get("state")).upper() == "PENDING":
-        raise Stop(FAILED, f"could not publish review {review_id} on #{pull.number}: "
-                           f"{proc.stderr.strip()}")
-    say(f"published the review on #{pull.number} with {journal['edge']} already in place.")
+    post(pull, review_id, journal, text)
 
 
 def check_body(text, edge, dispatch, agent):
@@ -366,16 +418,91 @@ def check_body(text, edge, dispatch, agent):
                           f"<!-- fleet-review dispatch={dispatch} agent={agent} -->")
 
 
+RULING = re.compile(r"<!-- fleet-ruling review=(\d+) choice=(bound|replace|split) -->\r?\n")
+
+
+def rulings(pull):
+    actors = replay.review_actors()
+    result = {}
+    for comment in pull.comments():
+        match = RULING.match(comment.get("body") or "")
+        if match and _author(comment) in actors:
+            result[int(match[1])] = comment["body"].replace("\r\n", "\n").strip()
+    return result
+
+
+def budget_edge(pull, reviews, head, text=None):
+    rows = replay.blocking_reviews(reviews)
+    heads = {oid for oid, _ in rows} | {head}
+    if len(heads) == replay.LAST_ROUND and text is not None and not re.match(
+            r"^[#*_ \t]*Third round\b", text):
+        raise Stop(USAGE, "Start the first line with 'Third round'. This is the last round. "
+                          "List every remaining blocking finding. The next goes for a ruling.")
+    if len(heads) <= replay.LAST_ROUND:
+        return replay.EDGE_NEEDS_FIX
+    answered = rulings(pull)
+    for index in reversed(range(len(rows))):
+        if rows[index][1] in answered:
+            ruled = {oid for oid, _ in rows[:index + 1]}
+            return replay.EDGE_NEEDS_FIX if len(heads - ruled) <= 1 else replay.OWNER
+    return replay.OVER_BUDGET
+
+
+def transition(pull, args, edge):
+    proc = subprocess.run(
+        [shutil.which("bash") or "bash", args.transition_bin, edge, str(pull.number),
+         "--repo", pull.repo], env=pull.env, capture_output=True, text=True, encoding="utf-8")
+    sys.stderr.write(proc.stdout + proc.stderr)
+    return proc.returncode
+
+
+def rule(args, sleep=time.sleep):
+    with open(args.body_file, encoding="utf-8") as handle:
+        text = handle.read().strip()
+    sections = re.split(r"(?m)^## (Still blocks|Does not block)[ \t]*$", text)
+    if (len(sections) != 5 or sections[1::2] != ["Still blocks", "Does not block"]
+            or not all(part.strip() for part in sections[2::2])):
+        raise Stop(USAGE, "Supply nonempty ## Still blocks and ## Does not block sections")
+    pull = PullRequest(args.repo, args.pr, sleep)
+    if pull.login() not in replay.review_actors():
+        raise Stop(USAGE, "only a FLEET_REVIEW_ACTORS login can record a ruling")
+    head, labels = pull.head_and_labels()
+    reviews = pull.reviews()
+    rows = replay.blocking_reviews(reviews)
+    if ("fleet:design-blocked" not in labels or "fleet:needs-human" in labels
+            or len({oid for oid, _ in rows}) <= replay.LAST_ROUND
+            or any(r["state"].upper() == "PENDING" for r in reviews)):
+        raise Stop(USAGE, "need an over-budget design block without a pending review or owner hold")
+    review_id = rows[-1][1]
+    if not isinstance(review_id, int):
+        raise Stop(FAILED, "missing review identity")
+    body = (f"<!-- fleet-ruling review={review_id} choice={args.choice} -->\n"
+            f"## Ruling — {args.choice} (review {review_id})\n\n{text}")
+    recorded = rulings(pull).get(review_id) == body
+    if args.dry_run:
+        say(f"(dry-run) would record {args.choice} and apply design-unblock")
+        return OK
+    if not recorded:
+        if pull.head_and_labels() != (head, labels):
+            raise Stop(HEAD_MOVED, "head or labels changed before the ruling")
+        pull.comment(body)
+        if rulings(pull).get(review_id) != body:
+            raise Stop(FAILED, "could not confirm the ruling. Retry the same command")
+    live_head, live_labels = pull.head_and_labels()
+    if ("fleet:needs-human" in live_labels or "fleet:design-blocked" not in live_labels
+            or live_head != head or pull.reviews() != reviews):
+        raise Stop(HEAD_MOVED, "the review or head changed before design-unblock")
+    if transition(pull, args, "design-unblock"):
+        raise Stop(FAILED, "could not confirm design-unblock")
+    return OK
+
+
 def _apply_edge(pull, args, journal):
     labels = labels_on(pull, journal)
     claim = f"fleet:reviewing-{args.host}-{args.agent}"
     if claim not in labels:
         raise Stop(FAILED, f"'{claim}' is no longer on #{pull.number}; the edge was not applied")
-    proc = subprocess.run(
-        [shutil.which("bash") or "bash", args.transition_bin, journal["edge"],
-         str(pull.number), "--repo", pull.repo],
-        capture_output=True, text=True, encoding="utf-8")
-    sys.stderr.write(proc.stdout + proc.stderr)
+    transition(pull, args, journal["edge"])
 
 
 def own_draft(reviews, login, args):
@@ -407,20 +534,89 @@ def land(pull, args, review_id, journal, text):
     publish(pull, review_id, journal, text)
 
 
+def read_park(journal, events, labels):
+    """(landed, left, behind) of a budget park. It landed once every label it
+    had to add has been added since the cursor, whoever did it and whatever
+    came after. `left` is what it still has to remove: labels nobody has
+    touched since. `behind` is True while a label of the park is on and the
+    event list does not carry it yet."""
+    add, remove = edge_labels(journal["edge"])
+    before, live = frozenset(journal["labels"]), frozenset(labels)
+    rows = label_events(events, tracked_labels(journal["edge"]))
+    suffix = None if rows is None else suffix_after(rows, journal["cursor"])
+    if suffix is None:
+        return add <= live, frozenset(), False
+    added = {label for _id, event, label in suffix if event == "labeled"}
+    touched = {label for _id, _event, label in suffix}
+    return (add - before <= added, (remove & before & live) - touched,
+            bool((add - before) & live - touched)
+            and not accounts_for(rows, live & tracked_labels(journal["edge"])))
+
+
+def park(pull, args, journal):
+    """The suffix ids once the park has landed, or None when it has not and
+    something newer stands: a pushed head or a label event not of this edge.
+    None needs two readings, because one can be behind the edge."""
+    applied = absent = False
+    for attempt in range(SETTLE_READS):
+        if attempt:
+            pull.sleep(2)
+        head, labels = pull.head_and_labels()
+        events = pull.events()
+        state, ids = classify(journal, events, labels)
+        landed, left, behind = read_park(journal, events, labels)
+        overtaken = head != journal["head"] or state == DIVERGED
+        if landed and not left:
+            return ids
+        if not overtaken and not applied and state in (PRISTINE, PARTIAL):
+            try:
+                _apply_edge(pull, args, journal)
+                applied = True
+            except Stop as stop:
+                if stop.code != HEAD_MOVED:
+                    raise
+        elif landed:
+            pull.edit_labels((), left)
+        elif overtaken and not (applied or behind or state == UNSETTLED):
+            if absent:
+                return None
+            absent = True
+    raise Stop(FAILED, f"{journal['edge']} is unsettled on #{pull.number}; the review stays "
+                       "unpublished")
+
+
+def finish_park(pull, args, review_id, journal, text):
+    """Publish a routed review whose park landed, whatever happened since, and
+    return True. Withdraw one whose park never did and return False."""
+    if journal["phase"] == replay.PHASE_PREPARED:
+        ids = park(pull, args, journal)
+        if ids is None:
+            cancel(pull, review_id, journal, f"{journal['edge']} was overtaken before it landed")
+            return False
+        journal = advance(pull, review_id, journal, ids, text)
+    post(pull, review_id, journal, text)
+    return True
+
+
 def submit(args, sleep=time.sleep):
     with open(args.body_file, encoding="utf-8") as handle:
         text = handle.read().replace("\r\n", "\n").strip()
     check_body(text, args.edge, args.dispatch, args.agent)
     pull = PullRequest(args.repo, args.pr, sleep)
     login = pull.login()
-    head, labels = pull.head_and_labels()
+    head, _labels = pull.head_and_labels()
     reviews = pull.reviews()
     draft_id, draft = own_draft(reviews, login, args)
-    if draft and draft["head"] != head and not args.dry_run:
-        # This dispatch's own submission, stopped between the move and the end
-        # of its retraction.
-        retract(pull, draft_id, draft)
-        head, labels = pull.head_and_labels()
+    if draft and not args.dry_run and (draft["edge"] in replay.ROUTES or draft["head"] != head):
+        # This dispatch's own submission, stopped before its end.
+        if draft["edge"] in replay.ROUTES:
+            held = replay.journal_text(_find(reviews, draft_id)["body"])
+            posted = finish_park(pull, args, draft_id, draft, held)
+            if draft["head"] == args.head and held == text and (posted or head == args.head):
+                return OK
+        else:
+            retract(pull, draft_id, draft)
+        head, _labels = pull.head_and_labels()
         reviews = pull.reviews()
     if head != args.head:
         raise Stop(HEAD_MOVED, f"#{args.pr} is at {head}, not the reviewed {args.head}; "
@@ -433,6 +629,10 @@ def submit(args, sleep=time.sleep):
                 and replay.journal_text(review.get("body")) == text):
             say(f"this dispatch's review of #{args.pr} is already published.")
             return OK
+    if args.edge == replay.EDGE_NEEDS_FIX:
+        args.edge = budget_edge(pull, reviews, head, text)
+        if args.edge in replay.ROUTES:
+            say(f"review budget exceeded, routing findings via {args.edge}")
     standing = own_pending(reviews, login)
     if len(standing) > 1:
         raise Stop(PENDING_STANDS, f"#{args.pr} carries {len(standing)} pending reviews")
@@ -448,9 +648,9 @@ def submit(args, sleep=time.sleep):
                 and replay.journal_text(review.get("body")) == text):
             journal, review_id = found, review["id"]
         elif not mine:
-            if found["head"] == review.get("commit_id") == head:
-                raise Stop(PENDING_STANDS, f"an interrupted review of this head stands on "
-                                           f"#{args.pr}; its verdict-replay finishes it")
+            if replay.pending_journal(reviews, head, (login,)):
+                raise Stop(PENDING_STANDS, f"an interrupted review stands on #{args.pr}; its "
+                                           "verdict-replay finishes it")
             raise Stop(PENDING_STANDS, f"dispatch {found['dispatch']} ({found['agent']}) left "
                                        f"unpublished review {review['id']} of {found['head']} on "
                                        f"#{args.pr}, which is now at {head}. Nothing replays or "
@@ -467,13 +667,10 @@ def submit(args, sleep=time.sleep):
         return OK
 
     if journal is None:
-        tracked = tracked_labels(args.edge)
-        rows = label_events(pull.events(), tracked)
-        if rows is None:
-            raise Stop(FAILED, f"the label events of #{args.pr} carry no usable identity")
+        cursor, standing_labels = snapshot(pull, head, args.edge)
         journal = {"v": replay.JOURNAL_VERSION, "dispatch": args.dispatch, "agent": args.agent,
                    "host": args.host, "head": head, "edge": args.edge,
-                   "cursor": cursor_of(rows), "labels": sorted(tracked & set(labels)),
+                   "cursor": cursor, "labels": standing_labels,
                    "phase": replay.PHASE_PREPARED, "suffix": []}
         proc = pull.create_pending(head, replay.render_journal(journal, text))
         created = own_pending(pull.reviews(), login)
@@ -483,6 +680,10 @@ def submit(args, sleep=time.sleep):
                                f"{proc.stderr.strip()}")
         review_id = created[0]["id"]
 
+    if args.edge in replay.ROUTES:
+        if not finish_park(pull, args, review_id, journal, text):
+            labels_on(pull, journal)
+        return OK
     try:
         land(pull, args, review_id, journal, text)
     except Stop as stop:
@@ -504,11 +705,27 @@ def recover(args, sleep=time.sleep):
         if last is not None and _author(last) == login and replay.has_journal(last.get("body")):
             say(f"the review on #{args.pr} is already published with its edge; nothing to replay.")
             return OK
+        if (replay.is_fleet_review(last)
+                and replay.verdict_edge(last["body"])[0] == replay.EDGE_NEEDS_FIX):
+            edge = budget_edge(pull, reviews, head)
+            if edge in replay.ROUTES:
+                live_head, labels = pull.head_and_labels()
+                if f"fleet:reviewing-{args.host}-{args.agent}" not in labels:
+                    raise Stop(FAILED, "review claim lost during replay")
+                if live_head != head:
+                    raise Stop(HEAD_MOVED, "head moved during replay")
+                say(f"routing the published findings via {edge}")
+                if not args.dry_run and transition(pull, args, edge):
+                    raise Stop(FAILED, "could not apply the routed edge")
+                return OK
         return NO_JOURNAL
     review = own_pending(reviews, login)[0]
     text = replay.journal_text(review.get("body"))
     if args.dry_run:
         say(f"(dry-run) would finish the {journal['phase']} review on #{args.pr}.")
+        return OK
+    if journal["edge"] in replay.ROUTES:
+        finish_park(pull, args, review["id"], journal, text)
         return OK
     if journal["phase"] == replay.PHASE_PREPARED:
         state, ids = settle(pull, journal, lambda s: s in (PROVEN, PRISTINE))
@@ -527,7 +744,7 @@ def summary(journal):
 
 
 def live_pending(repo, number):
-    """The summary of the adoptable journal on the PR's live head, or None.
+    """The summary of the journal a replay of the PR acts on, or None.
     Raises Stop when GitHub cannot answer."""
     pull = PullRequest(repo, number)
     head, _labels = pull.head_and_labels()
@@ -541,8 +758,8 @@ OPEN_PENDING_QUERY = """query($owner:String!,$name:String!,$endCursor:String){
 
 
 def open_pending(repo):
-    """{PR number: summary} for every open PR of `repo` whose head carries an
-    adoptable journal. Raises Stop when GitHub cannot answer."""
+    """{PR number: summary} for every open PR of `repo` that carries a journal
+    a replay acts on. Raises Stop when GitHub cannot answer."""
     owner, name = repo.split("/", 1)
     try:
         proc = fleet_github.run(
@@ -585,7 +802,8 @@ def main(argv):
         sys.stdout.reconfigure(newline="\n")
     parser = argparse.ArgumentParser(prog="fleet_review_transaction.py")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    commands = {name: sub.add_parser(name) for name in ("submit", "recover", "state", "pending")}
+    commands = {name: sub.add_parser(name) for name in (
+        "submit", "recover", "state", "pending", "rule")}
     for command in commands.values():
         command.add_argument("--repo", required=True)
         command.add_argument("--pr", required=True, type=int)
@@ -593,10 +811,17 @@ def main(argv):
                  "--transition-bin"):
         commands["submit"].add_argument(flag, required=True)
     commands["state"].add_argument("--dispatch", required=True)
-    for name in ("submit", "recover"):
+    for flag in ("--agent", "--host", "--transition-bin"):
+        commands["recover"].add_argument(flag, required=True)
+    commands["rule"].add_argument("--choice", choices=("bound", "replace", "split"), required=True)
+    for flag in ("--body-file", "--transition-bin"):
+        commands["rule"].add_argument(flag, required=True)
+    for name in ("submit", "recover", "rule"):
         commands[name].add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv[1:])
     try:
+        if args.cmd == "rule":
+            return rule(args)
         if args.cmd == "submit":
             return submit(args)
         if args.cmd == "recover":

@@ -662,8 +662,11 @@ Meta / housekeeping
                                  exit 1: it resumes, never duplicates
   fleet-review-verdict --replay <pr> --agent <name> [--repo …]
                                  finish or withdraw an interrupted --submit
-                                 (no label write), or apply the edge a review
-                                 posted without one names
+                                 and its budget park, or apply the edge a
+                                 review posted without one names
+  fleet-review-verdict --rule <bound|replace|split> <pr> --body-file <f> --agent <name> [--repo …]
+                                 answer a PR past its review budget, then
+                                 design-unblock it
   fleet-review-verdict <verdict-transition> <pr> [--agent <name>] [--repo …] [--dry-run]
                                  label-only form (smoke, interactive): a
                                  guard in front of fleet-transition for the

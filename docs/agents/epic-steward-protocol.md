@@ -138,7 +138,8 @@ and amendments go to the downstream repo only.
 ### Flow a — design-block triage
 
 Scope: `fleet:design-blocked` PRs whose backing issue (`Closes #N`, or
-branch match) is on a claimed umbrella's checklist, plus
+branch match) is on a claimed umbrella's checklist, excluding review overflow
+(`review_rounds` above three belongs to the design answerer), plus
 distribution on a claimed umbrella once `fleet:steward-proposal` is absent.
 Each parked `fleet:design-proposed` PR supplies a trigger. Without one,
 the scout emits a single `distribute` trigger with the ledger's proposal

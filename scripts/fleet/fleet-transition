@@ -11,10 +11,14 @@
 #   3. every label the edge references is a real node in the JSON.
 # It then writes the *effective* delta (only remove labels actually
 # present, only add labels actually absent) in a single `gh ... edit`
-# call. Re-applying a transition is a clean no-op.
+# call, two on an add_first edge. Re-applying a transition is a clean no-op.
 # An edge declaring "requires_ready": true also ends with the PR not a draft:
 # a draft is marked ready BEFORE any label moves, so a refusal leaves the
 # labels (and so the PR's owner) as they were.
+# An edge declaring "add_first": true writes its additions in one call and its
+# removals in a second. A single edit promises no order between the two: the
+# REST fallback deletes label by label before it adds. With add_first, a
+# process that ends partway leaves every addition on, or no label changed.
 #
 # A hand-typed `gh pr edit <N> --remove-label A --remove-label B
 #   --add-label C` is NOT atomic: gh processes removals left-to-right and
@@ -163,6 +167,7 @@ if [[ "$requires_ready" == "true" && "$scope" != "pr" ]]; then
     echo "$PROG: transition '$transition' declares requires_ready but is scope=$scope; only a PR has a draft state." >&2
     exit 2
 fi
+add_first=$(jq -r '.add_first // false' <<<"$edge" | tr -d '\r')
 
 # Typo protection: every label the edge names must be a real node.
 unknown=()
@@ -228,9 +233,9 @@ if [[ ${#del[@]} -eq 0 && ${#add[@]} -eq 0 && "$is_draft" == "false" ]]; then
     exit 0
 fi
 
-edit_args=()
-for l in ${add[@]+"${add[@]}"}; do edit_args+=(--add-label "$l"); done
-for l in ${del[@]+"${del[@]}"}; do edit_args+=(--remove-label "$l"); done
+add_args=(); del_args=()
+for l in ${add[@]+"${add[@]}"}; do add_args+=(--add-label "$l"); done
+for l in ${del[@]+"${del[@]}"}; do del_args+=(--remove-label "$l"); done
 
 if [[ "$dry_run" -eq 1 ]]; then
     echo "$PROG: [dry-run] $describe"
@@ -251,21 +256,28 @@ if [[ "$is_draft" == "true" ]]; then
         exit 1
     fi
     summary+=" marked ready"
-    if [[ ${#edit_args[@]} -eq 0 ]]; then
+    if [[ ${#add_args[@]} -eq 0 && ${#del_args[@]} -eq 0 ]]; then
         echo "$PROG: $describe —${summary}"
         exit 0
     fi
 fi
 
 # ----------------------------------------------------------------------
-# Apply in a single edit call, then verify convergence (one retry under
-# GitHub label eventual-consistency).
+# Apply in one edit call, two when add_first, then verify convergence (one
+# retry under GitHub label eventual-consistency).
 # ----------------------------------------------------------------------
-apply_delta() {  # args: edit flag pairs
+edit_labels() {  # args: edit flag pairs
     gh "$gh_kind" edit "$number" ${repo_args[@]+"${repo_args[@]}"} "$@" >/dev/null 2>&1
 }
+apply_delta() {  # writes add_args and del_args
+    if [[ "$add_first" == "true" && ${#add_args[@]} -gt 0 && ${#del_args[@]} -gt 0 ]]; then
+        edit_labels ${add_args[@]+"${add_args[@]}"} && edit_labels ${del_args[@]+"${del_args[@]}"}
+    else
+        edit_labels ${add_args[@]+"${add_args[@]}"} ${del_args[@]+"${del_args[@]}"}
+    fi
+}
 
-if ! apply_delta ${edit_args[@]+"${edit_args[@]}"}; then
+if ! apply_delta; then
     echo "$PROG: gh $gh_kind edit failed for #$number" >&2
     exit 1
 fi
@@ -288,10 +300,10 @@ verify_and_residual() {  # populates global r_add/r_del with what's still off
 if verify_and_residual; then
     if [[ ${#r_add[@]} -gt 0 || ${#r_del[@]} -gt 0 ]]; then
         # One corrective re-apply for transient propagation gaps.
-        retry=()
-        for l in ${r_add[@]+"${r_add[@]}"}; do retry+=(--add-label "$l"); done
-        for l in ${r_del[@]+"${r_del[@]}"}; do retry+=(--remove-label "$l"); done
-        apply_delta ${retry[@]+"${retry[@]}"} || true
+        add_args=(); del_args=()
+        for l in ${r_add[@]+"${r_add[@]}"}; do add_args+=(--add-label "$l"); done
+        for l in ${r_del[@]+"${r_del[@]}"}; do del_args+=(--remove-label "$l"); done
+        apply_delta || true
         if verify_and_residual && { [[ ${#r_add[@]} -gt 0 || ${#r_del[@]} -gt 0 ]]; }; then
             echo "$PROG: $describe — applied but did not converge (still off: add=${r_add[*]-} remove=${r_del[*]-})" >&2
             exit 1

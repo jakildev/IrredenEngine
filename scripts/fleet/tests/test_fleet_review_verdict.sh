@@ -873,5 +873,33 @@ assert_eq "$(tx_run verdict-approve 7)" "7" "T31 another edge: exits 7"
 assert_eq "$(tx_get 's["log"]')" "[]" "T31 nothing is written"
 
 echo ""
+echo "T32: review budget and design answer"
+assert_eq "$("$WRAPPER" --help | grep -c -- " --rule " | tr -d ' \r')" "2" "T32 help lists rulings"
+tx_stage fleet:reviewing-mac-worker-2
+python3 - "$FAKE_GH_STATE" "$BODIES/tx" <<'PYTHON'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["reviews"] = [dict(id=i, commit_id=str(i)*40, user={"login":"jakildev"},
+                     author_association="OWNER", state="COMMENTED", submitted_at="2026-01-01",
+                     body=open(sys.argv[2]).read()) for i in range(1, 4)]
+json.dump(s, open(sys.argv[1], "w"))
+PYTHON
+assert_eq "$(tx_run verdict-over-budget 7)" "2" "T32 callers cannot select the route"
+assert_eq "$(tx_run "${SUBMIT[@]}")" "0" "T32 fourth review is parked"
+assert_eq "$(marker)" "owner/engine#7" "T32 routed verdict records release marker"
+assert_eq "$(tx_get '"fleet:design-blocked" in s["labels"]')" "True" "T32 routed edge"
+printf '## Still blocks\nCorrectness\n## Does not block\nStyle\n' >"$BODIES/rule"
+assert_eq "$(tx_run --rule other 7 --body-file "$BODIES/rule")" "2" "T32 unknown choice"
+assert_eq "$(tx_run --rule bound 7 --body-file "$BODIES/rule")" "0" "T32 ruling"
+assert_eq "$(tx_get 'len(s["comments"]), "fleet:design-unblocked" in s["labels"]')" "(1, True)" "T32 comment and unblock"
+python3 - "$FAKE_GH_STATE" "$BODIES/tx" <<'PYTHON'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["reviews"][-1]["body"] = open(sys.argv[2]).read()
+s["comments"] = []
+json.dump(s, open(sys.argv[1], "w"))
+PYTHON
+assert_eq "$(tx_run --replay 7)" "0" "T32 replay routes an unjournaled fourth review"
+assert_eq "$(tx_get '"fleet:design-blocked" in s["labels"], "fleet:needs-fix" in s["labels"]')" "(True, False)" "T32 replay parks"
 echo "PASS: $PASS  FAIL: $FAIL"
 (( FAIL == 0 ))

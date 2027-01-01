@@ -78,7 +78,7 @@ gate reopens.
 A `verdict-replay` target (sonnet-reviewer lane) is a PR whose review was
 interrupted between its body and its edge. Run `fleet-review-verdict --replay
 <N> --agent <basename>` (`--repo <game-slug>` for game), then release: it
-publishes or withdraws a pending review without a label write, or applies the
+publishes or withdraws a pending review, its budget park included, or applies the
 edge a published one names. Never run `review-pr`, never `gh pr review`. Exit 6
 (no fleet review, an ambiguous verdict, the head moved) is a `decline`.
 
