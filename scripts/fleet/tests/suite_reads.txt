@@ -111,6 +111,7 @@ docs/perf/**                                                     test_perf_doc_c
 docs/perf/build-time/**                                          test_lint_comment_refs.py
 docs/perf/current-master-qualification/refused-44e89a222/release-profiling-on-yaw0/round-1/manifest.json test_perf_gate_controls.py
 docs/perf/fog-ceiling-retention/body-exemption-first/excluded-head-identity-2-quiet-breach/manifest.json test_perf_gate_controls.py
+docs/perf/instruction-count-trial/**                             test_lint_comment_refs.py
 docs/perf/metal-frame-overlap/presented-correction/raw/offscreen-0/r1/million-head-overlap/manifest.json test_perf_gate_controls.py
 engine/data/images/irreden_engine_logo_v6_alpha.png              test_launcher_shortcut.sh
 engine/entity/src/archetype.cpp                                  test_lint_rules_sweeps.py
@@ -259,6 +260,7 @@ engine/tools/lib/quiet_window.py                                 test_quiet_runt
 engine/tools/lib/quiet_window.py                                 test_quiet_window_windows.py
 engine/tools/py/ir_build_record.py                               test_fleet_codex.py
 engine/tools/py/ir_build_record.py                               test_fleet_plan_lint.sh
+engine/tools/py/ir_build_record.py                               test_instruction_count.py
 engine/tools/py/ir_build_record.py                               test_ir_build_dir_resolution.sh
 engine/tools/py/ir_build_record.py                               test_ir_build_exclusion.py
 engine/tools/py/ir_build_record.py                               test_ir_build_fit_jobs.sh
@@ -304,12 +306,17 @@ scripts/lint_instruction_size.py                                 test_lint_instr
 scripts/perf/**                                                  test_perf_gate_controls.py
 scripts/perf/ci_gate.py                                          test_prefab_header_scope.py
 scripts/perf/ci_scope.py                                         test_prefab_header_scope.py
+scripts/perf/compare_perf_runs.py                                test_instruction_count.py
 scripts/perf/compare_perf_runs.py                                test_prefab_header_scope.py
 scripts/perf/quiet_guard.py                                      test_build_time.py
+scripts/perf/quiet_guard.py                                      test_instruction_count.py
+scripts/perf/repeat_profile.py                                   test_instruction_count.py
 scripts/perf/slow_block_census.py                                test_prefab_header_scope.py
 scripts/perf/test_*.py                                           test_fleet_test_selection.py
 scripts/perf/test_ci_scope.py                                    test_prefab_header_scope.py
 scripts/perf/tests/test_*                                        test_fleet_test_selection.py
+scripts/perf/tree_digest.py                                      test_instruction_count.py
+scripts/portable_paths.py                                        test_instruction_count.py
 scripts/portable_paths.py                                        test_perf_gate_controls.py
 scripts/ratchet_against.py                                       test_lint_duplicate_functions.py
 scripts/ratchet_against.py                                       test_lint_cpp_portability.py
@@ -334,6 +341,7 @@ scripts/tests/run_all.sh                                         test_suite_anno
 test/CMakeLists.txt                                              test_lint_dependency_pins.py
 scripts/tighten_prefab_header_baseline.py                        test_prefab_header_compile_target.sh
 scripts/verify_common.py                                         test_fleet_plan_lint.sh
+scripts/verify_common.py                                         test_instruction_count.py
 scripts/verify_common.py                                         test_perf_gate_controls.py
 test/**/*_test.sh                                                test_shell_suites_reachable.sh
 test/tools/normalization_test.sh                                 test_fleet_test_selection.py
