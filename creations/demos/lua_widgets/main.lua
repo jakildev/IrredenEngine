@@ -282,7 +282,7 @@ if handOffMode ~= "off" then
               " error=" .. tostring(r.error))
         return r
     end
-    IRGui.makeButton(260, 620, 240, 80, "HAND OFF", function() handOff() end)
+    IRGui.makeButton(250, 620, 110, 80, "HAND OFF", function() handOff() end)
 
     local C_HandOffClock = IRComponent.register("LuaWidgetsHandOffClock", { n = 0 })
     IREntity.singleton(C_HandOffClock)
