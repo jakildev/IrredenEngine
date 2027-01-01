@@ -22,7 +22,32 @@ machine. Both are in seconds. Two values in a cell are round 1 and round 2.
 
 ## macOS authoring host
 
-The guarded rounds are still being taken.
+| | |
+|---|---|
+| Host | `darwin-arm64-m4-max-m4-max`: Apple M4 Max, 14 cores, 36 GB |
+| Commit | `d86505ca1` |
+| Build | preset `macos-debug`, Unix Makefiles, `-j13` (the slots a benchmark hold takes), `IRREDEN_DEBUG_INFO=LINES`, no compiler launcher |
+| Tools | Apple clang version 21.0.0 (clang-2100.1.1.101), cmake version 4.3.1 |
+| Runs | label `baseline`, two per scenario, each `GUARDED`. Record: [`baseline/manifest.json`](build-time/darwin-arm64-m4-max-m4-max/baseline/manifest.json) |
+
+| Scenario | Wall s | CPU s | Objects rebuilt | Largest process |
+|---|---|---|---|---|
+| `configure` | 50.1 / 41.6 | 21.2 / 22.0 | 0 | 0.10 GiB |
+| `full` | 250.2 / 287.6 | 2087.8 / 2168.2 | 714 | 2.76 GiB |
+| `noop` | 3.9 / 4.2 | 5.8 / 6.0 | 0 | 0.23 GiB |
+| `relink` | 8.7 / 11.2 | 9.8 / 13.3 | 0 | 0.68 GiB |
+| `leaf` | 9.2 / 11.2 | 10.3 / 12.8 | 1 | 0.68 GiB |
+| `header` | 270.5 / 226.5 | 1994.8 / 1741.0 | 460 | 2.76 GiB |
+
+The two `full` runs differ by 15% and the two `header` runs by 19%, on one commit and
+a quiet machine. A change that saves less than that may not show under the rule
+below.
+
+One more `full` run took 292 s and is not in the table: another session woke
+during its hold. It is under `set_aside` in the record.
+
+These runs had the machine to themselves. A worktree that builds beside other
+sessions gets fewer jobs and takes longer.
 
 ## Linux, hosted CI
 
