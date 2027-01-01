@@ -249,7 +249,7 @@ class TrialMergeCase(unittest.TestCase):
 
     def test_a_skipped_suite_is_no_pass_in_either_reading(self):
         tests = self.repo / "scripts/fleet/tests"
-        for name in ("tests/run_all.sh", "fleet-dispatch-wrap"):
+        for name in ("tests/run_all.sh", "tests/lib_scrub_env.sh", "fleet-dispatch-wrap"):
             shutil.copy(ROOT / name, self.repo / "scripts/fleet" / name)
         names = ["test_passes.sh", "test_skips.sh"]
         (tests / names[0]).write_text("exit 0\n", encoding="utf-8")
@@ -526,7 +526,7 @@ class TrialMergeCase(unittest.TestCase):
 
     def test_the_runner_reports_a_hang_before_the_budget_stops_it(self):
         """The real runner over a suite that fails, then never ends."""
-        for name in ("tests/run_all.sh", "fleet-dispatch-wrap"):
+        for name in ("tests/run_all.sh", "tests/lib_scrub_env.sh", "fleet-dispatch-wrap"):
             shutil.copy(ROOT / name, self.repo / "scripts/fleet" / name)
         suite = self.repo / "scripts/fleet/tests/test_outside.sh"
         suite.write_text(f"[[ -e {self.count} ]] && exec sleep 60\ntouch {self.count}\nexit 1\n",

@@ -4105,7 +4105,7 @@ class MergeThroughIncident(SuiteCase):
         git("init", "-b", "master")
         git("config", "user.name", "fleet test")
         git("config", "user.email", "fleet-test@invalid")
-        for name in ("tests/run_all.sh", "fleet-dispatch-wrap"):
+        for name in ("tests/run_all.sh", "tests/lib_scrub_env.sh", "fleet-dispatch-wrap"):
             (repo / "scripts/fleet" / name).write_bytes((SUBJECT.parent / name).read_bytes())
         (tests / "test_shared.sh").write_text(
             "if [[ -f ../../../on-tip ]]; then exit 1; fi\n", encoding="utf-8")

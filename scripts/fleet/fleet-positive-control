@@ -64,6 +64,9 @@
 # (fleet_control_compare.py): a bash case is the text after `FAIL:`, a python
 # case is the test id, its failing subtests counted once.
 #
+# Neither run inherits the names tests/run_all.sh removes from a suite. Both
+# take the set from this checkout, so a ref that predates a name drops it too.
+#
 # Each run starts with USERPROFILE on an empty directory of its own: a
 # native-Windows program takes `~` from it and ignores the HOME a suite pins.
 # A run that leaves a file there is named in a note under its output; the
@@ -334,6 +337,12 @@ case "$TEST_REL" in
     *)    die "unsupported suite type: $(basename "$TEST_FILE") — this tool drives .sh (bash) and .py (python3) suites, matching tests/run_all.sh" ;;
 esac
 
+_SCRUB_ENV_SH="$_PC_DIR/tests/lib_scrub_env.sh"
+[[ -f "$_SCRUB_ENV_SH" ]] || die "missing tests/lib_scrub_env.sh (expected beside fleet-positive-control)"
+# shellcheck source=tests/lib_scrub_env.sh
+source "$_SCRUB_ENV_SH"
+set_scrub_args "$_PC_DIR"
+
 if [[ -f "$_PC_DIR/suite_slots.sh" ]]; then
     source "$_PC_DIR/suite_slots.sh"
     fleet_suite_enter
@@ -532,7 +541,7 @@ run_suite() {
     write_mktemp "$bin/mktemp" "${out%.out}.made"
     set -m
     (cd "$stage/$TEST_DIR_REL" && export USERPROFILE="$profile" PATH="$bin:$PATH" \
-        && exec "${INTERP[@]}" "$stage/$TEST_REL") \
+        && exec env "${scrub_args[@]}" "${INTERP[@]}" "$stage/$TEST_REL") \
         > "$out" 2>&1 < /dev/null &
     SUITE_PID=$!
     set +m

@@ -18,7 +18,7 @@ touch CMakePresets.json "$EVENTS"
 for file in engine/tools/bin/ir-acquire engine/tools/lib/concurrency_helpers.sh engine/tools/concurrency.toml \
     scripts/fleet/fleet-positive-control scripts/fleet/fleet-common.sh scripts/fleet/fleet_control_compare.py scripts/fleet/suite_slots.sh \
     scripts/fleet/tests/lib_assert.sh scripts/fleet/tests/lib_preflight.sh scripts/fleet/tests/run_all.sh \
-    scripts/fleet/tests/suite_anchor.py; do
+    scripts/fleet/tests/suite_anchor.py scripts/fleet/tests/lib_scrub_env.sh; do
     if [[ -f "$root/$file" ]]; then cp "$root/$file" "$file" || exit 1; fi
 done
 cat > "$tests/test_probe.sh" <<'PROBE'
