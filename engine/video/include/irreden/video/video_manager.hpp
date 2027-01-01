@@ -86,6 +86,12 @@ class VideoManager {
     [[nodiscard]] const std::string &getLastError() const;
 
   private:
+    friend struct VideoManagerTestAccess;
+    // The same atomic operation registers a delivery and observes its take's admission.
+    static constexpr unsigned kAudioClosed = 1U << 31;
+    std::atomic<unsigned> m_audioDeliveries = kAudioClosed;
+    void drainAudioDeliveries();
+
     const IRRender::Texture2D &
     presentedMainColor(const IRComponents::C_TrixelCanvasFramebuffer &framebuffer) const;
     std::atomic<bool> m_captureEnabled = false;
