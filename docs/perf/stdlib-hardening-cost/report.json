@@ -1,0 +1,1121 @@
+{
+  "rerun": null,
+  "checkouts": {
+    "tool": {
+      "path": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7",
+      "commit": "8205a2ed2fd1a7b9bed8607039273e90764cd623",
+      "dirty": false
+    },
+    "base": {
+      "path": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7/save_files/stdlib-base",
+      "commit": "28ca0a10e67c1c0a1dd59ccc8a1a5f358b34bf99",
+      "dirty": false
+    },
+    "head": {
+      "path": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7",
+      "commit": "8205a2ed2fd1a7b9bed8607039273e90764cd623",
+      "dirty": false
+    }
+  },
+  "guard": {
+    "outcome": "GUARDED",
+    "causes": []
+  },
+  "frames": 600,
+  "rounds": 4,
+  "completed_rounds": {
+    "default": 4
+  },
+  "budget_stop": null,
+  "deadline_source": "the held quiet record's barrier_at + max_seconds",
+  "wall_seconds": 611.7882299423218,
+  "configurations": [
+    {
+      "name": "default",
+      "target": "IRPerfGrid",
+      "stages": [],
+      "demo_args": [],
+      "render_env": {}
+    }
+  ],
+  "runs": [
+    {
+      "config": "default",
+      "round": 1,
+      "side": "base",
+      "run_dir": "runs/default/r1-base",
+      "driver_exit": 0,
+      "started": 1798774240.555348,
+      "ended": 1798774268.8974779,
+      "failure": null
+    },
+    {
+      "config": "default",
+      "round": 1,
+      "side": "head",
+      "run_dir": "runs/default/r1-head",
+      "driver_exit": 0,
+      "started": 1798774268.8990579,
+      "ended": 1798774287.541491,
+      "failure": null
+    },
+    {
+      "config": "default",
+      "round": 2,
+      "side": "head",
+      "run_dir": "runs/default/r2-head",
+      "driver_exit": 0,
+      "started": 1798774287.543076,
+      "ended": 1798774306.209887,
+      "failure": null
+    },
+    {
+      "config": "default",
+      "round": 2,
+      "side": "base",
+      "run_dir": "runs/default/r2-base",
+      "driver_exit": 0,
+      "started": 1798774306.211493,
+      "ended": 1798774323.440533,
+      "failure": null
+    },
+    {
+      "config": "default",
+      "round": 3,
+      "side": "base",
+      "run_dir": "runs/default/r3-base",
+      "driver_exit": 0,
+      "started": 1798774323.441899,
+      "ended": 1798774340.681637,
+      "failure": null
+    },
+    {
+      "config": "default",
+      "round": 3,
+      "side": "head",
+      "run_dir": "runs/default/r3-head",
+      "driver_exit": 0,
+      "started": 1798774340.6832361,
+      "ended": 1798774358.272127,
+      "failure": null
+    },
+    {
+      "config": "default",
+      "round": 4,
+      "side": "head",
+      "run_dir": "runs/default/r4-head",
+      "driver_exit": 0,
+      "started": 1798774358.273633,
+      "ended": 1798774376.850361,
+      "failure": null
+    },
+    {
+      "config": "default",
+      "round": 4,
+      "side": "base",
+      "run_dir": "runs/default/r4-base",
+      "driver_exit": 0,
+      "started": 1798774376.8518422,
+      "ended": 1798774394.076131,
+      "failure": null
+    }
+  ],
+  "reading": {
+    "configs": {
+      "default": {
+        "cells": {
+          "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1": {
+            "rounds": {
+              "base": 4,
+              "head": 4
+            },
+            "steady_frame_ms": {
+              "base": 8.469999999999999,
+              "head": 8.475000000000001
+            },
+            "command_buffer_span_ms": {
+              "base": 3.8335,
+              "head": 3.6550000000000002
+            },
+            "no_verdict": null,
+            "stages": [
+              {
+                "stage": "canvasClear",
+                "base_ms": [
+                  0.184,
+                  0.229,
+                  0.184,
+                  0.181
+                ],
+                "head_ms": [
+                  0.158,
+                  0.162,
+                  0.185,
+                  0.182
+                ],
+                "base_median_ms": 0.184,
+                "head_median_ms": 0.172,
+                "change_pct": -6.521739130434789,
+                "base_spread_ms": [
+                  0.181,
+                  0.229
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelCompact",
+                "base_ms": [
+                  0.128,
+                  0.129,
+                  0.129,
+                  0.125
+                ],
+                "head_ms": [
+                  0.104,
+                  0.114,
+                  0.119,
+                  0.118
+                ],
+                "base_median_ms": 0.1285,
+                "head_median_ms": 0.11599999999999999,
+                "change_pct": -9.727626459143979,
+                "base_spread_ms": [
+                  0.125,
+                  0.129
+                ],
+                "direction": "faster"
+              },
+              {
+                "stage": "voxelStage1",
+                "base_ms": [
+                  0.27,
+                  0.228,
+                  0.25,
+                  0.232
+                ],
+                "head_ms": [
+                  0.196,
+                  0.226,
+                  0.212,
+                  0.24
+                ],
+                "base_median_ms": 0.241,
+                "head_median_ms": 0.219,
+                "change_pct": -9.128630705394192,
+                "base_spread_ms": [
+                  0.228,
+                  0.27
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelCardinalOcclusion",
+                "base_ms": [
+                  0.181,
+                  0.16,
+                  0.172,
+                  0.165
+                ],
+                "head_ms": [
+                  0.126,
+                  0.16,
+                  0.147,
+                  0.175
+                ],
+                "base_median_ms": 0.16849999999999998,
+                "head_median_ms": 0.1535,
+                "change_pct": -8.902077151335309,
+                "base_spread_ms": [
+                  0.16,
+                  0.181
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelCardinalElect",
+                "base_ms": [
+                  0.056,
+                  0.053,
+                  0.052,
+                  0.051
+                ],
+                "head_ms": [
+                  0.047,
+                  0.052,
+                  0.05,
+                  0.053
+                ],
+                "base_median_ms": 0.0525,
+                "head_median_ms": 0.051000000000000004,
+                "change_pct": -2.857142857142847,
+                "base_spread_ms": [
+                  0.051,
+                  0.056
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelStage2",
+                "base_ms": [
+                  0.054,
+                  0.049,
+                  0.052,
+                  0.048
+                ],
+                "head_ms": [
+                  0.044,
+                  0.049,
+                  0.047,
+                  0.051
+                ],
+                "base_median_ms": 0.0505,
+                "head_median_ms": 0.048,
+                "change_pct": -4.950495049504955,
+                "base_spread_ms": [
+                  0.048,
+                  0.054
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelSunFaces",
+                "base_ms": [
+                  0.971,
+                  0.899,
+                  0.901,
+                  0.891
+                ],
+                "head_ms": [
+                  0.772,
+                  0.869,
+                  0.842,
+                  0.908
+                ],
+                "base_median_ms": 0.9,
+                "head_median_ms": 0.8554999999999999,
+                "change_pct": -4.944444444444452,
+                "base_spread_ms": [
+                  0.891,
+                  0.971
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "textToTrixel",
+                "base_ms": [
+                  0.216,
+                  0.203,
+                  0.201,
+                  0.22
+                ],
+                "head_ms": [
+                  0.229,
+                  0.209,
+                  0.201,
+                  0.209
+                ],
+                "base_median_ms": 0.20950000000000002,
+                "head_median_ms": 0.209,
+                "change_pct": -0.23866348448688957,
+                "base_spread_ms": [
+                  0.201,
+                  0.22
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "buildLightOcclusionGrid",
+                "base_ms": [
+                  0.024,
+                  0.034,
+                  0.038,
+                  0.033
+                ],
+                "head_ms": [
+                  0.025,
+                  0.025,
+                  0.045,
+                  0.049
+                ],
+                "base_median_ms": 0.0335,
+                "head_median_ms": 0.035,
+                "change_pct": 4.47761194029852,
+                "base_spread_ms": [
+                  0.024,
+                  0.038
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "computeVoxelAO",
+                "base_ms": [
+                  0.038,
+                  0.037,
+                  0.037,
+                  0.036
+                ],
+                "head_ms": [
+                  0.032,
+                  0.036,
+                  0.034,
+                  0.038
+                ],
+                "base_median_ms": 0.037,
+                "head_median_ms": 0.035,
+                "change_pct": -5.405405405405395,
+                "base_spread_ms": [
+                  0.036,
+                  0.038
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "bakeSunShadowMap",
+                "base_ms": [
+                  0.202,
+                  0.195,
+                  0.194,
+                  0.19
+                ],
+                "head_ms": [
+                  0.166,
+                  0.192,
+                  0.18,
+                  0.199
+                ],
+                "base_median_ms": 0.1945,
+                "head_median_ms": 0.186,
+                "change_pct": -4.370179948586117,
+                "base_spread_ms": [
+                  0.19,
+                  0.202
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "computeSunShadow",
+                "base_ms": [
+                  0.046,
+                  0.047,
+                  0.042,
+                  0.045
+                ],
+                "head_ms": [
+                  0.043,
+                  0.045,
+                  0.042,
+                  0.042
+                ],
+                "base_median_ms": 0.0455,
+                "head_median_ms": 0.042499999999999996,
+                "change_pct": -6.593406593406604,
+                "base_spread_ms": [
+                  0.042,
+                  0.047
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "computeLightVolume",
+                "base_ms": [
+                  0.529,
+                  0.517,
+                  0.511,
+                  0.522
+                ],
+                "head_ms": [
+                  0.465,
+                  0.532,
+                  0.492,
+                  0.531
+                ],
+                "base_median_ms": 0.5195000000000001,
+                "head_median_ms": 0.5115000000000001,
+                "change_pct": -1.5399422521655493,
+                "base_spread_ms": [
+                  0.511,
+                  0.529
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "lightingToTrixel",
+                "base_ms": [
+                  0.027,
+                  0.027,
+                  0.027,
+                  0.027
+                ],
+                "head_ms": [
+                  0.025,
+                  0.029,
+                  0.025,
+                  0.028
+                ],
+                "base_median_ms": 0.027,
+                "head_median_ms": 0.026500000000000003,
+                "change_pct": -1.8518518518518379,
+                "base_spread_ms": [
+                  0.027,
+                  0.027
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "fogToTrixel",
+                "base_ms": [
+                  0.019,
+                  0.019,
+                  0.018,
+                  0.019
+                ],
+                "head_ms": [
+                  0.018,
+                  0.019,
+                  0.017,
+                  0.018
+                ],
+                "base_median_ms": 0.019,
+                "head_median_ms": 0.018,
+                "change_pct": -5.263157894736848,
+                "base_spread_ms": [
+                  0.018,
+                  0.019
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "trixelToFb",
+                "base_ms": [
+                  2.043,
+                  1.885,
+                  1.817,
+                  1.791
+                ],
+                "head_ms": [
+                  1.576,
+                  1.747,
+                  1.717,
+                  1.879
+                ],
+                "base_median_ms": 1.851,
+                "head_median_ms": 1.7320000000000002,
+                "change_pct": -6.428957320367356,
+                "base_spread_ms": [
+                  1.791,
+                  2.043
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "cardinalSurfaceFb",
+                "base_ms": [
+                  3.33,
+                  3.137,
+                  3.043,
+                  3.026
+                ],
+                "head_ms": [
+                  2.723,
+                  2.999,
+                  2.9,
+                  3.148
+                ],
+                "base_median_ms": 3.09,
+                "head_median_ms": 2.9495,
+                "change_pct": -4.546925566343041,
+                "base_spread_ms": [
+                  3.026,
+                  3.33
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "fbToScreen",
+                "base_ms": [
+                  0.064,
+                  0.067,
+                  0.07,
+                  0.063
+                ],
+                "head_ms": [
+                  0.067,
+                  0.074,
+                  0.064,
+                  0.081
+                ],
+                "base_median_ms": 0.0655,
+                "head_median_ms": 0.07050000000000001,
+                "change_pct": 7.633587786259555,
+                "base_spread_ms": [
+                  0.063,
+                  0.07
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "guiToScreen",
+                "base_ms": [
+                  0.205,
+                  0.201,
+                  0.211,
+                  0.202
+                ],
+                "head_ms": [
+                  0.204,
+                  0.218,
+                  0.2,
+                  0.221
+                ],
+                "base_median_ms": 0.20350000000000001,
+                "head_median_ms": 0.211,
+                "change_pct": 3.685503685503666,
+                "base_spread_ms": [
+                  0.201,
+                  0.211
+                ],
+                "direction": "overlap"
+              }
+            ],
+            "one_side_only": []
+          },
+          "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1": {
+            "rounds": {
+              "base": 4,
+              "head": 4
+            },
+            "steady_frame_ms": {
+              "base": 8.33,
+              "head": 8.33
+            },
+            "command_buffer_span_ms": {
+              "base": 5.1754999999999995,
+              "head": 5.2105
+            },
+            "no_verdict": null,
+            "stages": [
+              {
+                "stage": "canvasClear",
+                "base_ms": [
+                  0.139,
+                  0.124,
+                  0.122,
+                  0.138
+                ],
+                "head_ms": [
+                  0.121,
+                  0.123,
+                  0.12,
+                  0.126
+                ],
+                "base_median_ms": 0.131,
+                "head_median_ms": 0.122,
+                "change_pct": -6.870229007633588,
+                "base_spread_ms": [
+                  0.122,
+                  0.139
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelCompact",
+                "base_ms": [
+                  0.087,
+                  0.085,
+                  0.087,
+                  0.087
+                ],
+                "head_ms": [
+                  0.086,
+                  0.087,
+                  0.089,
+                  0.087
+                ],
+                "base_median_ms": 0.087,
+                "head_median_ms": 0.087,
+                "change_pct": 0.0,
+                "base_spread_ms": [
+                  0.085,
+                  0.087
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelStage1",
+                "base_ms": [
+                  1.467,
+                  1.491,
+                  1.485,
+                  1.486
+                ],
+                "head_ms": [
+                  1.5,
+                  1.561,
+                  1.512,
+                  1.523
+                ],
+                "base_median_ms": 1.4855,
+                "head_median_ms": 1.5175,
+                "change_pct": 2.1541568495456076,
+                "base_spread_ms": [
+                  1.467,
+                  1.491
+                ],
+                "direction": "slower"
+              },
+              {
+                "stage": "voxelCardinalOcclusion",
+                "base_ms": [
+                  0.454,
+                  0.47,
+                  0.465,
+                  0.459
+                ],
+                "head_ms": [
+                  0.466,
+                  0.458,
+                  0.464,
+                  0.483
+                ],
+                "base_median_ms": 0.462,
+                "head_median_ms": 0.465,
+                "change_pct": 0.6493506493506551,
+                "base_spread_ms": [
+                  0.454,
+                  0.47
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelCardinalElect",
+                "base_ms": [
+                  0.187,
+                  0.197,
+                  0.191,
+                  0.189
+                ],
+                "head_ms": [
+                  0.192,
+                  0.188,
+                  0.201,
+                  0.196
+                ],
+                "base_median_ms": 0.19,
+                "head_median_ms": 0.194,
+                "change_pct": 2.1052631578947434,
+                "base_spread_ms": [
+                  0.187,
+                  0.197
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelStage2",
+                "base_ms": [
+                  0.188,
+                  0.208,
+                  0.193,
+                  0.191
+                ],
+                "head_ms": [
+                  0.191,
+                  0.191,
+                  0.196,
+                  0.201
+                ],
+                "base_median_ms": 0.192,
+                "head_median_ms": 0.1935,
+                "change_pct": 0.78125,
+                "base_spread_ms": [
+                  0.188,
+                  0.208
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "voxelSunFaces",
+                "base_ms": [
+                  0.977,
+                  0.984,
+                  0.985,
+                  0.992
+                ],
+                "head_ms": [
+                  0.981,
+                  1.003,
+                  0.983,
+                  0.985
+                ],
+                "base_median_ms": 0.9844999999999999,
+                "head_median_ms": 0.984,
+                "change_pct": -0.0507872016251798,
+                "base_spread_ms": [
+                  0.977,
+                  0.992
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "textToTrixel",
+                "base_ms": [
+                  0.188,
+                  0.169,
+                  0.176,
+                  0.173
+                ],
+                "head_ms": [
+                  0.18,
+                  0.166,
+                  0.175,
+                  0.179
+                ],
+                "base_median_ms": 0.1745,
+                "head_median_ms": 0.177,
+                "change_pct": 1.4326647564469885,
+                "base_spread_ms": [
+                  0.169,
+                  0.188
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "buildLightOcclusionGrid",
+                "base_ms": [
+                  0.022,
+                  0.019,
+                  0.019,
+                  0.02
+                ],
+                "head_ms": [
+                  0.02,
+                  0.018,
+                  0.021,
+                  0.022
+                ],
+                "base_median_ms": 0.0195,
+                "head_median_ms": 0.0205,
+                "change_pct": 5.128205128205132,
+                "base_spread_ms": [
+                  0.019,
+                  0.022
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "computeVoxelAO",
+                "base_ms": [
+                  0.06,
+                  0.064,
+                  0.06,
+                  0.06
+                ],
+                "head_ms": [
+                  0.06,
+                  0.061,
+                  0.063,
+                  0.065
+                ],
+                "base_median_ms": 0.06,
+                "head_median_ms": 0.062,
+                "change_pct": 3.3333333333333437,
+                "base_spread_ms": [
+                  0.06,
+                  0.064
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "bakeSunShadowMap",
+                "base_ms": [
+                  0.128,
+                  0.139,
+                  0.131,
+                  0.13
+                ],
+                "head_ms": [
+                  0.128,
+                  0.129,
+                  0.134,
+                  0.141
+                ],
+                "base_median_ms": 0.1305,
+                "head_median_ms": 0.1315,
+                "change_pct": 0.766283524904221,
+                "base_spread_ms": [
+                  0.128,
+                  0.139
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "computeSunShadow",
+                "base_ms": [
+                  0.039,
+                  0.037,
+                  0.037,
+                  0.038
+                ],
+                "head_ms": [
+                  0.039,
+                  0.037,
+                  0.04,
+                  0.039
+                ],
+                "base_median_ms": 0.0375,
+                "head_median_ms": 0.039,
+                "change_pct": 4.0000000000000036,
+                "base_spread_ms": [
+                  0.037,
+                  0.039
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "computeLightVolume",
+                "base_ms": [
+                  0.348,
+                  0.359,
+                  0.35,
+                  0.346
+                ],
+                "head_ms": [
+                  0.343,
+                  0.343,
+                  0.348,
+                  0.349
+                ],
+                "base_median_ms": 0.349,
+                "head_median_ms": 0.34550000000000003,
+                "change_pct": -1.0028653295128809,
+                "base_spread_ms": [
+                  0.346,
+                  0.359
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "lightingToTrixel",
+                "base_ms": [
+                  0.032,
+                  0.035,
+                  0.034,
+                  0.031
+                ],
+                "head_ms": [
+                  0.033,
+                  0.031,
+                  0.033,
+                  0.031
+                ],
+                "base_median_ms": 0.033,
+                "head_median_ms": 0.032,
+                "change_pct": -3.0303030303030276,
+                "base_spread_ms": [
+                  0.031,
+                  0.035
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "fogToTrixel",
+                "base_ms": [
+                  0.016,
+                  0.016,
+                  0.018,
+                  0.016
+                ],
+                "head_ms": [
+                  0.017,
+                  0.016,
+                  0.016,
+                  0.016
+                ],
+                "base_median_ms": 0.016,
+                "head_median_ms": 0.016,
+                "change_pct": 0.0,
+                "base_spread_ms": [
+                  0.016,
+                  0.018
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "trixelToFb",
+                "base_ms": [
+                  3.407,
+                  3.533,
+                  3.514,
+                  3.457
+                ],
+                "head_ms": [
+                  3.544,
+                  3.603,
+                  3.606,
+                  3.577
+                ],
+                "base_median_ms": 3.4855,
+                "head_median_ms": 3.59,
+                "change_pct": 2.9981351312580617,
+                "base_spread_ms": [
+                  3.407,
+                  3.533
+                ],
+                "direction": "slower"
+              },
+              {
+                "stage": "cardinalSurfaceFb",
+                "base_ms": [
+                  4.476,
+                  4.609,
+                  4.583,
+                  4.527
+                ],
+                "head_ms": [
+                  4.601,
+                  4.657,
+                  4.676,
+                  4.635
+                ],
+                "base_median_ms": 4.555,
+                "head_median_ms": 4.646,
+                "change_pct": 1.9978046103183322,
+                "base_spread_ms": [
+                  4.476,
+                  4.609
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "fbToScreen",
+                "base_ms": [
+                  0.036,
+                  0.049,
+                  0.058,
+                  0.037
+                ],
+                "head_ms": [
+                  0.037,
+                  0.038,
+                  0.038,
+                  0.038
+                ],
+                "base_median_ms": 0.043,
+                "head_median_ms": 0.038,
+                "change_pct": -11.627906976744185,
+                "base_spread_ms": [
+                  0.036,
+                  0.058
+                ],
+                "direction": "overlap"
+              },
+              {
+                "stage": "guiToScreen",
+                "base_ms": [
+                  0.108,
+                  0.123,
+                  0.129,
+                  0.112
+                ],
+                "head_ms": [
+                  0.113,
+                  0.119,
+                  0.112,
+                  0.114
+                ],
+                "base_median_ms": 0.1175,
+                "head_median_ms": 0.1135,
+                "change_pct": -3.40425531914893,
+                "base_spread_ms": [
+                  0.108,
+                  0.129
+                ],
+                "direction": "overlap"
+              }
+            ],
+            "one_side_only": []
+          }
+        },
+        "verdicts": {
+          "canvasClear": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "voxelCompact": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "voxelStage1": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "voxelCardinalOcclusion": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "voxelCardinalElect": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "voxelStage2": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "voxelSunFaces": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "textToTrixel": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "buildLightOcclusionGrid": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "computeVoxelAO": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "bakeSunShadowMap": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "computeSunShadow": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "computeLightVolume": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "lightingToTrixel": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "fogToTrixel": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "trixelToFb": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "cardinalSurfaceFb": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "fbToScreen": {
+            "verdict": "not moved",
+            "cells": 2
+          },
+          "guiToScreen": {
+            "verdict": "not moved",
+            "cells": 2
+          }
+        }
+      }
+    },
+    "missing_reports": []
+  },
+  "acquire_exit": 0
+}
