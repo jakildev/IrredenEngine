@@ -106,18 +106,8 @@ In this order:
   media branch, never to this branch, so nothing screenshot-shaped is
   staged here. Docs/tests/mechanical/build-only diffs skip this.
 - **info-isolation check** over staged paths and the PR-body draft.
-- Python under `scripts/`: `ruff check --fix scripts/` then `ruff check
-  scripts/` must exit 0 (CI-gated; `docs/agents/BUILD.md` §"Pinned
-  development tools").
 - The **simplify skill**, for every diff type. Afterwards re-run `git
   status`; a clean tree means stop and report.
-- When the repo has `scripts/fleet/fleet_fast_tests.py`, run `python3
-  scripts/fleet/fleet_fast_tests.py` with at least five minutes for the [slot wait and tests](../FLEET-RUNTIME.md#long-running-jobs). Retry on 75. Any
-  non-zero result blocks the push; include its output in the PR test plan.
-  If it names a failing suite, fetch and check that suite on `origin/master`.
-  Rebase and re-run when the fix is already there. If master is still red,
-  leave the unrelated repair to the open `fleet:master-red` incident and
-  report the inherited red as the reason this push is held.
 
 After processing these results, the next action is a tool call into step 4,
 not a prose summary that ends the turn.
@@ -160,6 +150,13 @@ pre-commit hook fails, fix, re-stage, and make a **new** commit. Never
 `--amend` unless asked.
 
 ### 7. Push
+
+Resolve the actual PR base by mode now, including any claim repair. Fetch it
+with `git fetch origin "$base"`. Where `scripts/short_checks.py` exists, run
+`python3 scripts/short_checks.py --base "origin/$base"` after the final commit.
+Any nonzero exit stops publication. Record the result in the PR evidence.
+If a ratchet passes only with a committed raise, flag the required
+`human:baseline-raise` for the owner. Recheck after HEAD or base changes.
 
 ```
 git push -u <remote> HEAD

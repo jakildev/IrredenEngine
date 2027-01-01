@@ -214,6 +214,7 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/lint_cpp_portability.py'
     'scripts/lint_include_layering.py'
     'scripts/lint_instruction_size.py'
+    'scripts/short_checks.py'
     'scripts/lint_instruction_size_baseline.json'
     'scripts/check_cmake_ratchets_against.py'
     'scripts/check_ratchet_baseline_edits.py'
