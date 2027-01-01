@@ -8,6 +8,8 @@ reads each tally; this module answers the two questions a tally cannot.
     scan     which paths does the ref run's output name that exist at the ref
              but were left off its stage?
     compare  which failing cases fail only at the ref?
+    import-abort
+             did the ref run die importing a python suite?
 
 Case identity
 -------------
@@ -122,6 +124,29 @@ def unstaged_paths(text, roots, unstaged, stage, suite_dir):
             if named and path not in hits:
                 hits.append(path)
     return hits
+
+
+def import_abort(text, roots, suite):
+    """The exception line of a python suite that died at module import on a
+    missing module or name, stage roots masked; "" for any other run."""
+    if re.search(r"^Ran \d+ tests? in ", text, re.MULTILINE):
+        return ""
+    _, found, last = text.rpartition("Traceback (most recent call last):\n")
+    if not found:
+        return ""
+    lines = last.splitlines()
+    # The outermost frame is the suite's own module body, and unittest was not
+    # entered: the exception happened while the suite was being imported.
+    frame = re.match(r'\s*File "(?:[^"]*[/\\])?([^"/\\]+)", line \d+, in <module>$',
+                     lines[0] if lines else "")
+    if not frame or frame.group(1) != suite or re.search(r"unittest[/\\]\w+\.py", last):
+        return ""
+    raised = next((line for line in lines if line and not line[0].isspace()), "")
+    if not re.match(r"(?:ImportError|ModuleNotFoundError|AttributeError|NameError):", raised):
+        return ""
+    for root in roots:
+        raised = raised.replace(root, "<stage>")
+    return raised
 
 
 def fixed_parts(made, args):
@@ -349,6 +374,12 @@ def main(argv=None):
     scan.add_argument("--stage", required=True)
     scan.add_argument("--suite-dir", required=True)
 
+    abort = commands.add_parser(
+        "import-abort", help="print the exception of a suite that died at import")
+    abort.add_argument("--output", required=True)
+    abort.add_argument("--roots", required=True)
+    abort.add_argument("--suite", required=True, help="the suite's file name")
+
     comp = commands.add_parser("compare", help="print the count of each kind, then case names")
     comp.add_argument("--kind", required=True, choices=("bash", "python"))
     for side in ("old", "new"):
@@ -367,6 +398,13 @@ def main(argv=None):
             args.suite_dir,
         ):
             print(path)
+        return 0
+
+    if args.command == "import-abort":
+        raised = import_abort(
+            read_output(args.output), read_masked(args.roots), args.suite)
+        if raised:
+            print(raised)
         return 0
 
     try:

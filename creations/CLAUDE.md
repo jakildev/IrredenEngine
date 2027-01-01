@@ -51,7 +51,10 @@ affects a direct `--target` run. Blessing a set for a new preset uses
 
 Every manifest target name is `IR` followed by PascalCase words; `UI` is
 capitalized as an initialism. There are no exceptions. Every target also has
-a non-empty `display` name for the launcher catalog.
+a non-empty `display` name for the launcher catalog. Its CMake calls
+`irreden_args_descriptor(<target>)` after the asset and DLL staging
+(`irreden_lua_creation` makes the call), so the launcher reads the target's
+options from the build; the lint's `--build-dir` mode fails a target without it.
 
 Minimum for a C++-only creation:
 
@@ -76,6 +79,9 @@ Minimum for a Lua-driven creation with its own C++ bindings:
 See `creations/demos/CLAUDE.md` for how this actually looks in practice
 and `creations/template/` for a minimal starter (if present; template
 is gitignored).
+
+On-screen help text in every creation is terse by default: a label, then the
+fact — [`demo-presentation-standard.md`](../docs/design/demo-presentation-standard.md) R13.
 
 ## CMake boilerplate
 

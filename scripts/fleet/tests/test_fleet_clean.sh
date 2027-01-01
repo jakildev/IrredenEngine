@@ -161,6 +161,7 @@ make_build "$ENGINE/build-game-pool-2" 30
 make_build "$ENGINE/build-game-gone" 2
 make_build "$ENGINE/build-game-game" 0
 make_build "$ENGINE/build-launcher" 30
+make_build "$ENGINE/build-other" 30
 make_build "$ENGINE/cmake-build-debug" 0
 
 # Orphans: registered, then their admin dirs pruned away.
@@ -323,8 +324,11 @@ assert_contains "$out" "busy: in-flight dispatch" "T1 a pool named by a dispatch
 assert_contains "$out" "busy: heartbeat within the hour" "T1 a heartbeating pool is kept"
 assert_line stale-build "pool-8/build" "T1 a stale build/ in an idle pool is reclaimable"
 assert_line stale-build "pool-8/build-asan" "T1 a stale build dir under any build-* name is reclaimable"
-assert_line stale-build "IrredenEngine/build" "T1 the main clone's stale build/ is reclaimable"
-assert_line stale-build "IrredenEngine/build-launcher" "T1 a stale root build dir under any build-* name is reclaimable"
+assert_contains "$out" "IrredenEngine/build  (the main clone's installed builds stay at any age)" \
+    "T1 the main clone's stale build/ is kept, and says why"
+assert_contains "$out" "IrredenEngine/build-launcher  (the main clone's installed builds stay at any age)" \
+    "T1 the installed launcher's stale build tree is kept, and says why"
+assert_line stale-build "IrredenEngine/build-other" "T1 a stale root build dir under any other build-* name is reclaimable"
 assert_absent "$out" "cmake-build-debug" "T1 a fresh root build dir is not listed"
 assert_line kept "IrredenEngine/build-release" "T1 a build dir holding a tracked file is kept"
 assert_line stale-build "build-game-pool-1" "T1 an idle game worktree's stale root build is reclaimable"
@@ -378,14 +382,15 @@ assert_exists "$POOL/pool-1/build/bin/app.exe" "T2 a pool's fresh build/ is kept
 assert_exists "$POOL/pool-1/build-release" "T2 fresh build-release/ kept"
 assert_gone "$POOL/pool-8/build" "T2 an idle pool's stale build/ removed"
 assert_gone "$POOL/pool-8/build-asan" "T2 an idle pool's stale build-asan/ removed"
-assert_gone "$ENGINE/build-launcher" "T2 the stale root build-launcher/ removed"
+assert_exists "$ENGINE/build-launcher/bin/app.exe" "T2 the stale root build-launcher/ kept"
+assert_gone "$ENGINE/build-other" "T2 the stale root build-other/ removed"
 assert_exists "$ENGINE/cmake-build-debug" "T2 the fresh root cmake-build-debug/ kept"
 assert_gone "$TMPROOT/leaks/lk-idle/build" "T2 a clean leak's stale build removed"
 assert_exists "$TMPROOT/leaks/lk-idle/build-asan" "T2 a clean leak's fresh build kept"
 assert_exists "$TMPROOT/leaks/lk-idle/readme.txt" "T2 the leak's tree is left for fleet-worktree-sweep"
 assert_exists "$TMPROOT/leaks/lk-dirty/build/bin/app.exe" "T2 a dirty leak's build untouched"
 assert_contains "$out" "pool-1/build (2 file(s))" "T2 a file-list removal reports its file count"
-dir_line=$(printf '%s\n' "$out" | grep -n -F "removed: $ENGINE/build-launcher" | cut -d: -f1 | head -n 1 || true)
+dir_line=$(printf '%s\n' "$out" | grep -n -F "removed: $ENGINE/build-other" | cut -d: -f1 | head -n 1 || true)
 list_line=$(printf '%s\n' "$out" | grep -n -F "pool-1/build (2 file(s))" | cut -d: -f1 | head -n 1 || true)
 if [[ -n "$dir_line" && -n "$list_line" ]] && (( dir_line < list_line )); then
     ok "T2 whole directories are deleted before file lists"
@@ -396,7 +401,7 @@ for n in 2 3 4 5 6 7; do
     assert_exists "$POOL/pool-$n/build-game" "T2 kept pool-$n's build untouched"
 done
 assert_exists "$POOL/pool-3/scratch.txt" "T2 the dirty pool's file untouched"
-assert_gone "$ENGINE/build" "T2 the main clone's stale build/ removed"
+assert_exists "$ENGINE/build/bin/app.exe" "T2 the main clone's stale build/ kept"
 assert_exists "$ENGINE/build-release/keep.txt" "T2 the tracked file untouched"
 assert_eq "$(git -C "$ENGINE" status --porcelain | wc -l | tr -d ' ')" "0" "T2 the main clone is still clean"
 assert_gone "$ENGINE/build-game-pool-1" "T2 idle game worktree's root build removed"
@@ -470,7 +475,7 @@ make_build "$TMPROOT/leaks/race-leak/build" 30
 make_orphan race-orphan
 set_age 2 "$POOL/race-orphan"
 git -C "$ENGINE" worktree add -q --detach "$TMPROOT/bisect/bwt-race"
-make_build "$ENGINE/build" 30
+make_build "$ENGINE/build-race" 30
 make_build "$ENGINE/build-game-race-gone" 2
 add_pool "$GAME" race-game claude/game-race-game-scratch
 make_build "$ENGINE/build-game-race-game" 30
@@ -491,7 +496,7 @@ touch "$POOL/race-cap/build/old.prof"
 echo "fresh unsaved work" > "$POOL/race-orphan/notes.txt"
 echo edit >> "$TMPROOT/bisect/bwt-race/readme.txt"
 echo wip > "$TMPROOT/leaks/race-leak/wip.txt"
-echo fresh > "$ENGINE/build/bin/new.o"
+echo fresh > "$ENGINE/build-race/bin/new.o"
 git -C "$GAME" worktree add -q --detach "$GAME/.claude/worktrees/race-gone"
 git -C "$GAME/.claude/worktrees/race-game" checkout -q -b claude/game-race-feature
 EOF
@@ -518,7 +523,7 @@ assert_skipped "race-orphan" "created within the hour" "T5 an orphan written aft
 assert_skipped "bisect/bwt-race" "1 dirty file(s)" "T5 a temp worktree that went dirty is skipped"
 assert_skipped "race-leak/build" "1 dirty file(s)" "T5 a leak that went dirty is skipped"
 assert_exists "$TMPROOT/leaks/race-leak/build/bin/app.exe" "T5 the dirty leak's build untouched"
-assert_skipped "IrredenEngine/build" "written since discovery" "T5 a stale build written after discovery is skipped"
+assert_skipped "IrredenEngine/build-race" "written since discovery" "T5 a stale build written after discovery is skipped"
 assert_skipped "build-game-race-gone" "game worktree 'race-gone' exists now" \
     "T5 a gone worktree's build is skipped once the worktree is back"
 assert_skipped "build-game-race-game" "holds branch claude/game-race-feature" \
@@ -528,7 +533,7 @@ for n in busy claim hb dirty branch lock unreg; do
 done
 assert_exists "$POOL/race-orphan/notes.txt" "T5 the orphan's new work untouched"
 assert_exists "$TMPROOT/bisect/bwt-race/readme.txt" "T5 the dirty temp worktree untouched"
-assert_exists "$ENGINE/build/bin/new.o" "T5 the rewritten main build untouched"
+assert_exists "$ENGINE/build-race/bin/new.o" "T5 the rewritten root build untouched"
 assert_exists "$ENGINE/build-game-race-gone" "T5 the reclaimed worktree's root build untouched"
 assert_exists "$ENGINE/build-game-race-game" "T5 the busy game worktree's root build untouched"
 assert_exists "$POOL/race-cap/build/old.prof" "T5 a capture rewritten after discovery is kept"
@@ -572,6 +577,37 @@ git init -q "$TS/p300/build/repo"
 git -C "$TS/p300/build/repo" config commit.gpgsign false
 local_commit "$TS/p300/build/repo"
 git init -q --bare "$TS/bare-holder/origin.git"
+# Three trees with one commit no remote holds, under a name that is no build
+# name: fetched by CMake, in a _deps/ with no cache beside it, beside _deps/.
+for shape in deps-cache/head/_deps/example-src deps-bare/head/_deps/example-src deps-beside/head/example-src; do
+    git init -q "$TS/$shape"
+    git -C "$TS/$shape" config commit.gpgsign false
+    local_commit "$TS/$shape"
+done
+mkdir -p "$TS/deps-beside/head/_deps"
+echo cache > "$TS/deps-cache/head/CMakeCache.txt"
+echo cache > "$TS/deps-beside/head/CMakeCache.txt"
+if ln -s "$TS/deps-cache/head/CMakeCache.txt" "$TS/deps-bare/head/CMakeCache.txt" 2>/dev/null \
+    && [[ -L "$TS/deps-bare/head/CMakeCache.txt" ]]; then
+    :   # deps-bare then also proves that a linked cache does not count
+else
+    rm -f "$TS/deps-bare/head/CMakeCache.txt"
+fi
+# What no fetch leaves in a _deps/ beside a cache: a bare repository, a linked
+# checkout, a checkout below the clones' level, one under another name.
+for shape in linked nested named; do
+    mkdir -p "$TS/deps-$shape/head/_deps"
+    echo cache > "$TS/deps-$shape/head/CMakeCache.txt"
+done
+git init -q --bare "$TS/deps-bare-repo/head/_deps/example-src"
+echo cache > "$TS/deps-bare-repo/head/CMakeCache.txt"
+git -C "$ENGINE" worktree add -q --detach "$TS/deps-linked/head/_deps/example-src"
+rm -rf "$ENGINE/.git/worktrees/example-src"
+for shape in deps-nested/head/_deps/mine/example-src deps-named/head/_deps/example; do
+    git init -q "$TS/$shape"
+    git -C "$TS/$shape" config commit.gpgsign false
+    local_commit "$TS/$shape"
+done
 git -C "$ENGINE" worktree add -q --detach "$TS/wt-holder/wt-reg"
 git -C "$ENGINE" worktree add -q --detach "$TS/lost-wt/wt-lost"
 rm -rf "$ENGINE/.git/worktrees/wt-lost"
@@ -624,6 +660,19 @@ assert_line temp-scratch "tmp/tmp.aaaaaa" "T7 a stale file is reclaimable"
 assert_line temp-scratch "tmp/.hidden-old" "T7 a stale dot-entry is reclaimable"
 assert_line temp-scratch "tmp/clone-clean" \
     "T7 a clean clone with every commit on a remote is reclaimable, a dirty checkout in its build aside"
+assert_line temp-scratch "tmp/deps-cache" "T7 a dependency clone in a _deps/ beside a CMake cache does not keep its entry"
+assert_contains "$out" "tmp/deps-bare  (checkout $TS/deps-bare/head/_deps/example-src: 1 commit(s)" \
+    "T7 a clone in a _deps/ with no CMake cache beside it keeps its entry"
+assert_contains "$out" "tmp/deps-beside  (checkout $TS/deps-beside/head/example-src: 1 commit(s)" \
+    "T7 a clone beside _deps/ keeps its entry"
+assert_contains "$out" "tmp/deps-bare-repo  ($TS/deps-bare-repo/head/_deps/example-src is a bare repository)" \
+    "T7 a bare repository in a fetched clone's place keeps its entry"
+assert_contains "$out" "tmp/deps-linked  ($TS/deps-linked/head/_deps/example-src is a linked checkout)" \
+    "T7 a linked checkout in a fetched clone's place keeps its entry"
+assert_contains "$out" "tmp/deps-nested  (checkout $TS/deps-nested/head/_deps/mine/example-src: 1 commit(s)" \
+    "T7 a checkout deeper in a _deps/ keeps its entry"
+assert_contains "$out" "tmp/deps-named  (checkout $TS/deps-named/head/_deps/example: 1 commit(s)" \
+    "T7 a checkout in a _deps/ under no fetched name keeps its entry"
 assert_line temp-scratch "tmp/fleet-pool-1" "T7 an idle pane's stale scratch dir is reclaimable"
 assert_absent "$out" "tmp/fresh  (" "T7 an entry written after the others is not listed"
 assert_absent "$out" "tmp/mixed" "T7 an entry with one new file deep inside is not listed"
@@ -693,6 +742,11 @@ assert_exists "$FLEET/lost/build/CMakeCache.txt" "T8 the unreadable checkout's b
 assert_gone "$TS/p100" "T8 the stale plain dir removed"
 assert_gone "$TS/tmp.aaaaaa" "T8 the stale file removed"
 assert_gone "$TS/.hidden-old" "T8 the stale dot-entry removed"
+assert_gone "$TS/deps-cache" "T8 the entry holding only a fetched dependency removed"
+assert_exists "$TS/deps-bare/head/_deps/example-src/local.txt" "T8 the clone with no CMake cache kept"
+assert_exists "$TS/deps-beside/head/example-src/local.txt" "T8 the clone beside _deps/ kept"
+assert_exists "$TS/deps-bare-repo/head/_deps/example-src/HEAD" "T8 the bare repository in a _deps/ kept"
+assert_exists "$TS/deps-linked/head/_deps/example-src/.git" "T8 the linked checkout in a _deps/ kept"
 assert_gone "$TS/clone-clean" "T8 the clean pushed clone removed"
 assert_gone "$TS/fleet-pool-1" "T8 the idle pane's scratch dir removed"
 assert_gone "$TS/clone-dirty/build" "T8 the kept clone's stale build removed"
@@ -781,7 +835,11 @@ echo "T4: arguments"
 mkdir -p "$ENGINE/tmp"
 for args in "--days" "--days=" "--days abc" "--root" "--root=" "--bogus" "--root $TMPROOT/nowhere" \
     "--temp-scratch" "--temp-scratch=" "--temp-scratch $TMPROOT/nowhere" "--temp-scratch $HOME" \
-    "--temp-scratch $ENGINE/tmp"; do
+    "--temp-scratch $ENGINE/tmp" "--temp-only" "--temp-only --days 0 --temp-scratch $TS" \
+    "--temp-only --wipe-builds --temp-scratch $TS" "--temp-id 1:2" "--temp-id 1:2 --temp-scratch $TS" \
+    "--temp-only --temp-scratch $TS --temp-id" "--temp-only --temp-scratch $TS --temp-id=" \
+    "--temp-only --temp-scratch $TS --temp-id 12" \
+    "--temp-only --temp-scratch $TS --temp-scratch $TS --temp-id=1:2"; do
     # shellcheck disable=SC2086
     run_clean $args
     assert_eq "$rc" "2" "T4 '$args' is a usage error"

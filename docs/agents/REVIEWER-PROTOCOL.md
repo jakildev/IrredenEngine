@@ -19,8 +19,9 @@ fleet-claim review-claim <N> <your-worktree-name>
 
 `<your-worktree-name>` is your pool worktree basename (`basename $PWD`),
 never the role name; `--repo game` goes before the subcommand. Exit 0 →
-yours; exit 1 → another reviewer's, skip silently. Release immediately
-after the verdict label-swap:
+yours; exit 1 → another reviewer's, skip silently. One exception: a refusal
+saying you still hold another target means release that claim, then claim
+again. Release immediately after the verdict label-swap:
 
 ```
 fleet-claim review-release <N> <your-worktree-name> --require-verdict
@@ -190,15 +191,15 @@ event stands, and withdrawn otherwise; neither writes a label ([`FLEET-RUNTIME.m
 
 ## Nits vs needs-fix — the bright line
 
-A review blocks a merge only for a defect in what the code does. Lead with
-the big picture — does the change do what the issue asked, is the approach
-sound, what does it break — and put line-level findings after.
+Block only for defects in what the code does. Lead with scope, approach
+and regressions before line-level findings.
+With a [fault model](PLANNING-PROTOCOL.md#the-flow), block in-model counterexamples and require extending the generator for the class. Outside it, leave a nonblocking note and file a follow-up issue. Apply the usual rules for absent or exempt models and for independent CI or explicit contract failures.
 
 - **Needs-fix** is one of: wrong behaviour or a broken contract or
   invariant; a lifetime, ownership, or synchronization error; unsafe API
   use or data loss; a performance regression on a hot path; non-trivial
-  logic with no test; an acceptance criterion the PR claims but does not
-  meet; a CI validator the PR turns red.
+  logic with no test, a claimed but unmet criterion, or a CI validator the PR turns red.
+  Reread checks and name inherited or unread results. Block on CI only for proven regressions.
 - **Everything else is a nit and never blocks**: wording, comment and
   docstring content or consistency, naming preferences, refactor
   opportunities, optional asserts, doc drift outside the PR's contract,

@@ -20,6 +20,9 @@ a stretch of autonomous running:
     the open PRs that carry no `fleet:author-*` stamp (reviewed by any
     available provider until the scout's `fleet-pr-stamp --backfill` or the
     author stamps them — CODEX.md).
+  * Is there disk left? Free bytes and share used on the volume of the clones
+    and on the temp dir's; either one under FLEET_DISK_MIN_GIB, or unreadable,
+    warns: the dispatcher launches nothing then.
   * Worktree leaks: any worktree of the fleet clones outside the pool layout,
     from `fleet-worktree-sweep` (listing only; clear them with its --prune).
     The render watch's owned worktree under the fleet root is excluded.
@@ -97,6 +100,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_alerts  # noqa: E402
 import fleet_decision_round  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_host_disk  # noqa: E402
 import fleet_host_gap  # noqa: E402
 import fleet_task_class  # noqa: E402
 from fleet_host_load import describe as describe_host_load  # noqa: E402
@@ -1262,6 +1266,7 @@ def render_text(report):
     o.append(f"fleet-health — window since {win['since']} ({win['label']})")
     host = report["host_load"]
     o.append(describe_host_load(host))
+    o.append(fleet_host_disk.describe(report["disk"]))
     hour = host["hour"]
     if hour["samples"]:
         o.append(f"Last hour: median={hour['median']:.2f} max={hour['maximum']:.2f} "
@@ -1554,6 +1559,7 @@ def build_report(args):
     decision_rounds = collect_decision_rounds(state_dir, conf, report_now)
     report = {
         "window": {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": args.since or "boot"},
+        "disk": fleet_host_disk.report(lambda: fleet_host_disk.conf_settings(conf_path)),
         "host_load": host_load_report(state_dir, int(report_now.timestamp())),
         "daemons": daemons,
         "roles": roles,
@@ -1618,6 +1624,8 @@ def main(argv=None):
         print(f"fleet-health: {e}", file=sys.stderr)
         return 2
     report["warnings"] += plan_wait_warnings(report["plan_wait"])
+    report["warnings"] += [f"Disk low, launches held: {cause}"
+                           for cause in fleet_host_disk.shortfalls(report["disk"])]
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:

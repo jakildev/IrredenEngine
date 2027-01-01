@@ -33,6 +33,8 @@ target_link_libraries(IRYourCreation PUBLIC IrredenEngine)
 # Exe-relative data/ shaders/ scripts/ (+ Windows DLLs) and the
 # IRYourCreationPackage bundle target. Never hand-roll an *Assets target.
 irreden_bundle_assets(IRYourCreation SCRIPTS config.lua)
+# The launcher's launch options. After the staging above: it runs the exe.
+irreden_args_descriptor(IRYourCreation)
 irreden_package_target(IRYourCreation)
 
 add_custom_target(IRYourCreationRun
@@ -60,7 +62,8 @@ Create `creation.json` beside the CMake file. It uses the v1 schema in
 [`docs/design/engine-launcher.md`](../../../docs/design/engine-launcher.md) §D2
 and lists the runnable target plus an `Interactive` preset. The target sets
 `"package": true` because the CMake above calls `irreden_package_target`;
-`python3 scripts/lint_creation_manifests.py` checks the pair. For a tracked demo,
+`python3 scripts/lint_creation_manifests.py --build-dir build` checks the pair,
+and that every listed target calls `irreden_args_descriptor`. For a tracked demo,
 set `"tier"` to `showcase` for a featured capability, `example` for a worked
 example, or `fixture` for a harness-driven check. Write an 80–400 character
 `"description"` and put the entry point first in `"source"`, for example

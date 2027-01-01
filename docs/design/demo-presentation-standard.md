@@ -72,13 +72,13 @@ target launched with no arguments.
 
 | Tier | Meaning | Bound by |
 |---|---|---|
-| `showcase` | Launched by a person to see an engine capability | R1–R10 |
-| `example` | Launched by a person to learn how to build a game mechanic | R1–R10 and R11 |
+| `showcase` | Launched by a person to see an engine capability | R1–R10 and R13 |
+| `example` | Launched by a person to learn how to build a game mechanic | R1–R11 and R13 |
 | `fixture` | Launched by a harness; a person rarely needs it | R1 and R12 only |
 
 The two editors and the launcher are tools, not demos, and `tool` is the
-fourth value the key takes. R2–R5 and R8 apply to a tool; the editors already
-exceed the rest.
+fourth value the key takes. R2–R5, R8 and R13 apply to a tool; the editors
+already exceed the rest.
 
 Proposed assignment, which the manifests child applies and the owner can
 change by editing a manifest:
@@ -149,11 +149,12 @@ creation flags.*
 **R8. Visual defaults.** Overlay and widget text use the built-in native
 face (`gui_font = "builtin"`, 12 px body, 16 px title), set in the
 creation's config. Lettering that is part of the picture uses voxel or
-lattice text. The default widget theme supplies every chrome colour. Four
-screen zones are reserved: help panel top left, perf statistics top right,
-perf HUD bottom right, help strip bottom left. No developer shorthand
-appears on screen (task ids, phase names, raw counter rows). *Check: lint
-for the config keys and for shorthand patterns in string literals.*
+lattice text. The default widget theme supplies every chrome colour. The
+help panel uses the top left, the F3 frame-rate HUD uses the bottom right,
+and the help strip uses the bottom left. Showcases and examples never draw
+raw counter rows. Keep developer shorthand such as task IDs and phase names
+off screen. *Check: lint for the config keys and for shorthand patterns in
+string literals.*
 
 **R9. Code pointer.** `creation.json` carries `source`: one to three entries
 of `{path, note}` naming the file to read first and the engine header that
@@ -177,7 +178,34 @@ would copy from.
 
 **R12. A fixture says what it proves.** Its description names what it
 verifies and which harness runs it. It shows no overlay by default and keeps
-Escape as close. The launcher lists it under a fixtures filter.
+Escape as close. The launcher lists fixtures in the `perf` group by default.
+Other fixtures appear when Fixtures is on or a typed filter matches them.
+
+**R13. Help text is terse.** A line of on-screen help is a label, then the
+fact. This covers hover lines, command and settings descriptions, panel
+legends and empty-state hints, and it is the default for every creation, not
+only tracked demos.
+
+- One fact per line or sentence. No lead-in, no "you can", no restating the
+  control's own name.
+- Cut words, never facts: units, ranges and limits stay.
+- A key is named with its control: beside it or in its hover line, read from
+  the binding (R4), never typed into a sentence. Help text never gathers
+  keys into a paragraph or list of their own.
+- Text reads whole at every text scale (`gui_text_scale`). A line that does
+  not fit is replaced by a shorter whole sentence or left off, never cut
+  mid-sentence.
+- Colour may carry a line's role (heading, label, live value, key, hint), so
+  the words do not have to.
+
+| Instead of | Write |
+|---|---|
+| If you hold this button down, the preview will keep stepping one frame at a time. | Hold: step one frame. |
+| Use this slider to set the size of the brush. | Radius: 1 to 32 voxels. |
+| Press G to toggle the grid overlay on and off. | Show or hide the grid. |
+| Green rows are loaded, grey rows are still waiting to be lo | Green: loaded. Grey: waiting. |
+
+*Check: review. Wording is a judgment, so no lint grades it.*
 
 ## Engine facilities
 
@@ -255,7 +283,9 @@ strike either:
    copies to keep in step).
 6. **Tiers are a new `tier` key with a per-target override**, and the
    launcher gets a fixtures filter that is off by default and shows the
-   hidden count. *Rejected:* reusing `kind: "test"` (it is per creation, so
+   hidden count. Fixtures in the `perf` group stay visible with their tier
+   badges and are excluded from the hidden count. *Rejected:* reusing
+   `kind: "test"` (it is per creation, so
    `lighting` and `z_yaw_rotation` could not split their targets); declaring
    tiers but hiding nothing (the default list stays 49 targets long).
 

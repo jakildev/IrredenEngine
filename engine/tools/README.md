@@ -192,6 +192,40 @@ Three resource types, plus the gate that serializes CPU slot walks:
 - `gpu/lock/` — single exclusive lock dir.
 - `perf/lock/` — single exclusive lock dir.
 
+Blocking GPU and perf requests, including GPU lease reacquisitions, take a
+place under the resource's `queue/`. The first live waiter gets the next turn.
+A place is published by one line appended to `queue/arrivals`, and the order of
+those lines is the order of the queue. The file is never trimmed (about 25
+bytes a request; it goes with the lock root). A quiet-window park keeps the
+place but lets others pass. A heartbeat older than 30 seconds stops counting
+even if the pid is in use, and a returning waiter refreshes its original place.
+A request reads its turn again once it holds the lock and gives the lock back
+to an earlier waiter that has returned. When the rename that gives it back
+fails, the request retries it before its next attempt; a lent GPU lock stays
+lent until its turn comes. `--nonblock` takes no place and refuses an exclusive
+lock that a published place waits for. Older helpers share exclusion but do not
+participate in ordering. Build-directory locks have no queue: each directory has
+its own lock, so a build waits only for another build of the same directory.
+
+An unguarded benchmark waits for its GPU turn without occupying CPU slots.
+Once the GPU is free, a CPU reservation lets earlier builds finish and
+holds later builds back. A smaller build may still pass a larger build.
+The reservation lasts up to `[concurrency] reservation_seconds` (300,
+`IR_RESERVATION_SECONDS`), then lapses for `reservation_gap_seconds` (60,
+`IR_RESERVATION_GAP_SECONDS`). Later captures may run while slots
+drain. An earlier waiter that returns from a park goes first and ends the
+reservation. Once enough slots are free the benchmark tries all three
+resources together. A miss releases everything, including the reservation,
+and later captures must wait. A benchmark queued behind one that still lets
+captures pass holds none back itself. A request from inside a hold on CPU slots
+or `perf` (a guarded benchmark, a benchmark recovering a lent GPU, or a run
+nested in either) can still finish ahead of a queued benchmark, which needs
+what that hold keeps.
+
+The `ir-run` queue line shows a holder's pid, age and command name when
+available. Matching nonempty `IR_QUIET_OWNER` values identify the same
+session. A CPU wait shows the oldest holder and number of occupied slots.
+
 Holding a lock means owning its `owner` file: the holder pid, its owner
 token (below), and a nonce. The record is written whole beside the lock dir
 and hard-linked in, so exactly one caller's `ln` wins. A dead holder's lock
@@ -206,7 +240,8 @@ before printing state, and reads the holder's age from the nonce.
 The holder also writes single-line `pid`, `winpid` and `acquired_at`
 mirrors, so a helper copy older than `owner` (another worktree's branch, a
 shell that sourced the file before a pull) still reads a live lock as held.
-New code adopts such a copy's lock only when its `pid` holder is dead.
+New code takes over such a copy's lock only when its `pid` holder is dead or
+lends it.
 
 On native Windows the owner token is the holder's Windows pid, because MSYS2
 bash and Git for Windows bash share the lock root through `TEMP` but not a
@@ -226,8 +261,16 @@ A `gpu` or `benchmark` hold can lend its gpu lock to a child run
 (`IREngine.handOff`). The wrapped command gets `IR_RUN_LOCK_TOKEN` and
 `IR_ACQUIRE_TOOL`; `ir-acquire --lease-release <token>` frees the lock and
 `ir-acquire --lease-reacquire <token>` waits for it and restamps it to the
-original holder. The lease record lives under `leases/<token>/`, and the
-holder's exit trap drops it. Contract:
+original holder. Only the process a lock is stamped for may remove it, so both
+verbs first take the lock over from the holder through a takeover marker, and
+restamping it is a reacquire's last write to it. A verb whose holder dies before
+the `pid` mirror names the verb leaves the lock alone, because an older helper
+copy may be replacing it. A release that cannot move a mirror while the holder
+lives gives the lock back and fails, so the holder keeps its lease and may try
+again. A release that failed with the lock still the holder's exits 78. After any
+other failure, a signal's or a killed process's status included, the holder must
+stop using the GPU and exit, as after a failed reacquire. The lease record lives
+under `leases/<token>/`, and the holder's exit trap drops it. Contract:
 [`docs/design/engine-hand-off.md`](../../docs/design/engine-hand-off.md).
 
 The benchmark quiet window is **off by default**: `[quiet] guard = "off"` in
@@ -296,6 +339,28 @@ The session parker, `ir-acquire --quiet-session <tag> <holder-pid>`, runs for
 the whole dispatch.
 Call parks hold individual calls in a tool hook, a deferred
 `ir-acquire`, the wrapper at launch or a queued benchmark.
+
+A lease can have helpers from more than one version of `lib/quiet_window.py`.
+The session parker keeps the helper it loaded at launch until the dispatch
+ends, while each held call loads a fresh helper. A tool invoked by its path
+in a checkout uses that checkout's copy. This includes
+`scripts/perf/stage_capture.py`, `scripts/perf/sun_depth_slab_capture.py`,
+and the checkout's `scripts/fleet/fleet-run` or `scripts/fleet/fleet-build`.
+Tools on `PATH` use the main clone's copy. An older checkout can therefore
+supply a helper even after the last dispatch using that version has ended.
+
+Changes to files that quiet-window helpers share follow four rules.
+
+1. The process the evidence describes writes it before publishing its first
+   public state and removes it last. Other cleanup processes can ignore it.
+2. Keep the meaning of any filename matched by an older helper's scan.
+   Give a new file a name outside all existing scans.
+3. When a record lacks a new field, read it by the old rule. Preserve the
+   record when that field's absence is the only reason to remove it.
+4. Compare each pairing of old and new helpers against the old helper alone
+   on the same events. The pairing may hide no additional work. List any
+   uncovered pairings on the issue for the change. The park-accounting
+   rollout records its limits in the [plan correction on issue #6871](https://github.com/jakildev/IrredenEngine/issues/6871#issuecomment-8191246544).
 
 During the hold, every sample must be below `settle_cpu` with one exception.
 A measured busy sample qualifies if its interval overlaps **[600, 612) seconds
@@ -571,3 +636,18 @@ The lock races themselves (two reclaimers, an unstamped creator, the stale
 sweep, helper copies of two versions on one lock root) run under FIFO
 barriers in `scripts/fleet/tests/test_ir_lock_transfer.sh`, which CI runs
 through `bash scripts/fleet/tests/run_all.sh`.
+
+### Interrupted Makefile builds
+
+Foreground, detached and direct `ir-build` calls require Python 3 for the
+writer lock. If it cannot start, the build stops before modifying outputs.
+All three paths share the build directory's
+`.ir-build.lock`. Leave that file in place even when idle. Only success removes
+`.ir-build.in-progress`. After a failure or interruption, the next build
+(including a regeneration retry) removes generated static libraries listed
+by CMake inside the build tree, including LuaJIT. If a LuaJIT source override
+puts `libluajit.a` outside the tree, recovery reports it and leaves it to
+the owning tree. Make reuses object files and rebuilds archives as needed.
+An unsafe or unreadable output list stops recovery. The separate
+memberless archive check still runs on configured trees. Raw build commands
+do not participate in locking or mark interrupted writes.

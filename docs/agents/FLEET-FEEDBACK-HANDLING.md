@@ -126,7 +126,8 @@ Live-first, so it includes the verdict that woke you; if it prints
 missing`, the missing item is likely the one you were dispatched for.
 Build a checklist with one item per output line — every `[comment …]`,
 `[review …]` summary, and `[path:line]` thread — and address every item;
-the Step e summary confirms each.
+the Step e summary confirms each. Older perf-gate reports are the one omission,
+counted on their own line; `--all-perf` prints them.
 
 - **`fleet:has-nits`**: the latest review's `### Nits`, landed in one
   batched push. `### Nits (follow-up)` items ride your next PR on that
@@ -383,8 +384,8 @@ every path.
 ### Step i — exit
 
 Exit; do not call `start-next-task` from the feedback path. There is no
-reflection step: a fix that revealed a class of defect files a
-`fleet:coding-improvement` ticket only when the improvement is a validator
+reflection step: a fix that revealed a class of defect files a follow-up
+([`TASK-FILING.md`](TASK-FILING.md)) only when the improvement is a validator
 (a check, ratchet, or test the fleet can execute) and the defect fired —
 FLEET.md §"Improvement posture". A rule, a reminder, or a preference is
 not filed.

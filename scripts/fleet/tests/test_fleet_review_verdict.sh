@@ -108,17 +108,19 @@ cat >"$BIN/gh" <<'GHEOF'
 printf '%s\n' "$*" >>"$GH_LOG"
 if [[ "${1:-}" == "pr" && "${2:-}" == "view" ]]; then
     num="${3:-}"; shift 3
-    json=""; jq_expr=""
+    json=""; jq_expr=""; slug="$GH_REPO_SLUG"
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --repo) [[ -n "${2:-}" ]] || exit 2; shift 2 ;;
+            --repo) slug="${2:-}"; [[ -n "$slug" ]] || exit 2; shift 2 ;;
             --json) json="${2:-}"; shift 2 ;;
             --jq) jq_expr="${2:-}"; shift 2 ;;
             *) exit 2 ;;
         esac
     done
     case "$json:$jq_expr" in
-        'labels:.labels[].name') file="$STORE/labels-$num" ;;
+        'url,labels:.url, .labels[].name')
+            file="$STORE/labels-$num"
+            [[ ! -f "$file" ]] || echo "https://github.com/$slug/pull/$num" ;;
         'headRefOid:.headRefOid') file="$STORE/head-$num" ;;
         *) exit 2 ;;
     esac
@@ -377,8 +379,17 @@ set_review_data 111 head-111 old-111 COMMENTED 2026-01-01T00:00:00Z \
     head-111 APPROVED 2026-01-03T00:00:00Z
 assert_eq "$(run verdict-approve 111 --agent worker-2)" "0" "T13 exits 0"
 assert_eq "$(ft_calls)" "1" "T13 delegates after finding the head-pinning review"
-assert_eq "$(cat "$FLEET_CLAIMS_DIR/_review-verdict-worker-2")" "111" \
+assert_eq "$(cat "$FLEET_CLAIMS_DIR/_review-verdict-worker-2")" "$GH_REPO_SLUG#111" \
     "T13 records the current-claim verdict for guarded release"
+
+for repo_arg in jakildev/irreden engine; do
+    reset_logs
+    assert_eq "$(run verdict-approve 111 --agent worker-2 --repo "$repo_arg")" "0" "T13 --repo $repo_arg exits 0"
+    expected_repo="$repo_arg"
+    [[ "$repo_arg" != engine ]] || expected_repo=owner/engine
+    assert_eq "$(cat "$FLEET_CLAIMS_DIR/_review-verdict-worker-2")" "$expected_repo#111" \
+        "T13 --repo $repo_arg: the marker names the repository the claim was read in"
+done
 
 echo "T14: stale submitted review and current-head PENDING review → exit 5"
 reset_logs
@@ -623,7 +634,7 @@ replay_arm() {  # replay_arm <N> <body> <expected-edge>
     assert_eq "$(run --replay "$num" --agent worker-2)" "0" "T20 $body: replay exits 0"
     assert_eq "$(cat "$FT_LOG")" "$edge $num" "T20 $body: applies $edge exactly once"
     assert_eq "$(grep -c '^pr review' "$GH_LOG" || true)" "0" "T20 $body: posts no review"
-    assert_eq "$(cat "$FLEET_CLAIMS_DIR/_review-verdict-worker-2" 2>/dev/null)" "$num" \
+    assert_eq "$(cat "$FLEET_CLAIMS_DIR/_review-verdict-worker-2" 2>/dev/null)" "$GH_REPO_SLUG#$num" \
         "T20 $body: records the guarded-release marker"
 }
 echo "T20: --replay maps each body to its edge"
@@ -803,7 +814,7 @@ assert_eq "$(cat "$FC_LOG")" "review-claim 7 worker-2 reviews=0" "T29 the claim 
 assert_eq "$(tx_get "$STATES")" "['COMMENTED']" "T29 one published review"
 assert_eq "$(tx_get 'sorted(s["labels"])')" "['fleet:needs-fix', 'fleet:reviewing-mac-worker-2']" "T29 the edge's labels"
 assert_eq "$(tx_get "$EDGES")" "1" "T29 the edge lands once"
-assert_eq "$(marker)" "7" "T29 records the guarded-release marker"
+assert_eq "$(marker)" "owner/engine#7" "T29 records the guarded-release marker"
 tx_stage fleet:changes-made
 assert_eq "$(FC_RC=1 tx_run "${SUBMIT[@]}")" "4" "T29 refused claim: exits 4"
 assert_eq "$(tx_get 's["reviews"], s["events"]')" "([], [])" "T29 refused claim: no review, no edge"
@@ -842,7 +853,7 @@ tx_interrupt T30
 assert_eq "$(tx_run --replay 7)" "0" "T30 replay exits 0"
 assert_eq "$(tx_get "$STATES, $EDGES")" "(['COMMENTED'], 1)" "T30 published once, same single edge"
 assert_eq "$(tx_get 's["log"]')" "['POST reviews']" "T30 the publishing call is the only write"
-assert_eq "$(marker)" "7" "T30 records the guarded-release marker"
+assert_eq "$(marker)" "owner/engine#7" "T30 records the guarded-release marker"
 tx_fault '[]'
 assert_eq "$(tx_run --replay 7)" "0" "T30 a published review is final"
 assert_eq "$(tx_get 's["log"]')" "[]" "T30 replaying it writes nothing"

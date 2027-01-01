@@ -88,6 +88,7 @@ def published_suites(runner_text):
     with tempfile.TemporaryDirectory() as tmp:
         runner = Path(tmp) / "run_all.sh"
         runner.write_text(runner_text, encoding="utf-8")
+        shutil.copy(REPO / "scripts/fleet/tests/suite_anchor.py", tmp)
         (Path(tmp) / "test_broken.py").write_text(FAILING_SUITE, encoding="utf-8")
         ran = subprocess.run([shutil.which("bash") or "bash", str(runner)],
                              capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -108,6 +109,7 @@ def passed_suites(runner_text, skipping, tallies=1):
     with tempfile.TemporaryDirectory() as tmp:
         runner = Path(tmp) / "run_all.sh"
         runner.write_text(runner_text, encoding="utf-8")
+        shutil.copy(REPO / "scripts/fleet/tests/suite_anchor.py", tmp)
         (Path(tmp) / "test_fine.py").write_text("", encoding="utf-8")
         for name in skipping:
             (Path(tmp) / name).write_text(SKIPPED_SUITE, encoding="utf-8")
@@ -147,7 +149,7 @@ class SuiteAnnotationProducers(unittest.TestCase):
             tests = fleet / "tests"
             tests.mkdir(parents=True)
             suite = "test_perf_gate_controls.py"
-            for name in ("run_all.sh", suite):
+            for name in ("run_all.sh", "suite_anchor.py", suite):
                 shutil.copy(REPO / "scripts/fleet/tests" / name, tests)
             shutil.copy(REPO / "scripts/fleet/fleet_test_subjects.py", fleet)
             nested = root / "scripts/perf/tests"

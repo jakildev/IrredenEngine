@@ -3,7 +3,7 @@
 # clone and in the agents' scratch outside it.
 #
 #   fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]...
-#               [--root <engine-clone>]
+#               [--temp-only [--temp-id <id>]] [--root <engine-clone>]
 #
 # Dry run by default: one line per reclaimable item with its size, then a total.
 # The clone is --root (default FLEET_ENGINE_ROOT, else ~/src/IrredenEngine) plus
@@ -18,7 +18,9 @@
 #                  and at the engine root: the main clone's own, and the
 #                  <root>/build-game-<worktree>/ dirs ir_default_build_dir puts
 #                  there for game worktrees. A build-game-<worktree>/ whose
-#                  worktree is gone goes at any age.
+#                  worktree is gone goes at any age. The main clone's build/
+#                  and build-launcher/ stay at any age: the installed launcher
+#                  and the tools the fleet runs live there.
 #   wipe-build     --wipe-builds only: every build dir of an idle pool worktree
 #                  or of a worktree outside the pool layout, at any age. For
 #                  when the disk is critical.
@@ -48,10 +50,12 @@
 #                  registered worktree, the home dir or ~/.fleet; a checkout
 #                  that is dirty or has a commit on no remote-tracking ref, a
 #                  linked checkout or a bare repository (checkouts inside its
-#                  build dirs do not count); a socket, pipe or device; a
-#                  locks/ dir; when it is the scratch dir fleet-<pane> of a
-#                  busy pane; or when another user owns it. An entry that
-#                  stays gives up its build dirs under the scratch-build rule.
+#                  build dirs, and the clones CMake fetched as _deps/<name>-src
+#                  beside a CMakeCache.txt, do not count); a socket, pipe or
+#                  device; a locks/ dir; when it is the scratch dir
+#                  fleet-<pane> of a busy pane; or when another user owns it.
+#                  An entry that stays gives up its build dirs under the
+#                  scratch-build rule.
 #
 #   * For these two, age is the later of modification and change time. A
 #     tree unpacked or copied with its timestamps kept (tar, cp -a, a test
@@ -68,10 +72,36 @@
 # calling shell's need not be the agents'. <dir>'s last component must be tmp
 # or temp, and it must not sit inside a git checkout.
 #
+# --temp-only is the unattended pass (fleet-dispatcher, FLEET_AUTO_CLEAN): it
+# reclaims temp-scratch, scratch-build and temp-worktree under the named temp
+# dirs and looks at nothing else. A temp-worktree must be untouched for N days
+# too. Scratch of a dispatch that runs, or was interrupted and can be resumed,
+# stays whatever its age: every entry that appeared since that dispatch began
+# (fleet_dispatch_scratch.py), and, inside older entries, everything changed
+# since the oldest of them began. When that cannot be told for one of them, or a
+# part of the busy state below cannot be read, the pass deletes nothing from there
+# on, says how much it had reclaimed by then, and exits 3. A session the
+# dispatcher did not launch (an architect pane, a person's shell) has only its
+# files' ages and the rules above. Each item is
+# moved aside inside the temp dir, its ownership and every check above are read
+# once more there, and it goes back when any answer changed. The last of these
+# reads is of the item itself, right after what is in it: only a process that
+# was already inside can write later than that, and such a write is lost. A
+# worktree's age counts what git writes for it in the clone (a commit) too. When
+# its place is taken by then, both stay: the item is reported with where it is
+# now. What a pass moved aside and neither judged nor put back stays in
+# .fleet-clean-aside.*/ at any age, in every mode, and each --temp-only --apply
+# pass fails until a person moved it back or deleted it. The pass also stops, as
+# above, when a named temp dir is no longer the directory it began on or cannot
+# be listed, and asks that once more before it reports success. --temp-id
+# <id>, with one --temp-scratch, says which one that must be, for a caller that
+# checked it earlier (fleet_host_disk.py test-temp-root prints the id).
+#
 # Never touched: a worktree that is busy (a reservation, a claim it owns, an
 # in-flight dispatch record naming it, a heartbeat within the hour, or, in the
 # pool, a checked-out branch other than its idle *-scratch one, which is the
-# branch fleet-worktree-busy-branches reports), dirty, or locked; a build dir
+# branch fleet-worktree-busy-branches reports), dirty, or locked; any worktree or
+# fleet-<pane> dir while a part of that busy state cannot be read; a build dir
 # git does not ignore; and nothing git tracks. Each kept worktree, scratch
 # build dir and temp entry prints with its reason. Immediately before every
 # --apply deletion the item's checks re-run against freshly read busy state,
@@ -83,8 +113,12 @@
 # Runs on a full disk: nothing is written while items are found, and --apply
 # deletes whole directories before file lists.
 #
-# Exit status: 0 success, 1 a deletion failed or a clone's worktrees could not
-# be listed, 2 usage error.
+# Exit status: 0 success, 1 a deletion failed, a clone's worktrees could not be
+# listed or an earlier pass left something aside, 2 usage error, 3 --temp-only
+# stopped, at the start or between two deletions, because it could not tell
+# what the dispatches own, or found at any point, the end included, that
+# the temp dir was replaced or cannot be listed (1 when something failed before
+# that too).
 #
 # FLEET_CLEAN_NOW (epoch seconds) pins the clock for tests.
 # FLEET_CLEAN_TEMP_ROOT names the one dir that counts as a temp dir for the
@@ -104,19 +138,28 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fleet-common.sh"
 
 usage_error() {
     echo "fleet-clean: $1" >&2
-    echo "usage: fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]... [--root <engine-clone>]" >&2
+    echo "usage: fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]... [--temp-only [--temp-id <id>]] [--root <engine-clone>]" >&2
     exit 2
 }
 
 days=14
 apply=0
 wipe=0
+temp_only=0
+temp_id=""
 root="${FLEET_ENGINE_ROOT:-$HOME/src/IrredenEngine}"
 temp_scratch=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --apply) apply=1; shift ;;
         --wipe-builds) wipe=1; shift ;;
+        --temp-only) temp_only=1; shift ;;
+        --temp-id)
+            [[ $# -ge 2 ]] || usage_error "--temp-id needs a value"
+            temp_id="$2"
+            [[ "$temp_id" =~ ^[0-9]+:[0-9]+$ ]] || usage_error "--temp-id wants <device>:<inode>, got '$temp_id'"
+            shift 2 ;;
+        --temp-id=*) set -- --temp-id "${1#--temp-id=}" "${@:2}" ;;
         --days)
             [[ $# -ge 2 ]] || usage_error "--days needs a value"
             days="$2"; shift 2 ;;
@@ -136,6 +179,14 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ "$days" =~ ^[0-9]+$ ]] || usage_error "--days wants a whole number of days, got '$days'"
+if (( temp_only )); then
+    (( ${#temp_scratch[@]} > 0 )) || usage_error "--temp-only needs --temp-scratch"
+    (( days > 0 )) || usage_error "--temp-only wants --days of at least 1, got '$days'"
+    (( ! wipe )) || usage_error "--temp-only and --wipe-builds exclude each other"
+fi
+if [[ -n "$temp_id" ]]; then
+    (( temp_only && ${#temp_scratch[@]} == 1 )) || usage_error "--temp-id needs --temp-only and one --temp-scratch"
+fi
 [[ -n "$root" ]] || usage_error "--root needs a value"
 root="${root%/}"
 [[ -d "$root/.git" ]] || usage_error "$root is not a main clone (no .git directory)"
@@ -186,8 +237,56 @@ game="${game%/}"
 clones=("$root")
 [[ -d "$game/.git" ]] && clones+=("$game")
 
+# The checkout this script lives in, through the ~/bin symlink: the python
+# modules beside it are not installed there.
+self="${BASH_SOURCE[0]}"
+while [[ -L "$self" ]]; do
+    self_dir="$(cd "$(dirname "$self")" && pwd)"
+    self="$(readlink "$self")"
+    [[ "$self" = /* ]] || self="$self_dir/$self"
+done
+DISPATCH_SCRATCH="$(cd "$(dirname "$self")" && pwd)/fleet_dispatch_scratch.py"
+
+# --temp-only: DISPATCH_OWNER[<temp dir>/<entry>] = the dispatch, running or to be
+# resumed, during which that entry appeared, in words. The age cutoff moves back
+# to the start of the oldest such dispatch, which covers what it writes into
+# entries older than itself. TEMP_ID[<temp dir>] = which directory that is.
+cutoff=$((now - days * 86400))
+declare -A DISPATCH_OWNER=() TEMP_ID=()
+if (( temp_only )); then
+    for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
+        t="${t%/}"
+        mapfile -d '' -t fields < <(python3 "$DISPATCH_SCRATCH" protected --root "$t" \
+            ${temp_id:+--root-id "$temp_id"})
+        case "${fields[0]:-}" in
+            known) ;;
+            unknown)
+                echo "fleet-clean: $t left alone: ${fields[1]}"
+                exit 3 ;;
+            *)
+                echo "fleet-clean: error: could not read the dispatches' scratch in $t" >&2
+                exit 1 ;;
+        esac
+        TEMP_ID["$t"]="${fields[1]}"
+        if [[ -n "${fields[2]}" ]] && (( fields[2] < cutoff )); then
+            cutoff="${fields[2]}"
+        fi
+        for (( i = 3; i + 1 < ${#fields[@]}; i += 2 )); do
+            DISPATCH_OWNER["$t/${fields[i]}"]="${fields[i + 1]}"
+        done
+    done
+fi
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fleet-clean.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+ASIDE_PENDING=""   # the item set_aside has moved and not yet judged
+on_exit() {
+    if [[ -n "$ASIDE_PENDING" && ( -e "$ASIDE" || -L "$ASIDE" ) ]]; then
+        put_back "$ASIDE_PENDING" "$ASIDE" \
+            || echo "FAILED: ${ITEM_PATH[$ASIDE_PENDING]}: $WHY" >&2
+    fi
+    rm -rf "$WORK"
+}
+trap on_exit EXIT
 
 # stamp_at <file> <epoch> — a reference file for `find -newer`, so the age
 # checks run on find's own mtime comparison on every host.
@@ -199,8 +298,10 @@ stamp_at() {
 REF_STALE="$WORK/ref-stale"
 REF_RECENT="$WORK/ref-recent"
 REF_GARBAGE="$WORK/ref-garbage"
-stamp_at "$REF_STALE" $((now - days * 86400))
+REF_MOVED="$WORK/ref-moved"   # set_aside: the change time of the item it moved
+stamp_at "$REF_STALE" "$cutoff"
 stamp_at "$REF_RECENT" $((now - 3600))
+stamp_at "$REF_MOVED" 0
 stamp_at "$REF_GARBAGE" $((now - (days > 0 ? days : 1) * 86400))
 
 # canon <path> — one spelling per directory: the physical path when it exists
@@ -256,6 +357,22 @@ changed_since() {
     [[ -n "$out" ]]
 }
 
+# worktree_changed_since <worktree> <ref> [<find test>...] — changed_since for a
+# registered worktree: git keeps its HEAD, and so a commit that touches no file,
+# in the clone. Left out there are the files that do not show use: the index (a
+# status refreshes it), the link back (a move rewrites it) and the reflog (gc
+# rewrites it). <find test> narrows which files of the worktree itself count.
+worktree_changed_since() {
+    local path="$1" ref="$2" admin out
+    shift 2
+    out=$(find "$path" "$@" \( -newer "$ref" -o -cnewer "$ref" \) -print -quit 2>/dev/null) \
+        && [[ -z "$out" ]] || return 0
+    admin=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null | tr -d '\r') || return 0
+    out=$(find "$admin" -name logs -prune -o -type f ! -name index ! -name gitdir \
+        \( -newer "$ref" -o -cnewer "$ref" \) -print 2>/dev/null) || return 0
+    [[ -n "$out" ]]
+}
+
 # has_tracked <repo> <relpath> — git tracks something at or under <relpath>.
 # A failed lookup answers yes.
 has_tracked() {
@@ -264,8 +381,14 @@ has_tracked() {
     [[ -n "$out" ]]
 }
 
+# file_id <path> — which file <path> is, a link not followed; empty when gone.
+file_id() {
+    stat -c '%d:%i' -- "$1" 2>/dev/null || stat -f '%d:%i' -- "$1" 2>/dev/null || true
+}
+
+# size_kb <path> — its size; 0 for one that is gone, which is no error here.
 size_kb() {
-    du -sk "$1" 2>/dev/null | awk '{k = $1} END {print k + 0}'
+    { du -sk "$1" 2>/dev/null || true; } | awk '{k = $1} END {print k + 0}'
 }
 
 # File lists are newline-separated strings held in memory, never files: the
@@ -304,6 +427,23 @@ human_kb() {
 # --- busy state --------------------------------------------------------------
 
 declare -A BUSY=()
+BUSY_UNKNOWN=""   # a part of the busy state that could not be read
+
+# note_unreadable <dir> — mark the busy state unknown unless <dir> can be listed
+# or is known to be absent. A glob in a dir that cannot be read matches nothing,
+# as if no pane held anything.
+note_unreadable() {
+    local d="$1"
+    # Listed first: a claim released between the two looks is then absent.
+    [[ -d "$d" && -r "$d" && -x "$d" ]] && return 0
+    if [[ ! -e "$d" && ! -L "$d" ]]; then
+        # Absent only when the nearest dir above can be searched for it.
+        while [[ ! -e "$d" && "$d" == */* ]]; do d="${d%/*}"; done
+        [[ -n "$d" ]] || d=/
+        [[ -d "$d" && -x "$d" ]] && return 0
+    fi
+    BUSY_UNKNOWN="${BUSY_UNKNOWN:-$1}"
+}
 
 # load_busy — BUSY[<worktree basename>] = why the fleet holds it: a worktree
 # reservation, a claim it owns, an in-flight dispatch record naming it, or a
@@ -312,7 +452,11 @@ declare -A BUSY=()
 # covers both.
 load_busy() {
     BUSY=()
-    local f b
+    BUSY_UNKNOWN=""
+    local f b d
+    for d in "$RESERVATIONS_DIR" "$CLAIMS_DIR" "$CLAIMS_DIR"/*/ "$STATE_DIR/dispatch" "$HEARTBEATS_DIR"; do
+        note_unreadable "${d%/}"
+    done
     for f in "$RESERVATIONS_DIR"/*.json; do
         [[ -f "$f" ]] || continue
         b=$(basename "$f" .json)
@@ -320,12 +464,19 @@ load_busy() {
     done
     for f in "$CLAIMS_DIR"/*/owner; do
         [[ -f "$f" ]] || continue
-        b=$(tr -d '\r\n' < "$f")
+        if ! b=$(tr -d '\r\n' 2>/dev/null < "$f"); then
+            [[ ! -e "$f" ]] || BUSY_UNKNOWN="$f"
+            continue
+        fi
         [[ -n "$b" && -z "${BUSY[$b]+x}" ]] && BUSY["$b"]="claim $(basename "$(dirname "$f")")"
     done
     for f in "$STATE_DIR"/dispatch/*.json; do
         [[ -f "$f" ]] || continue
-        b=$(sed -n 's/.*"agent":"\([^"]*\)".*/\1/p' "$f" | head -n 1)
+        if ! b=$(sed -n 's/.*"agent":"\([^"]*\)".*/\1/p' "$f" 2>/dev/null); then
+            [[ ! -e "$f" ]] || BUSY_UNKNOWN="$f"
+            continue
+        fi
+        b="${b%%$'\n'*}"
         [[ -n "$b" && -z "${BUSY[$b]+x}" ]] && BUSY["$b"]="in-flight dispatch"
     done
     for f in "$HEARTBEATS_DIR"/*; do
@@ -336,16 +487,25 @@ load_busy() {
     return 0
 }
 
+# busy_reason <name> — why the pane <name> must be taken as busy. Prints nothing
+# and fails when it is known to be idle.
+busy_reason() {
+    if [[ -n "${BUSY[$1]+x}" ]]; then
+        printf 'busy: %s' "${BUSY[$1]}"
+    elif [[ -n "$BUSY_UNKNOWN" ]]; then
+        printf 'busy state unknown: cannot read %s' "$BUSY_UNKNOWN"
+    else
+        return 1
+    fi
+}
+
 # kept_reason <path> <branch> <locked> — why a registered worktree must not be
 # touched. Prints nothing and fails when it is idle. An empty <branch> skips the
 # branch check: a worktree outside the pool has no scratch branch to be idle on.
 kept_reason() {
     local path="$1" branch="$2" locked="$3" b n
     b=$(basename "$path")
-    if [[ -n "${BUSY[$b]+x}" ]]; then
-        printf 'busy: %s' "${BUSY[$b]}"
-        return 0
-    fi
+    busy_reason "$b" && return 0
     if [[ "$locked" == 1 ]]; then
         printf 'locked'
         return 0
@@ -365,14 +525,14 @@ kept_reason() {
     return 1
 }
 
-# temp_kept_reason <path> <head> <locked> <clone> — why a registered worktree
-# under a temp dir must not be removed. Prints nothing and fails when it is
-# removable.
+# temp_kept_reason <path> <head> <locked> <clone> [<at>] — why the registered
+# worktree <path> under a temp dir must not be removed. <at> is where it is now
+# when it was moved aside, here and in the functions below. Prints nothing and
+# fails when it is removable.
 temp_kept_reason() {
-    local path="$1" head="$2" locked="$3" clone="$4" b n
-    b=$(basename "$path")
-    if [[ -n "${BUSY[$b]+x}" ]]; then
-        printf 'busy: %s' "${BUSY[$b]}"
+    local path="${5:-$1}" head="$2" locked="$3" clone="$4" n
+    if busy_reason "$(basename "$1")"; then
+        return 0
     elif [[ "$locked" == 1 ]]; then
         printf 'locked'
     elif ! n=$(git -C "$path" status --porcelain --untracked-files=normal 2>/dev/null | wc -l); then
@@ -418,8 +578,8 @@ orphan_kept_reason() {
     b=$(basename "$d")
     if [[ -e "$d/.git" && ! -f "$d/.git" ]]; then
         printf 'a clone of its own, not a worktree'
-    elif [[ -n "${BUSY[$b]+x}" ]]; then
-        printf 'busy: %s' "${BUSY[$b]}"
+    elif busy_reason "$b"; then
+        return 0
     elif [[ -n $(find "$d" -maxdepth 0 -newer "$REF_RECENT" 2>/dev/null) ]]; then
         printf 'created within the hour'
     elif has_tracked "$clone" ".claude/worktrees/$b"; then
@@ -447,12 +607,13 @@ fleet_clone_owns() {
     return 1
 }
 
-# scratch_build_kept_reason <dir> — why a build-named dir outside the fleet
-# clones is not known to be build output. Git vouches for one inside a
-# checkout; outside any checkout only a CMake cache does. Prints nothing and
-# fails when it is build output.
+# scratch_build_kept_reason <dir> [<at>] — why a build-named dir outside the
+# fleet clones is not known to be build output. Git vouches for one inside a
+# checkout; outside any checkout only a CMake cache does. The checkout is asked
+# about <dir>'s own place, wherever the build is now. Prints nothing and fails
+# when it is build output.
 scratch_build_kept_reason() {
-    local d="$1" p="${1%/*}" n="${1##*/}" repo
+    local d="${2:-$1}" p="${1%/*}" n="${1##*/}" repo
     if [[ -e "$d/.git" ]]; then
         printf 'a checkout of its own'
     elif ! repo=$(enclosing_repo "$p"); then
@@ -464,7 +625,7 @@ scratch_build_kept_reason() {
         printf 'git cannot read its checkout %s' "$repo"
     elif has_tracked "$p" "$n"; then
         printf 'git tracks files in it'
-    elif ! git -C "$p" check-ignore -q "$n" 2>/dev/null; then
+    elif ! git -C "$p" check-ignore -q "$n/" 2>/dev/null; then
         printf 'not git-ignored'
     else
         return 1
@@ -492,11 +653,22 @@ checkout_local_reason() {
     fi
 }
 
+# is_dependency_clone <repo> <top> — <repo> is a clone CMake fetched, whatever
+# its build tree is called: _deps/<name>-src below <top>, with a CMakeCache.txt
+# beside the _deps/. Both must be what they are named, not links.
+is_dependency_clone() {
+    local deps="${1%/*}"
+    [[ "$1" == *-src && "$deps" == "$2"/* && "${deps##*/}" == _deps && ! -L "$deps" \
+        && -f "${deps%/*}/CMakeCache.txt" && ! -L "${deps%/*}/CMakeCache.txt" ]]
+}
+
 # local_work_in <dir> [<trust-builds>] — why <dir> holds git work that exists
 # nowhere else: a checkout with local work, a linked checkout, or a bare
 # repository. With <trust-builds> (default 1) a build-named dir that is build
-# output is not searched: the checkouts in it are dependency fetches. Prints
-# nothing and fails when there is none. A walk that fails answers yes.
+# output is not searched: the checkouts in it are dependency fetches. Nor does
+# the local work of a clone is_dependency_clone knows count; a linked checkout
+# or a bare repository counts there too. Prints nothing and fails when there is
+# none. A walk that fails answers yes.
 local_work_in() {
     local dir="$1" trust="${2:-1}" hits g r reason
     if (( trust )); then
@@ -515,7 +687,7 @@ local_work_in() {
                 if [[ -f "$g" ]]; then
                     printf '%s is a linked checkout' "$r"
                     return 0
-                elif reason=$(checkout_local_reason "$r"); then
+                elif ! is_dependency_clone "$r" "$dir" && reason=$(checkout_local_reason "$r"); then
                     printf 'checkout %s: %s' "$r" "$reason"
                     return 0
                 fi ;;
@@ -534,22 +706,19 @@ local_work_in() {
     return 1
 }
 
-# temp_scratch_kept_reason <entry> — why a top-level entry of a temp dir must
-# not be deleted. Prints nothing and fails when it is reclaimable. PROTECTED
+# temp_scratch_kept_reason <entry> [<at>] — why a top-level entry of a temp dir
+# must not be deleted. Prints nothing and fails when it is reclaimable. PROTECTED
 # is read as discovery left it: a worktree added under the entry later is a
 # change its age check sees, and a .git link local_work_in finds.
 temp_scratch_kept_reason() {
-    local e="$1" name="${1##*/}" ce p out
+    local e="${2:-$1}" name="${1##*/}" ce p out
     [[ -L "$e" ]] && return 1   # rm unlinks a link, never follows it
     if [[ ! -O "$e" ]]; then
         printf 'owned by another user'
         return 0
     fi
-    if [[ "$name" == fleet-* && -n "${BUSY[${name#fleet-}]+x}" ]]; then
-        printf 'busy: %s' "${BUSY[${name#fleet-}]}"
-        return 0
-    fi
-    ce=$(scratch_canon "$e")
+    [[ "$name" == fleet-* ]] && busy_reason "${name#fleet-}" && return 0
+    ce=$(scratch_canon "$1")
     for p in ${PROTECTED[@]+"${PROTECTED[@]}"}; do
         if [[ "$p" == "$ce" || "$p" == "$ce"/* ]]; then
             printf '%s lives in it' "$p"
@@ -579,6 +748,7 @@ ITEM_PATH=()
 ITEM_ARG=()
 ITEM_GUARD=()
 ITEM_FRESH=()
+ITEM_ID=()
 total_kb=0
 
 # report_line <kind> <size> <path> <note> — one row of the report.
@@ -589,7 +759,8 @@ report_line() {
 # add_item <kind> <kb> <path> <note> [<arg>] [<guard>] [<fresh>] — record and
 # print one reclaimable item. <arg> is the file list (old-capture, git-garbage,
 # an old-log of loose files) or the clone (temp-worktree). <guard> and <fresh>
-# are what recheck re-runs before an --apply deletion. <guard> names the
+# are what recheck re-runs before an --apply deletion; under --temp-only the
+# file at <path> must also still be the same one. <guard> names the
 # verdict the item depends on as $SEP-joined fields: pool|leak|temp <clone>
 # <worktree>, orphan <clone> <dir>, gone <game worktree name>, scratch <build
 # dir>, or tscratch <temp entry>. <fresh> is the age reference nothing in
@@ -600,6 +771,7 @@ add_item() {
     ITEM_ARG+=("${5:-}")
     ITEM_GUARD+=("${6:-}")
     ITEM_FRESH+=("${7:-}")
+    ITEM_ID+=("$(if ((temp_only)); then file_id "$3"; fi)")
     total_kb=$((total_kb + $2))
     report_line "$1" "$(human_kb "$2")" "$3" "$4"
 }
@@ -629,14 +801,18 @@ captures() {
         "$(list_count "$files") file(s) older than ${days}d" "$files" "$guard" "$REF_STALE"
 }
 
-# build_dir <dir> <repo> <guard> <wipeable> — classify one build dir of an idle
-# owner: stale, wiped, or swept for old captures.
+# build_dir <dir> <repo> <guard> <wipeable> [<standing>] — classify one build
+# dir of an idle owner: stale, wiped, or swept for old captures. <standing> is
+# why the dir itself stays at any age.
 build_dir() {
-    local dir="$1" repo="$2" guard="$3" wipeable="$4"
+    local dir="$1" repo="$2" guard="$3" wipeable="$4" standing="${5:-}"
     if has_tracked "$repo" "${dir##*/}"; then
         keep "$dir" "git tracks files in it"
     elif ! git -C "$repo" check-ignore -q "${dir##*/}" 2>/dev/null; then
         keep "$dir" "not git-ignored"
+    elif [[ -n "$standing" ]]; then
+        keep "$dir" "$standing"
+        captures "$dir" "$guard"
     elif ! newer_than "$dir" "$REF_STALE"; then
         add_item stale-build "$(size_kb "$dir")" "$dir" "untouched ${days}d+" "" "$guard" "$REF_STALE"
     elif (( wipe && wipeable )); then
@@ -691,9 +867,15 @@ game_listed=0
 failures=0
 
 load_busy
+if (( temp_only )) && [[ -n "$BUSY_UNKNOWN" ]]; then
+    echo "fleet-clean: ${temp_scratch[*]} left alone: busy state unknown: cannot read $BUSY_UNKNOWN"
+    exit 3
+fi
 
 temp_roots=()
-if [[ -n "${FLEET_CLEAN_TEMP_ROOT:-}" ]]; then
+if (( temp_only )); then
+    temp_roots=(${temp_scratch[@]+"${temp_scratch[@]}"})
+elif [[ -n "${FLEET_CLEAN_TEMP_ROOT:-}" ]]; then
     temp_roots+=("$FLEET_CLEAN_TEMP_ROOT")
 else
     for t in /tmp /var/tmp "${TMPDIR:-}" "${TEMP:-}" "${TMP:-}"; do
@@ -702,7 +884,7 @@ else
     done
 fi
 
-echo "fleet-clean: $root ($( ((apply)) && echo apply || echo 'dry run'); builds stale after ${days}d$( ((wipe)) && echo '; --wipe-builds')$( ((${#temp_scratch[@]})) && echo "; temp scratch in ${temp_scratch[*]}"))"
+echo "fleet-clean: $root ($( ((apply)) && echo apply || echo 'dry run'); builds stale after ${days}d$( ((wipe)) && echo '; --wipe-builds')$( ((${#temp_scratch[@]})) && echo "; temp scratch in ${temp_scratch[*]}")$( ((temp_only)) && echo ', nothing else'))"
 
 for clone in "${clones[@]}"; do
     if ! rows=$(worktree_rows "$clone"); then
@@ -718,8 +900,14 @@ for clone in "${clones[@]}"; do
     done <<< "$rows"
 done
 
+# The clones whose own disk is swept: none under --temp-only.
+swept=()
+if (( ! temp_only )); then
+    swept=(${listed[@]+"${listed[@]}"})
+fi
+
 # Pool worktrees: build dirs of the idle ones.
-for clone in ${listed[@]+"${listed[@]}"}; do
+for clone in ${swept[@]+"${swept[@]}"}; do
     pool="$clone/.claude/worktrees"
     while IFS="$SEP" read -r path _head branch locked _prunable; do
         [[ -n "$path" && -d "$path" ]] || continue
@@ -744,8 +932,13 @@ for clone in ${listed[@]+"${listed[@]}"}; do
 done
 
 # Engine-root build dirs: the main clone's own, and the game worktrees' builds.
-find_builds "$root"
+BUILDS=()
+(( temp_only )) || find_builds "$root"
 for d in ${BUILDS[@]+"${BUILDS[@]}"}; do
+    if [[ "${d##*/}" == build || "${d##*/}" == build-launcher ]]; then
+        build_dir "$d" "$root" "" 0 "the main clone's installed builds stay at any age"
+        continue
+    fi
     if [[ "${d##*/}" != build-game-* ]]; then
         build_dir "$d" "$root" "" 0
         continue
@@ -790,7 +983,7 @@ for d in ${BUILDS[@]+"${BUILDS[@]}"}; do
 done
 
 # Orphans: dirs under .claude/worktrees/ that no clone registers.
-for clone in ${listed[@]+"${listed[@]}"}; do
+for clone in ${swept[@]+"${swept[@]}"}; do
     for d in "$clone"/.claude/worktrees/*/; do
         d="${d%/}"
         [[ -d "$d" ]] || continue
@@ -804,6 +997,46 @@ for clone in ${listed[@]+"${listed[@]}"}; do
     done
 done
 
+# held_aside <path> — the aside dir <path> is or is in, when that still holds
+# an item set_aside moved there and no pass judged: a user's files that belong
+# somewhere else. Fails for any other path.
+held_aside() {
+    local dir f
+    [[ "$1" =~ ^(.*/\.fleet-clean-aside\.[^/]+)(/|$) ]] || return 1
+    dir="${BASH_REMATCH[1]}"
+    for f in "$dir"/*; do
+        if [[ "$f" != *.judged && ( -e "$f" || -L "$f" ) ]]; then
+            printf '%s' "$dir"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# temp_dir_of <path> — the --temp-scratch dir <path> is in. Fails when none is.
+temp_dir_of() {
+    local t p
+    p=$(scratch_canon "$1")
+    for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
+        if [[ "$p" == "$(scratch_canon "$t")"/* ]]; then
+            printf '%s' "${t%/}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# dispatch_owner <path> — the dispatch during which the temp dir entry holding
+# <path> appeared, in words. Fails when there is none.
+dispatch_owner() {
+    local t rest
+    t=$(temp_dir_of "$1") || return 1
+    rest=$(scratch_canon "$1")
+    rest="${rest#"$(scratch_canon "$t")"/}"
+    [[ -n "${DISPATCH_OWNER["$t/${rest%%/*}"]+x}" ]] || return 1
+    printf '%s' "${DISPATCH_OWNER["$t/${rest%%/*}"]}"
+}
+
 # Registered worktrees outside the pool layout. One under a temp dir goes whole
 # when that is safe; any other keeps its tree and gives up its build dirs like
 # an idle pool's.
@@ -814,16 +1047,25 @@ for clone in ${listed[@]+"${listed[@]}"}; do
         [[ -n "$path" && "$prunable" == 0 && -d "$path" ]] || continue
         is_under "$path" "$clone/.claude/worktrees" && continue
         is_under "$path" "$REBASE_SCRATCH" && continue
+        if held_aside "$path" >/dev/null; then
+            keep "$path" "an earlier pass moved it aside and never put it back"
+            continue
+        fi
         in_temp=0
         for t in ${temp_roots[@]+"${temp_roots[@]}"}; do
             is_under "$path" "$t" && { in_temp=1; break; }
         done
+        if (( temp_only )); then
+            # The entry around a protected worktree prints as kept below.
+            (( in_temp )) && ! dispatch_owner "$path" >/dev/null || continue
+            worktree_changed_since "$path" "$REF_STALE" && continue
+        fi
         if (( in_temp )); then
             if reason=$(temp_kept_reason "$path" "$head" "$locked" "$clone"); then
                 keep "$path" "$reason"
             else
                 add_item temp-worktree "$(size_kb "$path")" "$path" "registered in $clone" "$clone" \
-                    "temp$SEP$clone$SEP$path"
+                    "temp$SEP$clone$SEP$path" "$( ((temp_only)) && printf '%s' "$REF_STALE")"
             fi
             continue
         fi
@@ -842,7 +1084,7 @@ for clone in ${listed[@]+"${listed[@]}"}; do
 done
 
 # Git's own leftovers from interrupted fetches and repacks.
-for clone in "${clones[@]}"; do
+for clone in ${swept[@]+"${swept[@]}"}; do
     [[ -d "$clone/.git/objects" ]] || continue
     files=$(find "$clone/.git/objects" -maxdepth 2 -type f \
         \( -name 'tmp_pack_*' -o -name 'tmp_obj_*' -o -name 'tmp_idx_*' \) \
@@ -860,10 +1102,11 @@ done
 # Scratch under ~/.fleet: build dirs of throwaway clones and of the husks
 # retired worktrees leave, and platform-catchup's run logs, which nothing
 # reads back and nothing else ages out.
-if [[ -d "$FLEET_DIR" ]]; then
+if (( ! temp_only )) && [[ -d "$FLEET_DIR" ]]; then
     scratch_builds "$FLEET_DIR"
 fi
 for host_dir in "$CATCHUP_LOGS"/*/; do
+    (( ! temp_only )) || break
     host_dir="${host_dir%/}"
     [[ -d "$host_dir" && ! -L "$host_dir" ]] || continue
     for d in "$host_dir"/*/; do
@@ -894,6 +1137,15 @@ for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
     fi
     for e in "$t"/* "$t"/.[!.]* "$t"/..?*; do
         [[ -e "$e" || -L "$e" ]] || continue
+        if held_aside "$e" >/dev/null; then
+            keep "$e" "holds what an earlier pass moved aside and never put back; move it back or delete it"
+            if (( temp_only && apply )); then failures=$((failures + 1)); fi
+            continue
+        fi
+        if [[ -n "${DISPATCH_OWNER["$e"]+x}" ]]; then
+            keep "$e" "appeared during ${DISPATCH_OWNER["$e"]}"
+            continue
+        fi
         if ! changed_since "$e" "$REF_STALE"; then
             if reason=$(temp_scratch_kept_reason "$e"); then
                 keep "$e" "$reason"
@@ -908,8 +1160,27 @@ for t in ${temp_scratch[@]+"${temp_scratch[@]}"}; do
     done
 done
 
+# temp_dir_replaced — why a named temp dir is not known to be the directory the
+# pass began on: an item gone or changed in it is then no verdict on that item,
+# and nothing found in it is no clean temp dir. Prints nothing and fails when
+# each one is.
+temp_dir_replaced() {
+    local t why
+    for t in "${!TEMP_ID[@]}"; do
+        why=$(python3 "$DISPATCH_SCRATCH" held --root "$t" --root-id "${TEMP_ID["$t"]}" 2>&1) && continue
+        printf '%s' "${why//$'\r'/}"
+        return 0
+    done
+    return 1
+}
+
 if (( ! apply )); then
-    for clone in ${listed[@]+"${listed[@]}"}; do
+    if why=$(temp_dir_replaced); then
+        echo "fleet-clean: stopped: $why"
+        (( ! failures )) || exit 1
+        exit 3
+    fi
+    for clone in ${swept[@]+"${swept[@]}"}; do
         git -C "$clone" worktree prune --dry-run --verbose 2>&1 | tr -d '\r' \
             | sed "s|^|  prune         $clone: |" || true
     done
@@ -918,13 +1189,19 @@ if (( ! apply )); then
 fi
 
 # live_row <clone> <path> — <path>'s row in a fresh `git worktree list` of
-# <clone>, empty when it is no longer registered. <path> is git's own spelling
-# from the same command, so a string match finds it. Fails when the list fails.
+# <clone>, empty when it is no longer registered. A path from the same command
+# matches as it is; one this tool made may be spelled another way. Fails when
+# the list fails.
 live_row() {
-    local rows line
+    local rows line p
     rows=$(worktree_rows "$1") || return 1
     while IFS= read -r line; do
-        [[ "${line%%"$SEP"*}" == "$2" ]] && { printf '%s' "$line"; return 0; }
+        p="${line%%"$SEP"*}"
+        if [[ "$p" == "$2" ]] \
+            || [[ "${p##*/}" == "${2##*/}" && "$(scratch_canon "$p")" == "$(scratch_canon "$2")" ]]; then
+            printf '%s' "$line"
+            return 0
+        fi
     done <<< "$rows"
     return 0
 }
@@ -957,20 +1234,29 @@ game_worktree_named() {
     return 1
 }
 
-# recheck <i> — why item <i> must no longer be deleted: its worktree turned busy,
-# dirty, locked, unregistered, or onto a branch, or something in it was written
-# since discovery. Busy state and the registry are re-read on every call, so a
-# change made while an earlier item was being deleted is seen. Prints nothing
-# and fails when the discovery verdict still holds.
+# recheck <i> [<at>] — why item <i> must no longer be deleted: its worktree
+# turned busy, dirty, locked, unregistered, or onto a branch, or something in it
+# was written since discovery. The registry is re-read on every call, as look
+# does with the busy state, so a change made while an earlier item was being
+# deleted is seen. <at> is where set_aside moved it: every check runs again on it
+# there. The ages come last, so that a write during the other checks is seen.
+# Returns 1 and prints nothing when the discovery verdict still holds, 2 with the
+# reason when the registry could not be read.
 recheck() {
-    local path="${ITEM_PATH[$1]}" fresh="${ITEM_FRESH[$1]}" kind a b row head branch locked prunable
-    load_busy
+    local at="${2:-${ITEM_PATH[$1]}}" fresh="${ITEM_FRESH[$1]}" kind a b row head branch locked prunable tree
+    if (( temp_only )) && [[ "$(file_id "$at")" != "${ITEM_ID[$1]}" ]]; then
+        printf 'replaced since discovery'
+        return 0
+    fi
     IFS="$SEP" read -r kind a b <<< "${ITEM_GUARD[$1]}"
     case "$kind" in
         pool|leak|temp)
-            if ! row=$(live_row "$a" "$b"); then
+            # Only a temp item is the worktree itself; the others are in one.
+            tree="$b"
+            [[ "$kind" != temp ]] || tree="$at"
+            if ! row=$(live_row "$a" "$tree"); then
                 printf 'worktree list failed in %s' "$a"
-                return 0
+                return 2
             fi
             if [[ -z "$row" ]]; then
                 printf 'worktree %s is no longer registered' "$b"
@@ -984,7 +1270,7 @@ recheck() {
             case "$kind" in
                 pool) kept_reason "$b" "$branch" "$locked" && return 0 ;;
                 leak) kept_reason "$b" "" "$locked" && return 0 ;;
-                temp) temp_kept_reason "$b" "$head" "$locked" "$a" && return 0 ;;
+                temp) temp_kept_reason "$b" "$head" "$locked" "$a" "$at" && return 0 ;;
             esac ;;
         orphan)
             if registered_now "$b"; then
@@ -998,18 +1284,23 @@ recheck() {
                 return 0
             fi ;;
         scratch)
-            scratch_build_kept_reason "$a" && return 0 ;;
+            scratch_build_kept_reason "$a" "$at" && return 0 ;;
         tscratch)
-            temp_scratch_kept_reason "$a" && return 0 ;;
+            temp_scratch_kept_reason "$a" "$at" && return 0 ;;
     esac
     # still_old filters a file list per file.
     if is_list "$1" || [[ -z "$fresh" ]]; then
         return 1
     fi
-    case "$kind" in
-        scratch|tscratch) changed_since "$path" "$fresh" || return 1 ;;
-        *) newer_than "$path" "$fresh" || return 1 ;;
-    esac
+    if [[ -n "${2:-}" ]]; then
+        written_aside "$kind" "$at" "$fresh" || return 1
+    else
+        case "$kind" in
+            temp) worktree_changed_since "$at" "$fresh" || return 1 ;;
+            scratch|tscratch) changed_since "$at" "$fresh" || return 1 ;;
+            *) newer_than "$at" "$fresh" || return 1 ;;
+        esac
+    fi
     printf 'written since discovery'
 }
 
@@ -1023,6 +1314,114 @@ still_old() {
     done
 }
 
+# written_aside <guard kind> <at> <ref> — something in the item moved to <at> was
+# written: what is in it after <ref>, the item itself since the move. The move
+# changes the inode of the item, so there REF_MOVED stands for the change time it
+# had when fleet_dispatch_scratch.py asked its watch a last time; no write falls
+# between the two. git rewrites a worktree's .git link, which does not count. The
+# item itself comes last, so that a write to it during the walk is seen. A walk
+# that fails answers yes.
+written_aside() {
+    local out
+    if [[ "$1" == temp ]]; then
+        worktree_changed_since "$2" "$3" -mindepth 1 ! -path "$2/.git" && return 0
+    else
+        out=$(find "$2" -mindepth 1 \( -newer "$3" -o -cnewer "$3" \) -print -quit 2>/dev/null) \
+            && [[ -z "$out" ]] || return 0
+    fi
+    out=$(find "$2" -maxdepth 0 \( -newer "$3" -o -cnewer "$REF_MOVED" \) -print 2>/dev/null) || return 0
+    [[ -n "$out" ]]
+}
+
+# look <i> [<at>] — recheck item <i> against freshly read busy state. Returns 0
+# when it may go; else sets WHY and returns, with fleet_dispatch_scratch.py's
+# meanings, 4 when it must stay, 3 when --temp-only can no longer tell who owns
+# what, and 1 when it could not be judged.
+look() {
+    local rc=0
+    load_busy
+    if (( temp_only )) && [[ -n "$BUSY_UNKNOWN" ]]; then
+        WHY="busy state unknown: cannot read $BUSY_UNKNOWN"
+        return 3
+    fi
+    WHY=$(recheck "$@") || rc=$?
+    case "$rc" in
+        0) return 4 ;;
+        1) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# set_aside <i> — --temp-only: move item <i> into a dir of this pass in the same
+# temp dir, where nothing finds it by its path any more, and only then take the
+# last look at it. A launch that published its record meanwhile, or any answer
+# that changed before the look, puts it back. A process that sits inside the item
+# can still write to it, or commit in it, after that look. Sets ASIDE to where it
+# is now, or fails as look does. When it cannot go back either, a 3 stays a 3 and
+# the item is reported here; any other failure becomes a 1.
+declare -A ASIDE_DIR=()   # temp dir -> this pass's dir in it
+set_aside() {
+    local i="$1" path="${ITEM_PATH[$1]}" t dir rc=0 why
+    ASIDE=""
+    if ! t=$(temp_dir_of "$path"); then
+        WHY="not in a named temp dir"
+        return 1
+    fi
+    dir="${ASIDE_DIR["$t"]:-}"
+    if [[ -z "$dir" ]]; then
+        if ! dir=$(mktemp -d "$t/.fleet-clean-aside.XXXXXX" 2>/dev/null); then
+            WHY="cannot make a dir in $t"
+            return 1
+        fi
+        ASIDE_DIR["$t"]="$dir"
+    fi
+    worktree_of "$i"
+    ASIDE="$dir/$i" ASIDE_PENDING="$i"
+    WHY=$(python3 "$DISPATCH_SCRATCH" aside --root "$t" --root-id "${TEMP_ID["$t"]}" --path "$path" \
+        --cutoff "$cutoff" --to "$dir/$i" --stamp "$REF_MOVED" \
+        ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1) || rc=$?
+    WHY="${WHY//$'\r'/}"
+    if (( rc == 0 )); then look "$i" "$ASIDE" || rc=$?; fi
+    # The one way back for every answer but "it may go", whoever gave it.
+    if (( rc != 0 )) && [[ -e "$ASIDE" || -L "$ASIDE" ]]; then
+        why="$WHY"
+        if put_back "$i" "$ASIDE"; then
+            WHY="$why"
+        else
+            WHY="$why; $WHY"
+            if (( rc == 3 )); then
+                item_failed "$i"
+                WHY="$why"
+            else
+                rc=1
+            fi
+        fi
+    fi
+    ASIDE_PENDING=""
+    return "$rc"
+}
+
+# item_failed <i> — report item <i> as failed, for the reason in WHY.
+item_failed() {
+    echo "FAILED: ${ITEM_PATH[$1]} (${ITEM_KIND[$1]}): $WHY" >&2
+    failures=$((failures + 1))
+}
+
+# worktree_of <i> — WORKTREE_OF = the option that makes git do the move, so a
+# registered worktree's registration follows it.
+worktree_of() {
+    WORKTREE_OF=()
+    [[ "${ITEM_KIND[$1]}" != temp-worktree ]] || WORKTREE_OF=(--worktree-of "${ITEM_ARG[$1]}")
+}
+
+# put_back <i> <aside> — undo set_aside's move, never over what took the item's
+# place. Fails with WHY, which says where the item is.
+put_back() {
+    worktree_of "$1"
+    WHY=$(python3 "$DISPATCH_SCRATCH" restore --path "$2" --to "${ITEM_PATH[$1]}" \
+        ${WORKTREE_OF[@]+"${WORKTREE_OF[@]}"} 2>&1 | tr -d '\r')
+}
+
 # Whole directories before file lists: they are what frees a full disk.
 order=()
 for i in "${!ITEM_KIND[@]}"; do
@@ -1033,17 +1432,41 @@ for i in "${!ITEM_KIND[@]}"; do
 done
 
 reclaimed=0
+removed=0
+left=${#order[@]}
+stopped=""   # why a --temp-only pass gave up before its last item
 for i in ${order[@]+"${order[@]}"}; do
     kind="${ITEM_KIND[$i]}" path="${ITEM_PATH[$i]}" arg="${ITEM_ARG[$i]}"
+    left=$((left - 1))
     if [[ -n "${FLEET_CLEAN_APPLY_HOOK:-}" ]]; then
         bash "$FLEET_CLEAN_APPLY_HOOK" "$path"
     fi
-    if reason=$(recheck "$i"); then
-        echo "skipped: $path (changed since discovery: $reason)"
-        continue
-    fi
+    # Measured before the checks: a walk between the last one and the deletion
+    # would leave time for a write.
     kb=0
+    if (( temp_only )); then kb=$(size_kb "$path"); fi
+    rc=0
+    look "$i" || rc=$?
+    if (( rc == 0 && temp_only )); then set_aside "$i" || rc=$?; fi
+    if (( temp_only && rc != 0 && rc != 3 )) && why=$(temp_dir_replaced); then
+        (( rc == 4 )) || item_failed "$i"
+        WHY="$why" rc=3
+    fi
+    case "$rc" in
+        0) ;;
+        3)
+            stopped="$WHY"
+            left=$((left + 1))
+            break ;;
+        4)
+            echo "skipped: $path (changed since discovery: $WHY)"
+            continue ;;
+        *)
+            item_failed "$i"
+            continue ;;
+    esac
     what="$path"
+    if (( temp_only )); then path="$ASIDE"; fi
     if is_list "$i"; then kind=list; fi
     case "$kind" in
         list)
@@ -1058,22 +1481,37 @@ for i in ${order[@]+"${order[@]}"}; do
         temp-worktree)
             # No --force: git itself refuses a worktree that went dirty or
             # locked after the re-check.
-            kb=$(size_kb "$path")
-            git -C "$arg" worktree remove "$path" >/dev/null 2>&1 && ok=1 || ok=0 ;;
+            (( temp_only )) || kb=$(size_kb "$path")
+            git -C "$arg" worktree remove "$path" >/dev/null 2>&1 && ok=1 || ok=0
+            if (( ! ok && temp_only )); then put_back "$i" "$path" || path+=" ($WHY)"; fi ;;
         *)
-            kb=$(size_kb "$path")
-            rm -rf -- "$path" && ok=1 || ok=0 ;;
+            (( temp_only )) || kb=$(size_kb "$path")
+            # The new name tells later passes that what is left of it may go.
+            ok=1
+            if (( temp_only )); then mv -- "$path" "$path.judged" && path+=".judged" || ok=0; fi
+            (( ok )) && rm -rf -- "$path" || ok=0 ;;
     esac
     if (( ok )); then
         echo "removed: $what"
         reclaimed=$((reclaimed + kb))
+        removed=$((removed + 1))
     else
         echo "FAILED: $path (${ITEM_KIND[$i]})" >&2
         failures=$((failures + 1))
     fi
 done
-for clone in ${listed[@]+"${listed[@]}"}; do
+for d in ${ASIDE_DIR[@]+"${ASIDE_DIR[@]}"}; do
+    rmdir "$d" 2>/dev/null || true   # what could not be deleted stays in it
+done
+for clone in ${swept[@]+"${swept[@]}"}; do
     git -C "$clone" worktree prune --verbose 2>&1 | tr -d '\r' | sed "s|^|pruned: $clone: |" || true
 done
-echo "reclaimed: $(human_kb "$reclaimed")$( ((failures)) && echo "; $failures failure(s)")"
-exit $(( failures > 0 ))
+# A pass that found no item, or lost the directory after its last one, asked no
+# item's check about it.
+if [[ -z "$stopped" ]] && why=$(temp_dir_replaced); then stopped="$why"; fi
+summary="reclaimed: $(human_kb "$reclaimed") in $removed item(s)"
+[[ -z "$stopped" ]] || summary+=", then stopped with $left left: $stopped"
+(( ! failures )) || summary+="; $failures failure(s)"
+echo "$summary"
+(( ! failures )) || exit 1
+[[ -z "$stopped" ]] || exit 3

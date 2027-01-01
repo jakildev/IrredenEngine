@@ -507,11 +507,13 @@ def take_reading(
 
 
 def unread_streak(
-    state_dir: Path, repository: str, commit: str, channel: str = "master-reading"
+    state_dir: Path, repository: str, commit: str, channel: str = "master-reading",
+    *, incident: int | None = None,
 ) -> tuple[int, float]:
     """How many times in a row `commit` came back unread, and when last (epoch
     seconds); `(0, 0.0)` with no streak on it."""
-    counter = Path(state_dir) / f"{channel}-unread" / f"{_repo_key(repository)}.json"
+    key = _streak_key(repository, incident)
+    counter = Path(state_dir) / f"{channel}-unread" / f"{key}.json"
     try:
         saved = json.loads(counter.read_text(encoding="utf-8"))
         if saved["commit"] != commit:
@@ -520,6 +522,11 @@ def unread_streak(
         return int(saved["count"]), last.timestamp()
     except (OSError, ValueError, KeyError, TypeError):
         return 0, 0.0
+
+
+def _streak_key(repository: str, incident: int | None) -> str:
+    key = _repo_key(repository)
+    return key if incident is None else f"{key}-{incident}"
 
 
 def update_unread_streak(
@@ -533,11 +540,12 @@ def update_unread_streak(
     threshold: int = UNREAD_THRESHOLD,
     channel: str = "master-reading",
     detail: str = "",
+    incident: int | None = None,
 ) -> int:
     """Count consecutive unread attempts on `commit` in `channel`; `threshold`
     of them write one alert, with `detail` as its error line. A read one clears
-    both."""
-    key = _repo_key(repository)
+    both. When supplied, the incident number scopes the streak within the repository."""
+    key = _streak_key(repository, incident)
     counter = Path(state_dir) / f"{channel}-unread" / f"{key}.json"
     alert_tag = "fleet-automerge" if channel == "master-reading" else channel
     alert = Path(alerts_dir) / f"{alert_tag}-unread-{key}"

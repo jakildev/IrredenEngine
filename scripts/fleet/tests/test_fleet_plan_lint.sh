@@ -437,6 +437,7 @@ if log := os.environ.get("GH_CALL_LOG"):
 if fixture := os.environ.get("GH_PLAN_FIXTURE"):
     with open(fixture, encoding="utf-8") as plan_file:
         F["8800"] = {"title": "fixture", "comments": [{"body": plan_file.read()}]}
+    F["8800"]["comments"].append({"body": GOOD, "authorAssociation": "NONE"})
 view = F.get(num, {"title": "missing", "comments": []})
 for comment in view["comments"]:
     comment.setdefault("authorAssociation", "OWNER")
@@ -726,6 +727,69 @@ native_path() {
 GH_PLAN_FIXTURE=$(native_path "$DRAFT")
 GH_CALL_LOG=$(native_path "$TMPROOT/calls")
 export GH_PLAN_FIXTURE GH_CALL_LOG
+
+fault_model_row() {
+    local entry="$1" required="$2" repo="${3:-engine}" model expected label output actual mode
+    local heading="${4:-### Affected files}"
+    for model in missing blank example fenced-heading actors exemption qualified; do
+        expected=$required
+        {
+            printf '%s\n' "${GOOD_PLAN%%### Affected files*}" "$heading" "$entry"
+            case "$model" in
+                missing) ;;
+                blank) printf '### Fault model\n  \t\n' ;;
+                example) printf '### Fault model\n~~~\nexample only\n~~~\n' ;;
+                fenced-heading) printf '```md\n### Fault model\nexample\n```\n' ;;
+                actors) printf '### Fault model\n#### Actors\nTwo claimants, one winner.\n'; expected=0 ;;
+                exemption) printf '### Fault model (exempt)\nOnly help text changes.\n'; expected=0 ;;
+                qualified) printf '### Fault model — exemption\nOnly help text changes.\n'; expected=0 ;;
+            esac
+            printf '%s\n' "${GOOD_PLAN#*- foo.cpp}"
+        } > "$DRAFT"
+        for mode in draft issue; do
+            if [[ $mode == draft ]]; then
+                output=$("$LINT" --repo "$repo" --body-file "$DRAFT" 2>&1)
+            else
+                output=$("$LINT" --repo "$repo" 8800 2>&1)
+            fi
+            actual=$?
+            label="fault model $mode $repo $heading ${entry//$'\n'/ } $model"
+            if [[ $actual == "$expected" && ( $expected == 0 || $output == *'Fault model'* ) ]]; then
+                ok "$label"
+            else
+                bad "$label expected $expected, got $actual [$output]"
+            fi
+            count=$((count + 1))
+        done
+    done
+}
+
+fault_model_matrix() {
+    local count=0
+    fault_model_row '- scripts/fleet/fleet-claim' 1
+    fault_model_row '- scripts/fleet/fleet-claim' 1 engine '### Affected files (best-known set)'
+    fault_model_row '- scripts/fleet/fleet-claim' 1 engine '## Affected files / new'
+    fault_model_row $'- Update the claim tool\n  `scripts/fleet/fleet-claim`' 1
+    fault_model_row $'- Update the lease tool\n  engine/tools/bin/ir-acquire' 1
+    fault_model_row '- engine/tools/bin/ir-acquire: edit' 1
+    fault_model_row '- engine/tools/lib/quiet_window.py, edit' 1
+    fault_model_row '- scripts/fleet/README.md: edit' 0
+    fault_model_row '* `scripts/fleet/new-helper`' 1
+    fault_model_row '+ .\scripts\fleet\tests\..\fleet-claim' 1
+    fault_model_row $'#### Scripts\n- scripts/fleet/' 1
+    fault_model_row '- scripts/fleet/fleet-*' 1
+    fault_model_row '- engine/tools/bin/ir-acquire — `lease`' 1
+    fault_model_row '- `engine/tools/lib/concurrency_helpers.sh`' 1
+    fault_model_row '- engine/tools/lib/quiet_window.py' 1
+    fault_model_row '- scripts/fleet/tests/test.sh' 0
+    fault_model_row '- scripts/fleet/README.md' 0
+    fault_model_row '- scripts/fleetish/tool' 0
+    fault_model_row $'~~~\n- scripts/fleet/ignored\n~~~' 0
+    fault_model_row $'- foo.cpp\n### Notes\n- `scripts/fleet/tool`' 0
+    fault_model_row '- scripts/fleet/fleet-claim' 0 game
+    echo "fault_model_matrix: $count cases"
+}
+fault_model_matrix
 
 write_acceptance() {
     printf '%s\n' "$GOOD_PLAN" | awk '1; /^### Acceptance criteria$/ { exit }' > "$DRAFT"

@@ -26,7 +26,8 @@ points here and answers the delta keys below
 The creation opts into the P3 assertion tables:
 
 1. Include `engine/prefabs/irreden/render/gui_test_assertions.hpp`.
-2. Populate `g_editor.shotAssertions_[i]` for the shots under test.
+2. Fill the assertion list of each shot under test (the voxel editor does it in
+   `buildStandingAssertions`, `session_checks/standing_checks.cpp`).
 3. Call `IRVideo::createGuiTestSystem(cfg)` in `initSystems()`, guarded by
    `if (IREngine::args().autoScreenshotWarmupFrames() > 0)` so the harness runs only in screenshot
    mode (`creations/editors/voxel_editor/main.cpp` is the worked example).
@@ -121,10 +122,11 @@ silence a real collision.
 
 ## Adding a first GUI test to a creation
 
-1. Add GUI-test and pick-test shot entries to the shot table in `main.cpp`
-   (voxel editor shots 4–5 are the example).
-2. Populate `g_editor.shotAssertions_[<shot_index>]` from the `IRPrefab::GuiTest`
-   factory functions.
+1. Add GUI-test and pick-test shot entries to the creation's shot table (the
+   voxel editor's is built by `buildStandingShots` in
+   `session_checks/standing_checks.cpp`; shots 4–5 are the example).
+2. Fill that shot's assertion list from the `IRPrefab::GuiTest` factory
+   functions, as `buildStandingAssertions` does in the same file.
 3. `python3 <runner> <target> --no-build`, then run again to confirm the
    result is stable.
 

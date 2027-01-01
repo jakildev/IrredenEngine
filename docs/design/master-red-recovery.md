@@ -184,8 +184,15 @@ conflict first gains little.
 After an incident has been open longer than `FLEET_MASTER_RED_REVERT_MINS`
 in the daemon's `fleet-up.conf` (default 60 minutes, zero disables proposals),
 `fleet-master-red` can propose a revert for ordinary review. It never merges
-or pushes to master. An approved fix or an open revert of the same pull
-request takes precedence. An unapproved fix can race the revert.
+or pushes to master. An approved fix takes precedence. An open revert of
+the same pull request takes precedence when the fleet owner opened it or its
+head branch is in this repository. An unapproved fix can race the revert.
+
+The pull request is opened as the user's account, not the daemon's GitHub App,
+because the merge lane takes only a lane account's pull request
+([`auto-merge-lane.md`](auto-merge-lane.md), gate 2). That one `pr create` call
+runs with `FLEET_GH_IDENTITY=user` and neither GitHub token. Every other call
+the tool makes keeps the daemon's identity.
 
 The standing section must name a culprit with a red reading and a green
 first parent. The host checks its own merge ledger for that exact commit,
@@ -215,8 +222,13 @@ suites. A new tip starts a new trial on both trees.
   replaced one. So does a missing record of the tip, which this pass has just read;
   a section this host wrote earlier may outlive its record. No hosted run reads the
   reverted tree, so a hang there leaves the trial unread.
-- A skip on either tree prevents a proposal. An unreadable trial waits for
-  the next pass. The incident gets one comment per refusal reason.
+- A skip on either tree prevents a proposal. After three attempts in a row
+  that could not read one of the trees, the host raises an alert and retries
+  the trial at most once an hour. The streak belongs to the incident and
+  culprit commit, so a new tip does not reset it. Reading both trees or closing
+  the incident clears the streak and alert. During the wait the host runs no
+  suites and posts no comment for the trial. The incident gets one comment per
+  proposal refusal reason.
 - Everything the trial was judged by is read again before the push and before the
   pull request is opened: the tip, the merge ledger, competing fixes, the incident
   and the culprit section, which has to be the same text by the same writer. The
@@ -226,12 +238,15 @@ suites. A new tip starts a new trial on both trees.
   A branch that was pushed by then stays, and the next pass on the same tip uses it.
   GitHub has no conditional write, so a change after the last read is not seen.
   Review still matters because an intermittent failure can disappear between runs.
-  Another workflow's incident can hold the proposal at the ordinary merge gate.
 
 The proposing host records the branch and readings under
 `state/master-red-reverts/` before asking GitHub to open the pull request.
 It follows those branches even after the incident closes or proposals are
 disabled. Each pending record keeps a merger projection row until settlement.
+Each record settles independently. A failed follow-up blocks new proposals for
+its own incident for that pass. An unreadable record listing blocks all proposals.
+Once the incident is closed and a successful branch listing shows no pull
+request, the host deletes the pending record and leaves the branch in place.
 If the incident closes first, the tool closes the open revert with a comment.
 The lane independently checks the incident number in the generated branch
 name and refuses the revert if the incident is no longer open. A closed

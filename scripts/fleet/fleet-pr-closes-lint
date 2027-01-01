@@ -10,7 +10,8 @@ body, and diffs it against the refs the body declares on strict link lines.
 
 Input modes share one core. The commit source is `--messages-file` (a JSON
 array of messages, or of `{"sha", "message"}` objects), `--base <branch>`
-(`git log <merge-base>..HEAD`), or `--pr <N>` (REST). `--title` and
+(`git log <merge-base>..HEAD`; `--head <ref>` scans a branch that is not
+checked out), or `--pr <N>` (REST). `--title` and
 `--body-file` are required with the first two and override the fetched values
 with `--pr`.
 
@@ -106,11 +107,16 @@ def run(cmd):
     return result.stdout
 
 
-def base_commits(base):
+def base_commits(base, head="HEAD"):
     git = shutil.which("git") or "git"
     base = base.removeprefix("origin/")
-    fork = run([git, "merge-base", "HEAD", f"origin/{base}"]).strip()
-    out = run([git, "log", "--reverse", "--format=%H%x00%B%x1e", f"{fork}..HEAD"])
+    try:
+        tip = run([git, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                   f"{head}^{{commit}}"]).strip()
+    except InputError as exc:
+        raise InputError(f"cannot resolve --head '{head}'") from exc
+    fork = run([git, "merge-base", tip, f"origin/{base}"]).strip()
+    out = run([git, "log", "--reverse", "--format=%H%x00%B%x1e", f"{fork}..{tip}"])
     commits = []
     for record in out.split("\x1e"):
         record = record.lstrip("\n")
@@ -216,6 +222,7 @@ def main(argv=None):
         "--base", help="scan <merge-base with origin/BASE>..HEAD (BASE may be origin/-qualified)"
     )
     source.add_argument("--pr", type=int, help="fetch title, body and commits by REST")
+    parser.add_argument("--head", help="with --base, the ref to scan instead of HEAD")
     parser.add_argument("--repo", default="engine",
                         help="engine, game, or owner/repo (default engine)")
     parser.add_argument("--title")
@@ -229,6 +236,10 @@ def main(argv=None):
 
     try:
         pr_slug = resolve_repo(args.repo)
+        if args.head is not None and args.base is None:
+            raise InputError("--head is only valid with --base")
+        if args.head is not None and not args.head.strip():
+            raise InputError("--head is empty; name the ref to scan")
         if args.pr is None and (args.title is None or args.body_file is None):
             raise InputError("--title and --body-file are required without --pr")
         oracle = None
@@ -236,7 +247,7 @@ def main(argv=None):
             title, body, commits = pr_inputs(args.pr, pr_slug)
             oracle = pr_oracle(args.pr, pr_slug)
         elif args.base is not None:
-            commits = base_commits(args.base)
+            commits = base_commits(args.base, "HEAD" if args.head is None else args.head)
         else:
             commits = load_messages(args.messages_file)
         if args.title is not None:

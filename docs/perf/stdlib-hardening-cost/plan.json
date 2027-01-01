@@ -1,0 +1,20 @@
+{
+  "capture_id": "20270101T032303Z",
+  "capture_dir": "<worktree>/docs/perf/stdlib-hardening-cost",
+  "frames": 600,
+  "rounds": 4,
+  "sides": {
+    "base": "<worktree>/save_files/stdlib-base",
+    "head": "<worktree>"
+  },
+  "configs": [
+    {
+      "name": "default",
+      "target": "IRPerfGrid",
+      "stages": [],
+      "demo_args": [],
+      "render_env": {}
+    }
+  ],
+  "quiet_max_seconds": 1200.0
+}

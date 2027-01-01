@@ -443,13 +443,13 @@ def master_red_gate(open_trackers, closes, enablement):
     """`(through, reason)`: the open suite incidents a PR may merge through on
     its trial's word, in order, and why red master holds it, or None.
     `open_trackers` maps each incident to the workflow its marker names, or
-    None. The trial reads suites, so it can vouch for no other workflow: under
-    `through` an incident for one holds every PR but its own fix, a suite fix
-    included. A PR that closes any open incident merges through none, so its
-    trial has to be green. Under `hold` closing any open incident passes."""
+    None. A PR that closes any open incident passes under either policy and
+    merges through none, so its trial has to be green. The trial reads suites,
+    so it can vouch for no other workflow: under `through` an incident for one
+    holds every PR that closes no open incident."""
     closes = set(closes)
     others = {n for n, workflow in open_trackers.items() if workflow != SUITE_WORKFLOW}
-    if enablement.master_red_through and others and not others & closes:
+    if enablement.master_red_through and others and not closes & set(open_trackers):
         return (), master_red_block_reason(others, closes)
     if (enablement.master_red_through and enablement.trial_enabled
             and open_trackers and not closes & set(open_trackers)):

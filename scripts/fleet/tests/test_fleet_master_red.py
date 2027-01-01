@@ -32,12 +32,21 @@ master_red = importlib.util.module_from_spec(_spec)
 _loader.exec_module(master_red)
 master_ci = master_red.master_ci
 master_reading = master_red.master_reading
+from test_fleet_github import make_gh  # noqa: E402
 
 SUITES = ("test_registry.py", "test_paths.sh")
 INCIDENT = 900
 NOW = 1_800_000_000
 FLEET_APP = {"user": {"login": "fleet-mac[bot]", "type": "Bot"},
              "performed_via_github_app": {"owner": {"login": "jakildev"}}}
+
+
+# A `gh` that reports the identity and tokens of its own process.
+IDENTITY_BODY = r'''
+import os
+print(os.environ.get("FLEET_GH_IDENTITY", "-"),
+      *("set" if os.environ.get(k) else "-" for k in ("GH_TOKEN", "GITHUB_TOKEN")))
+'''
 
 
 def _done(value):
@@ -1087,7 +1096,9 @@ class RevertHub(FakeGitHub):
             assert args[6::2] == ["--head", "--title", "--body-file"]
             self.pulls.append({"number": 901, "branch": args[7], "title": args[9],
                                "body": Path(args[11]).read_text(encoding="utf-8"),
-                               "state": "open", "merged_at": None, "labels": []})
+                               "state": "open", "merged_at": None, "labels": [],
+                               "head": {"repo": {"full_name": master_red.REPO}},
+                               "user": {"login": master_ci.fleet_trust.FLEET_OWNER}})
             self.writes.append("create")
             return _done("")
         if verb == ["pr", "close"]:
@@ -1176,6 +1187,25 @@ class Revert(ReplayCase):
                          self.git("rev-parse", self.sha[6257] + "^{tree}"))
         self.github.writes.clear()
         self.refused("already open")
+
+    def test_the_revert_opens_as_the_user_and_the_rest_as_the_daemon(self):
+        launch, hub, seen = master_ci.fleet_github.run, self.github, {}
+        gh_dir = Path(make_gh(self.root / "identity", IDENTITY_BODY)).parent
+
+        def through_a_child(args, **kwargs):
+            child = launch(args, env=kwargs.get("env"), capture_output=True, text=True, timeout=60)
+            seen.setdefault(tuple(args[:2]), set()).add(child.stdout.strip())
+            return hub(args, **kwargs)
+
+        daemon = {"PATH": f"{gh_dir}{os.pathsep}{os.environ['PATH']}", "FLEET_GH_IDENTITY": "app",
+                  "GH_TOKEN": "ghs_SYNTHETIC", "GITHUB_TOKEN": "ghs_SYNTHETIC"}
+        with patch.dict(os.environ, daemon), patch.object(self, "github", through_a_child):
+            for name in master_ci.fleet_github.ACCOUNTING_ENV:
+                os.environ.pop(name, None)
+            self.tick()
+        self.assertEqual(hub.writes, ["create"])
+        self.assertEqual(seen.pop(("pr", "create")), {"user - -"})
+        self.assertEqual(set().union(*seen.values()), {"app set set"})
 
     def test_other_host_named_our_merge(self):
         self.github.comments.clear()
@@ -1341,7 +1371,7 @@ class Revert(ReplayCase):
             self.tick(minutes, status=1)
             self.assertEqual((self.github.writes, started), ([], ["tip"] * runs), minutes)
         run["conclusion"] = "failure"
-        self.tick(123)
+        self.tick(182)
         self.assertEqual((self.github.writes, started), (["create"], ["tip"] * 2 + ["reverted"]))
 
     def test_a_hosted_rerun_during_the_trial_opens_nothing(self):
@@ -1733,6 +1763,129 @@ class Revert(ReplayCase):
         self.assertEqual(self.github.writes, [])
         self.tick()
         self.assertEqual(self.github.writes, ["create"])
+
+    def pending_record(self, incident, pr):
+        head = self.sha[6245]
+        branch = f"fleet/revert-{pr}-{incident}-{head[:12]}"
+        path = master_red.Paths().pending / f"{incident}-{pr}-{head}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"branch": branch, "incident": incident, "pr": pr,
+                                    "readings": ""}), encoding="utf-8")
+        return path, branch
+
+    def test_a_failed_followup_blocks_only_its_incident(self):
+        first, first_branch = self.pending_record(101, 12)
+        second, second_branch = self.pending_record(102, 13)
+        for pr, branch, merged_at in ((12, first_branch, "2026-12-24T05:00:00Z"),
+                                      (13, second_branch, None)):
+            self.github.pulls.append({
+                "branch": branch, "body": f"Reverts {master_red.REPO}#{pr}",
+                "number": 800 + pr, "state": "closed", "merged_at": merged_at,
+            })
+        incidents = [
+            {"issue": dict(self.issue, number=number), "workflow": master_red.SUITE_WORKFLOW}
+            for number in (101, 102, INCIDENT)
+        ]
+        real_propose = master_red.propose
+        original_glob = Path.glob
+        with patch.object(master_ci, "open_incidents", return_value=incidents), \
+                patch.object(master_red, "update_incident"), \
+                patch.object(master_red, "restore_issues",
+                             side_effect=master_ci.MasterCiError("cannot reopen issue")), \
+                patch.object(master_red, "propose", side_effect=lambda paths, row, now:
+                             real_propose(paths, row, now) if row["issue"]["number"] == INCIDENT
+                             else None) as propose, \
+                patch.object(Path, "glob", autospec=True) as glob:
+            glob.side_effect = lambda path, pattern: iter((first, second)) if (
+                path == first.parent and pattern == "*.json") else original_glob(path, pattern)
+            self.tick(status=1)
+        self.assertTrue(first.exists())
+        self.assertFalse(second.exists())
+        self.assertTrue((second.parent / "102-13.closed").exists())
+        self.assertEqual([call.args[1]["issue"]["number"] for call in propose.call_args_list],
+                         [102, INCIDENT])
+        self.assertEqual(self.github.writes, ["create"])
+
+    def test_only_a_confirmed_missing_pull_for_a_closed_incident_is_discarded(self):
+        path, branch = self.pending_record(INCIDENT, 12)
+        self.tick(minutes=1)
+        self.assertTrue(path.exists())
+        self.issue["state"] = "closed"
+        original_read = self.github.read
+
+        def unread_listing(endpoint):
+            if branch in endpoint:
+                raise master_ci.MasterCiError("pull listing unavailable")
+            return original_read(endpoint)
+
+        with patch.object(self.github, "read", side_effect=unread_listing):
+            self.tick(status=1)
+        self.assertTrue(path.exists())
+        self.github.pulls.append({"branch": branch, "body": "", "state": "closed"})
+        self.tick()
+        self.assertTrue(path.exists())
+        self.github.pulls.clear()
+        self.tick()
+        self.assertFalse(path.exists())
+        self.assertFalse(list(path.parent.glob("*.closed")))
+
+    def test_only_a_repository_branch_or_the_owner_blocks_a_revert(self):
+        competing = {
+            "branch": "competing", "title": 'Revert "a change"',
+            "body": f"Reverts {master_red.REPO}#6245", "state": "open", "labels": [],
+            "head": {"repo": {"full_name": master_red.REPO}},
+            "user": {"login": "outside[bot]", "type": "Bot"},
+        }
+        self.github.pulls.append(competing)
+        with patch.object(master_ci.fleet_github, "run", self.github):
+            self.assertIsNotNone(master_red.pending_fix(INCIDENT, 6245))
+            competing["head"]["repo"] = {"full_name": "outside/fork"}
+            competing["user"]["login"] = master_ci.fleet_trust.FLEET_OWNER
+            self.assertIsNotNone(master_red.pending_fix(INCIDENT, 6245))
+        competing["user"]["login"] = "outside[bot]"
+        self.tick()
+        self.assertEqual(self.github.writes, ["create"])
+        self.github.pulls.pop()
+        competing["head"]["repo"] = None
+        with patch.object(master_ci.fleet_github, "run", self.github):
+            self.assertIsNone(master_red.pending_fix(INCIDENT, 6245))
+
+    def test_unread_trial_backs_off_across_tips_and_clears_after_a_reading_or_closure(self):
+        paths = master_red.Paths()
+        key = f"jakildev_IrredenEngine-{INCIDENT}"
+        streak = paths.state / "fleet-master-red-trial-unread" / f"{key}.json"
+        alert = paths.alerts / f"fleet-master-red-trial-unread-{key}"
+        with patch.object(master_red, "trial_reading", side_effect=master_red.Unread()) as trial:
+            for minutes in (61, 62, 63):
+                self.assertFalse(alert.exists())
+                self.tick(minutes, status=1)
+            self.assertTrue(alert.exists())
+            self.assertEqual(trial.call_count, 3)
+            self.merge(6256)
+            self.tick(122)
+            self.assertEqual(trial.call_count, 3)
+            self.assertEqual(self.github.writes, [])
+            self.tick(123, status=1)
+            self.assertEqual(trial.call_count, 4)
+            self.tick(182)
+            self.assertEqual(trial.call_count, 4)
+        self.tick(183)
+        self.assertFalse(streak.exists())
+        self.assertFalse(alert.exists())
+        self.assertEqual(self.github.writes, ["create"])
+
+        self.github.pulls[0]["head"]["repo"] = None
+        self.github.pulls[0]["user"]["login"] = "outside[bot]"
+        with patch.object(master_red, "trial_reading",
+                          side_effect=[{SUITES[0]: "fail"}, master_red.Unread()] * 3):
+            for minutes in (184, 185, 186):
+                self.tick(minutes, status=1)
+        self.assertTrue(streak.exists())
+        self.assertTrue(alert.exists())
+        self.issue["state"] = "closed"
+        self.tick(187)
+        self.assertFalse(streak.exists())
+        self.assertFalse(alert.exists())
 
     def test_moot(self):
         self.tick()

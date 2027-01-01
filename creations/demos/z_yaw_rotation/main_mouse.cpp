@@ -157,7 +157,7 @@ void initSystems(MouseYaw &yaw) {
         if (yaw.toggleRequested_) {
             yaw.rotationActive_ = !yaw.rotationActive_;
             yaw.toggleRequested_ = false;
-        } else if (yaw.rotationActive_) {
+        } else if (yaw.rotationActive_ && !IRPrefab::SettingsMenu::isOpen()) {
             IRPrefab::Camera::rotateYaw((mouseX - yaw.previousMouseX_) * yaw.radiansPerPixel_);
         }
         yaw.previousMouseX_ = mouseX;

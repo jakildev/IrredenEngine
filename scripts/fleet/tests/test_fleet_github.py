@@ -23,6 +23,7 @@ if not SUBJECT.is_file():
     sys.exit(3)
 sys.path.insert(0, str(FLEET_DIR))
 import fleet_github  # noqa: E402
+from fleet_github_identity import user_environment  # noqa: E402
 
 STUB_BODY = r'''
 import json, os, sys
@@ -97,6 +98,38 @@ class Base(unittest.TestCase):
             })
         env.update(extra)
         return env
+
+
+class RunEnvironment(unittest.TestCase):
+    def test_child_receives_selected_identity_or_inherits_caller(self):
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.dict(os.environ, {
+            "PATH": tmp,
+            "FLEET_GH_IDENTITY": "app",
+            "GH_TOKEN": "synthetic-app-token",
+            "GITHUB_TOKEN": "synthetic-alternate-token",
+        }):
+            for key in fleet_github.ACCOUNTING_ENV:
+                os.environ.pop(key, None)
+            make_gh(tmp, """\
+import json, os
+import sys
+
+if sys.argv[1:3] not in (["api", "user"], ["issue", "comment"]):
+    sys.exit("unexpected gh command")
+print(json.dumps([os.environ.get(key) for key in
+                  ("FLEET_GH_IDENTITY", "GH_TOKEN", "GITHUB_TOKEN")]))
+""")
+            for args in (["api", "user"],
+                         ["issue", "comment", "7", "--repo", "example/fake", "--body", "probe"]):
+                for route, options, expected in (
+                    ("user", {"env": user_environment()}, ["user", None, None]),
+                    ("inherited", {}, ["app", "synthetic-app-token", "synthetic-alternate-token"]),
+                ):
+                    with self.subTest(command=args[:2], route=route):
+                        proc = fleet_github.run(args, capture_output=True, text=True,
+                                                timeout=10, **options)
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertEqual(json.loads(proc.stdout), expected)
 
 
 class Classification(unittest.TestCase):

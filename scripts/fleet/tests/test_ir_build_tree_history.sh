@@ -32,9 +32,14 @@ fail_build() {
 build_other() { build zero "other" --target other; }
 STUBS="$FIXTURE/stubs"
 mkdir -p "$STUBS"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$STUBS/python3"
+export REAL_PYTHON="$(command -v python3)"
+cat > "$STUBS/python3" <<'PYTHON_EOF'
+#!/usr/bin/env bash
+[[ "$1" != */ir_build_record.py ]] || exit 1
+exec "$REAL_PYTHON" "$@"
+PYTHON_EOF
 chmod +x "$STUBS/python3"
-build_without_python() { PATH="$STUBS:$PATH" build zero "no python" --target other; }
+build_without_record() { PATH="$STUBS:$PATH" build zero "no record" --target other; }
 interrupt_begin() {
     python3 - "$(dirname "$IR_BUILD_RECORD")" "$BUILD" <<'PY_EOF' || bad "nothing was interrupted"
 import sys
@@ -60,7 +65,7 @@ PY_EOF
 drop_depfile() { rm "$BINARY/$OBJECT.d"; }
 after "a failed build" fail_build
 after "a build of another target" build_other
-after "a build that could not start a record" build_without_python
+after "a build that could not start a record" build_without_record
 after "a start that was interrupted" interrupt_begin
 after "the list of its headers is lost" drop_depfile
 

@@ -22,6 +22,7 @@ SCOUT="$SCRIPT_DIR/fleet-state-scout"
 
 TMPROOT=$(mktemp -d)
 source "$(dirname "$0")/lib_hermetic.sh"
+unset FLEET_DISK_MIN_GIB
 hermetic_poison_gh_env "$TMPROOT"
 cleanup() { [[ -n "${TMPROOT:-}" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; return 0; }
 trap cleanup EXIT
@@ -168,5 +169,58 @@ json=$(GATE_UNCONFIGURED=1 status --json)
 assert_eq "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["host_load"]["gate"])' "$json")" \
     closed "JSON names load hold"
 assert_eq "$(cat "$FLEET_STATE_DIR/host-load.json")" "$before" "no record mutation"
+
+export FLEET_DISK_READINGS_FILE="$FLEET_STATE_DIR/disk-readings.json"
+echo '{"clones": [107374182400, 214748364800], "temp": [1073741824, 214748364800]}' > "$FLEET_DISK_READINGS_FILE"
+out=$(GATE_UNCONFIGURED=1 status)
+assert_contains "$out" "Disk: clones 100.0 GiB free (50% used); temp 1.0 GiB free" "text prints both volumes"
+assert_contains "$out" "launches held: temp volume" "text names the volume under the floor"
+json=$(GATE_UNCONFIGURED=1 status --json)
+assert_eq "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["disk"]["temp"]["free_bytes"])' "$json")" \
+    1073741824 "JSON carries the disk reading"
+
+# The clones' root set only in the conf, unexported; then one in the
+# environment as well, which wins. fleet-dispatcher names the same directory.
+mkdir "$TMPROOT/conf-clone" "$TMPROOT/env-clone"
+conf_clone=$(cd "$TMPROOT/conf-clone" && pwd -P) env_clone=$(cd "$TMPROOT/env-clone" && pwd -P)
+printf 'FLEET_ENGINE_ROOT="%s"\n' "$conf_clone" > "$TMPROOT/clone.conf"
+echo '{"clones": [1073741824, 214748364800], "temp": [107374182400, 214748364800]}' > "$FLEET_DISK_READINGS_FILE"
+unset FLEET_ENGINE_ROOT
+out=$(FLEET_CONF="$TMPROOT/clone.conf" GATE_UNCONFIGURED=1 status)
+assert_contains "$out" "launches held: clones volume ($conf_clone)" "a clones' root set only in the conf is the one read"
+assert_contains "$(FLEET_CONF="$TMPROOT/clone.conf" "$SCRIPT_DIR/fleet-dispatcher" --gate-status disk 2>/dev/null)" \
+    "clones volume ($conf_clone)" "the dispatcher reads that one too"
+out=$(FLEET_ENGINE_ROOT="$env_clone" FLEET_CONF="$TMPROOT/clone.conf" GATE_UNCONFIGURED=1 status)
+assert_contains "$out" "launches held: clones volume ($env_clone)" "a clones' root in the environment wins"
+assert_contains "$(FLEET_ENGINE_ROOT="$env_clone" FLEET_CONF="$TMPROOT/clone.conf" \
+    "$SCRIPT_DIR/fleet-dispatcher" --gate-status disk 2>/dev/null)" "clones volume ($env_clone)" "in the dispatcher too"
+
+# One floor and one temp dir for the three tools, however the conf spells them.
+mkdir -p "$TMPROOT/health/logs" "$TMPROOT/seam/tmp"
+seam=$(cd "$TMPROOT/seam/tmp" && pwd -P)
+echo '{"clones": [10737418240, 214748364800], "temp": [10737418240, 214748364800]}' > "$FLEET_DISK_READINGS_FILE"
+while IFS= read -r line; do
+    printf '%s\n' "$line" > "$TMPROOT/clone.conf"
+    verdicts=$(
+        export FLEET_ENGINE_ROOT="$env_clone" FLEET_CONF="$TMPROOT/clone.conf" FLEET_DISK_TEMP_ROOT="$seam"
+        "$SCRIPT_DIR/fleet-dispatcher" --gate-status disk 2>/dev/null | tr -d '\r'
+        GATE_UNCONFIGURED=1 status | tr -d '\r' \
+            | awk '/^  launches held: .* volume/ { sub(/^  launches held: /, ""); held = held (held ? "; " : "") $0 }
+                   END { print (held ? "closed:" held : "open") }'
+        { python3 "$SCRIPT_DIR/fleet-health" --logs-dir "$TMPROOT/health/logs" --json 2>/dev/null || true; } \
+            | python3 -c 'import json,sys
+w=[x.split(": ",1)[1] for x in json.load(sys.stdin)["warnings"] if x.startswith("Disk low")]
+print("closed:"+"; ".join(w) if w else "open")' | tr -d '\r'
+    )
+    assert_eq "$(wc -l <<<"$verdicts" | tr -d ' ')" 3 "three verdicts for: $line"
+    assert_eq "$(sort -u <<<"$verdicts" | wc -l | tr -d ' ')" 1 "and they agree"
+done <<'CONF'
+FLEET_DISK_MIN_GIB=0 # disable admission
+export FLEET_DISK_MIN_GIB="11"  # GiB
+FLEET_DISK_MIN_GIB=$((5 + 4))
+FLEET_DISK_TEMP_ROOT=/nowhere
+export FLEET_DISK_READINGS_FILE=/nowhere
+FLEET_DISK_MIN_GIB=many
+CONF
 
 summarize "fleet-gate-status identity labelling"

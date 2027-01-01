@@ -32,11 +32,13 @@ TMPROOT=$(mktemp -d)
 
 export FLEET_SESSIONS_DIR="$TMPROOT/sessions"
 export FLEET_STATE_DIR="$TMPROOT/state"
-mkdir -p "$FLEET_SESSIONS_DIR" "$FLEET_STATE_DIR"
+export FLEET_ALERTS_DIR="$TMPROOT/alerts"
+export IR_LOCK_ROOT="$TMPROOT/locks"
+mkdir -p "$FLEET_SESSIONS_DIR" "$FLEET_STATE_DIR" "$FLEET_ALERTS_DIR" "$IR_LOCK_ROOT"
 
 # --- stubs ---------------------------------------------------------------
 BIN="$TMPROOT/bin"; mkdir -p "$BIN"
-for tool in claude codex fleet-claude-stream tmux; do
+for tool in claude codex fleet-claude-stream fleet-quiet-wait ir-acquire tmux; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/$tool"
 done
 cat > "$BIN/fleet-claim" <<'STUB'

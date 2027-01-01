@@ -32,6 +32,7 @@ import fleet_master_ci as master_ci  # noqa: E402
 import fleet_master_reading as master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 import fleet_trial_merge  # noqa: E402
+from fleet_github_identity import user_environment  # noqa: E402
 from fleet_merge_class import SUITE_WORKFLOW  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
@@ -44,6 +45,7 @@ SEARCH_SECONDS = 300
 # After this many searches in a row with no usable reading, one per hour.
 SEARCH_ATTEMPTS = 3
 SEARCH_RETRY_SECONDS = 3600
+TRIAL_CHANNEL = f"{PROG}-trial"
 # Where a hosted run reads a merge. A host's readings are filed under its writer id.
 HOSTED = "hosted"
 SUBJECT_PR_RE = re.compile(r"\s*\(#(\d+)\)$")
@@ -419,7 +421,11 @@ def pending_fix(number, pr):
     for row in master_ci._rest_list(f"repos/{REPO}/pulls?state=open&per_page=100"):
         if (row["title"].startswith(mc.REVERT_TITLE_PREFIX)
                 and mc.reverts(row.get("body") or "", REPO, pr)):
-            return f"a revert of #{pr} is already open."
+            head_repo = (row.get("head") or {}).get("repo") or {}
+            author = row.get("user") or {}
+            if (head_repo.get("full_name") == REPO
+                    or author.get("login") == master_ci.fleet_trust.FLEET_OWNER):
+                return f"a revert of #{pr} is already open."
         if (any(label["name"] == mc.REQUIRED_LABEL for label in row["labels"])
                 and number in closing_issues(row["number"])):
             return f"an approved fix for #{number} is open."
@@ -484,9 +490,17 @@ def try_revert(paths, number, culprit, suites, post, scratch):
     head = _git(source, "rev-parse", "HEAD").strip()
     # Resume only this incident's paired trial, never an unrelated tip reading.
     records = paths.pending / "trials" / str(number) / head
-    before = trial_reading(source, records, tip, suites,
-                           hosted=fleet_gate_reader.HostedSuites(REPO, tip).fails)
-    after = trial_reading(source, records, head, suites)
+    try:
+        before = trial_reading(source, records, tip, suites,
+                               hosted=fleet_gate_reader.HostedSuites(REPO, tip).fails)
+        after = trial_reading(source, records, head, suites)
+    except Unread as exc:
+        master_reading.update_unread_streak(
+            paths.state, paths.alerts, REPO, sha, True, logger=log,
+            threshold=SEARCH_ATTEMPTS, channel=TRIAL_CHANNEL, detail=str(exc), incident=number)
+        raise
+    master_reading.update_unread_streak(
+        paths.state, paths.alerts, REPO, sha, False, channel=TRIAL_CHANNEL, incident=number)
     reason = check_readings(suites, before, after)
     if reason:
         return reason
@@ -534,8 +548,10 @@ def try_revert(paths, number, culprit, suites, post, scratch):
     # still leave the eventual merge or closure discoverable.
     master_reading._write_atomic(paths.pending / f"{number}-{pr}-{head}.json", {
         "branch": branch, "incident": number, "pr": pr, "readings": readings})
+    # The merge lane takes a lane account's pull request, never the daemon App's.
     master_ci._send_body(["pr", "create", "--repo", REPO, "--base", "master",
-                          "--head", branch, "--title", title], body, root)
+                          "--head", branch, "--title", title], body, root,
+                         env=user_environment())
     return None
 
 
@@ -577,6 +593,10 @@ def propose(paths, row, now):
         if not local:
             reason = "the lane ledger lacks this merge or already records its rollback."
         else:
+            count, last = master_reading.unread_streak(
+                paths.state, REPO, sha, channel=TRIAL_CHANNEL, incident=number)
+            if count >= SEARCH_ATTEMPTS and now - last < SEARCH_RETRY_SECONDS:
+                return
             reason = pending_fix(number, culprit["pr"])
             if not reason:
                 with tempfile.TemporaryDirectory() as temp:
@@ -608,37 +628,75 @@ def restore_issues(paths, record, revert):
             paths.engine_root)
 
 
+def read_proposal(path):
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(record["incident"], int) or not isinstance(record["pr"], int)
+                or not mc.REVERT_BRANCH.fullmatch(record["branch"])
+                or not isinstance(record["readings"], str)):
+            raise ValueError("invalid proposal fields")
+    except (ValueError, KeyError, TypeError) as exc:
+        log(f"invalid revert record {path}: {exc}")
+        path.replace(path.with_suffix(".invalid"))
+        return None
+    return record
+
+
+def settle_proposal(paths, path, record):
+    incident, pr, branch = record["incident"], record["pr"], record["branch"]
+    rows = master_ci._rest_list(
+        f"repos/{REPO}/pulls?state=all&base=master&head={REPO.split('/')[0]}:{branch}&per_page=100")
+    row = next((row for row in rows if mc.reverts(row.get("body") or "", REPO, pr)), None)
+    if rows and row is None:
+        return
+    if row and row["merged_at"]:
+        restore_issues(paths, record, row["number"])
+    elif row is None or row["state"] == "open":
+        issue = master_ci._json(["api", f"repos/{REPO}/issues/{incident}"])
+        if issue["state"] != "closed":
+            return
+        if row is None:
+            path.unlink()
+            return
+        comment = f"Closing this revert because incident #{incident} has closed."
+        master_ci._public_text(comment, paths.engine_root)
+        master_ci._run(["pr", "close", str(row["number"]), "--repo", REPO,
+                        "--comment", comment])
+    path.replace(paths.pending / f"{incident}-{pr}.closed")
+
+
 def settle_proposals(paths):
-    for path in paths.pending.glob("*.json"):
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-            branch, incident = record["branch"], record["incident"]
-            pr = record["pr"]
-            if (not isinstance(incident, int) or not isinstance(pr, int)
-                    or not mc.REVERT_BRANCH.fullmatch(branch)
-                    or not isinstance(record["readings"], str)):
-                raise ValueError("invalid proposal fields")
-        except (ValueError, KeyError, TypeError) as exc:
-            log(f"invalid revert record {path}: {exc}")
-            path.replace(path.with_suffix(".invalid"))
+    try:
+        pending = sorted(paths.pending.iterdir())
+    except FileNotFoundError:
+        return set()
+    failed = set()
+    for path in pending:
+        if path.suffix != ".json":
             continue
-        rows = master_ci._rest_list(
-            f"repos/{REPO}/pulls?state=all&base=master&head={REPO.split('/')[0]}:{branch}&per_page=100")
-        for row in rows:
-            if not mc.reverts(row.get("body") or "", REPO, record["pr"]):
-                continue
-            if row["merged_at"]:
-                restore_issues(paths, record, row["number"])
-            elif row["state"] == "open":
-                issue = master_ci._json(["api", f"repos/{REPO}/issues/{incident}"])
-                if issue["state"] == "open":
-                    break
-                comment = f"Closing this revert because incident #{incident} has closed."
-                master_ci._public_text(comment, paths.engine_root)
-                master_ci._run(["pr", "close", str(row["number"]), "--repo", REPO,
-                                "--comment", comment])
-            path.replace(paths.pending / f"{incident}-{pr}.closed")
-            break
+        prefix = path.name.partition("-")[0]
+        incident = int(prefix) if prefix.isdecimal() else None
+        try:
+            record = read_proposal(path)
+            if record is not None:
+                incident = record["incident"]
+                settle_proposal(paths, path, record)
+            elif incident is not None:
+                failed.add(incident)
+        except (OSError, master_ci.MasterCiError, KeyError, TypeError) as exc:
+            failed.add(incident)
+            log(f"revert follow-up for {path.name} unread: {exc}")
+    return failed
+
+
+def clear_closed_trials(paths, incidents):
+    open_numbers = {str(row["issue"]["number"]) for row in incidents}
+    counters = (paths.state / f"{TRIAL_CHANNEL}-unread").glob("*.json")
+    alerts = paths.alerts.glob(f"{TRIAL_CHANNEL}-unread-*")
+    for path in (*counters, *alerts):
+        number = path.stem.rsplit("-", 1)[-1]
+        if number.isdecimal() and number not in open_numbers:
+            path.unlink(missing_ok=True)
 
 
 def _update_all(paths, read_suites, now, clock):
@@ -653,17 +711,22 @@ def _update_all(paths, read_suites, now, clock):
     gate = fleet_gate_reader.GateReader(master_ci.ENGINE_REPO)
     failed = 0
     try:
-        settle_proposals(paths)
-        settled = True
-    except (OSError, master_ci.MasterCiError) as exc:
+        clear_closed_trials(paths, incidents)
+    except OSError as exc:
         failed = 1
-        settled = False
-        log(f"revert follow-up unread: {exc}")
+        log(f"could not clear closed trial streaks: {exc}")
+    try:
+        failed_incidents = settle_proposals(paths)
+        failed |= bool(failed_incidents)
+    except OSError as exc:
+        failed = 1
+        failed_incidents = None
+        log(f"revert record list unreadable: {exc}")
     for row in incidents:
         try:
             gate.load_branch()
             update_incident(paths, row, gate, read_suites, now, clock)
-            if settled:
+            if failed_incidents is not None and row["issue"]["number"] not in failed_incidents:
                 propose(paths, row, now)
         except (Unread, OSError, master_ci.MasterCiError,
                 fleet_gate_reader.Unreadable) as exc:

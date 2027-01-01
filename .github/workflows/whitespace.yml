@@ -32,3 +32,7 @@ jobs:
             echo "::error::Added lines carry whitespace errors (trailing whitespace, space before tab, blank line at end of file, or a conflict marker). Fix the lines listed above. A path that needs them by design opts out in .gitattributes, e.g. 'whitespace=-trailing-space'. Local check: git diff --check origin/$BASE_REF...HEAD"
             exit 1
           fi
+
+      - name: Check short validator coverage
+        if: always()
+        run: python3 scripts/tests/test_short_checks.py WorkflowContract

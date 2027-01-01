@@ -127,25 +127,25 @@ def verify_artifacts(
             "Matrix must use unchanged runtime artifacts, render environment and power source")
 
 
+def matrix_recipe(rounds: int, common, selected, **extra) -> dict:
+    return {
+        "rounds": rounds,
+        **({"common": common} if not isinstance(common, dict) else {"case_common": common}),
+        "cases": selected,
+        **extra,
+        "order": "forward on odd rounds; reverse on even rounds",
+    }
+
+
 def write_cases(output: Path, rounds: int, common, selected, **extra) -> None:
     """Record what the matrix runs, and in what order, beside its results."""
-    (output / "cases.json").write_text(
-        json.dumps(
-            {
-                "rounds": rounds,
-                **({"common": common} if not isinstance(common, dict) else {"case_common": common}),
-                "cases": selected,
-                **extra,
-                "order": "forward on odd rounds; reverse on even rounds",
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    recipe = matrix_recipe(rounds, common, selected, **extra)
+    (output / "cases.json").write_text(json.dumps(recipe, indent=2) + "\n")
 
 
 def run_rounds(
-    output, selected, common, rounds, after_round, environments=None, runner_options=()
+    output, selected, common, rounds, after_round, environments=None, runner_options=(),
+    *, completed=frozenset(),
 ) -> None:
     """Run every case once per round: forward on odd rounds, reverse on even.
 
@@ -157,13 +157,16 @@ def run_rounds(
     for round_index in range(1, rounds + 1):
         order = list(selected) if round_index % 2 else list(reversed(selected))
         for name in order:
+            directory = output / name / f"round-{round_index}"
+            if directory in completed:
+                continue
             print(f"round {round_index}/{rounds}: {name}", flush=True)
             subprocess.run(
                 [
                     sys.executable,
                     str(runner),
                     "--output",
-                    str(output / name / f"round-{round_index}"),
+                    str(directory),
                     "--repeats",
                     "1",
                     *runner_options,

@@ -847,6 +847,15 @@ def cmake_source_dir(build_dir: Path, fallback: Path) -> Path:
     return Path(source).resolve() if source else fallback
 
 
+def runtime_identity(binary: Path) -> dict[str, str | None]:
+    return {
+        "host_power": host_power_source(),
+        "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "shader_sha256": directory_digest(binary.parent / "shaders"),
+        "runtime_scripts_sha256": directory_digest(binary.parent / "scripts"),
+    }
+
+
 def demo_binary(build_dir: Path, target: str) -> Path:
     """The built executable; Windows trees carry the .exe suffix."""
     binary = build_dir / "creations/demos" / TARGETS[target] / target
@@ -1095,13 +1104,10 @@ def main() -> int:
         "changes": subprocess.check_output(["git", "status", "--short"], cwd=source, text=True),
         "source_dir": str(source),
         "host": platform.platform(),
-        "host_power": host_power_source(),
         "host_cpus": os.cpu_count(),
         "build_dir": os.path.relpath(build_dir, root),
         "build_type": cmake_build_type(build_dir),
-        "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-        "shader_sha256": directory_digest(binary.parent / "shaders"),
-        "runtime_scripts_sha256": directory_digest(binary.parent / "scripts"),
+        **runtime_identity(binary),
         "command": command,
         "render_environment": render_environment,
         "allow_unsupported_gpu_frame": args.allow_unsupported_gpu_frame,
@@ -1181,9 +1187,7 @@ def main() -> int:
         gpu_accepted = run.get("gpu_measured") or (
             args.allow_unsupported_gpu_frame and run.get("gpu_frame_supported") is False
         )
-        portable_manifest = neutralize_value(manifest)
-        (output / "manifest.json").write_text(json.dumps(portable_manifest, indent=2) + "\n")
-        if (
+        run["accepted"] = not (
             not clean
             or not fresh
             or not gpu_accepted
@@ -1198,7 +1202,12 @@ def main() -> int:
             or run["overflow_failure"] is not None
             or run.get("device_error_failure") is not None
             or (sampling is not None and not sampling["complete"])
-        ):
+        )
+        if run["accepted"]:
+            run["report_sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
+        portable_manifest = neutralize_value(manifest)
+        (output / "manifest.json").write_text(json.dumps(portable_manifest, indent=2) + "\n")
+        if not run["accepted"]:
             reasons = [
                 run["quiet_guard_failure"],
                 run.get("yaw_pose_mismatch"),

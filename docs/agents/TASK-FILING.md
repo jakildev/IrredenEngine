@@ -69,9 +69,10 @@ Optional:
   whichever GL host is up, where a one-OS pin would strand it on the one
   that is down. A parenthetical in the value is read as an aside, not a host.
 
-`fleet-issue set-field <N> --blocked-by <ref>... | --host <os> --reason <text>`
+`fleet-issue set-field <N> --blocked-by <ref>... | --host <os>|none --reason <text>`
 writes either line on an existing issue, checked against the same parsers and
-recorded in an issue comment.
+recorded in an issue comment. `--host none` clears the OS pin only; a GL-host
+label or sentence still gates the task.
 
 ### File with a plan
 
@@ -115,8 +116,7 @@ or repository-boundary check is missing.
   unlabeled.
 - **The work is defect-shaped** — wrong, stale, missing, drifting. New
   capabilities, public-API additions, and design-direction changes are not.
-- **Not a routed-elsewhere class:** coding-improvement observations
-  (`fleet:coding-improvement`), architectural questions
+- **Not a routed-elsewhere class:** architectural questions
   (`fleet:design-blocked` on the PR), multi-issue stacks (`file-epic`),
   gated self-config (role docs, skills).
 - **No existing open issue covers it** — comment the new occurrence there

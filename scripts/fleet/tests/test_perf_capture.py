@@ -32,6 +32,7 @@ if missing:
     raise SystemExit(3)
 sys.path.insert(0, str(FLEET))
 
+import fleet_gate_reader  # noqa: E402
 import fleet_launch_admission  # noqa: E402
 import fleet_perf_capture as capture_module  # noqa: E402
 from fleet_perf_capture import (  # noqa: E402
@@ -1585,7 +1586,6 @@ class LaneParkMatrixTests(unittest.TestCase):
         subjects = {
             "task projection": ROOT / "scripts/fleet/fleet-state-scout",
             "claim backstops": ROOT / "scripts/fleet/fleet-claim",
-            "rebase gate": ROOT / "scripts/fleet/fleet_gate_reader.py",
             "merge gate": ROOT / "scripts/fleet/fleet_merge_class.py",
         }
         for name, path in subjects.items():
@@ -1599,6 +1599,7 @@ class LaneParkMatrixTests(unittest.TestCase):
         ):
             start = scout.index(set_name)
             self.assertIn(LABEL, scout[start : start + 3000], set_name)
+        self.assertRegex(LABEL, fleet_gate_reader.REBASE_SKIP_LABEL_RE)
         self.assertIn(LABEL, fleet_launch_admission.REVIEW_SKIP_LABELS)
         self.assertIn(LABEL, fleet_launch_admission.MERGER_PROJECTION_SKIP_LABELS)
         self.assertIn(

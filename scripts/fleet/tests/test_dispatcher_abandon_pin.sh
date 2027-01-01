@@ -129,8 +129,8 @@ reset() {
     rm -rf "$FLEET_STATE_DIR/abandon-pin" "$FLEET_STATE_DIR/abandoned" "$FLEET_STATE_DIR/handoff" \
         "$FLEET_STATE_DIR/rate-limit" "$FLEET_STATE_DIR/target-dispatch-counts"
     rm -f "$FLEET_STATE_DIR/dispatch"/*.json "$TRIGGER" "$SIDECAR"
-    printf '{"session_id":"SID-9","role":"worker","model":"%s","effort":"xhigh","runtime":"claude","target":"%s","class":"opus","dispatch_id":"D1","created_epoch":1}\n' \
-        "$FLEET_MODEL_OPUS" "$TARGET" > "$SIDECAR"
+    printf '{"session_id":"SID-9","role":"worker","model":"%s","effort":"xhigh","runtime":"claude","target":"%s","class":"opus","dispatch_id":"D1","created_epoch":%s}\n' \
+        "$FLEET_MODEL_OPUS" "$TARGET" "$(date +%s)" > "$SIDECAR"
     : > "$FLEET_CLAIM_LOG"; : > "$SEND_LOG"
 }
 abandon() { "$DISPATCHER" --handle-abandoned "$TARGET" pool-2 worker 2>&1 >/dev/null | tr -d '\r' || true; }
@@ -179,6 +179,18 @@ assert_eq "$(count "$out" 'dispatching ')" 1 "no free pane launched beside it"
 assert_contains "$(cat "$SEND_LOG")" "target=$TARGET" "the launch carries the pinned target"
 assert_contains "$(cat "$FLEET_STATE_DIR/dispatch/pane-2.json" 2>/dev/null)" "\"target\":\"$TARGET\"" \
     "the dispatch record names the target"
+
+echo "=== T4b: a pinned session over the resume limit is given up before it is served ==="
+reset
+abandon >/dev/null
+[[ -f "$PIN" ]] && ok "control: the pane is pinned" || bad "no pin written"
+sed "s/\"created_epoch\":[0-9]*/\"created_epoch\":$(($(date +%s) - 9 * 86400))/" "$SIDECAR" > "$TMPROOT/old" \
+    && mv "$TMPROOT/old" "$SIDECAR"
+out=$(tick 1)
+assert_contains "$out" "the interrupted session on pool-2 is too old to resume" "the log names the session"
+assert_contains "$out" "pinned resume lost its session sidecar" "the target is released for a fresh dispatch"
+assert_absent "$(cat "$FLEET_CLAIM_LOG")" "amending-claim 3763 pool-2" "nothing is re-acquired for it"
+[[ ! -f "$PIN" && ! -f "$SIDECAR" ]] && ok "pin and sidecar are gone" || bad "pin or sidecar left"
 
 echo "=== T5: the defer verdict does not hold a pin back, and keeps its trigger ==="
 reset

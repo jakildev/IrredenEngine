@@ -107,6 +107,17 @@ assert(drawn:find("|  medium_x|show|", 1, true), drawn)
 assert(drawn:find("...|ex|", 1, true), drawn)
 IRText.measureCaption = measure
 
+local perf = tiered("benchmark", "fixture")
+perf.manifest.group = "perf"
+hidden.creations = { perf, tiered("probe", "fixture") }
+local defaultRows = redraw("", false)
+local hiddenCount = catalog.hiddenCount(hidden)
+assert(defaultRows == "perf,benchmark" and hiddenCount == 1,
+    ("Fixtures off: rows=%s, hidden=%d"):format(defaultRows, hiddenCount))
+drawn = table.concat(labels, "|") .. "|"
+assert(drawn:find("|    benchmark|fixture|", 1, true), drawn)
+print("PASS Fixtures off: perf,benchmark (fixture), 1 hidden")
+
 local activity = require("log_panel")
 local log = activity.new(app)
 activity.setResult(log, "CLEAN")

@@ -10,7 +10,7 @@ show: [`docs/design/fleet-tooling-contracts.md`](../../docs/design/fleet-tooling
 
 | Check | Run |
 |---|---|
-| Long fleet suite | `fleet-jobs start fleet-tests [--only <substring>]` |
+| Long fleet suite | `fleet-jobs start fleet-tests [--only <substring>] [--timeout <seconds>]` |
 | Positive control for a new suite | `fleet-positive-control <test-file> <pre-fix-ref>` |
 | Python lint | `ruff check scripts/` |
 | `state.json` mtime ratchet | `python3 scripts/fleet/lint_state_mtime.py` |

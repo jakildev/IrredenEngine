@@ -510,6 +510,31 @@ complete >/dev/null
 assert_eq "$(sed -n 4p "$FLEET_STATE_DIR/declined/task-engine-42")" "shadow_merged_pr=900" \
     "a post-TTL decline with no fresh shadow preserves exact-target evidence"
 
+echo "T8a: a Codex device failure returns the last grant and the next election goes to Claude"
+for reason in "RESULT=NO-DISPLAY exit=69" "RuntimeError: No Metal device" "missing Metal device"; do
+    printf '5' > "$COUNTS_DIR/task-engine-42"
+    comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: worker/opus @mac-pool-3 $reason\"}]"
+    record 1 task:engine:42 "" "" "" codex
+    FLEET_RUNTIMES=claude,codex complete >/dev/null
+    assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "4" "$reason: below the park threshold"
+    route=$(python3 -c "
+import sys; sys.path.insert(0, sys.argv[1])
+import fleet_runtime as runtime, fleet_task_class as tasks
+env = {'FLEET_RUNTIMES': 'claude,codex', 'FLEET_WORKER_RUNTIME': 'balanced'}
+row = {'issue': '#42', 'updatedAt': '2026-09-06T18:30:00Z'}
+print(tasks._declined('task', row, 'worker', env=env),
+      runtime.route({'tasks_open': [row]}, 'task:engine:42', 'worker', 'opus',
+                    'opus', 'high', env, claude_gate='closed')[0])
+" "$SCRIPT_DIR" | tr -d '\r')
+    assert_eq "$route" "False claude" "$reason: eligible for Claude even across a gate hold"
+done
+record 1 task:engine:42 "" "" "" codex
+FLEET_RUNTIMES=codex complete >/dev/null
+assert_absent "$(cat "$FLEET_STATE_DIR/declined/task-engine-42")" "device=unavailable" \
+    "a Codex-only host keeps the temporary decline"
+assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "4" "no handback without Claude"
+comments '[]'
+
 echo "T8b: noop keeps the target counter; later progress clears it"
 NOOP_STREAK="$FLEET_STATE_DIR/empty-streak/worker__opus"
 rm -f "$NOOP_STREAK" "$COUNTS_DIR/review-engine-42"
@@ -634,6 +659,7 @@ record 1 task:engine:42; : > "$CLAIM_LOG"; quota_marker 1
 out=$(complete)
 assert_contains "$out" "target=task:engine:42, verdict=quota" "verdict=quota logged"
 assert_contains "$out" "usage limit hit by pool-3 mid-task — claim and session kept" "mid-task arm logged"
+assert_contains "$out" "resumes when the Claude gate reopens" "a Claude session waits on the Claude gate"
 assert_absent "$out" "outcome=" "neither productive nor empty"
 assert_absent "$out" "abandoned" "never read through the contract as abandoned"
 assert_eq "$(cat "$GH_LOG")" "" "the contract's gh reads are skipped"
@@ -653,6 +679,7 @@ record 1 task:engine:42 "" "" "" codex; : > "$CLAIM_LOG"; quota_marker 1 codex
 out=$(complete)
 assert_contains "$out" "target=task:engine:42, verdict=quota" "Codex marker gives verdict=quota"
 assert_contains "$out" "usage limit hit by pool-3 mid-task — claim and session kept" "Codex mid-task claim kept"
+assert_contains "$out" "resumes when the Codex gate reopens" "a Codex session waits on the Codex gate"
 assert_eq "$(cat "$CLAIM_LOG")" "" "Codex mid-task claim left standing"
 assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "1" "Codex pre-launch grant handed back"
 [[ -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "Codex session sidecar kept" || bad "Codex sidecar cleared"
@@ -665,6 +692,7 @@ printf '1' > "$COUNTS_DIR/task-engine-42"
 record 1 task:engine:42; : > "$CLAIM_LOG"; quota_marker 1
 out=$(complete)
 assert_contains "$out" "usage limit hit by pool-3 before any work — claim released" "idle arm logged"
+assert_contains "$out" "when the Claude gate reopens" "an idle Claude wall names the Claude gate"
 assert_eq "$(cat "$CLAIM_LOG")" "release 42" "task claim released (lock, label, reservation)"
 [[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "a lone grant is cleared outright" || bad "dispatch counter left at $(cat "$COUNTS_DIR/task-engine-42")"
 [[ ! -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "sidecar cleared — next launch goes fresh" || bad "sidecar left"
@@ -676,6 +704,7 @@ record 1 task:engine:42 "" "" "" codex; : > "$CLAIM_LOG"; quota_marker 1 codex
 out=$(complete)
 assert_contains "$out" "target=task:engine:42, verdict=quota" "idle Codex marker gives verdict=quota"
 assert_contains "$out" "usage limit hit by pool-3 before any work — claim released" "idle Codex claim released"
+assert_contains "$out" "when the Codex gate reopens" "an idle Codex wall names the Codex gate"
 assert_eq "$(cat "$CLAIM_LOG")" "release 42" "idle Codex task claim released"
 [[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "idle Codex grant cleared" || bad "idle Codex dispatch counter left"
 rm -f "$RL_DIR/pane-1.codex.ts"

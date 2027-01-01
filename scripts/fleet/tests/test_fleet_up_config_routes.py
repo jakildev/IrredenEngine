@@ -187,6 +187,7 @@ class Probe:
             "BASH_ENV": str(self.out / "hook.sh"),
             "PROBE_DIR": str(self.out),
             "FLEET_LOAD_AVG": "0",
+            "FLEET_DISK_MIN_GIB": "0",
             "FLEET_SESSION": "fleet-config-routes",
             **(caller_env or {}),
         }
@@ -433,6 +434,17 @@ DISPATCH_CLASS=sonnet CLAIM_WALK_REFUSAL_TOTAL=0
 elect_next_class worker probe
 echo "claimable $claim_headroom"
 """),
+    *(Drive("fleet-dispatcher", {name: value}, """
+unset BASH_ENV
+export FLEET_DISK_TEMP_ROOT="$STATE_DIR/tmp"
+mkdir -p "$FLEET_DISK_TEMP_ROOT" "$ENGINE"
+git init -q "$ENGINE"
+DISPATCH_MODE=live
+auto_clean_tick
+wait
+grep -o 'stale after [0-9]*d' "$AUTO_CLEAN_DIR/last.log"
+""", {other: "1" for other in ("FLEET_AUTO_CLEAN",) if other != name})
+      for name, value in (("FLEET_AUTO_CLEAN", "1"), ("FLEET_AUTO_CLEAN_DAYS", "5"))),
     Drive("fleet-dispatcher", {"FLEET_DISPATCHER_CLAIM_REFUSE_TTL": "1000000"}, """
 CLAIM_REFUSED_AT[probe]=$(( $(date +%s) - 1000 ))
 claim_refusal_standing probe

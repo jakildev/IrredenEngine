@@ -1,6 +1,7 @@
 """Codex CLI transport for transient fleet iterations or an interactive architect."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from fleet_codex_doctor import probe, probe_display
 from fleet_codex_policy import check, prepare
+from fleet_dispatch_scratch import Unknown, resuming
 from fleet_runtime import CODEX_BATCH_ROLES as BATCH_ROLES
 from fleet_runtime import CODEX_MODELS, atomic_json
 from fleet_task_class import merged_refs_brief_from
@@ -145,6 +147,8 @@ def prompt(role, mode, target, model, effort, worktree=None, brief=""):
         "Preserve human merge authority. "
         "A permissions failure is a blocked operation: report the exact command and "
         "reason through the completion contract; do not repeatedly retry it. "
+        "For a blocked macOS launch, preserve NO-DISPLAY or No Metal device verbatim "
+        "in the decline reason so the dispatcher can route the target to Claude. "
         "Finish the assigned workflow and return a final response so this iteration exits."
     )
 
@@ -346,7 +350,15 @@ def run(args):
                                 env["IR_QUIET_OWNER"], lease_id], check=False)
             except OSError as exc:
                 print(f"fleet-codex: quiet launch stamp unavailable: {exc}", file=sys.stderr)
-        proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
+        try:
+            with resuming(sidecar, int(time.time())) if args.resume else contextlib.nullcontext():
+                proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors,
+                                        text=True)
+        except Unknown as exc:
+            print(f"fleet-codex: resume not recorded; no model launched: {exc}", file=sys.stderr)
+            if args.resume_note:
+                Path(args.resume_note).write_text("")
+            return 1
         register_quiet_runtime(proc.pid)
         try:
             for line in proc.stdout:
@@ -406,6 +418,9 @@ def main(argv=None):
     parser.add_argument("--effort", default="xhigh")
     parser.add_argument("--mode", default="live")
     parser.add_argument("--resume", default="")
+    parser.add_argument("--resume-note", default="",
+                        help="file to empty when the resume is not started because its time "
+                             "cannot be recorded; Codex may exit with any status")
     parser.add_argument("--interactive", action="store_true")
     parser.add_argument("--print-launch", action="store_true")
     parser.add_argument("--prepare", action="store_true",

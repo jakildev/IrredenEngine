@@ -208,6 +208,7 @@ main
                           COMMON=str(SCRIPTS / "fleet-common.sh"),
                           FLEET_LIB_DIR=str(SCRIPTS), FLEET_RUNTIMES="codex",
                           FLEET_LOAD_AVG="0",
+                          FLEET_DISK_MIN_GIB="0",
                           FLEET_ALERTS_DIR=str(self.root / "alerts"),
                           LAUNCH_LOG=str(log), SHUTDOWN_FLAG=str(shutdown), **env)
         return proc, log

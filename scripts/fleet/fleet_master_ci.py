@@ -248,10 +248,10 @@ def alerted_issues(alerts_dir: Path) -> set[int] | None:
     return issues
 
 
-def _run(args: list[str]) -> subprocess.CompletedProcess:
+def _run(args: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
     try:
         result = fleet_github.run(
-            args, capture_output=True, text=True, timeout=GH_TIMEOUT
+            args, env=env, capture_output=True, text=True, timeout=GH_TIMEOUT
         )
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise MasterCiError(f"gh {' '.join(args[:2])}: {type(exc).__name__}: {exc}") from exc
@@ -287,6 +287,25 @@ def _rest_list(endpoint: str, key: str | None = None) -> list[dict]:
     return rows
 
 
+# The job of ratchet-tree.yml, whose steps are each named for the ratchet they
+# run. The runner's own steps and Checkout start with a capital letter.
+RATCHET_JOB = "ratchet-tree"
+RATCHET_STEP_RE = re.compile(r"[a-z][a-z0-9-]*")
+
+
+def _failed_names(job: dict) -> list[str]:
+    """What a failed job is called in an incident: the red ratchets of the
+    ratchet job, and otherwise the job's own name."""
+    name = str(job.get("name") or "unknown")
+    if name != RATCHET_JOB:
+        return [name]
+    failed = [
+        str(step.get("name") or "") for step in job.get("steps") or []
+        if step.get("conclusion") == "failure"
+    ]
+    return [step for step in failed if RATCHET_STEP_RE.fullmatch(step)] or [name]
+
+
 def failed_run_details(run_id: int) -> dict:
     jobs = _rest_list(
         f"repos/{ENGINE_REPO}/actions/runs/{run_id}/jobs?per_page=100", "jobs"
@@ -304,7 +323,7 @@ def failed_run_details(run_id: int) -> dict:
             if annotation.get("title") == SUITES_ANNOTATION_TITLE:
                 suites.extend(str(annotation.get("message") or "").split())
     return {
-        "failed_jobs": [str(job.get("name") or "unknown") for job in failed],
+        "failed_jobs": [name for job in failed for name in _failed_names(job)],
         "failed_suites": suites,
         "has_skipped_job": any(job.get("conclusion") == "skipped" for job in jobs),
     }
@@ -488,7 +507,8 @@ def _public_text(body: str, git_root: Path) -> None:
         raise MasterCiError(f"public-text gate rejected tracker text: {detail}")
 
 
-def _send_body(args: list[str], body: str, git_root: Path) -> subprocess.CompletedProcess:
+def _send_body(args: list[str], body: str, git_root: Path,
+               env: dict | None = None) -> subprocess.CompletedProcess:
     _public_text(body, git_root)
     path = None
     try:
@@ -497,7 +517,7 @@ def _send_body(args: list[str], body: str, git_root: Path) -> subprocess.Complet
         ) as handle:
             handle.write(body)
             path = handle.name
-        return _run([*args, "--body-file", path])
+        return _run([*args, "--body-file", path], env)
     finally:
         if path:
             try:
