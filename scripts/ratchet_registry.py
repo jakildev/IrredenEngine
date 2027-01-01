@@ -33,9 +33,9 @@ RATCHETS = (
         ("python3", "scripts/lint_duplicate_functions.py", "--update-baseline"),
     ),
     Ratchet(
-        "scripts/lint_creation_size_baseline.json",
-        "creation-size",
-        ("python3", "scripts/lint_creation_size.py", "--update-baseline"),
+        "scripts/lint_creation_args_baseline.json",
+        "nested-counts",
+        ("python3", "scripts/lint_creation_args.py", "--update-baseline"),
     ),
     Ratchet(
         "scripts/lint_creation_pipelines_baseline.json",
@@ -218,9 +218,6 @@ def read_entries(path: str, text: str) -> dict[str, int]:
             identity = {key: value for key, value in row.items() if key != "count"}
             out[_stable_key(identity)] = int(row["count"])
         return out
-    if kind == "creation-size":
-        data = _json(text, path)
-        return _flatten_counts(data)
     if kind == "cmake-count-list":
         match = re.search(
             r"set\s*\(\s*header_using_directive_baseline(.*?)\)", text, flags=re.DOTALL
