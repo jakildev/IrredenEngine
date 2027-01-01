@@ -7,22 +7,41 @@ A file the lexer cannot read to its end is a finding too, never a clean pass.
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from lint_crlf_producers import Command, iter_files, lex_source, split_statements, unquote
 
 SCAN_ROOTS = ("scripts", "engine/tools/bin")
 BUILTINS = {"echo", "printf"}
+
+
+class Options(NamedTuple):
+    """The options of a command that take a value from the next argument."""
+    short: str = ""
+    long: tuple = ()
+
+
 # Builtins that run their first operand as a command, with the options that still run it.
-WRAPPERS = {"builtin": re.compile(r"(?!)"), "command": re.compile(r"-p+")}
-# Commands that run an external command given among their arguments.
-RUNNERS = {"env", "exec", "nice", "nohup", "stdbuf", "time", "timeout"}
-QUIET_LONG = {"--quiet", "--silent"}
-GREP_LONG_WITH_VALUE = {
+WRAPPERS = {"builtin": "", "command": "p"}
+# Commands that run one of their operands, with the GNU and macOS options together.
+# A string given to `env -S` is not read.
+RUNNERS = {
+    "builtin": Options(),
+    "command": Options(),
+    "env": Options("CPau", ("--argv0", "--chdir", "--unset")),
+    "exec": Options("a"),
+    "nice": Options("n", ("--adjustment",)),
+    "nohup": Options(),
+    "stdbuf": Options("eio", ("--error", "--input", "--output")),
+    "time": Options("fo", ("--format", "--output")),
+    "timeout": Options("ks", ("--kill-after", "--signal")),
+}
+QUIET_LONG = ("--quiet", "--silent")
+GREP = Options("ABCDdefm", (
     "--after-context", "--before-context", "--binary-files", "--context", "--devices",
     "--directories", "--exclude", "--exclude-dir", "--exclude-from", "--file",
     "--include", "--include-dir", "--label", "--max-count", "--regexp",
-}
-GREP_SHORT_WITH_VALUE = "ABCDdefm"
+))
 # `<(` and `>(` open a process substitution, which is an ordinary argument.
 REDIRECTION = re.compile(r"(?:(?:[0-9]*|\{\w+\})[<>](?!\()|&>)[<>&|]*")
 SET_FLAGS = re.compile(r"[-+]([abefhkmnoptuvxBCEHPT]+)")
@@ -54,25 +73,65 @@ def without_redirects(words):
     return kept
 
 
-def invocation(command):
+def split_options(args, options, permute=False):
+    """Split arguments into option names and operands as getopt does.
+
+    Options end at the first operand, or are read among the operands with `permute`.
+    """
+    names, operands = [], []
+    args = iter(args)
+    for arg in args:
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            names.append(arg.partition("=")[0])
+            # The start of a long option stands for it. `--binary` is a grep option of its own.
+            if arg != "--binary" and any(name.startswith(arg) for name in options.long):
+                next(args, None)
+        elif arg.startswith("-"):
+            for index, flag in enumerate(arg[1:], start=1):
+                names.append(flag)
+                if flag in options.short:
+                    if index == len(arg) - 1:
+                        next(args, None)
+                    break
+        else:
+            operands.append(arg)
+            if not permute:
+                break
+    return names, operands + list(args)
+
+
+def operand_command(name, args):
+    """Return the command a wrapper or runner runs, as the tail of `args`."""
+    names, operands = split_options(args, RUNNERS[name])
+    if name in WRAPPERS and not set(names) <= set(WRAPPERS[name]):
+        return []   # `command -v name` runs nothing
+    if name == "timeout":
+        return operands[1:]
+    if name == "env":
+        # A lone `-` means `-i`.
+        while operands and (operands[0] == "-" or "=" in operands[0]):
+            del operands[0]
+    return operands
+
+
+def invocation(command, piped=False):
     """Return the static command name, its word, and arguments without redirects."""
     words = without_redirects(command.words)
     index = Command(words).name_index if words else None
     if index is None:
         return "", None, []
-    texts = [unquote(word.text) for word in words]
-    while texts[index] in WRAPPERS:
-        target = index + 1
-        while target < len(texts) and WRAPPERS[texts[index]].fullmatch(texts[target]):
-            target += 1
-        if texts[target:target + 1] == ["--"]:
-            target += 1
-        elif texts[target:target + 1] and texts[target].startswith("-"):
-            break   # `command -v name` runs nothing
-        if target >= len(texts):
+    if piped:
+        # Bash reads `time` as a keyword only where a pipeline starts.
+        index = next((i for i in range(index) if words[i].text == "time"), index)
+    texts = [unquote(word.text) for word in words[index:]]
+    while texts[0] in WRAPPERS:
+        target = operand_command(texts[0], texts[1:])
+        if not target:
             break
-        index = target
-    return texts[index], words[index], texts[index + 1:]
+        texts = target
+    return texts[0], words[-len(texts)], texts[1:]
 
 
 def base_name(name):
@@ -93,36 +152,20 @@ def enables_pipefail(name, args):
 
 
 def is_quiet_grep(name, args):
-    words = [base_name(name), *map(base_name, args)]
-    # After a pipe `time` is a program, so an option of its own can be read as the name.
-    runs_operand = words[0] in RUNNERS or name.startswith("-")
-    if "grep" not in (words if runs_operand else words[:1]):
+    command = [name, *args]
+    while command and base_name(command[0]) in RUNNERS:
+        command = operand_command(base_name(command[0]), command[1:])
+    if not command or base_name(command[0]) != "grep":
         return False
-    args = iter(args[words.index("grep"):])
-    for arg in args:
-        if arg == "--":
-            break
-        if arg in QUIET_LONG:
-            return True
-        if arg.startswith("--"):
-            if arg in GREP_LONG_WITH_VALUE:
-                next(args, None)
-        elif arg.startswith("-"):
-            for index, flag in enumerate(arg[1:], start=1):
-                if flag == "q":
-                    return True
-                if flag in GREP_SHORT_WITH_VALUE:
-                    if index == len(arg) - 1:
-                        next(args, None)
-                    break
-    return False
+    names, _ = split_options(command[1:], GREP, permute=True)
+    return any(name == "q" or long.startswith(name) for name in names for long in QUIET_LONG)
 
 
 def findings(source):
     """Return (line, message) pairs in line order."""
     items, unclosed = lex_source(source)
     pipelines = [
-        [invocation(command) for command in pipeline.commands]
+        [invocation(command, piped=stage > 0) for stage, command in enumerate(pipeline.commands)]
         for pipeline in walk_pipelines(split_statements(items))
     ]
     found = set()
