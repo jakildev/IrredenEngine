@@ -32,17 +32,9 @@ GENERATED = {
     "lua_system_codegen_fixtures.hpp",
     "lua_system_coexistence_fixtures.hpp",
 }
-# Target-specific include roots outside the layering resolver.
-PROJECT_HEADERS = {
-    "collision_overlap_demo/playground_hits.hpp",
-    "collision_overlap_demo/scale_scene.hpp",
-    "common/lighting_demo_scene.hpp",
-    "common/lighting_demo_settings.hpp",
-    "metal_library.hpp",
-    "system_dsl.hpp",
-}
-# The resolver also sees directives inside embedded Metal shader source.
-EXEMPT = WINDOWS | GENERATED | PROJECT_HEADERS | {"metal_stdlib"}
+WEIGHT_ROOTS = ["creations/demos/lighting", "creations/demos", "engine/render/src/metal"]
+# The codegen DSL lives outside the scanned tree. Embedded shaders use Metal headers.
+EXEMPT = WINDOWS | GENERATED | {"system_dsl.hpp", "metal_stdlib"}
 
 
 def read_map(text):
@@ -62,7 +54,7 @@ def graph(texts):
     paths = {
         p for p in texts if p.startswith(layering.SCOPES) and not p.startswith(layering.EXCLUDED)
     }
-    roots = layering._roots(paths)
+    roots = layering._roots(paths) + WEIGHT_ROOTS
     edges = defaultdict(set)
     external = defaultdict(set)
     for source in sorted(paths):
@@ -141,18 +133,39 @@ def scan(texts, table):
     return weights, missing
 
 
-def budgets(weights, table, baseline):
-    largest = defaultdict(int)
+def directory_budgets(baseline):
+    largest = {}
     for source, value in baseline.items():
         for parent in Path(source).parents:
-            largest[parent] = max(largest[parent], value)
+            largest[parent] = max(largest.get(parent, (0, "")), (value, source))
+    return largest
+
+
+def inherited_budget(source, largest):
+    return next((largest[p] for p in Path(source).parents if p in largest), (0, None))
+
+
+def budgets(weights, table, baseline):
+    largest = directory_budgets(baseline)
     result = {}
     for source, (_, rows) in weights.items():
         limit = baseline.get(source)
         if limit is None:
-            limit = next((largest[p] for p in Path(source).parents if p in largest), 0)
+            limit, _ = inherited_budget(source, largest)
         result[source] = sum(table.get(row, 0) for row in rows), limit
     return result
+
+
+def tighten(head, baseline):
+    updated = {p: min(count, limit) for p, (count, limit) in head.items() if p in baseline}
+    largest = directory_budgets(baseline)
+    # A deleted source can still supply the only budget for a sibling without a row.
+    for source, (count, limit) in head.items():
+        if source not in baseline and count:
+            _, donor = inherited_budget(source, largest)
+            if donor:
+                updated[donor] = max(updated.get(donor, 0), min(count, limit))
+    return updated
 
 
 def main(argv):
@@ -181,15 +194,10 @@ def main(argv):
     baseline = {} if bootstrap else read_map(BASELINE.read_text())
     head = budgets(weights, table, baseline)
     if args.update_baseline:
-        # The master tightener cannot add rows for sources using a directory budget.
-        write_map(
-            BASELINE,
-            {
-                p: count if bootstrap else min(count, limit)
-                for p, (count, limit) in head.items()
-                if bootstrap or p in baseline
-            },
+        updated = (
+            {p: count for p, (count, _) in head.items()} if bootstrap else tighten(head, baseline)
         )
+        write_map(BASELINE, updated)
         return 0
     base = {}
     before = {}

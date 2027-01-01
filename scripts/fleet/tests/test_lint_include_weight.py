@@ -27,7 +27,14 @@ class IncludeWeight(unittest.TestCase):
             shutil.copy(SCRIPTS / name, scripts)
         self.baseline = scripts / "lint_include_weight_baseline.json"
         self.baseline.write_text(
-            json.dumps({"engine/src/a.cpp": 3, "engine/src/b.cpp": 5, "test/c.cpp": 20})
+            json.dumps(
+                {
+                    "engine/src/a.cpp": 3,
+                    "engine/src/b.cpp": 5,
+                    "engine/src/c.cpp": 1,
+                    "test/c.cpp": 20,
+                }
+            )
         )
         (scripts / "lint_include_weight_table.json").write_text(
             json.dumps({"lib/": 3, "lib/heavy": 6, "other": 5})
@@ -36,6 +43,7 @@ class IncludeWeight(unittest.TestCase):
         self.write("engine/src/a.hpp", '#include "b.hpp"\n#include <lib/one>\n')
         self.write("engine/src/b.hpp", '#include "a.hpp"\n#include <lib/two>\n')
         self.write("engine/src/b.cpp", "#include <other>\n")
+        self.write("engine/src/c.cpp", "")
         self.write("test/c.cpp", "")
         self.git("init", "-q")
         self.git("add", ".")
@@ -86,7 +94,38 @@ class IncludeWeight(unittest.TestCase):
             self.assertIn(f"{name}: 6 kB > 5 kB", self.lint(code=1))
             self.write(name, "#include <other>\n")
         self.lint("--update-baseline")
-        self.assertEqual(len(json.loads(self.baseline.read_text())), 3)
+        self.assertEqual(len(json.loads(self.baseline.read_text())), 4)
+
+    def test_target_specific_headers(self):
+        for root, header in (
+            ("creations/demos/lighting", "common/lighting_demo_scene.hpp"),
+            ("creations/demos", "collision_overlap_demo/playground_hits.hpp"),
+            ("engine/render/src/metal", "metal_library.hpp"),
+        ):
+            with self.subTest(header=header):
+                self.write(f"{root}/{header}", "#include <lib/heavy>\n")
+                self.write("engine/src/a.cpp", f'#include "{header}"\n')
+                self.git("add", f"{root}/{header}")
+                self.assertIn("a.cpp: 6 kB > 3 kB", self.lint(code=1))
+
+    def test_tightening_preserves_borrowed_budget(self):
+        new = "engine/src/sub/new.cpp"
+        donor = "engine/src/b.cpp"
+        self.write(new, "#include <other>\n")
+        self.git("add", new)
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "add")
+        self.write(donor, "")
+        for deleted in (False, True):
+            with self.subTest(deleted=deleted):
+                if deleted:
+                    self.git("rm", "-qf", donor)
+                self.lint("--update-baseline")
+                self.assertNotIn(new, json.loads(self.baseline.read_text()))
+                self.lint()
+                self.lint("--against", "HEAD", tight="1")
+        self.write(new, "")
+        self.lint("--update-baseline")
+        self.assertNotIn(donor, json.loads(self.baseline.read_text()))
 
     def test_tight_base_and_owner_override(self):
         self.write("test/c.cpp", "#include <other>\n")
