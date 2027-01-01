@@ -145,6 +145,12 @@ class DirectConsumers(unittest.TestCase):
                     {loop_end}
                 """), [2])
 
+    def test_capture_in_an_expansion_default_fires(self):
+        self.assertEqual(_lines("""
+            v="${1:-$(jq -r .x "$f")}"
+            [[ "$v" == "x" ]] && echo ok
+        """), [2])
+
     def test_for_in_word_split_fires(self):
         found = _findings("""
             for l in $(python3 -c 'print("a b")'); do echo "$l"; done

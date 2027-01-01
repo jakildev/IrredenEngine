@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Reject Bash builtin pipelines ending in quiet grep in pipefail files."""
+"""Reject Bash builtin pipelines ending in quiet grep in pipefail files.
+
+A file the lexer cannot read to its end is a finding too, never a clean pass.
+"""
 
 import re
 import shlex
 import sys
 from pathlib import Path
 
-from lint_crlf_producers import Command, iter_files, lex_file, split_statements
+from lint_crlf_producers import Command, iter_files, lex_source, split_statements
 
 SCAN_ROOTS = ("scripts", "engine/tools/bin")
 BUILTINS = {"echo", "printf"}
@@ -20,6 +23,10 @@ GREP_SHORT_WITH_VALUE = "ABCDdefm"
 # `<(` and `>(` open a process substitution, which is an ordinary argument.
 REDIRECTION = re.compile(r"(?:(?:[0-9]*|\{\w+\})[<>](?!\()|&>)[<>&|]*")
 SET_FLAGS = re.compile(r"[-+]([abefhkmnoptuvxBCEHPT]+)")
+QUIET_PIPE = ("builtin pipe to quiet grep can fail under pipefail. "
+              "Use a here-string or let grep read to EOF.")
+UNREAD = ("this quote, expansion or here-document never closes as the lint reads it, "
+          "so the code after it is unchecked. Close it or write it more simply.")
 
 
 def walk_pipelines(pipelines):
@@ -112,22 +119,25 @@ def is_quiet_grep(name, args):
     return False
 
 
-def finding_lines(source):
+def findings(source):
+    """Return (line, message) pairs in line order."""
+    items, unclosed = lex_source(source)
     pipelines = [
         [invocation(command) for command in pipeline.commands]
-        for pipeline in walk_pipelines(split_statements(lex_file(source)))
+        for pipeline in walk_pipelines(split_statements(items))
     ]
-    if not any(
-        enables_pipefail(name, args) for pipeline in pipelines for name, _, args in pipeline
-    ):
-        return []
-    return sorted({
-        source.count("\n", 0, word.pos) + 1
-        for pipeline in pipelines
-        if len(pipeline) > 1 and is_quiet_grep(pipeline[-1][0], pipeline[-1][2])
-        for name, word, _ in pipeline[:-1]
-        if name in BUILTINS
-    })
+    found = set()
+    if unclosed is not None:
+        found.add((unclosed, UNREAD))
+    if any(enables_pipefail(name, args) for pipeline in pipelines for name, _, args in pipeline):
+        found.update(
+            (word.pos, QUIET_PIPE)
+            for pipeline in pipelines
+            if len(pipeline) > 1 and is_quiet_grep(pipeline[-1][0], pipeline[-1][2])
+            for name, word, _ in pipeline[:-1]
+            if name in BUILTINS
+        )
+    return sorted({(source.count("\n", 0, pos) + 1, message) for pos, message in found})
 
 
 def main():
@@ -139,10 +149,9 @@ def main():
         print(f"-- swept {len(paths)} Bash file(s) under {root}", file=sys.stderr)
         empty_scope |= not paths
         for path in paths:
-            for line in finding_lines(path.read_text(encoding="utf-8", errors="replace")):
+            for line, message in findings(path.read_text(encoding="utf-8", errors="replace")):
                 found = True
-                print(f"{path.relative_to(repo).as_posix()}:{line}: builtin pipe to quiet grep "
-                      "can fail under pipefail. Use a here-string or let grep read to EOF.")
+                print(f"{path.relative_to(repo).as_posix()}:{line}: {message}")
     if empty_scope:
         return 2
     return int(found)

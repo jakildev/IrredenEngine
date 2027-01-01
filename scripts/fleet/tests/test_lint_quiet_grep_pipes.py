@@ -13,6 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import lint_quiet_grep_pipes as lint
 
 
+def finding_lines(source):
+    return [line for line, _ in lint.findings(source)]
+
+
 class QuietGrepPipes(unittest.TestCase):
     def test_pipeline_forms(self):
         cases = {
@@ -25,6 +29,11 @@ class QuietGrepPipes(unittest.TestCase):
             "pipe with stderr": ("echo x |& grep -q x", [2]),
             "command substitution": ('result="$(echo x | grep -q x)"', [2]),
             "backtick substitution": ('result="`echo x | grep -q x`"', [2]),
+            "substitution in a default": ('v="${a:-$(echo x | grep -q x)}"', [2]),
+            "code after a literal brace in an expansion": (
+                'v="${a:+{\\"n\\"\\}}"\necho x | grep -q x', [3]),
+            "code after an expansion with a brace group": (
+                "v=${a:-$({ :; })}\necho x | grep -q x", [3]),
             "process substitution": ("cat <(echo x | grep -q x)", [2]),
             "producer line": ("if \\\n  printf x | grep -q x; then :; fi", [3]),
             "wrapper and quoted flag": ("builtin echo x | command /usr/bin/grep '-q' x", [2]),
@@ -81,7 +90,7 @@ class QuietGrepPipes(unittest.TestCase):
         }
         for case, (source, lines) in cases.items():
             with self.subTest(case=case):
-                self.assertEqual(lint.finding_lines(f"set -euo pipefail\n{source}\n"), lines)
+                self.assertEqual(finding_lines(f"set -euo pipefail\n{source}\n"), lines)
 
     def test_pipefail_gate(self):
         cases = {
@@ -95,7 +104,7 @@ class QuietGrepPipes(unittest.TestCase):
         }
         for case, (setup, lines) in cases.items():
             with self.subTest(case=case):
-                self.assertEqual(lint.finding_lines(f"{setup}\necho x | grep -q x\n"), lines)
+                self.assertEqual(finding_lines(f"{setup}\necho x | grep -q x\n"), lines)
 
     def test_cli_scans_both_roots(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -135,19 +144,49 @@ class QuietGrepPipes(unittest.TestCase):
             "literal backslash in double quotes": (r'<<"A\B"', r"A\B"),
             "literal backslash in single quotes": (r"<<'A\'", "A\\"),
             "dollar quotes": ("<<$'A>B'", "A>B"),
+            "dollar quotes with an escaped quote": (r"<<$'A\'B'", "A'B"),
+            "hex escape": (r"<<$'EO\x46'", "EOF"),
+            "octal escape": (r"<<$'\105OF'", "EOF"),
+            "unicode escapes": (r"<<$'\u0045\U0000004fF'", "EOF"),
+            "named escape": (r"<<$'A\tB'", "A\tB"),
+            "control escape": (r"<<$'A\cIB'", "A\tB"),
+            "unknown escape": (r"<<$'A\qB'", r"A\qB"),
             "translated quotes": ('<<$"A>B"', "A>B"),
             "continued line": ("<<A\\\nB", "AB"),
             "empty": ("<<''", ""),
             "redirect touching a quoted tag": ("<<'A>B'>/dev/null", "A>B"),
             "indented": ("<<- 'A>B'", "\tA>B"),
+            "tag on continued lines": ("<<EOF", "E\\\nO\\\nF"),
+            "tag after an escaped backslash": ("<<EOF", "x\\\\\nEOF"),
+            "tag continued onto a data line": ("<<EOF", "x\\\nEOF\nit's\nEOF"),
+            "continued lines in a quoted body": ("<<'EOF'", "EO\\\nF\nit's\nEOF"),
+            "continued lines under an escaped tag": (r"<<\EOF", "EO\\\nF\nit's\nEOF"),
+            "continued lines under a dollar-quoted tag": ("<<$'EOF'", "EO\\\nF\nit's\nEOF"),
+            "indented tag on continued lines": ("<<-EOF", "\tEO\\\nF"),
             "indented tag that is data": ("<<A", "\tA\nit's\nA"),
         }
         for case, (redirect, rest) in cases.items():
             with self.subTest(case=case):
                 # The apostrophe hides the last line from a lexer that ends the body early.
                 head = f"set -o pipefail\ncat {redirect}\nit's\necho x | grep -q x\n{rest}\n"
-                self.assertEqual(lint.finding_lines(f"{head}echo x | grep -q x\n"),
+                self.assertEqual(finding_lines(f"{head}echo x | grep -q x\n"),
                                  [head.count("\n") + 1])
+
+    def test_unclosed_construct_is_reported(self):
+        for opener in ("cat <<EOF", "v='", 'v="', "v=$'", "cat <<$'A", "v=$(", "v=`", "cat <(",
+                       "v=${a", "v=$((", "((", "v=(", 'v="$(', 'v="${a', 'v="$(cat <<EOF'):
+            with self.subTest(opener=opener):
+                # No pipefail in view: the option could be set in the unread part.
+                source = f"true\n{opener}\nset -o pipefail\n: | cat\n"
+                self.assertEqual(lint.findings(source), [(2, lint.UNREAD)])
+        nested = 'v="$(\ncat <<EOF\n)"\n'
+        self.assertEqual(lint.findings(nested), [(2, lint.UNREAD)])
+
+    def test_closed_constructs_at_the_end_are_read(self):
+        for source in ("cat <<EOF\nx\nEOF", "v=''", 'v=""', "v=$'a'", "v=$(:)", "v=`:`",
+                       "cat <(:)", "v=${a}", "v=$((1))", "((1))", "v=(a)", 'v="$(:)"'):
+            with self.subTest(source=source):
+                self.assertEqual(lint.findings(source), [])
 
     def test_data_and_following_command(self):
         source = textwrap.dedent("""\
@@ -158,7 +197,7 @@ class QuietGrepPipes(unittest.TestCase):
             set -o pipefail
             echo x | grep -q x
             """)
-        self.assertEqual(lint.finding_lines(source), [6])
+        self.assertEqual(finding_lines(source), [6])
 
 
 if __name__ == "__main__":

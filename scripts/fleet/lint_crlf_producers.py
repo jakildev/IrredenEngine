@@ -97,7 +97,8 @@ _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+?=")
 # (lexed recursively), `$((…))` and `((…))` arithmetic (opaque — an arithmetic
 # read is the excluded consumer), and `case … esac` so a pattern's `)` does not
 # close an enclosing substitution. A redirect starts its own word even when it
-# touches the word before it. It never executes anything.
+# touches the word before it. A construct still open at the end of the file is
+# recorded, because it swallowed the code after it. It never executes anything.
 
 class Word:
     __slots__ = ("text", "pos", "refs", "subs", "funcdef", "arith")
@@ -139,18 +140,57 @@ _DESCRIPTOR = r"(\d+|\{[A-Za-z_]\w*\})?"
 # Word text that a following `<` or `>` extends instead of ending.
 _REDIRECT_PREFIX_RE = re.compile(_DESCRIPTOR + r"[<>]?|&>")
 _REDIRECT_OPEN_RE = re.compile(_DESCRIPTOR + r"[<>]")
+_ANSI_C_ESCAPE_RE = re.compile(
+    r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|c(.)|(.))",
+    re.DOTALL)
+_ANSI_C_CHARS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
+                 "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def _ansi_c_char(match):
+    *hexes, octal, control, plain = match.groups()
+    code = next((int(digits, 16) for digits in hexes if digits), None)
+    if octal:
+        code = int(octal, 8) & 0xFF
+    elif control:
+        code = ord(control) & 0x1F
+    if code is None:
+        return _ANSI_C_CHARS.get(plain, match[0])
+    return chr(code) if code <= sys.maxunicode else match[0]
 
 
 class _Lexer:
     def __init__(self, text):
         self.text = text
         self.n = len(text)
+        self.unclosed = None   # position of the innermost construct open at EOF
+
+    def _unclosed(self, pos):
+        if self.unclosed is None:
+            self.unclosed = pos
+
+    def _ansi_c_end(self, i):
+        """Return the index of the quote that closes the `$'` at `i`."""
+        j = i + 2
+        while j < self.n and self.text[j] != "'":
+            j += 2 if self.text[j] == "\\" else 1
+        if j >= self.n:
+            self._unclosed(i)
+        return min(j, self.n)
+
+    def _substitution(self, i, opener, word):
+        """Lex the substitution at `i` into `word.subs`; return the index past it."""
+        inner, end = self.lex(i + len(opener), "`" if opener == "`" else ")")
+        word.subs.append(Sub(opener, i, split_statements(inner)))
+        return end
 
     def lex(self, i, terminator):
-        """Lex from `i` until `terminator` (")", "`" or None for EOF).
+        """Lex from `i`, just past an opener, until `terminator` (")", "`" or
+        None for EOF).
 
         Returns (items, index just past the terminator)."""
         text, n = self.text, self.n
+        start = i
         items = []
         word = None
         paren_depth = 0
@@ -188,7 +228,9 @@ class _Lexer:
             if c == "'":
                 start_word()
                 j = text.find("'", i + 1)
-                j = n if j < 0 else j
+                if j < 0:
+                    self._unclosed(i)
+                    j = n
                 word.text += text[i:j + 1]
                 i = j + 1
                 continue
@@ -198,9 +240,7 @@ class _Lexer:
                 continue
             if c == "$" and text.startswith("$'", i):
                 start_word()
-                j = i + 2
-                while j < n and text[j] != "'":
-                    j += 2 if text[j] == "\\" else 1
+                j = self._ansi_c_end(i)
                 word.text += text[i:j + 1]
                 i = j + 1
                 continue
@@ -210,20 +250,16 @@ class _Lexer:
                 continue
             if c == "$" and text.startswith("$(", i):
                 start_word()
-                inner, end = self.lex(i + 2, ")")
-                word.subs.append(Sub("$(", i, split_statements(inner)))
+                i = self._substitution(i, "$(", word)
                 word.text += "$(…)"
-                i = end
                 continue
             if c == "`":
                 if terminator == "`":
                     flush()
                     return items, i + 1
                 start_word()
-                inner, end = self.lex(i + 1, "`")
-                word.subs.append(Sub("`", i, split_statements(inner)))
+                i = self._substitution(i, "`", word)
                 word.text += "`…`"
-                i = end
                 continue
             if c == "$":
                 start_word()
@@ -231,10 +267,8 @@ class _Lexer:
                 continue
             if c in "<>" and text.startswith(c + "(", i):
                 start_word()
-                inner, end = self.lex(i + 2, ")")
-                word.subs.append(Sub(c + "(", i, split_statements(inner)))
+                i = self._substitution(i, c + "(", word)
                 word.text += c + "(…)"
-                i = end
                 continue
             if c in "<>" and not in_test and word is not None \
                     and not _REDIRECT_PREFIX_RE.fullmatch(word.text):
@@ -252,9 +286,9 @@ class _Lexer:
                     j += 1
                 while j < n and text[j] in " \t":
                     j += 1
-                tag, k = self._heredoc_tag(j)
+                tag, quoted, k = self._heredoc_tag(j)
                 if k > j:
-                    pending_heredocs.append((tag, strip_tabs))
+                    pending_heredocs.append((i, tag, quoted, strip_tabs))
                 word.text += text[i:k]
                 i = k
                 continue
@@ -366,6 +400,8 @@ class _Lexer:
             at_stmt_start = False
             i += 1
         flush()
+        if terminator:
+            self._unclosed(start - 1)
         return items, i
 
     def _double_quoted(self, i, word):
@@ -390,18 +426,14 @@ class _Lexer:
             if c == "$" and text.startswith("$(", j):
                 word.text += buf
                 buf = ""
-                inner, end = self.lex(j + 2, ")")
-                word.subs.append(Sub("$(", j, split_statements(inner)))
+                j = self._substitution(j, "$(", word)
                 word.text += "$(…)"
-                j = end
                 continue
             if c == "`":
                 word.text += buf
                 buf = ""
-                inner, end = self.lex(j + 1, "`")
-                word.subs.append(Sub("`", j, split_statements(inner)))
+                j = self._substitution(j, "`", word)
                 word.text += "`…`"
-                j = end
                 continue
             if c == "$":
                 word.text += buf
@@ -410,6 +442,8 @@ class _Lexer:
                 continue
             buf += c
             j += 1
+        else:
+            self._unclosed(i)
         word.text += buf
         return j
 
@@ -430,8 +464,12 @@ class _Lexer:
             k = j
             while k < len(text) and depth:
                 ch = text[k]
-                if ch == "{":
+                if text.startswith("$(", k) and not text.startswith("$((", k):
+                    k = self._substitution(k, "$(", word)
+                    continue
+                if text.startswith("${", k):   # a bare `{` is literal here
                     depth += 1
+                    k += 1
                 elif ch == "}":
                     depth -= 1
                 elif ch == "\\":
@@ -444,6 +482,8 @@ class _Lexer:
                     while k < len(text) and text[k] != "'":
                         k += 2 if text[k] == "\\" else 1
                 k += 1
+            if depth:
+                self._unclosed(i)
             word.text += text[i:k]
             return k
         m = _IDENT_RE.match(text, i + 1)
@@ -465,16 +505,20 @@ class _Lexer:
             elif text[j] == ")":
                 depth -= 1
             j += 1
+        if depth:
+            self._unclosed(i)
         word.text += text[i:j]
         return j
 
     def _heredoc_tag(self, i):
         """Read the delimiter word at `i`.
 
-        Returns (the tag after quote removal, index just past the word)."""
+        Returns (the tag after quote removal, whether any of it was quoted,
+        index just past the word)."""
         text, n = self.text, self.n
         tag = ""
         quote = ""
+        quoted = False
         while i < n:
             c = text[i]
             if c == "\\" and quote != "'" and i + 1 < n:
@@ -483,6 +527,7 @@ class _Lexer:
                     tag += c
                 if escaped != "\n":
                     tag += escaped
+                    quoted = True
                 i += 2
                 continue
             if quote:
@@ -490,30 +535,54 @@ class _Lexer:
                     quote = ""
                 else:
                     tag += c
+            elif text.startswith("$'", i):
+                end = self._ansi_c_end(i)
+                tag += _ANSI_C_ESCAPE_RE.sub(_ansi_c_char, text[i + 2:end])
+                quoted = True
+                i = end
             elif c in "'\"":
                 quote = c
+                quoted = True
             elif c in " \t\n;|&)<>":
                 break
-            elif not text.startswith(("$'", '$"'), i):
+            elif not text.startswith('$"', i):
                 tag += c
             i += 1
-        return tag, i
+        return tag, quoted, i
+
+    def _line(self, i):
+        """Returns (the line at `i` without its newline, index past the newline)."""
+        j = self.text.find("\n", i)
+        j = self.n if j < 0 else j
+        return self.text[i:j], min(j + 1, self.n)
 
     def _skip_heredocs(self, i, heredocs):
-        text = self.text
-        for tag, strip_tabs in heredocs:
-            while i < len(text):
-                j = text.find("\n", i)
-                line = text[i:] if j < 0 else text[i:j]
-                i = len(text) if j < 0 else j + 1
-                if (line.lstrip("\t") if strip_tabs else line) == tag:
+        for pos, tag, quoted, strip_tabs in heredocs:
+            line = None
+            while line != tag:
+                if i >= self.n:
+                    self._unclosed(pos)
                     break
+                line, i = self._line(i)
+                # Bash joins continued lines of an unquoted body before it looks for the tag.
+                while not quoted and i < self.n and (len(line) - len(line.rstrip("\\"))) % 2:
+                    continuation, i = self._line(i)
+                    line = line[:-1] + continuation
+                if strip_tabs:
+                    line = line.lstrip("\t")
         return i
 
 
+def lex_source(text):
+    """Returns (items, position of the innermost construct that never closed,
+    or None). Everything after an unclosed construct was read as part of it."""
+    lexer = _Lexer(text)
+    items, _ = lexer.lex(0, None)
+    return items, lexer.unclosed
+
+
 def lex_file(text):
-    items, _ = _Lexer(text).lex(0, None)
-    return items
+    return lex_source(text)[0]
 
 
 # --- Statements ------------------------------------------------------------
