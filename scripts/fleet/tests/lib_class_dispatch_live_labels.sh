@@ -6,6 +6,9 @@ REAL_CLAIM_BIN="$TMPROOT/real-claim-bin"; mkdir -p "$REAL_CLAIM_BIN"
 export LIVE_LABELS="$TMPROOT/live-labels"; mkdir -p "$LIVE_LABELS"
 export LIVE_POSTS="$TMPROOT/live-posts"
 export LIVE_WAITS="$TMPROOT/live-waits"; mkdir -p "$LIVE_WAITS"
+LIVE_LINTS="$(PYTHONPATH="$SCRIPT_DIR" python3 -c \
+    'import fleet_review_checks; print(*sorted(fleet_review_checks.REQUIRED))' | tr -d '\r')"
+export LIVE_LINTS
 ln -s "$SCRIPT_DIR/fleet-claim" "$REAL_CLAIM_BIN/fleet-claim"
 cat > "$REAL_CLAIM_BIN/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -23,8 +26,7 @@ case "${1:-} ${2:-}" in
         cat "$LIVE_WAITS/$n" 2>/dev/null || echo '[]' ;;
     "api repos/"*"/actions/runs/9") echo '{"status":"in_progress"}' ;;
     "api repos/"*/commits/one/check-runs?per_page=100)
-        jq -cn '{check_runs: ("comment-refs dependency-pins duplicate-functions home-paths instruction-refs instruction-size no-plan-files closes-lint whitespace"
-            | split(" ") | to_entries | map({id:(.key+1),name:.value,status:"completed",conclusion:"success"}))}' ;;
+        jq -cn --arg jobs "$LIVE_LINTS" '{check_runs: ($jobs | split(" ") | to_entries | map({id:(.key+1),name:.value,status:"completed",conclusion:"success"}))}' ;;
     "api repos/"*/pulls/+([0-9])|"api repos/"*/issues/+([0-9]))
         n="${2##*/}"
         printf '{"state":"open","draft":false,"mergeable":true,"head":{"sha":"one"},"base":{"ref":"master"},"labels":%s}\n' "$(emit "$n")" ;;
