@@ -1,6 +1,7 @@
 """Exercise the workflow contract and the author gate in disposable repositories."""
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -244,14 +245,64 @@ class TrialMerge(unittest.TestCase):
             Runner().grade(self.root, "parent")
 
     def test_tight_mode(self):
-        self.write(SOURCE, "// debt\n" * 1100)
-        self.write("scripts/lint_creation_size_baseline.json",
-                   '{"files":{"' + SOURCE + '":1400},'
-                   '"directories":{"creations/demos/sample":1400}}')
-        self.commit()
+        self.creation_budget(1100, 1400)
         self.git("branch", "-f", "parent")
-        self.write(SOURCE, "// debt\n" * 1400)
+        self.creation_budget(1400, 1400)
+        self.grade(1, "creation-size: failed")
+        self.creation_budget(1300, 1300)
+        self.grade(1, "creation-size: failed")
+
+    def creation_budget(self, lines, budget):
+        self.write(SOURCE, "// debt\n" * lines)
+        self.write("scripts/lint_creation_size_baseline.json", json.dumps({
+            "files": {SOURCE: budget}, "directories": {"creations/demos/sample": budget},
+        }))
         self.commit()
+
+    def test_raised_baseline_matches_its_ratchet(self):
+        paths = {
+            "instruction-size": "scripts/lint_instruction_size_bytes_baseline.json",
+            "creation-size": "scripts/lint_creation_size_baseline.json",
+            "cmake-ratchets": "cmake/include_resolution_baseline.txt",
+        }
+        for path in paths.values():
+            self.write(path, "new row\n" if path.endswith(".txt") else '{"new":1}')
+        self.commit()
+        runner = Runner()
+        for check in registry.table(self.root):
+            if check.name in paths:
+                path = paths[check.name]
+                with self.subTest(check=check.name):
+                    self.assertTrue(runner.raised_baseline(self.root, check, {path}))
+                    self.assertFalse(runner.raised_baseline(
+                        self.root, check, set(paths.values()) - {path}))
+
+    def test_raise_before_opening_pr(self):
+        self.creation_budget(1100, 1100)
+        self.git("branch", "-f", "parent")
+        self.creation_budget(1400, 1400)
+        self.grade(0, "creation-size: needs human:baseline-raise")
+
+    def test_raise_on_unpushed_amend(self):
+        self.creation_budget(1100, 1100)
+        self.git("branch", "-f", "parent")
+        self.write("README.md", "published\n")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/child", "HEAD")
+        self.git("switch", "-q", "parent")
+        self.write("other.md", "new base\n")
+        self.commit()
+        self.git("switch", "-q", "child")
+        self.creation_budget(1400, 1400)
+        self.grade(0, "creation-size: needs human:baseline-raise")
+        self.write("CLAUDE.md", "[missing](missing.md)\n")
+        self.commit()
+        self.grade(1, "creation-size: needs human:baseline-raise", "instruction-refs: failed")
+
+    def test_insufficient_raise(self):
+        self.creation_budget(1100, 1100)
+        self.git("branch", "-f", "parent")
+        self.creation_budget(1400, 1150)
         self.grade(1, "creation-size: failed")
 
     def test_fleet_identity(self):

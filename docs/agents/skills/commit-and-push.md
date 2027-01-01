@@ -154,8 +154,9 @@ pre-commit hook fails, fix, re-stage, and make a **new** commit. Never
 Resolve the actual PR base by mode now, including any claim repair. Fetch it
 with `git fetch origin "$base"`. Where `scripts/short_checks.py` exists, run
 `python3 scripts/short_checks.py --base "origin/$base"` after the final commit.
-Any nonzero exit stops push, creation and update. Record the result in the PR
-evidence. Repeat if HEAD or the base changes, including after a replay.
+Any nonzero exit stops publication. Record the result in the PR evidence.
+If a ratchet passes only with a committed raise, flag the required
+`human:baseline-raise` for the owner. Recheck after HEAD or base changes.
 
 ```
 git push -u <remote> HEAD

@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -12,6 +13,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from ratchet_registry import RATCHETS, lowers_only
 from short_check_table import table
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "fleet"))
@@ -82,6 +84,23 @@ class Runner:
         pr = json.loads(self.run(root, argv)[1])
         return (pr["state"] == "OPEN" and pr["headRefOid"] == head and pr["baseRefOid"] == base
                 and any(label["name"] == "human:baseline-raise" for label in pr["labels"]))
+
+    def raised_baseline(self, root, check, changed):
+        # A relaxed run can also spend stale headroom in an unchanged budget.
+        command = shlex.split(check.command.replace("$SCRIPTS", "scripts"))
+        if check.name == "cmake-ratchets":
+            command = ["scripts/tighten_cmake_ratchets.py"]
+        for entry in RATCHETS:
+            if entry.path not in changed or not (root / entry.path).is_file():
+                continue
+            if not any(arg.endswith(".py") and arg in command for arg in entry.updater):
+                continue
+            if not self.git(root, "ls-tree", "--name-only", "HEAD^1", "--", entry.path):
+                return True
+            before = self.git(root, "show", f"HEAD^1:{entry.path}")
+            if not lowers_only(entry.path, before, (root / entry.path).read_text())[0]:
+                return True
+        return False
 
     def pinned(self, root, name):
         requirements = (root / "requirements-dev.txt").read_text()
@@ -160,7 +179,12 @@ class Runner:
                     result = "passed"
                     if failure:
                         result = "failed"
-                        if not check.relative:
+                        if (check.tight and check.relative and not allow
+                                and self.raised_baseline(root, check, changed)):
+                            with tempfile.TemporaryDirectory(dir=scratch) as temp:
+                                if not self.execute(root, check, True, temp):
+                                    result = "needs human:baseline-raise before merge"
+                        elif not check.relative:
                             rows = findings(check.name, failure, root)
                             if not control.exists():
                                 self.checkout(source, control, base_sha)
