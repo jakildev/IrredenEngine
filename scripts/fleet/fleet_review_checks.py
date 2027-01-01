@@ -11,14 +11,16 @@ import fleet_review_transaction
 from fleet_gate_reader import FAILED, GateReader, Unreadable, gh_api, gh_api_list
 from fleet_launch_admission import RECHECK_LABELS, review_refusal
 
+# Job ids under .github/workflows. A required name no workflow starts on every
+# pull request holds each review for the whole bound.
 REQUIRED = frozenset({
-    "comment-refs", "dependency-pins", "duplicate-functions", "home-paths",
-    "instruction-refs", "instruction-size", "no-plan-files", "closes-lint", "whitespace",
+    "base-ratchets", "closes-lint", "comment-refs", "home-paths", "instruction-size",
+    "no-plan-files", "whitespace",
 })
+# The path-filtered lints, waited for only once they report.
 SHORT = REQUIRED | {
-    "format-check", "cpp-portability", "header-checks", "include-layering",
-    "creation-size", "creation-pipelines", "demo-presentation", "capture-evidence",
-    "python-lint", "shader-parity", "glsl-front-end", "rules-sweep",
+    "capture-evidence", "demo-presentation", "dependency-pins", "format-check",
+    "glsl-front-end", "header-checks", "python-lint", "rules-sweep", "shader-parity",
 }
 BOUND = 300
 REPO = red.ENGINE_SLUG

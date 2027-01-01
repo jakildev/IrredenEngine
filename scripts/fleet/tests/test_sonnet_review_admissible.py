@@ -42,6 +42,7 @@ project_opus_reviewer = _scout.project_opus_reviewer
 stable_hash = _scout.stable_hash
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import fleet_owed_workflows as owed  # noqa: E402
 import fleet_task_class  # noqa: E402
 
 
@@ -475,6 +476,22 @@ class StrandedReviewIsReplayed(unittest.TestCase):
         self.assertGreaterEqual(_scout.PR_RECORD_SCHEMA, 8)
 
 
+# Pull-request jobs a review does not wait for: builds, long suites and label automation.
+NOT_LINTS = {"editor-build", "fleet-tests", "grade", "linux-build", "linux-package", "perf-gate",
+             "prefab-header-compile", "render-harness-tests", "swap-approval-label"}
+
+
+def pull_request_jobs():
+    """The jobs the tree's workflows start on every pull request, and the path-filtered ones."""
+    always, filtered = set(), set()
+    for path in (Path(__file__).resolve().parents[3] / owed.WORKFLOW_DIR).iterdir():
+        text = path.read_text(encoding="utf-8")
+        filters = owed.pull_request_filters(text)
+        if filters is not None:
+            (filtered if "paths" in filters else always).update(owed.job_conditions(text))
+    return always, filtered
+
+
 class ShortChecks(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -484,10 +501,10 @@ class ShortChecks(unittest.TestCase):
                       mock.patch.object(_scout, "conditional_get", self.poll)):
             patch.start()
             self.addCleanup(patch.stop)
-        names = ("comment-refs dependency-pins duplicate-functions home-paths instruction-refs "
-                 "instruction-size no-plan-files closes-lint whitespace")
+        always, self.filtered = pull_request_jobs()
+        self.always = always - NOT_LINTS
         self.green = [dict(name=name, id=i, status="completed", conclusion="success")
-                      for i, name in enumerate(names.split(), 1)]
+                      for i, name in enumerate(sorted(self.always), 1)]
         self.jobs = []
         self.now = 1000
 
@@ -512,6 +529,11 @@ class ShortChecks(unittest.TestCase):
         self.assertCountEqual([p["pr"] for p in projection], numbers)
         self.assertEqual(fleet_task_class.pick_role(_scout.SLICERS[lane](state), lane),
                          [f"review:engine:{n}" for n in numbers])
+
+    def test_the_job_names_are_the_workflows_own(self):
+        checks = _scout.fleet_review_checks
+        self.assertEqual(checks.REQUIRED, self.always)
+        self.assertEqual(checks.SHORT - checks.REQUIRED, self.filtered - NOT_LINTS)
 
     def test_pending_and_failed_lint_skip_to_neighbour_in_both_lanes(self):
         for labels, lane in (([], "sonnet-reviewer"), (["fleet:changes-made"], "sonnet-reviewer"),
