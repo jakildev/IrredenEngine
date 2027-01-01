@@ -114,6 +114,23 @@ if(NOT MSVC)
     target_compile_options(IrredenEngineDebugOptimization INTERFACE $<$<CONFIG:Debug>:${IRREDEN_DEBUG_OPT}>)
 endif()
 
+# Link-time optimization for Release. The configuration-specific variable leaves
+# Debug alone, which the perf-gate baselines are measured on. It is set before
+# the first target because a target reads it when it is created. Dependencies
+# whose own minimum CMake version predates CMP0069 need the policy default, or
+# CMake drops the flag for them.
+option(IRREDEN_RELEASE_LTO "Link-time optimization in Release builds" OFF)
+if(IRREDEN_RELEASE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT _irLtoSupported OUTPUT _irLtoOutput LANGUAGES C CXX)
+    if(_irLtoSupported)
+        set(CMAKE_POLICY_DEFAULT_CMP0069 NEW)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+    else()
+        message(WARNING "IRREDEN_RELEASE_LTO: unsupported by this toolchain, building without it: ${_irLtoOutput}")
+    endif()
+endif()
+
 # Clang can use either library. Each reads only its own hardening setting.
 add_library(IrredenEngineFirstParty INTERFACE)
 if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
