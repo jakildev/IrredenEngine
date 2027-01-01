@@ -7,18 +7,52 @@
 
 #include <spdlog/sinks/ostream_sink.h>
 
+#include "common/scoped_temp_dir.hpp"
+
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <memory>
 #include <optional>
+#include <semaphore>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
+namespace IRVideo {
+
+struct VideoManagerTestAccess {
+    static void enableTake(VideoManager &manager) {
+        manager.m_captureEnabled = true;
+        manager.setAudioTakeRecording(true);
+    }
+
+    static bool draining(const VideoManager &manager) {
+        return manager.m_audioDeliveries.load() == VideoManager::kAudioClosed + 1;
+    }
+
+    static void joinFinalize(VideoManager &manager) {
+        if (manager.m_finalizeThread.joinable()) {
+            manager.m_finalizeThread.join();
+        }
+    }
+};
+
+} // namespace IRVideo
+
 namespace {
+
+using namespace std::chrono_literals;
+using IRVideo::VideoManagerTestAccess;
 
 class FakeAudioCaptureSource final : public IRAudio::IAudioCaptureSource {
   public:
+    int starts_ = 0;
+    mutable std::atomic<int> levelReads_ = 0;
+    mutable std::binary_semaphore entered_{0};
+    mutable std::binary_semaphore release_{0};
     bool acceptsStart_ = true;
     int deliveredSampleRate_ = 44'100;
     int deliveredChannels_ = 2;
@@ -30,6 +64,7 @@ class FakeAudioCaptureSource final : public IRAudio::IAudioCaptureSource {
     bool startCapture(
         const IRAudio::AudioCaptureConfig &config, IRAudio::AudioCaptureCallback callback
     ) override {
+        ++starts_;
         requestedSampleRate_ = config.sample_rate_;
         requestedChannels_ = config.channels_;
         monitorEnabled_ = config.monitor_enabled_;
@@ -63,7 +98,16 @@ class FakeAudioCaptureSource final : public IRAudio::IAudioCaptureSource {
     void setCaptureRecording(bool) override {}
 
     [[nodiscard]] std::optional<IRAudio::AudioInputLevels> getInputLevels() const override {
+        if (++levelReads_ == 1) {
+            entered_.release();
+            EXPECT_TRUE(release_.try_acquire_for(10s));
+        }
         return std::nullopt;
+    }
+
+    void deliver(float marker) {
+        const float samples[] = {marker, marker};
+        m_callback(samples, 1, 0.0, false);
     }
 
   private:
@@ -128,6 +172,109 @@ TEST(VideoAudioCaptureRateTest, FailedArmKeepsTheConfiguredRate) {
     EXPECT_FALSE(manager.isAudioInputArmed());
     EXPECT_EQ(manager.recordingAudioSampleRate(), 48'000);
     EXPECT_EQ(manager.recordingAudioChannels(), 2);
+}
+
+enum class StopPath { TOGGLE, CAPTURE_FAILURE, INVALID_REPLACEMENT };
+
+void expectOnlyMarker(const std::string &wav, float marker) {
+    constexpr std::size_t kHeaderBytes = 44;
+    const float stereo[] = {marker, marker};
+    ASSERT_EQ(wav.size(), kHeaderBytes + sizeof(stereo));
+    EXPECT_EQ(
+        wav.substr(kHeaderBytes),
+        std::string(reinterpret_cast<const char *>(stereo), sizeof(stereo))
+    );
+}
+
+void checkAudioDrain(StopPath path) {
+    const IRTest::ScopedTempDir dir("audio-drain");
+    FakeAudioCaptureSource source;
+    IRVideo::VideoManager manager;
+    configureAudioCapture(manager, source);
+    IRVideo::VideoRecorderConfig config;
+    config.output_file_path_ = (dir / "first.mp4").string();
+    config.width_ = config.height_ = config.source_width_ = config.source_height_ = 64;
+    config.capture_audio_input_ = true;
+    config.audio_sample_rate_ = manager.recordingAudioSampleRate();
+    config.audio_channels_ = manager.recordingAudioChannels();
+    config.audio_mux_enabled_ = false;
+#if !IR_VIDEO_HAS_FFMPEG
+    GTEST_SKIP() << "FFmpeg disabled";
+#endif
+    ASSERT_TRUE(manager.startRecording(config)) << manager.getLastError();
+    VideoManagerTestAccess::enableTake(manager);
+
+    auto held = std::async(std::launch::async, [&] { source.deliver(0.25f); });
+    if (!source.entered_.try_acquire_for(2s)) {
+        source.release_.release();
+        FAIL() << "delivery did not reach the meter";
+    }
+    std::binary_semaphore renderReturned{0};
+    auto stop = std::async(std::launch::async, [&] {
+        switch (path) {
+        case StopPath::TOGGLE:
+            manager.toggleRecording();
+            manager.render();
+            renderReturned.release();
+            VideoManagerTestAccess::joinFinalize(manager);
+            break;
+        case StopPath::CAPTURE_FAILURE:
+            manager.stopRecording();
+            break;
+        case StopPath::INVALID_REPLACEMENT:
+            auto replacement = config;
+            replacement.width_ = 0;
+            EXPECT_FALSE(manager.startRecording(replacement));
+            break;
+        }
+    });
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (!VideoManagerTestAccess::draining(manager) &&
+           stop.wait_for(1ms) != std::future_status::ready &&
+           std::chrono::steady_clock::now() < deadline) {
+    }
+    EXPECT_TRUE(VideoManagerTestAccess::draining(manager));
+    EXPECT_TRUE(manager.isRecording()) << "retired while the admitted delivery was held";
+    EXPECT_EQ(stop.wait_for(0s), std::future_status::timeout);
+    if (path == StopPath::TOGGLE) {
+        EXPECT_TRUE(renderReturned.try_acquire_for(2s));
+        EXPECT_EQ(manager.recordingState(), IRVideo::RecordingState::FINALIZING);
+    }
+    auto late = std::async(std::launch::async, [&] { source.deliver(-0.5f); });
+    EXPECT_EQ(late.wait_for(2s), std::future_status::ready);
+    EXPECT_EQ(source.levelReads_.load(), 1);
+    source.release_.release();
+    held.get();
+    late.get();
+    ASSERT_EQ(stop.wait_for(2s), std::future_status::ready);
+    stop.get();
+    EXPECT_FALSE(manager.isRecording());
+    EXPECT_EQ(manager.recordingState(), IRVideo::RecordingState::IDLE);
+    EXPECT_TRUE(manager.isAudioInputArmed());
+    ASSERT_TRUE(source.isCapturing());
+    source.deliver(-0.5f);
+    EXPECT_EQ(source.levelReads_.load(), 1);
+    expectOnlyMarker(dir.read("first_audio.wav"), 0.25f);
+
+    config.output_file_path_ = (dir / "second.mp4").string();
+    ASSERT_TRUE(manager.startRecording(config)) << manager.getLastError();
+    VideoManagerTestAccess::enableTake(manager);
+    source.deliver(0.75f);
+    manager.stopRecording();
+    expectOnlyMarker(dir.read("second_audio.wav"), 0.75f);
+    EXPECT_EQ(source.starts_, 1);
+}
+
+TEST(VideoAudioDrainTest, ToggleDrainsBeforeAsyncRetirement) {
+    checkAudioDrain(StopPath::TOGGLE);
+}
+
+TEST(VideoAudioDrainTest, CaptureFailureDrainsBeforeSynchronousRetirement) {
+    checkAudioDrain(StopPath::CAPTURE_FAILURE);
+}
+
+TEST(VideoAudioDrainTest, InvalidReplacementDrainsAndLeavesAdmissionClosed) {
+    checkAudioDrain(StopPath::INVALID_REPLACEMENT);
 }
 
 constexpr unsigned int kLevelDeviceId = 3;

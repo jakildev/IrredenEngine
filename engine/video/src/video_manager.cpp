@@ -161,8 +161,6 @@ void VideoManager::render() {
 
     if (!captureFrame()) {
         stopRecording();
-        m_captureEnabled = false;
-        setAudioTakeRecording(false);
         return;
     }
     ++m_totalCapturedFrames;
@@ -179,8 +177,6 @@ void VideoManager::render() {
     for (int i = 0; i < duplicates; ++i) {
         if (!encodeCurrentRawFrame()) {
             stopRecording();
-            m_captureEnabled = false;
-            setAudioTakeRecording(false);
             return;
         }
         ++m_totalCapturedFrames;
@@ -196,6 +192,7 @@ void VideoManager::shutdown() {
         IRE_LOG_INFO("VideoManager::shutdown() -- recording was active, finalizing.");
     }
 
+    drainAudioDeliveries();
     if (m_audioInputArmed) {
         audioCaptureSource().stopCapture();
         m_audioInputArmed = false;
@@ -217,11 +214,39 @@ void VideoManager::shutdown() {
 }
 
 bool VideoManager::startRecording(const VideoRecorderConfig &config) {
+    if (m_finalizeThread.joinable()) {
+        m_finalizeThread.join();
+    }
     std::lock_guard<std::mutex> lock(m_recorderMutex);
-    return m_videoRecorder.start(config);
+    // start() retires the previous recorder even when validation fails.
+    drainAudioDeliveries();
+    if (!m_videoRecorder.start(config)) {
+        if (m_captureEnabled.exchange(false)) {
+            setAudioTakeRecording(false);
+            releaseReadbackPbos();
+        }
+        return false;
+    }
+    if (m_captureEnabled && config.capture_audio_input_ && m_audioInputArmed &&
+        config.audio_sample_rate_ == m_audioSampleRate &&
+        config.audio_channels_ == m_audioChannels) {
+        m_audioDeliveries.fetch_and(~kAudioClosed);
+    }
+    return true;
+}
+
+void VideoManager::drainAudioDeliveries() {
+    m_audioDeliveries.fetch_or(kAudioClosed);
+    for (unsigned state = m_audioDeliveries.load(); state != kAudioClosed;
+         state = m_audioDeliveries.load()) {
+        m_audioDeliveries.wait(state);
+    }
 }
 
 void VideoManager::stopRecording() {
+    m_captureEnabled = false;
+    drainAudioDeliveries();
+    setAudioTakeRecording(false);
     std::lock_guard<std::mutex> lock(m_recorderMutex);
     m_videoRecorder.stop();
     releaseReadbackPbos();
@@ -275,7 +300,17 @@ void VideoManager::armAudioInput() {
         [this,
          levelsSource =
              &source](const float *samples, int frameCount, double streamTime, bool inputOverflow) {
-            if (!m_captureEnabled) {
+            struct Delivery {
+                std::atomic<unsigned> &state_;
+                ~Delivery() {
+                    if (state_.fetch_sub(1) == kAudioClosed + 1) {
+                        state_.notify_all();
+                    }
+                }
+            };
+            const unsigned previous = m_audioDeliveries.fetch_add(1);
+            const Delivery delivery{m_audioDeliveries};
+            if (previous & kAudioClosed) {
                 return;
             }
             if (inputOverflow) {
@@ -328,6 +363,9 @@ void VideoManager::adoptAudioInputFormat() {
 void VideoManager::setAudioTakeRecording(bool recording) {
     if (m_audioInputArmed) {
         audioCaptureSource().setCaptureRecording(recording);
+        if (recording) {
+            m_audioDeliveries.fetch_and(~kAudioClosed);
+        }
     }
 }
 
@@ -342,8 +380,6 @@ void VideoManager::toggleCapture() {
         // The finalize thread has no GL context, so the ring is freed here.
         releaseReadbackPbos();
         beginAsyncFinalize();
-        m_captureEnabled = false;
-        setAudioTakeRecording(false);
         return;
     }
 
@@ -661,7 +697,11 @@ void VideoManager::beginAsyncFinalize() {
         m_finalizeThread.join();
     }
 
+    m_audioDeliveries.fetch_or(kAudioClosed);
+    m_captureEnabled = false;
+    setAudioTakeRecording(false);
     m_finalizeThread = std::thread([this]() {
+        drainAudioDeliveries();
         {
             std::lock_guard<std::mutex> lock(m_recorderMutex);
             m_videoRecorder.stop();
