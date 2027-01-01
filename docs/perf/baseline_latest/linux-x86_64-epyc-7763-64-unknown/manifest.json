@@ -3,10 +3,10 @@
   "matrix": "quick",
   "frames": 60,
   "demo_args": [],
-  "git_sha": "f8175ea3a",
+  "git_sha": "76d89deef",
   "git_dirty": false,
-  "run_name": "f8175ea3a-ci",
-  "started_at": "2027-01-01T11:28:15Z",
+  "run_name": "76d89deef-ci",
+  "started_at": "2027-01-01T20:58:23Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -18,13 +18,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.91,
+        "before": 102.909,
         "before_samples": [
-          102.91,
-          103.069,
-          102.747
+          102.836,
+          102.909,
+          103.392
         ],
-        "after": 103.041
+        "after": 102.876
       }
     },
     {
@@ -37,13 +37,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.778,
+        "before": 102.922,
         "before_samples": [
-          102.771,
-          102.778,
-          103.989
+          102.87,
+          102.925,
+          102.922
         ],
-        "after": 103.823
+        "after": 102.797
       }
     },
     {
@@ -56,13 +56,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.904,
+        "before": 102.822,
         "before_samples": [
-          102.904,
-          102.847,
-          102.915
+          102.822,
+          103.082,
+          102.815
         ],
-        "after": 103.289
+        "after": 102.896
       }
     },
     {
@@ -75,13 +75,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.861,
+        "before": 102.898,
         "before_samples": [
-          102.861,
-          102.789,
-          102.888
+          102.847,
+          102.908,
+          102.898
         ],
-        "after": 102.891
+        "after": 103.868
       }
     },
     {
@@ -96,13 +96,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 102.962,
+        "before": 102.83,
         "before_samples": [
-          102.962,
-          104.307,
-          102.907
+          103.176,
+          102.824,
+          102.83
         ],
-        "after": 103.014
+        "after": 102.903
       }
     },
     {
@@ -117,13 +117,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 103.05,
+        "before": 102.894,
         "before_samples": [
-          103.123,
-          103.05,
-          102.927
+          102.982,
+          102.803,
+          102.894
         ],
-        "after": 102.949
+        "after": 102.912
       }
     },
     {
@@ -138,13 +138,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 102.839,
+        "before": 102.921,
         "before_samples": [
-          102.827,
-          103.237,
-          102.839
+          103.037,
+          102.764,
+          102.921
         ],
-        "after": 103.019
+        "after": 103.344
       }
     },
     {
@@ -159,19 +159,19 @@
       "status": "ok",
       "report": "target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 102.794,
+        "before": 102.864,
         "before_samples": [
-          102.764,
-          102.881,
-          102.794
+          102.836,
+          103.074,
+          102.864
         ],
-        "after": 103.935
+        "after": 103.018
       }
     }
   ],
-  "finished_at": "2027-01-01T11:32:34Z",
+  "finished_at": "2027-01-01T21:02:42Z",
   "calibration": {
-    "ref_ms": 103.157,
+    "ref_ms": 102.832,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-epyc-7763-64-unknown",
     "host_fingerprint": {
