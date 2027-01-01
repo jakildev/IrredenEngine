@@ -474,4 +474,22 @@ out=$(tick)
 assert_contains "$out" "dispatching merger -> %1 [target=merge:engine:77]" "the line launches once it can be read"
 assert_eq "$(cat "$TRIGGER" 2>/dev/null)" "merge:game:78" "the next line waits its turn"
 
+echo "T12: tier-0 hands only scout candidates to provider routing"
+reset_state
+python3 - "$SCRIPT_DIR/fleet-state-scout" > "$SLICE" <<'PYEOF'
+import json, runpy, sys
+
+slice_merger = runpy.run_path(sys.argv[1])["slice_merger"]
+prs = [{"number": n, "headRefName": f"topic-{n}", "baseRefName": "master",
+        "mergeable": "CONFLICTING", "labels": labels}
+       for n, labels in [(81, ["fleet:gated"]), (82, ["fleet:design-proposed"]), (83, [])]]
+print(json.dumps(slice_merger({"repos": {"engine": {"prs": prs}}})))
+PYEOF
+FLEET_ENGINE_ROOT="$TMPROOT/engine" "$SCRIPT_DIR/fleet-rebase" --auto --dry-run --rearm-trigger
+assert_eq "$(cat "$TRIGGER")" "merge:engine:83" "only the eligible conflict reaches the trigger"
+out=$(FLEET_RUNTIMES=claude tick)
+assert_absent "$out" "dropped merge:" "no excluded target reaches routing"
+assert_eq "$(records_targets)" '"target":"merge:engine:83" ' "the eligible conflict launches once"
+assert_absent "$(cat "$FLEET_STATE_DIR"/runtime-problems/*.json 2>/dev/null)" "route:merge:engine:8" "no mixed fixture routing problem"
+
 summarize "fleet-dispatcher merger target binding"

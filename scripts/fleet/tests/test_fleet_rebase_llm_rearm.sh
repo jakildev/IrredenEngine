@@ -422,4 +422,31 @@ T13=$(run_rebase)
 assert_contains "$T13" "llm_remaining=4" "T13 every LLM-rule row counts (the malformed ones included)"
 assert_trigger_targets $'merge:engine:520\nmerge:engine:521\nmerge:game:77' "T13 trigger carries every numbered target in slice order and nothing stale"
 
+echo "T14: an approved park stays out of both fallback paths"
+reset_stub
+scout_slice CONFLICTING master free fleet:approved fleet:gated
+out=$(run_rebase)
+assert_contains "$out" "attempted=1 cleared=0 llm_remaining=0" "failed mechanical attempt cannot bypass the park"
+assert_trigger_absent "no approved gated conflict"
+scout_slice UNKNOWN master free fleet:approved fleet:gated
+pull_fixture 506 open false false
+out=$(run_rebase)
+assert_contains "$(cat "$GH_STUB_LOG")" "/pulls/506" "approved gated UNKNOWN was refreshed"
+assert_contains "$out" "llm_remaining=0" "refreshed conflict cannot bypass the park"
+assert_trigger_absent "no refreshed gated conflict"
+
+echo "T15: candidate membership is repo-specific and an empty list is authoritative"
+reset_stub
+row='{"repo":"engine","number":84,"headRefName":"topic","mergeable":"CONFLICTING","labels":[]}'
+for candidates in '[]' '[{"repo":"game","number":84}]'; do
+    printf '{"prs":[%s],"merger_candidates":%s}\n' "$row" "$candidates" > "$FLEET_STATE_DIR/projections/merger.json"
+    out=$(run_rebase)
+    assert_contains "$out" "llm_remaining=0" "excluded by candidate list $candidates"
+    assert_trigger_absent "no handoff for $candidates"
+done
+write_slice '[{"repo":"engine","number":85,"headRefName":"topic","mergeable":"CONFLICTING","labels":["fleet:gated"]}]'
+out=$(run_rebase)
+assert_contains "$out" "llm_remaining=0" "legacy slice respects merger admission"
+assert_trigger_absent "no gated handoff from a legacy slice"
+
 summarize "fleet-rebase LLM target predicate tests"

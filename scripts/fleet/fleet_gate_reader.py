@@ -15,6 +15,7 @@ import fleet_github
 import fleet_merge_class
 import fleet_not_started
 import fleet_owed_workflows as owed_workflows
+from fleet_launch_admission import REBASE_SKIP_LABEL_RE
 
 FAILED = {"failure", "timed_out", "startup_failure"}
 PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
@@ -61,13 +62,6 @@ CLAIM_PREFIXES = (
     "fleet:amending-",
     "fleet:resolving-",
     "fleet:reviewing-",
-)
-REBASE_SKIP_LABEL_RE = re.compile(
-    r"fleet:semantic-conflict|fleet:wip|human:wip|fleet:needs-fix|"
-    r"human:needs-fix|human:blocker|human:re-review|fleet:design-blocked|"
-    r"fleet:amending-|fleet:claim-|"
-    r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human|"
-    r"fleet:needs-perf-capture"
 )
 
 

@@ -14,6 +14,7 @@ from pathlib import Path
 import fleet_decline
 import fleet_gh_fallback
 import fleet_github
+import fleet_launch_admission as admission
 from fleet_codex_usage import closed as codex_closed
 
 RUNTIMES = ("claude", "codex")
@@ -114,8 +115,15 @@ def _live_numbers(repo_state, kind):
     return numbers
 
 
+def _parked_conflict(pr):
+    labels = pr.get("labels")
+    return (pr.get("mergeable") == "CONFLICTING" and isinstance(labels, list)
+            and all(isinstance(label, str) for label in labels)
+            and admission.merge_refusal(admission.without_claims(labels)) is not None)
+
+
 def prune(state, alerts_dir=None):
-    """Drop a runtime-problems/alert pair once its target leaves every open slice.
+    """Drop closed targets and merge routes for durably parked conflicts.
 
     A merged or closed target never routes again, so its record can never
     clear itself; `target_record` raising "target missing from projection"
@@ -144,8 +152,17 @@ def prune(state, alerts_dir=None):
         if (kind not in PR_KINDS and kind not in ISSUE_KINDS) or repo not in repos \
                 or not number.isdigit():
             continue
-        if any(f"{repo}.{field}" in degraded for field in _live_fields(kind)) \
-                or number in _live_numbers(repos[repo], kind):
+        if any(f"{repo}.{field}" in degraded for field in _live_fields(kind)):
+            continue
+        if len(parts) == 4 and parts[:2] == ["route", "merge"]:
+            prs = repos[repo].get("prs")
+            if not isinstance(prs, list):
+                continue
+            if any(not isinstance(pr, dict) or not pr.get("number")
+                   or (str(pr["number"]).lstrip("#") == number and not _parked_conflict(pr))
+                   for pr in prs):
+                continue
+        elif number in _live_numbers(repos[repo], kind):
             continue
         path.unlink(missing_ok=True)
         (alerts_dir / ("fleet-runtime-" + path.stem)).unlink(missing_ok=True)
