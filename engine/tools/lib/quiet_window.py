@@ -1478,17 +1478,19 @@ def process_state(pid: int) -> tuple[int, str]:
     return info.ppid, {4: "T", 5: "Z"}.get(info.status, "R")
 
 
-def lock_holders() -> set[int]:
+def lock_holders() -> dict[str, int]:
     """GPU and perf are acquired after the barrier. Their owners must be free to exit."""
-    holders = set()
+    holders = {}
     for resource in ("gpu", "perf"):
         directory = ROOT.parent / resource / "lock"
         for name in ("owner", "pid"):
             try:
-                holders.add(int((directory / name).read_text().splitlines()[0]))
+                holders[resource] = int((directory / name).read_text().splitlines()[0])
                 break
             except FileNotFoundError:
                 continue
+            except (OSError, ValueError, IndexError) as error:
+                raise IncompletePoll(f"{resource} lock holder unreadable: {error}") from error
     return holders
 
 
@@ -1553,16 +1555,27 @@ def stop_tree(path: Path, meta: dict, row: dict, record: dict) -> None:
                 if pid in excluded or process_ended(pid):
                     continue
                 stamp = process_start(pid)
+                if not stamp and process_ended(pid):
+                    continue
                 if not stamp or not runtime_alive(owned[parent]):
                     raise IncompletePoll(f"{path.name} uncertain ancestry for pid={pid}")
                 child = {**row, "pid": pid, "start_time": stamp}
                 stop = STOPS / f"{pid}-{stamp}.json"
-                stop_process(child, stop, parent, deadline)
+                try:
+                    stop_process(child, stop, parent, deadline)
+                except (OSError, IncompletePoll):
+                    if not process_ended(pid):
+                        raise
+                    stop.unlink(missing_ok=True)
+                    continue
                 following.add(pid)
                 owned[pid] = child
         frontier = following
-    if lock_holders() & owned.keys() or read_agreed(path / RUNTIME_FILE) != registration:
-        raise IncompletePoll(f"{path.name} lock or registration changed")
+    for resource, pid in lock_holders().items():
+        if pid in owned:
+            raise IncompletePoll(f"{path.name} {resource} lock held by pid={pid}")
+    if read_agreed(path / RUNTIME_FILE) != registration:
+        raise IncompletePoll(f"{path.name} registration changed")
     for pid, member in owned.items():
         if process_state(pid)[1] != "T" or not runtime_alive(member):
             raise IncompletePoll(f"{path.name} lost stop pid={pid}")
@@ -2682,8 +2695,9 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
                 parents = process_parents()
                 for path in leases:
                     runtime = admission_row(path / RUNTIME_FILE, "pid")
-                    if runtime and any(runtime["pid"] in lineage(pid, parents) for pid in holders):
-                        return False
+                    for resource, pid in holders.items():
+                        if runtime and runtime["pid"] in lineage(pid, parents):
+                            raise IncompletePoll(f"{path.name} {resource} lock held by pid={pid}")
         last = last_lease()
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
@@ -2706,7 +2720,17 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
             stop_deadline = min(deadline, held_at + float(held["max_seconds"]))
             stop_runtimes({**held, "stop_deadline": stop_deadline}, leases)
         except (OSError, ValueError, IndexError, IncompletePoll) as error:
-            release_runtimes({**held, "path": str(RECORDS / record_id)})
+            path = RECORDS / record_id
+            lost, settled = release_runtimes({**held, "path": str(path)})
+            if (isinstance(error, IncompletePoll) and settled and not lost
+                    and all_stops() == ([], True)):
+                # A provisional hold must not extend the original drain or budget.
+                try:
+                    replace_json(path / "record.json", record)
+                except OSError as failure:
+                    raise InvalidRecord(f"could not resume drain: {failure}") from failure
+                write_ledger(record_id, record)
+                raise
             raise InvalidRecord(f"runtime protection failed: {error}") from error
         off = switch_off()
         if off is not False or (stops_runtimes(held) and now() >= stop_deadline):
