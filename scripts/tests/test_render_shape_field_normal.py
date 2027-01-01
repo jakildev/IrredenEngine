@@ -75,6 +75,7 @@ vec3 operator*(vec3 a, float b) { return {a.x * b, a.y * b, a.z * b}; }
 vec3 operator*(float a, vec3 b) { return b * a; }
 vec3 operator/(vec3 a, float b) { return {a.x / b, a.y / b, a.z / b}; }
 vec2 abs(vec2 a) { return {abs(a.x), abs(a.y)}; }
+vec3 floor(vec3 a) { return {std::floor(a.x), std::floor(a.y), std::floor(a.z)}; }
 vec3 abs(vec3 a) { return {abs(a.x), abs(a.y), abs(a.z)}; }
 vec2 max(vec2 a, vec2 b) { return {max(a.x, b.x), max(a.y, b.y)}; }
 vec2 max(vec2 a, float b) { return max(a, vec2(b)); }
@@ -398,7 +399,10 @@ int main() {
             const Pair voxelRenderOptions{mode, n};
             Buffer<uint> receiverOwners{6, owner == -2 ? 0xffffffffu : kShapeSamplesPerTile + 7};
             Buffer<Tile> receiverTiles{1, {owner}};
-            Buffer<int> receiverShapes{1, 37};
+            ShapeDescriptor descriptor{};
+            descriptor.worldPosition = vec4(2.5f, -1.5f, 0.375f, 1.0f);
+            descriptor.entityId = 37;
+            Buffer<ShapeDescriptor> receiverShapes{1, descriptor};
             const int expectedDepth = cardinal && finiteCoverage && mode && n > 1
                 ? rawDepth - (3 * n + 1) / 2 : rawDepth;
             auto inverse = [&](Pair p, int depth, Pair origin, vec2 offset, Pair options) {
@@ -414,9 +418,15 @@ int main() {
                     return smooth && a == visualYaw && inverse(p, d, o, f, v);
                 };
             int worldNormal = 0;
-            auto shapeFieldNormal = [&](int shape, bool position, vec3 view, int fallback) {
+            auto shapeFieldNormal = [&](ShapeDescriptor shape,
+                                         bool position, vec3 view, int fallback) {
                 const float c = std::cos(visualYaw), s = std::sin(visualYaw);
-                return shape == 37 && position && !fallback &&
+                // View-space ties round toward the positive end of each rotated axis.
+                const vec3 center = cardinal
+                    ? vec3(q == 1 || q == 2 ? 2 : 3, q >= 2 ? -2 : -1, 0)
+                    : descriptor.worldPosition.xyz();
+                return shape.entityId == 37 && length(shape.worldPosition.xyz() - center) == 0 &&
+                       shape.worldPosition.w == 1 && position && !fallback &&
                        abs(view.x - (c - s)) < 1e-5 && abs(view.y - (s + c)) < 1e-5 &&
                        view.z == 1.0f ? 1 : -1;
             };
@@ -440,6 +450,10 @@ def receiver_program(backend, block):
     helpers = [extract_function(iso, name) for name in (
         "cardinalRasterLatticeDepthOffset", "rasterYawCardinalIndex",
         "rotateCardinalZInv", "rotateYawZInv")]
+    rounding = "int3 roundHalfUp(float3" if backend == "metal" else "ivec3 roundHalfUp(vec3"
+    helpers.append(extract_block(iso, rounding).replace("ivec3", "vec3").replace("int3", "vec3"))
+    helpers.append(extract_function(read_include("ir_shape_field_normal", backend),
+                                    "cardinalFieldCenter"))
     shapes = read_include("ir_shape_data", backend)
     helpers.append(re.search(r"(?:const|constant) uint kShapeSamplesPerTile = [^;]+;", shapes)[0])
     helpers.append(extract_function(shapes, "cardinalShapeReceiverDepth"))
@@ -464,6 +478,10 @@ RECEIVER_MUTATIONS = {
     "ignore_coverage": ("finiteCoverage != 0", "true"),
     "subdivision_one": ("voxelRenderOptions.y > 1", "voxelRenderOptions.y >= 1"),
     "coverage_required": ("shapeCount > 0 &&", "shapeCount > 0 && finiteCoverage &&"),
+    "unsnapped_center": ("cardinalFieldCenter(fieldShape.worldPosition.xyz(), quarter)",
+                         "fieldShape.worldPosition.xyz()"),
+    "world_frame_snap": ("cardinalFieldCenter(fieldShape.worldPosition.xyz(), quarter)",
+                         "cardinalFieldCenter(fieldShape.worldPosition.xyz(), 0)"),
     "wrong_quarter": ("rasterYawCardinalIndex(rasterYaw)", "0"),
     "wrong_view": ("rotateCardinalZInv(vec3(1.0f), quarter)", "vec3(1.0f)"),
     "wrong_smooth_yaw": ("voxelRenderOptions, visualYaw", "voxelRenderOptions, rasterYaw"),

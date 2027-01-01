@@ -355,8 +355,15 @@ used to orient hollow walls.
 - At zero residual yaw with cardinal storage, `cardinalShapeReceiverDepth`
   removes the lattice offset once for a subdivided smooth-mode sample with
   finite coverage. All other eligible samples use raw depth. Finite coverage
-  controls only that correction. `trixelCanvasPixelToWorld3D` uses the raster
-  quarter turn, frame offsets and raster density.
+  controls only that correction. With canvas-depth casters (including
+  particle scenes), the normal follows the same raw depth as AO and local
+  light. This retains the storage offset along the view ray on subdivided
+  samples, so the gradient can differ from the unoffset surface gradient.
+  `trixelCanvasPixelToWorld3D` uses the raster
+  quarter turn, frame offsets and raster density. The gradient uses the
+  rendered centre. Rotate the descriptor position into the raster frame,
+  round half up there, then rotate back. Rounding in world space would
+  choose the wrong cell at half-integer ties on reversed axes.
 - With nonzero residual yaw and smooth storage,
   `trixelCanvasPixelToWorld3DSmoothYaw` uses raw depth and the full visual yaw.
   Keeping the two gradient calls separate preserves smooth-yaw rounding on Metal.

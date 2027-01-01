@@ -306,8 +306,13 @@ void main() {
                     rawDepth, voxelRenderOptions.y, true, smoothMode, shapeReceiverOptions.y != 0
                 );
                 const int quarter = rasterYawCardinalIndex(rasterYaw);
+                ShapeDescriptor fieldShape = lightingShapes[fieldShapeIndex];
+                fieldShape.worldPosition = vec4(
+                    cardinalFieldCenter(fieldShape.worldPosition.xyz, quarter),
+                    fieldShape.worldPosition.w
+                );
                 worldNormal = shapeFieldNormal(
-                    lightingShapes[fieldShapeIndex],
+                    fieldShape,
                     trixelCanvasPixelToWorld3D(
                         pixel, fieldDepth, trixelCanvasOffsetZ1, frameCanvasOffset,
                         voxelRenderOptions, quarter

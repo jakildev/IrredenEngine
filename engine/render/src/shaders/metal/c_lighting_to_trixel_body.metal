@@ -304,8 +304,13 @@ kernel void IR_LIGHTING_KERNEL_NAME(
                     frameData.shapeReceiverOptions.y != 0
                 );
                 const int quarter = rasterYawCardinalIndex(voxelFrameData.rasterYaw);
+                ShapeDescriptor fieldShape = receiverShapes[fieldShapeIndex];
+                fieldShape.worldPosition = float4(
+                    cardinalFieldCenter(fieldShape.worldPosition.xyz, quarter),
+                    fieldShape.worldPosition.w
+                );
                 worldNormal = shapeFieldNormal(
-                    receiverShapes[fieldShapeIndex],
+                    fieldShape,
                     trixelCanvasPixelToWorld3D(
                         pixel, fieldDepth, voxelFrameData.trixelCanvasOffsetZ1,
                         voxelFrameData.frameCanvasOffset, voxelFrameData.voxelRenderOptions, quarter
