@@ -331,7 +331,8 @@ def refusal(args, stdin=None, env=None):
                  else _api_writes(rest, stdin) if command == "api" else [])
     except _Unread as exc:
         return (f"gh: refused: this write may change {_NAMED} or a merge "
-                f"hold label: {exc}. Name each label, as in `gh issue edit <N> --add-label <label>`. "
+                f"hold label: {exc}. Name each label, as in "
+                "`gh issue edit <N> --add-label <label>`. "
                 + USE_INSTEAD)
     if not names:
         return None
