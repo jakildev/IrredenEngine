@@ -81,8 +81,8 @@ no-shots bucket below does not apply:
   It ends on its own Lua verdict. Pass = `ir-run: RESULT=CLEAN exit=0` plus
   `[run-verdict] PASS`.
 
-`IRLuaSteering` is screenshot-gated, but runs with `--auto-screenshot 150`, its
-manifest's `warmup`: at 30 its own `arrivals` check is unresolved and it exits 1.
+`<frames>` in step 6, on every retry too: 150 for `IRLuaSteering`, its manifest's
+`warmup` (at 30 its `arrivals` check is unresolved and it exits 1), 30 otherwise.
 
 A single-target smoke (`IRShapeDebug` alone) is not a catch-up: a broken
 include chain surfaces only in the demos that include it.
@@ -268,7 +268,7 @@ Per built target:
 
 ```bash
 timeout --kill-after=10 <hard-budget> \
-  fleet-run --timeout <budget> <target> --auto-screenshot 30 \
+  fleet-run --timeout <budget> <target> --auto-screenshot <frames> \
   > <log-dir>/<target>.log 2>&1
 ```
 
@@ -289,7 +289,7 @@ IR_QUEUE_TIMEOUT=1800 ir-acquire gpu -- bash <run-phase.sh> <state> <owner>
 ```
 
 Per item `<run-phase.sh>` runs
-`fleet-run --timeout <budget> <target> --auto-screenshot 30 > <log-dir>/<target>.log 2>&1`,
+`fleet-run --timeout <budget> <target> --auto-screenshot <frames> > <log-dir>/<target>.log 2>&1`,
 classifies the `ir-run: RESULT=` line, applies the retry rules and records it.
 Step 6b's items follow the smoke targets in the same list. A nested `fleet-run`
 inherits the hold via `ir_inherited_lock_covers`, so a batch's log shows one
