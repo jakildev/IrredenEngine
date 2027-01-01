@@ -6,35 +6,24 @@ namespace IRTest::OwnedLua {
 
 namespace {
 
-// Registry slot of the `typeName -> metatable` table. The registry is shared
-// with sol2, which keys its entries by string and by `luaL_ref` integer; a
-// light userdata key collides with neither.
-const char kTypeDirectoryKey = 0;
-
 constexpr const char *kTypeNameField = "__name";
 
 std::string describe(lua_State *state, int index) {
     return typeNameAt(state, index);
 }
 
-// Pushes the type directory, creating it on first use.
-void pushTypeDirectory(lua_State *state) {
-    lua_pushlightuserdata(state, const_cast<char *>(&kTypeDirectoryKey));
-    lua_rawget(state, LUA_REGISTRYINDEX);
-    if (lua_type(state, -1) == LUA_TTABLE) {
-        return;
-    }
-    lua_pop(state, 1);
-    lua_newtable(state);
-    lua_pushlightuserdata(state, const_cast<char *>(&kTypeDirectoryKey));
-    lua_pushvalue(state, -2);
-    lua_rawset(state, LUA_REGISTRYINDEX);
-}
-
-// Pushes the metatable registered under @p key, or nil.
+// Pushes the metatable registered under @p key, or nil. The registry is shared
+// with sol2, which keys its entries by string and by `luaL_ref` integer; a
+// light userdata key collides with neither.
 void pushTypeMetatable(lua_State *state, const void *key) {
     lua_pushlightuserdata(state, const_cast<void *>(key));
     lua_rawget(state, LUA_REGISTRYINDEX);
+}
+
+void requireRegistered(lua_State *state, const void *key) {
+    if (!detail::isRegistered(state, key)) {
+        throw Error{"object of a type that is not registered in this Lua state"};
+    }
 }
 
 } // namespace
@@ -65,10 +54,13 @@ void requireCallable(lua_State *state, int index, const char *what) {
     if (lua_type(state, index) == LUA_TFUNCTION) {
         return;
     }
-    requireStack(state, 1);
+    requireStack(state, 2);
     if (luaL_getmetafield(state, index, "__call") != 0) {
+        const bool callable = lua_type(state, -1) == LUA_TFUNCTION;
         lua_pop(state, 1);
-        return;
+        if (callable) {
+            return;
+        }
     }
     throw Error{std::string{what} + " must be a function, received " + describe(state, index)};
 }
@@ -115,25 +107,6 @@ void callProtected(lua_State *state, int argumentCount, int resultCount, const c
     throw Error{message};
 }
 
-std::vector<std::string> memberNames(lua_State *state, const char *typeName) {
-    std::vector<std::string> names;
-    const int top = lua_gettop(state);
-    requireStack(state, 5);
-    pushTypeDirectory(state);
-    lua_getfield(state, -1, typeName);
-    if (isTable(state, -1)) {
-        lua_getfield(state, -1, "__index");
-        lua_pushnil(state);
-        while (lua_next(state, -2) != 0) {
-            names.emplace_back(lua_tostring(state, -2));
-            lua_pop(state, 1);
-        }
-    }
-    lua_settop(state, top);
-    std::sort(names.begin(), names.end());
-    return names;
-}
-
 namespace detail {
 
 int absoluteIndex(lua_State *state, int index) {
@@ -160,36 +133,29 @@ void setFunctionField(lua_State *state, int tableIndex, const char *name, lua_CF
     lua_setfield(state, table, name);
 }
 
-void *pushStorage(lua_State *state, std::size_t size) {
-    requireStack(state, 1);
-    return lua_newuserdata(state, size);
-}
-
-void setClosureField(
-    lua_State *state,
-    int tableIndex,
-    const char *name,
-    lua_CFunction function,
-    lua_CFunction collect
+void *pushClosureStorage(
+    lua_State *state, int tableIndex, const char *name, std::size_t size, lua_CFunction collect
 ) {
     requireTable(state, tableIndex, name);
-    requireStack(state, 2);
+    requireStack(state, 3);
     lua_createtable(state, 0, 1);
     lua_pushcfunction(state, collect);
     lua_setfield(state, -2, "__gc");
+    return lua_newuserdata(state, size);
+}
+
+void setClosureField(lua_State *state, int tableIndex, const char *name, lua_CFunction function) {
+    lua_pushvalue(state, -2);
     lua_setmetatable(state, -2);
     lua_pushcclosure(state, function, 1);
     lua_setfield(state, tableIndex, name);
+    lua_pop(state, 1);
 }
 
 void *pushObjectStorage(lua_State *state, const void *key, std::size_t size) {
+    requireRegistered(state, key);
+    // `adoptObject` pushes one value above the storage.
     requireStack(state, 2);
-    pushTypeMetatable(state, key);
-    const bool registered = isTable(state, -1);
-    lua_pop(state, 1);
-    if (!registered) {
-        throw Error{"object of a type that is not registered in this Lua state"};
-    }
     return lua_newuserdata(state, size);
 }
 
@@ -206,14 +172,10 @@ bool registerType(
     std::size_t methodCount,
     lua_CFunction collect
 ) {
-    const int top = lua_gettop(state);
-    requireStack(state, 5);
-    pushTypeMetatable(state, key);
-    const bool registered = isTable(state, -1);
-    lua_settop(state, top);
-    if (registered) {
+    if (isRegistered(state, key)) {
         return false;
     }
+    requireStack(state, 3);
 
     lua_createtable(state, 0, 3);
     lua_pushstring(state, typeName);
@@ -228,17 +190,49 @@ bool registerType(
     lua_setfield(state, -2, "__index");
 
     lua_pushlightuserdata(state, const_cast<void *>(key));
-    lua_pushvalue(state, -2);
+    lua_insert(state, -2);
     lua_rawset(state, LUA_REGISTRYINDEX);
-
-    pushTypeDirectory(state);
-    lua_pushvalue(state, -2);
-    lua_setfield(state, -2, typeName);
-    lua_settop(state, top);
     return true;
 }
 
+bool isRegistered(lua_State *state, const void *key) {
+    requireStack(state, 1);
+    pushTypeMetatable(state, key);
+    const bool registered = isTable(state, -1);
+    lua_pop(state, 1);
+    return registered;
+}
+
+void addMethod(lua_State *state, const void *key, const Method &method) {
+    requireRegistered(state, key);
+    requireStack(state, 3);
+    pushTypeMetatable(state, key);
+    lua_getfield(state, -1, "__index");
+    lua_pushcfunction(state, method.function_);
+    lua_setfield(state, -2, method.name_);
+    lua_pop(state, 2);
+}
+
+std::optional<std::vector<std::string>> memberNames(lua_State *state, const void *key) {
+    if (!isRegistered(state, key)) {
+        return std::nullopt;
+    }
+    std::vector<std::string> names;
+    requireStack(state, 4);
+    pushTypeMetatable(state, key);
+    lua_getfield(state, -1, "__index");
+    lua_pushnil(state);
+    while (lua_next(state, -2) != 0) {
+        names.emplace_back(lua_tostring(state, -2));
+        lua_pop(state, 1);
+    }
+    lua_pop(state, 2);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
 void *requireObject(lua_State *state, int index, const void *key, const char *what) {
+    const int object = absoluteIndex(state, index);
     const int top = lua_gettop(state);
     requireStack(state, 3);
     pushTypeMetatable(state, key);
@@ -251,16 +245,16 @@ void *requireObject(lua_State *state, int index, const void *key, const char *wh
     lua_pop(state, 1);
 
     std::string received;
-    if (lua_type(state, index) != LUA_TUSERDATA) {
-        received = describe(state, index);
-    } else if (lua_getmetatable(state, index) == 0 || lua_rawequal(state, -1, -2) == 0) {
+    if (lua_type(state, object) != LUA_TUSERDATA) {
+        received = describe(state, object);
+    } else if (lua_getmetatable(state, object) == 0 || lua_rawequal(state, -1, -2) == 0) {
         received = "userdata of another type";
     }
     lua_settop(state, top);
     if (!received.empty()) {
         throw Error{std::string{what} + " must be " + expected + " userdata, received " + received};
     }
-    return lua_touserdata(state, index);
+    return lua_touserdata(state, object);
 }
 
 } // namespace detail

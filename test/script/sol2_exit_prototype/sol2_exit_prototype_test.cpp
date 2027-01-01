@@ -15,6 +15,7 @@
 #include <irreden/script/lua_script.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -56,6 +57,14 @@ bool registerProbeTypes(lua_State *state) {
         {OwnedLua::method<&bodySetPos>("setPos"), OwnedLua::method<&bodyX>("x")}
     );
     return vec && body;
+}
+
+int bodyDoubledX(lua_State *state) {
+    lua_pushnumber(
+        state,
+        2.0 * OwnedLua::requireObject<ProbeBody>(state, 1, "ProbeBody.doubledX: self").pos_.x_
+    );
+    return 1;
 }
 
 int throwStandardException(lua_State *) {
@@ -338,13 +347,31 @@ TEST_F(Sol2ExitPrototypeSafety, ReferenceCheckRejectsAValueThatIsNotCallable) {
     )lua");
 }
 
+// The check belongs to the argument, not to the call, so it holds where the
+// walk makes no call. Lua itself refuses to call either value.
+TEST_F(Sol2ExitPrototypeSafety, ReferenceCheckHoldsWithNoChildToVisit) {
+    rootWithChildren(0);
+    for (const char *metamethod : {"false", "setmetatable({}, { __call = function() end })"}) {
+        SCOPED_TRACE(metamethod);
+        const std::string value = std::string{"setmetatable({}, { __call = "} + metamethod + " })";
+        run("assert(not pcall(" + value + "), 'Lua does not call this value')");
+        EXPECT_EQ(
+            error("IRProtoEntity.forEachChild(root, " + value + ")"),
+            "IRProtoEntity.forEachChild: fn must be a function, received table"
+        );
+    }
+    run("IRProtoEntity.forEachChild(root, function() error('not reached') end)");
+}
+
 TEST_F(Sol2ExitPrototypeSafety, FunctionObjectCallIsProtected) {
     const EntityId root = rootWithChildren(2);
 
     run(R"lua(
         local calls = 0
-        local ok = pcall(IRProtoEntity.forEachChild, root, function() calls = calls + 1; error('x') end)
+        local ok, message =
+            pcall(IRProtoEntity.forEachChild, root, function() calls = calls + 1; error('x', 0) end)
         assert(not ok and calls == 1, "the first failing call ends the walk")
+        assert(message == "IRProtoEntity.forEachChild: callback error: x", message)
         IRProtoEntity.forEachChild(root, function() calls = calls + 1 end)
         assert(calls == 3, "the verb still works after a failed callback")
     )lua");
@@ -514,22 +541,60 @@ TEST_F(Sol2ExitPrototypeDefects, SecondRegistrationIsRefusedAndMethodsSurviveCol
         collectgarbage()
         assert(body:x() == 7, "the methods of the first registration still resolve")
     )lua");
-    EXPECT_EQ(
-        OwnedLua::memberNames(state(), "ProbeBody"),
-        (std::vector<std::string>{"setPos", "x"})
-    );
-    EXPECT_TRUE(OwnedLua::memberNames(state(), "ProbeBodyAgain").empty());
+    EXPECT_EQ(OwnedLua::memberNames<ProbeBody>(state()), (std::vector<std::string>{"setPos", "x"}));
 }
 
 // The API dump reads member names out of sol2's private storage; the owned
 // layer answers from its own record.
 TEST_F(Sol2ExitPrototypeDefects, MemberNamesComeFromTheLayersOwnRecord) {
+    EXPECT_EQ(OwnedLua::memberNames<ProbeBody>(state()), (std::vector<std::string>{"setPos", "x"}));
+    EXPECT_EQ(OwnedLua::memberNames<ProbeVec>(state()), std::vector<std::string>{})
+        << "registered, no members";
+    EXPECT_EQ(OwnedLua::memberNames<IRScript::LuaEntity>(state()), std::nullopt)
+        << "registered with sol2, not with the layer";
+    EXPECT_EQ(lua_gettop(state()), 0);
+}
+
+// A member added after registration is listed, and the objects that already
+// exist have it.
+TEST_F(Sol2ExitPrototypeDefects, MemberAddedAfterRegistrationIsListedAndCallable) {
+    EXPECT_NE(error("body:doubledX()"), "");
+
+    OwnedLua::addMethod<ProbeBody>(state(), OwnedLua::method<&bodyDoubledX>("doubledX"));
+    OwnedLua::addMethod<ProbeVec>(state(), OwnedLua::method<&requireANumber>("number"));
+
     EXPECT_EQ(
-        OwnedLua::memberNames(state(), "ProbeBody"),
-        (std::vector<std::string>{"setPos", "x"})
+        OwnedLua::memberNames<ProbeBody>(state()),
+        (std::vector<std::string>{"doubledX", "setPos", "x"})
     );
-    EXPECT_TRUE(OwnedLua::memberNames(state(), "ProbeVec").empty());
-    EXPECT_TRUE(OwnedLua::memberNames(state(), "LuaEntity").empty());
+    EXPECT_EQ(OwnedLua::memberNames<ProbeVec>(state()), std::vector<std::string>{"number"});
+    run("assert(body:doubledX() == 14 and body:x() == 7)");
+    EXPECT_EQ(
+        error("body.doubledX(vec)"),
+        "ProbeBody.doubledX: self must be ProbeBody userdata, received userdata of another type"
+    );
+    EXPECT_EQ(lua_gettop(state()), 0);
+}
+
+// Asking whether a type is registered must not register it.
+TEST_F(Sol2ExitPrototypeDefects, RegistrationQueryChangesNothing) {
+    struct Late {};
+    const OwnedLua::Method number = OwnedLua::method<&requireANumber>("number");
+
+    EXPECT_TRUE(OwnedLua::isRegistered<ProbeBody>(state()));
+    EXPECT_FALSE(OwnedLua::isRegistered<Late>(state()));
+    EXPECT_FALSE(OwnedLua::isRegistered<Late>(state()));
+    try {
+        OwnedLua::addMethod<Late>(state(), number);
+        FAIL() << "adding a member to an unregistered type did not raise";
+    } catch (const OwnedLua::Error &raised) {
+        EXPECT_STREQ(raised.what(), "object of a type that is not registered in this Lua state");
+    }
+    EXPECT_EQ(OwnedLua::memberNames<Late>(state()), std::nullopt);
+
+    EXPECT_TRUE(OwnedLua::registerType<Late>(state(), "Late", {number}));
+    EXPECT_TRUE(OwnedLua::isRegistered<Late>(state()));
+    EXPECT_EQ(OwnedLua::memberNames<Late>(state()), std::vector<std::string>{"number"});
     EXPECT_EQ(lua_gettop(state()), 0);
 }
 

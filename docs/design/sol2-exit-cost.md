@@ -1,9 +1,12 @@
 # Leaving sol2: what it would cost, and whether to leave
 
 **Status:** investigation record for #7050 (epic #7046), measured 2027-01-01.
-Its decision rule produces "replace". [Decision](#decision) gives the one
-reading that result turns on and what the rule does not weigh. The repository
-owner makes the call; no production binding has moved and the pin is unchanged.
+**No recommendation yet.** Neither veto fires, and sol2 is the largest share
+among the pinned dependencies. The rule's last test, a compile-time comparison,
+has only unguarded readings, and those do not count as evidence here.
+[Decision](#decision) says what would settle it, which result each outcome
+gives, and what the rule does not weigh. The repository owner makes the call;
+no production binding has moved and the pin is unchanged.
 
 The question:
 
@@ -109,12 +112,12 @@ production header `lua_hierarchy_bindings.hpp` is not edited.
 
 | File | What it is |
 |---|---|
-| `owned_lua.hpp`, `owned_lua.cpp` | The owned layer: 16 operations over the Lua C API |
+| `owned_lua.hpp`, `owned_lua.cpp` | The owned layer: 18 operations over the Lua C API |
 | `hierarchy_bindings.hpp`, `.cpp` | The seven hierarchy verbs written on the layer, bound on the table `IRProtoEntity`. No sol2 include |
 | `sol2_bridge.cpp` | Reads a `LuaEntity` that sol2 registered. The one prototype source that includes sol2 |
 | `sol2_twin.hpp`, `.cpp` | The production binding compiled as one source file, for the compile-time comparison |
-| `sol2_exit_prototype_test.cpp` | 28 cases in a Lua state that sol2 also binds |
-| `sol2_exit_prototype_layer_first_test.cpp` | 3 cases on a plain `lua_State`, with no sol2 header in the file |
+| `sol2_exit_prototype_test.cpp` | 31 cases in a Lua state that sol2 also binds |
+| `sol2_exit_prototype_layer_first_test.cpp` | 7 cases on a plain `lua_State`, with no sol2 header in the file |
 | `time_trace_share.py` | The measurement script for the section below |
 
 How the layer is built, where it differs from sol2 by design:
@@ -131,9 +134,11 @@ How the layer is built, where it differs from sol2 by design:
   the metatable by the address of a per-type constant. sol2 keys by the
   compiler's spelling of the type name.
 - **Each stored callable has its own collector.** `setClosure` gives every
-  closure a metatable of its own.
-- **The layer records what it registers.** `memberNames` answers from the
-  layer's own table of types.
+  closure a metatable of its own. It checks the destination before it moves
+  the callable into Lua, and attaches the collector before any call that can
+  raise, so a refused registration still releases what the callable holds.
+- **The layer records what it registers.** `isRegistered<T>` and
+  `memberNames<T>` read the layer's own metatable for `T` and change nothing.
 
 ### Do the two layers coexist in one Lua state?
 
@@ -170,7 +175,7 @@ error text.
 | Row | What sol2 does | Owned layer | Case | Result |
 |---|---|---|---|---|
 | Usertype check (`SOL_SAFE_USERTYPE`) | rejects userdata of the wrong type | `requireObject<T>` compares metatables | `UsertypeCheckRejectsUserdataOfAnotherType` | reproduced |
-| Reference check (`SOL_SAFE_REFERENCES`) | a `sol::function` must hold a callable | `requireCallable` | `ReferenceCheckRejectsAValueThatIsNotCallable` | reproduced |
+| Reference check (`SOL_SAFE_REFERENCES`) | a `sol::function` must hold a callable | `requireCallable` | `ReferenceCheckRejectsAValueThatIsNotCallable`, `ReferenceCheckHoldsWithNoChildToVisit` | reproduced, stricter (note 2) |
 | Function objects (`SOL_SAFE_FUNCTION_OBJECTS`) | `sol::function` is a protected call | `callProtected` is the only call | `FunctionObjectCallIsProtected` | reproduced |
 | Numerics (`SOL_SAFE_NUMERICS`, `SOL_NUMBER_PRECISION_CHECKS`) | an integer must survive the trip through a Lua number | `pushInteger` raises on an inexact value | `NumericCheckRejectsAnIntegerWithNoExactLuaNumber` | reproduced |
 | Getter check (`SOL_SAFE_GETTER`) | a read of the wrong Lua type raises | every `require…` names what it received | `GetterCheckRejectsAValueOfTheWrongLuaType` | reproduced |
@@ -195,18 +200,25 @@ its check removed, and failed:
 | Check removed | Cases that then fail |
 |---|---|
 | `requireNumber` accepts numeric strings | `GetterCheckRejectsAValueOfTheWrongLuaType` |
-| `requireObject` skips the metatable comparison | `UsertypeCheckRejectsUserdataOfAnotherType`, `ChecksHoldWhereTheLayerIsIncludedFirst` |
+| `requireObject` skips the metatable comparison | `UsertypeCheckRejectsUserdataOfAnotherType` and 3 others |
+| `requireObject` reads a relative index after its own push | `ObjectIsReadAtAbsoluteAndRelativeIndices` |
 | `pushInteger` pushes an inexact integer | `NumericCheckRejectsAnIntegerWithNoExactLuaNumber` |
-| `requireCallable` accepts any value | `ReferenceCheckRejectsAValueThatIsNotCallable`, `NilForARequiredArgumentRaises`, `FunctionCallCheckRejectsAMissingArgument` |
-| The boundary drops `what()` | `CppExceptionReachesLuaWithItsWhatText` and 16 others |
+| `requireCallable` accepts any value | `ReferenceCheckRejectsAValueThatIsNotCallable` and 3 others |
+| `requireCallable` accepts any `__call` | `ReferenceCheckHoldsWithNoChildToVisit` |
+| The boundary drops `what()` | `CppExceptionReachesLuaWithItsWhatText` and 19 others |
 | The entity id keeps a fraction | `NonIntegerNumberForAnEntityIdRaises` |
-| `callProtected` drops the Lua message | `ErrorInsideALuaCallbackComesBackWithItsMessage`, `OwnedVerbCallsASol2FunctionAndReadsItsError` |
+| `callProtected` drops the Lua message | `FunctionObjectCallIsProtected`, `ErrorInsideALuaCallbackComesBackWithItsMessage`, `OwnedVerbCallsASol2FunctionAndReadsItsError` |
 | `isTable` accepts userdata | `UserdataWhereATableOrLuaEntityIsExpectedRaises`, `TableCheckIsFalseForUserdata` |
 | A second registration replaces the first | `SecondRegistrationIsRefusedAndMethodsSurviveCollection` |
-| A closure gets no collector | `EachClosureRunsItsOwnDestructor` |
+| A closure gets no collector | `EachClosureRunsItsOwnDestructor`, `ClosureRefusedByTheTableIsCollected` |
+| A closure's destination is checked after the callable moves in | `RefusedClosureReleasesItsCapture` |
 | `requireStack` never raises | `StackCheckRaisesWhenTheStackCannotGrow` |
 | The bridge never matches | `OwnedVerbReadsASol2LuaEntity` |
 | `getParent` returns no value for a root | `SetGetClearParent` |
+| `addMethod` adds nothing | `MemberAddedAfterRegistrationIsListedAndCallable` |
+| `memberNames` gives an empty list for an unregistered type | `MemberNamesComeFromTheLayersOwnRecord`, `RegistrationQueryChangesNothing` |
+| `isRegistered` is always true | `ObjectOfAnUnregisteredTypeIsRefused` and most others; the run then crashes |
+| `pushObject` leaves its storage when a constructor throws | `ObjectWhoseConstructorThrowsLeavesTheStackAlone` |
 
 ### Defects traced to sol2 behaviour
 
@@ -224,16 +236,21 @@ its check removed, and failed:
    then fails at the first child with `attempt to call a nil value`, and
    succeeds when the entity has no children. The owned verb raises before it
    walks.
-2. **Error text.** A `sol::error` thrown by a binding reaches Lua as
+2. **A `__call` that is not a function.** sol2 accepts a table or userdata
+   whose metatable has any `__call` other than nil. Lua calls through `__call`
+   only when it is a function, so a value with `__call = false` passes sol2's
+   check and fails at the call, or never fails if no call is made. The owned
+   check refuses it.
+3. **Error text.** A `sol::error` thrown by a binding reaches Lua as
    `lua: error: <text>`; the owned text has no prefix. sol2's argument errors
    name the stack index and the C++ signature
    (`stack index 2, expected function, received number: …`); the owned ones
    name the parameter
    (`IRProtoEntity.forEachChild: fn must be a function, received number`).
-3. **A callback that raises a table.** sol2 reports
+4. **A callback that raises a table.** sol2 reports
    `An unknown error has triggered the default error handler`; the owned layer
    reports `(error value is a table)`.
-4. **Exceptions that are not `std::exception`.** The boundary has no
+5. **Exceptions that are not `std::exception`.** The boundary has no
    `catch (...)`. LuaJIT is built with `LUAJIT_UNWIND_EXTERNAL`, so a Lua
    error raised under a bound function travels as a foreign exception, and a
    catch-all would take it and lose its message
@@ -241,7 +258,7 @@ its check removed, and failed:
    thrown `const char *` and `std::string`; the owned boundary does not. By
    LuaJIT's documented behaviour an exception of any other type reaches Lua as
    `C++ exception`; no case here throws one.
-5. **Out of memory while reporting.** `lua_pushstring` of the `what()` text
+6. **Out of memory while reporting.** `lua_pushstring` of the `what()` text
    runs inside the `catch` block. If it fails, the Lua error unwinds through
    the handler. sol2 pushes its message inside the handler too
    (`sol/trampoline.hpp`).
@@ -269,8 +286,8 @@ the check is stated here, but nothing was built.
 | A global table read: `lua["IREntity"]` | `pushGlobalTable` | prototype |
 | An integer result | `pushInteger` | prototype |
 | `is<T>()` and `as<T>()` on a usertype (part of `.is<` 60, `.as<` 290) | `requireObject<T>` | prototype |
-| `new_usertype` (12), `usertype` (13), `registerType<` (71): a type with methods | `registerType<T>`, `method<&f>` | prototype |
-| `u_detail::maybe_get_usertype_storage` (4 calls): is a type registered, which members has it | a second `registerType` returns false; `memberNames` | prototype |
+| `new_usertype` (12), `usertype` (13), `registerType<` (71): a type with methods, and methods added to it later | `registerType<T>`, `method<&f>`, `addMethod<T>` | prototype |
+| `u_detail::maybe_get_usertype_storage` (4 calls): is a type registered, which members has it | `isRegistered<T>`; `memberNames<T>`, which gives no value for an unregistered type and an empty list for a type with no members | prototype |
 | `script_pass_on_error` (7), `safe_script`, `script`, `script_file` (33 in all) | `luaL_loadbuffer` or `luaL_loadfile`, then `lua_pcall` | raw C API (the layer-first fixture does it) |
 | `stack` (5), `lightuserdata_value` (2), `metatable_key` (1) | `lua_push…`, `lua_pushlightuserdata`, `lua_setmetatable` | raw C API |
 | `object` (648), `table` (640), `make_object` (44) held past the call; a stored `protected_function` | a reference class over `luaL_ref` and `luaL_unref` that checks the type when read | designed |
@@ -294,9 +311,17 @@ setter and the check from the member's type.
 
 **The API dump (plan correction A1).** `recordUsertypeMetadata` reads member
 names out of sol2's private storage for `IRLuaApiDump`, and a CI check reads
-creation Lua against the dumped definitions. The owned layer keeps its own
-list (`MemberNamesComeFromTheLayersOwnRecord`), including for members added
-after registration, because every addition goes through the layer.
+creation Lua against the dumped definitions. The owned layer answers from the
+table its methods live in, so the list is always the live one:
+
+| What production needs | Owned operation | Case |
+|---|---|---|
+| Is `T` registered, asked without registering it | `isRegistered<T>` | `RegistrationQueryChangesNothing` |
+| The members of `T`, told apart from "not registered" | `memberNames<T>` | `MemberNamesComeFromTheLayersOwnRecord` |
+| A member added after registration is listed and callable | `addMethod<T>` | `MemberAddedAfterRegistrationIsListedAndCallable` |
+
+All three cover methods. A typed field is a designed row, and it has to enter
+the same record when it is built.
 
 **What `cmake/lua_codegen` uses and emits.** The tool links sol2 to load each
 schema: its 101 tokens are stub tables, `set_function` calls and the text it
@@ -335,9 +360,9 @@ python3 test/script/sol2_exit_prototype/time_trace_share.py \
 | Host | `darwin-arm64-m4-max-m4-max`: Apple M4 Max, 14 cores, 36 GB |
 | Build | preset `macos-debug`, Unix Makefiles, `-j6`, `IRREDEN_DEBUG_INFO=LINES`, no compiler launcher |
 | Tools | Apple clang version 21.0.0 (clang-2100.1.1.101), cmake version 4.3.1 |
-| Runs | two clean builds, of `6455bb648` and of `50d27acd3`, both commits of this change's branch; five compile-in-turn rounds after each. The C++ sources are the same in both; the second commit changes only the script, which gained the "in its files" column |
+| Runs | two clean builds, of `6455bb648` and of `50d27acd3`, both commits of this change's branch; five compile-in-turn rounds after each. The C++ sources are the same in both; the second commit changes only the script, which gained the "in its files" column. Both are older than the layer's present form: the checks on relative indices, closures and `__call`, and `addMethod` and `isRegistered`, came later and were not measured |
 | Records | [`share-6455bb648.json`](assets/sol2-exit-cost/share-6455bb648.json), [`share-50d27acd3.json`](assets/sol2-exit-cost/share-50d27acd3.json) |
-| Kind | unguarded diagnostics, like the ranking. Other builds ran on the host during both, so read the shares, not the seconds |
+| Kind | unguarded diagnostics, like the ranking. Other builds ran on the host during both, so read the shares, not the seconds. `docs/agents/VALIDATION-PERF.md` ("Timing captures") does not accept an unguarded reading as evidence of a speed difference |
 
 ### How a unit's time is split
 
@@ -419,7 +444,8 @@ scratch tree with its own compile command. Seconds are the unit's
 | `sol2_bridge.cpp` | the bridge, needed only while sol2 remains | 1.19 1.21 1.16 1.16 1.21 | 1.17 1.17 1.13 1.18 1.11 |
 
 All ten prototype readings (0.73 to 0.81 s) are below all ten twin readings
-(2.07 to 2.26 s). Both units include `ir_entity.hpp`, which is most of what is
+(2.07 to 2.26 s). That is what these runs read, not a verdict on speed: no
+quiet guard was held and other builds were running. Both units include `ir_entity.hpp`, which is most of what is
 left: the prototype unit spends 0.50 s of its 0.73 s in the toolchain.
 
 This is one unit. It binds functions on a table and registers no type, so it
@@ -432,19 +458,36 @@ Applying the rule to the tables above.
 
 | Test | Reading | Result |
 |---|---|---|
-| 1. Safety veto | 11 of 11 rows reproduced; no failed row. Two rows are stricter than sol2. `SOL_PRINT_ERRORS` is not reproduced and is a diagnostic | does not fire |
+| 1. Safety veto | 11 of 11 rows reproduced; no failed row. Three rows are stricter than sol2. `SOL_PRINT_ERRORS` is not reproduced and is a diagnostic | does not fire |
 | 2. Operations veto | 27 rows: 14 exercised by the prototype, 3 the raw C API, 10 designed only, none without an owned equivalent | does not fire |
 | 3a. sol2 is the largest third-party share in the script module's sources | sol2 11.0 s; the next fetched dependencies are glm and fmt at 0.8 s each. Counting only time inside each package's own files, sol2 1.5 s, glm 0.8 s | holds |
-| 3b. The prototype unit compiles faster than its twin | 0.73 to 0.81 s against 2.07 to 2.26 s, ten rounds each | holds |
+| 3b. The prototype unit compiles faster than its twin | no guarded comparison exists. The diagnostic runs read 0.73 to 0.81 s against 2.07 to 2.26 s, ten rounds each | **unresolved** |
 
-**The rule produces "replace".**
+**The rule gives no recommendation yet.** With the vetoes clear and 3a holding,
+3b alone decides: "replace" if it holds, "keep and patch" if it does not. The
+diagnostic readings point to "holds" and are not counted.
+
+Test 3a reads shares inside one traced build. The plan names that attribution
+for it, and it is not a before-and-after timing, so it is applied as read.
+
+**What would settle 3b.** One quiet-guarded hold that compiles the two units in
+turn for five rounds, the way `time_trace_share.py --build-dir` already does on
+a traced build. 3b holds if every `hierarchy_bindings.cpp` round is below every
+`sol2_twin.cpp` round. Two things come first:
+
+- **The plan has to name the capture.** `docs/agents/VALIDATION-PERF.md` allows
+  a guarded capture only when the accepted plan gives its command, host,
+  commit, run count and record path. The plan of #7050 does not.
+- **The record has to be one the grader reads.**
+  `scripts/perf/capture_evidence.py` reads `manifest.json` and `report.json`
+  records, and `time_trace_share.py` writes neither form.
 
 One reading decides test 3a, and the owner should see it. "Third-party" is
 read here as the dependencies the engine pins in
 `cmake/ir_dependency_pins.cmake`, which are the ones a decision can remove. The
 toolchain's standard library takes 21.9 s in the same sources, twice sol2's
-share. Read as "third-party", it would make test 3a fail and the rule would
-produce "keep and patch".
+share. Read as "third-party", it would make test 3a fail, and the rule would
+produce "keep and patch" whatever 3b reads.
 
 ### What the rule does not weigh
 
@@ -455,8 +498,8 @@ not ask what leaving costs. These readings are for that.
   (5.6%) is the compiler time the traces attribute to sol2 by name. The true
   figure is higher by an unmeasured amount: the split counts the
   standard-library work sol2 causes as the toolchain's and its generated code
-  as the unit's. Only one unit was measured both ways. It took 0.77 s against
-  2.16 s, the medians of its ten rounds.
+  as the unit's. Only one unit was measured both ways. It read 0.77 s against
+  2.16 s, the medians of its ten unguarded rounds.
 - **The size is the census.** 2,869 tokens in 97 production files, 1,044 in 83
   test files, 478 bound callables that each need their argument reads written
   out, and 71 `registerType<` calls.
@@ -504,7 +547,7 @@ engine builds and passes its tests between them. Sizes are from the census.
 
 | Step | What moves | Size |
 |---|---|---|
-| 1 | The layer becomes `engine/script` code with its tests: the prototype's 16 operations plus the ten designed rows | new code; no binding moves |
+| 1 | The layer becomes `engine/script` code with its tests: the prototype's 18 operations plus the ten designed rows | new code; no binding moves |
 | 2 | `engine/script` binding files that only bind functions on tables | 28 files, 1,286 tokens, 300 callables |
 | 3 | Other engine modules | 11 files, 84 tokens |
 | 4 | Typed fields: `engine/prefabs` and the `ir_lua_codegen` emitter together, since both call `registerType` | 25 files, 311 tokens, 59 `registerType<` |

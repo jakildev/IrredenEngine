@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -183,6 +184,89 @@ TEST_F(Sol2ExitPrototypeLayerFirst, ObjectOfAnUnregisteredTypeIsRefused) {
     struct Unregistered {};
     EXPECT_THROW(OwnedLua::pushObject<Unregistered>(m_state), OwnedLua::Error);
     EXPECT_EQ(lua_gettop(m_state), 0);
+}
+
+TEST_F(Sol2ExitPrototypeLayerFirst, ObjectWhoseConstructorThrowsLeavesTheStackAlone) {
+    struct Throws {
+        Throws() {
+            throw std::runtime_error{"constructor refused"};
+        }
+    };
+    ASSERT_TRUE(OwnedLua::registerType<Throws>(m_state, "Throws", {}));
+    EXPECT_THROW(OwnedLua::pushObject<Throws>(m_state), std::runtime_error);
+    EXPECT_EQ(lua_gettop(m_state), 0);
+    EXPECT_EQ(error("collectgarbage(); collectgarbage()"), "");
+}
+
+// A relative index names the caller's slot, whatever the check pushes.
+TEST_F(Sol2ExitPrototypeLayerFirst, ObjectIsReadAtAbsoluteAndRelativeIndices) {
+    ASSERT_TRUE(OwnedLua::registerType<LayerFirstVec>(m_state, "LayerFirstVec", {}));
+    ASSERT_TRUE(OwnedLua::registerType<LayerFirstBody>(m_state, "LayerFirstBody", {}));
+    LayerFirstVec *vec = &OwnedLua::pushObject<LayerFirstVec>(m_state);
+    LayerFirstBody *body = &OwnedLua::pushObject<LayerFirstBody>(m_state);
+
+    EXPECT_EQ(&OwnedLua::requireObject<LayerFirstVec>(m_state, 1, "vec"), vec);
+    EXPECT_EQ(&OwnedLua::requireObject<LayerFirstVec>(m_state, -2, "vec"), vec);
+    EXPECT_EQ(&OwnedLua::requireObject<LayerFirstBody>(m_state, 2, "body"), body);
+    EXPECT_EQ(&OwnedLua::requireObject<LayerFirstBody>(m_state, -1, "body"), body);
+    for (int index : {2, -1}) {
+        SCOPED_TRACE(index);
+        try {
+            OwnedLua::requireObject<LayerFirstVec>(m_state, index, "vec");
+            ADD_FAILURE() << "an object of another type was accepted";
+        } catch (const OwnedLua::Error &raised) {
+            EXPECT_STREQ(
+                raised.what(),
+                "vec must be LayerFirstVec userdata, received userdata of another type"
+            );
+        }
+    }
+    EXPECT_EQ(lua_gettop(m_state), 2);
+}
+
+// The destination is checked before the callable moves into the Lua state, so
+// a refused registration destroys it at once.
+TEST_F(Sol2ExitPrototypeLayerFirst, RefusedClosureReleasesItsCapture) {
+    int destroyed = 0;
+    auto callable = [guard = DestructionCounter{&destroyed, 1}](lua_State *) { return 0; };
+    lua_pushboolean(m_state, 1);
+    try {
+        OwnedLua::setClosure(m_state, -1, "closure", std::move(callable));
+        ADD_FAILURE() << "a boolean was accepted as the destination";
+    } catch (const OwnedLua::Error &raised) {
+        EXPECT_STREQ(raised.what(), "closure must be a table, received boolean");
+    }
+    EXPECT_EQ(destroyed, 1);
+    EXPECT_EQ(lua_gettop(m_state), 1);
+    EXPECT_EQ(lua_type(m_state, -1), LUA_TBOOLEAN);
+}
+
+// The write to the destination runs Lua code when the table has `__newindex`.
+// An error raised there reaches the caller, and collection releases the
+// capture.
+TEST_F(Sol2ExitPrototypeLayerFirst, ClosureRefusedByTheTableIsCollected) {
+    int destroyed = 0;
+    lua_pushlightuserdata(m_state, &destroyed);
+    lua_setglobal(m_state, "counter");
+    lua_pushcfunction(m_state, [](lua_State *state) {
+        lua_getglobal(state, "counter");
+        int *count = static_cast<int *>(lua_touserdata(state, -1));
+        OwnedLua::setClosure(
+            state,
+            1,
+            "closure",
+            [guard = DestructionCounter{count, 1}](lua_State *) { return 0; }
+        );
+        return 0;
+    });
+    lua_setglobal(m_state, "attach");
+
+    const std::string message = error(
+        "attach(setmetatable({}, { __newindex = function() error('read-only table', 0) end }))"
+    );
+    EXPECT_EQ(message, "read-only table");
+    EXPECT_EQ(error("collectgarbage(); collectgarbage()"), "");
+    EXPECT_EQ(destroyed, 1);
 }
 
 } // namespace
