@@ -1,12 +1,13 @@
 # Leaving sol2: what it would cost, and whether to leave
 
 **Status:** investigation record for #7050 (epic #7046), measured 2027-01-01.
-**No recommendation yet.** Neither veto fires, and sol2 is the largest share
-among the pinned dependencies. The rule's last test, a compile-time comparison,
-has only unguarded readings, and those do not count as evidence here.
-[Decision](#decision) says what would settle it, which result each outcome
-gives, and what the rule does not weigh. The repository owner makes the call;
-no production binding has moved and the pin is unchanged.
+**The rule recommends "replace".** Neither veto fires, sol2 is the largest
+compile-time share among the pinned dependencies, and in a quiet-guarded
+capture the prototype unit compiled faster than its sol2 twin in every round.
+Two things to weigh beside that: counting the C++ standard library as
+"third-party" would turn the result into "keep and patch", and the rule does
+not ask what leaving costs. [Decision](#decision) covers both. The repository
+owner makes the call; no production binding has moved and the pin is unchanged.
 
 The question:
 
@@ -22,7 +23,7 @@ releases page stops at v3.3.0 from 2022-06-25. sol2 is a header-only template
 library that every file binding Lua includes, so it is the dependency most
 exposed to a new compiler.
 
-Basis for every count: master `83402c311` plus this change, over tracked
+Basis for every count: master `90d68a4de` plus this change, over tracked
 `.cpp`, `.hpp`, `.h` and `.tpp` files, with the prototype's own directory left
 out.
 
@@ -351,19 +352,39 @@ removed. It adds no second way of timing. It does read more from the same
 traces than the ranking keeps, because the ranking's top-40 list cannot answer
 "which package".
 
+Two kinds of reading come from it. The shares are unguarded diagnostics:
+
 ```bash
 python3 test/script/sol2_exit_prototype/time_trace_share.py \
     --ref <commit> --output <file.json> --rounds 5
 ```
 
-| | |
-|---|---|
-| Host | `darwin-arm64-m4-max-m4-max`: Apple M4 Max, 14 cores, 36 GB |
-| Build | preset `macos-debug`, Unix Makefiles, `-j6`, `IRREDEN_DEBUG_INFO=LINES`, no compiler launcher |
-| Tools | Apple clang version 21.0.0 (clang-2100.1.1.101), cmake version 4.3.1 |
-| Runs | two clean builds, of `6455bb648` and of `50d27acd3`, both commits of this change's branch; five compile-in-turn rounds after each. The C++ sources are the same in both; the second commit changes only the script, which gained the "in its files" column. Both are older than the layer's present form: the checks on relative indices, missing arguments, closures and `__call`, and `addMethod` and `isRegistered`, came later and were not measured |
-| Records | [`share-6455bb648.json`](assets/sol2-exit-cost/share-6455bb648.json), [`share-50d27acd3.json`](assets/sol2-exit-cost/share-50d27acd3.json) |
-| Kind | unguarded diagnostics, like the ranking. Other builds ran on the host during both, so read the shares, not the seconds. `docs/agents/VALIDATION-PERF.md` ("Timing captures") does not accept an unguarded reading as evidence of a speed difference |
+The prototype against its twin is a timing, so it was taken again in one
+quiet-guarded hold, after `fleet-build --target IrredenEngineTest`:
+
+```bash
+D=docs/perf/build-time/darwin-arm64-m4-max-m4-max/sol2-exit-twin
+ir-acquire --quiet-guard --quiet-report $D/quiet.report benchmark -- \
+    python3 test/script/sol2_exit_prototype/time_trace_share.py \
+    --build-dir build --turn-only --rounds 5 --output $D/manifest.json
+python3 scripts/perf/capture_evidence.py $D
+```
+
+| | Shares | Prototype against twin |
+|---|---|---|
+| Host | `darwin-arm64-m4-max-m4-max`: Apple M4 Max, 14 cores, 36 GB | the same |
+| Build | preset `macos-debug`, Unix Makefiles, `-j6`, `IRREDEN_DEBUG_INFO=LINES`, no compiler launcher | preset `macos-debug`, full debug info (`-g`); each unit compiled alone with its own compile command, which the record holds |
+| Tools | Apple clang version 21.0.0 (clang-2100.1.1.101), cmake version 4.3.1 | the same compiler |
+| Commit | `6455bb648` and `50d27acd3`. The C++ sources are the same in both; the second changes only the script, which gained the "in its files" column | `a02f57746`, the layer's present form |
+| Runs | one clean build of each commit, then five compile-in-turn rounds | one hold, five rounds, the units in turn |
+| Records | [`share-6455bb648.json`](assets/sol2-exit-cost/share-6455bb648.json), [`share-50d27acd3.json`](assets/sol2-exit-cost/share-50d27acd3.json) | [`sol2-exit-twin/manifest.json`](../perf/build-time/darwin-arm64-m4-max-m4-max/sol2-exit-twin/manifest.json) |
+| Kind | unguarded diagnostics, like the ranking. Other builds ran on the host during both, so read the shares, not the seconds | `GUARDED`, and accepted by `capture_evidence.py` |
+
+All three commits are on this change's branch. The share builds are older than
+the layer's present form: the checks on relative indices, missing arguments,
+closures and `__call`, and `addMethod` and `isRegistered`, came later. Those
+are in the prototype's own files, so they do not touch the script module's
+shares.
 
 ### How a unit's time is split
 
@@ -433,21 +454,23 @@ units are most of the module: `lua_script.cpp` 35.5 s (sol2 5.4 s) and
 
 ### The prototype against its twin
 
-Each unit compiled alone, one after another, five rounds per run, in the
-scratch tree with its own compile command. Seconds are the unit's
-`ExecuteCompiler` event.
+Each unit compiled alone, one after another, five rounds in one guarded hold.
+Seconds are the unit's `ExecuteCompiler` event.
 
-| Unit | What it holds | First run | Second run |
-|---|---|---|---|
-| `sol2_twin.cpp` | the seven verbs through sol2 | 2.16 2.26 2.23 2.16 2.26 | 2.24 2.14 2.08 2.07 2.15 |
-| `hierarchy_bindings.cpp` | the seven verbs on the owned layer | 0.77 0.79 0.77 0.76 0.81 | 0.81 0.78 0.75 0.75 0.73 |
-| `owned_lua.cpp` | the layer, compiled once for the whole engine | 0.32 0.33 0.32 0.32 0.33 | 0.33 0.33 0.32 0.31 0.31 |
-| `sol2_bridge.cpp` | the bridge, needed only while sol2 remains | 1.19 1.21 1.16 1.16 1.21 | 1.17 1.17 1.13 1.18 1.11 |
+| Unit | What it holds | Seconds, rounds 1 to 5 |
+|---|---|---|
+| `sol2_twin.cpp` | the seven verbs through sol2 | 2.84 2.44 2.51 2.34 2.29 |
+| `hierarchy_bindings.cpp` | the seven verbs on the owned layer | 0.88 0.86 0.86 0.85 0.81 |
+| `owned_lua.cpp` | the layer, compiled once for the whole engine | 0.43 0.38 0.37 0.39 0.37 |
+| `sol2_bridge.cpp` | the bridge, needed only while sol2 remains | 1.42 1.20 1.21 1.20 1.22 |
 
-All ten prototype readings (0.73 to 0.81 s) are below all ten twin readings
-(2.07 to 2.26 s). That is what these runs read, not a verdict on speed: no
-quiet guard was held and other builds were running. Both units include `ir_entity.hpp`, which is most of what is
-left: the prototype unit spends 0.50 s of its 0.73 s in the toolchain.
+Every prototype round (0.81 to 0.88 s) is below every twin round (2.29 to
+2.84 s). The ten unguarded rounds in the share records agree: 0.73 to 0.81 s
+against 2.07 to 2.26 s. Those were built with less debug information, so the
+two sets do not compare with each other.
+
+Both units include `ir_entity.hpp`, which is most of what is left: in the last
+unguarded round the prototype unit spent 0.50 s of its 0.73 s in the toolchain.
 
 This is one unit. It binds functions on a table and registers no type, so it
 says nothing about a unit that binds typed fields, and nothing about
@@ -462,39 +485,20 @@ Applying the rule to the tables above.
 | 1. Safety veto | 11 of 11 rows reproduced; no failed row. Three rows are stricter than sol2. `SOL_PRINT_ERRORS` is not reproduced and is a diagnostic | does not fire |
 | 2. Operations veto | 27 rows: 14 exercised by the prototype, 3 the raw C API, 10 designed only, none without an owned equivalent | does not fire |
 | 3a. sol2 is the largest third-party share in the script module's sources | sol2 11.0 s; the next fetched dependencies are glm and fmt at 0.8 s each. Counting only time inside each package's own files, sol2 1.5 s, glm 0.8 s | holds |
-| 3b. The prototype unit compiles faster than its twin | no guarded comparison exists. The diagnostic runs read 0.73 to 0.81 s against 2.07 to 2.26 s, ten rounds each | **unresolved** |
+| 3b. The prototype unit compiles faster than its twin | guarded, five rounds: 0.81 to 0.88 s against 2.29 to 2.84 s, every prototype round below every twin round | holds |
 
-**The rule gives no recommendation yet.** With the vetoes clear and 3a holding,
-3b alone decides: "replace" if it holds, "keep and patch" if it does not. The
-diagnostic readings point to "holds" and are not counted.
+**The rule's recommendation is "replace".** Neither veto fires, and 3a and 3b
+both hold.
 
 Test 3a reads shares inside one traced build. The plan names that attribution
 for it, and it is not a before-and-after timing, so it is applied as read.
-
-**What would settle 3b.** One quiet-guarded hold that compiles the units in
-turn for five rounds, on a build of the commit it names:
-
-```bash
-D=docs/perf/build-time/<host-slug>/sol2-exit-twin
-ir-acquire --quiet-guard --quiet-report $D/quiet.report benchmark -- \
-    python3 test/script/sol2_exit_prototype/time_trace_share.py \
-    --build-dir build --turn-only --rounds 5 --output $D/manifest.json
-python3 scripts/perf/capture_evidence.py $D
-```
-
-3b holds if every `hierarchy_bindings.cpp` round is below every
-`sol2_twin.cpp` round. `capture_evidence.py` accepts the record only when the
-hold reads `GUARDED`. The capture has not been run:
-`docs/agents/VALIDATION-PERF.md` allows one only when the accepted plan names
-its command, host, commit, run count and record path, and the plan of #7050
-does not name them yet.
 
 One reading decides test 3a, and the owner should see it. "Third-party" is
 read here as the dependencies the engine pins in
 `cmake/ir_dependency_pins.cmake`, which are the ones a decision can remove. The
 toolchain's standard library takes 21.9 s in the same sources, twice sol2's
 share. Read as "third-party", it would make test 3a fail, and the rule would
-produce "keep and patch" whatever 3b reads.
+produce "keep and patch" although 3b holds.
 
 ### What the rule does not weigh
 
@@ -505,8 +509,8 @@ not ask what leaving costs. These readings are for that.
   (5.6%) is the compiler time the traces attribute to sol2 by name. The true
   figure is higher by an unmeasured amount: the split counts the
   standard-library work sol2 causes as the toolchain's and its generated code
-  as the unit's. Only one unit was measured both ways. It read 0.77 s against
-  2.16 s, the medians of its ten unguarded rounds.
+  as the unit's. Only one unit was measured both ways. It read 0.86 s against
+  2.44 s, the medians of its five guarded rounds.
 - **The size is the census.** 2,869 tokens in 97 production files, 1,044 in 83
   test files, 478 bound callables that each need their argument reads written
   out, and 71 `registerType<` calls.
