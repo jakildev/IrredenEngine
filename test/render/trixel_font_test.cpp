@@ -34,12 +34,14 @@ std::vector<char> allChars() {
     return chars;
 }
 
+// Compares the rows, not the addresses: each source file has its own copy of
+// the glyph constants, and getGlyph may return another file's copy.
 bool largeHasGlyph(char c) {
-    return c == '?' || IRRender::getGlyph(c) != &IRRender::kGlyph_Question;
+    return c == '?' || *IRRender::getGlyph(c) != IRRender::kGlyph_Question;
 }
 
 bool smallHasGlyph(char c) {
-    return c == '?' || IRRender::getSmallGlyph(c) != &IRRender::kSmallGlyph_Question;
+    return c == '?' || *IRRender::getSmallGlyph(c) != IRRender::kSmallGlyph_Question;
 }
 
 IRRender::GlyphBitmap shippedBitmap(TextSize size, char c) {

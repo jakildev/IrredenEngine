@@ -1023,12 +1023,14 @@ TEST(StaticWorld, ATypedOverwriteOfThePoseResettlesTheSubtreeAndMatchesTheTwin) 
         for (const EntityId root : {tree.root_, twin.root_}) {
             C_LocalTransform moved = IREntity::getComponent<C_LocalTransform>(root);
             moved.translation_ += kMove;
+            // A copy, because setting the transform moves the entity's row.
+            const C_FogRevealed revealed = IREntity::getComponent<C_FogRevealed>(root);
             switch (form) {
             case Form::SET:
                 IREntity::setComponent(root, moved);
                 break;
             case Form::SET_MANY:
-                h.entities_.setComponents(root, moved, IREntity::getComponent<C_FogRevealed>(root));
+                h.entities_.setComponents(root, moved, revealed);
                 break;
             case Form::DEFERRED:
                 IREntity::setComponentDeferred(root, moved);

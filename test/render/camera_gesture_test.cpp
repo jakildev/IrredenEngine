@@ -3,7 +3,7 @@
 #include <irreden/render/camera_gesture.hpp>
 #include <irreden/input/input_manager.hpp>
 #include <irreden/ir_window.hpp>
-#include <cstdint>
+#include <cstddef>
 #include <optional>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/system/system_manager.hpp>
@@ -139,7 +139,7 @@ class CameraGestureInputTest : public testing::Test {
     void SetUp() override {
         // Same headless window sentinel as the widget input pipeline fixtures:
         // joystick discovery does not access window storage.
-        IRWindow::g_irglfwWindow = reinterpret_cast<IRWindow::IRGLFWWindow *>(std::uintptr_t{1});
+        IRWindow::g_irglfwWindow = reinterpret_cast<IRWindow::IRGLFWWindow *>(windowSentinel_);
         input_.emplace();
         input_->beginSyntheticInput();
     }
@@ -147,6 +147,7 @@ class CameraGestureInputTest : public testing::Test {
         input_.reset();
         IRWindow::g_irglfwWindow = nullptr;
     }
+    alignas(std::max_align_t) char windowSentinel_[1];
     IREntity::EntityManager entities_;
     std::optional<IRInput::InputManager> input_;
 };
