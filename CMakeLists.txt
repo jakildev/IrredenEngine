@@ -117,6 +117,7 @@ endif()
 # Clang can use either library. Each reads only its own hardening setting.
 add_library(IrredenEngineFirstParty INTERFACE)
 if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+    target_compile_options(IrredenEngineFirstParty INTERFACE -Wall -Wextra)
     target_compile_definitions(IrredenEngineFirstParty INTERFACE
         $<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>
         $<$<CONFIG:Debug>:_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE>

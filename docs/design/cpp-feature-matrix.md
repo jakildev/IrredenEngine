@@ -50,8 +50,7 @@ The features most often reached for, by verdict:
   `CMAKE_CXX_EXTENSIONS` is never set, so CMake passes `-std=gnu++23`; every
   probe used that flag.
 - **First-party Debug builds** enable `_GLIBCXX_ASSERTIONS` and `_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE` through `IrredenEngineFirstParty`.
-- **No warning or dialect flags** in first-party CMake: no `-Werror`,
-  `-Wall`, `-fno-exceptions`, `-fno-rtti`.
+- **First-party warnings** use `-Wall -Wextra` with GCC, Clang and Apple Clang in every configuration. Only [GCC 13 in CI](../agents/VALIDATION-BUILD.md) grades warning counts. First-party CMake sets none of `-Werror`, `-fno-exceptions` or `-fno-rtti`.
 - **Exceptions to C++23:** vendored enkiTS is forced to C++17
   (`engine/job/third_party/enkiTS/CMakeLists.txt:71`). `.bazelrc`
   (`-std=c++20`, a clang 16 include path) belongs to the unused

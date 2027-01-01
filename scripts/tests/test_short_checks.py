@@ -32,7 +32,7 @@ EXPECTED = {
     "demo-presentation.yml": "2f6fd536ab01ebb9",
     "dependency-pins.yml": "1095b076f36db416",
     "editor-build.yml": "8fc9487eee784092",
-    "engine-tests.yml": "e6fd75b5b0d70aad",
+    "engine-tests.yml": "867740b98b52ca97",
     "fleet-tests.yml": "e28d4c49050d41ab",
     "format-check.yml": "1ff24aa19b8c4914",
     "glsl-front-end.yml": "6fcdbf176c0fa86c",

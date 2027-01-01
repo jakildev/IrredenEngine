@@ -75,16 +75,16 @@ def gh_rows(path: str, key: str) -> list[dict]:
     return rows
 
 
-def newest_green_job() -> int:
+def newest_green_job(name: str = JOB) -> int:
     runs = gh_rows(
         f"actions/workflows/{WORKFLOW}/runs?branch=master&event=push&per_page={RUNS_READ}",
         "workflow_runs",
     )
     for run in runs:
         for job in gh_rows(f"actions/runs/{run['id']}/jobs?per_page=100", "jobs"):
-            if job.get("name") == JOB and job.get("conclusion") == "success":
+            if job.get("name") == name and job.get("conclusion") == "success":
                 return job["id"]
-    raise Unreadable(f"no green {JOB} job in the newest {len(runs)} master run(s)")
+    raise Unreadable(f"no green {name} job in the newest {len(runs)} master run(s)")
 
 
 def stale_entries(log: str) -> set[str]:
