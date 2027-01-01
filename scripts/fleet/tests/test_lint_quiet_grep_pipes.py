@@ -122,6 +122,33 @@ class QuietGrepPipes(unittest.TestCase):
                 self.assertIn(f"-- swept 1 Bash file(s) under {root}", err.getvalue())
             self.assertEqual(len(out.getvalue().splitlines()), 2)
 
+    def test_heredoc_ends_where_bash_ends_it(self):
+        cases = {
+            "quoted angle": ("<<'END>MARK'", "END>MARK"),
+            "double-quoted angle": ('<<"A<B"', "A<B"),
+            "quoted blank and separators": ("<<'A ;|&)B'", "A ;|&)B"),
+            "escaped angle": (r"<<A\>B", "A>B"),
+            "escaped first letter": (r"<<\AB", "AB"),
+            "partly quoted": ("""<<A'>'"<"B""", "A><B"),
+            "quote inside other quotes": ('''<<"A'B"''', "A'B"),
+            "escaped quote inside quotes": (r'<<"A\"B"', 'A"B'),
+            "literal backslash in double quotes": (r'<<"A\B"', r"A\B"),
+            "literal backslash in single quotes": (r"<<'A\'", "A\\"),
+            "dollar quotes": ("<<$'A>B'", "A>B"),
+            "translated quotes": ('<<$"A>B"', "A>B"),
+            "continued line": ("<<A\\\nB", "AB"),
+            "empty": ("<<''", ""),
+            "redirect touching a quoted tag": ("<<'A>B'>/dev/null", "A>B"),
+            "indented": ("<<- 'A>B'", "\tA>B"),
+            "indented tag that is data": ("<<A", "\tA\nit's\nA"),
+        }
+        for case, (redirect, rest) in cases.items():
+            with self.subTest(case=case):
+                # The apostrophe hides the last line from a lexer that ends the body early.
+                head = f"set -o pipefail\ncat {redirect}\nit's\necho x | grep -q x\n{rest}\n"
+                self.assertEqual(lint.finding_lines(f"{head}echo x | grep -q x\n"),
+                                 [head.count("\n") + 1])
+
     def test_data_and_following_command(self):
         source = textwrap.dedent("""\
             cat <<'SH'

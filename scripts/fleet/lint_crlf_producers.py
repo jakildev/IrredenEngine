@@ -247,16 +247,14 @@ class _Lexer:
             if c == "<" and text.startswith("<<", i):
                 start_word()
                 j = i + 2
-                if j < n and text[j] == "-":
+                strip_tabs = text.startswith("-", j)
+                if strip_tabs:
                     j += 1
                 while j < n and text[j] in " \t":
                     j += 1
-                k = j
-                while k < n and text[k] not in " \t\n;|&)<>":
-                    k += 1
-                tag = text[j:k].strip("'\"")
-                if tag:
-                    pending_heredocs.append(tag)
+                tag, k = self._heredoc_tag(j)
+                if k > j:
+                    pending_heredocs.append((tag, strip_tabs))
                 word.text += text[i:k]
                 i = k
                 continue
@@ -470,14 +468,45 @@ class _Lexer:
         word.text += text[i:j]
         return j
 
-    def _skip_heredocs(self, i, tags):
+    def _heredoc_tag(self, i):
+        """Read the delimiter word at `i`.
+
+        Returns (the tag after quote removal, index just past the word)."""
+        text, n = self.text, self.n
+        tag = ""
+        quote = ""
+        while i < n:
+            c = text[i]
+            if c == "\\" and quote != "'" and i + 1 < n:
+                escaped = text[i + 1]
+                if quote and escaped not in '$`"\\\n':
+                    tag += c
+                if escaped != "\n":
+                    tag += escaped
+                i += 2
+                continue
+            if quote:
+                if c == quote:
+                    quote = ""
+                else:
+                    tag += c
+            elif c in "'\"":
+                quote = c
+            elif c in " \t\n;|&)<>":
+                break
+            elif not text.startswith(("$'", '$"'), i):
+                tag += c
+            i += 1
+        return tag, i
+
+    def _skip_heredocs(self, i, heredocs):
         text = self.text
-        for tag in tags:
+        for tag, strip_tabs in heredocs:
             while i < len(text):
                 j = text.find("\n", i)
                 line = text[i:] if j < 0 else text[i:j]
                 i = len(text) if j < 0 else j + 1
-                if line.lstrip("\t") == tag:
+                if (line.lstrip("\t") if strip_tabs else line) == tag:
                     break
         return i
 
