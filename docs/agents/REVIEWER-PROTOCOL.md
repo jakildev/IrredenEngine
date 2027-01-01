@@ -191,9 +191,9 @@ event stands, and withdrawn otherwise; neither writes a label ([`FLEET-RUNTIME.m
 
 ## Nits vs needs-fix — the bright line
 
-A review blocks a merge only for a defect in what the code does. Lead with
-the big picture — does the change do what the issue asked, is the approach
-sound, what does it break — and put line-level findings after.
+Block only for defects in what the code does. Lead with scope, approach
+and regressions before line-level findings.
+With a [fault model](PLANNING-PROTOCOL.md#the-flow), block in-model counterexamples and require extending the generator for the class. Outside it, leave a nonblocking note and file a follow-up issue. Apply the usual rules for absent or exempt models and for independent CI or explicit contract failures.
 
 - **Needs-fix** is one of: wrong behaviour or a broken contract or
   invariant; a lifetime, ownership, or synchronization error; unsafe API
