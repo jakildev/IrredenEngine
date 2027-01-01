@@ -83,8 +83,10 @@ strikeSizes(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int
 }
 
 // `sizePx` moved one step in `direction` for `font` at `textScale`: through
-// `strikeSizes` for a bitmap family, by one pixel (never below 1) for a family
-// with an outline source. `sizePx` itself for an unregistered font.
+// `strikeSizes` for a bitmap family, by one pixel for a family with an outline
+// source: never below 1, and never above the largest size whose run at
+// `textScale` the rasterizer draws (`kMaxOutlineStrikePixelSize` device
+// pixels). `sizePx` itself for an unregistered font.
 inline int stepSize(
     const IRComponents::C_FontLibrary &fonts,
     IRRender::FontId font,
@@ -96,8 +98,11 @@ inline int stepSize(
         return sizePx;
     }
     if (fonts.families_[font - 1].outline_ != nullptr) {
-        const int step = direction > 0 ? 1 : direction < 0 ? -1 : 0;
-        return sizePx + step < 1 ? sizePx : sizePx + step;
+        const int largest = IRRender::kMaxOutlineStrikePixelSize / IRMath::max(textScale, 1);
+        if (direction > 0) {
+            return sizePx >= 0 && sizePx < largest ? sizePx + 1 : sizePx;
+        }
+        return direction < 0 && sizePx > 1 ? sizePx - 1 : sizePx;
     }
     return stepSize(strikeSizes(fonts, font, textScale), sizePx, direction);
 }

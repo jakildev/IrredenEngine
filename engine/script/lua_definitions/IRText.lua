@@ -50,7 +50,8 @@ function IRText.setDefault(...) end
 ---
 --- The entry of `IRText.strikeSizes(font)` next above `sizePx` (`direction`
 --- above 0) or next below it (`direction` below 0); `sizePx` itself when no
---- entry lies that way. A font with an outline source steps by one pixel.
+--- entry lies that way. A font with an outline source steps by one pixel,
+--- up to the largest size it draws at the text scale.
 function IRText.stepSize(...) end
 
 --- `IRText.strikeSizes(font?) -> { sizePx, ... }`, ascending.
