@@ -268,7 +268,10 @@ RecordingState VideoManager::recordingState() const {
     // and cleared by the finalize thread; m_captureEnabled is main-thread
     // owned. Both are atomics, so this never takes m_recorderMutex — which
     // the finalize thread holds for the whole encoder flush.
-    return recordingStateFrom(m_finalizePhase.load() != FinalizePhase::IDLE, m_captureEnabled.load());
+    return recordingStateFrom(
+        m_finalizePhase.load() != FinalizePhase::IDLE,
+        m_captureEnabled.load()
+    );
 }
 
 bool VideoManager::isAudioInputArmed() const {

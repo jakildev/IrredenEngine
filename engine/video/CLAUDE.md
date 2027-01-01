@@ -45,8 +45,8 @@ functions:
   `IRVideo::recordingState()` reports `IDLE` / `RECORDING` / `FINALIZING`
   from atomics only (`m_captureEnabled`, `m_finalizePhase`) — never
   the recorder mutex, which the finalize thread holds for the whole flush.
-  Both stopping and stopped report `FINALIZING`. A direct start waits only
-  for recorder retirement. Main alone writes the borrowed error string and
+  Both stop phases report `FINALIZING`. A direct start may proceed after
+  stop releases the recorder. Main alone writes the borrowed error string and
   `getLastError()` reads the flush result once the finalizer reports idle.
   `VideoRecorder::m_isRecording` is atomic for the same reason: `stop()`
   clears it on that thread while `isRecording()` polls it on the main one.
