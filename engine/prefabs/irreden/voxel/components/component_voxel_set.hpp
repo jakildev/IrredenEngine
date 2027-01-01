@@ -156,7 +156,7 @@ class VoxelSetStorage {
 // individual voxel colors (imported voxel art, terrain editing, particles).
 struct C_VoxelSetNew {
     // Authored record count: the editing, serialization, and local-position
-    // domain, and the length of the four public spans.
+    // domain, and the length of the four accessor views.
     int numVoxels_;
 
     // Resident pool slots this set owns, starting at `voxelStartIdx_`: equal
@@ -336,17 +336,20 @@ struct C_VoxelSetNew {
             size_ = ivec3(0);
             return;
         }
-        m_storage.borrow(arrays);
+        // Canvas teardown drops the view by re-staging records, and an empty set
+        // has none to re-stage, so a view borrowed here would outlive its pool.
+        m_storage.borrow(numVoxels_ > 0 ? arrays : nullptr);
         allocatedVoxels_ = numVoxels_;
 
-        vec3 offset = anchorOffset(anchor, size);
+        const vec3 offset = anchorOffset(anchor, size);
+        const auto local = positions();
+        const auto records = voxels();
         for (int x = 0; x < size.x; x++) {
             for (int y = 0; y < size.y; y++) {
                 for (int z = 0; z < size.z; z++) {
-                    vec3 pos = vec3(x, y, z) + offset;
-                    positions()[index3DtoIndex1D(ivec3(x, y, z), size)] =
-                        IRRender::VoxelGpuPosition{pos, 0.0f};
-                    voxels()[index3DtoIndex1D(ivec3(x, y, z), size)].color_ = color;
+                    const int idx = index3DtoIndex1D(ivec3(x, y, z), size);
+                    local[idx] = IRRender::VoxelGpuPosition{vec3(x, y, z) + offset, 0.0f};
+                    records[idx].color_ = color;
                 }
             }
         }
@@ -358,7 +361,7 @@ struct C_VoxelSetNew {
         } else {
             IRPrefab::VoxelPool::markRangeInactive(voxelStartIdx_, numVoxels_, canvasEntity_);
         }
-        IRPrefab::Voxel::recomputeFaceOccupancy(voxels(), size_);
+        IRPrefab::Voxel::recomputeFaceOccupancy(records, size_);
         IRE_LOG_DEBUG("Allocated {} voxel(s)", numVoxels_);
     }
 
@@ -720,6 +723,17 @@ struct C_VoxelSetNew {
         }
     }
 
+    // Whole-set form, for a mutator that wrote every record.
+    void mirrorAllToRotationSource() {
+        const std::span<const C_Voxel> records = voxels();
+        const std::span<C_Voxel> rotationSource = rotationSourceVoxels();
+        std::copy_n(
+            records.begin(),
+            IRMath::min(records.size(), rotationSource.size()),
+            rotationSource.begin()
+        );
+    }
+
     void changeVoxelColor(ivec3 index, Color color) {
         const int idx = index3DtoIndex1D(index, size_);
         voxels()[idx].color_ = color;
@@ -736,10 +750,10 @@ struct C_VoxelSetNew {
     }
 
     void changeVoxelColorAll(Color color) {
-        for (int i = 0; i < numVoxels_; i++) {
-            voxels()[i].color_ = color;
-            mirrorToRotationSource(i);
+        for (C_Voxel &voxel : voxels()) {
+            voxel.color_ = color;
         }
+        mirrorAllToRotationSource();
         markPoolRecordsChanged();
         if (!masksActive()) {
             return;
@@ -774,10 +788,10 @@ struct C_VoxelSetNew {
     }
 
     void changeVoxelPriorityAll(std::uint8_t priority) {
-        for (int i = 0; i < numVoxels_; i++) {
-            voxels()[i].reserved_ = (voxels()[i].reserved_ & ~0x3u) | (priority & 0x3u);
-            mirrorToRotationSource(i);
+        for (C_Voxel &voxel : voxels()) {
+            voxel.reserved_ = (voxel.reserved_ & ~0x3u) | (priority & 0x3u);
         }
+        mirrorAllToRotationSource();
         // Conservative-TRUE: counts every slot (active or not) — an inactive
         // priority voxel can't render, so an over-count only costs the fast path.
         const std::uint32_t newCount =
@@ -790,20 +804,20 @@ struct C_VoxelSetNew {
     }
 
     void deactivateAll() {
-        for (int i = 0; i < numVoxels_; i++) {
-            voxels()[i].deactivate();
-            mirrorToRotationSource(i);
+        for (C_Voxel &voxel : voxels()) {
+            voxel.deactivate();
         }
+        mirrorAllToRotationSource();
         markPoolRecordsChanged();
         IRPrefab::VoxelPool::markRangeInactive(voxelStartIdx_, numVoxels_, canvasEntity_);
         IRPrefab::Voxel::recomputeFaceOccupancy(voxels(), size_);
     }
 
     void activateAll() {
-        for (int i = 0; i < numVoxels_; i++) {
-            voxels()[i].activate();
-            mirrorToRotationSource(i);
+        for (C_Voxel &voxel : voxels()) {
+            voxel.activate();
         }
+        mirrorAllToRotationSource();
         markPoolRecordsChanged();
         if (masksActive()) {
             IRPrefab::VoxelPool::markRangeActive(voxelStartIdx_, numVoxels_, canvasEntity_);
@@ -817,6 +831,7 @@ struct C_VoxelSetNew {
     void fillPlane(int axis, int planeIndex, Color color) {
         const ivec3 sz = size_;
         auto [dim0, dim1] = IRMath::perpendicularAxes(axis);
+        const auto records = voxels();
         IRPrefab::VoxelPool::withPoolByEntity(canvasEntity_, [&](IRComponents::C_VoxelPool &pool) {
             for (int a = 0; a < sz[dim0]; ++a) {
                 for (int b = 0; b < sz[dim1]; ++b) {
@@ -825,8 +840,8 @@ struct C_VoxelSetNew {
                     coord[dim0] = a;
                     coord[dim1] = b;
                     const int idx = IRMath::index3DtoIndex1D(coord, sz);
-                    voxels()[idx].color_ = color;
-                    voxels()[idx].activate();
+                    records[idx].color_ = color;
+                    records[idx].activate();
                     mirrorToRotationSource(idx);
                     if (masksActive()) {
                         pool.setActiveBit(voxelStartIdx_ + idx);
@@ -835,20 +850,16 @@ struct C_VoxelSetNew {
             }
         });
         markPoolRecordsChanged();
-        IRPrefab::Voxel::recomputeFaceOccupancy(voxels(), sz);
+        IRPrefab::Voxel::recomputeFaceOccupancy(records, sz);
     }
 
     void reshape(Shape3D shape3D) {
+        const auto records = voxels();
         if (shape3D == Shape3D::RECTANGULAR_PRISM) {
-            for (int x = 0; x < size_.x; x++) {
-                for (int y = 0; y < size_.y; y++) {
-                    for (int z = 0; z < size_.z; z++) {
-                        int index = index3DtoIndex1D(ivec3(x, y, z), size_);
-                        voxels()[index].activate();
-                        mirrorToRotationSource(index);
-                    }
-                }
+            for (C_Voxel &voxel : records) {
+                voxel.activate();
             }
+            mirrorAllToRotationSource();
             if (masksActive()) {
                 IRPrefab::VoxelPool::markRangeActive(voxelStartIdx_, numVoxels_, canvasEntity_);
             }
@@ -863,14 +874,14 @@ struct C_VoxelSetNew {
                         float distance = length(pos - center);
                         int index = index3DtoIndex1D(ivec3(x, y, z), size_);
                         if (distance >= radius) {
-                            voxels()[index].deactivate();
+                            records[index].deactivate();
                         } else {
-                            voxels()[index].activate();
+                            records[index].activate();
                         }
-                        mirrorToRotationSource(index);
                     }
                 }
             }
+            mirrorAllToRotationSource();
             // Sphere splits the span into active interior + inactive
             // exterior — resync from per-voxel alpha rather than picking
             // bulk active/inactive.
@@ -883,7 +894,7 @@ struct C_VoxelSetNew {
             }
         }
         markPoolRecordsChanged();
-        IRPrefab::Voxel::recomputeFaceOccupancy(voxels(), size_);
+        IRPrefab::Voxel::recomputeFaceOccupancy(records, size_);
     }
 
     // ---- Encapsulated raw-edit API ------------------------------
@@ -1248,14 +1259,15 @@ struct C_VoxelSetNew {
         allocatedVoxels_ = numVoxels_;
 
         const vec3 originOffset{origin};
+        const auto local = positions();
+        const auto records = voxels();
         std::uint32_t priorityVoxels = 0;
         for (int x = 0; x < extent.x; ++x) {
             for (int y = 0; y < extent.y; ++y) {
                 for (int z = 0; z < extent.z; ++z) {
                     const int idx = index3DtoIndex1D(ivec3(x, y, z), extent);
-                    positions()[idx] =
-                        IRRender::VoxelGpuPosition{vec3(x, y, z) + originOffset, 0.0f};
-                    voxels()[idx] = src[idx];
+                    local[idx] = IRRender::VoxelGpuPosition{vec3(x, y, z) + originOffset, 0.0f};
+                    records[idx] = src[idx];
                     priorityVoxels +=
                         (src[idx].reserved_ & VoxelReserved::kPriorityMask) != 0u ? 1u : 0u;
                 }
@@ -1263,7 +1275,7 @@ struct C_VoxelSetNew {
         }
         if (IRComponents::C_VoxelPool *pool =
                 IRPrefab::VoxelPool::detail::poolForCanvas(canvasEntity_)) {
-            pool->applyFogCarrierPolicy(voxels());
+            pool->applyFogCarrierPolicy(records);
             // An owner adopted while the set was staged has no range in
             // this pool yet.
             if (ownerEntityId_ != IREntity::kNullEntity) {
@@ -1280,7 +1292,7 @@ struct C_VoxelSetNew {
         if (masksActive()) {
             IRPrefab::VoxelPool::resyncRangeFromColors(voxelStartIdx_, numVoxels_, canvasEntity_);
         }
-        IRPrefab::Voxel::recomputeFaceOccupancy(voxels(), extent);
+        IRPrefab::Voxel::recomputeFaceOccupancy(records, extent);
         // The records carry their priority tiers, so the per-set count and the
         // pool aggregate that gates the finalization decode are derived from
         // them rather than assumed zero — a set seeded from staged records
@@ -1311,9 +1323,7 @@ struct C_VoxelSetNew {
     // The resync order after a raw `voxels()` edit: per-voxel rotation-source
     // mirror -> pool active-mask -> face occupancy.
     void resyncDerivedState() {
-        for (int i = 0; i < numVoxels_; ++i) {
-            mirrorToRotationSource(i);
-        }
+        mirrorAllToRotationSource();
         markPoolRecordsChanged();
         if (masksActive()) {
             IRPrefab::VoxelPool::resyncRangeFromColors(voxelStartIdx_, numVoxels_, canvasEntity_);

@@ -231,6 +231,31 @@ TEST_F(VoxelSetColdBlock, AGridSetOwnsABlockOnlyWhileItIsRotated) {
     EXPECT_FALSE(set.ownsColdBlock());
 }
 
+TEST_F(VoxelSetColdBlock, BulkMutatorsReachEveryRecordOfARotatedSetsSnapshot) {
+    const IREntity::EntityId canvas = makeCanvas(1024);
+    const IREntity::EntityId entity =
+        IREntity::createEntity(C_VoxelSetNew{kSize, kAuthored, EntityAnchor::CENTER, canvas});
+    C_VoxelSetNew &set = setOf(entity);
+    rebuildAtYaw(set, IRMath::kQuarterPi);
+    ASSERT_EQ(set.rotationSourceVoxels().size(), static_cast<std::size_t>(kVoxels));
+
+    set.changeVoxelColorAll(kEdited);
+    set.changeVoxelPriorityAll(2);
+    for (const C_Voxel &voxel : set.rotationSourceVoxels()) {
+        EXPECT_EQ(packed(voxel), kEdited.toPackedRGBA());
+        EXPECT_EQ(voxel.reserved_ & IRComponents::VoxelReserved::kPriorityMask, 2u);
+    }
+
+    set.deactivateAll();
+    for (const C_Voxel &voxel : set.rotationSourceVoxels()) {
+        EXPECT_EQ(voxel.color_.alpha_, 0);
+    }
+    set.activateAll();
+    for (const C_Voxel &voxel : set.rotationSourceVoxels()) {
+        EXPECT_NE(voxel.color_.alpha_, 0);
+    }
+}
+
 // A rotated set's authored records live in the block the re-stage replaces.
 TEST_F(VoxelSetColdBlock, RestagingARotatedSetKeepsItsAuthoredRecords) {
     const IREntity::EntityId canvas = makeCanvas(1024);
