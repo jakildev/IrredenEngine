@@ -549,6 +549,14 @@ TEST_F(Sol2ExitPrototypeDefects, SecondRegistrationIsRefusedAndMethodsSurviveCol
     EXPECT_EQ(OwnedLua::memberNames<ProbeBody>(state()), (std::vector<std::string>{"setPos", "x"}));
 }
 
+// A script that reaches a type's `__gc` can clear it, or run it on an object it
+// still holds. What the owned layer does then is in the layer-first file.
+TEST_F(Sol2ExitPrototypeDefects, TypeCollectorIsOutOfReach) {
+    m_lua.lua()["handle"] = IRScript::LuaEntity{1};
+    run("assert(type(getmetatable(handle).__gc) == 'function', 'sol2 at the pinned commit')");
+    run("assert(getmetatable(body) == false)");
+}
+
 // The API dump reads member names out of sol2's private storage; the owned
 // layer answers from its own record.
 TEST_F(Sol2ExitPrototypeDefects, MemberNamesComeFromTheLayersOwnRecord) {

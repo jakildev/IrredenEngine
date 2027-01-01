@@ -64,6 +64,14 @@ class DestructionCounter {
     int m_tag;
 };
 
+int counterTag(lua_State *state) {
+    lua_pushinteger(
+        state,
+        OwnedLua::requireObject<DestructionCounter>(state, 1, "DestructionCounter.tag: self").tag()
+    );
+    return 1;
+}
+
 class Sol2ExitPrototypeLayerFirst : public testing::Test {
   protected:
     Sol2ExitPrototypeLayerFirst()
@@ -90,6 +98,17 @@ class Sol2ExitPrototypeLayerFirst : public testing::Test {
             lua_pop(m_state, 1);
         }
         return message;
+    }
+
+    // A registered object, owned by Lua, under the global @p name.
+    void setCounterGlobal(const char *name, int *destroyed) {
+        OwnedLua::registerType<DestructionCounter>(
+            m_state,
+            "DestructionCounter",
+            {OwnedLua::method<&counterTag>("tag")}
+        );
+        OwnedLua::pushObject<DestructionCounter>(m_state, destroyed, 7);
+        lua_setglobal(m_state, name);
     }
 
     lua_State *m_state;
@@ -283,6 +302,112 @@ TEST_F(Sol2ExitPrototypeLayerFirst, ClosureRefusedByTheTableIsCollected) {
     EXPECT_EQ(message, "read-only table");
     EXPECT_EQ(error("collectgarbage(); collectgarbage()"), "");
     EXPECT_EQ(destroyed, 1);
+}
+
+// `getmetatable` is in the base library. A script that reached the metatable
+// could clear the collector, or run it on an object it still holds.
+TEST_F(Sol2ExitPrototypeLayerFirst, ScriptCannotReachTheCollectorOfAType) {
+    int keptDestroyed = 0;
+    int droppedDestroyed = 0;
+    setCounterGlobal("kept", &keptDestroyed);
+    setCounterGlobal("dropped", &droppedDestroyed);
+
+    EXPECT_EQ(error("assert(getmetatable(kept) == false)"), "");
+    EXPECT_EQ(error("assert(kept.__gc == nil and kept.__metatable == nil)"), "");
+    EXPECT_NE(error("getmetatable(kept).__gc = nil"), "");
+    EXPECT_NE(error("getmetatable(kept).__gc(kept)"), "");
+    EXPECT_NE(error("setmetatable(kept, {})"), "");
+    EXPECT_EQ(keptDestroyed, 0);
+
+    EXPECT_EQ(error("dropped = nil; collectgarbage(); collectgarbage()"), "");
+    EXPECT_EQ(droppedDestroyed, 1);
+    EXPECT_EQ(error("assert(kept:tag() == 7)"), "");
+    EXPECT_EQ(keptDestroyed, 0);
+
+    close();
+    EXPECT_EQ(keptDestroyed, 1);
+    EXPECT_EQ(droppedDestroyed, 1);
+}
+
+// The `debug` library ignores `__metatable`. The collector then still destroys
+// an object once, and only an object of its own type.
+TEST_F(Sol2ExitPrototypeLayerFirst, CollectorCalledByHandDestroysOnce) {
+    int destroyed = 0;
+    setCounterGlobal("object", &destroyed);
+    ASSERT_TRUE(OwnedLua::registerType<LayerFirstVec>(m_state, "LayerFirstVec", {}));
+    OwnedLua::pushObject<LayerFirstVec>(m_state);
+    lua_setglobal(m_state, "vec");
+
+    EXPECT_EQ(
+        error(
+            "collect = debug.getmetatable(object).__gc; collect(); collect(3); collect(vec); "
+            "debug.getmetatable(vec).__gc(object)"
+        ),
+        ""
+    );
+    EXPECT_EQ(destroyed, 0);
+    EXPECT_EQ(error("tag = object.tag; collect(object); collect(object)"), "");
+    EXPECT_EQ(destroyed, 1);
+    EXPECT_EQ(
+        error("tag(object)"),
+        "DestructionCounter.tag: self must be DestructionCounter userdata, "
+        "received userdata of another type"
+    );
+
+    close();
+    EXPECT_EQ(destroyed, 1);
+}
+
+// Lua runs the finalizers of one collection newest object first. An older
+// object's finalizer can therefore hold an object that is already destroyed.
+TEST_F(Sol2ExitPrototypeLayerFirst, FinalizerCannotReadADestroyedObject) {
+    int destroyed = 0;
+    EXPECT_EQ(error("older = newproxy(true)"), "");
+    setCounterGlobal("object", &destroyed);
+    EXPECT_EQ(
+        error(
+            "local held, tag = object, object.tag; "
+            "getmetatable(older).__gc = function() accepted, message = pcall(tag, held) end; "
+            "older, object = nil, nil"
+        ),
+        ""
+    );
+    EXPECT_EQ(error("collectgarbage(); collectgarbage()"), "");
+    EXPECT_EQ(destroyed, 1);
+    EXPECT_EQ(error("assert(accepted == false, 'the destroyed object was read')"), "");
+    EXPECT_EQ(
+        error("error(message, 0)"),
+        "DestructionCounter.tag: self must be DestructionCounter userdata, "
+        "received userdata of another type"
+    );
+}
+
+TEST_F(Sol2ExitPrototypeLayerFirst, FinalizerCannotCallADestroyedClosure) {
+    int destroyed = 0;
+    EXPECT_EQ(error("older = newproxy(true)"), "");
+    lua_newtable(m_state);
+    OwnedLua::setClosure(
+        m_state,
+        -1,
+        "tag",
+        [guard = DestructionCounter{&destroyed, 7}](lua_State *state) {
+            lua_pushinteger(state, guard.tag());
+            return 1;
+        }
+    );
+    lua_setglobal(m_state, "closures");
+    EXPECT_EQ(
+        error(
+            "local tag = closures.tag; "
+            "getmetatable(older).__gc = function() accepted, message = pcall(tag) end; "
+            "assert(tag() == 7); older, closures = nil, nil"
+        ),
+        ""
+    );
+    EXPECT_EQ(error("collectgarbage(); collectgarbage()"), "");
+    EXPECT_EQ(destroyed, 1);
+    EXPECT_EQ(error("assert(accepted == false, 'the destroyed closure was called')"), "");
+    EXPECT_EQ(error("error(message, 0)"), "function called after Lua collected its state");
 }
 
 } // namespace

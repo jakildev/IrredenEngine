@@ -117,8 +117,8 @@ production header `lua_hierarchy_bindings.hpp` is not edited.
 | `hierarchy_bindings.hpp`, `.cpp` | The seven hierarchy verbs written on the layer, bound on the table `IRProtoEntity`. No sol2 include |
 | `sol2_bridge.cpp` | Reads a `LuaEntity` that sol2 registered. The one prototype source that includes sol2 |
 | `sol2_twin.hpp`, `.cpp` | The production binding compiled as one source file, for the compile-time comparison |
-| `sol2_exit_prototype_test.cpp` | 31 cases in a Lua state that sol2 also binds |
-| `sol2_exit_prototype_layer_first_test.cpp` | 8 cases on a plain `lua_State`, with no sol2 header in the file |
+| `sol2_exit_prototype_test.cpp` | 32 cases in a Lua state that sol2 also binds |
+| `sol2_exit_prototype_layer_first_test.cpp` | 12 cases on a plain `lua_State`, with no sol2 header in the file |
 | `time_trace_share.py` | The measurement script for the section below |
 
 How the layer is built, where it differs from sol2 by design:
@@ -138,6 +138,13 @@ How the layer is built, where it differs from sol2 by design:
   closure a metatable of its own. It checks the destination before it moves
   the callable into Lua, and attaches the collector before any call that can
   raise, so a refused registration still releases what the callable holds.
+- **Lua cannot reach a destroyed object.** A script cannot reach a type's
+  metatable, because `getmetatable` returns false for an owned object. The
+  collector takes the object's metatable away and then runs the destructor, so
+  an object is destroyed once, and a later read of it or call to it raises. That
+  matters inside one collection: an older object's finalizer runs later and can
+  still hold the destroyed one. The `debug` library can still clear a
+  collector. The engine does not open it for scripts.
 - **The layer records what it registers.** `isRegistered<T>` and
   `memberNames<T>` read the layer's own metatable for `T` and change nothing.
 
@@ -220,6 +227,10 @@ its check removed, and failed:
 | `addMethod` adds nothing | `MemberAddedAfterRegistrationIsListedAndCallable` |
 | `memberNames` gives an empty list for an unregistered type | `MemberNamesComeFromTheLayersOwnRecord`, `RegistrationQueryChangesNothing` |
 | `isRegistered` is always true | `ObjectOfAnUnregisteredTypeIsRefused` and most others; the run then crashes |
+| A type's metatable has no `__metatable` | `ScriptCannotReachTheCollectorOfAType`, `TypeCollectorIsOutOfReach` |
+| The collector leaves the object its metatable | `CollectorCalledByHandDestroysOnce`, `FinalizerCannotReadADestroyedObject`, `FinalizerCannotCallADestroyedClosure` |
+| The collector accepts an object of any type | `CollectorCalledByHandDestroysOnce` |
+| A closure runs without checking that its state is live | `FinalizerCannotCallADestroyedClosure` |
 | `pushObject` leaves its storage when a constructor throws | `ObjectWhoseConstructorThrowsLeavesTheStackAlone` |
 
 ### Defects traced to sol2 behaviour
@@ -264,6 +275,13 @@ its check removed, and failed:
    runs inside the `catch` block. If it fails, the Lua error unwinds through
    the handler. sol2 pushes its message inside the handler too
    (`sol/trampoline.hpp`).
+7. **A script that reaches a collector.** `getmetatable` on a sol2 object
+   returns the real metatable, `__gc` included (`TypeCollectorIsOutOfReach`
+   asserts it at the pin). A probe with the engine's two sol2 defines showed
+   three results: clearing `__gc` left the object undestroyed after the state
+   closed, calling `__gc` by hand destroyed it twice, and an older object's
+   finalizer read a destroyed object and called a destroyed closure. The owned
+   layer refuses all of these. No engine defect has been traced to this.
 
 ## Operations
 
@@ -373,9 +391,9 @@ python3 scripts/perf/capture_evidence.py $D
 | | Shares | Prototype against twin |
 |---|---|---|
 | Host | `darwin-arm64-m4-max-m4-max`: Apple M4 Max, 14 cores, 36 GB | the same |
-| Build | preset `macos-debug`, Unix Makefiles, `-j6`, `IRREDEN_DEBUG_INFO=LINES`, no compiler launcher | preset `macos-debug`, full debug info (`-g`); each unit compiled alone with its own compile command, which the record holds |
+| Build | preset `macos-debug`, Unix Makefiles, `-j6`, `IRREDEN_DEBUG_INFO=LINES`, no compiler launcher | preset `macos-debug`, full debug info (`-g`); each unit compiled alone with its own command from `compile_commands.json`, with `-ftime-trace` added. The record holds the twin unit's command, without that flag |
 | Tools | Apple clang version 21.0.0 (clang-2100.1.1.101), cmake version 4.3.1 | the same compiler |
-| Commit | `6455bb648` and `50d27acd3`. The C++ sources are the same in both; the second changes only the script, which gained the "in its files" column | `a02f57746`, the layer's present form |
+| Commit | `6455bb648` and `50d27acd3`. The C++ sources are the same in both; the second changes only the script, which gained the "in its files" column | `a02f57746`. The two compared units are unchanged since; `owned_lua.cpp` gained the collector guards later |
 | Runs | one clean build of each commit, then five compile-in-turn rounds | one hold, five rounds, the units in turn |
 | Records | [`share-6455bb648.json`](assets/sol2-exit-cost/share-6455bb648.json), [`share-50d27acd3.json`](assets/sol2-exit-cost/share-50d27acd3.json) | [`sol2-exit-twin/manifest.json`](../perf/build-time/darwin-arm64-m4-max-m4-max/sol2-exit-twin/manifest.json) |
 | Kind | unguarded diagnostics, like the ranking. Other builds ran on the host during both, so read the shares, not the seconds | `GUARDED`, and accepted by `capture_evidence.py` |

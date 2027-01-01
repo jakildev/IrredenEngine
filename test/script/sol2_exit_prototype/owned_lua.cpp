@@ -26,6 +26,41 @@ void requireRegistered(lua_State *state, const void *key) {
     }
 }
 
+// The `__gc` of every metatable the layer makes: upvalue 1 is that metatable,
+// upvalue 2 the collector that runs the destructor. The object loses its
+// metatable first, which marks it as destroyed: a finalizer that runs later in
+// the same collection can still hold it. Any other value, or a second call, is
+// ignored.
+int collectOnce(lua_State *state) {
+    if (lua_type(state, 1) != LUA_TUSERDATA || lua_getmetatable(state, 1) == 0 ||
+        lua_rawequal(state, -1, lua_upvalueindex(1)) == 0) {
+        return 0;
+    }
+    lua_pushnil(state);
+    lua_setmetatable(state, 1);
+    return lua_tocfunction(state, lua_upvalueindex(2))(state);
+}
+
+// Gives the metatable on the stack top its collector.
+void setCollector(lua_State *state, lua_CFunction collect) {
+    lua_pushvalue(state, -1);
+    lua_pushcfunction(state, collect);
+    lua_pushcclosure(state, &collectOnce, 2);
+    lua_setfield(state, -2, "__gc");
+}
+
+// Calls the function in upvalue 2, which reads its state from upvalue 1 of the
+// running closure, this one. State that `collectOnce` destroyed has no
+// metatable.
+int callLive(lua_State *state) {
+    if (lua_getmetatable(state, lua_upvalueindex(1)) == 0) {
+        lua_pushliteral(state, "function called after Lua collected its state");
+        return lua_error(state);
+    }
+    lua_pop(state, 1);
+    return lua_tocfunction(state, lua_upvalueindex(2))(state);
+}
+
 } // namespace
 
 const char *typeNameAt(lua_State *state, int index) {
@@ -139,15 +174,15 @@ void *pushClosureStorage(
     requireTable(state, tableIndex, name);
     requireStack(state, 3);
     lua_createtable(state, 0, 1);
-    lua_pushcfunction(state, collect);
-    lua_setfield(state, -2, "__gc");
+    setCollector(state, collect);
     return lua_newuserdata(state, size);
 }
 
 void setClosureField(lua_State *state, int tableIndex, const char *name, lua_CFunction function) {
     lua_pushvalue(state, -2);
     lua_setmetatable(state, -2);
-    lua_pushcclosure(state, function, 1);
+    lua_pushcfunction(state, function);
+    lua_pushcclosure(state, &callLive, 2);
     lua_setfield(state, tableIndex, name);
     lua_pop(state, 1);
 }
@@ -177,11 +212,13 @@ bool registerType(
     }
     requireStack(state, 3);
 
-    lua_createtable(state, 0, 3);
+    lua_createtable(state, 0, 4);
     lua_pushstring(state, typeName);
     lua_setfield(state, -2, kTypeNameField);
-    lua_pushcfunction(state, collect);
-    lua_setfield(state, -2, "__gc");
+    setCollector(state, collect);
+    // `getmetatable` returns this value, so a script cannot reach the collector.
+    lua_pushboolean(state, 0);
+    lua_setfield(state, -2, "__metatable");
     lua_createtable(state, 0, static_cast<int>(methodCount));
     for (std::size_t i = 0; i < methodCount; ++i) {
         lua_pushcfunction(state, methods[i].function_);
