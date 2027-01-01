@@ -67,6 +67,11 @@ struct WidgetTheme {
     // pixels, ignoring the widgets' own TextSize.
     IRRender::FontId font_ = IRRender::kInvalidFontId;
     int sizePx_ = 12;
+    // Draws `font_` at the size nearest `sizePx_` that it draws from a strike
+    // of its own at the frame's text scale (`Text::drawnSizePx`), so a text
+    // scale change never leaves widget text on a replicated strike. `sizePx_`
+    // stays the size that was asked for.
+    bool snapSizeToStrikes_ = false;
 
     // Layout
     int borderThickness_ = 2;

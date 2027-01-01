@@ -169,6 +169,7 @@ add_executable(IrredenEngineTest
   render/gizmo_view_clearance_test.cpp
   render/gui_canvas_routing_test.cpp
   render/text_scale_test.cpp
+  render/text_size_setting_test.cpp
   render/gpu_compute_dispatch_test.cpp
   render/glyph_dispatch_test.cpp
   render/overflow_sort_bound_test.cpp

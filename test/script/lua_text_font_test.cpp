@@ -12,6 +12,7 @@
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/text_default.hpp>
+#include <irreden/render/text_size_setting.hpp>
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/script/lua_script.hpp>
@@ -193,6 +194,34 @@ TEST_F(LuaTextFont, StrikeSizesListTheSizesAStrikeDrawsAtTheTextScale) {
         error("IRText.strikeSizes(mono + 1)").find("IRText.strikeSizes: font must be"),
         std::string::npos
     );
+}
+
+TEST_F(LuaTextFont, RegisterSizeSettingAddsOneRowAndKeepsTheDefaultSizeToAStrike) {
+    registerScreenComposite();
+    enableNativeRoute();
+    run("mono = IRText.loadFont(kMonoPath) IRText.setDefault(mono, 16)");
+    IRPrefab::Text::setTextScale(2);
+    IRPrefab::Text::screenQueue().textScale_ = 2;
+    using Size = std::tuple<int, int>;
+    const Size replicated = eval<Size>("IRText.measure('M', { font = mono, size = 16 })");
+    const Size ownStrike = eval<Size>("IRText.measure('M', { font = mono, size = 18 })");
+    ASSERT_NE(replicated, ownStrike);
+    EXPECT_EQ(eval<Size>("IRText.measure('M', { font = mono })"), replicated);
+
+    run("IRText.registerSizeSetting() IRText.registerSizeSetting()");
+    auto &registry = IRPrefab::Settings::registry();
+    int rows = 0;
+    for (const auto &entry : registry.settings_) {
+        rows += entry.name_ == IRPrefab::Text::kTextSizeSettingName ? 1 : 0;
+    }
+    EXPECT_EQ(rows, 1);
+    EXPECT_TRUE(registry.refreshEnumLabels(IRPrefab::Text::kTextSizeSettingName));
+    EXPECT_EQ(
+        registry.find(IRPrefab::Text::kTextSizeSettingName)->enumLabels_,
+        (std::vector<std::string>{"6", "8", "10", "12", "18", "24"})
+    );
+    EXPECT_EQ(eval<Size>("IRText.measure('M', { font = mono })"), ownStrike)
+        << "a spec that names no size takes the size the default draws";
 }
 
 TEST_F(LuaTextFont, StepSizeMovesThroughTheStrikeSizes) {

@@ -94,6 +94,16 @@ FUNCTION_DOCS = {
         "glyph set. A font spec `{ font = <font>, size = <px> }` measures its own",
         "face, or the default font, or the lattice `LARGE` set, whichever draws.",
     ),
+    "IRText.registerSizeSetting": (
+        "`IRText.registerSizeSetting()`.",
+        "",
+        "Adds a TEXT SIZE row to the settings menu and keeps the default text size to",
+        "the sizes it lists: `IRText.strikeSizes()` of the default font, which change",
+        "with the text scale. A choice is the size asked for; at a text scale that",
+        "does not list it, default text draws at the nearest listed size, the smaller",
+        "of two equally near. Call once during init, after `IRText.setDefault`. A",
+        "second call does nothing.",
+    ),
     "IRText.stepSize": (
         "`IRText.stepSize(sizePx, direction, font?) -> sizePx`.",
         "",

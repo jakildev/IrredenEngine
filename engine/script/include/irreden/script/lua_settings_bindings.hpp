@@ -219,7 +219,10 @@ inline void bindSettings(LuaScript &script) {
     settings["list"] = [](sol::this_state state) {
         sol::state_view luaView{state};
         sol::table result = luaView.create_table();
-        for (const IRComponents::SettingEntry &entry : IRPrefab::Settings::registry().settings_) {
+        auto &registry = IRPrefab::Settings::registry();
+        for (std::size_t i = 0; i < registry.settings_.size(); ++i) {
+            registry.refreshEnumLabels(i);
+            const IRComponents::SettingEntry &entry = registry.settings_[i];
             sol::table descriptor = luaView.create_table();
             descriptor["name"] = entry.name_;
             descriptor["kind"] = static_cast<lua_Integer>(entry.kind_);
@@ -252,6 +255,7 @@ inline void bindSettings(LuaScript &script) {
         if (entry == nullptr) {
             throw std::out_of_range("unknown setting: " + name);
         }
+        registry.refreshEnumLabels(name);
         registry.set(name, settingValueFromLua(*entry, value));
     };
 

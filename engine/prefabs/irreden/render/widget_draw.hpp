@@ -9,6 +9,7 @@
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/text.hpp>
+#include <irreden/render/text_default.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
@@ -20,6 +21,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace IRPrefab::WidgetText {
@@ -52,13 +54,17 @@ inline const IRPrefab::Text::TextSpec &latticeWidgetTextSpec(IRRender::TextSize 
 
 // The theme's text spec bound to this frame (`Text::resolve`), with every
 // prepared widget face bound alongside it (`Text::resolvePreparedFaces`).
-// Widget systems resolve it once in `beginTick` and pass it to every
-// placement helper.
+// Its size is the one the theme draws at the frame's latched text scale
+// (`Text::drawnSizePx`). Widget systems resolve it once in `beginTick` and
+// pass it to every placement helper.
 inline IRPrefab::Text::TextSpec resolveThemeText(const WidgetTheme &theme) {
+    auto *queue = IREntity::singletonOrNull<IRComponents::C_ScreenTextQueue>();
+    auto *fonts = IREntity::singletonOrNull<IRComponents::C_FontLibrary>();
     IRPrefab::Text::TextSpec spec = widgetTextSpec();
     spec.font_ = theme.font_;
-    spec.sizePx_ = theme.sizePx_;
-    spec = IRPrefab::Text::resolve(spec);
+    spec.sizePx_ =
+        IRPrefab::Text::drawnSizePx(theme, fonts, queue == nullptr ? 1 : queue->textScale_);
+    spec = IRPrefab::Text::resolve(std::move(spec), queue, fonts);
     if (spec.native_.fonts_ != nullptr) {
         IRPrefab::Text::resolvePreparedFaces(spec.native_.queue_, *spec.native_.fonts_);
     }

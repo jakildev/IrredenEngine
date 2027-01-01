@@ -8,6 +8,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -137,6 +138,36 @@ TEST_F(LuaSettingsTest, RejectsUnknownNamesAndInvalidTypedValues) {
         "IRSettings.registerBool('BOOL', function() return false end, function() end)",
         "duplicate setting name"
     ));
+}
+
+TEST_F(LuaSettingsTest, LiveEnumLabelsAreReadWhenListedAndWhenSet) {
+    std::vector<std::string> labels{"A"};
+    int value = 0;
+    IRPrefab::Settings::registerLiveEnum(
+        "LIVE",
+        [&labels](std::vector<std::string> &shown) {
+            if (shown == labels) {
+                return false;
+            }
+            shown = labels;
+            return true;
+        },
+        [&value] { return value; },
+        [&value](int index) { value = index; }
+    );
+
+    auto listed = run(R"lua(
+        local row = IRSettings.list()[1]
+        assert(row.name == 'LIVE' and row.kind == IRSettings.Kind.ENUM)
+        assert(#row.labels == 1 and row.labels[1] == 'A')
+    )lua");
+    ASSERT_TRUE(listed.valid()) << sol::error{listed}.what();
+    EXPECT_TRUE(raisesWith("IRSettings.set('LIVE', 1)", "out of range"));
+
+    labels = {"A", "B"};
+    auto set = run("IRSettings.set('LIVE', 1) assert(#IRSettings.list()[1].labels == 2)");
+    ASSERT_TRUE(set.valid()) << sol::error{set}.what();
+    EXPECT_EQ(value, 1);
 }
 
 TEST_F(LuaSettingsTest, AcceptsFloatRangeEndpointsAfterNarrowing) {

@@ -225,8 +225,12 @@ template <> struct System<SETTINGS_MENU> {
     }
 
     void buildMenuForCanvas(IRMath::ivec2 canvasSize) {
-        const auto &settings = IRPrefab::Settings::registry().settings_;
+        auto &registry = IRPrefab::Settings::registry();
+        const auto &settings = registry.settings_;
         const int rowCount = static_cast<int>(settings.size());
+        for (std::size_t i = 0; i < settings.size(); ++i) {
+            registry.refreshEnumLabels(i);
+        }
         const std::string hint = controlsHintText();
         IRPrefab::SettingsMenu::LayoutInput layoutInput;
         layoutInput.canvasSize_ = canvasSize;
@@ -363,6 +367,20 @@ template <> struct System<SETTINGS_MENU> {
                 continue;
             }
             const std::size_t settingIndex = static_cast<std::size_t>(row.settingIndex_);
+
+            // A changed label list gives every index a new meaning, so the
+            // widget's selection is not an edit: the row takes the list and
+            // the getter's value.
+            if (row.kind_ == IRComponents::SettingEntry::Kind::ENUM &&
+                IRPrefab::Settings::registry().refreshEnumLabels(settingIndex)) {
+                row.lastValue_ = IRPrefab::Settings::registry().get(settingIndex);
+                IRPrefab::Widget::setDropdownItems(
+                    row.control_,
+                    settings[settingIndex].enumLabels_,
+                    static_cast<int>(row.lastValue_)
+                );
+                continue;
+            }
 
             // The user's edit wins over an external write in the same frame:
             // it is the more recent intent, and re-reading the getter first

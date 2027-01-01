@@ -9,6 +9,7 @@
 // size whose `sizePx * N` is itself a strike is drawn at factor 1. Every
 // other size is a smaller strike, replicated when k is above 1.
 
+#include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 
 #include <irreden/render/components/component_font_library.hpp>
@@ -59,27 +60,82 @@ constexpr int stepSize(std::span<const int> sizes, int sizePx, int direction) {
     return sizePx;
 }
 
-// The style sizes `font` draws at factor 1 from one of its own regular
-// strikes (the weight native text draws) when the text scale is `textScale`,
-// ascending. Empty for an unregistered font and for a family with an outline
-// source, which rasterizes every size and so has no list to keep to.
-inline std::vector<int>
-strikeSizes(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int textScale) {
-    if (font == IRRender::kInvalidFontId || font > fonts.families_.size()) {
-        return {};
+namespace detail {
+
+// Calls `visit(sizePx)` with the style size of each regular strike of `font`
+// (the weight native text draws) whose pixel size `textScale` divides, in the
+// family's strike order. Nothing for an unregistered font, a family with an
+// outline source, or a text scale below 1.
+template <typename Visit>
+void forEachStrikeSize(
+    const IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int textScale, Visit &&visit
+) {
+    if (textScale <= 0 || font == IRRender::kInvalidFontId || font > fonts.families_.size()) {
+        return;
     }
     const IRRender::FontFamily &family = fonts.families_[font - 1];
     if (family.outline_ != nullptr) {
-        return {};
+        return;
     }
-    std::vector<int> strikePixelSizes;
-    strikePixelSizes.reserve(family.strikes_.size());
     for (const IRRender::FontStrike &strike : family.strikes_) {
-        if (strike.weight_ == IRRender::FontWeight::REGULAR) {
-            strikePixelSizes.push_back(strike.pixelSize_);
+        if (strike.weight_ == IRRender::FontWeight::REGULAR && strike.pixelSize_ > 0 &&
+            strike.pixelSize_ % textScale == 0) {
+            visit(strike.pixelSize_ / textScale);
         }
     }
-    return strikeSizes(strikePixelSizes, textScale);
+}
+
+} // namespace detail
+
+// The style sizes `font` draws at factor 1 from one of its own regular
+// strikes when the text scale is `textScale`, ascending. Empty for an
+// unregistered font and for a family with an outline source, which rasterizes
+// every size and so has no list to keep to.
+inline std::vector<int>
+strikeSizes(const IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int textScale) {
+    IR_ASSERT(textScale > 0, "strikeSizes needs a text scale above zero");
+    std::vector<int> sizes;
+    detail::forEachStrikeSize(fonts, font, textScale, [&sizes](int size) {
+        sizes.push_back(size);
+    });
+    std::sort(sizes.begin(), sizes.end());
+    sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+    return sizes;
+}
+
+// The `strikeSizes` entry of `font` at `textScale` next above `sizePx`, or 0
+// when none is. Walks the list from 0 without building it.
+inline int strikeSizeAbove(
+    const IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int textScale, int sizePx
+) {
+    int above = 0;
+    detail::forEachStrikeSize(fonts, font, textScale, [&above, sizePx](int size) {
+        if (size > sizePx && (above == 0 || size < above)) {
+            above = size;
+        }
+    });
+    return above;
+}
+
+// The `strikeSizes` entry of `font` at `textScale` nearest `sizePx`, the
+// smaller of two equally near. `sizePx` itself when the font lists none: an
+// unregistered font, a family with an outline source, or a text scale that
+// divides none of its strikes. Allocates nothing, so a system may ask once a
+// tick.
+inline int nearestStrikeSize(
+    const IRComponents::C_FontLibrary &fonts, IRRender::FontId font, int textScale, int sizePx
+) {
+    int nearest = sizePx;
+    int nearestDistance = -1;
+    detail::forEachStrikeSize(fonts, font, textScale, [&](int size) {
+        const int distance = IRMath::abs(size - sizePx);
+        if (nearestDistance < 0 || distance < nearestDistance ||
+            (distance == nearestDistance && size < nearest)) {
+            nearest = size;
+            nearestDistance = distance;
+        }
+    });
+    return nearest;
 }
 
 // `sizePx` moved one step in `direction` for `font` at `textScale`: through
