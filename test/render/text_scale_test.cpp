@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -221,6 +222,32 @@ TEST_F(TextScale, FontStepSizeFollowsTheFamilysSource) {
     EXPECT_EQ(stepSize(m_fonts, outline, 2, 13, 1), 14);
     EXPECT_EQ(stepSize(m_fonts, outline, 2, 13, -1), 12);
     EXPECT_EQ(stepSize(m_fonts, outline, 2, 1, -1), 1);
+    EXPECT_EQ(stepSize(m_fonts, outline, 2, 13, 0), 13);
+
+    const int largest = IRRender::kMaxOutlineStrikePixelSize;
+    EXPECT_EQ(stepSize(m_fonts, outline, 1, largest - 1, 1), largest);
+    EXPECT_EQ(stepSize(m_fonts, outline, 1, largest, 1), largest);
+    EXPECT_EQ(stepSize(m_fonts, outline, 2, largest / 2 - 1, 1), largest / 2)
+        << "the last size the rasterizer draws at scale 2";
+    EXPECT_EQ(stepSize(m_fonts, outline, 2, largest / 2, 1), largest / 2);
+    EXPECT_EQ(stepSize(m_fonts, outline, 3, largest / 3, 1), largest / 3);
+    EXPECT_EQ(stepSize(m_fonts, outline, 2, largest, -1), largest - 1)
+        << "a size past the limit still steps down";
+    const int intMax = std::numeric_limits<int>::max();
+    EXPECT_EQ(stepSize(m_fonts, outline, 1, intMax, 1), intMax);
+    EXPECT_EQ(stepSize(m_fonts, outline, 2, intMax, 1), intMax);
+    EXPECT_EQ(
+        stepSize(m_fonts, outline, 1, std::numeric_limits<int>::min(), -1),
+        std::numeric_limits<int>::min()
+    );
+    ASSERT_TRUE(
+        IRRender::rasterizeOutlineStrike(m_fonts.families_[outline - 1].outline_, largest)
+            .has_value()
+    ) << "the limit itself rasterizes";
+    EXPECT_FALSE(
+        IRRender::rasterizeOutlineStrike(m_fonts.families_[outline - 1].outline_, largest + 1)
+            .has_value()
+    );
 
     EXPECT_TRUE(IRPrefab::Text::strikeSizes(m_fonts, IRRender::kInvalidFontId, 1).empty());
     EXPECT_EQ(stepSize(m_fonts, IRRender::kInvalidFontId, 1, 12, 1), 12);

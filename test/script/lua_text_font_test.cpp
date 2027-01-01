@@ -31,6 +31,8 @@ using IRComponents::C_TextStyle;
 
 const std::string kMonoPath =
     (std::filesystem::path(IR_TEST_FONT_DATA_DIR) / "irreden_mono.irfont").generic_string();
+const std::string kOutlinePath =
+    (std::filesystem::path(IR_TEST_OUTLINE_FONT_DIR) / "ProggyClean.ttf").generic_string();
 
 // IRText.loadFont / setDefault / measure and the font fields of C_TextStyle,
 // driven through Lua against the font library singleton.
@@ -50,6 +52,7 @@ class LuaTextFont : public testing::Test {
         // A CPU-only atlas: resolving a native spec makes its strike resident.
         IRPrefab::Text::library().atlas_ = IRRender::GlyphAtlas(1024, false);
         m_lua.lua()["kMonoPath"] = kMonoPath;
+        m_lua.lua()["kOutlinePath"] = kOutlinePath;
     }
 
     void TearDown() override {
@@ -222,6 +225,23 @@ TEST_F(LuaTextFont, RegisterSizeSettingAddsOneRowAndKeepsTheDefaultSizeToAStrike
     );
     EXPECT_EQ(eval<Size>("IRText.measure('M', { font = mono })"), ownStrike)
         << "a spec that names no size takes the size the default draws";
+}
+
+TEST_F(LuaTextFont, StepSizeStopsAnOutlineAtTheLargestSizeItDraws) {
+    registerScreenComposite();
+    run("outline = IRText.loadFont(kOutlinePath)");
+    EXPECT_EQ(eval<int>("IRText.stepSize(13, 1, outline)"), 14);
+    EXPECT_EQ(eval<int>("IRText.stepSize(255, 1, outline)"), 256);
+    EXPECT_EQ(eval<int>("IRText.stepSize(256, 1, outline)"), 256);
+    EXPECT_EQ(eval<int>("IRText.stepSize(2147483647, 1, outline)"), 2147483647);
+    EXPECT_EQ(eval<int>("IRText.stepSize(1, -1, outline)"), 1);
+
+    IRPrefab::Text::setTextScale(2);
+    EXPECT_EQ(eval<int>("IRText.stepSize(127, 1, outline)"), 128)
+        << "128 at scale 2 is the 256 pixel strike";
+    EXPECT_EQ(eval<int>("IRText.stepSize(128, 1, outline)"), 128);
+    EXPECT_EQ(eval<int>("IRText.stepSize(2147483647, 1, outline)"), 2147483647);
+    EXPECT_EQ(eval<int>("IRText.stepSize(2147483647, -1, outline)"), 2147483646);
 }
 
 TEST_F(LuaTextFont, StepSizeMovesThroughTheStrikeSizes) {
