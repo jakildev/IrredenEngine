@@ -83,11 +83,17 @@ don't co-execute it with anything else that touches the index.
 caller-owned `std::vector<SpatialHit>` (clear-then-fill) and never allocate a
 temporary set/vector per query — the contrast is `render/iso_spatial_hash.hpp`,
 the iso-screen render-cull index, which allocates an `unordered_set` + vector
-on every query. Build reuses bucket capacity across frames: `clear()` empties
-only the cells touched last frame and never frees their vectors or erases map
-nodes, so after a short warm-up the build + query hot paths perform zero heap
-allocation. Pass a reused scratch vector to every query to keep the caller
+on every query. Pass a reused scratch vector to every query to keep the caller
 side allocation-free too.
+
+Build storage is sized by population, not by the cells visited. Every cell's
+hits sit in one contiguous bucket carved from a shared arena, and a bucket
+that fills moves to a range twice its size. That costs at most 4 arena entries
+per entity however the population is spread, so after `reserve(n)` and
+`clear()`, in either order, the next `n` inserts allocate nothing.
+`BUILD_SPATIAL_INDEX` clears and reserves for every matching row in
+`beginTick`, which keeps its per-entity tick allocation-free from the first
+build. A caller that never reserves still works: `insert` grows the storage.
 
 ## Opt-in tagging
 

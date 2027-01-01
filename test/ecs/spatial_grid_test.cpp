@@ -11,7 +11,15 @@
 #include <irreden/spatial/spatial_query.hpp>
 #include <irreden/spatial/systems/system_build_spatial_index.hpp>
 
+#include "common/allocation_counter.hpp"
+
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <random>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -161,7 +169,260 @@ TEST(SpatialGridTest, ZeroOrNegativeRadiusReturnsEmpty) {
     EXPECT_TRUE(hits.empty());
 }
 
+bool anyHit(const SpatialHit &) {
+    return true;
+}
+
+void expectSameHits(
+    const std::vector<SpatialHit> &actual, const std::vector<SpatialHit> &expected
+) {
+    ASSERT_EQ(actual.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        ASSERT_EQ(actual[i].id_, expected[i].id_) << "hit " << i;
+        ASSERT_EQ(actual[i].pos_, expected[i].pos_) << "hit " << i;
+    }
+}
+
+// The hits `accepts` keeps from `inserted`, in the order a query returns them:
+// cells by z, then y, then x, and insertion order within a cell.
+template <typename Accepts>
+std::vector<SpatialHit>
+scanInCellOrder(const std::vector<SpatialHit> &inserted, float cellSize, Accepts accepts) {
+    std::vector<SpatialHit> expected;
+    std::copy_if(inserted.begin(), inserted.end(), std::back_inserter(expected), accepts);
+    const auto cellRank = [cellSize](const SpatialHit &hit) {
+        return std::tuple(
+            IRMath::floor(hit.pos_.z / cellSize),
+            IRMath::floor(hit.pos_.y / cellSize),
+            IRMath::floor(hit.pos_.x / cellSize)
+        );
+    };
+    std::stable_sort(
+        expected.begin(),
+        expected.end(),
+        [&](const SpatialHit &left, const SpatialHit &right) {
+            return cellRank(left) < cellRank(right);
+        }
+    );
+    return expected;
+}
+
+TEST(SpatialGridTest, UnreservedGridKeepsEveryHitWhileGrowing) {
+    constexpr float kCellSize = 16.0f;
+    SpatialGrid grid{kCellSize};
+    std::vector<SpatialHit> hits{SpatialHit{99, IRMath::vec3(1.0f)}};
+    grid.queryRadius(IRMath::vec3(0.0f), 50.0f, hits);
+    EXPECT_TRUE(hits.empty());
+    grid.queryAabb(IRMath::vec3(-50.0f), IRMath::vec3(50.0f), hits);
+    EXPECT_TRUE(hits.empty());
+    grid.clear();
+
+    // Alternates one crowded cell with fresh cells so both grow while live.
+    std::vector<SpatialHit> inserted;
+    for (int i = 0; i < 300; ++i) {
+        const IRMath::vec3 pos =
+            i % 2 == 0 ? IRMath::vec3(static_cast<float>(i) * 0.05f, 1.0f, 1.0f)
+                       : IRMath::vec3(static_cast<float>(i - 150) * kCellSize, -20.0f, 0.0f);
+        inserted.push_back(SpatialHit{static_cast<IREntity::EntityId>(i + 1), pos});
+        grid.insert(inserted.back().id_, pos);
+        grid.queryAabb(
+            IRMath::vec3(-3000.0f, -40.0f, 0.0f),
+            IRMath::vec3(3000.0f, 20.0f, 2.0f),
+            hits
+        );
+        ASSERT_NO_FATAL_FAILURE(expectSameHits(hits, scanInCellOrder(inserted, kCellSize, anyHit)));
+    }
+}
+
+TEST(SpatialGridTest, LongTravelNeverAllocatesAfterTheFirstFrame) {
+    constexpr int kPopulation = 512;
+    constexpr float kCellSize = 64.0f;
+    SpatialGrid grid{kCellSize};
+    std::vector<SpatialHit> hits;
+    std::size_t travelAllocations = 0;
+    // Every frame moves the whole lattice past the cells of the frame before.
+    for (int frame = 0; frame < 1200; ++frame) {
+        const IRTest::AllocationCounter counter;
+        grid.clear();
+        grid.reserve(kPopulation);
+        for (int i = 0; i < kPopulation; ++i) {
+            const IRMath::ivec3 cell(i % 8 + frame * 8, (i / 8) % 8, i / 64);
+            grid.insert(static_cast<IREntity::EntityId>(i + 1), IRMath::vec3(cell) * kCellSize);
+        }
+        if (frame > 0) {
+            travelAllocations += counter.allocations();
+        }
+    }
+    EXPECT_EQ(travelAllocations, 0u);
+
+    const IRMath::vec3 lastOrigin(1199.0f * 8.0f * kCellSize, 0.0f, 0.0f);
+    grid.queryRadius(lastOrigin, 900.0f, hits);
+    EXPECT_EQ(hits.size(), static_cast<std::size_t>(kPopulation));
+}
+
+TEST(SpatialGridTest, ReserveKeepsLiveHitsAndCoversInsertsAfterClear) {
+    constexpr float kCellSize = 16.0f;
+    SpatialGrid grid{kCellSize};
+    std::vector<SpatialHit> inserted;
+    for (int i = 0; i < 60; ++i) {
+        const IRMath::vec3 pos(static_cast<float>(i % 7) * 11.0f - 30.0f, 0.0f, 0.0f);
+        inserted.push_back(SpatialHit{static_cast<IREntity::EntityId>(i + 1), pos});
+        grid.insert(inserted.back().id_, pos);
+    }
+
+    for (const int population : {1000, 3000}) {
+        grid.reserve(static_cast<std::size_t>(population));
+        std::vector<SpatialHit> hits;
+        grid.queryRadius(IRMath::vec3(0.0f), 1000.0f, hits);
+        ASSERT_NO_FATAL_FAILURE(expectSameHits(hits, scanInCellOrder(inserted, kCellSize, anyHit)));
+
+        grid.clear();
+        inserted.clear();
+        for (int i = 0; i < population; ++i) {
+            const IRMath::ivec3 cell(i % 20 - 10, (i / 20) % 20 - 10, i / 400);
+            inserted.push_back(
+                SpatialHit{static_cast<IREntity::EntityId>(i + 1), IRMath::vec3(cell) * kCellSize}
+            );
+        }
+        const IRTest::AllocationCounter counter;
+        for (const SpatialHit &hit : inserted) {
+            grid.insert(hit.id_, hit.pos_);
+        }
+        EXPECT_EQ(counter.allocations(), 0u) << population << " fresh cells";
+    }
+}
+
+// Every way of splitting a population between crowded cells fits one reserve.
+TEST(SpatialGridTest, ReserveCoversAnyDistribution) {
+    constexpr int kPopulation = 600;
+    SpatialGrid grid{16.0f};
+    grid.reserve(kPopulation);
+    for (int perCell = 1; perCell <= kPopulation; ++perCell) {
+        grid.clear();
+        const IRTest::AllocationCounter counter;
+        for (int i = 0; i < kPopulation; ++i) {
+            const int cell = i / perCell;
+            grid.insert(
+                static_cast<IREntity::EntityId>(i + 1),
+                IRMath::vec3(IRMath::ivec3(cell % 25, cell / 25, perCell)) * 16.0f
+            );
+        }
+        ASSERT_EQ(counter.allocations(), 0u) << perCell << " entities per cell";
+    }
+}
+
+TEST(SpatialGridTest, QueriesMatchBruteForceAcrossRebuilds) {
+    struct Frame {
+        int population_;
+        float span_;
+        bool reserves_;
+    };
+    constexpr float kCellSize = 16.0f;
+    SpatialGrid grid{kCellSize};
+    std::mt19937 rng(7063u);
+    const auto coordinate = [&rng](float span) {
+        return (static_cast<float>(rng() >> 8u) / 16777216.0f - 0.5f) * span;
+    };
+    const auto point = [&coordinate](float span) {
+        const float x = coordinate(span);
+        const float y = coordinate(span);
+        return IRMath::vec3(x, y, coordinate(span));
+    };
+
+    // Movement, growth, shrinkage, an empty frame, and one crowded cell.
+    const Frame frames[] = {
+        {64, 200.0f, true},
+        {64, 300.0f, true},
+        {900, 200.0f, false},
+        {40, 100.0f, true},
+        {0, 100.0f, true},
+        {1500, 160.0f, true},
+        {500, 12.0f, false},
+    };
+    std::vector<SpatialHit> hits;
+    std::vector<SpatialHit> capped;
+    for (const Frame &frame : frames) {
+        SCOPED_TRACE(testing::Message() << frame.population_ << " over " << frame.span_);
+        grid.clear();
+        if (frame.reserves_) {
+            grid.reserve(static_cast<std::size_t>(frame.population_));
+        }
+        std::vector<SpatialHit> inserted;
+        for (int i = 0; i < frame.population_; ++i) {
+            inserted.push_back(
+                SpatialHit{static_cast<IREntity::EntityId>(rng()), point(frame.span_)}
+            );
+            grid.insert(inserted.back().id_, inserted.back().pos_);
+        }
+        for (const float radius : {2.5f, 16.0f, 47.0f, 400.0f}) {
+            for (int query = 0; query < 12; ++query) {
+                const IRMath::vec3 center = point(frame.span_ * 1.2f);
+                const std::vector<SpatialHit> inSphere =
+                    scanInCellOrder(inserted, kCellSize, [&](const SpatialHit &hit) {
+                        const IRMath::vec3 delta = hit.pos_ - center;
+                        return IRMath::dot(delta, delta) <= radius * radius;
+                    });
+                grid.queryRadius(center, radius, hits);
+                ASSERT_NO_FATAL_FAILURE(expectSameHits(hits, inSphere));
+
+                const std::size_t cap = inSphere.size() / 2 + 1;
+                grid.queryRadius(center, radius, capped, cap);
+                hits.resize(IRMath::min(cap, hits.size()));
+                ASSERT_NO_FATAL_FAILURE(expectSameHits(capped, hits));
+
+                const IRMath::vec3 lo = center - IRMath::vec3(radius, radius * 0.5f, radius);
+                const IRMath::vec3 hi = center + IRMath::vec3(radius * 0.25f, radius, radius);
+                grid.queryAabb(lo, hi, hits);
+                ASSERT_NO_FATAL_FAILURE(expectSameHits(
+                    hits,
+                    scanInCellOrder(inserted, kCellSize, [&](const SpatialHit &hit) {
+                        return hit.pos_.x >= lo.x && hit.pos_.x <= hi.x && hit.pos_.y >= lo.y &&
+                               hit.pos_.y <= hi.y && hit.pos_.z >= lo.z && hit.pos_.z <= hi.z;
+                    })
+                ));
+            }
+        }
+    }
+}
+
+TEST(SpatialGridTest, AssignedGridsAreIndependentAndReusable) {
+    SpatialGrid source{16.0f};
+    for (IREntity::EntityId id = 1; id <= 40; ++id) {
+        source.insert(id, IRMath::vec3(static_cast<float>(id), 0.0f, 0.0f));
+    }
+    std::vector<SpatialHit> hits;
+
+    SpatialGrid copy;
+    copy.insert(99, IRMath::vec3(0.0f));
+    copy = source;
+    source.clear();
+    source.insert(50, IRMath::vec3(0.0f));
+    copy.queryRadius(IRMath::vec3(0.0f), 100.0f, hits);
+    EXPECT_EQ(hits.size(), 40u);
+    EXPECT_FALSE(containsId(hits, 99));
+    EXPECT_FALSE(containsId(hits, 50));
+
+    SpatialGrid moved;
+    moved = std::move(copy);
+    moved.insert(41, IRMath::vec3(41.0f, 0.0f, 0.0f));
+    moved.queryRadius(IRMath::vec3(0.0f), 100.0f, hits);
+    EXPECT_EQ(hits.size(), 41u);
+
+    copy = SpatialGrid{8.0f};
+    copy.queryRadius(IRMath::vec3(0.0f), 100.0f, hits);
+    EXPECT_TRUE(hits.empty());
+    copy.insert(7, IRMath::vec3(-3.0f, 0.0f, 0.0f));
+    copy.queryRadius(IRMath::vec3(0.0f), 100.0f, hits);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits.front().id_, 7u);
+}
+
 // ---- BUILD_SPATIAL_INDEX system + IRPrefab::Spatial query surface --------
+
+// Puts tagged entities in a second archetype.
+struct C_SpatialGridTestMarker {
+    int value_ = 0;
+};
 
 class SpatialIndexSystemTest : public testing::Test {
   protected:
@@ -188,9 +449,78 @@ class SpatialIndexSystemTest : public testing::Test {
         m_system_manager.executePipeline(IRTime::Events::UPDATE);
     }
 
+    // One frame of the system's own hooks with row `i` at `position(i)`.
+    // Returns what the per-entity ticks allocated.
+    template <typename Position>
+    std::size_t countTickAllocations(
+        IRSystem::System<IRSystem::BUILD_SPATIAL_INDEX> &system,
+        const std::vector<IREntity::EntityId> &entities,
+        Position position
+    ) {
+        std::vector<IRComponents::C_WorldTransform> transforms;
+        for (std::size_t i = 0; i < entities.size(); ++i) {
+            auto &transform = IREntity::getComponent<IRComponents::C_WorldTransform>(entities[i]);
+            transform.translation_ = position(static_cast<int>(i));
+            transforms.push_back(transform);
+        }
+        system.beginTick();
+        const IRComponents::C_SpatialQueryable tag{};
+        const IRTest::AllocationCounter counter;
+        for (std::size_t i = 0; i < entities.size(); ++i) {
+            system.tick(entities[i], transforms[i], tag);
+        }
+        const std::size_t allocations = counter.allocations();
+
+        std::vector<SpatialHit> hits;
+        IRPrefab::Spatial::queryRadius(position(0), 1500.0f, hits);
+        EXPECT_EQ(hits.size(), entities.size());
+        return allocations;
+    }
+
     IREntity::EntityManager m_entity_manager;
     IRSystem::SystemManager m_system_manager;
 };
+
+TEST_F(SpatialIndexSystemTest, PerEntityBuildNeverAllocates) {
+    std::vector<IREntity::EntityId> entities;
+    for (int i = 0; i < 512; ++i) {
+        entities.push_back(makeQueryable(IRMath::vec3(0.0f)));
+    }
+    for (int i = 0; i < 16; ++i) {
+        entities.push_back(
+            IREntity::createEntity(
+                IRComponents::C_WorldTransform{},
+                IRComponents::C_SpatialQueryable{},
+                C_SpatialGridTestMarker{i}
+            )
+        );
+    }
+    const auto lattice = [](int i) {
+        return IRMath::vec3(
+                   static_cast<float>(i % 8),
+                   static_cast<float>((i / 8) % 8),
+                   static_cast<float>(i / 64)
+               ) *
+               64.0f;
+    };
+    IRSystem::System<IRSystem::BUILD_SPATIAL_INDEX> system;
+
+    EXPECT_EQ(countTickAllocations(system, entities, lattice), 0u) << "first build";
+    EXPECT_EQ(countTickAllocations(system, entities, lattice), 0u) << "identical repeat";
+    const auto oneMoved = [&](int i) { return i == 5 ? IRMath::vec3(-640.0f) : lattice(i); };
+    EXPECT_EQ(countTickAllocations(system, entities, oneMoved), 0u) << "one entity to a new cell";
+    const auto allMoved = [&](int i) { return lattice(i) + IRMath::vec3(6400.0f, 0.0f, 0.0f); };
+    EXPECT_EQ(countTickAllocations(system, entities, allMoved), 0u) << "all to new cells";
+    const auto oneCell = [&](int) { return lattice(0); };
+    EXPECT_EQ(countTickAllocations(system, entities, oneCell), 0u) << "all in one cell";
+    const auto otherCell = [&](int) { return IRMath::vec3(-6400.0f); };
+    EXPECT_EQ(countTickAllocations(system, entities, otherCell), 0u) << "all in another cell";
+
+    for (int i = 0; i < 700; ++i) {
+        entities.push_back(makeQueryable(IRMath::vec3(0.0f)));
+    }
+    EXPECT_EQ(countTickAllocations(system, entities, lattice), 0u) << "after a spawn";
+}
 
 TEST_F(SpatialIndexSystemTest, IndexesQueryableEntitiesWithInlinePosition) {
     const IRMath::vec3 nearPos(5.0f, 0.0f, 0.0f);
