@@ -104,6 +104,10 @@ mtime() {
     python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1" | tr -d '\r'
 }
 
+# The time the record dates an output with to have it remade.
+MADE_OLD_NS="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1])
+import ir_build_record; print(ir_build_record._OLDEST_NS)' "$(dirname "$IR_BUILD_RECORD")" | tr -d '\r')"
+
 # build_twice <label> <target>: the first build writes the outside output,
 # which also counts as an input, so only the second can be accepted.
 build_twice() {
@@ -198,7 +202,7 @@ expect_aliases_kept() {
     assert_eq "$(for name in "$ALIASES"/*; do mtime "$name"; done)" "$before" \
         "$label: the other names keep their times"
     assert_eq "$(recorded other)" "yes" "$label: that build is recorded"
-    assert_eq "$(mtime "$OBJECT")" "1000000000" "$label: the output itself is made old"
+    assert_eq "$(mtime "$OBJECT")" "$MADE_OLD_NS" "$label: the output itself is made old"
     assert_eq "$("$EXE" | tr -d '\r')" "second" "$label: the program still runs"
     build "$label, the target" plain
     assert_contains "$(verdict plain)" "plain: current" "$label: the target is accepted"

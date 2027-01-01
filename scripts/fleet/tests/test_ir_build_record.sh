@@ -394,7 +394,12 @@ fi
 echo "T16: a build that cannot start a record leaves no earlier one behind"
 STUBS="$FIXTURE/stubs"
 mkdir -p "$STUBS"
-printf '#!/usr/bin/env bash\necho "no python here" >&2\nexit 1\n' > "$STUBS/python3"
+export REAL_PYTHON="$(command -v python3)"
+cat > "$STUBS/python3" <<'PYTHON_EOF'
+#!/usr/bin/env bash
+[[ "$1" != */ir_build_record.py ]] || exit 1
+exec "$REAL_PYTHON" "$@"
+PYTHON_EOF
 chmod +x "$STUBS/python3"
 build zero "T16 before" --target alpha
 assert_eq "$(recorded alpha)" "yes" "T16: recorded before"

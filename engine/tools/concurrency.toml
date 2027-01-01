@@ -41,6 +41,11 @@ workers = "auto"
 # How long ir-acquire blocks before giving up on a contended lock.
 queue_timeout_seconds = 600
 
+# How long a queued benchmark may hold later cpu requests back while running
+# builds finish, and how long they may then pass it before it does so again.
+reservation_seconds = 300
+reservation_gap_seconds = 60
+
 [quiet]
 # Whether an unflagged `ir-acquire benchmark` raises the host-wide quiet
 # window: on | off. Off, a benchmark still takes its locks and reports

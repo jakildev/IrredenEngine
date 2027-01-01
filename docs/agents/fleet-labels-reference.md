@@ -162,7 +162,7 @@ never orphan replay that could erase resumed ownership. Issue claims are unchang
 
 `cleanup --gh` sweeps transient claims after their TTL (30 min for review/amend/resolve;
 `FLEET_CLAIM_STALE_SECS_PLANNING` for planning), or after a missing/mismatched same-host
-liveness marker exceeds `FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS` (120 s), and replays orphans.
+liveness marker exceeds `FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS` (120 s), and replays orphans. A failed review-label removal is only noted, so these rules judge that label even on a merged PR.
 A past-TTL `fleet:amending-*`, `fleet:claim-*` or `fleet:stewarding-*` label survives while live;
 another host's stays until a 12 h backstop ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
 Reviewer projections skip `fleet:amending-*`; worker feedback/conflict tiers skip
@@ -236,12 +236,12 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
 - `human:re-review` — **human** pushed commits and wants a re-review;
   cleared by the verdict edge.
 - `human:hold` — **human**: `fleet-automerge` never merges it. The fleet's `gh` launchers refuse a dispatched session's write to it; agents use the next label.
-- `fleet:merge-hold-<comment id>` — **any fleet session**, through `fleet-merge-hold set <PR> --reason <why>` with one of `--after-merge`, `--after-close`, `--reading` or `--owner-step` (the owner's `human:baseline-raise`, never the merge decision): only the merge waits, and review, amend, conflict and rebase work go on. Use it in place of `fleet:needs-human`, which stops every lane, when the PR itself is done. Never by hand: a label with no record, `fleet:merge-hold` alone included, blocks and is flagged. R17 lifts a met hold; for a reading it leaves `fleet:merge-hold-<comment id>.<head>`, which lets only that head merge. An owner step is met once the owner's `human:baseline-raise` is on, and the merge does not wait for the lift ([lane](../design/auto-merge-lane.md#merge-holds)).
+- `fleet:merge-hold-<comment id>` — **any fleet session**, through `fleet-merge-hold set <PR> --reason <why>` with one of `--after-merge`, `--after-close`, `--reading` or `--owner-step` (the owner's `human:baseline-raise`, never the merge decision): only the merge waits, and review, amend, conflict and rebase work go on. Use it in place of `fleet:needs-human`, which stops every lane, when the PR itself is done. The fleet's `gh` launchers refuse direct writes by dispatched sessions. A label with no record, `fleet:merge-hold` alone included, blocks and is flagged. R17 lifts a met hold; for a reading it leaves `fleet:merge-hold-<comment id>.<head>`, which lets only that head merge. An owner step is met once the owner's `human:baseline-raise` is on, and the merge does not wait for the lift ([lane](../design/auto-merge-lane.md#merge-holds)).
 - `human:baseline-raise` — **repository owner**: permits baseline growth, and is the owner's whole step: the lane merges the PR once it is approved and `baseline-edits` is current. A dispatched session's write to it is refused (`fleet_label_guard.py`).
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
-- `fleet:checks-red` — **reconcile R12** compared an approved master-based engine PR's red head with the
-  master base that run tested (ungraded: the graded runs around it), then handed an own failure, or one unread for 4 h, to
+- `fleet:checks-red` — **R12** compares engine failures with tested master or its graded neighbours. Before review,
+  the scout routes proven short failures. After approval, reconcile routes own failures and those unread for 4 h to
   `fleet:needs-fix` (first) or `fleet:needs-human` (later). Inherited, never-started, stale: not routed. A stack child keeps `fleet:approved`.
 - `fleet:merger-cooldown` — **merger** touched the PR; skip until the next iteration.
 - `fleet:sweep-cooldown` — **`fleet-claim cleanup --gh`** removed the PR's

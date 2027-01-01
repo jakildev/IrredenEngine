@@ -3,6 +3,9 @@
 #include <irreden/render/frame_start_pacing.hpp>
 #include <irreden/render/gpu_submission_fences.hpp>
 
+#include <limits>
+#include <vector>
+
 namespace {
 
 using IRRender::detail::FrameStartPacing;
@@ -212,6 +215,122 @@ TEST(FrameStartPacing, GpuSpikeDoesNotDelayTheNextFramePastCompletion) {
     EXPECT_LE(frame.time_, frame.completionTime_ + 0.001003);
     EXPECT_EQ(frame.submissions_.completedSerial(), 1u);
     EXPECT_EQ(frame.submissions_.inFlight(), 0u);
+}
+
+struct PacedRun {
+    // Per paced start, how far it fell past the end of the GPU frame it
+    // waited on; zero for a start that overlapped that frame.
+    std::vector<double> lateSeconds_;
+    std::vector<double> estimates_;
+    int limitedSamples_ = 0;
+
+    double worstLateSeconds() const {
+        double worst = 0.0;
+        for (const double late : lateSeconds_) {
+            worst = IRMath::max(worst, late);
+        }
+        return worst;
+    }
+};
+
+// Virtual time through the overlap loop: pace against the submitted frame, do
+// the CPU work, join that frame, record its samples, submit the next one.
+PacedRun runPacedFrames(
+    IRRender::detail::FrameStartPacingParameters parameters,
+    const std::vector<double> &gpuSecondsPerFrame,
+    double cpuSeconds = 0.0005
+) {
+    FrameStartPacing pacing{parameters};
+    PacedRun run;
+    double time = 1.0;
+    double submittedAt = time;
+    for (const double gpuSeconds : gpuSecondsPerFrame) {
+        const double completesAt = submittedAt + gpuSeconds;
+        const auto delay = pacing.prepareCpuFrame(
+            submittedAt,
+            [&time] { return time += 0.000001; },
+            [&time](double seconds) { time += seconds; },
+            [&time, completesAt] { return time >= completesAt; }
+        );
+        if (delay) {
+            run.lateSeconds_.push_back(IRMath::max(time - completesAt, 0.0));
+        }
+        time += cpuSeconds;
+        pacing.recordCpuTime(cpuSeconds);
+        time = IRMath::max(time, completesAt);
+        run.limitedSamples_ += pacing.recordGpuTime(gpuSeconds) ? 1 : 0;
+        run.estimates_.push_back(pacing.gpuEstimate());
+        submittedAt = time;
+    }
+    return run;
+}
+
+std::vector<double> steadyFramesWithSpike(double steadySeconds, double spikeSeconds) {
+    std::vector<double> frames(80, steadySeconds);
+    frames[20] = spikeSeconds;
+    return frames;
+}
+
+TEST(FrameStartPacing, OneLongGpuFrameDoesNotDelayLaterMetalStarts) {
+    auto unlimited = kMetalFrameStartPacing;
+    unlimited.gpuSampleLimitRatio_ = std::numeric_limits<double>::infinity();
+    const auto frames = steadyFramesWithSpike(0.011, 0.200);
+
+    const PacedRun limited = runPacedFrames(kMetalFrameStartPacing, frames);
+    EXPECT_GT(limited.lateSeconds_.size(), 70u);
+    EXPECT_LE(limited.worstLateSeconds(), 0.0001);
+    EXPECT_EQ(limited.limitedSamples_, 1);
+
+    EXPECT_GT(runPacedFrames(unlimited, frames).worstLateSeconds(), 0.010);
+}
+
+TEST(FrameStartPacing, AlternatingLongGpuFramesEachStayLimited) {
+    std::vector<double> frames(80, 0.011);
+    for (const int spike : {20, 22, 24, 26}) {
+        frames[spike] = 0.200;
+    }
+    const PacedRun run = runPacedFrames(kMetalFrameStartPacing, frames);
+    EXPECT_EQ(run.limitedSamples_, 4);
+    EXPECT_LE(run.worstLateSeconds(), 0.0001);
+}
+
+TEST(FrameStartPacing, TheMetalGpuEstimateFollowsALoadStepWithinTwentyFiveSamples) {
+    FrameStartPacing pacing{kMetalFrameStartPacing};
+    for (int sample = 0; sample < 20; ++sample) {
+        pacing.recordGpuTime(0.0001);
+    }
+    int samples = 0;
+    while (pacing.gpuEstimate() < 0.9 * 0.011 && samples < 100) {
+        // The first long sample is the only one the limit can act on.
+        EXPECT_EQ(pacing.recordGpuTime(0.011), samples == 0);
+        ++samples;
+    }
+    EXPECT_LE(samples, 25);
+}
+
+// A sequence of GPU samples whose estimate must be the plain running mean, bit
+// for bit.
+void expectPlainRunningMean(
+    IRRender::detail::FrameStartPacingParameters parameters, const std::vector<double> &samples
+) {
+    FrameStartPacing pacing{parameters};
+    double mean = samples.front();
+    pacing.recordGpuTime(mean);
+    for (std::size_t i = 1; i < samples.size(); ++i) {
+        mean = 0.9 * mean + 0.1 * samples[i];
+        EXPECT_FALSE(pacing.recordGpuTime(samples[i]));
+        EXPECT_EQ(pacing.gpuEstimate(), mean) << "sample " << i;
+    }
+}
+
+TEST(FrameStartPacing, TheSampleLimitLeavesEveryOtherEstimateUntouched) {
+    std::vector<double> steady;
+    for (int sample = 0; sample < 60; ++sample) {
+        steady.push_back(0.011 + 0.0004 * (sample % 7) - 0.0003 * (sample % 3));
+    }
+    expectPlainRunningMean(kMetalFrameStartPacing, steady);
+    // OpenGL sets no limit, so not even a spike is changed.
+    expectPlainRunningMean(kOpenGLFrameStartPacing, steadyFramesWithSpike(0.011, 0.200));
 }
 
 TEST(FrameStartPacing, TheSleepSliceSetsHowSoonAnEarlyCompletionEndsTheWait) {

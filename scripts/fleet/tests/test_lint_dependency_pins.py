@@ -5,7 +5,8 @@ Version lines, the vendored version header, and the README inventory.
 Hermetic: every case writes a throwaway git repository holding synthetic CMake
 files, dependency pages and a README, swaps the lint's PAGES / USER_OVERRIDES /
 VENDORED tables for ones naming those synthetic dependencies, and runs the lint
-with `--root`; nothing reads the real repository.
+with `--root`. `WorkflowPaths` alone reads the real repository, to learn which
+files the lint opens there.
 
 A missing subject fails every case rather than exiting 3: the subject is a new
 lint, and `fleet-positive-control` against the tree before it must read as
@@ -14,6 +15,7 @@ failing, not as a suite that ran nothing."""
 import importlib.util
 import io
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -21,6 +23,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 SUBJECT = Path(__file__).resolve().parents[2] / "lint_dependency_pins.py"
+ROOT = SUBJECT.parents[1]
+WORKFLOW = ".github/workflows/dependency-pins.yml"
+sys.path.insert(0, str(ROOT / "scripts/fleet"))
+from fleet_owed_workflows import admits  # noqa: E402
+from fleet_test_subjects import paths_list  # noqa: E402
+
 lint = None
 if SUBJECT.is_file():
     _spec = importlib.util.spec_from_file_location("lint_dependency_pins", SUBJECT)
@@ -610,6 +618,50 @@ class Setup(LintCase):
         rc, _, err = self.run_lint()
         self.assertEqual(rc, 2)
         self.assertIn("no FetchContent_Declare", err)
+
+
+class WorkflowPaths(unittest.TestCase):
+    """dependency-pins.yml starts on a change to any file the lint reads."""
+
+    # CMake files that do not exist: at the root, nested, and in no known tree.
+    NEW_CMAKE = ("CMakeLists.txt", "new.cmake", "new/deep/CMakeLists.txt", "new/deep/new.cmake")
+
+    @staticmethod
+    def files_read():
+        """The repo-relative path of every file the lint opens in this tree."""
+        opened, read_text = set(), Path.read_text
+
+        def recording(path, *args, **kwargs):
+            opened.add(path.resolve().relative_to(ROOT).as_posix())
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", recording), redirect_stdout(io.StringIO()):
+            if lint.main(["--root", str(ROOT)]) != 0:
+                raise AssertionError("the committed tree does not pass the lint")
+        return opened
+
+    def unadmitted(self, text):
+        wanted = sorted({*self.files_read(), *self.NEW_CMAKE, WORKFLOW,
+                         SUBJECT.relative_to(ROOT).as_posix(),
+                         Path(__file__).resolve().relative_to(ROOT).as_posix()})
+        return {event: [path for path in wanted if not admits(paths_list(text, event), path)]
+                for event in ("push", "pull_request")}
+
+    def test_both_lists_admit_every_file_the_lint_reads(self):
+        read = self.files_read()
+        for path in ("README.md", MANIFEST, f"{PAGES_DIR}/fmt.md", lint.VENDORED["METAL_CPP"][1]):
+            self.assertIn(path, read)
+        self.assertEqual(self.unadmitted((ROOT / WORKFLOW).read_text(encoding="utf-8")),
+                         {"push": [], "pull_request": []})
+
+    def test_control_a_list_without_the_cmake_pattern_is_reported(self):
+        text = (ROOT / WORKFLOW).read_text(encoding="utf-8")
+        entry = "      - '**.cmake'\n"
+        self.assertEqual(text.count(entry), 2)
+        for event, paths in self.unadmitted(text.replace(entry, "")).items():
+            with self.subTest(event=event):
+                self.assertIn(MANIFEST, paths)
+                self.assertIn("new/deep/new.cmake", paths)
 
 
 if __name__ == "__main__":

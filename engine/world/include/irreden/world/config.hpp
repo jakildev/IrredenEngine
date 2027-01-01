@@ -322,6 +322,22 @@ class WorldConfig {
             "metal_overlap_test_lead_mode",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::STRING>>("")
         );
+        // Measurement-only: holds back the GPU work of chosen Metal frames by
+        // this many milliseconds. Zero injects nothing. The first frame is a row
+        // of the profile report's per-frame records; an interval of zero injects
+        // once. No creation sets these; a perf preset selects an arm.
+        m_config.addEntry(
+            "metal_test_gpu_delay_ms",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::NUMBER>>(0.0)
+        );
+        m_config.addEntry(
+            "metal_test_gpu_delay_first_frame",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(0)
+        );
+        m_config.addEntry(
+            "metal_test_gpu_delay_frame_interval",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(0)
+        );
         m_config.addEntry(
             "presented_pick_previous_completed_test_fault",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::BOOLEAN>>(false)

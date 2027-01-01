@@ -5,6 +5,8 @@ Subcommands:
   view <N>      full PR detail (body + comments + reviews + inline review threads)
   diff <N>      raw diff text
   comments <N>  flat timeline of conversation + review-summary + inline comments
+                `view` and `comments` print the newest perf-gate report only,
+                with a count of the older ones; --all-perf prints every one
   fork-of <N>   the merger's fork-of-other-PR verdict and merged-parent rebase
                 boundary, as exactly two lines:
                   fork-of: none | <upstream-N> <upstream-headRefName> <upstream-sha>
@@ -23,7 +25,8 @@ Outside accounts:
 
 Cache policy:
   `comments` fetches from GitHub at invocation. Its consumer — the feedback
-  lane's "one item per output line, none may be dropped" checklist — is woken
+  lane's "one item per output line, none may be dropped" checklist, whose one
+  exception is an older perf-gate report, counted on its own line — is woken
   BY the review that postdates the scout's snapshot, so reading the cache there
   is structurally guaranteed to drop the triggering item. On a `gh` failure it
   serves the cached record with a loud stderr warning naming the snapshot time.
@@ -75,6 +78,9 @@ CACHE_FALLBACK_NOTE = (
     "newer comments/reviews may be missing"
 )
 SNAPSHOT_HINT = "'comments' is the live subcommand"
+
+# The first line of a perf-gate workflow report.
+PERF_GATE_MARKER = "<!-- perf-gate -->"
 
 # Passing it is a failure, never a truncated `none`: a commit range this long
 # is a branch that merged a busy base in, not a stack the merger can name.
@@ -180,6 +186,18 @@ def fetch_live_pr(slug, pr_number, fields="number,comments,reviews"):
     return detail
 
 
+def fold_perf_reports(comments, show_all):
+    """`(comments, note)`: without every perf-gate report but the newest, and
+    the line that counts what was left out ("" when nothing was)."""
+    reports = [c for c in comments
+               if (c.get("body") or "").startswith(PERF_GATE_MARKER)]
+    if show_all or len(reports) < 2:
+        return comments, ""
+    older = {id(c) for c in reports[:-1]}
+    note = f"[{len(older)} older perf-gate report(s) omitted; --all-perf prints them]"
+    return [c for c in comments if id(c) not in older], note
+
+
 def cmd_view(args):
     detail = read_cached_pr(args.repo, args.pr_number)
     if detail is None:
@@ -204,9 +222,11 @@ def cmd_view(args):
         print(detail["body"])
         print()
 
-    comments = detail.get("comments", [])
+    comments, omitted = fold_perf_reports(detail.get("comments", []), args.all_perf)
     if comments:
         print("## Comments")
+        if omitted:
+            print(omitted)
         for c in comments:
             author = (c.get("author") or {}).get("login", "?")
             print(f"\n### {author} at {c.get('createdAt', '')}")
@@ -293,7 +313,10 @@ def cmd_comments(args):
             )
 
     any_output = False
-    for c in detail.get("comments", []):
+    comments, omitted = fold_perf_reports(detail.get("comments", []), args.all_perf)
+    if omitted:
+        print(omitted)
+    for c in comments:
         author = (c.get("author") or {}).get("login", "?")
         body = (c.get("body") or "").rstrip()
         print(f"[comment {c.get('createdAt', '')}] {author}: {body}")
@@ -457,6 +480,9 @@ def main():
             "--repo", default="engine", choices=["engine", "game"],
             help="Which repo to read (default: engine).",
         )
+        if name in ("view", "comments"):
+            sp.add_argument("--all-perf", action="store_true",
+                            help="Print every perf-gate report, not only the newest.")
         sp.set_defaults(handler=fn)
     args = parser.parse_args()
     sys.exit(args.handler(args))

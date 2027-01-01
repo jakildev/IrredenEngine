@@ -35,9 +35,11 @@ WARMUP_DIVISOR = 4
 INTEGER_COLUMNS = {
     "frame", "updates", "staged_bytes", "in_flight_at_start", "start_wait_completed",
     "input_waits", "start_core", "cpu_bound", "left_in_flight", "present_core",
+    "gpu_sample_limited",
 }
 TEXT_COLUMNS = {"start"}
 START_MODES = ("joined", "unpaced", "short", "long")
+PACED_STARTS = ("short", "long")
 REPORTED_EFFICIENCY_CORES = re.compile(
     r"^Steady efficiency-core starts: \d+/\d+ \([\d.]+%\) cores=(\S+)$", re.M
 )
@@ -147,6 +149,20 @@ def gpu_values(records: list[dict], column: str) -> list[float]:
     return [r[column] for r in records if r.get(column) is not None]
 
 
+def worst_late_start(records: list[dict]) -> float | None:
+    """The latest paced start against the end of the GPU frame it waited on;
+    zero when every such start was early. None when no paced start has a reading:
+    a report written before the column, or a run with overlap off."""
+    readings = [r["start_after_gpu_end_ms"] for r in records
+                if r["start"] in PACED_STARTS and r.get("start_after_gpu_end_ms") is not None]
+    return max(0.0, *readings) if readings else None
+
+
+def limited_samples(records: list[dict]) -> int | None:
+    readings = gpu_values(records, "gpu_sample_limited")
+    return sum(readings) if readings else None
+
+
 def summarize(records: list[dict], efficiency_cores: frozenset[int]) -> dict:
     """Steady-frame summary of one run's records.
 
@@ -229,6 +245,8 @@ def summarize(records: list[dict], efficiency_cores: frozenset[int]) -> dict:
         "updated_input_to_present_ms": mean(updated_latencies),
         "updated_input_to_present_p99_ms": p99(updated_latencies),
         "frames_without_update": sum(r["updates"] == 0 for r in frames),
+        "worst_late_start_ms": worst_late_start(frames),
+        "gpu_samples_limited": limited_samples(frames),
         "median_staged_bytes": median_staged,
         "by_core_class": by_class,
         "by_core_class_and_staging": by_staging,

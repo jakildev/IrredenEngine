@@ -28,6 +28,7 @@ class FastTier(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         shutil.copy2(_RUNNER, self.root / "run_all.sh")
+        shutil.copy2(_TESTS_DIR / "lib_scrub_env.sh", self.root / "lib_scrub_env.sh")
 
     def write(self, name, body):
         path = self.root / name
@@ -126,10 +127,7 @@ class FastTier(unittest.TestCase):
         self.write("test_skip.sh", "echo 'SKIP: absent subject' >&2\nexit 3\n")
         self.write("test_slow.sh", "sleep 5\n")
         self.manifest(["test_fail.sh", "test_skip.sh", "test_slow.sh"])
-        result = self.run_runner(
-            "--tier", "fast", "--timeout", "1",
-            env={"RUN_ALL_NO_EXTERNAL_TIMEOUT": "1"},
-        )
+        result = self.run_runner("--tier", "fast", "--timeout", "1")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 1)
         self.assertIn("FAIL  test_fail.sh (exit 4)", output)

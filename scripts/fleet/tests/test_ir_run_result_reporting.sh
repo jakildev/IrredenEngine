@@ -56,6 +56,8 @@ kill_recorded_pids() {
     return 0
 }
 trap 'release_holder; kill_recorded_pids; rm -rf "$FAKE_BUILD"' EXIT
+# Shell stubs have no display dependency, including in a sandboxed session.
+export FLEET_DISPLAY_PLATFORM=linux
 export IR_LOCK_ROOT="$FAKE_BUILD/locks"
 # Every window asserted here is opted in; test_quiet_guard.sh owns the default.
 export IR_QUIET_GUARD=on
@@ -380,6 +382,8 @@ assert_absent "$OUT" "ALIVE-TIMEOUT exe=short-run" \
     "no watchdog verdict for a run that fits its budget"
 assert_contains "$OUT" "ir-run: queued on the gpu lock for" \
     "a queued run says it is waiting on the lock"
+assert_contains "$OUT" "behind gpu sleep pid" "queue line names the GPU holder"
+assert_contains "$OUT" "(age " "queue line gives the holder age"
 assert_contains "$OUT" "gpu lock granted after" "and says when the run clock starts"
 
 echo "watchdog still fires after the lock is granted:"

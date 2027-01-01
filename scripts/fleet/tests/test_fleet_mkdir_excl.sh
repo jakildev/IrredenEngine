@@ -245,7 +245,7 @@ fi
 echo "== A2: helper-backed acquisitions"
 census=$(scan census "$SCRIPT_DIR")
 printf '%s\n' "$census" | sed 's/^/    /'
-expected="fleet-claim 3
+expected="fleet-claim 4
 fleet-common.sh 1
 fleet-dispatcher 3
 fleet-gh-token 1

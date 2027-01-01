@@ -11,7 +11,7 @@ measured number rather than an eyeball judgment.
 
 The jitter children (#1920 round-to-cell depth bands, #1883 per-axis seams)
 validate their fixes against this harness: a shape that FAILs the gate on
-`origin/master` should pass once its fix lands. The current per-shape numbers
+`origin/master` should pass once its fix lands. The historical per-shape readings
 are in [Baseline](#baseline-macos--metal-25601440-originmaster-renderer).
 
 ## What the metric measures, and why curvature not speed
@@ -87,8 +87,12 @@ near-zero flicker.
 
 ## Baseline (macOS / Metal, 2560×1440, origin/master renderer)
 
+These readings predate field normals at cardinal yaw. A passing aggregate score
+can hide a single banded frame. The [crossing check](sdf-receiver-geometry.md#field-normals-through-cardinal-yaw)
+grades that frame against its immediate neighbours.
+
 Measured 2026-12-28 on macOS 27.2.1 (Apple M4 Max, Metal), on `origin/master`
-`4d1ba0ab3` with the [field normal](sdf-receiver-geometry.md#field-normals-under-residual-yaw)
+`4d1ba0ab3` with the [field normal](sdf-receiver-geometry.md#field-normals-through-cardinal-yaw)
 in the lighting kernel, with
 `RENDER=both bash scripts/dev/shape-rotate-jitter-sweep`: default zoom 8, 360
 steps (1°/step), 30 deg/s, `--pivot-origin`, ROI = centred half of the tracking
@@ -181,11 +185,10 @@ winner changes, and lighting by the slot's normal moved the texel between three
 Lambert tones. Under `--debug-overlay normals` the scored region held exactly 3
 colours at yaw 0 and at yaw 30 on both shapes.
 
-Under residual camera yaw the lighting kernel now takes the lit normal of a
-non-box shape texel from the shape's field
-([contract](sdf-receiver-geometry.md#field-normals-under-residual-yaw)), which
-does not depend on the displayed slot. The stored depth, slot, colour and owner
-are unchanged. The SDF column before and after, same host and settings:
+The first fix used the field gradient only between cardinals. The
+[current rule](sdf-receiver-geometry.md#field-normals-through-cardinal-yaw)
+also uses it at the crossing. Both preserve the stored depth, slot, colour
+and owner. This table compares SDF scores before and after the first fix.
 
 | shape        | before | after | change |
 |--------------|--------|-------|--------|
@@ -198,11 +201,12 @@ are unchanged. The SDF column before and after, same host and settings:
 | wedge        | 3.56   | 0.80  | falls  |
 | curved_panel | 14.25  | 1.89  | passes |
 
-The four revolved shapes rise and stay at least 2.99 under the gate. With three
-flat tones only the texels on a slot boundary changed between frames; with the
-field normal every lit texel carries a tone that turns with the view, and the
-cardinal frames (yaw 0, 90, 180, 270) keep the slot normals, so the frames beside
-them step. That cause is reasoned from the mechanism, not measured stage by stage.
+The four revolved shapes rose and stayed at least 2.99 below the gate.
+With three flat tones only texels on a slot boundary changed between frames.
+With a field normal each lit texel could change tone as the camera turned.
+The four cardinal frames still used slot normals in that measurement,
+adding a step on each side of the crossing. The aggregate score includes
+both contributions.
 
 That the metric isolates crawl from *smooth* motion — the issue's stated crux — is
 proven separately by the unittest: a synthetic gradient sliding 1px/frame has a
@@ -217,8 +221,8 @@ voxel rows**. Setting `MAX_JITTER` replaces both.
 
 - **SDF, 4.0.** It was set between the clean SDF shapes and the two that crawled
   (ellipsoid at 7.88 and curved_panel at 14.25,
-  [before their fix](#cause-of-the-curved-sdf-crawl)). The highest SDF row is now
-  1.89; the gate was not tightened with that fix.
+  [before their fix](#cause-of-the-curved-sdf-crawl)). The highest SDF row after
+  the first fix was 1.89. The gate stayed at 4.0.
 - **Voxel, 5.0.** The sphere scores 4.72 without flickering (4.70 at the commit of
   the readings below). A ball given one fixed colour per surface point for the whole
   turn scores 4.78, and halving the yaw step halves the sphere's score to 2.43, which

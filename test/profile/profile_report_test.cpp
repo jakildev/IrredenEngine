@@ -980,6 +980,8 @@ TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) 
     joinedRecord.cpuOnCpuMs_ = 0.4f;
     joinedRecord.serializeJoinMs_ = 10.0f;
     joinedRecord.presentCore_ = 6;
+    // A joined start has no frame to be late against, so its value stays out.
+    joinedRecord.startAfterGpuEndMs_ = 7.0f;
     joined.overlap_ = joinedRecord;
 
     IRProfile::InputLatencyFrame unended = latencyFrame(12.0f, 6.0f, 2.0f, 1, false);
@@ -1001,6 +1003,9 @@ TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) 
     shortRecord.submitJoinMs_ = 0.125f;
     shortRecord.leftInFlight_ = true;
     shortRecord.presentCore_ = 3;
+    shortRecord.precedingEnded_ = true;
+    shortRecord.startAfterGpuEndMs_ = -0.125f;
+    shortRecord.gpuSampleLimited_ = true;
     unended.overlap_ = shortRecord;
 
     IRProfile::InputLatencyFrame unpresented = latencyFrame(12.0f, 6.0f, 2.0f, 1);
@@ -1042,15 +1047,15 @@ TEST(InputLatencyReport, OverlapRecordsAlignWithTheirFramesAndMarkAbsentFields) 
             "frame frame_ms updates staged_bytes in_flight_at_start start cpu_est_ms gpu_est_ms "
             "lead_ms start_wait_ms start_wait_completed input_wait_ms input_waits start_core "
             "drawable_wait_ms cpu_sample_ms cpu_est_after_ms on_cpu_ms submit_join_ms "
-            "serialize_join_ms cpu_bound left_in_flight present_core start_to_submit_ms "
-            "input_to_present_ms submit_to_end_ms submit_after_prior_end_ms "
-            "begin_after_prior_end_ms\n"
-            "0 16.0000 1 0 0 - - - - - - - - - - - - - - - - - - 4.0000 10.0000 2.0000 - -\n"
+            "serialize_join_ms cpu_bound left_in_flight present_core start_after_gpu_end_ms "
+            "gpu_sample_limited start_to_submit_ms input_to_present_ms submit_to_end_ms "
+            "submit_after_prior_end_ms begin_after_prior_end_ms\n"
+            "0 16.0000 1 0 0 - - - - - - - - - - - - - - - - - - - - 4.0000 10.0000 2.0000 - -\n"
             "1 16.0000 0 16 0 joined - - - 3.5000 0 0.0000 0 5 0.2500 0.5000 0.5000 0.4000 "
-            "0.0000 10.0000 0 0 6 4.0000 12.0000 2.0000 3.0000 2.0000\n"
+            "0.0000 10.0000 0 0 6 - - 4.0000 12.0000 2.0000 3.0000 2.0000\n"
             "2 16.0000 1 2048 1 short 0.6000 11.0000 0.1140 9.0000 1 0.0200 1 2 - 1.2500 "
-            "0.6650 1.0000 0.1250 0.0000 0 1 3 - - - - -\n"
-            "3 16.0000 1 4 1 long 2.0000 11.0000 1.1000 4.0000 0 0.0000 0 - - - - - - - - - - "
+            "0.6650 1.0000 0.1250 0.0000 0 1 3 -0.1250 1 - - - - -\n"
+            "3 16.0000 1 4 1 long 2.0000 11.0000 1.1000 4.0000 0 0.0000 0 - - - - - - - - - - - - "
             "4.0000 12.0000 2.0000 - -\n"
         ),
         std::string::npos
@@ -1088,9 +1093,9 @@ TEST(InputLatencyReport, AnOpenGLOverlapRecordMarksUnmeasuredFieldsAndSignsTheQu
     EXPECT_NE(
         text.find(
             "0 18.0000 - - 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - 2.0000 1.5000 - "
-            "0.2500 0.0000 0 1 - 2.0000 20.0000 17.0000 - -\n"
+            "0.2500 0.0000 0 1 - - - 2.0000 20.0000 17.0000 - -\n"
             "1 18.0000 - - 1 short 1.5000 17.0000 0.5000 15.0000 0 0.0000 0 - - 2.0000 1.5000 - "
-            "0.2500 0.0000 0 1 - 2.0000 20.0000 17.0000 -0.5000 0.0000\n"
+            "0.2500 0.0000 0 1 - - - 2.0000 20.0000 17.0000 -0.5000 0.0000\n"
         ),
         std::string::npos
     ) << text;

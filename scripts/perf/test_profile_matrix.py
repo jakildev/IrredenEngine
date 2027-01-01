@@ -143,6 +143,20 @@ class RoundOrderTest(unittest.TestCase):
         self.assertEqual([kwargs["env"] for _, kwargs in calls][:2], [None, environments["b"]])
         self.assertTrue(all(kwargs["check"] for _, kwargs in calls))
 
+    def test_only_explicitly_completed_paths_are_skipped(self):
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch("profile_matrix.subprocess.run") as run,
+        ):
+            root = Path(temporary)
+            saved = root / "a/round-1"
+            saved.mkdir(parents=True)
+            run_rounds(root, {"a": []}, [], 1, lambda: None)
+            run.assert_called_once()
+            run.reset_mock()
+            run_rounds(root, {"a": []}, [], 1, lambda: None, completed={saved})
+            run.assert_not_called()
+
     def test_each_case_can_supply_its_own_common_arguments(self):
         calls = []
         selected = {"frozen": ["--yaw", "0"], "moving": ["--yaw", "1"]}

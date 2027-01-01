@@ -664,6 +664,62 @@ TEST_F(MetalFrameOverlapTest, AShortLatestSampleKeepsShortLeadUnderALongEstimate
     device_->setGpuFrameTimingEnabled(false);
 }
 
+// Frames of a small copy, each reading its predecessor. The copy gives the GPU
+// work after an injected delay, as a drawn frame does.
+std::vector<IRProfile::FrameOverlapRecord>
+runCopyFrames(IRRender::RenderDevice &device, int frames) {
+    using namespace IRRender;
+    const std::array<std::uint32_t, 4> bytes{11, 22, 33, 44};
+    Buffer source(bytes.data(), sizeof(bytes), BUFFER_STORAGE_DYNAMIC);
+    Buffer snapshot(nullptr, sizeof(bytes), BUFFER_STORAGE_DYNAMIC);
+    std::vector<IRProfile::FrameOverlapRecord> records;
+    for (int frame = 1; frame <= frames; ++frame) {
+        device.prepareCpuFrame(true);
+        device.beginFrame();
+        device.copyBufferSubData(&source, 0, &snapshot, 0, sizeof(bytes));
+        device.setPresentingFrame(static_cast<std::uint64_t>(frame));
+        device.present();
+        records.push_back(device.frameOverlapRecord().value());
+    }
+    device.finish();
+    return records;
+}
+
+TEST_F(MetalFrameOverlapTest, AnInjectedGpuDelayLengthensOnlyTheChosenFrames) {
+    device_->setGpuFrameTimingEnabled(true);
+    device_->setOverlapCpuBoundFrames(true);
+    device_->setGpuDelayInjection({.delayMs_ = 60.0, .firstFrame_ = 3, .frameInterval_ = 4});
+    const auto records = runCopyFrames(*device_, 10);
+    device_->setGpuDelayInjection({});
+    device_->setOverlapCpuBoundFrames(false);
+    // Frames 3 and 7 are held, so the frame after each joins for the delay. The
+    // timer starts before the held frame's own CPU work, so most of it remains.
+    for (std::size_t i = 1; i < records.size(); ++i) {
+        const float waitedMs = records[i].startWaitMs_ + records[i].submitJoinMs_;
+        if (i == 4 || i == 8) {
+            EXPECT_GT(waitedMs, 30.0f) << "frame " << i;
+        }
+        EXPECT_TRUE(records[i].precedingEnded_) << "frame " << i;
+    }
+    // The first held frame reaches the estimate only at the limit.
+    EXPECT_TRUE(records[4].gpuSampleLimited_);
+    EXPECT_LT(records[5].gpuEstimateMs_, 30.0f);
+    EXPECT_LT(records[4].startAfterGpuEndMs_, 0.0f);
+    device_->setGpuFrameTimingEnabled(false);
+}
+
+TEST_F(MetalFrameOverlapTest, GpuDelayInjectionNeedsFrameTiming) {
+    device_->setGpuFrameTimingEnabled(false);
+    device_->setGpuDelayInjection({.delayMs_ = 2000.0, .firstFrame_ = 0, .frameInterval_ = 0});
+    const double start = IRRender::steadyClockSeconds();
+    device_->prepareCpuFrame(true);
+    device_->beginFrame();
+    device_->present();
+    device_->finish();
+    device_->setGpuDelayInjection({});
+    EXPECT_LT(IRRender::steadyClockSeconds() - start, 1.5);
+}
+
 // Admission: with no GPU estimate the first overlapped frame stays in flight.
 // Once the estimate exists, a frame whose CPU interval covers it joins in
 // present() unless the measurement switch overlaps CPU-bound frames.

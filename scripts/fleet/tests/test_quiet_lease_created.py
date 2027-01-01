@@ -24,7 +24,7 @@ class LeaseCreated(QuietFaults):
 
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.object(self.q.os, "kill", lambda pid, number: None))
+        self.simulate_runtimes()
 
     class Killed(BaseException):
         """The creation's process ended."""

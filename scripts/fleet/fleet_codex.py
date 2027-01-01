@@ -147,6 +147,8 @@ def prompt(role, mode, target, model, effort, worktree=None, brief=""):
         "Preserve human merge authority. "
         "A permissions failure is a blocked operation: report the exact command and "
         "reason through the completion contract; do not repeatedly retry it. "
+        "For a blocked macOS launch, preserve NO-DISPLAY or No Metal device verbatim "
+        "in the decline reason so the dispatcher can route the target to Claude. "
         "Finish the assigned workflow and return a final response so this iteration exits."
     )
 

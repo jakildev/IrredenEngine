@@ -11,6 +11,7 @@ import errno
 import functools
 import json
 import math
+import operator
 import os
 import platform
 import re
@@ -46,6 +47,11 @@ LAST_LEASE = ROOT / "last-lease.json"
 STOPS = ROOT / "stops"
 RUNTIME_FILE = "runtime.json"
 RUNTIME_HELD_FILE = "runtime-held.json"
+# Not `.json`: no scan for parker rows may read a parker's note as one.
+NOTE_SUFFIX = ".running"
+ENDED_SUFFIX = ".ended"
+# Beside the rows: held for a parker's first row, and to remove another's.
+ROWS_LOCK = "rows.lock"
 # The report line of a runtime that died while a window had it stopped.
 RUNTIME_GONE = "runtime-gone"
 # A held runtime is stopped with a signal no process can ignore; native Windows
@@ -97,6 +103,16 @@ def replace_retrying_sharing_violation(source: str, destination: Path) -> None:
             if attempt == REPLACE_ATTEMPTS - 1:
                 raise
             time.sleep(REPLACE_BACKOFF_SECONDS)
+
+
+def retrying(action: Callable[[], T]) -> T | None:
+    """The answer of `action`, asked again while a file is refused or half read; None in the end."""
+    for attempt in range(REPLACE_ATTEMPTS):
+        if attempt:
+            time.sleep(REPLACE_BACKOFF_SECONDS)
+        with contextlib.suppress(OSError, ValueError):
+            return action()
+    return None
 
 
 def atomic_json(path: Path, value: dict) -> None:
@@ -632,7 +648,7 @@ def settled_snapshot(
     holder: int,
     excluded: set[int],
     runtime_roots: tuple[Path, ...],
-    parks: dict[int, Path],
+    parks: Parks,
 ) -> tuple[dict[int, float], dict[int, int], dict[int, float]]:
     """Keep the holder and park totals on the same side of a reap."""
     while True:
@@ -643,7 +659,7 @@ def settled_snapshot(
 
 
 def park_cpu(
-    holder: int, parents: dict[int, int], parks: dict[int, Path]
+    holder: int, parents: dict[int, int], parks: Parks
 ) -> dict[int, float] | None:
     """A missing process may have handed its CPU to an already-read ancestor."""
     # Windows never folds a child's CPU into its parent.
@@ -663,8 +679,26 @@ def park_cpu(
     return seen
 
 
+def ended_by_itself(evidence: tuple[Path, ...]) -> bool:
+    """A reused pid cannot vouch for the end of a park whose note write failed.
+
+    An older helper can erase the only row before a later parker publishes.
+    While a row occupies that path, require the sampled park's own exit record.
+    With no row, check for a sweep that moved it to the note.
+    """
+    *stand_in, last = evidence
+    for path in stand_in:
+        try:
+            if read_agreed(path) is not None:
+                ended = read_agreed(last.with_suffix(ENDED_SUFFIX))
+                return ended is not None and ended.get("note") == last.name
+        except (OSError, ValueError):
+            return False
+    return absent(last)
+
+
 def ended_park_cpu(
-    parks: dict[int, Path],
+    parks: Parks,
     seen: dict[int, float],
     before: dict[int, float],
     before_parents: dict[int, int],
@@ -674,14 +708,14 @@ def ended_park_cpu(
     """The part of a sample's CPU that parks which ended inside it handed to their ancestors.
 
     An excluded park enters the sum when it is reaped, with all it ever used. A
-    park that ended by itself removed its row first. One that was killed left
-    the row, and was orphaned with its launcher: nothing of it reached the tree,
-    so taking it off would hide real work. The credit is capped by what its
-    nearest surviving ancestor gained.
+    park that ended by itself removed its files in `parks` first (`end_evidence`).
+    One that was killed left one, and was orphaned with its launcher: nothing of
+    it reached the tree, so taking it off would hide real work. The credit is
+    capped by what its nearest surviving ancestor gained.
     """
     credit: dict[int, float] = {}
     for root, used in seen.items():
-        if root in after_parents or parks[root].exists():
+        if root in after_parents or not ended_by_itself(parks[root]):
             continue
         heir = before_parents.get(root, 0)
         while heir and heir not in after:
@@ -695,6 +729,8 @@ def ended_park_cpu(
 
 
 # `settled_snapshot`'s totals, parents and park totals.
+# The root pid of each excluded park, with its `end_evidence`.
+Parks = dict[int, tuple[Path, ...]]
 Snapshot = tuple[dict[int, float], dict[int, int], dict[int, float]]
 
 
@@ -710,7 +746,7 @@ class Trail:
         self.gap_cpu = 0.0
 
 
-def cpu_used(begin: Snapshot, end: Snapshot, parks: dict[int, Path]) -> float:
+def cpu_used(begin: Snapshot, end: Snapshot, parks: Parks) -> float:
     """CPU seconds the tree used from one snapshot to a later one."""
     before, before_parents, seen = begin
     after, after_parents, _ = end
@@ -738,12 +774,12 @@ def sample_cores(
     excluded: set[int],
     duration: float,
     runtime_roots: tuple[Path, ...] = (),
-    parks: dict[int, Path] | None = None,
+    parks: Parks | None = None,
     trail: Trail | None = None,
 ) -> tuple[float, float, float]:
     """Cores the holder's tree used over `duration`, and when the sample began and ended.
 
-    `parks` maps the root pid of each excluded park to its row. A root that is
+    `parks` maps the root pid of each excluded park to its `end_evidence`. A root that is
     gone by the end of the sample is removed from it. `trail` receives what the
     tree used since the previous sample that was given it.
     """
@@ -783,12 +819,21 @@ def hold_lock() -> Iterator[None]:
     is admitted by is read before the switch goes or after its open time is
     final.
 
-    The kernel drops the lock with its process, so a killed helper leaves none.
     It is not re-entrant: `lease_rows` takes it, to dispose of a lease and to
     undo a stop, so no caller that holds it may sweep leases or read a budget.
     """
     ROOT.mkdir(parents=True, exist_ok=True)
-    with HOLD_LOCK.open("a") as handle:
+    with file_lock(HOLD_LOCK):
+        yield
+
+
+@contextlib.contextmanager
+def file_lock(path: Path) -> Iterator[None]:
+    """Hold `path`, created if need be, against every other holder.
+
+    The kernel drops the lock with its process, so a killed helper leaves none.
+    """
+    with path.open("a") as handle:
         if fcntl is not None:
             fcntl.flock(handle, fcntl.LOCK_EX)
             yield
@@ -926,6 +971,47 @@ def parker_dir(path: Path, meta: dict) -> Path:
     lease's parker is never read as a row of the lease that took its tag.
     """
     return path / "parkers" / str(meta.get("id", ""))
+
+
+def note_path(rows: Path) -> Path:
+    """Where this parker says that it has not ended; a later one with the same pid has another."""
+    return rows / f"{os.getpid()}-{uuid.uuid4().hex}{NOTE_SUFFIX}"
+
+
+def write_note(note: Path, launcher_token: str) -> dict:
+    """Write the note, and return what the parker's row says of it.
+
+    Only the parker's own end and its launcher remove it, so whoever sweeps the
+    row of a killed parker, a helper from another checkout too, leaves the note.
+    Where it cannot be written the row stands in for it (`retire_row`).
+    """
+    try:
+        replace_json(note, {"launcher_token": launcher_token})
+    except OSError:
+        return {"note": note.name, "note_unwritten": True}
+    return {"note": note.name}
+
+
+def end_evidence(rows: Path, row: dict) -> tuple[Path, ...]:
+    """The files that tell how the parker of `row` ended: a killed one left one (`ended_by_itself`).
+
+    A parker without a note (an older checkout's) has only its row to tell by.
+    A row that stands in for its note becomes that note in one step, so whoever
+    looks for the row first and the note second finds one of them.
+    """
+    published = rows / f"{int(row['pid'])}.json"
+    if "note" not in row:
+        return (published,)
+    note = rows / str(row["note"])
+    return (published, note) if row.get("note_unwritten") else (note,)
+
+
+def retire_row(entry: Path, row: dict) -> None:
+    """Take the dead parker's `row` away from `entry`, and leave what says that it was killed."""
+    if row.get("note_unwritten"):
+        replace_retrying_sharing_violation(str(entry), entry.with_name(str(row["note"])))
+    else:
+        entry.unlink(missing_ok=True)
 
 
 def live_parkers(path: Path, meta: dict, *, admission: bool = False) -> list[dict]:
@@ -1464,46 +1550,147 @@ def stops_runtimes(record: dict) -> bool:
     return HOLDS_RUNTIMES and record.get("hold_runtimes") != "off"
 
 
+def process_state(pid: int) -> tuple[int, str]:
+    """Parent and state, including unreaped children. Darwin SSTOP and SZOMB are 4 and 5."""
+    if platform.system() == "Linux":
+        stat = Path(f"/proc/{pid}/stat").read_bytes()
+        fields = stat[stat.rfind(b")") + 2:].split()
+        return int(fields[1]), fields[0].decode()
+    info = ProcBsdInfo()
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+    size = libproc.proc_pidinfo(pid, 3, 1, ctypes.byref(info), ctypes.sizeof(info))
+    if size != ctypes.sizeof(info) or info.pid != pid:
+        raise ProcessLookupError(pid)
+    return info.ppid, {4: "T", 5: "Z"}.get(info.status, "R")
+
+
+def lock_holders() -> dict[str, int]:
+    """GPU and perf are acquired after the barrier. Their owners must be free to exit."""
+    holders = {}
+    for resource in ("gpu", "perf"):
+        directory = ROOT.parent / resource / "lock"
+        for name in ("owner", "pid"):
+            try:
+                holders[resource] = int((directory / name).read_text().splitlines()[0])
+                break
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError, IndexError) as error:
+                raise IncompletePoll(f"{resource} lock holder unreadable: {error}") from error
+    return holders
+
+
+def stop_process(row: dict, stop: Path, parent: int | None, deadline: float) -> None:
+    pid = row["pid"]
+    held = read_agreed(stop)
+    pending = held and all(held.get(key) == row[key] for key in ("pid", "start_time"))
+    if held and not pending and (parent is not None or not keep_stop(stop.parent)):
+        raise IncompletePoll(f"{stop} still occupied")
+    _, state = process_state(pid)
+    if state in ("T", "t"):
+        if pending and runtime_alive(row):
+            return
+        raise IncompletePoll(f"pid={pid} already stopped")
+    if not pending:
+        atomic_json(stop, row)
+    try:
+        actual_parent, state = process_state(pid)
+        if now() >= deadline:
+            raise IncompletePoll(f"pid={pid} stop deadline")
+        if ((parent is not None and actual_parent != parent)
+                or state in ("T", "t") or not runtime_alive(row)):
+            raise IncompletePoll(f"pid={pid} changed before stop")
+        os.kill(pid, signal.SIGSTOP)
+    except (OSError, IncompletePoll):
+        if not pending:
+            stop.unlink(missing_ok=True)
+        raise
+    while process_state(pid)[1] != "T":
+        if now() >= deadline or not runtime_alive(row):
+            raise IncompletePoll(f"pid={pid} did not stop")
+        time.sleep(0.005)
+
+
+def descendant_stop(row: dict) -> Path:
+    return STOPS / f"{row['pid']}-{row['start_time']}.json"
+
+
+def stop_tree(path: Path, meta: dict, row: dict, record: dict) -> None:
+    """Walk one generation at a time. Only a confirmed stop closes the parent's fork race."""
+    root = row["pid"]
+    deadline = record["stop_deadline"]
+    registration = row
+    row = {**row, "tag": path.name}
+    parents = process_parents()
+    if root in lineage(os.getpid(), parents) or root in lineage(record["pid"], parents):
+        raise IncompletePoll(f"{path.name} contains the benchmark")
+    stop_process(row, path / RUNTIME_HELD_FILE, None, deadline)
+    frontier = {root}
+    owned = {root: row}
+
+    def children_of_stopped():
+        parents = process_parents()
+        if not frontier.issubset(parents):
+            raise IncompletePoll(f"{path.name} incomplete process table")
+        return {pid: parent for pid, parent in parents.items() if parent in frontier}
+
+    while frontier:
+        if now() >= deadline:
+            raise IncompletePoll(f"{path.name} stop deadline")
+        children = child_lists(agreed(children_of_stopped, path))
+        excluded = excluded_roots(path, meta, os.getpid(), 0, {}, strict=True)
+        following = set()
+        for parent in frontier:
+            for pid in children.get(parent, []):
+                if pid in excluded or process_ended(pid):
+                    continue
+                stamp = process_start(pid)
+                if not stamp and process_ended(pid):
+                    continue
+                if not stamp or not runtime_alive(owned[parent]):
+                    raise IncompletePoll(f"{path.name} uncertain ancestry for pid={pid}")
+                child = {**row, "pid": pid, "start_time": stamp}
+                stop = descendant_stop(child)
+                try:
+                    stop_process(child, stop, parent, deadline)
+                except (OSError, IncompletePoll):
+                    if not process_ended(pid):
+                        raise
+                    stop.unlink(missing_ok=True)
+                    continue
+                following.add(pid)
+                owned[pid] = child
+        frontier = following
+    for resource, pid in lock_holders().items():
+        if pid in owned:
+            raise IncompletePoll(f"{path.name} {resource} lock held by pid={pid}")
+    if read_agreed(path / RUNTIME_FILE) != registration:
+        raise IncompletePoll(f"{path.name} registration changed")
+    for pid, member in owned.items():
+        try:
+            if process_state(pid)[1] != "T" or not runtime_alive(member):
+                raise IncompletePoll(f"{path.name} lost stop pid={pid}")
+        except (OSError, IncompletePoll):
+            if pid == root or not process_ended(pid):
+                raise
+            descendant_stop(member).unlink(missing_ok=True)
+
+
 def stop_runtimes(record: dict, leases: list[Path]) -> None:
-    """Stop the registered runtime of each of `leases` for the hold of `record`.
-
-    The caller has the hold lock.
-
-    The lease that asked for the window keeps its runtime: its benchmark writes
-    to it. Each stop is written to the lease before it is sent, so one whose
-    window never releases it is still found and undone. It names no window:
-    every recorded stop belongs to the window that holds, so taking over one that
-    an earlier window left pending is no write, and cannot fail.
-    """
+    """Under the hold lock, record each stop before signaling it for any sweeper to undo."""
     if not stops_runtimes(record):
         return
     for path in leases:
-        meta = read_json(path / "lease.json")
-        row = read_json(path / RUNTIME_FILE)
+        meta = admission_row(path / "lease.json", "holder_pid")
+        row = admission_row(path / RUNTIME_FILE, "pid")
         if not meta or not row or row.get("lease") != meta.get("id"):
             continue
-        if meta.get("tag") == record.get("owner") or not runtime_alive(row):
+        if meta.get("tag") == record.get("owner"):
             continue
-        stop = path / RUNTIME_HELD_FILE
-        held = read_json(stop) or {}
-        pending = all(held.get(key) == row.get(key) for key in ("pid", "start_time"))
-        if not pending:
-            # A stop already here names a process the lease registered before
-            # this one, and the lease has room for one.
-            if not keep_stop(path):
-                continue
-            try:
-                replace_json(stop, {**row, "tag": path.name})
-            except OSError:
-                continue
-        try:
-            # A pending stop is sent again: a cleanup cut short may have
-            # continued its runtime.
-            os.kill(int(row["pid"]), signal.SIGSTOP)
-        except OSError:
-            if not pending:
-                # Nothing was stopped, so no record is left for a reader to undo.
-                stop.unlink(missing_ok=True)
+        if not row.get("start_time"):
+            raise IncompletePoll(f"{path.name} missing runtime identity")
+        if same_process(row["pid"], "", row["start_time"], path):
+            stop_tree(path, meta, row, record)
 
 
 CONTINUED, GONE, UNDELIVERED = "continued", "gone", "undelivered"
@@ -1594,7 +1781,12 @@ def settle_stop(stop: Path) -> bool:
 
 
 def let_runtime_go(path: Path) -> bool:
-    """`settle_stop` for the stop the lease at `path` carries; True when it carries none."""
+    """Release this lease's descendants as well as the stop inside the lease."""
+    meta = read_json(path / "lease.json")
+    if meta:
+        for stop in listed(STOPS) or []:
+            if stop.suffix == ".json" and (read_json(stop) or {}).get("lease") == meta.get("id"):
+                settle_stop(stop)
     return settle_stop(path / RUNTIME_HELD_FILE)
 
 
@@ -1686,7 +1878,7 @@ def release_ended_holds() -> None:
 
 
 def excluded_roots(
-    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: dict[int, Path],
+    path: Path, meta: dict, own_pid: int, measurement_root: int, parks: Parks,
     *, strict: bool = False,
 ) -> set[int]:
     """The subtrees a sample leaves out; adds the lease's other live parks to `parks`.
@@ -1701,7 +1893,7 @@ def excluded_roots(
     for row in live_parkers(path, meta, admission=strict):
         pid = int(row["pid"])
         if pid != own_pid:
-            parks[int(row.get("call_root", 0)) or pid] = parker_dir(path, meta) / f"{pid}.json"
+            parks[int(row.get("call_root", 0)) or pid] = end_evidence(parker_dir(path, meta), row)
         root = int(row.get("measurement_root", 0))
         if root > 0:
             roots.add(root)
@@ -1774,8 +1966,8 @@ def bind_parker(
     return rows if read(path / "lease.json") == meta else None
 
 
-def write_parker(path: Path, state: dict) -> None:
-    """A failed write leaves the last row standing; the parker keeps sampling.
+def write_parker(path: Path, state: dict) -> bool:
+    """Whether the row was written. A failed write leaves the last one; the parker keeps sampling.
 
     The row is advisory to the holder's barrier, and coverage only accepts a
     row whose covered_through reaches the release, so a lagging row can cost a
@@ -1784,10 +1976,83 @@ def write_parker(path: Path, state: dict) -> None:
     """
     try:
         replace_json(path, state)
+        return True
     except FileNotFoundError:
-        return
+        pass
     except OSError as error:
         print(f"ir-acquire: parker row write failed, parker continues: {error}", file=sys.stderr)
+    return False
+
+
+class OwnRow:
+    """The row and the note of this parker.
+
+    A dead parker with the same pid may have left its row at the same path. That
+    row stays there until this one's replaces it, in one step: a parker of an
+    older checkout tells by it alone that the earlier one was killed.
+    """
+
+    def __init__(self, path: Path, note: Path) -> None:
+        self.path = path
+        self.note = note
+        self.published = False
+        self.note_unwritten = False
+
+    def write(self, state: dict) -> None:
+        """Write the row, under the rows' lock until one write has succeeded.
+
+        Until then the file is another's: a `drop_row` may be about to remove
+        it, and it may be all that says that one was killed, so its note is
+        written first. Where the lock cannot be had, that row not be read or
+        that note not be written, the next write tries again.
+        """
+        if self.published:
+            write_parker(self.path, state)
+            return
+        rows_lock = self.path.with_name(ROWS_LOCK)
+        with contextlib.suppress(OSError, ValueError), file_lock(rows_lock):
+            earlier = read_agreed(self.path) or {}
+            if earlier.get("note_unwritten"):
+                replace_json(self.path.with_name(str(earlier["note"])), earlier)
+            self.note_unwritten = bool(state.get("note_unwritten"))
+            self.published = write_parker(self.path, state)
+
+    def drop(self) -> None:
+        """Remove what this parker published, as its end by itself.
+
+        The note goes last, and whatever became of the row: left behind, it says
+        for the rest of the lease that this parker was killed. The row of an
+        earlier parker stays. A signal can end this one between the write of its
+        row and `published`, so the file itself is asked whose it is.
+        A fallback row becomes proof of a normal end even if the pid is reused.
+        """
+        def finish_row() -> None:
+            if not self.published and (read_agreed(self.path) or {}).get("note") != self.note.name:
+                return
+            if self.note_unwritten:
+                os.replace(self.path, self.note.with_suffix(ENDED_SUFFIX))
+            else:
+                self.path.unlink(missing_ok=True)
+
+        retrying(finish_row)
+        retrying(functools.partial(self.note.unlink, missing_ok=True))
+
+
+def end_on_launcher_signal(own: OwnRow) -> None:
+    """Let SIGTERM, with which a launcher ends its parker, be an end by itself.
+
+    The launcher's own `park-drop` may be an older checkout's, which knows no
+    note. A parker whose launcher is gone keeps its files: its CPU reaches no tree.
+    The handler exits at once, so it holds at any point of the parker's own end too.
+    """
+    launcher = os.getppid()
+
+    def end(signum: int, _frame: object) -> None:
+        if os.getppid() == launcher:
+            own.drop()
+        os._exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, end)
 
 
 # `park --deadline` reached its deadline with the window still open; the
@@ -1935,20 +2200,79 @@ def windows_held(records: list[dict]) -> set[str]:
     return {str(row.get("path")) for row in records if row.get("phase") == "held"}
 
 
-def drop_rows(
-    path: Path, meta: dict, launcher_token: str = "", keep: tuple[Path, ...] = ()
-) -> None:
-    """Remove the lease's rows whose writer is known gone, except `keep`, and the launcher's own."""
-    for entry in parker_dir(path, meta).glob("*.json"):
+def noteless_parker_may_run(rows: Path) -> bool:
+    """Whether a parker without a note may still run: one of an older checkout, or one unread."""
+    for entry in rows.glob("*.json"):
         row = read_json(entry)
-        if row is None or entry in keep:
-            continue
-        launched = launcher_token and row.get("launcher_token") == launcher_token
         try:
-            if launched or not parker_alive(row, source=entry):
-                entry.unlink(missing_ok=True)
-        except IncompletePoll:
-            continue
+            if row is None or ("note" not in row and parker_alive(row, source=entry)):
+                return True
+        except UNREAD_ERRORS:
+            return True
+    return False
+
+
+def drop_row(entry: Path, ours: Callable[[dict], bool]) -> None:
+    """Retire the row at `entry` if it is one of `ours`.
+
+    A later parker with the same pid has the same file. It publishes its first
+    row under the lock, so what is removed here is the row that was read.
+    """
+    with file_lock(entry.with_name(ROWS_LOCK)):
+        row = read_agreed(entry)
+        if row is not None and ours(row):
+            retire_row(entry, row)
+
+
+def drop_launched(rows: Path, launcher_token: str) -> None:
+    """Remove the row and the note of the parker that the launcher with this token ended.
+
+    The launcher collected that parker, so its CPU did reach the tree. A note
+    left behind would say that it did not, so a refusal is tried again. The
+    notes go second: a row may just have become one.
+    """
+    def launched(row: dict) -> bool:
+        return row.get("launcher_token") == launcher_token
+
+    def drop_note(note: Path) -> None:
+        row = read_agreed(note) or {}
+        if not launched(row):
+            return
+        if row.get("note_unwritten"):
+            os.replace(note, note.with_suffix(ENDED_SUFFIX))
+        else:
+            note.unlink(missing_ok=True)
+
+    for entry in rows.glob("*.json"):
+        retrying(functools.partial(drop_row, entry, launched))
+    for note in rows.glob(f"*{NOTE_SUFFIX}"):
+        retrying(functools.partial(drop_note, note))
+
+
+def drop_rows(path: Path, meta: dict, launcher_token: str = "") -> None:
+    """Remove the lease's rows whose writer is known gone, and what the launcher's own parker left.
+
+    The note of a killed parker stays as long as the lease, and tells every
+    sample that it was killed. A parker of an older checkout tells that by the
+    row instead: a dead row stays while such a parker may run, and for good
+    where it has no note.
+    """
+    rows = parker_dir(path, meta)
+    if launcher_token:
+        drop_launched(rows, launcher_token)
+    dead = {}
+    for entry in rows.glob("*.json"):
+        row = read_json(entry)
+        with contextlib.suppress(*UNREAD_ERRORS):
+            if row and "note" in row and not parker_alive(row, source=entry):
+                dead[entry] = row
+    # Asked after the deaths are known: a parker that tracked one of the dead
+    # wrote its own row while that one lived, so this look finds it unless that
+    # write was refused.
+    if dead and not noteless_parker_may_run(rows):
+        for entry, row in dead.items():
+            with contextlib.suppress(OSError, ValueError):
+                drop_row(entry, functools.partial(operator.eq, row))
 
 
 def cmd_park(args: argparse.Namespace) -> int:
@@ -2017,15 +2341,18 @@ def cmd_park(args: argparse.Namespace) -> int:
         rows = bind_parker(path, meta)
     if rows is None:
         return 0
-    parker_path = rows / f"{os.getpid()}.json"
-    parks: dict[int, Path] = {}
+    own = OwnRow(rows / f"{os.getpid()}.json", note_path(rows))
+    parks: Parks = {}
     trail = Trail()
     failed = 0
     sample = threshold = sampled_through = 0.0
     windows: set[str] = set()
     excluded: set[int] = set()
     try:
-        write_parker(parker_path, state)
+        state.update(write_note(own.note, args.launcher_token))
+        if args.launcher_token:
+            end_on_launcher_signal(own)
+        own.write(state)
         while True:
             # A SIGKILLed launcher never runs the cleanup that kills this parker.
             over = launcher_over()
@@ -2065,7 +2392,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                     state.pop("held_since", None)
                 state["state"] = "busy"
                 state["quiet_since"] = now()
-                write_parker(parker_path, state)
+                own.write(state)
                 if "held_since" not in state:
                     time.sleep(SESSION_POLL_SECONDS)
                     continue
@@ -2077,7 +2404,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                     state["state"] = "busy"
                     state["quiet_since"] = now()
                     state["covered_through"] = now()
-                    write_parker(parker_path, state)
+                    own.write(state)
                 time.sleep(SESSION_POLL_SECONDS if session else FOLLOW_CALL_POLL_SECONDS)
                 continue
             if closed:
@@ -2085,7 +2412,7 @@ def cmd_park(args: argparse.Namespace) -> int:
                 state["state"] = "busy"
                 state["quiet_since"] = now()
                 state["covered_through"] = now()
-                write_parker(parker_path, state)
+                own.write(state)
                 hold = os.environ.get("IR_QUIET_TEST_UNPARK_HOLD", "")
                 if hold:
                     try:
@@ -2166,26 +2493,21 @@ def cmd_park(args: argparse.Namespace) -> int:
                 state.setdefault("held_since", started)
             if not failed:
                 state["covered_through"] = finished
-            write_parker(parker_path, state)
+            own.write(state)
             if session:
-                # A killed park's row is what tells the next sample that it was
-                # killed, so it stays while the park is still being tracked.
                 with contextlib.suppress(*UNREAD_ERRORS):
-                    drop_rows(path, meta, keep=tuple(parks.values()))
+                    drop_rows(path, meta)
     finally:
         # A session with no parker is uncovered; it is not left stopped as well.
         if session:
             with hold_lock():
                 if read_json(path / "lease.json") == meta:
                     let_runtime_go(path)
-        try:
-            parker_path.unlink()
-        except FileNotFoundError:
-            pass
+        own.drop()
 
 
 def cmd_park_drop(args: argparse.Namespace) -> int:
-    """Remove the rows a killed parker could not: its launcher's, and any whose writer is gone.
+    """Remove what a killed parker could not: its launcher's row and note, and other dead rows.
 
     The launcher token matches a parker that is still dying, which the liveness
     sweep would keep. An empty token matches nothing, since every parker outside a
@@ -2592,6 +2914,15 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
         leases = admission_entries(LEASES)
         if unswept_lease(leases, swept):
             return False
+        if stops_runtimes(record) and leases:
+            holders = lock_holders()
+            if holders:
+                parents = process_parents()
+                for path in leases:
+                    runtime = admission_row(path / RUNTIME_FILE, "pid")
+                    for resource, pid in holders.items():
+                        if runtime and runtime["pid"] in lineage(pid, parents):
+                            raise IncompletePoll(f"{path.name} {resource} lock held by pid={pid}")
         last = last_lease()
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
@@ -2610,9 +2941,24 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
         off = switch_off()
         if off is not False:
             return no_hold_under(off)
-        stop_runtimes(held, leases)
+        try:
+            stop_deadline = min(deadline, held_at + float(held["max_seconds"]))
+            stop_runtimes({**held, "stop_deadline": stop_deadline}, leases)
+        except (OSError, ValueError, IndexError, IncompletePoll) as error:
+            path = RECORDS / record_id
+            lost, settled = release_runtimes({**held, "path": str(path)})
+            if (isinstance(error, IncompletePoll) and settled and not lost
+                    and all_stops() == ([], True)):
+                # A provisional hold must not extend the original drain or budget.
+                try:
+                    replace_json(path / "record.json", record)
+                except OSError as failure:
+                    raise InvalidRecord(f"could not resume drain: {failure}") from failure
+                write_ledger(record_id, record)
+                raise
+            raise InvalidRecord(f"runtime protection failed: {error}") from error
         off = switch_off()
-        if off is not False:
+        if off is not False or (stops_runtimes(held) and now() >= stop_deadline):
             release_runtimes({**held, "path": str(RECORDS / record_id)})
             return no_hold_under(off)
     return True
@@ -2797,7 +3143,7 @@ def own_record(path: Path) -> tuple[dict | None, str]:
 
 
 def untold_lease(record: dict, lines: list[str]) -> list[str]:
-    """The report line of a lease created inside the hold of `record` that no event in `lines` names.
+    """The report line of a lease created inside the hold of `record` that `lines` does not name.
 
     The caller has the hold lock, which a creation takes too. A record without
     the field was held by another checkout's barrier: there is nothing to compare.

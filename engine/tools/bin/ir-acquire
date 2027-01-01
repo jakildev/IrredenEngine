@@ -54,8 +54,10 @@
 # GPU lease: gpu and benchmark export IR_RUN_LOCK_TOKEN and IR_ACQUIRE_TOOL
 # to the command, so an engine that hands off to a child run can lend the gpu
 # lock and take it back (IREngine.handOff). The lease verbs run in their own
-# process; the lock stays the ir-acquire shell's, and its EXIT trap drops the
-# lease. Only the gpu lock is lent. --timeout bounds the reacquire wait.
+# process; a lock taken back is the ir-acquire shell's again, and its EXIT trap
+# drops the lease. Only the gpu lock is lent. --timeout bounds the reacquire wait.
+# A release that exits 78 failed and the holder still has the lock. After any other
+# failure the holder must stop using the GPU: the lock may no longer be its own.
 
 set -euo pipefail
 
@@ -85,6 +87,7 @@ lease_token=""
 hold_sleeper_pid=""
 
 cleanup() {
+    _ir_queue_drop
     [[ -z "$hold_sleeper_pid" ]] || kill "$hold_sleeper_pid" 2>/dev/null || true
     [[ -z "$lease_token" ]] || ir_gpu_lease_drop "$lease_token"
     if [[ -n "$quiet_parker_pid" ]]; then
@@ -237,6 +240,13 @@ acquire_args=()
 $nonblock && acquire_args+=(--nonblock)
 [[ -n "$timeout_secs" ]] && acquire_args+=(--timeout "$timeout_secs")
 
+command_args=("$@")
+[[ "$verb" != cpu ]] || command_args=("${@:2}")
+command_name="${command_args[0]:-ir-acquire}"
+[[ "$command_name" != -- ]] || command_name="${command_args[1]:-ir-acquire}"
+_IR_COMMAND="${IR_ACQUIRE_COMMAND:-${command_name##*/}}"
+unset IR_ACQUIRE_COMMAND
+
 case "$verb" in
     cpu)
         if [[ $# -lt 1 || "$1" == "--" ]]; then
@@ -248,9 +258,11 @@ case "$verb" in
         ir_acquire_cpu "$count" ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     gpu)
+        ! ir_inherited_benchmark_need || _IR_QUEUE_KIND=holder
         ir_acquire_exclusive lock gpu ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     perf)
+        ! ir_inherited_benchmark_need || _IR_QUEUE_KIND=holder
         ir_acquire_exclusive lock perf ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     benchmark)
@@ -318,8 +330,11 @@ case "$verb" in
         budget="$(ir_cpu_budget)"
         cpu_take=$(( budget - 1 ))
         (( cpu_take < 1 )) && cpu_take=1
-        ir_acquire_cpu "$cpu_take" ${acquire_args[@]+"${acquire_args[@]}"}
-        if [[ -n "$quiet_record" && "$quiet_record" != "disabled" ]]; then
+        if $quiet_unguarded; then
+            ir_acquire_bundle "$cpu_take" "$budget" "${timeout_secs:-$(ir_queue_timeout)}"
+        else
+            _IR_QUEUE_KIND=guarded
+            ir_acquire_cpu "$cpu_take" ${acquire_args[@]+"${acquire_args[@]}"}
             set +e
             python3 "$IR_QUIET_HELPER" barrier "$quiet_record"
             barrier_status=$?
@@ -339,9 +354,10 @@ case "$verb" in
                 echo "ir-acquire: QUIET-UNGUARDED (quiet window disabled while waiting)" >&2
                 report_unguarded
             fi
+            _IR_QUEUE_KIND=holder
+            ir_acquire_exclusive lock gpu ${acquire_args[@]+"${acquire_args[@]}"}
+            ir_acquire_exclusive lock perf ${acquire_args[@]+"${acquire_args[@]}"}
         fi
-        ir_acquire_exclusive lock gpu ${acquire_args[@]+"${acquire_args[@]}"}
-        ir_acquire_exclusive lock perf ${acquire_args[@]+"${acquire_args[@]}"}
         ;;
     *)
         echo "ir-acquire: unknown verb '$verb' (cpu|gpu|perf|benchmark|--info)" >&2
@@ -372,6 +388,7 @@ fi
 export IR_ACQUIRE_HOLDER_PID="$$" IR_ACQUIRE_HELD_VERB="$verb"
 IR_ACQUIRE_HOLDER_WINPID="$(ir_self_owner_token)"
 export IR_ACQUIRE_HOLDER_WINPID
+[[ "$verb" == gpu ]] || export IR_ACQUIRE_NEED_HOLDER="$$ $IR_ACQUIRE_HOLDER_WINPID"
 if [[ "$verb" == "gpu" || "$verb" == "benchmark" ]]; then
     lease_token="$(ir_gpu_lease_create)"
     IR_ACQUIRE_TOOL="$SCRIPT_DIR/ir-acquire"

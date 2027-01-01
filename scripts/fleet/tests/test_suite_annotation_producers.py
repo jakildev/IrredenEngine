@@ -30,6 +30,9 @@ DISCOVERY_RE = re.compile(
     r"unittest\s+discover|\bpytest\b|\btest_?\*[\w.*]*(?:\.(?:py|sh)\b|(?=[\"'\s]|$))")
 ANNOTATION_RE = re.compile(
     r"^::error title=%s::(.*)$" % re.escape(fleet_gate_reader.SUITES_ANNOTATION_TITLE), re.M)
+# Files a runner reads from its own directory.
+RUNNER_LIBS = tuple(REPO / "scripts/fleet/tests" / name
+                    for name in ("lib_scrub_env.sh", "suite_anchor.py"))
 FAILING_SUITE = "import sys\nsys.exit('boom')\n"
 SKIPPED_SUITE = "import sys\nprint('SKIP: no subject', file=sys.stderr)\nsys.exit(3)\n"
 
@@ -88,6 +91,8 @@ def published_suites(runner_text):
     with tempfile.TemporaryDirectory() as tmp:
         runner = Path(tmp) / "run_all.sh"
         runner.write_text(runner_text, encoding="utf-8")
+        for lib in RUNNER_LIBS:
+            shutil.copy(lib, tmp)
         (Path(tmp) / "test_broken.py").write_text(FAILING_SUITE, encoding="utf-8")
         ran = subprocess.run([shutil.which("bash") or "bash", str(runner)],
                              capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -108,6 +113,8 @@ def passed_suites(runner_text, skipping, tallies=1):
     with tempfile.TemporaryDirectory() as tmp:
         runner = Path(tmp) / "run_all.sh"
         runner.write_text(runner_text, encoding="utf-8")
+        for lib in RUNNER_LIBS:
+            shutil.copy(lib, tmp)
         (Path(tmp) / "test_fine.py").write_text("", encoding="utf-8")
         for name in skipping:
             (Path(tmp) / name).write_text(SKIPPED_SUITE, encoding="utf-8")
@@ -149,6 +156,8 @@ class SuiteAnnotationProducers(unittest.TestCase):
             suite = "test_perf_gate_controls.py"
             for name in ("run_all.sh", suite):
                 shutil.copy(REPO / "scripts/fleet/tests" / name, tests)
+            for lib in RUNNER_LIBS:
+                shutil.copy(lib, tests)
             shutil.copy(REPO / "scripts/fleet/fleet_test_subjects.py", fleet)
             nested = root / "scripts/perf/tests"
             nested.mkdir(parents=True)

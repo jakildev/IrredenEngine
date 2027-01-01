@@ -1,26 +1,25 @@
 # FLEET — workflow, labels, feedback channel
 
-The parallel-agent workflow that runs this repo, for fleet roles and Cursor
-sessions alike. This file is the overview; each mechanism has one owner:
-
 | Topic | Owner |
 |---|---|
-| Label meaning, owner, transitions | [`fleet-labels-reference.md`](fleet-labels-reference.md); edges in [`fleet-state-machine.json`](fleet-state-machine.json) |
-| What an autonomous session does at startup / exit | [`FLEET-RUNTIME.md`](FLEET-RUNTIME.md) |
-| The scout cache every role reads | [`FLEET-CACHE.md`](FLEET-CACHE.md) |
-| Author build → verify → ship pipeline | [`AUTHOR-PIPELINE.md`](AUTHOR-PIPELINE.md) |
-| Reviewer procedure | [`REVIEWER-PROTOCOL.md`](REVIEWER-PROTOCOL.md) |
-| Feedback-label handling (AMEND / ESCALATE) | [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md) |
-| Cross-host smoke | [`FLEET-CROSS-HOST-SMOKE.md`](FLEET-CROSS-HOST-SMOKE.md) |
-| Planning and filing | [`PLANNING-PROTOCOL.md`](PLANNING-PROTOCOL.md), [`TASK-FILING.md`](TASK-FILING.md) |
-| Codex runtime deltas | [`CODEX.md`](CODEX.md) |
-| Hard rules for autonomous roles | [`CLAUDE-BASELINE.md`](CLAUDE-BASELINE.md) § "Hard rules for autonomous fleet roles" |
-
----
+| Labels | [Reference](fleet-labels-reference.md) and [transitions](fleet-state-machine.json) |
+| Startup and exit | [Runtime](FLEET-RUNTIME.md) |
+| Scout cache | [Cache](FLEET-CACHE.md) |
+| Build, verify and ship | [Author pipeline](AUTHOR-PIPELINE.md) |
+| Review | [Reviewer protocol](REVIEWER-PROTOCOL.md) |
+| Amend or escalate | [Feedback labels](FLEET-FEEDBACK-HANDLING.md) |
+| Cross-host smoke | [Smoke protocol](FLEET-CROSS-HOST-SMOKE.md) |
+| Issues | [Planning](PLANNING-PROTOCOL.md) and [filing](TASK-FILING.md) |
+| Codex | [Runtime differences](CODEX.md) |
+| Autonomous roles | [Hard rules](CLAUDE-BASELINE.md#hard-rules-for-autonomous-fleet-roles) |
 
 ## Workflow: parallel agents + PRs
 
 Workers branch from the assigned base as `codex/<issue>-<topic>` or `claude/<issue>-<topic>`. Follow the [author pipeline](AUTHOR-PIPELINE.md) through independent review and scratch reset. Keep scout-owned `.fleet/status/*.md` out of author PRs.
+
+### Runtimes
+
+On macOS, dispatched Codex workers can run `fleet-run IRShapeDebug --auto-screenshot 10` alone and read PNGs in `build/creations/demos/shape_debug/save_files/screenshots/`. Shell wrappers and redirects can miss the [launcher rule](CODEX.md#capability-qualification), leaving the demo without display access.
 
 ### Host setup
 

@@ -465,7 +465,9 @@ _ir_quiet_defer_nonbenchmark() {
     ir_quiet_status --owner "$IR_QUIET_OWNER" >/dev/null 2>&1 || return 1
     $nonblock && return 2
     local rc=0
+    _ir_queue_refresh "$(date +%s)" parked || return 3
     ir_quiet_park "$IR_QUIET_OWNER" || rc=$?
+    _ir_queue_refresh "$(date +%s)" || return 3
     case "$rc" in
         0) return 0 ;;
     esac
@@ -479,7 +481,7 @@ _ir_quiet_defer_nonbenchmark() {
 #
 # A "lock" is a directory under $IR_LOCK_ROOT/{cpu,gpu,perf,build}/. The directory
 # is only a container: holding the lock means owning its `owner` file, a
-# three-line record (holder pid, owner token, nonce "<epoch>.<writer>.<hex>").
+# record (pid, token, nonce "<epoch>.<writer>.<hex>", optional command and session).
 # A record is written complete as a dotfile in the lock's parent and then
 # hard-linked into place, so `ln` is the exclusive step and no reader sees a
 # partial record.
@@ -499,8 +501,8 @@ _ir_quiet_defer_nonbenchmark() {
 # `acquired_at` stay as single-line mirrors the owner writes once it holds
 # `owner`, so those copies read a live lock as held. A dir with `pid` but no
 # `owner` is such a copy's lock: judged from those files, adopted through
-# `ln owner` when its holder is dead, never removed. New code never reads a
-# mirror in a dir that has `owner`.
+# `ln owner` when its holder is dead, never removed. New code never judges a
+# holder by a mirror in a dir that has `owner`.
 #
 # Held resources are tracked in a per-process list under $IR_LOCK_ROOT/.held/
 # (see _ir_held_dir) — the trap in ir-acquire walks it on exit.
@@ -607,7 +609,8 @@ _ir_lock_rec_ensure() {
     fi
     _ir_lock_rand
     rec="${lockdir%/*}/.rec.$now.$$.$_IR_RAND"
-    if ! printf '%s\n%s\n%s\n' "$pid" "$token" "$now.$$.$_IR_RAND" > "$rec" 2>/dev/null; then
+    if ! printf '%s\n%s\n%s\n%s\n%s\n' "$pid" "$token" "$now.$$.$_IR_RAND" \
+        "${_IR_COMMAND:-}" "${IR_QUIET_OWNER:-}" > "$rec" 2>/dev/null; then
         rm -f "$rec"
         return 1
     fi
@@ -653,6 +656,37 @@ _ir_lock_mirror_one() {  # <lockdir> <name> <value> <nonce>
     return 0
 }
 
+# _ir_lock_mirror_move <lockdir> <name> <value> <tmp> — renames <tmp>, which
+# holds <value>, onto a mirror. One that already reads <value> needs no rename,
+# so a refusal that left it unchanged does not also stop the way back.
+_ir_lock_mirror_move() {
+    _ir_read_line "$1/$2"
+    [[ "$_IR_LINE" == "$3" ]] || _ir_retry_mv "$4" "$1/$2"
+}
+
+# _ir_lock_mirror_lent <lockdir> <lender-pid> <lender-token> — points `pid` and
+# `winpid` at this process, which already owns `owner`. An older copy replaces
+# the whole dir as soon as `pid` names a dead process, so the dir is certainly
+# this one's only if the lender still lives after `pid` has moved. On failure
+# the caller must not touch the dir again. The files are renamed from unique
+# names inside the dir, so none can land in a dir that replaced it.
+_ir_lock_mirror_lent() {
+    local lockdir="$1" pid_tmp winpid_tmp rc=1
+    _ir_lock_rec_read "$lockdir/owner" || return 1
+    pid_tmp="$lockdir/.pid.$_IR_REC_NONCE" winpid_tmp="$lockdir/.winpid.$_IR_REC_NONCE"
+    if { [[ -z "$_IR_REC_TOKEN" ]] || echo "$_IR_REC_TOKEN" > "$winpid_tmp"; } 2>/dev/null &&
+            { echo "$_IR_REC_PID" > "$pid_tmp"; } 2>/dev/null &&
+            _ir_holder_alive "$2" "$3" &&
+            { [[ -z "$_IR_REC_TOKEN" ]] ||
+                _ir_lock_mirror_move "$lockdir" winpid "$_IR_REC_TOKEN" "$winpid_tmp"; } &&
+            _ir_lock_mirror_move "$lockdir" pid "$_IR_REC_PID" "$pid_tmp" &&
+            _ir_holder_alive "$2" "$3"; then
+        rc=0
+    fi
+    rm -f "$pid_tmp" "$winpid_tmp"
+    return "$rc"
+}
+
 _ir_lock_holder() {
     local lockdir="$1"
     if _ir_lock_rec_read "$lockdir/owner"; then
@@ -664,14 +698,17 @@ _ir_lock_holder() {
 }
 
 # _ir_lock_take <lockdir> [<pid> [<owner-token>]] — transfers a lock whose
-# `owner` was just read into _IR_REC_* along the takeover-marker chain.
+# `owner` was just read into _IR_REC_* along the takeover-marker chain. A live
+# holder refuses it unless _ir_lock_adopt named that holder in `_ir_lent`.
 # Returns as _ir_lock_contend does.
 _ir_lock_take() {
     local lockdir="$1" chain=" " marker="" swap
     while :; do
         [[ "$chain" != *" $_IR_REC_NONCE "* ]] || return 1
         chain+="$_IR_REC_NONCE "
-        _ir_holder_alive "$_IR_REC_PID" "$_IR_REC_TOKEN" && return 1
+        if [[ "$_IR_REC_PID $_IR_REC_TOKEN" != "${_ir_lent:-}" ]]; then
+            _ir_holder_alive "$_IR_REC_PID" "$_IR_REC_TOKEN" && return 1
+        fi
         _ir_lock_rec_ensure "$@" || return 1
         marker="$lockdir/reap.$_IR_REC_NONCE"
         ln "$_ir_rec" "$marker" 2>/dev/null && break
@@ -688,12 +725,71 @@ _ir_lock_take() {
         rm -f "$marker"
         return 1
     fi
+    # A lender alive once the swap is linked proves that no older copy had
+    # replaced the dir before the link.
     swap="$lockdir/.swap.${_ir_rec##*/.rec.}"
-    if ln "$_ir_rec" "$swap" 2>/dev/null && mv -f "$swap" "$lockdir/owner" 2>/dev/null; then
+    if ln "$_ir_rec" "$swap" 2>/dev/null &&
+            { [[ -z "${_ir_lent:-}" ]] || _ir_holder_alive "${_ir_lent%% *}" "${_ir_lent#* }"; } &&
+            _ir_retry_mv "$swap" "$lockdir/owner"; then
         return 0
     fi
     rm -f "$swap" "$marker"
     return 1
+}
+
+# _ir_lock_adopt <lockdir> <pid> <owner-token> — moves a lock stamped for that
+# live process to this one. The caller must know that the process gives the lock
+# up. A contender that finds it dead meanwhile needs the same takeover marker,
+# so one of the two gets the lock and the other is refused. 0: this process
+# holds the lock and may release it. 1: refused. 2: `owner` names this process,
+# but `pid` may still name the lender, whose death lets an older copy replace the
+# dir. The lock must not be released then, only handed back; left alone, it frees
+# for current copies once this process exits, and for older ones once the lender
+# has too. A call after 2 tries again.
+_ir_lock_adopt() {
+    local lockdir="$1" _ir_lent="$2 $3" _ir_rec="" rc=0
+    if ! _ir_lock_owned_by "$lockdir" "$$" "$(ir_self_owner_token)"; then
+        _ir_lock_owned_by "$@" || return 1
+        _ir_lock_contend "$lockdir" || rc=1
+        [[ -z "$_ir_rec" ]] || rm -f "$_ir_rec"
+        (( rc == 0 )) || return 1
+    fi
+    _ir_lock_mirror_lent "$@" || return 2
+}
+
+# _ir_lock_hand_over <lockdir> <pid> <owner-token> — restamps a lock whose
+# `owner` names this process for another live one, also after _ir_lock_adopt
+# returned 2. On success the lock is no longer the caller's to touch: that
+# process may be dead already and a contender the holder. Every file is prepared
+# inside the dir before the check that no older copy can have replaced it, so no
+# rename lands in a dir that did. After a failure the mirrors may name that
+# process, so only an _ir_lock_adopt from it makes the lock safe to release.
+_ir_lock_hand_over() {
+    local lockdir="$1" _ir_rec="" id swap rc=1
+    _ir_lock_rec_ensure "$@" || return 1
+    id="${_ir_rec##*/.rec.}"
+    swap="$lockdir/.swap.$id"
+    if ln "$_ir_rec" "$swap" 2>/dev/null &&
+            { [[ -z "$3" ]] || echo "$3" > "$lockdir/.winpid.$id"; } 2>/dev/null &&
+            { echo "${id%%.*}" > "$lockdir/.acquired_at.$id" &&
+                echo "$2" > "$lockdir/.pid.$id"; } 2>/dev/null &&
+            _ir_lock_dir_kept "$@" &&
+            { [[ -z "$3" ]] || _ir_lock_mirror_move "$lockdir" winpid "$3" "$lockdir/.winpid.$id"; } &&
+            _ir_lock_mirror_move "$lockdir" pid "$2" "$lockdir/.pid.$id"; then
+        mv -f "$lockdir/.acquired_at.$id" "$lockdir/acquired_at" 2>/dev/null || true
+        _ir_retry_mv "$swap" "$lockdir/owner" && rc=0
+    fi
+    rm -f "$_ir_rec" "$swap" "$lockdir/.winpid.$id" "$lockdir/.acquired_at.$id" "$lockdir/.pid.$id"
+    return "$rc"
+}
+
+# _ir_lock_dir_kept <lockdir> <lender-pid> <lender-token> — true when no older
+# copy can have replaced the dir so far: `pid` names this process, or a lender
+# that still lives.
+_ir_lock_dir_kept() {
+    _ir_read_line "$1/pid"
+    [[ "$_IR_LINE" == "$$" ]] && return 0
+    [[ "$_IR_LINE" == "$2" ]] && _ir_holder_alive "$2" "$3"
 }
 
 # _ir_lock_contend <lockdir> [<pid> [<owner-token>]] — one attempt on a lock
@@ -711,7 +807,9 @@ _ir_lock_contend() {
     legacy="$_IR_LINE"
     if [[ -n "$legacy" ]]; then
         _ir_read_line "$lockdir/winpid"
-        _ir_holder_alive "$legacy" "$_IR_LINE" && return 1
+        if [[ "$legacy $_IR_LINE" != "${_ir_lent:-}" ]]; then
+            _ir_holder_alive "$legacy" "$_IR_LINE" && return 1
+        fi
     fi
     _ir_lock_rec_ensure "$@" || return 1
     if ! ln "$_ir_rec" "$lockdir/owner" 2>/dev/null; then
@@ -730,8 +828,8 @@ _ir_lock_contend() {
 
 # _ir_try_lock <lockdir> [<pid> [<owner-token>]] — 0 when this call took the
 # lock, 1 when a live holder has it. The pid and token stamp the lock for
-# another live process: a GPU lease reacquire runs in a short-lived control
-# process but restores the lock to the ir-acquire shell that owns the lease.
+# another live process, which alone may release it: a suite slot is taken in a
+# short-lived probe but belongs to the suite that called it.
 # Tests seed locks through this call too, never by writing the files.
 _ir_try_lock() {
     local lockdir="$1" _ir_rec="" i rc=1
@@ -749,10 +847,13 @@ _ir_try_lock() {
     return "$rc"
 }
 
-# _ir_lock_detach <lockdir> — releases a lock the caller owns: renames the
-# dir aside, then deletes the copy. A dir that cannot be renamed stays in
-# place and reads as a dead holder once its owner exits; it is never removed
-# in place, where the remove could land after a contender's take.
+# _ir_lock_detach <lockdir> — releases a lock stamped for this process: renames
+# the dir aside, then deletes the copy. A lock stamped for another process must
+# be adopted first: that process can die between two attempts at the rename, and
+# the next attempt would remove the lock of whoever took it over. A dir that
+# cannot be renamed stays in place and reads as a dead holder once its owner
+# exits; it is never removed in place, where the remove could land after a
+# contender's take.
 _ir_lock_detach() {
     local lockdir="$1" gone
     _ir_lock_rand
@@ -768,7 +869,154 @@ _ir_wait_expired() {
     (( $1 > $2 ))
 }
 
+# A place is a file that only its writer replaces or unlinks. An expired
+# heartbeat stops counting even after pid reuse, but a suspended writer can
+# refresh the same place when it wakes.
+_IR_PLACE_gpu=""
+_IR_PLACE_perf=""
+_IR_PLACE_cpu=""
+_IR_AHEAD_gpu=""
+_IR_AHEAD_perf=""
+_IR_AHEAD_cpu=""
+_IR_QUEUE_KIND=ordinary
+_IR_QUEUE_STATE=waiting
+_IR_QUEUE_REFRESH=0
+
+_ir_queue_write() {
+    local file="$1" state="$2" now="$3"
+    printf '%s\n%s\n%s %s %s %s\n' "$$" "$_IR_QUEUE_TOKEN" \
+        "$now" "$_IR_QUEUE_KIND" "$state" "${reserve_until:-0}" > "$file"
+}
+
+# _ir_queue_published <queue-dir> [<own>] — the published places still in
+# `live/`, in queue order: all of them, or those above <own>, whose line must
+# then exist. A file in `live/` alone is no place yet.
+_ir_queue_published() {
+    local dir="$1" own="${2:-}" file live=()
+    for file in "$dir/live"/*; do
+        [[ ! -e "$file" ]] || live+=("${file##*/}")
+    done
+    if (( ${#live[@]} == 0 )) || [[ ! -e "$dir/arrivals" ]]; then
+        [[ -z "$own" ]]
+        return $?
+    fi
+    # `own ""` compares as text: a pid and hex digits can read as a number.
+    printf '%s\n' "${live[@]}" | awk -v own="$own" '
+        NR == FNR { live[$0]; next }
+        own != "" && $0 == own "" { found = 1; exit }
+        $0 in live
+        END { exit (own != "" && !found) }' - "$dir/arrivals"
+}
+
+# One append to `arrivals` publishes a place, and the order of its lines is the
+# order of the queue. Appends never overlap, so a request stopped or killed at
+# any command blocks nobody and moves no other place. The file is never
+# trimmed: a request stopped just after its append has no other proof of its
+# turn. The files of a place exist before its line does, so the places ahead
+# are the lines above it that are still in `live/`; that set can only shrink.
+# `live/` is listed rather than the queue itself, where every refresh renames.
+_ir_queue_join() {
+    local resource="$1" now="$2" dir="$IR_LOCK_ROOT/$1/queue" name ahead
+    ${nonblock:-false} && return 0
+    mkdir -p "$dir/live" || return 1
+    _IR_QUEUE_TOKEN="$(ir_self_owner_token)"
+    _ir_lock_rand
+    name="$$.$_IR_RAND"
+    printf -v "_IR_PLACE_$resource" '%s' "$dir/$name"
+    if _ir_queue_write "$dir/$name" waiting "$now" && : > "$dir/live/$name" &&
+            printf '%s\n' "$name" >> "$dir/arrivals" &&
+            ahead="$(_ir_queue_published "$dir" "$name")"; then
+        printf -v "_IR_AHEAD_$resource" '%s' "$ahead"
+        return 0
+    fi
+    echo "ir-acquire: cannot publish a $resource queue place in $dir" >&2
+    _ir_queue_leave "$resource"
+    return 1
+}
+
+_ir_queue_leave() {
+    local var="_IR_PLACE_$1"
+    [[ -n "${!var}" ]] || return 0
+    local file="${!var}"
+    rm -f "$file" "${file%/*}/live/${file##*/}" "${file%/*}/.refresh.${file##*/}"
+    printf -v "$var" '%s' ""
+    printf -v "_IR_AHEAD_$1" '%s' ""
+}
+
+_ir_queue_drop() {
+    _ir_queue_leave cpu
+    _ir_queue_leave gpu
+    _ir_queue_leave perf
+}
+
+_ir_queue_refresh() {
+    local now="$1" state="${2:-waiting}" file tmp
+    if [[ "$state" == "$_IR_QUEUE_STATE" ]] && (( now < _IR_QUEUE_REFRESH )); then
+        return 0
+    fi
+    for file in "$_IR_PLACE_cpu" "$_IR_PLACE_gpu" "$_IR_PLACE_perf"; do
+        [[ -n "$file" ]] || continue
+        tmp="${file%/*}/.refresh.${file##*/}"
+        _ir_queue_write "$tmp" "$state" "$now" && _ir_retry_mv "$tmp" "$file" || return 1
+    done
+    _IR_QUEUE_STATE="$state"
+    _IR_QUEUE_REFRESH=$((now + 5))
+}
+
+# _ir_queue_turn <resource> <now> — 0 when no live place ahead of this request
+# counts. Every published place is ahead of a request that has none. A parked or
+# expired place can count again at any moment, so a turn read before the lock is
+# taken only saves a futile attempt. The one that grants is read while holding
+# the lock: a waiter that returns after it finds the lock taken.
+_ir_queue_turn() {
+    local resource="$1" now="$2" var="_IR_PLACE_$1" dir="$IR_LOCK_ROOT/$1/queue"
+    local names file pid token stamp kind state until yielding=false stuck=false
+    if [[ -n "${!var}" ]]; then
+        var="_IR_AHEAD_$resource"
+        names="${!var}"
+    else
+        names="$(_ir_queue_published "$dir")" || return 1
+    fi
+    for file in $names; do
+        { IFS= read -r pid && IFS= read -r token && read -r stamp kind state until; } \
+            2>/dev/null < "$dir/$file" || continue
+        [[ "$state" != parked ]] && (( now - stamp < 30 )) || continue
+        case "$resource" in
+            cpu)
+                # Ordinary builds may pass one another, even a wider build.
+                [[ "$_IR_QUEUE_KIND" != guarded || "$kind" != bundle ]] || continue
+                if [[ "$kind" == ordinary ]]; then
+                    [[ "$_IR_QUEUE_KIND" != ordinary ]] || continue
+                else
+                    (( now < until )) || continue
+                fi ;;
+            gpu|perf)
+                if ! ${nonblock:-false} && [[ "$_IR_QUEUE_KIND" != bundle ]]; then
+                    if [[ "$kind" == bundle ]]; then
+                        _ir_holder_alive "$pid" "$token" || continue
+                        # A benchmark behind a yielding one cannot run before
+                        # it, so it holds nobody back either. Any other one
+                        # stops all but a holder of what it still needs.
+                        if [[ "$state" == yielding ]]; then
+                            yielding=true
+                        elif ! $yielding; then
+                            [[ "$_IR_QUEUE_KIND" == holder ]] || return 1
+                            stuck=true
+                        fi
+                        continue
+                    fi
+                    # A capture behind that benchmark cannot run either.
+                    ! $stuck || [[ "$kind" == holder ]] || continue
+                fi ;;
+        esac
+        _ir_holder_alive "$pid" "$token" && return 1
+    done
+    return 0
+}
+
 # Acquire a single named exclusive lock. Blocks until available or timeout.
+# Only gpu and perf queue: each has one lock. Under `build` every directory has
+# its own, and one queue would hold a free directory behind a busy one.
 # Usage: ir_acquire_exclusive <name> <subdir> [--nonblock] [--timeout SECS]
 ir_acquire_exclusive() {
     local name="$1" subdir="$2"
@@ -783,12 +1031,16 @@ ir_acquire_exclusive() {
         esac
         shift
     done
-    local lockdir="$IR_LOCK_ROOT/$subdir/$name"
+    local lockdir="$IR_LOCK_ROOT/$subdir/$name" queued=false
+    [[ "$subdir" != gpu && "$subdir" != perf ]] || queued=true
     local eligible_started eligible_elapsed=0 defer now
     eligible_started="$(date +%s)"
+    ! $queued || _ir_queue_join "$subdir" "$eligible_started"
     while true; do
         defer=0
-        if $nonblock; then
+        if ! _ir_return_owed; then
+            defer=2
+        elif $nonblock; then
             _ir_quiet_defer_nonbenchmark --nonblock || defer=$?
         else
             now="$(date +%s)"
@@ -799,14 +1051,21 @@ ir_acquire_exclusive() {
             fi
         fi
         (( defer != 3 )) || return 1
-        if (( defer != 2 )) && _ir_try_lock "$lockdir"; then
+        now="$(date +%s)"
+        _ir_queue_refresh "$now" || return 1
+        if (( defer != 2 )) && { ! $queued || _ir_queue_turn "$subdir" "$now"; } &&
+                _ir_try_lock "$lockdir"; then
             _ir_record_held "$lockdir"
-            return 0
+            $queued || return 0
+            if _ir_queue_turn "$subdir" "$now"; then
+                _ir_queue_leave "$subdir"
+                return 0
+            fi
+            _ir_release_one "$lockdir"
         fi
         if $nonblock; then
             return 1
         fi
-        now="$(date +%s)"
         if _ir_wait_expired "$(( eligible_elapsed + now - eligible_started ))" "$timeout"; then
             echo "ir-acquire: timeout waiting for lock $name ($subdir, ${timeout}s)" >&2
             return 1
@@ -847,6 +1106,137 @@ _ir_cpu_slots_free() {
     (( free >= want ))
 }
 
+_ir_drop_slots() {
+    local slot
+    for slot in ${got[@]+"${got[@]}"}; do
+        _ir_release_one "$slot"
+    done
+    got=()
+}
+
+# Caller holds cpu/walk and has counted at least want free slots.
+_ir_take_slots() {
+    local i slot
+    for (( i=1; i<=budget; i++ )); do
+        (( ${#got[@]} >= want )) && break
+        slot="$IR_LOCK_ROOT/cpu/slot-$i"
+        if _ir_try_lock "$slot"; then
+            got+=("$slot")
+            _ir_record_held "$slot"
+        fi
+    done
+    # A slot that read as free can still refuse the take (an older
+    # helper copy walks ungated): release the partials before the gate.
+    (( ${#got[@]} >= want )) || _ir_drop_slots
+}
+
+_ir_reservation_config() {
+    _IR_RESERVE="$(_ir_config concurrency reservation_seconds IR_RESERVATION_SECONDS)"
+    _IR_GAP="$(_ir_config concurrency reservation_gap_seconds IR_RESERVATION_GAP_SECONDS)"
+    if [[ ! "$_IR_RESERVE" =~ ^[1-9][0-9]*$ || ! "$_IR_GAP" =~ ^[1-9][0-9]*$ ]]; then
+        echo "ir-acquire: reservation and gap must be positive seconds" >&2
+        return 2
+    fi
+}
+
+_ir_reserve_cpu() {
+    local now="$1"
+    ${nonblock:-false} && return 0
+    if [[ -n "$_IR_PLACE_cpu" ]] && (( now >= reserve_until )); then
+        _ir_queue_leave cpu
+        gap_until=$((now + _IR_GAP))
+    fi
+    if [[ -z "$_IR_PLACE_cpu" ]] && (( now >= gap_until )); then
+        reserve_until=$((now + _IR_RESERVE))
+        _ir_queue_join cpu "$now"
+    fi
+}
+
+# The walk gate serializes the count and the whole attempt. Never sleep with
+# a partial bundle, even against an older copy taking the locks CPU-first.
+_ir_try_bundle() {
+    local gpu="$IR_LOCK_ROOT/gpu/lock" perf="$IR_LOCK_ROOT/perf/lock"
+    _ir_try_lock "$gpu" || return 1
+    _ir_record_held "$gpu"
+    if _ir_try_lock "$perf"; then
+        _ir_record_held "$perf"
+        _ir_take_slots
+        if (( ${#got[@]} > 0 )); then
+            _ir_queue_turn cpu "$now" && _ir_queue_turn perf "$now" &&
+                _ir_queue_turn gpu "$now" && return 0
+            _ir_drop_slots
+        fi
+        _ir_release_one "$perf"
+    fi
+    _ir_release_one "$gpu"
+    return 1
+}
+
+ir_acquire_bundle() {
+    local want="$1" budget="$2" timeout="$3" gate="$IR_LOCK_ROOT/cpu/walk"
+    local now last reserve_until=0 gap_until=0 strict=false state=waiting
+    local cpu=0 gpu=0 perf=0 waiting=gpu got=()
+    _IR_QUEUE_KIND=bundle
+    _ir_reservation_config
+    last="$(date +%s)"
+    _ir_queue_join gpu "$last"
+    while true; do
+        now="$(date +%s)"
+        printf -v "$waiting" '%s' "$(( ${!waiting} + now - last ))"
+        last="$now"
+        _ir_queue_refresh "$now" "$state" || return 1
+        # Later captures may hold the GPU while slots drain. An earlier waiter
+        # whose place counts again takes its turn back even then.
+        if ! _ir_return_owed; then
+            :
+        elif ! _ir_queue_turn gpu "$now" || { [[ "$state" != yielding ]] &&
+                ! _ir_lock_free "$IR_LOCK_ROOT/gpu/lock"; }; then
+            state=waiting
+            waiting=gpu
+            _ir_queue_leave cpu
+            _ir_queue_leave perf
+        elif [[ -n "$_IR_PLACE_perf" ]] && { ! _ir_queue_turn perf "$now" ||
+                ! _ir_lock_free "$IR_LOCK_ROOT/perf/lock"; }; then
+            waiting=perf
+        else
+            waiting=cpu
+            _ir_reserve_cpu "$now"
+            if _ir_queue_turn cpu "$now" && _ir_try_lock "$gate"; then
+                _ir_record_held "$gate"
+                if _ir_cpu_slots_free "$want" "$budget"; then
+                    state=waiting
+                    _ir_queue_refresh "$now" "$state" || return 1
+                    [[ -n "$_IR_PLACE_perf" ]] || _ir_queue_join perf "$now"
+                    if _ir_queue_turn perf "$now" && _ir_queue_turn gpu "$now" &&
+                            _ir_try_bundle; then
+                        _ir_release_one "$gate"
+                        _ir_queue_drop
+                        return 0
+                    fi
+                    strict=true
+                    _ir_queue_leave cpu
+                    waiting=perf
+                    if ! _ir_lock_free "$IR_LOCK_ROOT/gpu/lock"; then
+                        waiting=gpu
+                        _ir_queue_leave perf
+                    fi
+                elif ! $strict; then
+                    state=yielding
+                fi
+                _ir_release_one "$gate"
+            elif ! $strict; then
+                state=yielding
+            fi
+        fi
+        $nonblock && return 1
+        if _ir_wait_expired "${!waiting}" "$timeout"; then
+            echo "ir-acquire: timeout waiting for benchmark $waiting (${timeout}s)" >&2
+            return 1
+        fi
+        sleep 0.2
+    done
+}
+
 # Acquire N CPU slot locks out of the configured budget. Slots are
 # represented as slot-N dirs; we walk 1..budget and grab the first N free
 # ones. Slot identity is meaningless — only the count matters.
@@ -883,42 +1273,47 @@ ir_acquire_cpu() {
     started="$(date +%s)"
     local gate="$IR_LOCK_ROOT/cpu/walk"
     local got=()
-    local defer
+    local defer now reserve_until=0 gap_until=0
+    now="$started"
+    if [[ "$_IR_QUEUE_KIND" == guarded ]]; then
+        _ir_reservation_config
+    else
+        _ir_queue_join cpu "$now"
+    fi
     while true; do
         defer=0
-        _ir_quiet_defer_nonbenchmark || defer=$?
+        if ! _ir_return_owed; then
+            defer=2
+        elif $nonblock; then
+            _ir_quiet_defer_nonbenchmark --nonblock || defer=$?
+        else
+            _ir_quiet_defer_nonbenchmark || defer=$?
+        fi
         (( defer != 3 )) || return 1
         # Quiet-window deferral is bounded by the window cap, not by the
         # queued acquisition's own timeout.
         (( defer != 0 )) || started="$(date +%s)"
-        if _ir_try_lock "$gate"; then
+        now="$(date +%s)"
+        if [[ "$_IR_QUEUE_KIND" == guarded ]]; then
+            _ir_reserve_cpu "$now"
+        fi
+        _ir_queue_refresh "$now" || return 1
+        if (( defer != 2 )) && _ir_queue_turn cpu "$now" && _ir_try_lock "$gate"; then
             _ir_record_held "$gate"
-            local i slot
             if _ir_cpu_slots_free "$want" "$budget"; then
-                for (( i=1; i<=budget; i++ )); do
-                    (( ${#got[@]} >= want )) && break
-                    slot="$IR_LOCK_ROOT/cpu/slot-$i"
-                    if _ir_try_lock "$slot"; then
-                        got+=("$slot")
-                        _ir_record_held "$slot"
-                    fi
-                done
-            fi
-            # A slot that read as free can still refuse the take (an older
-            # helper copy walks ungated): release the partials before the gate.
-            if (( ${#got[@]} < want )); then
-                for slot in ${got[@]+"${got[@]}"}; do
-                    _ir_release_one "$slot"
-                done
-                got=()
+                _ir_take_slots
+                _ir_queue_turn cpu "$now" || _ir_drop_slots
             fi
             _ir_release_one "$gate"
-            (( ${#got[@]} == 0 )) || return 0
+            if (( ${#got[@]} > 0 )); then
+                _ir_queue_leave cpu
+                return 0
+            fi
         fi
         if $nonblock; then
             return 1
         fi
-        local now elapsed
+        local elapsed
         now="$(date +%s)"
         elapsed=$(( now - started ))
         if _ir_wait_expired "$elapsed" "$timeout"; then
@@ -959,6 +1354,20 @@ ir_inherited_lock_covers() {
         _ir_lock_owned_by "$lockdir" "$holder" "$token" || return 1
     done
     return 0
+}
+
+# ir_inherited_benchmark_need — true when an enclosing ir-acquire, at any depth
+# and named by IR_ACQUIRE_NEED_HOLDER ("<pid> <owner-token>"), still holds CPU
+# slots or the perf lock. A queued benchmark needs those, so it can only run
+# after this request: it must not hold this request back.
+ir_inherited_benchmark_need() {
+    local pid="" token="" lockdir
+    read -r pid token <<< "${IR_ACQUIRE_NEED_HOLDER:-}" || true
+    [[ -n "$pid" ]] || return 1
+    for lockdir in "$IR_LOCK_ROOT/perf/lock" "$IR_LOCK_ROOT"/cpu/slot-*; do
+        _ir_lock_owned_by "$lockdir" "$pid" "$token" && return 0
+    done
+    return 1
 }
 
 # _ir_held_dir — this process's ledger of held locks. The pid alone does not
@@ -1009,11 +1418,29 @@ _ir_release_one() {
     local lockdir="$1"
     # Only release if we hold it (defensive against double-release).
     if _ir_lock_owned_by "$lockdir" "$$" "$(ir_self_owner_token)"; then
-        _ir_lock_detach "$lockdir" || true
+        _ir_lock_detach "$lockdir" || _IR_OWED+=("$lockdir")
     fi
     local rel="${lockdir#$IR_LOCK_ROOT/}"
     local safe="${rel//\//__}"
     rm -f "$(_ir_held_dir)/$safe" 2>/dev/null || true
+}
+
+# Locks this process released but could not rename. Each still reads as held by
+# a live process, so it blocks the waiter it was meant for and this process too.
+_IR_OWED=()
+
+# _ir_return_owed — 0 once no such lock is left. An acquire loop makes no
+# attempt, and does not park for a quiet window, before that.
+_ir_return_owed() {
+    local last
+    while (( ${#_IR_OWED[@]} > 0 )); do
+        last=$(( ${#_IR_OWED[@]} - 1 ))
+        if _ir_lock_owned_by "${_IR_OWED[last]}" "$$" "$(ir_self_owner_token)"; then
+            _ir_lock_detach "${_IR_OWED[last]}" || return 1
+        fi
+        unset "_IR_OWED[last]"
+    done
+    return 0
 }
 
 # Release every lock held by this process. Trap target.
@@ -1045,14 +1472,17 @@ ir_release_all() {
 # in their own short-lived process:
 #   ir-acquire --lease-release <token>     HELD -> RELEASED
 #   ir-acquire --lease-reacquire <token>   RELEASED -> HELD (waits for the lock)
-# The record names the owner (pid, winpid record, held ledger); every
-# transition re-verifies that owner is alive and never re-stamps the lock to
-# the control process. A `released` marker dir is the state; a `transition`
-# dir, created through _ir_mkdir_excl, serializes the verbs. The owner's EXIT
-# trap drops the record in either state, and takes the same `transition`
-# mutex to do it: a transition whose checks passed then runs to completion
-# against a live owner, so the owner's lock release can never interleave with
-# it and free a lock a contender has since taken.
+# The record names the owner (pid, winpid record, held ledger), and every
+# transition re-verifies that owner is alive. A verb adopts the lock before it
+# frees it, and a reacquire waits, takes and gives back under its own stamp:
+# handing the lock to the owner is its last write to it. So the owner may be
+# killed at any point without a verb touching the next holder's lock. A
+# `released` marker dir is the state; a `transition` dir, created through
+# _ir_mkdir_excl, serializes the verbs. The owner's EXIT trap drops the record
+# in either state, and takes the same `transition` mutex to do it: a
+# transition whose checks passed then runs to completion against a live owner,
+# so the owner's lock release can never interleave with it and free a lock a
+# contender has since taken.
 #
 # IR_LEASE_TEST_GATE=<path> parks a release between its checks and the lock
 # removal (touches <path>.reached, waits for <path>.go) — the test seam for
@@ -1074,6 +1504,8 @@ ir_gpu_lease_create() {
     echo "$$" > "$lease/holder"
     _ir_write_winpid "$lease/winpid"
     _ir_held_dir > "$lease/held_dir"
+    [[ "$_IR_QUEUE_KIND" == ordinary ]] || : > "$lease/benchmark_need"
+    echo "${_IR_COMMAND:-}" > "$lease/command"
     echo "$token"
 }
 
@@ -1147,9 +1579,14 @@ _ir_lease_lock_transition() {
     echo "$$" > "$1/transition/pid"
 }
 
+# The status of a failed release after which the lease owner still holds the gpu
+# lock; `kReleaseKeptLease` in engine/world/src/hand_off.cpp is its reader. No
+# other status says so: 1 is also what a process killed on Windows ends with.
+_IR_LEASE_KEPT=78
+
 # _ir_lease_transition <release|reacquire> <token> [--timeout SECS] — one
-# guarded transition. Exit 2 for a malformed token, 1 for any refusal; a
-# refusal leaves the lock and the lease as they were.
+# guarded transition. Exit 2 for a malformed token, _IR_LEASE_KEPT for a release
+# that failed with the lock checked to be the owner's, 1 for any other failure.
 _ir_lease_transition() {
     local op="$1" token="${2:-}"
     shift 2 || shift $#
@@ -1176,6 +1613,9 @@ _ir_lease_transition() {
         status=1
     else
         "_ir_lease_$op" "$lease" "$timeout" || status=$?
+        if [[ "$op" == release ]] && (( status != 0 )) && _ir_lease_kept "$lease"; then
+            status=$_IR_LEASE_KEPT
+        fi
     fi
     rm -rf "$lease/transition" 2>/dev/null || true
     return "$status"
@@ -1186,6 +1626,18 @@ _ir_lease_owner_alive() {
     _ir_holder_alive "$(cat "$lease/holder" 2>/dev/null || true)" "$(cat "$lease/winpid" 2>/dev/null || true)"
 }
 
+# _ir_lease_kept <lease> — true when the lease's live owner holds the gpu lock and
+# has not lent it.
+_ir_lease_kept() {
+    [[ ! -d "$1/released" ]] && _ir_lease_owner_alive "$1" &&
+        _ir_lock_owned_by "$IR_LOCK_ROOT/gpu/lock" \
+            "$(cat "$1/holder")" "$(cat "$1/winpid" 2>/dev/null || true)"
+}
+
+# When the lock can be neither freed for every copy of these helpers nor given
+# back, the lease stays released: current copies can take the lock once this
+# process exits, older ones once the owner has too, so the owner must stop using
+# the GPU and exit.
 _ir_lease_release() {
     local lease="$1"
     local holder owner lockdir="$IR_LOCK_ROOT/gpu/lock"
@@ -1207,54 +1659,120 @@ _ir_lease_release() {
         : > "$IR_LEASE_TEST_GATE.reached"
         while [[ ! -e "$IR_LEASE_TEST_GATE.go" ]]; do sleep 0.05; done
     fi
-    # The state flips before the lock goes: a release interrupted here leaves
-    # RELEASED with the owner still stamped, which reacquire accepts as-is.
+    # The state flips before the lock goes: a release killed here leaves
+    # RELEASED with the owner still stamped, which reacquire adopts.
     mkdir "$lease/released"
+    _ir_read_line "$lease/command"
+    _IR_COMMAND="$_IR_LINE"
+    # A live lender that a mirror still names would hold the lock for older
+    # copies after a release, so it gets the lock back and may try again.
+    # The owner waits for this verb, so the passes are bounded.
+    local adopted pass
+    for pass in 1 2 3; do
+        adopted=0
+        _ir_lock_adopt "$lockdir" "$holder" "$owner" || adopted=$?
+        (( adopted == 2 )) || break
+        if _ir_lock_hand_over "$lockdir" "$holder" "$owner"; then
+            adopted=1
+            break
+        fi
+        _ir_lease_owner_alive "$lease" || break
+    done
+    if (( adopted == 1 )); then
+        rmdir "$lease/released"
+        echo "ir-acquire: could not take the gpu lock from lease owner $holder" >&2
+        return 1
+    fi
     rm -f "$(cat "$lease/held_dir")/gpu__lock" 2>/dev/null || true
-    _ir_lock_detach "$lockdir"
+    if (( adopted == 2 )) && _ir_lease_owner_alive "$lease"; then
+        echo "ir-acquire: the gpu lock could be neither freed nor given back; lease owner $holder no longer holds it" >&2
+        return 1
+    fi
+    # One that must be left alone, or cannot be renamed, frees when this
+    # process exits.
+    (( adopted != 0 )) || _ir_lock_detach "$lockdir" || true
 }
 
+# Only a grant ends the released state. A lock still stamped for the owner of a
+# released lease was not granted to it: a verb was killed part way.
 _ir_lease_reacquire() {
     local lease="$1" timeout="$2"
     local holder owner helddir lockdir="$IR_LOCK_ROOT/gpu/lock"
     holder="$(cat "$lease/holder")"
     owner="$(cat "$lease/winpid" 2>/dev/null || true)"
     helddir="$(cat "$lease/held_dir")"
+    _ir_read_line "$lease/command"
+    _IR_COMMAND="$_IR_LINE"
     if [[ ! -d "$lease/released" ]]; then
         echo "ir-acquire: lease is not released" >&2
         return 1
     fi
-    local started now
+    if [[ -f "$lease/benchmark_need" ]]; then _IR_QUEUE_KIND=holder; fi
+    if _ir_lease_await_turn; then
+        rmdir "$lease/released"
+        return $?
+    fi
+    if _ir_lock_adopt "$lockdir" "$holder" "$owner"; then
+        _ir_release_one "$lockdir"
+    fi
+    # One that must be left alone, or still cannot be renamed, frees when this
+    # process exits; for older copies, once the owner has exited too.
+    _ir_return_owed || true
+    return 1
+}
+
+# Waits until it is this request's turn and hands the lease owner the lock.
+# Reads the locals of _ir_lease_reacquire.
+_ir_lease_await_turn() {
+    local started now taken
     started="$(date +%s)"
-    while ! _ir_lock_owned_by "$lockdir" "$holder" "$owner"; do
-        if [[ -d "$lease/dropping" ]] || ! _ir_lease_owner_alive "$lease"; then
-            echo "ir-acquire: lease owner $holder is exiting or gone" >&2
-            return 1
-        fi
-        # The record, and so any takeover marker it links, names the owner:
-        # a control process killed between that link and its replace of
-        # `owner` leaves the marker reading live, and the lock held, until the
-        # owner exits.
-        _ir_try_lock "$lockdir" "$holder" "$owner" && break
+    _ir_queue_join gpu "$started" || return 1
+    while true; do
+        _ir_lease_owner_stays || return 1
         now="$(date +%s)"
+        _ir_queue_refresh "$now" || return 1
+        taken=1
+        if _ir_return_owed; then
+            taken=0
+            _ir_lock_adopt "$lockdir" "$holder" "$owner" || taken=$?
+            if (( taken == 1 )) && _ir_queue_turn gpu "$now" && _ir_try_lock "$lockdir"; then
+                taken=0
+            fi
+        fi
+        if (( taken != 1 )); then
+            if ! _ir_queue_turn gpu "$now"; then
+                (( taken == 2 )) || _ir_release_one "$lockdir"
+            elif _ir_lease_grant; then
+                return 0
+            elif _ir_lock_adopt "$lockdir" "$holder" "$owner"; then
+                _ir_release_one "$lockdir"
+            fi
+        fi
+        ${nonblock:-false} && return 1
         if _ir_wait_expired "$(( now - started ))" "$timeout"; then
             echo "ir-acquire: timeout reacquiring the gpu lock (${timeout}s)" >&2
             return 1
         fi
         sleep 0.2
     done
-    # The owner may have begun exiting, or died, while this waited. Its ledger
-    # does not list a lock stamped here, so its trap would leave the lock
-    # behind. An exiting owner is parked on the mutex, still alive, so no
-    # reclaimer can have taken the lock from it.
-    if [[ -d "$lease/dropping" ]] || ! _ir_lease_owner_alive "$lease"; then
-        _ir_lock_owned_by "$lockdir" "$holder" "$owner" && _ir_lock_detach "$lockdir"
-        echo "ir-acquire: lease owner $holder exited during reacquire" >&2
-        return 1
-    fi
+}
+
+# The owner's ledger lists the lock before it is handed over, so an owner that
+# begins exiting from here on releases it: its exit waits for this transition.
+_ir_lease_grant() {
+    _ir_lease_owner_stays || return 1
     mkdir -p "$helddir" 2>/dev/null || true
     : > "$helddir/gpu__lock"
-    rmdir "$lease/released"
+    _ir_lock_hand_over "$lockdir" "$holder" "$owner" &&
+        _ir_lease_owner_alive "$lease" && return 0
+    rm -f "$helddir/gpu__lock"
+    return 1
+}
+
+_ir_lease_owner_stays() {
+    [[ ! -d "$lease/dropping" ]] && _ir_lease_owner_alive "$lease" && return 0
+    echo "ir-acquire: lease owner $holder is exiting or gone" >&2
+    return 1
 }
 
 # _ir_lock_sweep_one <lockdir> — takes a dead holder's lock through the same
@@ -1298,13 +1816,25 @@ ir_sweep_stale() {
     done
 }
 
-# _ir_lock_holder_info <lockdir> — print the holder age and, where ps supports
-# it, the command line. A missing command is intentionally not an error: the
-# MSYS2 ps implementation does not accept -o. The age comes from the owner
-# record's nonce, which a transfer replaces; an older copy's lock has only
-# `acquired_at`.
+# _ir_print_holder_line <lock-name> <lockdir> <pid> — one `held by` line. A
+# pid's command is printed on its first line only, tracked in the caller's
+# _ir_shown.
+_ir_print_holder_line() {
+    local with_command=1
+    [[ "$_ir_shown" != *" $3 "* ]] || with_command=0
+    _ir_shown+="$3 "
+    echo "$1: held by $(_ir_lock_holder_info "$2" "$3" "$with_command")"
+}
+
+# _ir_lock_holder_info <lockdir> <pid> [with-command] — print the holder age
+# and, where ps supports it, the command line (with-command 0 leaves it out), on
+# one line with a long command's middle elided. A missing command is
+# intentionally not an error: the MSYS2 ps implementation does not accept -o.
+# The age comes from the owner record's nonce, which a transfer replaces; an
+# older copy's lock has only `acquired_at`.
 _ir_lock_holder_info() {
-    local lockdir="$1" holder="$2" acquired_at="" now age=0 command_line=""
+    local lockdir="$1" holder="$2" with_command="${3:-1}"
+    local acquired_at="" now age=0 command_line=""
     if _ir_lock_rec_read "$lockdir/owner"; then
         acquired_at="${_IR_REC_NONCE%%.*}"
     else
@@ -1316,10 +1846,79 @@ _ir_lock_holder_info() {
             age=$(( now - acquired_at ))
         fi
     fi
-    command_line="$(ps -o command= -p "$holder" 2>/dev/null || true)"
+    if [[ "$with_command" == 1 ]]; then
+        command_line="$(ps -o command= -p "$holder" 2>/dev/null || true)"
+        command_line="${command_line//[$'\n\r\t']/ }"
+        # The program being run sits at the end of a launch script.
+        if (( ${#command_line} > 200 )); then
+            command_line="${command_line:0:80} ... ${command_line: -115}"
+        fi
+    fi
     printf 'pid %s (age %ss' "$holder" "$age"
     [[ -n "$command_line" ]] && printf ', command: %s' "$command_line"
     printf ')'
+}
+
+# Unlike --info this runs unattended in a shared log. Show only the name
+# recorded by the launcher, never arguments from the process table.
+ir_queue_blocker() {
+    local verb="$1" lockdir pid="" stamp now name session nonce="" token
+    local oldest="" taken=0 resource slot
+    now="$(date +%s)"
+    local place
+    if [[ "$verb" == benchmark && -n "${2:-}" ]]; then
+        for resource in cpu perf gpu; do
+            for place in "$IR_LOCK_ROOT/$resource/queue"/[0-9]*; do
+                _ir_read_line "$place"
+                if [[ "$_IR_LINE" == "$2" ]]; then
+                    verb="$resource"
+                    break 2
+                fi
+            done
+        done
+    fi
+    for resource in gpu perf cpu; do
+        [[ "$verb" == benchmark || "$verb" == "$resource" ]] || continue
+        lockdir="$IR_LOCK_ROOT/$resource/lock"
+        if [[ "$resource" == cpu ]]; then
+            for slot in "$IR_LOCK_ROOT"/cpu/slot-*; do
+                [[ -d "$slot" ]] || continue
+                _ir_lock_free "$slot" && continue
+                if _ir_lock_rec_read "$slot/owner"; then
+                    stamp="${_IR_REC_NONCE%%.*}"
+                else
+                    _ir_read_line "$slot/acquired_at"
+                    stamp="$_IR_LINE"
+                fi
+                [[ "$stamp" =~ ^[0-9]+$ ]] || continue
+                taken=$((taken + 1))
+                if [[ -z "$oldest" ]] || (( stamp < oldest )); then
+                    oldest="$stamp"
+                    lockdir="$slot"
+                fi
+            done
+        fi
+        [[ -d "$lockdir" ]] || continue
+        name="" session="" nonce="" pid=""
+        if [[ -f "$lockdir/owner" ]]; then
+            { read -r pid; read -r token; read -r nonce; IFS= read -r name; IFS= read -r session; } \
+                2>/dev/null < "$lockdir/owner" || true
+            stamp="${nonce%%.*}"
+        else
+            _ir_read_line "$lockdir/pid"
+            pid="$_IR_LINE"
+            _ir_read_line "$lockdir/acquired_at"
+            stamp="$_IR_LINE"
+        fi
+        [[ "$stamp" =~ ^[0-9]+$ && -n "$pid" ]] || continue
+        printf ' behind %s' "$resource"
+        (( taken == 0 )) || printf ' (%s slots taken)' "$taken"
+        printf ' %spid %s (age %ss' "${name:+$name }" "$pid" "$((now - stamp))"
+        [[ -z "$session" || "$session" != "${IR_QUIET_OWNER:-}" ]] || printf ', same session'
+        printf ')'
+        return 0
+    done
+    return 0
 }
 
 _ir_suite_holder_info() {
@@ -1334,14 +1933,14 @@ ir_print_lock_state() {
     ir_sweep_stale
     local budget
     budget="$(ir_cpu_budget)"
-    local in_use=0
+    local in_use=0 _ir_shown=" "
     local i
     for (( i=1; i<=budget; i++ )); do
         local slot="$IR_LOCK_ROOT/cpu/slot-$i"
         if [[ -d "$slot" ]]; then
             local h
             h="$(_ir_lock_holder "$slot" || echo "?")"
-            echo "cpu slot-$i lock: held by $(_ir_lock_holder_info "$slot" "$h")"
+            _ir_print_holder_line "cpu slot-$i lock" "$slot" "$h"
             in_use=$(( in_use + 1 ))
         fi
     done
@@ -1361,15 +1960,15 @@ ir_print_lock_state() {
     # A held gate stalls every CPU acquisition on the host; free prints nothing.
     local gate="$IR_LOCK_ROOT/cpu/walk" gate_holder
     if [[ -d "$gate" ]] && gate_holder="$(_ir_lock_holder "$gate")"; then
-        echo "cpu walk gate: held by $(_ir_lock_holder_info "$gate" "$gate_holder")"
+        _ir_print_holder_line "cpu walk gate" "$gate" "$gate_holder"
     fi
     if [[ -n "$gpu_holder" ]]; then
-        echo "gpu lock: held by $(_ir_lock_holder_info "$IR_LOCK_ROOT/gpu/lock" "$gpu_holder")"
+        _ir_print_holder_line "gpu lock" "$IR_LOCK_ROOT/gpu/lock" "$gpu_holder"
     else
         echo "gpu lock: free"
     fi
     if [[ -n "$perf_holder" ]]; then
-        echo "perf lock: held by $(_ir_lock_holder_info "$IR_LOCK_ROOT/perf/lock" "$perf_holder")"
+        _ir_print_holder_line "perf lock" "$IR_LOCK_ROOT/perf/lock" "$perf_holder"
     else
         echo "perf lock: free"
     fi

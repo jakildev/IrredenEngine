@@ -115,7 +115,7 @@ READS = {
     "fleet-master-red": (
         4, "lane_merge reads labels only. try_revert rechecks an incident that "
            "open_incidents screened with opened_by_fleet. restore_issues reads state "
-           "and labels only. settle_proposals reads state only"),
+           "and labels only. settle_proposal reads state only"),
     "fleet-migrate-plan-files": (1, "is_steward_ledger and from_fleet"),
     "fleet-nit-close-for-pr": (1, "acts only on an issue the owner or a bot opened"),
     "fleet-perf-capture": (

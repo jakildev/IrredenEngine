@@ -396,7 +396,7 @@ TEST(MidiHandOffControllerTest, RestoresOnceWhenLeaseReleaseOrReacquireFails) {
         std::vector<std::string> events;
         platform.events_ = &events;
         if (failRelease) {
-            platform.release_ = ChildExit{true, 1, ""};
+            platform.release_ = ChildExit{true, 78, ""};
         } else {
             platform.reacquire_ = ChildExit{true, 1, ""};
         }
@@ -429,7 +429,7 @@ TEST(MidiHandOffControllerTest, RestoresOnceWhenLeaseReleaseOrReacquireFails) {
 
 TEST(HandOffControllerTest, FailedReleaseLaunchesNothing) {
     StubPlatform platform;
-    platform.release_ = ChildExit{true, 1, ""};
+    platform.release_ = ChildExit{true, 78, ""};
     const HandOffOutcome outcome = runHandOff(takeRequest(), withLease(), platform);
 
     EXPECT_EQ(platform.kinds(), (std::vector<std::string>{"drain", "release"}));
@@ -437,6 +437,37 @@ TEST(HandOffControllerTest, FailedReleaseLaunchesNothing) {
     EXPECT_TRUE(outcome.result_.supported_);
     EXPECT_FALSE(outcome.leaseLost_);
     EXPECT_NE(outcome.result_.error_.find("release"), std::string::npos);
+}
+
+TEST(HandOffControllerTest, FailedReleaseKeepsTheLeaseOnlyWhenTheOwnerStillHoldsIt) {
+    struct Case {
+        const char *name_;
+        ChildExit release_;
+        bool leaseLost_;
+    };
+    const std::vector<Case> cases{
+        {"not started", {false, -1, "no such file"}, false},
+        {"refused, lock checked", {true, 78, ""}, false},
+        {"refused or killed on Windows", {true, 1, ""}, true},
+        {"usage error", {true, 2, ""}, true},
+        {"tool not runnable", {true, 127, ""}, true},
+        {"SIGHUP", {true, 129, ""}, true},
+        {"SIGINT", {true, 130, ""}, true},
+        {"SIGKILL", {true, 137, ""}, true},
+        {"SIGTERM", {true, 143, ""}, true},
+        {"unknown status", {true, -1, ""}, true},
+    };
+    for (const Case &testCase : cases) {
+        SCOPED_TRACE(testCase.name_);
+        StubPlatform platform;
+        platform.release_ = testCase.release_;
+        const HandOffOutcome outcome = runHandOff(takeRequest(), withLease(), platform);
+
+        EXPECT_EQ(platform.kinds(), (std::vector<std::string>{"drain", "release"}));
+        EXPECT_EQ(outcome.leaseLost_, testCase.leaseLost_);
+        EXPECT_FALSE(outcome.result_.ok_);
+        EXPECT_NE(outcome.result_.error_.find("release"), std::string::npos);
+    }
 }
 
 TEST(HandOffControllerTest, FailedReacquireReportsTheLeaseLost) {

@@ -847,6 +847,15 @@ def cmake_source_dir(build_dir: Path, fallback: Path) -> Path:
     return Path(source).resolve() if source else fallback
 
 
+def runtime_identity(binary: Path) -> dict[str, str | None]:
+    return {
+        "host_power": host_power_source(),
+        "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "shader_sha256": directory_digest(binary.parent / "shaders"),
+        "runtime_scripts_sha256": directory_digest(binary.parent / "scripts"),
+    }
+
+
 def demo_binary(build_dir: Path, target: str) -> Path:
     """The built executable; Windows trees carry the .exe suffix."""
     binary = build_dir / "creations/demos" / TARGETS[target] / target
@@ -1046,6 +1055,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def breach_reason(log: str) -> str:
+    causes: dict[str, list[str]] = {}
+    for tag, cause in re.findall(r"ir-acquire: QUIET-BREACH (\S+) (\S+)", log):
+        reasons = causes.setdefault(tag if tag != "-" else "untagged", [])
+        if cause not in reasons:
+            reasons.append(cause)
+    detail = "; ".join(f"{tag} {', '.join(reasons)}" for tag, reasons in causes.items())
+    return "quiet breach: " + (detail or "no lease or cause reported")
+
+
 def main() -> int:
     args = parse_args()
     render_environment = {name: os.environ.get(name) for name in RENDER_EXPERIMENT_ENV}
@@ -1085,13 +1104,10 @@ def main() -> int:
         "changes": subprocess.check_output(["git", "status", "--short"], cwd=source, text=True),
         "source_dir": str(source),
         "host": platform.platform(),
-        "host_power": host_power_source(),
         "host_cpus": os.cpu_count(),
         "build_dir": os.path.relpath(build_dir, root),
         "build_type": cmake_build_type(build_dir),
-        "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-        "shader_sha256": directory_digest(binary.parent / "shaders"),
-        "runtime_scripts_sha256": directory_digest(binary.parent / "scripts"),
+        **runtime_identity(binary),
         "command": command,
         "render_environment": render_environment,
         "allow_unsupported_gpu_frame": args.allow_unsupported_gpu_frame,
@@ -1124,6 +1140,7 @@ def main() -> int:
         quiet_matches = re.findall(
             r"ir-run: QUIET=(guarded|unguarded|breach|refused)\b", log_text
         )
+        breached = "breach" in quiet_matches or "ir-acquire: QUIET-BREACH " in log_text
         run = {
             "index": index,
             "launched_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started / 1e9)),
@@ -1133,9 +1150,9 @@ def main() -> int:
             "exit_code": exit_code,
             "cpu_sampling": sampling,
             "fresh_report": fresh,
-            "clean": clean,
-            "quiet": quiet_matches[-1] if quiet_matches else "unknown",
-            "quiet_guard_failure": (
+            "clean": clean and not breached,
+            "quiet": "breach" if breached else quiet_matches[-1] if quiet_matches else "unknown",
+            "quiet_guard_failure": breach_reason(log_text) if breached else (
                 "the quiet guard was asked for and the run was unguarded"
                 if args.quiet_guard and quiet_matches and quiet_matches[-1] == "unguarded"
                 else None
@@ -1151,7 +1168,7 @@ def main() -> int:
                 shape_configuration(binary, shape_args) == manifest["configuration_sha256"]
             )
         manifest["runs"].append(run)
-        if fresh:
+        if fresh and not breached:
             destination = output / f"run-{index}.txt"
             shutil.copy2(report, destination)
             row = parse_report(destination, f"run-{index}")
@@ -1170,9 +1187,7 @@ def main() -> int:
         gpu_accepted = run.get("gpu_measured") or (
             args.allow_unsupported_gpu_frame and run.get("gpu_frame_supported") is False
         )
-        portable_manifest = neutralize_value(manifest)
-        (output / "manifest.json").write_text(json.dumps(portable_manifest, indent=2) + "\n")
-        if (
+        run["accepted"] = not (
             not clean
             or not fresh
             or not gpu_accepted
@@ -1187,7 +1202,12 @@ def main() -> int:
             or run["overflow_failure"] is not None
             or run.get("device_error_failure") is not None
             or (sampling is not None and not sampling["complete"])
-        ):
+        )
+        if run["accepted"]:
+            run["report_sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
+        portable_manifest = neutralize_value(manifest)
+        (output / "manifest.json").write_text(json.dumps(portable_manifest, indent=2) + "\n")
+        if not run["accepted"]:
             reasons = [
                 run["quiet_guard_failure"],
                 run.get("yaw_pose_mismatch"),
@@ -1196,7 +1216,7 @@ def main() -> int:
                 run.get("device_error_failure"),
                 run.get("measurement_failure"),
             ]
-            if fresh and not gpu_accepted:
+            if fresh and not breached and not gpu_accepted:
                 reasons.append(
                     "no GPU measurement"
                     + ("; backend has no whole-frame GPU timer"
@@ -1212,7 +1232,8 @@ def main() -> int:
                 if run["sdf_residency"] is None:
                     reasons.append("missing SDF process/GPU residency witness")
             print(
-                f"run {index}: failed or missing requested measurements"
+                f"{output.parent.name}/{output.name} run {index}: "
+                "failed or missing requested measurements"
                 f"{''.join(f'; {reason}' for reason in reasons if reason)}; inspect {log_path}",
                 flush=True,
             )
