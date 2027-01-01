@@ -877,3 +877,9 @@ Exit 0 with a per-cell table means no cell regressed past `--regress-pct`
 "seeding new baseline" or "host mismatch" banner means the head's slug did
 not match, so nothing was compared. Run the head the same way as the
 baseline: same preset, same default matrix, same quiet fleet.
+
+## Time the build itself
+
+`build_time.py` times how long one commit takes to build, scenario by scenario,
+in a scratch worktree. The readings, the scenarios and the steps for adding a
+comparison are in [`build-time.md`](../../docs/perf/build-time.md).

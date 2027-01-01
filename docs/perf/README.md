@@ -29,6 +29,7 @@ profiler, no per-cell stopwatch.
 | `scripts/perf/lua_cpp_parity.py`      | Lua-vs-C++ overhead table from a `--target both` run                               |
 | `scripts/perf/slow_block_census.py`  | Counts the launches whose frame series carries a block of slower frames, over run directories or the whole `perf-baseline` history (`--history`). Cause: [`hosted-launch-block.md`](hosted-launch-block.md) |
 | `scripts/perf/million_controls.py`    | The million control as one interleaved matrix: build tree × stage profiling and present mode × pose, through `repeat_profile.py` |
+| `scripts/perf/build_time.py`          | Times the engine build itself, scenario by scenario, in a scratch worktree. Results: [`build-time.md`](build-time.md) |
 
 All Python scripts are stdlib-only and run from anywhere in the repo. The
 matrix script writes `save_files/perf/<git-sha>[-<label>]/` so multiple
