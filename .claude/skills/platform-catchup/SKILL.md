@@ -56,7 +56,7 @@ Skip when the working tree is dirty, or the marker (step 2) matches
 
 | Repo | Build cohort |
 |---|---|
-| `jakildev/IrredenEngine` | every `add_executable(...)` across `creations/demos/*/CMakeLists.txt` plus the `lighting/` and `z_yaw_rotation/` `foreach` lists (~41 targets). `ir-run --targets --plan` is incomplete on some hosts — grep the CMakeLists. |
+| `jakildev/IrredenEngine` | every `add_executable(...)` across `creations/demos/*/CMakeLists.txt` plus the `lighting/` and `z_yaw_rotation/` `foreach` lists and the `irreden_lua_creation(...)` targets (~51 targets). `ir-run --targets --plan` is incomplete on some hosts — grep the CMakeLists. |
 | `jakildev/irreden` | `IRGame` |
 
 Unknown repo → print
@@ -80,6 +80,13 @@ no-shots bucket below does not apply:
 - `IRRunVerdict` — `fleet-run --timeout 120 IRRunVerdict --verdict-case pass`.
   It ends on its own Lua verdict. Pass = `ir-run: RESULT=CLEAN exit=0` plus
   `[run-verdict] PASS`.
+
+Run with its own warmup; every step 6 criterion still applies:
+
+- `IRLuaSteering` — `--auto-screenshot 150`, the `warmup` in its
+  `test/references/manifest.json`, in place of `--auto-screenshot 30`. At 30
+  frames no agent has arrived, so it exits 1 with
+  `[run-verdict] FAIL reason=unresolved check: arrivals`.
 
 A single-target smoke (`IRShapeDebug` alone) is not a catch-up: a broken
 include chain surfaces only in the demos that include it.
@@ -256,6 +263,10 @@ fleet-build --target <target-list> -- -k > <log-dir>/build-all.log 2>&1
 `-- -k` keeps going past the first failure so every regression surfaces in one
 run. Scan for `error:`, `FAILED`, `gmake.*Error`; map each failed target to its
 source file and message. Failed targets are skipped in step 6; the rest proceed.
+
+Start step 6 only after the build exits. A multi-target build deletes and
+re-copies each shared `shaders/` directory several times, so a demo launched
+during it can abort on a missing shader.
 
 ### 6. Aggregate run pass
 
