@@ -108,6 +108,7 @@ engine/CMakeLists.txt                                            test_lint_depen
 engine/audio/CMakeLists.txt                                      test_lint_dependency_pins.py
 engine/prefabs/irreden/render/pipeline_suite_registry.hpp        test_lint_rules_sweeps.py
 docs/perf/**                                                     test_perf_doc_contracts.py
+docs/perf/build-time/**                                          test_lint_comment_refs.py
 docs/perf/current-master-qualification/refused-44e89a222/release-profiling-on-yaw0/round-1/manifest.json test_perf_gate_controls.py
 docs/perf/fog-ceiling-retention/body-exemption-first/excluded-head-identity-2-quiet-breach/manifest.json test_perf_gate_controls.py
 docs/perf/metal-frame-overlap/presented-correction/raw/offscreen-0/r1/million-head-overlap/manifest.json test_perf_gate_controls.py
@@ -295,6 +296,7 @@ scripts/perf/**                                                  test_perf_gate_
 scripts/perf/ci_gate.py                                          test_prefab_header_scope.py
 scripts/perf/ci_scope.py                                         test_prefab_header_scope.py
 scripts/perf/compare_perf_runs.py                                test_prefab_header_scope.py
+scripts/perf/quiet_guard.py                                      test_build_time.py
 scripts/perf/slow_block_census.py                                test_prefab_header_scope.py
 scripts/perf/test_*.py                                           test_fleet_test_selection.py
 scripts/perf/test_ci_scope.py                                    test_prefab_header_scope.py

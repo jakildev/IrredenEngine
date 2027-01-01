@@ -255,8 +255,16 @@ class Guard(BuildTimeCase):
             else:
                 self.assertIn(wanted, blocker)
         with mock.patch.object(build_time, "slots_used", side_effect=AssertionError):
+            self.assertEqual(build_time.window_blocker(status, 600, patient=False), "")
             self.assertIn("budget", build_time.window_blocker(status, 800))
             self.assertIn("held", build_time.window_blocker({**status, "state": "held"}, 600))
+
+    def test_other_builds_are_waited_for_only_so_long(self):
+        with mock.patch.object(build_time, "slots_used", lambda: 6), \
+                mock.patch.object(build_time, "SLOT_PATIENCE_SECONDS", 0):
+            status, text = self.run_tool("--scenario", "configure")
+        self.assertEqual(status, 0, text)
+        self.assertIn("WAIT: 6 CPU slots are in use", text)
 
 
 class Parts(unittest.TestCase):

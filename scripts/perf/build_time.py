@@ -88,6 +88,9 @@ HOLD_OVERHEAD_SECONDS = 180
 # Build seconds assumed for a scenario the record holds no reading of.
 UNMEASURED_SECONDS = {"full": 400, "header": 300}
 UNMEASURED_DEFAULT_SECONDS = 30
+# Longest wait for other builds to end by themselves. Past it the hold is asked
+# for anyway: an open request stops new builds from starting.
+SLOT_PATIENCE_SECONDS = 600
 
 
 class Failure(Exception):
@@ -304,7 +307,7 @@ def slots_used() -> int:
     return int(used.group(1)) if used else 0
 
 
-def window_blocker(status: dict, needed: float) -> str:
+def window_blocker(status: dict, needed: float, patient: bool = True) -> str:
     """Why a hold asked for now would be refused or would spend budget queueing."""
     # A lingering window has let go of its hold, and dispatch is still closed:
     # the cheapest moment to ask.
@@ -313,6 +316,8 @@ def window_blocker(status: dict, needed: float) -> str:
     left = status.get("budget_left_seconds", 0)
     if left < min(needed, status.get("budget_seconds", needed)):
         return f"quiet budget has {left:.0f} s left and this hold may take {needed:.0f} s"
+    if not patient:
+        return ""
     # Asked last: this read costs enough CPU to show in another session's hold.
     used = slots_used()
     return f"{used} CPU slots are in use" if used > 1 else ""
@@ -320,12 +325,17 @@ def window_blocker(status: dict, needed: float) -> str:
 
 def wait_for_window(needed: float, poll: float, deadline: float) -> None:
     shown = ""
+    slots_since = None
     while True:
         # The status call exits 1 when no window is open.
         status = json.loads(capture([acquire_tool(), "--quiet-status", "--json"], (0, 1)))
-        blocker = window_blocker(status, needed)
+        now = time.monotonic()
+        patient = slots_since is None or now - slots_since < SLOT_PATIENCE_SECONDS
+        blocker = window_blocker(status, needed, patient)
         if not blocker:
             return
+        if blocker.endswith("CPU slots are in use"):
+            slots_since = slots_since or now
         kind = re.sub(r"\d+", "", blocker)
         if kind != shown:
             say(f"WAIT: {blocker}")
@@ -467,7 +477,7 @@ def run_scenario(tree: ScratchTree, record: Record, scenario: str, host: str) ->
         return
 
 
-def run_rounds(options: argparse.Namespace, commit: str) -> None:
+def time_rounds(options: argparse.Namespace, commit: str) -> None:
     host = host_slug()
     record = Record(options, host)
     chosen = [name for name in SCENARIOS if name in (options.scenario or SCENARIOS)]
@@ -655,7 +665,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if options.ranking:
             run_ranking(options, commit)
         else:
-            run_rounds(options, commit)
+            time_rounds(options, commit)
     except Failure as failure:
         print(f"build-time: {failure}", file=sys.stderr)
         return failure.code
