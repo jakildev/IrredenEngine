@@ -11,7 +11,8 @@ TEST(SanitizerCanaryDeathTest, AddressSanitizerReportsHeapOverread) {
     GTEST_SKIP() << "Needs a build with IRREDEN_SANITIZE";
 #else
     // A raw pointer: a hardened container aborts in the library before the read.
-    int *values = new int[3]{};
+    // A volatile one: when the compiler knows the array size, UBSan reports first.
+    int *volatile values = new int[3]{};
     volatile std::size_t index = 3;
     EXPECT_DEATH(
         { [[maybe_unused]] volatile int value = values[index]; },
