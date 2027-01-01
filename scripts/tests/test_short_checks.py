@@ -33,7 +33,7 @@ EXPECTED = {
     "dependency-pins.yml": "1095b076f36db416",
     "editor-build.yml": "8fc9487eee784092",
     "engine-tests.yml": "e6fd75b5b0d70aad",
-    "fleet-tests.yml": "f7f4eb3661962308",
+    "fleet-tests.yml": "e28d4c49050d41ab",
     "format-check.yml": "1ff24aa19b8c4914",
     "glsl-front-end.yml": "6fcdbf176c0fa86c",
     "header-checks.yml": "66e53e1fb8e0cfba",
@@ -220,6 +220,27 @@ class TrialMerge(unittest.TestCase):
         self.write("tools/second.cpp", FUNCTION.replace("example", "another"))
         self.commit()
         self.grade(1, "duplicate-functions: failed")
+
+    def test_quiet_grep_pipe(self):
+        for name in ("lint_quiet_grep_pipes.py", "lint_crlf_producers.py"):
+            path = f"scripts/fleet/{name}"
+            self.write(path, (ROOT / path).read_text())
+        header = "#!/usr/bin/env bash\nset -o pipefail\n"
+        tool = "engine/tools/bin/sample"
+        self.write("scripts/sample.sh", header)
+        self.write(tool, header)
+        self.commit()
+        self.git("branch", "-f", "parent")
+
+        def checks(root):
+            return [c for c in registry.table(root) if c.name == "quiet-grep-pipes"]
+
+        self.write(tool, header + "grep -q x <<< x\n")
+        self.commit()
+        self.grade(0, "quiet-grep-pipes: passed", checks=checks)
+        self.write(tool, header + "echo x | grep -q x\n")
+        self.commit()
+        self.grade(1, f"{tool}:3:", "quiet-grep-pipes: failed", checks=checks)
 
     def test_inherited_then_worse(self):
         self.write(".fleet/plans/old.md", "old\n")

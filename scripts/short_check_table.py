@@ -90,10 +90,11 @@ def commands(text):
 def table(root: Path):
     workflows = root / ".github/workflows"
     fleet = (workflows / "fleet-tests.yml").read_text()
-    covered = subjects.filter_paths(fleet)
+    covered = tuple(subjects.filter_paths(fleet))
     if not covered:
         raise ValueError("missing Fleet Tests covered filter")
-    yield Check("fleet-fast", "bash scripts/fleet/tests/run_all.sh --tier fast", tuple(covered))
+    yield Check("fleet-fast", "bash scripts/fleet/tests/run_all.sh --tier fast", covered)
+    yield Check("quiet-grep-pipes", "python3 scripts/fleet/lint_quiet_grep_pipes.py", covered)
     for workflow, names in STEPS.items():
         text = (workflows / f"{workflow}.yml").read_text()
         paths = tuple(subjects.paths_list(text, "pull_request"))
