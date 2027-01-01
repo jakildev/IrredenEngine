@@ -7,6 +7,7 @@
 #include <irreden/math/easing_functions.hpp>
 
 #include <irreden/entity/components/component_local_transform.hpp>
+#include <irreden/update/clip_component_table.hpp>
 #include <irreden/update/components/component_contact_event.hpp>
 #include <irreden/update/components/component_action_animation.hpp>
 #include <irreden/update/components/component_animation_clip.hpp>
@@ -21,12 +22,13 @@ using namespace IRMath;
 namespace IRSystem {
 
 template <> struct System<ACTION_ANIMATION> {
-    // Clip lookups made during this pipeline execution, keyed by clip entity.
-    // Emptied in beginTick: a clip's component can move between executions.
+    // DEPRECATED — use IRPrefab::Animation::ClipComponentTable instead. Always
+    // empty: tick lookups are not recorded here.
     std::unordered_map<IREntity::EntityId, const C_AnimationClip *> clipCache_;
+    IRPrefab::Animation::ClipComponentTable<C_AnimationClip> clips_;
 
     void beginTick() {
-        clipCache_.clear();
+        clips_.capture();
     }
 
     void
@@ -38,19 +40,6 @@ template <> struct System<ACTION_ANIMATION> {
             anim.origin_ = localXform.translation_;
             anim.originInitialized_ = true;
         }
-
-        auto fetchClip = [this](IREntity::EntityId id) -> const C_AnimationClip * {
-            if (id == IREntity::kNullEntity)
-                return nullptr;
-            auto it = clipCache_.find(id);
-            if (it != clipCache_.end())
-                return it->second;
-            auto opt = IREntity::getComponentOptional<C_AnimationClip>(id);
-            if (!opt.has_value())
-                return nullptr;
-            clipCache_[id] = opt.value();
-            return opt.value();
-        };
 
         auto checkTrigger = [&](const AnimationBinding &binding) -> bool {
             switch (binding.trigger_) {
@@ -97,7 +86,7 @@ template <> struct System<ACTION_ANIMATION> {
             if (!checkTrigger(binding))
                 continue;
 
-            const C_AnimationClip *clip = fetchClip(binding.clipEntity_);
+            const C_AnimationClip *clip = clips_.find(binding.clipEntity_);
             if (!clip || clip->phaseCount_ <= 0)
                 continue;
 
@@ -116,7 +105,7 @@ template <> struct System<ACTION_ANIMATION> {
         }
 
         // --- Phase playback ---
-        const C_AnimationClip *clip = fetchClip(anim.activeClip_);
+        const C_AnimationClip *clip = clips_.find(anim.activeClip_);
         if (!clip || clip->phaseCount_ <= 0) {
             anim.stopClip();
             return;

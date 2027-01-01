@@ -61,6 +61,9 @@ in the `UPDATE` pipeline unless explicitly noted.
 - `GRAVITY_3D` — accumulates gravity into velocity.
 - `VELOCITY_DRAG` — applies drag, hover damping, post-hover reset.
 - `ANIMATION_COLOR` — plays an `AnimationClip` on a voxel set via HSV blending.
+- `ACTION_ANIMATION` — starts and advances `C_ActionAnimation` clips.
+  `beginTick` resolves every live clip into a `ClipComponentTable`, so `tick`
+  allocates nothing for a clip lookup (`test/update/action_animation_test.cpp`).
 - `LIFETIME` — decrements `C_Lifetime`; destroys entities at zero.
 - `COLLISION_NOTE_PLATFORM` (collision domain) — every awake collider queries
   the collider index across workers; each contact lands in `C_ContactBuffer`,
@@ -159,6 +162,9 @@ in the `UPDATE` pipeline unless explicitly noted.
 
 ## Free functions
 
+- `clip_component_table.hpp` — `IRPrefab::Animation::ClipComponentTable<C>`, the
+  per-dispatch lookup of a shared clip component: `capture()` in `beginTick`,
+  `find(clipEntity)` in `tick`; its pointers die at the next structural change.
 - `prefab_part_runtime.hpp` — declarations for the part lifecycle operations
   used by `PREFAB_LOD_PARTS`; their definitions link from `engine/script`.
 
@@ -187,3 +193,5 @@ in the `UPDATE` pipeline unless explicitly noted.
 
 - `System<GRAVITY_3D>::gravity()` — use the `C_Gravity3D` singleton;
   owner-approved removal is tracked by issue #5289.
+- `System<ACTION_ANIMATION>::clipCache_` — use `ClipComponentTable`; it stays
+  empty and no longer records tick lookups (marked by issue #7064).
