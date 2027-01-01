@@ -39,6 +39,10 @@ SANDBOX_CHECK_NO_REPORT = 0x40000000
 def lead(argv, *, session=False):
     if session:
         os.setsid()
+        # Bash ignores both for background jobs launched without job control.
+        # A shell that inherits SIG_IGN cannot install its own traps.
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        signal.signal(signal.SIGQUIT, signal.SIG_DFL)
     elif not sys.platform.startswith("linux"):
         return 1
     elif ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):

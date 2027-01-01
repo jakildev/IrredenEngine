@@ -65,13 +65,32 @@ assert_contains "$out" "uncommitted changes" "T25 the refusal says why"
 out=$(bash "$d/run_all.sh" --jobs 1 --only alpha 2>&1); rc=$?
 assert_eq "$rc" "0" "T25 one worker still accepts a dirty checkout"
 
-echo "T25b: a suite beside others can still trap SIGINT"
+echo "T25b: a suite beside others can still trap SIGINT and SIGQUIT"
 d=$(new_repo_sandbox t25b)
-printf '#!/usr/bin/env bash\ntrap "exit 0" INT\nkill -INT $$\nexit 1\n' > "$d/test_trap.sh"
+cat > "$d/test_trap.sh" <<'EOF'
+#!/usr/bin/env bash
+trap 'caught_int=yes' INT
+trap 'caught_quit=yes' QUIT
+kill -INT $$
+kill -QUIT $$
+[[ $caught_int == yes && $caught_quit == yes ]]
+EOF
 fixture_pass "$d" alpha
 commit_sandbox "$d"
-assert_eq "$(result_lines "$(bash "$d/run_all.sh" --jobs 2 2>&1)")" "$(result_lines "$(bash "$d/run_all.sh" 2>&1)")" \
-    "T25b two workers and one worker agree"
+no_anchor=$(no_anchor_bin)
+for mode in default no-anchor; do
+    runner_path=$PATH
+    [[ $mode == default ]] || runner_path="$no_anchor:$PATH"
+    out_1=$(PATH="$runner_path" bash "$d/run_all.sh" 2>&1)
+    out_2=$(PATH="$runner_path" bash "$d/run_all.sh" --jobs 2 2>&1)
+    assert_eq "$(result_lines "$out_2")" "$(result_lines "$out_1")" "T25b $mode two workers and one worker agree"
+    assert_contains "$out_1" "PASS  test_trap.sh" "T25b $mode serial traps both signals"
+    assert_contains "$out_2" "PASS  test_trap.sh" "T25b $mode parallel traps both signals"
+    if [[ $mode == no-anchor ]]; then
+        assert_contains "$out_1" "no process anchor" "T25b serial runs without an anchor"
+        assert_contains "$out_2" "no process anchor" "T25b parallel runs without an anchor"
+    fi
+done
 
 echo "T25c: each suite runs once where two racing mkdir calls can both succeed"
 d=$(new_repo_sandbox t25c)

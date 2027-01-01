@@ -35,6 +35,16 @@ fixture_fail() { printf '#!/usr/bin/env bash\necho "boom in %s"\nexit 1\n' "$2" 
 # confused with fixture_fail's ordinary failure.
 fixture_skip() { printf '#!/usr/bin/env bash\necho "SKIP: %s subject missing" >&2\nexit 3\n' "$2" > "$1/test_$2.sh"; }
 
+no_anchor_bin() {
+    local no_anchor="$TMPROOT/no-anchor"
+    mkdir "$no_anchor"
+    printf '#!/bin/sh\nexit 1\n' > "$no_anchor/sandbox-exec"
+    printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\nexec "%s" "$@"\n' \
+        "$(command -v python3)" > "$no_anchor/python3"
+    chmod +x "$no_anchor/"*
+    echo "$no_anchor"
+}
+
 timeout_line() {  # $1 = run_all output -> the effective-timeout preamble line
     printf '%s\n' "$1" | grep -a '^run_all.sh: per-suite timeout'
 }

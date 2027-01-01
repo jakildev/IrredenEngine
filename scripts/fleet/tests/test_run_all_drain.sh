@@ -149,12 +149,7 @@ if anchors_work; then
 else
     assert_contains "$out" "$NO_ANCHOR" "T46 it does on this host"
 fi
-no_anchor="$TMPROOT/no-anchor"
-mkdir "$no_anchor"
-printf '#!/bin/sh\nexit 1\n' > "$no_anchor/sandbox-exec"
-printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\nexec "%s" "$@"\n' \
-    "$(command -v python3)" > "$no_anchor/python3"
-chmod +x "$no_anchor/"*
+no_anchor=$(no_anchor_bin)
 out=$(PATH="$no_anchor:$PATH" bash "$d/run_all.sh" --only quick 2>&1)
 assert_contains "${out%%RUN *}" "$NO_ANCHOR" "T46 with no anchor the run says so before its first suite"
 
