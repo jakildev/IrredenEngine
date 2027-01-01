@@ -23,6 +23,7 @@ from compare_perf_runs import MEASUREMENT_INPUTS, merge_first_parent, pull_reque
 # checks these against what one configure and build really read.
 BUILD_ROOTS: Tuple[str, ...] = (
     "engine/", "creations/", "cmake/", "CMakeLists.txt", "CMakePresets.json",
+    "test/test_paths.hpp.in",
 )
 
 # The Python files the workflow runs. What they import
