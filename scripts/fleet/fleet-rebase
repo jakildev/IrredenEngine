@@ -667,12 +667,12 @@ preflight_pr() {
     IFS=$'\t' read -r state base labels <<< "$tsv"
     [[ "$state" == "OPEN" ]] || return 1
     [[ "$base" == "$expected_base" ]] || return 1
-    printf '%s' "$labels" | grep -qE '(^|,)fleet:approved(,|$)' || return 1
-    if printf '%s' "$labels" | grep -qE "$SKIP_LABEL_RE"; then
+    grep -qE '(^|,)fleet:approved(,|$)' <<<"$labels" || return 1
+    if grep -qE "$SKIP_LABEL_RE" <<<"$labels"; then
         return 1
     fi
     if [[ "$claim_scope" == "all" ]]; then
-        if printf '%s' "$labels" | grep -qE '(^|,)fleet:(resolving|reviewing)-'; then
+        if grep -qE '(^|,)fleet:(resolving|reviewing)-' <<<"$labels"; then
             return 1
         fi
         [[ "$(python3 "$FLEET_LIB_DIR/fleet_review_transaction.py" pending \
@@ -1024,7 +1024,7 @@ cleanup_mergeable_label() {
         log "$repo_key#$pr: no longer MERGEABLE ($mergeable); skipping stale $label cleanup"
         return 0
     fi
-    if ! printf '%s' "$labels" | grep -q "$label"; then
+    if ! grep -q "$label" <<<"$labels"; then
         log "$repo_key#$pr: $label already cleared; skipping"
         return 0
     fi
@@ -1094,7 +1094,7 @@ cleanup_stale_base_park() {
     fi
     local removed="" label
     for label in "fleet:awaiting-base" "fleet:needs-base-update"; do
-        if printf '%s' "$labels" | grep -q "$label"; then
+        if grep -q "$label" <<<"$labels"; then
             gh pr edit "$pr" --repo "$repo_slug" --remove-label "$label" >/dev/null 2>&1 || true
             removed="${removed:+$removed }$label"
         fi

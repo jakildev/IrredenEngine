@@ -233,7 +233,7 @@ ensure_label_for_repo() {
                 desc="${desc:0:100}"            # no nearby space — hard cut
             fi
         fi
-        if echo "$existing" | grep -qx "$name"; then
+        if grep -qx "$name" <<<"$existing"; then
             existed=$((existed + 1))
             continue
         fi
