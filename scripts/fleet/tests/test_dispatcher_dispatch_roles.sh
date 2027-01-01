@@ -51,8 +51,10 @@ export FLEET_MODEL_PROBE=0
 export BOOT_FANOUT_WINDOW_SECONDS=0
 mkdir -p "$FLEET_STATE_DIR/projections" "$FLEET_STATE_DIR/dispatch" \
          "$FLEET_STATE_DIR/triggers" "$FLEET_STATE_DIR/usage" "$FLEET_RESERVATIONS_DIR"
-# The knobs under test are read from the conf; make sure the pane's own
-# environment cannot pre-empt them.
+# Seed values that would change the default role set so the suite catches a
+# missing unset even on hosts with no role switches exported.
+export FLEET_SMOKE_WORKER=0 FLEET_EPIC_STEWARD=1 FLEET_DESIGN_ANSWERER=1
+export FLEET_FEEDBACK_REVIEW=1 FLEET_CATCHUP_ON_BOOT=1 FLEET_TRIAGE=1
 unset FLEET_DISPATCH_ROLES FLEET_WORKER_HOST_PINNED_ONLY
 unset FLEET_SMOKE_WORKER FLEET_EPIC_STEWARD FLEET_DESIGN_ANSWERER FLEET_FEEDBACK_REVIEW
 unset FLEET_CATCHUP_ON_BOOT FLEET_TRIAGE
