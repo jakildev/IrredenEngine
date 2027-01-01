@@ -359,7 +359,7 @@ assert_contains "$ready_section" "GitHub refused the auto-merge lane: GraphQL: c
 assert_contains "$ready_section" "the auto-merge lane is paused while master is red" "the red-master reason stays beside the refusal"
 printf '%s\n' '[{"number": 490, "title": "master red: fleet-tests.yml", "url": "u", "body": "<!-- fleet-master-ci workflow=fleet-tests.yml -->", "labels": [{"name": "fleet:master-red"}]}, {"number": 495, "title": "master red: engine-tests.yml", "url": "u", "body": "<!-- fleet-master-ci workflow=engine-tests.yml -->", "labels": [{"name": "fleet:master-red"}]}]' > "$TMP/lane-two-red-issues.json"
 out=$(LANE_PRS="$TMP/lane-red-prs.json" LANE_ISSUES="$TMP/lane-two-red-issues.json" run_lane)
-assert_absent "$(section_of "$out" "## Merge queue: auto-merging")" "#411" "a suite fix is not the lane's while another workflow's incident is open"
+assert_contains "$(section_of "$out" "## Merge queue: auto-merging")" "engine PR #411" "a suite fix stays the lane's while another workflow's incident is open"
 assert_contains "$out" "paused while master is red (#495): only a PR that closes it merges" "the paused row names the incident that holds it"
 assert_contains "$decisions_source" "isCrossRepository,closingIssuesReferences --limit 200" \
     "the PR list requests the closing references the red-master exemption reads"

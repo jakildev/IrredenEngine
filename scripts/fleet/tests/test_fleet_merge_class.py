@@ -448,12 +448,13 @@ class MergedThrough(unittest.TestCase):
         self.assertEqual(self.gate({905: self.SUITES, 900: self.SUITES}), ((900, 905), None))
         self.assertEqual(self.gate({}), ((), None))
 
-    def test_any_other_incident_holds_every_pr_but_its_own_fix(self):
+    def test_any_other_incident_holds_every_pr_that_closes_no_incident(self):
         for other in ("engine-tests.yml", None):
             with self.subTest(other=other):
                 trackers = {900: self.SUITES, 905: other}
                 self.assertEqual(self.gate(trackers), self.held(905))
-                self.assertEqual(self.gate(trackers, closes=[900]), self.held(905))
+                self.assertEqual(self.gate(trackers, closes=[7]), self.held(905))
+                self.assertEqual(self.gate(trackers, closes=[900]), ((), None))
                 self.assertEqual(self.gate(trackers, closes=[905]), ((), None))
                 self.assertEqual(self.gate(trackers, closes=[900, 905]), ((), None))
                 self.assertEqual(self.gate({905: other}, closes=[905]), ((), None))
