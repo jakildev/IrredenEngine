@@ -116,7 +116,7 @@ CODEGEN)` blocks in `CMakeLists.txt`. Three constraints there are deliberate:
   `IR_LUA_ECS_DEFAULT_MODE` cache variable. These tests exist to verify the
   typed-emission path; if the global flag flipped them to EVAL they would
   silently pass while testing nothing.
-- **Fixture paths reach the test through compile definitions**, never a
+- **Include the generated `test_paths.hpp` for absolute fixture paths**, never a
   relative path. The engine `chdir`s to the executable directory at boot but
   the test binary does not, so a relative fixture path resolves differently
   under CTest than under a direct run.

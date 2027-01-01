@@ -2,6 +2,8 @@
 #define TEST_SHADER_SOURCE_H
 
 #include <gtest/gtest.h>
+
+#include "test_paths.hpp"
 #include <irreden/utility/file_utils.hpp>
 
 #include <filesystem>

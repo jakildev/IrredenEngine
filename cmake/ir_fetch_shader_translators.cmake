@@ -23,6 +23,10 @@ function(irreden_fetch_shader_translators)
     set(GLSLANG_TESTS OFF CACHE BOOL "glslang: no tests" FORCE)
     set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "glslang: no install rules" FORCE)
     set(BUILD_EXTERNAL OFF CACHE BOOL "glslang: no External/ subprojects" FORCE)
+    if(IRREDEN_CCACHE)
+        # ccache rejects every translation unit that uses glslang's PCH.
+        set(ENABLE_PCH OFF)
+    endif()
     FetchContent_Declare(
         glslang
         GIT_REPOSITORY ${IR_PIN_GLSLANG_REPOSITORY}

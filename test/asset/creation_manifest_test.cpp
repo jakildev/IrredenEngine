@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/asset/creation_manifest.hpp>
 #include <irreden/utility/file_utils.hpp>
 

@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #if defined(IR_GRAPHICS_OPENGL) || defined(IR_GRAPHICS_METAL)
 
 #include "common/headless_gpu.hpp"

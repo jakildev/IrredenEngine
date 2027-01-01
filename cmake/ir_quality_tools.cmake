@@ -364,9 +364,11 @@ function(irreden_add_quality_targets)
         target_compile_options(irreden_prefab_headers_passing PRIVATE
             "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-g0>")
         if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            list(LENGTH CMAKE_CXX_COMPILER_LAUNCHER launcher_length)
             set_property(TARGET irreden_prefab_headers_passing PROPERTY
                 CXX_COMPILER_LAUNCHER
-                "${PROJECT_SOURCE_DIR}/cmake/prefab_header_expectation.sh;pass;0;${prefab_dummy_tu}")
+                "${PROJECT_SOURCE_DIR}/cmake/prefab_header_expectation.sh;pass;0;${prefab_dummy_tu}"
+                "${launcher_length}" ${CMAKE_CXX_COMPILER_LAUNCHER})
         endif()
     endif()
 
@@ -383,7 +385,7 @@ function(irreden_add_quality_targets)
         endif()
         set_property(TARGET irreden_prefab_headers_baseline PROPERTY
             CXX_COMPILER_LAUNCHER
-            "${PROJECT_SOURCE_DIR}/cmake/prefab_header_expectation.sh;fail;${prefab_baseline_strict};${prefab_dummy_tu}")
+            "${PROJECT_SOURCE_DIR}/cmake/prefab_header_expectation.sh;fail;${prefab_baseline_strict};${prefab_dummy_tu};0")
     endif()
 
     list(LENGTH prefab_headers prefab_header_count)

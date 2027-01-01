@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include "common/scoped_temp_dir.hpp"
 
 #include <font_maker/font_source.hpp>

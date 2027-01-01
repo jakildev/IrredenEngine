@@ -652,4 +652,23 @@ overlap publish --start-ns "$later" -- --target alpha
 [[ -f "$FIXTURE/overlap/.ir-build/records/alpha.json" ]] \
     && ok "T21: the later one is recorded" || bad "T21: the later build was not recorded"
 
+echo "T22: a compiler launcher preserves the build record across a source edit"
+cat > "$FIXTURE/launch.sh" <<'LAUNCH_EOF'
+echo compile >> launched.log
+exec "$@"
+LAUNCH_EOF
+cat >> "$FIXTURE/creations/pair/CMakeLists.txt" <<'CMAKE_EOF'
+add_executable(launched launched.c)
+set_property(TARGET launched PROPERTY C_COMPILER_LAUNCHER "bash;${PROJECT_SOURCE_DIR}/launch.sh")
+CMAKE_EOF
+echo "$PROGRAM" > "$FIXTURE/creations/pair/launched.c"
+build zero T22 --target launched
+assert_eq "$(verdict launched)" "current" "T22: launched target is current"
+echo 'int changed;' >> "$FIXTURE/creations/pair/launched.c"
+assert_contains "$(verdict launched)" "launched.c" "T22: the source edit is stale"
+build zero "T22 again" --target launched
+assert_eq "$(verdict launched)" "current" "T22: launched rebuild clears the edit"
+assert_eq "$(cat "$BUILD/creations/pair/launched.log")" $'compile\ncompile' \
+    "T22: the launcher ran for both compilations"
+
 summarize "ir-build record tests (real cmake)"

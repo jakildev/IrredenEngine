@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts/perf"))
 import build_time  # noqa: E402
 
 STUB_CMAKE = """#!{python}
+import os
 import sys
 from pathlib import Path
 args = sys.argv[1:]
@@ -31,8 +32,10 @@ if args == ["--version"]:
 if "--preset" in args:
     build = Path(args[args.index("-B") + 1])
     build.mkdir(parents=True, exist_ok=True)
-    (build / "CMakeCache.txt").write_text(
-        "CMAKE_GENERATOR:INTERNAL=Stub\\nCMAKE_CXX_COMPILER:FILEPATH={python}\\n")
+    settings = "CMAKE_GENERATOR:INTERNAL=Stub\\nCMAKE_CXX_COMPILER:FILEPATH={python}\\n"
+    if "-Dcached" in args:
+        settings += "IRREDEN_CCACHE:FILEPATH=/tools/ccache\\n"
+    (build / "CMakeCache.txt").write_text(settings)
     sys.exit(0)
 build = Path(args[args.index("--build") + 1])
 if (build.parent / "broken").exists():
@@ -44,6 +47,9 @@ for source in (build.parent / "{leaf}", build.parent / "test/other_test.cpp"):
     newest = max(source.stat().st_mtime_ns, header.stat().st_mtime_ns)
     if not built.exists() or built.stat().st_mtime_ns < newest:
         built.write_text("object")
+        if "IRREDEN_CCACHE:" in (build / "CMakeCache.txt").read_text():
+            with open(os.environ["CCACHE_STATSLOG"], "a") as log:
+                log.write("# " + source.name + "\\ncache_miss\\ndirect_cache_miss\\n")
 (build / "IrredenEngineTest").write_text("executable")
 """
 
@@ -166,6 +172,28 @@ class Rounds(BuildTimeCase):
         self.assertIn("preparing the tree, untimed: full", text)
         self.assertEqual([(run["scenario"], run["objects_rebuilt"])
                           for run in self.manifest()["runs"]], [("leaf", 1)])
+
+    def test_only_the_timed_compile_counts_in_a_shared_cache(self):
+        shared = self.root / "host.log"
+        with mock.patch.dict(os.environ, {"CCACHE_STATSLOG": str(shared)}):
+            status, text = self.run_tool("--cmake-arg=-Dcached", "--scenario", "leaf",
+                                         "--scenario", "header")
+        self.assertEqual(status, 0, text)
+        self.assertEqual(shared.read_text().splitlines().count("cache_miss"), 2)
+        leaf, header = self.manifest()["runs"]
+        self.assertEqual(leaf["compiler_launcher"], "ccache")
+        self.assertEqual(leaf["ccache"]["cache_miss"], 1)
+        self.assertEqual(header["ccache"]["cache_miss"], 2)
+        self.assertEqual(header["ccache"]["direct_cache_hit"], 0)
+
+    def test_launcher_without_the_project_cache(self):
+        with FakeTree(mock.Mock(preset="test", cmake_arg=[]), "test") as tree:
+            tree.build_dir.mkdir()
+            cache = tree.build_dir / "CMakeCache.txt"
+            cache.write_text("IRREDEN_CCACHE:FILEPATH=IRREDEN_CCACHE-NOTFOUND\n")
+            self.assertEqual(tree.facts()["compiler_launcher"], "none")
+            cache.write_text("CMAKE_CXX_COMPILER_LAUNCHER:STRING=/tools/ccache;max_size=1G\n")
+            self.assertEqual(tree.facts()["compiler_launcher"], "ccache")
 
     def test_a_later_call_adds_a_round(self):
         self.run_tool("--scenario", "noop")

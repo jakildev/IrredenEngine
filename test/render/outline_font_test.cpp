@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/render/components/component_font_library.hpp>
 #include <irreden/render/font_data.hpp>
 #include <irreden/render/text.hpp>

@@ -16,6 +16,8 @@
 // suite stays green there.
 
 #include <gtest/gtest.h>
+
+#include "test_paths.hpp"
 #include <algorithm>
 
 #if defined(IR_GRAPHICS_OPENGL)

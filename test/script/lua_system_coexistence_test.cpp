@@ -24,6 +24,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>

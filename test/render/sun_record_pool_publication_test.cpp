@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #if defined(IR_GRAPHICS_OPENGL)
 
 #include "common/headless_gpu.hpp"

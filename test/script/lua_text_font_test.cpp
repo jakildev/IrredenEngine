@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include "common/lua_test_support.hpp"
 
 #include <irreden/ir_entity.hpp>
