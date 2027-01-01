@@ -79,6 +79,10 @@ class Subject:
     proof: str
     fixed_work: bool = True
 
+    @property
+    def argv(self) -> list[str]:
+        return [self.binary, *self.arguments]
+
 
 DEFAULT_WORK = "ir_ref_bench"
 PLANTED_WORK = "ir_ref_bench 101000"
@@ -162,7 +166,7 @@ def run_once(subject: Subject, build_dir: Path, index: int) -> dict:
     return {
         "subject": subject.name,
         "index": index,
-        "argv": [subject.binary, *subject.arguments],
+        "argv": subject.argv,
         **counters,
         "wall_seconds": round(wall_seconds, 6),
         "exit_code": result.returncode,
@@ -260,6 +264,11 @@ def read_arm(records: Path, arm: str) -> tuple[dict, dict[str, list[dict]]]:
             if sorted(run["index"] for run in runs) != list(range(1, RULE_RUNS + 1)):
                 raise ValueError(f"{subject.name} does not have runs 1 to {RULE_RUNS}")
             for run in runs:
+                if run["argv"] != subject.argv or run["exit_code"] != 0:
+                    raise ValueError(
+                        f"{subject.name} run {run['index']} records {run['argv']} with exit "
+                        f"{run['exit_code']}, not {subject.argv} with exit 0"
+                    )
                 if min(run["instructions"], run["cycles"], run["wall_seconds"]) <= 0:
                     raise ValueError(f"{subject.name} run {run['index']} has an empty reading")
             compared[subject.name] = [run for run in runs if run["index"] > 1]

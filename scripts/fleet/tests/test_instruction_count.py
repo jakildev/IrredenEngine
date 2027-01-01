@@ -181,6 +181,7 @@ class CheckTest(unittest.TestCase):
                 planted = subject.name == instruction_count.PLANTED_WORK
                 base = 1_010_000 if planted else 1_000_000
                 runs.append({"subject": subject.name, "index": index,
+                             "argv": [subject.binary, *subject.arguments], "exit_code": 0,
                              "instructions": base + 50 * index, "cycles": 1,
                              "wall_seconds": 1 + index / 200})
         return {"arm": arm, "binary_sha256": {"ir_ref_bench": "same"}, "runs": runs}
@@ -250,10 +251,15 @@ class CheckTest(unittest.TestCase):
             "a missing run": lambda arm: arm["runs"].pop(),
             "a repeated run": lambda arm: arm["runs"].append(arm["runs"][0]),
             "a missing key": lambda arm: arm["runs"][5].pop("instructions"),
+            "other arguments": lambda arm: arm["runs"][6].update(argv=["ir_ref_bench"]),
+            "another program": lambda arm: arm["runs"][6].update(argv=["other", "101000"]),
+            "a failed run": lambda arm: arm["runs"][6].update(exit_code=1),
             "an empty count": lambda arm: arm["runs"][5].update(instructions=0),
             "the other arm": lambda arm: arm.update(arm="quiet"),
             "another executable": lambda arm: arm.update(binary_sha256={"ir_ref_bench": "new"}),
         }
+        self.assertEqual(self.arms["loaded"]["runs"][6]["subject"],
+                         instruction_count.PLANTED_WORK)
         for name, break_record in breaks.items():
             with self.subTest(name):
                 self.arms["loaded"] = self.document("loaded")
