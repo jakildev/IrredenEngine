@@ -160,8 +160,11 @@ _SKIPPED_DIRS = frozenset({"docs", "save_files", "__pycache__"})
 # More links than any system follows for one path; ends a link that names itself.
 _MAX_LINKS = 64
 _SECOND_NS = 1_000_000_000
-# Older than any source. Zero can read as a missing file.
-_OLDEST_NS = _SECOND_NS
+# Older than any source: 1980-01-02T00:00:00Z. Zero can read as a missing file.
+# Make on Windows takes a time before 1970 in local time for the newest there
+# is, and FAT stores none before 1980 in local time, so the stamp is past both
+# in every time zone.
+_OLDEST_NS = 315_619_200 * _SECOND_NS
 
 
 class StaleBuild(Exception):
@@ -352,7 +355,10 @@ def begin(build_dir: Path) -> int:
         os.utime(stream.name)
         start_ns = os.stat(stream.name).st_mtime_ns
     os.replace(stream.name, _generation_path(build_dir))
-    _make_old(build_dir, [*unusable, *_unproven(build_dir, rules, written_s)],
+    # Make on Windows can take an output dated before the stamp for the newest there is.
+    unreadable = [rule.output for rule in rules
+                  if rule.output.stat().st_mtime_ns < _OLDEST_NS]
+    _make_old(build_dir, [*unusable, *unreadable, *_unproven(build_dir, rules, written_s)],
               {rule.output for rule in rules if rule.staged and not rule.prerequisites})
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=state,
                                      prefix="settled.", delete=False) as stream:
