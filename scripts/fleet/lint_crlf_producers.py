@@ -74,6 +74,8 @@ _READERS = {"read", "mapfile", "readarray"}
 _KEYWORDS = {"if", "then", "else", "elif", "fi", "while", "until", "do", "done",
              "for", "in", "case", "esac", "!", "{", "}", "time", "function",
              "select", "coproc"}
+# What Bash still reads as part of the `time` keyword, by the word before it.
+_TIME_OPTIONS = {"time": {"-p", "--"}, "-p": {"--"}}
 _ASSIGN_KEYWORDS = {"local", "export", "declare", "readonly", "typeset"}
 _STRING_OPS = {"==", "=", "!=", "=~", "<", ">", "-n", "-z"}
 _LABEL_FLAGS = {"--add-label", "--remove-label", "--label", "--labels", "-l"}
@@ -637,6 +639,12 @@ def lex_file(text):
     return lex_source(text)[0]
 
 
+def unquote(text):
+    """Return word text after Bash's quote removal. Expansions stay as written."""
+    unquoted, _, end = _Lexer(text)._heredoc_tag(0)
+    return unquoted if end == len(text) else text
+
+
 # --- Statements ------------------------------------------------------------
 
 class Command:
@@ -647,22 +655,30 @@ class Command:
         self.pos = words[0].pos
 
     @property
-    def name(self):
-        """The command name: the first word that is neither a keyword nor an
-        assignment prefix, so `while IFS= read -r x` names `read`; a
-        declaration keyword (`local v=…`) is the name itself."""
+    def name_index(self):
+        """Index of the word that names the command, or None: the first word
+        that is neither a keyword nor an assignment prefix, so
+        `while IFS= read -r x` names `read`; a declaration keyword
+        (`local v=…`) is the name itself."""
         skip_assigns = self.first not in _ASSIGN_KEYWORDS
-        words = iter(self.words)
-        for w in words:
-            if w.text == "function":
-                next(words, None)   # the name it defines is not a command
+        previous = None
+        for index, w in enumerate(self.words):
+            # The name `function` defines and the options of `time` are not commands.
+            belongs_to_keyword = previous == "function" or (
+                previous in _TIME_OPTIONS and w.text in _TIME_OPTIONS[previous])
+            previous = w.text
+            if belongs_to_keyword or w.funcdef or w.text in _KEYWORDS \
+                    or (skip_assigns and _ASSIGN_RE.match(w.text)):
                 continue
-            if w.arith:
-                return "(("
-            if w.funcdef or w.text in _KEYWORDS or (skip_assigns and _ASSIGN_RE.match(w.text)):
-                continue
-            return w.text
-        return ""
+            return index
+        return None
+
+    @property
+    def name(self):
+        index = self.name_index
+        if index is None:
+            return ""
+        return "((" if self.words[index].arith else self.words[index].text
 
     @property
     def first(self):

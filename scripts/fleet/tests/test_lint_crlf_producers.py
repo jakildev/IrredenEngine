@@ -517,6 +517,12 @@ class ProducerShapes(unittest.TestCase):
         self.assertEqual([(f.line, f.producer, f.variable) for f in found],
                          [(4, "python3 -c", "plan")])
 
+    def test_timed_producer(self):
+        for prefix in ("time", "time -p", "time --", "time -p --"):
+            with self.subTest(prefix=prefix):
+                found = _findings(f"{prefix} jq -r .x f | while read -r v; do :; done")
+                self.assertEqual([(f.line, f.producer) for f in found], [(1, "jq -r")])
+
     def test_jq_flag_spellings(self):
         for flags, fires in (("-r", True), ("--raw-output", True), ("-rc", True),
                              ("-c", False), ("", False)):

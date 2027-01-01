@@ -5,14 +5,17 @@ A file the lexer cannot read to its end is a finding too, never a clean pass.
 """
 
 import re
-import shlex
 import sys
 from pathlib import Path
 
-from lint_crlf_producers import Command, iter_files, lex_source, split_statements
+from lint_crlf_producers import Command, iter_files, lex_source, split_statements, unquote
 
 SCAN_ROOTS = ("scripts", "engine/tools/bin")
 BUILTINS = {"echo", "printf"}
+# Builtins that run their first operand as a command, with the options that still run it.
+WRAPPERS = {"builtin": re.compile(r"(?!)"), "command": re.compile(r"-p+")}
+# Commands that run an external command given among their arguments.
+RUNNERS = {"env", "exec", "nice", "nohup", "stdbuf", "time", "timeout"}
 QUIET_LONG = {"--quiet", "--silent"}
 GREP_LONG_WITH_VALUE = {
     "--after-context", "--before-context", "--binary-files", "--context", "--devices",
@@ -38,14 +41,6 @@ def walk_pipelines(pipelines):
                     yield from walk_pipelines(sub.statements)
 
 
-def literal(word):
-    try:
-        parts = shlex.split(word)
-    except ValueError:
-        return word
-    return parts[0] if len(parts) == 1 else word
-
-
 def without_redirects(words):
     """Drop redirections, which Bash allows before, between and after arguments."""
     kept = []
@@ -61,26 +56,27 @@ def without_redirects(words):
 
 def invocation(command):
     """Return the static command name, its word, and arguments without redirects."""
-    kept = without_redirects(command.words)
-    command_name = Command(kept).name if kept else ""
-    words = iter(kept)
-    for word in words:
-        if word.text == command_name:
-            break
-    else:
+    words = without_redirects(command.words)
+    index = Command(words).name_index if words else None
+    if index is None:
         return "", None, []
+    texts = [unquote(word.text) for word in words]
+    while texts[index] in WRAPPERS:
+        target = index + 1
+        while target < len(texts) and WRAPPERS[texts[index]].fullmatch(texts[target]):
+            target += 1
+        if texts[target:target + 1] == ["--"]:
+            target += 1
+        elif texts[target:target + 1] and texts[target].startswith("-"):
+            break   # `command -v name` runs nothing
+        if target >= len(texts):
+            break
+        index = target
+    return texts[index], words[index], texts[index + 1:]
 
-    args = list(words)
-    name = literal(word.text)
-    if name in {"builtin", "command"}:
-        if name == "command" and args and args[0].text == "-p":
-            args.pop(0)
-        if args and args[0].text == "--":
-            args.pop(0)
-        if args and not args[0].text.startswith("-"):
-            word = args.pop(0)
-            name = literal(word.text)
-    return name, word, [literal(arg.text) for arg in args]
+
+def base_name(name):
+    return name.rsplit("/", 1)[-1]
 
 
 def enables_pipefail(name, args):
@@ -97,9 +93,12 @@ def enables_pipefail(name, args):
 
 
 def is_quiet_grep(name, args):
-    if name.rsplit("/", 1)[-1] != "grep":
+    words = [base_name(name), *map(base_name, args)]
+    # After a pipe `time` is a program, so an option of its own can be read as the name.
+    runs_operand = words[0] in RUNNERS or name.startswith("-")
+    if "grep" not in (words if runs_operand else words[:1]):
         return False
-    args = iter(args)
+    args = iter(args[words.index("grep"):])
     for arg in args:
         if arg == "--":
             break
