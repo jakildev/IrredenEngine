@@ -104,18 +104,28 @@ else
     unset TREE_OWN_GROUP
 fi
 
-# A process with neither link to its suite: it left the suite's group, and the
-# Python that started it has ended. It is a system program with its output
-# closed, so neither its environment nor its open files name the suite.
-# Whether the runner finds an anchor here. A macOS sandbox can allow a plain
-# second one and refuse one with a `deny` rule, which the runner's mark needs.
+# Whether the runner has to find an anchor here. This asks nothing of the runner:
+# one that stops finding its anchor then fails the cases that need it.
 anchors_work() {
     case "$(uname -s)" in
-        Linux) return 0 ;;
-        Darwin) sandbox-exec -p '(version 1)(allow default)(deny mach-lookup (global-name "fleet-test.probe"))' true 2>/dev/null ;;
+        Linux|Darwin) return 0 ;;
         *) return 1 ;;
     esac
 }
+# The anchor the runner selects here, for the cases about one kind of anchor.
+host_anchor=$(
+    work="$TMPROOT/host-anchor" mark="fleet-test.host" PROG=host-anchor ANCHOR_TOOL="$SCRIPT_DIR/suite_anchor.py"
+    mkdir "$work"
+    for name in find_anchor mark_profile owner_works; do
+        eval "$(sed -n "/^$name() {\$/,/^}/p" "$RUNNER")"
+    done
+    find_anchor
+    echo "$anchor"
+)
+echo "EVIDENCE: the runner's process anchor on this host: $host_anchor"
+# A process with neither link to its suite: it left the suite's group, and the
+# Python that started it has ended. It is a system program with its output
+# closed, so neither its environment nor its open files name the suite.
 write_detach_fixture() {  # $1 = sandbox dir
     cat > "$1/test_detach.sh" <<'EOF'
 #!/usr/bin/env bash
