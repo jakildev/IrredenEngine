@@ -1,8 +1,8 @@
 name: Base Ratchets
 
-# The six ratchets with no workflow of their own, in one job: each takes seconds,
+# The ratchets with no workflow of their own, in one job: each takes seconds,
 # and a job can wait minutes for its runner. docs/agents/VALIDATION.md
-# says what each one holds. Every pull-request head runs all six, whatever it
+# says what each one holds. Every pull-request head runs them all, whatever it
 # changes: a filter would save no job, and a rename breaks a citation in a file
 # the change never touches.
 #
@@ -53,6 +53,14 @@ jobs:
           RATCHET_ALLOW_BASELINE_RAISE: ${{ contains(github.event.pull_request.labels.*.name, 'human:baseline-raise') && '1' || '0' }}
         run: |
           python3 scripts/lint_include_layering.py $AGAINST_ARGS || { echo "::error title=include-layering::include-layering is red; its findings are in this step's log"; exit 1; }
+
+      - name: include-weight
+        if: steps.base.outcome == 'success' && !cancelled()
+        env:
+          RATCHET_TIGHT_BASE: ${{ github.repository == 'jakildev/IrredenEngine' && '1' || '0' }}
+          RATCHET_ALLOW_BASELINE_RAISE: ${{ contains(github.event.pull_request.labels.*.name, 'human:baseline-raise') && '1' || '0' }}
+        run: |
+          python3 scripts/lint_include_weight.py $AGAINST_ARGS || { echo "::error title=include-weight::include-weight is red; its findings are in this step's log"; exit 1; }
 
       - name: duplicate-functions
         if: steps.base.outcome == 'success' && !cancelled()

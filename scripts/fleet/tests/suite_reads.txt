@@ -290,6 +290,8 @@ scripts/lint_comment_refs.py                                     test_lint_cpp_p
 scripts/lint_dependency_pins.py                                  test_lint_dependency_pins.py
 scripts/lint_duplicate_functions.py                              test_lint_duplicate_functions.py
 scripts/lint_include_layering.py                                 test_lint_include_layering.py
+scripts/lint_include_layering.py                                 test_lint_include_weight.py
+scripts/lint_include_weight.py                                   test_lint_include_weight.py
 scripts/lint_instruction_refs.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_size.py
@@ -306,6 +308,7 @@ scripts/portable_paths.py                                        test_perf_gate_
 scripts/ratchet_against.py                                       test_lint_duplicate_functions.py
 scripts/ratchet_against.py                                       test_lint_cpp_portability.py
 scripts/ratchet_against.py                                       test_lint_include_layering.py
+scripts/ratchet_against.py                                       test_lint_include_weight.py
 scripts/ratchet_against.py                                       test_lint_instruction_refs.py
 scripts/ratchet_against.py                                       test_lint_instruction_size.py
 scripts/ratchet_against.py                                       test_lint_tick_singletons.py

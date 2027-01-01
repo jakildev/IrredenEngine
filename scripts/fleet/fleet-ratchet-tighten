@@ -26,6 +26,7 @@ GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED", "NEUTRAL")
 REPO = "jakildev/IrredenEngine"
 FLAT_CHECKS = (
     ("python3", "scripts/lint_include_layering.py"),
+    ("python3", "scripts/lint_include_weight.py"),
     ("python3", "scripts/lint_duplicate_functions.py"),
     ("python3", "scripts/lint_creation_args.py"),
     ("python3", "scripts/lint_creation_pipelines.py"),
