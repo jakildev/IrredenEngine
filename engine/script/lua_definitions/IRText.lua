@@ -24,6 +24,25 @@ IRText.VoxelFacing.Y_FACE = nil
 
 function IRText.builtin(...) end
 
+--- `IRText.layoutTable(table, spec?) -> layout`, in GUI trixels.
+---
+--- `table` is `{ header = { ... }?, rows = { { ... }, ... }, width =, gap =?,
+--- minLastColumn =?, stackedIndent =?, columnWidths = { ... }?,
+--- columnMaxWidths = { ... }? }`, every cell a string. Each column but the last
+--- is as wide as its widest cell, or its `columnWidths` entry, or at most its
+--- `columnMaxWidths` entry (0 or absent: fitted, uncapped); the last takes the
+--- rest of `width`. A cell wider than its column wraps inside it.
+---
+--- Returns `{ stacked =, columnOffsets = { ... }, columnWidths = { ... },
+--- lines = { { row =, segments = { { column =, offset =, text = }, ... } }, ... } }`.
+--- `row` is 0 on the header line; `column` counts from 1; `offset` is from the
+--- table's left edge. When the last column would be narrower than
+--- `minLastColumn` the table is `stacked`: no header line, each cell on lines
+--- of its own, every column but the first set in by `stackedIndent`.
+---
+--- Text is measured as `IRText.measureCaption` measures it with the same `spec`.
+function IRText.layoutTable(...) end
+
 function IRText.loadFont(...) end
 
 --- `IRText.measure(text, spec?, wrapWidth?) -> width, height`, in GUI trixels.
