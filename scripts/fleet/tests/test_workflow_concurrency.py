@@ -21,16 +21,13 @@ SERIAL_JOB = "serial-job"
 POLICY = {
     "all-checks.yml": ALL_CHECKS,
     "auto-rereview.yml": NO_GROUP,
+    "base-ratchets.yml": PR_REPLACE,
     "baseline-edits.yml": SERIAL,
     "baseline-edits-label.yml": SERIAL_JOB,
     "capture-evidence.yml": PR_REPLACE,
     "comment-refs.yml": PR_REPLACE,
-    "creation-pipelines.yml": PR_REPLACE,
-    "creation-size.yml": PR_REPLACE,
-    "cpp-portability.yml": PR_REPLACE,
     "demo-presentation.yml": PR_REPLACE,
     "dependency-pins.yml": BRANCH_REPLACE,
-    "duplicate-functions.yml": PR_REPLACE,
     "engine-tests.yml": PUSH_FINISHES,
     "editor-build.yml": BRANCH_REPLACE,
     "fleet-tests.yml": PUSH_FINISHES,
@@ -38,8 +35,6 @@ POLICY = {
     "glsl-front-end.yml": BRANCH_REPLACE,
     "header-checks.yml": PR_REPLACE,
     "home-paths.yml": PR_REPLACE,
-    "include-layering.yml": PR_REPLACE,
-    "instruction-refs.yml": PR_REPLACE,
     "instruction-size.yml": PR_REPLACE,
     "linux-package.yml": BRANCH_REPLACE,
     "no-plan-files.yml": BRANCH_REPLACE,
@@ -61,9 +56,9 @@ _TOP_CONCURRENCY_RE = re.compile(
     re.MULTILINE,
 )
 _TOP_COMMENT_RE = re.compile(r"(?P<comment>(?:^#.*\n)+)^concurrency:$", re.MULTILINE)
-_SERIAL_JOB_RE = re.compile(
-    r"^  grade:\n"
-    r"    if: .+\n"
+_ADMITTED_JOB_RE = re.compile(
+    r"^  [\w-]+:\n"
+    r"    if: (?P<condition>.+(?:\n      .+)*)\n"
     r"    concurrency:\n"
     r"      group: (?P<group>.+)\n"
     r"      cancel-in-progress: (?P<cancel>.+)$",
@@ -80,6 +75,9 @@ class Context:
     pull_request_number: int = 0
     workflow_run_sha: str = ""
     input_sha: str = ""
+    workflow_run_name: str = ""
+    workflow_run_event: str = "pull_request"
+    workflow_run_conclusion: str = "success"
 
     def value(self, token: str) -> object:
         values = {
@@ -88,6 +86,9 @@ class Context:
             "github.ref": self.ref,
             "github.event.pull_request.number": self.pull_request_number,
             "github.event.workflow_run.head_sha": self.workflow_run_sha,
+            "github.event.workflow_run.name": self.workflow_run_name,
+            "github.event.workflow_run.event": self.workflow_run_event,
+            "github.event.workflow_run.conclusion": self.workflow_run_conclusion,
             "inputs.sha": self.input_sha,
         }
         if token not in values:
@@ -97,9 +98,9 @@ class Context:
 
 def _eval_atom(atom: str, context: Context) -> object:
     atom = atom.strip()
-    match = re.fullmatch(r"(github\.[A-Za-z0-9_.]+) == '([^']+)'", atom)
+    match = re.fullmatch(r"(github\.[A-Za-z0-9_.]+) (==|!=) '([^']+)'", atom)
     if match:
-        return context.value(match.group(1)) == match.group(2)
+        return (context.value(match.group(1)) == match.group(3)) == (match.group(2) == "==")
     return context.value(atom)
 
 
@@ -130,6 +131,64 @@ def _top_policy(text: str) -> tuple[str, str]:
     if len(matches) != 1:
         raise AssertionError(f"expected one top-level concurrency block, found {len(matches)}")
     return matches[0].group("group"), matches[0].group("cancel")
+
+
+LABEL_WORKFLOW = "Baseline Edits Label Trigger"
+
+
+def aggregate_runs(text: str, contexts: list[Context]) -> dict[int, str]:
+    """How each aggregate run ends when every one waits for a runner: `skipped`,
+    `displaced` by a later member of its group, or `waiting`. A workflow-level
+    group is joined by every run, a job-level one only by an admitted job."""
+    top = _TOP_CONCURRENCY_RE.search(text)
+    job = _ADMITTED_JOB_RE.search(text)
+    holder = top or job
+    if not holder:
+        raise AssertionError("the aggregate has no concurrency group")
+    condition = re.search(r"^    if: (.+(?:\n      .+)*)$", text, re.MULTILINE).group(1)
+    condition = " ".join(condition.removeprefix(">-").split())
+    ends, member = {}, {}
+    for context in contexts:
+        admitted = _eval_expression(condition, context)
+        if admitted or top:
+            key = evaluate_group(holder.group("group"), context)
+            if key in member and evaluate_flag(holder.group("cancel"), context):
+                ends[member[key]] = "displaced"
+            member[key] = context.run_id
+        ends[context.run_id] = "waiting" if admitted else "skipped"
+    return ends
+
+
+def aggregate_errors(text: str) -> list[str]:
+    """How all-checks.yml departs from: one computation per head at a time, the
+    newest request winning, and no request from a label event that ran nothing."""
+    def completed(run_id: int, name: str, conclusion: str = "success", sha: str = "a",
+                  event: str = "pull_request") -> Context:
+        return Context("workflow_run", run_id, workflow_run_sha=sha * 40, workflow_run_name=name,
+                       workflow_run_event=event, workflow_run_conclusion=conclusion)
+
+    tests = completed(1, "Fleet Tests")
+    manual = Context("workflow_dispatch", 2, input_sha="a" * 40)
+    try:
+        cases = (
+            ("all-checks must replace only requests for the same target SHA",
+             [tests, completed(3, "Fleet Tests", sha="b"), manual],
+             {1: "displaced", 3: "waiting", 2: "waiting"}),
+            ("a label event that ran no job disturbs the waiting aggregate",
+             [tests, *(completed(run_id, LABEL_WORKFLOW, "skipped") for run_id in (2, 3))],
+             {1: "waiting", 2: "skipped", 3: "skipped"}),
+            ("a regrade is not followed by a new aggregate",
+             [tests, completed(2, LABEL_WORKFLOW), completed(3, LABEL_WORKFLOW, "failure")],
+             {1: "displaced", 2: "displaced", 3: "waiting"}),
+            ("another workflow's skipped run is not aggregated",
+             [tests, completed(2, "Perf Gate", "skipped")], {1: "displaced", 2: "waiting"}),
+            ("a run no pull request started is aggregated",
+             [tests, completed(2, "Fleet Tests", event="push")], {1: "waiting", 2: "skipped"}),
+        )
+        return [error for error, contexts, expected in cases
+                if aggregate_runs(text, contexts) != expected]
+    except AssertionError as exc:
+        return [str(exc)]
 
 
 def _contexts() -> dict[str, Context]:
@@ -167,12 +226,14 @@ def policy_errors(name: str, text: str) -> list[str]:
     if mode == SERIAL_JOB:
         if _TOP_CONCURRENCY_RE.search(text):
             return ["label-only grader must not join concurrency before job admission"]
-        match = _SERIAL_JOB_RE.search(text)
+        match = _ADMITTED_JOB_RE.search(text)
         if not match:
             return ["expected one admitted-job concurrency block"]
         if match.group("group") != "baseline-edits-grader" or match.group("cancel") != "false":
             errors.append("serial grader must share one non-cancelling group")
         return errors
+    if mode == ALL_CHECKS:
+        return aggregate_errors(text)
     try:
         group, cancel = _top_policy(text)
     except AssertionError as exc:
@@ -188,14 +249,6 @@ def policy_errors(name: str, text: str) -> list[str]:
         errors.append("top-level replacement is not cancel-in-progress")
 
     keys = {label: evaluate_group(group, context) for label, context in contexts.items()}
-    if mode == ALL_CHECKS:
-        same_a = evaluate_group(group, Context("workflow_run", 1, workflow_run_sha="a" * 40))
-        same_b = evaluate_group(group, Context("workflow_dispatch", 2, input_sha="a" * 40))
-        different = evaluate_group(group, Context("workflow_run", 3, workflow_run_sha="b" * 40))
-        if same_a != same_b or same_a == different:
-            errors.append("all-checks must replace only requests for the same target SHA")
-        return errors
-
     slug = name.removesuffix(".yml")
     if not group.startswith(f"{slug}-${{{{ github.event_name }}}}-"):
         errors.append("group does not isolate workflow and event identity")
@@ -304,6 +357,8 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "github.event.workflow_run.head_sha || inputs.sha", "github.run_id"
         )
         self.assertIn("same target SHA", "\n".join(policy_errors("all-checks.yml", all_checks)))
+        self.assertIn("no concurrency group", "\n".join(policy_errors(
+            "all-checks.yml", _ADMITTED_JOB_RE.sub("  aggregate:\n    if: false", all_checks))))
 
         auto_rereview = self.workflow("auto-rereview.yml").replace(
             "permissions:\n",
@@ -324,6 +379,39 @@ class WorkflowConcurrencyPolicy(unittest.TestCase):
             "must not join concurrency before job admission",
             "\n".join(policy_errors("baseline-edits-label.yml", label_grader)),
         )
+
+    LABEL_FINDING = "a label event that ran no job disturbs the waiting aggregate"
+
+    def test_an_aggregate_group_joined_before_the_condition_fails(self):
+        text = self.workflow("all-checks.yml")
+        job = _ADMITTED_JOB_RE.search(text)
+        block = text[job.start("group"):job.end("cancel")]
+        self.assertEqual(text.count(f"    concurrency:\n      group: {block}\n"), 1)
+        hoisted = text.replace(f"    concurrency:\n      group: {block}\n", "").replace(
+            "\njobs:\n",
+            f"\nconcurrency:\n  group: {job.group('group')}\n"
+            f"  cancel-in-progress: {job.group('cancel')}\n\njobs:\n")
+        self.assertEqual(policy_errors("all-checks.yml", hoisted), [
+            self.LABEL_FINDING, "a run no pull request started is aggregated"])
+
+    def test_an_aggregate_that_admits_every_pull_request_run_fails(self):
+        text = self.workflow("all-checks.yml")
+        old = text[slice(*_ADMITTED_JOB_RE.search(text).span("condition"))]
+        for condition, finding in (
+            ("github.event_name == 'workflow_dispatch' || "
+             "github.event.workflow_run.event == 'pull_request'", self.LABEL_FINDING),
+            ("github.event_name == 'workflow_dispatch' || "
+             "github.event.workflow_run.event == 'pull_request' && "
+             f"github.event.workflow_run.name != '{LABEL_WORKFLOW}'",
+             "a regrade is not followed by a new aggregate"),
+        ):
+            with self.subTest(condition=condition):
+                self.assertEqual(
+                    policy_errors("all-checks.yml", text.replace(old, condition)), [finding])
+
+    def test_the_label_workflow_named_by_the_aggregate_is_the_one_that_skips(self):
+        self.assertIn(f"name: {LABEL_WORKFLOW}\n", self.workflow("baseline-edits-label.yml"))
+        self.assertIn(f"'{LABEL_WORKFLOW}'", self.workflow("all-checks.yml"))
 
     def test_suite_cancel_arm_mutations_fail(self):
         for name, block in (

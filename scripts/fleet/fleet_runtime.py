@@ -192,14 +192,14 @@ def _balanced(available, target):
 
 
 def choose_runtime(kind, record, target, env, claude_gate="open", declined_runtime=None,
-                   codex_gate="open"):
+                   codex_gate="open", *, device_unavailable=False):
     return _select_runtime(kind, record, target, env, claude_gate, declined_runtime,
-                           codex_gate)[0]
+                           codex_gate, device_unavailable=device_unavailable)[0]
 
 
 def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, codex_gate,
-                    review_claude_gate=None):
-    """The runtime for one target, and REVIEW_FALLBACK when a closed Codex gate
+                    review_claude_gate=None, *, device_unavailable=False):
+    """The runtime for one target, and the reason when Codex unavailability
     sends a Claude-authored review back to Claude (else ""). `claude_gate` is the
     lane model's; `review_claude_gate`, the gate of the model this review runs
     at, decides only that fallback (default: `claude_gate`)."""
@@ -253,7 +253,8 @@ def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, co
         # it to Codex. Wider than `fixed`: a `claude` policy holds a target
         # author affinity sent to Claude, as `route_role` holds its roles.
         gate_fixed = fixed or policy == "claude"
-    if declined_runtime in RUNTIMES:
+    device_fallback = review_may_fall_back and device_unavailable
+    if declined_runtime in RUNTIMES and not device_fallback:
         if fixed:
             if chosen == declined_runtime:
                 raise DeclinedRuntimeWithheld(
@@ -272,12 +273,12 @@ def _select_runtime(kind, record, target, env, claude_gate, declined_runtime, co
         chosen = "codex"
     review_fallback = ""
     fallback_gate = (review_claude_gate or claude_gate) if review_may_fall_back else claude_gate
-    if chosen == "codex" and codex_gate == "closed" and "claude" in available \
+    if chosen == "codex" and (codex_gate == "closed" or device_fallback) and "claude" in available \
             and fallback_gate == "open" and declined_runtime != "claude" \
             and (review_may_fall_back or not gate_fixed):
         chosen = "claude"
         if review_may_fall_back:
-            review_fallback = REVIEW_FALLBACK
+            review_fallback = "codex-device-unavailable" if device_fallback else REVIEW_FALLBACK
     if chosen == declined_runtime:
         raise DeclinedRuntimeWithheld(f"withheld by {declined_runtime} decline memory")
     if chosen not in available:
@@ -342,7 +343,9 @@ def route_explained(data, target, role, cls, model, effort, env, claude_gate="op
         else None
     runtime, review_fallback = _select_runtime(kind, record, target, env, claude_gate,
                                                declined_runtime, codex_gate,
-                                               review_claude_gate)
+                                               review_claude_gate,
+                                               device_unavailable=bool(
+                                                   decline and decline["device_unavailable"]))
     cls, claude_model = claude_assignment(kind, record, role, cls, model, env)
     if runtime == "claude":
         if kind == "review" and not claude_model:

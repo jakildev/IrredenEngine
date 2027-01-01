@@ -254,31 +254,41 @@ host and after upgrading Codex:
 | GitHub review and PR publication | read-only `gh pr view`; a real assigned review or publication | login, network, trusted rules are separate from filesystem access |
 | Skills and helpers | read the named `SKILL.md` and procedures; use equivalent tools | slash commands do not run in Codex; the launcher emits the supported quiet-window hook above |
 
-The macOS sandbox denies the WindowServer lookup, so a demo launched from
-inside it would discover 0 display monitors. The shared display check
-(`scripts/fleet/fleet_display_session.py`) asks the kernel first and stops
-a capture run before launch: `ir-run` names the sandbox and reports
-`RESULT=NO-DISPLAY` with exit 69, and a verifier or `fleet-jobs` display
-profile fails its preflight with exit 69. A launch that gets past it and
-still logs zero monitors hits the same `NO-DISPLAY`/69 backstop.
-`fleet-run` and the display-backed drivers in `DISPLAY_VALIDATORS`
-(`scripts/fleet/fleet_codex_policy.py`) run outside the sandbox through generated
-allow rules, which match only the bare form — `python3 scripts/render-verify.py …`,
-`python3 scripts/perf/repeat_profile.py …`, as relative or absolute path.
-Any other shape falls back into the sandbox: a `VAR=value` or `env`
-prefix, an interpreter flag, a redirection (`fleet-run … > log 2>&1`), a
-compound statement (`if …; then …; fi`), a subshell, or a `cd … &&`
-prefix. For a probe switch, keep the launcher bare and pass it as a
-pre-executable wrapper option, for example `fleet-run --env IR_SHAPE_PROBE=1
-IRShapeDebug --auto-screenshot 10`; `--env` also supports `IR_WINDOW_MODE`.
-Set a build-tree override in the launch environment instead. A new driver
-that launches a demo joins the list (`test_fleet_codex.py` fails until it
-does). A detached
-`fleet-jobs start render-verify …`, `… light-verify …` or `… gui-verify …`
-gets the same exact-prefix rule; the other `fleet-jobs` profiles get none,
-so `fleet-tests` stays sandboxed and `fleet-build --detach` runs where
-`fleet-build` does
-([`FLEET-RUNTIME.md § Long-running jobs`](FLEET-RUNTIME.md#long-running-jobs)).
+### macOS engine probes
+
+Prepare [the probe suite](../../scripts/fleet/fleet_codex_probes.py) in an idle linked checkout.
+Run `fleet-build --target IRShapeDebugPackage IrredenEngineTest IRPerfGrid IRMetalShaderCompile IRCanvasStress IRAudioPlayback IRLuaSteering IRChunkStreamingSmoke IrredenMathBench ir_ref_bench`
+and `fleet-build --release --target IRShapeDebug IRCollisionOverlapDemo IRCanvasStress IRPerfGrid`.
+From an **interactive** session
+approve `python3 scripts/fleet/fleet_codex_probes.py /tmp/launch-check` once
+with host access. Use a fresh directory. `--only <names...>` selects rows and
+`--replay <prior-directory>` reuses its worker rules. The suite checks each
+command with `codex execpolicy check`, runs allowed commands directly and
+unmatched commands through `codex sandbox`. It records logs and `results.jsonl`
+and exits nonzero for blocked rows. Include `build` before verifier rows.
+For cross-axis and grid comparisons, supply `--parent-release DIR --parent-commit SHA`.
+The default same-tree runs launch both sides and fail the distinct-artifact checks.
+
+| Probe | Worker form |
+|---|---|
+| Build, tests, Lua, audio, virtual MIDI, save, video, screenshots | `fleet-build --target …`, `fleet-run IrredenEngineTest`, `fleet-run [--release or --build-dir DIR] [--timeout SEC] [--env IR_SHAPE_PROBE=1] TARGET …` |
+| Shader compile, Dock, package, direct render/GUI/light and Python capture drivers | `python3 scripts/…` using the outer driver in [DISPLAY_VALIDATORS or MAC_DISPLAY_VALIDATORS](../../scripts/fleet/fleet_codex_policy.py), including `python3 scripts/perf/collider_controls.py --release …`. Use the driver's `--quiet-guard` for timing evidence. |
+| Canvas capture and rotation sweeps | `bash scripts/dev/canvas-stress-capture …` and the same form for `canvas-stress-rotate-jitter-sweep`, `perf-grid-rotate-sweep` and `shape-rotate-jitter-sweep` |
+| Grid matrix and CPU math | `bash scripts/perf/perf_grid_matrix.sh …` and `bash scripts/perf/run_math_bench.sh …` (CPU only, sandboxed) |
+| GPU lock, guarded benchmark | `ir-acquire gpu -- fleet-run …`, `ir-acquire --quiet-guard benchmark -- fleet-run …` |
+| Native Metal | `ir-acquire gpu -- python3 scripts/perf/sun_hierarchy_probe.py --self-test --spatial --output DIR`. Same prefix for other `METAL_VALIDATORS`, or use the benchmark lease for measurements. Run `sun_hierarchy_build_probe.py` on the matching two-pass revision `0def88754` with its default 14-pass base `e766f2bb8`. |
+| Detached render, GUI, light | `fleet-jobs start PROFILE -- …` with `render-verify`, `gui-verify` or `light-verify`, then [wait for exit](FLEET-RUNTIME.md#long-running-jobs) |
+| No local form | `HOSTED_ONLY` routes `ci_gate.py`, `ci_pair.py` and `ci_compare_step.sh` to the hosted perf gate and `linux-package-clean-box.sh` to Linux packaging. |
+
+Use bare commands and relative or absolute script paths. An environment
+prefix, interpreter flag, redirection, subshell or compound command can lose
+the rule. The sandbox denies WindowServer lookup. A sandboxed parent passes
+that restriction to its children. Use `--env` (also supports `IR_WINDOW_MODE`)
+or set build overrides in the session environment. Decline an unresolved
+launch with the literal `NO-DISPLAY` (exit 69) or `No Metal device`. The Mac
+dispatcher returns that Codex grant and routes the unchanged target to Claude
+for up to seven days, subject to pins and provider gates. A Codex-only host
+keeps the ordinary 30-minute decline and charges the attempt.
 
 After a failed checkout, verify `git rev-parse HEAD` against the PR's
 `headRefOid` before testing — never attribute the old checkout's results
@@ -323,11 +333,11 @@ Every host must enable cross-provider review; a Claude-only host declares
 `FLEET_RUNTIMES="claude"` and waits when the required reviewer is Codex. A
 PR last amended by Codex goes to Claude and vice versa.
 
-One direction falls back. While the Codex gate is closed and the Claude gate
-is open, the review of a Claude-authored PR goes to Claude; the launch line
-says `review-fallback=codex-gate-closed` and the dispatcher adds
-`fleet:same-provider-review` to the PR. Once the gate reopens, the next review
-goes to Codex. The review waits instead when the PR carries
+With the Claude gate open, Claude can review a Claude-authored PR when
+the Codex gate is closed (`review-fallback=codex-gate-closed`) or a Mac device
+decline holds (`review-fallback=codex-device-unavailable`). The dispatcher
+logs the reason and adds `fleet:same-provider-review` at launch. When neither
+condition holds, the next review goes to Codex. The review waits instead when the PR carries
 `fleet:runtime-codex`, when both gates are closed, when the author is
 Codex and the Claude gate is closed, and on a Claude-only host. The Claude
 gate here is the one for the model the review runs at.

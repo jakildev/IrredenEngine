@@ -16,12 +16,15 @@ REPO = SCRIPTS.parent
 SUBJECT = SCRIPTS / "lint_cpp_portability.py"
 DATA = SCRIPTS / "cpp_portability_traps.json"
 MATRIX = REPO / "docs/design/cpp-feature-matrix.md"
-WORKFLOW = REPO / ".github/workflows/cpp-portability.yml"
+WORKFLOW = REPO / ".github/workflows/base-ratchets.yml"
 if not SUBJECT.is_file():
     print("SKIP: lint_cpp_portability.py subject absent", file=sys.stderr)
     sys.exit(3)
 
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(SCRIPTS / "fleet"))
+from fleet_owed_workflows import pull_request_filters  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("lint_cpp_portability", SUBJECT)
 lint = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lint)
@@ -411,19 +414,14 @@ class Workflow(unittest.TestCase):
             self.fail(f"{WORKFLOW} is missing")
         self.text = WORKFLOW.read_text()
 
-    def test_the_path_block_covers_every_scanned_extension_and_the_lint(self):
-        blocks = re.findall(r"^    paths:\n((?:      - .*\n)+)", self.text, re.M)
-        self.assertEqual(len(blocks), 1)
-        wanted = [f"'**{ext}'" for ext in sorted(TRAPS.extensions)] + [
-            "'scripts/cpp_portability_traps.json'", "'scripts/lint_cpp_portability.py'",
-            "'scripts/lint_comment_refs.py'", "'scripts/ratchet_against.py'",
-            "'.github/workflows/cpp-portability.yml'"]
-        for entry in wanted:
-            self.assertIn(f"      - {entry}\n", blocks[0])
+    def test_the_run_starts_for_every_scanned_extension_and_the_lint(self):
+        filters = pull_request_filters(self.text)
+        self.assertEqual(filters, {}, "a filter could leave out one of "
+                         f"{sorted(TRAPS.extensions)} or a file the lint is made of")
 
     def test_the_run_is_measured_against_the_tree_it_was_built_on(self):
-        self.assertIn("RATCHET_ARGS=--against HEAD^1", self.text)
-        self.assertIn("python3 scripts/lint_cpp_portability.py $RATCHET_ARGS", self.text)
+        self.assertIn("AGAINST_ARGS=--against HEAD^1", self.text)
+        self.assertIn("python3 scripts/lint_cpp_portability.py $AGAINST_ARGS", self.text)
 
 
 if __name__ == "__main__":

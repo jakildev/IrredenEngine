@@ -510,6 +510,31 @@ complete >/dev/null
 assert_eq "$(sed -n 4p "$FLEET_STATE_DIR/declined/task-engine-42")" "shadow_merged_pr=900" \
     "a post-TTL decline with no fresh shadow preserves exact-target evidence"
 
+echo "T8a: a Codex device failure returns the last grant and the next election goes to Claude"
+for reason in "RESULT=NO-DISPLAY exit=69" "RuntimeError: No Metal device" "missing Metal device"; do
+    printf '5' > "$COUNTS_DIR/task-engine-42"
+    comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: worker/opus @mac-pool-3 $reason\"}]"
+    record 1 task:engine:42 "" "" "" codex
+    FLEET_RUNTIMES=claude,codex complete >/dev/null
+    assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "4" "$reason: below the park threshold"
+    route=$(python3 -c "
+import sys; sys.path.insert(0, sys.argv[1])
+import fleet_runtime as runtime, fleet_task_class as tasks
+env = {'FLEET_RUNTIMES': 'claude,codex', 'FLEET_WORKER_RUNTIME': 'balanced'}
+row = {'issue': '#42', 'updatedAt': '2026-09-06T18:30:00Z'}
+print(tasks._declined('task', row, 'worker', env=env),
+      runtime.route({'tasks_open': [row]}, 'task:engine:42', 'worker', 'opus',
+                    'opus', 'high', env, claude_gate='closed')[0])
+" "$SCRIPT_DIR" | tr -d '\r')
+    assert_eq "$route" "False claude" "$reason: eligible for Claude even across a gate hold"
+done
+record 1 task:engine:42 "" "" "" codex
+FLEET_RUNTIMES=codex complete >/dev/null
+assert_absent "$(cat "$FLEET_STATE_DIR/declined/task-engine-42")" "device=unavailable" \
+    "a Codex-only host keeps the temporary decline"
+assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "4" "no handback without Claude"
+comments '[]'
+
 echo "T8b: noop keeps the target counter; later progress clears it"
 NOOP_STREAK="$FLEET_STATE_DIR/empty-streak/worker__opus"
 rm -f "$NOOP_STREAK" "$COUNTS_DIR/review-engine-42"
