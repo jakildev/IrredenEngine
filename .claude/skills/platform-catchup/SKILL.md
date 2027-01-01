@@ -56,7 +56,7 @@ Skip when the working tree is dirty, or the marker (step 2) matches
 
 | Repo | Build cohort |
 |---|---|
-| `jakildev/IrredenEngine` | every `add_executable(...)` across `creations/demos/*/CMakeLists.txt` plus the `lighting/` and `z_yaw_rotation/` `foreach` lists (~41 targets). `ir-run --targets --plan` is incomplete on some hosts — grep the CMakeLists. |
+| `jakildev/IrredenEngine` | every `add_executable(...)` across `creations/demos/*/CMakeLists.txt` plus the `lighting/` and `z_yaw_rotation/` `foreach` lists and the `irreden_lua_creation(...)` targets (~51 targets). `ir-run --targets --plan` is incomplete on some hosts — grep the CMakeLists. |
 | `jakildev/irreden` | `IRGame` |
 
 Unknown repo → print
@@ -80,6 +80,9 @@ no-shots bucket below does not apply:
 - `IRRunVerdict` — `fleet-run --timeout 120 IRRunVerdict --verdict-case pass`.
   It ends on its own Lua verdict. Pass = `ir-run: RESULT=CLEAN exit=0` plus
   `[run-verdict] PASS`.
+
+`<frames>` in step 6, on every retry too: 150 for `IRLuaSteering`, its manifest's
+`warmup` (at 30 its `arrivals` check is unresolved and it exits 1), 30 otherwise.
 
 A single-target smoke (`IRShapeDebug` alone) is not a catch-up: a broken
 include chain surfaces only in the demos that include it.
@@ -255,7 +258,9 @@ fleet-build --target <target-list> -- -k > <log-dir>/build-all.log 2>&1
 
 `-- -k` keeps going past the first failure so every regression surfaces in one
 run. Scan for `error:`, `FAILED`, `gmake.*Error`; map each failed target to its
-source file and message. Failed targets are skipped in step 6; the rest proceed.
+source file and message. Failed targets are skipped in step 6; the rest proceed
+once the build has exited: until then make keeps deleting and re-copying shared
+`shaders/` directories, and a demo launched meanwhile can abort on a missing one.
 
 ### 6. Aggregate run pass
 
@@ -263,7 +268,7 @@ Per built target:
 
 ```bash
 timeout --kill-after=10 <hard-budget> \
-  fleet-run --timeout <budget> <target> --auto-screenshot 30 \
+  fleet-run --timeout <budget> <target> --auto-screenshot <frames> \
   > <log-dir>/<target>.log 2>&1
 ```
 
@@ -284,7 +289,7 @@ IR_QUEUE_TIMEOUT=1800 ir-acquire gpu -- bash <run-phase.sh> <state> <owner>
 ```
 
 Per item `<run-phase.sh>` runs
-`fleet-run --timeout <budget> <target> --auto-screenshot 30 > <log-dir>/<target>.log 2>&1`,
+`fleet-run --timeout <budget> <target> --auto-screenshot <frames> > <log-dir>/<target>.log 2>&1`,
 classifies the `ir-run: RESULT=` line, applies the retry rules and records it.
 Step 6b's items follow the smoke targets in the same list. A nested `fleet-run`
 inherits the hold via `ir_inherited_lock_covers`, so a batch's log shows one
@@ -481,18 +486,8 @@ platform-catchup: <repo> on <host-tag>
   host every session, in the fleet or outside it, shares the marker and the run
   state (`procedures/run-state.md` § One record per host). The cohort is rebuilt
   unconditionally (no Lua-only-PR shortcut). Game / editor cohorts need a config row.
-
-## Failure modes
-
-| Condition | Response |
-|---|---|
-| Dirty tree | Refuse to run. |
-| No display | Build-only smoke; sweep only build-clean PRs; flag it in the report. |
-| `fleet-build` reconfigures (build dir gone) | Allow — auto-configure is normal. |
-| Demo hangs past hard budget | Bash `timeout` kills it (124); recorded as a run failure; 8b path. On `windows-x86_64` `fleet-run --timeout` reports `ALIVE-TIMEOUT` and the 300 s retry decides. |
-| `gh pr edit` rate-limited | Back off 60 s, retry once; on second failure write the unprocessed PR list to marker `skipped_prs` and exit. |
-| `git fetch` fails | Print and exit. |
-| Unknown repo | Print and exit. |
+- `gh pr edit` rate-limited: back off 60 s and retry once; on a second failure
+  write the unprocessed PR list to marker `skipped_prs` and exit.
 
 ## Recovery after a mid-flight exit
 
