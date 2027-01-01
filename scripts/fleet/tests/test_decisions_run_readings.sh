@@ -63,9 +63,13 @@ runs = {"bbbbbbbbb2000000000000000000000000000000": [
      "conclusion": None, "created_at": "2026-01-01T00:00:00Z"},
     {"id": 3, "path": ".github/workflows/flow-list.yml", "status": "completed",
      "conclusion": "cancelled", "created_at": "2026-01-01T00:00:00Z",
-     "event": "pull_request"}]}
+     "event": "pull_request", "head_branch": "claude/spellings",
+     "head_repository": {"full_name": "jakildev/IrredenEngine"}}]}
+raw = {"pulls?state=all&head=jakildev%3Aclaude%2Fspellings&per_page=100": [
+    {"number": 900, "created_at": "2025-12-31T00:00:00Z", "closed_at": None,
+     "head": {"ref": "claude/spellings", "repo": {"full_name": "jakildev/IrredenEngine"}}}]}
 with open(sys.argv[1], "w", encoding="utf-8") as f:
-    json.dump({"workflows": workflows, "runs": runs}, f)
+    json.dump({"workflows": workflows, "runs": runs, "raw": raw}, f)
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/api-spellings" "$TMP/api-spellings.json"
 
@@ -761,7 +765,8 @@ import sys
 
 out, ledger = sys.argv[1:]
 slug, path = "jakildev/IrredenEngine", ".github/workflows/pr-closes-lint.yml"
-LANE = "the auto-merge lane re-runs it once no other check is running, nothing to do"
+LANE = ("the auto-merge lane re-runs it once no other check is running, one workflow at a time, "
+        "nothing to do")
 spec = {"workflows": {"pr-closes-lint.yml": "on:\n  pull_request:\n"}, "runs": {}, "files": {},
         "raw": {"branches/master": {"protection": {"required_status_checks": {
             "contexts": ["closes-lint"]}}}}}
@@ -792,9 +797,12 @@ def head(number, says, ended="2026-12-29T04:30:00Z", attempt=1, reserved=None, f
     runs = [*(run(*row, "2026-12-29T03:50:00Z") for row in before), *([main] * cancelled),
             *(run(*row, "2026-12-29T04:40:00Z") for row in after)]
     spec["runs"][sha], spec["files"][str(number)] = runs, ["engine/fixture.cpp"]
-    spec["raw"][f"pulls?state=all&head=jakildev%3A{branch.replace('/', '%2F')}&per_page=100"] = [
+    pulls = f"pulls?state=all&head=jakildev%3A{branch.replace('/', '%2F')}&per_page=100"
+    spec["raw"][pulls] = [
         {"number": n, "created_at": "2026-12-28T00:00:00Z", "closed_at": None,
          "head": {"ref": branch, "repo": {"full_name": slug}}} for n in owners or (number,)]
+    if owners == "unreadable":
+        spec["raw"][pulls] = [{"number": number}]
     if reserved or blob:
         spec["raw"][f"git/ref/fleet/rerun/{sha}/pr-closes-lint.yml"] = {"object": {"sha": sha}}
         body = blob or json.dumps({"pr": number, "run": for_run or run_id, "host": "windows",
@@ -819,6 +827,8 @@ def head(number, says, ended="2026-12-29T04:30:00Z", attempt=1, reserved=None, f
 
 
 HAND = "re-run it by hand: gh run rerun RUN --repo jakildev/IrredenEngine"
+FOREIGN = ("no one pull request can be named for it — check which one it belongs to before you "
+           "re-run it")
 UNKNOWN = "host windows reserved its re-run at {} with no known outcome — " + HAND
 head(1001, LANE)
 head(1002, "has not acted on it — " + HAND, ended="2026-12-29T03:00:00Z")
@@ -857,6 +867,11 @@ head(1025, LANE)
 head(1026, "was cancelled on head 102610261 before it had a check", checks=[])
 head(1027, "has a cancelled run on head 102710271, and its checks are unreadable",
      checks="unreadable")
+head(1028, FOREIGN, checks=[], owners=(4,))
+head(1029, FOREIGN, checks=[], owners=(1029, 4))
+head(1030, FOREIGN + " (unreadable: ", checks=[], owners="unreadable")
+head(1031, FOREIGN, owners=(4,), after=[(6, "completed", "success")],
+     checks=[check(10310), check(6, "renamed", "SUCCESS")])
 prs.append({"number": 999, "title": "child of 1025", "url": "u", "headRefOid": "9" * 40,
             "headRefName": "claude/child", "baseRefName": "claude/fixture-1025", "labels": []})
 spec["runs"]["9" * 40] = []
@@ -884,9 +899,13 @@ while IFS=$'\t' read -r number says; do
     assert_contains "$lines" "$says" "cancelled run, PR $number says who acts"
     assert_eq "$(printf '%s\n' "$lines" | grep -c 'hold: ')" "1" "PR $number has one such line"
 done < "$TMP/rerun-rows.tsv"
+for number in 1020 1021 1028 1029 1030 1031; do
+    assert_absent "$(lint_lines "$number")" "gh run rerun" \
+        "PR $number gives no command for a run that may be another PR's"
+done
 assert_eq "$(grep -c 'Update branch' "$TMP/out.txt")" "1" \
     "Update branch is the remedy only for the head with no run of the gate"
-assert_contains "$(cat "$TMP/out.txt")" "27 held)" "every such head stays held"
+assert_contains "$(cat "$TMP/out.txt")" "31 held)" "every such head stays held"
 
 # The lane takes only documents, or is stopped here: a person acts on every head.
 for conf in 'FLEET_AUTOMERGE_CLASSES=docs' ''; do

@@ -762,6 +762,12 @@ again, and the kill switch at the launch. Any change, or no answer, means no
 call. A refused call, a lost answer and a crash are not retried. The digest
 then hands the head to the owner.
 
+**One workflow at a time.** With several workflows cancelled, the lane acts on
+the first by path and leaves the others unreserved until that run has passed.
+Its own running re-run would withhold the next call and spend that reservation
+for nothing. A first workflow whose reservation is held, by any host, makes the
+others wait too: until a person cures it, they cannot turn the head green.
+
 **What can still follow the last read.** Each of these costs one lint run, and
 none reads as green without a passing run.
 

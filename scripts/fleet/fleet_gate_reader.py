@@ -349,7 +349,7 @@ BY_HAND = "by-hand"        # not a required check, or not of the newest pull_req
 
 
 class CancelledRuns(NamedTuple):
-    rows: tuple     # one CancelledRun per workflow
+    rows: tuple     # one CancelledRun per workflow, in the order of their paths
     blocked: str    # why a re-run of every `RERUN` row would not turn the head green, or ""
     waiting: str    # the check that has not finished, or ""
 
@@ -906,10 +906,12 @@ class GateReader:
                      key=_run_order, default=None)
         if any(run.get("status") != "completed" for run in own):
             return CancelledRun(path, UNFINISHED, newest or max(named, key=_run_order))
-        if newest is None or newest.get("conclusion") != "cancelled":
-            return CancelledRun(path, BY_HAND, max(named, key=_run_order))
-        if not self.is_run_of(newest, number):
-            return CancelledRun(path, FOREIGN, newest)
+        current = newest is not None and newest.get("conclusion") == "cancelled"
+        run = newest if current else max(named, key=_run_order)
+        if not self.is_run_of(run, number):
+            return CancelledRun(path, FOREIGN, run)
+        if not current:
+            return CancelledRun(path, BY_HAND, run)
         if newest.get("run_attempt") != 1:
             return CancelledRun(path, AGAIN, newest)
         if not names <= self.required_checks():

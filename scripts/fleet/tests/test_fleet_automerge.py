@@ -1930,6 +1930,7 @@ class BranchLifecycle(AutomergeCase):
 
 LINT_FILE = "pr-closes-lint.yml"
 LINT_BRANCH = "claude/6730-fleet-tool-defects"
+SIZE_RUN = 52444970961
 RERUN_POST = f"api -X POST repos/{SLUG}/actions/runs/"
 LAST_PR_READ = "pr view 10 --repo jakildev/IrredenEngine --json state,headRefOid,statusCheckRollup"
 RESERVATION_READ = f"api repos/{SLUG}/git/ref/fleet/rerun/"
@@ -2070,6 +2071,43 @@ class RerunOfACancelledCheck(RerunCase):
         self.assertIn("refused: check closes-lint is COMPLETED/CANCELLED", first)
         self.assertEqual(self.gh_calls("pr merge"), [])
         self.assertIn("merged=1", self.tick())
+        self.assert_spent(1, 1)
+
+    def two_workflows(self):
+        """A second cancelled lint on the head, first by path, whose re-run
+        stays queued."""
+        size = ".github/workflows/instruction-size.yml"
+        self.arrange(runs=[*incident_runs(), lint_run(
+            SIZE_RUN, "2026-12-29T03:57:38Z", "2026-12-29T03:58:02Z", path=size,
+            jobs=["instruction-size"])],
+            required=("closes-lint", "instruction-size"), rerun_result=None)
+
+    def test_a_second_workflow_is_re_run_after_the_first_passes(self):
+        """Whichever host ticks, and while the first is queued, running or
+        listed as it was before its re-run."""
+        self.two_workflows()
+        first = [f"refs/fleet/rerun/{HEAD_A}/instruction-size.yml"]
+        self.tick()
+        for state in ({}, {"status": "in_progress"},
+                      {"status": "completed", "conclusion": "cancelled", "run_attempt": 1}):
+            self.edit_run(SIZE_RUN, **state)
+            for host in ("windows", "mac"):
+                with self.subTest(state=state, host=host):
+                    self.tick(host)
+                    self.assertEqual((self.calls(), self.reserved()), ([SIZE_RUN], first))
+        self.edit_run(SIZE_RUN, status="completed", conclusion="success", run_attempt=2)
+        self.assertIn("accepted", self.tick("windows"))
+        self.assertEqual(self.calls(), [SIZE_RUN, 52444970962])
+        self.assertEqual(self.reserved(), [*first, f"refs/fleet/rerun/{HEAD_A}/{LINT_FILE}"])
+        self.edit_run(52444970962, status="completed", conclusion="success")
+        self.assertIn("merged=1", self.tick())
+        self.assert_spent(2, 2)
+
+    def test_a_first_workflow_that_another_host_takes_holds_the_second(self):
+        self.two_workflows()
+        self.on(RESERVATION_READ, lambda: self.tick("windows"), "after")
+        self.assertIn("another host reserved the re-run", self.tick())
+        self.assertEqual(self.calls(), [SIZE_RUN])
         self.assert_spent(1, 1)
 
     def test_the_reservation_says_who_holds_it(self):

@@ -68,13 +68,13 @@
 #
 # A head refused only for cancelled runs of checks GitHub requires on master,
 # on which nothing else is red or unfinished, has each of those workflows re-run
-# once. The limit holds for all hosts together: a git ref of the engine
-# repository that is created once and never removed
-# (fleet_rerun_reservation.py), taken before the call. A refused, lost or
-# withheld call is not repeated. The call is a `rerun` event in the ledger, and
-# fleet-decisions tells the owner what is left to do. It needs the `all` class,
-# the engine repository and the App's Actions write permission, which serves
-# nothing else here.
+# once, the next only after the one before has passed. The limit holds for all
+# hosts together: a git ref of the engine repository that is created once and
+# never removed (fleet_rerun_reservation.py), taken before the call. A refused,
+# lost or withheld call is not repeated. The call is a `rerun` event in the
+# ledger, and fleet-decisions tells the owner what is left to do. It needs the
+# `all` class, the engine repository and the App's Actions write permission,
+# which serves nothing else here.
 #
 # A GitHub refusal is counted per PR head. The third refusal holds that head;
 # permission refusals hold immediately. A refusal for want of the `workflows`
@@ -2670,28 +2670,27 @@ def rerun_one(paths, slug, number, head, row, reader):
 
 
 def rerun_cancelled(paths, slug, enablement, assessment, reader):
-    """Re-run the cancelled required checks that alone keep an approved head
-    from green. Returns why none was, for the log, or "". The lane does this
-    for the engine repository, which holds the reservations, and where it takes
-    every path: the digest tells the owner who acts, and reads no path class."""
+    """Re-run the first of the cancelled required checks that alone keep an
+    approved head from green. The next one waits, unreserved, until that run
+    passes: a re-run is withheld while another check is unfinished, and would
+    spend its reservation. Returns why none was, for the log, or "". The lane
+    does this for the engine repository, which holds the reservations, and where
+    it takes every path: the digest tells the owner who acts, and reads no path
+    class."""
     rollup = assessment.short_of_green
     if (slug != fleet_master_reading.ENGINE_REPO or mc.ALL_CLASS not in enablement.classes
             or not rollup or not fleet_gate_reader.cancelled_checks(rollup)
             or paths.kill_switch.exists()):
         return ""
     number, head = assessment.number, assessment.head
-    notes = []
     try:
         seen = reader.cancelled_runs(number, head, rollup)
-        if seen.blocked or seen.waiting:
-            return f"no re-run: {seen.blocked or seen.waiting}"
-        for row in seen.rows:
-            notes.append(rerun_one(paths, slug, number, head, row, reader))
+        note = (seen.blocked or seen.waiting
+                or rerun_one(paths, slug, number, head, seen.rows[0], reader))
     except (fleet_gate_reader.Unreadable, LookupError, TypeError, ValueError,
             AttributeError) as exc:
-        notes.append(f"{type(exc).__name__}: {exc}")
-    notes = [note for note in notes if note]
-    return f"no re-run: {'; '.join(notes)}" if notes else ""
+        note = f"{type(exc).__name__}: {exc}"
+    return f"no re-run: {note}" if note else ""
 
 
 # --- lock --------------------------------------------------------------------------------

@@ -499,6 +499,23 @@ def rerun_refusal(slug, sha, path):
     return None
 
 
+FOREIGN_RUN = (", and no one pull request can be named for it — check which one it belongs to "
+               "before you re-run it")
+
+
+def unlisted_run_line(reader, number, sha, path, run):
+    """What the digest says of a run cancelled before GitHub listed a check for
+    it. The lane reads checks, so it does not see the run."""
+    was = f"{path} run {run['id']} was cancelled on head {sha[:9]} before it had a check"
+    try:
+        if not reader.is_run_of(run, number):
+            return was + FOREIGN_RUN
+    except Unreadable as e:
+        return f"{was}{FOREIGN_RUN} (unreadable: {e})"
+    return (f"{was}, so the auto-merge lane does not re-run it — re-run it by hand: "
+            f"gh run rerun {run['id']} --repo {reader.slug}")
+
+
 def cancelled_run_line(repo, reader, pr, labels, row, short_of_green):
     """What the digest says of one `CancelledRun`. `short_of_green` is what else
     on the head a re-run would not cure, or ""."""
@@ -508,8 +525,7 @@ def cancelled_run_line(repo, reader, pr, labels, row, short_of_green):
     was = f"{row.path} run {run['id']} was cancelled on head {sha[:9]}"
     by_hand = f"re-run it by hand: gh run rerun {run['id']} --repo {slug}"
     if row.state == FOREIGN:
-        return (f"{was}, and no one pull request can be named for it — check which one it "
-                "belongs to before you re-run it")
+        return was + FOREIGN_RUN
     if row.state not in (RERUN, AGAIN):
         return f"{was}, and the auto-merge lane does not re-run it — {by_hand}"
     held = None
@@ -527,7 +543,7 @@ def cancelled_run_line(repo, reader, pr, labels, row, short_of_green):
             return f"{was}, and the auto-merge lane does not re-run it ({reason}) — {by_hand}"
         if _within(run.get("updated_at"), RERUN_ACTS_WITHIN_SECONDS):
             return (f"{was} — the auto-merge lane re-runs it once no other check is running, "
-                    "nothing to do")
+                    "one workflow at a time, nothing to do")
         return (f"{was} at {run.get('updated_at') or '?'}, and the auto-merge lane has not acted "
                 f"on it — {by_hand}")
     refusal = rerun_refusal(slug, sha, row.path)
@@ -568,12 +584,7 @@ def cancelled_run_holds(repo, reader, pr, labels, awaiting):
         if path is None:
             kept.append(line)
         elif path not in lines:
-            # Cancelled before GitHub listed a check for it, so the lane, which
-            # reads checks, does not see it.
-            run = cancelled[path]
-            kept.append(f"{path} run {run['id']} was cancelled on head {sha[:9]} before it had a "
-                        "check, so the auto-merge lane does not re-run it — re-run it by hand: "
-                        f"gh run rerun {run['id']} --repo {reader.slug}")
+            kept.append(unlisted_run_line(reader, number, sha, path, cancelled[path]))
     return kept + [line for line in lines.values() if line not in kept]
 
 

@@ -643,6 +643,8 @@ class CancelledRuns(unittest.TestCase):
                 ("a later attempt", [self.lint_run(run_attempt=2)], {}, subject.AGAIN),
                 ("another pull's", [self.lint_run()], {"pulls": (8,)}, subject.FOREIGN),
                 ("several pulls'", [self.lint_run()], {"pulls": (7, 8)}, subject.FOREIGN),
+                ("another pull's, not the newest", [self.lint_run(), self.lint_run(3, "failure")],
+                 {"pulls": (8,)}, subject.FOREIGN),
                 ("not required", [self.lint_run()], {"required": ()}, subject.BY_HAND),
                 ("dispatched", [self.lint_run(event="workflow_dispatch")], {}, subject.BY_HAND),
                 ("not the newest", [self.lint_run(), self.lint_run(3, "success")], {},
