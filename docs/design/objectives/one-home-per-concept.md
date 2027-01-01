@@ -64,19 +64,22 @@ Ratchets that verify: `prefab-header-compile` in `engine-tests.yml`;
 resolved includes (epic #5698 closed 2026-12-23, PR #6216);
 `scripts/lint_duplicate_functions.py`, 20 clusters inside its baseline.
 
-Creations hold 77,596 lines of C++ in 174 files. Four entry files exceed 2,000
-lines: `voxel_editor/main.cpp` 9,611 (13,086 before PR #6156),
-`shape_debug/main.cpp` 8,000, `fog_demo/main.cpp` 5,682 and
-`canvas_stress/main.cpp` 4,223. `scripts/lint_creation_size.py` ratchets every
-file and directory total. Epic #6266 (24 children, #6268–#6290 and #6292,
-filed 2026-12-23) splits the four files in move-only seams and then makes the
-cap a rule no baseline entry can admit. Stage order: `kWorldRender` is the one
-definition, and creations still hand-list 101 suite stages in 29 files and
-keep 7 empty-tick systems; 30 of those calls, in 20 files, name a
-`kWorldRender` stage (17 are `VOXEL_TO_TRIXEL_STAGE_1`). Epic #6267 (12
-children, #6293–#6296 and #6298–#6305, filed 2026-12-23) adopts the suites
-everywhere and then removes the baseline of
-`scripts/lint_creation_pipelines.py`.
+Creation size, measured again on master `90d68a4de` on 2027-01-01: creations
+hold 80,992 lines of C++ in 250 files, and none of the 52 tracked `main*.cpp`
+entry files exceeds 2,000 lines. The largest is `perf_grid/main.cpp` at 1,942.
+Epic #6266 split the four that did. No check enforces a line count: the owner
+retired the creation size budgets on 2026-12-29, and PR #7006 removed them.
+`creations/CLAUDE.md` asks for an entry file that only wires parts together and
+for a split when a file mixes concepts. `scripts/lint_creation_args.py` still
+fails a creation that adds a launch argument. The budget clauses of row 4
+describe the retired rule; the 2,000-line outcome stands.
+
+Stage order: `kWorldRender` is the one definition, and creations still
+hand-list 101 suite stages in 29 files and keep 7 empty-tick systems; 30 of
+those calls, in 20 files, name a `kWorldRender` stage (17 are
+`VOXEL_TO_TRIXEL_STAGE_1`). Epic #6267 (12 children, #6293–#6296 and
+#6298–#6305, filed 2026-12-23) adopts the suites everywhere and then removes
+the baseline of `scripts/lint_creation_pipelines.py`.
 
 Shaders: 187 GLSL and 145 Metal files. `scripts/shader_parity_audit.py` is
 clean and still pairs by presence only. Both backends compile 8 shared files,
@@ -104,3 +107,4 @@ C++ features gcc 13 accepts and Apple clang rejects.
 | 2026-12-23 | sweep | re-verified against master `f980aa72e`. Pin row ticked: one manifest (`cmake/ir_dependency_pins.cmake`, PR #5820, 2026-12-12) and `scripts/lint_dependency_pins.py` in CI (PR #5597, 2026-12-11), 17 declarations of 16 dependencies and 20 pages passing; RtAudio and RtMidi pinned to commit archives (PR #5302). Build-description row ticked: thirteen Bazel files → 0 (PR #5299, 2026-12-09). Rules row stays open: the sweeps run in CI (`rules-sweep.yml`, PR #5606, 2026-12-13) and `cpp-systems.md` went five → none (PRs #5291, #5593), but `cpp-ecs.md` holds one entry, `cpp-lua-enums.md` two and `cpp-ecs-smells.md` five headers. Shader row stays open: 15 Metal programs generated, 52 `ir_*` twins without a content check (epic #5466, 11 of 18 children closed) |
 | 2026-12-23 | #6266, #6267 | epics filed for the two creation rows. Line budget: `voxel_editor/main.cpp` 13,086 → 9,611 (PR #6156, 2026-12-19); four entry files remain over 2,000 lines; #6266 holds the remaining seams in 24 children. Stage order: hand-listed suite stages 120 → 101, empty-tick systems 23 → 7; #6267 holds the adoption in 12 children. Neither creation checkbox ticks |
 | 2026-12-24 | #6267 | stage order: hand-listed suite stages 101 → 0, empty-tick systems 7 → 0. `scripts/lint_creation_pipelines.py` budgets every tracked creation C++ file at zero, so no baseline entry admits either. Measured on this change over master `bd1150421`; the stage-order checkbox is left for the next sweep to verify |
+| 2026-12-29 | #6266 | entry files: four over 2,000 lines → none (`voxel_editor` 9,611 → 885, `shape_debug` 8,000 → 1,304, `fog_demo` 5,682 → 1,079, `canvas_stress` 4,223 → 855); the largest of 52 is `perf_grid` at 1,942. The owner withdrew the CI cap and retired the line budgets the same day, so #6292 closed as not planned and PR #6771 closed unmerged; #6992 removes the budgets. Measured on master `f274dae4b`; the line-budget checkbox is left for the owner |
