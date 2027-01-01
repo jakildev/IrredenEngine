@@ -263,12 +263,13 @@ class TrialMerge(unittest.TestCase):
             Runner().grade(self.root, "parent")
 
     def test_tight_mode(self):
-        self.creation_budget(1, 4)
+        self.write("scripts/lint_instruction_size_baseline.json", json.dumps({"CLAUDE.md": 300}))
+        self.write("CLAUDE.md", "line\n" * 250)
+        self.commit()
         self.git("branch", "-f", "parent")
-        self.creation_budget(4, 4)
-        self.grade(1, "creation-args: failed")
-        self.creation_budget(3, 3)
-        self.grade(1, "creation-args: failed")
+        self.write("CLAUDE.md", "line\n" * 280)
+        self.commit()
+        self.grade(1, "instruction-size: failed")
 
     def creation_budget(self, count, budget):
         self.write(SOURCE, 'args.flag("--sample");\n' * count)
