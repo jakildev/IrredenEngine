@@ -54,6 +54,10 @@ TEST(WidgetSuiteTest, EachKindSelectsItsInputSystems) {
         Names({IRSystem::WIDGET_INPUT, IRSystem::WIDGET_APPLY_LIST})
     );
     EXPECT_EQ(
+        inputNames({Kind::TABLE}),
+        Names({IRSystem::WIDGET_INPUT, IRSystem::WIDGET_APPLY_TABLE})
+    );
+    EXPECT_EQ(
         inputNames({Kind::DROPDOWN}),
         Names({IRSystem::WIDGET_INPUT, IRSystem::WIDGET_APPLY_DROPDOWN})
     );
@@ -131,6 +135,10 @@ TEST(WidgetSuiteTest, EachKindSelectsItsRenderSystems) {
     EXPECT_EQ(
         renderNames({Kind::IMAGE}),
         Names({IRSystem::TEXT_TO_TRIXEL, IRSystem::WIDGET_RENDER_IMAGE})
+    );
+    EXPECT_EQ(
+        renderNames({Kind::TABLE}),
+        Names({IRSystem::TEXT_TO_TRIXEL, IRSystem::WIDGET_RENDER_TABLE})
     );
 }
 

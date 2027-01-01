@@ -290,6 +290,44 @@ class GuiPainter {
     std::vector<IRRender::GlyphDrawCommand> m_commands;
 };
 
+// Width of the passive position thumb a scrolling list or table paints inside
+// its right border.
+inline constexpr int kPositionThumbWidth = 3;
+
+// The passive position thumb of a widget at `pos`, `size`: a track from
+// `trackTop` below the widget's top edge, `trackHeight` tall, inside the
+// right border, and `thumb` on it. Paints nothing when `thumb` is empty.
+inline void paintPositionThumb(
+    GuiPainter &painter,
+    IRMath::ivec2 pos,
+    IRMath::ivec2 size,
+    int trackTop,
+    int trackHeight,
+    IRComponents::WidgetThumbSpan thumb
+) {
+    if (thumb.height_ <= 0) {
+        return;
+    }
+    const WidgetTheme &theme = painter.theme();
+    const int thumbWidth = IRMath::min(kPositionThumbWidth, size.x);
+    const IRMath::ivec2 trackPos(
+        pos.x + size.x - theme.borderThickness_ - thumbWidth,
+        pos.y + trackTop
+    );
+    painter.fillOpaque(
+        trackPos,
+        IRMath::ivec2(thumbWidth, trackHeight),
+        theme.scrollTrack_,
+        IRRender::kWidgetBorderDistance
+    );
+    painter.fillOpaque(
+        IRMath::ivec2(trackPos.x, trackPos.y + thumb.offsetY_),
+        IRMath::ivec2(thumbWidth, thumb.height_),
+        theme.scrollThumb_,
+        IRRender::kWidgetBorderDistance
+    );
+}
+
 // The checkbox / radio indicator: a `boxSize` square at the widget's left
 // edge, vertically centred, in the standard frame, with an inset `fill`
 // square when `on`.

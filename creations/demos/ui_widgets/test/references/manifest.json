@@ -9,7 +9,8 @@
     "widgets_followup",
     "number_field_focused",
     "number_field_committed",
-    "number_field_cancelled"
+    "number_field_cancelled",
+    "table_row_selected"
   ],
   "thresholds": {
     "per_pixel_tol": 8,
@@ -30,5 +31,5 @@
       {"metric": "image-widget", "max_delta": 8}
     ]
   },
-  "notes": "Shot order mirrors kShots in main.cpp. The last three shots prove number-field focus, commit, and cancel behavior while the GUI-test predicates gate the corresponding value and keyboard-capture state. The set includes an image widget (data/image_widget_probe.png box-filtered into 96x64 texels) and a missing-file image's placeholder hatch; the image-widget structural gate samples four probe texels against the source PNG's block averages (scripts/render-image-widget-metric.py). The default pass uses the built-in font at 12 px. The lattice_widget_sample pass draws the first shot with lattice text. Each backend's references are captured on its own host."
+  "notes": "Shot order mirrors kShots in main.cpp. The last three shots prove number-field focus, commit, and cancel behavior while the GUI-test predicates gate the corresponding value and keyboard-capture state. The set includes an image widget (data/image_widget_probe.png box-filtered into 96x64 texels) and a missing-file image's placeholder hatch; the image-widget structural gate samples four probe texels against the source PNG's block averages (scripts/render-image-widget-metric.py). The last shot scrolls the table two lines with the wheel and clicks a row; its GUI-test predicate gates the scroll offset and the selected row. The default pass uses the built-in font at 12 px. The lattice_widget_sample pass draws the first shot with lattice text. Each backend's references are captured on its own host."
 }

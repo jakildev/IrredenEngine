@@ -237,6 +237,7 @@ add_executable(IrredenEngineTest
   render/sprite_components_test.cpp
   render/sprite_render_test.cpp
   render/widget_list_scroll_test.cpp
+  render/widget_table_test.cpp
   render/widget_slider_snap_fp_contract_off_test.cpp
   render/widget_slider_snap_fp_contract_on_test.cpp
   render/widget_slider_gesture_test.cpp

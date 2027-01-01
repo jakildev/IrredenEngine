@@ -416,6 +416,9 @@ IRSystem.SystemName.WIDGET_APPLY_SCROLL = nil
 IRSystem.SystemName.WIDGET_APPLY_SLIDER = nil
 
 ---@type integer
+IRSystem.SystemName.WIDGET_APPLY_TABLE = nil
+
+---@type integer
 IRSystem.SystemName.WIDGET_APPLY_TEXT_INPUT = nil
 
 ---@type integer
@@ -474,6 +477,9 @@ IRSystem.SystemName.WIDGET_RENDER_SLIDER = nil
 
 ---@type integer
 IRSystem.SystemName.WIDGET_RENDER_SPLITTER = nil
+
+---@type integer
+IRSystem.SystemName.WIDGET_RENDER_TABLE = nil
 
 ---@type integer
 IRSystem.SystemName.WIDGET_RENDER_TEXT_INPUT = nil

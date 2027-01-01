@@ -9,13 +9,16 @@
 
 #include <irreden/ir_math.hpp>
 
+#include <irreden/render/components/component_font_library.hpp>
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/render/components/component_widget.hpp>
+#include <irreden/render/components/component_widget_table.hpp>
 #include <irreden/render/components/component_widget_theme.hpp>
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/ir_render_types.hpp>
 #include <irreden/render/text_metrics.hpp>
+#include <irreden/render/text_table.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/widget_draw.hpp>
 
@@ -401,6 +404,123 @@ inline TextRun listRow(
         IRMath::ivec2(pos.x + theme.padding_ * 2, pos.y + row * itemH),
         itemH,
         widgetSpec(themeText, list)
+    );
+}
+
+// Every world-scoped value a table's layout reads: the theme's insets and the
+// text route its cells are measured on. WIDGET_RENDER_TABLE holds one, compares
+// it once per dispatch and advances its style epoch on a difference; a value
+// the layout starts to read is added here first.
+struct TableStyle {
+    IRMath::ivec2 inset_ = IRMath::ivec2(0);
+    // Width kept free beside the rows for the position thumb.
+    int thumbReserve_ = 0;
+    IRRender::FontId font_ = IRRender::kInvalidFontId;
+    int sizePx_ = 0;
+    std::uint32_t strikeId_ = 0;
+    int factor_ = 1;
+    float texelPxX_ = 1.0f;
+    float texelPxY_ = 1.0f;
+    // A table that names its own font measures in a prepared face: one more
+    // prepared face, or one more strike made for any of them, is a change.
+    std::size_t preparedFaces_ = 0;
+    std::uint32_t nextStrikeId_ = 0;
+
+    bool operator==(const TableStyle &) const = default;
+};
+
+inline TableStyle tableStyle(
+    const IRPrefab::Widget::WidgetTheme &theme, BorrowedSpec themeText = latticeThemeText()
+) {
+    const Text::TextSpec &spec = themeText.get();
+    TableStyle style;
+    style.inset_ = IRMath::ivec2(theme.padding_ * 2, theme.padding_);
+    style.thumbReserve_ = IRPrefab::Widget::detail::kPositionThumbWidth + theme.borderThickness_;
+    style.font_ = spec.font_;
+    style.sizePx_ = spec.sizePx_;
+    style.strikeId_ = spec.native_.strikeId_;
+    style.factor_ = spec.native_.factor_;
+    style.texelPxX_ = spec.native_.texelPxX_;
+    style.texelPxY_ = spec.native_.texelPxY_;
+    if (spec.native_.fonts_ != nullptr) {
+        style.preparedFaces_ = spec.native_.fonts_->preparedFaces_.size();
+        style.nextStrikeId_ = spec.native_.fonts_->nextStrikeId_;
+    }
+    return style;
+}
+
+// Lays `table` out for a widget `widgetWidth` wide under `style`, and does
+// nothing when its content revision, `styleEpoch` and that width are the ones
+// its layout was made at. `styleEpoch` is the caller's count of changes to
+// `style`, above zero; `themeText` is the spec `style` was taken from.
+//
+// The width always leaves room for the position thumb, so whether the table
+// overflows never changes how it wraps.
+inline void buildTable(
+    IRComponents::C_WidgetTable &table,
+    int widgetWidth,
+    const TableStyle &style,
+    std::uint32_t styleEpoch,
+    BorrowedSpec themeText = latticeThemeText()
+) {
+    IRComponents::C_WidgetTable::Built &built = table.built_;
+    if (built.revision_ == table.revision_ && built.styleEpoch_ == styleEpoch &&
+        built.width_ == widgetWidth) {
+        return;
+    }
+
+    const Text::TextSpec &spec = widgetSpec(themeText, table);
+    const int advance = IRMath::max(1, Text::advance(spec));
+    const auto inChars = [advance](const std::vector<int> &chars) {
+        std::vector<int> widths(chars.size());
+        for (std::size_t column = 0; column < chars.size(); ++column) {
+            widths[column] = IRMath::max(0, chars[column]) * advance;
+        }
+        return widths;
+    };
+    TextTable::Spec layoutSpec;
+    layoutSpec.header_ = table.header_;
+    layoutSpec.rows_ = table.rows_;
+    layoutSpec.width_ = widgetWidth - style.inset_.x * 2 - style.thumbReserve_;
+    layoutSpec.gap_ = IRMath::max(0, table.gapChars_) * advance;
+    layoutSpec.minLastColumnWidth_ = IRMath::max(0, table.minLastColumnChars_) * advance;
+    layoutSpec.stackedIndent_ = IRMath::max(0, table.stackedIndentChars_) * advance;
+    layoutSpec.columnWidths_ = inChars(table.columnChars_);
+    layoutSpec.columnMaxWidths_ = inChars(table.columnMaxChars_);
+
+    built.layout_ = TextTable::layout(layoutSpec, spec);
+    built.headerLines_ = 0;
+    for (const TextTable::Line &line : built.layout_.lines_) {
+        if (line.row_ != TextTable::kHeaderRow) {
+            break;
+        }
+        ++built.headerLines_;
+    }
+    built.linePitch_ = Text::lineHeight(spec) + IRMath::max(0, table.linePadding_);
+    built.inset_ = style.inset_;
+    built.revision_ = table.revision_;
+    built.styleEpoch_ = styleEpoch;
+    built.width_ = widgetWidth;
+}
+
+// `segment` of a table line drawn in line slot `slot` (0 = the widget's first
+// text line, header lines included). `tableText` is the table's own spec,
+// `widgetSpec(themeText, table)`: a caller placing every segment of a table
+// resolves it once.
+inline TextRun tableSegment(
+    const IRComponents::C_WidgetTable &table,
+    IRMath::ivec2 pos,
+    int slot,
+    const TextTable::Segment &segment,
+    BorrowedSpec tableText
+) {
+    const IRMath::ivec2 inset = table.built_.inset_;
+    const int pitch = table.linePitch();
+    return leftCentered(
+        segment.text_,
+        IRMath::ivec2(pos.x + inset.x + segment.offset_, pos.y + inset.y + slot * pitch),
+        pitch,
+        tableText
     );
 }
 

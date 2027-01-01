@@ -55,9 +55,11 @@
 #include <irreden/render/components/component_text_style.hpp>
 #include <irreden/render/components/component_triangle_canvas_textures.hpp>
 #include <irreden/render/components/component_widget.hpp>
+#include <irreden/render/components/component_widget_table.hpp>
 #include <irreden/render/gui_rect.hpp>
 #include <irreden/render/gui_text_batch.hpp>
 #include <irreden/render/layout.hpp>
+#include <irreden/render/text_table.hpp>
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 
@@ -346,6 +348,22 @@ class Collector {
                     covers
                 );
             }
+        }
+        if (const auto *table = component<IRComponents::C_WidgetTable>(id)) {
+            const IRPrefab::Text::TextSpec &tableText = Text::widgetSpec(m_themeText, *table);
+            table->forEachVisibleLine(
+                widget.size_.y,
+                [&](int slot, const IRPrefab::TextTable::Line &line) {
+                    for (const IRPrefab::TextTable::Segment &segment : line.segments_) {
+                        addRun(
+                            id,
+                            Text::tableSegment(*table, pos, slot, segment, tableText),
+                            rect,
+                            covers
+                        );
+                    }
+                }
+            );
         }
         if (const auto *dd = component<IRComponents::C_WidgetDropdown>(id)) {
             addRun(

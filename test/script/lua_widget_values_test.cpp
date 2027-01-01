@@ -10,6 +10,7 @@
 #include <irreden/render/components/component_text_style_lua.hpp>
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_widget_action.hpp>
+#include <irreden/render/components/component_widget_table.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/script/lua_script.hpp>
@@ -357,6 +358,111 @@ TEST_F(LuaWidgetValues, ListBindingsRejectWrongWidgetsAndArguments) {
     const IREntity::EntityId before = m_entityManager.getLiveEntityCount();
     EXPECT_FALSE(error("IRGui.makeList(0, 0, 10, 10, { 'A', {} })").empty());
     EXPECT_FALSE(error("IRGui.makeList(0, 0, 10, 10, { 'A' }, 1, 99)").empty());
+    EXPECT_EQ(m_entityManager.getLiveEntityCount(), before) << "a malformed call creates no widget";
+}
+
+TEST_F(LuaWidgetValues, TableBuildsFromItsOptionsAndReadsOneBased) {
+    run(R"lua(
+        tbl = IRGui.makeTable(4, 6, 200, 90, {
+            header = { "MODE", "HOLD" },
+            rows = { { "1", "play" }, { "2", "loop" }, { "3" } },
+            selectable = true,
+            selected = 2,
+            columnChars = { 6 },
+            columnMaxChars = { 0, 30 },
+            gapChars = 3,
+            minLastColumnChars = 5,
+        }, IRText.Size.SMALL)
+        plain = IRGui.makeTable(0, 0, 100, 40, { rows = {} })
+    )lua");
+    const IREntity::EntityId id = entity("tbl");
+    EXPECT_EQ(IREntity::getComponent<C_Widget>(id).kind_, WidgetKind::TABLE);
+    EXPECT_EQ(IREntity::getComponent<C_Widget>(id).size_, IRMath::ivec2(200, 90));
+    const auto &table = IREntity::getComponent<IRComponents::C_WidgetTable>(id);
+    EXPECT_EQ(table.header_, (std::vector<std::string>{"MODE", "HOLD"}));
+    ASSERT_EQ(table.rows_.size(), 3u);
+    EXPECT_EQ(table.rows_[1], (std::vector<std::string>{"2", "loop"}));
+    EXPECT_EQ(table.rows_[2], (std::vector<std::string>{"3"}));
+    EXPECT_TRUE(table.selectable_);
+    EXPECT_EQ(table.selectedRow_, 1);
+    EXPECT_EQ(table.columnChars_, (std::vector<int>{6}));
+    EXPECT_EQ(table.columnMaxChars_, (std::vector<int>{0, 30}));
+    EXPECT_EQ(table.gapChars_, 3);
+    EXPECT_EQ(table.minLastColumnChars_, 5);
+    EXPECT_EQ(table.textSize_, IRRender::TextSize::SMALL);
+    EXPECT_EQ(eval<int>("IRGui.tableSelected(tbl)"), 2);
+
+    const auto &plain = IREntity::getComponent<IRComponents::C_WidgetTable>(entity("plain"));
+    EXPECT_TRUE(plain.header_.empty());
+    EXPECT_FALSE(plain.selectable_);
+    EXPECT_EQ(eval<int>("IRGui.tableSelected(plain)"), 0);
+}
+
+TEST_F(LuaWidgetValues, TableSelectionAndContentSettersReachTheComponent) {
+    run(R"lua(
+        tbl = IRGui.makeTable(0, 0, 200, 90, {
+            rows = { { "a" }, { "b" }, { "c" } }, selectable = true,
+        })
+        IRGui.setTableSelected(tbl, 3)
+    )lua");
+    const auto &table = IREntity::getComponent<IRComponents::C_WidgetTable>(entity("tbl"));
+    EXPECT_EQ(table.selectedRow_, 2);
+    EXPECT_EQ(table.revealRow_, 2);
+    const std::uint32_t revision = table.revision_;
+
+    run(R"lua(
+        IRGui.setTableRows(tbl, { { "x", "y" }, { "z" } })
+        IRGui.setTableHeader(tbl, { "ONE", "TWO" })
+    )lua");
+    EXPECT_EQ(table.rows_.size(), 2u);
+    EXPECT_EQ(table.rows_[0], (std::vector<std::string>{"x", "y"}));
+    EXPECT_EQ(table.header_, (std::vector<std::string>{"ONE", "TWO"}));
+    EXPECT_EQ(table.revision_, revision + 2);
+    EXPECT_EQ(eval<int>("IRGui.tableSelected(tbl)"), 0) << "row 3 is past the new rows";
+
+    run("IRGui.setTableSelected(tbl, 99)");
+    EXPECT_EQ(eval<int>("IRGui.tableSelected(tbl)"), 2);
+    run("IRGui.setTableSelected(tbl, 0)");
+    EXPECT_EQ(eval<int>("IRGui.tableSelected(tbl)"), 0);
+}
+
+TEST_F(LuaWidgetValues, TableBindingsRejectWrongWidgetsAndMalformedTables) {
+    run(R"lua(
+        button = IRGui.makeButton(0, 0, 80, 20, "BUTTON")
+        tbl = IRGui.makeTable(0, 30, 100, 54, { rows = { { "A" } } })
+    )lua");
+    for (const char *call : {
+             "IRGui.tableSelected(button)",
+             "IRGui.setTableSelected(button, 1)",
+             "IRGui.setTableRows(button, { { 'A' } })",
+             "IRGui.setTableHeader(button, { 'A' })",
+             "IRGui.tableSelected(999999)",
+             "IRGui.setTableRows(tbl, { 'A' })",
+             "IRGui.setTableRows(tbl, { { 'A', 2 } })",
+             "IRGui.setTableRows(tbl)",
+             "IRGui.setTableHeader(tbl, { 1 })",
+         }) {
+        EXPECT_NE(error(call).find("IRGui."), std::string::npos) << call;
+    }
+    const auto &table = IREntity::getComponent<IRComponents::C_WidgetTable>(entity("tbl"));
+    EXPECT_EQ(table.rows_.size(), 1u) << "a rejected setter leaves the rows alone";
+
+    const IREntity::EntityId before = m_entityManager.getLiveEntityCount();
+    for (const char *call : {
+             "IRGui.makeTable(0, 0, 10, 10, 'rows')",
+             "IRGui.makeTable(0, 0, 10, 10, {})",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = { 'A' } })",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = { { 'A', {} } } })",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = {}, header = 'MODE' })",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = {}, colour = 1 })",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = {}, selectable = 1 })",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = { { 'A' } }, selected = 2 })",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = {}, columnChars = { -1 } })",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = {}, gapChars = 1.5 })",
+             "IRGui.makeTable(0, 0, 10, 10, { rows = {} }, 99)",
+         }) {
+        EXPECT_NE(error(call).find("IRGui.makeTable"), std::string::npos) << call;
+    }
     EXPECT_EQ(m_entityManager.getLiveEntityCount(), before) << "a malformed call creates no widget";
 }
 
