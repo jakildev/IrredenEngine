@@ -13,8 +13,10 @@
 #include <irreden/update/components/component_anim_color_state.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <unordered_map>
+#include <vector>
 
 using namespace IRComponents;
 using namespace IRMath;
@@ -22,9 +24,21 @@ using namespace IRMath;
 namespace IRSystem {
 
 template <> struct System<ANIMATION_COLOR> {
+    void beginTick() {
+        m_clips.clear();
+        IREntity::forEachComponent<C_AnimationClip>(
+            [this](IREntity::EntityId &id, C_AnimationClip &clip) {
+                m_clips.push_back(ClipEntry{id & IREntity::IR_ENTITY_ID_BITS, &clip});
+            }
+        );
+        std::sort(m_clips.begin(), m_clips.end(), [](const ClipEntry &a, const ClipEntry &b) {
+            return a.entity_ < b.entity_;
+        });
+    }
+
     void
     tick(const C_ActionAnimation &anim, C_AnimColorState &colorState, C_VoxelSetNew &voxelSet) {
-        // The body looks up the active clip's components through
+        // The body looks up the active clip's color track through
         // `IREntity::getComponentOptional` on a foreign entity id. The
         // entity manager is not thread-safe in this phase (T-225 owns
         // the deferred-mutation surface), so the system stays SERIAL
@@ -205,7 +219,22 @@ template <> struct System<ANIMATION_COLOR> {
 
     void endTick() {
         m_colorTrackCache.clear();
-        m_clipCache.clear();
+        m_clips.clear();
+    }
+
+    // Null when `id` carries no clip. Valid only between `beginTick` and
+    // `endTick`: the index borrows component addresses, which the next
+    // structural change can move.
+    const C_AnimationClip *fetchClip(IREntity::EntityId id) const {
+        // An id marked for destruction carries flag bits while its row is live.
+        const IREntity::EntityId entity = id & IREntity::IR_ENTITY_ID_BITS;
+        const auto found = std::lower_bound(
+            m_clips.begin(),
+            m_clips.end(),
+            entity,
+            [](const ClipEntry &entry, IREntity::EntityId key) { return entry.entity_ < key; }
+        );
+        return found != m_clips.end() && found->entity_ == entity ? found->clip_ : nullptr;
     }
 
     static SystemId create() {
@@ -214,13 +243,16 @@ template <> struct System<ANIMATION_COLOR> {
         );
     }
 
-private:
-    // Per-tick caches replacing the prior function-local statics. Live
-    // on the System<N> instance so the engine owns the lifetime and
-    // multi-instance use cannot cross-talk. `endTick` clears both so
-    // entity-id reuse across frames never returns stale data.
+  private:
+    struct ClipEntry {
+        IREntity::EntityId entity_ = IREntity::kNullEntity;
+        const C_AnimationClip *clip_ = nullptr;
+    };
+
+    // Every live clip, sorted by entity for one dispatch.
+    std::vector<ClipEntry> m_clips;
+    // Cleared each dispatch so entity-id reuse never returns stale data.
     std::unordered_map<IREntity::EntityId, const C_AnimClipColorTrack *> m_colorTrackCache;
-    std::unordered_map<IREntity::EntityId, const C_AnimationClip *> m_clipCache;
 
     const C_AnimClipColorTrack *fetchColorTrack(IREntity::EntityId id) {
         if (id == IREntity::kNullEntity) {
@@ -233,20 +265,6 @@ private:
         auto opt = IREntity::getComponentOptional<C_AnimClipColorTrack>(id);
         const C_AnimClipColorTrack *ptr = opt.has_value() ? opt.value() : nullptr;
         m_colorTrackCache[id] = ptr;
-        return ptr;
-    }
-
-    const C_AnimationClip *fetchClip(IREntity::EntityId id) {
-        if (id == IREntity::kNullEntity) {
-            return nullptr;
-        }
-        auto it = m_clipCache.find(id);
-        if (it != m_clipCache.end()) {
-            return it->second;
-        }
-        auto opt = IREntity::getComponentOptional<C_AnimationClip>(id);
-        const C_AnimationClip *ptr = opt.has_value() ? opt.value() : nullptr;
-        m_clipCache[id] = ptr;
         return ptr;
     }
 
