@@ -269,23 +269,24 @@ def journal_text(body):
 
 
 def pending_journal(reviews, head_oid, actors=None):
-    """The journal of the one adoptable pending review on `head_oid`, or None.
-    Two pending reviews, another login's, an unreadable journal, and one
-    pinned to an older head are all None: nothing acts on those."""
+    """The journal of the one pending review a replay acts on, or None.
+    Two pending reviews, another login's and an unreadable journal are all
+    None. So is one pinned to another head than `head_oid`, unless it parks
+    the PR: the park outlives a push, and only its replay takes it off."""
     actors = actors or review_actors()
     pending = [rev for rev in reviews or () if _fields(rev)[3] == "PENDING"]
     if not head_oid or len(pending) != 1:
         return None
     author, commit, _submitted, _state, body = _fields(pending[0])
     journal = parse_journal(body)
-    if (journal is None or author not in actors
-            or commit != head_oid or journal["head"] != head_oid):
+    if (journal is None or author not in actors or commit != journal["head"]
+            or (commit != head_oid and journal["edge"] not in ROUTES)):
         return None
     return journal
 
 
 def transaction_pending(pr):
-    """True for a scout PR record whose head carries an interrupted review
+    """True for a scout PR record that carries an interrupted review
     transaction. Only its `verdict-replay` may act on the PR until then."""
     return bool(pr.get("pending_fleet_review"))
 

@@ -3738,13 +3738,13 @@ _pending_review_memo = {}  # repo key -> (PR stamps, read at, {number: summary})
 
 
 def enrich_pending_reviews(state):
-    """Stamp `pending_fleet_review` on every PR whose head carries an
-    interrupted review transaction. The PR list cannot supply it: the scout
-    reads as the App, and GitHub shows a pending review only to its author.
-    One query per repo, skipped while no PR moved and none is signalled: a
-    claim's add and release each bump `updatedAt`, and a signal matters only
-    once the claim is gone. A failed read keeps the last answer and retries
-    next tick."""
+    """Stamp `pending_fleet_review` on every PR that carries an interrupted
+    review transaction of its head, or a budget park of any. The PR list
+    cannot supply it: the scout reads as the App, and GitHub shows a pending
+    review only to its author. One query per repo, skipped while no PR moved
+    and none is signalled: a claim's add and release each bump `updatedAt`,
+    and a signal matters only once the claim is gone. A failed read keeps the
+    last answer and retries next tick."""
     now = time.monotonic()
     for repo_key, repo_state in state["repos"].items():
         prs = repo_state.get("prs") or []
@@ -3766,7 +3766,8 @@ def enrich_pending_reviews(state):
                     continue
         for pr in prs:
             found = memo[2].get(pr.get("number"))
-            if found and found["head"] == pr.get("headRefOid"):
+            if found and (found["head"] == pr.get("headRefOid")
+                          or found["edge"] in fleet_review_replay.ROUTES):
                 pr["pending_fleet_review"] = found
             else:
                 pr.pop("pending_fleet_review", None)

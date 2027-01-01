@@ -314,6 +314,18 @@ class PendingReviewsAreStamped(unittest.TestCase):
         self.assertEqual(self._tick(), self.answer[7])
         self.assertIsNone(self._tick(updated="t2", head="d" * 40))
 
+    def test_a_park_is_stamped_and_offered_for_replay_after_a_push(self):
+        for edge in ("verdict-over-budget", "verdict-over-budget-owner"):
+            self.answer = {7: {**InterruptedTransactionOwnsThePr.PENDING, "edge": edge}}
+            pr = {**_pr(7, ["fleet:design-blocked", "fleet:wip", "fleet:needs-human"]),
+                  "headRefOid": "d" * 40}
+            state = _state(pr)
+            _scout.enrich_pending_reviews(state)
+            self.assertEqual(pr["pending_fleet_review"], self.answer[7])
+            self.assertEqual(fleet_task_class.pick_role(
+                json.loads(json.dumps(slice_sonnet_reviewer(state))), "sonnet-reviewer"),
+                ["verdict-replay:engine:7"])
+
     def test_an_unchanged_list_with_no_signal_is_not_read_again(self):
         self.answer = {}
         self._tick()

@@ -28,8 +28,10 @@ before publication ends the submission: its own edge comes back off (`retract`)
 and the draft is withdrawn, so no verdict stands on a commit nobody reviewed.
 auto-rereview cannot do this. It acts only on an approval already in place at
 the push, and a push can land between the last head read and the edge. A pane
-that dies inside that window leaves its edge standing: the draft is stale, so
-no replay adopts it, and fleet-automerge refuses the head for want of a review.
+that dies before its own retraction leaves the edge standing. No replay adopts
+an ordinary stale draft, and fleet-automerge refuses the head for want of a
+review. A parked verdict's replay retracts it, because a park keeps every
+review lane off the new head.
 
 Recovery can finish a parked verdict under the replay claim. Otherwise
 it writes no label. It submits a proved journal, and deletes one whose
@@ -48,7 +50,7 @@ CLI:
   rule --repo S --pr N --choice bound|replace|split --body-file F --transition-bin PATH
   recover --repo S --pr N --agent A --host H --transition-bin PATH
   state   --repo S --pr N --dispatch D    `none`, `pending` or `landed <edge>`
-  pending --repo S --pr N                 the adoptable journal's summary, or null
+  pending --repo S --pr N                 the replayable journal's summary, or null
 
 Exit: 0 done; 1 a GitHub call failed or its effect could not be confirmed (run
 the same command again, it resumes); 2 bad input; 3 (recover) no journal to
@@ -446,8 +448,8 @@ def budget_edge(pull, reviews, head, text=None):
     answered = rulings(pull)
     for index in reversed(range(len(rows))):
         if rows[index][1] in answered:
-            since = {oid for oid, _ in rows[index + 1:]} | {head}
-            return replay.EDGE_NEEDS_FIX if len(since) == 1 else replay.OWNER
+            ruled = {oid for oid, _ in rows[:index + 1]}
+            return replay.EDGE_NEEDS_FIX if len(heads - ruled) <= 1 else replay.OWNER
     return replay.OVER_BUDGET
 
 
@@ -582,9 +584,9 @@ def submit(args, sleep=time.sleep):
                 and replay.journal_text(review.get("body")) == text):
             journal, review_id = found, review["id"]
         elif not mine:
-            if found["head"] == review.get("commit_id") == head:
-                raise Stop(PENDING_STANDS, f"an interrupted review of this head stands on "
-                                           f"#{args.pr}; its verdict-replay finishes it")
+            if replay.pending_journal(reviews, head, (login,)):
+                raise Stop(PENDING_STANDS, f"an interrupted review stands on #{args.pr}; its "
+                                           "verdict-replay finishes it")
             raise Stop(PENDING_STANDS, f"dispatch {found['dispatch']} ({found['agent']}) left "
                                        f"unpublished review {review['id']} of {found['head']} on "
                                        f"#{args.pr}, which is now at {head}. Nothing replays or "
@@ -651,6 +653,13 @@ def recover(args, sleep=time.sleep):
         return NO_JOURNAL
     review = own_pending(reviews, login)[0]
     text = replay.journal_text(review.get("body"))
+    if journal["head"] != head:
+        if args.dry_run:
+            say(f"(dry-run) would withdraw the {journal['edge']} of {journal['head']} from "
+                f"#{args.pr}, which is now at {head}.")
+        else:
+            retract(pull, review["id"], journal)
+        return OK
     if args.dry_run:
         say(f"(dry-run) would finish the {journal['phase']} review on #{args.pr}.")
         return OK
@@ -682,7 +691,7 @@ def summary(journal):
 
 
 def live_pending(repo, number):
-    """The summary of the adoptable journal on the PR's live head, or None.
+    """The summary of the journal a replay of the PR acts on, or None.
     Raises Stop when GitHub cannot answer."""
     pull = PullRequest(repo, number)
     head, _labels = pull.head_and_labels()
@@ -696,8 +705,8 @@ OPEN_PENDING_QUERY = """query($owner:String!,$name:String!,$endCursor:String){
 
 
 def open_pending(repo):
-    """{PR number: summary} for every open PR of `repo` whose head carries an
-    adoptable journal. Raises Stop when GitHub cannot answer."""
+    """{PR number: summary} for every open PR of `repo` that carries a journal
+    a replay acts on. Raises Stop when GitHub cannot answer."""
     owner, name = repo.split("/", 1)
     try:
         proc = fleet_github.run(

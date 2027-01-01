@@ -236,8 +236,8 @@ def assess(claim_label, labels, comments, host_agent, since_epoch,
     dispatch, `open_prs` the repo's open PRs when the label may ride one
     (None skips the coverage test). A parked PR still counts as coverage: the
     iteration produced a PR, so the work is on it, not in a worktree to
-    salvage. `pending_review` is the summary of the journal standing on the
-    PR's head, or None."""
+    salvage. `pending_review` is the summary of the journal a replay
+    of the PR acts on, or None."""
     reason = declined_since(comments, host_agent, since_epoch)
     if reason is not None:
         return VERDICT_DECLINED, f"declined this iteration: {reason}"

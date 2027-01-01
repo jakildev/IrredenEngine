@@ -47,7 +47,7 @@
 #   published when its journal proves the edge landed and no later verdict
 #   event stands, and withdrawn otherwise. A parked verdict can also finish
 #   its interrupted label change under the replay claim, and takes its own
-#   park labels back off when it is withdrawn. With
+#   park labels back off when it is withdrawn, as it is after a push. With
 #   no journal, the PR's newest submitted review on the current head is a fleet
 #   review posted without one, whose edge never landed. That edge is
 #   read from that body (fleet_review_replay.verdict_edge: `**Verdict:**
@@ -440,7 +440,7 @@ if [[ "$replay" -eq 0 && -n "$agent" && -n "${FLEET_DISPATCH_ID:-}" ]]; then
     case "$tx_state" in
         none) ;;
         pending)
-            echo "$PROG: refusing '$transition' on #$number: an unpublished review stands on its head; finish it with --submit or --replay." >&2
+            echo "$PROG: refusing '$transition' on #$number: an unpublished review stands on it; finish it with --submit or --replay." >&2
             exit 7 ;;
         "landed $transition")
             echo "$PROG: '$transition' is already in place on #$number with this dispatch's published review." >&2
