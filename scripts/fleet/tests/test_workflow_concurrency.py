@@ -32,6 +32,7 @@ POLICY = {
     "editor-build.yml": BRANCH_REPLACE,
     "fleet-tests.yml": PUSH_FINISHES,
     "format-check.yml": PR_REPLACE,
+    "gcc-16.yml": PR_REPLACE,
     "glsl-front-end.yml": BRANCH_REPLACE,
     "header-checks.yml": PR_REPLACE,
     "home-paths.yml": PR_REPLACE,

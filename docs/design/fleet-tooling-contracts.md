@@ -505,13 +505,13 @@ record still closed, or a reopen after which runs remain absent past the same
 delivery window.
 
 **A head can also run its gates and still never be built.** The long workflows
-(`Engine Tests`, `Perf Gate`, `Render Harness Tests`) build only for a pull
+(`Engine Tests`, `GCC 16 Build`, `Perf Gate`, `Render Harness Tests`) build only for a pull
 request aimed at `master`, so a stacked head runs the lints and builds none of
 them. Two things keep it so. A `branches` filter on the trigger names `master`
 alone, and a pull request stacked by its base alone does not start the
 workflow. GitHub starts a workflow on a native stack member as if the member
-were aimed at the stack's base, so the filter passes there. Every job of the
-three therefore carries a condition on the pull request's own base, and the
+were aimed at the stack's base, so the filter passes there. Every job of
+them therefore carries a condition on the pull request's own base, and the
 member's run concludes `skipped` with no job run and no runner taken.
 
 They build when the pull request is replayed onto `master`: a head pushed while

@@ -114,3 +114,22 @@ jobs:
           docker exec --user "$(id -u):$(id -g)" --env HOME=/tmp gcc16 \
             ctest --preset linux-default-tests --parallel "$(nproc)" \
             2>&1 | tee "$LOGS/tests.log"
+
+      - name: Report
+        if: always()
+        run: |
+          python3 scripts/gcc16_report.py --logs "$LOGS" --out gcc16-result.json \
+            --commit "$GITHUB_SHA" --summary "$GITHUB_STEP_SUMMARY" \
+            --step "image=${{ steps.image.outcome }}" \
+            --step "dependencies=${{ steps.dependencies.outcome }}" \
+            --step "configure=${{ steps.configure.outcome }}" \
+            --step "build=${{ steps.build.outcome }}" \
+            --step "tests=${{ steps.tests.outcome }}"
+
+      - name: Upload the result
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: gcc16-result
+          path: gcc16-result.json

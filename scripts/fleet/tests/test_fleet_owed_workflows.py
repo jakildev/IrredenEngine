@@ -3,10 +3,10 @@
   - The committed workflow files: each long workflow's `pull_request` trigger
     starts for a pull request aimed at master and no other, every job of each
     carries the base condition and no other workflow does, the deferred set is
-    exactly those three, and a fixture fourth workflow joins it by its trigger
-    alone. Mutation controls: the filter deleted from one file names that file,
-    the condition deleted from one job names the file and the job, and a
-    workflow with the condition and no filter is named.
+    exactly those and the scheduled GCC 16 one, and a fixture fourth workflow
+    joins it by its trigger alone. Mutation controls: the filter deleted from
+    one file names that file, the condition deleted from one job names the file
+    and the job, and a workflow with the condition and no filter is named.
   - Owed rows over the committed `paths:` lists, by base and changed files.
   - Every input the module cannot answer from is an OwedError.
   - What a build is, and what pays: the newest `pull_request` run on the head
@@ -32,6 +32,8 @@ ENGINE = ".github/workflows/engine-tests.yml"
 PERF = ".github/workflows/perf-gate.yml"
 RENDER = ".github/workflows/render-harness-tests.yml"
 LONG = {ENGINE: "Engine Tests", PERF: "Perf Gate", RENDER: "Render Harness Tests"}
+# Deferred like the long ones, and never started by a push: it runs on a schedule.
+DEFERRED = {**LONG, ".github/workflows/gcc-16.yml": "GCC 16 Build"}
 FILTER = "  pull_request:\n    branches: [master]\n"
 BASE_CONDITION = ("github.event_name != 'pull_request' || "
                   "github.event.pull_request.base.ref == 'master'")
@@ -122,13 +124,13 @@ class CommittedTriggers(unittest.TestCase):
 
 
 class DeferredSet(unittest.TestCase):
-    def test_the_committed_set_is_the_three(self):
+    def test_the_committed_set(self):
         found = subject.deferred_workflows(committed())
-        self.assertEqual({path: row.name for path, row in found.items()}, LONG)
+        self.assertEqual({path: row.name for path, row in found.items()}, DEFERRED)
 
     def test_a_fourth_workflow_joins_by_its_trigger(self):
         found = subject.deferred_workflows({**committed(), "fourth.yml": FOURTH})
-        self.assertEqual(set(found), {*LONG, "fourth.yml"})
+        self.assertEqual(set(found), {*DEFERRED, "fourth.yml"})
         self.assertEqual(subject.owed(found, "master", ["fixture/a.cpp"], 1),
                          {"fourth.yml": "Fourth"})
 

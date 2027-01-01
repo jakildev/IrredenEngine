@@ -50,6 +50,7 @@ on:
       - Editor Build
       - Fleet Tests
       - Format Check
+      - GCC 16 Build
       - GLSL Front End
       - Header Checks
       - Home Paths
