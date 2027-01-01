@@ -18,7 +18,7 @@ GREP_LONG_WITH_VALUE = {
 }
 GREP_SHORT_WITH_VALUE = "ABCDdefm"
 # `<(` and `>(` open a process substitution, which is an ordinary argument.
-REDIRECTION = re.compile(r"(?:(?:[0-9]*|\{\w+\})[<>](?!\()|&>)[<>&]*")
+REDIRECTION = re.compile(r"(?:(?:[0-9]*|\{\w+\})[<>](?!\()|&>)[<>&|]*")
 SET_FLAGS = re.compile(r"[-+]([abefhkmnoptuvxBCEHPT]+)")
 
 

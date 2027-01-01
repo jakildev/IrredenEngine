@@ -134,6 +134,17 @@ class DirectConsumers(unittest.TestCase):
         """)
         self.assertEqual([(f.line, f.consumer) for f in found], [(2, "`done` here-string")])
 
+    def test_redirect_touching_the_reader_fires(self):
+        for loop_end in ('done<<<"$rows"', 'done< <(printf "%s" "$rows")'):
+            with self.subTest(loop_end=loop_end):
+                self.assertEqual(_lines(f"""
+                    rows=$(jq -r '.[]' "$f")
+                    while read -r row; do echo "$row"; done
+                    while read -r row; do
+                        echo "$row"
+                    {loop_end}
+                """), [2])
+
     def test_for_in_word_split_fires(self):
         found = _findings("""
             for l in $(python3 -c 'print("a b")'); do echo "$l"; done
@@ -373,6 +384,17 @@ class Forwarding(unittest.TestCase):
                     [[ "$v" == "" ]] && echo ok
                 """), [])
 
+    def test_redirect_touching_an_argument_does_not_forward(self):
+        for redirect in (">/dev/null", "&>/dev/null", ">|/dev/null", ">&2"):
+            with self.subTest(redirect=redirect):
+                self.assertEqual(_lines(f"""
+                    valid() {{
+                        python3 -c 'print(1)'{redirect}
+                    }}
+                    v=$(valid)
+                    [[ "$v" == "" ]] && echo ok
+                """), [])
+
     def test_stderr_only_redirect_still_forwards(self):
         self.assertEqual(len(_findings("""
             emit() {
@@ -554,6 +576,14 @@ class DataIsNotCode(unittest.TestCase):
     def test_statement_after_a_heredoc_is_still_code(self):
         self.assertEqual(_lines(f"""
             cat > "$STUB" <<'EOF'
+            harmless
+            EOF
+            {self.OFFENDER}
+        """), [5])
+
+    def test_redirect_touching_the_heredoc_tag_ends_the_tag(self):
+        self.assertEqual(_lines(f"""
+            cat <<'EOF'>"$STUB"
             harmless
             EOF
             {self.OFFENDER}

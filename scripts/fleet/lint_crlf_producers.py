@@ -96,7 +96,8 @@ _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+?=")
 # heredoc bodies (skipped), `$(…)` / `` `…` `` / `<(…)` / `>(…)` substitutions
 # (lexed recursively), `$((…))` and `((…))` arithmetic (opaque — an arithmetic
 # read is the excluded consumer), and `case … esac` so a pattern's `)` does not
-# close an enclosing substitution. It never executes anything.
+# close an enclosing substitution. A redirect starts its own word even when it
+# touches the word before it. It never executes anything.
 
 class Word:
     __slots__ = ("text", "pos", "refs", "subs", "funcdef", "arith")
@@ -134,6 +135,10 @@ class Op:
 
 
 _PIPES = {"|", "|&"}   # every other Op ends the pipeline
+_DESCRIPTOR = r"(\d+|\{[A-Za-z_]\w*\})?"
+# Word text that a following `<` or `>` extends instead of ending.
+_REDIRECT_PREFIX_RE = re.compile(_DESCRIPTOR + r"[<>]?|&>")
+_REDIRECT_OPEN_RE = re.compile(_DESCRIPTOR + r"[<>]")
 
 
 class _Lexer:
@@ -231,6 +236,9 @@ class _Lexer:
                 word.text += c + "(…)"
                 i = end
                 continue
+            if c in "<>" and not in_test and word is not None \
+                    and not _REDIRECT_PREFIX_RE.fullmatch(word.text):
+                flush()
             if c == "<" and text.startswith("<<<", i):
                 start_word()
                 word.text += "<<<"
@@ -244,7 +252,7 @@ class _Lexer:
                 while j < n and text[j] in " \t":
                     j += 1
                 k = j
-                while k < n and text[k] not in " \t\n;|&)":
+                while k < n and text[k] not in " \t\n;|&)<>":
                     k += 1
                 tag = text[j:k].strip("'\"")
                 if tag:
@@ -328,11 +336,13 @@ class _Lexer:
                 i += 1
                 at_stmt_start = True
                 continue
-            if c == "&" and word is not None and word.text[-1:] in "<>":
-                word.text += c   # `>&2`, `2>&1` — a redirection, not a separator
+            if c in "&|" and word is not None and _REDIRECT_OPEN_RE.fullmatch(word.text) \
+                    and (c == "&" or word.text[-1] == ">"):
+                word.text += c   # `>&2`, `2>&1`, `>|file`: a redirection, not a separator
                 i += 1
                 continue
             if c == "&" and text.startswith("&>", i):
+                flush()
                 start_word()
                 word.text += "&>"
                 i += 2
