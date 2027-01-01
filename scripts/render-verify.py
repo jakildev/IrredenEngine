@@ -895,8 +895,11 @@ def _parse_extra_runs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
       * ``capture_offset``       — index of the first gated shot in the pass's
                                    full capture list (default 0; negative =
                                    from the tail, for end-appended shots).
-      * ``warmup`` / ``thresholds`` — optional per-pass overrides; each
-        falls back to the top-level manifest value when unset.
+      * ``warmup`` — optional per-pass warmup. ``--warmup`` wins over both
+        manifest values. Otherwise, use the pass value, the top-level value,
+        or 10, in that order.
+      * ``thresholds`` — optional per-pass override that falls back to the
+        top-level manifest value when unset.
       * ``crops`` / ``structural`` / ``structural_only`` — optional
         per-pass overrides; each defaults to **empty**, not to the
         top-level manifest value — a pass that wants one of these gates
@@ -1388,6 +1391,13 @@ def _differing_passes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             and verify_common.differs_within_tolerance(row.get("result"))]
 
 
+def _pass_warmup(cli_warmup: int | None, pass_warmup: int | None,
+                 manifest_warmup: int) -> int:
+    if cli_warmup is not None:
+        return cli_warmup
+    return manifest_warmup if pass_warmup is None else pass_warmup
+
+
 def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                 backend: str, target: str, demo_dir: Path) -> dict[str, Any]:
     """Build, capture, and gate one target; return its tally.
@@ -1441,8 +1451,8 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
     # Only --all consults the scope, but a malformed one fails every run.
     _parse_sweep_backends(manifest)
     screenshot_subdir = manifest.get("screenshot_subdir", "save_files/screenshots")
-    # CLI --warmup wins; manifest["warmup"] overrides the hardcoded default of 10.
-    warmup: int = args.warmup if args.warmup is not None else manifest.get("warmup", 10)
+    manifest_warmup: int = manifest.get("warmup", 10)
+    warmup = _pass_warmup(args.warmup, None, manifest_warmup)
 
     def tally(rc: int, checked: int = 0, failed: int = 0,
               skipped: int = 0, host_closed: int = 0, timed_out: int = 0,
@@ -1566,7 +1576,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
                 row = _expected_exit_row(
                     worktree=worktree, target=pass_target, build_dir=build_dir,
                     confirm_builds=confirm_builds,
-                    warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
+                    warmup=_pass_warmup(args.warmup, extra["warmup"], manifest_warmup),
                     timeout=args.timeout, extra=extra)
                 if not row["pass"]:
                     print(f"[render-verify] --update-references: expected-failure "
@@ -1579,7 +1589,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             outcome = _capture_pass(
                 worktree=worktree, target=pass_target, shots_dir=pass_shots, build_dir=build_dir,
                 confirm_builds=confirm_builds,
-                warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
+                warmup=_pass_warmup(args.warmup, extra["warmup"], manifest_warmup),
                 timeout=args.timeout, demo_args=extra["demo_args"],
                 pass_label=extra["name"], capture_dir=capture_dir)
             if outcome is not None:
@@ -1661,7 +1671,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
             extra_rows = [_expected_exit_row(
                 worktree=worktree, target=pass_target, build_dir=build_dir,
                 confirm_builds=confirm_builds,
-                warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
+                warmup=_pass_warmup(args.warmup, extra["warmup"], manifest_warmup),
                 timeout=args.timeout, extra=extra)]
             rows.extend(extra_rows)
             header_printed = _print_result_rows(extra_rows, header=header_printed)
@@ -1690,7 +1700,7 @@ def _verify_one(*, args: argparse.Namespace, worktree: Path, build_dir: Path,
         outcome = _capture_pass(
             worktree=worktree, target=pass_target, shots_dir=pass_shots, build_dir=build_dir,
             confirm_builds=confirm_builds,
-            warmup=extra["warmup"] if extra["warmup"] is not None else warmup,
+            warmup=_pass_warmup(args.warmup, extra["warmup"], manifest_warmup),
             timeout=args.timeout, demo_args=extra["demo_args"],
             pass_label=extra["name"], capture_dir=capture_dir)
         extra_row = _outcome_row(extra["name"], outcome, args.timeout)

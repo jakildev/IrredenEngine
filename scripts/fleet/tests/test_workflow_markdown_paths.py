@@ -1,7 +1,9 @@
-"""A change of markdown alone does not start Engine Tests or Perf Gate.
+"""A change of markdown alone does not start Engine Tests or Perf Gate, and
+Header Checks starts under docs/ and assets/ only for a file one of its steps
+reads.
 
-Both `paths:` lists admit whole directories, negate every markdown file, then
-list again the markdown a build or test step reads. The rows here evaluate the
+The first two admit whole directories, negate every markdown file, then list
+again the markdown a build or test step reads. The rows here evaluate the
 committed lists the way GitHub documents them: patterns are read in order, the
 last one to match a file decides it, and one admitted file starts the workflow.
 https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet
@@ -13,6 +15,7 @@ stdlib-only; reads the workflow files and committed creation manifests.
 """
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -21,14 +24,28 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "fleet"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from fleet_owed_workflows import admits, pattern_matches, starts  # noqa: E402
-from fleet_test_subjects import paths_list  # noqa: E402
-from lint_creation_manifests import creation_dirs  # noqa: E402
+import lint_creation_manifests  # noqa: E402
+from fleet_owed_workflows import (  # noqa: E402
+    admits,
+    pattern_matches,
+    starts,
+    workflow_triggers,
+)
+from fleet_test_subjects import paths_list, tracked_paths  # noqa: E402
+from lint_creation_manifests import (  # noqa: E402
+    CMAKE_FILE_PATTERN,
+    LEGACY_LINKS_NAME,
+    RUN_TARGETS_SCRIPT,
+    creation_dirs,
+)
 
 ENGINE = "engine-tests.yml"
 EDITOR = "editor-build.yml"
 HEADER = "header-checks.yml"
 PERF = "perf-gate.yml"
+CENSUS = ROOT / "cmake" / "run_save_inventory_population_check.cmake"
+# The manifest lint rejects this file wherever it is, and none is tracked.
+LEGACY_LINKS = {f"{tree}{LEGACY_LINKS_NAME}" for tree in ("", "docs/probe/", "assets/probe/")}
 EVENTS = ("push", "pull_request")
 NEGATED = "!**/*.md"
 # Joined so that fleet_test_subjects.py does not register the lint: the test
@@ -175,18 +192,88 @@ class CommittedFilters(unittest.TestCase):
             self.assertEqual(lists["push"], lists["pull_request"], name)
 
 
-class HeaderCheckManifestDocs(unittest.TestCase):
-    def test_manifest_docs_start_header_checks_under_both_events(self):
-        docs = manifest_docs()
-        self.assertTrue(docs)
-        lists = event_lists(workflow_text(HEADER))
-        for event, patterns in lists.items():
-            for path in docs:
-                with self.subTest(event=event, path=path):
-                    self.assertTrue(starts(patterns, [path]))
+def manifest_lint_inputs():
+    """What the creation manifest lint reads outside the manifests: the files
+    their fields name, and one path per constant it finds files with."""
+    named = {
+        path.relative_to(ROOT).as_posix()
+        for directory in creation_dirs(ROOT)
+        for path in manifest_files(directory)
+    }
+    cmake = {path for path in (*tracked_paths(ROOT), "new/CMakeLists.txt", "new/new.cmake")
+             if CMAKE_FILE_PATTERN.search(path)}
+    lint = Path(lint_creation_manifests.__file__).resolve().relative_to(ROOT).as_posix()
+    return named | LEGACY_LINKS | cmake | {RUN_TARGETS_SCRIPT, lint}
+
+
+def manifest_files(directory):
+    manifest = directory / "creation.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    rows = [data, *data["targets"]]
+    yield manifest
+    yield from (ROOT / path for key in ("docs", "shared") for path in data.get(key, []))
+    yield from (ROOT / entry["path"] for row in rows for entry in row.get("source", []))
+    if "thumbnail" in data:
+        yield directory / data["thumbnail"]
+
+
+def census_extensions():
+    """The extensions the save-inventory consumer census searches the tree for."""
+    listed = re.search(r"^set\(consumer_source_globs([^)]*)\)", CENSUS.read_text(encoding="utf-8"),
+                       re.M)
+    return tuple(re.findall(r'"\*(\.\w+)"', listed.group(1)))
+
+
+def header_gaps(text):
+    """`{event: inputs of the manifest lint the event's list does not admit}`."""
+    wanted = sorted(manifest_lint_inputs())
+    return {event: [path for path in wanted if not starts(patterns, [path])]
+            for event, patterns in event_lists(text).items()}
+
+
+class HeaderCheckInputs(unittest.TestCase):
+    def test_every_input_of_the_manifest_lint_starts_header_checks(self):
+        self.assertTrue(manifest_docs())
+        self.assertLessEqual(manifest_docs(), manifest_lint_inputs())
+        self.assertEqual(header_gaps(workflow_text(HEADER)), {event: [] for event in EVENTS})
+
+    def test_docs_and_assets_start_header_checks_only_for_files_a_step_reads(self):
+        suffixes = census_extensions()
+        self.assertIn(".lua", suffixes)
+        read = manifest_lint_inputs()
+        files = [path for path in tracked_paths(ROOT) if path.startswith(("docs/", "assets/"))]
+        self.assertGreater(len(files), 100)
+        for event, patterns in event_lists(workflow_text(HEADER)).items():
+            wrong = [path for path in [*files, "docs/new.md", "docs/design/new.md"]
+                     if starts(patterns, [path]) != (path.endswith(suffixes) or path in read)]
+            self.assertEqual(wrong, [], event)
 
     def test_header_checks_runs_the_creation_manifest_lint(self):
         self.assertIn(CREATION_MANIFEST_LINT_STEP, workflow_text(HEADER))
+
+
+class FormatCheckTriggers(unittest.TestCase):
+    """format-check.yml reads a pull request's diff and nothing on master."""
+
+    # What the gate formats, then the files that decide its verdict.
+    STARTS = (
+        *(f"{root}/new/file.{ext}" for root in ("engine", "creations", "test", "tools")
+          for ext in ("h", "hpp", "c", "cc", "cxx", "cpp", "inl")),
+        ".clang-format", "requirements-dev.txt", "cmake/ir_quality_tools.cmake",
+        "cmake/ir_clang_format_pin.cmake", "cmake/run_clang_format_changed.cmake",
+        "cmake/run_clang_format_changed_standalone.cmake",
+        "scripts/fleet/tests/lib_clang_format_pin.sh",
+        "scripts/fleet/tests/test_format_changed_line_scoping.sh",
+        "scripts/fleet/tests/test_format_changed_standalone.sh",
+        ".github/workflows/format-check.yml",
+    )
+
+    def test_only_a_pull_request_or_a_person_starts_it(self):
+        text = workflow_text("format-check.yml")
+        self.assertEqual(set(workflow_triggers(text)), {"pull_request", "workflow_dispatch"})
+        patterns = paths_list(text, "pull_request")
+        self.assertEqual([path for path in self.STARTS if not starts(patterns, [path])], [])
+        self.assertFalse(starts(patterns, ["docs/new.md", "scripts/new.py"]))
 
 
 class Mutations(unittest.TestCase):
@@ -230,16 +317,20 @@ class Mutations(unittest.TestCase):
             lists = event_lists(workflow_text(name).replace(self.entry(NEGATED), "", 1))
             self.assertNotEqual(lists["push"], lists["pull_request"], name)
 
-    def test_header_manifest_doc_admission_removed_fails(self):
-        admitted_by = {
-            path: path.split("/", 1)[0] + "/**"
-            for path in manifest_docs()
-        }
-        for path, pattern in admitted_by.items():
-            text = workflow_text(HEADER).replace(self.entry(pattern), "")
-            for event, patterns in event_lists(text).items():
-                with self.subTest(event=event, path=path, pattern=pattern):
-                    self.assertFalse(starts(patterns, [path]))
+    def test_a_header_checks_input_removed_is_reported(self):
+        docs = {path for path in manifest_docs() if path.startswith("docs/")}
+        self.assertTrue(docs)
+        for pattern, lost in (
+            *((path, {path}) for path in sorted(docs)),
+            (RUN_TARGETS_SCRIPT, {RUN_TARGETS_SCRIPT}),
+            (f"**{LEGACY_LINKS_NAME}", LEGACY_LINKS),
+        ):
+            text = workflow_text(HEADER)
+            self.assertEqual(text.count(self.entry(pattern)), len(EVENTS))
+            gaps = header_gaps(text.replace(self.entry(pattern), ""))
+            for event in EVENTS:
+                with self.subTest(event=event, pattern=pattern):
+                    self.assertEqual(set(gaps[event]), lost)
 
     def test_header_lint_step_removed_is_detected(self):
         text = workflow_text(HEADER)

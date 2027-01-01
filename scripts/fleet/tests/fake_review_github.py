@@ -153,10 +153,13 @@ def _view(state, args):
     _require(args[2] == str(state["number"]), args)
     flags = dict(zip(args[3::2], args[4::2]))
     _require(set(flags) <= {"--repo", "--json", "--jq"}, args)
-    answer = {"labels": ".labels[].name", "headRefOid": ".headRefOid", "isDraft": ".isDraft"}
+    answer = {"labels": ".labels[].name", "url,labels": ".url, .labels[].name",
+              "headRefOid": ".headRefOid", "isDraft": ".isDraft"}
     _require(flags.get("--jq") == answer.get(flags.get("--json")), args)
-    return f"GET {flags['--json']}", 0, {
-        "labels": "\n".join(state["labels"]), "headRefOid": state["head"],
+    url = f"https://github.com/{flags.get('--repo', REPO)}/pull/{state['number']}"
+    return "GET " + flags["--json"].removeprefix("url,"), 0, {
+        "labels": "\n".join(state["labels"]), "url,labels": "\n".join([url, *state["labels"]]),
+        "headRefOid": state["head"],
         "isDraft": str(state["draft"]).lower()}[flags["--json"]]
 
 

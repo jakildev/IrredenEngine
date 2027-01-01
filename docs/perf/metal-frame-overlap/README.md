@@ -259,6 +259,8 @@ submission. The CPU fallback avoids that rise in the CPU-bound fixture.
   also needs the latest CPU sample to support it. In the presented million
   scene slow runs got shorter and cheaper but still start, and the all-frame
   latency mean is 0.005 ms over its bound.
+- [GPU spike](gpu-spike/README.md): how late paced starts fall after one long GPU
+  frame, with and without the GPU sample limit.
 
 These experiments used other binaries and are not mixed into the final matrix.
 

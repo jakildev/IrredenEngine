@@ -312,6 +312,27 @@ class HostWrites(SetFieldCase):
         self.assertIn("`linux` → `windows`", self.writes()[0]["body"])
 
 
+    def test_none_clears_a_prose_pin_and_says_what_still_gates(self):
+        pinned = LF_BODY.replace("## Scope", "This must run on a mac host.\n\n## Scope")
+        self.set_issue(pinned)
+        self.assertEqual(fleet_issue_fields.body_required_host(pinned), "mac")
+        result = self.run_tool("--host", "none", "--reason", "the pin lapsed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("**Host:** (none)\n", self.body())
+        self.assertIsNone(fleet_issue_fields.body_required_host(self.body()))
+        for text in (result.stdout, self.writes()[0]["body"]):
+            self.assertIn("Only the OS pin is cleared", text)
+
+    def test_none_replaces_an_existing_host_line(self):
+        self.set_issue(LF_BODY.replace("**Model:** opus\n",
+                                       "**Model:** opus\n**Host:** linux\n"))
+        result = self.run_tool("--host", "none", "--reason", "r")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("**Host:** (none)\n", self.body())
+        self.assertNotIn("linux", self.body())
+        self.assertIsNone(fleet_issue_fields.body_required_host(self.body()))
+
+
 class Refusals(SetFieldCase):
     def test_private_reason_writes_nothing(self):
         result = self.run_tool("--host", "macos", "--reason", "see secret/FakeRepo")

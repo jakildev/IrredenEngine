@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconcile R12: give an approved master-based PR's own red checks an owner.
+"""Reconcile R12: give a master-based PR's own red checks an owner.
 
 Branch protection requires five lint contexts, so GitHub's merge button stays
 enabled while any other check on the head is failing, and a check can fail
@@ -88,6 +88,7 @@ import fleet_review_transaction  # noqa: E402
 import fleet_trust  # noqa: E402
 from fleet_checks_aggregate import CONTEXT as AGGREGATE_CONTEXT  # noqa: E402
 from fleet_gate_reader import (  # noqa: E402
+    BASE_CHANGE_EVENTS,
     CLAIM_PREFIXES,
     FAILED,
     REBASE_SKIP_LABEL_RE,
@@ -676,7 +677,7 @@ def rebased_at(events):
         (
             e.get("created_at") or ""
             for e in events or ()
-            if isinstance(e, dict) and e.get("event") == "base_ref_changed"
+            if isinstance(e, dict) and e.get("event") in BASE_CHANGE_EVENTS
         ),
         default="",
     )
@@ -756,9 +757,10 @@ def unread_reason(sig, live):
             % (", ".join(sig["unread"]), "; ".join(whys)))
 
 
-def _decide_failed_head(sig, live, record, events_reader, comments_reader, gates_reader):
+def _decide_failed_head(sig, live, record, events_reader, comments_reader, gates_reader,
+                        *, before_review=False):
     """(op, reason, evidence) for an open head with a failed check of its own,
-    or with unread ones past their bound, on a PR that is approved or labeled."""
+    or with unread ones past their bound. Before review only own failures qualify."""
     unread = not sig["own"]
     failures = sig["overdue"] if unread else sig["own"]
     if sig["stacked_on"]:
@@ -769,21 +771,25 @@ def _decide_failed_head(sig, live, record, events_reader, comments_reader, gates
     routed = routed_heads(comments)
     recorded = any(entry["head"] == sig["head"] for entry in routed)
     already = "its red head was already routed once; a human decides"
-    if sig["labeled"] and recorded:
+    if not before_review and sig["labeled"] and recorded:
         return None, already if sig["approved"] else "", None
-    if sig["approved"] and sig["wait"]:
+    if sig["approved"] and sig["wait"] and not before_review:
         return None, sig["wait"], None
-    if sig["labeled"]:
+    if not before_review and sig["labeled"]:
         return "remove", "head %s was never handed off" % sig["head"][:9], None
     events = events_reader()
     if events is None:
         return None, "its timeline could not be read", None
-    if routed and not approval_listed(events):
+    if (sig["approved"] or not before_review) and routed and not approval_listed(events):
         return None, f"the event that added {APPROVED} is not listed yet", None
     sent_back = [entry for entry in routed
                  if "comparisons" in entry and was_sent_back(entry, events)]
     if any(entry["head"] == sig["head"] for entry in sent_back):
-        return None, already, None
+        return "review" if before_review else None, already, None
+    if before_review and sig["wait"]:
+        return None, sig["wait"], None
+    if before_review and sig["labeled"]:
+        return None, "waiting for the previous checks-red label to clear", None
     if sig["head"] != (record.get("headRefOid") or ""):
         return None, "the live head differs from the cached read", None
     if sig["stacked_on"] != stack_base(record):
@@ -875,7 +881,8 @@ def read_events(repo, number):
                 f"repos/{repo}/issues/{number}/events",
                 "--paginate",
                 "--jq",
-                '.[] | select(.event == "base_ref_changed" or .label.name == "%s" '
+                '.[] | select(.event == "base_ref_changed" or '
+                '.event == "automatic_base_change_succeeded" or .label.name == "%s" '
                 'or .label.name == "%s") | {event, created_at, label}' % (LABEL, APPROVED),
             ],
             capture_output=True,
@@ -1001,7 +1008,7 @@ def evidence_body(evidence):
     unread = evidence.get("unread")
     failed = (f"The approved head `{head}` has failed checks that could not be compared with "
               f"master within {UNREAD_BOUND_SECONDS // 3600} hours"
-              if unread else f"The approved head `{head}` has failed checks of its own")
+              if unread else f"The head `{head}` has failed checks of its own")
     lines = [route_marker(evidence), ""]
     if evidence["route"] == "author":
         lines += [f"{failed}, so this pull request goes back to its author "

@@ -13,7 +13,7 @@
 # and trailing-slash spellings); argv/PATH/exit code pass-through; the
 # accounting launcher ahead of the shim on PATH is never taken for the real gh
 # (exported and sibling spellings); a dispatched session of either runtime
-# neither sets nor removes human:hold or human:baseline-raise, through the shim,
+# neither sets nor removes owner labels or merge holds, through the shim,
 # the Python launcher or the REST fallback, while the owner's shell and other
 # labels are untouched.
 
@@ -190,7 +190,7 @@ else
     bad "gh-accounting-bin/gh or python3 is missing; the sibling arm is unexercised"
 fi
 
-echo "T10: a dispatched session does not write the owner's human:hold or human:baseline-raise label"
+echo "T10: a dispatched session writes neither owner labels nor a merge hold's"
 # Every call goes through four launchers: the shim, the shim with accounting on
 # (a live pane, where it hands the call to the accounting launcher first),
 # `fleet_github.py launch` (what the exported gh function runs), and the REST
@@ -199,18 +199,16 @@ echo "T10: a dispatched session does not write the owner's human:hold or human:b
 GUARD_PY=$(command -v python3)
 GUARD_DIR="$TMPROOT/guard"
 mkdir -p "$GUARD_DIR"
-printf '{"labels":["human:hold"]}' > "$GUARD_DIR/add.json"
 printf '{"labels":["fleet:has-nits"]}' > "$GUARD_DIR/other.json"
 printf '{"body":"text about human:hold"}' > "$GUARD_DIR/body.json"
 printf '{"query":"mutation($a:ID!){addLabelsToLabelable(input:{labelableId:$a,labelIds:[\\"L1\\"]}){clientMutationId}}"}' > "$GUARD_DIR/graphql.json"
-printf 'human:hold' > "$GUARD_DIR/label.txt"
-RAISE=human:baseline-raise
-printf '{"labels":["%s"]}' "$RAISE" > "$GUARD_DIR/add-raise.json"
 GQL_REMOVE='query=mutation{removeLabelsFromLabelable(input:{labelableId:"x",labelIds:["L1"]}){clientMutationId}}'
 GQL_READ='query=query{repository(owner:"o",name:"r"){labels(first:9){nodes{name}}}}'
 
 # guard_run <launcher> <runtime|owner> <stdin-file|-> -- <gh args>: sets RC,
-# ERR and REACHED (how many times the real gh ran).
+# ERR and REACHED (how many times the real gh ran). GUARD_ENV holds more
+# variables for the launch. A caller in the background sets its own calls file.
+GUARD_ENV=()
 guard_run() {
     local how="$1" who="$2" input="$3"; shift 4
     local -a launch_env=(env -u GH_TOKEN -u FLEET_GH_SHIM -u FLEET_DISPATCH_ID -u FLEET_RUNTIME "${ACCT_SCRUB[@]}"
@@ -227,63 +225,122 @@ guard_run() {
         python)   cmd=("$GUARD_PY" "$SCRIPT_DIR/fleet_github.py" launch) ;;
         fallback) cmd=("$GUARD_PY" "$SCRIPT_DIR/fleet_gh_fallback.py" rest --) ;;
     esac
+    (( ${#GUARD_ENV[@]} == 0 )) || launch_env+=("${GUARD_ENV[@]}")
     : > "$GH_REAL_CALLS"
     RC=0
     ERR=$("${launch_env[@]}" "${cmd[@]}" "$@" 2>&1 >/dev/null < "$input") || RC=$?
     REACHED=$(wc -l < "$GH_REAL_CALLS" | tr -d ' ')
 }
 
+# guard_all <refused|allowed> <input> <what> "<launchers>" -- <gh args>: one case
+# over every launcher and both runtimes, run side by side: a launch is mostly
+# interpreter startup, and the suite makes several hundred.
+guard_all() {
+    local want="$1" input="$2" what="$3" launchers="$4" how who failed; shift 5
+    local dir="$GUARD_DIR/runs"
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    for how in $launchers; do
+        for who in claude codex; do
+            (
+                export GH_REAL_CALLS="$dir/$how.$who.calls"
+                guard_run "$how" "$who" "$input" -- "$@"
+                if [[ "$want" == refused ]]; then
+                    [[ "$RC" != 0 && "$REACHED" == 0 && "$ERR" == *"$HINT"* ]]
+                else
+                    [[ "$RC" == 0 && "$REACHED" == 1 ]]
+                fi || printf ' %s' "$how/$who(rc=$RC reached=$REACHED err=${ERR:0:120})" > "$dir/$how.$who.failed"
+                : > "$dir/$how.$who.done"
+            ) &
+        done
+    done
+    wait
+    failed=""
+    for how in $launchers; do
+        for who in claude codex; do
+            [[ -e "$dir/$how.$who.done" ]] || failed+=" $how/$who(did not finish)"
+            [[ ! -e "$dir/$how.$who.failed" ]] || failed+=$(cat "$dir/$how.$who.failed")
+        done
+    done
+    assert_eq "$failed" "" "$want: $what"
+}
+# What every refusal names for the session to use instead.
+HINT="fleet-merge-hold set"
 # refused <input> <what> -- <gh args>: refused before the real gh starts, by
-# every launcher and for both runtimes, naming the hold to use instead.
-refused() {
-    local input="$1" what="$2" how who failed=""; shift 3
-    for how in shell accounted python fallback; do
-        for who in claude codex; do
-            guard_run "$how" "$who" "$input" -- "$@"
-            [[ "$RC" != 0 && "$REACHED" == 0 && "$ERR" == *"fleet-merge-hold set"* ]] \
-                || failed+=" $how/$who(rc=$RC reached=$REACHED err=${ERR:0:120})"
-        done
-    done
-    assert_eq "$failed" "" "refused: $what"
-}
+# every launcher and for both runtimes, naming the hold tool.
+refused() { local input="$1" what="$2"; shift 3; guard_all refused "$input" "$what" "shell accounted python fallback" -- "$@"; }
 # allowed <input> <what> -- <gh args>: reaches the real gh for both runtimes.
-allowed() {
-    local input="$1" what="$2" how who failed=""; shift 3
-    for how in shell accounted python; do
-        for who in claude codex; do
-            guard_run "$how" "$who" "$input" -- "$@"
-            [[ "$RC" == 0 && "$REACHED" == 1 ]] \
-                || failed+=" $how/$who(rc=$RC reached=$REACHED err=${ERR:0:120})"
-        done
-    done
-    assert_eq "$failed" "" "allowed: $what"
-}
+allowed() { local input="$1" what="$2"; shift 3; guard_all allowed "$input" "$what" "shell accounted python" -- "$@"; }
 R=(--repo o/r)
 I=repos/o/r/issues/5
-refused - "add"                          -- pr edit 5 "${R[@]}" --add-label human:hold
-refused - "remove"                       -- issue edit 5 "${R[@]}" --remove-label human:hold
-refused - "equals form"                  -- issue edit 5 "${R[@]}" --add-label=human:hold
-refused - "a CSV list"                   -- pr edit 5 "${R[@]}" --add-label "fleet:wip,human:hold"
-refused - "a quoted CSV list, any case"  -- pr edit 5 "${R[@]}" --add-label 'fleet:wip,"Human:Hold"'
-refused - "a repeated flag"              -- pr edit 5 "${R[@]}" --remove-label fleet:wip --remove-label human:hold
-refused - "one edit that removes an unrelated label and adds the owner's" \
-                                         -- issue edit 5 "${R[@]}" --remove-label fleet:wip --add-label human:hold
-refused - "a new issue"                  -- issue create "${R[@]}" --title t --body b --label human:hold
-refused - "a new pull request, short flag" -- pr create "${R[@]}" --title t --body b -lhuman:hold
-refused - "a flag before the subcommand" -- "${R[@]}" pr edit 5 --add-label human:hold
-refused - "deleting the label"           -- label delete human:hold "${R[@]}" --yes
-refused - "renaming the label"           -- label edit human:hold "${R[@]}" --name other
-refused - "a REST delete"                -- api -X DELETE "$I/labels/human:hold"
-refused - "an encoded REST delete"       -- api --method=DELETE "$I/labels/human%3Ahold"
-refused - "a twice-encoded REST delete by full URL" \
-                                         -- api -XDELETE "https://api.github.com/$I/labels/human%253Ahold"
-refused - "a REST delete of the label itself" -- api -X DELETE repos/o/r/labels/human%3Ahold
-refused - "a REST rename onto the label" -- api -X PATCH repos/o/r/labels/other -f new_name=human:hold
-refused - "a REST add by field"          -- api "$I/labels" -f 'labels[]=human:hold'
-refused - "a REST add by field file"     -- api "$I/labels" -F "labels[]=@$GUARD_DIR/label.txt"
-refused - "a REST add by input file"     -- api -X POST "$I/labels" --input "$GUARD_DIR/add.json"
-refused "$GUARD_DIR/add.json" "a REST add by stdin" -- api -X POST "$I/labels" --input -
-refused "$GUARD_DIR/add.json" "a REST issue create by stdin" -- api repos/o/r/issues --input=-
+# Every call shape that names a label, for the owner's, for the bare hold a
+# person can pick in the web page and for a hold with a record.
+for label in human:hold human:baseline-raise fleet:merge-hold fleet:merge-hold-123; do
+    once="${label/:/%3A}"
+    twice="${label/:/%253A}"
+    mixed=$(tr '[:lower:]' '[:upper:]' <<<"$label")
+    printf '{"labels":["%s"]}' "$label" > "$GUARD_DIR/add.json"
+    printf '%s' "$label" > "$GUARD_DIR/label.txt"
+    [[ "$label" == human:* ]] && HINT="fleet-merge-hold set" || HINT="fleet-merge-hold release"
+    refused - "add $label"                      -- pr edit 5 "${R[@]}" --add-label "$label"
+    refused - "remove $label"                   -- issue edit 5 "${R[@]}" --remove-label "$label"
+    refused - "$label, equals form"             -- issue edit 5 "${R[@]}" --add-label="$label"
+    refused - "$label in a CSV list"            -- pr edit 5 "${R[@]}" --add-label "fleet:wip,$label"
+    refused - "$label in a quoted CSV list, any case" -- pr edit 5 "${R[@]}" --add-label "fleet:wip,\"$mixed\""
+    refused - "$label by a repeated flag"       -- pr edit 5 "${R[@]}" --remove-label fleet:wip --remove-label "$label"
+    refused - "one edit that removes an unrelated label and adds $label" \
+                                                -- issue edit 5 "${R[@]}" --remove-label fleet:wip --add-label "$label"
+    refused - "a new issue with $label"         -- issue create "${R[@]}" --title t --body b --label "$label"
+    refused - "a new pull request with $label, short flag" -- pr create "${R[@]}" --title t --body b "-l$label"
+    refused - "$label, a flag before the subcommand" -- "${R[@]}" pr edit 5 --add-label "$label"
+    refused - "deleting $label"                 -- label delete "$label" "${R[@]}" --yes
+    refused - "renaming $label"                 -- label edit "$label" "${R[@]}" --name other
+    refused - "a REST delete of $label"         -- api -X DELETE "$I/labels/$label"
+    refused - "an encoded REST delete of $label" -- api --method=DELETE "$I/labels/$once"
+    refused - "a twice-encoded REST delete of $label by full URL" \
+                                                -- api -XDELETE "https://api.github.com/$I/labels/$twice"
+    refused - "a REST delete of $label in the catalog" -- api -X DELETE "repos/o/r/labels/$once"
+    refused - "a REST rename onto $label"       -- api -X PATCH repos/o/r/labels/other -f "new_name=$label"
+    refused - "a REST add of $label by field"   -- api "$I/labels" -f "labels[]=$label"
+    refused - "a REST add of $label by field file" -- api "$I/labels" -F "labels[]=@$GUARD_DIR/label.txt"
+    refused - "a REST add of $label by input file" -- api -X POST "$I/labels" --input "$GUARD_DIR/add.json"
+    # The REST fallback is handed no stdin, so its refusal cannot name the label.
+    HINT="fleet-merge-hold set"
+    refused "$GUARD_DIR/add.json" "a REST add of $label by stdin" -- api -X POST "$I/labels" --input -
+    refused "$GUARD_DIR/add.json" "a REST issue create with $label by stdin" -- api repos/o/r/issues --input=-
+
+    allowed - "text that names $label"          -- pr edit 5 "${R[@]}" --body "waits for $label"
+    allowed - "a read filtered by $label"       -- pr list "${R[@]}" --label "$label"
+    allowed - "a REST search naming $label"     -- api "repos/o/r/issues?labels=$label"
+    allowed - "creating the catalog entry $label" -- label create "$label" "${R[@]}" --color ededed
+
+    for how in shell accounted python; do
+        failed=""
+        guard_run "$how" owner - -- pr edit 5 "${R[@]}" --add-label "$label"
+        [[ "$RC/$REACHED" == 0/1 ]] || failed+=" add"
+        guard_run "$how" owner - -- api -X DELETE "$I/labels/$once"
+        [[ "$RC/$REACHED" == 0/1 ]] || failed+=" delete"
+        assert_eq "$failed" "" "the owner's own $how sets and removes $label"
+    done
+done
+
+# Names no record can have still block a merge.
+for label in fleet:merge-hold- fleet:merge-hold-junk fleet:merge-hold-1.2 fleet:merge-hold-123.aaaaaaaaaaaa; do
+    refused - "remove $label"                   -- pr edit 5 "${R[@]}" --remove-label "$label"
+done
+# The hold tool's two writes, argument for argument, and with every variable
+# that steers a launcher set.
+TOOL_ADD=(api -X POST "$I/labels" -f "labels[]=fleet:merge-hold-123")
+TOOL_REMOVE=(api -X DELETE "$I/labels/fleet%3Amerge-hold-123")
+refused - "the hold tool's own add, made directly"     -- "${TOOL_ADD[@]}"
+refused - "the hold tool's own removal, made directly" -- "${TOOL_REMOVE[@]}"
+GUARD_ENV=(FLEET_GH_LAUNCH_DEPTH=1 FLEET_GH_SHIM=0 FLEET_GH_IDENTITY=user FLEET_GH_ACTOR=fleet-merge-hold)
+refused - "the hold tool's own add with a launcher's variables set"     -- "${TOOL_ADD[@]}"
+refused - "the hold tool's own removal with a launcher's variables set" -- "${TOOL_REMOVE[@]}"
+GUARD_ENV=()
+
+# Calls that do not show which labels they change.
+HINT="fleet-merge-hold set"
 refused - "a bulk replace"               -- api -X PUT "$I/labels" --input "$GUARD_DIR/other.json"
 refused - "clearing every label"         -- api -X DELETE "$I/labels"
 refused - "an issue edit that replaces the label set" -- api -X PATCH "$I" --input "$GUARD_DIR/other.json"
@@ -299,46 +356,21 @@ done
 refused "$GUARD_DIR/graphql.json" "a GraphQL label mutation by stdin to a full URL" \
     -- api https://api.github.com/graphql --input -
 
-# The owner's permit for a baseline raise lets a merge through as the hold
-# keeps one back, so each way of naming a label refuses it too.
-refused - "add of the baseline permit"    -- pr edit 5 "${R[@]}" --add-label "$RAISE"
-refused - "remove of the baseline permit" -- issue edit 5 "${R[@]}" --remove-label "$RAISE"
-refused - "the baseline permit in a quoted CSV list, any case" \
-                                         -- pr edit 5 "${R[@]}" --add-label 'fleet:wip,"Human:Baseline-Raise"'
-refused - "deleting the baseline permit"  -- label delete "$RAISE" "${R[@]}" --yes
-refused - "renaming the baseline permit"  -- label edit "$RAISE" "${R[@]}" --name other
-refused - "a REST delete of the baseline permit" -- api -X DELETE "$I/labels/human%3Abaseline-raise"
-refused - "a REST rename onto the baseline permit" -- api -X PATCH repos/o/r/labels/other -f "new_name=$RAISE"
-refused - "a REST add of the baseline permit by input file" \
-                                         -- api -X POST "$I/labels" --input "$GUARD_DIR/add-raise.json"
-
 allowed - "an unrelated label"           -- pr edit 5 "${R[@]}" --add-label fleet:has-nits --remove-label fleet:wip
 allowed - "a label that only starts like the baseline permit" \
                                          -- pr edit 5 "${R[@]}" --add-label human:baseline-raise-later
-allowed - "a read filtered by the baseline permit" -- pr list "${R[@]}" --label "$RAISE"
-allowed - "text that names the label"    -- pr edit 5 "${R[@]}" --body "waits for human:hold"
-allowed - "a read filtered by the label" -- pr list "${R[@]}" --label human:hold
+allowed - "a label that only starts like a merge hold's" -- pr edit 5 "${R[@]}" --add-label fleet:merge-holder
 allowed - "a REST read of the labels"    -- api "$I/labels"
-allowed - "a REST search naming it"      -- api "repos/o/r/issues?labels=human:hold"
 allowed - "an unrelated REST delete"     -- api -X DELETE "$I/labels/fleet%3Awip"
 allowed - "an unrelated REST add"        -- api -X POST "$I/labels" --input "$GUARD_DIR/other.json"
 allowed "$GUARD_DIR/other.json" "an unrelated REST add by stdin" -- api -X POST "$I/labels" --input -
 allowed - "an issue body edit"           -- api -X PATCH "$I" --input "$GUARD_DIR/body.json"
 allowed - "a GraphQL query of labels"    -- api graphql -f "$GQL_READ"
 allowed - "a GraphQL query of labels by full URL" -- api https://api.github.com/graphql -f "$GQL_READ"
-allowed - "creating the catalog entry"   -- label create human:hold "${R[@]}" --color ededed
 
 for how in shell accounted python; do
-    failed=""
-    guard_run "$how" owner - -- pr edit 5 "${R[@]}" --add-label human:hold
-    [[ "$RC/$REACHED" == 0/1 ]] || failed+=" add"
-    guard_run "$how" owner - -- pr edit 5 "${R[@]}" --add-label "$RAISE"
-    [[ "$RC/$REACHED" == 0/1 ]] || failed+=" add-permit"
-    guard_run "$how" owner - -- api -X DELETE "$I/labels/human%3Ahold"
-    [[ "$RC/$REACHED" == 0/1 ]] || failed+=" delete"
     guard_run "$how" owner - -- api -X PUT "$I/labels" --input "$GUARD_DIR/other.json"
-    [[ "$RC/$REACHED" == 0/1 ]] || failed+=" replace"
-    assert_eq "$failed" "" "the owner's own $how sets, removes and replaces the label"
+    assert_eq "$RC/$REACHED" "0/1" "the owner's own $how replaces a label set"
 done
 guard_run fallback claude - -- issue edit 5 "${R[@]}" --add-label fleet:has-nits
 assert_absent "$ERR" "fleet-merge-hold" "the REST fallback refuses no unrelated label"

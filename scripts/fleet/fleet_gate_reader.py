@@ -15,6 +15,7 @@ import fleet_github
 import fleet_merge_class
 import fleet_not_started
 import fleet_owed_workflows as owed_workflows
+from fleet_launch_admission import REBASE_SKIP_LABEL_RE
 
 FAILED = {"failure", "timed_out", "startup_failure"}
 PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
@@ -61,13 +62,6 @@ CLAIM_PREFIXES = (
     "fleet:amending-",
     "fleet:resolving-",
     "fleet:reviewing-",
-)
-REBASE_SKIP_LABEL_RE = re.compile(
-    r"fleet:semantic-conflict|fleet:wip|human:wip|fleet:needs-fix|"
-    r"human:needs-fix|human:blocker|human:re-review|fleet:design-blocked|"
-    r"fleet:amending-|fleet:claim-|"
-    r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human|"
-    r"fleet:needs-perf-capture"
 )
 
 
@@ -1056,19 +1050,12 @@ class GateReader:
     def stale_failures(self, sha):
         """Return stale run descriptions, or an exclusion reason."""
         self.load_branch()
-        runs = self.all_runs(sha)
         if self.in_flight(sha):
             return [], "head has an in-flight run"
-        latest = {}
-        for run in runs:
-            if run.get("status") != "completed" or run.get("conclusion") == "cancelled":
-                continue
-            path = run.get("path", "").split("@", 1)[0]
-            if path not in latest or (run["created_at"], run["id"]) > (
-                latest[path]["created_at"],
-                latest[path]["id"],
-            ):
-                latest[path] = run
+        return self.stale_runs(self.latest_runs(sha))
+
+    def stale_runs(self, latest):
+        """Compare just the selected effective runs, independent of approval."""
         stale = []
         inherited = False
         for path, run in sorted(latest.items()):

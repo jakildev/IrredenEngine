@@ -285,7 +285,8 @@ def approved_numbers(rows):
 def routing_events(events):
     names = ("fleet:checks-red", "fleet:approved")
     return [{key: event.get(key) for key in ("event", "created_at", "label")}
-            for event in events if event["event"] == "base_ref_changed"
+            for event in events
+            if event["event"] in ("base_ref_changed", "automatic_base_change_succeeded")
             or (event.get("label") or {}).get("name") in names]
 
 
@@ -296,7 +297,8 @@ JQ = {
         lambda rows: [json.dumps({key: row.get(key) for key in ("number", "body", "user")})
                       for row in rows if "pull_request" not in row],
     ".[].filename": lambda rows: [row["filename"] for row in rows],
-    '.[] | select(.event == "base_ref_changed" or .label.name == "fleet:checks-red" '
+    '.[] | select(.event == "base_ref_changed" or '
+    '.event == "automatic_base_change_succeeded" or .label.name == "fleet:checks-red" '
     'or .label.name == "fleet:approved") | {event, created_at, label}': routing_events,
     ".[] | [.filename, .previous_filename] | tojson":
         lambda rows: [json.dumps([row["filename"], row.get("previous_filename")])

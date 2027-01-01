@@ -474,10 +474,12 @@ Parallel-agent fleet (tmux + Claude)
                                  ~/.fleet/iteration-summaries/ (used by
                                  fleet-down --summary for coverage)
   witness [--once]               detect stale heartbeats (architects only)
-  fleet-pr view|diff|comments <N> [--repo engine|game]
+  fleet-pr view|diff|comments <N> [--repo engine|game] [--all-perf]
                                  comments: live gh read (cache only if gh
                                  fails, warned on stderr); view/diff: scout's
-                                 per-PR snapshot, stamped on stderr
+                                 per-PR snapshot, stamped on stderr.
+                                 view/comments print the newest perf-gate report
+                                 and count the older ones (--all-perf: all)
   fleet-pr fork-of <N> [--repo engine|game]
                                  live merger verdict from a clone of the repo:
                                  `fork-of:` and `merged-parent:` lines (none |
@@ -518,11 +520,13 @@ Parallel-agent fleet (tmux + Claude)
                                  live gh read of an issue + its comments; falls
                                  back to scout's per-issue cache only if gh
                                  fails, warned on stderr
-  fleet-issue set-field <N> (--blocked-by <ref>... | --host linux|windows|macos)
+  fleet-issue set-field <N> (--blocked-by <ref>... | --host linux|windows|macos|none)
               --reason <text> [--repo engine|game] [--dry-run]
                                  write the issue's standalone **Blocked by:**
                                  (one line per ref; `none` writes (none)) or
-                                 **Host:** line; refuses unless the scout's
+                                 **Host:** line (--host none clears only the
+                                 OS pin; a GL-host label or sentence still
+                                 gates); refuses unless the scout's
                                  parsers read the edit back as requested, and
                                  records old/new value + reason in a comment
   fleet-gh-poll <owner/repo> <path> [--param k=v]… [--accept MIME]
@@ -542,7 +546,7 @@ Parallel-agent fleet (tmux + Claude)
                                  `--body-file -`; exits 2 on a PR number; can
                                  read or write a complete issue snapshot with
                                  --issue-json/--write-issue-json
-  fleet-pr-closes-lint (--base <branch> | --pr <N> | --messages-file F)
+  fleet-pr-closes-lint (--base <branch> [--head <ref>] | --pr <N> | --messages-file F)
                        [--title T --body-file F] [--repo engine|game|owner/repo]
                                  fail when the merge would close an issue the
                                  body does not declare on a link line: scans

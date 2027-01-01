@@ -11,26 +11,18 @@
 # is therefore skipped (it is sourced, never executed).
 #
 # Each suite runs in its own process with the tests directory as cwd —
-# matching how the suites are run by hand — and is timeout-guarded so one
-# hung suite cannot wedge CI, even on a host where neither `timeout` nor
-# `gtimeout` is on PATH (a pure-bash fallback covers that case). A `RUN`
+# matching how the suites are run by hand — and is timeout-guarded by this
+# script, so one hung suite cannot wedge CI on a host with no `timeout`. A `RUN`
 # line is printed immediately before each suite starts, so a hang is
-# diagnosable from which suite's result line never follows. Suites are
+# diagnosable from which suite's result line never follows. The result block of
+# a suite killed at its deadline opens with the processes it was running then,
+# read before the first signal went out. Suites are
 # hermetic by the authoring rules (no live GitHub, no live ~/.fleet), so
 # this is safe to run unattended.
 #
-# The pane's own FLEET_* exports are removed from every suite's environment.
-# fleet-dispatch-wrap exports them into each dispatched pane, and a subject
-# that reads one would otherwise verdict on the pane instead of the fixture:
-# green in CI, red only for the agents who run the suites most. The name set
-# is read from the wrapper, so a new export is scrubbed with no edit here.
-# FLEET_ENGINE_ROOT and FLEET_GAME_ROOT are scrubbed too, wrapper or not: a
-# subject that mutates the clone they name (fleet-rebase's scratch worktree)
-# would otherwise reach a live clone from a suite that pinned only HOME.
-# So is GitHub CLI accounting (fleet_github.py's FLEET_GH_* names and the
-# exported `gh` function): with it live, a subject's gh call would write an
-# event into the fleet's real event root. Accounting suites opt back in with a
-# temp root.
+# The pane's own FLEET_* exports, clone roots and GitHub CLI accounting are
+# removed from every suite's environment; lib_scrub_env.sh holds the set.
+# Accounting suites opt back in with a temp root.
 #
 # Every suite also starts with USERPROFILE on an empty directory. A
 # native-Windows program takes `~` from it and ignores the HOME a suite pins,
@@ -65,8 +57,8 @@
 #                       above one, and a filesystem that records access times.
 #   --list              Print the discovered suite list; run nothing.
 #   --timeout <secs>    Per-suite timeout (default 120; 360 on native
-#                       Windows). 0 disables. An explicit value is literal
-#                       on every host.
+#                       Windows), at most 999999. 0 disables. An explicit
+#                       value is literal on every host.
 #   -h, --help          Show this help.
 #
 # A suite that cannot find its subject under test should print
@@ -81,9 +73,10 @@
 # A suite slot wait expires with status 75 before any suite runs.
 # Exit status:
 #   0  every selected suite passed or was skipped (or --list / --help)
-#   1  at least one suite failed, timed out, or none matched --only
+#   1  at least one suite failed, timed out or could not be shown to have left
+#      no process running, or none matched --only
 #   2  usage error
-#   129, 130, 143  a --jobs run stopped by HUP, INT or TERM, its suites included
+#   129, 130, 143  stopped by HUP, INT or TERM, its running suites included
 #
 # Source of truth: scripts/fleet/tests/run_all.sh in the engine repo.
 set -uo pipefail
@@ -99,24 +92,9 @@ jobs=1
 check_reads=0
 per_timeout=""
 
-# `env -u` arguments naming the clone roots and every FLEET_* variable the
-# dispatch wrapper assigns.
-scrub_args=(-u FLEET_ENGINE_ROOT -u FLEET_GAME_ROOT -u FLEET_GH_IDENTITY)
-dispatch_wrap="$TESTS_DIR/../fleet-dispatch-wrap"
-if [[ -f "$dispatch_wrap" ]]; then
-    while IFS= read -r scrub_name; do
-        [[ -n "$scrub_name" ]] && scrub_args+=(-u "$scrub_name")
-    done < <(grep -oE '(^|[^A-Za-z0-9_])FLEET_[A-Z0-9_]+=' "$dispatch_wrap" \
-                 | sed -E 's/^[^F]*//; s/=$//' | sort -u)
-fi
-scrub_args+=(-u 'BASH_FUNC_gh%%')
-gh_accounting="$TESTS_DIR/../fleet_github.py"
-if [[ -f "$gh_accounting" ]]; then
-    while IFS= read -r scrub_name; do
-        [[ -n "$scrub_name" ]] && scrub_args+=(-u "$scrub_name")
-    done < <(grep -oE '^ENV_[A-Z_]+ = "FLEET_GH_[A-Z0-9_]+"' "$gh_accounting" \
-                 | sed -E 's/^[^"]*"//; s/"$//' | sort -u)
-fi
+# shellcheck source=lib_scrub_env.sh
+source "$TESTS_DIR/lib_scrub_env.sh" || exit 2
+set_scrub_args "$TESTS_DIR/.."
 
 die_usage() {
     echo "$PROG: $1" >&2
@@ -172,7 +150,9 @@ if [[ -z "$per_timeout" ]]; then
 else
     timeout_source="--timeout"
 fi
-[[ "$per_timeout" =~ ^[0-9]+$ ]] || die_usage "--timeout takes a non-negative integer"
+# Leading zeros go: bash arithmetic would read the value as octal.
+[[ "$per_timeout" =~ ^0*([0-9]{1,6})$ ]] || die_usage "--timeout takes whole seconds, 0 to 999999"
+per_timeout=${BASH_REMATCH[1]}
 
 discovered_suites=()
 for f in "$TESTS_DIR"/test_*.sh "$TESTS_DIR"/test_*.py; do
@@ -265,69 +245,511 @@ if [[ "$list_only" -eq 1 ]]; then
     exit 0
 fi
 
-# `timeout` is coreutils; absent on a stock macOS host, and observed missing
-# from a native-Windows fleet host's PATH too. Either way, a missing external
-# binary must never disable the per-suite guard outright — `run_with_timeout`
-# below reimplements it in pure bash as the fallback.
-# `RUN_ALL_NO_EXTERNAL_TIMEOUT` is a test-only seam (tests/test_run_all.sh)
-# that forces the fallback on a host where the external binaries happen to
-# be present, so that code path still gets exercised.
-timeout_cmd=""
-if [[ "$per_timeout" -gt 0 && -z "${RUN_ALL_NO_EXTERNAL_TIMEOUT:-}" ]]; then
-    if command -v timeout >/dev/null 2>&1; then
-        timeout_cmd="timeout $per_timeout"
-    elif command -v gtimeout >/dev/null 2>&1; then
-        timeout_cmd="gtimeout $per_timeout"
-    fi
-fi
-
-# Portable per-suite timeout, used whenever no external `timeout`/`gtimeout`
-# binary is on PATH: sends TERM, then KILL if the suite is still alive 5s
-# later. Mirrors coreutils timeout's exit-124-on-deadline contract via the
-# marker file, since a signal-killed direct child's own exit status (128+sig)
-# does not distinguish "we killed it" from any other signal death.
+# --- Owning a suite's processes ---------------------------------------------
 #
-# Like coreutils timeout, the signals go to the suite's whole process group
-# (`set -m` gives each background job its own), so a suite's `sleep` or
-# daemon child dies with it. The suite writes to a file rather than to the
-# caller's `$(...)` pipe, so a descendant that escapes the group still cannot
-# hold the capture open past the deadline. The watcher gets its own group
-# and no stdio for the same reason: its pending `sleep` must neither outlive
-# it nor block the caller.
-run_with_timeout() {
-    local secs="$1"; shift
-    local out_file marker
-    out_file=$(mktemp "${TMPDIR:-/tmp}/run-all-out.XXXXXX")
-    marker="$out_file.timed-out"
-    set -m
-    "$@" >"$out_file" 2>&1 </dev/null &
-    local cmd_pid=$!
+# A suite runs under a leader: a subshell of this runner that heads a process
+# group of its own and stays in it until the suite has ended. While the leader
+# lives, the group's number cannot pass to another group, so the leader ends
+# whatever the suite left in it with `kill -KILL 0` and names no number. A
+# leader that did not get its own group would hit the runner's with that call,
+# so signal_group looks for the group first.
+#
+# Every other shell here signals a group by number only while the group's head
+# is its own running child: see signal_jobs. So a stop goes down from the runner
+# to its workers, from a worker to its leader or to the shell that holds a suite
+# slot for it, and from that shell to its leader.
+#
+# A suite can also start processes in other groups (`set -m`, `setsid`). The
+# runner finds them in the process table. A process is the suite's when it is
+# linked to the suite's leader in at least one of these ways:
+#   - its parent is the leader, or a process already linked;
+#   - its group is headed by the leader, or by a process already linked, which
+#     may have ended since: a group keeps its number while it has a member;
+#   - an earlier reading listed it, by its pid together with its start time, so
+#     a number that has passed to another process is not taken for the suite's;
+#   - the host's anchor names it: see find_anchor.
+# The runner ends every linked process at the deadline, at a stop and when the
+# suite ends by itself, and signals nothing else.
+#
+# With an anchor, every process a suite started is linked. With none (native
+# Windows, or a macOS sandbox that allows no second one inside it), a process
+# that left the suite's group and lost its parent before a reading listed it is
+# not linked: it is not signalled, and can outlive the suite. The run says so
+# before its first suite.
+#
+# A leader ends what its suite left running before it ends itself: once it is
+# gone, nothing ties those processes to this run. A suite whose leader could not
+# show that no linked process was left has failed, whatever its own exit status.
+
+# Reads the process table once and writes one row per process the caller owns
+# to file $2: pid, tab, pid/start time, tab, the line shown to a reader. $1 is
+# `shell` for everything below the calling shell, or `parent` for everything
+# below the calling shell's parent, leaving the caller out. $3 is the mark of
+# the suite, or of the run for `shell`.
+# File $2.seen keeps every process a call has shown, by pid/start time, and
+# $2.groups the groups that owned processes headed and that still have a member.
+# What they name stays owned when its parent or its group's head has ended. For
+# `shell` so does what the files of any suite name, whose leader may have ended
+# that parent.
+# For `shell`, the runner's own shells get no row: a pid in $work/held that is a
+# child of the runner, or of another such shell. Any other process with such a
+# number got it after a leader or a worker ended, and is shown.
+# Fails when the table cannot be read within five seconds, or when it leaves out
+# a process or a group of those files that still exists.
+owned_processes() (
+    tries=0
+    rm -f "$2.done"
+    # The body is a subshell, and leaves itself and all it starts out: a process
+    # the caller started to wait for the reading would be in every reading.
+    sh -c 'echo "$PPID"' > "$2.reader"
     (
-        sleep "$secs"
-        # Marker first: the signal can end the suite, and the caller then stops
-        # this watcher, before another command here runs.
-        if kill -0 -- "-$cmd_pid" 2>/dev/null; then
-            : > "$marker"
-            kill -TERM -- "-$cmd_pid" 2>/dev/null
+        # MSYS ps has no -o. Its `-e` rows lead with the pid, the parent pid and
+        # the group, after a state letter on some, and give no elapsed time.
+        # A macOS sandbox can refuse ps, which is set-uid, and still let a
+        # process read the table itself.
+        if [[ "${independent:-0}" == 1 && "$OSTYPE" == msys* ]]; then
+            # MSYS ps accepts one pid per query. The full list supplies
+            # parentage and includes the reader itself.
+            LC_ALL=C ps -e > "$2.table" || { echo unread > "$2.done"; exit; }
+            while IFS=/ read -r pid _; do
+                LC_ALL=C ps -p "$pid" >> "$2.table"
+            done < "$2.seen"
+            form=msys
+        elif [[ "${independent:-0}" == 1 ]]; then
+            # Bypass the enumeration that omitted a live identity. A fresh
+            # table still goes through the same pid/start and group checks.
+            if ! LC_ALL=C python3 -B "$ANCHOR_TOOL" resample < "$2.seen" > "$2.table"; then
+                echo unread > "$2.done"
+                exit
+            fi
+            form=posix
+        elif LC_ALL=C ps -axww -o pid=,ppid=,pgid=,stat=,etime=,lstart=,command= > "$2.table"; then
+            form=posix
+        elif LC_ALL=C ps -e > "$2.table"; then
+            form=msys
+        elif LC_ALL=C python3 -B "$ANCHOR_TOOL" table > "$2.table"; then
+            form=posix
+        else
+            echo unread > "$2.done"
+            exit
         fi
-        sleep 5
-        kill -KILL -- "-$cmd_pid" 2>/dev/null
-    ) >/dev/null 2>&1 </dev/null &
-    local watcher_pid=$!
-    set +m
-
-    local rc=0
-    wait "$cmd_pid" 2>/dev/null || rc=$?
-    kill -- "-$watcher_pid" 2>/dev/null
-    wait "$watcher_pid" 2>/dev/null
-
-    if [[ -e "$marker" ]]; then
-        rc=124
-        kill -KILL -- "-$cmd_pid" 2>/dev/null   # a TERM-ignoring straggler
+        : > "$2.marked"
+        if [[ "$anchor" == mark ]] && ! awk '{ print $1 }' "$2.table" \
+            | python3 -B "$ANCHOR_TOOL" marked "$3" > "$2.marked"; then
+            echo unread > "$2.done"
+            exit
+        fi
+        touch "$2.seen" "$2.groups"
+        # Read after the table: a leader publishes both before it signals, so a
+        # parent this table no longer shows had its children listed by now.
+        seen=("$2.seen") groups=("$2.groups")
+        [[ "$1" != shell ]] || seen+=("$work"/owned/*/rows.seen) groups+=("$work"/owned/*/rows.groups)
+        cat "${seen[@]}" > "$2.known"
+        cat "${groups[@]}" > "$2.headed"
+        # A group number alone proves nothing once its head has gone. A
+        # previously unseen member can still be tied to the live leader by
+        # its private session. No process can join another session.
+        if [[ -s "$2.headed" && "$anchor" == none && "$form" == posix ]]; then
+            if ! LC_ALL=C python3 -B "$ANCHOR_TOOL" members "$2.headed" < "$2.table" >> "$2.marked"; then
+                echo unread > "$2.done"
+                exit
+            fi
+        fi
+        if ! LC_ALL=C awk -v form="$form" -v scope="$1" -v runner="$$" -v held_pids="$([[ "$1" != shell ]] || ls "$work/held" | tr '\n' ' ')" \
+            -v seen_file="$2.seen.new" -v groups_file="$2.groups.new" -v absent_file="$2.absent" '
+            BEGIN { split(held_pids, list); for (i in list) held[list[i]] = 1 }
+            FILENAME == ARGV[1] { reader = $1; next }
+            FILENAME == ARGV[2] {
+                if (NF == 1) marked[$1] = 1
+                else session[$1] = $2
+                next
+            }
+            FILENAME == ARGV[3] { known[$1] = 1; next }
+            FILENAME == ARGV[4] { headed[$1] = 1; next }
+            {
+                sub(/^[^0-9]*/, "")
+                if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/) next
+                pid = $1
+                if (!(pid in parent)) order[++count] = pid
+                parent[pid] = $2; group[pid] = $3
+                if (form == "posix") {
+                    ended[pid] = ($4 ~ /^Z/); elapsed[pid] = $5
+                    started = $6 "_" $7 "_" $8 "_" $9 "_" $10; lead = 10
+                } else {
+                    lead = ($7 ~ /:/) ? 7 : 8
+                    started = (lead == 7) ? $7 : $7 "_" $8
+                    elapsed[pid] = "since " started
+                }
+                key[pid] = pid "/" started
+                for (i = 0; i < lead; i++) sub(/^[ \t]*[^ \t]+/, "")
+                sub(/^[ \t]+/, "")
+                gsub(/[^ -~]/, "?")
+                command[pid] = substr($0, 1, 300)
+            }
+            function leave_out(p,   i) {
+                left_out[p] = 1
+                for (i = 1; i <= count; i++)
+                    if (parent[order[i]] == p && !(order[i] in left_out)) leave_out(order[i])
+            }
+            function is_held(p) {
+                return (p in held) && (parent[p] == runner || is_held(parent[p]))
+            }
+            function show(p, depth,   i) {
+                shown[p] = 1
+                if (!ended[p] && !is_held(p))
+                    printf "%s\t%s\t%7s %7s %11s  %*s%s\n", p, key[p], p, parent[p], elapsed[p], depth * 2, "", command[p]
+                for (i = 1; i <= count; i++)
+                    if (parent[order[i]] == p && (order[i] in owned) && !(order[i] in shown)) show(order[i], depth + 1)
+            }
+            END {
+                caller = parent[reader]
+                root = (scope == "parent") ? parent[caller] : caller
+                if (root == "" || root + 0 <= 1) exit 1
+                leave_out(scope == "parent" ? caller : reader)
+                # A leader heads a group of its own. The runner does only when it
+                # was started that way, and the group then holds processes it
+                # did not start.
+                if (scope == "parent") heads[root] = 1
+                for (p in session)
+                    if (scope == "parent" ? session[p] == root : is_held(session[p])) marked[p] = 1
+                for (g in headed) if (g in parent) delete headed[g]
+                # A surviving member witnesses continuity across the loss of
+                # the head. A replacement head invalidates that history.
+                for (p in parent)
+                    if ((group[p] in headed) && ((key[p] in known) || (p in marked))) heads[group[p]] = 1
+                do {
+                    grew = 0
+                    for (i = 1; i <= count; i++) {
+                        p = order[i]
+                        if ((p in owned) || (p in left_out) || p == root || p == runner) continue
+                        if (parent[p] == root || (parent[p] in owned) || (group[p] in heads) || (p in marked) || (key[p] in known)) {
+                            owned[p] = heads[p] = 1; grew = 1
+                        }
+                    }
+                } while (grew)
+                for (i = 1; i <= count; i++)
+                    if ((order[i] in owned) && !(parent[order[i]] in owned)) show(order[i], 0)
+                for (i = 1; i <= count; i++)
+                    if ((order[i] in owned) && !(order[i] in shown)) show(order[i], 0)
+                for (i = 1; i <= count; i++) {
+                    p = order[i]; has_member[group[p]] = 1
+                    if (!(p in owned)) continue
+                    if (!is_held(p)) known[key[p]] = 1
+                    if (group[p] in heads) headed[group[p]] = 1
+                }
+                printf "" > seen_file; printf "" > groups_file; printf "" > absent_file
+                for (k in known) {
+                    print k > seen_file
+                    split(k, identity, "/")
+                    if (!(identity[1] in parent)) print identity[1] > absent_file
+                }
+                for (g in headed) {
+                    if (!(g in has_member)) print "-" g > absent_file
+                    else if (g in heads) print g > groups_file
+                }
+            }' "$2.reader" "$2.marked" "$2.known" "$2.headed" "$2.table" > "$2.new"; then
+            echo unread > "$2.done"
+            exit
+        fi
+        # What exists and is not in the table was left out of it.
+        complete=1
+        while read -r id; do
+            kill -0 -- "$id" || continue
+            complete=0
+            [[ "$id" != -* ]] || echo "${id#-}" >> "$2.groups.new"
+        done < "$2.absent"
+        mv -f "$2.seen.new" "$2.seen" && mv -f "$2.groups.new" "$2.groups" \
+            && [[ "$complete" -eq 1 ]] && mv -f "$2.new" "$2" && echo read > "$2.done" || echo unread > "$2.done"
+    ) </dev/null >/dev/null 2>&1 &
+    reader=$!
+    while [[ ! -s "$2.done" && $tries -lt 100 ]]; do
+        tries=$((tries + 1))
+        sleep 0.05
+    done
+    if [[ ! -s "$2.done" ]]; then
+        kill -KILL "$reader" 2>/dev/null
+        exit 1
     fi
-    cat "$out_file"
-    rm -f "$out_file" "$marker"
+    [[ "$(cat "$2.done")" == read ]]
+)
+
+# Ends the processes in rows file $2, which owned_processes has just read for
+# scope $1 and mark $3: TERM, then KILL for what still runs after $4 seconds.
+# Returns 1 when a process is left, and 2 when the table can no longer be read.
+end_owned() {
+    local signal=TERM deadline=$((SECONDS + $4)) kills=0 empty=0
+    while :; do
+        if [[ -s "$2" ]]; then
+            empty=0
+            if [[ "$signal" == KILL ]]; then
+                [[ $kills -lt 20 ]] || return 1
+                kills=$((kills + 1))
+            fi
+            [[ "$signal" == sent ]] || kill "-$signal" $(cut -f1 "$2") 2>/dev/null
+            [[ "$signal" == KILL ]] || signal=sent
+        else
+            # A process that starts another and ends while the table is being
+            # read can leave both out of that reading, so one empty reading
+            # proves nothing.
+            empty=$((empty + 1))
+            [[ $empty -lt 2 ]] || return 0
+        fi
+        sleep 0.1
+        [[ $SECONDS -lt $deadline ]] || signal=KILL
+        owned_processes "$1" "$2" "$3" || return 2
+    done
+}
+
+# Reads what the caller owns and ends it, with the arguments and the status of
+# end_owned. File $5, when given, gets the lines of the first reading. A reading
+# that fails is made again, up to three in all: on a loaded host one can take
+# longer than it is given, and once the anchors are gone nothing can be found.
+end_linked() {
+    local tries rc independent=0
+    for tries in 1 2 3; do
+        owned_processes "$1" "$2" "$3" || continue
+        [[ -z "${5:-}" || -e "$5" ]] || cut -f3 "$2" > "$5"
+        end_owned "$1" "$2" "$3" "$4"
+        rc=$?
+        [[ "$rc" -eq 2 ]] || return "$rc"
+    done
+    # A partial table cannot certify cleanup. Still end independently
+    # verified survivors before giving up the leader.
+    if [[ -s "$2.seen" ]]; then
+        independent=1
+        if owned_processes "$1" "$2" "$3"; then
+            end_owned "$1" "$2" "$3" 0
+        fi
+    fi
+    return 2
+}
+
+# Sends signal $1 to the whole group of the leader that runs this, the caller
+# included.
+signal_group() {
+    kill -0 -- "-$$" 2>/dev/null && kill "-$1" 0
+}
+
+# Runs inside the leader's group. After $1 seconds it records what the suite in
+# directory $2 is running, then ends it. It ignores TERM, so a group-wide signal
+# leaves it there to escalate. USR1, from a leader whose suite has ended, ends it
+# and its sleep.
+watch_deadline() {
+    local tries=0 left="$1" ends=$((SECONDS + $1))
+    trap '' TERM
+    trap 'kill -KILL $(jobs -p); exit' USR1
+    # Unlike this shell the sleep can be ended, which stop_run does. When the
+    # suite does it, by a signal to its group, the deadline still stands. In the
+    # background, for bash holds a trap back while a foreground child runs.
+    until (trap - TERM; exec sleep "$left") & wait "$!"; do
+        left=$((ends - SECONDS))
+        [[ $left -gt 0 && ! -e "$work/stopping" ]] || break
+    done
+    [[ ! -e "$work/stopping" ]] || return 0
+    # `due` comes before the look at `status`, and the leader writes `status`
+    # before it looks at `due`: either the leader waits for this watcher, or
+    # this watcher sees that the suite has ended.
+    : > "$2/due"
+    [[ ! -e "$2/status" ]] || return 0
+    : > "$2/timed-out"
+    if end_linked parent "$2/rows" "$mark.${2##*/}" 5 "$2/tree"; then
+        : > "$2/drained"
+        return 0
+    fi
+    signal_group TERM
+    while [[ ! -e "$2/status" && $tries -lt 50 ]]; do
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+    signal_group KILL
+}
+
+# In a stopped run, keeps the calling leader or worker until the stop's TERM
+# reaches it, or the runner's directory is gone. Nothing is ever written to the
+# pipe, and a read that is a builtin leaves no process for stop_run to wait on.
+await_stop() {
+    local tries=0
+    while [[ -p "$work/hold" && -e "$work/stopping" && $tries -lt 60 ]]; do
+        tries=$((tries + 1))
+        read -r -t 1 _ <> "$work/hold"
+    done
+}
+
+# Ends what the suite in directory $1 left running, and creates $1/drained once
+# the process table has shown that nothing is left. The caller is its leader.
+drain_suite() {
+    # No signal before the first reading: with no anchor, a process whose parent
+    # that signal ended would have no link left.
+    ( end_linked parent "$1/rows" "$mark.${1##*/}" 2 ) && : > "$1/drained"
+}
+
+# The leader's body: runs the command after $2 with a deadline of $1 seconds (0
+# for none), its output in $2/output and its exit status in $2/status.
+lead_suite() {
+    local secs="$1" dir="$2" watcher=""
+    shift 2
+    # Caught, not ignored: a suite could not trap a signal ignored at its start.
+    # Bash holds the trap back while the suite runs, so the suite gets the same
+    # signal and the time to act on it.
+    trap '[[ ! -e "$work/release" ]] || signal_group KILL' TERM
+    if [[ ! -e "$work/stopping" ]]; then
+        if [[ "$secs" -gt 0 ]]; then
+            watch_deadline "$secs" "$dir" &
+            watcher=$!
+        fi
+        "$@" > "$dir/output" 2>&1 </dev/null
+        echo "$?" > "$dir/status"
+        if [[ -e "$dir/due" ]]; then
+            wait "$watcher"
+        elif [[ -n "$watcher" ]]; then
+            # A watcher that wakes from here on sees `status` and does nothing.
+            # Not waited for: bash can miss a signal just before a `wait`. The
+            # drain then finds the watcher and its sleep, and ends them.
+            kill -USR1 "$watcher" 2>/dev/null
+        fi
+        [[ -e "$dir/timed-out" || -e "$work/stopping" ]] || drain_suite "$dir"
+    fi
+    # The anchor has to outlive what it anchors.
+    await_stop
+    signal_group KILL
+}
+
+# Sets `anchor` to the way this host ties a suite's processes to its leader:
+#   subreaper  Linux: a process whose parent has ended becomes the leader's
+#              child, so parentage finds it.
+#   mark       macOS: the leader runs in a sandbox that refuses one made-up
+#              service name. Every process below it keeps that refusal, but for
+#              the programs mark_profile lets out.
+#   none       neither works here.
+find_anchor() {
+    anchor=none
+    case "$(uname -s 2>/dev/null)" in
+        Linux)
+            ! python3 -B "$ANCHOR_TOOL" lead true || anchor=subreaper ;;
+        Darwin)
+            [[ -z "$(sandbox-exec -p "$(mark_profile "$mark")" sh -c \
+                'echo "$$" | python3 -B "$1" marked "$2"' sh "$ANCHOR_TOOL" "$mark")" ]] \
+                || anchor=mark ;;
+    esac
+} 2>/dev/null
+
+# The sandbox profile that refuses the names given and nothing else. A sandboxed
+# process may start neither a set-uid program such as ps nor a second sandbox,
+# so both leave this one.
+mark_profile() {
+    printf '(version 1)(allow default)'
+    printf '(deny mach-lookup (global-name "%s"))' "$@"
+    printf '(allow process-exec (with no-sandbox) (file-mode #o4000) (literal "/usr/bin/sandbox-exec"))'
+}
+
+# Runs the command after $1 as a suite owned by this shell, with its files in
+# directory $1. Returns its exit status, or 124 when it was killed at the
+# deadline. The wait is here and not in a `$(...)`, where a stop signal would
+# not be handled until the suite ended.
+run_owned() {
+    local dir="$1" leader rc=0
+    local -a anchored=() finished
+    shift
+    mkdir -p "$dir" || exit 1
+    case "$anchor" in
+        subreaper) anchored=(python3 -B "$ANCHOR_TOOL" lead) ;;
+        mark) anchored=(sandbox-exec -p "$(mark_profile "$mark" "$mark.${dir##*/}")") ;;
+    esac
+    # setsid creates the leader group too. Job control would make the
+    # child a group leader before setsid, which would then fail.
+    if [[ "$anchor" == none && -f "$ANCHOR_TOOL" && ( "$OSTYPE" == darwin* || "$OSTYPE" == linux* ) ]]; then
+        anchored=(python3 -B "$ANCHOR_TOOL" session)
+        set +m
+    else
+        set -m
+    fi
+    # Under job control macOS can report a redundant group move on stderr.
+    { ${anchored[@]+"${anchored[@]}"} "$BASH" -c "$leader_script" "$PROG" "$per_timeout" "$dir" "$@" \
+        </dev/null >/dev/null 2>&1 & } 2>/dev/null
+    leader=$!
+    set +m
+    : > "$work/held/$leader"
+    wait "$leader" 2>/dev/null || rc=$?
+    # With the leader its group's number is free, and a suite shown to have left
+    # nothing has nothing to find again.
+    finished=("$work/held/$leader" "$dir/rows.groups")
+    [[ ! -e "$dir/drained" ]] || finished+=("$dir/rows.seen")
+    rm -f "${finished[@]}"
+    if [[ -e "$dir/timed-out" ]]; then
+        return 124
+    fi
+    [[ ! -s "$dir/status" ]] || read -r rc < "$dir/status"
     return "$rc"
+}
+
+TREE_ROWS=40
+
+# What a timed-out suite's result block opens with. $1 = the suite's directory.
+deadline_tree() {
+    if [[ ! -s "$1/tree" ]]; then
+        echo "running at the deadline: the process table could not be read"
+        return
+    fi
+    echo "running at the deadline (pid, parent pid, elapsed, command):"
+    awk -v most="$TREE_ROWS" 'NR <= most; END { if (NR > most) printf "... %d more\n", NR - most }' "$1/tree"
+}
+
+# What the result block of a suite without a `drained` file ends with. $1 = the
+# suite's directory.
+undrained_note() {
+    echo "cleanup incomplete: processes this suite started may still run"
+    if [[ -s "$1/rows" ]]; then
+        echo "last seen (pid, parent pid, elapsed, command):"
+        cut -f3 "$1/rows" | head -n "$TREE_ROWS"
+    else
+        echo "the process table could not be read"
+    fi
+}
+
+# Sends signal $1 to the calling shell's running children, each with its group
+# when it heads one. Bash knows which of its children still run, so a number that
+# has passed to another process is not signalled. Leaders and workers wait in
+# await_stop, so none of them ends between the look and the TERM.
+signal_jobs() {
+    local pid
+    for pid in $(jobs -pr; jobs -ps); do
+        kill "-$1" -- "-$pid" || kill "-$1" "$pid"
+    done
+}
+
+# Ends the calling shell's children: TERM, then KILL for what still runs after
+# $1 seconds.
+end_jobs() {
+    local ends=$((SECONDS + $1))
+    signal_jobs TERM
+    while [[ -n "$(jobs -pr; jobs -ps)" && $SECONDS -lt $ends ]]; do sleep 0.05; done
+    signal_jobs KILL
+}
+
+# How long a stopped run gives a leader, the shell that holds a leader's suite
+# slot, and a worker. Each has to outlast the one below it.
+LEADER_GRACE=2
+SLOT_GRACE=5
+WORKER_GRACE=10
+
+# Ends every process this runner started, then exits with status $1. The leaders
+# and workers go last, for a leader is the anchor of its suite.
+stop_run() {
+    local grace=$LEADER_GRACE
+    trap '' HUP INT TERM
+    # No worker takes another suite, and no leader starts the one it was given.
+    : > "$work/stopping"
+    if ! end_linked shell "$work/stop" "$mark" 2 2>/dev/null; then
+        # In the background, for a full pipe would block the write.
+        echo "$PROG: stopped without a full process table; a process outside the suites' groups may still run" >&2 &
+        disown
+    fi
+    # Bash reports each killed job on stderr, and a full pipe there would block.
+    exec 2>/dev/null
+    : > "$work/release"
+    [[ "$jobs" -eq 1 ]] || grace=$WORKER_GRACE
+    end_jobs "$grace"
+    exit "$1"
 }
 
 # The default differs by host, so the effective value is printed before the
@@ -386,7 +808,20 @@ checkout_changed() {  # $1 = checkout, or empty for none; $2 = its state at star
 work=$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 work=$(cd "$work" && pwd -P)
-mkdir "$work/profile" || exit 1
+mkdir "$work/profile" "$work/owned" "$work/held" || exit 1
+mkfifo "$work/hold" 2>/dev/null
+ANCHOR_TOOL="$TESTS_DIR/suite_anchor.py"
+mark="fleet-run-all.${work##*/}"
+find_anchor
+[[ "$anchor" != none ]] || echo "$PROG: no process anchor on this host: a process that leaves its suite's group and loses its parent can outlive the suite"
+# A leader is a new shell, so it is handed the functions and values it uses.
+leader_script="set -uo pipefail
+$(declare -p work anchor ANCHOR_TOOL mark)
+$(declare -f owned_processes end_owned end_linked signal_group watch_deadline await_stop drain_suite lead_suite)
+lead_suite \"\$@\""
+trap 'stop_run 129' HUP
+trap 'stop_run 130' INT
+trap 'stop_run 143' TERM
 
 # True when the suite left a file under its profile directory. Directories
 # alone are not a write: a native-Windows program can create AppData under a
@@ -451,7 +886,7 @@ failure_identity() {  # $1 = exit status, $2 = suite output
 # result block. Sets suite_result to pass, skip, fail or mutated, and suite_id
 # to a failure's identity.
 run_suite() {
-    local name f out rc wall="" started=$SECONDS undeclared="" reads_rc=0 profile_dir
+    local name f out rc owned drained=1 wall="" started=$SECONDS undeclared="" reads_rc=0 profile_dir
     local -a interp suite_env
     name=$(basename "${suites[$1]}")
     f="$2/$name"
@@ -467,15 +902,14 @@ run_suite() {
     # its source.
     [[ "$check_reads" -eq 0 ]] || suite_env+=(PYTHONDONTWRITEBYTECODE=1)
 
-    if [[ -n "$timeout_cmd" ]]; then
-        out=$("${suite_env[@]}" $timeout_cmd "${interp[@]}" "$f" 2>&1)
-        rc=$?
-    elif [[ "$per_timeout" -gt 0 ]]; then
-        out=$(run_with_timeout "$per_timeout" "${suite_env[@]}" "${interp[@]}" "$f" 2>&1)
-        rc=$?
-    else
-        out=$("${suite_env[@]}" "${interp[@]}" "$f" 2>&1)
-        rc=$?
+    owned="$work/owned/$name"
+    run_owned "$owned" "${suite_env[@]}" "${interp[@]}" "$f"
+    rc=$?
+    out=$(cat "$owned/output" 2>/dev/null)
+    [[ ! -e "$owned/timed-out" ]] || out="$(deadline_tree "$owned")"$'\n'"$out"
+    if [[ ! -e "$owned/drained" ]]; then
+        drained=0
+        out="$out"$'\n'"$(undrained_note "$owned")"
     fi
     [[ "$show_wall" -eq 0 ]] || wall=" (wall $((SECONDS - started))s)"
     # A clone's path differs by worker and by run; reported as the checkout's
@@ -508,12 +942,17 @@ run_suite() {
     elif [[ "$rc" -ne 0 && "$rc" -ne "$SKIP_STATUS" ]]; then
         suite_result=fail
         suite_id=$(failure_identity "$rc" "$out")
-        # 124 is coreutils timeout's "killed on deadline" status.
+        # run_owned's "killed at the deadline" status.
         if [[ "$rc" -eq 124 ]]; then
             printf 'FAIL  %s (timed out after %ss)%s\n' "$name" "$per_timeout" "$wall"
         else
             printf 'FAIL  %s (exit %s)%s\n' "$name" "$rc" "$wall"
         fi
+        printf '%s\n' "$out" | sed 's/^/      | /'
+    elif [[ "$drained" -eq 0 ]]; then
+        suite_result=fail
+        suite_id="?"
+        printf 'FAIL  %s (cleanup incomplete)%s\n' "$name" "$wall"
         printf '%s\n' "$out" | sed 's/^/      | /'
     elif [[ "$reads_rc" -eq "$UNDECLARED_STATUS" ]]; then
         suite_result=fail
@@ -586,7 +1025,7 @@ make_clone() {  # $1 = destination
 # Runs the suites whose indices follow clone $1, skipping any another worker
 # has claimed, until none is left or a suite has changed its checkout.
 run_worker() {
-    local clone="$1" state
+    local clone="$1" state slot_shell
     shift
     cd "$clone$tests_rel" || return 1
     state=$(checkout_state "$clone") || return 1
@@ -594,24 +1033,35 @@ run_worker() {
         run_available "$clone" "$state" all "$@"
         return
     fi
-    # Each subshell owns a slot for one suite. Leave a poll interval
+    # Each shell owns a slot for one suite. Leave a poll interval
     # before competing with other runs for the released slot.
-    while [[ $# -gt 0 && ! -e "$work/stopped" ]]; do
+    while [[ $# -gt 0 && ! -e "$work/stopped" && ! -e "$work/stopping" ]]; do
         if [[ ! -e "$work/$1.claim" ]]; then
-            (
-                fleet_suite_wait "$work/$1.claim" || exit 1
-                run_available "$clone" "$state" one "$@"
-            ) && sleep 1
+            start_shell "$LEADER_GRACE" run_in_slot "$clone" "$state" "$@"
+            slot_shell=$!
+            # Waited for in the background: bash holds a trap back while a
+            # foreground child runs.
+            wait "$slot_shell" && sleep 1
+            rm -f "$work/held/$slot_shell"
         fi
         shift
     done
+}
+
+# Waits for a suite slot, which this shell then holds until it ends, and runs
+# the first suite of clone $1 that is still unclaimed.
+run_in_slot() {
+    local clone="$1" state="$2"
+    shift 2
+    fleet_suite_wait "$work/$1.claim" || return 1
+    run_available "$clone" "$state" one "$@"
 }
 
 run_available() {
     local clone="$1" state="$2" limit="$3" i name
     shift 3
     for i in "$@"; do
-        [[ ! -e "$work/stopped" ]] || return 0
+        [[ ! -e "$work/stopped" && ! -e "$work/stopping" ]] || return 0
         [[ ! -e "$work/$i.claim" ]] && take "$work/$i.claim" || continue
         name=$(basename "${suites[$i]}")
         printf 'RUN   %s\n' "$name" | print_block
@@ -623,12 +1073,25 @@ run_available() {
     done
 }
 
+# Runs the function after $1 in a background shell that heads a group of its own
+# and exits with the function's status. On TERM, which a stop sends, that shell
+# ends its own children first and gives them $1 seconds.
+#
 # Without job control bash starts a background job with SIGINT ignored, and a
 # suite cannot trap a signal that was ignored when it started.
-start_worker() {
+start_shell() {
+    local grace="$1" rc
+    shift
     set -m
-    run_worker "$@" </dev/null &
+    {
+        trap 'exec >/dev/null 2>&1; end_jobs "$grace"; exit 143' TERM
+        "$@"
+        rc=$?
+        await_stop
+        exit "$rc"
+    } </dev/null &
     set +m
+    : > "$work/held/$!"
 }
 
 # Fails the run when the checkout the clones came from has changed. No one
@@ -640,26 +1103,6 @@ check_host_checkout() {
     : > "$work/host-changed"
     printf 'FAIL  %s (mutated host worktree)\n' "$PROG"
     printf '      | %s changed while suites ran in clones of it\n' "$host_repo"
-}
-
-# Workers and `timeout` lead process groups of their own, so the running suites
-# are found by parentage. MSYS `ps` has no `-o`: its `-e` rows lead with the
-# pid and the parent pid, after a state letter on some.
-stop_run() {  # $1 = exit status
-    local pids tries=0
-    trap '' HUP INT TERM
-    pids=$({ ps -axo pid=,ppid= 2>/dev/null || ps -e 2>/dev/null | sed 's/^[^0-9]*//'; } | awk -v root=$$ '
-        NF { parent[$1] = $2 }
-        END { for (p in parent) for (q = parent[p]; q in parent; q = parent[q])
-                  if (q == root) { print p; break } }')
-    [[ -n "$pids" ]] || pids=$(jobs -p)
-    kill -TERM $pids 2>/dev/null
-    while [[ $tries -lt 20 && -n "$(jobs -pr)" ]]; do
-        tries=$((tries + 1))
-        sleep 0.1
-    done
-    kill -KILL $pids 2>/dev/null
-    exit "$1"
 }
 
 run_in_clones() {
@@ -678,9 +1121,6 @@ run_in_clones() {
     cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
     echo "$PROG: nproc ${cores:-unknown}, $workers worker(s), ${#serial[@]} serial suite(s) after them"
 
-    trap 'stop_run 129' HUP
-    trap 'stop_run 130' INT
-    trap 'stop_run 143' TERM
     host_head=$(git -C "$host_repo" rev-parse HEAD)
     tests_rel=/$(git -C "$TESTS_DIR" rev-parse --show-prefix)
     tests_rel=${tests_rel%/}
@@ -698,12 +1138,13 @@ run_in_clones() {
     echo "$PROG: clones ready (wall $((SECONDS - run_started))s)"
 
     for ((w = 0; w < workers; w++)); do
-        start_worker "$work/clone$w" ${parallel[@]+"${parallel[@]}"}
+        start_shell "$SLOT_GRACE" run_worker "$work/clone$w" ${parallel[@]+"${parallel[@]}"}
     done
     wait
+    rm -f "$work/held"/*
     check_host_checkout
     if [[ ${#serial[@]} -gt 0 && ! -e "$work/stopped" ]]; then
-        start_worker "$work/clone0" "${serial[@]}"
+        start_shell "$SLOT_GRACE" run_worker "$work/clone0" "${serial[@]}"
         wait
         check_host_checkout
     fi

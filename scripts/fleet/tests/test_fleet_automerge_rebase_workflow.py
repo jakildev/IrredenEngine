@@ -248,7 +248,7 @@ class SuiteFreshness(LanePair):
             master_tip=self.remote_head("master"),
             suite_runs=[{"id": run_id, "sha": head, "base": base, "conclusion": "success"}],
             workflow_files=[harness.workflow_file(
-                "fleet-tests.yml", harness.TrialMergeGate.SUITE_YML)])
+                "fleet-tests.yml", harness.SUITE_YML)])
         return self.auto().stderr
 
     def move_master(self, text):
@@ -295,7 +295,7 @@ class SuiteFreshness(LanePair):
         old = self.remote_head()
         self.rebase()
         self.assertEqual(self.remote_head(), old)
-        alert = self.home / ".fleet" / "alerts" / harness.TrialMergeGate.FRESHNESS_ALERT
+        alert = self.home / ".fleet" / "alerts" / harness.FRESHNESS_ALERT
         self.assertIn(f"PR #10 head={old} ", alert.read_text(encoding="utf-8"))
         self.assertEqual(self.events("merge"), [])
         self.judge(self.remote_head("master"), 4)

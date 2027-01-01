@@ -45,7 +45,8 @@
 #                origin/<head-ref>)
 #
 # Exit status:
-#   0  push succeeded; sentinel marked consumed
+#   0  push succeeded (or landed despite git reporting a failure); sentinel
+#      marked consumed
 #   1  sentinel missing or already consumed, push failed, or git in a
 #      bad state
 #   2  usage error
@@ -142,6 +143,49 @@ mark_consumed() {
     if [[ -n "$pr_base_ref" && -n "$old_merge_base" ]]; then
         printf '%s\n%s\n' "$pr_base_ref" "$old_merge_base" >>"$sentinel"
     fi
+}
+
+# preview_push [push-option...] — git's dry run of the push, as one porcelain
+# flag per push destination that answered. Status non-zero when a destination
+# refused or could not be reached. The pre-push hook is left out: the real push
+# already ran it, and its refusal would hide what the destination holds.
+preview_push() {
+    local report status=0
+    report=$(git push --dry-run --no-verify --porcelain "$@" origin "HEAD:refs/heads/$head_ref" 2>/dev/null) || status=$?
+    awk -F'\t' -v dst=":refs/heads/$head_ref" \
+        'NF >= 3 && substr($2, length($2) - length(dst) + 1) == dst {print $1}' <<< "$report"
+    return "$status"
+}
+
+# settle_failed_push <expected-remote-tip> — explain a failed push from what
+# every push destination holds now, never from git's stderr. A dry run of the
+# push asks them: a separate read of the destination's URL can be answered by
+# another repository (pushurl, insteadOf). 0: the push landed anyway.
+settle_failed_push() {
+    local expected="$1" flags landed=0 moved=0 gone=0
+    if flags=$(preview_push) && [[ -n "$flags" ]] && ! grep -qv '^=$' <<< "$flags"; then
+        landed=1
+    fi
+    if grep -q '^\*$' <<< "$flags"; then
+        gone=1
+    elif (( ! landed )) && [[ -n "$expected" ]]; then
+        flags=$(preview_push "--force-with-lease=refs/heads/$head_ref:$expected") || true
+        if grep -q '^!$' <<< "$flags"; then moved=1; fi
+    fi
+    if (( landed )); then
+        echo "fleet-pr-amend-push: git reported a failure, but origin/$head_ref is at HEAD: the push landed." >&2
+        return 0
+    fi
+    if (( moved )); then
+        echo "fleet-pr-amend-push: push REFUSED — origin/$head_ref moved since you checked out (another agent pushed). Do NOT force past this: re-run fleet-pr-checkout-detached to re-base on their commit, re-apply your amendment, then push again." >&2
+        return 1
+    fi
+    if (( gone )); then
+        echo "fleet-pr-amend-push: push FAILED — origin/$head_ref does not exist on the remote; it was probably deleted when the PR merged or closed. Your commit is still local: keep it with 'git branch amend-wip-$(git rev-parse --short HEAD) HEAD', then check the PR. Do NOT re-run fleet-pr-checkout-detached, which cannot fetch a deleted branch." >&2
+        return 1
+    fi
+    echo "fleet-pr-amend-push: push FAILED — origin/$head_ref was not seen to move. Your commit is still local: fix the error above and re-run the same command. Do NOT re-run fleet-pr-checkout-detached, which would discard it." >&2
+    return 1
 }
 
 warn_net_removed() {
@@ -284,8 +328,7 @@ if [[ "$continue_mode" -eq 1 ]]; then
         exit 1
     fi
     if ! git push origin "HEAD:$head_ref"; then
-        echo "fleet-pr-amend-push --continue: fast-forward push failed (remote rejected)." >&2
-        exit 1
+        settle_failed_push "$remote_tip" || exit 1
     fi
     mark_consumed
     printf 'fleet-pr-amend-push: --continue fast-forwarded origin/%s (no force needed)\n' "$head_ref"
@@ -304,8 +347,7 @@ git fetch origin "$head_ref" >/dev/null 2>&1 || true
 remote_tip=$(git rev-parse "origin/$head_ref" 2>/dev/null || echo "")
 if [[ -n "$remote_tip" ]] && git merge-base --is-ancestor "$remote_tip" HEAD 2>/dev/null; then
     if ! git push origin "HEAD:$head_ref"; then
-        echo "fleet-pr-amend-push: fast-forward push failed (remote rejected)." >&2
-        exit 1
+        settle_failed_push "$remote_tip" || exit 1
     fi
     mark_consumed
     printf 'fleet-pr-amend-push: fast-forwarded origin/%s (no force needed)\n' "$head_ref"
@@ -328,8 +370,7 @@ else
     lease="--force-with-lease"
 fi
 if ! git push "$lease" origin "HEAD:$head_ref"; then
-    echo "fleet-pr-amend-push: push REFUSED — origin/$head_ref moved since you checked out (another agent pushed). Do NOT force past this: re-run fleet-pr-checkout-detached to re-base on their commit, re-apply your amendment, then push again." >&2
-    exit 1
+    settle_failed_push "${base_sha:-$remote_tip}" || exit 1
 fi
 
 # Spend the sentinel so subsequent commit-and-push in this worktree

@@ -556,6 +556,52 @@ class Prune(unittest.TestCase):
             data["degraded"] = degraded
         (state_dir / "state.json").write_text(json.dumps(data))
 
+    def test_parked_conflict_requires_durable_refusal(self):
+        held = "fleet:amending-mac-pool-3"
+        pr = {"mergeable": "CONFLICTING", "labels": [held]}
+        self.assertFalse(runtime._parked_conflict(pr))
+        pr["labels"].append("fleet:design-proposed")
+        self.assertTrue(runtime._parked_conflict(pr))
+        self.assertFalse(runtime._parked_conflict(dict(pr, mergeable="UNKNOWN")))
+
+    def test_missing_pr_slice_preserves_merge_route(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "state"
+            alerts = Path(temp) / "alerts"
+            self._write_problem(state, alerts, "route:merge:engine:81")
+            self._write_state(state, {"engine": {}})
+            self.assertEqual(runtime.prune(state, alerts), [])
+            self._write_state(state, {"engine": {"prs": []}})
+            self.assertEqual(runtime.prune(state, alerts), ["route:merge:engine:81"])
+
+    def test_only_parked_merge_route_retires_on_healthy_snapshot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "state"
+            alerts = Path(temp) / "alerts"
+            parked = "route:merge:engine:81"
+            keys = [parked, "route:merge:game:81", "route:review:engine:81",
+                    "route:merge:engine:82", "route:merge:engine:83"]
+            tags = {key: self._write_problem(state, alerts, key, count=7, with_alert=True)
+                    for key in keys}
+            conflict = {"number": 81, "mergeable": "CONFLICTING", "labels": []}
+            repos = {"engine": {"prs": [
+                dict(conflict, labels=["fleet:gated"]),
+                dict(conflict, number=82, labels=["fleet:amending-mac-pool-3"]),
+                {"number": 83, "mergeable": "CONFLICTING"},
+            ]}, "game": {"prs": [conflict]}}
+            self._write_state(state, repos, degraded=["engine.prs"])
+            self.assertEqual(runtime.prune(state, alerts), [])
+            self._write_state(state, repos)
+            self.assertEqual(runtime.prune(state, alerts), [parked])
+            self.assertEqual(runtime.prune(state, alerts), [])
+            for key, tag in tags.items():
+                for path in (state / "runtime-problems" / (tag + ".json"),
+                             alerts / ("fleet-runtime-" + tag)):
+                    if key == parked:
+                        self.assertFalse(path.exists())
+                    else:
+                        self.assertEqual(json.loads(path.read_text())["count"], 7)
+
     def test_closed_target_removes_both_files_open_target_survives(self):
         with tempfile.TemporaryDirectory() as temp:
             state_dir = Path(temp) / "state"

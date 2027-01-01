@@ -113,6 +113,33 @@ TEST(WorldConfigMetalOverlap, StartSleepSlicesAreOffByDefaultAndSetByPresetAlone
     EXPECT_FALSE(sliced["metal_overlap_start_spin_only"].get_boolean());
 }
 
+TEST(WorldConfigMetalOverlap, GpuDelayInjectionIsOffByDefaultAndSetByPresetAlone) {
+    const IRTest::ScopedTempDir tempDir("world-config-metal-overlap");
+    const auto directory = tempDir.path();
+    const auto source = directory / "ir_metal_gpu_delay_config.lua";
+    const auto preset = directory / "ir_metal_gpu_delay_preset.lua";
+    {
+        std::ofstream out{source};
+        out << "config = { init_window_width = 640 }\n";
+    }
+    {
+        std::ofstream out{preset};
+        out << "config = { metal_test_gpu_delay_ms = 200.0, "
+               "metal_test_gpu_delay_first_frame = 100, "
+               "metal_test_gpu_delay_frame_interval = 80 }\n";
+    }
+    IREngine::WorldConfig defaults{source.string().c_str()};
+    EXPECT_DOUBLE_EQ(defaults["metal_test_gpu_delay_ms"].get_number(), 0.0);
+    EXPECT_EQ(defaults["metal_test_gpu_delay_first_frame"].get_integer(), 0);
+    EXPECT_EQ(defaults["metal_test_gpu_delay_frame_interval"].get_integer(), 0);
+    IREngine::WorldConfig delayed{source.string().c_str(), preset.string().c_str()};
+    EXPECT_DOUBLE_EQ(delayed["metal_test_gpu_delay_ms"].get_number(), 200.0);
+    EXPECT_EQ(delayed["metal_test_gpu_delay_first_frame"].get_integer(), 100);
+    EXPECT_EQ(delayed["metal_test_gpu_delay_frame_interval"].get_integer(), 80);
+    EXPECT_TRUE(delayed["metal_frame_overlap"].get_boolean());
+    EXPECT_EQ(delayed["init_window_width"].get_integer(), 640);
+}
+
 TEST(WorldConfigMetalOverlap, LeadModeOverrideIsEmptyByDefaultAndSetByPresetAlone) {
     const IRTest::ScopedTempDir tempDir("world-config-metal-overlap");
     const auto directory = tempDir.path();

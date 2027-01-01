@@ -18,6 +18,7 @@
 #
 # Checks (HARD => bounce):
 #   - no `## Plan` heading in the selected source
+#   - engine fleet paths without a nonempty Fault model
 #   - invalid literal sweep patterns or verifier arguments in inline code spans
 #   - a deferred-decision phrase ("decide during implementation", "option A or B",
 #     "TBD", "likely suspects", "decide explicitly rather than by omission", ...)
@@ -540,25 +541,68 @@ command_blocks = [block for block in criterion_blocks(acceptance)
 acceptance_commands = re.sub(r"`+", "", "\n".join(command_blocks))
 check_commands(command_blocks)
 blocks = criterion_blocks(acceptance_commands)
-# Affected-files paths are read from the section text alone, so the gated
-# check below does not depend on a tracked-file list being available.
-affected_text = named_section(plan, "affected files")
-affected = []
-for line in affected_text.splitlines():
-    code_paths = re.findall(r"`([^`]+)`", line)
-    if code_paths:
-        affected.extend(path.strip() for path in code_paths)
-        continue
-    match = re.match(r"^\s*[-*+]\s+([^\s—–-]+)", line)
-    if match:
-        affected.append(match.group(1).strip("`"))
-affected = [path for path in affected
-            if "/" in path or "." in Path(path).name]
 
-# Repository paths use "/" on every host; os.path.normpath would emit "\" on
-# native Windows and miss the gate.
-for path in dict.fromkeys(
-        posixpath.normpath(path.replace("\\", "/")) for path in affected):
+
+def section_lines(text, name, *, bullets_only=False):
+    """Keep descendant content, excluding the subheadings themselves."""
+    depth = None
+    in_bullet = False
+    for line in text.splitlines():
+        heading = re.match(r"^\s*(#{1,6})\s+(.+)$", line)
+        if heading:
+            in_bullet = False
+            level = len(heading[1])
+            if depth and level <= depth:
+                depth = None
+            if not depth and heading[2].strip().lower().startswith(name):
+                depth = level
+            continue
+        if not depth or not line.strip():
+            in_bullet = False
+            continue
+        if not bullets_only or re.match(r"^\s*[-*+]\s+", line):
+            in_bullet = True
+            yield line
+        elif in_bullet:
+            yield "- " + line.lstrip()
+
+
+def affected_paths(lines):
+    for line in lines:
+        bare = re.match(r"^\s*[-*+]\s+([^\s—–`]+)", line)
+        if bare:
+            yield bare[1].rstrip(":,")
+        for path in re.findall(r"`([^`]+)`", line):
+            yield path.strip()
+
+
+def requires_fault_model(path):
+    if path == "scripts/fleet/tests" or path.startswith("scripts/fleet/tests/"):
+        return False
+    if path == "scripts/fleet" or path.startswith("scripts/fleet/"):
+        return not path.lower().endswith((".md", ".markdown"))
+    return path in {
+        "engine/tools/bin/ir-acquire",
+        "engine/tools/lib/concurrency_helpers.sh",
+        "engine/tools/lib/quiet_window.py",
+    }
+
+
+def normalized_path(path):
+    # Repository paths use "/" even under native Windows.
+    return posixpath.normpath(path.replace("\\", "/"))
+
+
+if repo_ns == "engine":
+    unfenced = FENCE_RE.sub(" ", plan.replace("\r\n", "\n"))
+    bullets = section_lines(unfenced, "affected files", bullets_only=True)
+    if (any(requires_fault_model(normalized_path(path)) for path in affected_paths(bullets))
+            and not any(section_lines(unfenced, "fault model"))):
+        hard.append("fleet tooling in Affected files requires a nonempty '### Fault model' section")
+
+affected = [path for path in affected_paths(named_section(plan, "affected files").splitlines())
+            if "/" in path or "." in Path(path).name]
+for path in dict.fromkeys(map(normalized_path, affected)):
     if is_gated_self_config(path):
         warn.append(
             f"Affected files names gated self-config {path}: no dispatched role "

@@ -82,7 +82,6 @@ import time
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_baseline_status  # noqa: E402
@@ -388,9 +387,12 @@ def assess(repo, number):
 # --- writes --------------------------------------------------------------------
 
 
-def _write(args, action):
+def _write_label(repo, number, label, on, action):
+    """One label write; False when GitHub does not know the target. The rules on
+    who may release what are checked before this is called."""
     try:
-        done = fleet_github.run(args, capture_output=True, text=True, timeout=GH_TIMEOUT)
+        done = fleet_github.write_hold_label(repo, number, label, on, capture_output=True,
+                                             text=True, timeout=GH_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Refused(f"{action} failed: {exc}") from exc
     if done.returncode != 0 and "HTTP 404" not in done.stderr:
@@ -402,15 +404,12 @@ def _remove_label(repo, number, label):
     """Take one label off this pull request; whether it was on. The label stays
     in the repository's label list: deleting it there takes it off every item
     that carries it."""
-    return _write(["api", "-X", "DELETE",
-                   f"repos/{repo}/issues/{number}/labels/{quote(label, safe='')}"],
-                  f"removing {label}")
+    return _write_label(repo, number, label, False, f"removing {label}")
 
 
 def _add_label(repo, number, label):
     """Put a label on and see it there; the hold labels then on."""
-    if not _write(["api", "-X", "POST", f"repos/{repo}/issues/{number}/labels",
-                   "-f", f"labels[]={label}"], f"adding {label}"):
+    if not _write_label(repo, number, label, True, f"adding {label}"):
         raise Refused(f"{repo}#{number} was not found")
     return _confirm(repo, number, label)
 

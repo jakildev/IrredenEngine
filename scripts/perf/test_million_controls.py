@@ -1,8 +1,11 @@
 """The million matrix must interleave honestly and refuse a moved fingerprint."""
 
 import contextlib
+import hashlib
 import io
 import json
+import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +21,7 @@ from million_controls import (
     summarize,
     verify_artifacts,
 )
+from repeat_profile import runtime_identity
 
 REPORT = (
     "Frame time:   avg={mean:.2f}ms   p50=1.00ms   p95=2.00ms   p99={p99:.2f}ms   "
@@ -506,6 +510,210 @@ class CasesFileTest(unittest.TestCase):
         self.assertNotIn("common", recorded)
         self.assertEqual(set(recorded["case_common"]), set(recorded["cases"]))
         self.assertEqual(common, recorded["case_common"])
+
+
+class ResumeTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.tree = Path(temporary.name).resolve()
+        self.output = self.tree / "results"
+        demo = self.tree / "creations/demos/perf_grid"
+        for name in ("shaders", "scripts"):
+            (demo / name).mkdir(parents=True)
+        self.binary = demo / "IRPerfGrid"
+        self.binary.write_bytes(b"binary")
+        self.calls = []
+        self.stop_at = None
+        self.change_after = None
+        self.reports = {}
+
+    def launch(self, command, *, check, env):
+        directory = Path(command[command.index("--output") + 1])
+        self.calls.append((directory, env.get("IR_QUEUE_TIMEOUT")))
+        if len(self.calls) == self.stop_at:
+            directory.mkdir(parents=True)
+            (directory / "partial.log").touch()
+            raise InterruptedError
+        write_round(self.output, directory.parent.name, int(directory.name[6:]), 30.0,
+                    **self.reports.get(directory, {}))
+        path = directory / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest.update(runtime_identity(self.binary))
+        manifest["runs"][0].update(
+            clean=True, accepted=True,
+            report_sha256=hashlib.sha256((directory / "run-1.txt").read_bytes()).hexdigest(),
+        )
+        path.write_text(json.dumps(manifest))
+        if len(self.calls) == self.change_after:
+            self.binary.write_bytes(b"changed")
+
+    def matrix(self, *extra, resume=False, environment=None, power="AC"):
+        argv = ["controls", "--resume" if resume else "--output", str(self.output),
+                "--tree", str(self.tree), "--rounds", "2", *extra]
+        with (
+            patch("sys.argv", argv),
+            patch.dict(os.environ, environment or {}, clear=True),
+            patch("million_controls.METAL_HOST", False),
+            patch("million_controls.cmake_build_type", return_value="Debug"),
+            patch("repeat_profile.host_power_source", return_value=power),
+            patch("profile_matrix.subprocess.run", side_effect=self.launch),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(), 0)
+
+    def test_resume_only_missing_in_reverse_round_and_keep_partial(self):
+        self.stop_at = 11
+        with self.assertRaises(InterruptedError):
+            self.matrix()
+        self.assertEqual({limit for _, limit in self.calls}, {"3600"})
+        self.calls.clear()
+        self.matrix(resume=True, environment={"IR_QUEUE_TIMEOUT": "71"})
+        self.assertEqual(self.calls, [
+            (self.output / f"debug-profiling-on-yaw{pose}/round-2", "71") for pose in ("45", "0")
+        ])
+        self.assertEqual(len(list(self.output.glob("*/partial-*/partial.log"))), 1)
+        self.assertIn("Resumed at ", (self.output / "summary.md").read_text())
+
+    def test_remeasure_missing_dirty_refused_unjudged_truncated_and_edited(self):
+        self.matrix("--quiet-guard")
+        self.assertEqual({limit for _, limit in self.calls}, {None})
+        paths = [path for path, _ in self.calls[:6]]
+        (paths[0] / "run-1.txt").unlink()
+        for directory, key in zip(paths[1:4], ["clean", "accepted", "accepted"]):
+            path = directory / "manifest.json"
+            manifest = json.loads(path.read_text())
+            if directory == paths[3]:
+                del manifest["runs"][0][key]
+            else:
+                manifest["runs"][0][key] = False
+            path.write_text(json.dumps(manifest))
+        (paths[4] / "run-1.txt").write_text("truncated")
+        with (paths[5] / "run-1.txt").open("a") as report:
+            report.write("\n")
+        self.calls.clear()
+        self.matrix("--quiet-guard", resume=True)
+        self.assertEqual([path for path, _ in self.calls], paths)
+
+    def test_remeasure_a_run_the_matrix_refused(self):
+        first = [self.output / name / "round-1" for name in cases(["debug"])][0]
+        for fault, reason in (
+            ({"entities": 262_144}, "preset did not load"),
+            ({"stages": False}, "GPU stage rows missing"),
+            ({"zoom": 1.0}, "zoom 1.0"),
+        ):
+            with self.subTest(reason=reason):
+                self.reports = {first: fault}
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.matrix()
+                refused = (first / "run-1.txt").read_text()
+                kept = {path for path, _ in self.calls} - {first}
+                self.reports = {}
+                self.calls.clear()
+                self.matrix(resume=True)
+                launched = [path for path, _ in self.calls]
+                self.assertEqual(launched[0], first)
+                self.assertEqual({path.name for path in launched[1:]}, {"round-2"})
+                self.assertFalse(kept & set(launched))
+                moved, = first.parent.glob("partial-round-1-*/run-1.txt")
+                self.assertEqual(moved.read_text(), refused)
+                self.assertNotIn("ABORTED", (self.output / "summary.md").read_text())
+            shutil.rmtree(self.output)
+            self.calls.clear()
+
+    def stop_after_first(self, **fault):
+        """A matrix with one accepted run, which the matrix refuses when given a fault."""
+        first = [self.output / name / "round-1" for name in cases(["debug"])][0]
+        self.reports = {first: fault}
+        self.stop_at = 2
+        with self.assertRaises(InterruptedError):
+            self.matrix()
+        self.stop_at = None
+        return first
+
+    def refuse_changed_artifacts(self, witness, power="AC"):
+        """Resume starts nothing, and the run that recorded the change stays in place."""
+        recorded = (witness / "manifest.json").read_text()
+        directories = set(self.output.glob("*/*"))
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, f"{witness.name}: .* changed before resume"):
+            self.matrix(resume=True, power=power)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(set(self.output.glob("*/*")), directories)
+        self.assertEqual((witness / "manifest.json").read_text(), recorded)
+        self.assertFalse((self.output / "resumes.txt").exists())
+
+    def test_a_refused_run_alone_witnesses_changed_artifacts(self):
+        first = self.stop_after_first(entities=262_144)
+        self.refuse_changed_artifacts(first, power="Battery")
+        for path in (self.binary, self.binary.parent / "shaders/x",
+                     self.binary.parent / "scripts/x"):
+            with self.subTest(path=path.name):
+                before = path.read_bytes() if path.exists() else None
+                path.write_bytes(b"changed")
+                self.refuse_changed_artifacts(first)
+                if before is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(before)
+        self.reports = {}
+        self.matrix(resume=True)
+        self.assertEqual(self.calls[0][0], first)
+
+    def test_a_binary_changed_after_a_refused_run_is_not_forgotten(self):
+        first = [self.output / name / "round-1" for name in cases(["debug"])][0]
+        self.reports = {first: {"entities": 262_144}}
+        self.change_after = 1
+        with self.assertRaisesRegex(ValueError, "binary changed during the matrix"):
+            self.matrix()
+        self.refuse_changed_artifacts(first)
+
+    def test_a_run_with_a_lost_report_still_witnesses_changed_artifacts(self):
+        first = self.stop_after_first()
+        (first / "run-1.txt").write_text("truncated")
+        self.binary.write_bytes(b"changed")
+        self.refuse_changed_artifacts(first)
+
+    def test_a_run_set_aside_earlier_still_witnesses_changed_artifacts(self):
+        first = self.stop_after_first(entities=262_144)
+        self.calls.clear()
+        self.stop_at = 1
+        with self.assertRaises(InterruptedError):
+            self.matrix(resume=True)
+        self.stop_at = None
+        (self.output / "resumes.txt").unlink()
+        moved = next(first.parent.glob("partial-round-1-*/manifest.json")).parent
+        self.binary.write_bytes(b"changed")
+        self.refuse_changed_artifacts(moved)
+
+    def test_runs_that_disagree_on_the_scene_are_refused_not_chosen(self):
+        self.reports = {self.output / "debug-profiling-on-yaw0/round-2": {"visible": 8.0}}
+        with self.assertRaisesRegex(ValueError, "yaw0: builds disagree"):
+            self.matrix()
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "yaw0: builds disagree"):
+            self.matrix(resume=True)
+        self.assertEqual(self.calls, [])
+
+    def test_preflight_refuses_argument_and_runtime_drift_before_launch(self):
+        self.matrix()
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "arguments"):
+            self.matrix("--frames", "400", resume=True)
+        with self.assertRaisesRegex(ValueError, "host_power"):
+            self.matrix(resume=True, power="Battery")
+        for path, key in ((self.binary, "binary"), (self.binary.parent / "shaders/x", "shader"),
+                          (self.binary.parent / "scripts/x", "runtime_scripts")):
+            with self.subTest(key=key):
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, key):
+                    self.matrix(resume=True)
+                if path == self.binary:
+                    path.write_bytes(b"binary")
+                else:
+                    path.unlink()
+        self.assertEqual(self.calls, [])
 
 
 class FingerprintTest(unittest.TestCase):

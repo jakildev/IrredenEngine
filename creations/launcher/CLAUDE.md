@@ -63,8 +63,8 @@ which otherwise follows the display; a layout change passes every session at bot
 
 ## Gotchas
 
-- **Fixture-tier creations are hidden, never removed.** A typed filter still
-  finds them and the header's fixtures button lists them.
+- **The `perf` group is listed with Fixtures off.** Other fixture-tier creations
+  appear with a typed filter or when Fixtures is on.
 - **Only one child at a time.** A Build, an editor launch and a Run share the
   engine's single tool slot; `handOff` raises while a tool run is live, so Run
   on an unbuilt target waits for its Build to exit.

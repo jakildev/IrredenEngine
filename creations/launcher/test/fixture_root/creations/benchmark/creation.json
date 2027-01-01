@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Benchmark",
+  "description": "Fixture for the launcher's default listing of performance scenes.",
+  "group": "perf",
+  "tier": "fixture",
+  "tags": ["stub"],
+  "kind": "test",
+  "targets": [{"name": "IRBenchmarkProbe", "display": "Benchmark", "presets": []}]
+}
