@@ -155,11 +155,9 @@ other terminal errors, including permission failures, as usual.
 The hook gates a call, not the runtime. A call that returns inside a hold, or a
 park that reaches its bound there, hands the model a turn, and a Codex turn
 reads above `[quiet] settle_cpu`. So the launcher names the `codex exec` process
-to its lease, and the window stops that process as its hold begins and continues
-it at the release. The session loses the length of the hold, at most `[quiet]
-max_seconds`. A running command can continue until its output fills the pipe.
-Further writes block until the runtime resumes reading at release. The runtime
-also reads any pending refusal then. `[quiet] hold_runtimes =
+to its lease. On macOS and Linux a hold pauses other registered sessions
+and their running commands for up to `[quiet] max_seconds`. Command deadlines
+keep advancing. The runtime reads any pending refusal at release. `[quiet] hold_runtimes =
 "off"` in `host.toml` turns the stop off for a host. What a window certifies:
 [`engine/tools/README.md`](../../engine/tools/README.md).
 

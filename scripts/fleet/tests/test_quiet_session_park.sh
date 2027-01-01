@@ -500,7 +500,10 @@ HOLDS_RUNTIMES=$(python3 -c 'import signal; print(hasattr(signal, "SIGSTOP"))' |
 # A host that stops no runtime has nothing to read here.
 runtime_stopped() {
     [[ "$HOLDS_RUNTIMES" == True ]] || return 0
-    [[ "$(ps -o stat= -p "$RUNTIME_PID" 2>/dev/null)" == *T* ]]
+    PYTHONPATH="$REPO_ROOT/engine/tools/lib" python3 -c '
+import quiet_window, sys
+sys.exit(quiet_window.process_state(int(sys.argv[1]))[1] != "T")
+' "$RUNTIME_PID"
 }
 
 fault_count() { grep -c . "$CASE/fired-$1" 2>/dev/null; }

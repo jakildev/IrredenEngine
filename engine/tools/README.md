@@ -422,11 +422,17 @@ drain limit and settling rules unchanged.
 - A lease may name its *runtime*, the process whose own work no hook gates:
   `ir-acquire --quiet-lease <tag> runtime <pid>`. A model runtime takes a turn
   whenever a call it waits on returns or a hook's park ends, and that turn can
-  read busy. The barrier stops each named runtime (`SIGSTOP`) as the hold
-  begins, and the release continues it (`SIGCONT`); a call that returned or was
-  refused meanwhile is read then. The lease that asked for the window keeps its
-  runtime, because its benchmark writes to it. Each stop is recorded in the
-  lease before it is sent. It names no window: one window holds at a time, and
+  read busy. On macOS and Linux, the barrier stops each named runtime and
+  its running commands (`SIGSTOP`), checking for children after each parent
+  stops. The requesting session, measurement and live parkers keep running.
+  A GPU or perf owner in the tree gets time to release its lock during drain.
+  If protection fails or runs out of time, the barrier unwinds its stops and
+  refuses the launch. It leaves a process already stopped by someone else alone.
+  Release sends `SIGCONT`. Wall clocks keep advancing, so a command can time
+  out immediately on return and an external watchdog can fire during the hold.
+  No timeout is extended. Before each signal, the barrier records the lease,
+  PID and start stamp in the lease for a runtime or in `quiet/stops/` for a
+  descendant. It names no window: one window holds at a time, and
   every recorded stop is that window's. Its finish continues each runtime and
   reports each loss, a stop that an earlier window left pending included. No
   sweep undoes a stop while a window holds. Once none does, because the owner
