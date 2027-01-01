@@ -101,9 +101,10 @@ class CreationArgsTest(unittest.TestCase):
         self.assertIn(f"baseline raised: creation {self.ROOT}: 1 -> 2", output)
 
     def test_unreadable_ref_fails(self):
-        result, _, errors = self.run_main("--against", "missing")
+        result, output, errors = self.run_main("--against", "missing")
         self.assertEqual(result, 2)
         self.assertIn("cannot measure missing", errors)
+        self.assertNotIn("note: ", output)
 
     def test_launcher_move_and_source_selection(self):
         self.add_text("creations/launcher/main.cpp", self.NEW)
@@ -112,9 +113,41 @@ class CreationArgsTest(unittest.TestCase):
         self.commit()
         self.add_text("creations/launcher/main.cpp", "")
         self.add_text("creations/launcher/src/args.hpp", self.NEW)
-        (self.root / "creations/launcher/untracked.cpp").write_text(self.NEW)
         self.assertEqual(lint.scan_tree(), {"creations/launcher": ["--new"]})
         self.assertEqual(self.run_main("--against", "HEAD")[0], 0)
+
+    def test_untracked_source_counts_and_ignored_source_does_not(self):
+        self.add_text(self.MAIN, "")
+        self.add_text(".gitignore", "creations/private/\n")
+        self.commit()
+        ignored = self.root / "creations/private/game/main.cpp"
+        ignored.parent.mkdir(parents=True)
+        ignored.write_text(self.NEW)
+        result, output, errors = self.run_main("--against", "HEAD")
+        self.assertEqual(result, 0, output + errors)
+        self.assertNotIn("private", output)
+        (self.root / self.ROOT / "split.cpp").write_text(self.NEW)
+        result, output, _ = self.run_main("--against", "HEAD")
+        self.assertEqual(result, 1, output)
+        self.assertIn("budget 0 at HEAD (+1); new: --new", output)
+        self.assertNotIn("private", output)
+
+    def test_only_a_run_unlike_the_hosted_one_says_so(self):
+        self.add_text(self.MAIN, "")
+        self.commit()
+        self.git("switch", "-qc", "ahead")
+        self.add_text("unrelated.txt", "x\n")
+        self.commit()
+        self.git("switch", "-q", "-")
+        for mode, reason in (((), "(no --against)"),
+                             (("--against", "ahead"), "(HEAD does not contain ahead)")):
+            result, output, errors = self.run_main(*mode)
+            self.assertEqual(result, 0, output + errors)
+            notes = [line for line in output.splitlines() if line.startswith("note: ")]
+            self.assertEqual(len(notes), 1, output)
+            self.assertIn(reason, notes[0])
+            self.assertIn("lint_creation_args.py --against origin/master", notes[0])
+        self.assertNotIn("note: ", self.run_main("--against", "HEAD")[1])
 
     def test_multi_line_and_every_declaration_form_count(self):
         text = (
