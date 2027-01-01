@@ -117,7 +117,7 @@ production header `lua_hierarchy_bindings.hpp` is not edited.
 | `sol2_bridge.cpp` | Reads a `LuaEntity` that sol2 registered. The one prototype source that includes sol2 |
 | `sol2_twin.hpp`, `.cpp` | The production binding compiled as one source file, for the compile-time comparison |
 | `sol2_exit_prototype_test.cpp` | 31 cases in a Lua state that sol2 also binds |
-| `sol2_exit_prototype_layer_first_test.cpp` | 7 cases on a plain `lua_State`, with no sol2 header in the file |
+| `sol2_exit_prototype_layer_first_test.cpp` | 8 cases on a plain `lua_State`, with no sol2 header in the file |
 | `time_trace_share.py` | The measurement script for the section below |
 
 How the layer is built, where it differs from sol2 by design:
@@ -202,6 +202,7 @@ its check removed, and failed:
 | `requireNumber` accepts numeric strings | `GetterCheckRejectsAValueOfTheWrongLuaType` |
 | `requireObject` skips the metatable comparison | `UsertypeCheckRejectsUserdataOfAnotherType` and 3 others |
 | `requireObject` reads a relative index after its own push | `ObjectIsReadAtAbsoluteAndRelativeIndices` |
+| `requireObject` reads the value's type after its own push | `FunctionCallCheckRejectsAMissingArgument`, `MissingObjectArgumentIsNamedAsNoValue` |
 | `pushInteger` pushes an inexact integer | `NumericCheckRejectsAnIntegerWithNoExactLuaNumber` |
 | `requireCallable` accepts any value | `ReferenceCheckRejectsAValueThatIsNotCallable` and 3 others |
 | `requireCallable` accepts any `__call` | `ReferenceCheckHoldsWithNoChildToVisit` |
@@ -360,7 +361,7 @@ python3 test/script/sol2_exit_prototype/time_trace_share.py \
 | Host | `darwin-arm64-m4-max-m4-max`: Apple M4 Max, 14 cores, 36 GB |
 | Build | preset `macos-debug`, Unix Makefiles, `-j6`, `IRREDEN_DEBUG_INFO=LINES`, no compiler launcher |
 | Tools | Apple clang version 21.0.0 (clang-2100.1.1.101), cmake version 4.3.1 |
-| Runs | two clean builds, of `6455bb648` and of `50d27acd3`, both commits of this change's branch; five compile-in-turn rounds after each. The C++ sources are the same in both; the second commit changes only the script, which gained the "in its files" column. Both are older than the layer's present form: the checks on relative indices, closures and `__call`, and `addMethod` and `isRegistered`, came later and were not measured |
+| Runs | two clean builds, of `6455bb648` and of `50d27acd3`, both commits of this change's branch; five compile-in-turn rounds after each. The C++ sources are the same in both; the second commit changes only the script, which gained the "in its files" column. Both are older than the layer's present form: the checks on relative indices, missing arguments, closures and `__call`, and `addMethod` and `isRegistered`, came later and were not measured |
 | Records | [`share-6455bb648.json`](assets/sol2-exit-cost/share-6455bb648.json), [`share-50d27acd3.json`](assets/sol2-exit-cost/share-50d27acd3.json) |
 | Kind | unguarded diagnostics, like the ranking. Other builds ran on the host during both, so read the shares, not the seconds. `docs/agents/VALIDATION-PERF.md` ("Timing captures") does not accept an unguarded reading as evidence of a speed difference |
 
@@ -470,17 +471,23 @@ diagnostic readings point to "holds" and are not counted.
 Test 3a reads shares inside one traced build. The plan names that attribution
 for it, and it is not a before-and-after timing, so it is applied as read.
 
-**What would settle 3b.** One quiet-guarded hold that compiles the two units in
-turn for five rounds, the way `time_trace_share.py --build-dir` already does on
-a traced build. 3b holds if every `hierarchy_bindings.cpp` round is below every
-`sol2_twin.cpp` round. Two things come first:
+**What would settle 3b.** One quiet-guarded hold that compiles the units in
+turn for five rounds, on a build of the commit it names:
 
-- **The plan has to name the capture.** `docs/agents/VALIDATION-PERF.md` allows
-  a guarded capture only when the accepted plan gives its command, host,
-  commit, run count and record path. The plan of #7050 does not.
-- **The record has to be one the grader reads.**
-  `scripts/perf/capture_evidence.py` reads `manifest.json` and `report.json`
-  records, and `time_trace_share.py` writes neither form.
+```bash
+D=docs/perf/build-time/<host-slug>/sol2-exit-twin
+ir-acquire --quiet-guard --quiet-report $D/quiet.report benchmark -- \
+    python3 test/script/sol2_exit_prototype/time_trace_share.py \
+    --build-dir build --turn-only --rounds 5 --output $D/manifest.json
+python3 scripts/perf/capture_evidence.py $D
+```
+
+3b holds if every `hierarchy_bindings.cpp` round is below every
+`sol2_twin.cpp` round. `capture_evidence.py` accepts the record only when the
+hold reads `GUARDED`. The capture has not been run:
+`docs/agents/VALIDATION-PERF.md` allows one only when the accepted plan names
+its command, host, commit, run count and record path, and the plan of #7050
+does not name them yet.
 
 One reading decides test 3a, and the owner should see it. "Third-party" is
 read here as the dependencies the engine pins in

@@ -224,6 +224,22 @@ TEST_F(Sol2ExitPrototypeLayerFirst, ObjectIsReadAtAbsoluteAndRelativeIndices) {
     EXPECT_EQ(lua_gettop(m_state), 2);
 }
 
+// The slot of a missing argument is the one the check's own push fills next.
+TEST_F(Sol2ExitPrototypeLayerFirst, MissingObjectArgumentIsNamedAsNoValue) {
+    ASSERT_TRUE(OwnedLua::registerType<LayerFirstVec>(m_state, "LayerFirstVec", {}));
+    for (int present : {0, 1}) {
+        SCOPED_TRACE(present);
+        lua_settop(m_state, present);
+        try {
+            OwnedLua::requireObject<LayerFirstVec>(m_state, present + 1, "self");
+            ADD_FAILURE() << "a missing argument was accepted";
+        } catch (const OwnedLua::Error &raised) {
+            EXPECT_STREQ(raised.what(), "self must be LayerFirstVec userdata, received no value");
+        }
+        EXPECT_EQ(lua_gettop(m_state), present);
+    }
+}
+
 // The destination is checked before the callable moves into the Lua state, so
 // a refused registration destroys it at once.
 TEST_F(Sol2ExitPrototypeLayerFirst, RefusedClosureReleasesItsCapture) {

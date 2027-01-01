@@ -409,6 +409,11 @@ TEST_F(Sol2ExitPrototypeSafety, FunctionCallCheckRejectsAMissingArgument) {
         "IRProtoEntity.forEachChild: fn must be a function, received no value"
     );
     EXPECT_EQ(error("probe.number()"), "probe.number: value must be a number, received no value");
+    EXPECT_EQ(error("body.x()"), "ProbeBody.x: self must be ProbeBody userdata, received no value");
+    EXPECT_EQ(
+        error("body:setPos()"),
+        "ProbeBody.setPos: pos must be ProbeVec userdata, received no value"
+    );
 }
 
 TEST_F(Sol2ExitPrototypeSafety, CppExceptionReachesLuaWithItsWhatText) {

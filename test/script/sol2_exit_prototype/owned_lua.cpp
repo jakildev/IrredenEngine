@@ -234,6 +234,8 @@ std::optional<std::vector<std::string>> memberNames(lua_State *state, const void
 void *requireObject(lua_State *state, int index, const void *key, const char *what) {
     const int object = absoluteIndex(state, index);
     const int top = lua_gettop(state);
+    // Read before the first push, which fills the slot of a missing argument.
+    const int objectType = lua_type(state, object);
     requireStack(state, 3);
     pushTypeMetatable(state, key);
     if (!isTable(state, -1)) {
@@ -245,8 +247,8 @@ void *requireObject(lua_State *state, int index, const void *key, const char *wh
     lua_pop(state, 1);
 
     std::string received;
-    if (lua_type(state, object) != LUA_TUSERDATA) {
-        received = describe(state, object);
+    if (objectType != LUA_TUSERDATA) {
+        received = lua_typename(state, objectType);
     } else if (lua_getmetatable(state, object) == 0 || lua_rawequal(state, -1, -2) == 0) {
         received = "userdata of another type";
     }

@@ -10,6 +10,7 @@ prototype's source files compiled in turn with their sol2 twin.
 Usage:
     time_trace_share.py --ref <commit> --output <file.json> [--rounds <n>]
     time_trace_share.py --build-dir <traced build dir> --output <file.json>
+    time_trace_share.py --build-dir <build dir> --turn-only --output <dir>/manifest.json
 
 How time is split. A unit's total is its `ExecuteCompiler` event. Three kinds
 of event own time: a `Source` event (one included file), an `InstantiateClass`
@@ -27,9 +28,15 @@ The split understates a library in two ways. A standard-library header or
 template that a library pulls in is counted as the toolchain's. Clang drops
 events shorter than 500 microseconds, so their time stays with the parent.
 
-Both modes are unguarded diagnostics: other work on the host moves the
+The first two modes are unguarded diagnostics: other work on the host moves the
 seconds. The compile-in-turn readings alternate the units so that both sides
 meet the same load.
+
+`--turn-only` compiles the units in turn and reads no other trace, so it is
+short enough for one quiet-guarded hold. It holds nothing itself: each round
+says `unknown`, and `scripts/perf/capture_evidence.py` counts it only when the
+hold around it wrote `GUARDED` to `quiet.report` in the same directory. The
+build's source tree has to match its commit, which the record names.
 """
 
 import argparse
@@ -180,8 +187,10 @@ def compile_in_turn(build_dir: Path, tree: Path, rounds: int) -> dict:
     commands = json.loads((build_dir / "compile_commands.json").read_text())
     seconds: Dict[str, List[float]] = {name: [] for name in COMPARED_UNITS}
     packages: Dict[str, Dict[str, float]] = {}
+    spans = []
     with tempfile.TemporaryDirectory(prefix="ir-sol2-exit-") as scratch:
         for _ in range(rounds):
+            launched = build_time.utc_now()
             for name in COMPARED_UNITS:
                 source = str(tree / PROTOTYPE_DIR / name)
                 entry = next(row for row in commands if row["file"] == source)
@@ -194,7 +203,38 @@ def compile_in_turn(build_dir: Path, tree: Path, rounds: int) -> dict:
                 shares = unit_shares(json.loads(output.with_suffix(".json").read_text()), tree)
                 seconds[name].append(round(sum(pair[0] for pair in shares.values()), 2))
                 packages[name] = rounded(shares, 2)
-    return {"rounds": rounds, "seconds": seconds, "packages_last_round": packages}
+            spans.append({"launched_utc": launched, "finished_utc": build_time.utc_now()})
+    return {"rounds": rounds, "seconds": seconds, "packages_last_round": packages,
+            "round_times": spans}
+
+
+def turn_record(build_dir: Path, tree: Path, rounds: int) -> dict:
+    """The compile-in-turn rounds as a manifest `capture_evidence.py` grades."""
+    git = ["git", "-C", str(tree)]
+    if build_time.capture([*git, "status", "--porcelain", "--untracked-files=no"]):
+        raise build_time.Failure(f"{tree} has uncommitted changes, so no commit names it")
+    commands = json.loads((build_dir / "compile_commands.json").read_text())
+    source = str(tree / PROTOTYPE_DIR / COMPARED_UNITS[0])
+    command = next(row["command"] for row in commands if row["file"] == source)
+    compiler = shlex.split(command)[0]
+    turn = compile_in_turn(build_dir, tree, rounds)
+    return {
+        "tool": Path(__file__).name,
+        "host": build_time.host_slug(),
+        "commit": build_time.capture([*git, "rev-parse", "HEAD"]),
+        "compiler": build_time.capture([compiler, "--version"]).splitlines()[0],
+        "command": command.replace(str(tree), "<tree>"),
+        "runs": [{"round": index + 1, **span, "quiet": "unknown",
+                  "seconds": {name: values[index] for name, values in turn["seconds"].items()}}
+                 for index, span in enumerate(turn["round_times"])],
+    }
+
+
+def print_turn(seconds: Dict[str, List[float]]) -> None:
+    rounds = len(next(iter(seconds.values())))
+    print(f"\ncompiled in turn, {rounds} rounds, seconds per round")
+    for name, values in seconds.items():
+        print(f"  {name:28} " + " ".join(f"{value:.2f}" for value in values))
 
 
 def print_report(document: dict) -> None:
@@ -204,11 +244,7 @@ def print_report(document: dict) -> None:
             percent = 100 * row["seconds"] / table["seconds"]
             print(f"  {package:24} {row['seconds']:8.1f} s {percent:5.1f}%"
                   f"   in its files {row['in_its_files']:7.1f} s")
-    turn = document.get("compiled_in_turn")
-    if turn:
-        print(f"\ncompiled in turn, {turn['rounds']} rounds, seconds per round")
-        for name, values in turn["seconds"].items():
-            print(f"  {name:28} " + " ".join(f"{value:.2f}" for value in values))
+    print_turn(document["compiled_in_turn"]["seconds"])
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -218,12 +254,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--build-dir", type=Path, help="an existing build made with -ftime-trace")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=5, help="compile-in-turn rounds")
+    parser.add_argument("--turn-only", action="store_true",
+                        help="with --build-dir: only the compile-in-turn rounds, as a manifest")
     parser.add_argument("--prepare-jobs", type=int, default=6, help="-j of the scratch build")
     options = parser.parse_args(argv)
     if bool(options.ref) == bool(options.build_dir):
         parser.error("give exactly one of --ref and --build-dir")
+    if options.turn_only and (not options.build_dir or options.output.name != "manifest.json"):
+        parser.error("--turn-only needs --build-dir and an --output named manifest.json")
+    if options.rounds < 1:
+        parser.error("--rounds must be at least 1")
     try:
-        if options.build_dir:
+        if options.turn_only:
+            build_dir = options.build_dir.resolve()
+            document = turn_record(build_dir, build_dir.parent, options.rounds)
+        elif options.build_dir:
             build_dir = options.build_dir.resolve()
             document = {"build_dir": str(build_dir),
                         "shares": share_tables(build_dir, build_dir.parent),
@@ -250,7 +295,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return failure.code
     options.output.parent.mkdir(parents=True, exist_ok=True)
     options.output.write_text(json.dumps(document, indent=2) + "\n")
-    print_report(document)
+    if options.turn_only:
+        print_turn({name: [run["seconds"][name] for run in document["runs"]]
+                    for name in COMPARED_UNITS})
+    else:
+        print_report(document)
     print(f"\nwrote {options.output}")
     return 0
 
