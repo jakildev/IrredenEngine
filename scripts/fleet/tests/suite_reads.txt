@@ -112,6 +112,7 @@ docs/perf/build-time/**                                          test_lint_comme
 docs/perf/current-master-qualification/refused-44e89a222/release-profiling-on-yaw0/round-1/manifest.json test_perf_gate_controls.py
 docs/perf/fog-ceiling-retention/body-exemption-first/excluded-head-identity-2-quiet-breach/manifest.json test_perf_gate_controls.py
 docs/perf/metal-frame-overlap/presented-correction/raw/offscreen-0/r1/million-head-overlap/manifest.json test_perf_gate_controls.py
+engine/data/images/irreden_engine_logo_v6_alpha.png              test_launcher_shortcut.sh
 engine/entity/src/archetype.cpp                                  test_lint_rules_sweeps.py
 engine/math/include/irreden/ir_math.hpp                          test_lint_rules_sweeps.py
 engine/prefabs/irreden/render/sun_face_query_layout.hpp          test_lint_rules_sweeps.py
@@ -322,6 +323,8 @@ scripts/ratchet_registry.py                                      test_fleet_mast
 scripts/ratchet_registry.py                                      test_fleet_merge_class.py
 scripts/ratchet_registry.py                                      test_fleet_ratchet_tighten.py
 scripts/ratchet_registry.py                                      test_fleet_up_config_routes.py
+scripts/render-compare.py                                        test_launcher_shortcut.sh
+scripts/render_metric_util.py                                    test_launcher_shortcut.sh
 scripts/tests/run_all.sh                                         test_suite_annotation_producers.py
 test/CMakeLists.txt                                              test_lint_dependency_pins.py
 scripts/tighten_prefab_header_baseline.py                        test_prefab_header_compile_target.sh

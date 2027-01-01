@@ -12,6 +12,7 @@ config = {
     fullscreen = false,
     monitor_index = -1,
     monitor_name = "",
+    application_id = "dev.jakil.irreden.launcher",
     subdivision_mode = "none",
     voxel_render_subdivisions = 1,
 

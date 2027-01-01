@@ -1,0 +1,3 @@
+// GLFW gives its window class the icon resource of this name, so the window
+// carries the logo before the engine sets one at run time.
+GLFW_ICON ICON "irreden.ico"

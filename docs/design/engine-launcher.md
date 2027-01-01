@@ -774,6 +774,18 @@ stable while the installed launcher changes. The checked-in Irreden logo is
 converted with macOS `sips` and `iconutil` during installation; launching the
 app needs no packaging tool.
 
+**Windows has a Start menu shortcut with the same identifier.** `Irreden.cmd
+--install` compiles `creations/launcher/windows-starter.cs` with the .NET
+Framework compiler that Windows includes, into `%LOCALAPPDATA%\Irreden`, and
+points `Irreden.lnk` at the result. That starter runs the checkout's
+`Irreden.cmd` with no console window and logs its output beside itself. It
+shows a notice with the newest line while no window of the start is on screen,
+and the end of the log when the start fails. The shortcut, the starter and the
+launcher (config key `application_id`) carry `dev.jakil.irreden.launcher`, which
+is what lets the taskbar keep them on one button. The icon is
+`creations/launcher/irreden.ico`, written from the logo by
+`scripts/launcher-icon.py`.
+
 The worker of an app launch offers the checkout a conservative source update. It
 fetches `origin` and fast-forwards only when the worktree is completely clean,
 the checked-out branch is `origin`'s symbolic default branch, and the remote

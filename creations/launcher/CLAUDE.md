@@ -22,6 +22,8 @@ python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> --gui-layout
 python3 scripts/gui-verify.py IRLauncher -- --gui-session multi_root --gui-layout-check
 python3 scripts/render-verify.py --target IRLauncher
 bash scripts/fleet/tests/run_all.sh --only ir_launcher
+bash scripts/fleet/tests/run_all.sh --only launcher_shortcut   # Windows start; on-screen cases are opt-in
+python3 scripts/launcher-icon.py --check
 ```
 
 Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
@@ -53,6 +55,9 @@ which otherwise follows the display; a layout change passes every session at bot
   names, or `--update-failed` without one, into the header row.
 - `scripts/checkouts.lua` — the nested checkouts `IR_SUPERVISOR_CHECKOUTS`
   reports: the Settings page, the log lines, and when to rescan.
+- `install-shortcut.ps1`, `windows-starter.cs` — the Windows Start menu
+  shortcut and the windowed program it targets; `irreden.ico` (written by
+  `scripts/launcher-icon.py`, never by hand) and `launcher.rc` — the icon.
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;
@@ -95,3 +100,8 @@ which otherwise follows the display; a layout change passes every session at bot
   a change. State that must survive a relayout lives on the zone, not a widget.
 - **A session clicks what `WidgetList.mark` names.** A new clickable control a
   session needs is marked where it is built; never click a position.
+- **The application id `dev.jakil.irreden.launcher` is in three places**:
+  `config.lua`, `windows-starter.cs` and `install-shortcut.ps1`. The taskbar
+  groups the launcher with its shortcut only while all three agree.
+- **Never run `install-shortcut.ps1` without both folder parameters in a
+  test.** Its defaults are the user's own Start menu and `%LOCALAPPDATA%`.
