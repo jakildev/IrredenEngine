@@ -42,7 +42,7 @@ For fleet tests, [allow for the slot wait and retry on exit 75](FLEET-RUNTIME.md
 
 ## Area pages
 
-Every other validator is on its area's page beside this file. Open a page
+Every other validator is on its area's page. Open a page
 when the change touches its area or a citation names a validator on its line.
 
 | Page | Read when the change touches | Validators |
