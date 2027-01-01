@@ -126,23 +126,17 @@ TEST(FrameStartPacing, LongCpuLeadReleasesInputAtFrameStart) {
     EXPECT_EQ(frame.time_, start);
 }
 
-TEST(FrameStartPacing, OpenGLLeadsALongCpuFrameByMoreThanMetal) {
-    SimulatedFrame openGL{kOpenGLFrameStartPacing};
-    SimulatedFrame metal{kMetalFrameStartPacing};
-    for (SimulatedFrame *frame : {&openGL, &metal}) {
-        frame->pacing_.recordCpuTime(0.00813);
-        frame->pacing_.recordGpuTime(0.01567);
-        frame->completionTime_ = 1.01567;
-    }
-    const auto openGLDelay = openGL.prepareCpu();
-    const auto metalDelay = metal.prepareCpu();
-    ASSERT_TRUE(openGLDelay);
-    ASSERT_TRUE(metalDelay);
-    EXPECT_NEAR(*openGLDelay, 0.01567 - 0.70 * 0.00813, 0.000003);
-    EXPECT_NEAR(*metalDelay, 0.0111985, 0.000003);
-    for (SimulatedFrame *frame : {&openGL, &metal}) {
-        EXPECT_TRUE(frame->pacing_.latestStart().longLead_);
-        EXPECT_EQ(frame->prepareInput(), 0.0);
+TEST(FrameStartPacing, BothDevicesKeepTheSameLongDeadline) {
+    for (const auto &parameters : {kOpenGLFrameStartPacing, kMetalFrameStartPacing}) {
+        SimulatedFrame frame{parameters};
+        frame.pacing_.recordCpuTime(0.00813);
+        frame.pacing_.recordGpuTime(0.01567);
+        frame.completionTime_ = 1.01567;
+        const auto delay = frame.prepareCpu();
+        ASSERT_TRUE(delay);
+        EXPECT_TRUE(frame.pacing_.latestStart().longLead_);
+        EXPECT_NEAR(*delay, 0.0111985, 0.000003);
+        EXPECT_EQ(frame.prepareInput(), 0.0);
     }
 }
 

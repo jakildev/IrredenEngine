@@ -18,9 +18,10 @@ struct FrameStartPacingParameters {
     double sleepSliceSeconds_ = 0.001;
     // Long lead also needs the latest frame's own CPU sample at the ratio.
     bool longLeadNeedsLatestSample_ = false;
-    // Share of the CPU estimate that long lead runs before the predicted GPU
-    // end. The rest delays the next submission past that end.
-    double longFraction_ = 0.55;
+    // A GPU sample enters the estimate at no more than this multiple of the
+    // estimate, or the preceding raw sample when that is larger: one long frame
+    // barely moves the estimate, and a second in a row counts as a load change.
+    double gpuSampleLimitRatio_ = std::numeric_limits<double>::infinity();
 };
 
 // An early GPU completion on OpenGL can miss the prediction by milliseconds.
@@ -31,16 +32,18 @@ inline constexpr FrameStartPacingParameters kOpenGLFrameStartPacing{
     .missStepSeconds_ = 0.00038,
     .hitStepSeconds_ = 0.00002,
     .maxAdjustmentSeconds_ = 0.004,
-    .longFraction_ = 0.70,
 };
 
 // One sleep, not slices: on an M4 Max at the million scene, 1 ms slices raised
 // the input-to-present mean by 0.50 ms and 4 ms slices by 0.39 ms; one sleep
 // read +0.002 ms. The smoothed CPU estimate lags a core-placement change by
 // many frames, so by itself it would hold long lead past the slow frames.
+// One sleep does not see an early completion, so the estimate that sets it must
+// not follow a single long GPU frame: the limit keeps it within the active tail.
 inline constexpr FrameStartPacingParameters kMetalFrameStartPacing{
     .sleepSliceSeconds_ = std::numeric_limits<double>::infinity(),
     .longLeadNeedsLatestSample_ = true,
+    .gpuSampleLimitRatio_ = 1.5,
 };
 
 // The device owns admission. The scheduler only observes completion and delays
@@ -63,8 +66,20 @@ class FrameStartPacing {
         updateEstimate(m_cpuSeconds, m_latestCpuSeconds);
     }
 
-    void recordGpuTime(double seconds) {
-        updateEstimate(m_submitToEndSeconds, seconds);
+    // Returns whether the sample limit replaced the sample.
+    bool recordGpuTime(double seconds) {
+        const double limit = m_submitToEndSeconds > 0.0
+                                 ? IRMath::max(
+                                       m_parameters.gpuSampleLimitRatio_ * m_submitToEndSeconds,
+                                       m_latestGpuSeconds
+                                   )
+                                 : std::numeric_limits<double>::infinity();
+        const bool limited = seconds > limit;
+        updateEstimate(m_submitToEndSeconds, limited ? limit : seconds);
+        if (seconds > 0.0) {
+            m_latestGpuSeconds = seconds;
+        }
+        return limited;
     }
 
     // Measurement only: fixes the lead mode; empty chooses it from the estimates.
@@ -82,7 +97,7 @@ class FrameStartPacing {
         }
         m_start.longLead_ = m_pinnedLongLead.value_or(estimatesSupportLongLead());
         m_start.leadSeconds_ = m_start.longLead_
-                                   ? m_parameters.longFraction_ * m_cpuSeconds
+                                   ? kLongFraction * m_cpuSeconds
                                    : kShortFraction * m_cpuSeconds + m_shortLeadAdjustment;
         const double deadline = submittedAt + m_submitToEndSeconds - m_start.leadSeconds_;
         const double start = now();
@@ -144,6 +159,7 @@ class FrameStartPacing {
 
   private:
     static constexpr double kShortFraction = 0.19;
+    static constexpr double kLongFraction = 0.55;
     static constexpr double kInputLeadSeconds = 0.00002;
     // A coalesced sleep can overshoot a sub-millisecond CPU frame, so the last
     // 2 ms before the deadline spin instead.
@@ -173,6 +189,7 @@ class FrameStartPacing {
     double m_cpuSeconds = 0.0;
     double m_latestCpuSeconds = 0.0;
     double m_submitToEndSeconds = 0.0;
+    double m_latestGpuSeconds = 0.0;
     double m_shortLeadAdjustment = 0.0;
 };
 
