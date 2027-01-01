@@ -66,6 +66,16 @@
 # appends `rollback-scan-incomplete` and exits 1. fleet-digest-tick runs it,
 # fleet-decisions and fleet-health read the ledger.
 #
+# A head refused only for cancelled runs of checks GitHub requires on master,
+# on which nothing else is red or unfinished, has each of those workflows re-run
+# once. The limit holds for all hosts together: a git ref of the engine
+# repository that is created once and never removed
+# (fleet_rerun_reservation.py), taken before the call. A refused, lost or
+# withheld call is not repeated. The call is a `rerun` event in the ledger, and
+# fleet-decisions tells the owner what is left to do. It needs the `all` class,
+# the engine repository and the App's Actions write permission, which serves
+# nothing else here.
+#
 # A GitHub refusal is counted per PR head. The third refusal holds that head;
 # permission refusals hold immediately. A refusal for want of the `workflows`
 # permission holds at once too, and its record asks fleet-rebase for a branch
@@ -90,6 +100,7 @@ import datetime as dt
 import functools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -106,24 +117,27 @@ import fleet_checks_aggregate as checks_aggregate  # noqa: E402
 import fleet_checks_red  # noqa: E402
 import fleet_gate_reader  # noqa: E402
 import fleet_github  # noqa: E402
+import fleet_host_gap  # noqa: E402
 import fleet_master_ci  # noqa: E402
 import fleet_master_reading  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
 import fleet_merge_hold  # noqa: E402
 import fleet_owed_workflows as owed_workflows  # noqa: E402
+import fleet_rerun_reservation as reservations  # noqa: E402
 import fleet_review_replay  # noqa: E402
 import fleet_suite_freshness as freshness  # noqa: E402
 import fleet_trial_merge  # noqa: E402
 import fleet_trust  # noqa: E402
+from fleet_gate_reader import GREEN_CONCLUSIONS, check_block_reason, is_all_checks  # noqa: E402
 
 sys.path.insert(0, str(HERE.parent))
 import ratchet_registry  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
 PROG = "fleet-automerge"
-PERMISSION_REFUSAL = "Resource not accessible by"
 # GitHub's refusal of the synchronous merge call for a member of a stack.
 STACK_REFUSAL = "asynchronous merge REST API"
+RERUN_TIMEOUT_SECS = 60
 ASYNC_POLL_SECS = 3
 ASYNC_WAIT_SECS = 90
 # An asynchronous merge unsettled this long with its PR still open is recorded
@@ -145,7 +159,6 @@ MAX_MERGE_REFUSALS = 3
 REVERT_TITLE_PREFIX = mc.REVERT_TITLE_PREFIX
 # GitHub search returns at most 1000 results, however far `--limit` reaches.
 REVERT_SCAN_LIMIT = 1000
-GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
 SUITE_WORKFLOW_PATH = f"{fleet_gate_reader.WORKFLOW_DIR}/{mc.SUITE_WORKFLOW}"
 # The job a failed suite turns red. A failure of any other job would not be
 # itemized by suite, so nothing on this host could supersede it.
@@ -367,6 +380,8 @@ class Assessment:
         self.deadline = deadline
         # Whether the owner's baseline label was on when baseline-edits was read.
         self.permitted = permitted
+        # The checks of a head refused for them, after every gate above passed.
+        self.short_of_green = None
 
     @property
     def class_name(self):
@@ -385,38 +400,6 @@ def pr_files(slug, number):
         ["api", f"repos/{slug}/pulls/{number}/files", "--paginate",
          "--jq", ".[] | [.filename, .previous_filename] | tojson"])]
     return [new for new, _ in rows], [old for _, old in rows if old]
-
-
-def is_all_checks(item, state):
-    return (isinstance(item, dict) and item.get("__typename") == "StatusContext"
-            and item.get("context") == checks_aggregate.CONTEXT
-            and item.get("state") == state)
-
-
-def check_block_reason(rollup):
-    """Why the rollup is short of green, or None. A pending `all-checks` status
-    is no reason here: `assess` settles it with `computed_all_checks`."""
-    if not isinstance(rollup, list) or not rollup:
-        return "no checks on the head"
-    for item in mc.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS):
-        if not isinstance(item, dict):
-            return "unreadable check entry"
-        if is_all_checks(item, "PENDING"):
-            continue
-        kind = item.get("__typename")
-        name = item.get("name") or item.get("context") or "?"
-        if kind == "StatusContext" and item.get("context") == "trial-merge":
-            continue
-        if kind == "CheckRun":
-            if item.get("status") != "COMPLETED" or item.get("conclusion") not in GREEN_CONCLUSIONS:
-                return (f"check {name} is {item.get('status') or '?'}/"
-                        f"{item.get('conclusion') or '?'}")
-        elif kind == "StatusContext":
-            if item.get("state") != "SUCCESS":
-                return f"status {name} is {item.get('state') or '?'}"
-        else:
-            return f"check {name} has unknown type {kind!r}"
-    return None
 
 
 def failed_suite_run(rollup):
@@ -1396,7 +1379,9 @@ def assess(slug, number, enablement, now, master_red, workflows, repo_on=True, *
     suite_run = failed_suite_run(view["statusCheckRollup"]) if (
         checks_reason and enablement.trial_enabled) else None
     if checks_reason and suite_run is None:
-        return refuse(checks_reason)
+        refused = refuse(checks_reason)
+        refused.short_of_green = view["statusCheckRollup"]
+        return refused
     reason = baseline_block_reason(slug, view, labels)
     if reason:
         return refuse(reason)
@@ -1765,7 +1750,7 @@ def record_refusal_count(paths, slug, assessment, error):
         return
     count = int(prior.get("count") or 0) + 1 if same_head else 1
     permission_hold = bool(same_head and prior.get("permission_hold"))
-    permission_hold = permission_hold or PERMISSION_REFUSAL in error
+    permission_hold = permission_hold or mc.PERMISSION_REFUSAL in error
     rec = {"repo": slug, "pr": assessment.number, "head": assessment.head,
            "error": error, "count": count, "permission_hold": permission_hold,
            "since": (prior.get("since") if same_head else None)
@@ -1905,8 +1890,8 @@ def async_wait_secs():
     return int(raw) if raw.isdigit() else ASYNC_WAIT_SECS
 
 
-class MergeWithheld(Exception):
-    """A merge command was kept from starting."""
+class RequestWithheld(Exception):
+    """A command was kept from starting."""
 
 
 def request_merge(args, payload, suffix, refused):
@@ -1917,13 +1902,13 @@ def request_merge(args, payload, suffix, refused):
     steps, so `fleet_github.run` is the one to ask."""
     def before_launch():
         if refused():
-            raise MergeWithheld
+            raise RequestWithheld
     with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False, encoding="utf-8") as f:
         f.write(payload)
         path = f.name
     try:
         return gh([*args, path], before_launch=before_launch)
-    except MergeWithheld:
+    except RequestWithheld:
         return None
     finally:
         os.unlink(path)
@@ -2608,6 +2593,107 @@ def reconcile(paths, slug):
     return found
 
 
+# --- re-run of a cancelled required check --------------------------------------------------
+
+def rerun_withheld(slug, number, head, row, required):
+    """Why the cancelled run must not be re-run after all, or None. Everything
+    is read afresh: these workflows cancel in progress, so a re-run asked for
+    after a push or an edit would cancel the run that replaced this one."""
+    view = gh_json(["pr", "view", str(number), "--repo", slug, "--json",
+                    "state,headRefOid,statusCheckRollup"])
+    if view.get("state") != "OPEN":
+        return f"the PR is {view.get('state') or 'in an unreadable state'}"
+    if view.get("headRefOid") != head:
+        return f"the head moved to {str(view.get('headRefOid'))[:9]}"
+    reader = fleet_gate_reader.GateReader(slug)
+    reader.required = required
+    seen = reader.cancelled_runs(number, head, view.get("statusCheckRollup"))
+    now = next((found for found in seen.rows if found.path == row.path), None)
+    if seen.blocked or seen.waiting:
+        return seen.blocked or seen.waiting
+    if now is None or now.run["id"] != row.run["id"]:
+        return "the cancelled run is no longer the newest"
+    live = fleet_gate_reader.gh_api(f"repos/{slug}/actions/runs/{row.run['id']}") or {}
+    reading = live.get("status"), live.get("conclusion"), live.get("run_attempt")
+    if reading != ("completed", "cancelled", 1):
+        return "the run now reads {}/{} on attempt {}".format(*reading)
+    return None
+
+
+def request_rerun(paths, slug, run_id):
+    """One re-run request: `(outcome, error)`. The outcome is "accepted",
+    "refused", "unknown" (GitHub may have taken it), or "withheld" when the
+    kill switch kept it from starting."""
+    def before_launch():
+        if paths.kill_switch.exists():
+            raise RequestWithheld
+    try:
+        rc, out, err = gh(["api", "-X", "POST", f"repos/{slug}/actions/runs/{run_id}/rerun"],
+                          before_launch=before_launch, timeout=RERUN_TIMEOUT_SECS)
+    except RequestWithheld:
+        return "withheld", "kill switch set"
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return "unknown", type(exc).__name__
+    if rc == 0:
+        return "accepted", ""
+    error = " ".join((err.strip() or out.strip()).split())[:300]
+    return ("refused" if re.search(r"\bHTTP 4\d\d\b", error) else "unknown"), error
+
+
+def rerun_one(paths, slug, number, head, row, reader):
+    """Reserve and re-run one cancelled run. Returns why nothing was asked of
+    GitHub, or None after the call, which has its own log line."""
+    run_id = row.run["id"]
+    held = reservations.read(slug, head, row.path)
+    if held is None:
+        taken = reservations.take(paths.engine_root, head, row.path, reservations.Reservation(
+            number, run_id, fleet_host_gap.own_host(), now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")))
+        if not taken:
+            return f"another host reserved the re-run of {row.path}"
+    else:
+        return f"{held.host} reserved the one re-run of {row.path} at {held.at}"
+    try:
+        why = rerun_withheld(slug, number, head, row, reader.required)
+    except (GhError, fleet_gate_reader.Unreadable) as exc:
+        why = f"unreadable: {exc}"
+    outcome, error = ("withheld", why) if why else request_rerun(paths, slug, run_id)
+    if outcome == "withheld":
+        return f"reserved the re-run of {row.path}, then made no call: {error}"
+    log(f"PR #{number}: re-run of cancelled run {run_id} ({row.path}) on {head[:9]}: {outcome}"
+        + (f": {error}" if error else ""))
+    try:
+        append_event(paths.ledger, event=mc.RERUN_EVENT, repo=slug, pr=number, head=head,
+                     workflow=row.path, run=run_id, outcome=outcome, error=error)
+    except OSError as exc:
+        log(f"PR #{number}: the re-run is not in the ledger: {exc}")
+    return None
+
+
+def rerun_cancelled(paths, slug, enablement, assessment, reader):
+    """Re-run the cancelled required checks that alone keep an approved head
+    from green. Returns why none was, for the log, or "". The lane does this
+    for the engine repository, which holds the reservations, and where it takes
+    every path: the digest tells the owner who acts, and reads no path class."""
+    rollup = assessment.short_of_green
+    if (slug != fleet_master_reading.ENGINE_REPO or mc.ALL_CLASS not in enablement.classes
+            or not rollup or not fleet_gate_reader.cancelled_checks(rollup)
+            or paths.kill_switch.exists()):
+        return ""
+    number, head = assessment.number, assessment.head
+    notes = []
+    try:
+        seen = reader.cancelled_runs(number, head, rollup)
+        if seen.blocked or seen.waiting:
+            return f"no re-run: {seen.blocked or seen.waiting}"
+        for row in seen.rows:
+            notes.append(rerun_one(paths, slug, number, head, row, reader))
+    except (fleet_gate_reader.Unreadable, LookupError, TypeError, ValueError,
+            AttributeError) as exc:
+        notes.append(f"{type(exc).__name__}: {exc}")
+    notes = [note for note in notes if note]
+    return f"no re-run: {'; '.join(notes)}" if notes else ""
+
+
 # --- lock --------------------------------------------------------------------------------
 
 def pid_alive(pid):
@@ -2757,6 +2843,7 @@ def mode_auto(paths, slug):
         merged = 0
         master_red = once(lambda: open_master_red(slug))
         workflows = LaneWorkflows(slug)
+        reader = fleet_gate_reader.GateReader(slug)
         for number in numbers:
             if number in in_flight:
                 log(f"PR #{number}: refused: asynchronous merge in flight")
@@ -2784,8 +2871,10 @@ def mode_auto(paths, slug):
             elif held and a.eligible and refusal_held(held):
                 continue
             if not a.eligible:
-                log(f"PR #{number}: refused: {a.reason}" + (f" (class={a.kind})"
-                                                            if a.kind != "human" else ""))
+                note = rerun_cancelled(paths, slug, en, a, reader)
+                log(f"PR #{number}: refused: {a.reason}"
+                    + (f" (class={a.kind})" if a.kind != "human" else "")
+                    + (f"; {note}" if note else ""))
                 continue
             outcome = merge_one(paths, slug, a, en.hold_secs,
                                 lambda: late_refusal(paths, slug, a, en, now, workflows))

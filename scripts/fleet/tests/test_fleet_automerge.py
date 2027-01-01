@@ -361,10 +361,74 @@ def view_obj(rec, number):
                 for n in rec.get("closes", [])],
             "mergeCommit": ({"oid": rec["merge_sha"]} if rec.get("merge_sha") else None)}
 
+def actions_checks(state, sha):
+    """The rollup entries of `state["actions_runs"]` on a head: GitHub lists the
+    jobs of every run's latest attempt."""
+    return [{"__typename": "CheckRun", "name": job, "workflowName": r["path"],
+             "status": (r["status"]).upper(), "conclusion": (r["conclusion"] or "").upper(),
+             "startedAt": r["started"],
+             "detailsUrl": "https://github.com/%s/actions/runs/%d/job/%d9"
+                           % (state["repo"], r["id"], r["id"])}
+            for r in state.get("actions_runs", []) if r["head_sha"] == sha
+            for job in r["jobs"]]
+
+def actions_service(state, argv):
+    """The routes of the one re-run, over `state["actions_runs"]` and the bare
+    repository that stands for GitHub's own refs. False for any other call."""
+    import subprocess
+    base = "repos/" + state["repo"] + "/"
+    def find(run_id):
+        return next((r for r in state["actions_runs"] if r["id"] == int(run_id)), None) \
+            or die("gh: Not Found (HTTP 404)", 1)
+    if argv[:3] == ["api", "-X", "POST"] and argv[3].startswith(base + "actions/runs/") \
+            and argv[3].endswith("/rerun") and len(argv) == 4:
+        r = find(argv[3].split("/")[5])
+        state.setdefault("rerun_calls", []).append(r["id"])
+        if state.get("rerun_fail"):
+            save(state); die(state["rerun_fail"], 1)
+        if r["status"] != "completed":
+            save(state); die("gh: This workflow run is already running (HTTP 403)", 1)
+        state.setdefault("reruns", []).append(r["id"])
+        if not state.get("rerun_unseen"):
+            result = state.get("rerun_result", "success")
+            r.update(run_attempt=r["run_attempt"] + 1, conclusion=result,
+                     status="completed" if result else "queued",
+                     started="2027-01-01T01:24:03Z")
+        save(state); print("{}"); return True
+    if len(argv) != 2 or not argv[1].startswith(base): return False
+    path = argv[1][len(base):]
+    if any(part in path for part in state.get("fail_paths", [])):
+        die("gh: Bad Gateway (HTTP 502)", 1)
+    def git(*args):
+        return subprocess.run(["git", "--git-dir", os.environ["GH_STUB_BARE"], *args],
+                              text=True, capture_output=True)
+    if path == "branches/master":
+        answer = {"name": "master", "protection": {"enabled": True, "required_status_checks":
+                  {"contexts": state["required"]}}}
+    elif path.startswith("actions/runs?head_sha="):
+        sha, _, rest = path[len("actions/runs?head_sha="):].partition("&")
+        if rest not in ("per_page=100", "per_page=100&page=1"): die("unmodeled listing " + path)
+        answer = {"workflow_runs": [r for r in state["actions_runs"] if r["head_sha"] == sha]}
+    elif path.startswith("actions/runs/") and path.count("/") == 2:
+        answer = find(path.split("/")[2])
+    elif path.startswith("pulls?state=all&head="):
+        answer = state["branch_pulls"]
+    elif path.startswith("git/ref/fleet/rerun/"):
+        found = git("rev-parse", "--verify", "-q", "refs/" + path[len("git/ref/"):])
+        if found.returncode: die("gh: Not Found (HTTP 404)", 1)
+        answer = {"object": {"sha": found.stdout.strip(), "type": "blob"}}
+    elif path.startswith("git/blobs/"):
+        text = git("cat-file", "blob", path.split("/")[2]).stdout
+        answer = {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
+    else:
+        return False
+    print(json.dumps(answer)); return True
+
 def main():
     argv = sys.argv[1:]
     log(argv)
     state = load()
+    if "actions_runs" in state and actions_service(state, argv): return
     if state.get("status_fail") and argv[:3] == ["api", "-X", "POST"] and "/statuses/" in argv[3]:
         die(state["status_fail"], 1)
     if argv[:2] == ["pr", "list"]:
@@ -439,6 +503,7 @@ def main():
     if argv[:2] == ["pr", "view"]:
         num = argv[2]; rec = state["pulls"].get(num) or die("no PR " + num, 1)
         obj = view_obj(rec, int(num)); fields = (opt(argv, "--json") or "").split(",")
+        obj["statusCheckRollup"] = obj["statusCheckRollup"] + actions_checks(state, rec["head"])
         jq = opt(argv, "--jq")
         if jq == ".labels[].name":
             print("\n".join(n["name"] for n in obj["labels"]))
@@ -1861,6 +1926,400 @@ class BranchLifecycle(AutomergeCase):
         self.run_in_process("--dry-run", "--repo", SLUG)
         self.assertIn(self.PARENT_BRANCH, self.state()["branches"])
         self.assertEqual(self.events("branch-settled"), [])
+
+
+LINT_FILE = "pr-closes-lint.yml"
+LINT_BRANCH = "claude/6730-fleet-tool-defects"
+RERUN_POST = f"api -X POST repos/{SLUG}/actions/runs/"
+LAST_PR_READ = "pr view 10 --repo jakildev/IrredenEngine --json state,headRefOid,statusCheckRollup"
+RESERVATION_READ = f"api repos/{SLUG}/git/ref/fleet/rerun/"
+
+
+def lint_run(id_, created, started, conclusion="cancelled", status="completed", **over):
+    """A run of the lint workflow as the Actions API lists it, with its jobs and
+    the time its first one started for the rollup the stub derives from it."""
+    return {"id": id_, "path": f".github/workflows/{LINT_FILE}", "name": "PR Closes Lint",
+            "event": "pull_request", "head_sha": HEAD_A, "head_branch": LINT_BRANCH,
+            "head_repository": {"full_name": SLUG}, "pull_requests": [], "run_attempt": 1,
+            "status": status, "conclusion": conclusion, "created_at": created,
+            "jobs": ["closes-lint"], "started": started, **over}
+
+
+def incident_runs():
+    """Both runs of the lint on the stalled head: the workflow's concurrency
+    group cancelled the first, the job's five-minute limit the second."""
+    return [lint_run(52444969469, "2026-12-29T03:57:37Z", "2026-12-29T03:57:37Z"),
+            lint_run(52444970962, "2026-12-29T03:57:38Z", "2026-12-29T03:58:02Z")]
+
+
+def branch_pull(number, created="2026-12-28T00:00:00Z", closed=None):
+    return {"number": number, "created_at": created, "closed_at": closed,
+            "head": {"ref": LINT_BRANCH, "repo": {"full_name": SLUG}}}
+
+
+class Died(BaseException):
+    """The lane's process ended here."""
+
+
+class RerunCase(AutomergeCase):
+    """Hosts with a home, a ledger and a clone each, over one Actions service
+    and one bare repository."""
+
+    def setUp(self):
+        super().setUp()
+        self.bare = self.dir / "github.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True)
+        self.env["GH_STUB_BARE"] = str(self.bare)
+        self.hosts = {name: self.make_host(name) for name in ("mac", "windows")}
+        self.hooks = []
+        self.arrange()
+
+    def make_host(self, name):
+        home, clone = self.dir / name, self.dir / f"{name}-clone"
+        (home / ".fleet" / "logs").mkdir(parents=True)
+        (home / ".fleet" / "fleet-up.conf").write_text("FLEET_AUTOMERGE_CLASSES=all\n",
+                                                       encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", str(self.bare)],
+                       check=True)
+        return {"HOME": str(home), "FLEET_STATE_DIR": str(home / "state"),
+                "FLEET_ENGINE_ROOT": str(clone), "FLEET_TEST_HOST": name}
+
+    def arrange(self, runs=None, rollup=(), pulls=(10,), required=("closes-lint", "whitespace"),
+                over=None, **extra):
+        self.set_state({"10": eligible_pr(10, HEAD_A, **{"rollup": [GREEN[0], *rollup],
+                                                         **(over or {})})},
+                       actions_runs=incident_runs() if runs is None else runs,
+                       branch_pulls=[branch_pull(n) for n in pulls], required=list(required),
+                       **extra)
+
+    def edit(self, **fields):
+        self.state_file.write_text(json.dumps({**self.state(), **fields}), encoding="utf-8")
+
+    def edit_run(self, id_, **fields):
+        runs = self.state()["actions_runs"]
+        next(r for r in runs if r["id"] == id_).update(fields)
+        self.edit(actions_runs=runs)
+
+    def add_run(self, *args, **over):
+        self.edit(actions_runs=[*self.state()["actions_runs"], lint_run(*args, **over)])
+
+    def edit_pr(self, **fields):
+        pulls = self.state()["pulls"]
+        pulls["10"].update(fields)
+        self.edit(pulls=pulls)
+
+    def on(self, prefix, action, when="before"):
+        """Run `action` once around the next request that starts with `prefix`:
+        before it, after it is answered, or at its launch."""
+        self.hooks.append((prefix, when, action))
+
+    def fire(self, call, when):
+        for hook in [h for h in self.hooks if call.startswith(h[0]) and h[1] == when]:
+            self.hooks.remove(hook)
+            hook[2]()
+
+    def gh(self, args, before_launch=None, **kwargs):
+        call = " ".join(args)
+        self.fire(call, "before")
+        if before_launch is not None:
+            self.fire(call, "launch")
+        answer = run_stub(args, before_launch, **kwargs)
+        self.fire(call, "after")
+        return answer
+
+    def tick(self, host="mac", mode="--auto"):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {**self.env, **self.hosts[host]}, clear=True), \
+                mock.patch.object(fleet_github, "run", self.gh), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(lane.main([mode, "--repo", SLUG]), 0)
+        return out.getvalue() + err.getvalue()
+
+    def fleet_dir(self, host="mac"):
+        return Path(self.hosts[host]["HOME"]) / ".fleet"
+
+    def reruns(self, host="mac"):
+        rows = mc.read_ledger(self.fleet_dir(host) / "logs" / "automerge-audit.log")
+        return [row for row in rows if row["event"] == "rerun"]
+
+    def calls(self):
+        return self.state().get("rerun_calls", [])
+
+    def reserved(self):
+        return subprocess.run(["git", "--git-dir", str(self.bare), "for-each-ref",
+                               "--format=%(refname)", "refs/fleet/rerun"],
+                              capture_output=True, text=True, check=True).stdout.split()
+
+    def assert_spent(self, calls, reservations, says=""):
+        self.assertEqual((len(self.calls()), len(self.reserved())), (calls, reservations), says)
+
+
+class RerunOfACancelledCheck(RerunCase):
+    def test_the_incident_head_is_re_run_once_and_then_merges(self):
+        first = self.tick()
+        self.assertEqual(self.calls(), [52444970962])
+        self.assertEqual(self.reserved(), [f"refs/fleet/rerun/{HEAD_A}/{LINT_FILE}"])
+        self.assertEqual([{k: row[k] for k in ("repo", "pr", "head", "workflow", "run", "outcome")}
+                          for row in self.reruns()],
+                         [{"repo": SLUG, "pr": 10, "head": HEAD_A, "run": 52444970962,
+                           "workflow": f".github/workflows/{LINT_FILE}", "outcome": "accepted"}])
+        self.assertEqual(first.count("re-run of cancelled run"), 1, first)
+        self.assertIn(f"PR #10: re-run of cancelled run 52444970962 (.github/workflows/{LINT_FILE})"
+                      f" on {HEAD_A[:9]}: accepted", first)
+        self.assertIn("refused: check closes-lint is COMPLETED/CANCELLED", first)
+        self.assertEqual(self.gh_calls("pr merge"), [])
+        self.assertIn("merged=1", self.tick())
+        self.assert_spent(1, 1)
+
+    def test_the_reservation_says_who_holds_it(self):
+        self.tick("windows")
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(fleet_github, "run", self.gh):
+            held = lane.reservations.read(SLUG, HEAD_A, LINT_FILE)
+        self.assertEqual(held, (10, 52444970962, "windows", NOW))
+
+    def test_a_re_run_neither_ends_the_run_nor_takes_its_one_merge(self):
+        pulls = self.state()["pulls"]
+        pulls["11"] = eligible_pr(11, HEAD_B)
+        self.edit(pulls=pulls)
+        self.assertIn("merged=1", self.tick())
+        self.assert_spent(1, 1)
+        self.assertEqual(len(self.gh_calls("pr merge 11")), 1)
+
+    def test_every_write_is_modelled(self):
+        """The stub fails on any other call, so these are all the lane made."""
+        self.tick()
+        self.assertEqual([call for call in self.gh_calls("api -X")],
+                         [f"{RERUN_POST}52444970962/rerun"])
+
+
+class RerunAcrossHosts(RerunCase):
+    """The service counts the calls it received from both hosts."""
+
+    def lose_push(self, arrives):
+        """The next push has no answer, whether or not it reached the remote."""
+        real = lane.reservations._git
+        lost = []
+
+        def git(root, *args, **kwargs):
+            if args[0] == "push" and not lost:
+                lost.append(args)
+                if arrives:
+                    real(root, *args, **kwargs)
+                raise lane.reservations.GitError("git push: TimeoutExpired")
+            return real(root, *args, **kwargs)
+        return mock.patch.object(lane.reservations, "_git", git)
+
+    def both_at_once(self):
+        self.on(RESERVATION_READ, lambda: self.tick("windows"), "after")
+        self.assertIn("another host reserved the re-run", self.tick())
+
+    def both_at_once_under_one_name(self):
+        """The same host name and second, so only the nonce tells them apart."""
+        self.hosts["windows"]["FLEET_TEST_HOST"] = "mac"
+        self.edit(rerun_unseen=True)
+        self.both_at_once()
+
+    def stopped_before_its_reservation(self):
+        self.edit(rerun_result="cancelled")
+        self.on(RESERVATION_READ, lambda: [self.tick("windows") for _ in range(2)], "after")
+        self.assertIn("another host reserved the re-run", self.tick())
+        self.assertEqual(self.reruns(), [])
+
+    def stopped_after_its_last_read(self):
+        self.on(RERUN_POST, lambda: [self.tick("windows") for _ in range(2)], "launch")
+        self.assertIn("accepted", self.tick())
+        self.assertEqual(self.reruns("windows"), [])
+
+    def push_answer_lost_ref_present(self):
+        with self.lose_push(arrives=True):
+            self.assertIn("accepted", self.tick())
+        self.tick("windows")
+
+    def push_answer_lost_ref_absent(self):
+        with self.lose_push(arrives=False):
+            self.assertIn("no reservation was made", self.tick())
+        self.assert_spent(0, 0)
+        self.assertIn("accepted", self.tick("windows"))
+
+    def call_answer_lost_and_listing_stale(self):
+        self.edit(rerun_unseen=True)
+
+        def lose():
+            raise subprocess.TimeoutExpired("gh", 60)
+        self.on(RERUN_POST, lose, "after")
+        self.assertIn("unknown: TimeoutExpired", self.tick())
+        self.assertEqual([row["outcome"] for row in self.reruns()], ["unknown"])
+        for host in ("mac", "windows", "mac"):
+            self.assertIn("mac reserved the one re-run", self.tick(host))
+
+    def died_after_its_reservation(self):
+        def die():
+            raise Died
+        self.on(LAST_PR_READ, die)
+        with self.assertRaises(Died):
+            self.tick()
+        for host in ("mac", "windows"):
+            self.assertIn("mac reserved the one re-run", self.tick(host))
+
+    def ledger_and_state_lost(self):
+        self.edit(rerun_result="cancelled")
+        self.tick()
+        rmtree(self.fleet_dir() / "logs")
+        rmtree(self.hosts["mac"]["FLEET_STATE_DIR"])
+        self.edit_run(52444970962, run_attempt=1)
+        self.assertIn("mac reserved the one re-run", self.tick())
+
+    def test_both_hosts_together_make_at_most_one_call(self):
+        rows = ((self.both_at_once, 1), (self.both_at_once_under_one_name, 1),
+                (self.stopped_before_its_reservation, 1),
+                (self.stopped_after_its_last_read, 1), (self.push_answer_lost_ref_present, 1),
+                (self.push_answer_lost_ref_absent, 1),
+                (self.call_answer_lost_and_listing_stale, 1),
+                (self.died_after_its_reservation, 0), (self.ledger_and_state_lost, 1))
+        for row, calls in rows:
+            with self.subTest(row=row.__name__):
+                self.tearDown()
+                self.setUp()
+                row()
+                self.assertEqual(self.hooks, [])
+                self.assert_spent(calls, 1)
+
+
+class RerunRefused(RerunCase):
+    """Each row: what the head or the service is, the calls and reservations
+    that follow, and what the log says of it."""
+
+    NEWER = (52444990000, "2026-12-29T04:10:00Z", "2026-12-29T04:10:05Z")
+    QUEUED = {"status": "queued", "conclusion": None}
+    RUNNING = {"status": "in_progress", "conclusion": None}
+
+    def rows(self):
+        check = dict(GREEN[0], name="linux-build")
+        failed = dict(check, conclusion="FAILURE")
+        running = dict(check, status="IN_PROGRESS", conclusion=None)
+        unlisted = dict(check, name="closes-lint", conclusion="CANCELLED",
+                        detailsUrl=f"https://github.com/{SLUG}/actions/runs/7/job/8")
+        older = lint_run(52444960000, "2026-12-29T03:50:00Z", "2026-12-29T03:50:05Z", "success")
+        permission = "gh: Resource not accessible by integration (HTTP 403)"
+        kill = self.kill
+        yield "several ticks on one head", {"rerun_result": None}, None, 1, 1, "CANCELLED"
+        yield "cancelled again", {"rerun_result": "cancelled"}, None, 1, 1, "by hand"
+        yield ("a second run cancelled on the head", {"rerun_result": "cancelled"},
+               ("tick", lambda: self.add_run(*self.NEWER)), 1, 1, "mac reserved the one re-run")
+        yield ("a newer run queued", {"runs": [*incident_runs(), lint_run(*self.NEWER,
+               **self.QUEUED)]}, None, 0, 0, "no re-run: check closes-lint is QUEUED")
+        yield ("a newer run in progress", {"runs": [*incident_runs(), lint_run(*self.NEWER,
+               **self.RUNNING)]}, None, 0, 0, "no re-run: check closes-lint is IN_PROGRESS")
+        yield ("a newer run queued with no check yet", {"runs": [*incident_runs(), lint_run(
+               *self.NEWER, **self.QUEUED, jobs=[])]}, None, 0, 0, "has an unfinished run")
+        yield "an older green run", {"runs": [older, *incident_runs()]}, None, 1, 1, "accepted"
+        yield "a failed check beside it", {"rollup": [failed]}, None, 0, 0, "linux-build"
+        yield "an unfinished check beside it", {"rollup": [running]}, None, 0, 0, "linux-build"
+        yield "a pending all-checks beside it", {"rollup": [PENDING_STATUS]}, None, 1, 1, "accepted"
+        yield "a check that is not required", {"required": ["whitespace"]}, None, 0, 0, "by hand"
+        yield ("a second cancelled check that is not required", {"runs": [*incident_runs(),
+               lint_run(5, "2026-12-29T03:57:38Z", "2026-12-29T03:58:02Z", jobs=["perf"],
+                        path=".github/workflows/perf.yml")]}, None, 0, 0, "perf.yml needs a re-run")
+        yield "no required checks", {"required": []}, None, 0, 0, "by hand"
+        yield "a fork", {"over": {"cross": True}}, None, 0, 0, "fork"
+        yield "a draft", {"over": {"draft": True}}, None, 0, 0, "draft"
+        yield ("a held label", {"over": {"labels": ["fleet:approved", "human:hold"]}}, None, 0, 0,
+               "human:hold")
+        yield "another pull request's run", {"pulls": [11]}, None, 0, 0, "by hand"
+        yield "a run that fits two pull requests", {"pulls": [10, 11]}, None, 0, 0, "by hand"
+        yield "a cancelled check of no listed run", {"runs": [], "rollup": [unlisted]}, None, \
+            0, 0, "names no listed run"
+        yield ("a run a person re-ran", {"runs": [lint_run(52444970962, "2026-12-29T03:57:38Z",
+               "2026-12-29T05:00:00Z", run_attempt=2)]}, None, 0, 0, "by hand")
+        yield ("a dispatched run", {"runs": [lint_run(6, "2026-12-29T03:57:38Z",
+               "2026-12-29T03:58:02Z", event="workflow_dispatch")]}, None, 0, 0, "by hand")
+        yield ("the head moved after the reservation", {},
+               (LAST_PR_READ, lambda: self.edit_pr(head=HEAD_B)), 0, 1, "the head moved")
+        yield ("the PR closed after the reservation", {},
+               (LAST_PR_READ, lambda: self.edit_pr(state="CLOSED")), 0, 1, "the PR is CLOSED")
+        for name, state in (("queued", self.QUEUED), ("in progress", self.RUNNING)):
+            yield (f"a replacement {name} after the reservation", {},
+                   (LAST_PR_READ, lambda state=state: self.add_run(*self.NEWER, **state)), 0, 1,
+                   "then made no call: check closes-lint is")
+            yield (f"a replacement {name} after the last PR read", {},
+                   (LAST_PR_READ, lambda state=state: self.add_run(*self.NEWER, **state), "after"),
+                   0, 1, "has an unfinished run")
+        yield ("a person's re-run after the last listing", {},
+               (f"api repos/{SLUG}/actions/runs/52444970962",
+                lambda: self.edit_run(52444970962, run_attempt=2, **self.RUNNING)), 0, 1,
+               "the run now reads in_progress/None on attempt 2")
+        yield "the kill switch set late", {}, (RERUN_POST, kill, "launch"), 0, 1, "kill switch set"
+        yield ("a permission refusal", {"rerun_fail": permission}, None, 1, 1,
+               f"refused: stub gh: {permission}")
+        yield ("another refusal", {"rerun_fail": "gh: too old to re-run (HTTP 403)"}, None, 1, 1,
+               "refused: stub gh: gh: too old")
+        yield ("a server error", {"rerun_fail": "gh: Bad Gateway (HTTP 502)"}, None, 1, 1,
+               "unknown: stub gh: gh: Bad Gateway")
+        for part in ("actions/runs?head_sha=", "branches/master", "pulls?state=all",
+                     "git/ref/fleet"):
+            yield f"unreadable {part}", {"fail_paths": [part]}, None, 0, 0, "HTTP 502"
+        for part in ("actions/runs?head_sha=", "actions/runs/52444970962"):
+            yield (f"unreadable {part} after the reservation", {},
+                   (LAST_PR_READ, lambda part=part: self.edit(fail_paths=[part])), 0, 1,
+                   "made no call: unreadable")
+        yield ("an unreadable PR after the reservation", {},
+               (LAST_PR_READ, lambda: self.edit(pulls={})), 0, 1, "made no call: unreadable")
+        yield ("an unwritable ledger", {"rerun_result": "cancelled"}, (RERUN_POST, lambda: (
+               self.fleet_dir() / "logs" / "automerge-audit.log").mkdir(), "launch"), 1, 1,
+               "the re-run is not in the ledger")
+        yield "a lane on for some paths", {"conf": "docs"}, None, 0, 0, "CANCELLED"
+        yield "a dry run", {"mode": "--dry-run"}, None, 0, 0, "CANCELLED"
+
+    def kill(self):
+        (self.fleet_dir() / "automerge.off").touch()
+
+    def test_each_row_makes_exactly_its_calls(self):
+        for name, head, change, calls, reservations, says in self.rows():
+            with self.subTest(row=name):
+                self.tearDown()
+                self.setUp()
+                head = dict(head)
+                mode, conf = head.pop("mode", "--auto"), head.pop("conf", None)
+                if conf:
+                    (self.fleet_dir() / "fleet-up.conf").write_text(
+                        f"FLEET_AUTOMERGE_CLASSES={conf}\n", encoding="utf-8")
+                self.arrange(**head)
+                if change and change[0] != "tick":
+                    self.on(*change)
+                said = self.tick(mode=mode)
+                if change and change[0] == "tick":
+                    change[1]()
+                said += "".join(self.tick(mode=mode) for _ in range(3)
+                                if not (self.fleet_dir() / "automerge.off").exists())
+                self.assertEqual(self.hooks, [])
+                self.assert_spent(calls, reservations, said)
+                self.assertIn(says, said)
+                self.assertLessEqual(said.count("re-run of cancelled run"), calls)
+
+    def test_the_re_assessment_before_a_merge_re_runs_nothing(self):
+        self.arrange(runs=[])
+
+        def cancelled():
+            self.edit(actions_runs=incident_runs())
+        refusal = lane.stale_trial_refusal
+
+        def late(*args):
+            cancelled()
+            return refusal(*args)
+        with mock.patch.object(lane, "stale_trial_refusal", late):
+            self.assertIn("refused at the merge request: check closes-lint is "
+                          "COMPLETED/CANCELLED", self.tick())
+        self.assert_spent(0, 0)
+
+    def test_another_repository_is_read_for_nothing(self):
+        refused = lane.Assessment(10, "t", "auto:all", "r", False, HEAD_A)
+        refused.short_of_green = [dict(GREEN[1], conclusion="CANCELLED")]
+        everything = mc.Enablement(frozenset({"all"}), 0, ())
+        with mock.patch.object(fleet_github, "run", side_effect=AssertionError("a read")):
+            self.assertEqual(lane.rerun_cancelled(
+                lane.Paths(), "owner/other", everything, refused, None), "")
 
 
 class StackMember(AutomergeCase):

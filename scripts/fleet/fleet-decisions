@@ -23,6 +23,11 @@
 # A gate whose run on the head is queued or running reads as waiting, with
 # nothing to trigger; the Update-branch remedy is for a gate with no unfinished
 # run there.
+# A workflow whose run on the head was cancelled, with no later green run for its
+# check, prints who re-runs it: the auto-merge lane, once, or a person, by run
+# id. The reading is the lane's own (GateReader.cancelled_runs, and the
+# reservation in fleet_rerun_reservation.py), so Update branch is the remedy
+# only for a head with no run of the gate at all.
 # When an approved, mergeable head was pushed before its latest base change and
 # a gate has no run of any status, the remedy is close and reopen, not Update
 # branch: the base edit did not emit a pull_request event for the final head.
@@ -281,6 +286,7 @@ import fleet_master_ci  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_merge_hold  # noqa: E402
 import fleet_not_started  # noqa: E402
+import fleet_rerun_reservation as reservations  # noqa: E402
 import fleet_suite_freshness  # noqa: E402
 import fleet_trust  # noqa: E402
 from fleet_perf_capture import LABEL as PERF_CAPTURE_LABEL  # noqa: E402
@@ -297,6 +303,10 @@ WIP_TITLE_RE = re.compile(r"\[WIP\]")
 # ~a dozen tickets cost a full architect session.
 UNTRIAGED_DRAIN_THRESHOLD = 12
 FEEDBACK_STALE_DAYS = 14
+# How long the digest leaves a cancelled run to the merge lane, from the run's
+# end to a reservation and from a reservation to the run's next attempt.
+RERUN_ACTS_WITHIN_SECONDS = 2 * 60 * 60
+RERUN_SHOWS_WITHIN_SECONDS = 10 * 60
 PERF_CAPTURE_OVERDUE_SECONDS = int(os.environ.get("FLEET_CAPTURE_OVERDUE_SECONDS", "7200"))
 
 # label -> human-readable decision tag; presence on an open PR/issue means
@@ -330,6 +340,10 @@ UNITEMIZED = "?"
 MASTER_WALK_LIMIT = 20
 
 from fleet_gate_reader import (  # noqa: E402
+    AGAIN,
+    FOREIGN,
+    RERUN,
+    UNFINISHED,
     GateReader,
     Unreadable,
     carried_by_source,
@@ -355,13 +369,21 @@ def repair_record(repo, number):
 
 
 def _seconds_since(timestamp):
-    import datetime
-
     try:
         then = datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
     except (AttributeError, ValueError):
         return None
-    return (datetime.datetime.now(datetime.timezone.utc) - then).total_seconds()
+    pinned = os.environ.get("FLEET_DECISIONS_NOW")
+    now = (datetime.datetime.fromisoformat(pinned.replace("Z", "+00:00")) if pinned
+           else datetime.datetime.now(datetime.timezone.utc))
+    return (now - then).total_seconds()
+
+
+def _within(timestamp, seconds):
+    """Whether `timestamp` is at most `seconds` old. One that is missing or in
+    the future is not."""
+    age = _seconds_since(timestamp)
+    return age is not None and 0 <= age < seconds
 
 
 def closed_repair_records(repo, slug):
@@ -442,9 +464,136 @@ def owed_workflow_holds(reader, pr, carried, remedy):
             f"master — {remedy()}" for path, name in sorted(owed.items())]
 
 
-def gate_holds(reader, pr, prs, repo):
+def lane_gate_reason(slug, pr, labels):
+    """Why the auto-merge lane's gates above the check gate refuse `pr`, but for
+    its mergeable state, or None."""
+    reason = (fleet_merge_class.author_block_reason(
+                  pr_login(pr), pr.get("isCrossRepository"),
+                  fleet_merge_class.lane_authors(lane, slug))
+              or fleet_merge_class.label_block_reason(labels, lane.smoke_waits,
+                                                       pr.get("headRefOid")))
+    if reason is None and pr.get("isDraft"):
+        reason = "draft"
+    if reason is None and pr.get("baseRefName") != "master":
+        reason = f"base {pr.get('baseRefName')} (it waits for the retarget to master)"
+    return reason
+
+
+def rerun_lane_reason(repo, slug, pr, labels):
+    """Why the auto-merge lane re-runs no cancelled run of `pr`, or None."""
+    if (repo != "engine" or lane_stopped or repo not in lane.repos
+            or fleet_merge_class.ALL_CLASS not in lane.classes):
+        return "it is not on here for every path"
+    if pr.get("mergeable") != "MERGEABLE":
+        return f"mergeable={pr.get('mergeable')}"
+    return lane_gate_reason(slug, pr, labels)
+
+
+def rerun_refusal(slug, sha, path):
+    """GitHub's refusal of the lane's re-run, from this host's ledger, or None."""
+    for entry in ledger_events:
+        if (entry.get("event") == fleet_merge_class.RERUN_EVENT and entry.get("repo") == slug
+                and entry.get("head") == sha and entry.get("workflow") == path
+                and entry.get("outcome") == "refused"):
+            return str(entry.get("error") or "no reason given")
+    return None
+
+
+def cancelled_run_line(repo, reader, pr, labels, row, short_of_green):
+    """What the digest says of one `CancelledRun`. `short_of_green` is what else
+    on the head a re-run would not cure, or ""."""
+    sha, slug, run = pr["headRefOid"], reader.slug, row.run
+    if row.state == UNFINISHED:
+        return reader.unread_gate_line(sha, row.path)
+    was = f"{row.path} run {run['id']} was cancelled on head {sha[:9]}"
+    by_hand = f"re-run it by hand: gh run rerun {run['id']} --repo {slug}"
+    if row.state == FOREIGN:
+        return (f"{was}, and no one pull request can be named for it — check which one it "
+                "belongs to before you re-run it")
+    if row.state not in (RERUN, AGAIN):
+        return f"{was}, and the auto-merge lane does not re-run it — {by_hand}"
+    held = None
+    if repo == "engine":
+        try:
+            held = reservations.read(slug, sha, row.path)
+        except Unreadable as e:
+            return (f"{was}, and whether the auto-merge lane reserved its re-run is unreadable "
+                    f"({e}) — {by_hand}")
+    if row.state == AGAIN or (held and held.run != run["id"]):
+        return f"{was} again after a re-run — {by_hand}"
+    if held is None:
+        reason = short_of_green or rerun_lane_reason(repo, slug, pr, labels)
+        if reason:
+            return f"{was}, and the auto-merge lane does not re-run it ({reason}) — {by_hand}"
+        if _within(run.get("updated_at"), RERUN_ACTS_WITHIN_SECONDS):
+            return (f"{was} — the auto-merge lane re-runs it once no other check is running, "
+                    "nothing to do")
+        return (f"{was} at {run.get('updated_at') or '?'}, and the auto-merge lane has not acted "
+                f"on it — {by_hand}")
+    refusal = rerun_refusal(slug, sha, row.path)
+    if refusal and fleet_merge_class.PERMISSION_REFUSAL in refusal:
+        return (f"{was}, and GitHub refused the re-run: the fleet App lacks write access to "
+                f"Actions — restore it, and {by_hand}")
+    if refusal:
+        return f"{was}, and GitHub refused the re-run ({refusal}) — {by_hand}"
+    if _within(held.at, RERUN_SHOWS_WITHIN_SECONDS):
+        return f"{was} — host {held.host} reserved its re-run at {held.at}, nothing to do yet"
+    return (f"{was}, and host {held.host} reserved its re-run at {held.at} with no known "
+            f"outcome — {by_hand}")
+
+
+def cancelled_run_holds(repo, reader, pr, labels, awaiting):
+    """`awaiting` with a line for each workflow whose cancelled run keeps the
+    head from green, in place of the missing-run line where there is one."""
+    sha, number = pr["headRefOid"], pr["number"]
+    cancelled = {(run.get("path") or "").split("@", 1)[0]: run
+                 for run in sorted(reader.all_runs(sha), key=lambda run: run["id"])
+                 if run.get("event") == "pull_request" and run.get("conclusion") == "cancelled"
+                 and fleet_merge_class.rereview_state(
+                     run.get("name"), run.get("status"), run.get("conclusion")) is None}
+    if not cancelled:
+        return awaiting
+    try:
+        seen = reader.cancelled_runs(number, sha, head_rollup(reader.slug, number))
+        lines = {row.path: cancelled_run_line(repo, reader, pr, labels, row, seen.blocked)
+                 for row in seen.rows if row.path in cancelled}
+    except (Unreadable, LookupError, TypeError, ValueError, AttributeError) as e:
+        seen = None
+        lines = {path: f"{path} has a cancelled run on head {sha[:9]}, and its checks are "
+                       f"unreadable ({e})" for path in cancelled}
+    kept = []
+    for line in awaiting:
+        path = next((path for path in cancelled
+                     if line == reader.missing_run_line(sha, path)), None)
+        if path is None:
+            kept.append(line)
+        elif path not in lines:
+            # Cancelled before GitHub listed a check for it, so the lane, which
+            # reads checks, does not see it.
+            run = cancelled[path]
+            kept.append(f"{path} run {run['id']} was cancelled on head {sha[:9]} before it had a "
+                        "check, so the auto-merge lane does not re-run it — re-run it by hand: "
+                        f"gh run rerun {run['id']} --repo {reader.slug}")
+    return kept + [line for line in lines.values() if line not in kept]
+
+
+def head_rollup(slug, number):
+    """The checks of a pull request's head, as the auto-merge lane reads them."""
+    try:
+        answer = fleet_github.run(
+            ["pr", "view", str(number), "--repo", slug, "--json", "statusCheckRollup"],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Unreadable(f"gh pr view: {type(e).__name__}") from e
+    if answer.returncode != 0:
+        raise Unreadable(f"gh pr view: exit {answer.returncode}")
+    return json.loads(answer.stdout)["statusCheckRollup"]
+
+
+def gate_holds(reader, pr, prs, repo, labels):
     """`(holds, notes, awaiting, head_not_started, carried)` for `pr`; an
-    unreadable answer is a hold of its own."""
+    unreadable answer is a hold of its own. `labels` are the PR's own but for
+    the merge holds that are met."""
     sha = pr.get("headRefOid")
     if not sha:
         return ["gate coverage unreadable (no head sha)"], [], [], False, {}
@@ -456,12 +605,13 @@ def gate_holds(reader, pr, prs, repo):
         missing, remedy = stranded_remedy(reader, pr, prs, repo)
         short = sha[:9]
         replacements = {
-            f"{path} has no completed run on head {short} — Update branch to trigger it":
+            reader.missing_run_line(sha, path):
             f"{path} has no workflow run on head {short} after its base changed — "
             f"{remedy}"
             for path in missing
         }
         awaiting = [replacements.get(line, line) for line in awaiting]
+    awaiting = cancelled_run_holds(repo, reader, pr, labels, awaiting)
     holds = holds + owed_workflow_holds(
         reader, pr, carried, lambda: stranded_remedy(reader, pr, prs, repo)[1])
     return holds, notes, awaiting, head_not_started, carried
@@ -619,6 +769,7 @@ def merge_box_holds(pr, holds, notes, refused, carried):
         or refused
         or any(
             " failed on head " in hold
+            or " was cancelled on head " in hold
             or "unreadable" in hold
             or hold.startswith("stale failed checks:")
             for hold in holds
@@ -758,15 +909,7 @@ def lane_reading(repo, reader, pr, labels, red_trackers):
         notes.append(f"{fleet_merge_class.WORKFLOW_HOLD_REASON}; merge this yourself")
     if refusal:
         notes.append(f"GitHub refused the auto-merge lane: {refusal}; merge this yourself")
-    reason = (fleet_merge_class.author_block_reason(
-                  pr_login(pr), pr.get("isCrossRepository"),
-                  fleet_merge_class.lane_authors(lane, slug))
-              or fleet_merge_class.label_block_reason(labels, lane.smoke_waits,
-                                                       pr.get("headRefOid")))
-    if reason is None and pr.get("isDraft"):
-        reason = "draft"
-    if reason is None and pr.get("baseRefName") != "master":
-        reason = f"base {pr.get('baseRefName')} (it waits for the retarget to master)"
+    reason = lane_gate_reason(slug, pr, labels)
     if reason is None:
         reason = owner_path_hold(reader, pr)
     if reason:
@@ -904,7 +1047,9 @@ for repo, prs, issues, reader in repos:
         merge_holds += hold_texts
         if "fleet:approved" in labels:
             gate, notes, awaiting, head_not_started, carried = stale_refresh_holds(
-                reader, pr, prs, gate_holds(reader, pr, prs, repo)
+                reader, pr, prs,
+                gate_holds(reader, pr, prs, repo,
+                           [label for label in labels if label not in met_holds])
             )
             # A smoke label is smoke debt that rides onto the merged PR, not
             # a merge hold (FLEET-CROSS-HOST-SMOKE.md § "Ledger, not a gate").

@@ -577,6 +577,120 @@ class UnreadGate(unittest.TestCase):
         self.assertEqual(lines, [self.no_run])
 
 
+class CancelledRuns(unittest.TestCase):
+    """What a cancelled check asks for on a head, as the merge lane and the
+    digest both read it."""
+
+    lint, other = ".github/workflows/lint.yml", ".github/workflows/other.yml"
+    sha = "c" * 40
+
+    def lint_run(self, run_id=2, conclusion="cancelled", status="completed", **over):
+        return {**run(run_id, self.lint, conclusion, f"2026-01-01T00:00:0{run_id}Z", status),
+                "event": "pull_request", "run_attempt": 1, "head_branch": "claude/topic",
+                "head_repository": {"full_name": "owner/repo"}, "pull_requests": [], **over}
+
+    def check(self, run_id=2, name="lint", status="COMPLETED", conclusion="CANCELLED"):
+        return {"__typename": "CheckRun", "name": name, "workflowName": "Lint",
+                "status": status, "conclusion": conclusion,
+                "startedAt": f"2026-01-01T00:00:0{run_id}Z",
+                "detailsUrl": f"https://github.com/owner/repo/actions/runs/{run_id}/job/1"}
+
+    def read(self, runs, rollup, pulls=(7,), required=("lint",)):
+        reader = FakeReader(runs)
+        rows = [{"number": n, "created_at": "2025-12-31T00:00:00Z", "closed_at": None,
+                 "head": {"ref": "claude/topic", "repo": {"full_name": "owner/repo"}}}
+                for n in pulls]
+
+        def api(path):
+            self.assertEqual(path, "repos/owner/repo/branches/master")
+            return {"protection": {"required_status_checks": {"contexts": list(required)}}}
+        with mock.patch.object(subject, "gh_api", side_effect=api), \
+                mock.patch.object(subject, "gh_api_list", return_value=rows) as listed:
+            seen = reader.cancelled_runs(7, self.sha, rollup)
+        for call in listed.call_args_list:
+            self.assertEqual(call.args, (
+                "repos/owner/repo/pulls?state=all&head=owner%3Aclaude%2Ftopic",))
+        return seen
+
+    def assert_state(self, seen, state, run_id=2):
+        self.assertEqual([(row.path, row.state, row.run["id"]) for row in seen.rows],
+                         [(self.lint, state, run_id)])
+
+    def test_the_newest_cancelled_run_of_a_required_check_is_re_run(self):
+        seen = self.read([self.lint_run(1), self.lint_run(2)], [self.check(1), self.check(2)])
+        self.assert_state(seen, subject.RERUN)
+        self.assertEqual((seen.blocked, seen.waiting), ("", ""))
+
+    def test_an_older_green_run_does_not_answer_for_it(self):
+        seen = self.read([self.lint_run(1, "success"), self.lint_run(2)],
+                         [self.check(1, conclusion="SUCCESS"), self.check(2)])
+        self.assert_state(seen, subject.RERUN)
+
+    def test_one_a_later_green_run_replaced_is_no_row(self):
+        seen = self.read([self.lint_run(1), self.lint_run(2, "success")],
+                         [self.check(1), self.check(2, conclusion="SUCCESS")])
+        self.assertEqual(seen, ((), "", ""))
+
+    def test_a_run_of_the_workflow_still_going_is_waited_for(self):
+        for status in ("queued", "in_progress"):
+            seen = self.read([self.lint_run(2), self.lint_run(3, None, status)], [self.check(2)])
+            self.assert_state(seen, subject.UNFINISHED, 3)
+            self.assertEqual((seen.blocked, seen.waiting),
+                             ("", f"{self.lint} has an unfinished run"))
+
+    def test_the_rows_that_a_person_must_act_on(self):
+        for case, runs, over, state in (
+                ("a later attempt", [self.lint_run(run_attempt=2)], {}, subject.AGAIN),
+                ("another pull's", [self.lint_run()], {"pulls": (8,)}, subject.FOREIGN),
+                ("several pulls'", [self.lint_run()], {"pulls": (7, 8)}, subject.FOREIGN),
+                ("not required", [self.lint_run()], {"required": ()}, subject.BY_HAND),
+                ("dispatched", [self.lint_run(event="workflow_dispatch")], {}, subject.BY_HAND),
+                ("not the newest", [self.lint_run(), self.lint_run(3, "success")], {},
+                 subject.BY_HAND)):
+            with self.subTest(case=case):
+                seen = self.read(runs, [self.check()], **over)
+                self.assert_state(seen, state)
+                self.assertEqual(seen.blocked, f"{self.lint} needs a re-run by hand")
+
+    def test_a_job_that_is_not_required_beside_one_that_is(self):
+        seen = self.read([self.lint_run()], [self.check(), self.check(name="extra")])
+        self.assert_state(seen, subject.BY_HAND)
+
+    def test_what_else_is_short_of_green(self):
+        pending = {"__typename": "StatusContext", "context": "all-checks", "state": "PENDING"}
+        for case, item, blocked, waiting in (
+                ("failed", self.check(5, "build", conclusion="FAILURE"),
+                 "check build is COMPLETED/FAILURE", ""),
+                ("running", self.check(5, "build", "IN_PROGRESS", None), "",
+                 "check build is IN_PROGRESS/?"),
+                ("perf-gate", {**pending, "context": "perf-gate"}, "",
+                 "status perf-gate is PENDING"),
+                ("all-checks", pending, "", ""),
+                ("a red status", {**pending, "state": "FAILURE"},
+                 "status all-checks is FAILURE", "")):
+            with self.subTest(case=case):
+                seen = self.read([self.lint_run()], [self.check(), item])
+                self.assert_state(seen, subject.RERUN)
+                self.assertEqual((seen.blocked, seen.waiting), (blocked, waiting))
+
+    def test_a_check_whose_run_is_not_listed_is_unreadable(self):
+        for url in ("https://github.com/owner/repo/actions/runs/9/job/1", "https://x/1", None):
+            with self.subTest(url=url), self.assertRaises(subject.Unreadable):
+                self.read([self.lint_run()], [{**self.check(), "detailsUrl": url}])
+
+    def test_the_required_set_is_asked_for_once_even_when_it_fails(self):
+        for answer in ({"return_value": {"protection": {}}},
+                       {"side_effect": subject.Unreadable("HTTP 502")}):
+            reader = subject.GateReader("owner/repo")
+            with mock.patch.object(subject, "gh_api", **answer) as api:
+                for _ in range(2):
+                    try:
+                        self.assertEqual(reader.required_checks(), frozenset())
+                    except subject.Unreadable:
+                        self.assertIn("side_effect", answer)
+            self.assertEqual(api.call_count, 1)
+
+
 class StrandedHead(unittest.TestCase):
     def setUp(self):
         self.sha = "a" * 40

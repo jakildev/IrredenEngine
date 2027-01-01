@@ -9,6 +9,8 @@ import json
 import os
 import re
 import subprocess
+from typing import NamedTuple
+from urllib.parse import quote
 
 import fleet_checks_aggregate
 import fleet_github
@@ -18,6 +20,9 @@ import fleet_owed_workflows as owed_workflows
 from fleet_launch_admission import REBASE_SKIP_LABEL_RE
 
 FAILED = {"failure", "timed_out", "startup_failure"}
+# The rollup conclusions the auto-merge lane takes as green.
+GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
+RUN_URL_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
 DEFAULT_PR_TYPES = owed_workflows.DEFAULT_PR_TYPES
 WORKFLOW_DIR = owed_workflows.WORKFLOW_DIR
@@ -124,6 +129,10 @@ def gh_api_list(path, key=None, per_page=100, max_pages=3, total=None):
     if len(items) == total:
         return items
     raise Unreadable(f"gh api {path}: more than {per_page * max_pages} items")
+
+
+def _workflow_path(run):
+    return (run.get("path") or "").split("@", 1)[0]
 
 
 def _run_order(run):
@@ -271,6 +280,80 @@ def _selected_by_paths(path, patterns):
     return selected
 
 
+# --- The checks of one head, as GitHub's rollup lists them -------------------------
+
+def is_all_checks(item, state):
+    return (isinstance(item, dict) and item.get("__typename") == "StatusContext"
+            and item.get("context") == fleet_checks_aggregate.CONTEXT
+            and item.get("state") == state)
+
+
+def check_block_reason(rollup):
+    """Why the rollup is short of green, or None. A pending `all-checks` status
+    is no reason here: the auto-merge lane computes that verdict itself."""
+    if not isinstance(rollup, list) or not rollup:
+        return "no checks on the head"
+    for item in fleet_merge_class.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS):
+        if not isinstance(item, dict):
+            return "unreadable check entry"
+        if is_all_checks(item, "PENDING"):
+            continue
+        kind = item.get("__typename")
+        name = item.get("name") or item.get("context") or "?"
+        if kind == "StatusContext" and item.get("context") == "trial-merge":
+            continue
+        if kind == "CheckRun":
+            if item.get("status") != "COMPLETED" or item.get("conclusion") not in GREEN_CONCLUSIONS:
+                return (f"check {name} is {item.get('status') or '?'}/"
+                        f"{item.get('conclusion') or '?'}")
+        elif kind == "StatusContext":
+            if item.get("state") != "SUCCESS":
+                return f"status {name} is {item.get('state') or '?'}"
+        else:
+            return f"check {name} has unknown type {kind!r}"
+    return None
+
+
+def _check_cancelled(item):
+    return (isinstance(item, dict) and item.get("__typename") == "CheckRun"
+            and item.get("status") == "COMPLETED" and item.get("conclusion") == "CANCELLED")
+
+
+def cancelled_checks(rollup):
+    """The cancelled check runs of a rollup that no later green run replaced."""
+    return [item for item in fleet_merge_class.drop_superseded_cancelled(
+        rollup, GREEN_CONCLUSIONS) if _check_cancelled(item)]
+
+
+def _check_unfinished(item):
+    if not isinstance(item, dict):
+        return False
+    if item.get("__typename") == "StatusContext":
+        return item.get("state") in ("PENDING", "EXPECTED")
+    return item.get("__typename") == "CheckRun" and item.get("status") != "COMPLETED"
+
+
+class CancelledRun(NamedTuple):
+    """What a cancelled check of one workflow asks for on a head."""
+    path: str
+    state: str
+    run: dict  # the workflow's newest pull_request run, or the run the check names
+
+
+# The states of a `CancelledRun`.
+RERUN = "rerun"            # the first attempt of a required check: a re-run answers it
+UNFINISHED = "unfinished"  # a run of the workflow is queued or running
+AGAIN = "again"            # cancelled on a later attempt
+FOREIGN = "foreign"        # of another pull request, or of none that can be named
+BY_HAND = "by-hand"        # not a required check, or not of the newest pull_request run
+
+
+class CancelledRuns(NamedTuple):
+    rows: tuple     # one CancelledRun per workflow
+    blocked: str    # why a re-run of every `RERUN` row would not turn the head green, or ""
+    waiting: str    # the check that has not finished, or ""
+
+
 class GateReader:
     """One repository's workflow and master-run readings."""
 
@@ -300,6 +383,7 @@ class GateReader:
         self.unread_starts = set()
         self.not_started = {}
         self.owed = {}
+        self.required = None
 
     def load(self):
         if self.gates is not None:
@@ -759,6 +843,79 @@ class GateReader:
             )
         return self.head_runs[sha]
 
+    def required_checks(self):
+        """The names of the checks GitHub requires on master, asked for once: a
+        failed read is the answer for the rest of the run too."""
+        if self.required is None:
+            try:
+                record = gh_api(f"repos/{self.slug}/branches/{owed_workflows.TRUNK}")
+                if record is None:
+                    raise Unreadable(f"{self.slug} has no branch {owed_workflows.TRUNK}")
+                rules = (record.get("protection") or {}).get("required_status_checks") or {}
+                self.required = frozenset(rules.get("contexts") or ())
+            except Unreadable as exc:
+                self.required = exc
+        if isinstance(self.required, Unreadable):
+            raise self.required
+        return self.required
+
+    def is_run_of(self, run, number):
+        """Whether `run` can only have been started by pull request `number`."""
+        try:
+            owner = run["head_repository"]["full_name"].split("/")[0]
+            head = quote(f"{owner}:{run['head_branch']}", safe="")
+            pulls = gh_api_list(f"repos/{self.slug}/pulls?state=all&head={head}")
+            return fleet_checks_aggregate.pull_of_run(pulls, run) == number
+        except (LookupError, TypeError, ValueError, AttributeError) as exc:
+            raise Unreadable(f"the pull request of run {run.get('id')}: "
+                             f"{type(exc).__name__}: {exc}") from exc
+
+    def cancelled_runs(self, number, sha, rollup):
+        """The `CancelledRuns` of pull request `number`'s head `sha`, whose
+        checks are `rollup`. A cancelled check that a later green run replaced
+        is not one. The merge lane and the digest both read a head here, so
+        they agree on which one a re-run cures."""
+        entries = fleet_merge_class.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS)
+        rest = [item for item in entries if not _check_cancelled(item)]
+        finished = [item for item in rest if not _check_unfinished(item)]
+        unfinished = [item for item in rest if _check_unfinished(item)]
+        runs = {run["id"]: run for run in self.all_runs(sha)}
+        cited = {}
+        for item in cancelled_checks(rollup):
+            found = RUN_URL_RE.search(item.get("detailsUrl") or "")
+            run = runs.get(int(found[1])) if found else None
+            if run is None:
+                raise Unreadable(f"cancelled check {item.get('name')} names no listed run "
+                                 f"on head {sha[:9]}")
+            names, named = cited.setdefault(_workflow_path(run), (set(), []))
+            names.add(item.get("name"))
+            named.append(run)
+        rows = tuple(self._cancelled_run(number, sha, path, *cited[path])
+                     for path in sorted(cited))
+        blocked = (check_block_reason(finished) if finished else None) or next(
+            (f"{row.path} needs a re-run by hand" for row in rows
+             if row.state not in (RERUN, UNFINISHED)), "")
+        waiting = (check_block_reason(unfinished) if unfinished else None) or next(
+            (f"{row.path} has an unfinished run" for row in rows
+             if row.state == UNFINISHED), "")
+        return CancelledRuns(rows, blocked, waiting)
+
+    def _cancelled_run(self, number, sha, path, names, named):
+        own = [run for run in self.all_runs(sha) if _workflow_path(run) == path]
+        newest = max((run for run in own if run.get("event") == "pull_request"),
+                     key=_run_order, default=None)
+        if any(run.get("status") != "completed" for run in own):
+            return CancelledRun(path, UNFINISHED, newest or max(named, key=_run_order))
+        if newest is None or newest.get("conclusion") != "cancelled":
+            return CancelledRun(path, BY_HAND, max(named, key=_run_order))
+        if not self.is_run_of(newest, number):
+            return CancelledRun(path, FOREIGN, newest)
+        if newest.get("run_attempt") != 1:
+            return CancelledRun(path, AGAIN, newest)
+        if not names <= self.required_checks():
+            return CancelledRun(path, BY_HAND, newest)
+        return CancelledRun(path, RERUN, newest)
+
     def owed_gates(self, sha):
         if sha not in self.owed:
             self.load()
@@ -949,9 +1106,14 @@ class GateReader:
         for run in self.latest_runs(sha).values():
             self.never_started(run)
 
+    @staticmethod
+    def missing_run_line(sha, path):
+        """`unread_gate_line` for a gate with no unfinished run, which
+        `fleet-decisions` replaces where it knows more."""
+        return f"{path} has no completed run on head {sha[:9]} — Update branch to trigger it"
+
     def unread_gate_line(self, sha, path):
-        """The `awaiting` line for a gate with no reading for `sha`.
-        `fleet-decisions` matches the no-unfinished-run line by its exact text."""
+        """The `awaiting` line for a gate with no reading for `sha`."""
         short = sha[:9]
         pending = [
             run
@@ -960,9 +1122,7 @@ class GateReader:
             and run.get("path", "").split("@", 1)[0] == path
         ]
         if not pending:
-            return (
-                f"{path} has no completed run on head {short} — Update branch to trigger it"
-            )
+            return self.missing_run_line(sha, path)
         newest = max(pending, key=lambda run: (run["created_at"], run["id"]))
         state = "running" if newest.get("status") == "in_progress" else "queued"
         return (

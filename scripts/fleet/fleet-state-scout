@@ -4496,9 +4496,10 @@ def _automerge_lane():
             for repo, slug in REPO_SWEEP_SLUGS.items() if repo in lane.repos}
 
 
-def _automerge_takes(lane, pr, labels):
+def _automerge_takes(lane, pr, labels, checks="green"):
     """True when nothing a PR record carries stands between `pr` and the
     auto-merge lane: tier-0's first rung merges it on the next merger tick.
+    `checks` is the check reading asked for in place of the lane's own.
 
     Account, fork and labels are the lane's own predicates. The lane's remaining
     gates (changed files read, approval provenance, a red master) are its own
@@ -4510,7 +4511,7 @@ def _automerge_takes(lane, pr, labels):
     if not lane:
         return False
     if (pr.get("isDraft") or pr.get("baseRefName", "master") != "master"
-            or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != "green"):
+            or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != checks):
         return False
     if fleet_merge_class.author_block_reason(pr.get("author"), pr.get("isCrossRepository"),
                                              frozenset(lane["authors"])):
@@ -4538,6 +4539,10 @@ def project_merger(state):
     (`state["automerge_lane"]`), a PR it can merge is a row too: its
     appearance wakes tier-0 to merge it, and the merge that removes it wakes
     tier-0 for the next one, since the lane merges one PR a run.
+
+    Such a PR with an open child and unread checks is a row as well. No repair
+    of tier-0 may take a parent, but the lane re-runs a cancelled required check
+    on it, and only the stalled-projection re-arm brings the tick.
 
     An open master-red incident is a row whatever the PRs do: tier-0's
     fleet-master-red names its culprit. The host alert shows it before the
@@ -4643,6 +4648,10 @@ def project_merger(state):
                     signal = "orphan-check"
                 elif _automerge_takes(lanes.get(repo), pr, labels):
                     signal = "auto-merge"
+                elif (pr.get("headRefName") in open_child_bases
+                      and not pr.get("not_started")
+                      and _automerge_takes(lanes.get(repo), pr, labels, checks="unread")):
+                    signal = "unread-parent"
                 else:
                     continue
             items.append({"repo": repo, "pr": pr["number"], "signal": signal})
