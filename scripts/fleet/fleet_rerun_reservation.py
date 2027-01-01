@@ -14,11 +14,12 @@ import subprocess
 import uuid
 from typing import NamedTuple
 
-from fleet_gate_reader import Unreadable, gh_api
+from fleet_gate_reader import GREEN_CONCLUSIONS, Unreadable, gh_api
+from fleet_owed_workflows import WORKFLOW_DIR, newest_pull_request_runs
 
 REF_ROOT = "refs/fleet/rerun"
+REFS_PER_PAGE = 100
 GIT_TIMEOUT_SECONDS = 30
-FIELDS = ("pr", "run", "host", "at")
 
 
 class Reservation(NamedTuple):
@@ -36,19 +37,42 @@ def ref(sha, workflow):
     return f"{REF_ROOT}/{sha}/{workflow.rsplit('/', 1)[-1]}"
 
 
-def read(slug, sha, workflow):
-    """The `Reservation` on a head's workflow, or None with none. Unreadable
-    when GitHub does not say, or when the ref points at anything else."""
-    name = ref(sha, workflow)
-    found = gh_api(f"repos/{slug}/git/{name.replace('refs/', 'ref/', 1)}")
-    if found is None:
-        return None
+def on_head(slug, sha):
+    """By workflow path, each reservation made on a head: a `Reservation`, or the
+    `Unreadable` when its ref points at anything else. Every host's count, and so
+    do those of a workflow that GitHub lists no check for. Unreadable when GitHub
+    does not list them all."""
+    prefix = f"{REF_ROOT}/{sha}/"
+    rows = gh_api(f"repos/{slug}/git/matching-refs/{prefix.removeprefix('refs/')}"
+                  f"?per_page={REFS_PER_PAGE}")
+    if not isinstance(rows, list) or len(rows) >= REFS_PER_PAGE:
+        raise Unreadable(f"the reservations on head {sha[:9]} are not all listed")
     try:
-        blob = gh_api(f"repos/{slug}/git/blobs/{found['object']['sha']}")
-        row = json.loads(base64.b64decode(blob["content"]))
-        return Reservation(*(row[field] for field in FIELDS))
+        oids = {row["ref"].removeprefix(prefix): row["object"]["sha"] for row in rows}
+    except (LookupError, TypeError, AttributeError) as exc:
+        raise Unreadable(f"the reservations on head {sha[:9]}: {type(exc).__name__}") from exc
+    return {f"{WORKFLOW_DIR}/{name}": _reservation(slug, name, oid)
+            for name, oid in sorted(oids.items())}
+
+
+def _reservation(slug, name, oid):
+    try:
+        row = json.loads(base64.b64decode(gh_api(f"repos/{slug}/git/blobs/{oid}")["content"]))
+        return Reservation(int(row["pr"]), int(row["run"]), str(row["host"]), str(row["at"]))
+    except Unreadable as exc:
+        return exc
     except (LookupError, TypeError, ValueError) as exc:
-        raise Unreadable(f"{name} is not a reservation: {type(exc).__name__}") from exc
+        return Unreadable(f"{name} is not a reservation: {type(exc).__name__}")
+
+
+def unanswered(slug, sha, runs):
+    """The reservations of `on_head` whose workflow has not passed since, by
+    `runs`, the head's runs. A list older than the reservation reads as not
+    passed."""
+    passed = {path: run["id"] for path, run in newest_pull_request_runs(runs).items()
+              if (run.get("conclusion") or "").upper() in GREEN_CONCLUSIONS}
+    return {path: held for path, held in on_head(slug, sha).items()
+            if isinstance(held, Unreadable) or passed.get(path, 0) < held.run}
 
 
 def _git(root, *args, payload=None):

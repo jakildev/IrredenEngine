@@ -351,7 +351,7 @@ BY_HAND = "by-hand"        # not a required check, or not of the newest pull_req
 class CancelledRuns(NamedTuple):
     rows: tuple     # one CancelledRun per workflow, in the order of their paths
     blocked: str    # why a re-run of every `RERUN` row would not turn the head green, or ""
-    waiting: str    # the check that has not finished, or ""
+    waiting: str    # the check or the run on the head that has not finished, or ""
 
 
 class GateReader:
@@ -873,8 +873,10 @@ class GateReader:
     def cancelled_runs(self, number, sha, rollup):
         """The `CancelledRuns` of pull request `number`'s head `sha`, whose
         checks are `rollup`. A cancelled check that a later green run replaced
-        is not one. The merge lane and the digest both read a head here, so
-        they agree on which one a re-run cures."""
+        is not one. An unfinished run is waited for whatever its workflow, since
+        the rollup does not show a run before its first job. The merge lane and
+        the digest both read a head here, so they agree on which one a re-run
+        cures."""
         entries = fleet_merge_class.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS)
         rest = [item for item in entries if not _check_cancelled(item)]
         finished = [item for item in rest if not _check_unfinished(item)]
@@ -896,8 +898,8 @@ class GateReader:
             (f"{row.path} needs a re-run by hand" for row in rows
              if row.state not in (RERUN, UNFINISHED)), "")
         waiting = (check_block_reason(unfinished) if unfinished else None) or next(
-            (f"{row.path} has an unfinished run" for row in rows
-             if row.state == UNFINISHED), "")
+            (f"{_workflow_path(run)} has an unfinished run" for run in runs.values()
+             if run.get("status") != "completed"), "")
         return CancelledRuns(rows, blocked, waiting)
 
     def _cancelled_run(self, number, sha, path, names, named):

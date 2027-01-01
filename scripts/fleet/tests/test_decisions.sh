@@ -947,6 +947,7 @@ spec = {"workflows": {"pr-closes-lint.yml": "on:\n  pull_request:\n"}, "runs": {
         "files": {"6916": ["engine/fixture.cpp"]},
         "raw": {"branches/master": {"protection": {"required_status_checks": {
                     "contexts": ["closes-lint"]}}},
+                f"git/matching-refs/fleet/rerun/{head}/?per_page=100": [],
                 f"pulls?state=all&head=jakildev%3A{branch.replace('/', '%2F')}&per_page=100": [
                     {"number": 6916, "created_at": "2026-12-28T00:00:00Z", "closed_at": None,
                      "head": {"ref": branch, "repo": {"full_name": slug}}}]}}

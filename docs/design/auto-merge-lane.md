@@ -358,8 +358,8 @@ stalled-projection re-arm (30 minutes by default) retries it. Under a
 narrower class the scout adds no row, because the class is decided on changed
 paths: the lane then runs only on the ticks other merger work arms.
 
-An approved PR with an open child and unread checks has an `unread-parent` row
-under the same predicates. Tier-0's own repairs leave a parent alone, so without
+An approved engine PR with an open child and unread checks has an
+`unread-parent` row under the same predicates. Tier-0's own repairs leave a parent alone, so without
 the row no tick would come for the
 [re-run of a cancelled check](#re-run-of-a-cancelled-required-check).
 
@@ -744,9 +744,10 @@ passed and none below it is read. The lane must be on for `all`. Everything on
 the head short of green is a cancelled check that GitHub requires on `master`
 (the branch record lists them), a pending `all-checks` aside. The run is the
 newest `pull_request` run of its workflow on the head, is on its first attempt,
-and can belong to this pull request alone (`pull_of_run`). No other run of that
-workflow is queued or running. An older green run does not answer for it, because a
-re-run reads afresh.
+and can belong to this pull request alone (`pull_of_run`). No run on the head is
+queued or running, by its checks and by GitHub's list of its runs: a run has no
+check before its first job. An older green run does not answer for the cancelled
+one, because a re-run reads afresh.
 
 **Once, for all hosts.** GitHub's call takes no condition, and a lane lock or
 ledger covers one host. The limit is the ref
@@ -757,21 +758,23 @@ run, the host, the time and a nonce. Nothing in the fleet moves or deletes the
 ref. Other repositories get no re-run.
 
 One reservation allows one call, whatever becomes of it. After it, the lane
-reads the pull request, its checks, the workflow's runs and the run itself
-again, and the kill switch at the launch. Any change, or no answer, means no
-call. A refused call, a lost answer and a crash are not retried. The digest
-then hands the head to the owner.
+reads the pull request, its checks, the head's runs, its reservations and the
+run itself again, and the kill switch at the launch. Any change, or no answer,
+means no call. A refused call, a lost answer and a crash are not retried. The
+digest then hands the head to the owner.
 
-**One workflow at a time.** With several workflows cancelled and none of them
-reserved, the lane takes the first by path. While any of them is reserved, by
+**One workflow at a time.** With several workflows cancelled and no workflow of
+the head reserved, the lane takes the first by path. While one is reserved, by
 any host, the others wait unreserved until that one has passed: its running
 re-run would withhold the next call and spend that reservation for nothing. A
 re-run that was refused or lost holds them too, until a person cures it.
 
-A workflow cancelled after another was reserved waits as well, wherever it
-sorts. The lane looks for the other reservations before it makes its own and
-again after. Two hosts that reserve different workflows at the same moment can
-therefore both withhold, but cannot both call.
+The lane lists the head's reservations themselves, before it makes its own and
+again after (`unanswered`). So a reserved workflow holds the others whether or
+not GitHub shows its re-run yet, and wherever it sorts. It has passed when its
+newest `pull_request` run is green and no older than the reserved one. Two hosts
+that reserve different workflows at the same moment can therefore both withhold,
+but cannot both call.
 
 **What can still follow the last read.** Each of these costs one lint run, and
 none reads as green without a passing run.

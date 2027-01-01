@@ -363,14 +363,14 @@ def view_obj(rec, number):
 
 def actions_checks(state, sha):
     """The rollup entries of `state["actions_runs"]` on a head: GitHub lists the
-    jobs of every run's latest attempt."""
+    jobs of every run's latest attempt, and none for a `jobless` one."""
     return [{"__typename": "CheckRun", "name": job, "workflowName": r["path"],
              "status": (r["status"]).upper(), "conclusion": (r["conclusion"] or "").upper(),
              "startedAt": r["started"],
              "detailsUrl": "https://github.com/%s/actions/runs/%d/job/%d9"
                            % (state["repo"], r["id"], r["id"])}
             for r in state.get("actions_runs", []) if r["head_sha"] == sha
-            for job in r["jobs"]]
+            and not r.get("jobless") for job in r["jobs"]]
 
 def actions_service(state, argv):
     """The routes of the one re-run, over `state["actions_runs"]` and the bare
@@ -389,10 +389,14 @@ def actions_service(state, argv):
         if r["status"] != "completed":
             save(state); die("gh: This workflow run is already running (HTTP 403)", 1)
         state.setdefault("reruns", []).append(r["id"])
+        state.setdefault("overlaps", []).extend(
+            [other["id"], r["id"]] for other in state["actions_runs"]
+            if other["head_sha"] == r["head_sha"] and other["status"] != "completed")
         if not state.get("rerun_unseen"):
             result = state.get("rerun_result", "success")
             r.update(run_attempt=r["run_attempt"] + 1, conclusion=result,
                      status="completed" if result else "queued",
+                     jobless=bool(state.get("rerun_jobless")),
                      started="2027-01-01T01:24:03Z")
         save(state); print("{}"); return True
     if len(argv) != 2 or not argv[1].startswith(base): return False
@@ -413,10 +417,12 @@ def actions_service(state, argv):
         answer = find(path.split("/")[2])
     elif path.startswith("pulls?state=all&head="):
         answer = state["branch_pulls"]
-    elif path.startswith("git/ref/fleet/rerun/"):
-        found = git("rev-parse", "--verify", "-q", "refs/" + path[len("git/ref/"):])
-        if found.returncode: die("gh: Not Found (HTTP 404)", 1)
-        answer = {"object": {"sha": found.stdout.strip(), "type": "blob"}}
+    elif path.startswith("git/matching-refs/fleet/rerun/"):
+        prefix, _, rest = path[len("git/matching-refs/"):].partition("?")
+        if rest != "per_page=100": die("unmodeled listing " + path)
+        found = git("for-each-ref", "--format=%(refname) %(objectname)", "refs/" + prefix)
+        answer = [{"ref": name, "object": {"sha": oid, "type": "blob"}}
+                  for name, oid in map(str.split, found.stdout.splitlines())]
     elif path.startswith("git/blobs/"):
         text = git("cat-file", "blob", path.split("/")[2]).stdout
         answer = {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
@@ -1933,7 +1939,7 @@ LINT_BRANCH = "claude/6730-fleet-tool-defects"
 SIZE_RUN = 52444970961
 RERUN_POST = f"api -X POST repos/{SLUG}/actions/runs/"
 LAST_PR_READ = "pr view 10 --repo jakildev/IrredenEngine --json state,headRefOid,statusCheckRollup"
-RESERVATION_READ = f"api repos/{SLUG}/git/ref/fleet/rerun/"
+RESERVATION_READ = f"api repos/{SLUG}/git/matching-refs/fleet/rerun/"
 
 
 def lint_run(id_, created, started, conclusion="cancelled", status="completed", **over):
@@ -2052,6 +2058,12 @@ class RerunCase(AutomergeCase):
                                "--format=%(refname)", "refs/fleet/rerun"],
                               capture_output=True, text=True, check=True).stdout.split()
 
+    def tearDown(self):
+        """No row may re-run a workflow while another run of the head is going."""
+        overlaps = self.state().get("overlaps", [])
+        super().tearDown()
+        self.assertEqual(overlaps, [])
+
     def assert_spent(self, calls, reservations, says=""):
         self.assertEqual((len(self.calls()), len(self.reserved())), (calls, reservations), says)
 
@@ -2155,12 +2167,92 @@ class RerunOfACancelledCheck(RerunCase):
         self.assertEqual(self.calls(), [SIZE_RUN])
         self.assert_spent(1, 2)
 
+    def test_a_re_run_with_no_check_yet_holds_a_workflow_cancelled_after_it(self):
+        """GitHub lists the re-run among the head's runs, and no job of it among
+        the checks."""
+        self.one_workflow(rerun_jobless=True)
+        self.tick()
+        self.cancel_another()
+        held = [f"refs/fleet/rerun/{HEAD_A}/{LINT_FILE}"]
+        for host in ("windows", "mac"):
+            self.assertIn(f"no re-run: .github/workflows/{LINT_FILE} has an unfinished run",
+                          self.tick(host))
+            self.assertEqual((self.calls(), self.reserved()), ([52444970962], held))
+        self.edit_run(52444970962, status="completed", conclusion="success", jobless=False)
+        self.assertIn("accepted", self.tick("windows"))
+        self.assertEqual(self.calls(), [52444970962, SIZE_RUN])
+        self.edit_run(SIZE_RUN, status="completed", conclusion="success", jobless=False)
+        self.assertIn("merged=1", self.tick())
+        self.assert_spent(2, 2)
+
+    def test_a_reservation_holds_though_neither_listing_shows_its_re_run(self):
+        """The head's checks have no entry for the re-run workflow, and its run is
+        listed as it was before."""
+        self.one_workflow(rerun_unseen=True)
+        self.tick()
+        self.edit_run(52444970962, jobless=True)
+        self.edit_run(52444969469, jobless=True)
+        self.cancel_another()
+        for host in ("windows", "mac"):
+            self.assertIn(f"mac reserved the one re-run of .github/workflows/{LINT_FILE}",
+                          self.tick(host))
+        self.assertEqual(self.calls(), [52444970962])
+        self.assert_spent(1, 1)
+
+    def test_a_tick_interrupted_at_any_request_leaves_one_call(self):
+        """Before each request of one host, a second workflow is cancelled and the
+        other host ticks. No re-run passes, so there is one call in all, however
+        late GitHub lists it."""
+        for late in ({"rerun_jobless": True}, {"rerun_unseen": True}):
+            requests, at = 1, 0
+            while at < requests:
+                at += 1
+                with self.subTest(late=late, before_request=at):
+                    self.tearDown()
+                    self.setUp()
+                    self.one_workflow(**late)
+                    requests = self.tick_interrupted(at)
+                    for host in ("windows", "mac"):
+                        self.tick(host)
+                    self.assertEqual(len(self.calls()), 1)
+            self.assertGreater(requests, 10)
+
+    def tick_interrupted(self, at):
+        """One tick with the interruption before its request number `at`. Returns
+        how many requests it made."""
+        answer, made = self.gh, []
+
+        def gh(args, *rest, **kwargs):
+            made.append(args)
+            if len(made) == at:
+                with mock.patch.object(self, "gh", answer):
+                    self.cancel_another()
+                    self.tick("windows")
+            return answer(args, *rest, **kwargs)
+        with mock.patch.object(self, "gh", gh):
+            self.tick()
+        return len(made)
+
+    def test_a_green_run_older_than_the_reservation_does_not_release_it(self):
+        self.one_workflow(rerun_unseen=True)
+        self.add_run(SIZE_RUN - 5, "2026-12-29T03:50:00Z", "2026-12-29T03:50:05Z", "success",
+                     path=".github/workflows/instruction-size.yml", jobs=["instruction-size"])
+        runs = self.state()["actions_runs"]
+        self.cancel_another()
+        self.tick()
+        self.assertEqual(self.calls(), [SIZE_RUN])
+        self.edit(actions_runs=runs)
+        self.assertIn("mac reserved the one re-run of .github/workflows/instruction-size.yml",
+                      self.tick("windows"))
+        self.assert_spent(1, 1)
+
     def test_the_reservation_says_who_holds_it(self):
         self.tick("windows")
         with mock.patch.dict(os.environ, self.env), \
                 mock.patch.object(fleet_github, "run", self.gh):
-            held = lane.reservations.read(SLUG, HEAD_A, LINT_FILE)
-        self.assertEqual(held, (10, 52444970962, "windows", NOW))
+            held = lane.reservations.on_head(SLUG, HEAD_A)
+        self.assertEqual(held, {f".github/workflows/{LINT_FILE}":
+                                (10, 52444970962, "windows", NOW)})
 
     def test_a_re_run_neither_ends_the_run_nor_takes_its_one_merge(self):
         pulls = self.state()["pulls"]
@@ -2329,6 +2421,14 @@ class RerunRefused(RerunCase):
             yield (f"a replacement {name} after the last PR read", {},
                    (LAST_PR_READ, lambda state=state: self.add_run(*self.NEWER, **state), "after"),
                    0, 1, "has an unfinished run")
+        other = dict(path=".github/workflows/instruction-size.yml", jobs=["instruction-size"],
+                     jobless=True)
+        yield ("another workflow's run queued with no check yet", {"runs": [*incident_runs(),
+               lint_run(*self.NEWER, **self.QUEUED, **other)]}, None, 0, 0,
+               "instruction-size.yml has an unfinished run")
+        yield ("another workflow's run queued with no check after the last PR read", {},
+               (LAST_PR_READ, lambda: self.add_run(*self.NEWER, **self.QUEUED, **other), "after"),
+               0, 1, "then made no call: .github/workflows/instruction-size.yml has an unfinished")
         yield ("a person's re-run after the last listing", {},
                (f"api repos/{SLUG}/actions/runs/52444970962",
                 lambda: self.edit_run(52444970962, run_attempt=2, **self.RUNNING)), 0, 1,
@@ -2341,7 +2441,7 @@ class RerunRefused(RerunCase):
         yield ("a server error", {"rerun_fail": "gh: Bad Gateway (HTTP 502)"}, None, 1, 1,
                "unknown: stub gh: gh: Bad Gateway")
         for part in ("actions/runs?head_sha=", "branches/master", "pulls?state=all",
-                     "git/ref/fleet"):
+                     "git/matching-refs/fleet"):
             yield f"unreadable {part}", {"fail_paths": [part]}, None, 0, 0, "HTTP 502"
         for part in ("actions/runs?head_sha=", "actions/runs/52444970962"):
             yield (f"unreadable {part} after the reservation", {},

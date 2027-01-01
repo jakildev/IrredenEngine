@@ -803,6 +803,7 @@ def head(number, says, ended="2026-12-29T04:30:00Z", attempt=1, reserved=None, f
          "head": {"ref": branch, "repo": {"full_name": slug}}} for n in owners or (number,)]
     if owners == "unreadable":
         spec["raw"][pulls] = [{"number": number}]
+    spec["raw"][reservations(sha)] = []
     if reserved or blob:
         reserve(sha, "pr-closes-lint", number, for_run or run_id, reserved, blob)
     if refused:
@@ -821,10 +822,15 @@ def head(number, says, ended="2026-12-29T04:30:00Z", attempt=1, reserved=None, f
     rows.append((number, "pr-closes-lint", says.replace("RUN", str(run_id))))
 
 
+def reservations(sha):
+    return f"git/matching-refs/fleet/rerun/{sha}/?per_page=100"
+
+
 def reserve(sha, workflow, number, run_id, at, blob=None):
     """A reservation of the lane's re-run, or whatever `blob` is in its place."""
     oid = f"{sha}-{workflow}"
-    spec["raw"][f"git/ref/fleet/rerun/{sha}/{workflow}.yml"] = {"object": {"sha": oid}}
+    spec["raw"][reservations(sha)].append(
+        {"ref": f"refs/fleet/rerun/{sha}/{workflow}.yml", "object": {"sha": oid}})
     body = blob or json.dumps({"pr": number, "run": run_id, "host": "windows", "at": at,
                                "nonce": "n"})
     spec["raw"][f"git/blobs/{oid}"] = {
@@ -842,7 +848,7 @@ def add_size_run(number, says, reserved=None, blob=None, refused=None, **over):
     run = {**spec["runs"][sha][0], "id": run_id, "path": size_path, "name": "Instruction Size",
            **over}
     spec["runs"][sha].append(run)
-    rollups[str(number)].append(check(run_id, "instruction-size", run["conclusion"].upper()))
+    rollups[str(number)].append(check(run_id, "instruction-size", (run["conclusion"] or "").upper()))
     if reserved or blob:
         reserve(sha, "instruction-size", number, run_id, reserved, blob)
     if refused:
@@ -911,6 +917,16 @@ add_size_run(1035, "whether the auto-merge lane reserved its re-run is unreadabl
              blob="not json")
 head(1036, LANE, ended="2026-12-29T02:00:00Z")
 add_size_run(1036, None, conclusion="success", run_attempt=2, updated_at="2026-12-29T04:55:00Z")
+# The reserved workflow has no check on the head yet: queued again, or passed.
+head(1037, AFTER.format(size_path))
+add_size_run(1037, None, reserved="2026-12-29T04:59:00Z", conclusion=None, status="queued",
+             run_attempt=2)
+head(1038, LANE)
+add_size_run(1038, None, reserved="2026-12-29T04:40:00Z", conclusion="success", run_attempt=2)
+for number in (1037, 1038):
+    rollups[str(number)].pop()
+head(1039, "whether the auto-merge lane reserved its re-run is unreadable")
+del spec["raw"][reservations("1039" * 10)]
 prs.append({"number": 999, "title": "child of 1025", "url": "u", "headRefOid": "9" * 40,
             "headRefName": "claude/child", "baseRefName": "claude/fixture-1025", "labels": []})
 spec["runs"]["9" * 40] = []
@@ -946,7 +962,7 @@ for number in 1020 1021 1028 1029 1030 1031; do
 done
 assert_eq "$(grep -c 'Update branch' "$TMP/out.txt")" "1" \
     "Update branch is the remedy only for the head with no run of the gate"
-assert_contains "$(cat "$TMP/out.txt")" "36 held)" "every such head stays held"
+assert_contains "$(cat "$TMP/out.txt")" "39 held)" "every such head stays held"
 
 # The lane takes only documents, or is stopped here: a person acts on every head.
 for conf in 'FLEET_AUTOMERGE_CLASSES=docs' ''; do

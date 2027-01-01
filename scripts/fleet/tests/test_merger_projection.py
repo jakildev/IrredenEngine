@@ -533,6 +533,14 @@ class AutoMergeLaneWake(unittest.TestCase):
         prs[0]["not_started"] = "a spending limit"
         self.assertEqual(project_merger(_lane_state(prs)), [])
 
+    def test_a_parent_of_another_repository_is_not_a_row(self):
+        """The lane takes its PRs, and re-runs nothing there."""
+        lane = {"engine": LANE["engine"], "game": LANE["engine"]}
+        state = _lane_state(self.parent(), lane=lane, game_prs=self.parent())
+        self.assertEqual(_signals(state), {("engine", 1): "unread-parent"})
+        green = _lane_state([], lane=lane, game_prs=self.parent(checks="green"))
+        self.assertEqual(_signals(green), {("game", 1): "auto-merge"})
+
     def test_an_unchanged_parent_row_is_re_armed_after_the_period(self):
         rows = project_merger(_lane_state(self.parent()))
         with tempfile.TemporaryDirectory() as root:

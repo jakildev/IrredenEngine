@@ -4540,9 +4540,10 @@ def project_merger(state):
     appearance wakes tier-0 to merge it, and the merge that removes it wakes
     tier-0 for the next one, since the lane merges one PR a run.
 
-    Such a PR with an open child and unread checks is a row as well. No repair
-    of tier-0 may take a parent, but the lane re-runs a cancelled required check
-    on it, and only the stalled-projection re-arm brings the tick.
+    Such an engine PR with an open child and unread checks is a row as well. No
+    repair of tier-0 may take a parent, but the lane re-runs a cancelled required
+    check on it, in this repository alone, and only the stalled-projection re-arm
+    brings the tick.
 
     An open master-red incident is a row whatever the PRs do: tier-0's
     fleet-master-red names its culprit. The host alert shows it before the
@@ -4648,7 +4649,7 @@ def project_merger(state):
                     signal = "orphan-check"
                 elif _automerge_takes(lanes.get(repo), pr, labels):
                     signal = "auto-merge"
-                elif (pr.get("headRefName") in open_child_bases
+                elif (repo == "engine" and pr.get("headRefName") in open_child_bases
                       and not pr.get("not_started")
                       and _automerge_takes(lanes.get(repo), pr, labels, checks="unread")):
                     signal = "unread-parent"

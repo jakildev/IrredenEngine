@@ -2595,13 +2595,16 @@ def reconcile(paths, slug):
 
 # --- re-run of a cancelled required check --------------------------------------------------
 
-def reserved_rerun(slug, head, rows):
-    """Which of these cancelled runs has its one re-run reserved, as a sentence
-    for the log, or None."""
-    for row in rows:
-        held = reservations.read(slug, head, row.path)
-        if held is not None:
-            return f"{held.host} reserved the one re-run of {row.path} at {held.at}"
+def reserved_rerun(slug, head, reader, but=None):
+    """Which workflow of the head, `but` aside, has its one re-run reserved and
+    has not passed since, as a sentence for the log, or None. It need not be
+    among the head's checks: GitHub lists a re-run there only once it has a job."""
+    for path, held in reservations.unanswered(slug, head, reader.all_runs(head)).items():
+        if path == but:
+            continue
+        if isinstance(held, fleet_gate_reader.Unreadable):
+            raise held
+        return f"{held.host} reserved the one re-run of {path} at {held.at}"
     return None
 
 
@@ -2625,7 +2628,7 @@ def rerun_withheld(slug, number, head, row, required):
         return seen.blocked or seen.waiting
     if now is None or now.run["id"] != row.run["id"]:
         return "the cancelled run is no longer the newest"
-    other = reserved_rerun(slug, head, [found for found in seen.rows if found.path != row.path])
+    other = reserved_rerun(slug, head, reader, but=row.path)
     if other:
         return other
     live = fleet_gate_reader.gh_api(f"repos/{slug}/actions/runs/{row.run['id']}") or {}
@@ -2656,10 +2659,10 @@ def request_rerun(paths, slug, run_id):
 
 
 def rerun_first(paths, slug, number, head, rows, reader):
-    """Reserve and re-run the first of the cancelled runs, when none of them is
-    reserved. Returns why nothing was asked of GitHub, or None after the call,
-    which has its own log line."""
-    reserved = reserved_rerun(slug, head, rows)
+    """Reserve and re-run the first of the cancelled runs, when no workflow of
+    the head has a reservation it has not passed since. Returns why nothing was
+    asked of GitHub, or None after the call, which has its own log line."""
+    reserved = reserved_rerun(slug, head, reader)
     if reserved:
         return reserved
     row, run_id = rows[0], rows[0].run["id"]

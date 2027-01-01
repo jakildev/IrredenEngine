@@ -517,25 +517,22 @@ def unlisted_run_line(reader, number, sha, path, run):
             f"gh run rerun {run['id']} --repo {reader.slug}")
 
 
-def rerun_reservations(repo, reader, sha, rows):
-    """By path, the `Reservation` on each workflow the lane may re-run, None
-    with none, or the `Unreadable` that kept it from being read."""
-    found = {}
-    for row in rows:
-        if row.state != RERUN:
-            continue
-        try:
-            found[row.path] = (reservations.read(reader.slug, sha, row.path)
-                               if repo == "engine" else None)
-        except Unreadable as e:
-            found[row.path] = e
-    return found
+def rerun_reservations(repo, reader, sha, rerunnable):
+    """By path, each reservation on the head that its workflow has not passed
+    since (`reservations.unanswered`), one on each of `rerunnable` when the
+    head's list is unreadable."""
+    if repo != "engine" or not rerunnable:
+        return {}
+    try:
+        return reservations.unanswered(reader.slug, sha, reader.all_runs(sha))
+    except Unreadable as e:
+        return dict.fromkeys(rerunnable, e)
 
 
-def cancelled_run_line(repo, reader, pr, labels, row, short_of_green, reserved):
+def cancelled_run_line(repo, reader, pr, labels, row, short_of_green, reserved, rerunnable):
     """What the digest says of one `CancelledRun`. `short_of_green` is what else
     on the head a re-run would not cure, or "". `reserved` is the head's
-    `rerun_reservations`."""
+    `rerun_reservations`, and `rerunnable` the paths of its `RERUN` rows."""
     sha, slug, run = pr["headRefOid"], reader.slug, row.run
     if row.state == UNFINISHED:
         return reader.unread_gate_line(sha, row.path)
@@ -556,7 +553,7 @@ def cancelled_run_line(repo, reader, pr, labels, row, short_of_green, reserved):
         if reason:
             return f"{was}, and the auto-merge lane does not re-run it ({reason}) — {by_hand}"
         # The lane takes one workflow at a time: a reserved one, else the first.
-        ahead = next((path for path in reserved if reserved[path]), next(iter(reserved)))
+        ahead = next(iter(reserved), rerunnable[0])
         if ahead != row.path:
             return f"{was} — the auto-merge lane re-runs it only after {ahead} has passed"
         last_end = max(done.get("updated_at") or "" for done in reader.all_runs(sha)
@@ -591,9 +588,10 @@ def cancelled_run_holds(repo, reader, pr, labels, awaiting):
         return awaiting
     try:
         seen = reader.cancelled_runs(number, sha, head_rollup(reader.slug, number))
-        reserved = rerun_reservations(repo, reader, sha, seen.rows)
+        rerunnable = [row.path for row in seen.rows if row.state == RERUN]
+        reserved = rerun_reservations(repo, reader, sha, rerunnable)
         lines = {row.path: cancelled_run_line(repo, reader, pr, labels, row, seen.blocked,
-                                              reserved)
+                                              reserved, rerunnable)
                  for row in seen.rows if row.path in cancelled}
     except (Unreadable, LookupError, TypeError, ValueError, AttributeError) as e:
         seen = None

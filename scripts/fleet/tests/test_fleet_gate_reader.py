@@ -638,6 +638,17 @@ class CancelledRuns(unittest.TestCase):
             self.assertEqual((seen.blocked, seen.waiting),
                              ("", f"{self.lint} has an unfinished run"))
 
+    def test_a_run_of_another_workflow_still_going_is_waited_for(self):
+        """Though no check of the head is unfinished."""
+        for event in ("pull_request", "workflow_dispatch"):
+            for status in ("queued", "in_progress", "waiting", "pending", "requested"):
+                with self.subTest(event=event, status=status):
+                    going = self.lint_run(3, None, status, path=self.other, event=event)
+                    seen = self.read([self.lint_run(), going], [self.check()])
+                    self.assert_state(seen, subject.RERUN)
+                    self.assertEqual((seen.blocked, seen.waiting),
+                                     ("", f"{self.other} has an unfinished run"))
+
     def test_the_rows_that_a_person_must_act_on(self):
         for case, runs, over, state in (
                 ("a later attempt", [self.lint_run(run_attempt=2)], {}, subject.AGAIN),
