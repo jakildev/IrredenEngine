@@ -356,9 +356,9 @@ void InputManager::drainInjectedInput() {
     m_syntheticCursorScreen = m_syntheticCursorPending;
 
     while (!m_injectedButtons.empty()) {
-        const auto &[button, status] = m_injectedButtons.front();
-        applyButtonEvent(button, status);
+        const auto [button, status] = m_injectedButtons.front();
         m_injectedButtons.pop();
+        applyButtonEvent(button, status);
 
         IRE_LOG_DEBUG(
             "Processed button={}, status={}",

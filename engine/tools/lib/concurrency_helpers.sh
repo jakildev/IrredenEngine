@@ -129,16 +129,16 @@ ir_creation_worktree_engine_root() {
     return 1
 }
 
-# ir_default_build_dir <worktree-root> [debug|release] — the build tree
-# ir-build/ir-run use when IRREDEN_BUILD_DIR is not set. Release builds stay
-# separate from debug builds so their CMake caches never cross-contaminate.
+# ir_default_build_dir <worktree-root> [debug|release|sanitize] — the build tree
+# ir-build/ir-run use when IRREDEN_BUILD_DIR is not set. Each mode has its own
+# tree so their CMake caches never cross-contaminate.
 ir_default_build_dir() {
     local root="$1"
     local mode="${2:-debug}"
     local suffix=""
     case "$mode" in
         debug) ;;
-        release) suffix="-release" ;;
+        release|sanitize) suffix="-$mode" ;;
         *)
             echo "ir-tools: unsupported build mode '$mode'" >&2
             return 2
@@ -150,21 +150,17 @@ ir_default_build_dir() {
         local creation="${rel%%/*}"
         echo "$eng/build-$creation-$(basename "$root")$suffix"
     else
-        if [[ "$mode" == "release" ]]; then
-            echo "$root/build-release"
-        else
-            echo "$root/build"
-        fi
+        echo "$root/build$suffix"
     fi
 }
 
-# ir_build_preset [debug|release] [platform] — resolve the host CMake preset.
+# ir_build_preset [debug|release|sanitize] [platform] — resolve the host CMake preset.
 # The optional platform makes resolver tests hermetic; production uses uname.
 ir_build_preset() {
     local mode="${1:-debug}"
     local platform="${2:-$(uname -s)}"
     case "$mode" in
-        debug|release) ;;
+        debug|release|sanitize) ;;
         *)
             echo "ir-tools: unsupported build mode '$mode'" >&2
             return 2
@@ -173,7 +169,13 @@ ir_build_preset() {
     case "$platform" in
         Darwin)               echo "macos-$mode" ;;
         Linux)                echo "linux-$mode" ;;
-        MINGW*|MSYS*|CYGWIN*) echo "windows-$mode" ;;
+        MINGW*|MSYS*|CYGWIN*)
+            if [[ "$mode" == "sanitize" ]]; then
+                echo "ir-tools: no sanitizer build on Windows (MinGW GCC ships no sanitizer runtime)" >&2
+                return 1
+            fi
+            echo "windows-$mode"
+            ;;
         *)
             echo "ir-tools: unsupported platform $platform" >&2
             return 1

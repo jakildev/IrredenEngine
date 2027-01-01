@@ -103,11 +103,20 @@ assert_eq "$(ir_default_build_dir "$ENG" release)" "$ENG/build-release" \
     "engine checkout keeps release output beside debug"
 assert_eq "$(ir_default_build_dir "$CREATION_WT" release)" "$ENG/build-game-agent-1-release" \
     "creation worktree gets an isolated release tree"
+assert_eq "$(ir_default_build_dir "$ENG" sanitize)" "$ENG/build-sanitize" \
+    "engine checkout keeps sanitizer output beside debug"
+assert_eq "$(ir_default_build_dir "$CREATION_WT" sanitize)" "$ENG/build-game-agent-1-sanitize" \
+    "creation worktree gets an isolated sanitizer tree"
 
 echo "T3b: ir_build_preset host resolution"
 assert_eq "$(ir_build_preset release Linux)" "linux-release" "Linux release preset resolves"
 assert_eq "$(ir_build_preset release Darwin)" "macos-release" "macOS release preset resolves"
 assert_eq "$(ir_build_preset release MINGW64_NT)" "windows-release" "Windows release preset resolves"
+assert_eq "$(ir_build_preset sanitize Linux)" "linux-sanitize" "Linux sanitizer preset resolves"
+assert_eq "$(ir_build_preset sanitize Darwin)" "macos-sanitize" "macOS sanitizer preset resolves"
+rc=0; win_sanitize="$(ir_build_preset sanitize MINGW64_NT 2>&1)" || rc=$?
+assert_rc "$rc" 1 "Windows has no sanitizer preset"
+assert_contains "$win_sanitize" "no sanitizer build on Windows" "the Windows refusal names its reason"
 
 # --- T4: mixed-spelling regression -------------------------------------------
 # On native Windows, `git rev-parse --show-toplevel` (the real source of
@@ -230,6 +239,7 @@ mkdir -p "$STUB_BIN"
 cat > "$STUB_BIN/cmake" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$CMAKE_LOG"
+printf '%s\n' "\${ASAN_OPTIONS:-unset}" >> "$CMAKE_LOG.asan"
 exit 0
 STUB
 chmod +x "$STUB_BIN/cmake"
@@ -318,6 +328,29 @@ rc=0
 assert_rc "$rc" 0 "bare ir-build reaches cmake with no build arguments"
 assert_contains "$(cat "$CMAKE_LOG")" "--build $EXPECT_BUILD" \
     "bare debug build keeps the default build tree"
+
+# --- T6d: ir-build selects the sanitizer tree, or refuses on Windows --------
+echo "T6d: ir-build sanitizer route"
+
+: > "$CMAKE_LOG"
+: > "$CMAKE_LOG.asan"
+rc=0
+( cd "$CREATION_WT" && unset ASAN_OPTIONS && PATH="$STUB_BIN:$PATH" \
+    "$IR_BUILD" --sanitize --target IrredenEngineTest ) >"$FAKE/ir-build-sanitize.log" 2>&1 || rc=$?
+if SANITIZE_PRESET="$(ir_build_preset sanitize 2>/dev/null)"; then
+    assert_rc "$rc" 0 "ir-build --sanitize runs to completion"
+    assert_contains "$(cat "$CMAKE_LOG")" "--preset $SANITIZE_PRESET " \
+        "--sanitize configures the host's sanitizer preset"
+    assert_contains "$(cat "$CMAKE_LOG")" "--build $EXPECT_BUILD-sanitize" \
+        "--sanitize builds the isolated sanitizer tree"
+    assert_eq "$(sort -u "$CMAKE_LOG.asan")" "detect_leaks=0" \
+        "a sanitizer build turns leak detection off for the programs it runs"
+else
+    assert_rc "$rc" 1 "ir-build --sanitize fails on Windows"
+    assert_contains "$(cat "$FAKE/ir-build-sanitize.log")" "no sanitizer build on Windows" \
+        "ir-build names the reason"
+    assert_eq "$(cat "$CMAKE_LOG")" "" "the refusal comes before any cmake call"
+fi
 
 # --- T7: ir-run selects and reports the release tree -------------------------
 echo "T7: ir-run release tree selection"

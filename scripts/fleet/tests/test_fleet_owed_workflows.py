@@ -3,7 +3,7 @@
   - The committed workflow files: each long workflow's `pull_request` trigger
     starts for a pull request aimed at master and no other, every job of each
     carries the base condition and no other workflow does, the deferred set is
-    exactly those three, and a fixture fourth workflow joins it by its trigger
+    exactly those, and one more fixture workflow joins it by its trigger
     alone. Mutation controls: the filter deleted from one file names that file,
     the condition deleted from one job names the file and the job, and a
     workflow with the condition and no filter is named.
@@ -31,7 +31,9 @@ import fleet_owed_workflows as subject  # noqa: E402
 ENGINE = ".github/workflows/engine-tests.yml"
 PERF = ".github/workflows/perf-gate.yml"
 RENDER = ".github/workflows/render-harness-tests.yml"
-LONG = {ENGINE: "Engine Tests", PERF: "Perf Gate", RENDER: "Render Harness Tests"}
+SANITIZER = ".github/workflows/sanitizer-tests.yml"
+LONG = {ENGINE: "Engine Tests", PERF: "Perf Gate", RENDER: "Render Harness Tests",
+        SANITIZER: "Sanitizer Tests"}
 FILTER = "  pull_request:\n    branches: [master]\n"
 BASE_CONDITION = ("github.event_name != 'pull_request' || "
                   "github.event.pull_request.base.ref == 'master'")
@@ -93,7 +95,8 @@ class CommittedTriggers(unittest.TestCase):
         jobs = {path: subject.job_conditions(committed()[path]) for path in LONG}
         self.assertEqual({path: sorted(found) for path, found in jobs.items()},
                          {ENGINE: ["linux-build", "prefab-header-compile"],
-                          PERF: ["perf-gate"], RENDER: ["render-harness-tests"]})
+                          PERF: ["perf-gate"], RENDER: ["render-harness-tests"],
+                          SANITIZER: ["sanitizer-tests"]})
         for path, found in jobs.items():
             self.assertEqual(set(found.values()), {BASE_CONDITION}, path)
 
@@ -122,11 +125,11 @@ class CommittedTriggers(unittest.TestCase):
 
 
 class DeferredSet(unittest.TestCase):
-    def test_the_committed_set_is_the_three(self):
+    def test_the_committed_set_is_the_long_workflows(self):
         found = subject.deferred_workflows(committed())
         self.assertEqual({path: row.name for path, row in found.items()}, LONG)
 
-    def test_a_fourth_workflow_joins_by_its_trigger(self):
+    def test_another_workflow_joins_by_its_trigger(self):
         found = subject.deferred_workflows({**committed(), "fourth.yml": FOURTH})
         self.assertEqual(set(found), {*LONG, "fourth.yml"})
         self.assertEqual(subject.owed(found, "master", ["fixture/a.cpp"], 1),
@@ -161,7 +164,7 @@ class Owed(unittest.TestCase):
 
     def test_rows(self):
         for base, changed, expected in (
-                ("master", ["test/fixture/new.cpp"], {ENGINE}),
+                ("master", ["test/fixture/new.cpp"], {ENGINE, SANITIZER}),
                 ("master", [self.SHADER], set(LONG)),
                 ("master", ["docs/design/a.md", "docs/design/b.md"], set()),
                 # Joined so that no tracked file outside the suite is named.

@@ -180,7 +180,8 @@ class RevoxelizeGroupSeeds : public testing::Test {
 class DetachedRevoxelizeFogCarrierTest : public RevoxelizeGroupSeeds {};
 
 TEST_F(DetachedRevoxelizeFogCarrierTest, ManagedPoolReseedsWithNormalizedReservedWords) {
-    const C_VoxelSetNew &first = makeSet(ivec3(2, 2, 2));
+    // A copy, because the second set moves the component column. Both read the pool.
+    const C_VoxelSetNew first = makeSet(ivec3(2, 2, 2));
     C_DetachedRevoxelizeBuffer buffer{};
     seedSpans(buffer, {{0u, static_cast<std::size_t>(pool().getLiveVoxelCount())}});
     buffer.seededContentGeneration_ = pool().getContentGeneration();

@@ -1,0 +1,20 @@
+# Unit tests the sanitizer run leaves out (scripts/sanitizer_tests.py), one full
+# CTest name per line. The comment above an entry gives the sanitizer's summary
+# line or the other reason it fails. Entries may only be removed.
+
+# miniaudio 0.11.25 frees a node when a file does not load, then reads it once:
+# AddressSanitizer: heap-use-after-free miniaudio.h in ma_resource_manager_data_buffer_node_acquire
+AudioPlaybackTest.PlaySoundAtBadPathReturnsInvalidHandle
+AudioPlaybackTest.PlaySoundBadPathReturnsInvalidHandle
+
+# When a file does not open as a stream, a miniaudio worker can use the stream
+# after the caller freed it. This depends on timing, so these mostly pass:
+# AddressSanitizer: heap-use-after-free miniaudio.h in ma_job_process__resource_manager__load_data_stream
+AudioPlaybackTest.PlayMusicBadPathReturnsInvalidHandle
+AudioPlaybackTest.PrepareMusicBadPathReturnsInvalidHandle
+LuaAudioTransportTest.InvalidHandleReadsNilAndFalse
+
+# CommandNames has no fixed underlying type, so the cast this test makes is
+# undefined. Only Clang reports it:
+# UndefinedBehaviorSanitizer: undefined-behavior ir_command.hpp in commandNameToString
+CommandCatalogTest.OutOfRangeValueReturnsUnknownAndEmptyDescription

@@ -47,6 +47,7 @@ EXPECTED = {
     "python-lint.yml": "4dda74bb43a6578f",
     "render-harness-tests.yml": "0065b9d6e7d49ea3",
     "rules-sweep.yml": "dbf6510a22a18bd3",
+    "sanitizer-tests.yml": "353c2d65ae8b126e",
     "shader-parity.yml": "94589617c54e9744",
     "whitespace.yml": "087dba7138729820"
 }

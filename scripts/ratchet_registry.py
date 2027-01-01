@@ -121,7 +121,11 @@ RATCHETS = (
 )
 
 # Debt files no updater can lower. A row added here still needs the owner label.
-LEFT_OUT = {}
+LEFT_OUT = {
+    "cmake/sanitizer_test_baseline.txt": (
+        "lowering it needs a sanitizer build; scripts/sanitizer_tests.py names entries that pass"
+    ),
+}
 
 # Files that discover_baselines finds by name and that hold no debt.
 NOT_DEBT = {

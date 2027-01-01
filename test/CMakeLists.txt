@@ -45,6 +45,7 @@ add_executable(IrredenEngineTest
   common/creation_identity_test.cpp
   common/ir_args_test.cpp
   common/ir_platform_test.cpp
+  common/sanitizer_canary_test.cpp
   common/scoped_temp_dir_test.cpp
   common/stdlib_hardening_test.cpp
   ecs/archetype_move_storage_test.cpp
@@ -436,6 +437,10 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     render/widget_slider_snap_fp_contract_on_test.cpp
     PROPERTIES COMPILE_OPTIONS "-ffp-contract=on"
   )
+endif()
+
+if(IRREDEN_SANITIZE)
+  target_compile_definitions(IrredenEngineTest PRIVATE IR_TEST_SANITIZE)
 endif()
 
 FetchContent_Declare(

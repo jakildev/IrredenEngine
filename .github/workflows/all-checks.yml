@@ -64,6 +64,7 @@ on:
       - Render Harness Tests
       - Restack carry
       - Rules Sweep
+      - Sanitizer Tests
       - Shader Parity
       - Whitespace
       - Demo presentation
