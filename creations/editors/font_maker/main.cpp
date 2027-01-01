@@ -890,7 +890,7 @@ void setHoverHelp() {
     IRPrefab::HoverHelp::set(widgets.picker_, "Choose the glyph set or BDF strike to edit.");
     IRPrefab::HoverHelp::set(widgets.save_, "Save the selected glyph to its source file.");
     IRPrefab::HoverHelp::set(widgets.revert_, "Discard unsaved changes to the selected glyph.");
-    IRPrefab::HoverHelp::set(widgets.reload_, "Reload the source.");
+    IRPrefab::HoverHelp::set(widgets.reload_, "Reload the source and discard unsaved edits.");
     IRPrefab::HoverHelp::set(widgets.scale1_, "Set the GUI scale to 1.");
     IRPrefab::HoverHelp::set(widgets.scale2_, "Set the GUI scale to 2.");
     IRPrefab::HoverHelp::set(widgets.composite_, "Toggle the screen and pixelated GUI composites.");

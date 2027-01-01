@@ -89,12 +89,17 @@ constexpr IRInput::KeyMouseButtons kPauseKey = IRInput::kKeyButtonSpace;
 
 int g_autoWarmupFrames = 0;
 bool g_pauseTapPending = false;
+float g_resumeTimeScale = 1.0f;
 
 void setDayPaused(bool paused) {
+    if (paused == IRSim::isPaused()) {
+        return;
+    }
     if (paused) {
+        g_resumeTimeScale = IRSim::timeScale();
         IRSim::pause();
     } else {
-        IRSim::resume();
+        IRSim::setTimeScale(g_resumeTimeScale);
     }
 }
 
@@ -118,9 +123,9 @@ void resolvePauseTap() {
 
 // The settings slider clamps what it reads into its range and writes the result
 // back, so reporting a paused clock's 0 would restart it. A paused clock reports
-// the rate that resume() restores.
+// the remembered rate.
 float sliderTimeScale() {
-    return IRSim::isPaused() ? 1.0f : IRSim::timeScale();
+    return IRSim::isPaused() ? g_resumeTimeScale : IRSim::timeScale();
 }
 
 // Reads the continuous day fraction and steers the global sun + sky. This is

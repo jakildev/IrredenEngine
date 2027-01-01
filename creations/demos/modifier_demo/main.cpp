@@ -99,7 +99,7 @@ constexpr CubeInfo kCubes[kNumCubes + 1] = {
     {"SrcKill",
      IRInput::kKeyButton7,
      "KILL SOURCE",
-     "Destroy the haste source entity (once)",
+     "Destroy the source to end the red cube's double speed",
      "Source kill: its haste ends when the source entity is destroyed."},
     {"Clamp",
      IRInput::kKeyButton8,
@@ -428,7 +428,7 @@ void initSystems() {
                 buf,
                 sizeof(buf),
                 "MODIFIERS  base=%.3f  tick=%u\n"
-                "                                \n"
+                "* Local mod  L Sine  G Global\n"
                 "#  effect       speed  active\n",
                 kBaseSpeed,
                 static_cast<unsigned>(g_tick)
