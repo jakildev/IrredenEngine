@@ -102,7 +102,8 @@
 # never the lane's. It reads no path class, review or hold window: the lane's
 # own partition is `fleet-merge-preview`. It does read the complete auto-merge
 # ledger so a current-head GitHub refusal moves the PR back to the owner's ready
-# queue.
+# queue. With trials enabled, the per-PR suite hold record says when the
+# owner owes a new green run, even after the head changes.
 # A refusal for want of the `workflows` permission stays the lane's while
 # fleet-rebase may still update the branch, and is the owner's after that.
 # A PR opened by any other account, or from a fork, is listed apart whatever
@@ -280,6 +281,7 @@ import fleet_master_ci  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_merge_hold  # noqa: E402
 import fleet_not_started  # noqa: E402
+import fleet_suite_freshness  # noqa: E402
 import fleet_trust  # noqa: E402
 from fleet_perf_capture import LABEL as PERF_CAPTURE_LABEL  # noqa: E402
 
@@ -722,13 +724,32 @@ def owner_path_hold(reader, pr):
         return f"its changed files could not be read ({e})"
 
 
+def owner_suite_hold(slug, pr):
+    state = os.environ.get("FLEET_STATE_DIR") or Path(os.environ["FLEET_HOME"]) / "state"
+    try:
+        row = fleet_suite_freshness.Records(state, slug).hold(pr["number"])
+    except (fleet_suite_freshness.FreshnessError, UnicodeDecodeError) as exc:
+        return f"suite run hold unreadable ({exc})"
+    if row is None or row.get("answered"):
+        return None
+    if not all(isinstance(row.get(key), str) for key in ("owner", "head", "reason")):
+        return "suite run hold unreadable (invalid owner, head or reason)"
+    if not row["owner"]:
+        return None
+    if row["head"] != pr.get("headRefOid"):
+        return (f"suite run on {row['head'][:9]}: {row['reason']}; "
+                "waiting for a green suite run on the current head")
+    return f"suite run: {row['reason']}; owner: {row['owner']}"
+
+
 def lane_reading(repo, reader, pr, labels, red_trackers):
-    """(note, takes): what the auto-merge lane does with an approved PR in a
+    """(note, takes, suite hold): what the auto-merge lane does with an approved PR in a
     repo it serves. `takes` is True only when nothing this digest can read
     stands between the PR and the lane."""
     if not lane.enabled or lane_stopped or repo not in lane.repos:
-        return None, False
+        return None, False, None
     slug = reader.slug
+    suite_hold = owner_suite_hold(slug, pr) if lane.trial_enabled else None
     hold = workflow_holds[slug].get((pr.get("number"), pr.get("headRefOid")))
     held = hold is not None and hold.held
     refusal = None if held else current_merge_refusal(slug, pr)
@@ -750,7 +771,7 @@ def lane_reading(repo, reader, pr, labels, red_trackers):
         reason = owner_path_hold(reader, pr)
     if reason:
         notes.append(f"the auto-merge lane leaves this to you: {reason}")
-        return "; ".join(notes), False
+        return "; ".join(notes), False, suite_hold
     closes = fleet_merge_class.closing_numbers(pr, slug)
     if repo == "engine":
         through, red = fleet_merge_class.master_red_gate(red_trackers, closes, lane)
@@ -758,17 +779,17 @@ def lane_reading(repo, reader, pr, labels, red_trackers):
         through, red = (), fleet_merge_class.master_red_block_reason(red_trackers, closes)
     if red:
         notes.append(f"the auto-merge lane is paused while {red}")
-    if notes:
-        return "; ".join(notes), False
+    if notes or suite_hold:
+        return "; ".join(notes), False, suite_hold
     if held:
-        return "the fleet updates this branch, then the auto-merge lane merges it", True
+        return "the fleet updates this branch, then the auto-merge lane merges it", True, None
     if fleet_merge_class.ALL_CLASS not in lane.classes:
-        return None, False
+        return None, False, None
     takes = "the auto-merge lane merges this once every check on the head is green"
     if through:
         takes += (" and its trial adds no failure to red master "
                   f"({', '.join(f'#{n}' for n in through)})")
-    return takes, True
+    return takes, True, None
 decisions = []     # (repo, kind, item, tags)
 not_starting = []  # (repo, first created_at, annotation)
 coding_improvements = 0
@@ -862,7 +883,7 @@ def capture_age(reader, kind, item):
 
 for repo, prs, issues, reader in repos:
     queued = needs_plan = 0
-    approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt, wip, takes)
+    approved = []  # (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt, wip, takes, suite_hold)
     red_trackers = {issue["number"]: fleet_master_ci.incident_workflow(issue)
                     for issue in issues if "fleet:master-red" in names(issue)}
     # The repository's owner is never an outside account, whatever the lane's
@@ -902,13 +923,13 @@ for repo, prs, issues, reader in repos:
                     "replace fleet:approved with fleet:needs-fix"
                 )
             elif not hold_tags and not hold_texts:
-                lane_note, takes = lane_reading(
+                lane_note, takes, suite_hold = lane_reading(
                     repo, reader, pr, [label for label in labels if label not in met_holds],
                     red_trackers)
                 approved.append((pr, "fleet:has-nits" in labels, gate + unread, notes,
                                  awaiting, head_not_started, carried,
                                  smoke_debt + ([lane_note] if lane_note else []),
-                                 wip_mismatch, takes))
+                                 wip_mismatch, takes, suite_hold))
         else:
             observe_runs(reader, pr)
         owner_labels = [label for label in labels if label.startswith("fleet:claim-")]
@@ -928,12 +949,14 @@ for repo, prs, issues, reader in repos:
     if first_not_started:
         not_starting.append((repo, *first_not_started))
     for (pr, has_nits, gate, notes, awaiting, head_not_started, carried, smoke_debt,
-         wip_mismatch, takes) in approved:
+         wip_mismatch, takes, suite_hold) in approved:
         holds = (gate if first_not_started else awaiting + gate)
         # A run that never started, or one the repo cannot start, is what
         # GitHub's UNSTABLE is reporting.
         refused = head_not_started or bool(first_not_started and awaiting)
         holds += merge_box_holds(pr, holds, notes, refused, carried)
+        if suite_hold:
+            holds.append(suite_hold)
         row = (repo, pr, has_nits, holds, list(notes) + smoke_debt, wip_mismatch)
         # A held PR stays in the queue: the lane waits on the same checks, and
         # a hold that never clears is the human's to read.
