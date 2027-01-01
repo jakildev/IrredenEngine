@@ -37,10 +37,11 @@ RUNNERS = {
     "timeout": Options("ks", ("--kill-after", "--signal")),
 }
 QUIET_LONG = ("--quiet", "--silent")
+# `--context` is left out: macOS reads its value only after `=`, so the next word can be `-q`.
 GREP = Options("ABCDdefm", (
-    "--after-context", "--before-context", "--binary-files", "--context", "--devices",
-    "--directories", "--exclude", "--exclude-dir", "--exclude-from", "--file",
-    "--include", "--include-dir", "--label", "--max-count", "--regexp",
+    "--after-context", "--before-context", "--binary-files", "--devices", "--directories",
+    "--exclude", "--exclude-dir", "--exclude-from", "--file", "--include", "--include-dir",
+    "--label", "--max-count", "--regexp",
 ))
 # `<(` and `>(` open a process substitution, which is an ordinary argument.
 REDIRECTION = re.compile(r"(?:(?:[0-9]*|\{\w+\})[<>](?!\()|&>)[<>&|]*")
