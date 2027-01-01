@@ -85,7 +85,7 @@ class SanitizerRun(unittest.TestCase):
     def test_a_listed_case_that_passes_is_a_notice(self):
         code, text = outcome(Ctest(PASSING), "Math.Rounds\n")
         self.assertEqual(code, 0, text)
-        self.assertIn("notice: Math.Rounds passes", text)
+        self.assertIn("notice: Math.Rounds passed", text)
 
     def test_a_listed_name_matches_only_itself(self):
         tests = {**PASSING, "Grid/Cell.Maps/0": "fail", "Grid/Cell.Maps/01": "run",

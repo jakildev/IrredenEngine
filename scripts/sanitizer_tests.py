@@ -90,7 +90,8 @@ def main(argv=None, run=subprocess.run, system=None) -> int:
 
     for name in listed:
         if known.get(name) == "run":
-            print(f"sanitizer-tests: notice: {name} passes; remove it from {args.baseline.name}")
+            print(f"sanitizer-tests: notice: {name} passed; remove it from "
+                  f"{args.baseline.name} if the cause in its comment is fixed")
     failed = sorted(name for name, status in results.items() if status == "fail")
     passed = sum(status == "run" for status in results.values())
     errors = [f"failed: {name}" for name in failed]

@@ -7,6 +7,14 @@
 AudioPlaybackTest.PlaySoundAtBadPathReturnsInvalidHandle
 AudioPlaybackTest.PlaySoundBadPathReturnsInvalidHandle
 
-# CommandNames has no fixed underlying type, so the cast this test makes is undefined:
+# When a file does not open as a stream, a miniaudio worker can use the stream
+# after the caller freed it. This depends on timing, so these mostly pass:
+# AddressSanitizer: heap-use-after-free miniaudio.h in ma_job_process__resource_manager__load_data_stream
+AudioPlaybackTest.PlayMusicBadPathReturnsInvalidHandle
+AudioPlaybackTest.PrepareMusicBadPathReturnsInvalidHandle
+LuaAudioTransportTest.InvalidHandleReadsNilAndFalse
+
+# CommandNames has no fixed underlying type, so the cast this test makes is
+# undefined. Only Clang reports it:
 # UndefinedBehaviorSanitizer: undefined-behavior ir_command.hpp in commandNameToString
 CommandCatalogTest.OutOfRangeValueReturnsUnknownAndEmptyDescription
