@@ -238,7 +238,9 @@ inline void resolveCollisionBody(
     float tolUlps,
     std::vector<CollisionCandidate> &scratch,
     std::vector<ResolvedCollisionContact> *resolvedContacts = nullptr,
-    bool *startsInside = nullptr
+    bool *startsInside = nullptr,
+    bool *hasAwakeContact = nullptr,
+    bool omitAwakeContacts = false
 ) {
     scratch.clear();
     if (startsInside != nullptr) {
@@ -246,6 +248,9 @@ inline void resolveCollisionBody(
     }
     if (resolvedContacts != nullptr) {
         resolvedContacts->clear();
+    }
+    if (hasAwakeContact != nullptr) {
+        *hasAwakeContact = false;
     }
     response.resting_ = false;
 
@@ -362,6 +367,14 @@ inline void resolveCollisionBody(
                         candidate.solid_->entity_ == IREntity::kNullEntity) {
                         continue;
                     }
+                    const bool awake =
+                        (candidate.solid_->flags_ & IRPrefab::ColliderIndex::kAwake) != 0u;
+                    if (awake && hasAwakeContact != nullptr) {
+                        *hasAwakeContact = true;
+                    }
+                    if (awake && omitAwakeContacts) {
+                        continue;
+                    }
                     resolvedContacts->push_back(
                         ResolvedCollisionContact{
                             candidate.solid_->entity_,
@@ -418,6 +431,9 @@ inline void resolveCollisionBody(
 template <> struct System<COLLISION_RESPONSE> {
     static constexpr Concurrency kConcurrency = Concurrency::PARALLEL_FOR;
     static constexpr bool kCadenceClassed = true;
+    // Sleep leaves a settled scene few awake rows, each in contact, so a chunk
+    // pays for its worker at half the default row count.
+    static constexpr int kGrainSize = 256;
     static constexpr std::size_t kMaxDirectSolidLimit =
         IRPrefab::ColliderIndex::kMaxDirectResponseSolids;
 
@@ -563,7 +579,7 @@ template <> struct System<COLLISION_RESPONSE> {
             "Collision response direct-solid limit exceeds its fixed maximum"
         );
         directSolids_.clear();
-        useDirectSolids_ = solidCount_ <= directSolidLimit_ && index_->sleeperSupports_.empty();
+        useDirectSolids_ = solidCount_ <= directSolidLimit_;
         if (useDirectSolids_) {
             IR_ASSERT(
                 index_->responseSolids_.size() == solidCount_,
@@ -720,6 +736,7 @@ template <> struct System<COLLISION_RESPONSE> {
             );
             return;
         }
+        bool hasAwakeContact = false;
         detail::resolveCollisionBody(
             worldTransform.translation_,
             velocity.velocity_,
@@ -730,29 +747,37 @@ template <> struct System<COLLISION_RESPONSE> {
             deltaTime_,
             contactTolUlps_,
             candidates,
-            &contacts
+            &contacts,
+            nullptr,
+            &hasAwakeContact,
+            !deliverContacts_
         );
         localTransform.translation_ += worldTransform.translation_ - integrated;
 
-        const std::size_t supportOffset = sleepSupports.size();
-        for (const detail::ResolvedCollisionContact &contact : contacts) {
-            sleepSupports.push_back(contact.solid_);
-        }
-        sleepResults.push_back(
-            SleepResult{
-                entity,
-                localTransform,
-                worldTransform,
-                velocity,
-                collider,
-                layer,
-                response,
-                supportOffset,
-                sleepSupports.size() - supportOffset,
-                restsOnFloor(worldTransform.translation_, collider, response),
-                class_
+        const vec3 speed = velocity.velocity_;
+        const bool zeroFinite = speed == vec3(0.0f) && std::isfinite(speed.x) &&
+                                std::isfinite(speed.y) && std::isfinite(speed.z);
+        if (response.restOnSupport_ && response.resting_ && zeroFinite && !hasAwakeContact) {
+            const std::size_t supportOffset = sleepSupports.size();
+            for (const detail::ResolvedCollisionContact &contact : contacts) {
+                sleepSupports.push_back(contact.solid_);
             }
-        );
+            sleepResults.push_back(
+                SleepResult{
+                    entity,
+                    localTransform,
+                    worldTransform,
+                    velocity,
+                    collider,
+                    layer,
+                    response,
+                    supportOffset,
+                    sleepSupports.size() - supportOffset,
+                    restsOnFloor(worldTransform.translation_, collider, response),
+                    class_
+                }
+            );
+        }
 
         if (!deliverContacts_) {
             return;
@@ -821,6 +846,14 @@ template <> struct System<COLLISION_RESPONSE> {
                 }
             }
         }
+        for (auto evidence = index_->sleepEvidence_.begin();
+             evidence != index_->sleepEvidence_.end();) {
+            if (evidence->second.lastTick_ + evidence->second.interval_ > tick) {
+                ++evidence;
+            } else {
+                evidence = index_->sleepEvidence_.erase(evidence);
+            }
+        }
         std::sort(rested.begin(), rested.end());
         rested.erase(std::unique(rested.begin(), rested.end()), rested.end());
         IRPrefab::Collision::sleepRested(rested);
@@ -882,7 +915,7 @@ template <> struct System<COLLISION_RESPONSE> {
         if (!layer.isSolid_) {
             return {};
         }
-        if (useDirectSolids_) {
+        if (useDirectSolids_ && (layer.collidesWithMask_ & index_->sleeperLayerMask_) == 0u) {
             return directSolids_;
         }
         const IRPrefab::Spatial::ColliderHit query =
