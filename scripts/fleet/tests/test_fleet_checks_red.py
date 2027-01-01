@@ -1088,6 +1088,13 @@ class BeforeReview(unittest.TestCase):
         self.assertFalse(self.evaluate())
         self.assertEqual(self.edges, ["checks-red-needs-fix", "checks-red-needs-human"])
 
+    def test_owned_failure_reaches_the_persistent_owner(self):
+        self.labels = self.pr["labels"] = ["fleet:claim-mac-pool-9"]
+        self.assertFalse(self.evaluate())
+        self.assertEqual(self.edges, ["checks-red-needs-fix"])
+        self.assertIn("whitespace", self.comments[0]["body"])
+        self.assertEqual(self.pr["labels"], ["fleet:claim-mac-pool-9"])
+
     def test_rereview_and_automatic_retarget(self):
         self.labels = self.pr["labels"] = ["human:re-review"]
         self.events.append({"event": "automatic_base_change_succeeded", "created_at": T_FAIL})

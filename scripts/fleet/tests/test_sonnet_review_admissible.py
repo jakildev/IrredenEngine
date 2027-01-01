@@ -76,6 +76,12 @@ class EscalatedPrBelongsToTheOpusLane(unittest.TestCase):
         self.assertTrue(opus_review_admissible(pr, set(pr["labels"]), {}))
         self.assertEqual(_opus_numbers(pr), [3202])
 
+    def test_drafts_are_ineligible_in_both_lanes(self):
+        draft = dict(_pr(17, []), isDraft=True)
+        self.assertEqual(_sonnet_numbers(draft), [])
+        draft["labels"] = self.ESCALATED
+        self.assertEqual(_opus_numbers(draft), [])
+
     def test_has_nits_beside_the_escalation_is_not_a_verdict(self):
         # REVIEWER-PROTOCOL: has-nits rides with the escalation when sonnet
         # had nits; it is not a verdict and must not re-admit the PR.

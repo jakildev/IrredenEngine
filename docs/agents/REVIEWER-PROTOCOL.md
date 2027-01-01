@@ -199,7 +199,7 @@ With a [fault model](PLANNING-PROTOCOL.md#the-flow), block in-model counterexamp
   invariant; a lifetime, ownership, or synchronization error; unsafe API
   use or data loss; a performance regression on a hot path; non-trivial
   logic with no test, a claimed but unmet criterion, or a CI validator the PR turns red.
-  Reread checks and name inherited or unread results. Block only proven regressions.
+  Reread checks and name inherited or unread results. Block on CI only for proven regressions.
 - **Everything else is a nit and never blocks**: wording, comment and
   docstring content or consistency, naming preferences, refactor
   opportunities, optional asserts, doc drift outside the PR's contract,

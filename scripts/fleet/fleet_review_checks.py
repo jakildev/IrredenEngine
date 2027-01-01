@@ -83,8 +83,8 @@ def current(pr, lane, holder=None):
         if holder not in labels:
             return False
         labels.remove(holder)
-    if (review_refusal(labels, lane) or any(s.startswith(red.CLAIM_PREFIXES) for s in labels)
-            or labels != set(pr["labels"])):
+    if (review_refusal(labels, lane) or labels != set(pr["labels"])
+            or any(s.startswith(("fleet:reviewing-", "fleet:resolving-")) for s in labels)):
         return False
     if "fleet:awaiting-upstream-review" in labels:
         base = quote(pr["baseRefName"], safe="")
@@ -150,7 +150,9 @@ def own_checks(reader, pr, failures, events):
                       "conclusion": job["conclusion"].upper(), "completedAt": job["completed_at"],
                       "workflowName": path, "detailsUrl": url})
     # Re-review triggers are consumed by the same edge as a review verdict.
-    live = {**pr, "statusCheckRollup": nodes, "labels": set(pr["labels"]) - RECHECK_LABELS}
+    # Persistent PR ownership bars automatic amendment but the owner still needs the evidence.
+    labels = {s for s in pr["labels"] if not s.startswith("fleet:claim-")}
+    live = {**pr, "statusCheckRollup": nodes, "labels": labels - RECHECK_LABELS}
     red.attach_suite_readings(reader, live)
     sig = red.signature(live, red.master_red_files(),
                         {n["workflowName"]: Path(n["workflowName"]).name for n in nodes})

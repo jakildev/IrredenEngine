@@ -18,11 +18,16 @@ case "${1:-} ${2:-}" in
         kept=$(grep -vxF -- "$7" "$LIVE_LABELS/$3" || true)
         printf '%s' "${kept:+$kept$'\n'}" > "$LIVE_LABELS/$3" ;;
     "api repos/"*"/comments?per_page=100")
-        n="${2#*/issues/}"; cat "$LIVE_WAITS/${n%%/*}" 2>/dev/null || echo '[]' ;;
+        n="${2#*/issues/}"; n="${n%%/*}"
+        [[ ! -f "$LIVE_LABELS/$n.wait" ]] || mv "$LIVE_LABELS/$n.wait" "$LIVE_LABELS/$n"
+        cat "$LIVE_WAITS/$n" 2>/dev/null || echo '[]' ;;
     "api repos/"*"/actions/runs/9") echo '{"status":"in_progress"}' ;;
+    "api repos/"*/commits/one/check-runs?per_page=100)
+        jq -cn '{check_runs: ("comment-refs dependency-pins duplicate-functions home-paths instruction-refs instruction-size no-plan-files closes-lint whitespace"
+            | split(" ") | to_entries | map({id:(.key+1),name:.value,status:"completed",conclusion:"success"}))}' ;;
     "api repos/"*/pulls/+([0-9])|"api repos/"*/issues/+([0-9]))
-        n="${2##*/}"; [[ ! -f "$LIVE_LABELS/$n.wait" ]] || mv "$LIVE_LABELS/$n.wait" "$LIVE_LABELS/$n"
-        printf '{"state":"open","labels":%s}\n' "$(emit "$n")" ;;
+        n="${2##*/}"
+        printf '{"state":"open","draft":false,"mergeable":true,"head":{"sha":"one"},"base":{"ref":"master"},"labels":%s}\n' "$(emit "$n")" ;;
     "api repos/"*)
         n="${2#*/issues/}"; n="${n%%/*}"; posted=""
         for arg in "$@"; do [[ "$arg" == "labels[]="* ]] && posted="${arg#labels\[\]=}"; done
@@ -44,7 +49,7 @@ live_tick() {  # $1 = role, $2 = ticks, $3 = first-pass review class
     : > "$LIVE_POSTS"
     tick "$1" "$2" PATH="$REAL_CLAIM_BIN:$PATH" FLEET_CLAIMS_DIR="$TMPROOT/live-claims" \
         FLEET_TEST_HOST=mac FLEET_CLAIM_NO_SLEEP=1 FLEET_RUNTIMES=claude \
-        FLEET_REVIEW_FIRST_PASS_CLASS="$3"
+        FLEET_REVIEW_FIRST_PASS_CLASS="$3" FLEET_CHECKS_RED_NOW=1001
 }
 # Stands for the pane's last review session releasing its claim. A claim left
 # unreleased refuses the pane's next review claim.

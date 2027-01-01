@@ -4202,7 +4202,8 @@ def _reviewable(pr, labels, head_labels):
     reviewer lane admits it; the merger or a conflict worker changes its state
     and re-arms the lane. Shared by each lane's projection and slice — the
     dispatcher elects targets from the slice."""
-    return (not _review_skipped(labels)
+    return (not pr.get("isDraft")
+            and not _review_skipped(labels)
             and not _review_claim_held(labels)
             and pr.get("mergeable") != "CONFLICTING"
             and not _upstream_review_gate_holds(pr, labels, head_labels))
@@ -4217,7 +4218,7 @@ def _replay_admissible(labels):
 def sonnet_review_admissible(pr, labels, head_labels):
     if fleet_review_replay.transaction_pending(pr):
         return _replay_admissible(labels)
-    if not _reviewable(pr, labels, head_labels) or pr.get("isDraft"):
+    if not _reviewable(pr, labels, head_labels):
         return False
     # A current-head fleet review newer than every verdict event is the
     # sonnet lane's `verdict-replay` target, whichever lane wrote the review:
