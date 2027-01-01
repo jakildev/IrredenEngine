@@ -5,14 +5,9 @@ name: Header Checks
 # which include()s each of them.
 #
 # Adding one means adding its include() to that shim and a firing arm to
-# scripts/fleet/tests/test_header_checks_standalone.sh. The `paths:` filters
-# below are NOT a third leg any more: they match the checker glob, so a new
-# checker triggers this job by existing (#3118). Both halves of that are
-# executed — the suite's census section fails when a checker in cmake/ has no
-# shim include, and fails again if either `paths:` block below stops matching a
-# checker filename that does not exist yet. A convention statement drifting
-# from its executor is the #2727 failure this whole lineage is about, so the
-# structure enforces it rather than this comment.
+# scripts/fleet/tests/test_header_checks_standalone.sh, whose census section
+# fails when a checker in cmake/ has no shim include. The `paths:` filters
+# below need no edit: `**.cmake` admits a checker that does not exist yet.
 #
 # Standalone for the same reason fleet-tests.yml is: the only other caller of
 # these checks is the `lint` CMake target, and `lint` has no CI path — its only
@@ -35,10 +30,15 @@ name: Header Checks
 # scripts/lint_creation_manifests.py verifies that creation manifests only name
 # tracked files; it reads the tree flat, with no baseline.
 #
-# Path-filtered to the C/C++ surface the checks scan plus the cmake files that
-# implement them (same convention as perf-gate.yml and fleet-tests.yml). The two
-# path lists are duplicated because GitHub Actions does not support YAML
-# anchors — keep them in sync.
+# Path-filtered to the files the steps read. The save-inventory consumer
+# census searches every tracked source in the repository, so each extension it
+# lists (`consumer_source_globs`) is admitted wherever the file is, and nothing
+# else under docs/ or assets/ is. The creation manifest lint also reads every
+# CMake file, the target roster in fleet-run-targets, any launcher.assets, and
+# the pages a manifest's `docs` array names; those pages are listed one by one.
+# test_header_checks_standalone.sh and test_workflow_markdown_paths.py fail when
+# a list stops admitting one of these. The two lists are duplicated because the
+# repository's workflow readers do not follow YAML anchors. Keep them in sync.
 
 on:
   push:
@@ -46,19 +46,37 @@ on:
     paths:
       - 'engine/**'
       - 'creations/**'
-      - 'assets/**'
-      - 'docs/**'
       - 'test/**'
       - 'tools/**'
-      - 'cmake/ir_quality_tools.cmake'
+      - '**.c'
+      - '**.cc'
+      - '**.cpp'
+      - '**.cxx'
+      - '**.h'
+      - '**.hpp'
+      - '**.hxx'
+      - '**.ipp'
+      - '**.inl'
+      - '**.tpp'
+      - '**.inc'
+      - '**.ixx'
+      - '**.m'
+      - '**.mm'
+      - '**.lua'
+      - '**CMakeLists.txt'
+      - '**.cmake'
+      - '**launcher.assets'
+      - 'docs/design/engine-launcher.md'
+      - 'docs/design/gui-trixel-display.md'
       - 'cmake/include_resolution_baseline.txt'
       - 'cmake/commented_file_baseline.txt'
-      - 'cmake/run_*check*.cmake'
-      - 'cmake/save_inventory_consumer_allowlist.cmake'
       - 'cmake/common_cross_domain_include_baseline.txt'
-      - 'cmake/header_using_directive_baseline.cmake'
+      - 'scripts/fleet/fleet-run-targets'
       - 'scripts/fleet/tests/test_header_checks_standalone.sh'
       - 'scripts/fleet/lint_tick_singletons*'
+      - 'scripts/check_cmake_ratchets_against.py'
+      - 'scripts/tighten_cmake_ratchets.py'
+      - 'scripts/lint_creation_manifests.py'
       - 'scripts/lint_pipeline_create_edges.py'
       - 'scripts/ratchet_against.py'
       - '.github/workflows/header-checks.yml'
@@ -66,19 +84,37 @@ on:
     paths:
       - 'engine/**'
       - 'creations/**'
-      - 'assets/**'
-      - 'docs/**'
       - 'test/**'
       - 'tools/**'
-      - 'cmake/ir_quality_tools.cmake'
+      - '**.c'
+      - '**.cc'
+      - '**.cpp'
+      - '**.cxx'
+      - '**.h'
+      - '**.hpp'
+      - '**.hxx'
+      - '**.ipp'
+      - '**.inl'
+      - '**.tpp'
+      - '**.inc'
+      - '**.ixx'
+      - '**.m'
+      - '**.mm'
+      - '**.lua'
+      - '**CMakeLists.txt'
+      - '**.cmake'
+      - '**launcher.assets'
+      - 'docs/design/engine-launcher.md'
+      - 'docs/design/gui-trixel-display.md'
       - 'cmake/include_resolution_baseline.txt'
       - 'cmake/commented_file_baseline.txt'
-      - 'cmake/run_*check*.cmake'
-      - 'cmake/save_inventory_consumer_allowlist.cmake'
       - 'cmake/common_cross_domain_include_baseline.txt'
-      - 'cmake/header_using_directive_baseline.cmake'
+      - 'scripts/fleet/fleet-run-targets'
       - 'scripts/fleet/tests/test_header_checks_standalone.sh'
       - 'scripts/fleet/lint_tick_singletons*'
+      - 'scripts/check_cmake_ratchets_against.py'
+      - 'scripts/tighten_cmake_ratchets.py'
+      - 'scripts/lint_creation_manifests.py'
       - 'scripts/lint_pipeline_create_edges.py'
       - 'scripts/ratchet_against.py'
       - '.github/workflows/header-checks.yml'

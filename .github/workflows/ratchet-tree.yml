@@ -5,13 +5,18 @@ name: Ratchet Tree
 # finding, whichever push brought it in, so the fleet's master-CI lane
 # (fleet-state-scout) keeps an incident open until the finding is fixed.
 #
-# The ratchets' own workflows measure pull requests against the tree they were
-# built on and do not run on master. They stay separate files on purpose: a
-# workflow that is red on master excuses the same workflow on a pull request.
+# base-ratchets.yml and the ratchets' other workflows measure pull requests
+# against the tree they were built on and do not run on master. They stay
+# separate files on purpose: a workflow that is red on master excuses the same
+# workflow on a pull request.
 #
 # No path filter and no concurrency group: each push keeps its own run, so the
-# first red one names the merge that brought the finding in. One job per
-# ratchet, so the incident names each red one.
+# first red one names the merge that brought the finding in.
+#
+# One job, and one step per ratchet that runs even when an earlier one failed.
+# The incident names the red ones by step: fleet_master_ci.py reads this job's
+# failed steps, and takes a step for a ratchet when its name has only lowercase
+# letters, digits and dashes.
 #
 # scripts/fleet/tests/test_ratchet_tree_workflow.py fails when a ratchet a pull
 # request runs with `--against` has no row here. Two are exempt.
@@ -27,40 +32,57 @@ permissions:
   contents: read
 
 jobs:
-  ratchet:
-    name: ${{ matrix.ratchet }}
+  ratchet-tree:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - ratchet: include-layering
-            lint: scripts/lint_include_layering.py
-          - ratchet: duplicate-functions
-            lint: scripts/lint_duplicate_functions.py
-          - ratchet: instruction-size
-            lint: scripts/lint_instruction_size.py --at-wall
-          - ratchet: instruction-refs
-            lint: scripts/lint_instruction_refs.py
-          - ratchet: comment-refs
-            lint: scripts/lint_comment_refs.py
-          - ratchet: home-paths
-            lint: scripts/lint_home_paths.py
-          - ratchet: cpp-portability
-            lint: scripts/lint_cpp_portability.py
-          - ratchet: creation-size
-            lint: scripts/lint_creation_size.py
-          - ratchet: creation-pipelines
-            lint: scripts/lint_creation_pipelines.py
-          - ratchet: demo-presentation
-            lint: scripts/lint_demo_presentation.py
-          - ratchet: tick-singletons
-            lint: scripts/fleet/lint_tick_singletons.py
-          - ratchet: cmake-text-ratchets
-            lint: scripts/check_cmake_ratchets_against.py --flat
     steps:
       - name: Checkout
+        id: tree
         uses: actions/checkout@v7
 
-      - name: Measure the tree
-        run: python3 ${{ matrix.lint }}
+      - name: include-layering
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_include_layering.py
+
+      - name: duplicate-functions
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_duplicate_functions.py
+
+      - name: instruction-size
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_instruction_size.py --at-wall
+
+      - name: instruction-refs
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_instruction_refs.py
+
+      - name: comment-refs
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_comment_refs.py
+
+      - name: home-paths
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_home_paths.py
+
+      - name: cpp-portability
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_cpp_portability.py
+
+      - name: creation-size
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_creation_size.py
+
+      - name: creation-pipelines
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_creation_pipelines.py
+
+      - name: demo-presentation
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_demo_presentation.py
+
+      - name: tick-singletons
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/fleet/lint_tick_singletons.py
+
+      - name: cmake-text-ratchets
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/check_cmake_ratchets_against.py --flat
