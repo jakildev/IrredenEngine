@@ -196,6 +196,19 @@ up to a 4 ms adjustment. The 19:1 step ratio targets a 95% hit rate when
 the controller operates within its bounds. Both devices use the same 19%
 and 55% lead fractions and 20 μs short-mode input deadline.
 
+The CPU work outside the 55% long-lead share runs after the predicted GPU end
+and delays the next submission by as much. On an RTX 3060 Ti with OpenGL and CPU
+work at half the GPU frame, a paced frame therefore takes 2.064 ms longer than an
+unpaced one. That cost is accepted: two larger OpenGL shares were measured, and
+neither met the limit on added mean input latency. At 74% the frame cost was
+0.955 ms and latency rose 0.273 ms over the serialized arm, against a 0.173 ms
+limit. At 70% they were 1.016 ms and 0.486 ms, against 0.093 ms. The mean time
+from submission to GPU end was 13.393 ms serialized and 13.663 ms paced at 74%,
+and 14.211 and 14.452 ms at 70%. The two captures are not comparable with each
+other: unguarded runs after the 70% one read 55% over the limit too, although it
+had met it in its own matrix. The cause of the added latency is not established
+([record](../perf/input-latency/README.md#half-cpu-load-2026-12-30)).
+
 On OpenGL the CPU construction estimate excludes the intentional waits
 before event polls. Metal's estimate keeps them, along with the
 `nextDrawable()` wait of a presented frame. The profiler still records the full

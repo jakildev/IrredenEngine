@@ -129,6 +129,34 @@ TEST(FrameStartPacing, LongCpuLeadReleasesInputAtFrameStart) {
     EXPECT_EQ(frame.time_, start);
 }
 
+TEST(FrameStartPacing, BothDevicesKeepTheSameLongDeadline) {
+    for (const auto &parameters : {kOpenGLFrameStartPacing, kMetalFrameStartPacing}) {
+        SimulatedFrame frame{parameters};
+        frame.pacing_.recordCpuTime(0.00813);
+        frame.pacing_.recordGpuTime(0.01567);
+        frame.completionTime_ = 1.01567;
+        const auto delay = frame.prepareCpu();
+        ASSERT_TRUE(delay);
+        EXPECT_TRUE(frame.pacing_.latestStart().longLead_);
+        EXPECT_NEAR(*delay, 0.0111985, 0.000003);
+        EXPECT_EQ(frame.prepareInput(), 0.0);
+    }
+}
+
+TEST(FrameStartPacing, BothDevicesKeepTheSameShortDeadlines) {
+    for (const auto &parameters : {kOpenGLFrameStartPacing, kMetalFrameStartPacing}) {
+        SimulatedFrame frame{parameters};
+        frame.pacing_.recordCpuTime(0.001);
+        frame.pacing_.recordGpuTime(0.030);
+        const auto delay = frame.prepareCpu();
+        ASSERT_TRUE(delay);
+        EXPECT_FALSE(frame.pacing_.latestStart().longLead_);
+        EXPECT_NEAR(*delay, 0.030 - 0.19 * 0.001, 0.000003);
+        frame.prepareInput();
+        EXPECT_NEAR(frame.time_, 1.030 - 0.000020, 0.000003);
+    }
+}
+
 TEST(FrameStartPacing, CpuAtOrAboveTheGpuEstimateKeepsOneSubmissionWithoutEitherDelay) {
     for (const double cpuSeconds : {0.030, 0.050}) {
         SimulatedFrame frame;

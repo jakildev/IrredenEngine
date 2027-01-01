@@ -32,7 +32,6 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -640,9 +639,12 @@ struct World::FrameStages {
     }
     void render() {
         if (world_.m_inputLatencyTestDelayMs > 0.0) {
-            std::this_thread::sleep_for(
-                std::chrono::duration<double, std::milli>(world_.m_inputLatencyTestDelayMs)
-            );
+            // Spins because a Windows sleep rounds up to the 15.6 ms timer tick.
+            const auto deadline =
+                std::chrono::steady_clock::now() +
+                std::chrono::duration<double, std::milli>(world_.m_inputLatencyTestDelayMs);
+            while (std::chrono::steady_clock::now() < deadline) {
+            }
         }
         world_.render();
     }
