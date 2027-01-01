@@ -146,6 +146,18 @@ class RuntimeDrain(QuietFaults):
         self.assertEqual(self.q.recorded_stops(), [self.lease / self.q.RUNTIME_HELD_FILE])
         self.assertEqual(self.run_cmd("finish", "hold", "0"), 0)
 
+    def test_exit_after_confirmed_stop(self):
+        stop = self.q.stop_process
+
+        def exiting(row, *args):
+            stop(row, *args)
+            if row["pid"] == 401:
+                self.states[401] = "Z"
+
+        with patch.object(self.q, "stop_process", exiting):
+            self.assertEqual(self.run_cmd("barrier", "hold"), 0)
+        self.assertEqual(self.run_cmd("finish", "hold", "0"), 0)
+
     def test_unread_parker_retries_only_after_release(self):
         with patch.object(self.q, "excluded_roots", side_effect=[
             self.q.IncompletePoll("unread parker"), set(), set(),

@@ -1525,6 +1525,10 @@ def stop_process(row: dict, stop: Path, parent: int | None, deadline: float) -> 
         time.sleep(0.005)
 
 
+def descendant_stop(row: dict) -> Path:
+    return STOPS / f"{row['pid']}-{row['start_time']}.json"
+
+
 def stop_tree(path: Path, meta: dict, row: dict, record: dict) -> None:
     """Walk one generation at a time. Only a confirmed stop closes the parent's fork race."""
     root = row["pid"]
@@ -1560,7 +1564,7 @@ def stop_tree(path: Path, meta: dict, row: dict, record: dict) -> None:
                 if not stamp or not runtime_alive(owned[parent]):
                     raise IncompletePoll(f"{path.name} uncertain ancestry for pid={pid}")
                 child = {**row, "pid": pid, "start_time": stamp}
-                stop = STOPS / f"{pid}-{stamp}.json"
+                stop = descendant_stop(child)
                 try:
                     stop_process(child, stop, parent, deadline)
                 except (OSError, IncompletePoll):
@@ -1577,8 +1581,13 @@ def stop_tree(path: Path, meta: dict, row: dict, record: dict) -> None:
     if read_agreed(path / RUNTIME_FILE) != registration:
         raise IncompletePoll(f"{path.name} registration changed")
     for pid, member in owned.items():
-        if process_state(pid)[1] != "T" or not runtime_alive(member):
-            raise IncompletePoll(f"{path.name} lost stop pid={pid}")
+        try:
+            if process_state(pid)[1] != "T" or not runtime_alive(member):
+                raise IncompletePoll(f"{path.name} lost stop pid={pid}")
+        except (OSError, IncompletePoll):
+            if pid == root or not process_ended(pid):
+                raise
+            descendant_stop(member).unlink(missing_ok=True)
 
 
 def stop_runtimes(record: dict, leases: list[Path]) -> None:
