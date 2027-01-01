@@ -4,7 +4,7 @@ name: Perf Gate
 # PR head against the last committed baseline and fails on a >10% regression
 # that two base-and-head pairs measured on the same runner both show),
 # and on manual dispatch (seeds a baseline, or compares a diagnostic ref).
-# Only fires when the changed paths include engine/render, engine/system,
+# Only fires when the changed paths include root CMake inputs, engine/render, engine/system,
 # engine/math, Lua codegen/the Lua perf target, the C++ perf target, or the
 # gate's own sources —
 # asset-only PRs skip this entirely, and so does a change of markdown alone:
@@ -18,6 +18,8 @@ on:
   push:
     branches: [master]
     paths:
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
       - 'engine/render/**'
       - 'engine/prefabs/irreden/render/**'
       - 'engine/system/**'
@@ -34,6 +36,8 @@ on:
   pull_request:
     branches: [master]
     paths:
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
       - 'engine/render/**'
       - 'engine/prefabs/irreden/render/**'
       - 'engine/system/**'

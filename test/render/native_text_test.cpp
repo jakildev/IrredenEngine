@@ -350,18 +350,8 @@ TEST_F(NativeTextTest, ReplaceRejectsQueuedDirectAndFallbackReferencesUntilFrame
     );
     ASSERT_NE(primaryStrike, m_fonts.families_[0].strikes_.end());
     IRRender::FontStrike primary = *primaryStrike;
-    primary.glyphs_.erase(
-        std::remove_if(
-            primary.glyphs_.begin(),
-            primary.glyphs_.end(),
-            [](const auto &glyph) { return glyph.codepoint_ == U'\u2192'; }
-        ),
-        primary.glyphs_.end()
-    );
-    primary.glyphMap_.clear();
-    for (std::size_t i = 0; i < primary.glyphs_.size(); ++i) {
-        primary.glyphMap_.emplace(primary.glyphs_[i].codepoint_, i);
-    }
+    // Removing storage would invalidate the cached missing-glyph index.
+    ASSERT_EQ(primary.glyphMap_.erase(U'\u2192'), 1u);
     const IRRender::FontId primaryId = IRPrefab::Text::detail::addFont(
         m_fonts,
         {.name_ = "primary", .strikes_ = {std::move(primary)}, .fallbackFonts_ = {1}}

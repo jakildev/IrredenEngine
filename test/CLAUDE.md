@@ -38,6 +38,14 @@ fleet-run IrredenEngineTest --gtest_filter='SystemCadenceTest.*'   # one suite
 narrows by substring across suites. Prefer a filtered run while iterating —
 the full suite links and boots every engine subsystem.
 
+## Standard library assertion failures
+
+In Debug builds, a failed container precondition can abort the process.
+libstdc++ prints the failed assertion. Apple libc++ in extensive mode can
+raise `SIGTRAP` (exit 133) without a message. On macOS, launch
+`lldb -- build/IrredenEngineTest --gtest_filter=Suite.Case`, enter `run`,
+then use `bt` to find the first caller outside the standard library.
+
 ## Coverage is per new public surface, not per PR
 
 Author coverage **per new public surface the diff adds**, not per PR. "The PR
