@@ -43,10 +43,15 @@ creations/demos/c.cpp:7:1: warning: no return statement [-Wreturn-type]
 /usr/include/string.h:3:3: warning: system [-Wshadow]
 """
 TESTS_PASSED = "100% tests passed, 0 tests failed out of 40\n"
-TESTS_FAILED = f"""{ROOT}/test/math/a_test.cpp:31: Failure
-Expected equality of these values:
+TESTS_FAILED = f""" 5/40 Test  #5: Gpu.Draws ......***Skipped   0.01 sec
+ 6/40 Test  #6: Gpu.Clears ......***Skipped   0.01 sec
  7/40 Test  #7: Math.Rounds ......***Failed    0.02 sec
-98% tests passed, 1 tests failed out of 40
+Running main() from gtest_main.cc
+[ RUN      ] Math.Rounds
+{ROOT}/test/math/a_test.cpp:31: Failure
+Value of: rounded
+ 8/40 Test  #8: Math.Crashes ......***Exception: SegFault  0.02 sec
+95% tests passed, 2 tests failed out of 40
 """
 LOGS = {"image": IMAGE, "dependencies": "Setting up cmake\n",
         "configure": "-- Build files have been written to: build\n",
@@ -117,9 +122,21 @@ class Report(unittest.TestCase):
     def test_failed_tests(self):
         data, *_ = self.check("toolchain=pass configure=pass build=pass tests=fail warnings=0",
                               after("tests"), tests=TESTS_FAILED)
-        self.assertEqual((data["tests_passed"], data["tests_failed"], data["tests_total"]),
-                         (39, 1, 40))
-        self.assertIn("a_test.cpp:31: Failure", data["first_failure"]["text"])
+        self.assertEqual({key: value for key, value in data.items() if key.startswith("tests_")},
+                         {"tests_passed": 36, "tests_failed": 2, "tests_skipped": 2,
+                          "tests_total": 40})
+        self.assertTrue(data["first_failure"]["text"].startswith(
+            " 7/40 Test  #7: Math.Rounds ***Failed    0.02 sec\n"
+            f"{ROOT}/test/math/a_test.cpp:31: Failure\nValue of: rounded\n"))
+
+    def test_a_crashed_test_keeps_its_own_output(self):
+        crash = (" 1/2 Test #1: A.B ......***Exception: SegFault  0.02 sec\n[ RUN      ] A.B\n"
+                 " 2/2 Test #2: A.C ......***Failed  0.02 sec\nc.cpp:3: Failure\n"
+                 "0% tests passed, 2 tests failed out of 2\n")
+        data, *_ = self.check("toolchain=pass configure=pass build=pass tests=fail warnings=0",
+                              after("tests"), tests=crash)
+        self.assertTrue(data["first_failure"]["text"].startswith(
+            " 1/2 Test #1: A.B ***Exception: SegFault  0.02 sec\n[ RUN      ] A.B\n"))
 
     def test_a_test_step_that_ran_nothing(self):
         self.check("toolchain=pass configure=pass build=pass tests=fail warnings=0",

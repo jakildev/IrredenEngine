@@ -39,13 +39,14 @@ WARNING = re.compile(
     r".*?(?:\[(?P<flag>-W[^\]\s]+)\])?$",
     re.M,
 )
+TEST_SKIPPED = re.compile(r"^.*\*\*\*Skipped\b", re.M)
 TEST_TOTALS = re.compile(r"^\d+% tests passed, (\d+) tests? failed out of (\d+)", re.M)
 DIAGNOSTIC = {
     "toolchain": re.compile(r"^(?:E: |Error|docker: ).*$", re.M),
     "configure": re.compile(r"^CMake Error.*$", re.M),
     "build": re.compile(
         r"^.*(?:\berror: |undefined reference to |multiple definition of ).*$", re.M),
-    "tests": re.compile(r"^(?:.*: Failure|.*\*\*\*(?:Failed|Exception|Timeout|Not Run).*)$", re.M),
+    "tests": re.compile(r"^.*\*\*\*(?:Failed|Exception|Timeout|Not Run).*$", re.M),
 }
 
 
@@ -61,12 +62,27 @@ def verdict(outcomes: list[str]) -> str:
     return "pass" if all(outcome == "success" for outcome in outcomes) else "not-run"
 
 
+def failed_test(lines: list[str]) -> list[str]:
+    """A failed test's ctest line without its dots, then its first failed
+    assertion, or its whole output when googletest printed none."""
+    head = re.sub(r" \.{3,}", " ", lines[0])
+    for index, line in enumerate(lines[1:], start=1):
+        if "***" in line:
+            break
+        if line.endswith(": Failure"):
+            return [head, *lines[index:]]
+    return [head, *lines[1:]]
+
+
 def first_diagnostic(stage: str, text: str) -> str:
     """The first line that names the failure and the few after it, or the log's
     last line when no line has a known shape."""
     match = DIAGNOSTIC[stage].search(text)
     if match:
-        return "\n".join(text[match.start():].splitlines()[:EXCERPT_LINES]).rstrip()
+        lines = text[match.start():].splitlines()
+        if stage == "tests":
+            lines = failed_test(lines)
+        return "\n".join(lines[:EXCERPT_LINES]).rstrip()
     lines = text.rstrip().splitlines()
     return lines[-1] if lines else "no log"
 
@@ -95,6 +111,7 @@ def build_report(outcomes: dict[str, str], logs: Path, root: Path, commit: str) 
 
     totals = TEST_TOTALS.search(text["tests"])
     failed, total = map(int, totals.groups()) if totals else (0, 0)
+    skipped = len(TEST_SKIPPED.findall(text["tests"]))  # ctest counts these as passed
     if stages["tests"] == "pass" and not total:
         stages["tests"] = "fail"
         failure = failure or {"stage": "tests", "text": "ctest reported no test"}
@@ -111,8 +128,9 @@ def build_report(outcomes: dict[str, str], logs: Path, root: Path, commit: str) 
         "commit": commit,
         "compiler": version.group(0).strip() if version else None,
         **stages,
-        "tests_passed": total - failed,
+        "tests_passed": total - failed - skipped,
         "tests_failed": failed,
+        "tests_skipped": skipped,
         "tests_total": total,
         "warnings": sum(flags.values()),
         "warnings_by_flag": dict(sorted(flags.items(), key=lambda item: (-item[1], item[0]))),
@@ -144,7 +162,7 @@ def summary(report: dict) -> str:
         f"| Compiler | {report['compiler'] or 'unknown'} |",
         f"| Commit | {report['commit']} |",
         f"| Tests | {report['tests_passed']} passed, {report['tests_failed']} failed, "
-        f"{report['tests_total']} total |",
+        f"{report['tests_skipped']} skipped, {report['tests_total']} total |",
         f"| First-party warnings | {report['warnings']} |",
     ]
     lines += [f"| `{flag}` | {count} |" for flag, count in report["warnings_by_flag"].items()]

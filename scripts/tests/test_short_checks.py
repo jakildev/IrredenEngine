@@ -35,7 +35,7 @@ EXPECTED = {
     "engine-tests.yml": "e4d491b2a14e675a",
     "fleet-tests.yml": "828ae4844a635984",
     "format-check.yml": "1ff24aa19b8c4914",
-    "gcc-16.yml": "5b5932e36214668b",
+    "gcc-16.yml": "cf1c8e2d3c5b5eeb",
     "glsl-front-end.yml": "6fcdbf176c0fa86c",
     "header-checks.yml": "66e53e1fb8e0cfba",
     "home-paths.yml": "c6a0b1a44f0e25a0",

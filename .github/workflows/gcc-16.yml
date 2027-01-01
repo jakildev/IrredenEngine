@@ -50,7 +50,9 @@ jobs:
         uses: actions/checkout@v7
 
       # The checkout is mounted at its own path, so a path in a log is the same
-      # inside and outside the container.
+      # inside and outside the container. `--init` gives the container a process
+      # that reaps orphans: the tests that kill a child tree wait for its pids to
+      # go away, and under a bare `sleep` a killed orphan stays a zombie.
       - name: Start the GCC 16 container
         id: image
         continue-on-error: true
@@ -59,7 +61,7 @@ jobs:
           mkdir -p "$LOGS"
           {
             docker pull "$IMAGE"
-            docker run --detach --name gcc16 \
+            docker run --detach --init --name gcc16 \
               --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" \
               "$IMAGE" sleep infinity
             docker exec gcc16 g++ --version
@@ -95,6 +97,7 @@ jobs:
             2>&1 | tee "$LOGS/configure.log"
 
       # `-k` compiles past the first error, so one failure does not hide the rest.
+      # Two jobs at most: one unit alone takes over 6 GB of the runner's 16.
       - name: Build tests
         id: build
         if: steps.configure.outcome == 'success'
