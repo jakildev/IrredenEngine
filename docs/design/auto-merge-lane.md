@@ -258,7 +258,9 @@ Five rules:
 
 Five limits, from how labels work on GitHub:
 
-- A hold label that is taken off by hand is off. Sessions use the tool.
+- A hold label that is taken off by hand is off. Sessions use the tool: the
+  fleet's `gh` launchers refuse a dispatched session's direct write of one
+  (`fleet_label_guard.py`), but not a caller with a `gh` or credentials of its own.
 - GitHub's merge request pins the head and no label, so a hold that lands after
   the lane's last label read is too late. That read comes right before each merge
   request, with trials on or off; with a trial, the same answer shows `master`'s tip
