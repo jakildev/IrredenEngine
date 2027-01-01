@@ -300,8 +300,9 @@ authoring surface.
 
 `scripts/lua_api_check.py` runs LuaLS over every tracked creation script with
 these definitions as its library and fails on an undefined global or an
-undefined field of an API table. LuaLS reports a field only on a value of a
-named class, which is why the generator emits `---@class` above every table.
+undefined field of an API table or of an object its constructor returns. LuaLS
+reports a field only on a value of a named class, which is why the generator
+emits `---@class` above every table.
 
 A name a creation binds from its own C++, or registers from Lua and reads back
 as `IRComponent.<name>`, is not in the engine definitions. Declare it in a

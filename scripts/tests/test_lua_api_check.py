@@ -55,6 +55,9 @@ text = "\n".join(path.read_text() for path in [*library, *sources])
 defined = set(re.findall(r"^function ([\w.]+)\(", text, re.M))
 defined |= set(re.findall(r"^([\w.]+) = ", text, re.M))
 classes = set(re.findall(r"^---@class (\S+)", text, re.M))
+if mode == "second-read-aborted" and not classes:
+    Path(flags["check_out_path"]).write_text("[]")
+    sys.exit(0)
 report = {{}}
 for path in sources:
     aliases = dict(re.findall(r"local (\w+) = (\w+)$", path.read_text(), re.M))
@@ -161,7 +164,7 @@ class LuaApiCheckTest(unittest.TestCase):
         )
         code, out, _ = self.run_check()
         self.assertEqual(code, 1)
-        self.assertIn("creations/demos/alpha/main.lua:2: undefined-field:IREntity.creat\n", out)
+        self.assertIn("creations/demos/alpha/main.lua:2: undefined-field:alias.creat\n", out)
 
     def test_a_field_of_a_value_outside_the_api_is_not_a_finding(self):
         self.write(
@@ -217,6 +220,10 @@ class LuaApiCheckTest(unittest.TestCase):
         self.track()
         code, out, _ = self.run_check()
         self.assertEqual(code, 0, out)
+        self.write("creations/demos/alpha/main.lua", "IROwn.cal()\n")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("creations/demos/alpha/main.lua:1: undefined-field:IROwn.cal\n", out)
 
     def test_one_root_is_checked_alone(self):
         self.write("creations/demos/alpha/main.lua", "IRTypo.call()\n")
@@ -251,6 +258,14 @@ class LuaApiCheckTest(unittest.TestCase):
                 code, _, err = self.run_check()
                 self.assertEqual(code, 2)
                 self.assertIn(message, err)
+
+    def test_an_aborted_second_read_is_not_a_pass(self):
+        self.write("creations/demos/alpha/main.lua", "IREntity.creat()\n")
+        with patch.dict(os.environ, {"STUB_MODE": "second-read-aborted"}):
+            code, _, err = self.run_check()
+        self.assertEqual(code, 2)
+        self.assertIn("creations/demos/alpha", err)
+        self.assertIn("canary", err)
 
     def test_definitions_without_classes_are_not_a_pass(self):
         self.write(

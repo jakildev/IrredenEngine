@@ -5,10 +5,14 @@ Every tracked `.lua` file under `creations/` and `assets/` is read by LuaLS
 (`lua-language-server --check`) with `engine/script/lua_definitions/` as its
 library. Two of its diagnostics are findings: `undefined-global`, a global
 neither the definitions nor the creation define, and `undefined-field`, a
-field read from an engine API table, by name or through a local alias of it,
-that has no such field. A field read from any other value is not a finding:
-the definitions carry no return types, so LuaLS takes what an API call returns
-for nil.
+field read from a value whose class the definitions declare, that has no such
+field. A field read from any other value is not a finding: the definitions
+carry few return types, so LuaLS takes what most API calls return for nil.
+
+LuaLS resolves the value, through aliases and scopes, but its report does not
+name the class. A root with an undefined field is therefore read a second
+time, with every class in the definitions an alias of `any`. A field still
+undefined then was not read from one of those classes.
 
 One run covers one check root: a directory under `creations/demos/` or
 `creations/editors/`, another directory under `creations/`, or `assets`. A
@@ -18,8 +22,8 @@ directories and untracked files are never read. A tracked `lua_definitions/`
 directory inside a root joins that root's library.
 
 LuaLS exits 0 with an empty report when a check aborts, so each workspace also
-holds a canary file with one finding of each kind. A report without both is an
-unreadable run, never a pass.
+holds a canary file with one finding of each kind. A report without the ones
+its definitions call for is an unreadable run, never a pass.
 
 The tool and its archive hashes are pinned in `lua_api_check_tool.json`.
 `--fetch DIR` downloads, verifies and unpacks the archive for this platform;
@@ -71,15 +75,11 @@ TOOL_TIMEOUT_SECONDS = 300
 # Sorts after a creation's own files, which LuaLS reads in path order.
 CANARY_NAME = "zzz_lua_api_check_canary.lua"
 CANARY = "local _ = IREntity.luaApiCheckCanary\n_ = luaApiCheckCanary\n"
-CANARY_TOKENS = {
-    "undefined-field:IREntity.luaApiCheckCanary",
-    "undefined-global:luaApiCheckCanary",
-}
+CANARY_FIELD = "undefined-field:IREntity.luaApiCheckCanary"
+CANARY_GLOBAL = "undefined-global:luaApiCheckCanary"
 
-API_NAME = re.compile(r"^(?:function )?([A-Za-z_]\w*)(?= = |[.(\[])", re.MULTILINE)
-ALIAS = re.compile(
-    r"^[ \t]*local (\w+)[ \t]*=[ \t]*([A-Za-z_]\w*(?:\.\w+)*)[ \t]*(?:--.*)?$", re.MULTILINE
-)
+CLASS = re.compile(r"^---@class (\S+).*", re.MULTILINE)
+FIELD = re.compile(r"^---@field .*\n", re.MULTILINE)
 
 REMEDY = (
     "Fix a misspelled name. Declare a name the creation itself binds or registers in a tracked "
@@ -100,6 +100,7 @@ class ToolUnavailable(CheckError):
 class Finding:
     path: str
     line: int
+    column: int
     token: str
 
 
@@ -193,96 +194,106 @@ def expression_at(line: str, start: int, end: int) -> str:
     return re.sub(r"\s", "", chain).replace(":", ".") + name
 
 
-def api_names(*libraries: Path) -> set[str]:
-    return {
-        name
-        for library in libraries
-        for path in library.rglob("*.lua")
-        for name in API_NAME.findall(path.read_text(encoding="utf-8"))
-    }
+def copy_without_classes(library: Path, destination: Path) -> None:
+    for path in library.rglob("*.lua"):
+        target = destination / path.relative_to(library)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = FIELD.sub("", path.read_text(encoding="utf-8"))
+        target.write_text(CLASS.sub(r"---@alias \1 any", text), encoding="utf-8")
 
 
-def api_expression(expression: str, source: str, api: set[str]) -> str | None:
-    """`expression` with a local alias expanded, or None when it is not an API read."""
-    owner, separator, rest = expression.partition(".")
-    owner = dict(ALIAS.findall(source)).get(owner, owner)
-    return owner + separator + rest if owner.partition(".")[0] in api else None
-
-
-def read_report(report: Path, workspace: Path, api: set[str]) -> list[Finding]:
+def read_report(report: Path, workspace: Path) -> set[Finding]:
     data = json.loads(report.read_text(encoding="utf-8"))
-    findings = []
+    findings = set()
     # LuaLS writes an empty object as `[]`.
     for uri, diagnostics in data.items() if isinstance(data, dict) else ():
         # The workspace name is unique, and holds no character a URI escapes.
         _, separator, rel = urllib.parse.unquote(uri).partition(f"/{workspace.name}/")
         if not separator:
             continue
-        source = (workspace / rel).read_text(encoding="utf-8")
-        lines = source.split("\n")
+        lines = (workspace / rel).read_text(encoding="utf-8").split("\n")
         for diagnostic in diagnostics:
             if diagnostic["code"] not in CODES:
                 continue
             start, end = diagnostic["range"]["start"], diagnostic["range"]["end"]
             name = expression_at(lines[start["line"]], start["character"], end["character"])
-            if diagnostic["code"] == "undefined-field":
-                name = api_expression(name, source, api)
-                if name is None:
-                    continue
-            findings.append(Finding(rel, start["line"] + 1, f"{diagnostic['code']}:{name}"))
+            token = f"{diagnostic['code']}:{name}"
+            findings.add(Finding(rel, start["line"] + 1, start["character"] + 1, token))
     return findings
 
 
+def run_tool(
+    tool: str, workspace: Path, libraries: list[Path], output: Path, canary: set[str]
+) -> set[Finding]:
+    """The findings in `workspace`, less the canary file's, which must be `canary`."""
+    output.mkdir()
+    config = output / "config.json"
+    config.write_text(
+        json.dumps(
+            {
+                "runtime.version": "LuaJIT",
+                "workspace.library": [str(library) for library in libraries],
+                "workspace.checkThirdParty": False,
+                "diagnostics.neededFileStatus": {code: "Any!" for code in CODES},
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = output / "report.json"
+    result = subprocess.run(
+        [
+            tool,
+            f"--check={workspace}",
+            "--check_format=json",
+            f"--check_out_path={report}",
+            "--checklevel=Warning",
+            f"--configpath={config}",
+            f"--logpath={output / 'log'}",
+            f"--metapath={output / 'meta'}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=TOOL_TIMEOUT_SECONDS,
+    )
+    printed = (result.stdout + result.stderr).strip()
+    if not report.is_file():
+        raise CheckError(f"{TOOL} exited {result.returncode} with no report\n{printed}")
+    findings = read_report(report, workspace)
+    seen = {finding.token for finding in findings if finding.path == CANARY_NAME}
+    if seen != canary:
+        raise CheckError(
+            f"{TOOL} exited {result.returncode}: the canary file must report "
+            f"{', '.join(sorted(canary))}; it reported {', '.join(sorted(seen)) or 'nothing'}"
+            f"\n{printed}"
+        )
+    return {finding for finding in findings if finding.path != CANARY_NAME}
+
+
 def check_root(tool: str, repo: Path, files: list[str], scratch: Path) -> list[Finding]:
-    library = scratch / "library"
     with tempfile.TemporaryDirectory(dir=scratch, prefix="root_") as temp:
         private = Path(temp)
         workspace = Path(tempfile.mkdtemp(dir=private, prefix="workspace_"))
-        own_library = private / "library"
         own = [rel for rel in files if "lua_definitions" in Path(rel).parts]
         copy_files(repo, [rel for rel in files if rel not in own], workspace)
-        copy_files(repo, own, own_library)
         (workspace / CANARY_NAME).write_text(CANARY, encoding="utf-8")
-        config = private / "config.json"
-        config.write_text(
-            json.dumps(
-                {
-                    "runtime.version": "LuaJIT",
-                    "workspace.library": [str(library), *([str(own_library)] if own else [])],
-                    "workspace.checkThirdParty": False,
-                    "diagnostics.neededFileStatus": {code: "Any!" for code in CODES},
-                }
-            ),
-            encoding="utf-8",
+        libraries = [scratch / "library"]
+        classless = [scratch / "classless"]
+        if own:
+            libraries.append(private / "library")
+            classless.append(private / "classless")
+            copy_files(repo, own, libraries[-1])
+            copy_without_classes(libraries[-1], classless[-1])
+
+        findings = run_tool(
+            tool, workspace, libraries, private / "typed", {CANARY_FIELD, CANARY_GLOBAL}
         )
-        report = private / "report.json"
-        result = subprocess.run(
-            [
-                tool,
-                f"--check={workspace}",
-                "--check_format=json",
-                f"--check_out_path={report}",
-                "--checklevel=Warning",
-                f"--configpath={config}",
-                f"--logpath={private / 'log'}",
-                f"--metapath={private / 'meta'}",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=TOOL_TIMEOUT_SECONDS,
-        )
-        output = (result.stdout + result.stderr).strip()
-        if not report.is_file():
-            raise CheckError(f"{TOOL} exited {result.returncode} with no report\n{output}")
-        findings = read_report(report, workspace, api_names(library, own_library))
-    seen = {finding.token for finding in findings if finding.path == CANARY_NAME}
-    if seen != CANARY_TOKENS:
-        raise CheckError(
-            f"{TOOL} exited {result.returncode} without reporting "
-            f"{', '.join(sorted(CANARY_TOKENS - seen))} in the canary file\n{output}"
-        )
-    return sorted(finding for finding in findings if finding.path != CANARY_NAME)
+        fields = {finding for finding in findings if finding.token.startswith("undefined-field:")}
+        if fields:
+            findings -= fields & run_tool(
+                tool, workspace, classless, private / "untyped", {CANARY_GLOBAL}
+            )
+    return sorted(findings)
 
 
 def check(tool: str, repo: Path, roots: dict[str, list[str]]) -> dict[str, list[Finding]]:
@@ -293,6 +304,7 @@ def check(tool: str, repo: Path, roots: dict[str, list[str]]) -> dict[str, list[
     with tempfile.TemporaryDirectory(prefix="lua_api_check_") as temp:
         scratch = Path(temp).resolve()
         copy_files(repo, definitions, scratch / "library")
+        copy_without_classes(scratch / "library", scratch / "classless")
 
         def run(root: str) -> list[Finding]:
             try:
