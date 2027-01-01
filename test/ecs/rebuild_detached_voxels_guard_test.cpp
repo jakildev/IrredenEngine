@@ -104,10 +104,9 @@ class RebuildDetachedVoxelsGuardTest : public testing::Test {
     // Per-axis (min + max) of a set's own composed locals — the same quantity
     // the guard measures, read straight off the component.
     static vec3 asymmetryOf(const C_VoxelSetNew &set) {
-        return IRPrefab::GridRotation::poolOriginAsymmetry(
-            set.numVoxels_,
-            [&](int i) { return set.positions_[i].pos_ + set.positionOffsets_[i]; }
-        );
+        return IRPrefab::GridRotation::poolOriginAsymmetry(set.numVoxels_, [&](int i) {
+            return set.positions()[i].pos_ + set.positionOffsets()[i];
+        });
     }
 
     static void expectVec3Eq(vec3 actual, vec3 expected, const char *what) {

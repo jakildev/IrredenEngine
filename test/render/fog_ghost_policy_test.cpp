@@ -356,7 +356,7 @@ TEST(FogGhostPolicyTest, VoxelRouteRetainsAlphaMaskAndExploredCarrier) {
     const IREntity::EntityId canvas = IREntity::createEntity(C_VoxelPool{IRMath::ivec3(2, 1, 1)});
     auto &pool = IREntity::getComponent<C_VoxelPool>(canvas);
     C_VoxelSetNew voxelSet{IRMath::ivec3(2, 1, 1), IRMath::Color{255, 255, 255, 255}, true, canvas};
-    voxelSet.voxels_[1].color_.alpha_ = 0;
+    voxelSet.voxels()[1].color_.alpha_ = 0;
     voxelSet.resyncAfterRawEdits();
 
     IRSystem::System<IRSystem::FOG_REVEAL_EVAL_GHOST> system;
@@ -405,7 +405,7 @@ TEST(FogGhostPolicyTest, VoxelRouteRetainsAlphaMaskAndExploredCarrier) {
         ),
         0
     );
-    for (const IRComponents::C_Voxel &voxel : voxelSet.voxels_) {
+    for (const IRComponents::C_Voxel &voxel : voxelSet.voxels()) {
         const std::uint32_t factor =
             (voxel.reserved_ & IRComponents::VoxelReserved::kFogBodyFactorMask) >>
             IRComponents::VoxelReserved::kFogBodyFactorShift;
@@ -417,8 +417,8 @@ TEST(FogGhostPolicyTest, VoxelRouteRetainsAlphaMaskAndExploredCarrier) {
     voxelSet.setLodCulled(false);
     EXPECT_EQ(pool.getActiveMask()[0] & 0x3u, 0x1u);
 
-    voxelSet.voxels_[0].color_.alpha_ = 0;
-    voxelSet.voxels_[1].color_.alpha_ = 255;
+    voxelSet.voxels()[0].color_.alpha_ = 0;
+    voxelSet.voxels()[1].color_.alpha_ = 255;
     voxelSet.resyncAfterRawEdits();
     EXPECT_EQ(pool.getActiveMask()[0] & 0x3u, 0x2u);
 
