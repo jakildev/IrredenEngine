@@ -28,7 +28,7 @@ import json
 import re
 import sys
 
-from fleet_decline import CLAIMS
+import fleet_decline
 
 STALE_EXIT = 4
 UNREADABLE_EXIT = 5
@@ -222,7 +222,7 @@ def merge_refusal(labels):
 
 def without_claims(labels):
     """`labels` as they stand once every live claim is released."""
-    return {label for label in labels if not label.startswith(CLAIMS)}
+    return {label for label in labels if not label.startswith(fleet_decline.CLAIMS)}
 
 
 def park_refusal(labels):
@@ -230,7 +230,7 @@ def park_refusal(labels):
     for the human, or None. A launch does not ask this: the claim itself settles
     ownership there, and can take over from a dead holder."""
     for label in sorted(labels):
-        if label.startswith(CLAIMS):
+        if label.startswith(fleet_decline.CLAIMS):
             return f"live claim [{label}] holds the target"
     return None
 

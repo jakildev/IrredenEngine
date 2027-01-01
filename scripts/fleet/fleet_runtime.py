@@ -14,6 +14,7 @@ from pathlib import Path
 import fleet_decline
 import fleet_gh_fallback
 import fleet_github
+import fleet_launch_admission as admission
 from fleet_codex_usage import closed as codex_closed
 
 RUNTIMES = ("claude", "codex")
@@ -115,13 +116,10 @@ def _live_numbers(repo_state, kind):
 
 
 def _parked_conflict(pr):
-    # Admission imports fleet_decline, which reaches this module via fleet_gh_fallback.
-    from fleet_launch_admission import merge_refusal, without_claims
-
     labels = pr.get("labels")
     return (pr.get("mergeable") == "CONFLICTING" and isinstance(labels, list)
             and all(isinstance(label, str) for label in labels)
-            and merge_refusal(without_claims(labels)) is not None)
+            and admission.merge_refusal(admission.without_claims(labels)) is not None)
 
 
 def prune(state, alerts_dir=None):
