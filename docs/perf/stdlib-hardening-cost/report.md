@@ -2,9 +2,9 @@
 
 | Checkout | Path | Commit | Dirty |
 |---|---|---|---|
-| tool | `/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7` | `8205a2ed2fd1a7b9bed8607039273e90764cd623` | no |
-| base | `/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7/save_files/stdlib-base` | `28ca0a10e67c1c0a1dd59ccc8a1a5f358b34bf99` | no |
-| head | `/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7` | `8205a2ed2fd1a7b9bed8607039273e90764cd623` | no |
+| tool | `<worktree>` | `8205a2ed2fd1a7b9bed8607039273e90764cd623` | no |
+| base | `<worktree>/save_files/stdlib-base` | `28ca0a10e67c1c0a1dd59ccc8a1a5f358b34bf99` | no |
+| head | `<worktree>` | `8205a2ed2fd1a7b9bed8607039273e90764cd623` | no |
 
 - Guard: GUARDED
 - Runs: `perf_grid_matrix.sh --quick`, 600 frames a cell

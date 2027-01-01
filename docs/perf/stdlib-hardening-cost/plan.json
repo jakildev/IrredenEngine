@@ -1,11 +1,11 @@
 {
   "capture_id": "20270101T032303Z",
-  "capture_dir": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7/docs/perf/stdlib-hardening-cost",
+  "capture_dir": "<worktree>/docs/perf/stdlib-hardening-cost",
   "frames": 600,
   "rounds": 4,
   "sides": {
-    "base": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7/save_files/stdlib-base",
-    "head": "/Users/evinjkill/src/IrredenEngine/.claude/worktrees/pool-7"
+    "base": "<worktree>/save_files/stdlib-base",
+    "head": "<worktree>"
   },
   "configs": [
     {
