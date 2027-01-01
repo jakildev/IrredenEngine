@@ -762,11 +762,16 @@ again, and the kill switch at the launch. Any change, or no answer, means no
 call. A refused call, a lost answer and a crash are not retried. The digest
 then hands the head to the owner.
 
-**One workflow at a time.** With several workflows cancelled, the lane acts on
-the first by path and leaves the others unreserved until that run has passed.
-Its own running re-run would withhold the next call and spend that reservation
-for nothing. A first workflow whose reservation is held, by any host, makes the
-others wait too: until a person cures it, they cannot turn the head green.
+**One workflow at a time.** With several workflows cancelled and none of them
+reserved, the lane takes the first by path. While any of them is reserved, by
+any host, the others wait unreserved until that one has passed: its running
+re-run would withhold the next call and spend that reservation for nothing. A
+re-run that was refused or lost holds them too, until a person cures it.
+
+A workflow cancelled after another was reserved waits as well, wherever it
+sorts. The lane looks for the other reservations before it makes its own and
+again after. Two hosts that reserve different workflows at the same moment can
+therefore both withhold, but cannot both call.
 
 **What can still follow the last read.** Each of these costs one lint run, and
 none reads as green without a passing run.
@@ -946,9 +951,11 @@ that PR. Answered holds and refreshes left to the fleet do not change the queue.
 
 A head with a cancelled check is held with a line that says who acts. The digest
 reads the head with the lane's own classifier (`GateReader.cancelled_runs`) and
-the reservation. It leaves the head to the lane for two hours after the run
-ended, and for ten minutes after a reservation. Past those, or when this host's
-ledger holds a refusal, it names the run for the owner to re-run by hand.
+the reservation. It leaves the head to the lane for two hours after the head's
+last run ended, and for ten minutes after a reservation. Past those, or when this
+host's ledger holds a refusal, it names the run for the owner to re-run by hand.
+A workflow that waits for another's re-run is held with a line that names the
+other one.
 
 On GitHub, `is:pr is:merged label:fleet:auto-merged` is every merge the lane
 made. `fleet-health`

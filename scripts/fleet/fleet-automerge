@@ -2595,10 +2595,22 @@ def reconcile(paths, slug):
 
 # --- re-run of a cancelled required check --------------------------------------------------
 
+def reserved_rerun(slug, head, rows):
+    """Which of these cancelled runs has its one re-run reserved, as a sentence
+    for the log, or None."""
+    for row in rows:
+        held = reservations.read(slug, head, row.path)
+        if held is not None:
+            return f"{held.host} reserved the one re-run of {row.path} at {held.at}"
+    return None
+
+
 def rerun_withheld(slug, number, head, row, required):
     """Why the cancelled run must not be re-run after all, or None. Everything
     is read afresh: these workflows cancel in progress, so a re-run asked for
-    after a push or an edit would cancel the run that replaced this one."""
+    after a push or an edit would cancel the run that replaced this one. Another
+    workflow's reservation is looked for after this one was made, so of two
+    hosts that reserve different workflows, at least one sees the other's."""
     view = gh_json(["pr", "view", str(number), "--repo", slug, "--json",
                     "state,headRefOid,statusCheckRollup"])
     if view.get("state") != "OPEN":
@@ -2613,6 +2625,9 @@ def rerun_withheld(slug, number, head, row, required):
         return seen.blocked or seen.waiting
     if now is None or now.run["id"] != row.run["id"]:
         return "the cancelled run is no longer the newest"
+    other = reserved_rerun(slug, head, [found for found in seen.rows if found.path != row.path])
+    if other:
+        return other
     live = fleet_gate_reader.gh_api(f"repos/{slug}/actions/runs/{row.run['id']}") or {}
     reading = live.get("status"), live.get("conclusion"), live.get("run_attempt")
     if reading != ("completed", "cancelled", 1):
@@ -2640,18 +2655,18 @@ def request_rerun(paths, slug, run_id):
     return ("refused" if re.search(r"\bHTTP 4\d\d\b", error) else "unknown"), error
 
 
-def rerun_one(paths, slug, number, head, row, reader):
-    """Reserve and re-run one cancelled run. Returns why nothing was asked of
-    GitHub, or None after the call, which has its own log line."""
-    run_id = row.run["id"]
-    held = reservations.read(slug, head, row.path)
-    if held is None:
-        taken = reservations.take(paths.engine_root, head, row.path, reservations.Reservation(
-            number, run_id, fleet_host_gap.own_host(), now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")))
-        if not taken:
-            return f"another host reserved the re-run of {row.path}"
-    else:
-        return f"{held.host} reserved the one re-run of {row.path} at {held.at}"
+def rerun_first(paths, slug, number, head, rows, reader):
+    """Reserve and re-run the first of the cancelled runs, when none of them is
+    reserved. Returns why nothing was asked of GitHub, or None after the call,
+    which has its own log line."""
+    reserved = reserved_rerun(slug, head, rows)
+    if reserved:
+        return reserved
+    row, run_id = rows[0], rows[0].run["id"]
+    taken = reservations.take(paths.engine_root, head, row.path, reservations.Reservation(
+        number, run_id, fleet_host_gap.own_host(), now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")))
+    if not taken:
+        return f"another host reserved the re-run of {row.path}"
     try:
         why = rerun_withheld(slug, number, head, row, reader.required)
     except (GhError, fleet_gate_reader.Unreadable) as exc:
@@ -2670,13 +2685,12 @@ def rerun_one(paths, slug, number, head, row, reader):
 
 
 def rerun_cancelled(paths, slug, enablement, assessment, reader):
-    """Re-run the first of the cancelled required checks that alone keep an
-    approved head from green. The next one waits, unreserved, until that run
-    passes: a re-run is withheld while another check is unfinished, and would
-    spend its reservation. Returns why none was, for the log, or "". The lane
-    does this for the engine repository, which holds the reservations, and where
-    it takes every path: the digest tells the owner who acts, and reads no path
-    class."""
+    """Re-run one of the cancelled required checks that alone keep an approved
+    head from green. The others wait, unreserved, until that run passes: a
+    re-run is withheld while another check is unfinished, and would spend its
+    reservation. Returns why none was, for the log, or "". The lane does this
+    for the engine repository, which holds the reservations, and where it takes
+    every path: the digest tells the owner who acts, and reads no path class."""
     rollup = assessment.short_of_green
     if (slug != fleet_master_reading.ENGINE_REPO or mc.ALL_CLASS not in enablement.classes
             or not rollup or not fleet_gate_reader.cancelled_checks(rollup)
@@ -2686,7 +2700,7 @@ def rerun_cancelled(paths, slug, enablement, assessment, reader):
     try:
         seen = reader.cancelled_runs(number, head, rollup)
         note = (seen.blocked or seen.waiting
-                or rerun_one(paths, slug, number, head, seen.rows[0], reader))
+                or rerun_first(paths, slug, number, head, seen.rows, reader))
     except (fleet_gate_reader.Unreadable, LookupError, TypeError, ValueError,
             AttributeError) as exc:
         note = f"{type(exc).__name__}: {exc}"

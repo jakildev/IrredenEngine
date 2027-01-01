@@ -755,7 +755,7 @@ assert_contains "$out" \
 # --- a cancelled run of a required check: who acts ----------------------------
 #
 # One held PR per state of the lane's re-run, at 05:00Z. A row is the PR number,
-# what its one closes-lint line says, and what it must not say.
+# a workflow, and what its one line says.
 
 python3 - "$TMP/rerun" "$TMP/fleet-home/logs/automerge-audit.log" << 'PYEOF'
 import base64
@@ -765,11 +765,11 @@ import sys
 
 out, ledger = sys.argv[1:]
 slug, path = "jakildev/IrredenEngine", ".github/workflows/pr-closes-lint.yml"
-LANE = ("the auto-merge lane re-runs it once no other check is running, one workflow at a time, "
-        "nothing to do")
+size_path = ".github/workflows/instruction-size.yml"
+LANE = "the auto-merge lane re-runs it once no other check is running, nothing to do"
 spec = {"workflows": {"pr-closes-lint.yml": "on:\n  pull_request:\n"}, "runs": {}, "files": {},
         "raw": {"branches/master": {"protection": {"required_status_checks": {
-            "contexts": ["closes-lint"]}}}}}
+            "contexts": ["closes-lint", "instruction-size"]}}}}}
 prs, rollups, rows, events = [], {}, [], []
 
 
@@ -804,14 +804,9 @@ def head(number, says, ended="2026-12-29T04:30:00Z", attempt=1, reserved=None, f
     if owners == "unreadable":
         spec["raw"][pulls] = [{"number": number}]
     if reserved or blob:
-        spec["raw"][f"git/ref/fleet/rerun/{sha}/pr-closes-lint.yml"] = {"object": {"sha": sha}}
-        body = blob or json.dumps({"pr": number, "run": for_run or run_id, "host": "windows",
-                                   "at": reserved, "nonce": "n"})
-        spec["raw"][f"git/blobs/{sha}"] = {
-            "encoding": "base64", "content": base64.b64encode(body.encode()).decode()}
+        reserve(sha, "pr-closes-lint", number, for_run or run_id, reserved, blob)
     if refused:
-        events.append({"ts": reserved, "event": "rerun", "repo": slug, "pr": number, "head": sha,
-                       "workflow": path, "run": run_id, "outcome": "refused", "error": refused})
+        refuse(number, sha, path, run_id, reserved, refused)
     rollups[str(number)] = ([
         *(check(i, conclusion=c and c.upper(), started="2026-12-29T03:50:05Z")
           for i, _, c in before), *([check(run_id)] * cancelled),
@@ -823,7 +818,37 @@ def head(number, says, ended="2026-12-29T04:30:00Z", attempt=1, reserved=None, f
                 "headRefName": branch, "baseRefName": "master", "mergeable": "MERGEABLE",
                 "isDraft": False, "isCrossRepository": False, "author": {"login": "jakildev"},
                 "labels": [{"name": "fleet:approved"}], **(pr or {})})
-    rows.append((number, says.replace("RUN", str(run_id))))
+    rows.append((number, "pr-closes-lint", says.replace("RUN", str(run_id))))
+
+
+def reserve(sha, workflow, number, run_id, at, blob=None):
+    """A reservation of the lane's re-run, or whatever `blob` is in its place."""
+    oid = f"{sha}-{workflow}"
+    spec["raw"][f"git/ref/fleet/rerun/{sha}/{workflow}.yml"] = {"object": {"sha": oid}}
+    body = blob or json.dumps({"pr": number, "run": run_id, "host": "windows", "at": at,
+                               "nonce": "n"})
+    spec["raw"][f"git/blobs/{oid}"] = {
+        "encoding": "base64", "content": base64.b64encode(body.encode()).decode()}
+
+
+def refuse(number, sha, workflow, run_id, at, error):
+    events.append({"ts": at, "event": "rerun", "repo": slug, "pr": number, "head": sha,
+                   "workflow": workflow, "run": run_id, "outcome": "refused", "error": error})
+
+
+def add_size_run(number, says, reserved=None, blob=None, refused=None, **over):
+    """A second workflow's run on `head(number)`, which sorts before the lint."""
+    sha, run_id = f"{number}" * 10, number * 10 + 1
+    run = {**spec["runs"][sha][0], "id": run_id, "path": size_path, "name": "Instruction Size",
+           **over}
+    spec["runs"][sha].append(run)
+    rollups[str(number)].append(check(run_id, "instruction-size", run["conclusion"].upper()))
+    if reserved or blob:
+        reserve(sha, "instruction-size", number, run_id, reserved, blob)
+    if refused:
+        refuse(number, sha, size_path, run_id, reserved, refused)
+    if says:
+        rows.append((number, "instruction-size", says.replace("RUN", str(run_id))))
 
 
 HAND = "re-run it by hand: gh run rerun RUN --repo jakildev/IrredenEngine"
@@ -872,6 +897,20 @@ head(1029, FOREIGN, checks=[], owners=(1029, 4))
 head(1030, FOREIGN + " (unreadable: ", checks=[], owners="unreadable")
 head(1031, FOREIGN, owners=(4,), after=[(6, "completed", "success")],
      checks=[check(10310), check(6, "renamed", "SUCCESS")])
+# Two cancelled workflows: one is the lane's or a person's, the other waits for it.
+AFTER = "the auto-merge lane re-runs it only after {} has passed"
+head(1032, AFTER.format(size_path))
+add_size_run(1032, "GitHub refused the re-run (gh: no (HTTP 422)) — " + HAND,
+             reserved="2026-12-29T04:59:00Z", refused="gh: no (HTTP 422)")
+head(1033, AFTER.format(size_path))
+add_size_run(1033, LANE)
+head(1034, UNKNOWN.format("2026-12-29T04:40:00Z"), reserved="2026-12-29T04:40:00Z")
+add_size_run(1034, AFTER.format(path))
+head(1035, AFTER.format(size_path))
+add_size_run(1035, "whether the auto-merge lane reserved its re-run is unreadable",
+             blob="not json")
+head(1036, LANE, ended="2026-12-29T02:00:00Z")
+add_size_run(1036, None, conclusion="success", run_attempt=2, updated_at="2026-12-29T04:55:00Z")
 prs.append({"number": 999, "title": "child of 1025", "url": "u", "headRefOid": "9" * 40,
             "headRefName": "claude/child", "baseRefName": "claude/fixture-1025", "labels": []})
 spec["runs"]["9" * 40] = []
@@ -879,25 +918,27 @@ for name, value in (("spec", spec), ("prs", prs), ("rollups", rollups)):
     with open(f"{out}-{name}.json", "w", encoding="utf-8") as f:
         json.dump(value, f)
 with open(f"{out}-rows.tsv", "w", encoding="utf-8", newline="\n") as f:
-    f.writelines(f"{number}\t{says}\n" for number, says in rows)
+    f.writelines("\t".join(map(str, row)) + "\n" for row in rows)
 os.makedirs(os.path.dirname(ledger), exist_ok=True)
 with open(ledger, "w", encoding="utf-8") as f:
     f.writelines(json.dumps(event) + "\n" for event in events)
 PYEOF
 python3 "$TMP/write_api.py" "$TMP/rerun-api" "$TMP/rerun-spec.json"
 
-# The digest's closes-lint lines for one PR.
+# The digest's lines for one PR's workflow, the closes-lint with none named.
 lint_lines() {
-    awk -v pr="#$1" '/^  engine PR /{on = ($3 == pr)} on && /pr-closes-lint\.yml/' "$TMP/out.txt"
+    awk -v pr="#$1" -v hold="hold: .github/workflows/${2:-pr-closes-lint}.yml" \
+        '/^  engine PR /{on = ($3 == pr)} on && index($0, hold)' "$TMP/out.txt"
 }
 
 echo 'FLEET_AUTOMERGE_CLASSES=all' > "$TMP/fleet-home/fleet-up.conf"
 status=$(run_cancelled_decisions "$TMP/rerun")
 assert_eq "$status" "0" "the cancelled-run digest exits 0"
-while IFS=$'\t' read -r number says; do
-    lines=$(lint_lines "$number")
-    assert_contains "$lines" "$says" "cancelled run, PR $number says who acts"
-    assert_eq "$(printf '%s\n' "$lines" | grep -c 'hold: ')" "1" "PR $number has one such line"
+while IFS=$'\t' read -r number workflow says; do
+    lines=$(lint_lines "$number" "$workflow")
+    assert_contains "$lines" "$says" "cancelled run, PR $number says who acts on $workflow"
+    assert_eq "$(printf '%s\n' "$lines" | grep -c 'hold: ')" "1" \
+        "PR $number has one line for $workflow"
 done < "$TMP/rerun-rows.tsv"
 for number in 1020 1021 1028 1029 1030 1031; do
     assert_absent "$(lint_lines "$number")" "gh run rerun" \
@@ -905,7 +946,7 @@ for number in 1020 1021 1028 1029 1030 1031; do
 done
 assert_eq "$(grep -c 'Update branch' "$TMP/out.txt")" "1" \
     "Update branch is the remedy only for the head with no run of the gate"
-assert_contains "$(cat "$TMP/out.txt")" "31 held)" "every such head stays held"
+assert_contains "$(cat "$TMP/out.txt")" "36 held)" "every such head stays held"
 
 # The lane takes only documents, or is stopped here: a person acts on every head.
 for conf in 'FLEET_AUTOMERGE_CLASSES=docs' ''; do

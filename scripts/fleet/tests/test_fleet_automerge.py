@@ -2073,14 +2073,18 @@ class RerunOfACancelledCheck(RerunCase):
         self.assertIn("merged=1", self.tick())
         self.assert_spent(1, 1)
 
+    def one_workflow(self, **extra):
+        """The lint is cancelled, and a re-run stays queued."""
+        self.arrange(required=("closes-lint", "instruction-size"), rerun_result=None, **extra)
+
+    def cancel_another(self):
+        """A second cancelled lint on the head, first by path."""
+        self.add_run(SIZE_RUN, "2026-12-29T03:57:38Z", "2026-12-29T03:58:02Z",
+                     path=".github/workflows/instruction-size.yml", jobs=["instruction-size"])
+
     def two_workflows(self):
-        """A second cancelled lint on the head, first by path, whose re-run
-        stays queued."""
-        size = ".github/workflows/instruction-size.yml"
-        self.arrange(runs=[*incident_runs(), lint_run(
-            SIZE_RUN, "2026-12-29T03:57:38Z", "2026-12-29T03:58:02Z", path=size,
-            jobs=["instruction-size"])],
-            required=("closes-lint", "instruction-size"), rerun_result=None)
+        self.one_workflow()
+        self.cancel_another()
 
     def test_a_second_workflow_is_re_run_after_the_first_passes(self):
         """Whichever host ticks, and while the first is queued, running or
@@ -2109,6 +2113,47 @@ class RerunOfACancelledCheck(RerunCase):
         self.assertIn("another host reserved the re-run", self.tick())
         self.assertEqual(self.calls(), [SIZE_RUN])
         self.assert_spent(1, 1)
+
+    def test_a_workflow_cancelled_after_a_reservation_waits_though_it_sorts_first(self):
+        """Before the other host's last reads, and with the other host ticking
+        between them and the call."""
+        self.one_workflow()
+        self.on(LAST_PR_READ, self.cancel_another)
+        self.on(f"api repos/{SLUG}/actions/runs/52444970962", lambda: self.assertIn(
+            f"mac reserved the one re-run of .github/workflows/{LINT_FILE}", self.tick("windows")))
+        self.assertIn("accepted", self.tick())
+        self.assertEqual(self.hooks, [])
+        self.assertEqual(self.calls(), [52444970962])
+        self.assert_spent(1, 1)
+        self.edit_run(52444970962, status="completed", conclusion="success")
+        self.assertIn("accepted", self.tick("windows"))
+        self.assertEqual(self.calls(), [52444970962, SIZE_RUN])
+        self.edit_run(SIZE_RUN, status="completed", conclusion="success")
+        self.assertIn("merged=1", self.tick())
+        self.assert_spent(2, 2)
+
+    def test_a_workflow_cancelled_after_a_re_run_waits_while_the_listing_is_stale(self):
+        self.one_workflow(rerun_unseen=True)
+        self.tick()
+        self.cancel_another()
+        for host in ("windows", "mac"):
+            self.assertIn("mac reserved the one re-run", self.tick(host))
+        self.assertEqual(self.calls(), [52444970962])
+        self.assert_spent(1, 1)
+
+    def test_two_hosts_that_reserve_different_workflows_do_not_both_call(self):
+        """The second workflow is cancelled, reserved and re-run between the
+        first host's look for reservations and its own, and is listed late."""
+        self.one_workflow(rerun_unseen=True)
+
+        def other_host():
+            self.cancel_another()
+            self.assertIn("accepted", self.tick("windows"))
+        self.on(RESERVATION_READ, other_host, "after")
+        self.assertIn("then made no call: windows reserved the one re-run of "
+                      ".github/workflows/instruction-size.yml", self.tick())
+        self.assertEqual(self.calls(), [SIZE_RUN])
+        self.assert_spent(1, 2)
 
     def test_the_reservation_says_who_holds_it(self):
         self.tick("windows")
