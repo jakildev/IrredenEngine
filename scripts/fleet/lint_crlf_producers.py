@@ -71,11 +71,6 @@ _PRODUCER_PYTHON = "python3 -c"
 _PRODUCER_JQ = "jq -r"
 
 _READERS = {"read", "mapfile", "readarray"}
-_KEYWORDS = {"if", "then", "else", "elif", "fi", "while", "until", "do", "done",
-             "for", "in", "case", "esac", "!", "{", "}", "time", "function",
-             "select", "coproc"}
-# What Bash still reads as part of the `time` keyword, by the word before it.
-_TIME_OPTIONS = {"time": {"-p", "--"}, "-p": {"--"}}
 _ASSIGN_KEYWORDS = {"local", "export", "declare", "readonly", "typeset"}
 _STRING_OPS = {"==", "=", "!=", "=~", "<", ">", "-n", "-z"}
 _LABEL_FLAGS = {"--add-label", "--remove-label", "--label", "--labels", "-l"}
@@ -96,14 +91,15 @@ _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+?=")
 # A deliberately small Bash reader: enough structure to tell a producer from
 # the data it prints. It tracks quotes, `$'…'`, comments, backslash-newline,
 # `$(…)` / `` `…` `` / `<(…)` / `>(…)` substitutions (lexed recursively wherever
-# Bash runs them), and `case … esac` so a pattern's `)` does not close an
-# enclosing substitution. The text of arithmetic and of heredoc bodies is opaque,
-# and their substitutions are kept apart in `Word.opaque_subs`. A redirect starts
-# its own word even when it touches the word before it. A construct it cannot
-# read to its end is recorded, because that hides code. It never executes anything.
+# Bash runs them), and reserved words where Bash's parser reads them, so that a
+# `case` pattern's `)` does not close an enclosing substitution. The text of
+# arithmetic and of heredoc bodies is opaque, and their substitutions are kept
+# apart in `Word.opaque_subs`. A redirect starts its own word even when it touches
+# the word before it. A construct it cannot read to its end is recorded, because
+# that hides code. It never executes anything.
 
 class Word:
-    __slots__ = ("text", "pos", "refs", "subs", "opaque_subs", "funcdef", "arith")
+    __slots__ = ("text", "pos", "refs", "subs", "opaque_subs", "funcdef", "arith", "keyword")
 
     def __init__(self, pos):
         self.text = ""
@@ -113,6 +109,7 @@ class Word:
         self.opaque_subs = []  # Subs in arithmetic or a heredoc body: run, never a string read
         self.funcdef = False  # `name()` — a function definition head
         self.arith = False    # `((…))` command — never a string consumer
+        self.keyword = False  # grammar around a command, such as `if`, never its name
 
     def __repr__(self):
         return f"Word({self.text!r})"
@@ -139,9 +136,23 @@ class Op:
 
 
 _PIPES = {"|", "|&"}   # every other Op ends the pipeline
-# Words after which Bash still recognises a reserved word such as `case`.
-_COMMAND_OPENERS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}",
-                    "time", "coproc", "fi", "done", "esac"}
+# Where Bash reads a reserved word, by the token before it: `reserved_word_acceptable`,
+# `special_case_tokens` and `time_command_acceptable` in Bash 5.3's parse.y. "for name" is
+# the word after `for`, and None any ordinary word.
+_RESERVED_WORDS = {"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "for",
+                   "select", "case", "esac", "function", "coproc", "time", "!", "{", "}", "[["}
+_TAKES_NAME = {"for", "select", "case", "function", "coproc"}
+_NO_RESERVED_AFTER = {None, "for", "select", "case", "function",
+                      "for name", "select name", "case name"}
+_ALSO_RESERVED_AFTER = {"time": {"-p", "--"}, "-p": {"--"}, "for name": {"do"},
+                        "select name": {"do"}}
+_NO_TIME_AFTER = {"|", "|&", "}", "fi", "done", "esac", "]]", "((", "coproc", "coproc name",
+                  "function name"}
+_CASE_BRANCH_ENDS = {";;", ";&", ";;&"}
+_PATTERN_OPENERS = _CASE_BRANCH_ENDS | {"in", "\n"}
+# A backslash-newline inside an operator, which Bash removes before it reads the operator.
+_SPLIT_OPERATOR_RE = re.compile(
+    r"(?:\$J[({']|<J[(<>&|-]|>J[(>&|]|&J[&>]|\|J[|&]|;J[;&]|\(J\()".replace("J", r"(?:\\\n)+"))
 # `$$`, `$#` and friends: the second character starts nothing of its own.
 _SPECIAL_PARAMETER_RE = re.compile(r"\$[$!#?*@0-9-]")
 _DESCRIPTOR = r"(\d+|\{[A-Za-z_]\w*\})?"
@@ -153,6 +164,17 @@ _ANSI_C_ESCAPE_RE = re.compile(
     re.DOTALL)
 _ANSI_C_CHARS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
                  "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def _is_reserved(text, after, in_pattern):
+    """Whether Bash reads the unquoted word `text` as grammar after the token `after`."""
+    if in_pattern:
+        return text == "esac" and after in _PATTERN_OPENERS
+    if text in _ALSO_RESERVED_AFTER.get(after, ()):
+        return True
+    if text == "time" and after in _NO_TIME_AFTER:
+        return False
+    return text in _RESERVED_WORDS and after not in _NO_RESERVED_AFTER
 
 
 def _ansi_c_char(match):
@@ -178,6 +200,11 @@ class _Lexer:
     def _unclosed(self, i):
         if self.unclosed is None:
             self.unclosed = self.positions[i]
+
+    def _check_operator(self, i):
+        """Record an operator at `i` that the lexer would read as two."""
+        if self.text.startswith("\\\n", i + 1) and _SPLIT_OPERATOR_RE.match(self.text, i):
+            self._unclosed(i)
 
     def _word(self, i):
         return Word(self.positions[i])
@@ -230,35 +257,58 @@ class _Lexer:
         items = []
         word = None
         word_start = i
-        nesting = []   # (text, index) of each open "(" and "case", innermost last
+        # [kind, index] of each open "(" and `case`, innermost last. A `case` is a "subject",
+        # then by turns a "pattern" and a "branch". A "pattern (" is a group in a pattern.
+        nesting = []
         pending_heredocs = []
-        at_command = not is_list   # the next word is where a command may start
+        after = None if is_list else ""   # the token before the next word, "" at the start
 
         in_test = False   # inside `[[ … ]]`, where && || < > are operators
 
+        def kind():
+            return nesting[-1][0] if nesting else ""
+
         def flush():
-            nonlocal word, in_test, at_command
+            nonlocal word, in_test, after
             if word is None:
                 return
+            text = word.text
             if in_test:
-                in_test = word.text != "]]"
-            elif at_command:
-                if word.text == "[[":
-                    in_test = True
-                elif word.text == "case":
-                    nesting.append(("case", word_start))
-                elif word.text == "esac" and nesting and nesting[-1][0] == "case":
+                if text == "]]":
+                    in_test = False
+                    after = text
+            elif word.funcdef:
+                word.keyword = True
+                after = text
+            elif word.arith:
+                after = "(("
+            elif _is_reserved(text, after, kind().startswith("pattern")):
+                in_test = text == "[["
+                word.keyword = not in_test   # `[[` is a command, `if` is not
+                if text == "case":
+                    nesting.append(["subject", word_start])
+                elif text == "esac" and kind() in ("pattern", "branch"):
                     nesting.pop()
-                at_command = word.funcdef or word.text in _COMMAND_OPENERS
+                after = text
+            elif text == "in" and kind() == "subject" and after in ("case name", "\n"):
+                nesting[-1][0] = "pattern"
+                after = text
+            elif after in _TAKES_NAME:
+                word.keyword = after == "function"
+                after += " name"
+            else:
+                after = None
             items.append(word)
             word = None
 
         def separate(op):
             """End the word and the command before the operator at `i`."""
-            nonlocal at_command
+            nonlocal after
             flush()
             items.append(self._op(op, i))
-            at_command = not is_list
+            after = None if is_list else op
+            if op in _CASE_BRANCH_ENDS and kind() == "branch":
+                nesting[-1][0] = "pattern"
 
         def start_word():
             nonlocal word, word_start
@@ -296,6 +346,7 @@ class _Lexer:
                 start_word()
                 i = self._expansion(i, word)
                 continue
+            self._check_operator(i)
             if c in "<>" and text.startswith(c + "(", i):
                 start_word()
                 i = self._substitution(i, c + "(", word)
@@ -309,6 +360,7 @@ class _Lexer:
                 i += 3
                 continue
             if c == "<" and text.startswith("<<", i):
+                self._check_operator(i + 1)
                 start_word()
                 j = i + 2
                 strip_tabs = text.startswith("-", j)
@@ -370,6 +422,7 @@ class _Lexer:
                 end = self._arith(i, word)
                 if end is not None:
                     word.arith = True
+                    flush()
                     i = end
                     continue
                 word = None   # `((a); (b))`: nested subshells
@@ -381,16 +434,20 @@ class _Lexer:
                     word.text += "()"
                     i += 2
                     continue
+                in_pattern = kind().startswith("pattern")
+                opens_pattern = in_pattern and word is None and after in _PATTERN_OPENERS
                 separate("(")
-                nesting.append(("(", i))
+                if not opens_pattern:
+                    nesting.append(["pattern (" if in_pattern else "(", i])
                 i += 1
                 continue
             if c == ")":
                 flush()
-                if nesting:
-                    if nesting[-1][0] == "(":   # else the end of a `case` pattern
-                        nesting.pop()
-                elif terminator == ")":
+                if kind().endswith("("):
+                    nesting.pop()
+                elif kind() == "pattern":
+                    nesting[-1][0] = "branch"
+                elif not nesting and terminator == ")":
                     return items, i + 1
                 separate(")")
                 i += 1
@@ -445,6 +502,7 @@ class _Lexer:
 
         `quoted`: Bash reads it inside double quotes."""
         text = self.text
+        self._check_operator(i)
         if text[i] == "`":
             return self._backquoted(i, word, quoted)
         if text.startswith("$((", i):
@@ -499,6 +557,7 @@ class _Lexer:
             return self._double_quoted(i, word)
         if text[i] == "'":
             return self._single_quote_end(i) + 1
+        self._check_operator(i)
         return i + 1
 
     def _braced(self, i, word, quoted):
@@ -657,21 +716,11 @@ class Command:
     @property
     def name_index(self):
         """Index of the word that names the command, or None: the first word
-        that is neither a keyword nor an assignment prefix, so
+        that is neither grammar nor an assignment prefix, so
         `while IFS= read -r x` names `read`; a declaration keyword
         (`local v=…`) is the name itself."""
-        skip_assigns = self.first not in _ASSIGN_KEYWORDS
-        previous = None
-        for index, w in enumerate(self.words):
-            # The name `function` defines and the options of `time` are not commands.
-            belongs_to_keyword = previous == "function" or (
-                previous in _TIME_OPTIONS and w.text in _TIME_OPTIONS[previous])
-            previous = w.text
-            if belongs_to_keyword or w.funcdef or w.text in _KEYWORDS \
-                    or (skip_assigns and _ASSIGN_RE.match(w.text)):
-                continue
-            return index
-        return None
+        return next((index for index, w in enumerate(self.words)
+                     if not w.keyword and not _ASSIGN_RE.match(w.text)), None)
 
     @property
     def name(self):
@@ -723,6 +772,9 @@ def split_statements(items):
             else:
                 end_pipeline()
         else:
+            # `then` in `if [[ … ]] then` starts a new command without an operator.
+            if it.keyword and words and not words[-1].keyword:
+                end_pipeline()
             words.append(it)
     end_pipeline()
     return pipelines

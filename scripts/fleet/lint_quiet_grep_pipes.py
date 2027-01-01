@@ -40,15 +40,15 @@ QUIET_LONG = ("--quiet", "--silent")
 # `--context` is left out: macOS reads its value only after `=`, so the next word can be `-q`.
 GREP = Options("ABCDdefm", (
     "--after-context", "--before-context", "--binary-files", "--devices", "--directories",
-    "--exclude", "--exclude-dir", "--exclude-from", "--file", "--include", "--include-dir",
-    "--label", "--max-count", "--regexp",
+    "--exclude", "--exclude-dir", "--exclude-from", "--file", "--group-separator", "--include",
+    "--include-dir", "--label", "--max-count", "--regexp",
 ))
 # `<(` and `>(` open a process substitution, which is an ordinary argument.
 REDIRECTION = re.compile(r"(?:(?:[0-9]*|\{\w+\})[<>](?!\()|&>)[<>&|]*")
 SET_FLAGS = re.compile(r"[-+]([abefhkmnoptuvxBCEHPT]+)")
 QUIET_PIPE = ("builtin pipe to quiet grep can fail under pipefail. "
               "Use a here-string or let grep read to EOF.")
-UNREAD = ("the lint cannot read this quote, expansion or here-document to its end, "
+UNREAD = ("the lint cannot read this quote, expansion, here-document or split operator, "
           "so code in or after it is unchecked. Close it or write it more simply.")
 
 
@@ -117,15 +117,12 @@ def operand_command(name, args):
     return operands
 
 
-def invocation(command, piped=False):
+def invocation(command):
     """Return the static command name, its word, and arguments without redirects."""
     words = without_redirects(command.words)
     index = Command(words).name_index if words else None
     if index is None:
         return "", None, []
-    if piped:
-        # Bash reads `time` as a keyword only where a pipeline starts.
-        index = next((i for i in range(index) if words[i].text == "time"), index)
     texts = [unquote(word.text) for word in words[index:]]
     while texts[0] in WRAPPERS:
         target = operand_command(texts[0], texts[1:])
@@ -166,7 +163,7 @@ def findings(source):
     """Return (line, message) pairs in line order."""
     items, unclosed = lex_source(source)
     pipelines = [
-        [invocation(command, piped=stage > 0) for stage, command in enumerate(pipeline.commands)]
+        [invocation(command) for command in pipeline.commands]
         for pipeline in walk_pipelines(split_statements(items))
     ]
     found = set()

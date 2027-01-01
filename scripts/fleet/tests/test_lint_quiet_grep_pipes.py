@@ -36,6 +36,7 @@ PLACES = {
     "backquotes in a here-document": ": <<-E\n\t`%`\n\tE",
     "default in a here-document": ": <<E\n${u:-$(@)}\nE",
     "here-string": ": <<<$(@)",
+    "arithmetic in an array": "a=($(( $(@) + 1 )))",
     "array": 'a=(case "$(@)" [[ x)',
     "test": "[[ a &&\n -n $(@) ]]",
     "case branch": "case x in y) : ;;\n x|z) @\n;; esac",
@@ -43,10 +44,35 @@ PLACES = {
     "case in a subshell": "(case x in x) @\n;; esac)",
     "function keyword": "function f { @\n}",
 }
+# What can stand before a command, with what closes it. Each is read as Bash's parser does.
+PREFIXES = (
+    ("time", ""), ("time -p", ""), ("time --", ""), ("time -p --", ""), ("! time -p", ""),
+    ("time ! time", ""), ("if", "\nthen :; fi"), ("if :; then", "\nfi"),
+    ("if :; then :; else", "\nfi"), ("if :; then :; elif", "\nthen :; fi"),
+    ("if [[ a ]] then", "\nfi"), ("if ((1)) then", "\nfi"), ("if ((1))then", "\nfi"),
+    ("if (:) then", "\nfi"), ("if { :; } then", "\nfi"), ("if case x in x) ;; esac then", "\nfi"),
+    ("if if :; then :; fi then", "\nfi"), ("if for i in 1; do :; done then", "\nfi"),
+    ("while", "\ndo :; done"), ("until", "\ndo :; done"), ("while :; do", "\ndone"),
+    ("for i do", "\ndone"), ("for i\ndo", "\ndone"), ("for do do", "\ndone"),
+    ("for in in case; do", "\ndone"), ("for case in x; do", "\ndone"), ("for ((;;)) do", "\ndone"),
+    ("for ((;;)) {", "\n}"), ("select i do", "\ndone"), ("select i in case; do", "\ndone"),
+    ("function f", ""), ("function f {", "\n}"), ("function f()", ""), ("f()", ""), ("coproc", ""),
+    ("coproc N {", "\n}"), ("coproc N if", "\nthen :; fi"), ("case x in esac;", ""),
+    ("case esac in esac;", ""), ("case x\nin\nx)", "\n;; esac"),
+    ("case case in case)", "\n;; esac"), ("case x in x)", "\nesac"),
+    ("case x in y) ;& case) ;; x)", "\n;; esac"), ("(\nin a;", "\n)"),
+    ("case in in (in)", "\n;; esac"), ("case x in y|esac) ;; (esac) ;& x)", "\n;; esac"),
+    ("case x in case) ;; [[) ;;& if|case) ;;\n{) ;; x)", "\n;; esac"),
+    ("case x in @(case|y)) ;; x)", "\n;; esac"), ("case x in (x) (", "\n);; esac"),
+    ("case x in (x) if [[ a ]] then", "\nfi;; esac"),
+    ("echo case;", ""), ("echo [[ time -p case;", ""), ("a=(case [[);", ""), ("a=(\ncase [[);", ""),
+    ("A=b case;", ""),
+)
 # Text that must neither end the construct around it nor hide the code after it.
 DATA = (
     "'}'", '"}"', "')'", '")"', "'\"'", '"\'"', "\\\"", "\\'", "\\}", "\\)", "\\`", "'\\'",
-    "$'\\''", "$$'a\\'", "${u:-'}'}", '${u:-"}"}', '"${u:-"}"}"', "${u:-\\}}", "${b%%'\\'}",
+    "$'\\''", "${u:-$'\\''}", "$$'a\\'",
+    "${u:-'}'}", '${u:-"}"}', '"${u:-"}"}"', "${u:-\\}}", "${b%%'\\'}",
     "${b/\\}/)}", "${u:-(}", "${#b}", "$((1 + (2)))", "$(: ')')", "`: '}'`", "# it's ) `",
     "case", "[[", "esac", '"$$(x)"', "<<'D'\nit's $( `\nD", "<<D\nit's \\$( \\`\nD",
     "'echo x | grep -q x'",
@@ -61,7 +87,9 @@ def place(name, command):
 
 
 def finding_lines(source):
-    return [line for line, _ in lint.findings(source)]
+    """Return the line of each hazard. Unread code shows as its message, never as a hit."""
+    return [line if message == lint.QUIET_PIPE else message
+            for line, message in lint.findings(source)]
 
 
 class QuietGrepPipes(unittest.TestCase):
@@ -76,6 +104,9 @@ class QuietGrepPipes(unittest.TestCase):
             "pipe with stderr": ("echo x |& grep -q x", [2]),
             "command substitution": ('result="$(echo x | grep -q x)"', [2]),
             "backtick substitution": ('result="`echo x | grep -q x`"', [2]),
+            "escaped quotes in quoted backquotes": (
+                'v="`: \\"\'\\"\necho x | grep -q x`"', [3]),
+            "escaped quote in backquotes": ('v=`: \\"\necho x | grep -q x`', [3]),
             "substitution in a default": ('v="${a:-$(echo x | grep -q x)}"', [2]),
             "code after a literal brace in an expansion": (
                 'v="${a:+{\\"n\\"\\}}"\necho x | grep -q x', [3]),
@@ -91,6 +122,9 @@ class QuietGrepPipes(unittest.TestCase):
             "timed producer after keywords": ("if ! time -p echo x | grep -q x; then :; fi", [2]),
             "timed producer with assignment": ("time -p A=b echo x | grep -q x", [2]),
             "option before time's option": ("time -x echo x | grep -q x", []),
+            "timed case": (
+                "r=\"$(time -p case x in\n  x) printf x | grep -qx x;;\nesac)\"", [3]),
+            "time as a program after a redirect": ("2>/dev/null time echo x | grep -q x", []),
             "timed wrapper": ("time -p command builtin printf x | grep -q x", [2]),
             "command then builtin": ("command builtin printf x | grep -q x", [2]),
             "builtin then command": ("builtin command echo x | grep -q x", [2]),
@@ -152,6 +186,12 @@ class QuietGrepPipes(unittest.TestCase):
             "shortened context option before quiet": ("echo x | grep --cont -qx x", [2]),
             "attached context value before quiet": ("echo x | grep --context=1 -qx x", [2]),
             "separate context value before quiet": ("echo x | grep --context 1 -qx x", [2]),
+            "group separator argument": ("echo x | grep -A 1 --group-separator -q x", []),
+            "quiet flag after a group separator": (
+                "echo x | grep -A 1 --group-separator -q -q x", [2]),
+            "attached group separator": ("echo x | grep --group-separator=-- -q x", [2]),
+            "shortened group separator": ("echo x | grep --group -q x", []),
+            "option without a group separator": ("echo x | grep --no-group-separator -q x", [2]),
             "non-quiet grep run by another program": ("echo x | env -q grep x", []),
             "grep as an operand": ("echo x | cat grep -q", []),
             "redirect before grep": ("printf x | 2>/dev/null grep -qx x", [2]),
@@ -198,6 +238,7 @@ class QuietGrepPipes(unittest.TestCase):
             "long pattern argument": ("printf x | grep --regexp --quiet", []),
             "attached long pattern": ("printf x | grep --regexp=--quiet", []),
             "attached long option argument": ("echo x | grep --include=-q x", []),
+            "long pattern file argument": ("printf x | grep --file --silent", []),
             "pattern file argument": ("printf x | grep -f --silent", []),
             "file option followed by real flag": ("echo x | grep -f -q --quiet", [2]),
             "redirection operand": ("printf x | grep --regexp x > -q", []),
@@ -208,6 +249,14 @@ class QuietGrepPipes(unittest.TestCase):
         for case, (source, lines) in cases.items():
             with self.subTest(case=case):
                 self.assertEqual(finding_lines(f"set -euo pipefail\n{source}\n"), lines)
+
+    def test_short_option_arguments(self):
+        for flag in lint.GREP.short:
+            with self.subTest(flag=flag):
+                source = f"set -o pipefail\necho x | grep -{flag} -q x"
+                self.assertEqual(finding_lines(source), [])
+                self.assertEqual(finding_lines(f"{source} -q"), [2])
+        self.assertEqual(lint.GREP.short, "ABCDdefm")
 
     def assert_reports_inside_and_after(self, code):
         source = f"set -o pipefail\n{code}\necho after | grep -q x\n"
@@ -229,11 +278,37 @@ class QuietGrepPipes(unittest.TestCase):
                     self.assert_reports_inside_and_after(
                         place(name, f": {data}\necho inside | grep -q x\n:"))
 
+    def test_command_after_every_prefix(self):
+        commands = ("echo inside | grep -q x",
+                    "case x in\n x) echo inside | grep -q x\n;; esac",
+                    "case x in (x) echo inside | grep -q x;; esac")
+        for prefix, closer in PREFIXES:
+            for command in commands:
+                with self.subTest(prefix=prefix, command=command):
+                    # Quotes, so that ending the substitution early hides the rest.
+                    self.assert_reports_inside_and_after(
+                        f": \"$({prefix} {command}{closer}\n)\"")
+
+    def test_split_operator_is_reported(self):
+        # Bash removes a backslash-newline, here `~`, before it reads the operator.
+        for operator in ("$~(", "$~{", "$~'", '"$~(', "<~(", ">~(", "<~<", "<<~<", "<<~-", ">~>",
+                         ">~|", ">~&", "&~&", "&~>", "|~|", "|~&", ";~;", ";~&", "(~(",
+                         "${a:-<~(b)}"):
+            with self.subTest(operator=operator):
+                source = "true\n: " + operator.replace("~", "\\\n")
+                self.assertIn((2, lint.UNREAD), lint.findings(source))
+        for source in ("echo x | ~ grep x", "echo x |~ grep x", "echo $~HOME", "a ~&& b",
+                       "${a:-<~b}", "cat <<'E'\n$~(\nE", "ec~ho x", ": '$~('"):
+            with self.subTest(source=source):
+                self.assertEqual(lint.findings(source.replace("~", "\\\n")), [])
+
     def test_pipefail_gate(self):
         cases = {
             "standalone option": ("set -o pipefail", [2]),
             "bundled option": ("set -euo pipefail", [2]),
             "option through wrappers": ("builtin command set -o pipefail", [2]),
+            "another option": ("set -o errexit", []),
+            "option of another command": ("run -o pipefail", []),
             "disabled option": ("set +o pipefail", []),
             "positional argument": ("set -- -o pipefail", []),
             "mentioned in data": ("echo 'set -o pipefail'", []),
@@ -313,7 +388,7 @@ class QuietGrepPipes(unittest.TestCase):
     def test_unclosed_construct_is_reported(self):
         for opener in ("cat <<EOF", "v='", 'v="', "v=$'", "cat <<$'A", "v=$(", "v=`", "cat <(",
                        "v=${a", "v=$((", "((", "v=(", 'v="$(', 'v="${a', 'v="$(cat <<EOF', "(",
-                       "case x in", "v=${a:-`", 'v=${a:-"', "v=$(( `", "v=${ :; }"):
+                       "case x in", "v=`'`", "v=${a:-`", 'v=${a:-"', "v=$(( `", "v=${ :; }"):
             with self.subTest(opener=opener):
                 # No pipefail in view: the option could be set in the unread part.
                 source = f"true\n{opener}\nset -o pipefail\n: | cat\n"
