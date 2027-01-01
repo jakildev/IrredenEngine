@@ -272,6 +272,40 @@ class Budget(TransactionCase):
 
         self.sweep(self.rule, self.rule, check)
 
+    def test_interrupted_ruling_finished_in_other_words(self):
+        self.seed(4)
+        fake.set_label(self.state, "fleet:design-blocked")
+        other = self.ANSWER.replace("guard", "check")
+        results = []
+
+        def finish():
+            blocked = "fleet:design-blocked" in self.state["labels"]
+            results.append(self.rule("split", other))
+            self.assertEqual(results[-1], 0 if blocked else 2)
+
+        def check():
+            newest = tx.rulings(tx.PullRequest(fake.REPO, 7))[4]
+            self.assertIn("choice=bound" if results[-1] else "choice=split", newest)
+            self.assertNotIn("fleet:design-blocked", self.state["labels"])
+            self.assertEqual(self.edge_events().count(("labeled", "fleet:design-unblocked")), 1)
+
+        self.sweep(self.rule, finish, check)
+        self.assertEqual(set(results), {0, 2})
+
+    def test_second_design_block_gets_its_own_answer_but_no_extra_round(self):
+        self.seed(4)
+        fake.set_label(self.state, "fleet:design-blocked")
+        self.assertEqual(self.rule(), 0)
+        fake.set_label(self.state, "fleet:design-unblocked", False)
+        fake.set_label(self.state, "fleet:design-blocked")
+        self.assertEqual(self.rule("replace"), 0)
+        self.assertEqual(len(self.state["comments"]), 2)
+        self.assertNotIn("fleet:design-blocked", self.state["labels"])
+        for i, edge in ((5, EDGE), (6, "verdict-over-budget-owner")):
+            self.state["head"] = str(i) * 40
+            self.assertEqual(self.submit(head=self.state["head"]), 0)
+            self.assertEqual(self.transitions[-1], edge)
+
     def test_ruling_guards(self):
         self.seed(3)
         fake.set_label(self.state, "fleet:design-blocked")

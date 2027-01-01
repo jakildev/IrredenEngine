@@ -79,6 +79,7 @@
 #   --body-file <f> The review or ruling body.
 #   --rule          Record a ruling with ## Still blocks and ## Does not block
 #                   sections, then design-unblock. Requires no review claim.
+#                   The newest ruling on a review replaces the earlier ones.
 #   --replay        Replay mode (above): takes <pr-number> and no transition.
 #   --dry-run       Print what would happen; make no changes. Passed through
 #                   to fleet-transition. --submit takes no claim and expects

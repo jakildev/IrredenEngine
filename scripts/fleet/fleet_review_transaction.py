@@ -438,13 +438,11 @@ def rule(args, sleep=time.sleep):
         raise Stop(FAILED, "missing review identity")
     body = (f"<!-- fleet-ruling review={review_id} choice={args.choice} -->\n"
             f"## Ruling — {args.choice} (review {review_id})\n\n{text}")
-    prior = rulings(pull).get(review_id)
-    if prior and prior != body:
-        raise Stop(USAGE, "a different ruling already answers this review")
+    recorded = rulings(pull).get(review_id) == body
     if args.dry_run:
         say(f"(dry-run) would record {args.choice} and apply design-unblock")
         return OK
-    if not prior:
+    if not recorded:
         if pull.head_and_labels() != (head, labels):
             raise Stop(HEAD_MOVED, "head or labels changed before the ruling")
         pull.comment(body)
