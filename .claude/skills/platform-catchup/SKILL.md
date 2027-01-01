@@ -81,12 +81,8 @@ no-shots bucket below does not apply:
   It ends on its own Lua verdict. Pass = `ir-run: RESULT=CLEAN exit=0` plus
   `[run-verdict] PASS`.
 
-Run with its own warmup; every step 6 criterion still applies:
-
-- `IRLuaSteering` — `--auto-screenshot 150`, the `warmup` in its
-  `test/references/manifest.json`, in place of `--auto-screenshot 30`. At 30
-  frames no agent has arrived, so it exits 1 with
-  `[run-verdict] FAIL reason=unresolved check: arrivals`.
+`IRLuaSteering` is screenshot-gated, but runs with `--auto-screenshot 150`, its
+manifest's `warmup`: at 30 its own `arrivals` check is unresolved and it exits 1.
 
 A single-target smoke (`IRShapeDebug` alone) is not a catch-up: a broken
 include chain surfaces only in the demos that include it.
@@ -262,11 +258,9 @@ fleet-build --target <target-list> -- -k > <log-dir>/build-all.log 2>&1
 
 `-- -k` keeps going past the first failure so every regression surfaces in one
 run. Scan for `error:`, `FAILED`, `gmake.*Error`; map each failed target to its
-source file and message. Failed targets are skipped in step 6; the rest proceed.
-
-Start step 6 only after the build exits. A multi-target build deletes and
-re-copies each shared `shaders/` directory several times, so a demo launched
-during it can abort on a missing shader.
+source file and message. Failed targets are skipped in step 6; the rest proceed
+once the build has exited: until then make keeps deleting and re-copying shared
+`shaders/` directories, and a demo launched meanwhile can abort on a missing one.
 
 ### 6. Aggregate run pass
 
@@ -492,18 +486,8 @@ platform-catchup: <repo> on <host-tag>
   host every session, in the fleet or outside it, shares the marker and the run
   state (`procedures/run-state.md` § One record per host). The cohort is rebuilt
   unconditionally (no Lua-only-PR shortcut). Game / editor cohorts need a config row.
-
-## Failure modes
-
-| Condition | Response |
-|---|---|
-| Dirty tree | Refuse to run. |
-| No display | Build-only smoke; sweep only build-clean PRs; flag it in the report. |
-| `fleet-build` reconfigures (build dir gone) | Allow — auto-configure is normal. |
-| Demo hangs past hard budget | Bash `timeout` kills it (124); recorded as a run failure; 8b path. On `windows-x86_64` `fleet-run --timeout` reports `ALIVE-TIMEOUT` and the 300 s retry decides. |
-| `gh pr edit` rate-limited | Back off 60 s, retry once; on second failure write the unprocessed PR list to marker `skipped_prs` and exit. |
-| `git fetch` fails | Print and exit. |
-| Unknown repo | Print and exit. |
+- `gh pr edit` rate-limited: back off 60 s and retry once; on a second failure
+  write the unprocessed PR list to marker `skipped_prs` and exit.
 
 ## Recovery after a mid-flight exit
 
