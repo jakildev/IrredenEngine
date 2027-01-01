@@ -210,6 +210,27 @@ class EditFixture(EditRepo):
                 self.commit("with a source change")
                 self.assertFalse(self.grade().ok)
 
+    def test_left_out_list_only_loses_rows_without_the_owner_label(self):
+        path = "cmake/sanitizer_test_baseline.txt"
+        self.assertIn(path, ratchet_registry.LEFT_OUT)
+        self.write(
+            "scripts/ratchet_registry.py",
+            f'RATCHETS = (Ratchet("{self.BASELINE}"),)\nLEFT_OUT = {{"{path}": "reason"}}\n',
+        )
+        self.write(path, "A.One\nA.Two\n")
+        self.commit("register")
+        self.git("tag", "-f", "base")
+        self.write(path, "A.One\n")
+        self.write("source.txt", "fix\n")
+        self.commit("drop a row with its fix")
+        self.assertTrue(self.grade().ok)
+        self.write(path, "A.One\nA.Two\nA.Three\n")
+        self.commit("add a row")
+        verdict = self.grade()
+        self.assertFalse(verdict.ok)
+        self.assertEqual(verdict.reason, f"{path} adds a left-out baseline row")
+        self.assertTrue(self.grade(allow=True).ok)
+
     def test_added_declaration_row_is_reviewed_as_a_declaration(self):
         declaration = "engine/render/src/shaders/parity_allowlist.json"
         self.write(

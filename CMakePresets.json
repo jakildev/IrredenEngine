@@ -87,6 +87,38 @@
         "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
         "IRREDEN_GRAPHICS_BACKEND": "METAL"
       }
+    },
+    {
+      "name": "linux-sanitize",
+      "displayName": "Linux / WSL Sanitizers",
+      "description": "AddressSanitizer and UndefinedBehaviorSanitizer build of the unit tests; builds into build-sanitize/ beside the debug tree.",
+      "inherits": "linux-debug",
+      "binaryDir": "${sourceDir}/build-sanitize",
+      "cacheVariables": {
+        "IRREDEN_SANITIZE": "ON",
+        "IRREDEN_DEBUG_OPT": "-O1",
+        "IRREDEN_DEBUG_INFO": "LINES"
+      },
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=0",
+        "UBSAN_OPTIONS": "print_stacktrace=1"
+      }
+    },
+    {
+      "name": "macos-sanitize",
+      "displayName": "macOS Sanitizers",
+      "description": "AddressSanitizer and UndefinedBehaviorSanitizer build of the unit tests; builds into build-sanitize/ beside the debug tree.",
+      "inherits": "macos-debug",
+      "binaryDir": "${sourceDir}/build-sanitize",
+      "cacheVariables": {
+        "IRREDEN_SANITIZE": "ON",
+        "IRREDEN_DEBUG_OPT": "-O1",
+        "IRREDEN_DEBUG_INFO": "LINES"
+      },
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=0:handle_sigtrap=1",
+        "UBSAN_OPTIONS": "print_stacktrace=1"
+      }
     }
   ],
   "buildPresets": [
@@ -200,6 +232,22 @@
       "targets": [
         "IrredenEngineTest"
       ]
+    },
+    {
+      "name": "linux-sanitize-tests",
+      "displayName": "Build Tests With Sanitizers (Linux)",
+      "configurePreset": "linux-sanitize",
+      "targets": [
+        "IrredenEngineTest"
+      ]
+    },
+    {
+      "name": "macos-sanitize-tests",
+      "displayName": "Build Tests With Sanitizers (macOS)",
+      "configurePreset": "macos-sanitize",
+      "targets": [
+        "IrredenEngineTest"
+      ]
     }
   ],
   "testPresets": [
@@ -223,6 +271,22 @@
       "name": "linux-default-tests",
       "displayName": "Run CTest (Linux)",
       "configurePreset": "linux-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-sanitize-tests",
+      "displayName": "Run CTest With Sanitizers (Linux)",
+      "configurePreset": "linux-sanitize",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-sanitize-tests",
+      "displayName": "Run CTest With Sanitizers (macOS)",
+      "configurePreset": "macos-sanitize",
       "output": {
         "outputOnFailure": true
       }

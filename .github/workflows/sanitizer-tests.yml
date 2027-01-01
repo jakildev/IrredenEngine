@@ -1,0 +1,116 @@
+name: Sanitizer Tests
+
+# Builds the unit tests with AddressSanitizer and UndefinedBehaviorSanitizer and
+# runs them. The tests this run leaves out are in
+# cmake/sanitizer_test_baseline.txt.
+#
+# The `paths:` list holds every input of the test executable. A change of
+# markdown alone does not start this workflow: `!**/*.md` follows the directory
+# globs, and the markdown a test reads is listed after it. Order decides, so a
+# new directory glob goes above the negated line.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'engine/**'
+      - 'creations/**'
+      - 'test/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'scripts/sanitizer_tests.py'
+      - '.github/workflows/sanitizer-tests.yml'
+      - '!**/*.md'
+      - 'test/catalog/fixtures/root/docs/design/x.md'
+  # A stacked pull request does not start this workflow; it runs once the pull
+  # request is replayed onto master, and the merge lane waits for it there.
+  pull_request:
+    branches: [master]
+    paths:
+      - 'engine/**'
+      - 'creations/**'
+      - 'test/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'scripts/sanitizer_tests.py'
+      - '.github/workflows/sanitizer-tests.yml'
+      - '!**/*.md'
+      - 'test/catalog/fixtures/root/docs/design/x.md'
+  workflow_dispatch:
+
+# Master readers need completed runs. Replace only waiting pushes, but cancel stale PR heads.
+concurrency:
+  group: sanitizer-tests-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  sanitizer-tests:
+    # Skips a native stack member, which GitHub starts as if aimed at master.
+    # fleet_owed_workflows.py requires this exact line on every job here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'master'
+    # GCC 13 requires Ubuntu 24.04's libjack-compatible C++ ABI.
+    runs-on: ubuntu-24.04
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-13 g++-13 cmake pkg-config ccache \
+            libgl1-mesa-dev libglu1-mesa-dev xorg-dev \
+            libasound2-dev libpulse-dev libjack-jackd2-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+            libavdevice-dev libavfilter-dev
+
+      - name: Read compiler package version
+        id: compiler
+        run: echo "version=$(dpkg-query -W -f='${Version}' g++-13)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiler cache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-sanitizer-tests-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}
+          restore-keys: |
+            ccache-sanitizer-tests-ubuntu-24.04-${{ steps.compiler.outputs.version }}-
+
+      - name: Initialize compiler cache
+        run: |
+          ccache --zero-stats
+          ccache --show-config
+
+      - name: Configure
+        run: >-
+          cmake --preset linux-sanitize
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      # One translation unit can take several GB, so no more than two at once.
+      - name: Build tests
+        run: cmake --build --preset linux-sanitize-tests --parallel 2
+
+      - name: Run tests
+        run: python3 scripts/sanitizer_tests.py
+
+      - name: Report compiler cache
+        if: ${{ always() }}
+        run: ccache --show-stats --verbose
+
+      - name: Save compiler cache
+        if: ${{ always() && github.ref == 'refs/heads/master' && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-sanitizer-tests-ubuntu-24.04-${{ steps.compiler.outputs.version }}-${{ github.sha }}

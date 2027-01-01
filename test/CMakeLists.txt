@@ -45,6 +45,7 @@ add_executable(IrredenEngineTest
   common/creation_identity_test.cpp
   common/ir_args_test.cpp
   common/ir_platform_test.cpp
+  common/sanitizer_canary_test.cpp
   common/scoped_temp_dir_test.cpp
   common/stdlib_hardening_test.cpp
   ecs/archetype_move_storage_test.cpp
@@ -478,6 +479,10 @@ target_compile_definitions(IrredenEngineTest PRIVATE
     IR_CREATION_MANIFEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/asset/fixtures/creation_manifest"
     IR_CATALOG_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/catalog/fixtures"
 )
+
+if(IRREDEN_SANITIZE)
+  target_compile_definitions(IrredenEngineTest PRIVATE IR_TEST_SANITIZE)
+endif()
 
 # Build lua_component_codegen_fixtures.hpp from the sibling .lua
 # schema and add the include path. The hand-test demo for the codegen

@@ -103,11 +103,20 @@ assert_eq "$(ir_default_build_dir "$ENG" release)" "$ENG/build-release" \
     "engine checkout keeps release output beside debug"
 assert_eq "$(ir_default_build_dir "$CREATION_WT" release)" "$ENG/build-game-agent-1-release" \
     "creation worktree gets an isolated release tree"
+assert_eq "$(ir_default_build_dir "$ENG" sanitize)" "$ENG/build-sanitize" \
+    "engine checkout keeps sanitizer output beside debug"
+assert_eq "$(ir_default_build_dir "$CREATION_WT" sanitize)" "$ENG/build-game-agent-1-sanitize" \
+    "creation worktree gets an isolated sanitizer tree"
 
 echo "T3b: ir_build_preset host resolution"
 assert_eq "$(ir_build_preset release Linux)" "linux-release" "Linux release preset resolves"
 assert_eq "$(ir_build_preset release Darwin)" "macos-release" "macOS release preset resolves"
 assert_eq "$(ir_build_preset release MINGW64_NT)" "windows-release" "Windows release preset resolves"
+assert_eq "$(ir_build_preset sanitize Linux)" "linux-sanitize" "Linux sanitizer preset resolves"
+assert_eq "$(ir_build_preset sanitize Darwin)" "macos-sanitize" "macOS sanitizer preset resolves"
+rc=0; win_sanitize="$(ir_build_preset sanitize MINGW64_NT 2>&1)" || rc=$?
+assert_rc "$rc" 1 "Windows has no sanitizer preset"
+assert_contains "$win_sanitize" "no sanitizer build on Windows" "the Windows refusal names its reason"
 
 # --- T4: mixed-spelling regression -------------------------------------------
 # On native Windows, `git rev-parse --show-toplevel` (the real source of

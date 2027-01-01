@@ -172,7 +172,7 @@ Name missing, cancelled and unfinished checks as unread. Ignore superseded runs.
 Only a demonstrated regression warrants `fleet:needs-fix`, including a failure
 whose workflow passed on the tested base. The merge lane waits for checks.
 The exception is a long workflow (`Engine Tests`, `Perf Gate`, `Render Harness
-Tests`) on a stacked PR: it builds nothing there (no run, or in a native stack
+Tests`, `Sanitizer Tests`) on a stacked PR: it builds nothing there (no run, or in a native stack
 a run that concluded `skipped`) and builds when the PR is replayed onto
 `<default-branch>`. Say the build is **deferred**, neither unread nor passed;
 it is no finding. A stacked head with a run of one whose jobs ran (its branch's

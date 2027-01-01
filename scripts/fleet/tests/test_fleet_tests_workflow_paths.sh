@@ -214,6 +214,7 @@ OUT_OF_TREE_SUBJECTS=(
     'engine/world/include/irreden/world/save_component_inventory.hpp'
     'scripts/cpp_portability_traps.json'
     'scripts/lint_comment_refs.py'
+    'scripts/sanitizer_tests.py'
     'scripts/lint_cpp_portability.py'
     'engine/prefabs/irreden/render/pipeline_suite_registry.hpp'
     'scripts/lint_creation_pipelines.py'

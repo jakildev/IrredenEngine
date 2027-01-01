@@ -1,0 +1,3 @@
+# Unit tests the sanitizer run leaves out (scripts/sanitizer_tests.py), one full
+# CTest name per line. The comment above an entry gives the sanitizer's summary
+# line or the other reason it fails. Entries may only be removed.

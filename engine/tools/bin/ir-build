@@ -46,6 +46,7 @@
 # Usage:
 #   ir-build --target IRShapeDebug
 #   ir-build --release --target IRShapeDebug
+#   ir-build --sanitize --target IrredenEngineTest   # ASan + UBSan, build-sanitize/
 #   ir-build --target IRCreationDefault
 #   ir-build --target IrredenEngineTest -- -j4   # override parallelism
 #
@@ -118,10 +119,18 @@ build_args=()
 for arg in "$@"; do
     if [[ "$arg" == "--release" ]]; then
         BUILD_MODE="release"
+    elif [[ "$arg" == "--sanitize" ]]; then
+        BUILD_MODE="sanitize"
     else
         build_args+=("$arg")
     fi
 done
+
+# The build runs instrumented programs (the Lua codegen tool, the test lister),
+# and LeakSanitizer would fail them at exit.
+if [[ "$BUILD_MODE" == "sanitize" ]]; then
+    export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}"
+fi
 
 # Priority: $IRREDEN_BUILD_DIR > worktree default.
 WORKTREE_ROOT="$(ir_worktree_root)"

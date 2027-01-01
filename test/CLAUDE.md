@@ -46,6 +46,22 @@ raise `SIGTRAP` (exit 133) without a message. On macOS, launch
 `lldb -- build/IrredenEngineTest --gtest_filter=Suite.Case`, enter `run`,
 then use `bt` to find the first caller outside the standard library.
 
+## Sanitizer build
+
+`sanitizer-tests.yml` runs this suite with AddressSanitizer and
+UndefinedBehaviorSanitizer. To reproduce a finding on macOS or Linux (Windows
+has no sanitizer build):
+
+```bash
+fleet-build --sanitize --target IrredenEngineTest      # build-sanitize/, -O1
+python3 scripts/sanitizer_tests.py                     # the whole gating run
+ctest --preset macos-sanitize-tests -R Suite.Case      # one case, or linux-
+```
+
+Use the `ctest` preset for one case, because it sets the sanitizer options. A
+direct run on Linux also reports leaks. The run leaves out the cases in
+`cmake/sanitizer_test_baseline.txt`; fix the code rather than adding a row.
+
 ## Coverage is per new public surface, not per PR
 
 Author coverage **per new public surface the diff adds**, not per PR. "The PR

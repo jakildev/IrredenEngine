@@ -46,6 +46,7 @@ POLICY = {
     "render-harness-tests.yml": PUSH_FINISHES,
     "restack-carry.yml": NO_GROUP,
     "rules-sweep.yml": BRANCH_REPLACE,
+    "sanitizer-tests.yml": PUSH_FINISHES,
     "shader-parity.yml": PR_REPLACE,
     "whitespace.yml": PR_REPLACE,
 }

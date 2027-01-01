@@ -123,6 +123,20 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     )
 endif()
 
+# AddressSanitizer and UndefinedBehaviorSanitizer together. The flags are global
+# because ASan reports false container overflows when only some of the code that
+# shares a container is instrumented, so FetchContent dependencies get them too.
+# LuaJIT builds through its own Makefile and stays uninstrumented. Without
+# -fno-sanitize-recover a UBSan report prints and the test still passes.
+option(IRREDEN_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC on Linux, Clang on macOS)" OFF)
+if(IRREDEN_SANITIZE)
+    if(WIN32)
+        message(FATAL_ERROR "IRREDEN_SANITIZE is not supported on Windows: MinGW GCC ships no sanitizer runtime")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 include(cmake/ir_functions.cmake)
 include(cmake/ir_quality_tools.cmake)
 
