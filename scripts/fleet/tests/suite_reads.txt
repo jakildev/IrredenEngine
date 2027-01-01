@@ -273,6 +273,7 @@ scripts/**                                                       test_lint_gh_la
 scripts/**                                                       test_lint_rules_sweeps.py
 scripts/**                                                       test_perf_capture.py
 scripts/check_cmake_ratchets_against.py                          test_ratchet_baseline_policy.py
+scripts/check_compiler_warnings.py                               test_check_compiler_warnings.py
 scripts/check_ratchet_baseline_edits.py                          test_ratchet_baseline_policy.py
 scripts/dev/canvas-stress-capture                                test_lint_python_registry.py
 scripts/dev/canvas-stress-rotate-jitter-sweep                    test_lint_python_registry.py
