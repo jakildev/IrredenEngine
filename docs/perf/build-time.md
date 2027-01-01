@@ -67,6 +67,25 @@ the compiler cache all differ.
 The cache report comes at the end of the job, so its 608 calls include the
 `IRShapeDebug` and OpenGL check builds that follow the timed step.
 
+### The test link: lld against the default linker
+
+`linux-build` links with lld. Before that was kept, one run relinked
+`IrredenEngineTest` four times on the same runner, alternating the linkers. The
+time is the `cmake --build` call with only the executable missing.
+
+| Linker | Link 1 | Link 2 |
+|---|---|---|
+| Default (GNU ld) | 22.4 s | 21.4 s |
+| lld 18.1.3 | 6.7 s | 6.7 s |
+
+Verdict: **improved**, both lld links are below both default links. Run
+[53149014655](https://github.com/jakildev/IrredenEngine/actions/runs/53149014655),
+commit `c81be097d`, gcc 13.
+
+Only that job uses lld. It is an argument of the job's configure command, so no
+other Linux build needs lld installed, and the perf gate's builds still use the
+default linker.
+
 ## Where the time goes, file by file
 
 A diagnostic, not a timing: one unguarded build at `-j6` with clang's
