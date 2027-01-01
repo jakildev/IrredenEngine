@@ -29,8 +29,12 @@ Output: `<dir>/<host-slug>/<label>/manifest.json`, one entry in `runs` per
 counted run, and each run's guard report under `quiet/`. A later call with the
 same label adds rounds. A hold that ran but was not quiet is listed in
 `set_aside` and timed again. Without `--quiet-guard` the directory is marked
-DIAGNOSTIC and never counts as evidence. `--ranking` builds once with clang's
-time trace on and writes the slowest sources and headers, also DIAGNOSTIC.
+DIAGNOSTIC, even if the call then fails, and never counts as evidence.
+`--ranking` builds once with clang's time trace on and writes the slowest
+sources and headers, also DIAGNOSTIC.
+
+`--table` with two directories adds a verdict column. It refuses them unless
+every run on both sides is guarded and has the same host and `-j`.
 
 `wall_seconds` covers the cmake call alone. `cpu_seconds` is user plus system
 time of every process it waited for, and `peak_process_rss_bytes` is the
@@ -399,9 +403,13 @@ class Record:
         self.document = {"tool": "build_time.py", "label": options.label, "host": host,
                          "runs": [], "set_aside": []}
         marker = self.directory / "DIAGNOSTIC"
+        diagnostic = marker.is_file()
+        # A failed unguarded call can leave the marker with no manifest beside it.
+        other_kind = diagnostic if self.guarded else self.path.is_file() and not diagnostic
+        if other_kind:
+            raise Failure("guarded and unguarded runs cannot share a label; "
+                          f"{self.directory} holds the other kind", EXIT_USAGE)
         if self.path.is_file():
-            if marker.is_file() == self.guarded:
-                raise Failure("guarded and unguarded runs cannot share a label", EXIT_USAGE)
             self.document = json.loads(self.path.read_text())
         (self.directory / "quiet").mkdir(parents=True, exist_ok=True)
         if not self.guarded:
@@ -578,11 +586,28 @@ def wall_verdict(base: List[float], head: List[float]) -> str:
     return "improved" if max(head) < min(base) else "not improved"
 
 
+def comparison_fault(directories: List[Path], documents: List[dict]) -> str:
+    """Why these records cannot be compared, or nothing."""
+    for directory, document in zip(directories, documents):
+        if (directory / "DIAGNOSTIC").is_file():
+            return f"{directory} is marked DIAGNOSTIC"
+        if any(run.get("quiet") != "guarded" for run in document["runs"]):
+            return f"{directory} holds a run that was not guarded"
+    for field in ("host", "jobs"):
+        values = {run.get(field) for document in documents for run in document["runs"]}
+        if len(values) > 1:
+            return f"the runs differ in {field}: {', '.join(sorted(map(str, values)))}"
+    return ""
+
+
 def print_table(directories: List[Path]) -> None:
     documents = [json.loads((path / "manifest.json").read_text()) for path in directories]
     columns = [f"`{document['label']}` {part}" for document in documents
                for part in ("wall s", "CPU s")]
     compared = len(documents) == 2
+    fault = comparison_fault(directories, documents) if compared else ""
+    if fault:
+        raise Failure(f"no comparison: {fault}", EXIT_USAGE)
     heading = ["Scenario", *columns, *(["Wall verdict"] if compared else [])]
     print("| " + " | ".join(heading) + " |")
     print("|---" * len(heading) + "|")
@@ -652,13 +677,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     options = parse_options(argv)
     if options.measure:
         return measure(options.measure)
-    if options.table:
-        print_table(options.table)
-        return 0
     # Cleanup of the scratch worktree runs on SystemExit, not on a raw signal.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     os.environ["IRREDEN_DEBUG_INFO"] = "LINES"
     try:
+        if options.table:
+            print_table(options.table)
+            return 0
         options.jobs = options.jobs or hold_slots()
         commit = capture(["git", "-C", str(TOOL_ROOT), "rev-parse", "--verify",
                           f"{options.ref}^{{commit}}"])

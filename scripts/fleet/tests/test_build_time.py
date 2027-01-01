@@ -239,6 +239,25 @@ class Guard(BuildTimeCase):
         self.assertEqual(status, 2)
         self.assertIn("cannot share a label", text)
 
+    def test_a_failed_unguarded_call_keeps_its_label_diagnostic(self):
+        with mock.patch.dict(build_time.OBJECT_BOUNDS, {"noop": (9, 9)}):
+            status, text = self.run_tool("--scenario", "noop", guard=False)
+        self.assertEqual(status, 1, text)
+        self.assertFalse((self.output / "stub-host/sample/manifest.json").exists())
+        status, text = self.run_tool("--scenario", "noop")
+        self.assertEqual(status, 2, text)
+        self.assertIn("cannot share a label", text)
+        self.assertEqual(self.manifest()["runs"], [])
+        status, text = self.run_tool("--scenario", "noop", guard=False)
+        self.assertEqual(status, 0, text)
+
+    def test_a_guarded_label_takes_no_unguarded_run(self):
+        self.run_tool("--scenario", "noop")
+        status, text = self.run_tool("--scenario", "noop", guard=False)
+        self.assertEqual(status, 2, text)
+        self.assertEqual(len(self.manifest()["runs"]), 1)
+        self.assertEqual(self.evidence().returncode, 0)
+
     def test_what_blocks_a_hold(self):
         status = {"state": "off", "budget_seconds": 1800, "budget_left_seconds": 700}
         full = {**status, "budget_left_seconds": 1800}
@@ -265,6 +284,60 @@ class Guard(BuildTimeCase):
             status, text = self.run_tool("--scenario", "configure")
         self.assertEqual(status, 0, text)
         self.assertIn("WAIT: 6 CPU slots are in use", text)
+
+
+class Table(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name)
+
+    def side(self, label: str, *walls: float, **fields: object) -> str:
+        directory = self.root / label
+        directory.mkdir()
+        runs = [{"scenario": "full", "wall_seconds": wall, "cpu_seconds": wall,
+                 "quiet": "guarded", "host": "stub-host", "jobs": 3, **fields}
+                for wall in walls]
+        (directory / "manifest.json").write_text(json.dumps({"label": label, "runs": runs}))
+        return str(directory)
+
+    def table(self, *sides: str) -> tuple:
+        out, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
+            status = build_time.main(["--table", *sides])
+        return status, out.getvalue(), errors.getvalue()
+
+    def refused(self, head: str, reason: str) -> None:
+        status, out, errors = self.table(self.side("base", 10, 11), head)
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn(reason, errors)
+
+    def test_guarded_sides_on_one_host_get_a_verdict(self):
+        status, out, _ = self.table(self.side("base", 10, 11), self.side("head", 7, 8))
+        self.assertEqual(status, 0)
+        self.assertIn("| 7.0 / 8.0 | improved |", out)
+
+    def test_one_guarded_run_on_a_side_is_not_enough(self):
+        status, out, _ = self.table(self.side("base", 10, 11), self.side("head", 7))
+        self.assertEqual(status, 0)
+        self.assertIn("| needs two runs each |", out)
+
+    def test_a_faster_diagnostic_side_is_refused(self):
+        head = self.side("head", 7, 8, quiet="unguarded")
+        (Path(head) / "DIAGNOSTIC").write_text("unguarded\n")
+        self.refused(head, "marked DIAGNOSTIC")
+        status, out, _ = self.table(head)
+        self.assertEqual(status, 0)
+        self.assertNotIn("improved", out)
+
+    def test_an_unguarded_run_without_the_marker_is_refused(self):
+        self.refused(self.side("head", 7, 8, quiet="unguarded"), "not guarded")
+
+    def test_sides_from_two_hosts_are_refused(self):
+        self.refused(self.side("head", 7, 8, host="other-host"), "differ in host")
+
+    def test_sides_with_different_jobs_are_refused(self):
+        self.refused(self.side("head", 7, 8, jobs=12), "differ in jobs")
 
 
 class Parts(unittest.TestCase):

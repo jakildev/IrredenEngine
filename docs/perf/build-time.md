@@ -141,6 +141,9 @@ recorded here too.
    python3 scripts/perf/build_time.py --table <base-label-dir> <head-label-dir>
    ```
 
+   It refuses a side that is `DIAGNOSTIC` or holds an unguarded run, and two
+   sides that differ in host or `-j`.
+
 4. Check the records: `python3 scripts/perf/capture_evidence.py docs/perf/build-time`.
 
 Base runs are taken again for every comparison. The baseline above shows the
@@ -151,5 +154,5 @@ states its expected minutes
 ([Timing captures](../agents/VALIDATION-PERF.md#timing-captures)). The script
 waits when the quiet budget is spent or a hold is refused, and it times a
 breached run again. Without `--quiet-guard` it takes only CPU slots and marks
-the record `DIAGNOSTIC`; do that once first when a scenario might outlast one
-hold (1,200 s).
+the record `DIAGNOSTIC`; do that once first, under a label of its own, when a
+scenario might outlast one hold (1,200 s).
