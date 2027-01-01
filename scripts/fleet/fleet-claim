@@ -271,7 +271,8 @@ _ns_token() {
 # have a `worker-1` worktree.
 #
 # Stale label sweep runs from `fleet-claim cleanup --gh`; orphan sentinels
-# under ~/.fleet/orphans/ retry failed removals on the next cleanup pass.
+# under ~/.fleet/orphans/ retry failed removals on the next cleanup pass,
+# except a review claim's, which only points the liveness-aware sweep at it.
 # `fleet:claim-*` labels are retained through the PR lifecycle and
 # preserved on closed issues as historical "who worked on this" record;
 # cleanup only sweeps them off OPEN issues whose claim is abandoned (no
@@ -387,7 +388,10 @@ _refuse_if_perf_capture_parked() {
 
 # write_orphan_sentinel <repo> <issue-or-pr> <label> <reason>
 #   Drops a JSON sentinel under ~/.fleet/orphans/ so the cleanup pass
-#   retries the failed --remove-label later.
+#   retries the failed --remove-label later. A review label is never removed
+#   from here: it has one name per agent, so the retry could take off a later
+#   claim on the same target. Its sentinel only tells the sweep where to look
+#   (_named_review_labels), and the sweep asks whether the owner is live first.
 write_orphan_sentinel() {
     local repo="$1" issue="$2" label="$3" reason="$4"
     local orphans_dir="${FLEET_ORPHANS_DIR:-$HOME/.fleet/orphans}"
@@ -396,8 +400,8 @@ write_orphan_sentinel() {
     ts=$(date -u +%Y%m%dT%H%M%SZ)
     safe="${label//\//-}"
     safe="${safe//:/-}"
-    local sentinel="$orphans_dir/${ts}-${safe}.json"
-    cat > "$sentinel" <<EOF
+    local sentinel="$orphans_dir/${ts}-${safe}-${issue}-$$.json"
+    cat > "$sentinel.tmp" <<EOF
 {
   "repo": "$repo",
   "issue": $issue,
@@ -406,6 +410,7 @@ write_orphan_sentinel() {
   "created": "$ts"
 }
 EOF
+    mv "$sentinel.tmp" "$sentinel"
     echo "fleet-claim: WARN gh remove-label failed for '$label' on $repo#$issue; wrote sentinel $sentinel" >&2
 }
 
@@ -511,6 +516,7 @@ _remove_claim_label() {
 #   Exit 0 on successful removal (or label already absent). Exit 1 only
 #   after both attempts fail. Persistent PR ownership never queues a delayed
 #   removal: it could erase ownership reacquired before the orphan replay.
+#   A review claim's sentinel removes nothing itself (see write_orphan_sentinel).
 gh_release_label() {
     local repo="$1" issue="$2" label="$3" persistent_pr_owner="${4:-0}"
     if _remove_claim_label "$repo" "$issue" "$label"; then
@@ -1232,6 +1238,77 @@ _clear_sweep_cooldown() {
     return 0
 }
 
+# _review_lock_acquire <agent> <wait-secs> / _review_lock_release <agent>
+#   This host's lock over one agent's review label. The label has the same name
+#   for every claim the agent makes, and GitHub removes a label by name alone, so
+#   whoever decides on it holds this from the first read to the last write: the
+#   claim (a claim already held included), the release and both sweeps. Without
+#   it a sweep can judge an old claim, and remove the label of the next one.
+#   A sweep passes 0 and leaves a held label for its next pass, which also keeps
+#   two claimants that sweep each other's labels from waiting on each other.
+#   Only a dead holder's lock is broken. Another host's label has no lock here.
+_review_lock_path() {
+    printf '%s\n' "${FLEET_STATE_DIR:-$HOME/.fleet/state}/review-locks/${1//\//-}"
+}
+_review_lock_acquire() {
+    local lock deadline=$((SECONDS + $2))
+    lock=$(_review_lock_path "$1")
+    if ! mkdir -p "${lock%/*}" || [[ ! -w "${lock%/*}" ]]; then
+        echo "fleet-claim: cannot write ${lock%/*}; not touching $1's review claim" >&2
+        return 1
+    fi
+    until fleet_pid_lock_acquire "$lock" "$$"; do
+        (( SECONDS < deadline )) || return 1
+        sleep 0.2
+    done
+}
+_review_lock_release() {
+    local lock token
+    lock=$(_review_lock_path "$1")
+    token=$(tr -d '\r\n' 2>/dev/null < "$lock/token") || return 0
+    fleet_pid_lock_release "$lock" "$token" || true
+}
+
+# _with_review_lock <cmd-name> <agent> <function> [<arg>...]
+#   Runs the function under the agent's review lock; exit 1 when it stays held.
+_with_review_lock() {
+    local cmd_name="$1" agent="$2" rc=0
+    shift 2
+    if ! _review_lock_acquire "$agent" "${FLEET_REVIEW_LOCK_WAIT_SECS:-60}"; then
+        echo "fleet-claim ${cmd_name}: refused for $agent: another fleet-claim is still working on its review claim. Retry the same command." >&2
+        return 1
+    fi
+    "$@" || rc=$?
+    _review_lock_release "$agent"
+    return "$rc"
+}
+
+# _review_label_agent <label>
+#   The agent of a review label this host owns; exit 1 for any other label.
+_review_label_agent() {
+    local own
+    own="fleet:reviewing-$(derive_host)-"
+    [[ "$1" == "$own"?* ]] || return 1
+    printf '%s\n' "${1#"$own"}"
+}
+
+# _claimed_epoch <repo> <target> <label> <label-added-epoch>
+#   When the claim behind a label began. Claiming a label that is already on adds
+#   no label event, so this host's marker counts if it is newer: until the
+#   dispatch record is written it is the only sign of that claim.
+_claimed_epoch() {
+    local added="$4" agent marker stamped
+    if agent=$(_review_label_agent "$3"); then
+        marker="$CLAIMS_DIR/_prlabel-reviewing-$agent"
+        if _claim_marker_names "$marker" "$1" "$2"; then
+            stamped=$(python3 -c 'import os,sys; print(int(os.path.getmtime(sys.argv[1])))' \
+                "$marker" 2>/dev/null | tr -d '\r' || true)
+            (( ${stamped:-0} <= added )) || added="$stamped"
+        fi
+    fi
+    printf '%s\n' "$added"
+}
+
 # _sweep_stale_prefix_holders <repo> <target> <prefix> <mine>
 #   Defense-in-depth for _acquire_label_on: when the lex-min retry loop
 #   exhausts against a persistent <prefix>* holder that never yields — a dead
@@ -1270,45 +1347,60 @@ _sweep_stale_prefix_holders() {
     now=$(date +%s)
     this_host=$(derive_host)
     local swept=1   # 1 = nothing swept (false)
-    local h added h_ttl
+    local h agent rc
     while IFS= read -r h; do
         [[ -z "$h" || "$h" == "$mine" ]] && continue
-        added=$(label_added_epoch "$repo" "$target" "$h")
-        [[ "$added" -gt 0 ]] || continue            # unknown age — leave it
-        h_ttl="$stale_secs"
-        local age=$(( now - added ))
-        if [[ "$(_label_host "$h")" == "$this_host" ]]; then
-            age=$(_awake_age "$added" "$now")
-            if [[ "$prefix" == fleet:planning- ]]; then
-                h_ttl="${FLEET_CLAIM_STALE_SECS_PLANNING:-3600}"
-            fi
+        rc=0
+        if agent=$(_review_label_agent "$h"); then
+            _review_lock_acquire "$agent" 0 || continue
+            _sweep_stale_holder "$repo" "$target" "$prefix" "$h" || rc=$?
+            _review_lock_release "$agent"
         else
-            h_ttl=$(_crosshost_backstop_secs)
+            _sweep_stale_holder "$repo" "$target" "$prefix" "$h" || rc=$?
         fi
-        (( age < h_ttl )) && continue       # within TTL — legit holder
-        # Verdict is data, not an error (see _claim_owner_live): 0 = live
-        # owner, leave it; 1/2 both proceed to the removal below, which this
-        # path already gates on the full TTL.
-        local _alive_rc=0
-        _claim_owner_live "$h" "$(_ns_of_repo "$repo")" "$target" "$h_ttl" || _alive_rc=$?
-        (( _alive_rc == 0 )) && continue            # same-host live owner
-        local _rm_rc=0
-        if [[ "$h" == fleet:amending-* ]]; then
-            _amend_label_remove_fenced "$repo" "$target" "$h" || _rm_rc=$?
+        case "$rc" in
+            0) swept=0 ;;
             # Lock stolen mid-removal: the caller's whole claim is void
             # (cmd_amending_claim checks ownership on the way out), so
             # nothing more is swept here.
-            (( _rm_rc == 3 )) && break
-        else
-            gh issue edit "$target" --repo "$repo" --remove-label "$h" >/dev/null 2>&1 || _rm_rc=1
-        fi
-        if (( _rm_rc == 0 )); then
-            echo "fleet-claim: force-swept TTL-stale '$h' on $repo#$target" \
-                 "(age $(( (now - added) / 60 ))m); re-acquiring" >&2
-            swept=0
-        fi
+            3) break ;;
+        esac
     done <<< "$holders"
     return "$swept"
+}
+
+# _sweep_stale_holder <repo> <target> <prefix> <holder-label>
+#   One holder of _sweep_stale_prefix_holders, whose $now / $this_host /
+#   $stale_secs it reads. Exit 0: removed. 1: left on. 3: the amend lock was
+#   stolen during the removal.
+_sweep_stale_holder() {
+    local repo="$1" target="$2" prefix="$3" h="$4" added age h_ttl="$stale_secs"
+    added=$(label_added_epoch "$repo" "$target" "$h")
+    [[ "$added" -gt 0 ]] || return 1            # unknown age — leave it
+    added=$(_claimed_epoch "$repo" "$target" "$h" "$added")
+    age=$(( now - added ))
+    if [[ "$(_label_host "$h")" == "$this_host" ]]; then
+        age=$(_awake_age "$added" "$now")
+        if [[ "$prefix" == fleet:planning- ]]; then
+            h_ttl="${FLEET_CLAIM_STALE_SECS_PLANNING:-3600}"
+        fi
+    else
+        h_ttl=$(_crosshost_backstop_secs)
+    fi
+    (( age >= h_ttl )) || return 1              # within TTL — legit holder
+    # Verdict is data, not an error (see _claim_owner_live): 0 = live
+    # owner, leave it; 1/2 both proceed to the removal below, which this
+    # path already gates on the full TTL.
+    local _alive_rc=0
+    _claim_owner_live "$h" "$(_ns_of_repo "$repo")" "$target" "$h_ttl" || _alive_rc=$?
+    (( _alive_rc != 0 )) || return 1            # same-host live owner
+    if [[ "$h" == fleet:amending-* ]]; then
+        _amend_label_remove_fenced "$repo" "$target" "$h" || return $?
+    else
+        gh issue edit "$target" --repo "$repo" --remove-label "$h" >/dev/null 2>&1 || return 1
+    fi
+    echo "fleet-claim: force-swept TTL-stale '$h' on $repo#$target" \
+         "(age $(( (now - added) / 60 ))m); re-acquiring" >&2
 }
 
 # _claim_decision <mine> <matching-label>...
@@ -1394,7 +1486,7 @@ _fetch_live_labels() {
     local repo="$1" target="$2" candidate="$3" labels_json normalized
     if ! labels_json=$(FLEET_CLAIM_CANDIDATE="$candidate" \
             gh api "repos/${repo}/issues/${target}/labels?per_page=100" \
-            --paginate --slurp 2>/dev/null); then
+            --paginate --slurp 2>"${_FETCH_LABELS_ERR:-/dev/null}"); then
         echo "fleet-claim: fresh label GET failed on $repo#$target" >&2
         return 1
     fi
@@ -2996,6 +3088,53 @@ cmd_release() {
     fi
 }
 
+# _claim_marker_names <file> <repo> <number>
+#   Whether a local claim or verdict marker records that target. A review marker
+#   reads `<owner/repo>#<number>`, because the repositories share numbers and one
+#   agent reviews in both; a bare number names no repository and matches either.
+#   Whoever trusts or deletes a review marker asks _review_marker_is_for instead.
+_claim_marker_names() {
+    local recorded
+    recorded=$(tr -d '\r\n' 2>/dev/null < "$1") || return 1
+    [[ "$recorded" == "$2#$3" || "$recorded" == "$3" ]]
+}
+
+# _agent_holds_review <repo> <number> <agent>
+#   Exit 0: the agent's reviewing label is live there. 1: it is not, or this host
+#   cannot see the repository. 2: the read failed; the error is on stderr.
+_agent_holds_review() {
+    local repo="$1" number="$2" label labels err_file rc=1
+    label="fleet:reviewing-$(derive_host)-$3"
+    err_file=$(mktemp "${TMPDIR:-/tmp}/fleet-claim-held.XXXXXX") || return 2
+    if labels=$(_FETCH_LABELS_ERR="$err_file" \
+            _fetch_live_labels "$repo" "$number" "$label" 2>/dev/null); then
+        grep -qxF -- "$label" <<< "$labels" && rc=0
+    elif ! grep -qE 'HTTP 404|Resource not accessible' "$err_file"; then
+        echo "fleet-claim: could not read whether $3 holds a review claim on $repo#$number" >&2
+        sed 's/^/    /' "$err_file" >&2
+        rc=2
+    fi
+    rm -f "$err_file"
+    return "$rc"
+}
+
+# _review_marker_is_for <file> <repo> <number> <agent>
+#   Whether a review or verdict marker belongs to the claim on that target. A bare
+#   number does unless the agent holds the same number in the other repository.
+#   Exit 0: yes. 1: no. 2: the other repository could not be read.
+_review_marker_is_for() {
+    local file="$1" repo="$2" number="$3" agent="$4" other rc=0
+    _claim_marker_names "$file" "$repo" "$number" || return 1
+    ! grep -qF '#' "$file" || return 0
+    other=$(REPO_NS="$(_ns_of_repo "$repo")" other_repo_from_ns)
+    _agent_holds_review "$other" "$number" "$agent" || rc=$?
+    case "$rc" in
+        0) return 1 ;;
+        1) return 0 ;;
+        *) return 2 ;;
+    esac
+}
+
 _stamp_label_claim_liveness() {
     local prefix="$1" target="$2" agent="$3" keep_baseline="${4:-0}"
     case "$prefix" in
@@ -3013,8 +3152,9 @@ _stamp_label_claim_liveness() {
             ;;
         fleet:reviewing-|fleet:resolving-|fleet:planning-)
             mkdir -p "$CLAIMS_DIR"
-            local tag="${prefix#fleet:}"; tag="${tag%-}"
-            printf '%s\n' "$target" > "$CLAIMS_DIR/_prlabel-${tag}-${agent}" 2>/dev/null || true
+            local tag="${prefix#fleet:}" recorded="$target"; tag="${tag%-}"
+            [[ "$prefix" != "fleet:reviewing-" ]] || recorded="$(repo_from_ns)#$target"
+            printf '%s\n' "$recorded" > "$CLAIMS_DIR/_prlabel-${tag}-${agent}" 2>/dev/null || true
             if [[ "$prefix" == "fleet:reviewing-" ]]; then
                 rm -f "$CLAIMS_DIR/_review-verdict-${agent}" 2>/dev/null || true
             fi
@@ -3217,8 +3357,9 @@ _cmd_pr_label_release() {
     [[ "$prefix" == "fleet:claim-" ]] && persistent_pr_owner=1
 
     # Drop the same-host liveness marker (paired with the claim-side write).
+    # A review claim's markers go only once its label is off.
     case "$prefix" in
-        fleet:reviewing-|fleet:resolving-|fleet:planning-)
+        fleet:resolving-|fleet:planning-)
             local _tag="${prefix#fleet:}"; _tag="${_tag%-}"
             rm -f "$CLAIMS_DIR/_prlabel-${_tag}-${agent}" 2>/dev/null || true
             ;;
@@ -3247,7 +3388,19 @@ _cmd_pr_label_release() {
         done <<< "$held"
         return "$rc"
     fi
-    gh_release_label "$repo" "$pr" "$label" "$persistent_pr_owner"
+    gh_release_label "$repo" "$pr" "$label" "$persistent_pr_owner" || return 1
+
+    # While the label may still be live, _refuse_second_review_claim needs the
+    # liveness marker and a retried --require-verdict release needs the verdict
+    # one. Each vouches for one claim, so releasing another target leaves it.
+    if [[ "$prefix" == "fleet:reviewing-" ]]; then
+        local _marker
+        for _marker in "$CLAIMS_DIR/_review-verdict-${agent}" "$CLAIMS_DIR/_prlabel-reviewing-${agent}"; do
+            if _review_marker_is_for "$_marker" "$repo" "$pr" "$agent"; then
+                rm -f "$_marker" 2>/dev/null || true
+            fi
+        done
+    fi
 }
 
 cmd_pr_claim() {
@@ -3317,18 +3470,61 @@ _review_admission_gate() {
     return 1
 }
 
+# _refuse_second_review_claim <target> <agent>
+#   The sweep reads one reviewing marker per agent, so a claim on a second
+#   target would leave the first label without one. Refuses while the target the
+#   marker records still carries the agent's label. A repository this host
+#   cannot see holds nothing; any other failed read refuses.
+_refuse_second_review_claim() {
+    local target="$1" agent="$2"
+    local marker="$CLAIMS_DIR/_prlabel-reviewing-$2"
+    [[ "$target" =~ ^[0-9]+$ && -f "$marker" ]] || return 0
+    local held ns repo wanted release held_rc
+    held=$(tr -d '\r\n' < "$marker" 2>/dev/null) || return 0
+    held="${held##*#}"
+    [[ "$held" =~ ^[0-9]+$ ]] || return 0
+    wanted="$(repo_from_ns)#$target"
+    for ns in engine game; do
+        repo=$(REPO_NS="$ns" repo_from_ns)
+        [[ "$repo#$held" != "$wanted" ]] || continue
+        _claim_marker_names "$marker" "$repo" "$held" || continue
+        held_rc=0
+        _agent_holds_review "$repo" "$held" "$agent" || held_rc=$?
+        case "$held_rc" in
+            0)
+                release="fleet-claim review-release $held $agent"
+                [[ "$ns" == engine ]] || release="fleet-claim --repo $ns review-release $held $agent"
+                echo "fleet-claim review-claim: refused $wanted for $agent: it still holds the review claim on $repo#$held. Release it first: $release" >&2
+                return 1
+                ;;
+            2)
+                echo "fleet-claim review-claim: refused $wanted for $agent: could not read whether it still holds $repo#$held" >&2
+                return 1
+                ;;
+        esac
+    done
+    return 0
+}
+
 cmd_review_claim() {
+    _with_review_lock review-claim "${2:-unknown}" _review_claim_locked "$@"
+}
+_review_claim_locked() {
     local rc=0
+    _refuse_second_review_claim "${1:-}" "${2:-unknown}" || return 1
     _cross_lane_precheck "fleet:reviewing-" "review-claim" "${1:-}" "${2:-unknown}" || rc=$?
     if [[ "$rc" -eq 3 ]]; then
         _confirm_incumbent_claim "fleet:reviewing-" "review-claim" "${1:-}" "${2:-unknown}"
-        return 0
+        return
     fi
     [[ "$rc" -eq 0 ]] || return "$rc"
     _review_admission_gate "${1:-}" || return 1
     _cmd_pr_label_claim "fleet:reviewing-" "review-claim" "$@"
 }
 cmd_review_release() {
+    _with_review_lock review-release "$2" _review_release_locked "$@"
+}
+_review_release_locked() {
     local pr="$1" agent="$2" require_verdict=0
     shift 2
     while [[ $# -gt 0 ]]; do
@@ -3349,18 +3545,21 @@ cmd_review_release() {
     # exits (bail/stack gates, smoke,
     # and plan review) intentionally omit --require-verdict.
     if [[ "$require_verdict" -eq 1 ]]; then
-        local verdict_marker="$CLAIMS_DIR/_review-verdict-${agent}"
-        if [[ ! -f "$verdict_marker" ]] || [[ "$(cat "$verdict_marker" 2>/dev/null)" != "$pr" ]]; then
+        local verdict_rc=0
+        _review_marker_is_for "$CLAIMS_DIR/_review-verdict-${agent}" "$(repo_from_ns)" "$pr" "$agent" \
+            || verdict_rc=$?
+        if [[ "$verdict_rc" -eq 2 ]]; then
+            echo "fleet-claim review-release: refusing to release PR#$pr: its verdict marker names no repository, and the other one could not be read. Retry the same release." >&2
+            return 5
+        fi
+        if [[ "$verdict_rc" -ne 0 ]]; then
             echo "fleet-claim review-release: refusing to release PR#$pr without a verdict stamped during this review claim." >&2
             echo "fleet-claim review-release: stamp the verdict, then retry with --require-verdict." >&2
             return 5
         fi
     fi
 
-    local rc=0
-    _cmd_pr_label_release "fleet:reviewing-" "review-release" "$pr" "$agent" || rc=$?
-    rm -f "$CLAIMS_DIR/_review-verdict-${agent}" 2>/dev/null || true
-    return "$rc"
+    _cmd_pr_label_release "fleet:reviewing-" "review-release" "$pr" "$agent"
 }
 cmd_resolving_claim() {
     local cross_lane_rc=0
@@ -4139,13 +4338,15 @@ cmd_cleanup() {
 #   label age, the liveness verdict and the removal are then a single critical
 #   section against a concurrent amending-claim (see _amend_lock_acquire), and
 #   a claim that stamped its ownership record before we entered is seen by the
-#   verdict here.
+#   verdict here. A review label of this host runs under its agent's review
+#   lock for the same reason (_cleanup_sweep_review_label).
 _cleanup_sweep_label() {
     local repo="$1" target_surface="$2" target_num="$3" label_name="$4"
 
     local added_epoch
     added_epoch=$(label_added_epoch "$repo" "$target_num" "$label_name")
     [[ "$added_epoch" -eq 0 ]] && return 0
+    added_epoch=$(_claimed_epoch "$repo" "$target_num" "$label_name" "$added_epoch")
 
     local age=$(( now - added_epoch ))
 
@@ -4171,7 +4372,7 @@ _cleanup_sweep_label() {
     # plan-review issues (the
     # reviewer-side analog of the issue-claim fast path). These
     # PR-label claims drop a local marker ($CLAIMS_DIR/_prlabel-<tag>-
-    # <agent>, content = the claimed target number) on acquire and remove it on
+    # <agent>, content = the claimed target) on acquire and remove it on
     # release; fleet-down wipes ~/.fleet/claims, so a same-host label with
     # NO matching marker is a claim whose owning session died/restarted
     # while the GitHub label survived (a stuck reviewer). Sweep it after a
@@ -4197,7 +4398,7 @@ _cleanup_sweep_label() {
             # claim wipe remove markers without ending the iteration.
             if [[ "$_chost" == "$this_host" ]] && (( _live_rc != 0 )); then
                 local _marker="$CLAIMS_DIR/_prlabel-${_tag}-${_cagent}"
-                if [[ ! -f "$_marker" || "$(cat "$_marker" 2>/dev/null)" != "$target_num" ]]; then
+                if ! _claim_marker_names "$_marker" "$repo" "$target_num"; then
                     prlabel_orphan=1
                 fi
             fi
@@ -4268,6 +4469,23 @@ _cleanup_sweep_label() {
                 "cleanup --gh: $target_surface remove-label failed"
             ;;
     esac
+}
+
+# _cleanup_sweep_review_label <repo> <surface> <target> <label>
+#   _cleanup_sweep_label for a fleet:reviewing-* label, under its agent's review
+#   lock when this host owns it.
+_cleanup_sweep_review_label() {
+    local agent
+    if ! agent=$(_review_label_agent "$4"); then
+        _cleanup_sweep_label "$@"
+        return
+    fi
+    if ! _review_lock_acquire "$agent" 0; then
+        echo "cleanup --gh: skipping '$4' on $1 $2#$3 this pass — $agent's review claim is being changed"
+        return 0
+    fi
+    _cleanup_sweep_label "$@"
+    _review_lock_release "$agent"
 }
 
 # _cleanup_sweep_amend_label <repo> <surface> <pr> <label>
@@ -4341,6 +4559,41 @@ open_issue_claim_labels() {
     gh issue list --repo "$repo" --state open \
         --json number,labels --limit "$limit" 2>/dev/null \
         | claim_labels_from_json "$prefix" "$limit" issue
+}
+
+# _named_review_labels <repo>
+#   `<number><TAB><label><TAB><sentinel>` for every review label on <repo> that
+#   this host has a note of: failed removals, newest first, then the liveness
+#   markers, which have no sentinel.
+_named_review_labels() {
+    local repo="$1" orphans_dir="${FLEET_ORPHANS_DIR:-$HOME/.fleet/orphans}" marker marked
+    python3 -c '
+import json, os, re, sys
+folder, repo = sys.argv[1:]
+try:
+    names = sorted((n for n in os.listdir(folder) if n.endswith(".json")), reverse=True)
+except OSError:
+    names = []
+for name in names:
+    try:
+        with open(os.path.join(folder, name)) as f:
+            note = json.load(f)
+        number, label = str(note["issue"]), note["label"]
+        wanted = (note["repo"] == repo and re.fullmatch("[0-9]+", number)
+                  and re.fullmatch(r"fleet:reviewing-[\w.-]+", label))
+    except (OSError, ValueError, KeyError, TypeError):
+        continue
+    if wanted:
+        print(number, label, name, sep="\t")
+' "$orphans_dir" "$repo" | tr -d '\r'
+    for marker in "$CLAIMS_DIR"/_prlabel-reviewing-*; do
+        [[ -f "$marker" ]] || continue
+        marked=$(tr -d '\r\n' < "$marker" 2>/dev/null) || continue
+        marked="${marked#"$repo#"}"
+        [[ "$marked" =~ ^[0-9]+$ ]] || continue
+        printf '%s\tfleet:reviewing-%s-%s\t\n' "$marked" "$(derive_host)" \
+            "${marker##*/_prlabel-reviewing-}"
+    done
 }
 
 # cmd_cleanup_gh <repo> [<repo> ...]
@@ -4422,6 +4675,32 @@ for issue in issues:
 ' 2>/dev/null | tr -d '\r' || echo "")
         label_sweep_plan+=$'\n'"$plan_review_issues"
 
+        # Both lists hold open targets only, and smoke runs claim merged PRs.
+        # A label this host has a note of is swept wherever its target is. A
+        # sentinel is dropped only for a newer one on the same label, or once a
+        # read made after it was written shows the label gone; so every note is
+        # listed before the first read.
+        local named_labels number noted_label sentinel live_labels
+        local -A named_seen=()
+        named_labels=$(_named_review_labels "$repo")
+        while IFS=$'\t' read -r number noted_label sentinel; do
+            [[ -n "$noted_label" ]] || continue
+            [[ -z "$sentinel" ]] || sentinel="${FLEET_ORPHANS_DIR:-$HOME/.fleet/orphans}/$sentinel"
+            if [[ -n "${named_seen["$number $noted_label"]:-}" ]]; then
+                [[ -z "$sentinel" ]] || rm -f "$sentinel"
+                continue
+            fi
+            named_seen["$number $noted_label"]=1
+            grep -qxF -e $'PR\t'"$number"$'\t'"$noted_label" \
+                -e $'issue\t'"$number"$'\t'"$noted_label" <<< "$label_sweep_plan" && continue
+            live_labels=$(_fetch_live_labels "$repo" "$number" "$noted_label" 2>/dev/null) || continue
+            if grep -qxF -- "$noted_label" <<< "$live_labels"; then
+                label_sweep_plan+=$'\n'$'PR\t'"$number"$'\t'"$noted_label"
+            elif [[ -n "$sentinel" ]]; then
+                rm -f "$sentinel"
+            fi
+        done <<< "$named_labels"
+
         [[ -z "$label_sweep_plan" ]] && continue
 
         while IFS=$'\t' read -r target_surface target_num label_name; do
@@ -4438,6 +4717,8 @@ for issue in issues:
             fi
             if [[ "$label_name" == fleet:amending-* ]]; then
                 _cleanup_sweep_amend_label "$repo" "$target_surface" "$target_num" "$label_name"
+            elif [[ "$label_name" == fleet:reviewing-* ]]; then
+                _cleanup_sweep_review_label "$repo" "$target_surface" "$target_num" "$label_name"
             else
                 _cleanup_sweep_label "$repo" "$target_surface" "$target_num" "$label_name"
             fi
@@ -4958,6 +5239,10 @@ except Exception:
             echo "replay_orphans: malformed sentinel $sentinel; removing" >&2
             rm -f "$sentinel" 2>/dev/null || true
             continue
+        fi
+
+        if [[ "$label" == fleet:reviewing-* ]]; then
+            continue  # cmd_cleanup_gh reads these and drops them
         fi
 
         # An older fleet-claim queued steward labels that carry no claim token. A
@@ -8189,8 +8474,10 @@ commands:
                                 while its dispatch record names this
                                 target:
                                 (1) stale fleet:reviewing-* labels off
-                                    open PRs and fleet:plan-review
-                                    issues; stale fleet:resolving-* and
+                                    open PRs, fleet:plan-review issues
+                                    and any target a claim marker or
+                                    failed removal on this host names;
+                                    stale fleet:resolving-* and
                                     fleet:amending-* labels off open
                                     PRs (>30 min age). A same-host
                                     amending label is kept while a
@@ -8288,7 +8575,12 @@ commands:
                                 fleet:reviewing-<host>-<agent> label. With
                                 FLEET_CLAIM_ADMIT=<review|planreview>:<lane>
                                 it is refused when the live labels no longer
-                                give that lane the work.
+                                give that lane the work. Also refused while
+                                the agent still holds a review claim on
+                                another number; release that one first.
+                                A claim or release waits while another
+                                fleet-claim works on the agent's review
+                                claim, and is refused after 60 s; retry it.
   review-release <pr> <agent> [--require-verdict]
                                 release a review claim; normal reviewer
                                 completion requires the verdict guard.

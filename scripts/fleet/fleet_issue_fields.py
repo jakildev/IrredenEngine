@@ -77,8 +77,11 @@ def body_required_host(body):
     """`linux` | `windows` | `mac` when the body pins the task to ONE OS, else
     None. An explicit `**Host:**` field wins over the prose forms, including
     when it names several hosts: that is no single pin (the scout's GL gate
-    reads the all-GL case), and the prose must not narrow it back to one."""
+    reads the all-GL case), and the prose must not narrow it back to one.
+    `**Host:** (none)` is an explicit field too: it pins nothing."""
     body = body or ""
+    if parse_issue_field(body, "Host").lower() == "(none)":
+        return None
     keys = host_field_keys(body)
     if keys:
         return keys[0] if len(keys) == 1 else None

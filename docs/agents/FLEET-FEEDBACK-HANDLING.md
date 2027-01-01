@@ -126,7 +126,8 @@ Live-first, so it includes the verdict that woke you; if it prints
 missing`, the missing item is likely the one you were dispatched for.
 Build a checklist with one item per output line — every `[comment …]`,
 `[review …]` summary, and `[path:line]` thread — and address every item;
-the Step e summary confirms each.
+the Step e summary confirms each. Older perf-gate reports are the one omission,
+counted on their own line; `--all-perf` prints them.
 
 - **`fleet:has-nits`**: the latest review's `### Nits`, landed in one
   batched push. `### Nits (follow-up)` items ride your next PR on that

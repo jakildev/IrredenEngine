@@ -19,8 +19,9 @@ fleet-claim review-claim <N> <your-worktree-name>
 
 `<your-worktree-name>` is your pool worktree basename (`basename $PWD`),
 never the role name; `--repo game` goes before the subcommand. Exit 0 →
-yours; exit 1 → another reviewer's, skip silently. Release immediately
-after the verdict label-swap:
+yours; exit 1 → another reviewer's, skip silently. One exception: a refusal
+saying you still hold another target means release that claim, then claim
+again. Release immediately after the verdict label-swap:
 
 ```
 fleet-claim review-release <N> <your-worktree-name> --require-verdict

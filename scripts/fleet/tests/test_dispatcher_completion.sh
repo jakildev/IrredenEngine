@@ -634,6 +634,7 @@ record 1 task:engine:42; : > "$CLAIM_LOG"; quota_marker 1
 out=$(complete)
 assert_contains "$out" "target=task:engine:42, verdict=quota" "verdict=quota logged"
 assert_contains "$out" "usage limit hit by pool-3 mid-task — claim and session kept" "mid-task arm logged"
+assert_contains "$out" "resumes when the Claude gate reopens" "a Claude session waits on the Claude gate"
 assert_absent "$out" "outcome=" "neither productive nor empty"
 assert_absent "$out" "abandoned" "never read through the contract as abandoned"
 assert_eq "$(cat "$GH_LOG")" "" "the contract's gh reads are skipped"
@@ -653,6 +654,7 @@ record 1 task:engine:42 "" "" "" codex; : > "$CLAIM_LOG"; quota_marker 1 codex
 out=$(complete)
 assert_contains "$out" "target=task:engine:42, verdict=quota" "Codex marker gives verdict=quota"
 assert_contains "$out" "usage limit hit by pool-3 mid-task — claim and session kept" "Codex mid-task claim kept"
+assert_contains "$out" "resumes when the Codex gate reopens" "a Codex session waits on the Codex gate"
 assert_eq "$(cat "$CLAIM_LOG")" "" "Codex mid-task claim left standing"
 assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "1" "Codex pre-launch grant handed back"
 [[ -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "Codex session sidecar kept" || bad "Codex sidecar cleared"
@@ -665,6 +667,7 @@ printf '1' > "$COUNTS_DIR/task-engine-42"
 record 1 task:engine:42; : > "$CLAIM_LOG"; quota_marker 1
 out=$(complete)
 assert_contains "$out" "usage limit hit by pool-3 before any work — claim released" "idle arm logged"
+assert_contains "$out" "when the Claude gate reopens" "an idle Claude wall names the Claude gate"
 assert_eq "$(cat "$CLAIM_LOG")" "release 42" "task claim released (lock, label, reservation)"
 [[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "a lone grant is cleared outright" || bad "dispatch counter left at $(cat "$COUNTS_DIR/task-engine-42")"
 [[ ! -f "$FLEET_SESSIONS_DIR/pool-3.session.json" ]] && ok "sidecar cleared — next launch goes fresh" || bad "sidecar left"
@@ -676,6 +679,7 @@ record 1 task:engine:42 "" "" "" codex; : > "$CLAIM_LOG"; quota_marker 1 codex
 out=$(complete)
 assert_contains "$out" "target=task:engine:42, verdict=quota" "idle Codex marker gives verdict=quota"
 assert_contains "$out" "usage limit hit by pool-3 before any work — claim released" "idle Codex claim released"
+assert_contains "$out" "when the Codex gate reopens" "an idle Codex wall names the Codex gate"
 assert_eq "$(cat "$CLAIM_LOG")" "release 42" "idle Codex task claim released"
 [[ ! -f "$COUNTS_DIR/task-engine-42" ]] && ok "idle Codex grant cleared" || bad "idle Codex dispatch counter left"
 rm -f "$RL_DIR/pane-1.codex.ts"
