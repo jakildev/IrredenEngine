@@ -80,6 +80,9 @@ See `creations/demos/CLAUDE.md` for how this actually looks in practice
 and `creations/template/` for a minimal starter (if present; template
 is gitignored).
 
+On-screen help text in every creation is terse by default: a label, then the
+fact — [`demo-presentation-standard.md`](../docs/design/demo-presentation-standard.md) R13.
+
 ## CMake boilerplate
 
 > **Stage assets with `irreden_bundle_assets(<target> SCRIPTS ...)` — never a

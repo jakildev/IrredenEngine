@@ -72,13 +72,13 @@ target launched with no arguments.
 
 | Tier | Meaning | Bound by |
 |---|---|---|
-| `showcase` | Launched by a person to see an engine capability | R1–R10 |
-| `example` | Launched by a person to learn how to build a game mechanic | R1–R10 and R11 |
+| `showcase` | Launched by a person to see an engine capability | R1–R10 and R13 |
+| `example` | Launched by a person to learn how to build a game mechanic | R1–R11 and R13 |
 | `fixture` | Launched by a harness; a person rarely needs it | R1 and R12 only |
 
 The two editors and the launcher are tools, not demos, and `tool` is the
-fourth value the key takes. R2–R5 and R8 apply to a tool; the editors already
-exceed the rest.
+fourth value the key takes. R2–R5, R8 and R13 apply to a tool; the editors
+already exceed the rest.
 
 Proposed assignment, which the manifests child applies and the owner can
 change by editing a manifest:
@@ -180,6 +180,32 @@ would copy from.
 verifies and which harness runs it. It shows no overlay by default and keeps
 Escape as close. The launcher lists fixtures in the `perf` group by default.
 Other fixtures appear when Fixtures is on or a typed filter matches them.
+
+**R13. Help text is terse.** A line of on-screen help is a label, then the
+fact. This covers hover lines, command and settings descriptions, panel
+legends and empty-state hints, and it is the default for every creation, not
+only tracked demos.
+
+- One fact per line or sentence. No lead-in, no "you can", no restating the
+  control's own name.
+- Cut words, never facts: units, ranges and limits stay.
+- A key is named with its control: beside it or in its hover line, read from
+  the binding (R4), never typed into a sentence. Help text never gathers
+  keys into a paragraph or list of their own.
+- Text reads whole at every text scale (`gui_text_scale`). A line that does
+  not fit is replaced by a shorter whole sentence or left off, never cut
+  mid-sentence.
+- Colour may carry a line's role (heading, label, live value, key, hint), so
+  the words do not have to.
+
+| Instead of | Write |
+|---|---|
+| If you hold this button down, the preview will keep stepping one frame at a time. | Hold: step one frame. |
+| Use this slider to set the size of the brush. | Radius: 1 to 32 voxels. |
+| Press G to toggle the grid overlay on and off. | Show or hide the grid. |
+| Green rows are loaded, grey rows are still waiting to be lo | Green: loaded. Grey: waiting. |
+
+*Check: review. Wording is a judgment, so no lint grades it.*
 
 ## Engine facilities
 

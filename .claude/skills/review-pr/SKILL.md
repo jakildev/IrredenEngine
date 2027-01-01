@@ -165,6 +165,11 @@ opus or fable class — `FLEET_ROLE_MODEL` — reviews these itself and is final
 **Creations** — a PR under `creations/` also gets the nearest `CLAUDE.md`
 (or `REVIEW.md`) applied on top of this checklist.
 
+**On-screen text** — help text the diff adds or rewrites, in a creation or
+an engine panel, is a label then the fact, with no key typed into a sentence
+(`docs/design/demo-presentation-standard.md` R13). Wordy text is a nit;
+propose the shorter line.
+
 **Flow docs** (markdown-only PRs still get this) — a bash fence running
 `gh pr edit|create` / `gh issue create` with `--body "$var"` instead of
 `--body-file`, or consuming a `$var` never assigned in the same fence.
