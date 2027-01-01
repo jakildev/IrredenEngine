@@ -543,27 +543,35 @@ check_commands(command_blocks)
 blocks = criterion_blocks(acceptance_commands)
 
 
-def section_lines(text, name):
+def section_lines(text, name, *, bullets_only=False):
     """Keep descendant content, excluding the subheadings themselves."""
     depth = None
+    in_bullet = False
     for line in text.splitlines():
         heading = re.match(r"^\s*(#{1,6})\s+(.+)$", line)
-        if not heading:
-            if depth and line.strip():
-                yield line
+        if heading:
+            in_bullet = False
+            level = len(heading[1])
+            if depth and level <= depth:
+                depth = None
+            if not depth and heading[2].strip().lower().startswith(name):
+                depth = level
             continue
-        level = len(heading[1])
-        if depth and level <= depth:
-            depth = None
-        if not depth and heading[2].strip().lower().rstrip(":") == name:
-            depth = level
+        if not depth or not line.strip():
+            in_bullet = False
+            continue
+        if not bullets_only or re.match(r"^\s*[-*+]\s+", line):
+            in_bullet = True
+            yield line
+        elif in_bullet:
+            yield "- " + line.lstrip()
 
 
 def affected_paths(lines):
     for line in lines:
         bare = re.match(r"^\s*[-*+]\s+([^\s—–`]+)", line)
         if bare:
-            yield bare[1]
+            yield bare[1].rstrip(":,")
         for path in re.findall(r"`([^`]+)`", line):
             yield path.strip()
 
@@ -587,8 +595,7 @@ def normalized_path(path):
 
 if repo_ns == "engine":
     unfenced = FENCE_RE.sub(" ", plan.replace("\r\n", "\n"))
-    bullets = (line for line in section_lines(unfenced, "affected files")
-               if re.match(r"^\s*[-*+]\s+", line))
+    bullets = section_lines(unfenced, "affected files", bullets_only=True)
     if (any(requires_fault_model(normalized_path(path)) for path in affected_paths(bullets))
             and not any(section_lines(unfenced, "fault model"))):
         hard.append("fleet tooling in Affected files requires a nonempty '### Fault model' section")
