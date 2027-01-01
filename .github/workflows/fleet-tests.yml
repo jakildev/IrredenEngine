@@ -276,6 +276,7 @@ jobs:
 
       # The format suites run their real-formatting arms only with the
       # clang-format requirements-dev.txt pins, and skip them otherwise.
+      # test_ir_build_ninja_tree.sh fails without Ninja.
       - name: Install pinned clang-format
         if: steps.suites.outputs.mode != 'none'
         run: |
@@ -283,6 +284,8 @@ jobs:
           "$RUNNER_TEMP/dev/bin/pip" install --quiet -r requirements-dev.txt
           echo "CLANG_FORMAT_BIN=$RUNNER_TEMP/dev/bin/clang-format" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/dev/bin/clang-format" --version
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
 
       - name: Run fleet tool tests
         if: steps.suites.outputs.mode != 'none'
