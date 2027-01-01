@@ -65,7 +65,8 @@ runs = {"bbbbbbbbb2000000000000000000000000000000": [
      "conclusion": "cancelled", "created_at": "2026-01-01T00:00:00Z",
      "event": "pull_request", "head_branch": "claude/spellings",
      "head_repository": {"full_name": "jakildev/IrredenEngine"}}]}
-raw = {"pulls?state=all&head=jakildev%3Aclaude%2Fspellings&per_page=100": [
+raw = {f"git/matching-refs/fleet/rerun/{next(iter(runs))}/?per_page=100": [],
+       "pulls?state=all&head=jakildev%3Aclaude%2Fspellings&per_page=100": [
     {"number": 900, "created_at": "2025-12-31T00:00:00Z", "closed_at": None,
      "head": {"ref": "claude/spellings", "repo": {"full_name": "jakildev/IrredenEngine"}}}]}
 with open(sys.argv[1], "w", encoding="utf-8") as f:
@@ -93,7 +94,7 @@ assert_eq "$derived" \
     "block-list.yml map-bare.yml types-block.yml types-superset.yml " \
     "only pull_request triggers that fire on every head push are gates"
 assert_contains "$out" \
-    "hold: .github/workflows/flow-list.yml run 3 was cancelled on head bbbbbbbbb before it had a check" \
+    "hold: .github/workflows/flow-list.yml run 3 was cancelled on head bbbbbbbbb and has no check, so" \
     "a cancelled run is no reading, and a re-run is its remedy"
 assert_contains "$out" \
     "hold: .github/workflows/scalar.yml is running on head bbbbbbbbb (run created 2026-01-01T00:00:00Z) — nothing to trigger" \
@@ -895,7 +896,7 @@ head(1023, "has no completed run on head 102310231 — Update branch to trigger 
      cancelled=False)
 head(1024, LANE, before=[(9, "completed", "success")])
 head(1025, LANE)
-head(1026, "was cancelled on head 102610261 before it had a check", checks=[])
+head(1026, "and has no check, so the auto-merge lane does not re-run it — " + HAND, checks=[])
 head(1027, "has a cancelled run on head 102710271, and its checks are unreadable",
      checks="unreadable")
 head(1028, FOREIGN, checks=[], owners=(4,))
@@ -903,30 +904,42 @@ head(1029, FOREIGN, checks=[], owners=(1029, 4))
 head(1030, FOREIGN + " (unreadable: ", checks=[], owners="unreadable")
 head(1031, FOREIGN, owners=(4,), after=[(6, "completed", "success")],
      checks=[check(10310), check(6, "renamed", "SUCCESS")])
-# Two cancelled workflows: one is the lane's or a person's, the other waits for it.
-AFTER = "the auto-merge lane re-runs it only after {} has passed"
-head(1032, AFTER.format(size_path))
+# Two cancelled workflows: what became of one is no part of the other's line.
+head(1032, LANE)
 add_size_run(1032, "GitHub refused the re-run (gh: no (HTTP 422)) — " + HAND,
              reserved="2026-12-29T04:59:00Z", refused="gh: no (HTTP 422)")
-head(1033, AFTER.format(size_path))
+head(1033, LANE)
 add_size_run(1033, LANE)
 head(1034, UNKNOWN.format("2026-12-29T04:40:00Z"), reserved="2026-12-29T04:40:00Z")
-add_size_run(1034, AFTER.format(path))
-head(1035, AFTER.format(size_path))
+add_size_run(1034, LANE)
+head(1035, LANE)
 add_size_run(1035, "whether the auto-merge lane reserved its re-run is unreadable",
              blob="not json")
+# The two hours count from the end of the head's last run.
 head(1036, LANE, ended="2026-12-29T02:00:00Z")
 add_size_run(1036, None, conclusion="success", run_attempt=2, updated_at="2026-12-29T04:55:00Z")
-# The reserved workflow has no check on the head yet: queued again, or passed.
-head(1037, AFTER.format(size_path))
+# The other workflow's re-run has no check on the head yet.
+head(1037, LANE)
 add_size_run(1037, None, reserved="2026-12-29T04:59:00Z", conclusion=None, status="queued",
              run_attempt=2)
-head(1038, LANE)
-add_size_run(1038, None, reserved="2026-12-29T04:40:00Z", conclusion="success", run_attempt=2)
-for number in (1037, 1038):
-    rollups[str(number)].pop()
-head(1039, "whether the auto-merge lane reserved its re-run is unreadable")
-del spec["raw"][reservations("1039" * 10)]
+rollups["1037"].pop()
+head(1038, "whether the auto-merge lane reserved its re-run is unreadable")
+del spec["raw"][reservations("1038" * 10)]
+# A reserved run with no check, or whose check is not a required one.
+RECENT = "host windows reserved its re-run at 2026-12-29T04:59:30Z, nothing to do yet"
+head(1039, RECENT, checks=[], reserved="2026-12-29T04:59:30Z")
+head(1040, UNKNOWN.format("2026-12-29T04:50:00Z"), checks=[], reserved="2026-12-29T04:50:00Z")
+head(1041, "GitHub refused the re-run (gh: too old (HTTP 403)) — " + HAND, checks=[],
+     reserved="2026-12-29T04:59:30Z", refused="gh: too old (HTTP 403)")
+head(1042, "again after a re-run — " + HAND, checks=[], attempt=2,
+     reserved="2026-12-29T04:59:30Z")
+head(1043, "whether the auto-merge lane reserved its re-run is unreadable", checks=[],
+     blob="not json")
+head(1044, FOREIGN, checks=[], owners=(4,), reserved="2026-12-29T04:50:00Z")
+head(1045, RECENT, more=[check(10450, "extra")], reserved="2026-12-29T04:59:30Z")
+# An older run with a higher id is not the newest.
+head(1046, "pr-closes-lint.yml run RUN was cancelled", checks=[],
+     before=[(10469, "completed", "cancelled")])
 prs.append({"number": 999, "title": "child of 1025", "url": "u", "headRefOid": "9" * 40,
             "headRefName": "claude/child", "baseRefName": "claude/fixture-1025", "labels": []})
 spec["runs"]["9" * 40] = []
@@ -956,13 +969,17 @@ while IFS=$'\t' read -r number workflow says; do
     assert_eq "$(printf '%s\n' "$lines" | grep -c 'hold: ')" "1" \
         "PR $number has one line for $workflow"
 done < "$TMP/rerun-rows.tsv"
-for number in 1020 1021 1028 1029 1030 1031; do
+for number in 1020 1021 1028 1029 1030 1031 1044; do
     assert_absent "$(lint_lines "$number")" "gh run rerun" \
         "PR $number gives no command for a run that may be another PR's"
 done
+for number in 1006 1039 1045; do
+    assert_absent "$(lint_lines "$number")" "gh run rerun" \
+        "PR $number gives no command for a run reserved less than ten minutes ago"
+done
 assert_eq "$(grep -c 'Update branch' "$TMP/out.txt")" "1" \
     "Update branch is the remedy only for the head with no run of the gate"
-assert_contains "$(cat "$TMP/out.txt")" "39 held)" "every such head stays held"
+assert_contains "$(cat "$TMP/out.txt")" "46 held)" "every such head stays held"
 
 # The lane takes only documents, or is stopped here: a person acts on every head.
 for conf in 'FLEET_AUTOMERGE_CLASSES=docs' ''; do

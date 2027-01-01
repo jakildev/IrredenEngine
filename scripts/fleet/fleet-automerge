@@ -68,13 +68,13 @@
 #
 # A head refused only for cancelled runs of checks GitHub requires on master,
 # on which nothing else is red or unfinished, has each of those workflows re-run
-# once, the next only after the one before has passed. The limit holds for all
-# hosts together: a git ref of the engine repository that is created once and
-# never removed (fleet_rerun_reservation.py), taken before the call. A refused,
-# lost or withheld call is not repeated. The call is a `rerun` event in the
-# ledger, and fleet-decisions tells the owner what is left to do. It needs the
-# `all` class, the engine repository and the App's Actions write permission,
-# which serves nothing else here.
+# once. The limit is per head and workflow and holds for all hosts together: a
+# git ref of the engine repository that is created once and never removed
+# (fleet_rerun_reservation.py), taken before the call. A refused, lost or
+# withheld call is not repeated. The call is a `rerun` event in the ledger, and
+# fleet-decisions tells the owner what is left to do. It needs the `all` class,
+# the engine repository and the App's Actions write permission, which serves
+# nothing else here.
 #
 # A GitHub refusal is counted per PR head. The third refusal holds that head;
 # permission refusals hold immediately. A refusal for want of the `workflows`
@@ -2595,25 +2595,16 @@ def reconcile(paths, slug):
 
 # --- re-run of a cancelled required check --------------------------------------------------
 
-def reserved_rerun(slug, head, reader, but=None):
-    """Which workflow of the head, `but` aside, has its one re-run reserved and
-    has not passed since, as a sentence for the log, or None. It need not be
-    among the head's checks: GitHub lists a re-run there only once it has a job."""
-    for path, held in reservations.unanswered(slug, head, reader.all_runs(head)).items():
-        if path == but:
-            continue
-        if isinstance(held, fleet_gate_reader.Unreadable):
-            raise held
-        return f"{held.host} reserved the one re-run of {path} at {held.at}"
-    return None
+# What a reading of GitHub that is absent or not of the expected shape raises.
+RERUN_UNREAD = (GhError, fleet_gate_reader.Unreadable, LookupError, TypeError, ValueError,
+                AttributeError)
 
 
 def rerun_withheld(slug, number, head, row, required):
     """Why the cancelled run must not be re-run after all, or None. Everything
     is read afresh: these workflows cancel in progress, so a re-run asked for
-    after a push or an edit would cancel the run that replaced this one. Another
-    workflow's reservation is looked for after this one was made, so of two
-    hosts that reserve different workflows, at least one sees the other's."""
+    after a push or an edit would cancel the run that replaced this one. Only
+    this workflow is judged: a re-run cancels no other workflow's run."""
     view = gh_json(["pr", "view", str(number), "--repo", slug, "--json",
                     "state,headRefOid,statusCheckRollup"])
     if view.get("state") != "OPEN":
@@ -2622,15 +2613,11 @@ def rerun_withheld(slug, number, head, row, required):
         return f"the head moved to {str(view.get('headRefOid'))[:9]}"
     reader = fleet_gate_reader.GateReader(slug)
     reader.required = required
-    seen = reader.cancelled_runs(number, head, view.get("statusCheckRollup"))
-    now = next((found for found in seen.rows if found.path == row.path), None)
-    if seen.blocked or seen.waiting:
-        return seen.blocked or seen.waiting
-    if now is None or now.run["id"] != row.run["id"]:
-        return "the cancelled run is no longer the newest"
-    other = reserved_rerun(slug, head, reader, but=row.path)
-    if other:
-        return other
+    found = reader.cancelled_run(number, head, view["statusCheckRollup"], row.path)
+    if found and found.state == fleet_gate_reader.UNFINISHED:
+        return f"{row.path} has an unfinished run"
+    if found is None or (found.state, found.run["id"]) != (row.state, row.run["id"]):
+        return f"run {row.run['id']} is no longer the one to re-run"
     live = fleet_gate_reader.gh_api(f"repos/{slug}/actions/runs/{row.run['id']}") or {}
     reading = live.get("status"), live.get("conclusion"), live.get("run_attempt")
     if reading != ("completed", "cancelled", 1):
@@ -2658,22 +2645,18 @@ def request_rerun(paths, slug, run_id):
     return ("refused" if re.search(r"\bHTTP 4\d\d\b", error) else "unknown"), error
 
 
-def rerun_first(paths, slug, number, head, rows, reader):
-    """Reserve and re-run the first of the cancelled runs, when no workflow of
-    the head has a reservation it has not passed since. Returns why nothing was
-    asked of GitHub, or None after the call, which has its own log line."""
-    reserved = reserved_rerun(slug, head, reader)
-    if reserved:
-        return reserved
-    row, run_id = rows[0], rows[0].run["id"]
+def rerun_one(paths, slug, number, head, row, required):
+    """Reserve and re-run one cancelled run. Returns why nothing was asked of
+    GitHub, or None after the call, which has its own log line."""
+    run_id = row.run["id"]
     taken = reservations.take(paths.engine_root, head, row.path, reservations.Reservation(
         number, run_id, fleet_host_gap.own_host(), now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")))
     if not taken:
         return f"another host reserved the re-run of {row.path}"
     try:
-        why = rerun_withheld(slug, number, head, row, reader.required)
-    except (GhError, fleet_gate_reader.Unreadable) as exc:
-        why = f"unreadable: {exc}"
+        why = rerun_withheld(slug, number, head, row, required)
+    except RERUN_UNREAD as exc:
+        why = f"unreadable: {type(exc).__name__}: {exc}"
     outcome, error = ("withheld", why) if why else request_rerun(paths, slug, run_id)
     if outcome == "withheld":
         return f"reserved the re-run of {row.path}, then made no call: {error}"
@@ -2687,12 +2670,32 @@ def rerun_first(paths, slug, number, head, rows, reader):
     return None
 
 
+def rerun_rows(paths, slug, number, head, rows, required):
+    """Re-run each cancelled run whose workflow has no reservation on the head
+    yet, each by itself. Yields why one was not."""
+    reserved = reservations.on_head(slug, head)
+    for row in rows:
+        held = reserved.get(row.path)
+        if isinstance(held, fleet_gate_reader.Unreadable):
+            yield f"the one re-run of {row.path} is reserved, by whom is unreadable: {held}"
+        elif held:
+            yield f"{held.host} reserved the one re-run of {row.path} at {held.at}"
+        elif paths.kill_switch.exists():
+            yield f"kill switch set before the re-run of {row.path}"
+        else:
+            try:
+                note = rerun_one(paths, slug, number, head, row, required)
+            except fleet_gate_reader.Unreadable as exc:
+                note = f"{row.path}: {exc}"
+            if note:
+                yield note
+
+
 def rerun_cancelled(paths, slug, enablement, assessment, reader):
-    """Re-run one of the cancelled required checks that alone keep an approved
-    head from green. The others wait, unreserved, until that run passes: a
-    re-run is withheld while another check is unfinished, and would spend its
-    reservation. Returns why none was, for the log, or "". The lane does this
-    for the engine repository, which holds the reservations, and where it takes
+    """Re-run, once each, the cancelled required checks that alone keep an
+    approved head from green. The head is judged here, before any reservation.
+    Returns why one was not re-run, for the log, or "". The lane does this for
+    the engine repository, which holds the reservations, and where it takes
     every path: the digest tells the owner who acts, and reads no path class."""
     rollup = assessment.short_of_green
     if (slug != fleet_master_reading.ENGINE_REPO or mc.ALL_CLASS not in enablement.classes
@@ -2702,10 +2705,10 @@ def rerun_cancelled(paths, slug, enablement, assessment, reader):
     number, head = assessment.number, assessment.head
     try:
         seen = reader.cancelled_runs(number, head, rollup)
-        note = (seen.blocked or seen.waiting
-                or rerun_first(paths, slug, number, head, seen.rows, reader))
-    except (fleet_gate_reader.Unreadable, LookupError, TypeError, ValueError,
-            AttributeError) as exc:
+        shut = seen.blocked or seen.waiting
+        note = shut or "; ".join(
+            rerun_rows(paths, slug, number, head, seen.rows, reader.required))
+    except RERUN_UNREAD as exc:
         note = f"{type(exc).__name__}: {exc}"
     return f"no re-run: {note}" if note else ""
 

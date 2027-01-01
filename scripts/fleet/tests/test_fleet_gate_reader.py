@@ -691,6 +691,44 @@ class CancelledRuns(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(subject.Unreadable):
                 self.read([self.lint_run()], [{**self.check(), "detailsUrl": url}])
 
+    def read_one(self, runs, rollup, pulls=(7,)):
+        """The lint's own row, which no other workflow's reading may change."""
+        reader = FakeReader(runs)
+        reader.required = frozenset({"lint"})
+        with mock.patch.object(reader, "is_run_of", side_effect=lambda found, number: (
+                number in pulls if subject._workflow_path(found) == self.lint
+                else self.fail("another workflow's pull request was read"))):
+            return reader.cancelled_run(7, self.sha, rollup, self.lint)
+
+    def test_one_workflow_is_read_by_itself(self):
+        other = self.lint_run(3, path=self.other)
+        for case, runs, beside in (
+                ("alone", [], []),
+                ("one cancelled", [other], [self.check(3, "other")]),
+                ("one running", [{**other, "status": "in_progress"}],
+                 [self.check(3, "other", "IN_PROGRESS", None)]),
+                ("one failed", [], [self.check(3, "other", conclusion="FAILURE")]),
+                ("one of no listed run", [], [self.check(9, "other")]),
+                ("a status", [], [{"__typename": "StatusContext", "context": "all-checks",
+                                   "state": "FAILURE"}])):
+            with self.subTest(beside=case):
+                row = self.read_one([self.lint_run(), *runs], [self.check(), *beside])
+                self.assertEqual(row, (self.lint, subject.RERUN, self.lint_run()))
+
+    def test_one_workflow_read_by_itself_after_it_changed(self):
+        queued = self.lint_run(3, None, "queued")
+        self.assertEqual(self.read_one([self.lint_run(), queued], [self.check()]).state,
+                         subject.UNFINISHED)
+        self.assertEqual(self.read_one([self.lint_run()], [self.check()], pulls=(8,)).state,
+                         subject.FOREIGN)
+        self.assertIsNone(self.read_one([self.lint_run()], []))
+        self.assertIsNone(self.read_one(
+            [self.lint_run(), self.lint_run(3, "success")],
+            [self.check(), self.check(3, conclusion="SUCCESS")]))
+        with self.assertRaisesRegex(subject.Unreadable, "names no listed run"):
+            self.read_one([self.lint_run()],
+                          [self.check(), self.check(3, status="QUEUED", conclusion=None)])
+
     def test_the_required_set_is_asked_for_once_even_when_it_fails(self):
         for answer in ({"return_value": {"protection": {}}},
                        {"side_effect": subject.Unreadable("HTTP 502")}):

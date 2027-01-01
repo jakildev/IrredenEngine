@@ -14,8 +14,8 @@ import subprocess
 import uuid
 from typing import NamedTuple
 
-from fleet_gate_reader import GREEN_CONCLUSIONS, Unreadable, gh_api
-from fleet_owed_workflows import WORKFLOW_DIR, newest_pull_request_runs
+from fleet_gate_reader import Unreadable, gh_api
+from fleet_owed_workflows import WORKFLOW_DIR
 
 REF_ROOT = "refs/fleet/rerun"
 REFS_PER_PAGE = 100
@@ -63,16 +63,6 @@ def _reservation(slug, name, oid):
         return exc
     except (LookupError, TypeError, ValueError) as exc:
         return Unreadable(f"{name} is not a reservation: {type(exc).__name__}")
-
-
-def unanswered(slug, sha, runs):
-    """The reservations of `on_head` whose workflow has not passed since, by
-    `runs`, the head's runs. A list older than the reservation reads as not
-    passed."""
-    passed = {path: run["id"] for path, run in newest_pull_request_runs(runs).items()
-              if (run.get("conclusion") or "").upper() in GREEN_CONCLUSIONS}
-    return {path: held for path, held in on_head(slug, sha).items()
-            if isinstance(held, Unreadable) or passed.get(path, 0) < held.run}
 
 
 def _git(root, *args, payload=None):

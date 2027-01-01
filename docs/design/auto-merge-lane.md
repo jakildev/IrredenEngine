@@ -750,31 +750,30 @@ check before its first job. An older green run does not answer for the cancelled
 one, because a re-run reads afresh.
 
 **Once, for all hosts.** GitHub's call takes no condition, and a lane lock or
-ledger covers one host. The limit is the ref
-`refs/fleet/rerun/<head sha>/<workflow file>` in the engine repository
+ledger covers one host. The limit is one call for each head and workflow. The
+ref `refs/fleet/rerun/<head sha>/<workflow file>` in the engine repository holds it
 (`fleet_rerun_reservation.py`), pushed with an empty expected value, so that
 only the first writer succeeds. It points at a blob with the pull request, the
 run, the host, the time and a nonce. Nothing in the fleet moves or deletes the
 ref. Other repositories get no re-run.
 
-One reservation allows one call, whatever becomes of it. After it, the lane
-reads the pull request, its checks, the head's runs, its reservations and the
-run itself again, and the kill switch at the launch. Any change, or no answer,
-means no call. A refused call, a lost answer and a crash are not retried. The
-digest then hands the head to the owner.
+**Each workflow by itself.** The head is judged once in a tick, before any
+reservation. The lane then takes its cancelled workflows one after another, by
+path, in the same tick. It passes over one that already has a reservation on
+this head, whoever made it and whatever became of it. When the head's
+reservations cannot be read, it makes none in that tick.
 
-**One workflow at a time.** With several workflows cancelled and no workflow of
-the head reserved, the lane takes the first by path. While one is reserved, by
-any host, the others wait unreserved until that one has passed: its running
-re-run would withhold the next call and spend that reservation for nothing. A
-re-run that was refused or lost holds them too, until a person cures it.
+After a reservation the lane reads the pull request, the workflow's checks and
+runs on the head and the run itself again, and the kill switch at the launch.
+Any change, or no answer, means no call. Nothing it reads of another workflow
+withholds the call: not a check, a run or a reservation, and not a failed read of
+one. Two re-runs of different workflows may be in progress on one head, because
+each required workflow has a concurrency group of its own, so a re-run cancels
+only a run of its own workflow.
 
-The lane lists the head's reservations themselves, before it makes its own and
-again after (`unanswered`). So a reserved workflow holds the others whether or
-not GitHub shows its re-run yet, and wherever it sorts. It has passed when its
-newest `pull_request` run is green and no older than the reserved one. Two hosts
-that reserve different workflows at the same moment can therefore both withhold,
-but cannot both call.
+One reservation allows one call, whatever becomes of it. A refused call, a lost
+answer and a crash are not retried, and hold no other workflow. The digest then
+hands the head to the owner.
 
 **What can still follow the last read.** Each of these costs one lint run, and
 none reads as green without a passing run.
@@ -957,8 +956,6 @@ reads the head with the lane's own classifier (`GateReader.cancelled_runs`) and
 the reservation. It leaves the head to the lane for two hours after the head's
 last run ended, and for ten minutes after a reservation. Past those, or when this
 host's ledger holds a refusal, it names the run for the owner to re-run by hand.
-A workflow that waits for another's re-run is held with a line that names the
-other one.
 
 On GitHub, `is:pr is:merged label:fleet:auto-merged` is every merge the lane
 made. `fleet-health`

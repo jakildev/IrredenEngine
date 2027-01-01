@@ -135,7 +135,7 @@ def _workflow_path(run):
     return (run.get("path") or "").split("@", 1)[0]
 
 
-def _run_order(run):
+def run_order(run):
     return run.get("created_at") or "", run.get("id") or 0
 
 
@@ -333,6 +333,12 @@ def _check_unfinished(item):
     return item.get("__typename") == "CheckRun" and item.get("status") != "COMPLETED"
 
 
+def _run_of_check(item, runs):
+    """The run a rollup entry's own URL names, of `runs` by id, or None."""
+    found = RUN_URL_RE.search((item.get("detailsUrl") if isinstance(item, dict) else None) or "")
+    return runs.get(int(found[1])) if found else None
+
+
 class CancelledRun(NamedTuple):
     """What a cancelled check of one workflow asks for on a head."""
     path: str
@@ -506,7 +512,7 @@ class GateReader:
                 f"?branch={self.branch}&head_sha={sha}&per_page=100"
             )
             runs = (body or {}).get("workflow_runs") or []
-            self.master_by_sha[key] = max(runs, key=_run_order, default=None)
+            self.master_by_sha[key] = max(runs, key=run_order, default=None)
         return self.master_by_sha[key]
 
     def newest_master_runs(self, path):
@@ -516,7 +522,7 @@ class GateReader:
         name = path.rsplit("/", 1)[-1]
         body = gh_api(
             f"repos/{self.slug}/actions/workflows/{name}/runs?branch={self.branch}&per_page=100")
-        runs = sorted((body or {}).get("workflow_runs") or [], key=_run_order)
+        runs = sorted((body or {}).get("workflow_runs") or [], key=run_order)
         return {run["head_sha"]: run for run in runs}
 
     def newest_run(self, path):
@@ -678,7 +684,7 @@ class GateReader:
                     _with_lag(max(stamps)) if cut else "*",
                 ):
                     sha = run.get("head_sha")
-                    if sha not in newest or _run_order(run) > _run_order(newest[sha]):
+                    if sha not in newest or run_order(run) > run_order(newest[sha]):
                         newest[sha] = run
             for row in rows:
                 row["run"] = newest.get(row["sha"])
@@ -884,8 +890,7 @@ class GateReader:
         runs = {run["id"]: run for run in self.all_runs(sha)}
         cited = {}
         for item in cancelled_checks(rollup):
-            found = RUN_URL_RE.search(item.get("detailsUrl") or "")
-            run = runs.get(int(found[1])) if found else None
+            run = _run_of_check(item, runs)
             if run is None:
                 raise Unreadable(f"cancelled check {item.get('name')} names no listed run "
                                  f"on head {sha[:9]}")
@@ -902,14 +907,30 @@ class GateReader:
              if run.get("status") != "completed"), "")
         return CancelledRuns(rows, blocked, waiting)
 
+    def cancelled_run(self, number, sha, rollup, path):
+        """The `CancelledRun` of one workflow on the head, or None. Nothing of
+        another workflow is part of the answer, whether or not it can be read."""
+        runs = {run["id"]: run for run in self.all_runs(sha)}
+        entries = [(item, _run_of_check(item, runs)) for item in rollup if isinstance(item, dict)]
+        own = [(item, run) for item, run in entries if run and _workflow_path(run) == path]
+        jobs = {item.get("name") for item, _ in own}
+        if any(run is None and item.get("name") in jobs for item, run in entries):
+            raise Unreadable(f"a check of {path} names no listed run on head {sha[:9]}")
+        cancelled = cancelled_checks(rollup)
+        cited = [(item.get("name"), run) for item, run in own if item in cancelled]
+        if not cited:
+            return None
+        names, named = zip(*cited)
+        return self._cancelled_run(number, sha, path, set(names), named)
+
     def _cancelled_run(self, number, sha, path, names, named):
         own = [run for run in self.all_runs(sha) if _workflow_path(run) == path]
         newest = max((run for run in own if run.get("event") == "pull_request"),
-                     key=_run_order, default=None)
+                     key=run_order, default=None)
         if any(run.get("status") != "completed" for run in own):
-            return CancelledRun(path, UNFINISHED, newest or max(named, key=_run_order))
+            return CancelledRun(path, UNFINISHED, newest or max(named, key=run_order))
         current = newest is not None and newest.get("conclusion") == "cancelled"
-        run = newest if current else max(named, key=_run_order)
+        run = newest if current else max(named, key=run_order)
         if not self.is_run_of(run, number):
             return CancelledRun(path, FOREIGN, run)
         if not current:
@@ -1362,7 +1383,7 @@ class HostedSuites:
         def same():
             if any(suite["commit"]["oid"] == self.commit
                    and (suite["branch"] or {}).get("name") == self.reader.branch
-                   and (row["createdAt"], row["databaseId"]) > _run_order(run or {})
+                   and (row["createdAt"], row["databaseId"]) > run_order(run or {})
                    for row in newest["nodes"] for suite in [row["checkSuite"]]):
                 return False
             if not run:

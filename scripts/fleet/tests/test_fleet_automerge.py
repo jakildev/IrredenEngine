@@ -363,7 +363,8 @@ def view_obj(rec, number):
 
 def actions_checks(state, sha):
     """The rollup entries of `state["actions_runs"]` on a head: GitHub lists the
-    jobs of every run's latest attempt, and none for a `jobless` one."""
+    jobs of every run's latest attempt, and none for a `jobless` one. An
+    `unlisted` run is the reverse: its checks show, and no listing has it yet."""
     return [{"__typename": "CheckRun", "name": job, "workflowName": r["path"],
              "status": (r["status"]).upper(), "conclusion": (r["conclusion"] or "").upper(),
              "startedAt": r["started"],
@@ -388,10 +389,6 @@ def actions_service(state, argv):
             save(state); die(state["rerun_fail"], 1)
         if r["status"] != "completed":
             save(state); die("gh: This workflow run is already running (HTTP 403)", 1)
-        state.setdefault("reruns", []).append(r["id"])
-        state.setdefault("overlaps", []).extend(
-            [other["id"], r["id"]] for other in state["actions_runs"]
-            if other["head_sha"] == r["head_sha"] and other["status"] != "completed")
         if not state.get("rerun_unseen"):
             result = state.get("rerun_result", "success")
             r.update(run_attempt=r["run_attempt"] + 1, conclusion=result,
@@ -412,7 +409,8 @@ def actions_service(state, argv):
     elif path.startswith("actions/runs?head_sha="):
         sha, _, rest = path[len("actions/runs?head_sha="):].partition("&")
         if rest not in ("per_page=100", "per_page=100&page=1"): die("unmodeled listing " + path)
-        answer = {"workflow_runs": [r for r in state["actions_runs"] if r["head_sha"] == sha]}
+        answer = {"workflow_runs": [r for r in state["actions_runs"]
+                                    if r["head_sha"] == sha and not r.get("unlisted")]}
     elif path.startswith("actions/runs/") and path.count("/") == 2:
         answer = find(path.split("/")[2])
     elif path.startswith("pulls?state=all&head="):
@@ -1937,6 +1935,7 @@ class BranchLifecycle(AutomergeCase):
 LINT_FILE = "pr-closes-lint.yml"
 LINT_BRANCH = "claude/6730-fleet-tool-defects"
 SIZE_RUN = 52444970961
+LINT_RUN = 52444970962
 RERUN_POST = f"api -X POST repos/{SLUG}/actions/runs/"
 LAST_PR_READ = "pr view 10 --repo jakildev/IrredenEngine --json state,headRefOid,statusCheckRollup"
 RESERVATION_READ = f"api repos/{SLUG}/git/matching-refs/fleet/rerun/"
@@ -1956,7 +1955,7 @@ def incident_runs():
     """Both runs of the lint on the stalled head: the workflow's concurrency
     group cancelled the first, the job's five-minute limit the second."""
     return [lint_run(52444969469, "2026-12-29T03:57:37Z", "2026-12-29T03:57:37Z"),
-            lint_run(52444970962, "2026-12-29T03:57:38Z", "2026-12-29T03:58:02Z")]
+            lint_run(LINT_RUN, "2026-12-29T03:57:38Z", "2026-12-29T03:58:02Z")]
 
 
 def branch_pull(number, created="2026-12-28T00:00:00Z", closed=None):
@@ -2059,10 +2058,11 @@ class RerunCase(AutomergeCase):
                               capture_output=True, text=True, check=True).stdout.split()
 
     def tearDown(self):
-        """No row may re-run a workflow while another run of the head is going."""
-        overlaps = self.state().get("overlaps", [])
+        """In no row do the hosts together call twice for one workflow."""
+        paths = {run["id"]: run["path"] for run in self.state()["actions_runs"]}
+        called = [paths[run_id] for run_id in self.calls()]
         super().tearDown()
-        self.assertEqual(overlaps, [])
+        self.assertEqual(len(called), len(set(called)), called)
 
     def assert_spent(self, calls, reservations, says=""):
         self.assertEqual((len(self.calls()), len(self.reserved())), (calls, reservations), says)
@@ -2071,11 +2071,11 @@ class RerunCase(AutomergeCase):
 class RerunOfACancelledCheck(RerunCase):
     def test_the_incident_head_is_re_run_once_and_then_merges(self):
         first = self.tick()
-        self.assertEqual(self.calls(), [52444970962])
+        self.assertEqual(self.calls(), [LINT_RUN])
         self.assertEqual(self.reserved(), [f"refs/fleet/rerun/{HEAD_A}/{LINT_FILE}"])
         self.assertEqual([{k: row[k] for k in ("repo", "pr", "head", "workflow", "run", "outcome")}
                           for row in self.reruns()],
-                         [{"repo": SLUG, "pr": 10, "head": HEAD_A, "run": 52444970962,
+                         [{"repo": SLUG, "pr": 10, "head": HEAD_A, "run": LINT_RUN,
                            "workflow": f".github/workflows/{LINT_FILE}", "outcome": "accepted"}])
         self.assertEqual(first.count("re-run of cancelled run"), 1, first)
         self.assertIn(f"PR #10: re-run of cancelled run 52444970962 (.github/workflows/{LINT_FILE})"
@@ -2098,153 +2098,181 @@ class RerunOfACancelledCheck(RerunCase):
         self.one_workflow()
         self.cancel_another()
 
-    def test_a_second_workflow_is_re_run_after_the_first_passes(self):
-        """Whichever host ticks, and while the first is queued, running or
-        listed as it was before its re-run."""
+    def settle(self):
+        """Every re-run that was asked for passes, and GitHub shows all of it."""
+        for run_id in self.calls():
+            self.edit_run(run_id, status="completed", conclusion="success", run_attempt=2,
+                          jobless=False, started="2027-01-01T01:24:03Z")
+
+    def assert_each_called_once(self):
+        """And each reservation led to its call."""
+        self.assertEqual(sorted(self.calls()), [SIZE_RUN, LINT_RUN])
+        self.assertEqual(self.reserved(), [f"refs/fleet/rerun/{HEAD_A}/instruction-size.yml",
+                                           f"refs/fleet/rerun/{HEAD_A}/{LINT_FILE}"])
+
+    def test_two_cancelled_workflows_are_re_run_in_one_tick(self):
         self.two_workflows()
-        first = [f"refs/fleet/rerun/{HEAD_A}/instruction-size.yml"]
-        self.tick()
-        for state in ({}, {"status": "in_progress"},
-                      {"status": "completed", "conclusion": "cancelled", "run_attempt": 1}):
-            self.edit_run(SIZE_RUN, **state)
-            for host in ("windows", "mac"):
-                with self.subTest(state=state, host=host):
-                    self.tick(host)
-                    self.assertEqual((self.calls(), self.reserved()), ([SIZE_RUN], first))
-        self.edit_run(SIZE_RUN, status="completed", conclusion="success", run_attempt=2)
-        self.assertIn("accepted", self.tick("windows"))
-        self.assertEqual(self.calls(), [SIZE_RUN, 52444970962])
-        self.assertEqual(self.reserved(), [*first, f"refs/fleet/rerun/{HEAD_A}/{LINT_FILE}"])
-        self.edit_run(52444970962, status="completed", conclusion="success")
+        self.assertEqual(self.tick().count("accepted"), 2)
+        self.assertEqual(self.calls(), [SIZE_RUN, LINT_RUN])
+        self.settle()
         self.assertIn("merged=1", self.tick())
-        self.assert_spent(2, 2)
+        self.assert_each_called_once()
 
-    def test_a_first_workflow_that_another_host_takes_holds_the_second(self):
-        self.two_workflows()
-        self.on(RESERVATION_READ, lambda: self.tick("windows"), "after")
-        self.assertIn("another host reserved the re-run", self.tick())
-        self.assertEqual(self.calls(), [SIZE_RUN])
-        self.assert_spent(1, 1)
+    def test_two_hosts_share_two_cancelled_workflows(self):
+        """The other host ticks before the first reservation, or between the two."""
+        for request, when, mine in ((RESERVATION_READ, "after", 0), (LAST_PR_READ, "before", 1)):
+            with self.subTest(request=request):
+                self.two_workflows()
+                self.on(request, lambda: self.tick("windows"), when)
+                said = self.tick()
+                self.assertEqual(self.hooks, [])
+                self.assertEqual(said.count("accepted"), mine)
+                self.assertEqual(said.count("another host reserved the re-run of"), 2 - mine)
+                self.assertEqual(len(self.reruns()), mine)
+                self.settle()
+                self.assertIn("merged=1", self.tick("windows"))
+                self.assert_each_called_once()
+                self.tearDown()
+                self.setUp()
 
-    def test_a_workflow_cancelled_after_a_reservation_waits_though_it_sorts_first(self):
-        """Before the other host's last reads, and with the other host ticking
-        between them and the call."""
-        self.one_workflow()
-        self.on(LAST_PR_READ, self.cancel_another)
-        self.on(f"api repos/{SLUG}/actions/runs/52444970962", lambda: self.assertIn(
-            f"mac reserved the one re-run of .github/workflows/{LINT_FILE}", self.tick("windows")))
-        self.assertIn("accepted", self.tick())
-        self.assertEqual(self.hooks, [])
-        self.assertEqual(self.calls(), [52444970962])
-        self.assert_spent(1, 1)
-        self.edit_run(52444970962, status="completed", conclusion="success")
-        self.assertIn("accepted", self.tick("windows"))
-        self.assertEqual(self.calls(), [52444970962, SIZE_RUN])
-        self.edit_run(SIZE_RUN, status="completed", conclusion="success")
-        self.assertIn("merged=1", self.tick())
-        self.assert_spent(2, 2)
-
-    def test_a_workflow_cancelled_after_a_re_run_waits_while_the_listing_is_stale(self):
-        self.one_workflow(rerun_unseen=True)
-        self.tick()
-        self.cancel_another()
-        for host in ("windows", "mac"):
-            self.assertIn("mac reserved the one re-run", self.tick(host))
-        self.assertEqual(self.calls(), [52444970962])
-        self.assert_spent(1, 1)
-
-    def test_two_hosts_that_reserve_different_workflows_do_not_both_call(self):
-        """The second workflow is cancelled, reserved and re-run between the
-        first host's look for reservations and its own, and is listed late."""
-        self.one_workflow(rerun_unseen=True)
-
-        def other_host():
-            self.cancel_another()
-            self.assertIn("accepted", self.tick("windows"))
-        self.on(RESERVATION_READ, other_host, "after")
-        self.assertIn("then made no call: windows reserved the one re-run of "
-                      ".github/workflows/instruction-size.yml", self.tick())
-        self.assertEqual(self.calls(), [SIZE_RUN])
-        self.assert_spent(1, 2)
-
-    def test_a_re_run_with_no_check_yet_holds_a_workflow_cancelled_after_it(self):
-        """GitHub lists the re-run among the head's runs, and no job of it among
-        the checks."""
+    def test_a_workflow_cancelled_while_a_re_run_is_going_waits_at_the_gate(self):
+        """Without a reservation, though GitHub lists no check of that re-run."""
         self.one_workflow(rerun_jobless=True)
         self.tick()
         self.cancel_another()
-        held = [f"refs/fleet/rerun/{HEAD_A}/{LINT_FILE}"]
         for host in ("windows", "mac"):
             self.assertIn(f"no re-run: .github/workflows/{LINT_FILE} has an unfinished run",
                           self.tick(host))
-            self.assertEqual((self.calls(), self.reserved()), ([52444970962], held))
-        self.edit_run(52444970962, status="completed", conclusion="success", jobless=False)
+            self.assert_spent(1, 1)
+        self.settle()
         self.assertIn("accepted", self.tick("windows"))
-        self.assertEqual(self.calls(), [52444970962, SIZE_RUN])
-        self.edit_run(SIZE_RUN, status="completed", conclusion="success", jobless=False)
+        self.settle()
         self.assertIn("merged=1", self.tick())
-        self.assert_spent(2, 2)
+        self.assert_each_called_once()
 
-    def test_a_reservation_holds_though_neither_listing_shows_its_re_run(self):
-        """The head's checks have no entry for the re-run workflow, and its run is
-        listed as it was before."""
-        self.one_workflow(rerun_unseen=True)
-        self.tick()
-        self.edit_run(52444970962, jobless=True)
-        self.edit_run(52444969469, jobless=True)
-        self.cancel_another()
-        for host in ("windows", "mac"):
-            self.assertIn(f"mac reserved the one re-run of .github/workflows/{LINT_FILE}",
-                          self.tick(host))
-        self.assertEqual(self.calls(), [52444970962])
+    def test_no_state_of_the_first_workflow_withholds_the_second(self):
+        """Each row sets the first one's state between its call and the last
+        reads of the second."""
+        refusal = "gh: too old to re-run (HTTP 403)"
+        beside = dict(GREEN[0], name="linux-build")
+        rows = (
+            ("running", {}, lambda: self.edit_run(SIZE_RUN, status="in_progress")),
+            ("queued with no check", {"rerun_jobless": True}, lambda: None),
+            ("passed", {"rerun_result": "success"}, lambda: None),
+            ("refused", {"rerun_fail": refusal}, lambda: self.edit(rerun_fail=None)),
+            ("lost", {"rerun_unseen": True}, lambda: None),
+            ("cancelled again", {"rerun_result": "cancelled"}, lambda: None),
+            ("failed", {"rerun_result": "failure"}, lambda: None),
+            ("of no listed run", {"rerun_result": "cancelled"},
+             lambda: self.edit_run(SIZE_RUN, unlisted=True)),
+            ("with an unreadable reservation", {}, lambda: self.edit(fail_paths=["/git/"])),
+            ("beside a check that failed", {}, lambda: self.edit_pr(
+                rollup=[GREEN[0], dict(beside, conclusion="FAILURE")])),
+            ("beside a check that started", {}, lambda: self.edit_pr(
+                rollup=[GREEN[0], dict(beside, status="IN_PROGRESS", conclusion=None)])))
+        for name, service, change in rows:
+            with self.subTest(first=name):
+                self.two_workflows()
+                self.edit(**service)
+
+                def first_called():
+                    self.on(LAST_PR_READ, change)
+                    if name == "lost":
+                        raise subprocess.TimeoutExpired("gh", 60)
+                self.on(f"{RERUN_POST}{SIZE_RUN}", first_called, "after")
+                said = self.tick()
+                self.assertEqual(self.hooks, [])
+                self.assertIn(f"re-run of cancelled run {LINT_RUN} "
+                              f"(.github/workflows/{LINT_FILE}) on {HEAD_A[:9]}: accepted", said)
+                self.assert_each_called_once()
+                self.tearDown()
+                self.setUp()
+
+    def test_the_first_reservation_has_no_answer_and_the_second_is_made(self):
+        self.two_workflows()
+        self.edit(rerun_result="success")
+        real, lost = lane.reservations.take, []
+
+        def take(root, sha, workflow, reservation):
+            if not lost:
+                lost.append(workflow)
+                raise lane.fleet_gate_reader.Unreadable("no reservation was made")
+            return real(root, sha, workflow, reservation)
+        with mock.patch.object(lane.reservations, "take", take):
+            self.assertIn("instruction-size.yml: no reservation was made", self.tick())
+        self.assertEqual(self.calls(), [LINT_RUN])
+        self.tick("windows")
+        self.assert_each_called_once()
+
+    def test_a_kill_switch_between_two_workflows_spends_no_reservation(self):
+        self.two_workflows()
+        self.on(f"{RERUN_POST}{SIZE_RUN}", (self.fleet_dir() / "automerge.off").touch, "after")
+        self.assertIn(f"kill switch set before the re-run of .github/workflows/{LINT_FILE}",
+                      self.tick())
         self.assert_spent(1, 1)
 
-    def test_a_tick_interrupted_at_any_request_leaves_one_call(self):
-        """Before each request of one host, a second workflow is cancelled and the
-        other host ticks. No re-run passes, so there is one call in all, however
-        late GitHub lists it."""
-        for late in ({"rerun_jobless": True}, {"rerun_unseen": True}):
-            requests, at = 1, 0
-            while at < requests:
-                at += 1
-                with self.subTest(late=late, before_request=at):
+    # How GitHub's listings show a re-run: on time, with no check yet, as before
+    # it, and as before it with no check of the workflow at all.
+    LATE = ({}, {"rerun_jobless": True}, {"rerun_unseen": True},
+            {"rerun_unseen": True, "rerun_jobless": True})
+    BETWEEN = ("a cancellation", "a tick", "both")
+
+    def scene(self, late, between, at):
+        """One host's tick, with something before its request number `at`, and
+        then the head's life until it merges. False when the tick ended sooner."""
+        self.one_workflow(**late)
+        if between == "a tick":
+            self.cancel_another()
+        if not self.tick_interrupted(at, between):
+            return False
+        for host in ("windows", "mac"):
+            self.tick(host)
+        self.assertEqual(len(self.calls()), len(self.reserved()))
+        for host in ("windows", "mac", "windows"):
+            self.settle()
+            if "merged=1" in self.tick(host):
+                break
+        else:
+            self.fail("the head did not merge")
+        self.assert_each_called_once()
+        return True
+
+    def scenes(self, lates, betweens):
+        """How many scenes there are: one before each request of the tick."""
+        played = 0
+        for late, between in itertools.product(lates, betweens):
+            for at in itertools.count(1):
+                with self.subTest(late=late, between=between, before_request=at):
                     self.tearDown()
                     self.setUp()
-                    self.one_workflow(**late)
-                    requests = self.tick_interrupted(at)
-                    for host in ("windows", "mac"):
-                        self.tick(host)
-                    self.assertEqual(len(self.calls()), 1)
-            self.assertGreater(requests, 10)
+                    going = True  # a failed scene leaves it so
+                    going = self.scene(late, between, at)
+                if not going:
+                    break
+                played += 1
+            self.assertGreater(at, 10)
+        return played
 
-    def tick_interrupted(self, at):
-        """One tick with the interruption before its request number `at`. Returns
-        how many requests it made."""
+    def test_a_tick_interrupted_at_any_request_leaves_one_call_for_each_workflow(self):
+        self.scenes(({"rerun_jobless": True}, {"rerun_unseen": True}), ("a tick", "both"))
+
+    def tick_interrupted(self, at, between):
+        """One tick with `between` before its request number `at`. Whether it
+        made that many."""
         answer, made = self.gh, []
 
         def gh(args, *rest, **kwargs):
             made.append(args)
             if len(made) == at:
                 with mock.patch.object(self, "gh", answer):
-                    self.cancel_another()
-                    self.tick("windows")
+                    if between != "a tick":
+                        self.cancel_another()
+                    if between != "a cancellation":
+                        self.tick("windows")
             return answer(args, *rest, **kwargs)
         with mock.patch.object(self, "gh", gh):
             self.tick()
-        return len(made)
-
-    def test_a_green_run_older_than_the_reservation_does_not_release_it(self):
-        self.one_workflow(rerun_unseen=True)
-        self.add_run(SIZE_RUN - 5, "2026-12-29T03:50:00Z", "2026-12-29T03:50:05Z", "success",
-                     path=".github/workflows/instruction-size.yml", jobs=["instruction-size"])
-        runs = self.state()["actions_runs"]
-        self.cancel_another()
-        self.tick()
-        self.assertEqual(self.calls(), [SIZE_RUN])
-        self.edit(actions_runs=runs)
-        self.assertIn("mac reserved the one re-run of .github/workflows/instruction-size.yml",
-                      self.tick("windows"))
-        self.assert_spent(1, 1)
+        return len(made) >= at
 
     def test_the_reservation_says_who_holds_it(self):
         self.tick("windows")
@@ -2252,7 +2280,7 @@ class RerunOfACancelledCheck(RerunCase):
                 mock.patch.object(fleet_github, "run", self.gh):
             held = lane.reservations.on_head(SLUG, HEAD_A)
         self.assertEqual(held, {f".github/workflows/{LINT_FILE}":
-                                (10, 52444970962, "windows", NOW)})
+                                (10, LINT_RUN, "windows", NOW)})
 
     def test_a_re_run_neither_ends_the_run_nor_takes_its_one_merge(self):
         pulls = self.state()["pulls"]
@@ -2343,7 +2371,7 @@ class RerunAcrossHosts(RerunCase):
         self.tick()
         rmtree(self.fleet_dir() / "logs")
         rmtree(self.hosts["mac"]["FLEET_STATE_DIR"])
-        self.edit_run(52444970962, run_attempt=1)
+        self.edit_run(LINT_RUN, run_attempt=1)
         self.assertIn("mac reserved the one re-run", self.tick())
 
     def test_both_hosts_together_make_at_most_one_call(self):
@@ -2406,21 +2434,27 @@ class RerunRefused(RerunCase):
         yield "a run that fits two pull requests", {"pulls": [10, 11]}, None, 0, 0, "by hand"
         yield "a cancelled check of no listed run", {"runs": [], "rollup": [unlisted]}, None, \
             0, 0, "names no listed run"
-        yield ("a run a person re-ran", {"runs": [lint_run(52444970962, "2026-12-29T03:57:38Z",
+        yield ("a run a person re-ran", {"runs": [lint_run(LINT_RUN, "2026-12-29T03:57:38Z",
                "2026-12-29T05:00:00Z", run_attempt=2)]}, None, 0, 0, "by hand")
         yield ("a dispatched run", {"runs": [lint_run(6, "2026-12-29T03:57:38Z",
                "2026-12-29T03:58:02Z", event="workflow_dispatch")]}, None, 0, 0, "by hand")
         yield ("the head moved after the reservation", {},
                (LAST_PR_READ, lambda: self.edit_pr(head=HEAD_B)), 0, 1, "the head moved")
+        yield ("a second pull request fits the run after the reservation", {},
+               (LAST_PR_READ, lambda: self.edit(branch_pulls=[branch_pull(10), branch_pull(11)])),
+               0, 1, "is no longer the one to re-run")
         yield ("the PR closed after the reservation", {},
                (LAST_PR_READ, lambda: self.edit_pr(state="CLOSED")), 0, 1, "the PR is CLOSED")
         for name, state in (("queued", self.QUEUED), ("in progress", self.RUNNING)):
             yield (f"a replacement {name} after the reservation", {},
                    (LAST_PR_READ, lambda state=state: self.add_run(*self.NEWER, **state)), 0, 1,
-                   "then made no call: check closes-lint is")
+                   "then made no call: .github/workflows/pr-closes-lint.yml has an unfinished")
             yield (f"a replacement {name} after the last PR read", {},
                    (LAST_PR_READ, lambda state=state: self.add_run(*self.NEWER, **state), "after"),
                    0, 1, "has an unfinished run")
+            yield (f"a replacement {name} that only the checks show", {},
+                   (LAST_PR_READ, lambda state=state: self.add_run(
+                       *self.NEWER, **state, unlisted=True)), 0, 1, "names no listed run")
         other = dict(path=".github/workflows/instruction-size.yml", jobs=["instruction-size"],
                      jobless=True)
         yield ("another workflow's run queued with no check yet", {"runs": [*incident_runs(),
@@ -2428,10 +2462,10 @@ class RerunRefused(RerunCase):
                "instruction-size.yml has an unfinished run")
         yield ("another workflow's run queued with no check after the last PR read", {},
                (LAST_PR_READ, lambda: self.add_run(*self.NEWER, **self.QUEUED, **other), "after"),
-               0, 1, "then made no call: .github/workflows/instruction-size.yml has an unfinished")
+               1, 1, "accepted")
         yield ("a person's re-run after the last listing", {},
                (f"api repos/{SLUG}/actions/runs/52444970962",
-                lambda: self.edit_run(52444970962, run_attempt=2, **self.RUNNING)), 0, 1,
+                lambda: self.edit_run(LINT_RUN, run_attempt=2, **self.RUNNING)), 0, 1,
                "the run now reads in_progress/None on attempt 2")
         yield "the kill switch set late", {}, (RERUN_POST, kill, "launch"), 0, 1, "kill switch set"
         yield ("a permission refusal", {"rerun_fail": permission}, None, 1, 1,
