@@ -1015,6 +1015,8 @@ _ir_queue_turn() {
 }
 
 # Acquire a single named exclusive lock. Blocks until available or timeout.
+# Only gpu and perf queue: each has one lock. Under `build` every directory has
+# its own, and one queue would hold a free directory behind a busy one.
 # Usage: ir_acquire_exclusive <name> <subdir> [--nonblock] [--timeout SECS]
 ir_acquire_exclusive() {
     local name="$1" subdir="$2"
@@ -1029,10 +1031,11 @@ ir_acquire_exclusive() {
         esac
         shift
     done
-    local lockdir="$IR_LOCK_ROOT/$subdir/$name"
+    local lockdir="$IR_LOCK_ROOT/$subdir/$name" queued=false
+    [[ "$subdir" != gpu && "$subdir" != perf ]] || queued=true
     local eligible_started eligible_elapsed=0 defer now
     eligible_started="$(date +%s)"
-    _ir_queue_join "$subdir" "$eligible_started"
+    ! $queued || _ir_queue_join "$subdir" "$eligible_started"
     while true; do
         defer=0
         if ! _ir_return_owed; then
@@ -1050,8 +1053,10 @@ ir_acquire_exclusive() {
         (( defer != 3 )) || return 1
         now="$(date +%s)"
         _ir_queue_refresh "$now" || return 1
-        if (( defer != 2 )) && _ir_queue_turn "$subdir" "$now" && _ir_try_lock "$lockdir"; then
+        if (( defer != 2 )) && { ! $queued || _ir_queue_turn "$subdir" "$now"; } &&
+                _ir_try_lock "$lockdir"; then
             _ir_record_held "$lockdir"
+            $queued || return 0
             if _ir_queue_turn "$subdir" "$now"; then
                 _ir_queue_leave "$subdir"
                 return 0

@@ -204,7 +204,8 @@ to an earlier waiter that has returned. When the rename that gives it back
 fails, the request retries it before its next attempt; a lent GPU lock stays
 lent until its turn comes. `--nonblock` takes no place and refuses an exclusive
 lock that a published place waits for. Older helpers share exclusion but do not
-participate in ordering.
+participate in ordering. Build-directory locks have no queue: each directory has
+its own lock, so a build waits only for another build of the same directory.
 
 An unguarded benchmark waits for its GPU turn without occupying CPU slots.
 Once the GPU is free, a CPU reservation lets earlier builds finish and
