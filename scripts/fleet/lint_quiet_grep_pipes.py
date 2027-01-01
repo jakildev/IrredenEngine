@@ -6,7 +6,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from lint_crlf_producers import iter_files, lex_file, split_statements
+from lint_crlf_producers import Command, iter_files, lex_file, split_statements
 
 SCAN_ROOTS = ("scripts", "engine/tools/bin")
 BUILTINS = {"echo", "printf"}
@@ -17,7 +17,8 @@ GREP_LONG_WITH_VALUE = {
     "--include", "--include-dir", "--label", "--max-count", "--regexp",
 }
 GREP_SHORT_WITH_VALUE = "ABCDdefm"
-REDIRECTION = re.compile(r"^(?:[0-9]*[<>]|&>)[<>&>|-]*")
+# `<(` and `>(` open a process substitution, which is an ordinary argument.
+REDIRECTION = re.compile(r"(?:(?:[0-9]*|\{\w+\})[<>](?!\()|&>)[<>&]*")
 SET_FLAGS = re.compile(r"[-+]([abefhkmnoptuvxBCEHPT]+)")
 
 
@@ -38,24 +39,31 @@ def literal(word):
     return parts[0] if len(parts) == 1 else word
 
 
+def without_redirects(words):
+    """Drop redirections, which Bash allows before, between and after arguments."""
+    kept = []
+    words = iter(words)
+    for word in words:
+        redirect = REDIRECTION.match(word.text)
+        if not redirect:
+            kept.append(word)
+        elif redirect.end() == len(word.text):
+            next(words, None)
+    return kept
+
+
 def invocation(command):
     """Return the static command name, its word, and arguments without redirects."""
-    words = iter(command.words)
-    command_name = command.name
+    kept = without_redirects(command.words)
+    command_name = Command(kept).name if kept else ""
+    words = iter(kept)
     for word in words:
         if word.text == command_name:
             break
     else:
         return "", None, []
 
-    args = []
-    for arg in words:
-        redirect = REDIRECTION.match(arg.text)
-        if not redirect:
-            args.append(arg)
-        elif redirect.end() == len(arg.text):
-            next(words, None)
-
+    args = list(words)
     name = literal(word.text)
     if name in {"builtin", "command"}:
         if name == "command" and args and args[0].text == "-p":

@@ -221,26 +221,41 @@ class TrialMerge(unittest.TestCase):
         self.commit()
         self.grade(1, "duplicate-functions: failed")
 
-    def test_quiet_grep_pipe(self):
+    QUIET_TOOL = "engine/tools/bin/sample"
+    BASH_HEADER = "#!/usr/bin/env bash\nset -o pipefail\n"
+
+    def add_quiet_grep_lint(self):
         for name in ("lint_quiet_grep_pipes.py", "lint_crlf_producers.py"):
             path = f"scripts/fleet/{name}"
             self.write(path, (ROOT / path).read_text())
-        header = "#!/usr/bin/env bash\nset -o pipefail\n"
-        tool = "engine/tools/bin/sample"
-        self.write("scripts/sample.sh", header)
-        self.write(tool, header)
+        self.write("scripts/sample.sh", self.BASH_HEADER)
+        self.write(self.QUIET_TOOL, self.BASH_HEADER)
         self.commit()
+
+    def grade_quiet_tool(self, expected, line, *messages):
+        self.write(self.QUIET_TOOL, self.BASH_HEADER + line)
+        self.commit()
+        self.grade(expected, *messages, checks=lambda root: [
+            c for c in registry.table(root) if c.name == "quiet-grep-pipes"])
+
+    def test_quiet_grep_pipe(self):
+        self.add_quiet_grep_lint()
         self.git("branch", "-f", "parent")
+        self.grade_quiet_tool(0, "grep -q x <<< x\n", "quiet-grep-pipes: passed")
+        self.grade_quiet_tool(1, "echo x | grep -q x\n", f"{self.QUIET_TOOL}:3:",
+                              "quiet-grep-pipes: failed")
+        self.git("branch", "-f", "parent")
+        self.grade_quiet_tool(0, "echo x | grep -q x\n# unrelated\n",
+                              "quiet-grep-pipes: passed (inherited only)")
 
-        def checks(root):
-            return [c for c in registry.table(root) if c.name == "quiet-grep-pipes"]
-
-        self.write(tool, header + "grep -q x <<< x\n")
-        self.commit()
-        self.grade(0, "quiet-grep-pipes: passed", checks=checks)
-        self.write(tool, header + "echo x | grep -q x\n")
-        self.commit()
-        self.grade(1, f"{tool}:3:", "quiet-grep-pipes: failed", checks=checks)
+    def test_validator_absent_from_base(self):
+        self.add_quiet_grep_lint()
+        self.grade_quiet_tool(0, "grep -q x <<< x\n", "quiet-grep-pipes: passed")
+        self.grade_quiet_tool(1, "echo x | grep -q x\n", f"{self.QUIET_TOOL}:3:",
+                              "quiet-grep-pipes: failed")
+        self.git("rm", "-q", "scripts/fleet/lint_crlf_producers.py")
+        self.grade_quiet_tool(2, "echo x | grep -q x\n# tool error\n",
+                              "quiet-grep-pipes: not run")
 
     def test_inherited_then_worse(self):
         self.write(".fleet/plans/old.md", "old\n")
