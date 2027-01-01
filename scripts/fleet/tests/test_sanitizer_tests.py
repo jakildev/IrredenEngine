@@ -122,7 +122,10 @@ class SanitizerRun(unittest.TestCase):
         self.assertEqual(outcome(Ctest(PASSING, report=False))[0], 2)
 
     def test_each_host_uses_its_preset(self):
-        for system, preset in (("Linux", "linux-sanitize-tests"), ("Darwin", "macos-sanitize-tests")):
+        for system, preset in (
+            ("Linux", "linux-sanitize-tests"),
+            ("Darwin", "macos-sanitize-tests"),
+        ):
             ctest = Ctest(PASSING)
             outcome(ctest, system=system)
             self.assertIn(preset, ctest.passes[0][0])

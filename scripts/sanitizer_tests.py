@@ -13,9 +13,9 @@ in a second pass that never fails the run and names each entry that passes.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
-import json
 import re
 import subprocess
 import sys

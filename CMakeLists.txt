@@ -135,6 +135,12 @@ if(IRREDEN_SANITIZE)
     endif()
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # While any one of these three checks is on, GCC does not compare the
+        # addresses of two inline variables at compile time, and IRSystem::typeKey
+        # needs that. ASan still reports a read or write through a null pointer.
+        add_compile_options(-fno-sanitize=null,nonnull-attribute,returns-nonnull-attribute)
+    endif()
 endif()
 
 include(cmake/ir_functions.cmake)
