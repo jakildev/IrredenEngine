@@ -63,6 +63,11 @@ RATCHETS = (
         ("python3", "scripts/lint_instruction_size.py", "--update-baseline"),
     ),
     Ratchet(
+        "scripts/lua_api_check_baseline.json",
+        "string-lists",
+        ("python3", "scripts/lua_api_check.py", "--update-baseline"),
+    ),
+    Ratchet(
         "scripts/fleet/lint_tick_singletons_baseline.json",
         "object-count-map",
         ("python3", "scripts/fleet/lint_tick_singletons.py", "--update-baseline"),

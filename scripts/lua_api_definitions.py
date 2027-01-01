@@ -187,6 +187,8 @@ def emit_node(node: dict, expression: str, type_name: str, lines: list[str]) -> 
         return
     if kind != "table":
         raise ValueError(f"unknown node kind {kind!r}")
+    # LuaLS reports an undefined field only on a value of a named class.
+    lines.append(f"---@class {type_name}")
     lines.append(f"{expression} = {{}}")
     for name, child in sorted(node.get("members", {}).items()):
         lines.append("")

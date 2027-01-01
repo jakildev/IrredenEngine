@@ -52,7 +52,7 @@ when the change touches its area or a citation names a validator on its line.
 | [VALIDATION-EDITOR-GUI.md](VALIDATION-EDITOR-GUI.md) | the voxel editor, GUI widgets or input routing, or the trixel or native fonts | Editor screen alignment; Camera gesture ownership; Editor Box/Line; Editor shadow return; GUI behaviour; Complete editor session matrix; GUI trixel font art (large and small sets); Native font strikes (Irreden Mono); GUI scale-1 text legibility |
 | [VALIDATION-PACKAGING.md](VALIDATION-PACKAGING.md) | a `<target>Package` archive or its runtime closure | Package clean-box smoke; Windows package closure; macOS package closure; Linux package closure |
 | [VALIDATION-PERF.md](VALIDATION-PERF.md) | the perf gate, its baselines or a capture script, or a per-frame hot path | Perf gate; Perf controls; Interleaved stage capture; Capture evidence; Perf gate (Windows ship host); Perf load gate; Collider scaling |
-| [VALIDATION-FLEET.md](VALIDATION-FLEET.md) | Fleet task dispatch, PR publication, checks, claims, labels, or workflow tooling | All-checks status; PR-body acceptance lint; PR closes lint; Open-PR overlap; Role/skill contract; Label state machine |
+| [VALIDATION-FLEET.md](VALIDATION-FLEET.md) | Fleet task dispatch, PR publication, checks, claims, labels, or workflow tooling | All-checks status; PR-body acceptance lint; PR closes lint; Open-PR overlap; Role/skill contract; Label state machine; Lua API check |
 
 When citing a validator:
 

@@ -1,0 +1,68 @@
+name: Lua API Check
+
+# Tracked creation Lua against the generated engine API definitions. The
+# check's contract lives in scripts/lua_api_check.py's docstring. Its suite
+# runs on a stub tool; the planted-mistake step proves the pinned tool, with
+# the committed definitions, reports a misspelled function and global.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'creations/**/*.lua'
+      - 'assets/**/*.lua'
+      - 'engine/script/lua_definitions/**'
+      - 'scripts/lua_api_check.py'
+      - 'scripts/lua_api_check_tool.json'
+      - 'scripts/lua_api_check_baseline.json'
+      - 'scripts/tests/test_lua_api_check.py'
+      - 'scripts/tests/fixtures/lua_api_check/**'
+      - '.github/workflows/lua-api-check.yml'
+  pull_request:
+    paths:
+      - 'creations/**/*.lua'
+      - 'assets/**/*.lua'
+      - 'engine/script/lua_definitions/**'
+      - 'scripts/lua_api_check.py'
+      - 'scripts/lua_api_check_tool.json'
+      - 'scripts/lua_api_check_baseline.json'
+      - 'scripts/tests/test_lua_api_check.py'
+      - 'scripts/tests/fixtures/lua_api_check/**'
+      - '.github/workflows/lua-api-check.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: lua-api-check-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lua-api-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Hermetic suite
+        run: python3 scripts/tests/test_lua_api_check.py
+
+      - name: Fetch the pinned tool
+        run: python3 scripts/lua_api_check.py --fetch "$RUNNER_TEMP/luals" >> "$GITHUB_PATH"
+
+      - name: Check every creation
+        run: python3 scripts/lua_api_check.py
+
+      - name: A planted mistake is rejected and named
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set +e
+          python3 scripts/lua_api_check.py --root scripts/tests/fixtures/lua_api_check | tee planted.log
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -eq 1
+          grep -F 'planted.lua:1: undefined-field:IREntity.creatVoxelEntity' planted.log
+          grep -F 'planted.lua:2: undefined-global:IRRendr' planted.log

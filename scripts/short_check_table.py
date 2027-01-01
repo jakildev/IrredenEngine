@@ -38,7 +38,7 @@ STEPS = {
 
 # Full suites, builds, packaging, performance and GitHub state stay hosted.
 HOSTED = {"auto-rereview", "baseline-edits-label", "editor-build", "engine-tests",
-          "linux-package", "perf-gate", "pr-closes-lint", "render-harness-tests"}
+          "linux-package", "lua-api-check", "perf-gate", "pr-closes-lint", "render-harness-tests"}
 
 
 @dataclass(frozen=True)
