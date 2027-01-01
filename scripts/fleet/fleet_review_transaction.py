@@ -17,7 +17,8 @@ and the labels are its result:
   PARTIAL    some of the edge's events and no other
   UNSETTLED  the events and the labels disagree (a read behind a write)
   PROVEN     exactly the edge's events, and its labels
-  DIVERGED   any other event, or a cursor the list no longer carries in place
+  DIVERGED   any other event, a cursor the list no longer carries in place, or
+             recorded labels that the events show never stood at the cursor
 
 Events are compared by identity and position, never by time or by the label
 set alone: a newer decision that restores the same labels still diverges.
@@ -32,8 +33,10 @@ no replay adopts it, and fleet-automerge refuses the head for want of a review.
 
 Recovery can finish a parked verdict under the replay claim. Otherwise
 it writes no label. It submits a proved journal, and deletes one whose
-edge is unproved or has been followed by another verdict event. A submitted
-journaled review is final; nothing replays it.
+edge is unproved or has been followed by another verdict event. A parked
+verdict is withdrawn only after its own park labels come off (`withdraw`): a
+design block whose findings nobody can read has no one to answer it. A
+submitted journaled review is final; nothing replays it.
 
 GitHub shows a pending review only to its author. Reviews are written under
 the panes' login while the daemons run as the App, so every read here uses the
@@ -63,6 +66,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_github  # noqa: E402
+import fleet_launch_admission  # noqa: E402
 import fleet_review_replay as replay  # noqa: E402
 from fleet_github_identity import user_environment  # noqa: E402
 
@@ -130,6 +134,12 @@ def suffix_after(rows, cursor):
     return rows[cursor["n"]:] if at < len(rows) and rows[at][0] == cursor["id"] else None
 
 
+def accounts_for(rows, live):
+    """True when the events say exactly the `live` tracked labels are on."""
+    return {label for label, event in {row[2]: row[1] for row in rows}.items()
+            if event == "labeled"} == live
+
+
 def classify(journal, events, labels):
     """(state, suffix ids) of `journal` against the live events and labels."""
     add, remove = edge_labels(journal["edge"])
@@ -149,10 +159,13 @@ def classify(journal, events, labels):
         return DIVERGED, ids
     if journal["phase"] == replay.PHASE_EDGE_PROVEN and ids != journal["suffix"]:
         return DIVERGED, ids
+    # Events that explain the live labels are not behind them, so a mismatch
+    # is the journal's: no later read can settle it.
+    mismatch = DIVERGED if accounts_for(rows, live) else UNSETTLED
     if set(made) == expected:
-        return (PROVEN if live == after else UNSETTLED), ids
+        return (PROVEN if live == after else mismatch), ids
     if not made:
-        return (PRISTINE if live == before else UNSETTLED), ids
+        return (PRISTINE if live == before else mismatch), ids
     return PARTIAL, ids
 
 
@@ -279,6 +292,25 @@ def settle(pull, journal, done):
     return state, ids
 
 
+def snapshot(pull, head, edge):
+    """(cursor, tracked labels) as they stood together. The two come from
+    separate reads, so a label edit between them shows up as events that do not
+    account for the labels. A reading that repeats is taken as it is: GitHub
+    makes no event when a label is deleted from the repository."""
+    tracked, previous = tracked_labels(edge), None
+    for attempt in range(SETTLE_READS):
+        if attempt:
+            pull.sleep(2)
+        live = frozenset(labels_on(pull, {"head": head})) & tracked
+        rows = label_events(pull.events(), tracked)
+        if rows is None:
+            raise Stop(FAILED, f"the label events of #{pull.number} carry no usable identity")
+        if accounts_for(rows, live) or (rows, live) == previous:
+            return cursor_of(rows), sorted(live)
+        previous = rows, live
+    raise Stop(FAILED, f"the labels of #{pull.number} keep changing; nothing was written")
+
+
 def cancel(pull, review_id, journal, why):
     """Delete exactly this pending journal. Labels are left as they stand."""
     live = _find(pull.reviews(), review_id)
@@ -296,8 +328,9 @@ def cancel(pull, review_id, journal, why):
 def own_edge_labels(journal, events, labels):
     """(off, back, settled): the labels to remove and to restore so nothing of
     the journal's edge is left. A label another actor has touched since the
-    cursor is theirs, and beside one nothing is restored. `settled` is False
-    while a label shows a change the event list does not carry yet."""
+    cursor is theirs, and beside one only a re-review they asked for and the
+    edge consumed is restored. `settled` is False while the labels and the
+    events disagree about a change."""
     add, remove = edge_labels(journal["edge"])
     before, live = frozenset(journal["labels"]), frozenset(labels)
     added, removed = add - before, remove & before
@@ -315,15 +348,20 @@ def own_edge_labels(journal, events, labels):
     foreign = any(seen != ours.get(label, [])[:len(seen)] for label, seen in made.items())
     off = {label for label in added & live if made.get(label) == ["labeled"]}
     back = {label for label in removed - live if made.get(label) == ["unlabeled"]}
+    asked = {label for label in (remove & fleet_launch_admission.RECHECK_LABELS) - before - live
+             if made.get(label) == ["labeled", "unlabeled"]}
+    behind = {label for label, seen in made.items() if (seen[-1] == "labeled") != (label in live)}
     unread = ((added & live) | (removed - live)) - set(made)
-    return off, set() if foreign else back, not unread
+    if unread and accounts_for(rows, live & tracked_labels(journal["edge"])):
+        unread = set()
+    return off, asked if foreign else back, not (behind or unread)
 
 
-def retract(pull, review_id, journal):
-    """Take this submission's edge off a PR whose head has moved, then
-    withdraw its draft. The draft is deleted last: while it stands, the same
-    command finds it and finishes the retraction. One read never settles it,
-    because the first can still be behind the edge."""
+def retract(pull, review_id, journal, why="the head moved"):
+    """Take this submission's edge off the PR, then withdraw its draft. The
+    draft is deleted last: while it stands, the same command finds it and
+    finishes the retraction. One read never settles it, because the first can
+    still be behind the edge."""
     for attempt in range(SETTLE_READS):
         if attempt:
             pull.sleep(2)
@@ -334,9 +372,14 @@ def retract(pull, review_id, journal):
         elif settled and attempt:
             break
     else:
-        raise Stop(FAILED, f"could not take {journal['edge']} back off #{pull.number}, whose "
-                           "head moved; run the same command again")
-    cancel(pull, review_id, journal, f"the head moved and {journal['edge']} no longer stands")
+        raise Stop(FAILED, f"could not take {journal['edge']} back off #{pull.number} ({why}); "
+                           "run the same command again")
+    cancel(pull, review_id, journal, f"{why} and {journal['edge']} no longer stands")
+
+
+def withdraw(pull, review_id, journal, why):
+    """Withdraw a draft that a newer event on its own head overtook."""
+    (retract if journal["edge"] in replay.ROUTES else cancel)(pull, review_id, journal, why)
 
 
 def advance(pull, review_id, journal, ids, text):
@@ -351,10 +394,10 @@ def advance(pull, review_id, journal, ids, text):
 
 def publish(pull, review_id, journal, text):
     """Submit an edge-proven journal, or withdraw it when a verdict event has
-    landed since the proof. Writes no label."""
+    landed since the proof. Writes no label but to take a park back off."""
     state, _ids = settle(pull, journal, lambda s: s == PROVEN)
     if state != PROVEN:
-        cancel(pull, review_id, journal, "a newer verdict event stands")
+        withdraw(pull, review_id, journal, "a newer verdict event stands")
         return
     proc = pull.submit(review_id, replay.render_journal(journal, text))
     live = _find(pull.reviews(), review_id)
@@ -485,7 +528,7 @@ def land(pull, args, review_id, journal, text):
         elif state == UNSETTLED:
             state, ids = settle(pull, journal, lambda s: s == PROVEN)
         if state == DIVERGED:
-            cancel(pull, review_id, journal, "another verdict event landed beside this one")
+            withdraw(pull, review_id, journal, "another verdict event landed beside this one")
             return
         if state != PROVEN:
             raise Stop(FAILED, f"{args.edge} is {state} on #{args.pr}; the review stays "
@@ -500,14 +543,14 @@ def submit(args, sleep=time.sleep):
     check_body(text, args.edge, args.dispatch, args.agent)
     pull = PullRequest(args.repo, args.pr, sleep)
     login = pull.login()
-    head, labels = pull.head_and_labels()
+    head, _labels = pull.head_and_labels()
     reviews = pull.reviews()
     draft_id, draft = own_draft(reviews, login, args)
     if draft and draft["head"] != head and not args.dry_run:
         # This dispatch's own submission, stopped between the move and the end
         # of its retraction.
         retract(pull, draft_id, draft)
-        head, labels = pull.head_and_labels()
+        head, _labels = pull.head_and_labels()
         reviews = pull.reviews()
     if head != args.head:
         raise Stop(HEAD_MOVED, f"#{args.pr} is at {head}, not the reviewed {args.head}; "
@@ -558,13 +601,10 @@ def submit(args, sleep=time.sleep):
         return OK
 
     if journal is None:
-        tracked = tracked_labels(args.edge)
-        rows = label_events(pull.events(), tracked)
-        if rows is None:
-            raise Stop(FAILED, f"the label events of #{args.pr} carry no usable identity")
+        cursor, standing_labels = snapshot(pull, head, args.edge)
         journal = {"v": replay.JOURNAL_VERSION, "dispatch": args.dispatch, "agent": args.agent,
                    "host": args.host, "head": head, "edge": args.edge,
-                   "cursor": cursor_of(rows), "labels": sorted(tracked & set(labels)),
+                   "cursor": cursor, "labels": standing_labels,
                    "phase": replay.PHASE_PREPARED, "suffix": []}
         proc = pull.create_pending(head, replay.render_journal(journal, text))
         created = own_pending(pull.reviews(), login)
@@ -620,7 +660,9 @@ def recover(args, sleep=time.sleep):
             land(pull, args, review["id"], journal, text)
         except Stop as stop:
             if stop.code == HEAD_MOVED:
-                retract(pull, review["id"], journal)
+                standing = _find(pull.reviews(), review["id"]) or {}
+                retract(pull, review["id"],
+                        replay.parse_journal(standing.get("body")) or journal)
             raise
         return OK
     if journal["phase"] == replay.PHASE_PREPARED:

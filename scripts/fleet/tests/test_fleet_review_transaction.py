@@ -8,6 +8,7 @@ import argparse
 import contextlib
 import copy
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -25,6 +26,7 @@ if not (HERE.parent / "fleet_review_transaction.py").exists():
     sys.exit(3)
 
 import fake_review_github as fake  # noqa: E402
+import fleet_launch_admission  # noqa: E402
 import fleet_review_replay as replay  # noqa: E402
 import fleet_review_transaction as tx  # noqa: E402
 from test_fleet_github import make_gh  # noqa: E402
@@ -215,6 +217,18 @@ class Budget(TransactionCase):
                 self.assertEqual(self.rule("split"), 0)
         self.assertEqual(len(self.state["comments"]), 2)
 
+    def over_budget(self, owner):
+        """Seed a PR whose next needs-fix takes the owner's route or the
+        answerer's, and return its published count."""
+        self.setUp()
+        self.seed(3)
+        if owner:
+            self.seed(4)
+            fake.set_label(self.state, "fleet:design-blocked")
+            self.assertEqual(self.rule("replace"), 0)
+            self.state["reviews"].append(dict(self.published()[-1], id=5, commit_id=NEXT_HEAD))
+        return len(self.published())
+
     def sweep(self, run, finish, check):
         initial = copy.deepcopy(self.state)
         points = []
@@ -235,15 +249,7 @@ class Budget(TransactionCase):
     def test_interrupted_routes(self):
         for owner in (False, True):
             for via_replay in (False, True):
-                self.setUp()
-                self.seed(3)
-                if owner:
-                    self.seed(4)
-                    fake.set_label(self.state, "fleet:design-blocked")
-                    self.assertEqual(self.rule("replace"), 0)
-                    self.state["reviews"].append(dict(self.published()[-1], id=5,
-                                                      commit_id=NEXT_HEAD))
-                count = len(self.published())
+                count = self.over_budget(owner)
 
                 def finish():
                     if via_replay and self.recover() != tx.NO_JOURNAL:
@@ -260,6 +266,145 @@ class Budget(TransactionCase):
                     self.assertEqual("fleet:needs-human" in self.state["labels"], owner)
 
                 self.sweep(self.submit, finish, check)
+
+    # One edit by a person: the label, and whether it goes on or comes off.
+    EDITS = [("human:re-review", True), ("fleet:changes-made", False), ("fleet:approved", True),
+             ("fleet:needs-fix", True), ("fleet:design-blocked", True),
+             ("fleet:design-blocked", False), ("fleet:design-unblocked", True),
+             ("fleet:wip", True), ("fleet:wip", False), ("fleet:needs-gl-host", True),
+             ("fleet:needs-human", True), ("fleet:needs-human", False)]
+
+    def test_a_label_edit_at_any_point_leaves_findings_or_no_park(self):
+        """The edit lands after each call of a routed submit that either ends
+        there or runs on, then one retry or replay finishes it."""
+        for owner in (False, True):
+            count = self.over_budget(owner)
+            initial = copy.deepcopy(self.state)
+            points = []
+            self.die_at = lambda point, args: points.append(point)
+            self.assertEqual(self.submit(), 0)
+            outcomes = set()
+            for (label, on), dies, via_replay, index in itertools.product(
+                    self.EDITS, (True, False), (True, False), range(len(points))):
+                with self.subTest(owner=owner, label=label, on=on, dies=dies,
+                                  via_replay=via_replay, index=index, point=points[index]):
+                    self.state = copy.deepcopy(initial)
+                    calls = itertools.count()
+
+                    def edit(*_):
+                        if next(calls) != index:
+                            return False
+                        fake.set_label(self.state, label, on, "evin-other")
+                        return dies
+
+                    self.die_at = edit
+                    with contextlib.suppress(Died):
+                        self.submit()
+                    self.die_at = None
+                    if dies or self.pending():
+                        code = self.recover() if via_replay else tx.NO_JOURNAL
+                        if code == tx.NO_JOURNAL:
+                            code = self.submit()
+                        self.assertEqual(code, 0, self.said.getvalue())
+                    outcomes.add(self.check_edited(count, label, on))
+            self.assertEqual(outcomes, {"published", "withdrawn"})
+
+    def check_edited(self, count, label, on):
+        labels = set(self.state["labels"])
+        self.assertEqual(self.pending(), [])
+        park = {"fleet:design-blocked", "fleet:wip"}
+        if len(self.published()) == count + 1:
+            self.assertLessEqual(park - ({label} if not on else set()), labels)
+            return "published"
+        self.assertEqual(len(self.published()), count)
+        self.assertLessEqual(labels & (park | {"fleet:needs-human"}), {label} if on else set())
+        if label == "human:re-review":
+            self.assertIn(label, labels)
+        decides = park | {"fleet:needs-human", "fleet:approved", "fleet:needs-fix",
+                          "fleet:design-unblocked"}
+        if not on or label not in decides:
+            lanes = fleet_launch_admission
+            self.assertIn(None, [lanes.review_refusal(labels - {CLAIM}, lane)
+                                 for lane in (lanes.SONNET_LANE, lanes.OPUS_LANE)],
+                          f"no review lane takes {sorted(labels)}")
+        return "withdrawn"
+
+    def test_a_withdrawal_that_ends_at_any_point_is_finished_by_the_next(self):
+        for owner in (False, True):
+            count = self.over_budget(owner)
+            self.die_at = writes("PUT")
+            with self.assertRaises(Died):
+                self.submit()
+            fake.set_label(self.state, "human:re-review")
+            initial, points = copy.deepcopy(self.state), []
+            self.die_at = lambda point, args: points.append(point)
+            self.assertEqual(self.recover(), 0)
+            for index in range(len(points)):
+                with self.subTest(owner=owner, index=index):
+                    self.state = copy.deepcopy(initial)
+                    calls = itertools.count()
+                    self.die_at = lambda *_: next(calls) == index
+                    with self.assertRaises(Died):
+                        self.recover()
+                    self.assertIn(self.recover(), (0, tx.NO_JOURNAL))
+                    self.assertEqual(self.check_edited(count, "human:re-review", True),
+                                     "withdrawn")
+
+    def test_a_draft_whose_labels_never_matched_its_cursor_is_withdrawn(self):
+        for label, via_replay in itertools.product(
+                ("human:re-review", "fleet:wip", "fleet:needs-opus-recheck"), (True, False)):
+            with self.subTest(label=label, via_replay=via_replay):
+                count = self.over_budget(False)
+                on = label not in self.state["labels"]
+                stale = sorted(set(BEFORE) & set(self.state["labels"]))
+                fake.set_label(self.state, label, on)
+                real = tx.snapshot
+                with mock.patch.object(tx, "snapshot", lambda *a: (real(*a)[0], stale)):
+                    self.die_at = writes("POST")
+                    with self.assertRaises(Died):
+                        self.submit()
+                labels = sorted(self.state["labels"])
+                self.assertEqual(self.recover() if via_replay else self.submit(), 0)
+                self.assertEqual((len(self.published()), self.pending()), (count, []))
+                self.assertEqual((sorted(self.state["labels"]), self.transitions), (labels, []))
+
+    def test_labels_read_behind_their_events_do_not_reach_the_draft(self):
+        self.over_budget(False)
+        stale = list(self.state["labels"])
+        fake.set_label(self.state, "human:re-review")
+        real, answers = tx.PullRequest.head_and_labels, [stale, stale]
+        with mock.patch.object(tx.PullRequest, "head_and_labels", lambda pull: (
+                (HEAD, answers.pop()) if answers else real(pull))):
+            self.assertEqual(self.submit(), 0)
+        journal = replay.parse_journal(self.published()[-1]["body"])
+        self.assertIn("human:re-review", journal["labels"])
+
+    def test_a_park_whose_labels_lag_its_events_keeps_the_draft(self):
+        self.over_budget(False)
+        stale = list(self.state["labels"])
+        self.die_at = writes("PUT")
+        with self.assertRaises(Died):
+            self.submit()
+        with mock.patch.object(tx.PullRequest, "head_and_labels", lambda _pull: (HEAD, stale)):
+            self.assertEqual(self.recover(), 1)
+        self.assertEqual(len(self.pending()), 1)
+        self.assertEqual(self.recover(), 0)
+        self.assertEqual(self.pending(), [])
+        self.assertIn("fleet:design-blocked", self.state["labels"])
+
+    def test_a_head_that_moves_under_a_replayed_park_leaves_nothing(self):
+        for match in ("GET events", "PUT reviews"):
+            with self.subTest(match):
+                count = self.over_budget(False)
+                labels = sorted(self.state["labels"])
+                self.die_at = lambda point, _a: point == "after-edge"
+                with self.assertRaises(Died):
+                    self.submit()
+                self.state["faults"] = [{"match": match, "mode": "ok",
+                                         "then": [["head", "9" * 40]]}]
+                self.assertEqual(self.recover(), 6)
+                self.assertEqual((len(self.published()), self.pending()), (count, []))
+                self.assertEqual(sorted(self.state["labels"]), labels)
 
     def test_interrupted_ruling(self):
         self.seed(4)
@@ -452,6 +597,7 @@ class HeadMovesUnderAnApproval(TransactionCase):
     def test_before_the_edge_none_is_applied(self):
         # The push lands between the last two head reads before the transition.
         self.state["faults"] = [{"match": "GET pull", "mode": "ok"},
+                                {"match": "GET pull", "mode": "ok"},
                                 {"match": "GET pull", "mode": "ok",
                                  "then": [["head", NEXT_HEAD]]}]
         self.assertEqual(self.approve(), 6)

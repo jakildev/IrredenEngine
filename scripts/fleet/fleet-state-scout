@@ -4212,8 +4212,8 @@ def _reviewable(pr, labels, head_labels):
 
 
 def _replay_admissible(labels):
-    """An interrupted transaction is finished or withdrawn without a label
-    write, so no park or merge state holds it back; only a live claim does."""
+    """An interrupted transaction touches no label but its own edge's, so no
+    park or merge state holds it back; only a live claim does."""
     return not any(label.startswith(SEMANTIC_CONFLICT_SKIP_PREFIXES) for label in labels)
 
 
