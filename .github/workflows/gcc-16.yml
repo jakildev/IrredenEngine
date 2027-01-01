@@ -1,0 +1,116 @@
+name: GCC 16 Build
+
+# Builds the unit tests with GCC 16 and runs them, as information. Nothing GCC
+# 16 does turns this job red: a red run would hold the pull request's
+# `all-checks` status, and a red run on master opens a fleet incident. So every
+# step between checkout and the report carries `continue-on-error: true`, and
+# scripts/gcc16_report.py turns the step outcomes and logs into one
+# `GCC16 RESULT:` line, a job summary and the `gcc16-result` artifact.
+#
+# The compiler is the official gcc:16 image, driven with `docker` from ordinary
+# steps. The job-level `container:` key cannot be marked `continue-on-error`, so
+# a registry outage there would fail the job.
+#
+# No Actions cache is restored or saved: the repository's cache is full, and a
+# second compiler's entries would evict the ones engine-tests.yml reads.
+
+on:
+  schedule:
+    - cron: '23 11 * * *'
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/gcc-16.yml'
+      - 'scripts/gcc16_report.py'
+  workflow_dispatch:
+
+concurrency:
+  group: gcc-16-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Names bash so that `pipefail` is on: every log below goes through `tee`.
+    shell: bash
+
+jobs:
+  gcc-16:
+    # Skips a native stack member, which GitHub starts as if aimed at master.
+    # fleet_owed_workflows.py requires this exact line on every job here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'master'
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE: gcc:16
+      LOGS: ${{ github.workspace }}/gcc16-logs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # The checkout is mounted at its own path, so a path in a log is the same
+      # inside and outside the container.
+      - name: Start the GCC 16 container
+        id: image
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          mkdir -p "$LOGS"
+          {
+            docker pull "$IMAGE"
+            docker run --detach --name gcc16 \
+              --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" \
+              "$IMAGE" sleep infinity
+            docker exec gcc16 g++ --version
+          } 2>&1 | tee "$LOGS/image.log"
+
+      - name: Install system dependencies
+        id: dependencies
+        if: steps.image.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          docker exec --env DEBIAN_FRONTEND=noninteractive gcc16 bash -c '
+            set -e
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              cmake make pkg-config python3 git \
+              libgl1-mesa-dev libglu1-mesa-dev xorg-dev \
+              libasound2-dev libpulse-dev libjack-jackd2-dev \
+              libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+              libavdevice-dev libavfilter-dev
+          ' 2>&1 | tee "$LOGS/dependencies.log"
+
+      # From here on the container runs as the runner's user, so the tests see an
+      # ordinary account and the runner can read what the build writes.
+      - name: Configure
+        id: configure
+        if: steps.dependencies.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          docker exec --user "$(id -u):$(id -g)" --env HOME=/tmp gcc16 \
+            cmake --preset linux-debug -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            2>&1 | tee "$LOGS/configure.log"
+
+      # `-k` compiles past the first error, so one failure does not hide the rest.
+      - name: Build tests
+        id: build
+        if: steps.configure.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 180
+        run: |
+          docker exec --user "$(id -u):$(id -g)" --env HOME=/tmp gcc16 \
+            cmake --build --preset linux-tests --parallel 2 -- -k --output-sync=target \
+            2>&1 | tee "$LOGS/build.log"
+
+      - name: Run tests
+        id: tests
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          docker exec --user "$(id -u):$(id -g)" --env HOME=/tmp gcc16 \
+            ctest --preset linux-default-tests --parallel "$(nproc)" \
+            2>&1 | tee "$LOGS/tests.log"
