@@ -138,7 +138,7 @@ TEST(FrameStartPacing, OpenGLLeadsALongCpuFrameByMoreThanMetal) {
     const auto metalDelay = metal.prepareCpu();
     ASSERT_TRUE(openGLDelay);
     ASSERT_TRUE(metalDelay);
-    EXPECT_NEAR(*openGLDelay, 0.01567 - 0.74 * 0.00813, 0.000003);
+    EXPECT_NEAR(*openGLDelay, 0.01567 - 0.70 * 0.00813, 0.000003);
     EXPECT_NEAR(*metalDelay, 0.0111985, 0.000003);
     for (SimulatedFrame *frame : {&openGL, &metal}) {
         EXPECT_TRUE(frame->pacing_.latestStart().longLead_);

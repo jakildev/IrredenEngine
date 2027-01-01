@@ -31,7 +31,7 @@ inline constexpr FrameStartPacingParameters kOpenGLFrameStartPacing{
     .missStepSeconds_ = 0.00038,
     .hitStepSeconds_ = 0.00002,
     .maxAdjustmentSeconds_ = 0.004,
-    .longFraction_ = 0.74,
+    .longFraction_ = 0.70,
 };
 
 // One sleep, not slices: on an M4 Max at the million scene, 1 ms slices raised
