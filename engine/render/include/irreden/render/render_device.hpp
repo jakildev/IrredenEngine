@@ -109,6 +109,25 @@ enum class OverlapLeadOverride : std::uint8_t {
     LONG,
 };
 
+// Measurement only: GPU frames made artificially long. Frames count from 0 at
+// the first frame after frame timing is enabled, so an index is a row of the
+// profile report's per-frame records; without frame timing nothing is injected.
+struct GpuDelayInjection {
+    // Zero injects nothing.
+    double delayMs_ = 0.0;
+    std::uint32_t firstFrame_ = 0;
+    // Frames between injections; zero injects once.
+    std::uint32_t frameInterval_ = 0;
+
+    bool appliesTo(std::uint32_t frame) const {
+        if (delayMs_ <= 0.0 || frame < firstFrame_) {
+            return false;
+        }
+        return frameInterval_ == 0 ? frame == firstFrame_
+                                   : (frame - firstFrame_) % frameInterval_ == 0;
+    }
+};
+
 class RenderDevice {
   public:
     virtual ~RenderDevice() = default;
@@ -187,6 +206,11 @@ class RenderDevice {
     // modes ignores it.
     virtual void setOverlapLeadOverride(OverlapLeadOverride leadOverride) {
         static_cast<void>(leadOverride);
+    }
+    // Measurement only: holds the chosen frames' GPU work back so they read as
+    // long GPU frames. A backend that cannot hold its queue ignores it.
+    virtual void setGpuDelayInjection(const GpuDelayInjection &injection) {
+        static_cast<void>(injection);
     }
     virtual GpuMemoryStats gpuMemoryStats() const {
         return {};

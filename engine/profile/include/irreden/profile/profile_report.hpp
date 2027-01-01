@@ -294,6 +294,15 @@ struct FrameOverlapRecord {
     bool leftInFlight_ = false;
     int16_t startCore_ = -1;
     int16_t presentCore_ = -1;
+    /// The submitted frame this start read finished with a GPU end time. False
+    /// on a JOINED start, which has no such frame; the two fields below are then
+    /// meaningless.
+    bool precedingEnded_ = false;
+    /// The CPU start less that frame's GPU end: negative when the start
+    /// overlapped its GPU work, positive when it came late.
+    float startAfterGpuEndMs_ = 0.0f;
+    /// The predictor limited that frame's GPU sample.
+    bool gpuSampleLimited_ = false;
 };
 
 /// One recorded frame's input-to-present reading, in milliseconds on the
