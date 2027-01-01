@@ -335,6 +335,14 @@ add_executable(IrredenEngineTest
   script/lua_script_utils_test.cpp
   script/lua_sol_checks_test.cpp
   script/lua_sol_checks_utils_first_test.cpp
+  # The sol2 exit prototype: the hierarchy verbs on an engine-owned layer over
+  # the Lua C API, beside the sol2 binding they copy.
+  script/sol2_exit_prototype/hierarchy_bindings.cpp
+  script/sol2_exit_prototype/owned_lua.cpp
+  script/sol2_exit_prototype/sol2_bridge.cpp
+  script/sol2_exit_prototype/sol2_exit_prototype_layer_first_test.cpp
+  script/sol2_exit_prototype/sol2_exit_prototype_test.cpp
+  script/sol2_exit_prototype/sol2_twin.cpp
   script/lua_settings_test.cpp
   script/lua_standard_bindings_test.cpp
   script/lua_local_transform_lua_test.cpp
