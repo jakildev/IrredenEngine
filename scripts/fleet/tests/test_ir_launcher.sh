@@ -316,6 +316,7 @@ new_fixture() {
     cp "$SUBJECT" "$REPO_ROOT/engine/tools/bin/ir-build" "$REPO_ROOT/engine/tools/bin/ir-acquire" \
         "$R/engine/tools/bin/"
     cp "$REPO_ROOT/engine/tools/lib/concurrency_helpers.sh" "$REPO_ROOT/engine/tools/lib/quiet_window.py" \
+        "$REPO_ROOT/engine/tools/lib/build_tree.py" \
         "$R/engine/tools/lib/"
     cp "$REPO_ROOT/engine/tools/concurrency.toml" "$R/engine/tools/"
     cp "$REPO_ROOT/engine/data/images/irreden_engine_logo_v6_alpha.png" \
