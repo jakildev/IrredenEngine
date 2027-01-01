@@ -19,6 +19,17 @@ int byteWidth(std::string_view text) {
     return static_cast<int>(text.size());
 }
 
+// As `byteWidth`, for text drawn on several lines: the widest of them.
+int widestLine(std::string_view text) {
+    int widest = 0;
+    int width = 0;
+    for (const char c : text) {
+        width = c == '\n' ? 0 : width + 1;
+        widest = IRMath::max(widest, width);
+    }
+    return widest;
+}
+
 // A proportional face: 'i' and 'l' one unit, 'm' and 'w' three, the rest two.
 int proportionalWidth(std::string_view text) {
     int width = 0;
@@ -154,6 +165,58 @@ TEST(TextTable, ACutNeverSplitsAUtf8Character) {
     EXPECT_EQ(layout.lines_[1].segments_[0].text_, "\xC3\xA9");
 }
 
+TEST(TextTable, CuttingALongWordMeasuresEachPartAFewTimes) {
+    constexpr std::size_t kLength = 10000;
+    Spec spec;
+    spec.rows_ = {{std::string(kLength, 'x')}};
+    for (const int width : {1, 7, 100, 3000}) {
+        spec.width_ = width;
+        std::size_t measured = 0;
+        const Layout layout = IRPrefab::TextTable::layout(spec, [&measured](std::string_view text) {
+            measured += text.size();
+            return byteWidth(text);
+        });
+        const std::size_t lineWidth = static_cast<std::size_t>(width);
+        EXPECT_EQ(layout.lines_.size(), (kLength + lineWidth - 1) / lineWidth);
+        std::size_t shown = 0;
+        for (const Line &line : layout.lines_) {
+            ASSERT_EQ(line.segments_.size(), 1u);
+            shown += line.segments_[0].text_.size();
+        }
+        EXPECT_EQ(shown, kLength);
+        // Doubling then halving reads a line of `width` at most about
+        // 2 * (2 + log2(width)) times; the whole word is read once more.
+        EXPECT_LT(measured, kLength * 30) << "width " << width;
+    }
+}
+
+TEST(TextTable, AHardBreakEndsALine) {
+    Spec spec;
+    spec.rows_ = {{"a\nb", "x"}, {"c", "one two\n\nthree"}, {"d\n", "y"}};
+    spec.width_ = 9;
+    spec.gap_ = 2;
+    EXPECT_EQ(
+        describe(IRPrefab::TextTable::layout(spec, widestLine)),
+        (std::vector<std::string>{
+            "0>0@0:a|1@3:x",
+            "0>0@0:b",
+            "1>0@0:c|1@3:one",
+            "1>1@3:two",
+            "1>",
+            "1>1@3:three",
+            "2>0@0:d|1@3:y",
+            "2>",
+        })
+    );
+
+    spec.minLastColumnWidth_ = 99;
+    spec.rows_ = {{"a\n\nb", "x"}, {"c", "y"}};
+    EXPECT_EQ(
+        describe(IRPrefab::TextTable::layout(spec, widestLine)),
+        (std::vector<std::string>{"0>0@0:a", "0>", "0>0@0:b", "0>1@0:x", "1>0@0:c", "1>1@0:y"})
+    );
+}
+
 TEST(TextTable, WidthsFollowTheMeasureNotTheCharacterCount) {
     Spec spec;
     spec.rows_ = {{"ill", "x"}, {"mw", "y"}};
@@ -179,6 +242,60 @@ TEST(TextTable, TooNarrowForItsLastColumnStacksWithoutAHeader) {
     for (const Line &line : layout.lines_) {
         EXPECT_NE(line.row_, kHeaderRow);
         EXPECT_EQ(line.segments_.size(), 1u);
+    }
+}
+
+TEST(TextTable, ALastColumnLeftNoWidthStacksWithNoMinimumSet) {
+    Spec spec;
+    spec.rows_ = {{"0123456789", "x"}};
+    spec.width_ = 10;
+    Layout layout = IRPrefab::TextTable::layout(spec, byteWidth);
+    EXPECT_TRUE(layout.stacked_);
+    EXPECT_EQ(describe(layout), (std::vector<std::string>{"0>0@0:0123456789", "0>1@0:x"}));
+
+    // One unit more is a last column one unit wide.
+    spec.width_ = 11;
+    layout = IRPrefab::TextTable::layout(spec, byteWidth);
+    EXPECT_FALSE(layout.stacked_);
+    EXPECT_EQ(layout.columnOffsets_, (std::vector<int>{0, 10}));
+    EXPECT_EQ(layout.columnWidths_, (std::vector<int>{10, 1}));
+
+    // The gap counts against the width too.
+    spec.gap_ = 1;
+    EXPECT_TRUE(IRPrefab::TextTable::layout(spec, byteWidth).stacked_);
+}
+
+TEST(TextTable, TheLastColumnTakesTheRestWhateverItsEntrySays) {
+    Spec spec;
+    spec.rows_ = {{"0123456789", "x"}};
+    spec.width_ = 16;
+    spec.gap_ = 2;
+    for (const int given : {1, 50}) {
+        spec.columnWidths_ = {0, given};
+        spec.minLastColumnWidth_ = 4;
+        const Layout layout = IRPrefab::TextTable::layout(spec, byteWidth);
+        EXPECT_FALSE(layout.stacked_);
+        EXPECT_EQ(layout.columnWidths_, (std::vector<int>{10, 4}));
+        spec.minLastColumnWidth_ = 5;
+        EXPECT_TRUE(IRPrefab::TextTable::layout(spec, byteWidth).stacked_);
+    }
+}
+
+TEST(TextTable, WidthsThatSumPastAnIntStack) {
+    constexpr int kWide = 1 << 20;
+    // These columns and gaps sum to 3 * 2^30, which wraps to a negative int.
+    constexpr std::size_t kGiven = 1536;
+    Spec spec;
+    spec.rows_ = {std::vector<std::string>(kGiven + 1, "x")};
+    spec.width_ = kWide;
+    spec.gap_ = kWide;
+    spec.columnWidths_.assign(kGiven, kWide);
+    const Layout layout = IRPrefab::TextTable::layout(spec, byteWidth);
+    EXPECT_TRUE(layout.stacked_);
+    EXPECT_EQ(layout.lines_.size(), kGiven + 1);
+    for (std::size_t column = 0; column < layout.columnOffsets_.size(); ++column) {
+        EXPECT_EQ(layout.columnOffsets_[column], 0);
+        EXPECT_EQ(layout.columnWidths_[column], kWide);
     }
 }
 

@@ -662,6 +662,22 @@ TEST_F(LuaTextFont, LayoutTableStacksATableTooNarrowForItsLastColumn) {
     EXPECT_EQ(eval<int>("given.columnOffsets[2]"), 97);
 }
 
+TEST_F(LuaTextFont, LayoutTableGivesAHardBreakALineOfItsOwn) {
+    run(R"lua(
+        layout = IRText.layoutTable({
+            rows = { { 'a\n\nb', 'x' }, { 'c', 'y' } },
+            width = 500, columnWidths = { 0, 900 },
+        })
+    )lua");
+    EXPECT_FALSE(eval<bool>("layout.stacked"));
+    EXPECT_EQ(eval<int>("layout.columnOffsets[2] + layout.columnWidths[2]"), 500);
+    ASSERT_EQ(eval<int>("#layout.lines"), 4);
+    EXPECT_EQ(eval<int>("#layout.lines[2].segments"), 0);
+    EXPECT_EQ(eval<std::string>("layout.lines[3].segments[1].text"), "b");
+    EXPECT_EQ(eval<int>("layout.lines[4].row"), 2);
+    EXPECT_EQ(eval<std::string>("layout.lines[4].segments[1].text"), "c");
+}
+
 TEST_F(LuaTextFont, LayoutTableRejectsAMalformedTable) {
     const auto raises = [this](const char *script, const char *message) {
         const std::string raised = error(script);
