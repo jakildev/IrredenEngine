@@ -19,7 +19,7 @@ STEPS = {
     "home-paths": ("home-paths",),
     "instruction-size": (None, "instruction-size"),
     "base-ratchets": (None, "include-layering", "duplicate-functions", "instruction-refs",
-                      "cpp-portability", "creation-size-suite", "creation-size",
+                      "cpp-portability", "creation-args-suite", "creation-args",
                       "creation-pipelines-suite", "creation-pipelines"),
     "dependency-pins": ("dependency-pins", "dependency-pins-suite"),
     "capture-evidence": ("capture-evidence",),

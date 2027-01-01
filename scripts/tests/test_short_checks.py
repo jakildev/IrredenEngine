@@ -25,7 +25,7 @@ from short_checks import Incomplete, Runner, findings  # noqa: E402
 # lock their executable steps, so tuning resource settings needs no update.
 EXPECTED = {
     "auto-rereview.yml": "e6fd5566591cacbf",
-    "base-ratchets.yml": "3326e4fe53d7f233",
+    "base-ratchets.yml": "149298a4cf4d199e",
     "baseline-edits-label.yml": "2a967eeec02c9cb6",
     "capture-evidence.yml": "9e63f704c29c05db",
     "comment-refs.yml": "3f99c55c7f2735a1",
@@ -101,6 +101,7 @@ class WorkflowContract(unittest.TestCase):
             shutil.copytree(ROOT / ".github/workflows", directory)
             for name, old, new in (("base-ratchets", "$AGAINST_ARGS", "--flat"),
                                    ("base-ratchets", "'1'", "'0'"),
+                                   ("base-ratchets", "pull_request:", "push:"),
                                    ("base-ratchets", "python3", "other"),
                                    ("demo-presentation", "creations/**", "tools/**")):
                 path = directory / f"{name}.yml"
@@ -124,8 +125,10 @@ class WorkflowContract(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertRegex(checks[name].command,
                                  r"^python3 scripts/[\w/]+\.py( \$AGAINST_ARGS)?$")
+                self.assertFalse(checks[name].paths)
+                self.assertEqual(checks[name].relative, not name.endswith("-suite"))
         self.assertEqual({name for name in names if not checks[name].tight},
-                         {"cpp-portability", "creation-size-suite", "creation-pipelines-suite"})
+                         {"cpp-portability", "creation-args-suite", "creation-pipelines-suite"})
 
 
 SOURCE = "creations/demos/sample/main.cpp"
@@ -136,7 +139,7 @@ def fixture_checks(root):
     # The fixture has no full fleet or engine tree. Select the real steps
     # whose input populations it supplies, never the harness's own suite.
     for check in registry.table(root):
-        if check.name in {"instruction-size", "instruction-refs", "creation-size",
+        if check.name in {"instruction-size", "instruction-refs", "creation-args",
                           "duplicate-functions", "format-check", "plan-files", "whitespace"}:
             yield check
 
@@ -156,7 +159,7 @@ class TrialMerge(unittest.TestCase):
                      "cmake/run_clang_format_changed_standalone.cmake",
                      "scripts/ratchet_against.py", "scripts/fleet/lint_rules_commands.py",
                      "scripts/lint_instruction_size.py", "scripts/lint_instruction_refs.py",
-                     "scripts/lint_creation_size.py", "scripts/lint_duplicate_functions.py"]:
+                     "scripts/lint_creation_args.py", "scripts/lint_duplicate_functions.py"]:
             self.write(path, (ROOT / path).read_text())
         self.write(SOURCE, FUNCTION)
         self.write("CLAUDE.md", "hello\n")
@@ -206,10 +209,15 @@ class TrialMerge(unittest.TestCase):
         self.commit()
         self.grade(1, "instruction-size: failed")
 
-    def test_creation(self):
+    def test_creation_line_growth(self):
         self.write(SOURCE, "// text\n" * 1040)
         self.commit()
-        self.grade(1, "creation-size: failed")
+        self.grade(0, "creation-args: passed")
+
+    def test_creation_argument_growth(self):
+        self.write(SOURCE, 'args.flag("--new");\n')
+        self.commit()
+        self.grade(1, "creation-args: failed")
 
     def test_ref(self):
         self.write("CLAUDE.md", "[missing](missing.md)\n")
@@ -255,24 +263,24 @@ class TrialMerge(unittest.TestCase):
             Runner().grade(self.root, "parent")
 
     def test_tight_mode(self):
-        self.creation_budget(1100, 1400)
+        self.creation_budget(1, 4)
         self.git("branch", "-f", "parent")
-        self.creation_budget(1400, 1400)
-        self.grade(1, "creation-size: failed")
-        self.creation_budget(1300, 1300)
-        self.grade(1, "creation-size: failed")
+        self.creation_budget(4, 4)
+        self.grade(1, "creation-args: failed")
+        self.creation_budget(3, 3)
+        self.grade(1, "creation-args: failed")
 
-    def creation_budget(self, lines, budget):
-        self.write(SOURCE, "// debt\n" * lines)
-        self.write("scripts/lint_creation_size_baseline.json", json.dumps({
-            "files": {SOURCE: budget}, "directories": {"creations/demos/sample": budget},
+    def creation_budget(self, count, budget):
+        self.write(SOURCE, 'args.flag("--sample");\n' * count)
+        self.write("scripts/lint_creation_args_baseline.json", json.dumps({
+            "flags": {"creations/demos/sample": budget},
         }))
         self.commit()
 
     def test_raised_baseline_matches_its_ratchet(self):
         paths = {
             "instruction-size": "scripts/lint_instruction_size_bytes_baseline.json",
-            "creation-size": "scripts/lint_creation_size_baseline.json",
+            "creation-args": "scripts/lint_creation_args_baseline.json",
             "cmake-ratchets": "cmake/include_resolution_baseline.txt",
         }
         for path in paths.values():
@@ -288,13 +296,13 @@ class TrialMerge(unittest.TestCase):
                         self.root, check, set(paths.values()) - {path}))
 
     def test_raise_before_opening_pr(self):
-        self.creation_budget(1100, 1100)
+        self.creation_budget(1, 1)
         self.git("branch", "-f", "parent")
-        self.creation_budget(1400, 1400)
-        self.grade(0, "creation-size: needs human:baseline-raise")
+        self.creation_budget(4, 4)
+        self.grade(0, "creation-args: needs human:baseline-raise")
 
     def test_raise_on_unpushed_amend(self):
-        self.creation_budget(1100, 1100)
+        self.creation_budget(1, 1)
         self.git("branch", "-f", "parent")
         self.write("README.md", "published\n")
         self.commit()
@@ -303,17 +311,17 @@ class TrialMerge(unittest.TestCase):
         self.write("other.md", "new base\n")
         self.commit()
         self.git("switch", "-q", "child")
-        self.creation_budget(1400, 1400)
-        self.grade(0, "creation-size: needs human:baseline-raise")
+        self.creation_budget(4, 4)
+        self.grade(0, "creation-args: needs human:baseline-raise")
         self.write("CLAUDE.md", "[missing](missing.md)\n")
         self.commit()
-        self.grade(1, "creation-size: needs human:baseline-raise", "instruction-refs: failed")
+        self.grade(1, "creation-args: needs human:baseline-raise", "instruction-refs: failed")
 
     def test_insufficient_raise(self):
-        self.creation_budget(1100, 1100)
+        self.creation_budget(1, 1)
         self.git("branch", "-f", "parent")
-        self.creation_budget(1400, 1150)
-        self.grade(1, "creation-size: failed")
+        self.creation_budget(4, 2)
+        self.grade(1, "creation-args: failed")
 
     def test_fleet_identity(self):
         annotation = "::error title=fleet-tests failed suites::"
