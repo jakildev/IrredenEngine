@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -140,7 +141,7 @@ class VideoRecorder {
     /// How many of those frames a full encoder queue gave up. Always zero with
     /// @c VideoRecorderConfig::block_when_queue_full_.
     [[nodiscard]] std::uint64_t getDroppedVideoFrameCount() const;
-    /// Last error string set by FFmpeg on a failed @c start or @c submitVideoFrame.
+    /// Owner only. Finish reading before start, submission or stop can mutate the error.
     [[nodiscard]] const std::string &getLastError() const;
     /// @}
 
@@ -148,6 +149,9 @@ class VideoRecorder {
     /// fills at a known count whatever the host's encode speed. @c stop drains
     /// the queue through a hold. No-op when not recording.
     void holdEncoderForTesting(bool held);
+    /// Inject a failure for this take. stop invokes the callback after joining
+    /// the encoder, just before publishing its result. No-op when idle.
+    void failEncoderOnStopForTesting(std::function<std::string()> failure);
 
   private:
     // Atomic because `stop()` clears it from VideoManager's async finalize

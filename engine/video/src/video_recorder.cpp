@@ -184,6 +184,7 @@ struct VideoRecorder::FFmpegState {
     bool stopRequested = false;
     bool encodeFailed = false;
     std::string workerError;
+    std::function<std::string()> failureOnStop;
     std::size_t maxQueuedAudioChunks = 128;
     int64_t droppedVideoFrames = 0;
 
@@ -732,6 +733,10 @@ void VideoRecorder::stop() {
 
         {
             std::lock_guard<std::mutex> lock(state->queueMutex);
+            if (state->failureOnStop) {
+                state->workerError = state->failureOnStop();
+                state->encodeFailed = true;
+            }
             if (state->encodeFailed) {
                 m_lastError = state->workerError;
                 IRE_LOG_ERROR("VideoRecorder async encode error: {}", m_lastError.c_str());
@@ -1006,6 +1011,16 @@ std::uint64_t VideoRecorder::getDroppedVideoFrameCount() const {
 
 const std::string &VideoRecorder::getLastError() const {
     return m_lastError;
+}
+
+void VideoRecorder::failEncoderOnStopForTesting(std::function<std::string()> failure) {
+#if IR_VIDEO_HAS_FFMPEG
+    if (m_state != nullptr) {
+        m_state->failureOnStop = std::move(failure);
+    }
+#else
+    (void)failure;
+#endif
 }
 
 void VideoRecorder::holdEncoderForTesting(bool held) {

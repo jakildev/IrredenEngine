@@ -43,11 +43,11 @@ functions:
   so stopping a long recording doesn't block. `toggleCapture` drops every
   toggle while it runs, so a stop-then-restart must wait it out:
   `IRVideo::recordingState()` reports `IDLE` / `RECORDING` / `FINALIZING`
-  from atomics only (`m_captureEnabled`, `m_finalizeInProgress`) — never
+  from atomics only (`m_captureEnabled`, `m_finalizePhase`) — never
   the recorder mutex, which the finalize thread holds for the whole flush.
-  The flag → state table is the `constexpr` `recordingStateFrom` in
-  `ir_video_types.hpp` (`FINALIZING` wins while both flags are set), so
-  `test/video/recording_state_test.cpp` pins it at compile time.
+  Both stopping and stopped report `FINALIZING`. A direct start waits only
+  for recorder retirement. Main alone writes the borrowed error string and
+  `getLastError()` reads the flush result once the finalizer reports idle.
   `VideoRecorder::m_isRecording` is atomic for the same reason: `stop()`
   clears it on that thread while `isRecording()` polls it on the main one.
 
