@@ -584,22 +584,29 @@ session are kept. How a session ends:
 |---|---|---|
 | exits 86 | staged | commit and reopen, no build |
 | exits 86 | running | finish it under the notice, commit, reopen |
-| exits 86 | ended with nothing staged | a foreground build under the notice |
+| exits 86 | ended with nothing staged, or with a build that matches | a foreground build under the notice |
 | exits 0 | staged | commit; the next launch is new |
 | exits 0 | running | cancel; compiled objects stay |
 | fails | staged or running | finish, commit, reopen once |
+| exits 0 or fails | ended with a build that matches | drop that build; nothing reopens |
 | exits 87 with a request | any | cancel a running update, commit a staged one, switch the branch, reopen |
 
 **A build that matches the installed copy is no update.** Most commits change
 nothing the launcher holds, and their build comes out as the installed copy
 already is. The worker compares the staged copy with the live one, leaving out
 the two things only an installed copy has (`irreden-source-revision` and
-`save_files/`). When they match it drops the staged copy, moves the live
-copy's revision to the source it built, and writes `current`, so the header
-asks for no restart and the next launch builds nothing. When they differ it
-names the copy in `build-launcher/staged`, and not before: a session that ends
-during the comparison installs nothing, and recovery drops the copy. Only the
-background update does this: an update asked for from the window or by
+`save_files/`). A live copy `ir-run` would not start, because its executable
+lacks the owner's execute bit, never matches. When the two match, the worker
+moves the live copy's revision to the source it built and writes `current`, so
+the header asks for no restart and the next launch builds nothing. It names the
+copy in `build-launcher/matched`, which only the supervisor of that session
+reads. When it has been waiting under the notice since the launcher closed, as
+the "running" rows for 86 and for a failure say, it installs and opens that
+copy with no second build. Any other end of the session drops it. When the two
+differ the worker names the copy in `build-launcher/staged`. Neither file is
+written before the comparison ends: a session that quits during it installs
+nothing, and recovery drops the copy, as it drops a matching one. Only the
+background update compares: an update asked for from the window or by
 `--update` is installed whatever it holds. The revision is therefore the newest
 source the copy is known to equal a build of, and no longer always the one it
 was compiled from.
@@ -772,7 +779,8 @@ lock.
 1. The script reads `HEAD`, builds `IRLauncher` in `build-launcher/` and
    writes the output to `build-launcher/update.log`.
 2. It copies the new executable directory into `installed/<id>.staging/` with
-   the revision read in step 1, and names it in `build-launcher/staged`. A
+   the revision read in step 1, and names it in `build-launcher/staged` (a
+   background build that matches the live copy is named elsewhere, above). A
    checkout that moved during the build then reads as ahead of the copy.
 3. It copies the live installation's `save_files/` (which holds
    `launcher.irkv`, D8) into it and renames `installed/<id>.staging/` to `installed/<id>/`. The directory

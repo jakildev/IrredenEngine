@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Tests for what ir-launcher's Dock supervisor tells the window about a
 # background build: its progress while it runs, and that a build matching the
-# installed copy is no update, also for a session that ends while the two are
-# compared.
+# installed copy is no update, except for a session that waits for it.
 # One function per row, each on its own fixture and lock root.
 
 set -uo pipefail
@@ -142,15 +141,17 @@ dock_same_build() {
         "a copy the comparison could not read through is not called the same"
 }
 
-# hold_comparison <fixture> — a session whose worker waits inside its diff of a
-# build that matches the installed copy.
+# hold_comparison <fixture> [<codes…>] — a session whose worker waits inside its
+# diff of a build that matches the installed copy.
 hold_comparison() {
-    dock_fixture "$1"
+    local name="$1"
+    shift
+    dock_fixture "$name"
     advance_remote "revision B"
     touch "$STUB_FIX/build-same" "$STUB_FIX/diff-hold"
-    set_codes hold
+    set_codes "${@:-hold}"
     start_supervisor
-    wait_for "$STUB_FIX/diff-up" 300 || bad "$1: the comparison never started"
+    wait_for "$STUB_FIX/diff-up" 300 || bad "$name: the comparison never started"
 }
 
 # nothing_installed <label> <id> — the session that just ended left <id> in
@@ -201,7 +202,136 @@ EOS
     nothing_installed interrupted "$id"
 }
 
-run_dock_rows dock_build_progress dock_same_build dock_held_comparison
+# wait_for_matching_build <fixture> <codes…> — the launcher closes while a build
+# that matches the installed copy runs, and the build ends under the notice.
+wait_for_matching_build() {
+    local name="$1"
+    shift
+    dock_fixture "$name"
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-same" "$STUB_FIX/build-hold"
+    set_codes "$@"
+    : > "$STUB_FIX/cmake.log"
+    start_supervisor
+    wait_for "$STUB_FIX/build-up" 150 || bad "$name: the background build never started"
+    touch "$STUB_FIX/launcher-release"
+    wait_for "$STUB_FIX/notice-up" 100 || bad "$name: no notice while the build finishes"
+}
+
+# matching_build_used <label> <old-id> <rc> <launches> — the waiting session
+# installed that build and built nothing else.
+matching_build_used() {
+    supervisor_rc 200
+    assert_eq "$RC $(launches)" "$3 $4" "$1: the launcher reopens once"
+    assert_eq "$(launcher_builds) $(grep -c ' notice-open ' "$STUB_FIX/events.log")" "1 1" \
+        "$1: one build under one notice"
+    [[ "$(current)" != "$2" ]] && ok "$1: the finished build is installed" || bad "$1: the finished build was dropped"
+    assert_eq "$(installed_dirs)" "$(current) " "$1: and is the only copy"
+    [[ ! -e "$R/build-launcher/staged" && ! -e "$R/build-launcher/matched" ]] \
+        && ok "$1: no copy is left waiting" || bad "$1: a copy is still named"
+}
+
+dock_matching_build_awaited() {
+    echo "T14: a session that waits for a matching build gets it"
+    local id
+    wait_for_matching_build await-update hold86 settle
+    id=$(current)
+    touch "$STUB_FIX/build-release"
+    matching_build_used update "$id" 0 2
+
+    wait_for_matching_build await-failed hold1 settle
+    id=$(current)
+    touch "$STUB_FIX/build-release"
+    matching_build_used failed "$id" 0 2
+
+    wait_for_matching_build await-failed-twice hold1 1 0
+    id=$(current)
+    touch "$STUB_FIX/build-release"
+    matching_build_used failed-twice "$id" 1 2
+
+    # The launcher closes while the two copies are compared.
+    hold_comparison await-compare hold86 settle
+    id=$(current)
+    : > "$STUB_FIX/cmake.log"
+    touch "$STUB_FIX/launcher-release"
+    wait_for "$STUB_FIX/notice-up" 100 || bad "compare: no notice while the comparison runs"
+    rm -f "$STUB_FIX/diff-hold"
+    supervisor_rc 200
+    assert_eq "$RC $(launches) $(launcher_builds)" "0 2 0" "compare: the launcher reopens without another build"
+    [[ "$(current)" != "$id" ]] && ok "compare: the compared build is installed" || bad "compare: the build was dropped"
+}
+
+worker_ended() { ! has_descendant "$S" "ir-launcher --app-supervise"; }
+
+dock_matching_build_kept_back() {
+    echo "T14: a matching build nobody waits for is not installed"
+    local id
+    dock_fixture kept-back
+    id=$(current)
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-same"
+    set_codes hold1 0
+    start_supervisor
+    wait_until 200 status_is current || bad "the matching build never ended current"
+    wait_until 100 worker_ended || bad "the worker never ended"
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 100
+    assert_eq "$RC $(launches)" "1 1" "failed: a current copy that fails later ends the session"
+    assert_eq "$(current) $(installed_dirs)" "$id $id " "failed: the matching build is dropped"
+
+    dock_fixture matched-interrupted
+    id=$(current)
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-same"
+    set_codes hold
+    start_supervisor
+    wait_until 200 status_is current || bad "the matching build never ended current"
+    kill -TERM "$S"
+    supervisor_rc 100
+    nothing_installed "interrupted after the comparison" "$id"
+}
+
+dock_unrunnable_copy() {
+    echo "T14: a copy that cannot run never matches"
+    local id
+    dock_fixture unrunnable
+    id=$(current)
+    chmod u-x "$INST/$id/IRLauncher"
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-same"
+    set_codes settle
+    : > "$STUB_FIX/cmake.log"
+    launch --app-supervise
+    assert_eq "$RC $(launches)" "0 1" "the replacement opens once"
+    assert_eq "$(launcher_builds)" "1" "after one build"
+    [[ "$(current)" != "$id" && -x "$INST/$(current)/IRLauncher" ]] && ok "and the installed copy can run" \
+        || bad "the copy that cannot run is still installed"
+
+    # It loses the bit under an open window, so no session waits for the build.
+    dock_fixture unrunnable-open
+    id=$(current)
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-same" "$STUB_FIX/build-hold"
+    set_codes hold
+    start_supervisor
+    wait_for "$STUB_FIX/launcher-up" 100 || bad "the launcher never started"
+    wait_for "$STUB_FIX/build-up" 150 || bad "the background build never started"
+    chmod u-x "$INST/$id/IRLauncher"
+    touch "$STUB_FIX/build-release"
+    wait_until 200 status_is ready && ok "an open copy that lost its execute bit is offered a replacement" \
+        || bad "status: $(status_field "$STATUS" state)"
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 100
+    [[ "$(current)" != "$id" && -x "$INST/$(current)/IRLauncher" ]] && ok "which a normal quit installs" \
+        || bad "the next launch would open a copy that cannot run"
+}
+
+run_dock_rows dock_build_progress \
+    dock_same_build \
+    dock_held_comparison \
+    dock_matching_build_awaited \
+    dock_matching_build_kept_back \
+    dock_unrunnable_copy
 
 assert_no_launcher_left
 

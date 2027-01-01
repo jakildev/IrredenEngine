@@ -138,7 +138,8 @@ F="$STUB_FIX"
 echo "$(date +%s) $$ ir-run $*" >> "$F/events.log"
 [[ "${1:-}" == "--build-dir" ]] || { echo "stub ir-run: expected --build-dir first" >&2; exit 99; }
 dir="$2"; name="$3"; shift 3
-[[ -f "$dir/$name" ]] || { echo "stub ir-run: no $name under $dir" >&2; exit 98; }
+# As the real one does, it takes only a file its owner may execute.
+[[ -n "$(find "$dir" -name "$name" -perm -u=x -type f)" ]] || { echo "stub ir-run: no $name under $dir" >&2; exit 1; }
 cd "$dir" || exit 98
 exec "./$name" "$@"
 EOF

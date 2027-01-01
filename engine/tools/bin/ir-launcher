@@ -34,8 +34,9 @@
 # worker's progress from build-launcher/launch-status. A launcher that closes
 # before the update is staged cancels it; the objects it compiled stay. A
 # build that comes out as the installed copy already is, as one does after
-# commits that change nothing the launcher holds, is no update: the worker
-# drops it and moves the installed copy's revision to the source it built.
+# commits that change nothing the launcher holds, is no update: the installed
+# copy's revision moves to the source that was built, and the build is dropped
+# when the session ends, unless the session is waiting for it by then.
 #
 # One writer per checkout: the supervisor holds build-launcher/lock/ for its
 # whole life and `--update` holds it from recovery to cleanup. A second
@@ -95,6 +96,7 @@ LAUNCH_LOG="$TREE/launch.log"
 LAUNCH_LOG_MAX=262144
 STATUS="$TREE/launch-status"
 STAGED="$TREE/staged"
+MATCHED="$TREE/matched"
 WORKER_STOP="$TREE/worker.stop"
 WORKER_MERGING="$TREE/worker.merging"
 CHECKOUTS="$TREE/checkouts"
@@ -947,7 +949,7 @@ recover() {
         [[ -n "$PENDING" && "$dir" == "$INST/$PENDING.staging" ]] && continue
         remove_dir "$dir"
     done
-    rm -f "$INST/current.tmp" "$INST/revision.tmp" 2>/dev/null || true
+    rm -f "$INST/current.tmp" "$INST/revision.tmp" "$MATCHED" 2>/dev/null || true
     read_current
     if [[ -n "$LIVE" ]]; then
         remove_others "$LIVE"
@@ -1101,36 +1103,47 @@ stage_new() {
     return 0
 }
 
+# name_staging <file> — names the copy stage_new just left in <file>.
+name_staging() {
+    printf '%s\n' "$NEW_ID" > "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
 # offer_staged — names the copy stage_new just left in $STAGED, from where the
 # end of the session, or the next launch after an interruption, installs it.
 offer_staged() {
-    if ! { printf '%s\n' "$NEW_ID" > "$STAGED.tmp" && mv -f "$STAGED.tmp" "$STAGED"; }; then
+    if ! name_staging "$STAGED"; then
         fail_update "could not name $INST/$NEW_ID.staging in $STAGED"
         return 1
     fi
     return 0
 }
 
+# live_is_runnable — whether ir-run finds the live copy's executable. It looks
+# for the owner's execute bit, which has_exe and diff do not see.
+live_is_runnable() {
+    [[ -n "$LIVE" && -n "$(find "$INST/$LIVE" -name IRLauncher -perm -u=x -type f 2>/dev/null)" ]]
+}
+
 # staged_is_live — whether the copy stage_new just left holds what the live
-# copy does. The two differ by construction in what only an installed copy
-# has: its revision and its save_files. Silence is the answer, not the exit
-# status alone: Apple's diff exits 0 after an entry it could not read.
+# copy does, and the live copy can run. The two differ by construction in what
+# only an installed copy has: its revision and its save_files. Silence is the
+# answer, not the exit status alone: Apple's diff exits 0 after an entry it
+# could not read.
 staged_is_live() {
     local found
-    [[ -n "$LIVE" ]] || return 1
+    live_is_runnable || return 1
     found="$(diff -rq -x irreden-source-revision -x save_files \
         "$INST/$LIVE" "$INST/$NEW_ID.staging" 2>&1)" || return 1
     [[ -z "$found" ]]
 }
 
-# keep_live — drops the copy stage_new just left and moves the live copy's
-# revision to the source that copy was built from, so the next launch does not
-# build it again. Nothing reads the revision while a launcher is open, and it
-# is replaced by one `mv -f` from outside the copy: a file left inside it would
-# make every later build read as different. A revision that cannot be written
-# costs the next launch one more build that ends here.
-keep_live() {
-    remove_dir "$INST/$NEW_ID.staging"
+# advance_live_revision — moves the live copy's revision to the source the
+# matching build came from, so the next launch does not build it again. Nothing
+# reads the revision while a launcher is open, and it is replaced by one
+# `mv -f` from outside the copy: a file left inside it would make every later
+# build read as different. A revision that cannot be written costs the next
+# launch one more build that ends here.
+advance_live_revision() {
     if { printf '%s\n' "$SOURCE_REVISION" > "$INST/revision.tmp" && \
             mv -f "$INST/revision.tmp" "$INST/$LIVE/irreden-source-revision"; } 2>/dev/null; then
         INSTALLED_REVISION="$SOURCE_REVISION"
@@ -1138,6 +1151,20 @@ keep_live() {
         rm -f "$INST/revision.tmp" 2>/dev/null || true
         say "could not record $SOURCE_REVISION as the revision of $INST/$LIVE"
     fi
+    return 0
+}
+
+# settle_matched <waited> — the worker is gone: offers the copy it left in
+# $MATCHED when the session waited for that build, else drops it. The worker
+# cannot decide this itself: the launcher may close right after it looked.
+settle_matched() {
+    read_id "$MATCHED"
+    [[ -n "$ID" ]] || return 0
+    if (( $1 )) && mv -f "$MATCHED" "$STAGED"; then
+        return 0
+    fi
+    remove_dir "$INST/$ID.staging"
+    rm -f "$MATCHED"
     return 0
 }
 
@@ -1183,10 +1210,10 @@ commit_staged() {
 # releases the lock. It exits 1 only when an update failed.
 #
 # Only the background update compares its build with the live copy, and it
-# offers the copy after that: the session can end, and the worker with it, at
-# any point of the comparison. A build the user asked for is installed whatever
-# it holds, and the supervisor that waits for one takes a missing staged copy
-# for a failure.
+# names the copy after that, in $STAGED or in $MATCHED: the session can end, and
+# the worker with it, at any point of the comparison. A copy in $MATCHED is
+# installed only by a supervisor that waited for this worker. A build the user
+# asked for is installed whatever it holds.
 
 worker_begin() {
     trap - EXIT INT TERM
@@ -1245,8 +1272,8 @@ background_update() {
         return 0
     fi
     worker_stage "$reason" || return 1
-    if staged_is_live; then
-        keep_live
+    if staged_is_live && name_staging "$MATCHED"; then
+        advance_live_revision
         write_status current
         record "outcome state=current $(revisions) reason=the build matches the installed copy"
     else
@@ -1414,6 +1441,7 @@ end_session() {
             record "outcome state=cancelled reason=a branch switch was requested"
         fi
         reap_worker
+        settle_matched 0
         read_staged
         [[ -z "$PENDING" ]] || commit_staged || true
         switch_checkout
@@ -1430,6 +1458,7 @@ end_session() {
         fi
     fi
     if (( ! waited )); then reap_worker; fi
+    settle_matched "$waited"
     read_staged
 
     if (( LAUNCHER_RC == UPDATE_REQUESTED_EXIT )); then
