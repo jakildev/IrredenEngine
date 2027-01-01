@@ -14,7 +14,7 @@ the index's area table.
 
 ## macOS build tree
 
-At engine platform catch-up, run the [macOS build tree check](VALIDATION.md)
+At engine platform catch-up, run the [macOS build tree check](VALIDATION-BUILD.md)
 once on an existing tree before any aggregate
 build. Save the output with the run logs and report stale targets separately
 from failures after rebuilding. A clean scan proves current resolution only.
