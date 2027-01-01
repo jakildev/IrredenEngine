@@ -207,7 +207,7 @@ running it.
 | Work | Start | Runs in |
 |---|---|---|
 | Engine build (`IrredenEngineTest`, a cold demo) | `fleet-build --detach --target <name>` | the same domain as foreground `fleet-build` |
-| Fleet suite | `fleet-jobs start fleet-tests [--only <substring>]` | the caller's sandbox |
+| Fleet suite | `fleet-jobs start fleet-tests [--only <substring>] [--timeout <seconds>]` | the caller's sandbox |
 | Render verification | `fleet-jobs start render-verify -- <render-verify args>` | the display-capable domain of a direct `render-verify` run |
 | Lighting verification | `fleet-jobs start light-verify -- <light-verify args>` | the display-capable domain of a direct `light-verify` run |
 | GUI verification | `fleet-jobs start gui-verify -- <target> [options] [-- <target args>]` | the display-capable domain of a direct `gui-verify` run |

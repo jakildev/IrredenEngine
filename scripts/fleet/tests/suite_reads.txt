@@ -191,7 +191,7 @@ engine/tools/lib/build_tree.py                                   test_ir_build_s
 engine/tools/lib/build_tree.py                                   test_ir_build_tree_history.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_clean_pane.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_lease.sh
-engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_session.sh
+engine/tools/lib/concurrency_helpers.sh                          test_dispatch_wrap_parker.sh
 engine/tools/lib/concurrency_helpers.sh                          test_dispatcher_smoke_host_gate.sh
 engine/tools/lib/concurrency_helpers.sh                          test_fleet_quiet_wait.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_exclusion.py
@@ -216,7 +216,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_quiet_guar
 engine/tools/lib/concurrency_helpers.sh                          test_quiet_runtime_hold.sh
 engine/tools/lib/concurrency_helpers.sh                          test_quiet_session_park.sh
 engine/tools/lib/quiet_window.py                                 test_dispatch_wrap_lease.sh
-engine/tools/lib/quiet_window.py                                 test_dispatch_wrap_session.sh
+engine/tools/lib/quiet_window.py                                 test_dispatch_wrap_parker.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_bash32.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_concurrency.sh
 engine/tools/lib/quiet_window.py                                 test_ir_acquire_info.sh
@@ -295,7 +295,10 @@ scripts/ratchet_against.py                                       test_lint_instr
 scripts/ratchet_against.py                                       test_lint_tick_singletons.py
 scripts/ratchet_against.py                                       test_ratchet_baseline_policy.py
 scripts/ratchet_registry.py                                      test_digest_tick.sh
+scripts/ratchet_registry.py                                      test_fleet_automerge_admission.py
+scripts/ratchet_registry.py                                      test_fleet_automerge_audit.py
 scripts/ratchet_registry.py                                      test_fleet_automerge_rebase_workflow.py
+scripts/ratchet_registry.py                                      test_fleet_automerge_trial.py
 scripts/ratchet_registry.py                                      test_fleet_master_red.py
 scripts/ratchet_registry.py                                      test_fleet_merge_class.py
 scripts/ratchet_registry.py                                      test_fleet_ratchet_tighten.py
