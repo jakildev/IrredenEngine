@@ -68,6 +68,10 @@ std::expected<FontStrike, std::string>
 loadBdf(const std::filesystem::path &path, FontWeight weight = FontWeight::REGULAR);
 std::expected<std::shared_ptr<const OutlineFontData>, std::string>
 loadOutlineFont(const std::filesystem::path &path);
+// The largest pixel size `rasterizeOutlineStrike` draws. A larger one is an
+// error, and text that asked for it falls back to the lattice sets.
+constexpr int kMaxOutlineStrikePixelSize = 256;
+
 std::expected<FontStrike, std::string> rasterizeOutlineStrike(
     std::shared_ptr<const OutlineFontData> outline,
     int pixelSize,

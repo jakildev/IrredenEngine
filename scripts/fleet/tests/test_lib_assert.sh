@@ -22,11 +22,18 @@ source "$(dirname "$0")/lib_assert.sh"
 
 NEEDLE="IR-ASSERT-NEEDLE"
 
-# The piped form — the shape whose SIGPIPE this suite exists to forbid — kept
-# verbatim so the control measures that shape rather than a paraphrase of it.
-piped_form_has() {  # piped_form_has <haystack> <needle>
-    printf '%s' "$1" | grep -qF -- "$2"
-}
+CONTROL_DIR=$(mktemp -d)
+trap 'rm -rf "$CONTROL_DIR"' EXIT
+cat >"$CONTROL_DIR/early-close.sh" <<'BASH'
+set -uo pipefail
+IFS= read -r -d '' hay || :
+printf '%s' "$hay" | grep -qF -- "$1"
+status=("${PIPESTATUS[@]}")
+if (( status[1] != 0 )); then
+    exit 2
+fi
+printf '%s\n' "${status[0]}"
+BASH
 
 # Grow the haystack until the piped form fails on it. Starting over the 64 KiB
 # default capacity and doubling covers a host whose pipe capacity was raised,
@@ -38,10 +45,10 @@ build_haystack() {
         # line 1 either way, but this keeps a failing arm's haystack dump to a
         # few dozen lines instead of thousands.
         hay="$NEEDLE"$'\n'"$(head -c $((kib * 1024)) /dev/zero | tr '\0' 'x' | fold -w 4000)"
-        set +e
-        ( piped_form_has "$hay" "$NEEDLE" ) 2>/dev/null
-        rc=$?
-        set -e
+        if ! rc=$("$BASH" "$CONTROL_DIR/early-close.sh" "$NEEDLE" < <(printf '%s' "$hay") 2>/dev/null); then
+            bad "quiet grep must match for the early-close control"
+            return 1
+        fi
         if [[ "$rc" -ne 0 ]]; then
             HAYSTACK="$hay"
             HAYSTACK_KIB="$kib"
@@ -54,6 +61,9 @@ build_haystack() {
 }
 
 if ! build_haystack; then
+    if (( FAIL > 0 )); then
+        summarize "lib_assert assertion tests"
+    fi
     echo "SKIP: no haystack up to 8 MiB makes the piped form close early —" >&2
     echo "      this host cannot exhibit the regression, so the arms would be vacuous" >&2
     exit 3

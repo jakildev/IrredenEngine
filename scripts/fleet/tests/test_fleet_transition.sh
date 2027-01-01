@@ -33,6 +33,8 @@
 #        regardless of which lane parked the PR
 #   T18: a label list larger than the pipe buffer, tested label first → all
 #        three label tests still see the label
+#   T19: an add_first edge cut off after any REST label write has every
+#        addition on or no label changed, and a re-run finishes it
 
 set -euo pipefail
 
@@ -382,7 +384,7 @@ PY
 }
 stub_labels() {  # stub_labels <N>: sorted, space-joined
     python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["pulls"].get(sys.argv[2]) or s["issues"][sys.argv[2]]; print(" ".join(sorted(r["labels"])))' \
-        "$GH_STUB_STATE" "$1"
+        "$GH_STUB_STATE" "$1" | tr -d '\r'
 }
 throttle_arm() {  # throttle_arm <0|1> <edge> <kind> <N> <label...>: prints "rc|labels"
     local throttle="$1" edge="$2" kind="$3" num="$4" rc=0
@@ -453,6 +455,52 @@ grep -q "mark ready for review" "$TMPROOT/out" && \
 SEED_DRAFT=1 throttle_arm 0 verdict-approve pr 311 fleet:needs-fix >/dev/null
 assert_eq "$(stub_calls 'isDraft|^pr ready ')" "0" "T16 a verdict edge makes no draft read"
 assert_eq "$(cat "$GH_STUB_MISSES")" "" "T15/T16 every stub invocation was modeled"
+
+# === T19: add_first edges, cut off after each REST write ==================
+# The gh wrapper lets STOP_AFTER label writes through and refuses the rest, so
+# the labels are those of a process that ended there.
+echo "T19: an add_first edge over REST never removes before it has added"
+BIN3="$TMPROOT/bin-stop"
+mkdir -p "$BIN3"
+cat >"$BIN3/gh" <<'GHEOF'
+#!/usr/bin/env bash
+if [[ "$1 $2" == "api -X" ]]; then
+    (( $(wc -l <"$STOP_COUNT") < STOP_AFTER )) || { echo "HTTP 500" >&2; exit 1; }
+    echo "$3" >>"$STOP_COUNT"
+fi
+exec python3 "$STUB_GH" "$@"
+GHEOF
+chmod +x "$BIN3/gh"
+printf '@bash "%%~dp0gh" %%*\r\n' >"$BIN3/gh.bat"
+export STUB_GH="$BIN2/gh" STOP_COUNT="$TMPROOT/stop-count" STOP_AFTER
+ROUTED=(fleet:changes-made fleet:needs-fix human:re-review)
+first_arm() {  # first_arm <edge> <writes> <end labels> <added label> <start label...>
+    local edge="$1" writes="$2" end="$3" added="$4" start rc whole=1
+    shift 4
+    start=$(printf '%s\n' "$@" | sort | tr '\n' ' ' | sed 's/ $//')
+    for (( STOP_AFTER = 0; STOP_AFTER < writes; STOP_AFTER++ )); do
+        seed_stub pr 320 "$@"; : >"$STOP_COUNT"; rc=0
+        GH_STUB_THROTTLE=1 PATH="$BIN3:$PATH" "$WRAPPER" "$edge" 320 >"$TMPROOT/out" 2>&1 || rc=$?
+        [[ "$rc" == 1 ]] || { whole=0; echo "        stop $STOP_AFTER: exit $rc"; }
+        if (( STOP_AFTER == 0 )); then
+            [[ "$(stub_labels 320)" == "$start" ]] || whole=0
+        else
+            [[ " $(stub_labels 320) " == *" $added "* ]] || { whole=0; echo "        stop $STOP_AFTER: $(stub_labels 320)"; }
+        fi
+        GH_STUB_THROTTLE=1 PATH="$BIN2:$PATH" "$WRAPPER" "$edge" 320 >"$TMPROOT/out" 2>&1 || whole=0
+        [[ "$(stub_labels 320)" == "$end" ]] || { whole=0; echo "        re-run: $(stub_labels 320)"; }
+    done
+    assert_eq "$whole" "1" "T19 $edge: additions first at each of $writes stops, and a re-run finishes"
+    seed_stub pr 320 "$@"; : >"$STOP_COUNT"; rc=0
+    GH_STUB_THROTTLE=1 PATH="$BIN3:$PATH" "$WRAPPER" "$edge" 320 >"$TMPROOT/out" 2>&1 || rc=$?
+    assert_eq "$rc|$(wc -l <"$STOP_COUNT" | tr -d ' ')" "0|$writes" "T19 $edge: the stops covered every write"
+}
+first_arm verdict-over-budget 4 "fleet:design-blocked fleet:wip" fleet:design-blocked "${ROUTED[@]}"
+first_arm verdict-over-budget-owner 4 "fleet:design-blocked fleet:needs-human fleet:wip" \
+    fleet:needs-human "${ROUTED[@]}"
+first_arm design-unblock 2 "fleet:design-unblocked fleet:wip" fleet:design-unblocked \
+    fleet:design-blocked fleet:wip
+assert_eq "$(cat "$GH_STUB_MISSES")" "" "T19 every stub invocation was modeled"
 
 # === T17: reconcile R12's edges ===========================================
 echo "T17: a red approved head → its author, then a human"

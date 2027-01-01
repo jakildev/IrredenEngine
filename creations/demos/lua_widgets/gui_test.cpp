@@ -205,14 +205,12 @@ float g_undoSliderFinal = 0.0f;
 IREntity::EntityId g_dropdown = IREntity::kNullEntity;
 float g_zoomBefore = 0.0f;
 
-// The 40-item dropdown and 60-row list main.lua built, the list row it
-// selected (1-based), and each one's first visible item when its wheel shot
-// began.
 IREntity::EntityId g_longDropdown = IREntity::kNullEntity;
 IREntity::EntityId g_longList = IREntity::kNullEntity;
 int g_longListSelected = 0;
 int g_longDropdownTopBefore = -1;
 int g_longListTopBefore = -1;
+std::size_t g_heldHintGlyphs = 0;
 
 void recordRowEvent(char event, lua_Integer id) {
     g_rowEvents.push_back(event);
@@ -220,6 +218,7 @@ void recordRowEvent(char event, lua_Integer id) {
 }
 
 namespace {
+constexpr std::size_t kHintBadgeGlyphCount = 5;
 
 // Click coords are in screen px; the GUI canvas is
 // 640×720 trixels at the 1280×720 / gui_scale=1 config, so a gui-trixel maps
@@ -460,10 +459,10 @@ constexpr IRVideo::GuiInputEvent kLongDropdownWheelEvents[] = {
     {2, IRVideo::GuiInputEvent::Type::SCROLL, IRMath::ivec2(220, 600), IRMath::vec2(0.0f, -1.0f)},
 };
 
-// The list spans GUI x 510-630, y 642-714.
+// Screen pixel (860, 642) hits the center of the list at GUI (430, 642).
 constexpr IRVideo::GuiInputEvent kLongListWheelEvents[] = {
-    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(1140, 678)},
-    {2, IRVideo::GuiInputEvent::Type::SCROLL, IRMath::ivec2(1140, 678), IRMath::vec2(0.0f, -1.0f)},
+    {0, IRVideo::GuiInputEvent::Type::MOVE, IRMath::ivec2(860, 642)},
+    {2, IRVideo::GuiInputEvent::Type::SCROLL, IRMath::ivec2(860, 642), IRMath::vec2(0.0f, -1.0f)},
 };
 
 constexpr IRVideo::GuiInputEvent kDropdownTypeaheadEvents[] = {
@@ -1113,16 +1112,15 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
         );
     } else if (shotIndex == kHotkeyHintsHeldShot || shotIndex == kHotkeyHintsReleasedShot) {
         const bool held = shotIndex == kHotkeyHintsHeldShot;
-        static std::size_t heldGlyphs = 0;
         const std::size_t glyphs = IRPrefab::Text::screenQueue().drawnInstances_;
-        heldGlyphs = held ? glyphs : heldGlyphs;
+        g_heldHintGlyphs = held ? glyphs : g_heldHintGlyphs;
         const bool visible = IRPrefab::Widget::hintsVisible();
         logGuiAssert(
             shotIndex,
             "HOTKEY_HINTS",
             IREntity::kNullEntity,
             held ? "hints_visible" : "hints_hidden",
-            (held || glyphs < heldGlyphs) && visible == held,
+            (held || glyphs + kHintBadgeGlyphCount == g_heldHintGlyphs) && visible == held,
             fmt::format("glyphs={} visible={}", glyphs, visible)
         );
     } else if (shotIndex == kHotkeyCheckboxShot) {

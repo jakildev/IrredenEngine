@@ -273,9 +273,9 @@ class WorldConfig {
             "max_update_ticks_per_frame",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(8)
         );
-        // Test-only positive control for the input latency probe: sleep this
-        // many milliseconds between a frame's last OS-event poll and its
-        // RENDER. 0 (the default) never sleeps.
+        // Test-only fixed CPU load: busy-wait this many milliseconds between
+        // a frame's last OS-event poll and its RENDER. 0 (the default) adds
+        // nothing.
         m_config.addEntry(
             "input_latency_test_delay_ms",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::NUMBER>>(0.0)
@@ -321,6 +321,22 @@ class WorldConfig {
         m_config.addEntry(
             "metal_overlap_test_lead_mode",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::STRING>>("")
+        );
+        // Measurement-only: holds back the GPU work of chosen Metal frames by
+        // this many milliseconds. Zero injects nothing. The first frame is a row
+        // of the profile report's per-frame records; an interval of zero injects
+        // once. No creation sets these; a perf preset selects an arm.
+        m_config.addEntry(
+            "metal_test_gpu_delay_ms",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::NUMBER>>(0.0)
+        );
+        m_config.addEntry(
+            "metal_test_gpu_delay_first_frame",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(0)
+        );
+        m_config.addEntry(
+            "metal_test_gpu_delay_frame_interval",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::INTEGER>>(0)
         );
         m_config.addEntry(
             "presented_pick_previous_completed_test_fault",

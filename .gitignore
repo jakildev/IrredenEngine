@@ -2,6 +2,7 @@
 build/
 build-*/
 cmake-build-*/
+!/docs/perf/build-time/
 compile_commands.json
 .cache/
 CMakeUserPresets.json

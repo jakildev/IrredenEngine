@@ -269,15 +269,20 @@ when the human explicitly assigns game-side work, use
 
 ## Handling `fleet:design-blocked` PRs
 
-Workers escalate mid-task by labeling their PR `fleet:design-blocked` and
-posting a `## NEEDS-DESIGN` comment; those PRs wait for you (startup step 4
-lists them). When the fleet serves the design-answerer lane
-(`FLEET_DESIGN_ANSWERER=1`, [`design-answerer-protocol.md`](design-answerer-protocol.md)),
-a dispatched fable session works this section and the steward-proposal
-answers for you between cues; it escalates product calls with
-`fleet:needs-human` rather than deciding them.
+**Review overflow takes precedence, including epic children.** For
+`review_rounds` above three, read the latest findings and any owner answer.
+Wait for replay and clearance of `fleet:needs-human`. Everyone, including a
+decision round, replaces steps 4–5 with a signed ruling via
+`fleet-review-verdict --rule <bound|replace|split> <N> --body-file <file> --agent <name>`.
+Use `## Still blocks` and `## Does not block`. File the latter as follow-ups.
+Bound the PR’s claim explicitly in its body, name the replacement mechanism,
+or name the proven part to land and file the remainder, respectively.
 
-**Steward-first for epic children.** When the backing issue belongs to an
+Workers post `## NEEDS-DESIGN` for ordinary blocks. The dispatched
+[design answerer](design-answerer-protocol.md) escalates product calls with
+`fleet:needs-human`.
+
+**Steward-first for other epic children.** When the backing issue belongs to an
 epic (`**Part of epic:** #U`, or the umbrella's `## Children` checklist),
 the epic-steward triages first: derivable questions get a steward unblock;
 novel ones reach you as a `## STEWARD PROPOSAL` on the umbrella (labeled
@@ -330,14 +335,9 @@ Working a blocked PR:
    nor rewrite the issue's `## Plan`; drift the worker absorbs is its
    `## Plan departures` note in the PR body
    ([`PLANNING-PROTOCOL.md § Drift at pickup`](PLANNING-PROTOCOL.md#drift-at-pickup-adapt-record-escalate-only-on-a-contract-break)).
-5. **Swap the design labels via the named transition:**
-   ```
-   fleet-transition design-unblock <N>
-   ```
-   `fleet:design-unblocked` is the resume signal the worker loop polls
-   (`DESIGN_RESUME_LABELS`); the single edge cannot be half-executed, which
-   two separate `gh pr edit` calls can — a PR with `design-blocked` removed
-   and `design-unblocked` never added is stranded and unclaimable.
+5. For ordinary worker questions, run `fleet-transition design-unblock <N>`.
+   A single transition keeps the worker’s resume signal intact. For review
+   overflow, `--rule` posts the answer and performs this transition itself.
 
    No class edit is needed for a `fleet:sonnet` backing task: the resume
    tier is opus+-only, and `fleet-claim reconcile` R9 re-tags such an issue

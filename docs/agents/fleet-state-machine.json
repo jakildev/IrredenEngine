@@ -330,7 +330,7 @@
       "name": "fleet:checks-red",
       "scope": "pr",
       "color": "e99695",
-      "description": "Evidence, not an owner: fleet-claim reconcile R12 took fleet:approved off this PR, based on master, because its head has a completed, failed check of its own (not one whose failed suites all fail on master too, not a job GitHub never started, not stale runs tier-0 refreshes), or one that could not be compared with master for four hours. The owner is the label the same edge adds: fleet:needs-fix on the first such head, fleet:needs-human on a later one; R12's comment names the failed runs. A stack child keeps fleet:approved and waits on its parent PR. R12 removes it when the head moves or has no such failure. No lane filter, trigger hash, merger skip set or auto-merge blocking set reads it"
+      "description": "R12 evidence for a master-based PR. The scout routes own short failures before review. After approval reconcile also routes other own failures and failures unread for four hours. The owner is the label the same edge adds: fleet:needs-fix on the first such head, fleet:needs-human on a later one; R12's comment names the failed runs. A stack child keeps fleet:approved and waits on its parent PR. R12 removes it when the head moves or has no such failure. No lane filter, trigger hash, merger skip set or auto-merge blocking set reads it"
     },
     {
       "name": "fleet:human-deferred",
@@ -485,6 +485,55 @@
       "note": "Reviewer flags correctness/quality issues to address before merge. Drops a host pin: the review is new work no pane has sized by host yet, and the pane that takes it re-stamps the pin if what is left needs that host."
     },
     {
+      "name": "verdict-over-budget",
+      "scope": "pr",
+      "owner": "reviewer",
+      "add_first": true,
+      "remove": [
+        "fleet:approved",
+        "fleet:has-nits",
+        "fleet:needs-opus-recheck",
+        "fleet:awaiting-upstream-review",
+        "fleet:changes-made",
+        "human:re-review",
+        "fleet:needs-gl-host",
+        "fleet:needs-macos-host",
+        "fleet:needs-fix",
+        "fleet:design-proposed",
+        "fleet:design-unblocked"
+      ],
+      "add": [
+        "fleet:design-blocked",
+        "fleet:wip"
+      ],
+      "note": "Park the published findings for a design ruling."
+    },
+    {
+      "name": "verdict-over-budget-owner",
+      "scope": "pr",
+      "owner": "reviewer",
+      "add_first": true,
+      "remove": [
+        "fleet:approved",
+        "fleet:has-nits",
+        "fleet:needs-opus-recheck",
+        "fleet:awaiting-upstream-review",
+        "fleet:changes-made",
+        "human:re-review",
+        "fleet:needs-gl-host",
+        "fleet:needs-macos-host",
+        "fleet:needs-fix",
+        "fleet:design-proposed",
+        "fleet:design-unblocked"
+      ],
+      "add": [
+        "fleet:design-blocked",
+        "fleet:wip",
+        "fleet:needs-human"
+      ],
+      "note": "Park the published findings for the owner."
+    },
+    {
       "name": "checks-red-needs-fix",
       "scope": "pr",
       "owner": "reconcile",
@@ -502,7 +551,7 @@
         "fleet:checks-red",
         "fleet:needs-fix"
       ],
-      "note": "Reconcile R12: the first approved head of a PR based on master with a failed check of its own, or one that could not be compared with master for four hours, goes to the author lane. Never applied to a stack child: the orphaned-base repair needs its fleet:approved. No reviewer produced this finding, so it is not verdict-needs-fix; it clears the same stale verdict state and host pins. One comment naming the failed runs is posted first, and its marker keeps R12 from routing the same head twice."
+      "note": "R12 sends the first own short failure before review to the author. After approval this includes all own failures and failures unread for four hours. Never applied to a stack child: the orphaned-base repair needs its fleet:approved. No reviewer produced this finding, so it is not verdict-needs-fix; it clears the same stale verdict state and host pins. One comment naming the failed runs is posted first, and its marker keeps R12 from routing the same head twice."
     },
     {
       "name": "checks-red-needs-human",
@@ -523,7 +572,7 @@
         "fleet:checks-red",
         "fleet:needs-human"
       ],
-      "note": "Reconcile R12: a later, distinct approved head of the same PR, still based on master, failed a check of its own, so a human decides instead of a second author round. An earlier head sent back only because its failure could not be compared with master counts for a later head of the same kind, not for one with an own failure. Replacing fleet:needs-human with fleet:needs-fix returns it to the author; removing fleet:needs-human returns it to review."
+      "note": "R12 sends a later distinct failing master-based head to a human, including own short failures before review. An earlier head sent back only because its failure could not be compared with master counts for a later head of the same kind, not for one with an own failure. Replacing fleet:needs-human with fleet:needs-fix returns it to the author; removing fleet:needs-human returns it to review."
     },
     {
       "name": "verdict-needs-opus-recheck",
@@ -558,6 +607,7 @@
       "name": "design-unblock",
       "scope": "pr",
       "owner": "architect",
+      "add_first": true,
       "remove": [
         "fleet:design-blocked",
         "fleet:design-proposed"

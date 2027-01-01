@@ -114,12 +114,21 @@ if(NOT MSVC)
     target_compile_options(IrredenEngineDebugOptimization INTERFACE $<$<CONFIG:Debug>:${IRREDEN_DEBUG_OPT}>)
 endif()
 
+# Clang can use either library. Each reads only its own hardening setting.
+add_library(IrredenEngineFirstParty INTERFACE)
+if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+    target_compile_definitions(IrredenEngineFirstParty INTERFACE
+        $<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>
+        $<$<CONFIG:Debug>:_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE>
+    )
+endif()
+
 include(cmake/ir_functions.cmake)
 include(cmake/ir_quality_tools.cmake)
 
 add_subdirectory(${PROJECT_SOURCE_DIR}/engine)
-target_link_libraries(IrredenEngineMath PUBLIC IrredenEngineDebugOptimization)
-target_link_libraries(IrredenEngineProfile PUBLIC IrredenEngineDebugOptimization)
+target_link_libraries(IrredenEngineMath PUBLIC IrredenEngineDebugOptimization IrredenEngineFirstParty)
+target_link_libraries(IrredenEngineProfile PUBLIC IrredenEngineDebugOptimization IrredenEngineFirstParty)
 
 # Lua → C++ codegen tool used by creations and tests via irreden_lua_codegen().
 # Added after engine/ so the lua + sol2 targets are already declared.

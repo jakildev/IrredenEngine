@@ -46,6 +46,7 @@ jobs:
           filters: |
             covered:
               - 'scripts/**'
+              - 'engine/tools/bin/**'
               - 'test/**/*_test.sh'
               - 'test/tools/normalization_test.sh'
               - 'test/CMakeLists.txt'
@@ -71,11 +72,11 @@ jobs:
               - '.github/workflows/glsl-front-end.yml'
               - '.github/workflows/header-checks.yml'
               - '.github/workflows/rules-sweep.yml'
-              - '.github/workflows/include-layering.yml'
               - '.github/workflows/perf-gate.yml'
               - '.github/workflows/pr-closes-lint.yml'
               - '.github/workflows/comment-refs.yml'
-              - '.github/workflows/cpp-portability.yml'
+              - '.github/workflows/base-ratchets.yml'
+              - '.github/workflows/dependency-pins.yml'
               - 'docs/design/cpp-feature-matrix.md'
               - 'cmake/run_clang_format_changed.cmake'
               - 'cmake/run_clang_format_changed_standalone.cmake'
@@ -101,6 +102,7 @@ jobs:
               - 'engine/tools/bin/ir-perf-grid'
               - 'engine/tools/bin/ir-host-probe'
               - 'engine/tools/lib/concurrency_helpers.sh'
+              - 'engine/tools/lib/build_tree.py'
               - 'engine/tools/lib/quiet_window.py'
               - 'engine/tools/py/ir_build_record.py'
               - 'engine/tools/py/ir_hardware_probe.py'
@@ -196,8 +198,16 @@ jobs:
               - 'scripts/cpp_portability_traps.json'
               - 'scripts/lint_comment_refs.py'
               - 'scripts/lint_cpp_portability.py'
+              - 'engine/prefabs/irreden/render/pipeline_suite_registry.hpp'
+              - 'scripts/lint_creation_pipelines.py'
+              - 'scripts/lint_creation_size.py'
+              - 'scripts/lint_duplicate_functions.py'
+              - 'scripts/lint_instruction_refs.py'
+              - 'scripts/tests/test_lint_creation_pipelines.py'
+              - 'scripts/tests/test_lint_creation_size.py'
               - 'scripts/lint_include_layering.py'
               - 'scripts/lint_instruction_size.py'
+              - 'scripts/short_checks.py'
               - 'scripts/lint_instruction_size_baseline.json'
               - 'scripts/check_cmake_ratchets_against.py'
               - 'scripts/check_ratchet_baseline_edits.py'
@@ -233,6 +243,11 @@ jobs:
               - 'scripts/render-verify.py'
               - 'scripts/verify_common.py'
               - 'test/catalog/fixtures/root/docs/design/x.md'
+
+      - name: Lint Bash builtin pipes to quiet grep
+        if: github.event_name != 'pull_request' || steps.filter.outputs.covered == 'true'
+        run: |
+          python3 scripts/fleet/lint_quiet_grep_pipes.py
 
       # The changed paths are read from the merge commit inside the tool. A fork
       # chooses their names, so they never reach this script's text.

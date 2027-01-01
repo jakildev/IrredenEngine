@@ -208,7 +208,7 @@ local longListItems = {}
 for i = 1, 60 do
     longListItems[i] = string.format("ROW %02d", i)
 end
-local longList = IRGui.makeList(510, 642, 120, 72, longListItems, LONG_LIST_SELECTED, IRText.Size.SMALL)
+local longList = IRGui.makeList(370, 606, 120, 72, longListItems, LONG_LIST_SELECTED, IRText.Size.SMALL)
 IRTest.setLongList(longList, LONG_LIST_SELECTED)
 
 -- An action registered from Lua. Its key (J), the PULSE button and
@@ -252,7 +252,7 @@ IRGui.setHelp(pairedSlider, "Drag to change the value shown in the number field.
 IRGui.setHelp(pairedField, "Edit the number to adjust the paired slider.")
 IRGui.setHelp(portraitRegion, "Preview the selected cube through a separate camera.")
 IRGui.setHelp(retargetButton, "Switch the portrait camera to the second cube.")
-IRGui.setHelp(rowRegion, "Click anywhere on the highlighted row to select it.")
+IRGui.setHelp(rowRegion, "Hover to see the > marker. Click the row to run its Lua callback.")
 IRGui.setHelp(scrollRegion, "Scroll here to page through the twelve rows.")
 IRGui.setHelp(undoSlider, "Drag to change a value that you can undo and redo.")
 IRGui.setHelp(dropdown, "Open the menu to choose one of twenty options.")
@@ -282,7 +282,7 @@ if handOffMode ~= "off" then
               " error=" .. tostring(r.error))
         return r
     end
-    IRGui.makeButton(260, 620, 240, 80, "HAND OFF", function() handOff() end)
+    IRGui.makeButton(250, 620, 110, 80, "HAND OFF", function() handOff() end)
 
     local C_HandOffClock = IRComponent.register("LuaWidgetsHandOffClock", { n = 0 })
     IREntity.singleton(C_HandOffClock)

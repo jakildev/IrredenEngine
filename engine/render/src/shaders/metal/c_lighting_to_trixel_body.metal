@@ -273,28 +273,52 @@ kernel void IR_LIGHTING_KERNEL_NAME(
     }
 
 #if IR_SHAPE_RECEIVER
-    // The smooth-yaw store keeps one integer depth under three face slots, and
-    // the slot a texel displays changes as the surface turns. The owner's field
-    // normal at the recovered position does not depend on that slot.
+    // The winning face slot can change as a curved surface turns. Recover the
+    // field normal in the frame that actually stored this sample.
     if (!sourceMode && !detachedCanvas && frameData.normalOptions.x != 0 &&
-        voxelFrameData.perAxisRoute == 0 && voxelFrameData.residualYaw != 0.0f &&
-        !spatialViewEnabled(voxelFrameData.cameraViewRotation) &&
-        frameData.shapeReceiverOptions.x > 0 && frameData.shapeReceiverOptions.z != 0) {
+        voxelFrameData.perAxisRoute == 0 && !spatialViewEnabled(voxelFrameData.cameraViewRotation) &&
+        frameData.shapeReceiverOptions.x > 0 &&
+        (voxelFrameData.residualYaw != 0.0f) == (frameData.shapeReceiverOptions.z != 0)) {
         const uint fieldOwnerKey = receiverOwners[uint(pixel.y * size.x + pixel.x)];
         const int fieldShapeIndex = fieldOwnerKey != 0xffffffffu
             ? receiverTiles[fieldOwnerKey / kShapeSamplesPerTile].shapeIndex
             : -1;
-        if (fieldShapeIndex >= 0) {
-            worldNormal = shapeFieldNormal(
-                receiverShapes[fieldShapeIndex],
-                trixelCanvasPixelToWorld3DSmoothYaw(
-                    pixel, rawDepth, voxelFrameData.trixelCanvasOffsetZ1,
-                    voxelFrameData.frameCanvasOffset, voxelFrameData.voxelRenderOptions,
-                    voxelFrameData.visualYaw
-                ),
-                rotateYawZInv(float3(1.0f), voxelFrameData.visualYaw),
-                worldNormal
-            );
+        if (fieldShapeIndex >= 0 && fieldShapeIndex < frameData.shapeReceiverOptions.x) {
+            // Sharing a gradient call across inverses changes smooth-yaw rounding on Metal.
+            if (frameData.shapeReceiverOptions.z != 0) {
+                worldNormal = shapeFieldNormal(
+                    receiverShapes[fieldShapeIndex],
+                    trixelCanvasPixelToWorld3DSmoothYaw(
+                        pixel, rawDepth, voxelFrameData.trixelCanvasOffsetZ1,
+                        voxelFrameData.frameCanvasOffset, voxelFrameData.voxelRenderOptions,
+                        voxelFrameData.visualYaw
+                    ),
+                    rotateYawZInv(float3(1.0f), voxelFrameData.visualYaw),
+                    worldNormal
+                );
+            } else {
+                const bool smoothMode = voxelFrameData.voxelRenderOptions.x != 0 &&
+                                        voxelFrameData.voxelRenderOptions.y > 1;
+                const int fieldDepth = cardinalShapeReceiverDepth(
+                    rawDepth, voxelFrameData.voxelRenderOptions.y, true, smoothMode,
+                    frameData.shapeReceiverOptions.y != 0
+                );
+                const int quarter = rasterYawCardinalIndex(voxelFrameData.rasterYaw);
+                ShapeDescriptor fieldShape = receiverShapes[fieldShapeIndex];
+                fieldShape.worldPosition = float4(
+                    cardinalFieldCenter(fieldShape.worldPosition.xyz, quarter),
+                    fieldShape.worldPosition.w
+                );
+                worldNormal = shapeFieldNormal(
+                    fieldShape,
+                    trixelCanvasPixelToWorld3D(
+                        pixel, fieldDepth, voxelFrameData.trixelCanvasOffsetZ1,
+                        voxelFrameData.frameCanvasOffset, voxelFrameData.voxelRenderOptions, quarter
+                    ),
+                    rotateCardinalZInv(float3(1.0f), quarter),
+                    worldNormal
+                );
+            }
         }
     }
     worldNormal = receiverFaceNormal(canvasSunShadow.read(uint2(pixel)).a, worldNormal);

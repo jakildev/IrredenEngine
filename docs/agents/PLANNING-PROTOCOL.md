@@ -78,17 +78,22 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
    with `## Plan` (`## Plan: <title>` is accepted); the queue gate and the
    implementing worker key on that prefix.
 
-   A plan is a contract, not a script: **Scope** (what done means),
-   **Decisions** (what is locked), and **Acceptance criteria** (runnable,
-   positive-fire) carry the contract; everything else is context the
-   implementer may depart from. About a page (§ "Plans are lightweight"),
-   covering:
-
-   - **Verified current state and confirmed repro.** For a defect, the
-     repro you ran against the actual code path, not the path the issue
-     guesses at. A negative claim that motivates new infrastructure ("the
-     engine does not do X") is source-verified across the full candidate
-     set before the approach commits to building.
+   Lock Scope, Decisions and runnable Acceptance criteria (§ "Plans are lightweight").
+   - **Verified current state.** Reproduce defects on the actual code path.
+     Check all candidate sources before declaring a capability absent.
+   - **Fault model.** Engine plans (including light plans) must declare one for
+     Affected files in `scripts/fleet/` except `tests/` and Markdown, or
+     `engine/tools/{bin/ir-acquire,lib/concurrency_helpers.sh,lib/quiet_window.py}`.
+     Lint checks presence. Plan review rejects false exemptions and requires a
+     model anywhere locks, leases, claims, dispatch, merge gates, command guards
+     or external format parsers change. For unrelated edits give a one-line reason.
+     Name concurrent actors, interleavings, steps, faults, invariants, accepted
+     and refused inputs and exclusions. Consider death between steps, refused
+     signals, storage failures, clock jumps, stale reads and API failures.
+     Name a mechanism guaranteeing universal claims or limit them to listed cases.
+     Require a runnable criterion covering the model with a fixture-local table,
+     generator or seeded schedules. PR evidence gives command, cases/count, seed
+     if applicable and result.
    - **Mechanism premises are measured, not asserted.** When a phase's
      lever rests on a measurable claim (where a cost lives, which path
      dominates, that a stage fires, that two values share storage), cite an
@@ -121,15 +126,9 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
      must do (close, revise direction), and `planning-release`. A parked
      issue leaves the projection; removing `fleet:needs-human` re-enters it.
 
-     No choreography: no file-by-file step lists, paste-ready code,
-     line-number anchors, or pickup instructions beyond a phase-0 bail. An
-     `### Approach sketch` is welcome and advisory.
-     Investigation done during planning is recorded as facts (Verified
-     current state, Decisions), never re-cast as steps.
-   - **Sibling and in-flight reconciliation.** Check the parent ticket's
-     other carve-offs and every open PR on the same surface; a plan that
-     duplicates or contradicts one wastes a worker round. Reconcile by
-     ownership, never by sequencing (§ "Plans are lightweight").
+     Keep findings in Verified current state or Decisions and any advisory
+     path in `### Approach sketch`. Omit code, line anchors and step lists.
+   - **Reconcile ownership** with sibling tasks and open PRs on this surface.
    - **One task or a stack**, with a model tag per piece — FLEET.md §"Model split".
    - **Gated self-config stays out of Affected files** (`fleet-plan-lint` warns).
      Write its exact change under `### Owner action`; the rest is still workable,
@@ -188,9 +187,10 @@ plan goes stale on the next surface move and costs a re-plan, not a rebase:
    <measured facts with sources; the confirmed repro for a defect>
 
    ### Decisions
-   <the calls this plan locks, with rejected alternatives; everything not
-   locked here is the implementer's — mark a deliberately open detail
-   `(implementer's call)`>
+   <locked calls and rejected alternatives>
+
+   ### Fault model
+   <where required, the model or reason for exemption>
 
    ### Affected files
    - `path/to/file.hpp` — <what changes>  (best-known set, not a contract)
@@ -367,7 +367,7 @@ dispatcher routes it to the sonnet lane.
 3. **Post a thin `## Plan` comment**: `**Model:** sonnet`, then `### Scope`
    (one line), `### Decisions` ("implement as described" plus the concrete
    edit), `### Affected files`, `### Acceptance criteria` (with validators).
-   Use headings: `fleet-plan-lint` does not read bold labels.
+   Use headings, including `### Fault model` where step 2 requires it.
 4. **Run `fleet-plan-lint <N>`** (`--repo game` for game issues):
    - **exit 0** → remove `fleet:needs-plan` (do **not** add
      `fleet:plan-review`) and release; ingest queues it next tick. The impl

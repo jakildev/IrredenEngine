@@ -31,29 +31,12 @@ name: Format Check
 #
 # Path-filtered to the surface clang-format actually rewrites (the
 # irreden_collect_quality_files search roots) plus the files that implement the
-# gate. The two `paths:` blocks are duplicated because GitHub Actions has no
-# YAML anchors — keep them in sync; scripts/fleet/tests/test_workflow_paths_sync.sh
-# ratchets that they do, and its T4 ratchets that fleet-tests.yml triggers on
-# this file.
+# gate.
+#
+# No push trigger: the gate reads a diff, and the one a merge lands was read by
+# its pull request's run.
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'engine/**'
-      - 'creations/**'
-      - 'test/**'
-      - 'tools/**'
-      - 'cmake/ir_quality_tools.cmake'
-      - 'cmake/ir_clang_format_pin.cmake'
-      - 'cmake/run_clang_format_changed.cmake'
-      - 'cmake/run_clang_format_changed_standalone.cmake'
-      - 'scripts/fleet/tests/lib_clang_format_pin.sh'
-      - 'scripts/fleet/tests/test_format_changed_line_scoping.sh'
-      - 'scripts/fleet/tests/test_format_changed_standalone.sh'
-      - 'requirements-dev.txt'
-      - '.clang-format'
-      - '.github/workflows/format-check.yml'
   pull_request:
     paths:
       - 'engine/**'
@@ -128,12 +111,9 @@ jobs:
         run: |
           case "${{ github.event_name }}" in
             pull_request) base="$(git rev-parse --verify --quiet 'HEAD^1^{commit}' || true)" ;;
-            push)         base='${{ github.event.before }}' ;;
             *)            base='' ;;   # workflow_dispatch: no event base
           esac
-          # `before` is the all-zero sha on a branch's first push and can point
-          # at a discarded commit after a force-push; workflow_dispatch carries
-          # no base at all. Fall back to the previous commit in each case.
+          # A manual run carries no base: fall back to the previous commit.
           if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null 2>&1; then
             base="$(git rev-parse --verify --quiet 'HEAD~1^{commit}' || true)"
           fi

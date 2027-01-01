@@ -891,8 +891,82 @@ FIXTURE
 )
 echo 'VALUE = 2' > "$FIX/scripts/fleet/fleet_zz_added_by_fix.py"
 control "$IMPORT_SUITE" HEAD
-assert_eq "$RC" "2" "a module that does not import at the ref is a setup failure"
+assert_eq "$RC" "0" "a module that does not import at the ref counts as the ref failing"
+assert_contains "$OUT" "MEANINGFUL: the suite could not be imported at HEAD" "... and says why"
+assert_contains "$OUT" "ModuleNotFoundError: No module named 'fleet_zz_added_by_fix'" \
+    "... quoting the exception"
+assert_contains "$OUT" "No per-case count" "... claiming no per-case count"
+assert_contains "$OUT" "For the PR body" "... with a line to paste"
+assert_absent "$OUT" "fails only at HEAD" "... and no kinds"
+
+# import_control <label> <module-level line> [<line appended to fleet_fixture.py>]
+import_control() {
+    local label="$1" line="$2" added="${3:-}" suite
+    suite=$(new_suite test_zz_at_import.py <<FIXTURE
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import fleet_fixture
+
+$line
+
+
+class Control(unittest.TestCase):
+    def test_passes(self):
+        pass
+
+
+unittest.main()
+FIXTURE
+)
+    [[ -z "$added" ]] || echo "$added" >> "$FIX/scripts/fleet/fleet_fixture.py"
+    control "$suite" HEAD
+    fix_git checkout -q -- scripts/fleet/fleet_fixture.py
+    rm -f "$suite"
+}
+
+import_control "attribute" "ADDED = fleet_fixture.ADDED" "ADDED = 1"
+assert_eq "$RC" "0" "a symbol only the fix adds, read at import, is the ref failing"
+assert_contains "$OUT" "AttributeError: module 'fleet_fixture' has no attribute 'ADDED'" \
+    "... quoting the attribute"
+
+import_control "name" "from fleet_fixture import ADDED" "ADDED = 1"
+assert_eq "$RC" "0" "a name only the fix adds is the ref failing"
+assert_contains "$OUT" "ImportError: cannot import name 'ADDED'" "... quoting the name"
+assert_contains "$OUT" "<stage>/scripts/fleet/fleet_fixture.py" "... with the stage path masked"
+
+import_control "other error" "if not hasattr(fleet_fixture, 'ADDED'): raise RuntimeError('old')" \
+    "ADDED = 1"
+assert_eq "$RC" "2" "any other exception at import is still a setup failure"
 assert_contains "$OUT" "printed no tally at HEAD" "... on the stage it names"
+assert_absent "$OUT" "For the PR body" "... with no line to paste"
+
+import_control "shared abort" "ADDED = fleet_fixture.ADDED"
+assert_eq "$RC" "2" "an abort both runs share is a setup failure"
+assert_contains "$OUT" "printed no tally on the working tree" "... named on the working tree"
+
+FAILING_AFTER=$(new_suite test_zz_import_then_fails.py <<'FIXTURE'
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import fleet_zz_added_by_fix
+
+
+class Control(unittest.TestCase):
+    def test_value(self):
+        self.assertEqual(fleet_zz_added_by_fix.VALUE, 3)
+
+
+unittest.main()
+FIXTURE
+)
+control "$FAILING_AFTER" HEAD
+assert_eq "$RC" "2" "an import abort is not coverage while the working tree fails"
+assert_contains "$OUT" "the working tree does not pass" "... and says so"
 assert_absent "$OUT" "For the PR body" "... with no line to paste"
 
 CLASS_SUITE=$(new_suite test_zz_class.py <<'FIXTURE'
@@ -1673,5 +1747,36 @@ assert_eq "$RC" "2" "an own-tally 0/0 run exits 2 rather than reporting a verdic
 assert_contains "$OUT" "reported 0 assertions" "the empty-run error names the cause"
 assert_absent "$OUT" "VACUOUS" "an empty own-tally run never claims the suite failed to distinguish"
 rm -f "$OWNEMPTY"
+
+echo "--- neither run inherits the pane's fleet variables ---"
+# The fixture repository holds no dispatch wrapper, so the wrapper-assigned
+# name can only be dropped by reading the set beside the tool.
+SEEN="$TMPROOT/pane-env"
+PANE_SUITE=$(new_suite test_zz_tmp_pane_env.sh <<FIXTURE
+$FIXTURE_HEAD
+fn=unset; declare -F gh >/dev/null && fn=set
+echo "engine=\${FLEET_ENGINE_ROOT-unset} game=\${FLEET_GAME_ROOT-unset} identity=\${FLEET_GH_IDENTITY-unset}" \\
+    "model=\${FLEET_ROLE_MODEL-unset} events=\${FLEET_GH_EVENT_ROOT-unset} gh=\$fn keep=\${UNRELATED_KEEP-unset}" \\
+    >> "$SEEN"
+ok "ran"
+summarize
+FIXTURE
+)
+set +e
+OUT=$(
+    gh() { :; }
+    export -f gh
+    export FLEET_ENGINE_ROOT="$TMPROOT/decoy" FLEET_GAME_ROOT="$TMPROOT/decoy/game" \
+        FLEET_GH_IDENTITY=decoy FLEET_ROLE_MODEL=decoy FLEET_GH_EVENT_ROOT="$TMPROOT/decoy/events" \
+        UNRELATED_KEEP=yes
+    cd "$FIX" && "$WRAPPER" "$PANE_SUITE" HEAD 2>&1
+)
+RC=$?
+set -e
+assert_eq "$RC" "1" "the probe suite holds on both trees"
+clean="engine=unset game=unset identity=unset model=unset events=unset gh=unset keep=yes"
+assert_eq "$(cat "$SEEN" 2>/dev/null)" "$clean"$'\n'"$clean" \
+    "the ref run and the working-tree run both start without them"
+rm -f "$PANE_SUITE"
 
 summarize "fleet-positive-control tests"

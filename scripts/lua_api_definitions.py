@@ -113,6 +113,33 @@ FUNCTION_DOCS = {
         "",
         "Text is measured as `IRText.measureCaption` measures it with the same `spec`.",
     ),
+    "IRText.stepSize": (
+        "`IRText.stepSize(sizePx, direction, font?) -> sizePx`.",
+        "",
+        "The entry of `IRText.strikeSizes(font)` next above `sizePx` (`direction`",
+        "above 0) or next below it (`direction` below 0); `sizePx` itself when no",
+        "entry lies that way. A font with an outline source steps by one pixel,",
+        "up to the largest size it draws at the text scale.",
+    ),
+    "IRText.strikeSizes": (
+        "`IRText.strikeSizes(font?) -> { sizePx, ... }`, ascending.",
+        "",
+        "The sizes `font` (absent or nil = the default font) draws from one of its own",
+        "bitmap strikes, unreplicated, at the current `IRText.textScale()`. Any other",
+        "size draws a smaller strike, replicated where a whole multiple fits. Empty",
+        "for a font with an outline source, which draws every size exactly, and while",
+        "the default is the lattice glyph sets.",
+    ),
+    "IRText.textScale": (
+        "`IRText.textScale() -> integer`, device pixels per pixel of a font size.",
+        "",
+        "The whole scale native GUI text draws at: a `{ font, size }` run is",
+        "`size * textScale()` device pixels. It is the text scale setting (the",
+        "`gui_text_scale` config key, the settings menu's TEXT SCALE row) when above 0,",
+        "else the display's content scale rounded, and 1 while the GUI composites",
+        "through the game framebuffer. It changes with the setting and the display, and",
+        "reads 1 until the render pipeline is registered: read it where it is used.",
+    ),
 }
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -206,6 +233,8 @@ def emit_node(node: dict, expression: str, type_name: str, lines: list[str]) -> 
         return
     if kind != "table":
         raise ValueError(f"unknown node kind {kind!r}")
+    # LuaLS reports an undefined field only on a value of a named class.
+    lines.append(f"---@class {type_name}")
     lines.append(f"{expression} = {{}}")
     for name, child in sorted(node.get("members", {}).items()):
         lines.append("")

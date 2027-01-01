@@ -82,10 +82,10 @@ scene, 1 ms slices raised the `input_to_present_ms` mean by 0.557 ms (standard
 error 0.078, 30 interleaved pairs). A probe of the same build read +0.496 ms at
 1 ms, +0.385 ms at 4 ms and +0.002 ms with one sleep
 ([measurement](https://github.com/jakildev/IrredenEngine/issues/4997#issuecomment-7709264414)).
-The cost is that completion does not bound Metal's wait. After a GPU spike the
-inflated estimate can hold later frame starts past the end of the GPU work;
-[#5964](https://github.com/jakildev/IrredenEngine/issues/5964) owns that. A frame
-that has already finished when the policy looks is not paced on either backend.
+The cost is that completion does not bound Metal's wait, so the estimate that
+sets the wait has to be bounded instead ([GPU sample limit](#gpu-sample-limit)).
+A frame that has already finished when the policy looks is not paced on either
+backend.
 
 The profile report times that call as `presented_drawable_wait_ms`, over every
 steady frame that acquired a drawable, and derives `frame_cpu_work_ms` per
@@ -105,7 +105,10 @@ that start read, the pacing wait, the input holds, the predictor's raw CPU
 sample beside the main thread's on-CPU time over the same interval
 (`CLOCK_THREAD_CPUTIME_ID`), the joins in `present()`, the CPU-bound
 classification, and the logical CPU (`pthread_cpu_number_np`) the frame
-started and presented on. Frame time, update ticks, staged bytes, frames in
+started and presented on. It also carries how far the CPU start fell after the
+GPU end of the frame it waited on (negative when it overlapped that frame), and
+whether that frame's GPU sample was limited; both are absent on a joined start,
+which waited on none. Frame time, update ticks, staged bytes, frames in
 flight, the drawable wait and the latency endpoints join by frame index; an
 absent field prints `-`. The index join holds because a profile window opens
 at the top of a loop frame, so every series starts on the same frame; a report
@@ -132,7 +135,10 @@ zero, also preset-only) splits that sleep into bounded slices to measure the
 effect of repeated wakeups. `WorldConfig::metal_overlap_test_lead_mode`
 (default empty, also preset-only) pins the lead to `"short"` or `"long"` while
 the predictor keeps sampling and recording its estimates, so an arm can hold
-the mode while the work and the waits stay free. Repeated 1 ms sleeps, not
+the mode while the work and the waits stay free.
+`WorldConfig::metal_test_gpu_delay_ms` (default zero, also preset-only) holds
+back the GPU work of chosen frames, so they read as long GPU frames; its
+first-frame and interval keys count in rows of these records. Repeated 1 ms sleeps, not
 lead mode, make efficiency-core starts common on the measured M4 Max. The
 work there is about three times slower, and an inflated sample can then hold
 the long lead
@@ -190,6 +196,19 @@ up to a 4 ms adjustment. The 19:1 step ratio targets a 95% hit rate when
 the controller operates within its bounds. Both devices use the same 19%
 and 55% lead fractions and 20 μs short-mode input deadline.
 
+The CPU work outside the 55% long-lead share runs after the predicted GPU end
+and delays the next submission by as much. On an RTX 3060 Ti with OpenGL and CPU
+work at half the GPU frame, a paced frame therefore takes 2.064 ms longer than an
+unpaced one. That cost is accepted: two larger OpenGL shares were measured, and
+neither met the limit on added mean input latency. At 74% the frame cost was
+0.955 ms and latency rose 0.273 ms over the serialized arm, against a 0.173 ms
+limit. At 70% they were 1.016 ms and 0.486 ms, against 0.093 ms. The mean time
+from submission to GPU end was 13.393 ms serialized and 13.663 ms paced at 74%,
+and 14.211 and 14.452 ms at 70%. The two captures are not comparable with each
+other: unguarded runs after the 70% one read 55% over the limit too, although it
+had met it in its own matrix. The cause of the added latency is not established
+([record](../perf/input-latency/README.md#half-cpu-load-2026-12-30)).
+
 On OpenGL the CPU construction estimate excludes the intentional waits
 before event polls. Metal's estimate keeps them, along with the
 `nextDrawable()` wait of a presented frame. The profiler still records the full
@@ -228,6 +247,40 @@ once after input state advances, reporting age relative to that tick's poll.
 The pick-age row covers all profiled INPUT ticks, including warmup; the frame
 latency rows exclude their first quarter. Stale picks remain counted once per
 INPUT tick.
+
+## GPU sample limit
+
+One long GPU frame would otherwise raise the running mean for dozens of frames,
+and Metal's single sleep would hold each of their starts past the end of its
+GPU work. A GPU sample therefore enters the mean as
+
+    min(sample, max(1.5 * estimate, previous raw sample))
+
+The first sample seeds the estimate. One long frame moves it by at most 5%, which
+the 2 ms active tail absorbs for estimates up to about 40 ms, since that tail
+polls completion. Two long samples in a row count as a load change, and the
+second enters in full, so a rise in load is followed about as fast as without
+the limit. A sample inside the limit leaves the arithmetic untouched. The ratio is
+`FrameStartPacingParameters::gpuSampleLimitRatio_`; only Metal sets it. OpenGL's
+sliced sleep already ends within one slice of completion.
+
+With a 200 ms GPU frame injected into the offscreen million 0° scene (Release,
+M4 Max), the worst later start fell 15.8 to 16.7 ms past GPU completion without
+the limit, and none fell past it with the limit. Uninjected runs limited no
+steady sample
+([gpu-spike record](../perf/metal-frame-overlap/gpu-spike/README.md)).
+
+- **No slices.** They bound the wait, but the extra wakes cost more latency on
+  every frame than the bound allows ([scheduling](#input-scheduling-and-measurement)).
+- **No semaphore.** A wait that completion interrupts bounds the stall and leaves
+  the estimate inflated. In a probe its starts were later than this rule's, and
+  it adds a completion handler and a cross-thread signal to every frame.
+- **Consecutive long frames still stall.** The second enters in full by design.
+  A model of two 200 ms frames in a row reads 17.3 ms worst, against 33.8 ms
+  without the limit.
+- **The readings are offscreen.** A presented frame can also block in
+  `nextDrawable()`, which is inside Metal's CPU sample and which this rule does not
+  limit. The effect of a GPU spike there is unmeasured.
 
 ## Frame timing observation boundaries
 
@@ -272,9 +325,7 @@ The drawable-wait subtraction was a rejected experiment, not an estimator
 change: see the [drawable-wait record](../perf/metal-frame-overlap/drawable-wait/README.md),
 the [architect direction](https://github.com/jakildev/IrredenEngine/pull/5859#issuecomment-7663729008),
 and [#5734](https://github.com/jakildev/IrredenEngine/issues/5734). The
-presented-window latency gate is still 0.005 ms short in the million scene; the
-rest of that gap belongs to
-[#5964](https://github.com/jakildev/IrredenEngine/issues/5964). The
+presented-window latency gate is still 0.005 ms short in the million scene. The
 one-executing-submission bound, backend-specific admission, CPU-bound fallback,
 and measurement-only `metal_cpu_bound_overlap` are unchanged.
 

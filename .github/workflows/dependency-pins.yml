@@ -5,13 +5,33 @@ name: Dependency Pins
 # fixed ref; never UPDATE_DISCONNECTED), and each dependency's page under
 # docs/text/dependencies/ names that pin and has one README.md row.
 # scripts/lint_dependency_pins.py checks it; its hermetic suite runs beside it.
-# Unfiltered on purpose: a declaration can appear in any CMake file, and a
-# path list would let a new one land unchecked.
+# A declaration can appear in any CMake file, so the first two patterns admit
+# every CMakeLists.txt and *.cmake in the tree, one that does not exist yet
+# included. The rest are the other files the lint reads, and the suite fails
+# when the lint reads a file these lists do not admit. Keep the two in sync.
 
 on:
   push:
     branches: [master]
+    paths:
+      - '**CMakeLists.txt'
+      - '**.cmake'
+      - 'README.md'
+      - 'docs/text/dependencies/**'
+      - 'engine/render/third_party/metal-cpp/Metal/MTLVersion.hpp'
+      - 'scripts/lint_dependency_pins.py'
+      - 'scripts/fleet/tests/test_lint_dependency_pins.py'
+      - '.github/workflows/dependency-pins.yml'
   pull_request:
+    paths:
+      - '**CMakeLists.txt'
+      - '**.cmake'
+      - 'README.md'
+      - 'docs/text/dependencies/**'
+      - 'engine/render/third_party/metal-cpp/Metal/MTLVersion.hpp'
+      - 'scripts/lint_dependency_pins.py'
+      - 'scripts/fleet/tests/test_lint_dependency_pins.py'
+      - '.github/workflows/dependency-pins.yml'
   workflow_dispatch:
 
 concurrency:

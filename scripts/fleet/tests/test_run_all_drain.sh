@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# Tests for run_all.sh: a suite passes only once nothing it started is left running.
+#
+# Hermetic: every case runs a copy of run_all.sh beside SYNTHETIC fixture
+# suites in a temp dir, as test_run_all.sh does.
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$SCRIPT_DIR/lib_preflight.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all.sh
+source "$SCRIPT_DIR/lib_run_all.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_processes.sh
+source "$SCRIPT_DIR/lib_run_all_processes.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_leftovers.sh
+source "$SCRIPT_DIR/lib_run_all_leftovers.sh"
+
+echo "T44: a suite passes only when the process table has shown that it left nothing running"
+d=$(new_repo_sandbox t44)
+no_table=$(no_table_bin no-table)
+for result in 0 1 3; do
+    write_leftover_suite "$d/test_exit$result.sh" "$result"
+done
+commit_sandbox "$d"
+# $1 = arm, $2 = directory with the arm's ps, rest = runner arguments. The
+# survivors are counted before the check that ends them.
+passed_run_of() {
+    local bin="$2"
+    tree_env "$d" "undrained-$1"
+    shift 2
+    out=$(PATH="$bin:$PATH" bash "$d/run_all.sh" "$@" 2>&1); rc=$?
+    lines=$(result_lines "$out")
+    left=$(tree_running | wc -l | tr -d ' ')
+}
+undrained_lines="FAIL  test_exit0.sh (cleanup incomplete)
+FAIL  test_exit1.sh (exit 1)
+FAIL  test_exit3.sh (cleanup incomplete)"
+note="      | cleanup incomplete: processes this suite started may still run"
+for arm in timed untimed jobs; do
+    case "$arm" in
+        timed)   run_args=(--timeout 600) ;;
+        untimed) run_args=(--timeout 0) ;;
+        jobs)    run_args=(--jobs 2 --timeout 600) ;;
+    esac
+    OWN_GROUP=1 passed_run_of "$arm" "$no_table" "${run_args[@]}"
+    tree_survivors >/dev/null
+    assert_eq "$rc" "1" "T44 $arm: the run fails with no process table"
+    assert_eq "$lines" "$undrained_lines" "T44 $arm: a passed and a skipped suite both count as failed"
+    assert_eq "$(grep -cFx "$note" <<<"$out")" "3" "T44 $arm: each result block says that processes may still run"
+    assert_eq "$(grep -cFx '      | the process table could not be read' <<<"$out")" "3" "T44 $arm: ... and why"
+    assert_eq "$left" "$(grep -c . "$TREE_DIR/pids")" "T44 $arm: control: what the suites left did still run"
+done
+
+# The process this ps adds is in the suite's group and does not end.
+real_ps=$(command -v ps || echo false)
+if "$real_ps" -ax -o pid= >/dev/null 2>&1; then
+    ghost=$(no_table_bin ghost "$real_ps \"\$@\"
+echo \"4999999 1 \$($real_ps -o pgid= -p \$\$) S 00:01 Mon Jan  1 00:00:00 2024 will-not-end\"")
+    passed_run_of ghost "$ghost" --only exit0
+    assert_eq "$rc:$lines" "1:FAIL  test_exit0.sh (cleanup incomplete)" "T44 a process that outlives KILL fails the suite"
+    assert_contains "$out" "$note" "T44 the result block says so"
+    assert_eq "$(sed -n 's/^      | *4999999 .* //p' <<<"$out")" "will-not-end" "T44 ... and names the process"
+    assert_eq "$(tree_survivors)" "" "T44 what could be ended is gone"
+else
+    echo "T44: the arms that need ps did not run"
+fi
+
+if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+    passed_run_of late "$(late_table_bin late 2)" --only exit0
+    assert_eq "$rc:$lines" "0:PASS  test_exit0.sh" "T44 a reading that failed twice is made again"
+    [[ "$(cat "$TREE_DIR/reads")" -gt 2 ]] && ok "T44 control: there were readings after the failed ones" \
+        || bad "T44 control: there were readings after the failed ones"
+    assert_eq "$left:$(tree_survivors)" "0:" "T44 ... and the suite's processes are gone"
+fi
+
+if [[ "$(uname -s)" == Darwin ]] && anchors_work; then
+    # The runner's own look for an anchor asks for a mark that names no suite.
+    mkdir "$TMPROOT/no-marks"
+    printf '#!/usr/bin/env bash\n[[ "$*" != *" marked "*.test_* ]] || exit 1\nexec "%s" "$@"\n' \
+        "$(command -v python3)" > "$TMPROOT/no-marks/python3"
+    chmod +x "$TMPROOT/no-marks/python3"
+    passed_run_of no-marks "$TMPROOT/no-marks" --only exit0
+    tree_survivors >/dev/null
+    assert_absent "$out" "no process anchor" "T44 control: the anchor itself works"
+    assert_eq "$rc:$lines" "1:FAIL  test_exit0.sh (cleanup incomplete)" \
+        "T44 a table whose marked processes cannot be told fails the suite"
+fi
+
+if [[ "$(uname -s)" == Darwin ]]; then
+    echo "T45: where macOS refuses ps, the runner reads the process table itself"
+    mkdir "$TMPROOT/no-ps"
+    printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/no-ps/ps"
+    chmod +x "$TMPROOT/no-ps/ps"
+    passed_run_of no-ps "$TMPROOT/no-ps" --only exit0
+    assert_eq "$rc:$lines" "0:PASS  test_exit0.sh" "T45 the suite passes"
+    assert_eq "$(grep -c . "$TREE_DIR/pids")" "$leftovers" "T45 control: it left processes running"
+    assert_eq "$left:$(tree_survivors)" "0:" "T45 they are gone"
+    (exec -a "two  words" sleep 60) &
+    named=$!
+    until [[ "$(python3 -B "$SCRIPT_DIR/suite_anchor.py" table | awk -v pid="$named" '$1 == pid && /two  words 60$/')" ]] \
+        || ! kill -0 "$named" 2>/dev/null || [[ $((tries = ${tries:-0} + 1)) -gt 50 ]]; do sleep 0.05; done
+    row=$(python3 -B "$SCRIPT_DIR/suite_anchor.py" table | awk -v pid="$named" '$1 == pid')
+    if "$real_ps" -p "$named" >/dev/null 2>&1; then
+        without_age() { awk '{ $4 = $5 = ""; print }'; }
+        assert_eq "$(without_age <<<"$row")" \
+            "$(LC_ALL=C "$real_ps" -axww -o pid=,ppid=,pgid=,stat=,etime=,lstart=,command= | awk -v pid="$named" '$1 == pid' | without_age)" \
+            "T45 a row has the parent, group, start time and command that ps gives"
+    else
+        assert_contains "$row" "two  words 60" "T45 a row ends with the command"
+    fi
+    kill -KILL "$named"
+    wait "$named" 2>/dev/null
+    # $1 = the error the lookup of an ended, not yet awaited child gives: 0 for none.
+    table_with() {
+        python3 -B - "$SCRIPT_DIR" "$1" <<'PY'
+import contextlib, ctypes, io, os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import suite_anchor
+child = subprocess.Popen(["true"])
+os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+error, load = int(sys.argv[2]), ctypes.CDLL
+def library(*args, **options):
+    lib = load(*args, **options)
+    lookup = lib.proc_pidinfo
+    def proc_pidinfo(pid, *rest):
+        if error and pid == child.pid:
+            ctypes.set_errno(error)
+            return 0
+        return lookup(pid, *rest)
+    lib.proc_pidinfo = proc_pidinfo
+    return lib
+ctypes.CDLL = library
+with contextlib.redirect_stdout(io.StringIO()) as rows:
+    status = suite_anchor.table()
+print(status, *[row.split()[3] for row in rows.getvalue().splitlines() if row.split()[0] == str(child.pid)])
+PY
+    }
+    assert_eq "$(table_with 0)" "0 Z" "T45 an ended process that was not awaited has a row"
+    assert_eq "$(table_with 3)" "0" "T45 a process that is gone (ESRCH) has none"
+    assert_eq "$(table_with 5)" "1" "T45 any other failed lookup fails the table"
+fi
+
+echo "T46: the run says when this host ties no process to a suite"
+NO_ANCHOR="no process anchor on this host"
+d=$(new_sandbox t46)
+fixture_pass "$d" quick
+out=$(bash "$d/run_all.sh" --only quick 2>&1)
+if anchors_work; then
+    assert_absent "$out" "$NO_ANCHOR" "T46 no word of it where the anchor works"
+else
+    assert_contains "$out" "$NO_ANCHOR" "T46 it does on this host"
+fi
+no_anchor=$(no_anchor_bin)
+out=$(PATH="$no_anchor:$PATH" bash "$d/run_all.sh" --only quick 2>&1)
+assert_contains "${out%%RUN *}" "$NO_ANCHOR" "T46 with no anchor the run says so before its first suite"
+
+if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+    echo "T47: with no anchor, a process that lost its parent is found while it stays in the suite's group"
+    cat > "$d/test_orphan.sh" <<'EOF'
+#!/usr/bin/env bash
+(sleep 60 & echo "orphan $!" >> "$TREE_DIR/pids")
+: > "$TREE_DIR/ready"
+sleep 50
+EOF
+    tree_env "$d" orphan
+    out=$(PATH="$no_anchor:$tree_repo/fixture:$PATH" bash "$d/run_all.sh" --only orphan --timeout 3 2>&1)
+    assert_contains "$out" "FAIL  test_orphan.sh (timed out after 3s)" "T47 the suite is timed out"
+    assert_contains "$(sed -n "s/^      | *$(tree_pid orphan) //p" <<<"$out")" "sleep 60" "T47 the process is in the tree"
+    assert_eq "$(tree_survivors)" "" "T47 it does not survive"
+fi
+
+if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
+    echo "T48: with no anchor, a process stays the suite's when the runner has ended its parent"
+    d=$(new_repo_sandbox t48)
+    # The holder is in the suite's group and its child is not. The holder ends at
+    # the first TERM, and its child outlives it. A late child's parent heads the
+    # group the child is in.
+    cat > "$d/test_holder.sh" <<'EOF'
+#!/usr/bin/env bash
+bash "$FIXTURE_DIR/holder" &
+until [[ -e "$TREE_DIR/ready" ]]; do "$REAL_SLEEP" 0.05; done
+[[ "$HOLDER_SUITE" == ends ]] || wait
+EOF
+    mkdir "$d/fixture"
+    cp "$tree_repo/fixture/sleep" "$d/fixture/"
+    cat > "$d/fixture/holder" <<'EOF'
+#!/usr/bin/env bash
+echo "holder $$" >> "$TREE_DIR/pids"
+set -m
+bash "$FIXTURE_DIR/$HOLDER_CHILD" "$$" &
+wait
+EOF
+    cat > "$d/fixture/held" <<'EOF'
+#!/usr/bin/env bash
+echo "held $$" >> "$TREE_DIR/pids"
+on_term() {
+    trap '' TERM
+    while kill -0 "$1" 2>/dev/null; do "$REAL_SLEEP" 0.02; done
+    : > "$TREE_DIR/orphaned"
+}
+trap 'on_term "$1"' TERM
+: > "$TREE_DIR/ready"
+for (( i = 0; i < 300; i++ )); do "$REAL_SLEEP" 0.2; done
+EOF
+    cat > "$d/fixture/late" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == started ]]; then
+    echo "held $$" >> "$TREE_DIR/pids"
+    while kill -0 "$2" 2>/dev/null; do "$REAL_SLEEP" 0.02; done
+    : > "$TREE_DIR/orphaned"
+else
+    trap 'bash "$FIXTURE_DIR/late" started "$$" & exit' TERM
+    : > "$TREE_DIR/ready"
+fi
+for (( i = 0; i < 300; i++ )); do "$REAL_SLEEP" 0.2; done
+EOF
+    commit_sandbox "$d"
+    # Runs its arguments as a command that prints the process table. Once the child
+    # has lost its parent, the first $HOLDER_HIDES tables leave out its group, and
+    # the table after those comes with a stop of the runner, if the case asks for it.
+    hiding="$TMPROOT/hiding"
+    mkdir "$hiding"
+    cp "$no_anchor/sandbox-exec" "$hiding/"
+    cat > "$hiding/reading" <<'EOF'
+#!/usr/bin/env bash
+table=$("$@") || exit 1
+if [[ -e "$TREE_DIR/orphaned" ]]; then
+    echo reading >> "$TREE_DIR/readings"
+    count=$(grep -c . "$TREE_DIR/readings")
+    stop_at=$((HOLDER_HIDES + 1))
+    [[ "$HOLDER_HIDES" != 99 ]] || stop_at=1
+    [[ -z "$HOLDER_STOPS" || "$count" -ne "$stop_at" ]] || kill -TERM "$(cat "$TREE_DIR/runner.pid")"
+    [[ "$count" -gt "$HOLDER_HIDES" ]] || table=$(awk -v hidden="$(sed -n 's/^held //p' "$TREE_DIR/pids")" '$1 != hidden && $3 != hidden' <<<"$table")
+fi
+printf '%s\n' "$table"
+EOF
+    printf '#!/usr/bin/env bash\n[[ "$1" == -axww ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+        "$real_ps" "$hiding" "$real_ps" > "$hiding/ps"
+    printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\n[[ "$3" == table ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+        "$(command -v python3)" "$hiding" "$(command -v python3)" > "$hiding/python3"
+    chmod +x "$hiding/"*
+    # $1 = whether the suite `ends` or `hangs`, $2 = `stops` when the runner is to
+    # be stopped, $3 = serial or jobs, $4 = how many tables leave the child out,
+    # $5 = the child: `held`, or `late`, which starts when its parent is ended.
+    holder_name() { echo "holder-$1-${2:-runs}-$3-$4-$5"; }
+    holder_run_of() {
+        local args=(--timeout 3)
+        [[ "$1" == hangs ]] || args=(--timeout 600)
+        [[ "$3" == serial ]] || args+=(--jobs 2)
+        tree_env "$d" "$(holder_name "$@")"
+        # Written by the runner's own process before it becomes the runner.
+        HOLDER_SUITE="$1" HOLDER_STOPS="$2" HOLDER_HIDES="$4" HOLDER_CHILD="$5" \
+            PATH="$hiding:$FIXTURE_DIR:$PATH" bash -c \
+            'echo "$$" > "$TREE_DIR/runner.pid"; exec bash "$@"' _ "$d/run_all.sh" "${args[@]}" \
+            > "$TREE_DIR/runner.out" 2>&1
+        echo "$?" > "$TREE_DIR/rc"
+    }
+    holder_cases=(
+        "hangs stops serial 0 held" "ends stops serial 0 held" "ends - serial 0 held"
+        "hangs stops jobs 0 held" "ends stops jobs 0 held" "ends - jobs 0 held"
+        "hangs stops serial 1 held" "ends stops serial 1 held" "ends - serial 1 held"
+        "hangs - serial 1 held" "ends - serial 2 held" "ends - serial 99 held"
+        "hangs - serial 99 held" "ends stops serial 99 held"
+        "hangs stops serial 0 late" "ends stops serial 0 late" "ends - serial 0 late"
+    )
+    running=0
+    for holder_case in "${holder_cases[@]}"; do
+        read -r suite stops arm hides child <<<"$holder_case"
+        ( holder_run_of "$suite" "${stops#-}" "$arm" "$hides" "$child" ) &
+        running=$((running + 1))
+        [[ $((running % 5)) -ne 0 ]] || wait
+    done
+    wait
+    for holder_case in "${holder_cases[@]}"; do
+        read -r suite stops arm hides child <<<"$holder_case"
+        TREE_DIR="$TMPROOT/tree-$(holder_name "$suite" "${stops#-}" "$arm" "$hides" "$child")"
+        case_name="T48 $arm, a suite that $suite, $([[ "$stops" == - ]] && echo no || echo a) stop, $child child and its group left out of $hides tables:"
+        [[ -e "$TREE_DIR/orphaned" && -n "$(tree_pid held)" ]] && ok "$case_name control: the child lost its parent" \
+            || bad "$case_name control: the child lost its parent"
+        out=$(cat "$TREE_DIR/runner.out")
+        case "$stops:$suite:$hides" in
+            stops:*) want="143:" ;;
+            -:hangs:*) want="1:FAIL  test_holder.sh (timed out after 3s)" ;;
+            -:ends:99) want="1:FAIL  test_holder.sh (cleanup incomplete)" ;;
+            *) want="0:PASS  test_holder.sh" ;;
+        esac
+        assert_eq "$(cat "$TREE_DIR/rc"):$(result_lines "$out")" "$want" "$case_name the result"
+        assert_eq "$(tree_survivors)" "" "$case_name nothing survives"
+    done
+fi
+
+summarize "run_all.sh drain tests"

@@ -573,6 +573,17 @@ class DesignOp(unittest.TestCase):
         self.assertEqual(items, [{"kind": "design", "op": "triage",
                                   "repo": "engine", "epic": 10, "pr": 101}])
 
+    def test_budget_excludes_only_overflow_and_pending_reviews(self):
+        pr = dict(_pr(101, labels=["fleet:design-blocked"]), review_rounds=3)
+        state = _state(epics=[_epic(10, checklist=[_entry(1)])], prs=[pr])
+        self.assertEqual(project_epic_steward(state)[0]["op"], "triage")
+        pr["pending_fleet_review"] = {"phase": "prepared"}
+        self.assertEqual(project_epic_steward(state), [])
+        del pr["pending_fleet_review"]
+        pr["review_rounds"] = 4
+        self.assertEqual(project_epic_steward(state), [])
+        self.assertEqual(slice_epic_steward(state)["design_prs"], [])
+
     def test_non_epic_design_block_is_architects_lane(self):
         self.assertEqual(project_epic_steward(_state(
             epics=[_epic(10, checklist=[_entry(13)])],

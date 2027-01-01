@@ -10,6 +10,13 @@ bool shapeHasOwnField(uint shapeType) {
            shapeType == SHAPE_CONE || shapeType == SHAPE_TORUS;
 }
 
+// The cardinal store rounds in view space. A half-cell tie changes sides
+// when a quarter turn reverses the axis.
+vec3 cardinalFieldCenter(vec3 position, int quarter) {
+    vec3 view = rotateCardinalZInv(position, (4 - quarter) & 3);
+    return rotateCardinalZInv(vec3(roundHalfUp(view)), quarter);
+}
+
 // World-space unit normal of the shape's field at worldPosition, which may lie
 // up to a cell off the drawn surface. viewDirection is the world direction of
 // increasing canvas depth and needs no normalization. A hollow shape can show

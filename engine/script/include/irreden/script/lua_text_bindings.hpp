@@ -8,6 +8,9 @@
 //   local font = IRText.loadFont(path)       -- .bdf, .ttf, .otf or .irfont, run-dir relative
 //   local mono = IRText.builtin()            -- Irreden Mono
 //   IRText.setDefault(font, sizePx)          -- every widget's text
+//   local scale = IRText.textScale()         -- device pixels per style pixel
+//   local sizes = IRText.strikeSizes(font?)  -- sizes a strike draws unscaled
+//   local px = IRText.stepSize(sizePx, direction, font?)  -- next such size
 //   local w, h = IRText.measure(text, spec?, wrapWidth?)  -- free text, GUI trixels
 //   local w, h = IRText.measureCaption(text, spec?)       -- widget text, GUI trixels
 //   local layout = IRText.layoutTable(table, spec?)       -- widget text, GUI trixels
@@ -17,6 +20,9 @@
 // absent `font` or `size` takes the default `setDefault` set. Every call that
 // takes a spec reads it through textSpecFromLua; in-picture text, which keeps
 // the lattice sets, reads an `IRText.Size` alone through textSizeFromLua.
+//
+// `strikeSizes` and `stepSize` read the text scale `textScale` returns; an
+// absent or nil `font` is the default font.
 //
 // `measure` and `measureCaption` part on an `IRText.Size`: free text draws it in
 // that lattice set, a widget draws it in the default font while one draws natively.
@@ -46,6 +52,7 @@
 #include <irreden/render/font_data.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_default.hpp>
+#include <irreden/render/text_size_steps.hpp>
 #include <irreden/render/text_table.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/voxel_text.hpp>
@@ -131,6 +138,15 @@ inline int pixelSizeFromLua(const sol::object &value, const char *caller, const 
     };
 }
 
+// A font handle, or the default font (kInvalidFontId while widgets draw the
+// lattice sets) for an absent or nil @p value.
+inline IRRender::FontId fontOrDefaultFromLua(const sol::object &value, const char *caller) {
+    if (!value.valid() || value.get_type() == sol::type::lua_nil) {
+        return IRPrefab::Text::defaultFont();
+    }
+    return fontFromLua(value, caller);
+}
+
 // An `IRText.Size` value (absent or nil = LARGE) or a font spec
 // `{ font = <font>, size = <px> }` whose absent keys take the default font
 // and size. The spec is unresolved, at fontSize 1 and no wrap.
@@ -160,8 +176,7 @@ inline IRPrefab::Text::TextSpec textSpecFromLua(const sol::object &value, const 
         throw sol::error{std::string(caller) + ": a font spec takes only the keys font and size"};
     }
     IRPrefab::Text::TextSpec spec{IRRender::TextSize::LARGE, 1, 0};
-    spec.font_ = font.get_type() == sol::type::lua_nil ? IRPrefab::Text::defaultFont()
-                                                       : fontFromLua(font, caller);
+    spec.font_ = fontOrDefaultFromLua(font, caller);
     spec.sizePx_ = size.get_type() == sol::type::lua_nil
                        ? IRPrefab::Text::defaultSizePx()
                        : pixelSizeFromLua(size, caller, "a font spec's size");
@@ -363,6 +378,41 @@ inline void bindText(LuaScript &script) {
             fontFromLua(font, "IRText.setDefault"),
             pixelSizeFromLua(sizePx, "IRText.setDefault", "sizePx")
         );
+    };
+
+    text["textScale"] = []() -> lua_Integer {
+        return static_cast<lua_Integer>(IRPrefab::Text::textScale());
+    };
+
+    text["strikeSizes"] = [](sol::object font) {
+        return sol::as_table(
+            IRPrefab::Text::strikeSizes(
+                IRPrefab::Text::library(),
+                fontOrDefaultFromLua(font, "IRText.strikeSizes"),
+                IRPrefab::Text::textScale()
+            )
+        );
+    };
+
+    text["stepSize"] =
+        [](sol::object sizePx, sol::object direction, sol::object font) -> lua_Integer {
+        const int size = pixelSizeFromLua(sizePx, "IRText.stepSize", "sizePx");
+        const std::optional<lua_Integer> step = wholeNumberFromLua(direction);
+        if (!step) {
+            throw sol::error{
+                "IRText.stepSize: direction must be a whole number, above zero for larger and "
+                "below zero for smaller"
+            };
+        }
+        return static_cast<lua_Integer>(IRPrefab::Text::stepSize(
+            IRPrefab::Text::library(),
+            fontOrDefaultFromLua(font, "IRText.stepSize"),
+            IRPrefab::Text::textScale(),
+            size,
+            *step > 0   ? 1
+            : *step < 0 ? -1
+                        : 0
+        ));
     };
 
     // Measures the spec as it draws this frame (`Text::resolve`): a font with

@@ -33,7 +33,7 @@ EXEMPT = {
     ("fleet-claim", "_amend_tier_remove"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_mark_sweep_cooldown"): (1, "label-only edit sends no text"),
     ("fleet-claim", "_clear_sweep_cooldown"): (1, "label-only edit sends no text"),
-    ("fleet-claim", "_sweep_stale_prefix_holders"): (1, "label-only edits send no text"),
+    ("fleet-claim", "_sweep_stale_holder"): (1, "label-only edits send no text"),
     ("fleet-claim", "cmd_claim"): (1, "label-only edit sends no text"),
     ("fleet-claim", "cmd_claim_base"): (1, "help-text example is not executed"),
     ("fleet-claim", "cmd_planning_claim"): (1, "label-only edit sends no text"),

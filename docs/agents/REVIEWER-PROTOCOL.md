@@ -19,8 +19,9 @@ fleet-claim review-claim <N> <your-worktree-name>
 
 `<your-worktree-name>` is your pool worktree basename (`basename $PWD`),
 never the role name; `--repo game` goes before the subcommand. Exit 0 →
-yours; exit 1 → another reviewer's, skip silently. Release immediately
-after the verdict label-swap:
+yours; exit 1 → another reviewer's, skip silently. One exception: a refusal
+saying you still hold another target means release that claim, then claim
+again. Release immediately after the verdict label-swap:
 
 ```
 fleet-claim review-release <N> <your-worktree-name> --require-verdict
@@ -147,21 +148,15 @@ is nothing to wait for: approve it, or send it back. Never use
 `fleet:needs-human` for this, which stops every lane, or `human:hold`, which is
 the owner's.
 
-A send-back is always `verdict-needs-fix` — there is no severity-specific
-edge (the severity verdict was retired in #3077: no lane consumed it).
-When the approach itself is wrong, add `fleet:fable` so the fix dispatches
-at fable class; when the call is architectural, escalate with
-`design-block` instead.
+Send back with `verdict-needs-fix`. Add `fleet:fable` for a wrong approach.
+Use `design-block` for an architectural decision.
 
-`--agent` is the basename you gave `review-claim`. The label-only form refuses
-unless you hold `fleet:reviewing-<host>-<agent>` on that PR, refuses with
-exit 5 unless the fleet's own submitted review pins the PR's current
-`headRefOid`, then delegates to `fleet-transition`, which computes the
-delta against the live label set, writes it in one `gh pr edit`, verifies,
-and retries once. Every edge also removes `fleet:awaiting-upstream-review`
-and `fleet:needs-opus-recheck` and consumes the re-review triggers
-`fleet:changes-made` / `human:re-review`; the remove/add sets live in
-`fleet-state-machine.json`. `--repo <game-repo>` for game PRs.
+Use the `review-claim` basename for `--agent`. Label-only verdicts require
+`fleet:reviewing-<host>-<agent>` and a submitted fleet review on the current
+`headRefOid` (exit 5 for a missing review). `fleet-transition` applies the
+live delta in one `gh pr edit`, verifies and retries once. See
+`fleet-state-machine.json` for the triggers each edge consumes.
+Use `--repo <game-repo>` for game PRs.
 
 **Sonnet-reviewer at sonnet class, approve + "Opus recheck required"** →
 no verdict label (`fleet:approved` is the opus-reviewer's); the edge is
@@ -176,9 +171,9 @@ line stays last); `--submit` refuses a body without its own dispatch's marker.
 
 **Verdict replay.** A review interrupted before it was published, or posted
 without its edge, is the sonnet lane's `verdict-replay:<repo>:<N>`, which runs
-`fleet-review-verdict --replay <N> --agent <your-worktree-name>`. An
-unpublished review is submitted when its edge is proved and no later verdict
-event stands, and withdrawn otherwise; neither writes a label ([`FLEET-RUNTIME.md`](FLEET-RUNTIME.md) § "The dispatch target").
+`fleet-review-verdict --replay <N> --agent <your-worktree-name>`. Replay
+finishes a budget park and publishes a landed one. Other verdicts publish only
+when proved and unsuperseded, else it withdraws the draft ([`FLEET-RUNTIME.md`](FLEET-RUNTIME.md) § "The dispatch target").
 
 ---
 
@@ -190,15 +185,15 @@ event stands, and withdrawn otherwise; neither writes a label ([`FLEET-RUNTIME.m
 
 ## Nits vs needs-fix — the bright line
 
-A review blocks a merge only for a defect in what the code does. Lead with
-the big picture — does the change do what the issue asked, is the approach
-sound, what does it break — and put line-level findings after.
+Block only for defects in what the code does. Lead with scope, approach
+and regressions before line-level findings.
+With a [fault model](PLANNING-PROTOCOL.md#the-flow), block in-model counterexamples and require extending the generator for the class. Outside it, leave a nonblocking note and file a follow-up issue. Apply the usual rules for absent or exempt models and for independent CI or explicit contract failures.
 
 - **Needs-fix** is one of: wrong behaviour or a broken contract or
   invariant; a lifetime, ownership, or synchronization error; unsafe API
   use or data loss; a performance regression on a hot path; non-trivial
-  logic with no test; an acceptance criterion the PR claims but does not
-  meet; a CI validator the PR turns red.
+  logic with no test, a claimed but unmet criterion, or a CI validator the PR turns red.
+  Reread checks and name inherited or unread results. Block on CI only for proven regressions.
 - **Everything else is a nit and never blocks**: wording, comment and
   docstring content or consistency, naming preferences, refactor
   opportunities, optional asserts, doc drift outside the PR's contract,
@@ -232,12 +227,10 @@ First passes find; re-passes confirm.
   `fleet-review-verdict --submit` with the prior approval edge. For
   `verdict-approve-nits`, repeat the open nits under `### Nits`.
   On `docs_only=true`, use ordinary delta-scoped re-review.
-- **Two needs-fix rounds are the budget.** A third review of the same PR
-  approves with nits when the remaining findings are nits. A substantive
-  defect that survives two rounds is posted once more with
-  `verdict-needs-fix` and the first body line `Third round`; the author
-  fixes it if bounded, otherwise escalates it as a follow-up issue
-  (FLEET-FEEDBACK-HANDLING.md §ESCALATE) instead of a fourth round.
+- **Review budget.** Start the third needs-fix head with `Third round` and
+  list every blocker. `--submit` parks the fourth for a ruling. Grade the
+  next push against that ruling alone and file other findings as follow-up
+  issues. One more needs-fix head is allowed before the owner decides.
 - **Docs-light lane.** A diff that is entirely `docs/pr-screenshots/**` or
   non-canon markdown gets one light Sonnet pass, no Opus recheck. Canon
   design docs (engine `docs/design/**`, the game's GDD and design-doc

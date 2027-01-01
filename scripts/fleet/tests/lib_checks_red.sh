@@ -42,7 +42,8 @@ data = os.environ["STUB_DATA"]
 argv = sys.argv[1:]
 LABEL = "fleet:checks-red"
 APPROVED = "fleet:approved"
-EVENTS_JQ = ('.[] | select(.event == "base_ref_changed" or .label.name == "%s" '
+EVENTS_JQ = ('.[] | select(.event == "base_ref_changed" or '
+             '.event == "automatic_base_change_succeeded" or .label.name == "%s" '
              'or .label.name == "%s") | {event, created_at, label}' % (LABEL, APPROVED))
 SLUG = "repos/jakildev/IrredenEngine"
 BASE = "b" * 40

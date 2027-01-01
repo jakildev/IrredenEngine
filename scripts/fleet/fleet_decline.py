@@ -44,6 +44,13 @@ def parse_detail(detail):
     return marker, delivered_pr, text[match.end():]
 
 
+def codex_device_decline(detail):
+    marker, _, reason = parse_detail(detail)
+    return not marker and re.search(
+        r"\bNO-DISPLAY\b|\b(?:no|missing|failed to create) Metal device\b|"
+        r"\bMetal device (?:missing|unavailable|not found)\b", reason, re.IGNORECASE)
+
+
 def reason_class(detail):
     marker, _delivered_pr, reason = parse_detail(detail)
     if marker:
@@ -92,8 +99,9 @@ def metadata(kind, record, role=None, extra=None):
         if separator:
             keyed[key] = value
     marker, delivered_pr, reason = parse_detail(detail)
-    decline_class = reason_class(detail)
-    if marker is None and age > DECLINE_TRANSIENT_TTL_SECONDS:
+    device = keyed.get("device") == "unavailable" and keyed.get("runtime") == "codex" and not marker
+    decline_class = "sandbox" if device else reason_class(detail)
+    if marker is None and not device and age > DECLINE_TRANSIENT_TTL_SECONDS:
         return None
     if stored_role and role and stored_role != role:
         return None
@@ -103,8 +111,9 @@ def metadata(kind, record, role=None, extra=None):
         if keyed.get("shadow_merged_pr", "").isdigit() else None
     return {"updated_at": stored, "reason": reason, "role": stored_role,
             "marker": marker, "delivered_pr": delivered_pr,
-            "shadow_merged_pr": shadow, "transient": marker is None,
-            "class": decline_class, "runtime": keyed.get("runtime") or None,
+            "shadow_merged_pr": shadow, "transient": marker is None and not device,
+            "class": decline_class, "device_unavailable": device,
+            "runtime": keyed.get("runtime") or None,
             "age_seconds": max(0, int(age))}
 
 
@@ -280,6 +289,8 @@ def publish(slug, line, role, agent, mode, value, comment, state):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1] == "codex-device":
+            sys.exit(0 if codex_device_decline(sys.argv[2]) else 1)
         if sys.argv[1] == "check":
             held, document = check(*sys.argv[2:])
             if held:

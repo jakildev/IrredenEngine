@@ -1,11 +1,8 @@
 -- Left zone: the catalog tree. Groups come from each manifest's slash-path
 -- `group`; favourites float to a pinned group at the top and invalid or
--- manifest-less directories to a trailing Unsorted group. A creation whose
--- every target is a fixture is listed only while the fixtures setting is on or
--- a filter is typed. With two or more configured roots each root is a top-level
--- group holding its own groups and Unsorted; with one, the tree has no root
--- tier. A filter keeps matching rows' ancestors open without changing saved
--- folds.
+-- manifest-less directories to a trailing Unsorted group. With multiple roots,
+-- each gets a top-level group. A filter keeps matching rows' ancestors open
+-- without changing saved folds.
 
 local L = require("launcher_layout")
 local Scroll = require("scroll")
@@ -63,10 +60,17 @@ function M.isFixture(creation)
     return true
 end
 
+local function hiddenByDefault(creation)
+    return M.isFixture(creation) and creation.manifest.group ~= "perf"
+end
+
 function M.hiddenCount(app)
+    if app.settings.showFixtures then
+        return 0
+    end
     local count = 0
     for _, creation in ipairs(app.creations) do
-        if not app.settings.showFixtures and M.isFixture(creation) then
+        if hiddenByDefault(creation) then
             count = count + 1
         end
     end
@@ -241,7 +245,7 @@ local function searchable(app, needle)
     end
     local creations = {}
     for _, creation in ipairs(app.creations) do
-        if not M.isFixture(creation) then
+        if not hiddenByDefault(creation) then
             creations[#creations + 1] = creation
         end
     end

@@ -32,7 +32,6 @@
 #include <irreden/render/camera_controls.hpp>
 #include <irreden/render/systems/system_debug_overlay.hpp>
 #include <irreden/render/systems/system_debug_culling_minimap.hpp>
-#include <irreden/render/systems/system_perf_stats_overlay.hpp>
 #include <irreden/render/systems/system_screen_text.hpp>
 
 // Input + prefab command bindings live in commands.lua via the
@@ -40,7 +39,10 @@
 
 namespace {
 
-constexpr IRVideo::AutoScreenshotShot kDefaultView{1.0f, vec2(0.0f, 0.0f), 0.0f, "default_view"};
+constexpr IRVideo::RoiCrop kDefaultViewCrops[] = {{3000, 0, 840, 1600, "clear_right"}};
+constexpr IRVideo::AutoScreenshotShot kDefaultView{
+    1.0f, vec2(0.0f, 0.0f), 0.0f, "default_view", kDefaultViewCrops, 1
+};
 constexpr IRVideo::AutoScreenshotShot kShots[] = {kDefaultView};
 
 } // namespace
@@ -97,7 +99,6 @@ void initSystems() {
             {.with_ = {IRPrefab::Pipeline::stage<IRSystem::SHAPES_TO_TRIXEL>()}}
         )
     );
-    renderPipeline.push_back(IRSystem::createSystem<IRSystem::PERF_STATS_OVERLAY>());
     renderPipeline.push_back(IRSystem::createSystem<IRSystem::TEXT_TO_TRIXEL>());
     renderPipeline.splice(renderPipeline.end(), IRPrefab::Presentation::renderSystems());
     // The minimap is created between the tail's stages, so the tail comes from

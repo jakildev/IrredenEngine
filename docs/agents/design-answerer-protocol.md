@@ -3,7 +3,7 @@
 A transient, dispatcher-driven fable session that answers the design
 questions the fleet used to park until a human cued the architect pane:
 an umbrella's pending `## STEWARD PROPOSAL` (`fleet:steward-proposal`) and a
-non-epic `fleet:design-blocked` PR. It decides engine- and game-level
+non-epic design block or review overflow. It decides engine- and game-level
 design the way [`architect-protocol.md`](architect-protocol.md) prescribes
 and escalates product or direction calls to the human instead of guessing.
 Opt-in: `FLEET_DESIGN_ANSWERER=1` in `~/.fleet/fleet-up.conf`.
@@ -44,10 +44,9 @@ and [`§ Hard rules`](architect-protocol.md#hard-rules) apply unchanged.
 - **Never claim queue tasks, never edit issue scope prose or `## Plan`
   comments.** Direction is a comment; the worker's `## Plan departures`
   and the steward's `## Plan corrections` record the consequences.
-- **Never answer an epic child's design block.** A `fleet:design-blocked`
-  PR whose head branch-matches a checklist child of an open umbrella is
-  the steward's (it reaches you as a proposal if novel). The slice already
-  excludes them.
+- **Answer review overflow even on epic children.** Other epic blocks
+  belong to the steward. Use the architect’s ruling procedure for every
+  over-budget PR, including an owner answer after `fleet:needs-human` clears.
 - **Never decide a product or direction call.** What the game should
   want, which feature ships, whether an objective's non-goal moves, which
   of two valid designs the human prefers on taste: those get
@@ -100,7 +99,7 @@ and [`§ Hard rules`](architect-protocol.md#hard-rules) apply unchanged.
    [`TASK-FILING.md`](TASK-FILING.md) (unlabeled; the agent-approved lane
    only for a verified defect).
 
-## Answering a non-epic design block
+## Answering a design block
 
 Follow [`architect-protocol.md § Handling fleet:design-blocked PRs`](architect-protocol.md)
 steps 1–7 exactly, with one substitution: step 3's docs-first page is not

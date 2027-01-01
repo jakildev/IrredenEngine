@@ -24,7 +24,7 @@
 //
 // Sessions (python3 scripts/gui-verify.py IRLauncher -- --gui-session <name>
 // --catalog-root creations/launcher/test/fixture_root):
-//   * catalog_tree — the fixture groups without the fixture-tier creation, a
+//   * catalog_tree — the default tree with the perf fixture, a
 //     fold, a filter that narrows the tree to one creation, `/` focusing the
 //     filter with no click, the fixtures button, and a source row opening in
 //     the stub editor.
@@ -429,14 +429,15 @@ bool baseHasNoArchive(const void *, std::string &actual) {
 // The fixture tree, every group open: groups sort by name, Unsorted trails.
 const ReportCheck kTreeAll{
     "tree",
-    "G:fixture|G:one|C:Alpha|G:two|C:Beta|G:z_thumbnails|C:Thumbnail Manifest|C:Thumbnail "
-    "None|C:Thumbnail Reference|C:Thumbnail Screenshot|G:UNSORTED|C:broken (INVALID)|C:gamma (NO "
-    "MANIFEST)"
+    "G:fixture|G:one|C:Alpha|G:two|C:Beta|G:perf|C:Benchmark|G:z_thumbnails|"
+    "C:Thumbnail Manifest|C:Thumbnail None|C:Thumbnail Reference|C:Thumbnail Screenshot|"
+    "G:UNSORTED|C:broken (INVALID)|C:gamma (NO MANIFEST)"
 };
 const ReportCheck kTreeFolded{
     "tree",
-    "G:fixture|G:one|G:two|C:Beta|G:z_thumbnails|C:Thumbnail Manifest|C:Thumbnail None|C:Thumbnail "
-    "Reference|C:Thumbnail Screenshot|G:UNSORTED|C:broken (INVALID)|C:gamma (NO MANIFEST)"
+    "G:fixture|G:one|G:two|C:Beta|G:perf|C:Benchmark|G:z_thumbnails|"
+    "C:Thumbnail Manifest|C:Thumbnail None|C:Thumbnail Reference|C:Thumbnail Screenshot|"
+    "G:UNSORTED|C:broken (INVALID)|C:gamma (NO MANIFEST)"
 };
 const ReportCheck kTreeFiltered{"tree", "G:fixture|G:two|C:Beta"};
 const ReportCheck kOneCreation{"treeCreations", "1"};

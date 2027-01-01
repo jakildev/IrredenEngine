@@ -403,6 +403,7 @@ class MetalRenderDevice final : public RenderDevice {
 
     void shutdown() {
         finish();
+        releaseGpuDelay();
         releaseOffscreenTarget();
         for (auto &pair : m_timestamps) {
             releaseTimestampPair(pair);
@@ -478,6 +479,7 @@ class MetalRenderDevice final : public RenderDevice {
     void setGpuFrameTimingEnabled(bool enabled) override {
         collectSubmittedFrame(true);
         m_midFrameDrains = 0;
+        m_timedFrames = 0;
         m_timingStarted = false;
         m_gpuFrameTiming.reset(enabled, true);
         m_frameCompletions.reset(enabled, FrameEndEvent::GPU_COMPLETE);
@@ -541,8 +543,13 @@ class MetalRenderDevice final : public RenderDevice {
         );
     }
 
+    void setGpuDelayInjection(const GpuDelayInjection &injection) override {
+        m_gpuDelayInjection = injection;
+    }
+
     void prepareCpuFrame(bool overlap) override {
         m_overlap = overlap;
+        m_precedingEnd.reset();
         const bool recordOverlap = m_frameCompletions.enabled();
         IRProfile::FrameOverlapRecord record;
         const double waitStartSeconds = recordOverlap ? steadyClockSeconds() : 0.0;
@@ -601,6 +608,9 @@ class MetalRenderDevice final : public RenderDevice {
         // Keep the recording buffer even without a drawable: updates and
         // readback copies still need ordering against the executing frame.
         prepareFrameCommands();
+        if (m_frameCompletions.enabled() && m_gpuDelayInjection.appliesTo(m_timedFrames++)) {
+            injectGpuDelay();
+        }
         auto *layer = metalLayer();
         CA::MetalDrawable *drawable = nullptr;
         m_drawableWaitSeconds.reset();
@@ -653,6 +663,13 @@ class MetalRenderDevice final : public RenderDevice {
         if (recordOverlap) {
             record.cpuEstimateAfterMs_ = toMs(m_pacing.cpuEstimate());
             record.submitJoinMs_ = toMs(steadyClockSeconds() - joinStartSeconds);
+            // The join above collected the frame this start read, if nothing
+            // earlier did.
+            if (record.start_ != IRProfile::FrameOverlapStart::JOINED && m_precedingEnd) {
+                record.precedingEnded_ = true;
+                record.startAfterGpuEndMs_ = toMs(m_cpuStartSeconds - m_precedingEnd->endSeconds_);
+                record.gpuSampleLimited_ = m_precedingEnd->sampleLimited_;
+            }
         }
         beginFrameTiming();
         if (commandBuffer == nullptr) {
@@ -1427,6 +1444,32 @@ class MetalRenderDevice final : public RenderDevice {
         return isFinished(m_submittedFrame->status());
     }
 
+    // Holds the recording command buffer's remaining GPU work until a timer
+    // signals. A frame's GPU end ignores a wait with no work after it, so this
+    // runs before the frame's draws. The timer starts here, not at the commit:
+    // a mid-frame finish() may commit this buffer and block on it.
+    void injectGpuDelay() {
+        releaseGpuDelay();
+        endMetalRenderPass();
+        m_gpuDelayEvent = metalDevice()->newSharedEvent();
+        metalCommandBuffer()->encodeWait(m_gpuDelayEvent, 1);
+        m_gpuDelayTimer =
+            std::thread([event = m_gpuDelayEvent, delayMs = m_gpuDelayInjection.delayMs_] {
+                std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(delayMs));
+                event->setSignaledValue(1);
+            });
+    }
+
+    void releaseGpuDelay() {
+        if (m_gpuDelayTimer.joinable()) {
+            m_gpuDelayTimer.join();
+        }
+        if (m_gpuDelayEvent != nullptr) {
+            m_gpuDelayEvent->release();
+            m_gpuDelayEvent = nullptr;
+        }
+    }
+
     // The policy's sleep before the active tail. The measurement switches
     // change how the thread waits, never when the frame may start.
     void waitForStart(double seconds, std::uint32_t &sleeps) const {
@@ -1463,7 +1506,8 @@ class MetalRenderDevice final : public RenderDevice {
         const double submitToEndSeconds = m_submittedFrame->GPUEndTime() - hostTimeSeconds() +
                                           steadyClockSeconds() - m_submitSeconds;
         if (status == MTL::CommandBufferStatusCompleted) {
-            m_pacing.recordGpuTime(submitToEndSeconds);
+            const bool limited = m_pacing.recordGpuTime(submitToEndSeconds);
+            m_precedingEnd = PrecedingEnd{m_submitSeconds + submitToEndSeconds, limited};
         }
         m_completedSerial = m_submittedSerial;
         completeMetalSubmission();
@@ -1545,6 +1589,17 @@ class MetalRenderDevice final : public RenderDevice {
     double m_cpuStartThreadSeconds = 0.0;
     bool m_overlapCpuBoundFrames = false;
     double m_overlapStartSleepSliceSeconds = 0.0;
+    // GPU end of the frame that was executing when this frame's CPU start was
+    // prepared; empty until that frame is collected.
+    struct PrecedingEnd {
+        double endSeconds_ = 0.0;
+        bool sampleLimited_ = false;
+    };
+    std::optional<PrecedingEnd> m_precedingEnd;
+    GpuDelayInjection m_gpuDelayInjection;
+    std::uint32_t m_timedFrames = 0;
+    MTL::SharedEvent *m_gpuDelayEvent = nullptr;
+    std::thread m_gpuDelayTimer;
     double m_submitSeconds = 0.0;
     double m_cpuStartSeconds = 0.0;
     detail::FrameStartPacing m_pacing{detail::kMetalFrameStartPacing};

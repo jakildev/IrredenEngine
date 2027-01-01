@@ -353,4 +353,38 @@ rc=$?
 assert_eq "$rc" "0" "ledger exits 0 on a thread of two pages"
 assert_contains "$out" "comment-id: 7" "the ledger on the later page is found"
 
+# ----------------------------------------------------------------------
+echo "fleet-pr — only the newest perf-gate report is printed unless all are asked for"
+# ----------------------------------------------------------------------
+python3 - "$FIX/pr-503.json" <<'PY'
+import json, sys
+
+
+def comment(number, body):
+    return {"id": f"C{number}", "author": {"login": "jakildev"},
+            "authorAssociation": "OWNER",
+            "createdAt": f"2026-08-04T05:0{number}:00Z", "body": body}
+
+
+thread = [comment(n, f"<!-- perf-gate -->\n## Perf gate\nPERF_REPORT_{n}") for n in (1, 2)]
+thread.append(comment(3, "a reply quoting <!-- perf-gate --> mid-body QUOTING_REPLY"))
+thread.append(comment(4, "<!-- perf-gate -->\n## Perf gate\nPERF_REPORT_4"))
+json.dump({"number": 503, "title": "t", "body": "b", "comments": thread, "reviews": []},
+          open(sys.argv[1], "w"))
+PY
+echo '[]' > "$FIX/api/pulls_503_comments_per_page_100.json"
+for verb in comments view; do
+    out=$(run_reader "$FLEET_PR" "$verb" 503)
+    assert_contains "$out" "PERF_REPORT_4" "$verb prints the newest report"
+    assert_absent "$out" "PERF_REPORT_1" "$verb omits the oldest report"
+    assert_absent "$out" "PERF_REPORT_2" "$verb omits every older report"
+    assert_contains "$out" "2 older perf-gate report(s) omitted" "$verb counts them"
+    assert_contains "$out" "QUOTING_REPLY" "$verb keeps a comment that only quotes the marker"
+    all=$(run_reader "$FLEET_PR" "$verb" 503 --all-perf)
+    for report in 1 2 4; do
+        assert_contains "$all" "PERF_REPORT_$report" "$verb --all-perf prints report $report"
+    done
+    assert_absent "$all" "omitted" "$verb --all-perf omits nothing"
+done
+
 summarize "fleet viewers: text from outside accounts"

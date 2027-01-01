@@ -1809,6 +1809,12 @@ remember_decline() {
     printf '%s\n%s\n%s\n' "$2" "$3" "${4:-}" > "$f" 2>/dev/null || return 0
     [[ "$shadow" =~ ^[0-9]+$ ]] && printf 'shadow_merged_pr=%s\n' "$shadow" >> "$f" 2>/dev/null
     [[ -n "$runtime" ]] && printf 'runtime=%s\n' "$runtime" >> "$f" 2>/dev/null
+    if [[ "$runtime" == codex && "$(host_key)" == mac && "${FLEET_RUNTIMES:-claude}" == *claude* ]] &&
+            python3 "$FLEET_LIB_DIR/fleet_decline.py" codex-device "$3"; then
+        printf 'device=unavailable\n' >> "$f" 2>/dev/null || return 0
+        target_dispatch_handback "$1"
+        log "$1: Codex device unavailable, grant returned for Claude"
+    fi
 }
 
 # An abandoned target: the pane exited with its claim label standing and no
@@ -2175,16 +2181,17 @@ target_dispatch_handback() {
 # closed) instead of sitting under a dead pane until the window resets. A
 # mid-task death keeps claim and sidecar: the wrap already preserved the
 # session, and the pane resumes it once the gate reopens. $1 = target,
-# $2 = agent.
+# $2 = agent, $3 = the session's runtime.
 handle_quota_target() {
-    local target="$1" agent="$2"
+    local target="$1" agent="$2" gate="Claude gate"
+    [[ "${3:-}" != codex ]] || gate="Codex gate"
     target_dispatch_handback "$target"
     if pane_worktrees_idle "$agent"; then
         fleet_release_assignment "$target" "$agent"
         rm -f "${FLEET_SESSIONS_DIR:-$HOME/.fleet/sessions}/$agent.session.json"
-        log "$target: usage limit hit by $agent before any work — claim released; re-enters assignment when the Claude gate reopens"
+        log "$target: usage limit hit by $agent before any work — claim released; re-enters assignment when the $gate reopens"
     else
-        log "$target: usage limit hit by $agent mid-task — claim and session kept; resumes when the Claude gate reopens"
+        log "$target: usage limit hit by $agent mid-task — claim and session kept; resumes when the $gate reopens"
     fi
 }
 
@@ -2393,7 +2400,7 @@ cleanup_stale_dispatches() {
                 mkdir -p "$TRIGGERS_DIR" && touch "$TRIGGERS_DIR/$role" || true
             fi
             if [[ -n "$target" && -n "$agent" ]]; then
-                handle_quota_target "$target" "$agent"
+                handle_quota_target "$target" "$agent" "$runtime"
             fi
         elif [[ "$GATE_VERDICT" == refused ]]; then
             # Pane event: neither productive nor empty for the lane's backoff.
@@ -3909,6 +3916,7 @@ claim_target() {
             if [[ -n "$lane" && "$FLEET_TARGET_KIND" == @(review|planreview) ]]; then
                 admit="$FLEET_TARGET_KIND:$lane"
             fi
+            FLEET_REVIEW_SLICE="$STATE_DIR/projections/$lane.json" \
             FLEET_DISPATCH_ID="$FLEET_PRECLAIM_DISPATCH_ID" FLEET_CLAIM_ADMIT="$admit" \
             fleet-claim ${FLEET_NS[@]+"${FLEET_NS[@]}"} "${FLEET_TARGET_CLAIM[$FLEET_TARGET_KIND]}" \
                 "$FLEET_TARGET_NUM" "$agent" >/dev/null 2>"$claim_error_file" || rc=$?
@@ -4215,7 +4223,8 @@ walk_claim_candidates() {
             # another family than the lane's. The router reads that gate for the
             # same-provider fallback only; every other choice keeps the lane's.
             local review_model="" review_gate_args=()
-            if [[ "$line" == review:* && "$route_codex_gate" == closed ]] && (( auth_route_open )); then
+            if [[ "$line" == review:* && ( "$route_codex_gate" == closed ||
+                    -f "$STATE_DIR/declined/${line//:/-}" ) ]] && (( auth_route_open )); then
                 review_model=$(FLEET_MODEL_OPUS="$OPUS_MODEL" FLEET_MODEL_SONNET="$SONNET_MODEL" \
                     python3 "$FLEET_LIB_DIR/fleet_runtime.py" claude-model "$slice" "$line" \
                     "$role" "$route_class" "${DISPATCH_MODEL:-${ROLE_MODEL[$role]}}" \

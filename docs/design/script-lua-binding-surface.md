@@ -296,6 +296,29 @@ Bindings installed after `IREngine::init` returns are too late for this dump;
 register them through `IREngine::registerLuaBindings` when they belong in the
 authoring surface.
 
+## Checking creation Lua
+
+`scripts/lua_api_check.py` runs LuaLS over every tracked creation script with
+these definitions as its library and fails on an undefined global or an
+undefined field of an API table or of an object its constructor returns. LuaLS
+reports a field only on a value of a named class, which is why the generator
+emits `---@class` above every table.
+
+A name a creation binds from its own C++, or registers from Lua and reads back
+as `IRComponent.<name>`, is not in the engine definitions. Declare it in a
+tracked `lua_definitions/` directory inside that creation. A field added to an
+engine table is one class line and one line per field:
+
+```lua
+---@meta
+
+---@class IREntity
+---@field spawnRock any
+```
+
+`scripts/lua_api_check_baseline.json` holds the names that had no such
+declaration when the check landed. It only shrinks.
+
 ## Dump schema
 
 Schema version 1 is a JSON object with `schema: 1` and a `globals` table node.
