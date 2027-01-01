@@ -97,6 +97,11 @@ tick() {
     : > "$GH_LOG"
     printf '{"candidate_prs":[{"number":%s,"repo":"%s","labels":%s,"review_class":"opus","headRefOid":"one","baseRefName":"master","review_since":1000}]}\n' \
         "$number" "$repo" "$labels" > "$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
+    if [[ "$number" == 503 ]]; then
+        local projection="$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
+        jq '.candidate_prs[0].updatedAt = "2026-11-18T00:00:00Z"' "$projection" > "$projection.tmp"
+        mv "$projection.tmp" "$projection"
+    fi
     : > "$FLEET_STATE_DIR/triggers/sonnet-reviewer"
     env "$@" "$DISPATCHER" --dispatch-role sonnet-reviewer 1 2>&1 >/dev/null
 }
@@ -167,6 +172,22 @@ assert_absent "$out" "dispatching " "an opus review waits while the opus window 
 assert_contains "$out" "codex-cooldown" "the hold names the Codex gate"
 assert_eq "$(count "$LABEL" < "$GH_LOG")" "0" "no label write"
 
+echo "T7b: a device decline uses the review model's gate even with Codex open"
+open_codex
+mkdir -p "$FLEET_STATE_DIR/declined"
+printf '2026-11-18T00:00:00Z\nNO-DISPLAY\nsonnet-reviewer\nruntime=codex\ndevice=unavailable\n' \
+    > "$FLEET_STATE_DIR/declined/review-engine-503"
+close_family sonnet
+out=$(tick engine 503 "$CLAUDE")
+assert_contains "$out" "review-fallback=codex-device-unavailable target=review:engine:503] runtime=claude" \
+    "an available opus model reviews despite the lane's closed sonnet gate"
+assert_eq "$(count "$LABEL" < "$GH_LOG")" "1" "the same-provider review is labeled"
+close_family opus
+out=$(tick engine 503 "$CLAUDE")
+assert_absent "$out" "dispatching " "the review waits for opus without retrying Codex"
+assert_eq "$(count "$LABEL" < "$GH_LOG")" "0" "no label before launch"
+
+close_codex
 echo "T8: a review outside the fallback keeps the lane's gate"
 close_family sonnet
 out=$(tick engine 501 '[]')
