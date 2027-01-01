@@ -22,6 +22,10 @@ namespace IRSystem {
 //   3. On fireAction, select the clicked row of a `selectable_` table. The
 //      widget's hitbox covers its whole bounds, so this system resolves the
 //      row from the cursor's GUI-trixel Y itself. The header is never a row.
+//
+// While that layout does not hold the table's content (a restored table, rows
+// replaced since the last frame), the offset stays a request the next layout
+// clamps, and no row is hovered or selected.
 template <> struct System<WIDGET_APPLY_TABLE> {
     IRMath::vec2 mouseGuiTrixel_ = IRMath::vec2(0.0f);
     // Lines the frame's wheel events ask for; positive scrolls toward the end.
@@ -40,14 +44,20 @@ template <> struct System<WIDGET_APPLY_TABLE> {
         const IRComponents::C_GuiPosition &guiPos
     ) {
         const int viewHeight = widget.size_.y;
-        if (!widget.visible_ || widget.disabled_) {
-            table.scrollOffset_ = table.topLine(viewHeight);
+        const bool interactive = widget.visible_ && !widget.disabled_;
+        const int lines = interactive && state.hovered_ ? wheelLines_ : 0;
+        if (!table.layoutHoldsContent()) {
+            table.scrollOffset_ = IRMath::max(0, table.scrollOffset_ + lines);
             state.dragValue_ = -1.0f;
             return;
         }
 
         // scrollBy clamps, so the offset is written back clamped either way.
-        table.scrollBy(state.hovered_ ? wheelLines_ : 0, viewHeight);
+        table.scrollBy(lines, viewHeight);
+        if (!interactive) {
+            state.dragValue_ = -1.0f;
+            return;
+        }
 
         const int row =
             table.rowAtOffsetY(viewHeight, mouseGuiTrixel_.y - static_cast<float>(guiPos.pos_.y));

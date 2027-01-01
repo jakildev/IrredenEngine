@@ -1,14 +1,19 @@
 #include <gtest/gtest.h>
 #include <irreden/ir_entity.hpp>
 
+#include <irreden/asset/binary_io.hpp>
 #include <irreden/render/components/component_font_library.hpp>
+#include <irreden/render/components/component_gui_position.hpp>
 #include <irreden/render/components/component_widget.hpp>
 #include <irreden/render/components/component_widget_table.hpp>
+#include <irreden/render/save_serializers_render.hpp>
+#include <irreden/render/systems/system_widget_apply_table.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/text_table.hpp>
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
 #include <irreden/render/widgets.hpp>
+#include <irreden/world/save_serialize.hpp>
 
 #include <cstdint>
 #include <string>
@@ -16,9 +21,10 @@
 
 // C_WidgetTable's line geometry is the one description WIDGET_APPLY_TABLE,
 // WIDGET_RENDER_TABLE, the layout audit and setTableSelectedRow share. The
-// widget systems read the GUI canvas and cannot tick headless, so the layout
+// render system reads the GUI canvas and cannot tick headless, so the layout
 // is built here the way the renderer builds it, in the lattice text a
-// headless run measures, and the geometry is pinned against it.
+// headless run measures, and the geometry is pinned against it. The apply
+// system's tick reads its arguments alone and is called directly.
 
 namespace {
 
@@ -409,6 +415,33 @@ TEST(WidgetTable, ForEachVisibleLineStopsAtTheLastRowOfAShortTable) {
     EXPECT_EQ(visited, 3);
 }
 
+TEST(WidgetTable, AHeaderTallerThanTheViewStopsAtItsLastWholeLine) {
+    C_WidgetTable table = makeTableOf(3);
+    table.header_[1] = "one two three four five six seven eight nine ten eleven twelve";
+    build(table, theme().padding_ * 4 + 26 * advance());
+    const int headerLines = table.built_.headerLines_;
+    ASSERT_GE(headerLines, 3);
+    const int pitch = table.linePitch();
+    const int insets = table.built_.inset_.y * 2;
+
+    const auto slotsIn = [&table](int viewHeight) {
+        std::vector<int> slots;
+        table.forEachVisibleLine(viewHeight, [&slots](int slot, const TextTable::Line &) {
+            slots.push_back(slot);
+        });
+        return slots;
+    };
+    EXPECT_EQ(slotsIn(insets + 2 * pitch), (std::vector<int>{0, 1}));
+    EXPECT_EQ(slotsIn(insets + 2 * pitch - 1), (std::vector<int>{0}));
+    EXPECT_TRUE(slotsIn(insets + pitch - 1).empty());
+    EXPECT_TRUE(slotsIn(0).empty());
+    EXPECT_EQ(slotsIn(insets + headerLines * pitch).size(), static_cast<std::size_t>(headerLines));
+    EXPECT_EQ(
+        slotsIn(insets + (headerLines + 1) * pitch).size(),
+        static_cast<std::size_t>(headerLines) + 1
+    );
+}
+
 TEST(WidgetTable, ThumbSpanIsEmptyWithoutOverflowAndStaysOnTheBodyTrack) {
     C_WidgetTable fits = makeTableOf(3);
     build(fits);
@@ -449,6 +482,118 @@ TEST(WidgetTable, ASegmentIsDrawnAtItsColumnOffsetOnItsLineSlot) {
     EXPECT_EQ(run.pos_.x, pos.x + theme().padding_ * 2 + table.built_.layout_.columnOffsets_[1]);
     EXPECT_EQ(run.pos_.y, pos.y + theme().padding_ + 2 * table.linePitch());
     EXPECT_EQ(run.box_.y, table.linePitch());
+}
+
+// One WIDGET_APPLY_TABLE tick at a time over a selectable table at the canvas
+// origin, as the INPUT pipeline runs it between two drawn frames.
+class WidgetTableApply : public testing::Test {
+  protected:
+    WidgetTableApply() {
+        m_table.selectable_ = true;
+        build(m_table);
+        m_widget.size_ = IRMath::ivec2(kWideTable, viewOf(m_table, 4));
+    }
+
+    void tick() {
+        m_system.tick(m_widget, m_state, m_table, m_position);
+    }
+
+    void pointAtFirstBodyLine() {
+        m_state.hovered_ = true;
+        m_system.mouseGuiTrixel_ = IRMath::vec2(
+            20.0f,
+            static_cast<float>(m_table.bodyTop()) + static_cast<float>(m_table.linePitch()) * 0.5f
+        );
+    }
+
+    C_WidgetTable m_table = makeTableOf(9);
+    IRComponents::C_Widget m_widget{IRComponents::WidgetKind::TABLE, IRMath::ivec2(0)};
+    IRComponents::C_WidgetState m_state{};
+    IRComponents::C_GuiPosition m_position{IRMath::ivec2(0)};
+    IRSystem::System<IRSystem::WIDGET_APPLY_TABLE> m_system;
+};
+
+C_WidgetTable savedAndRestored(const C_WidgetTable &table) {
+    IRAsset::MemoryBinaryWriter writer;
+    IRWorld::SaveSerialize<C_WidgetTable>::write(writer, table);
+    IRAsset::MemoryBinaryReader reader(writer.buffer().data(), writer.buffer().size());
+    IRAsset::Result<C_WidgetTable> restored = IRWorld::SaveSerialize<C_WidgetTable>::read(reader);
+    EXPECT_TRUE(restored.ok());
+    return std::move(restored.value_);
+}
+
+TEST_F(WidgetTableApply, ARestoredTableKeepsItsScrollThroughInputBeforeItsFirstDraw) {
+    m_table.scrollOffset_ = 3;
+    ASSERT_EQ(m_table.revealRow_, -1);
+    m_table = savedAndRestored(m_table);
+
+    tick();
+    EXPECT_EQ(m_table.scrollOffset_, 3) << "idle input";
+    m_widget.disabled_ = true;
+    tick();
+    EXPECT_EQ(m_table.scrollOffset_, 3) << "a disabled table";
+    m_widget.disabled_ = false;
+    m_widget.visible_ = false;
+    tick();
+    EXPECT_EQ(m_table.scrollOffset_, 3) << "a hidden table";
+
+    m_widget.visible_ = true;
+    build(m_table);
+    tick();
+    EXPECT_EQ(m_table.topLine(m_widget.size_.y), 3);
+    EXPECT_EQ(m_table.scrollOffset_, 3);
+}
+
+TEST_F(WidgetTableApply, AWheelBeforeTheLayoutMovesTheRequestTheLayoutThenClamps) {
+    m_table.scrollOffset_ = 3;
+    m_table.touch();
+    m_state.hovered_ = true;
+
+    m_system.wheelLines_ = 1;
+    tick();
+    EXPECT_EQ(m_table.scrollOffset_, 4);
+    m_system.wheelLines_ = -9;
+    tick();
+    EXPECT_EQ(m_table.scrollOffset_, 0);
+    m_system.wheelLines_ = 40;
+    tick();
+
+    m_system.wheelLines_ = 0;
+    build(m_table);
+    tick();
+    EXPECT_EQ(m_table.scrollOffset_, m_table.maxScrollOffset(m_widget.size_.y));
+}
+
+TEST_F(WidgetTableApply, AReleaseBetweenReplacingTheRowsAndTheLayoutSelectsNothing) {
+    pointAtFirstBodyLine();
+    m_state.fireAction_ = true;
+    tick();
+    ASSERT_EQ(m_table.selectedRow_, 0) << "the same release over a current layout";
+    ASSERT_EQ(m_state.dragValue_, 0.0f);
+
+    m_table.setRows({});
+    ASSERT_EQ(m_table.selectedRow_, -1);
+    tick();
+    EXPECT_EQ(m_table.selectedRow_, -1);
+    EXPECT_EQ(m_state.dragValue_, -1.0f) << "no row is hovered";
+
+    m_table.setRows(makeTableOf(2).rows_);
+    build(m_table);
+    tick();
+    EXPECT_EQ(m_table.selectedRow_, 0) << "a release after the layout selects again";
+}
+
+TEST_F(WidgetTableApply, ADisabledTableWithALayoutClampsItsOffsetAndHoversNoRow) {
+    pointAtFirstBodyLine();
+    m_state.fireAction_ = true;
+    m_system.wheelLines_ = 1;
+    m_table.scrollOffset_ = 99;
+    m_widget.disabled_ = true;
+    tick();
+
+    EXPECT_EQ(m_table.scrollOffset_, m_table.maxScrollOffset(m_widget.size_.y));
+    EXPECT_EQ(m_state.dragValue_, -1.0f);
+    EXPECT_EQ(m_table.selectedRow_, -1);
 }
 
 class WidgetTableSelection : public testing::Test {

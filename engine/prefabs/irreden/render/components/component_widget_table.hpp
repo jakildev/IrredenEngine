@@ -51,7 +51,8 @@ struct C_WidgetTable {
     /// on lines of its own (`IRPrefab::TextTable::Spec::minLastColumnWidth_`).
     int minLastColumnChars_ = 8;
     int stackedIndentChars_ = 2;
-    /// Per column: a fixed width. Missing or zero fits the widest cell.
+    /// Per column: a fixed width. Missing or zero fits the widest cell. The
+    /// last column takes the rest of the table whatever its entry says.
     std::vector<int> columnChars_;
     /// Per column: the most a fitted column grows to. Missing or zero is no cap.
     std::vector<int> columnMaxChars_;
@@ -111,6 +112,13 @@ struct C_WidgetTable {
     // `C_Widget::size_.y`; offsets are relative to its top edge. Every helper
     // reads the layout as last built, and reports an empty table before that.
 
+    /// False from a content change until the table is laid out again. The
+    /// geometry below then describes the old rows, or none: it must not clamp
+    /// `scrollOffset_` or resolve a row of the new content.
+    bool layoutHoldsContent() const {
+        return built_.revision_ == revision_;
+    }
+
     int linePitch() const {
         return IRMath::max(1, built_.linePitch_);
     }
@@ -122,6 +130,15 @@ struct C_WidgetTable {
     /// Offset from the widget's top edge to the first body line.
     int bodyTop() const {
         return built_.inset_.y + built_.headerLines_ * linePitch();
+    }
+
+    /// Whole header lines that fit in the view. Fewer than the header has
+    /// leaves no room for the body.
+    int visibleHeaderLines(int viewHeight) const {
+        return IRMath::min(
+            built_.headerLines_,
+            IRMath::max(0, viewHeight - built_.inset_.y * 2) / linePitch()
+        );
     }
 
     /// Whole body lines that fit under the header. A trailing partial line is
@@ -216,12 +233,13 @@ struct C_WidgetTable {
                (static_cast<float>(shown - top) + 0.5f) * static_cast<float>(linePitch());
     }
 
-    /// Calls `visit(slot, line)` for every line in view: the header lines,
-    /// then the visible body lines. `slot` counts lines down from the first
-    /// header line; `line` is the `IRPrefab::TextTable::Line`.
+    /// Calls `visit(slot, line)` for every line in view: the visible header
+    /// lines, then the visible body lines. `slot` counts lines down from the
+    /// first header line; `line` is the `IRPrefab::TextTable::Line`.
     template <typename Visit> void forEachVisibleLine(int viewHeight, Visit &&visit) const {
         const auto &lines = built_.layout_.lines_;
-        for (int slot = 0; slot < built_.headerLines_; ++slot) {
+        const int shownHeader = visibleHeaderLines(viewHeight);
+        for (int slot = 0; slot < shownHeader; ++slot) {
             visit(slot, lines[static_cast<std::size_t>(slot)]);
         }
         const int top = topLine(viewHeight);
