@@ -956,6 +956,8 @@ reads the head with the lane's own classifier (`GateReader.cancelled_runs`) and
 the reservation. It leaves the head to the lane for two hours after the head's
 last run ended, and for ten minutes after a reservation. Past those, or when this
 host's ledger holds a refusal, it names the run for the owner to re-run by hand.
+A cancelled run other than the reserved one gets that command only when GitHub's
+run list shows that it is the later of the two.
 
 On GitHub, `is:pr is:merged label:fleet:auto-merged` is every merge the lane
 made. `fleet-health`

@@ -516,23 +516,37 @@ def head_reservations(repo, slug, sha, paths):
         return dict.fromkeys(paths, e)
 
 
-def reserved_run_line(slug, sha, path, run, held, was, by_hand):
+def created_after(runs, run, earlier_id):
+    """Whether `runs` lists the run `earlier_id`, and `run` was created after it."""
+    earlier = next((row for row in runs if row["id"] == earlier_id), {})
+    return bool(earlier.get("created_at")) and run_order(run) > run_order(earlier)
+
+
+def reserved_run_line(reader, sha, path, run, held, was, by_hand):
     """What the digest says of a cancelled run whose workflow has the
-    reservation `held` on the head."""
+    reservation `held` on the head. A run that GitHub's list does not show to be
+    later than the reserved one gets no command: a re-run of it could cancel the
+    reserved one's."""
     if isinstance(held, Unreadable):
         return (f"{was}, and whether the auto-merge lane reserved its re-run is unreadable "
                 f"({held}) — {by_hand}")
-    if held.run != run["id"] or run.get("run_attempt") != 1:
+    own = held.run == run["id"]
+    if (run.get("run_attempt") != 1 if own
+            else created_after(reader.all_runs(sha), run, held.run)):
         return f"{was} again after a re-run — {by_hand}"
-    refusal = rerun_refusal(slug, sha, path)
+    whose = "its"
+    if not own:
+        whose = f"run {held.run}'s"
+        by_hand = f"open run {held.run} before you re-run this workflow"
+    refusal = rerun_refusal(reader.slug, sha, path)
     if refusal and fleet_merge_class.PERMISSION_REFUSAL in refusal:
-        return (f"{was}, and GitHub refused the re-run: the fleet App lacks write access to "
+        return (f"{was}, and GitHub refused {whose} re-run: the fleet App lacks write access to "
                 f"Actions — restore it, and {by_hand}")
     if refusal:
-        return f"{was}, and GitHub refused the re-run ({refusal}) — {by_hand}"
+        return f"{was}, and GitHub refused {whose} re-run ({refusal}) — {by_hand}"
     if _within(held.at, RERUN_SHOWS_WITHIN_SECONDS):
-        return f"{was} — host {held.host} reserved its re-run at {held.at}, nothing to do yet"
-    return (f"{was}, and host {held.host} reserved its re-run at {held.at} with no known "
+        return f"{was} — host {held.host} reserved {whose} re-run at {held.at}, nothing to do yet"
+    return (f"{was}, and host {held.host} reserved {whose} re-run at {held.at} with no known "
             f"outcome — {by_hand}")
 
 
@@ -547,7 +561,7 @@ def unlisted_run_line(reader, number, sha, path, run, held):
     except Unreadable as e:
         return f"{was}{FOREIGN_RUN} (unreadable: {e})"
     if held:
-        return reserved_run_line(reader.slug, sha, path, run, held, was, by_hand)
+        return reserved_run_line(reader, sha, path, run, held, was, by_hand)
     return f"{was} and has no check, so the auto-merge lane does not re-run it — {by_hand}"
 
 
@@ -563,7 +577,7 @@ def cancelled_run_line(repo, reader, pr, labels, row, short_of_green, held):
     if row.state == FOREIGN:
         return was + FOREIGN_RUN
     if held:
-        return reserved_run_line(slug, sha, row.path, run, held, was, by_hand)
+        return reserved_run_line(reader, sha, row.path, run, held, was, by_hand)
     if row.state == AGAIN:
         return f"{was} again after a re-run — {by_hand}"
     if row.state != RERUN:

@@ -875,11 +875,12 @@ head(1008, UNKNOWN.format("2026-12-29T05:00:01Z"), reserved="2026-12-29T05:00:01
 head(1009, "lacks write access to Actions — restore it, and " + HAND,
      reserved="2026-12-29T04:59:00Z",
      refused="gh: Resource not accessible by integration (HTTP 403)")
-head(1010, "GitHub refused the re-run (gh: too old (HTTP 403)) — " + HAND,
+head(1010, "GitHub refused its re-run (gh: too old (HTTP 403)) — " + HAND,
      reserved="2026-12-29T04:59:00Z", refused="gh: too old (HTTP 403)")
 head(1011, "again after a re-run — " + HAND, attempt=2, reserved="2026-12-29T04:59:00Z")
 head(1012, "again after a re-run — " + HAND, attempt=2)
-head(1013, "again after a re-run — " + HAND, reserved="2026-12-29T04:59:00Z", for_run=7)
+head(1013, "again after a re-run — " + HAND, reserved="2026-12-29T04:59:00Z", for_run=7,
+     before=[(7, "completed", "cancelled")])
 head(1014, "does not re-run it (blocked by label fleet:needs-fix) — " + HAND,
      pr={"labels": [{"name": "fleet:approved"}, {"name": "fleet:needs-fix"}]})
 head(1015, "does not re-run it (draft) — " + HAND, pr={"isDraft": True})
@@ -906,7 +907,7 @@ head(1031, FOREIGN, owners=(4,), after=[(6, "completed", "success")],
      checks=[check(10310), check(6, "renamed", "SUCCESS")])
 # Two cancelled workflows: what became of one is no part of the other's line.
 head(1032, LANE)
-add_size_run(1032, "GitHub refused the re-run (gh: no (HTTP 422)) — " + HAND,
+add_size_run(1032, "GitHub refused its re-run (gh: no (HTTP 422)) — " + HAND,
              reserved="2026-12-29T04:59:00Z", refused="gh: no (HTTP 422)")
 head(1033, LANE)
 add_size_run(1033, LANE)
@@ -929,7 +930,7 @@ del spec["raw"][reservations("1038" * 10)]
 RECENT = "host windows reserved its re-run at 2026-12-29T04:59:30Z, nothing to do yet"
 head(1039, RECENT, checks=[], reserved="2026-12-29T04:59:30Z")
 head(1040, UNKNOWN.format("2026-12-29T04:50:00Z"), checks=[], reserved="2026-12-29T04:50:00Z")
-head(1041, "GitHub refused the re-run (gh: too old (HTTP 403)) — " + HAND, checks=[],
+head(1041, "GitHub refused its re-run (gh: too old (HTTP 403)) — " + HAND, checks=[],
      reserved="2026-12-29T04:59:30Z", refused="gh: too old (HTTP 403)")
 head(1042, "again after a re-run — " + HAND, checks=[], attempt=2,
      reserved="2026-12-29T04:59:30Z")
@@ -940,6 +941,25 @@ head(1045, RECENT, more=[check(10450, "extra")], reserved="2026-12-29T04:59:30Z"
 # An older run with a higher id is not the newest.
 head(1046, "pr-closes-lint.yml run RUN was cancelled", checks=[],
      before=[(10469, "completed", "cancelled")])
+# The cancelled run on show is not the reserved one. Only one that GitHub's list
+# shows to be later gets a command.
+OTHER = "host windows reserved run {}'s re-run at {}"
+OPEN = "open run {} before you re-run this workflow"
+head(1047, OTHER.format(10479, "2026-12-29T04:59:30Z, nothing to do yet"), checks=[],
+     reserved="2026-12-29T04:59:30Z", for_run=10479)
+head(1048, OTHER.format(10489, "2026-12-29T04:50:00Z with no known outcome — ")
+     + OPEN.format(10489), checks=[], reserved="2026-12-29T04:50:00Z", for_run=10489)
+head(1049, "GitHub refused run 10499's re-run (gh: no (HTTP 422)) — " + OPEN.format(10499),
+     checks=[], reserved="2026-12-29T04:59:30Z", for_run=10499, refused="gh: no (HTTP 422)")
+head(1050, OTHER.format(10509, "2026-12-29T04:59:30Z, nothing to do yet"),
+     reserved="2026-12-29T04:59:30Z", for_run=10509)
+head(1051, OTHER.format(7, "2026-12-29T04:59:30Z, nothing to do yet"), checks=[check(10510)],
+     after=[(7, "completed", "success")], reserved="2026-12-29T04:59:30Z", for_run=7)
+head(1052, OTHER.format(7, "2026-12-29T04:59:30Z, nothing to do yet"), checks=[],
+     before=[(7, "completed", "cancelled")], reserved="2026-12-29T04:59:30Z", for_run=7)
+spec["runs"]["1052" * 10][0]["created_at"] = None
+head(1053, "again after a re-run — " + HAND, checks=[],
+     before=[(10539, "completed", "cancelled")], reserved="2026-12-29T04:59:30Z", for_run=10539)
 prs.append({"number": 999, "title": "child of 1025", "url": "u", "headRefOid": "9" * 40,
             "headRefName": "claude/child", "baseRefName": "claude/fixture-1025", "labels": []})
 spec["runs"]["9" * 40] = []
@@ -977,9 +997,13 @@ for number in 1006 1039 1045; do
     assert_absent "$(lint_lines "$number")" "gh run rerun" \
         "PR $number gives no command for a run reserved less than ten minutes ago"
 done
+for number in 1047 1048 1049 1050 1051 1052; do
+    assert_absent "$(lint_lines "$number")" "gh run rerun" \
+        "PR $number gives no command for a run not known to be later than the reserved one"
+done
 assert_eq "$(grep -c 'Update branch' "$TMP/out.txt")" "1" \
     "Update branch is the remedy only for the head with no run of the gate"
-assert_contains "$(cat "$TMP/out.txt")" "46 held)" "every such head stays held"
+assert_contains "$(cat "$TMP/out.txt")" "53 held)" "every such head stays held"
 
 # The lane takes only documents, or is stopped here: a person acts on every head.
 for conf in 'FLEET_AUTOMERGE_CLASSES=docs' ''; do
