@@ -528,6 +528,7 @@ class NewUpdaterTest(TightenFixture):
             "scripts/fleet/fleet_github_identity.py",
             "scripts/fleet/fleet_label_guard.py",
             "scripts/fleet/fleet_runtime.py",
+            "scripts/fleet/fleet_launch_admission.py",
             "scripts/fleet/fleet_decline.py",
             "scripts/fleet/fleet_codex_usage.py",
             "scripts/fleet/fleet_trust.py",
