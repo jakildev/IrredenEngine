@@ -80,8 +80,10 @@ target_include_directories(
 
 # Build-time GLSL -> Metal source generation for the programs named in
 # src/shaders/generated_metal.json. Declared before any irreden_bundle_assets
-# call in this file; an OpenGL configure fetches and builds none of it.
-if(IRREDEN_GRAPHICS_BACKEND STREQUAL "METAL")
+# call in this file. Off Metal it is fetched and built only under
+# IRREDEN_SHADER_TRANSLATION_TOOLS, to check the translation, and nothing stages
+# the output.
+if(IRREDEN_GRAPHICS_BACKEND STREQUAL "METAL" OR IRREDEN_SHADER_TRANSLATION_TOOLS)
     include(${PROJECT_SOURCE_DIR}/cmake/ir_fetch_shader_translators.cmake)
     irreden_fetch_shader_translators()
     add_executable(
