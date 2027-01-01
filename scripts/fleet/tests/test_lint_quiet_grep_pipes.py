@@ -1,6 +1,7 @@
 """Test quiet-pipe detection and its shared lexer in lint_crlf_producers.py."""
 
 import io
+import re
 import sys
 import tempfile
 import textwrap
@@ -11,6 +12,52 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import lint_quiet_grep_pipes as lint
+
+# Each place runs the command at `@`. At `%` Bash drops one level of backslashes first.
+PLACES = {
+    "substitution": ": $(@)",
+    "quoted substitution": ': "$(@)"',
+    "backquotes": ": `%`",
+    "default": ": ${u:-$(@)}",
+    "backquotes in a default": ": ${u:-`%`}",
+    "backquotes in a quoted default": ': "${u:-`%`}"',
+    "quotes in a default": ': ${u:-"$(@)"}',
+    "quotes in a quoted default": ': "${u:-"$(@)"}"',
+    "default in a default": ": ${u:-${u:-$(@)}}",
+    "process substitution in a default": ": ${u:-<(@)}",
+    "pattern": ": ${b//$(@)/x}",
+    "arithmetic": ": $(( (1) + $(@) ))",
+    "backquotes in arithmetic": ": $(( `%` + 1 ))",
+    "arithmetic command": "(( $(@) + 1 ))",
+    "arithmetic in a default": ": ${u:-$(( $(@) + 1 ))}",
+    "subshell in a substitution": ": $((@); :)",
+    "nested subshells": "((@); :)",
+    "here-document": ": <<E\nit's \" $(@)\nE",
+    "backquotes in a here-document": ": <<-E\n\t`%`\n\tE",
+    "default in a here-document": ": <<E\n${u:-$(@)}\nE",
+    "here-string": ": <<<$(@)",
+    "array": 'a=(case "$(@)" [[ x)',
+    "test": "[[ a &&\n -n $(@) ]]",
+    "case branch": "case x in y) : ;;\n x|z) @\n;; esac",
+    "case after a keyword": "if :; then case x in x) @\n;; esac; fi",
+    "case in a subshell": "(case x in x) @\n;; esac)",
+    "function keyword": "function f { @\n}",
+}
+# Text that must neither end the construct around it nor hide the code after it.
+DATA = (
+    "'}'", '"}"', "')'", '")"', "'\"'", '"\'"', "\\\"", "\\'", "\\}", "\\)", "\\`", "'\\'",
+    "$'\\''", "$$'a\\'", "${u:-'}'}", '${u:-"}"}', '"${u:-"}"}"', "${u:-\\}}", "${b%%'\\'}",
+    "${b/\\}/)}", "${u:-(}", "${#b}", "$((1 + (2)))", "$(: ')')", "`: '}'`", "# it's ) `",
+    "case", "[[", "esac", '"$$(x)"', "<<'D'\nit's $( `\nD", "<<D\nit's \\$( \\`\nD",
+    "'echo x | grep -q x'",
+)
+
+
+def place(name, command):
+    before, marker, after = re.split(r"([@%])", PLACES[name])
+    if marker == "%":
+        command = re.sub(r"[\\`$]", r"\\\g<0>", command)
+    return before + command + after
 
 
 def finding_lines(source):
@@ -91,6 +138,26 @@ class QuietGrepPipes(unittest.TestCase):
         for case, (source, lines) in cases.items():
             with self.subTest(case=case):
                 self.assertEqual(finding_lines(f"set -euo pipefail\n{source}\n"), lines)
+
+    def assert_reports_inside_and_after(self, code):
+        source = f"set -o pipefail\n{code}\necho after | grep -q x\n"
+        self.assertEqual(finding_lines(source),
+                         [source[:source.index(word)].count("\n") + 1
+                          for word in ("echo inside", "echo after")])
+
+    def test_command_in_every_pair_of_places(self):
+        for outer in PLACES:
+            for inner in PLACES:
+                with self.subTest(outer=outer, inner=inner):
+                    nested = place(inner, "echo inside | grep -q x").replace("E", "INNER")
+                    self.assert_reports_inside_and_after(place(outer, f"{nested}\n:"))
+
+    def test_data_beside_a_command_in_every_place(self):
+        for name in PLACES:
+            for data in DATA:
+                with self.subTest(place=name, data=data):
+                    self.assert_reports_inside_and_after(
+                        place(name, f": {data}\necho inside | grep -q x\n:"))
 
     def test_pipefail_gate(self):
         cases = {
@@ -174,7 +241,8 @@ class QuietGrepPipes(unittest.TestCase):
 
     def test_unclosed_construct_is_reported(self):
         for opener in ("cat <<EOF", "v='", 'v="', "v=$'", "cat <<$'A", "v=$(", "v=`", "cat <(",
-                       "v=${a", "v=$((", "((", "v=(", 'v="$(', 'v="${a', 'v="$(cat <<EOF'):
+                       "v=${a", "v=$((", "((", "v=(", 'v="$(', 'v="${a', 'v="$(cat <<EOF', "(",
+                       "case x in", "v=${a:-`", 'v=${a:-"', "v=$(( `", "v=${ :; }"):
             with self.subTest(opener=opener):
                 # No pipefail in view: the option could be set in the unread part.
                 source = f"true\n{opener}\nset -o pipefail\n: | cat\n"

@@ -93,21 +93,22 @@ _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+?=")
 #
 # A deliberately small Bash reader: enough structure to tell a producer from
 # the data it prints. It tracks quotes, `$'…'`, comments, backslash-newline,
-# heredoc bodies (skipped), `$(…)` / `` `…` `` / `<(…)` / `>(…)` substitutions
-# (lexed recursively), `$((…))` and `((…))` arithmetic (opaque — an arithmetic
-# read is the excluded consumer), and `case … esac` so a pattern's `)` does not
-# close an enclosing substitution. A redirect starts its own word even when it
-# touches the word before it. A construct still open at the end of the file is
-# recorded, because it swallowed the code after it. It never executes anything.
+# `$(…)` / `` `…` `` / `<(…)` / `>(…)` substitutions (lexed recursively wherever
+# Bash runs them), and `case … esac` so a pattern's `)` does not close an
+# enclosing substitution. The text of arithmetic and of heredoc bodies is opaque,
+# and their substitutions are kept apart in `Word.opaque_subs`. A redirect starts
+# its own word even when it touches the word before it. A construct it cannot
+# read to its end is recorded, because that hides code. It never executes anything.
 
 class Word:
-    __slots__ = ("text", "pos", "refs", "subs", "funcdef", "arith")
+    __slots__ = ("text", "pos", "refs", "subs", "opaque_subs", "funcdef", "arith")
 
     def __init__(self, pos):
         self.text = ""
         self.pos = pos
         self.refs = set()     # variables expanded in this word's own text
         self.subs = []        # nested Sub objects
+        self.opaque_subs = []  # Subs in arithmetic or a heredoc body: run, never a string read
         self.funcdef = False  # `name()` — a function definition head
         self.arith = False    # `((…))` command — never a string consumer
 
@@ -136,6 +137,11 @@ class Op:
 
 
 _PIPES = {"|", "|&"}   # every other Op ends the pipeline
+# Words after which Bash still recognises a reserved word such as `case`.
+_COMMAND_OPENERS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}",
+                    "time", "coproc", "fi", "done", "esac"}
+# `$$`, `$#` and friends: the second character starts nothing of its own.
+_SPECIAL_PARAMETER_RE = re.compile(r"\$[$!#?*@0-9-]")
 _DESCRIPTOR = r"(\d+|\{[A-Za-z_]\w*\})?"
 # Word text that a following `<` or `>` extends instead of ending.
 _REDIRECT_PREFIX_RE = re.compile(_DESCRIPTOR + r"[<>]?|&>")
@@ -160,14 +166,22 @@ def _ansi_c_char(match):
 
 
 class _Lexer:
-    def __init__(self, text):
+    def __init__(self, text, positions=None):
+        """`positions` maps an index of `text`, and its end, to the source file."""
         self.text = text
         self.n = len(text)
-        self.unclosed = None   # position of the innermost construct open at EOF
+        self.positions = range(self.n + 1) if positions is None else positions
+        self.unclosed = None   # source position of the innermost construct not read to its end
 
-    def _unclosed(self, pos):
+    def _unclosed(self, i):
         if self.unclosed is None:
-            self.unclosed = pos
+            self.unclosed = self.positions[i]
+
+    def _word(self, i):
+        return Word(self.positions[i])
+
+    def _op(self, text, i):
+        return Op(text, self.positions[i])
 
     def _ansi_c_end(self, i):
         """Return the index of the quote that closes the `$'` at `i`."""
@@ -178,42 +192,77 @@ class _Lexer:
             self._unclosed(i)
         return min(j, self.n)
 
+    def _single_quote_end(self, i):
+        """Return the index of the quote that closes the one at `i`."""
+        j = self.text.find("'", i + 1)
+        if j < 0:
+            self._unclosed(i)
+            return self.n
+        return j
+
     def _substitution(self, i, opener, word):
-        """Lex the substitution at `i` into `word.subs`; return the index past it."""
-        inner, end = self.lex(i + len(opener), "`" if opener == "`" else ")")
-        word.subs.append(Sub(opener, i, split_statements(inner)))
+        """Lex the substitution at `i` into `word`; return the index past it."""
+        inner, end = self.lex(i + len(opener), ")")
+        word.subs.append(Sub(opener, self.positions[i], split_statements(inner)))
+        word.text += opener + "…)"
         return end
 
-    def lex(self, i, terminator):
-        """Lex from `i`, just past an opener, until `terminator` (")", "`" or
-        None for EOF).
+    def _part(self, indices):
+        """Return a lexer for the characters at `indices`, whose last entry is the end.
+
+        Bash cuts such text out, or unquotes it, before it reads it as code."""
+        return _Lexer("".join(self.text[i] for i in indices[:-1]),
+                      [self.positions[i] for i in indices])
+
+    def _finish_part(self, part):
+        if self.unclosed is None:
+            self.unclosed = part.unclosed
+
+    def lex(self, i, terminator, is_list=False):
+        """Lex from `i`, just past an opener, until `terminator` (")" or None
+        for the end). In an `is_list` array literal no word is a command.
 
         Returns (items, index just past the terminator)."""
         text, n = self.text, self.n
         start = i
         items = []
         word = None
-        paren_depth = 0
-        case_depth = 0
+        word_start = i
+        nesting = []   # (text, index) of each open "(" and "case", innermost last
         pending_heredocs = []
-        at_stmt_start = True
+        at_command = not is_list   # the next word is where a command may start
 
         in_test = False   # inside `[[ … ]]`, where && || < > are operators
 
         def flush():
-            nonlocal word, in_test
-            if word is not None:
+            nonlocal word, in_test, at_command
+            if word is None:
+                return
+            if in_test:
+                in_test = word.text != "]]"
+            elif at_command:
                 if word.text == "[[":
                     in_test = True
-                elif word.text == "]]":
-                    in_test = False
-                items.append(word)
-                word = None
+                elif word.text == "case":
+                    nesting.append(("case", word_start))
+                elif word.text == "esac" and nesting and nesting[-1][0] == "case":
+                    nesting.pop()
+                at_command = word.funcdef or word.text in _COMMAND_OPENERS
+            items.append(word)
+            word = None
+
+        def separate(op):
+            """End the word and the command before the operator at `i`."""
+            nonlocal at_command
+            flush()
+            items.append(self._op(op, i))
+            at_command = not is_list
 
         def start_word():
-            nonlocal word
+            nonlocal word, word_start
             if word is None:
-                word = Word(i)
+                word = self._word(i)
+                word_start = i
 
         while i < n:
             c = text[i]
@@ -227,10 +276,7 @@ class _Lexer:
                 continue
             if c == "'":
                 start_word()
-                j = text.find("'", i + 1)
-                if j < 0:
-                    self._unclosed(i)
-                    j = n
+                j = self._single_quote_end(i)
                 word.text += text[i:j + 1]
                 i = j + 1
                 continue
@@ -244,31 +290,13 @@ class _Lexer:
                 word.text += text[i:j + 1]
                 i = j + 1
                 continue
-            if c == "$" and text.startswith("$((", i):
+            if c in "$`":
                 start_word()
-                i = self._arith(i, word)
-                continue
-            if c == "$" and text.startswith("$(", i):
-                start_word()
-                i = self._substitution(i, "$(", word)
-                word.text += "$(…)"
-                continue
-            if c == "`":
-                if terminator == "`":
-                    flush()
-                    return items, i + 1
-                start_word()
-                i = self._substitution(i, "`", word)
-                word.text += "`…`"
-                continue
-            if c == "$":
-                start_word()
-                i = self._dollar(i, word)
+                i = self._expansion(i, word)
                 continue
             if c in "<>" and text.startswith(c + "(", i):
                 start_word()
                 i = self._substitution(i, c + "(", word)
-                word.text += c + "(…)"
                 continue
             if c in "<>" and not in_test and word is not None \
                     and not _REDIRECT_PREFIX_RE.fullmatch(word.text):
@@ -288,7 +316,7 @@ class _Lexer:
                     j += 1
                 tag, quoted, k = self._heredoc_tag(j)
                 if k > j:
-                    pending_heredocs.append((i, tag, quoted, strip_tabs))
+                    pending_heredocs.append((i, tag, quoted, strip_tabs, word))
                 word.text += text[i:k]
                 i = k
                 continue
@@ -299,12 +327,11 @@ class _Lexer:
             if c == "\n":
                 flush()
                 if not (items and isinstance(items[-1], Op) and items[-1].text in _PIPES):
-                    items.append(Op("\n", i))
+                    separate("\n")
                 i += 1
                 if pending_heredocs:
-                    i = self._skip_heredocs(i, pending_heredocs)
+                    i = self._read_heredocs(i, pending_heredocs)
                     pending_heredocs = []
-                at_stmt_start = True
                 continue
             if c in " \t":
                 flush()
@@ -314,7 +341,7 @@ class _Lexer:
                 # `[[ a && b ]]` — conjunction inside a test, not a separator.
                 for op in ("&&", "||", "(", ")"):
                     if text.startswith(op, i):
-                        items.append(Word(i))
+                        items.append(self._word(i))
                         items[-1].text = op
                         i += len(op)
                         break
@@ -325,11 +352,12 @@ class _Lexer:
                 continue
             if c == "(" and word is not None and _ASSIGN_RE.fullmatch(word.text):
                 # `arr=( … )` — the list's expansions belong to the assignment.
-                inner, end = self.lex(i + 1, ")")
+                inner, end = self.lex(i + 1, ")", is_list=True)
                 for it in inner:
                     if isinstance(it, Word):
                         word.refs |= it.refs
                         word.subs.extend(it.subs)
+                        word.opaque_subs.extend(it.opaque_subs)
                 word.text += "(…)"
                 i = end
                 continue
@@ -337,9 +365,12 @@ class _Lexer:
                 # Arithmetic command `(( … ))` (also after `if`/`while`/`!`):
                 # opaque, never a string consumer.
                 start_word()
-                word.arith = True
-                i = self._arith(i, word)
-                continue
+                end = self._arith(i, word)
+                if end is not None:
+                    word.arith = True
+                    i = end
+                    continue
+                word = None   # `((a); (b))`: nested subshells
             if c == "(":
                 # `name()` right after a word is a function-definition head.
                 if word is not None and text.startswith("()", i) \
@@ -348,25 +379,19 @@ class _Lexer:
                     word.text += "()"
                     i += 2
                     continue
-                flush()
-                paren_depth += 1
-                items.append(Op("(", i))
+                separate("(")
+                nesting.append(("(", i))
                 i += 1
-                at_stmt_start = True
                 continue
             if c == ")":
                 flush()
-                if paren_depth > 0:
-                    paren_depth -= 1
-                    items.append(Op(")", i))
-                elif case_depth > 0:
-                    items.append(Op(")", i))   # end of a `case` pattern
+                if nesting:
+                    if nesting[-1][0] == "(":   # else the end of a `case` pattern
+                        nesting.pop()
                 elif terminator == ")":
                     return items, i + 1
-                else:
-                    items.append(Op(")", i))   # stray — tolerate
+                separate(")")
                 i += 1
-                at_stmt_start = True
                 continue
             if c in "&|" and word is not None and _REDIRECT_OPEN_RE.fullmatch(word.text) \
                     and (c == "&" or word.text[-1] == ">"):
@@ -380,26 +405,18 @@ class _Lexer:
                 i += 2
                 continue
             if c in ";&|":
-                flush()
                 for op in (";;&", ";;", ";&", "&&", "||", "|&", ";", "&", "|"):
                     if text.startswith(op, i):
-                        items.append(Op(op, i))
+                        separate(op)
                         i += len(op)
                         break
-                at_stmt_start = True
                 continue
             start_word()
-            if at_stmt_start and word.text == "":
-                # Keyword bookkeeping happens once the word is complete; peek.
-                m = _IDENT_RE.match(text, i)
-                if m and m.group(0) == "case" and not text[m.end():m.end() + 1].strip("\t "):
-                    case_depth += 1
-                elif m and m.group(0) == "esac":
-                    case_depth = max(0, case_depth - 1)
             word.text += c
-            at_stmt_start = False
             i += 1
         flush()
+        if nesting:
+            self._unclosed(nesting[-1][1])
         if terminator:
             self._unclosed(start - 1)
         return items, i
@@ -407,108 +424,125 @@ class _Lexer:
     def _double_quoted(self, i, word):
         text, n = self.text, self.n
         j = i + 1
-        buf = '"'
-        while j < n:
-            c = text[j]
-            if c == "\\" and j + 1 < n:
-                buf += text[j:j + 2]
-                j += 2
+        word.text += '"'
+        while j < n and text[j] != '"':
+            if text[j] in "$`":
+                j = self._expansion(j, word, quoted=True)
                 continue
-            if c == '"':
-                buf += c
-                j += 1
-                break
-            if c == "$" and text.startswith("$((", j):
-                word.text += buf
-                buf = ""
-                j = self._arith(j, word)
-                continue
-            if c == "$" and text.startswith("$(", j):
-                word.text += buf
-                buf = ""
-                j = self._substitution(j, "$(", word)
-                word.text += "$(…)"
-                continue
-            if c == "`":
-                word.text += buf
-                buf = ""
-                j = self._substitution(j, "`", word)
-                word.text += "`…`"
-                continue
-            if c == "$":
-                word.text += buf
-                buf = ""
-                j = self._dollar(j, word)
-                continue
-            buf += c
-            j += 1
-        else:
+            step = 2 if text[j] == "\\" else 1
+            word.text += text[j:j + step]
+            j += step
+        if j >= n:
             self._unclosed(i)
-        word.text += buf
-        return j
+            return n
+        word.text += '"'
+        return j + 1
 
-    def _dollar(self, i, word):
-        # `$name`, `${name…}` — record the expanded variable; `${!x}`, `$1`,
-        # `$?` and friends are not tracked.
+    def _expansion(self, i, word, quoted=False):
+        """Read the `$…` or `` `…` `` at `i` into `word`; return the index past it.
+
+        `quoted`: Bash reads it inside double quotes."""
         text = self.text
+        if text[i] == "`":
+            return self._backquoted(i, word, quoted)
+        if text.startswith("$((", i):
+            end = self._arith(i, word)
+            if end is not None:
+                return end
+        if text.startswith("$(", i):
+            return self._substitution(i, "$(", word)
         if text.startswith("${", i):
-            j = i + 2
-            m = _IDENT_RE.match(text, j)
-            if m:
-                word.refs.add(m.group(0))
-            elif text.startswith("#", j):
-                m2 = _IDENT_RE.match(text, j + 1)
-                if m2:
-                    word.refs.add(m2.group(0))
-            depth = 1
-            k = j
-            while k < len(text) and depth:
-                ch = text[k]
-                if text.startswith("$(", k) and not text.startswith("$((", k):
-                    k = self._substitution(k, "$(", word)
-                    continue
-                if text.startswith("${", k):   # a bare `{` is literal here
-                    depth += 1
-                    k += 1
-                elif ch == "}":
-                    depth -= 1
-                elif ch == "\\":
-                    k += 1
-                elif text.startswith("$'", k) or ch == "'":
-                    # A quoted stretch inside `${…}` (`${v%%$'\t'*}`) is a
-                    # pattern; skip it whole so its quote cannot pair with a
-                    # later one.
-                    k += 2 if ch == "$" else 1
-                    while k < len(text) and text[k] != "'":
-                        k += 2 if text[k] == "\\" else 1
-                k += 1
-            if depth:
-                self._unclosed(i)
-            word.text += text[i:k]
-            return k
-        m = _IDENT_RE.match(text, i + 1)
-        if m:
-            word.refs.add(m.group(0))
-            word.text += text[i:m.end()]
-            return m.end()
-        word.text += "$"
+            return self._braced(i, word, quoted)
+        name = _IDENT_RE.match(text, i + 1)
+        if name:
+            word.refs.add(name[0])
+        special = name or _SPECIAL_PARAMETER_RE.match(text, i)
+        end = special.end() if special else i + 1
+        word.text += text[i:end]
+        return end
+
+    def _backquoted(self, i, word, quoted):
+        # Bash finds the closing backquote first, then drops one level of
+        # backslashes, which is how a nested `` \` `` opens a substitution.
+        text, n = self.text, self.n
+        escapable = '$`\\"' if quoted else "$`\\"
+        kept = []
+        j = i + 1
+        while j < n and text[j] != "`":
+            if text[j] == "\\" and j + 1 < n:
+                if text[j + 1] not in escapable:
+                    kept.append(j)
+                j += 1
+            kept.append(j)
+            j += 1
+        if j >= n:
+            self._unclosed(i)
+        part = self._part(kept + [min(j, n)])
+        items, _ = part.lex(0, None)
+        self._finish_part(part)
+        word.subs.append(Sub("`", self.positions[i], split_statements(items)))
+        word.text += "`…`"
+        return j + 1
+
+    def _quoted_or_expansion(self, i, word, quoted):
+        """Step over one character, quotation or expansion of `${…}` or arithmetic."""
+        text = self.text
+        if text[i] == "\\":
+            return i + 2
+        if text.startswith("$'", i):
+            return self._ansi_c_end(i) + 1
+        if text[i] in "$`":
+            return self._expansion(i, word, quoted)
+        if text[i] == '"':
+            return self._double_quoted(i, word)
+        if text[i] == "'":
+            return self._single_quote_end(i) + 1
         return i + 1
 
+    def _braced(self, i, word, quoted):
+        # Record the expanded variable; `${!x}`, `${1}` and friends are not tracked.
+        text, n = self.text, self.n
+        name = _IDENT_RE.match(text, i + 3 if text.startswith("#", i + 2) else i + 2)
+        if name:
+            word.refs.add(name[0])
+        if text[i + 2:i + 3] in (" ", "\t", "\n", "|"):
+            self._unclosed(i)   # `${ command; }` runs code this lexer does not read
+        inner = self._word(i)
+        j = i + 2
+        while j < n and text[j] != "}":   # a bare `{` is literal here
+            if not quoted and text[j] in "<>" and text.startswith("(", j + 1):
+                j = self._substitution(j, text[j] + "(", inner)
+            else:
+                j = self._quoted_or_expansion(j, inner, quoted)
+        if j >= n:
+            self._unclosed(i)
+        word.subs.extend(inner.subs)
+        word.opaque_subs.extend(inner.opaque_subs)
+        word.text += text[i:j + 1]
+        return min(j + 1, n)
+
     def _arith(self, i, word):
-        # Skip a balanced `((…))` / `$((…))` region as opaque text.
-        text = self.text
+        """Read the `((…))` or `$((…))` at `i` into `word`; return the index past it.
+
+        Returns None when no two touching parentheses close it. Bash then reads
+        the second opening parenthesis as a subshell."""
+        text, n = self.text, self.n
+        unclosed = self.unclosed
+        inner = self._word(i)
         j = text.index("((", i) + 2
         depth = 2
-        while j < len(text) and depth:
-            if text[j] == "(":
-                depth += 1
-            elif text[j] == ")":
-                depth -= 1
-            j += 1
-        if depth:
-            self._unclosed(i)
-        word.text += text[i:j]
-        return j
+        while j < n and depth > 1:
+            if text[j] in "()":
+                depth += 1 if text[j] == "(" else -1
+                j += 1
+            else:
+                j = self._quoted_or_expansion(j, inner, False)
+        if depth > 1 or not text.startswith(")", j):
+            self.unclosed = unclosed
+            return None
+        word.opaque_subs.extend(inner.subs + inner.opaque_subs)
+        word.text += text[i:j + 1]
+        return j + 1
 
     def _heredoc_tag(self, i):
         """Read the delimiter word at `i`.
@@ -556,12 +590,15 @@ class _Lexer:
         j = self.n if j < 0 else j
         return self.text[i:j], min(j + 1, self.n)
 
-    def _skip_heredocs(self, i, heredocs):
-        for pos, tag, quoted, strip_tabs in heredocs:
+    def _read_heredocs(self, i, heredocs):
+        """Read the bodies that start at `i`; return the index past their tags."""
+        for opener, tag, quoted, strip_tabs, word in heredocs:
+            body = body_end = i
             line = None
             while line != tag:
+                body_end = i
                 if i >= self.n:
-                    self._unclosed(pos)
+                    self._unclosed(opener)
                     break
                 line, i = self._line(i)
                 # Bash joins continued lines of an unquoted body before it looks for the tag.
@@ -570,12 +607,27 @@ class _Lexer:
                     line = line[:-1] + continuation
                 if strip_tabs:
                     line = line.lstrip("\t")
+            if not quoted:
+                part = self._part(range(body, body_end + 1))
+                part.read_data(word)
+                self._finish_part(part)
         return i
+
+    def read_data(self, word):
+        """Collect the substitutions Bash runs in text where quotes are literal."""
+        inner = self._word(0)
+        i = 0
+        while i < self.n:
+            if self.text[i] in "$`":
+                i = self._expansion(i, inner, quoted=True)
+            else:
+                i += 2 if self.text[i] == "\\" else 1
+        word.opaque_subs.extend(inner.subs + inner.opaque_subs)
 
 
 def lex_source(text):
-    """Returns (items, position of the innermost construct that never closed,
-    or None). Everything after an unclosed construct was read as part of it."""
+    """Returns (items, position of the innermost construct not read to its end,
+    or None). Code inside or after that construct may be missing from the items."""
     lexer = _Lexer(text)
     items, _ = lexer.lex(0, None)
     return items, lexer.unclosed
@@ -600,7 +652,11 @@ class Command:
         assignment prefix, so `while IFS= read -r x` names `read`; a
         declaration keyword (`local v=…`) is the name itself."""
         skip_assigns = self.first not in _ASSIGN_KEYWORDS
-        for w in self.words:
+        words = iter(self.words)
+        for w in words:
+            if w.text == "function":
+                next(words, None)   # the name it defines is not a command
+                continue
             if w.arith:
                 return "(("
             if w.funcdef or w.text in _KEYWORDS or (skip_assigns and _ASSIGN_RE.match(w.text)):

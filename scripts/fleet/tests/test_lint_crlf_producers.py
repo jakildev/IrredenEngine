@@ -151,6 +151,15 @@ class DirectConsumers(unittest.TestCase):
             [[ "$v" == "x" ]] && echo ok
         """), [2])
 
+    def test_capture_in_arithmetic_or_a_heredoc_is_not_a_string_read(self):
+        self.assertEqual(_lines("""
+            v=$(( $(jq -r .n "$f") + 1 ))
+            [[ "$v" == "2" ]] && echo ok
+            read -r line <<EOF
+            $(jq -r .x "$f")
+            EOF
+        """), [])
+
     def test_for_in_word_split_fires(self):
         found = _findings("""
             for l in $(python3 -c 'print("a b")'); do echo "$l"; done

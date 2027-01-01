@@ -25,8 +25,8 @@ REDIRECTION = re.compile(r"(?:(?:[0-9]*|\{\w+\})[<>](?!\()|&>)[<>&|]*")
 SET_FLAGS = re.compile(r"[-+]([abefhkmnoptuvxBCEHPT]+)")
 QUIET_PIPE = ("builtin pipe to quiet grep can fail under pipefail. "
               "Use a here-string or let grep read to EOF.")
-UNREAD = ("this quote, expansion or here-document never closes as the lint reads it, "
-          "so the code after it is unchecked. Close it or write it more simply.")
+UNREAD = ("the lint cannot read this quote, expansion or here-document to its end, "
+          "so code in or after it is unchecked. Close it or write it more simply.")
 
 
 def walk_pipelines(pipelines):
@@ -34,7 +34,7 @@ def walk_pipelines(pipelines):
         yield pipeline
         for command in pipeline.commands:
             for word in command.words:
-                for sub in word.subs:
+                for sub in word.subs + word.opaque_subs:
                     yield from walk_pipelines(sub.statements)
 
 
