@@ -162,7 +162,7 @@ jobs:
             libgl1-mesa-dev libglu1-mesa-dev xorg-dev xvfb xauth \
             libasound2-dev libpulse-dev libjack-jackd2-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
-            libavdevice-dev libavfilter-dev
+            libavdevice-dev libavfilter-dev lld
 
       - name: Read compiler package version
         id: compiler
@@ -306,6 +306,26 @@ jobs:
           python3 scripts/lua_api_definitions.py "$dump_path" \
             --out engine/script/lua_definitions --check \
             --binder-source engine/script/src/lua_api_dump_main.cpp
+
+      # Temporary: removed before this pull request merges.
+      - name: Time the test link with each linker
+        run: |
+          relink() {
+            cmake -B build "-DCMAKE_EXE_LINKER_FLAGS=$2" > /dev/null
+            # Untimed: new link flags relink the code generators too.
+            cmake --build build --target IrredenEngineTest --parallel 2 > /dev/null
+            rm build/IrredenEngineTest
+            local started ended
+            started=$(date +%s%N)
+            cmake --build build --target IrredenEngineTest --parallel 2
+            ended=$(date +%s%N)
+            echo "LINK $1: $(( (ended - started) / 1000000 )) ms"
+            readelf -p .comment build/IrredenEngineTest | grep -i 'linker' || true
+          }
+          relink default ""
+          relink lld "-fuse-ld=lld"
+          relink default ""
+          relink lld "-fuse-ld=lld"
 
       - name: Report compiler cache
         if: ${{ always() }}
