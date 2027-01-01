@@ -311,10 +311,10 @@ run_build() {
         # cmake's --build argument (cmake then treats the quoted path as
         # relative and prepends the CWD). Unquoted is both correct and
         # space-free here.
-        "$IR_ACQUIRE" cpu "$JOBS" -- cmd.exe //c \
+        IR_ACQUIRE_COMMAND=ir-build "$IR_ACQUIRE" cpu "$JOBS" -- cmd.exe //c \
             "set PATH=$IR_MSYS2_MINGW;%PATH% && cmake --build $BUILD_DIR -j$JOBS ${forward_args[*]-}"
     else
-        "$IR_ACQUIRE" cpu "$JOBS" -- cmake --build "$BUILD_DIR" -j"$JOBS" ${forward_args[@]+"${forward_args[@]}"}
+        IR_ACQUIRE_COMMAND=ir-build "$IR_ACQUIRE" cpu "$JOBS" -- cmake --build "$BUILD_DIR" -j"$JOBS" ${forward_args[@]+"${forward_args[@]}"}
     fi
 }
 

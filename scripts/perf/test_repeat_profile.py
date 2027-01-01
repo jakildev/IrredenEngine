@@ -895,6 +895,7 @@ class QuietGuardTest(unittest.TestCase):
         self.assertEqual([guard for _, guard in seen], ["on", "on"])
         self.assertEqual({command[0] for command, _ in seen}, {"fleet-run"})
         self.assertIs(manifest["quiet_guard"], True)
+        self.assertTrue(all(run["accepted"] for run in manifest["runs"]))
         self.assertEqual([run["quiet"] for run in manifest["runs"]], ["guarded"] * 2)
         code, seen, manifest, stdout, _ = self.profile(quiet="unguarded")
         self.assertEqual(code, 0, stdout)
@@ -905,6 +906,8 @@ class QuietGuardTest(unittest.TestCase):
         code, _, manifest, stdout, summary = self.profile("--quiet-guard", quiet="unguarded")
         self.assertEqual(code, 1)
         self.assertIn("the run was unguarded", stdout)
+        self.assertTrue(manifest["runs"][0]["clean"])
+        self.assertFalse(manifest["runs"][0]["accepted"])
         self.assertEqual([run["quiet"] for run in manifest["runs"]], ["unguarded"])
         self.assertFalse(summary)
 

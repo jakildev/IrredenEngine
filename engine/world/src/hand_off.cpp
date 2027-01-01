@@ -78,6 +78,16 @@ std::string describeExit(const ChildExit &exit) {
     return exit.started_ ? "exit " + std::to_string(exit.exitCode_) : exit.error_;
 }
 
+/// `_IR_LEASE_KEPT` in engine/tools/lib/concurrency_helpers.sh.
+constexpr int kReleaseKeptLease = 78;
+
+/// Whether a failed `ir-acquire --lease-release` left the lock with its owner. Any
+/// status but its own answer can come after the lock has left the owner: a killed
+/// process ends with 1 on Windows.
+bool failedReleaseKeptLease(const ChildExit &exit) {
+    return !exit.started_ || exit.exitCode_ == kReleaseKeptLease;
+}
+
 constexpr double kMaxArgvIndex = 4294967295.0;
 
 bool containsNul(const std::vector<std::string> &argv) {
@@ -296,6 +306,13 @@ HandOffOutcome runHandOff(
         ));
         if (!exitedZero(release)) {
             result.error_ = "could not release the gpu lease (" + describeExit(release) + ")";
+            outcome.leaseLost_ = !failedReleaseKeptLease(release);
+            if (outcome.leaseLost_) {
+                IRE_LOG_ERROR(
+                    "IREngine.handOff: {}; closing without rendering again",
+                    result.error_
+                );
+            }
             midiRestore.restore();
             return outcome;
         }

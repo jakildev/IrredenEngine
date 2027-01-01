@@ -130,4 +130,37 @@ gate_info="$(IR_LOCK_ROOT="$LOCK_ROOT" "$ACQUIRE" --info)"
 assert_contains "$gate_info" "cpu walk gate: held by pid $gate_pid" "--info names the walk-gate holder"
 assert_contains "$gate_info" "gpu lock: held by pid $holder_pid" "a held gate leaves the gpu line unchanged"
 
+blocker() {
+    IR_LOCK_ROOT="$LOCK_ROOT" IR_QUIET_OWNER="$1" bash -c \
+        'source "$1"; ir_queue_blocker "$2"' _ "$REPO_ROOT/engine/tools/lib/concurrency_helpers.sh" "$2"
+}
+assert_contains "$(blocker '' gpu)" "sleep pid $holder_pid (age " "queue names the command without arguments"
+assert_absent "$(blocker '' gpu)" "same session" "an unset session never matches"
+kill -TERM -- "-$holder_pid"
+wait "$holder_pid" 2>/dev/null
+holder_pid=""
+mkdir -p "$LOCK_ROOT/gpu/lock"
+echo "$$" > "$LOCK_ROOT/gpu/lock/pid"
+date +%s > "$LOCK_ROOT/gpu/lock/acquired_at"
+assert_contains "$(blocker pane gpu)" "pid $$ (age " "a legacy holder still has a pid and age"
+rm -rf "$LOCK_ROOT/gpu/lock"
+kill "$gate_pid"; wait "$gate_pid" 2>/dev/null
+gate_pid=""
+IR_LOCK_ROOT="$LOCK_ROOT" IR_QUIET_OWNER=pane IR_CPU_BUDGET=4 IR_ACQUIRE_COMMAND=ir-build \
+    "$ACQUIRE" cpu 2 2>"$LOCK_ROOT/build.log" & holder_pid=$!
+for _ in $(seq 1 100); do
+    grep -q 'held;' "$LOCK_ROOT/build.log" 2>/dev/null && break
+    sleep .05
+done
+mkdir -p "$LOCK_ROOT/cpu/slot-3"
+echo "$$" > "$LOCK_ROOT/cpu/slot-3/pid"
+echo 1 > "$LOCK_ROOT/cpu/slot-3/acquired_at"
+assert_contains "$(blocker pane benchmark)" "cpu (3 slots taken) pid $$" "oldest slot wins over lower slot numbers"
+rm -rf "$LOCK_ROOT/cpu/slot-3"
+assert_contains "$(blocker pane benchmark)" "cpu (2 slots taken) ir-build pid $holder_pid" "benchmark names oldest slot holder and count"
+assert_contains "$(blocker pane benchmark)" "same session" "matching session is called out"
+assert_absent "$(blocker other benchmark)" "same session" "another session does not match"
+kill "$holder_pid"; wait "$holder_pid" 2>/dev/null
+holder_pid=""
+
 summarize "ir-acquire info tests"
