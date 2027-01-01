@@ -271,7 +271,7 @@ edit_labels() {  # args: edit flag pairs
 }
 apply_delta() {  # writes add_args and del_args
     if [[ "$add_first" == "true" && ${#add_args[@]} -gt 0 && ${#del_args[@]} -gt 0 ]]; then
-        edit_labels "${add_args[@]}" && edit_labels "${del_args[@]}"
+        edit_labels ${add_args[@]+"${add_args[@]}"} && edit_labels ${del_args[@]+"${del_args[@]}"}
     else
         edit_labels ${add_args[@]+"${add_args[@]}"} ${del_args[@]+"${del_args[@]}"}
     fi
