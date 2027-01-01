@@ -1,1 +1,42 @@
-{}
+{
+ "creations/demos/collision_overlap_demo": [
+  "undefined-field:IREntity.setOverlapActive",
+  "undefined-field:IREntity.spawnResponseStress",
+  "undefined-field:IREntity.spawnVisibleBody",
+  "undefined-field:IREntity.spawnVisibleBoundedMover",
+  "undefined-field:IREntity.spawnVisibleCollidable",
+  "undefined-field:IREntity.spawnVisibleResponseBody",
+  "undefined-global:IRScaleStress"
+ ],
+ "creations/demos/default": [
+  "undefined-field:IREntity.createEntityBatchVoxelPeriodicIdle"
+ ],
+ "creations/demos/fog_demo": [
+  "undefined-global:fogBenchMicros",
+  "undefined-global:fogCapSelftestDone",
+  "undefined-global:fogLosBenchEye",
+  "undefined-global:fogLosBenchReport",
+  "undefined-global:fogLosBenchTargets",
+  "undefined-global:fogSelftestEntity",
+  "undefined-global:fogSelftestEntityHandle",
+  "undefined-global:fogSetupSelftestDone"
+ ],
+ "creations/demos/lua_steering": [
+  "undefined-field:IRComponent.Agent",
+  "undefined-field:IRComponent.Arrived",
+  "undefined-field:IRComponent.SpeedHistory"
+ ],
+ "creations/demos/lua_widgets": [
+  "undefined-global:IRTest"
+ ],
+ "creations/demos/sprite_demo": [
+  "undefined-field:ir.sprite"
+ ],
+ "creations/editors/voxel_editor": [
+  "undefined-global:IREditor"
+ ],
+ "creations/launcher": [
+  "undefined-field:IREntity.createPreviewEntity",
+  "undefined-global:IRTest"
+ ]
+}

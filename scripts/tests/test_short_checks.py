@@ -45,7 +45,7 @@ EXPECTED = {
     "instruction-refs.yml": "7ad44bc0118340d7",
     "instruction-size.yml": "3a84e3cb25d658aa",
     "linux-package.yml": "e061839b4c7c1f6e",
-    "lua-api-check.yml": "9a1fbbc111ef0eb6",
+    "lua-api-check.yml": "18399b69ef7d6a9b",
     "no-plan-files.yml": "02728b0927b6b7d9",
     "perf-gate.yml": "29e4062b9b0fbac9",
     "pr-closes-lint.yml": "5631523e55fc868b",

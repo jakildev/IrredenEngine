@@ -3,7 +3,8 @@ name: Lua API Check
 # Tracked creation Lua against the generated engine API definitions. The
 # check's contract lives in scripts/lua_api_check.py's docstring. Its suite
 # runs on a stub tool; the planted-mistake step proves the pinned tool, with
-# the committed definitions, reports a misspelled function and global.
+# the committed definitions, reports a misspelled function, global and aliased
+# field, and accepts a field the fixture declares in its own definitions.
 
 on:
   push:
@@ -64,5 +65,7 @@ jobs:
           code=${PIPESTATUS[0]}
           set -e
           test "$code" -eq 1
+          grep -F '2 file(s) in 1 check root(s), 3 finding(s)' planted.log
           grep -F 'planted.lua:1: undefined-field:IREntity.creatVoxelEntity' planted.log
           grep -F 'planted.lua:2: undefined-global:IRRendr' planted.log
+          grep -F 'planted.lua:4: undefined-field:IRInput.Key.ESCAPEE' planted.log

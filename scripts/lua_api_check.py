@@ -5,7 +5,10 @@ Every tracked `.lua` file under `creations/` and `assets/` is read by LuaLS
 (`lua-language-server --check`) with `engine/script/lua_definitions/` as its
 library. Two of its diagnostics are findings: `undefined-global`, a global
 neither the definitions nor the creation define, and `undefined-field`, a
-field read from an engine API table that has no such field.
+field read from an engine API table, by name or through a local alias of it,
+that has no such field. A field read from any other value is not a finding:
+the definitions carry no return types, so LuaLS takes what an API call returns
+for nil.
 
 One run covers one check root: a directory under `creations/demos/` or
 `creations/editors/`, another directory under `creations/`, or `assets`. A
@@ -23,7 +26,7 @@ The tool and its archive hashes are pinned in `lua_api_check_tool.json`.
 a check uses `lua-language-server` from PATH and refuses another version.
 
 Baseline: `lua_api_check_baseline.json` maps a check root to the sorted tokens
-(`<code>:<expression>`) it may hold: names a creation binds from its own C++.
+(`<code>:<expression>`) it may hold: names a creation itself binds or registers.
 A token no longer found is a notice. `--update-baseline` only removes tokens,
 and writes nothing on a host without the pinned tool.
 
@@ -73,9 +76,15 @@ CANARY_TOKENS = {
     "undefined-global:luaApiCheckCanary",
 }
 
+API_NAME = re.compile(r"^(?:function )?([A-Za-z_]\w*)(?= = |[.(\[])", re.MULTILINE)
+ALIAS = re.compile(
+    r"^[ \t]*local (\w+)[ \t]*=[ \t]*([A-Za-z_]\w*(?:\.\w+)*)[ \t]*(?:--.*)?$", re.MULTILINE
+)
+
 REMEDY = (
-    "Fix a misspelled name. For a name the creation binds from its own C++, add the token "
-    f"under its check root in {BASELINE_REL}."
+    "Fix a misspelled name. Declare a name the creation itself binds or registers in a tracked "
+    "lua_definitions/ directory inside the creation (docs/design/script-lua-binding-surface.md, "
+    "Checking creation Lua)."
 )
 
 
@@ -181,10 +190,26 @@ def expression_at(line: str, start: int, end: int) -> str:
     before = encoded[: start * 2].decode("utf-16-le")
     name = encoded[start * 2 : end * 2].decode("utf-16-le")
     chain = re.search(r"(?:[A-Za-z_]\w*\s*[.:]\s*)*$", before).group()
-    return re.sub(r"\s", "", chain) + name
+    return re.sub(r"\s", "", chain).replace(":", ".") + name
 
 
-def read_report(report: Path, workspace: Path) -> list[Finding]:
+def api_names(*libraries: Path) -> set[str]:
+    return {
+        name
+        for library in libraries
+        for path in library.rglob("*.lua")
+        for name in API_NAME.findall(path.read_text(encoding="utf-8"))
+    }
+
+
+def api_expression(expression: str, source: str, api: set[str]) -> str | None:
+    """`expression` with a local alias expanded, or None when it is not an API read."""
+    owner, separator, rest = expression.partition(".")
+    owner = dict(ALIAS.findall(source)).get(owner, owner)
+    return owner + separator + rest if owner.partition(".")[0] in api else None
+
+
+def read_report(report: Path, workspace: Path, api: set[str]) -> list[Finding]:
     data = json.loads(report.read_text(encoding="utf-8"))
     findings = []
     # LuaLS writes an empty object as `[]`.
@@ -193,12 +218,17 @@ def read_report(report: Path, workspace: Path) -> list[Finding]:
         _, separator, rel = urllib.parse.unquote(uri).partition(f"/{workspace.name}/")
         if not separator:
             continue
-        lines = (workspace / rel).read_text(encoding="utf-8").split("\n")
+        source = (workspace / rel).read_text(encoding="utf-8")
+        lines = source.split("\n")
         for diagnostic in diagnostics:
             if diagnostic["code"] not in CODES:
                 continue
             start, end = diagnostic["range"]["start"], diagnostic["range"]["end"]
             name = expression_at(lines[start["line"]], start["character"], end["character"])
+            if diagnostic["code"] == "undefined-field":
+                name = api_expression(name, source, api)
+                if name is None:
+                    continue
             findings.append(Finding(rel, start["line"] + 1, f"{diagnostic['code']}:{name}"))
     return findings
 
@@ -245,7 +275,7 @@ def check_root(tool: str, repo: Path, files: list[str], scratch: Path) -> list[F
         output = (result.stdout + result.stderr).strip()
         if not report.is_file():
             raise CheckError(f"{TOOL} exited {result.returncode} with no report\n{output}")
-        findings = read_report(report, workspace)
+        findings = read_report(report, workspace, api_names(library, own_library))
     seen = {finding.token for finding in findings if finding.path == CANARY_NAME}
     if seen != CANARY_TOKENS:
         raise CheckError(

@@ -57,12 +57,18 @@ defined |= set(re.findall(r"^([\w.]+) = ", text, re.M))
 classes = set(re.findall(r"^---@class (\S+)", text, re.M))
 report = {{}}
 for path in sources:
+    aliases = dict(re.findall(r"local (\w+) = (\w+)$", path.read_text(), re.M))
     for number, line in enumerate(path.read_text().split("\n")):
-        for match in re.finditer(r"\b(IR\w+|luaApiCheckCanary)\b(?:\.(\w+))?", line):
+        for match in re.finditer(r"\b(IR\w+|luaApiCheckCanary|own|alias)\b(?:\.(\w+))?", line):
             owner, field = match.groups()
+            if owner in ("own", "alias") and not field:
+                continue
+            owner = aliases.get(owner, owner)
             if field and f"{{owner}}.{{field}}" in defined or line[: match.start()].endswith("."):
                 continue
-            if owner not in defined:
+            if owner == "own":
+                code, group = "undefined-field", 2
+            elif owner not in defined:
                 code, group = "undefined-global", 1
             elif field and owner in classes:
                 code, group = "undefined-field", 2
@@ -147,7 +153,22 @@ class LuaApiCheckTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("creations/demos/alpha/main.lua:2: undefined-field:IREntity.creat\n", out)
         self.assertIn("creations/demos/alpha/main.lua:3: undefined-global:IREntiy\n", out)
-        self.assertIn(checker.BASELINE_REL, out)
+        self.assertIn("lua_definitions/", out)
+
+    def test_a_local_alias_of_an_api_table_is_checked(self):
+        self.write(
+            "creations/demos/alpha/main.lua", "local alias = IREntity\nalias.creat()\n"
+        )
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("creations/demos/alpha/main.lua:2: undefined-field:IREntity.creat\n", out)
+
+    def test_a_field_of_a_value_outside_the_api_is_not_a_finding(self):
+        self.write(
+            "creations/demos/alpha/main.lua", "local own = IREntity.create()\nprint(own.ok)\n"
+        )
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
 
     def test_column_after_a_surrogate_pair_names_the_expression(self):
         self.write("creations/demos/alpha/main.lua", 'print("\U0001f3b5", IREntity.creat())\n')

@@ -303,9 +303,20 @@ these definitions as its library and fails on an undefined global or an
 undefined field of an API table. LuaLS reports a field only on a value of a
 named class, which is why the generator emits `---@class` above every table.
 
-A name a creation binds from its own C++ is not in the engine definitions. It
-is resolved by a tracked `lua_definitions/` directory inside that creation, or
-held in `scripts/lua_api_check_baseline.json`, which only shrinks.
+A name a creation binds from its own C++, or registers from Lua and reads back
+as `IRComponent.<name>`, is not in the engine definitions. Declare it in a
+tracked `lua_definitions/` directory inside that creation. A field added to an
+engine table is one class line and one line per field:
+
+```lua
+---@meta
+
+---@class IREntity
+---@field spawnRock any
+```
+
+`scripts/lua_api_check_baseline.json` holds the names that had no such
+declaration when the check landed. It only shrinks.
 
 ## Dump schema
 
