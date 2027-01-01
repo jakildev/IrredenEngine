@@ -434,8 +434,8 @@ times no frame end), which writes no other row. Rows cover the steady frames of 
   saw it, and the error of moving the GPU's host time onto the steady clock.
 
 The `--- Input to present (ms, in order; - = no end) ---` series follows the
-update-tick series. The `input_latency_test_delay_ms` world config key sleeps
-between a frame's last poll and RENDER; `configs/perf/input-latency-delay-20ms.lua`
+update-tick series. The `input_latency_test_delay_ms` world config key
+busy-waits between a frame's last poll and RENDER; `configs/perf/input-latency-delay-20ms.lua`
 is IRShapeDebug's positive control. `parse_report` exposes the section as
 `input_latency` (`None` without it; `measured` false for `not measured`), and
 `repeat_profile.py` adds each row's per-run mean and p99 plus a per-run
@@ -877,3 +877,9 @@ Exit 0 with a per-cell table means no cell regressed past `--regress-pct`
 "seeding new baseline" or "host mismatch" banner means the head's slug did
 not match, so nothing was compared. Run the head the same way as the
 baseline: same preset, same default matrix, same quiet fleet.
+
+## Time the build itself
+
+`build_time.py` times how long one commit takes to build, scenario by scenario,
+in a scratch worktree. The readings, the scenarios and the steps for adding a
+comparison are in [`build-time.md`](../../docs/perf/build-time.md).

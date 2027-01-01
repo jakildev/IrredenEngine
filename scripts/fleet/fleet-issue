@@ -9,7 +9,7 @@ Subcommands:
                  comment the fleet's own accounts wrote counts. Live only;
                  a failed read exits non-zero with empty stdout, so it is
                  never taken for an umbrella with no ledger
-  set-field <N>  (--blocked-by <ref>... | --host <os>) --reason <text> [--dry-run]
+  set-field <N>  (--blocked-by <ref>... | --host <os>|none) --reason <text> [--dry-run]
                  write the issue's standalone `**Blocked by:**` or `**Host:**`
                  line(s) and record the change in an issue comment
 
@@ -68,6 +68,7 @@ from fleet_issue_fields import (  # noqa: E402
     body_required_host,
     compose_field_lines,
     host_field_keys,
+    parse_issue_field,
 )
 
 STATE_DIR = Path.home() / ".fleet" / "state"
@@ -210,9 +211,12 @@ def cmd_ledger(args):
     return 0
 
 
-# `**Host:**` words set-field writes: one OS each. The reader also takes
-# `mac`, `opengl` and multi-host values, but a written line names one OS.
-SETTABLE_HOSTS = ("linux", "windows", "macos")
+# `**Host:**` words set-field writes: one OS each, or `none`. The reader also
+# takes `mac`, `opengl` and multi-host values, but a written line names one OS.
+SETTABLE_HOSTS = ("linux", "windows", "macos", "none")
+HOST_CLEARED_NOTE = (
+    "Only the OS pin is cleared: a fleet:needs-gl-host label, or a GL, Linux or "
+    "Windows host sentence in the body, still gates the task.")
 _REF_ARG_RE = re.compile(r"(?:(?:[A-Za-z0-9][\w.-]*/)?([A-Za-z0-9][\w.-]*)#|#)?(\d+)")
 
 
@@ -284,12 +288,13 @@ def code_span(value):
     return f"`` {value} ``" if "`" in value else f"`{value}`"
 
 
-def record_comment(field, old_values, new_values, reason):
+def record_comment(field, old_values, new_values, reason, note=""):
     old = "; ".join(old_values) if old_values else None
     old_text = code_span(old) if old else "(absent)"
-    return (f"fleet-issue set-field: **{field}** {old_text} → "
-            f"{code_span('; '.join(new_values))} — {caller_identity()}\n\n"
-            f"Reason: {reason}\n")
+    comment = (f"fleet-issue set-field: **{field}** {old_text} → "
+               f"{code_span('; '.join(new_values))} — {caller_identity()}\n\n"
+               f"Reason: {reason}\n")
+    return f"{comment}\n{note}\n" if note else comment
 
 
 def gh_write(args, text):
@@ -335,8 +340,9 @@ def cmd_set_field(args):
                       "would republish its text under the fleet's name")
 
     body = issue.get("body") or ""
+    note = HOST_CLEARED_NOTE if args.host == "none" else ""
     if args.host is not None:
-        field, values = "Host", [args.host]
+        field, values = "Host", ["(none)" if args.host == "none" else args.host]
     else:
         planned = blocker_plan(args.blocked_by, slug, args.issue_number)
         if isinstance(planned, str):
@@ -345,8 +351,9 @@ def cmd_set_field(args):
     new_body, old_values = compose_field_lines(body, field, values)
 
     if field == "Host":
-        key = HOST_KEYS[args.host]
-        reads_back = (host_field_keys(new_body) == [key]
+        key = HOST_KEYS.get(args.host)
+        reads_back = (parse_issue_field(new_body, "Host") == values[0]
+                      and host_field_keys(new_body) == ([key] if key else [])
                       and body_required_host(new_body) == key)
     else:
         reads_back = (sorted(blocker_refs(new_body, slug)) == sorted(expected)
@@ -363,7 +370,7 @@ def cmd_set_field(args):
               f"`**{field}:** {'; '.join(values)}`; nothing written")
         return 0
 
-    comment = record_comment(field, old_values, values, reason)
+    comment = record_comment(field, old_values, values, reason, note)
     findings = fleet_public_text.find_public_text(
         comment, slug, git_root=os.environ.get("FLEET_ENGINE_ROOT") or os.getcwd())
     if findings:
@@ -389,6 +396,8 @@ def cmd_set_field(args):
         return 1
     print(f"fleet-issue: set-field: #{args.issue_number} now reads "
           f"`**{field}:** {'; '.join(values)}`")
+    if note:
+        print(note)
     return 0
 
 
@@ -419,7 +428,9 @@ def main():
         "--blocked-by", nargs="+", metavar="REF",
         help="Blocker reference(s), one line each: #N, N or Repo#N; `none` writes (none).",
     )
-    which.add_argument("--host", metavar="OS", help=f"One of {', '.join(SETTABLE_HOSTS)}.")
+    which.add_argument(
+        "--host", metavar="OS",
+        help=f"One of {', '.join(SETTABLE_HOSTS)}; `none` writes (none). {HOST_CLEARED_NOTE}")
     sf.add_argument("--reason", required=True,
                     help="Why the line changes; posted verbatim in the record comment.")
     sf.add_argument("--repo", default="engine", choices=["engine", "game"],

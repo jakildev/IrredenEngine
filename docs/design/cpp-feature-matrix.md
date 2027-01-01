@@ -49,6 +49,7 @@ The features most often reached for, by verdict:
 - **Standard:** `CMAKE_CXX_STANDARD 23`, required (`CMakeLists.txt:34-35`).
   `CMAKE_CXX_EXTENSIONS` is never set, so CMake passes `-std=gnu++23`; every
   probe used that flag.
+- **First-party Debug builds** enable `_GLIBCXX_ASSERTIONS` and `_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE` through `IrredenEngineFirstParty`.
 - **No warning or dialect flags** in first-party CMake: no `-Werror`,
   `-Wall`, `-fno-exceptions`, `-fno-rtti`.
 - **Exceptions to C++23:** vendored enkiTS is forced to C++17

@@ -2,6 +2,7 @@
 """Verify that changed shadow pixels only become lighter or darker."""
 
 import argparse
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter, ImageOps
@@ -40,8 +41,10 @@ def change_depth(mask: Image.Image) -> int:
 
 
 def analyze(parent_path: Path, head_path: Path) -> tuple[int, int, int, int, int]:
-    parent = Image.open(parent_path).convert("RGB")
-    head = Image.open(head_path).convert("RGB")
+    with Image.open(parent_path) as image:
+        parent = image.convert("RGB")
+    with Image.open(head_path) as image:
+        head = image.convert("RGB")
     if parent.size != head.size:
         raise ValueError(f"image sizes differ: {parent.size} != {head.size}")
 
@@ -65,6 +68,12 @@ def analyze(parent_path: Path, head_path: Path) -> tuple[int, int, int, int, int
     )
 
 
+def verdict(changed: int, opposed: int) -> str:
+    if opposed:
+        return "FAIL"
+    return "PASS" if changed else "NOT MOVED"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("parent_root", type=Path)
@@ -74,6 +83,18 @@ def main() -> int:
         nargs="*",
         type=Path,
         help="PNG paths relative to both roots; defaults to their shared PNGs",
+    )
+    parser.add_argument(
+        "--twin",
+        action="append",
+        default=[],
+        metavar="ROW.png=TWIN.png",
+        help="grade a selected row on its same-pose effect-off twin; repeatable",
+    )
+    parser.add_argument(
+        "--keep-going",
+        action="store_true",
+        help="report all directional failures before exiting with status 1",
     )
     args = parser.parse_args()
 
@@ -91,30 +112,61 @@ def main() -> int:
         if not paths:
             parser.error("the parent and head roots have no shared PNG paths")
 
+    selected_paths = set(paths)
+    twins = {}
+    for mapping in args.twin:
+        row_name, _, twin_name = mapping.partition("=")
+        row, twin = Path(row_name), Path(twin_name)
+        if any(
+            path.anchor or ".." in path.parts or path.suffix.lower() != ".png"
+            for path in (row, twin)
+        ):
+            parser.error(f"invalid --twin {mapping!r}: expected relative ROW.png=TWIN.png")
+        if row not in selected_paths or row == twin or row in twins:
+            parser.error(
+                f"invalid --twin {mapping!r}: expected a unique selected row and a distinct twin"
+            )
+        twins[row] = twin
+
     print("| Row | Changed px | Lighter | Darker | Opposed | Depth | Result |")
     print("|---|---:|---:|---:|---:|---:|---|")
+    failed = False
     for relative_path in paths:
+        twin = twins.get(relative_path)
+        pair_path = relative_path
         try:
             changed, lighter, darker, opposed, depth = analyze(
                 args.parent_root / relative_path,
                 args.head_root / relative_path,
             )
+            result = verdict(changed, opposed)
+            if twin is not None:
+                pair_path = twin
+                twin_changed, _, _, twin_opposed, _ = analyze(
+                    args.parent_root / twin,
+                    args.head_root / twin,
+                )
+                result = verdict(twin_changed, twin_opposed)
         except (OSError, ValueError) as error:
-            print(f"{relative_path}: ERROR: {error}")
+            print(f"{pair_path}: ERROR: {error}")
             return 2
 
-        if changed == 0:
-            print(f"| `{relative_path}` | 0 | 0 | 0 | 0 | 0 | NOT MOVED |")
-            continue
-
-        result = "PASS" if opposed == 0 else "FAIL"
+        display_result = result if twin is None else f"twin `{twin}` {result}"
         print(
             f"| `{relative_path}` | {changed} | {lighter} | {darker} | "
-            f"{opposed} | {depth} | {result} |"
+            f"{opposed} | {depth} | {display_result} |"
         )
-        if opposed:
-            return 1
-    return 0
+        if result == "FAIL":
+            if twin is None:
+                print(
+                    f"{relative_path}: for post-pass rows, see the 'Post passes' bullet in "
+                    "docs/agents/VALIDATION-RENDER-FEATURES.md and use --twin ROW.png=TWIN.png.",
+                    file=sys.stderr,
+                )
+            if not args.keep_going:
+                return 1
+            failed = True
+    return int(failed)
 
 
 if __name__ == "__main__":

@@ -259,7 +259,8 @@ enum class FrameOverlapStart : uint8_t {
 /// frame's start read, before its own sample; `hasEstimates_` is false when
 /// the start read none. `cpuSampleMs_` is the predictor's raw CPU sample, an
 /// elapsed interval from the CPU start to the top of present();
-/// `cpuOnCpuMs_` is the main thread's on-CPU time over the same interval.
+/// `cpuOnCpuMs_` is the main thread's on-CPU time over the same interval,
+/// empty on a backend that does not measure it.
 /// Present-side fields are meaningless when `presented_` is false. A core
 /// number of -1 is unavailable.
 struct FrameOverlapRecord {
@@ -283,8 +284,9 @@ struct FrameOverlapRecord {
     bool presented_ = false;
     float cpuSampleMs_ = 0.0f;
     float cpuEstimateAfterMs_ = 0.0f;
-    float cpuOnCpuMs_ = 0.0f;
-    /// The join on the preceding submission at the top of present().
+    std::optional<float> cpuOnCpuMs_;
+    /// present()'s wait for the preceding submission: before this frame's
+    /// commit on Metal, after it on OpenGL.
     float submitJoinMs_ = 0.0f;
     /// The wait for this frame's own submission when present() serializes.
     float serializeJoinMs_ = 0.0f;
@@ -292,6 +294,15 @@ struct FrameOverlapRecord {
     bool leftInFlight_ = false;
     int16_t startCore_ = -1;
     int16_t presentCore_ = -1;
+    /// The submitted frame this start read finished with a GPU end time. False
+    /// on a JOINED start, which has no such frame; the two fields below are then
+    /// meaningless.
+    bool precedingEnded_ = false;
+    /// The CPU start less that frame's GPU end: negative when the start
+    /// overlapped its GPU work, positive when it came late.
+    float startAfterGpuEndMs_ = 0.0f;
+    /// The predictor limited that frame's GPU sample.
+    bool gpuSampleLimited_ = false;
 };
 
 /// One recorded frame's input-to-present reading, in milliseconds on the
@@ -321,6 +332,10 @@ struct InputLatencyFrame {
     uint32_t framesInFlight_ = 0;
     bool ended_ = false;
     bool drawableWaited_ = false;
+    /// When the GPU reached the frame's first command; empty on a backend that
+    /// does not time it. A driver may flush part of a frame early, so this can
+    /// precede the frame's submission.
+    std::optional<double> gpuBeginSeconds_;
 };
 
 /// The input latency probe's run. `frames_` runs parallel to the report's

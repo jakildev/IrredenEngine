@@ -61,6 +61,7 @@ fi
 # included. That over-includes on purpose — the cost is an extra CI trigger,
 # and the alternative is a silent false clean.
 OUT_OF_TREE_SUBJECTS=(
+    'engine/tools/bin/**'
     'test/**/*_test.sh'
     'test/CMakeLists.txt'
     '.codex/**'
@@ -88,6 +89,7 @@ OUT_OF_TREE_SUBJECTS=(
     'engine/tools/bin/ir-perf-grid'
     'engine/tools/bin/ir-host-probe'
     'engine/tools/lib/concurrency_helpers.sh'
+    'engine/tools/lib/build_tree.py'
     'engine/tools/lib/quiet_window.py'
     'engine/tools/py/ir_build_record.py'
     'engine/tools/py/ir_hardware_probe.py'
@@ -112,11 +114,11 @@ OUT_OF_TREE_SUBJECTS=(
     '.github/workflows/glsl-front-end.yml'
     '.github/workflows/header-checks.yml'
     '.github/workflows/rules-sweep.yml'
-    '.github/workflows/include-layering.yml'
     '.github/workflows/perf-gate.yml'
     '.github/workflows/pr-closes-lint.yml'
     '.github/workflows/comment-refs.yml'
-    '.github/workflows/cpp-portability.yml'
+    '.github/workflows/base-ratchets.yml'
+    '.github/workflows/dependency-pins.yml'
     'docs/design/cpp-feature-matrix.md'
     'ruff.toml'
     '.clang-format'
@@ -211,8 +213,16 @@ OUT_OF_TREE_SUBJECTS=(
     'scripts/cpp_portability_traps.json'
     'scripts/lint_comment_refs.py'
     'scripts/lint_cpp_portability.py'
+    'engine/prefabs/irreden/render/pipeline_suite_registry.hpp'
+    'scripts/lint_creation_pipelines.py'
+    'scripts/lint_creation_size.py'
+    'scripts/lint_duplicate_functions.py'
+    'scripts/lint_instruction_refs.py'
+    'scripts/tests/test_lint_creation_pipelines.py'
+    'scripts/tests/test_lint_creation_size.py'
     'scripts/lint_include_layering.py'
     'scripts/lint_instruction_size.py'
+    'scripts/short_checks.py'
     'scripts/lint_instruction_size_baseline.json'
     'scripts/check_cmake_ratchets_against.py'
     'scripts/check_ratchet_baseline_edits.py'
@@ -301,6 +311,8 @@ EXPECTED_STEPS="      - name: Checkout
           fetch-depth: 2
       - uses: dorny/paths-filter@v4
         if: github.event_name == 'pull_request'
+      - name: Lint Bash builtin pipes to quiet grep
+        if: github.event_name != 'pull_request' || steps.filter.outputs.covered == 'true'
       - name: Choose the suites
       - name: Install pinned clang-format
         if: steps.suites.outputs.mode != 'none'
@@ -350,6 +362,8 @@ runner_arguments() {
 
 echo "T0: one job checks out, filters pull requests, chooses, and runs"
 assert_eq "$(suite_job_errors "$WORKFLOW")" "" "fleet-tests.yml is one unconditional job with the expected steps"
+assert_eq "$(step_script "$WORKFLOW" "Lint Bash builtin pipes to quiet grep")" \
+    "python3 scripts/fleet/lint_quiet_grep_pipes.py" "the lint step scans the whole tree"
 MUTATED_SHAPE="$STEP_TMP/shape.yml"
 sed "s/^    runs-on: ubuntu-latest$/    if: github.event_name == 'push'\n&/" "$WORKFLOW" > "$MUTATED_SHAPE"
 assert_contains "$(suite_job_errors "$MUTATED_SHAPE")" "job-condition" "control fires: a job that can be skipped is reported"
@@ -415,6 +429,9 @@ restored_missing=$(missing_subjects "$WORKFLOW")
 assert_eq "$restored_missing" "" "fleet-tests.yml: unaffected by the mutated copy, still clean"
 
 echo "T4: the workflow's location filter covers lint_python_registry.py's _SCAN_ROOT"
+assert_eq "$(missing_scan_root "$WORKFLOW" scripts)" "" "Bash lint coverage includes scripts/**"
+assert_eq "$(missing_scan_root "$WORKFLOW" engine/tools/bin)" "" \
+    "Bash lint coverage includes extensionless engine tools"
 # Fail rather than skip when the module is gone: T1-T3 have already run
 # against a present subject, so exiting 3 here would discard real results,
 # and passing silently would be the vacuous pass this guard exists to prevent.

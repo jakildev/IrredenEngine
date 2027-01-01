@@ -166,7 +166,7 @@ def _assert_live_flow_floor(test_case, result):
     lane_counts = {lane["label"]: lane["n_flows"] for lane in result["lanes"]}
     test_case.assertFalse(result["empty"])
     test_case.assertGreaterEqual(lane_counts["role"], 5)
-    test_case.assertGreaterEqual(lane_counts["skill"], 9)
+    test_case.assertGreaterEqual(lane_counts["skill"], 7)
 
 
 # ---------------------------------------------------------------------------
@@ -421,8 +421,7 @@ class TestSkillLane(unittest.TestCase):
     def test_skill_wrapper_citing_sibling_flow_not_misvalidated(self):
         # A wrapper citing a sibling flow's canonical doc in prose, while
         # carrying its own ## Deltas table, must be validated ONLY against
-        # its own stem-paired flow — not the cited one
-        # (assess-coding-improvement's wrapper cites review-pr.md in prose).
+        # its own stem-paired flow — not the cited one.
         _make_skill_flow(self.root, "flow-a.md", ["key-a"])
         _make_skill_flow(self.root, "flow-b.md", ["key-b1", "key-b2"])
         body = """\

@@ -32,7 +32,6 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -290,6 +289,15 @@ World::World(
     IRRender::device()->setOverlapLeadOverride(
         overlapLeadOverride(m_worldConfig["metal_overlap_test_lead_mode"].get_string())
     );
+    IRRender::device()->setGpuDelayInjection({
+        .delayMs_ = m_worldConfig["metal_test_gpu_delay_ms"].get_number(),
+        .firstFrame_ = static_cast<uint32_t>(
+            IRMath::max(m_worldConfig["metal_test_gpu_delay_first_frame"].get_integer(), 0)
+        ),
+        .frameInterval_ = static_cast<uint32_t>(
+            IRMath::max(m_worldConfig["metal_test_gpu_delay_frame_interval"].get_integer(), 0)
+        ),
+    });
     m_renderer.setPresentedPickPreviousCompletedFault(
         m_worldConfig["presented_pick_previous_completed_test_fault"].get_boolean()
     );
@@ -631,9 +639,12 @@ struct World::FrameStages {
     }
     void render() {
         if (world_.m_inputLatencyTestDelayMs > 0.0) {
-            std::this_thread::sleep_for(
-                std::chrono::duration<double, std::milli>(world_.m_inputLatencyTestDelayMs)
-            );
+            // Spins because a Windows sleep rounds up to the 15.6 ms timer tick.
+            const auto deadline =
+                std::chrono::steady_clock::now() +
+                std::chrono::duration<double, std::milli>(world_.m_inputLatencyTestDelayMs);
+            while (std::chrono::steady_clock::now() < deadline) {
+            }
         }
         world_.render();
     }

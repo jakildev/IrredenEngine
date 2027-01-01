@@ -327,7 +327,7 @@ count_active_claims() {
     fi
     local out
     out=$(fleet-claim list 2>/dev/null || true)
-    if echo "$out" | grep -q "no active claims"; then
+    if grep -q "no active claims" <<<"$out"; then
         echo 0
         return
     fi
@@ -436,11 +436,11 @@ pane_is_idle() {
     #   `…` — spinner in progress (any of Claude Code's rotating verbs)
     #   `⏺` / `⎿` — tool dispatch / tool result UI
     #   `Allowed by` / `Permission required` — permission prompt
-    if printf '%s' "$tail_text" | grep -qE '…|⏺|⎿|Allowed by|Permission required'; then
+    if grep -qE '…|⏺|⎿|Allowed by|Permission required' <<<"$tail_text"; then
         return 1
     fi
     # Idle tell: prompt indicator in the bottom 3 rows.
-    if printf '%s' "$tail_text" | tail -3 | grep -q '❯'; then
+    if tail -3 <<<"$tail_text" | grep '❯' >/dev/null; then
         return 0
     fi
     # Unknown state — assume busy.

@@ -1,5 +1,6 @@
 """Codex transport tests use synthetic events and never launch a paid model."""
 
+import ast
 import contextlib
 import errno
 import io
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_policy as policy
+from fake_display import FakeDisplay
 
 
 class Transport(unittest.TestCase):
@@ -429,6 +431,44 @@ class Transport(unittest.TestCase):
         self.assertEqual(doctor.classify_display(1, 1, 0), "mismatch")
         self.assertEqual(doctor.classify_display(0, 0, 0), "none")
 
+    def test_worker_allows_the_demo_launcher_without_a_general_interpreter(self):
+        with tempfile.TemporaryDirectory() as temp:
+            text = policy.rules(Path(temp), "worker")
+        self.assertIn('pattern=["fleet-run"], decision="allow"', text)
+        for tool in ("sh", "bash", "zsh", "python", "python3", "env"):
+            self.assertNotIn(f'pattern=["{tool}"], decision="allow"', text)
+
+    @unittest.skipIf(os.name == "nt", "FakeDisplay uses executable POSIX scripts")
+    def test_demo_capture_through_fleet_run(self):
+        shim = Path(__file__).resolve().parents[1] / "fleet-run"
+        for sandbox, counts, reason in (
+            ("allowed", "1 1 1", ""),
+            ("allowed", "0 0 0", "no online CoreGraphics display"),
+            ("denied", "1 1 1", "sandbox that denies"),
+        ):
+            with self.subTest(sandbox=sandbox, state=counts), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                display = FakeDisplay(root, state=counts, wake_to=None)
+                demo = root / "IRShapeDebug"
+                demo.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > capture.txt\n")
+                demo.chmod(0o755)
+                env = dict(PATH=os.environ["PATH"], HOME=temp, IR_LOCK_ROOT=str(root / "locks"),
+                           IRREDEN_BUILD_DIR=temp, **display.env(timeout="0", sandbox=sandbox))
+                run = subprocess.run([shutil.which("bash") or "bash", str(shim), demo.name,
+                                      "--auto-screenshot", "10"], env=env, text=True,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                capture = root / "capture.txt"
+                if reason:
+                    self.assertEqual(run.returncode, 69, run.stdout)
+                    self.assertIn("RESULT=NO-DISPLAY", run.stdout)
+                    self.assertIn(reason, run.stdout)
+                    self.assertFalse(capture.exists())
+                else:
+                    self.assertEqual(run.returncode, 0, run.stdout)
+                    self.assertIn("RESULT=CLEAN", run.stdout)
+                    self.assertIn("display ready", run.stdout)
+                    self.assertEqual(capture.read_text().splitlines(), ["--auto-screenshot", "10"])
+
     def test_display_validators_run_outside_the_sandbox(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -529,6 +569,8 @@ class Transport(unittest.TestCase):
     @unittest.skipUnless(shutil.which("codex"), "codex CLI absent; text-level case above")
     def test_fleet_jobs_profiles_keep_their_execpolicy_decisions(self):
         cases = (
+            (["fleet-run", "IRShapeDebug", "--auto-screenshot", "10"], "allow"),
+            (["bash", "-c", "fleet-run IRShapeDebug --auto-screenshot 10"], None),
             (["fleet-jobs", "start", "render-verify", "--", "--target", "IRShapeDebug"], "allow"),
             (["fleet-jobs", "start", "light-verify", "--", "--if-changed"], "allow"),
             (["fleet-jobs", "start", "gui-verify", "--", "IRVoxelEditor", "--no-build"], "allow"),
@@ -652,32 +694,118 @@ class Transport(unittest.TestCase):
                     self.assertEqual(json.loads(result.stdout).get("decision"), expected)
 
     def test_display_validator_list_covers_every_fleet_run_driver(self):
-        # A new driver that launches a demo through fleet-run times out on a
-        # macOS Codex worker until it is named in DISPLAY_VALIDATORS.
         repo = Path(__file__).resolve().parents[3]
-        launches = {".py": (r"^if __name__ == [\"']__main__[\"']",
-                            r"(?:[\"']fleet-run[\"']|resolve_fleet_run\(\))"),
-                    ".sh": (r"^\s*fleet-run\s",)}
-        drivers = set()
-        for path in (repo / "scripts").rglob("*"):
-            rel = path.relative_to(repo).as_posix()
-            if (path.suffix not in launches or rel.startswith("scripts/fleet/")
-                    or path.name.startswith("test_")):
+        scripts = repo / "scripts"
+        sources = {}
+        for path in scripts.rglob("*"):
+            if not path.is_file() or path.name.startswith("test_"):
                 continue
-            text = path.read_text()
-            if all(re.search(pattern, text, re.M) for pattern in launches[path.suffix]):
-                drivers.add(rel)
-        self.assertTrue(drivers)
-        # The hosted gate's own driver: its build phase runs cmake, and a prefix
-        # rule on the script would let that out of the sandbox too.
-        drivers.remove("scripts/perf/ci_gate.py")
-        # This matrix reaches fleet-run through profile_matrix.run_rounds.
-        drivers.add("scripts/perf/chunk_gate_controls.py")
-        drivers.add("scripts/perf/sdf_controls.py")
-        drivers.add("scripts/perf/sun_depth_slab_timing.py")
-        drivers.add("scripts/perf/cross_axis_contact_ao_timing.py")
-        drivers.add("scripts/presentation-verify.py")
-        self.assertEqual(drivers, set(policy.DISPLAY_VALIDATORS))
+            if path.is_relative_to(scripts / "fleet") or "tests" in path.relative_to(scripts).parts:
+                continue
+            with path.open("rb") as stream:
+                first = stream.readline(256)
+            if path.suffix not in (".py", ".sh") and not first.startswith(b"#!"):
+                continue
+            source = path.read_text(encoding="utf-8")
+            if path.suffix == ".py" or (first.startswith(b"#!") and b"python" in first):
+                tree = ast.parse(source)
+                if ast.get_docstring(tree) is not None:
+                    tree.body.pop(0)
+                source = ast.unparse(tree)
+            else:
+                source = re.sub(r"(?m)^\s*#.*", "", source)
+            sources[path.relative_to(repo).as_posix()] = source
+
+        direct = re.compile(
+            r"""(?:['"]|--\s+|(?m:^\s*(?:exec\s+)?))(?:fleet-run|ir-run|ir-perf-grid|\$(?:FLEET_RUN|\{FLEET_RUN\}))"""
+            r"""(?=[\s'";]|$)|/(?:fleet-run|ir-run)['"]|"""
+            r"\b(?:resolve_fleet_run|run_capture|run_rounds|settle_binaries|"
+            r"MTLCreateSystemDefaultDevice|MTLCopyAllDevices)\s*\(")
+        drivers = {name for name, source in sources.items() if direct.search(source)}
+        # A driver may launch another script by path, including through a
+        # manifest. Merely importing a parser from it does not launch anything.
+        while True:
+            children = {Path(name).name for name in drivers}
+            parents = {name for name, source in sources.items()
+                       if ("sys.executable" in source or "python3" in source
+                           or "runpy." in source or not name.endswith(".py"))
+                       and any(child in source for child in children)}
+            if parents <= drivers:
+                break
+            drivers.update(parents)
+        drivers -= {"scripts/verify_common.py", "scripts/perf/profile_matrix.py"}
+        covered = set(policy.DISPLAY_VALIDATORS + policy.MAC_DISPLAY_VALIDATORS
+                      + policy.METAL_VALIDATORS + policy.HOSTED_ONLY)
+        self.assertEqual(drivers, covered)
+
+    def test_probe_matrix_uses_the_outer_driver_policy(self):
+        import fleet_codex_probes as probes
+
+        commands = dict(probes.commands("out"))
+        rules = policy.rules(Path("/work"), "worker", macos=True)
+        for name, command in commands.items():
+            with self.subTest(name=name):
+                argv = shlex.split(command)
+                allowed = any(f'pattern={json.dumps(argv[:i])}, decision="allow"' in rules
+                              for i in range(1, len(argv) + 1))
+                self.assertEqual(allowed, name not in {"ci_pair", "ci_gate", "math"})
+        for script in (policy.DISPLAY_VALIDATORS + policy.MAC_DISPLAY_VALIDATORS
+                       + policy.METAL_VALIDATORS):
+            if script.startswith("scripts/perf/"):
+                self.assertTrue(any(script in command for command in commands.values()), script)
+
+    def test_probe_reports_failed_launches_and_requires_evidence(self):
+        import fleet_codex_probes as probes
+
+        self.assertEqual(probes.failure("guard", 0, "QUIET=guarded", 0), "")
+        self.assertTrue(probes.failure("guard", 0, "QUIET=unguarded", 0))
+        self.assertTrue(probes.failure("midi", 0, "Created MidiIn", 0))
+        self.assertTrue(probes.failure("lua", 0, "[run-verdict] FAIL", 0))
+        self.assertEqual(probes.failure("tests", 0, "[run-verdict] FAIL reason=scripted", 0), "")
+        self.assertEqual(probes.failure("gpu", 69, "RESULT=NO-DISPLAY\nwrapped exit", 0),
+                         "RESULT=NO-DISPLAY")
+        with tempfile.TemporaryDirectory() as folder, patch.object(probes, "SHAPE", Path(folder)):
+            capture = Path(folder) / "capture.mp4"
+            capture.write_bytes(b"frame")
+            self.assertEqual(probes.failure("capture", 0, "", 0), "")
+            self.assertTrue(probes.failure("capture", 0, "", capture.stat().st_mtime_ns + 1))
+
+    def test_probe_reports_a_nested_lock_timeout_instead_of_the_wrapper_exit(self):
+        import fleet_codex_probes as probes
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            child = root / "timing_controls/round-1/run-1.log"
+            child.parent.mkdir(parents=True)
+            timeout = "ir-acquire: timeout waiting for 13 CPU slots (600s)"
+            child.write_text(timeout + "\nir-run: RESULT=LOCK-FAILED exe=IRPerfGrid exit=1\n")
+            with patch.object(probes, "launch", return_value=["driver"]), \
+                    patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1)):
+                self.assertEqual(probes.probe("timing_controls", "driver", root), timeout)
+
+    def test_lease_grants_name_the_child_and_only_native_metal_scripts(self):
+        root = Path("/work")
+        rules = policy.rules(root, "worker", macos=True)
+        other_hosts = policy.rules(root, "worker", macos=False)
+        self.assertNotIn('pattern=["ir-acquire"', other_hosts)
+        for script in policy.MAC_DISPLAY_VALIDATORS + policy.METAL_VALIDATORS:
+            self.assertNotIn(script, other_hosts)
+        for script in policy.MAC_DISPLAY_VALIDATORS:
+            if script.startswith("scripts/dev/"):
+                for path in (script, str(root / script)):
+                    for argv in ([path], ["bash", path]):
+                        self.assertIn(f'pattern={json.dumps(argv)}, decision="allow"', rules)
+        leases = [json.loads(line.split("pattern=")[1].split(", decision=")[0])
+                  for line in rules.splitlines() if 'pattern=["ir-acquire"' in line]
+        children = [["fleet-run"]] + [
+            ["python3", path] for script in policy.METAL_VALIDATORS
+            for path in (script, str(root / script))]
+        self.assertCountEqual(leases, [
+            ["ir-acquire", *flags, "--", *child]
+            for flags in (["gpu"], ["benchmark"], ["--quiet-guard", "benchmark"])
+            for child in children])
+        for script in policy.HOSTED_ONLY:
+            self.assertNotIn(script, rules)
 
     def test_run_classifies_only_failed_explicit_limit_events(self):
         cases = (
@@ -740,15 +868,12 @@ class Transport(unittest.TestCase):
                     patch.object(codex.subprocess, "run", return_value=rev_parse), \
                     patch.dict(codex.os.environ, {}, clear=True):
                 roots = codex.writable_roots(worktree, root / ".fleet/state")
-            self.assertIn(str(worktree), roots)
-            self.assertIn(str(common), roots)
-            # The sandbox protects the resolved gitdir of a linked worktree even
-            # when its parent .git is a writable root; it must be named itself.
-            self.assertIn(str(gitdir), roots)
-            self.assertNotIn(str(root / "repo"), roots)
-            for name in ("claims", "heartbeats", "molecules", "iteration-summaries", "handoff"):
-                self.assertIn(str(root / ".fleet" / name), roots)
-            self.assertIn(str(root / ".cache" / "gh"), roots)
+            fleet_dirs = ("state", "sessions", "reservations", "claims", "molecules", "locks",
+                          "feedback", "plans", "logs", "alerts", "heartbeats",
+                          "iteration-summaries", "amend-snapshots", "orphans", "handoff")
+            expected = [worktree, gitdir, common, root / ".cache/gh", root / ".cache/irreden"]
+            expected.extend(root / ".fleet" / name for name in fleet_dirs)
+            self.assertCountEqual(roots, list(map(str, expected)))
 
     def test_write_roots_put_gh_cache_under_xdg_cache_home(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -849,16 +974,17 @@ class Transport(unittest.TestCase):
             resumed = codex.command("gpt-6-astra", "xhigh", "/work",
                                     ["/work"], "task", "abc")
         self.assertEqual(fresh[:2], ["codex", "exec"])
-        self.assertIn('approval_policy="never"', fresh)
-        self.assertIn('sandbox_mode="workspace-write"', fresh)
-        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", fresh)
         self.assertEqual(resumed[-3:], ["resume", "abc", "task"])
         self.assertNotIn("-C", resumed)
-        for args in (fresh, resumed):
+        for args, roots in ((fresh, ["/work", "/state"]), (resumed, ["/work"])):
+            overrides = [args[i + 1] for i, flag in enumerate(args) if flag == "-c"]
+            config = tomllib.loads("\n".join(overrides))
+            self.assertEqual(config["approval_policy"], "never")
+            self.assertEqual(config["sandbox_mode"], "workspace-write")
+            self.assertEqual(config["sandbox_workspace_write"],
+                             {"network_access": True, "writable_roots": roots})
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", args)
             self.assertEqual(args.count("--dangerously-bypass-hook-trust"), 1)
-            overrides = [value for value in args if value.startswith("hooks.PreToolUse=")]
-            self.assertEqual(len(overrides), 1)
-            config = tomllib.loads(overrides[0])
             group = config["hooks"]["PreToolUse"][0]
             self.assertNotIn("matcher", group)
             hook = group["hooks"][0]

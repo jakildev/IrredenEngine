@@ -14,9 +14,8 @@ Run from the worktree: the installed symlink uses the main clone.
 ## Issue/PR labeling discipline (applies everywhere, all agents)
 
 File issues and PRs with **no state labels**. Every label has an owner and a
-filing agent is not one. Three deliberate exceptions, each the filer's own:
-`fleet:coding-improvement` (a classification tag), and the agent-approved
-follow-up lane's `fleet:agent-approved` plus either `fleet:no-plan` or
+filing agent is not one. The deliberate exceptions, each the filer's own, are
+the agent-approved follow-up lane's `fleet:agent-approved` plus either `fleet:no-plan` or
 `fleet:plan-review` ([`TASK-FILING.md § Agent-approved follow-up
 lane`](TASK-FILING.md)). Acting inside your own lane (a reviewer stamping its
 verdict) is not filing.
@@ -28,14 +27,15 @@ scout tick.
 ## Named edges
 
 `fleet-review-verdict` (reviewers, guarded by the reviewing claim) and
-`fleet-transition` apply a named edge as one idempotent `gh pr edit` against the
-live label set. The remove/add sets live in the JSON; edit there, never here.
+`fleet-transition` apply a named edge idempotently against the live label set, in
+one edit (additions then removals on an `add_first` edge). The sets live in the
+JSON; edit there, never here.
 
 | Edge | Meaning |
 |---|---|
 | `verdict-approve` | clean approval; also clears `fleet:has-nits` on a re-review |
 | `verdict-approve-nits` | approval with a non-empty `### Nits` section |
-| `verdict-needs-fix` | send back (the only send-back edge) |
+| `verdict-needs-fix` | return to author |
 | `verdict-needs-opus-recheck` | sonnet-reviewer escalation; sets no verdict |
 | `design-block` / `design-unblock` / `design-propose` | the design-escalation cycle |
 | `plan-propose` / `plan-approve` / `plan-reject` | the planning gate |
@@ -55,8 +55,8 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   meets the lane's bar ([`TASK-FILING.md`](TASK-FILING.md)), or **triage** on a graduated class ([`triage-protocol.md`](triage-protocol.md) § Graduation). Approval-equivalent
   to `human:approved` and never removed (`gh issue list --label
   fleet:agent-approved` is the audit trail of work that queued without human
-  triage). Never on another agent's issue, a `fleet:coding-improvement` ticket,
-  an epic, or gated-self-config work. Human veto: close, or park with
+  triage). Never on another agent's issue, an epic, or gated-self-config
+  work. Human veto: close, or park with
   `human:owned` / `fleet:needs-human`.
 - `fleet:epic` — **human**. Umbrella whose body lists `- [ ] #N` children
   under `## Children`. Ingest skips it; children ingest individually. The
@@ -123,12 +123,9 @@ left under a verdict would re-dispatch the sonnet lane every tick.
   claim` / `stack` / `planning-claim`, and (on a PR) the merger's own skip sets skip it too. Not for a PR whose merge alone waits: that is a merge hold.
 - `fleet:needs-perf-capture` — **human/architect**, on an engine issue or PR with one authorized JSON capture fence. It parks every lane; the no-model macOS daemon removes only this label after a clean, fully posted report. Body edits require reapplication; one disturbed attempt retries.
 - `fleet:scope-shipped` — **ingest** pre-flight: a merged PR references #N, so the scope landed elsewhere. Set with a comment citing the PR; ingest skips it; the human closes after verifying coverage.
-- `fleet:coding-improvement` — **anyone**, only for a validator-shaped
-  improvement (a check, ratchet, lint, or test) with the incident that
-  fired; prose-rule proposals are not filed (FLEET.md §"Improvement
-  posture"). Classification tag only: no `human:approved` /
-  `fleet:queued`; the human-cued `triage-coding-improvements` batch
-  drains it, accepting a validator or closing.
+- `fleet:coding-improvement` — **retired**, no longer filed. An open one is
+  closed, or refiled as an ordinary task when it names a fired defect a check
+  can catch (FLEET.md §"Improvement posture").
 - `fleet:triage-recommend` — **triage role**
   ([`triage-protocol.md`](triage-protocol.md)), with a `## Triage` comment, on
   every verdict that is not a graduated stamp. Inert; routes the issue into
@@ -166,7 +163,7 @@ never orphan replay that could erase resumed ownership. Issue claims are unchang
 
 `cleanup --gh` sweeps transient claims after their TTL (30 min for review/amend/resolve;
 `FLEET_CLAIM_STALE_SECS_PLANNING` for planning), or after a missing/mismatched same-host
-liveness marker exceeds `FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS` (120 s), and replays orphans.
+liveness marker exceeds `FLEET_CLAIM_PRLABEL_ORPHAN_GRACE_SECS` (120 s), and replays orphans. A failed review-label removal is only noted, so these rules judge that label even on a merged PR.
 A past-TTL `fleet:amending-*`, `fleet:claim-*` or `fleet:stewarding-*` label survives while live;
 another host's stays until a 12 h backstop ([`fleet-claim-liveness.md`](fleet-claim-liveness.md)).
 Reviewer projections skip `fleet:amending-*`; worker feedback/conflict tiers skip
@@ -240,12 +237,12 @@ lock's presumed-dead bound. Rationale: `fleet-claim`'s `_amend_lock_acquire`.
 - `human:re-review` — **human** pushed commits and wants a re-review;
   cleared by the verdict edge.
 - `human:hold` — **human**: `fleet-automerge` never merges it. The fleet's `gh` launchers refuse a dispatched session's write to it; agents use the next label.
-- `fleet:merge-hold-<comment id>` — **any fleet session**, through `fleet-merge-hold set <PR> --reason <why>` with one of `--after-merge`, `--after-close`, `--reading` or `--owner-step` (the owner's `human:baseline-raise`, never the merge decision): only the merge waits, and review, amend, conflict and rebase work go on. Use it in place of `fleet:needs-human`, which stops every lane, when the PR itself is done. Never by hand: a label with no record, `fleet:merge-hold` alone included, blocks and is flagged. R17 lifts a met hold; for a reading it leaves `fleet:merge-hold-<comment id>.<head>`, which lets only that head merge. An owner step is met once the owner's `human:baseline-raise` is on, and the merge does not wait for the lift ([lane](../design/auto-merge-lane.md#merge-holds)).
+- `fleet:merge-hold-<comment id>` — **any fleet session**, through `fleet-merge-hold set <PR> --reason <why>` with one of `--after-merge`, `--after-close`, `--reading` or `--owner-step` (the owner's `human:baseline-raise`, never the merge decision): only the merge waits, and review, amend, conflict and rebase work go on. Use it in place of `fleet:needs-human`, which stops every lane, when the PR itself is done. The fleet's `gh` launchers refuse direct writes by dispatched sessions. A label with no record, `fleet:merge-hold` alone included, blocks and is flagged. R17 lifts a met hold; for a reading it leaves `fleet:merge-hold-<comment id>.<head>`, which lets only that head merge. An owner step is met once the owner's `human:baseline-raise` is on, and the merge does not wait for the lift ([lane](../design/auto-merge-lane.md#merge-holds)).
 - `human:baseline-raise` — **repository owner**: permits baseline growth, and is the owner's whole step: the lane merges the PR once it is approved and `baseline-edits` is current. A dispatched session's write to it is refused (`fleet_label_guard.py`).
 - `fleet:auto-merged` — **`fleet-automerge`**, after its squash merge; the
   permanent audit trail, never removed, refuses a second pass.
-- `fleet:checks-red` — **reconcile R12** compared an approved master-based engine PR's red head with the
-  master base that run tested (ungraded: the graded runs around it), then handed an own failure, or one unread for 4 h, to
+- `fleet:checks-red` — **R12** compares engine failures with tested master or its graded neighbours. Before review,
+  the scout routes proven short failures. After approval, reconcile routes own failures and those unread for 4 h to
   `fleet:needs-fix` (first) or `fleet:needs-human` (later). Inherited, never-started, stale: not routed. A stack child keeps `fleet:approved`.
 - `fleet:merger-cooldown` — **merger** touched the PR; skip until the next iteration.
 - `fleet:sweep-cooldown` — **`fleet-claim cleanup --gh`** removed the PR's
@@ -282,10 +279,9 @@ Protocol: [`FLEET-FEEDBACK-HANDLING.md`](FLEET-FEEDBACK-HANDLING.md).
 
 ## Escalation and parks
 
-- `fleet:design-blocked` / `fleet:design-unblocked` — the worker escalates
-  (`design-block`), the architect, the steward or the dispatched
-  design-answerer answers (`design-unblock`), the
-  worker clears on resume or re-escalates with `design-block`. Mutually
+- `fleet:design-blocked` / `fleet:design-unblocked` — worker escalation or
+  `verdict-over-budget` (suffix `-owner` adds `fleet:needs-human`).
+  A ruling or ordinary `design-unblock` resumes the worker. Mutually
   exclusive; coexist with `fleet:wip`. Reviewers skip design-blocked PRs. The
   resume tier is opus+-only, so a design-parked PR must have an opus+ backing
   task: reconcile R9 re-tags a `fleet:sonnet` backing issue one class up while

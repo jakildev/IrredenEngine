@@ -14,6 +14,7 @@ import io
 import itertools
 import json
 import os
+import signal
 import sys
 import tempfile
 import unittest
@@ -403,10 +404,24 @@ class QuietFaults(unittest.TestCase):
             sys.settrace(None)
         return len(steps)
 
+    def simulate_runtimes(self):
+        self.signals = []
+        self.parents = {}
+
+        def send(pid, number):
+            self.signals.append((pid, number))
+            self.states[pid] = "T" if number == signal.SIGSTOP else "S"
+
+        self.enterContext(patch.object(self.q.os, "kill", send))
+        self.enterContext(patch.object(self.q, "process_parents", lambda: self.parents.copy()))
+        self.enterContext(patch.object(self.q, "process_state", lambda pid: (
+            self.parents[pid], self.states.get(pid, "S"))))
+
     def register(self, tag, pid):
         """A lease with its runtime and then a parked row, as a session makes them."""
         args = self.parser.parse_args(["lease-create", tag, "--pid", "42"])
         args.func(args)
+        self.parents[pid] = 42
         args = self.parser.parse_args(["lease-runtime", tag, "--pid", str(pid)])
         args.func(args)
         lease = self.q.lease_path(tag)

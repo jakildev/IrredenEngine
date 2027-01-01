@@ -105,7 +105,7 @@ LABELS=(
     "fleet:needs-human|fbca04|Fleet can't finish autonomously (e.g. gated self-config); human acts. Held, keeps human:approved"
     "fleet:needs-perf-capture|fbca04|PR or issue owes an idle-host performance capture; all fleet action is parked"
     "fleet:state-drift|fbca04|reconcile found claim-surface drift persisting N ticks; one deduped tracking issue for a human"
-    "fleet:coding-improvement|c2e0c6|Worker-filed: a fix revealed a generalizable rule for the fleet's dev procedures; human triages"
+    "fleet:coding-improvement|c2e0c6|Retired, no longer filed: close an open one, or refile a fired defect as a task"
     "fleet:triage-recommend|d4c5f9|Dry-run triage verdict posted as a ## Triage comment; inert - human reads, decides, removes"
     "fleet:task|0366d6|Task from the fleet issue queue"
     "fleet:epic|cc317c|Parent issue tracking child issues; epic-steward maintains the Children checklist, closes it out"
@@ -233,7 +233,7 @@ ensure_label_for_repo() {
                 desc="${desc:0:100}"            # no nearby space — hard cut
             fi
         fi
-        if echo "$existing" | grep -qx "$name"; then
+        if grep -qx "$name" <<<"$existing"; then
             existed=$((existed + 1))
             continue
         fi

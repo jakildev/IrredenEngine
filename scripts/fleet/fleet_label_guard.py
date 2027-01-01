@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Refuse a dispatched session's write to `human:hold` or `human:baseline-raise`,
-the owner's labels. Either one decides a merge by itself: the first keeps a pull
-request from merging, and the second lets a baseline raise merge.
+"""Refuse a dispatched session's direct writes to the owner's labels
+(`human:hold` and `human:baseline-raise`) and to merge holds managed by
+`fleet-merge-hold`.
 
 Every fleet launch of `gh` asks `refusal` before anything runs: the shell shim
 (`scripts/fleet/gh`), the accounting launcher and the Python launcher
@@ -10,12 +10,17 @@ Every fleet launch of `gh` asks `refusal` before anything runs: the shell shim
 about the whole call first. A session is dispatched when `FLEET_DISPATCH_ID` is
 set, whichever runtime it runs. The owner's own shell and the daemons are not.
 
-What is refused: assigning either label, removing it, renaming or deleting it
-in the repository, and every write whose effect on them the call does not show.
-A write that replaces an issue's whole label set is one of those, since nothing
-in it says whether a label is there to lose. So are a GraphQL label mutation,
+What is refused: assigning such a label, removing it, renaming or deleting it in
+the repository, and every write whose effect on one the call does not show. A
+write that replaces an issue's whole label set is one of those, since nothing in
+it says whether the label is there to lose. So are a GraphQL label mutation,
 which names labels by opaque id, and a payload that cannot be read. Creating
-a label in a repository's catalog assigns it to nothing and is allowed.
+the label in a repository's catalog assigns it to nothing and is allowed.
+
+A merge hold's label is `fleet:merge-hold` or anything that starts with
+`fleet:merge-hold-`, a name with no record included, because each of them blocks
+the merge. No argument, variable or caller name lets one through here. The hold
+tool checks its own rules and then writes through `fleet_github.write_hold_label`.
 
 GitHub compares label names without case, so this does too.
 
@@ -33,6 +38,12 @@ from urllib.parse import parse_qsl, unquote
 
 OWNER_LABELS = frozenset({"human:hold", "human:baseline-raise"})
 _NAMED = " and ".join(sorted(OWNER_LABELS))
+# The names of fleet_merge_class.MERGE_HOLD_LABEL and hold_name. They are spelled
+# out here because every `gh` launch loads this module, and fleet_merge_class
+# reaches outside this folder, which fleet-pr-closes-lint may not.
+HOLD_LABEL = "fleet:merge-hold"
+# The label of one hold, which names its record.
+RECORD_LABEL = re.compile(rf"{HOLD_LABEL}-[0-9]+(?:\.[0-9a-f]{{12}})?")
 DISPATCH_VAR = "FLEET_DISPATCH_ID"
 EXIT_REFUSED = 3
 USE_INSTEAD = (
@@ -40,6 +51,9 @@ USE_INSTEAD = (
     "`fleet-merge-hold set <PR> --reason <why>` with one of --after-merge <PR>, "
     "--after-close <issue>, --reading <what> or, for a baseline raise only the owner "
     "permits, --owner-step \"apply human:baseline-raise\".")
+HOLD_TOOL = (
+    "`fleet-merge-hold set <PR> --reason <why> <condition>` puts one on, `fleet-merge-hold "
+    "release <PR>` takes off one whose condition is met, and --withdraw one this session set.")
 
 COMMANDS = ("pr", "issue", "label", "api")
 READ_VERBS = frozenset({"view", "list", "ls", "status", "diff", "checks"})
@@ -86,6 +100,15 @@ def dispatched(env=None):
 
 def _is_owner_label(name):
     return str(name).strip().casefold() in OWNER_LABELS
+
+
+def _is_hold_label(name):
+    return f"{str(name).strip().casefold()}-".startswith(f"{HOLD_LABEL}-")
+
+
+def _guarded(names):
+    """Those of `names` that a dispatched session does not write."""
+    return [name for name in names if _is_owner_label(name) or _is_hold_label(name)]
 
 
 def _parse(args, value_flags):
@@ -143,21 +166,21 @@ def _label_values(value):
 
 
 def _item_names(rest):
-    """Whether a `gh pr|issue` call assigns or removes an owner's label."""
+    """The guarded labels a `gh pr|issue` call assigns or removes."""
     positionals, flags = _parse(rest, ITEM_VALUE_FLAGS)
     if positionals and positionals[0] in READ_VERBS:
-        return False
-    return any(_is_owner_label(name) for flag, value in flags if flag in LABEL_FLAGS
-               for name in _label_values(value))
+        return []
+    return _guarded(name for flag, value in flags if flag in LABEL_FLAGS
+                    for name in _label_values(value))
 
 
 def _catalog_names(rest):
-    """Whether a `gh label` call renames or deletes an owner's label."""
+    """The guarded labels a `gh label` call renames or deletes."""
     positionals, flags = _parse(rest, ITEM_VALUE_FLAGS)
     if not positionals or positionals[0] not in ("edit", "delete"):
-        return False
-    names = positionals[1:] + [value for flag, value in flags if flag in ("--name", "-n")]
-    return any(_is_owner_label(name) for name in names)
+        return []
+    return _guarded(positionals[1:]
+                    + [value for flag, value in flags if flag in ("--name", "-n")])
 
 
 def _read_source(name, stdin):
@@ -243,8 +266,8 @@ def _in_repository(parts):
 
 
 def _api_writes(rest, stdin):
-    """Whether a `gh api` call writes an owner's label; `_Unread` when it
-    writes labels it does not show."""
+    """The guarded labels a `gh api` call writes; `_Unread` when it writes
+    labels it does not show."""
     positionals, flags = _parse(rest, API_VALUE_FLAGS)
     route, query = _route(positionals[0] if positionals else "")
     if _is_graphql(route):
@@ -252,7 +275,7 @@ def _api_writes(rest, stdin):
         text = "\n".join([*(part for pair in pairs for part in pair), *_leaves(document)])
         if re.search(r"\bmutation\b", text) and GRAPHQL_LABEL_WRITE.search(text):
             raise _Unread("a GraphQL label mutation names labels by id")
-        return False
+        return []
     method = "POST" if any(f in FIELD_FLAGS or f == "--input" for f, _ in flags) else "GET"
     for flag, value in flags:
         if flag in ("-X", "--method"):
@@ -263,7 +286,7 @@ def _api_writes(rest, stdin):
             method = text.strip().upper()
     path = _in_repository(route)
     if method in ("GET", "HEAD") or not path:
-        return False
+        return []
     kind = path[0].lower()
     if kind == "labels" and len(path) > 1:
         names = ["/".join(path[1:])]
@@ -271,23 +294,23 @@ def _api_writes(rest, stdin):
             pairs, document = _payload(flags, query, stdin)
             for key in ("new_name", "name"):
                 names += _values_of(key, pairs, document)[1]
-        return any(map(_is_owner_label, names))
+        return _guarded(names)
     if kind != "issues":
-        return False
+        return []
     if len(path) == 1:
-        return any(map(_is_owner_label, _values_of("labels", *_payload(flags, query, stdin))[1]))
+        return _guarded(_values_of("labels", *_payload(flags, query, stdin))[1])
     if len(path) == 2:
         if _values_of("labels", *_payload(flags, query, stdin))[0]:
             raise _Unread("it replaces the issue's whole label set")
-        return False
+        return []
     if path[2].lower() != "labels":
-        return False
+        return []
     if len(path) > 3:
-        return _is_owner_label("/".join(path[3:]))
+        return _guarded(["/".join(path[3:])])
     if method != "POST":
         raise _Unread("it replaces or clears the issue's whole label set")
     pairs, document = _payload(flags, query, stdin)
-    return any(map(_is_owner_label, [*(text for _, text in pairs), *_leaves(document)]))
+    return _guarded([*(text for _, text in pairs), *_leaves(document)])
 
 
 def wants_stdin(args):
@@ -303,14 +326,19 @@ def refusal(args, stdin=None, env=None):
         return None
     command, rest = _split_command([str(arg) for arg in args])
     try:
-        writes = (_item_names(rest) if command in ("pr", "issue")
-                  else _catalog_names(rest) if command == "label"
-                  else command == "api" and _api_writes(rest, stdin))
+        names = (_item_names(rest) if command in ("pr", "issue")
+                 else _catalog_names(rest) if command == "label"
+                 else _api_writes(rest, stdin) if command == "api" else [])
     except _Unread as exc:
-        return (f"gh: refused: this write may change {_NAMED}, the owner's labels: {exc}. "
-                "Name each label, as in `gh issue edit <N> --add-label <label>`. " + USE_INSTEAD)
-    if not writes:
+        return (f"gh: refused: this write may change {_NAMED} or a merge "
+                f"hold label: {exc}. Name each label, as in "
+                "`gh issue edit <N> --add-label <label>`. "
+                + USE_INSTEAD)
+    if not names:
         return None
+    if not any(map(_is_owner_label, names)):
+        return (f"gh: refused: {names[0]} is a merge hold's label, and a dispatched session "
+                "changes one only with the hold tool. " + HOLD_TOOL)
     return (f"gh: refused: {_NAMED} are the owner's labels, and a dispatched session neither "
             "sets nor removes them. " + USE_INSTEAD)
 

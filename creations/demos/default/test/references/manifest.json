@@ -5,6 +5,9 @@
   "screenshot_subdir": "save_files/screenshots",
   "shots": ["default_view"],
   "structural_only": ["default_view"],
+  "crops": {
+    "default_view": ["clear_right"]
+  },
   "structural": {
     "default_view": [
       {
@@ -15,5 +18,5 @@
       }
     ]
   },
-  "notes": "The sheet is in motion while the capture runs, so the shot has no reference image. The ROI spans the sheet's whole vertical travel at the default view and excludes the perf statistics on the right, so a missing or mostly absent sheet fails. A partly clipped sheet can still pass."
+  "notes": "The structural ROI spans the animated sheet's travel and catches a missing or mostly absent sheet. The clear_right pixel reference covers the former timing column above the F3 HUD at 3840x2160."
 }

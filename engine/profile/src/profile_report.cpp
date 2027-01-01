@@ -353,6 +353,25 @@ void writeOptionalMs(FILE *f, bool present, float ms) {
     }
 }
 
+// A frame's GPU half against its predecessor's: the frame's own
+// submit-to-end; its submission minus the predecessor's GPU end, positive when
+// the GPU had nothing submitted and negative when the frame queued; and its GPU
+// begin minus that end.
+void writeGpuSuccession(
+    FILE *f, const InputLatencyFrame *previous, const InputLatencyFrame &frame
+) {
+    writeOptionalMs(f, frame.ended_, frame.submitToEndMs_);
+    const bool paired = previous != nullptr && previous->ended_ && frame.ended_;
+    const double priorEnd = paired ? previous->gpuEndSeconds_ : 0.0;
+    const double submit = frame.gpuEndSeconds_ - 0.001 * frame.submitToEndMs_;
+    writeOptionalMs(f, paired, static_cast<float>((submit - priorEnd) * 1000.0));
+    writeOptionalMs(
+        f,
+        paired && frame.gpuBeginSeconds_.has_value(),
+        static_cast<float>((frame.gpuBeginSeconds_.value_or(0.0) - priorEnd) * 1000.0)
+    );
+}
+
 void writeOptionalCore(FILE *f, int16_t core) {
     if (core >= 0) {
         std::fprintf(f, " %d", static_cast<int>(core));
@@ -391,8 +410,9 @@ void writeFrameOverlapRecords(FILE *f, const ProfileReport &report) {
         "frame frame_ms updates staged_bytes in_flight_at_start start cpu_est_ms gpu_est_ms "
         "lead_ms start_wait_ms start_wait_completed input_wait_ms input_waits start_core "
         "drawable_wait_ms cpu_sample_ms cpu_est_after_ms on_cpu_ms submit_join_ms "
-        "serialize_join_ms cpu_bound left_in_flight present_core start_to_submit_ms "
-        "input_to_present_ms\n",
+        "serialize_join_ms cpu_bound left_in_flight present_core start_after_gpu_end_ms "
+        "gpu_sample_limited start_to_submit_ms input_to_present_ms submit_to_end_ms "
+        "submit_after_prior_end_ms begin_after_prior_end_ms\n",
         f
     );
     for (size_t i = 0; i < count; ++i) {
@@ -412,7 +432,7 @@ void writeFrameOverlapRecords(FILE *f, const ProfileReport &report) {
         if (!frame.overlap_) {
             std::fputs(" - - - - - - - - -", f);
             writeOptionalMs(f, frame.drawableWaited_, frame.drawableWaitMs_);
-            std::fputs(" - - - - - - - -", f);
+            std::fputs(" - - - - - - - - - -", f);
         } else {
             const FrameOverlapRecord &overlap = *frame.overlap_;
             std::fprintf(f, " %s", frameOverlapStartName(overlap.start_));
@@ -432,7 +452,11 @@ void writeFrameOverlapRecords(FILE *f, const ProfileReport &report) {
             const bool presented = overlap.presented_;
             writeOptionalMs(f, presented, overlap.cpuSampleMs_);
             writeOptionalMs(f, presented, overlap.cpuEstimateAfterMs_);
-            writeOptionalMs(f, presented, overlap.cpuOnCpuMs_);
+            writeOptionalMs(
+                f,
+                presented && overlap.cpuOnCpuMs_.has_value(),
+                overlap.cpuOnCpuMs_.value_or(0.0f)
+            );
             writeOptionalMs(f, presented, overlap.submitJoinMs_);
             writeOptionalMs(f, presented, overlap.serializeJoinMs_);
             if (presented) {
@@ -441,9 +465,16 @@ void writeFrameOverlapRecords(FILE *f, const ProfileReport &report) {
                 std::fputs(" - -", f);
             }
             writeOptionalCore(f, presented ? overlap.presentCore_ : int16_t{-1});
+            writeOptionalMs(f, overlap.precedingEnded_, overlap.startAfterGpuEndMs_);
+            if (overlap.precedingEnded_) {
+                std::fprintf(f, " %d", overlap.gpuSampleLimited_ ? 1 : 0);
+            } else {
+                std::fputs(" -", f);
+            }
         }
         writeOptionalMs(f, frame.ended_, frame.startToSubmitMs_);
         writeOptionalMs(f, frame.ended_, frame.inputToEndMs_);
+        writeGpuSuccession(f, i > 0 ? &frames[i - 1] : nullptr, frame);
         std::fputc('\n', f);
     }
     std::fputc('\n', f);
@@ -955,7 +986,14 @@ void writeProfileReport(const ProfileReport &report, const char *outputPath) {
             c.sampleCount_
         );
         const double avgFeeder = static_cast<double>(c.feederSum_) / samples;
-        std::fprintf(f, "%-12s %14.1f %14u %10u\n", "Feeder", avgFeeder, c.maxFeeder_, c.sampleCount_);
+        std::fprintf(
+            f,
+            "%-12s %14.1f %14u %10u\n",
+            "Feeder",
+            avgFeeder,
+            c.maxFeeder_,
+            c.sampleCount_
+        );
         if (c.winnerSampleCount_ > 0) {
             std::fprintf(
                 f,

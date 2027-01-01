@@ -15,7 +15,8 @@ export HOME="$TMPROOT/home"
 export FLEET_STATE_DIR="$TMPROOT/state"
 export FLEET_SESSIONS_DIR="$TMPROOT/sessions"
 export FLEET_ALERTS_DIR="$TMPROOT/alerts"
-mkdir -p "$HOME" "$FLEET_STATE_DIR/dispatch-current" "$FLEET_SESSIONS_DIR" "$FLEET_ALERTS_DIR"
+export IR_LOCK_ROOT="$TMPROOT/locks"
+mkdir -p "$HOME" "$FLEET_STATE_DIR/dispatch-current" "$FLEET_SESSIONS_DIR" "$FLEET_ALERTS_DIR" "$IR_LOCK_ROOT"
 
 BIN="$TMPROOT/bin"
 mkdir -p "$BIN"
@@ -23,7 +24,7 @@ export CLAUDE_ARGV_LOG="$TMPROOT/claude.log"
 export CLAIM_LOG="$TMPROOT/claim.log"
 : > "$CLAUDE_ARGV_LOG"
 : > "$CLAIM_LOG"
-for tool in codex fleet-claude-stream fleet-gh-token fleet-runtime tmux; do
+for tool in codex fleet-claude-stream fleet-gh-token fleet-runtime fleet-quiet-wait ir-acquire tmux; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/$tool"
 done
 cat > "$BIN/claude" <<'STUB'

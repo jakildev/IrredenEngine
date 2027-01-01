@@ -155,8 +155,8 @@ the PR touches a subdirectory with its own `CLAUDE.md` or `REVIEW.md`,
 apply that too — the repo checklist is the baseline, the subdirectory's
 rules are the delta.
 
-Read the checks before the verdict. A `FAILURE` in `statusCheckRollup` is
-the PR's own when the same workflow is green on the base branch. When both
+Reread current checks before the verdict, even after the five-minute lint wait.
+Compare failures with the tested base (the parent for a stack). When both
 are red, compare the failed suites, never the workflow names: each run's
 `fleet-tests failed suites` annotation lists them
 (`gh api repos/<slug>/check-runs/<job-id>/annotations`).
@@ -168,10 +168,9 @@ are red, compare the failed suites, never the workflow names: each run's
 - A run with no annotation is unread, not inherited: read both run logs, or
   say in the verdict that the red is unread.
 
-A check with no completed run on the head is unread, not green — say so. A
-queued or running check is never a finding and never `fleet:needs-fix`: the
-merge lane waits for checks, and needs-fix takes a demonstrated failure that a
-commit can fix.
+Name missing, cancelled and unfinished checks as unread. Ignore superseded runs.
+Only a demonstrated regression warrants `fleet:needs-fix`, including a failure
+whose workflow passed on the tested base. The merge lane waits for checks.
 The exception is a long workflow (`Engine Tests`, `Perf Gate`, `Render Harness
 Tests`) on a stacked PR: it builds nothing there (no run, or in a native stack
 a run that concluded `skipped`) and builds when the PR is replayed onto

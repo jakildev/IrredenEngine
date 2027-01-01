@@ -80,8 +80,8 @@ export PATH="$STUB_DIR:$PATH"
 : > "$REMOVED_FILE"
 # opus-reviewer's marker points at 901 (its live review). sonnet-reviewer and
 # merger have NO markers (dead/restarted sessions).
-printf '901\n' > "$FLEET_CLAIMS_DIR/_prlabel-reviewing-opus-reviewer"
-printf '907\n' > "$FLEET_CLAIMS_DIR/_prlabel-reviewing-plan-reviewer"
+printf 'jakildev/IrredenEngine#901\n' > "$FLEET_CLAIMS_DIR/_prlabel-reviewing-opus-reviewer"
+printf 'jakildev/IrredenEngine#907\n' > "$FLEET_CLAIMS_DIR/_prlabel-reviewing-plan-reviewer"
 cat > "$PRS_JSON" <<'JSON'
 [
   {"number":900,"labels":[{"name":"fleet:reviewing-mac-opus-reviewer"}]},

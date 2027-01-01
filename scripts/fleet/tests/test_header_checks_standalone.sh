@@ -3399,10 +3399,9 @@ assert_census_clean "$CENSUS_WRAPPED" \
     "an include() wrapped across lines still reads as a direct include"
 
 # --- header-checks.yml keeps the census reachable ---------------------------
-# The census reads cmake/ and never .github/workflows/, so dropping the checker
-# glob from either paths: block would silently un-cover every new checker and
-# nothing would go red — the gap this ticket closes, relocated one artifact
-# over. This arm makes that a ratchet instead of a one-time merge-day check.
+# The census reads cmake/ and never .github/workflows/, so a paths: block that
+# stops admitting new checkers, or a source extension the save-inventory
+# consumer census searches, would leave those files unchecked with nothing red.
 HEADER_CHECKS_WORKFLOW="$SCRIPT_DIR/.github/workflows/header-checks.yml"
 SYNTHETIC_CHECKER_PATH="cmake/run_zz_synthetic_check.cmake"
 
@@ -3456,29 +3455,51 @@ else
         fi
     done
 
-    for census_section in push pull_request; do
-        for census_probe in assets/census_probe.cpp docs/census_probe.lua; do
-            if workflow_covers_path \
-               "$HEADER_CHECKS_WORKFLOW" "$census_section" "$census_probe"; then
-                ok "header-checks.yml ${census_section}: paths: covers ${census_probe}"
-            else
-                bad "header-checks.yml ${census_section}: paths: does not cover ${census_probe} even though the consumer census reads it"
-            fi
+    # census_uncovered <file> <section> — each source extension the consumer
+    # census searches, under docs/ or assets/, that the block does not admit.
+    census_uncovered() {
+        local extension tree
+        for extension in ${census_extensions[@]+"${census_extensions[@]}"}; do
+            for tree in docs assets; do
+                workflow_covers_path "$1" "$2" "$tree/census_probe.$extension" \
+                    || echo "$tree/census_probe.$extension"
+            done
         done
+    }
+
+    mapfile -t census_extensions < <(
+        awk '/^set\(consumer_source_globs/ { in_list=1 } in_list { print } in_list && /\)/ { exit }' \
+            "$SCRIPT_DIR/cmake/run_save_inventory_population_check.cmake" \
+            | grep -oE '"\*\.[a-z]+"' | tr -d '"*.')
+    if (( ${#census_extensions[@]} > 1 )); then
+        ok "the consumer census lists ${#census_extensions[@]} source extensions"
+    else
+        bad "no extension read from consumer_source_globs — the coverage arms below would pass vacuously"
+    fi
+    for census_section in push pull_request; do
+        assert_eq "$(census_uncovered "$HEADER_CHECKS_WORKFLOW" "$census_section")" "" \
+            "header-checks.yml ${census_section}: paths: covers every census extension under docs/ and assets/"
+        if workflow_covers_path "$HEADER_CHECKS_WORKFLOW" "$census_section" docs/design/census_probe.md; then
+            bad "header-checks.yml ${census_section}: paths: starts the job on markdown no step reads"
+        else
+            ok "header-checks.yml ${census_section}: paths: leaves out markdown no step reads"
+        fi
     done
 
-    # Negative control: strip the glob entries and the arm above must stop
-    # passing. Without this, a filter listing every current name by hand would
-    # look identical to the glob on the real file only by accident.
+    # Negative controls: without the entry an arm above rests on, it must fail.
     CENSUS_WORKFLOW_STRIPPED="$TMPROOT/census-workflow-stripped.yml"
-    awk '!/^      - .*cmake\/run_/ { print }' "$HEADER_CHECKS_WORKFLOW" \
-        > "$CENSUS_WORKFLOW_STRIPPED"
+    grep -vF "'**.cmake'" "$HEADER_CHECKS_WORKFLOW" > "$CENSUS_WORKFLOW_STRIPPED"
+    CENSUS_WORKFLOW_NO_LUA="$TMPROOT/census-workflow-no-lua.yml"
+    grep -vF "'**.lua'" "$HEADER_CHECKS_WORKFLOW" > "$CENSUS_WORKFLOW_NO_LUA"
     for census_section in push pull_request; do
         if workflow_covers_new_checker "$CENSUS_WORKFLOW_STRIPPED" "$census_section"; then
-            bad "negative control: a header-checks.yml with no cmake/run_* filter still read as covered — the arm above cannot fail"
+            bad "negative control: a header-checks.yml with no **.cmake filter still read as covered — the arm above cannot fail"
         else
-            ok "negative control: stripping the cmake/run_* filter makes the ${census_section} arm fail"
+            ok "negative control: stripping the **.cmake filter makes the ${census_section} arm fail"
         fi
+        assert_eq "$(census_uncovered "$CENSUS_WORKFLOW_NO_LUA" "$census_section" | tr '\n' ' ')" \
+            "docs/census_probe.lua assets/census_probe.lua " \
+            "negative control: stripping the **.lua filter is reported for ${census_section}"
     done
 fi
 

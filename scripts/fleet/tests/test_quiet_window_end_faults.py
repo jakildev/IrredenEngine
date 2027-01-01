@@ -143,10 +143,12 @@ class WindowEndFaults(QuietFaults):
         """It continues the requester's own runtime, and stops the other lease's alone."""
         def watched(nth, act):
             stop = self.record_stop()
+            self.simulate_runtimes()
             own = self.lease / self.q.RUNTIME_HELD_FILE
             self.q.atomic_json(own, {**self.q.read_json(stop), "pid": 400, "tag": "pane"})
             stop.unlink()
             for tag, pid in (("pane", 400), ("other", 500)):
+                self.parents[pid] = 42
                 lease = self.q.lease_path(tag)
                 meta = self.q.read_json(lease / LEASE)
                 self.q.atomic_json(lease / self.q.RUNTIME_FILE, dict(
@@ -160,7 +162,7 @@ class WindowEndFaults(QuietFaults):
             reads, self.reads = self.reads, None
             record = self.q.read_json(self.q.RECORDS / "hold" / RECORD) or {}
             self.left = {
-                "code": code, "signalled": [pid for _, pid in self.continued],
+                "code": code, "signalled": [pid for pid, _ in self.signals],
                 "stopped": [own.exists(), stop.exists()], "phase": record.get("phase"),
                 "fields": sorted(record),
             }

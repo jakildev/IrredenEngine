@@ -39,6 +39,14 @@ def blob(root: Path, rev: str, path: str) -> str | None:
     return None
 
 
+def has_ungraded_edits(root: Path, head: str) -> bool:
+    """True when `head` is the checkout and tracked files differ from it."""
+    graded = git(root, "rev-parse", f"{head}^{{commit}}")
+    if graded != git(root, "rev-parse", "HEAD", check=False):
+        return False
+    return bool(git(root, "status", "--porcelain", "--untracked-files=no", check=False))
+
+
 def registry_paths_at(root: Path, ref: str) -> tuple[set[str], set[str]]:
     text = blob(root, ref, "scripts/ratchet_registry.py")
     if text is None:
@@ -143,6 +151,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         verdict = grade(args.root, args.head, args.base, args.master, args.allow_baseline_raise)
+        if has_ungraded_edits(args.root, args.head):
+            print(
+                "baseline-edits: warning: uncommitted changes to tracked files are not "
+                "graded; this verdict covers the committed HEAD only",
+                file=sys.stderr,
+            )
     except (EditError, ratchet_registry.RegistryError) as exc:
         print(f"baseline-edits: unreadable: {exc}", file=sys.stderr)
         return 2

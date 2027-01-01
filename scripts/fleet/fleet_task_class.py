@@ -770,7 +770,8 @@ def _declined(kind, record, role=None, extra=None, env=None):
     try:
         fleet_runtime.choose_runtime(kind, record, _target(kind, record, extra),
                                      env or os.environ,
-                                     declined_runtime=declined_runtime)
+                                     declined_runtime=declined_runtime,
+                                     device_unavailable=metadata.get("device_unavailable", False))
     except fleet_runtime.DeclinedRuntimeWithheld:
         return True
     except ValueError:

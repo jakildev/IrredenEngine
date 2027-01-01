@@ -641,6 +641,13 @@ except OSError:
 ' "$1" 2>/dev/null | tr -d '\r'
 }
 
+# _fleet_pid_lock_holder_alive <pid> — a sandbox denies the probe of a live
+# process outside it, so only "no such process" reads as dead.
+_fleet_pid_lock_holder_alive() {
+    local denied
+    denied=$(LC_ALL=C kill -0 "$1" 2>&1) || [[ "$denied" == *"not permitted"* ]]
+}
+
 # _fleet_pid_lock_stale <dir> <grace> — 0 when <dir>'s holder is dead, or it
 # is pid-less and grace-old.
 _fleet_pid_lock_stale() {
@@ -648,7 +655,7 @@ _fleet_pid_lock_stale() {
     holder=$(cat "$1/pid" 2>/dev/null || true)
     holder=${holder%$'\r'}
     if [[ -n "$holder" ]]; then
-        ! kill -0 "$holder" 2>/dev/null
+        ! _fleet_pid_lock_holder_alive "$holder"
     else
         age=$(_fleet_pid_lock_age "$1")
         [[ "$age" =~ ^[0-9]+$ ]] && (( age >= $2 ))
@@ -688,7 +695,7 @@ _fleet_pid_lock_break_ticketed() (
         holder=$(cat "$ticket/pid" 2>/dev/null || true)
         holder=${holder%$'\r'}
         [[ -n "$holder" ]] || exit 1
-        kill -0 "$holder" 2>/dev/null && exit 1
+        _fleet_pid_lock_holder_alive "$holder" && exit 1
         n=$((n + 1))
     done
     holder=$(cat "$dir/pid" 2>/dev/null || true)

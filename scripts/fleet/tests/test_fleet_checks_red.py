@@ -999,5 +999,160 @@ class Confirmation(unittest.TestCase):
                                  code)
 
 
+class BeforeReview(unittest.TestCase):
+    def setUp(self):
+        self.pr = dict(number=17, headRefOid=H1, baseRefName="master", labels=[],
+                       mergeable="MERGEABLE", review_since=0)
+        self.job = dict(name="whitespace", id=701, status="completed", conclusion="failure",
+                        html_url="https://x.invalid/actions/runs/701/job/701", completed_at=T_FAIL)
+        self.jobs = [self.job, dict(name="fleet-tests", status="in_progress", id=708)]
+        self.events, self.comments, self.edges = [], [], []
+        self.github = FakeGitHub("A@1", "B@1", base_conclusion="success")
+        self.replacement = None
+        self.live_head = H1
+        self.labels = []
+        self.post_error = self.interrupted = self.push = False
+        if not (ROOT / "fleet_review_checks.py").exists():
+            return
+        import fleet_review_checks as checks
+        self.checks = checks
+        for patch in (
+            mock.patch.object(subject, "master_watch_fresh", return_value=True),
+            mock.patch.object(subject, "master_red_files", return_value=set()),
+            mock.patch.object(subject, "read_comments", return_value=self.comments),
+            mock.patch.object(subject, "read_events", return_value=self.events),
+            mock.patch.object(subject.fleet_review_transaction, "live_pending", return_value=None),
+            mock.patch.object(subject.fleet_master_ci, "post_public_comment", self.post),
+            mock.patch.object(fleet_gate_reader, "gh_api", self.api),
+            mock.patch.object(fleet_gate_reader, "gh_api_text",
+                              lambda path: self.github.text(path)),
+            mock.patch.object(checks, "gh_api", self.pull),
+            mock.patch.object(checks, "live_jobs", lambda pr: self.jobs),
+            mock.patch.object(checks.subprocess, "run", self.transition),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def pull(self, path):
+        self.assertEqual(path, f"repos/{subject.ENGINE_SLUG}/pulls/17")
+        return dict(state="open", draft=False, head={"sha": self.live_head},
+                    base={"ref": "master"}, mergeable=True,
+                    labels=[{"name": label} for label in self.labels])
+
+    def api(self, path):
+        result = self.github(path)
+        if "head_sha=" in path and "branch=master" not in path:
+            run = result["workflow_runs"][0]
+            run["event"] = "pull_request"
+            if self.replacement:
+                result["workflow_runs"].append(dict(run, id=702, **self.replacement))
+        return result
+
+    def post(self, number, body, root):
+        if self.post_error:
+            raise subject.fleet_master_ci.MasterCiError("post failed")
+        at = T_APPROVED if self.events else T_ENTRY
+        self.comments.append(dict(body=body, created_at=at, **user(OWNER)))
+        if self.push:
+            self.live_head = H2
+
+    def transition(self, command, **kwargs):
+        if self.interrupted:
+            raise OSError("interrupted")
+        self.edges.append(command[2])
+        self.events.append(label_event(subject.LABEL, T_LABELED))
+
+    def evaluate(self, now=BOUND):
+        if not hasattr(self, "checks"):
+            op, _, evidence = decide([], [check("whitespace", "Whitespace", "FAILURE", 701),
+                                          *RUNNING], events=self.events, comments=self.comments)
+            return op != "route"
+        with mock.patch.object(GateReader, "run_checkout",
+                               return_value=dict(head=self.pr["headRefOid"], base=BASE, pull=17)):
+            return self.checks.evaluate(self.pr, "sonnet-reviewer", self.jobs, ROOT, now)
+
+    def test_own_short_red_routes_once_then_distinct_head_escalates_without_approval(self):
+        self.interrupted = True
+        self.assertFalse(self.evaluate())
+        self.assertEqual(len(self.comments), 1)
+        self.assertIn("whitespace", self.comments[0]["body"])
+        self.assertIn(self.job["html_url"], self.comments[0]["body"])
+        self.assertIn(H1, self.comments[0]["body"])
+        self.assertEqual(self.edges, [])
+        self.interrupted = False
+        self.assertFalse(self.evaluate())
+        self.assertEqual(len(self.comments), 1)
+        self.assertEqual(self.edges, ["checks-red-needs-fix"])
+        self.assertTrue(self.evaluate())  # owner returned this head to review
+        self.pr["headRefOid"] = self.live_head = H2
+        self.assertFalse(self.evaluate())
+        self.assertEqual(self.edges, ["checks-red-needs-fix", "checks-red-needs-human"])
+
+    def test_owned_failure_reaches_the_persistent_owner(self):
+        self.labels = self.pr["labels"] = ["fleet:claim-mac-pool-9"]
+        self.assertFalse(self.evaluate())
+        self.assertEqual(self.edges, ["checks-red-needs-fix"])
+        self.assertIn("whitespace", self.comments[0]["body"])
+        self.assertEqual(self.pr["labels"], ["fleet:claim-mac-pool-9"])
+
+    def test_rereview_and_automatic_retarget(self):
+        self.labels = self.pr["labels"] = ["human:re-review"]
+        self.events.append({"event": "automatic_base_change_succeeded", "created_at": T_FAIL})
+        self.assertTrue(self.evaluate())
+        self.assertEqual(self.comments, [])
+        self.events.clear()
+        self.assertFalse(self.evaluate())
+        self.assertEqual(self.edges, ["checks-red-needs-fix"])
+
+    def test_confirmation_failure_keeps_known_red_out_even_on_later_outage(self):
+        with mock.patch.object(subject.fleet_review_transaction, "live_pending",
+                               side_effect=subject.fleet_review_transaction.Stop(1, "offline")):
+            self.assertFalse(self.evaluate())
+        self.jobs = None
+        self.assertFalse(self.evaluate())
+        self.assertEqual((self.comments, self.edges), ([], []))
+
+    def test_failed_evidence_and_changed_head_never_move_labels(self):
+        self.post_error = True
+        self.assertFalse(self.evaluate())
+        self.assertEqual(self.comments, [])
+        self.post_error = False
+        self.live_head = H2
+        self.assertFalse(self.evaluate())
+        self.assertEqual(self.comments, [])
+        self.live_head = H1
+        self.labels = []
+        self.push = True
+        self.assertFalse(self.evaluate())
+        self.assertEqual(len(self.comments), 1)
+        self.assertEqual(self.edges, [])
+
+    def test_inherited_is_ready_while_long_jobs_run(self):
+        self.github = FakeGitHub("A@1", "A@2")
+        self.assertTrue(self.evaluate())
+        if hasattr(self, "checks"):
+            self.jobs.extend(dict(name=name, id=i, status="completed", conclusion="success")
+                             for i, name in enumerate(self.checks.REQUIRED - {"whitespace"}, 1))
+        self.assertTrue(self.evaluate(now=1))
+        self.assertEqual((self.comments, self.edges), ([], []))
+
+    def test_inherited_stale_rerun_stack_and_unread_admit_without_blame_at_bound(self):
+        for self.replacement in (dict(status="in_progress", conclusion=None),
+                                 dict(status="completed", conclusion="cancelled")):
+            self.assertTrue(self.evaluate())
+        self.replacement = None
+        self.github = FakeGitHub("A@1", "A@2")
+        self.assertTrue(self.evaluate())
+        self.github = FakeGitHub("A@1", "B@1", after=["success"])
+        self.github.after[0]["created_at"] = T_FAIL
+        self.assertTrue(self.evaluate())
+        self.github = FakeGitHub("A@1", "B@1", broken=["/jobs"])
+        self.assertTrue(self.evaluate())
+        self.pr["baseRefName"] = "parent"
+        self.github = FakeGitHub("A@1", "B@1", base_conclusion="success")
+        self.assertTrue(self.evaluate())
+        self.assertEqual((self.comments, self.edges), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()

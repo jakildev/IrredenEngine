@@ -29,8 +29,12 @@ way, so always resolve the base the same way and let the value decide.
    if [[ "$base" == "master" && -n "$merged_parent_sha" ]]; then
        branch=$(git branch --show-current)
        pushed_sha=$(git rev-parse "refs/remotes/origin/$branch")
+       git fetch origin master || exit 1
        if ! git rebase --onto origin/master "$merged_parent_sha"; then
            exit 1
+       fi
+       if [[ -f scripts/short_checks.py ]]; then
+           python3 scripts/short_checks.py --base origin/master || exit $?
        fi
        existing=$(gh pr list --head "$branch" --state open --json url -q '.[0].url')
        if [[ -n "$existing" ]]; then

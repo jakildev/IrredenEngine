@@ -184,6 +184,7 @@ TEST_F(GuiCanvasRoutingTest, GatherRouteDrawsNativeTextIntoTheFramebuffer) {
     EXPECT_TRUE(route.framebufferPassDraws_);
     EXPECT_GT(route.queued_, 0u);
     EXPECT_EQ(route.textScale_, 1);
+    EXPECT_EQ(IRPrefab::Text::textScale(), 1);
 }
 
 TEST_F(GuiCanvasRoutingTest, ScreenRouteDrawsNativeTextOnScreenAtTheTextScale) {
@@ -197,6 +198,7 @@ TEST_F(GuiCanvasRoutingTest, ScreenRouteDrawsNativeTextOnScreenAtTheTextScale) {
     EXPECT_FALSE(route.framebufferPassDraws_);
     EXPECT_GT(route.queued_, 0u);
     EXPECT_EQ(route.textScale_, 2);
+    EXPECT_EQ(IRPrefab::Text::textScale(), 2);
 }
 
 TEST_F(GuiCanvasRoutingTest, PixelatedRouteDrawsNativeTextIntoTheFramebufferAtScaleOne) {
@@ -211,6 +213,7 @@ TEST_F(GuiCanvasRoutingTest, PixelatedRouteDrawsNativeTextIntoTheFramebufferAtSc
     EXPECT_TRUE(route.framebufferPassDraws_);
     EXPECT_GT(route.queued_, 0u);
     EXPECT_EQ(route.textScale_, 1);
+    EXPECT_EQ(IRPrefab::Text::textScale(), 1);
 }
 
 } // namespace

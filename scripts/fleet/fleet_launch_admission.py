@@ -25,10 +25,10 @@ target could not be judged, and is never evidence of either.
 
 import argparse
 import json
+import re
 import sys
 
-from fleet_decline import CLAIMS
-from fleet_gate_reader import REBASE_SKIP_LABEL_RE
+import fleet_decline
 
 STALE_EXIT = 4
 UNREADABLE_EXIT = 5
@@ -110,6 +110,14 @@ OPUS_REVIEWER_FLAG_LABELS = frozenset({"fleet:needs-opus-recheck"})
 HUMAN_GATE_LABELS = frozenset({"human:owned", "human:wip", "human:no-plan",
                                "fleet:no-plan", "fleet:needs-human"})
 PLAN_REVIEW_LABEL = "fleet:plan-review"
+
+REBASE_SKIP_LABEL_RE = re.compile(
+    r"fleet:semantic-conflict|fleet:wip|human:wip|fleet:needs-fix|"
+    r"human:needs-fix|human:blocker|human:re-review|fleet:design-blocked|"
+    r"fleet:amending-|fleet:claim-|"
+    r"fleet:needs-info|fleet:fork-of-other-pr|fleet:needs-human|"
+    r"fleet:needs-perf-capture"
+)
 
 # The labels that park a PR away from the merger entirely. The cross-host
 # smoke labels (`_SMOKE_PENDING_LABELS`) are deliberately NOT here: the human
@@ -214,7 +222,7 @@ def merge_refusal(labels):
 
 def without_claims(labels):
     """`labels` as they stand once every live claim is released."""
-    return {label for label in labels if not label.startswith(CLAIMS)}
+    return {label for label in labels if not label.startswith(fleet_decline.CLAIMS)}
 
 
 def park_refusal(labels):
@@ -222,7 +230,7 @@ def park_refusal(labels):
     for the human, or None. A launch does not ask this: the claim itself settles
     ownership there, and can take over from a dead holder."""
     for label in sorted(labels):
-        if label.startswith(CLAIMS):
+        if label.startswith(fleet_decline.CLAIMS):
             return f"live claim [{label}] holds the target"
     return None
 

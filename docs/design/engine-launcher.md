@@ -1062,8 +1062,9 @@ A four-zone dockspace (`ui_dockspace` layout API, serialized to settings):
   a pinned group. Invalid manifests and manifest-less directories show in a
   trailing "Unsorted" group. Each row carries its first target's tier, marked
   `+` when its targets differ. A creation whose every target is a fixture is
-  listed only while the header's fixtures filter is on or while a filter is
-  typed; the setting starts off, persists, and its button counts what it hides.
+  listed by default in the `perf` group. Other fixtures appear when Fixtures is
+  on or a typed filter matches them. The Fixtures setting starts off, persists,
+  and its button counts what it hides.
   With two or more configured roots each root is a top-level group over its own
   groups and Unsorted.
 - **Center — details.** Thumbnail, name, description, docs links (open in

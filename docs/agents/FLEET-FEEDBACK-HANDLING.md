@@ -126,7 +126,8 @@ Live-first, so it includes the verdict that woke you; if it prints
 missing`, the missing item is likely the one you were dispatched for.
 Build a checklist with one item per output line — every `[comment …]`,
 `[review …]` summary, and `[path:line]` thread — and address every item;
-the Step e summary confirms each.
+the Step e summary confirms each. Older perf-gate reports are the one omission,
+counted on their own line; `--all-perf` prints them.
 
 - **`fleet:has-nits`**: the latest review's `### Nits`, landed in one
   batched push. `### Nits (follow-up)` items ride your next PR on that
@@ -141,10 +142,10 @@ the Step e summary confirms each.
   cited mechanism. If it does not hold, say so in the summary and take or
   propose an alternative.
 - **`fleet:design-unblocked`**: also re-read the issue's newest `## Plan`
-  and every later `## Plan corrections` (`fleet-issue view <N>`) — you may
-  be resuming someone else's escalation, and the PR plus the issue are the
-  whole handoff. With design history, the architect's latest PR comment
-  wins. A `fleet:wip` PR with no preceding design park or architect direction
+  and corrections (`fleet-issue view <N>`). Wait out a review budget park.
+  On resume, implement only the latest ruling’s **Still blocks** list and
+  return through `hand-to-review`. Otherwise the latest direction wins.
+  A `fleet:wip` PR with no preceding design park or architect direction
   is an R7 re-arm: read its body and thread, then finish its stated residuals
   and plan criteria, use
   [PARK](#park--a-fleetdesign-unblocked-pr-nothing-can-verify) when complete
@@ -383,8 +384,8 @@ every path.
 ### Step i — exit
 
 Exit; do not call `start-next-task` from the feedback path. There is no
-reflection step: a fix that revealed a class of defect files a
-`fleet:coding-improvement` ticket only when the improvement is a validator
+reflection step: a fix that revealed a class of defect files a follow-up
+([`TASK-FILING.md`](TASK-FILING.md)) only when the improvement is a validator
 (a check, ratchet, or test the fleet can execute) and the defect fired —
 FLEET.md §"Improvement posture". A rule, a reminder, or a preference is
 not filed.

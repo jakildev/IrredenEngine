@@ -83,6 +83,7 @@ rule or protocol): [`INSTRUCTION-AUTHORING.md`](INSTRUCTION-AUTHORING.md#what-be
 | Component-method tier rules | `engine/prefabs/CLAUDE.md` |
 | Asset serialization version-bump | `engine/asset/CLAUDE.md` |
 | `--auto-screenshot` contract | `engine/video/CLAUDE.md` |
+| On-screen help text wording (terse: a label, then the fact) | `docs/design/demo-presentation-standard.md` R13 |
 | PR-body templates · post-open provenance and host stamps | `.claude/skills/commit-and-push/procedures/` |
 
 ---

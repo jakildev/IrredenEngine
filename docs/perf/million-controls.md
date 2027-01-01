@@ -17,6 +17,26 @@ python3 scripts/perf/million_controls.py --tree build --tree build-release \
     --output save_files/perf/million-controls
 ```
 
+## Resuming an interrupted matrix
+
+Repeat the command with `--resume save_files/perf/million-controls` in
+place of `--output save_files/perf/million-controls`. Keep the same trees
+in the same order and the same run options. Before launching, the driver
+checks the binary, shaders, runtime scripts and power source against every run
+the runner accepted, including one it will repeat or has already set aside. It
+skips only accepted, clean runs whose report matches the manifest and is the
+scene and arm its case names. It preserves every other run under
+`partial-round-*` and runs that case again. Resume times go in the
+summary because drift may favor one group of cases.
+
+Resume refuses when accepted runs disagree on the culled counts at one pose,
+since that does not show which run is wrong. Trees built from different sources
+need a new matrix. Otherwise move the wrong `round-*` directory out of the
+output and resume.
+
+Unguarded runs allow 3,600 seconds of contention per lock. An explicit
+`IR_QUEUE_TIMEOUT` wins. Requests with `--quiet-guard` keep the host bound.
+
 ## Reference
 
 Apple M4 Max, Metal, macOS 26.5.2, **AC power**. Head `058b495b3` on master

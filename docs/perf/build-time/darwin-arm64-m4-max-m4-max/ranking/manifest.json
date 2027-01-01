@@ -1,0 +1,389 @@
+{
+  "tool": "build_time.py --ranking",
+  "label": "ranking",
+  "host": "darwin-arm64-m4-max-m4-max",
+  "jobs": 6,
+  "commit": "d86505ca1beb82799998af992315b0045f845c4d",
+  "preset": "macos-debug",
+  "cmake_args": [
+    "-DCMAKE_CXX_FLAGS=-ftime-trace"
+  ],
+  "generator": "Unix Makefiles",
+  "cmake": "cmake version 4.3.1",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+  "compiler_launcher": "none",
+  "debug_info": "LINES",
+  "units_traced": 616,
+  "unit_seconds_total": 1891.4,
+  "units": [
+    {
+      "path": "engine/script/src/lua_script.cpp",
+      "seconds": 41.5
+    },
+    {
+      "path": "engine/script/src/lua_creation_host.cpp",
+      "seconds": 26.33
+    },
+    {
+      "path": "engine/world/src/world_default_registry.cpp",
+      "seconds": 21.19
+    },
+    {
+      "path": "test/script/lua_system_codegen_test.cpp",
+      "seconds": 20.91
+    },
+    {
+      "path": "test/editors/voxel_editor/lua_editor_session_bindings_test.cpp",
+      "seconds": 16.29
+    },
+    {
+      "path": "test/script/prefab_api_test.cpp",
+      "seconds": 15.8
+    },
+    {
+      "path": "test/update/collision_response_test.cpp",
+      "seconds": 15.39
+    },
+    {
+      "path": "test/ecs/static_resident_world_test.cpp",
+      "seconds": 14.76
+    },
+    {
+      "path": "test/script/lua_collision_bindings_test.cpp",
+      "seconds": 14.37
+    },
+    {
+      "path": "test/script/lua_column_field_test.cpp",
+      "seconds": 13.86
+    },
+    {
+      "path": "test/update/collision_cadence_class_test.cpp",
+      "seconds": 13.28
+    },
+    {
+      "path": "test/render/pipeline_suite_test.cpp",
+      "seconds": 12.89
+    },
+    {
+      "path": "test/script/lua_widget_image_test.cpp",
+      "seconds": 12.13
+    },
+    {
+      "path": "test/script/lua_fog_revealed_test.cpp",
+      "seconds": 12.12
+    },
+    {
+      "path": "test/script/lua_world_snapshot_test.cpp",
+      "seconds": 11.72
+    },
+    {
+      "path": "test/update/collision_playground_test.cpp",
+      "seconds": 11.64
+    },
+    {
+      "path": "test/update/collision_body_response_test.cpp",
+      "seconds": 11.5
+    },
+    {
+      "path": "test/editors/voxel_editor/voxel_editor_lod_preview_test.cpp",
+      "seconds": 11.49
+    },
+    {
+      "path": "test/update/collision_contact_trace_test.cpp",
+      "seconds": 11.49
+    },
+    {
+      "path": "test/script/lua_entity_batch_create_test.cpp",
+      "seconds": 11.11
+    },
+    {
+      "path": "test/script/lua_system_coexistence_test.cpp",
+      "seconds": 10.97
+    },
+    {
+      "path": "test/render/prefab_system_probe_test.cpp",
+      "seconds": 10.89
+    },
+    {
+      "path": "test/script/lua_static_test.cpp",
+      "seconds": 10.69
+    },
+    {
+      "path": "test/editors/voxel_editor/voxel_editor_motion_preview_test.cpp",
+      "seconds": 10.52
+    },
+    {
+      "path": "test/update/collision_scan_counters_test.cpp",
+      "seconds": 10.38
+    },
+    {
+      "path": "test/script/lua_fog_bindings_test.cpp",
+      "seconds": 10.24
+    },
+    {
+      "path": "test/script/lua_pipeline_register_test.cpp",
+      "seconds": 10.07
+    },
+    {
+      "path": "test/script/lua_component_codegen_test.cpp",
+      "seconds": 9.99
+    },
+    {
+      "path": "test/world/save_serializers_test.cpp",
+      "seconds": 9.97
+    },
+    {
+      "path": "test/script/lua_spin_test.cpp",
+      "seconds": 9.9
+    },
+    {
+      "path": "test/script/lod_tier_lua_test.cpp",
+      "seconds": 9.65
+    },
+    {
+      "path": "test/script/lua_widget_values_test.cpp",
+      "seconds": 9.62
+    },
+    {
+      "path": "test/update/collision_scale_scene_test.cpp",
+      "seconds": 9.01
+    },
+    {
+      "path": "engine/script/src/prefab_api.cpp",
+      "seconds": 9.0
+    },
+    {
+      "path": "engine/world/src/world.cpp",
+      "seconds": 8.89
+    },
+    {
+      "path": "test/render/widget_system_suite_test.cpp",
+      "seconds": 8.65
+    },
+    {
+      "path": "test/ecs/collision_swept_test.cpp",
+      "seconds": 8.65
+    },
+    {
+      "path": "test/script/prefab_parts_test.cpp",
+      "seconds": 8.59
+    },
+    {
+      "path": "test/editors/voxel_editor/voxel_editor_composite_save_transaction_test.cpp",
+      "seconds": 8.5
+    },
+    {
+      "path": "test/render/widget_dropdown_typeahead_test.cpp",
+      "seconds": 8.32
+    }
+  ],
+  "headers": [
+    {
+      "path": "build/_deps/googletest-src/googletest/include/gtest/gtest.h",
+      "seconds": 203.0,
+      "units": 417
+    },
+    {
+      "path": "engine/entity/include/irreden/ir_entity.hpp",
+      "seconds": 139.7,
+      "units": 339
+    },
+    {
+      "path": "engine/script/include/irreden/script/lua_script.hpp",
+      "seconds": 115.0,
+      "units": 114
+    },
+    {
+      "path": "engine/entity/include/irreden/entity/entity_manager.hpp",
+      "seconds": 103.9,
+      "units": 339
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/ostream",
+      "seconds": 94.9,
+      "units": 457
+    },
+    {
+      "path": "engine/math/include/irreden/ir_math.hpp",
+      "seconds": 78.4,
+      "units": 460
+    },
+    {
+      "path": "engine/profile/include/irreden/ir_profile.hpp",
+      "seconds": 75.5,
+      "units": 404
+    },
+    {
+      "path": "engine/script/include/irreden/script/lua_archetype_view.hpp",
+      "seconds": 71.2,
+      "units": 115
+    },
+    {
+      "path": "engine/script/include/irreden/script/lua_component_data.hpp",
+      "seconds": 68.8,
+      "units": 115
+    },
+    {
+      "path": "engine/profile/include/irreden/profile/logger_spd.hpp",
+      "seconds": 66.2,
+      "units": 405
+    },
+    {
+      "path": "build/_deps/glm-src/glm/glm.hpp",
+      "seconds": 61.2,
+      "units": 462
+    },
+    {
+      "path": "engine/math/include/irreden/math/ir_math_types.hpp",
+      "seconds": 60.5,
+      "units": 456
+    },
+    {
+      "path": "build/_deps/spdlog-src/include/spdlog/spdlog.h",
+      "seconds": 53.3,
+      "units": 407
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/__ostream/basic_ostream.h",
+      "seconds": 48.9,
+      "units": 541
+    },
+    {
+      "path": "build/_deps/spdlog-src/include/spdlog/common.h",
+      "seconds": 44.2,
+      "units": 411
+    },
+    {
+      "path": "build/_deps/sol2-src/include/sol/sol.hpp",
+      "seconds": 43.5,
+      "units": 130
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/__ostream/print.h",
+      "seconds": 43.3,
+      "units": 446
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/__locale_dir/num.h",
+      "seconds": 43.0,
+      "units": 551
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/format",
+      "seconds": 36.4,
+      "units": 460
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/memory",
+      "seconds": 32.1,
+      "units": 549
+    },
+    {
+      "path": "build/_deps/googletest-src/googletest/include/gtest/gtest-death-test.h",
+      "seconds": 31.9,
+      "units": 417
+    },
+    {
+      "path": "build/_deps/googletest-src/googletest/include/gtest/internal/gtest-death-test-internal.h",
+      "seconds": 31.8,
+      "units": 417
+    },
+    {
+      "path": "engine/render/include/irreden/ir_render.hpp",
+      "seconds": 31.6,
+      "units": 224
+    },
+    {
+      "path": "build/_deps/googletest-src/googletest/include/gtest/gtest-matchers.h",
+      "seconds": 31.3,
+      "units": 417
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/ios",
+      "seconds": 30.4,
+      "units": 551
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/__locale_dir/check_grouping.h",
+      "seconds": 30.1,
+      "units": 537
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/chrono",
+      "seconds": 28.3,
+      "units": 454
+    },
+    {
+      "path": "engine/system/include/irreden/ir_system.hpp",
+      "seconds": 27.2,
+      "units": 265
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/string",
+      "seconds": 25.1,
+      "units": 567
+    },
+    {
+      "path": "build/_deps/glm-src/glm/mat2x2.hpp",
+      "seconds": 24.9,
+      "units": 462
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/__format/format_functions.h",
+      "seconds": 24.8,
+      "units": 523
+    },
+    {
+      "path": "build/_deps/glm-src/glm/ext/matrix_double2x2.hpp",
+      "seconds": 24.4,
+      "units": 462
+    },
+    {
+      "path": "build/_deps/glm-src/glm/detail/type_mat2x2.hpp",
+      "seconds": 24.3,
+      "units": 462
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/__memory/inout_ptr.h",
+      "seconds": 23.9,
+      "units": 425
+    },
+    {
+      "path": "build/_deps/glm-src/glm/detail/type_mat2x2.inl",
+      "seconds": 23.9,
+      "units": 462
+    },
+    {
+      "path": "build/_deps/glm-src/glm/matrix.hpp",
+      "seconds": 23.2,
+      "units": 462
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/functional",
+      "seconds": 22.1,
+      "units": 549
+    },
+    {
+      "path": "engine/script/include/irreden/ir_script.hpp",
+      "seconds": 22.0,
+      "units": 22
+    },
+    {
+      "path": "<toolchain>/usr/include/c++/v1/__locale",
+      "seconds": 21.8,
+      "units": 562
+    },
+    {
+      "path": "engine/input/include/irreden/ir_input.hpp",
+      "seconds": 21.8,
+      "units": 73
+    }
+  ],
+  "runs": [
+    {
+      "scenario": "ranking",
+      "quiet": "unguarded",
+      "finished_utc": "2027-01-01T02:04:00.088853Z"
+    }
+  ]
+}

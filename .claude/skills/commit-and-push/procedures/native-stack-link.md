@@ -48,8 +48,12 @@ elif [[ -n "$merged_parent" ]]; then
         <<< "$parent_rows")
     branch=$(git branch --show-current)
     pushed_sha=$(git rev-parse "refs/remotes/origin/$branch")
+    git fetch origin master || exit 1
     if ! git rebase --onto origin/master "$parent_sha"; then
         exit 1
+    fi
+    if [[ -f scripts/short_checks.py ]]; then
+        python3 scripts/short_checks.py --base origin/master || exit $?
     fi
     gh pr edit "$child_pr" --base master
     if ! git push origin "HEAD:refs/heads/$branch" \

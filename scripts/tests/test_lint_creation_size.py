@@ -607,7 +607,7 @@ class CreationSizeTest(unittest.TestCase):
 
 class ProductionTreeTest(unittest.TestCase):
     """The lint measures the committed tree. Its findings are graded by the
-    Creation Size and Ratchet Tree workflows, not here."""
+    Base Ratchets and Ratchet Tree workflows, not here."""
 
     def assert_measures_the_tree(self):
         self.assertTrue(lint.BASELINE.is_file(), "baseline absent")

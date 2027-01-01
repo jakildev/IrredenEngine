@@ -32,6 +32,8 @@ GH_SUBPROCESS_RE = re.compile(r"subprocess\.(run|Popen|call|check_output)\(\s*\[
 # instead of passing the literal "gh" to each subprocess.run — match either
 # shape.
 GH_RESOLVED_RE = re.compile(r"""\bfleet_github\.(?:run|argv)\(""")
+SOURCED_FILE_RE = re.compile(r"""^\s*(?:source|\.)\s.*/((?:lib|test)_\w+\.sh)["']?\s*$""", re.M)
+HELPER_LIBS = {"lib_assert.sh", "lib_hermetic.sh", "lib_preflight.sh"}
 GH_STUB_FILE_RE = re.compile(r"""["'][^"'\n]*[/\\]gh["']""")
 
 # Scope of this pass's actual fix. See module docstring for why this isn't
@@ -53,9 +55,23 @@ def _subject_text(name):
     return text
 
 
+def _suite_text(path):
+    """The suite's source, with that of each shared fixture or suite it sources.
+
+    The helper libraries are left out: a suite that sources lib_hermetic.sh
+    has yet to call it.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for name in sorted(set(SOURCED_FILE_RE.findall(text)) - HELPER_LIBS):
+        # A suite can write a script that sources a file only its sandbox holds.
+        if (TESTS_DIR / name).is_file():
+            text += (TESTS_DIR / name).read_text(encoding="utf-8", errors="replace")
+    return text
+
+
 def _stub_suites():
     for f in sorted(TESTS_DIR.glob("test_*.sh")):
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = _suite_text(f)
         if GH_STUB_FILE_RE.search(text):
             yield f, text
 
