@@ -230,6 +230,25 @@ TEST_F(ActionAnimationTest, WarmDispatchAllocatesNothingForClipLookups) {
     }
 }
 
+TEST_F(ActionAnimationTest, DispatchBeforeAnyClipExistsRegistersNothing) {
+    const auto clipType = [&] { return m_entity_manager.findComponentType<C_AnimationClip>(); };
+    ASSERT_EQ(clipType(), IREntity::kNullComponent);
+    m_system->beginTick();
+    EXPECT_EQ(clipType(), IREntity::kNullComponent);
+
+    const EntityId row = makeRow({onContact(IREntity::createEntity())});
+    enterContact(row);
+    frame();
+    EXPECT_EQ(clipType(), IREntity::kNullComponent);
+    EXPECT_FALSE(anim(row).isPlaying());
+
+    anim(row).bindings_[0].clipEntity_ = makeClip(10.0f);
+    enterContact(row);
+    frame();
+    EXPECT_TRUE(anim(row).isPlaying());
+    expectDisplacement(row, 1.0f);
+}
+
 TEST_F(ActionAnimationTest, ClipMovedToAnotherArchetypeKeepsPlayingWithItsEdits) {
     const EntityId clip = makeClipWithOneBehind();
     const EntityId row = makeRow({onContact(clip)});

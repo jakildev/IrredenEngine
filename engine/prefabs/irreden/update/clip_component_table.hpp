@@ -16,15 +16,20 @@ namespace IRPrefab::Animation {
 // The pointers hold until the next structural change, which can move a clip's
 // row: read the table only between `capture()` and the end of that dispatch.
 //
-// `capture()` costs O(live clips) and allocates only while the clip population
-// grows. It walks the archetype nodes itself because
+// `capture()` only reads the entity manager, so it can run on the worker that
+// dispatches its system in a parallel group. It visits every archetype node,
+// then sorts the C live clips in O(C log C), and allocates only while the clip
+// population grows. It walks the nodes itself because
 // `queryArchetypeNodesSimple` returns a fresh vector per call.
 template <typename Component> class ClipComponentTable {
   public:
     void capture() {
         m_entries.clear();
         IREntity::EntityManager &entityManager = IREntity::getEntityManager();
-        const IREntity::ComponentId type = entityManager.getComponentType<Component>();
+        const IREntity::ComponentId type = entityManager.findComponentType<Component>();
+        if (type == IREntity::kNullComponent) {
+            return;
+        }
         for (const auto &node : entityManager.getArchetypeNodes()) {
             const auto column = node->components_.find(type);
             if (node->length_ <= 0 || column == node->components_.end()) {

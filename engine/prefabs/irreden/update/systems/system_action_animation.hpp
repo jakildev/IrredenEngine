@@ -25,10 +25,9 @@ template <> struct System<ACTION_ANIMATION> {
     // DEPRECATED — use IRPrefab::Animation::ClipComponentTable instead. Always
     // empty: tick lookups are not recorded here.
     std::unordered_map<IREntity::EntityId, const C_AnimationClip *> clipCache_;
-    IRPrefab::Animation::ClipComponentTable<C_AnimationClip> clips_;
 
     void beginTick() {
-        clips_.capture();
+        m_clips.capture();
     }
 
     void
@@ -86,7 +85,7 @@ template <> struct System<ACTION_ANIMATION> {
             if (!checkTrigger(binding))
                 continue;
 
-            const C_AnimationClip *clip = clips_.find(binding.clipEntity_);
+            const C_AnimationClip *clip = m_clips.find(binding.clipEntity_);
             if (!clip || clip->phaseCount_ <= 0)
                 continue;
 
@@ -105,7 +104,7 @@ template <> struct System<ACTION_ANIMATION> {
         }
 
         // --- Phase playback ---
-        const C_AnimationClip *clip = clips_.find(anim.activeClip_);
+        const C_AnimationClip *clip = m_clips.find(anim.activeClip_);
         if (!clip || clip->phaseCount_ <= 0) {
             anim.stopClip();
             return;
@@ -166,6 +165,9 @@ template <> struct System<ACTION_ANIMATION> {
             C_LocalTransform,
             C_ContactEvent>("ActionAnimation");
     }
+
+  private:
+    IRPrefab::Animation::ClipComponentTable<C_AnimationClip> m_clips;
 };
 
 } // namespace IRSystem
