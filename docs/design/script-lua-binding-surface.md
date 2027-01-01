@@ -35,6 +35,10 @@ With it on, `sol::function` is `sol::protected_function`. One call shape differs
 from the unchecked type: several return values are requested as `call<A, B>()`,
 because `call<std::tuple<A, B>>()` asks Lua for a single value.
 
+What leaving sol2 for an engine-owned layer would cost, with a tested
+prototype and the measured compile-time share, is in
+[`sol2-exit-cost.md`](sol2-exit-cost.md).
+
 ## Three component declaration kinds
 
 A Lua-typed component (runtime `IRComponent.register`) is one

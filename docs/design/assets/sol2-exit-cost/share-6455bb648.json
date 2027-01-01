@@ -1,0 +1,175 @@
+{
+  "host": "darwin-arm64-m4-max-m4-max",
+  "jobs": 6,
+  "commit": "6455bb6482a63a0f582a7ea5c19df44537c910ee",
+  "preset": "macos-debug",
+  "cmake_args": [
+    "-DCMAKE_CXX_FLAGS=-ftime-trace"
+  ],
+  "generator": "Unix Makefiles",
+  "cmake": "cmake version 4.3.1",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+  "compiler_launcher": "none",
+  "debug_info": "LINES",
+  "shares": {
+    "whole_build": {
+      "units": 623,
+      "seconds": 1670.3,
+      "packages": {
+        "unit body and backend": 702.0,
+        "toolchain": 683.0,
+        "sol2": 92.3,
+        "first-party headers": 76.3,
+        "glm": 45.8,
+        "googletest": 31.8,
+        "fmt": 28.9,
+        "spdlog": 6.0,
+        "metal-cpp": 1.9,
+        "easy_profiler": 1.0,
+        "miniaudio": 0.3,
+        "glslang": 0.3,
+        "spirv_cross": 0.3,
+        "luajit_src": 0.2,
+        "glfw": 0.1,
+        "rtaudio": 0.1,
+        "stbimage": 0.1,
+        "rtmidi": 0.0,
+        "enkits_src": 0.0
+      }
+    },
+    "script_module": {
+      "units": 9,
+      "seconds": 84.2,
+      "packages": {
+        "unit body and backend": 45.8,
+        "toolchain": 22.4,
+        "sol2": 11.3,
+        "first-party headers": 2.9,
+        "glm": 0.9,
+        "fmt": 0.8,
+        "spdlog": 0.1,
+        "easy_profiler": 0.0,
+        "luajit_src": 0.0,
+        "rtaudio": 0.0,
+        "glfw": 0.0
+      }
+    },
+    "units_reading_sol2": {
+      "units": 133,
+      "seconds": 754.2,
+      "packages": {
+        "unit body and backend": 314.6,
+        "toolchain": 280.3,
+        "sol2": 92.3,
+        "first-party headers": 33.8,
+        "glm": 13.0,
+        "fmt": 9.6,
+        "googletest": 8.1,
+        "spdlog": 1.9,
+        "easy_profiler": 0.3,
+        "luajit_src": 0.2,
+        "metal-cpp": 0.1,
+        "glfw": 0.0,
+        "rtaudio": 0.0
+      }
+    },
+    "units_not_reading_sol2": {
+      "units": 490,
+      "seconds": 916.1,
+      "packages": {
+        "toolchain": 402.8,
+        "unit body and backend": 387.5,
+        "first-party headers": 42.5,
+        "glm": 32.8,
+        "googletest": 23.6,
+        "fmt": 19.3,
+        "spdlog": 4.1,
+        "metal-cpp": 1.8,
+        "easy_profiler": 0.7,
+        "miniaudio": 0.3,
+        "glslang": 0.3,
+        "spirv_cross": 0.3,
+        "glfw": 0.1,
+        "stbimage": 0.1,
+        "rtaudio": 0.0,
+        "rtmidi": 0.0,
+        "enkits_src": 0.0,
+        "luajit_src": 0.0
+      }
+    }
+  },
+  "compiled_in_turn": {
+    "rounds": 5,
+    "seconds": {
+      "sol2_twin.cpp": [
+        2.16,
+        2.26,
+        2.23,
+        2.16,
+        2.26
+      ],
+      "hierarchy_bindings.cpp": [
+        0.77,
+        0.79,
+        0.77,
+        0.76,
+        0.81
+      ],
+      "owned_lua.cpp": [
+        0.32,
+        0.33,
+        0.32,
+        0.32,
+        0.33
+      ],
+      "sol2_bridge.cpp": [
+        1.19,
+        1.21,
+        1.16,
+        1.16,
+        1.21
+      ]
+    },
+    "packages_last_round": {
+      "sol2_twin.cpp": {
+        "toolchain": 1.3,
+        "sol2": 0.43,
+        "unit body and backend": 0.29,
+        "first-party headers": 0.1,
+        "glm": 0.08,
+        "fmt": 0.05,
+        "spdlog": 0.01,
+        "easy_profiler": 0.0,
+        "luajit_src": 0.0
+      },
+      "hierarchy_bindings.cpp": {
+        "toolchain": 0.56,
+        "glm": 0.09,
+        "unit body and backend": 0.06,
+        "fmt": 0.04,
+        "first-party headers": 0.04,
+        "spdlog": 0.01,
+        "easy_profiler": 0.0,
+        "luajit_src": 0.0
+      },
+      "owned_lua.cpp": {
+        "toolchain": 0.23,
+        "unit body and backend": 0.1,
+        "first-party headers": 0.0,
+        "luajit_src": 0.0
+      },
+      "sol2_bridge.cpp": {
+        "toolchain": 0.66,
+        "sol2": 0.27,
+        "unit body and backend": 0.1,
+        "glm": 0.09,
+        "first-party headers": 0.04,
+        "fmt": 0.04,
+        "spdlog": 0.01,
+        "easy_profiler": 0.0,
+        "luajit_src": 0.0
+      }
+    }
+  },
+  "finished_utc": "2027-01-01T16:51:06.094920Z"
+}

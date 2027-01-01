@@ -1,0 +1,486 @@
+{
+  "host": "darwin-arm64-m4-max-m4-max",
+  "jobs": 6,
+  "commit": "50d27acd3b01d808281789cea02b5c36fbc15cc3",
+  "preset": "macos-debug",
+  "cmake_args": [
+    "-DCMAKE_CXX_FLAGS=-ftime-trace"
+  ],
+  "generator": "Unix Makefiles",
+  "cmake": "cmake version 4.3.1",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+  "compiler_launcher": "none",
+  "debug_info": "LINES",
+  "shares": {
+    "whole_build": {
+      "units": 623,
+      "seconds": 1656.8,
+      "packages": {
+        "unit body and backend": {
+          "seconds": 696.3,
+          "in_its_files": 0.0
+        },
+        "toolchain": {
+          "seconds": 676.7,
+          "in_its_files": 265.8
+        },
+        "sol2": {
+          "seconds": 92.6,
+          "in_its_files": 23.9
+        },
+        "first-party headers": {
+          "seconds": 75.7,
+          "in_its_files": 75.7
+        },
+        "glm": {
+          "seconds": 45.2,
+          "in_its_files": 44.4
+        },
+        "googletest": {
+          "seconds": 31.5,
+          "in_its_files": 19.9
+        },
+        "fmt": {
+          "seconds": 28.5,
+          "in_its_files": 15.3
+        },
+        "spdlog": {
+          "seconds": 5.9,
+          "in_its_files": 3.5
+        },
+        "metal-cpp": {
+          "seconds": 1.9,
+          "in_its_files": 1.9
+        },
+        "easy_profiler": {
+          "seconds": 1.0,
+          "in_its_files": 1.0
+        },
+        "miniaudio": {
+          "seconds": 0.3,
+          "in_its_files": 0.3
+        },
+        "glslang": {
+          "seconds": 0.3,
+          "in_its_files": 0.3
+        },
+        "spirv_cross": {
+          "seconds": 0.3,
+          "in_its_files": 0.3
+        },
+        "luajit_src": {
+          "seconds": 0.2,
+          "in_its_files": 0.2
+        },
+        "glfw": {
+          "seconds": 0.1,
+          "in_its_files": 0.1
+        },
+        "rtaudio": {
+          "seconds": 0.1,
+          "in_its_files": 0.1
+        },
+        "stbimage": {
+          "seconds": 0.1,
+          "in_its_files": 0.1
+        },
+        "rtmidi": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "enkits_src": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        }
+      }
+    },
+    "script_module": {
+      "units": 9,
+      "seconds": 82.7,
+      "packages": {
+        "unit body and backend": {
+          "seconds": 45.1,
+          "in_its_files": 0.0
+        },
+        "toolchain": {
+          "seconds": 21.9,
+          "in_its_files": 4.6
+        },
+        "sol2": {
+          "seconds": 11.0,
+          "in_its_files": 1.5
+        },
+        "first-party headers": {
+          "seconds": 2.9,
+          "in_its_files": 2.9
+        },
+        "glm": {
+          "seconds": 0.8,
+          "in_its_files": 0.8
+        },
+        "fmt": {
+          "seconds": 0.8,
+          "in_its_files": 0.3
+        },
+        "spdlog": {
+          "seconds": 0.1,
+          "in_its_files": 0.1
+        },
+        "easy_profiler": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "luajit_src": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "rtaudio": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "glfw": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        }
+      },
+      "unit_seconds": {
+        "engine/script/src/lua_api_dump.cpp": {
+          "seconds": 2.6,
+          "sol2": 0.4
+        },
+        "engine/script/src/lua_bindings_prefab.cpp": {
+          "seconds": 5.9,
+          "sol2": 0.8
+        },
+        "engine/script/src/lua_column_view.cpp": {
+          "seconds": 2.6,
+          "sol2": 0.6
+        },
+        "engine/script/src/lua_creation_host.cpp": {
+          "seconds": 23.2,
+          "sol2": 2.1
+        },
+        "engine/script/src/lua_script.cpp": {
+          "seconds": 35.5,
+          "sol2": 5.4
+        },
+        "engine/script/src/lua_spatial_bindings.cpp": {
+          "seconds": 3.3,
+          "sol2": 0.6
+        },
+        "engine/script/src/path_grants.cpp": {
+          "seconds": 0.4,
+          "sol2": 0.0
+        },
+        "engine/script/src/prefab_api.cpp": {
+          "seconds": 7.5,
+          "sol2": 0.8
+        },
+        "engine/script/src/prefab_component_factory.cpp": {
+          "seconds": 1.6,
+          "sol2": 0.3
+        }
+      }
+    },
+    "units_reading_sol2": {
+      "units": 133,
+      "seconds": 753.9,
+      "packages": {
+        "unit body and backend": {
+          "seconds": 314.0,
+          "in_its_files": 0.0
+        },
+        "toolchain": {
+          "seconds": 280.3,
+          "in_its_files": 71.2
+        },
+        "sol2": {
+          "seconds": 92.6,
+          "in_its_files": 23.9
+        },
+        "first-party headers": {
+          "seconds": 33.8,
+          "in_its_files": 33.8
+        },
+        "glm": {
+          "seconds": 12.9,
+          "in_its_files": 12.6
+        },
+        "fmt": {
+          "seconds": 9.6,
+          "in_its_files": 4.8
+        },
+        "googletest": {
+          "seconds": 8.2,
+          "in_its_files": 5.1
+        },
+        "spdlog": {
+          "seconds": 1.9,
+          "in_its_files": 1.1
+        },
+        "easy_profiler": {
+          "seconds": 0.3,
+          "in_its_files": 0.3
+        },
+        "luajit_src": {
+          "seconds": 0.2,
+          "in_its_files": 0.2
+        },
+        "metal-cpp": {
+          "seconds": 0.1,
+          "in_its_files": 0.1
+        },
+        "glfw": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "rtaudio": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        }
+      }
+    },
+    "units_not_reading_sol2": {
+      "units": 490,
+      "seconds": 902.9,
+      "packages": {
+        "toolchain": {
+          "seconds": 396.4,
+          "in_its_files": 194.6
+        },
+        "unit body and backend": {
+          "seconds": 382.3,
+          "in_its_files": 0.0
+        },
+        "first-party headers": {
+          "seconds": 41.9,
+          "in_its_files": 41.9
+        },
+        "glm": {
+          "seconds": 32.4,
+          "in_its_files": 31.8
+        },
+        "googletest": {
+          "seconds": 23.4,
+          "in_its_files": 14.8
+        },
+        "fmt": {
+          "seconds": 18.9,
+          "in_its_files": 10.5
+        },
+        "spdlog": {
+          "seconds": 4.1,
+          "in_its_files": 2.4
+        },
+        "metal-cpp": {
+          "seconds": 1.8,
+          "in_its_files": 1.8
+        },
+        "easy_profiler": {
+          "seconds": 0.7,
+          "in_its_files": 0.7
+        },
+        "miniaudio": {
+          "seconds": 0.3,
+          "in_its_files": 0.3
+        },
+        "glslang": {
+          "seconds": 0.3,
+          "in_its_files": 0.3
+        },
+        "spirv_cross": {
+          "seconds": 0.3,
+          "in_its_files": 0.3
+        },
+        "glfw": {
+          "seconds": 0.1,
+          "in_its_files": 0.1
+        },
+        "stbimage": {
+          "seconds": 0.1,
+          "in_its_files": 0.1
+        },
+        "rtaudio": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "rtmidi": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "enkits_src": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "luajit_src": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        }
+      }
+    }
+  },
+  "compiled_in_turn": {
+    "rounds": 5,
+    "seconds": {
+      "sol2_twin.cpp": [
+        2.24,
+        2.14,
+        2.08,
+        2.07,
+        2.15
+      ],
+      "hierarchy_bindings.cpp": [
+        0.81,
+        0.78,
+        0.75,
+        0.75,
+        0.73
+      ],
+      "owned_lua.cpp": [
+        0.33,
+        0.33,
+        0.32,
+        0.31,
+        0.31
+      ],
+      "sol2_bridge.cpp": [
+        1.17,
+        1.17,
+        1.13,
+        1.18,
+        1.11
+      ]
+    },
+    "packages_last_round": {
+      "sol2_twin.cpp": {
+        "toolchain": {
+          "seconds": 1.26,
+          "in_its_files": 0.46
+        },
+        "sol2": {
+          "seconds": 0.39,
+          "in_its_files": 0.17
+        },
+        "unit body and backend": {
+          "seconds": 0.27,
+          "in_its_files": 0.0
+        },
+        "first-party headers": {
+          "seconds": 0.09,
+          "in_its_files": 0.09
+        },
+        "glm": {
+          "seconds": 0.08,
+          "in_its_files": 0.08
+        },
+        "fmt": {
+          "seconds": 0.05,
+          "in_its_files": 0.03
+        },
+        "spdlog": {
+          "seconds": 0.01,
+          "in_its_files": 0.01
+        },
+        "easy_profiler": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "luajit_src": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        }
+      },
+      "hierarchy_bindings.cpp": {
+        "toolchain": {
+          "seconds": 0.5,
+          "in_its_files": 0.37
+        },
+        "glm": {
+          "seconds": 0.08,
+          "in_its_files": 0.08
+        },
+        "unit body and backend": {
+          "seconds": 0.06,
+          "in_its_files": 0.0
+        },
+        "fmt": {
+          "seconds": 0.04,
+          "in_its_files": 0.03
+        },
+        "first-party headers": {
+          "seconds": 0.04,
+          "in_its_files": 0.04
+        },
+        "spdlog": {
+          "seconds": 0.01,
+          "in_its_files": 0.01
+        },
+        "easy_profiler": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "luajit_src": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        }
+      },
+      "owned_lua.cpp": {
+        "toolchain": {
+          "seconds": 0.21,
+          "in_its_files": 0.17
+        },
+        "unit body and backend": {
+          "seconds": 0.1,
+          "in_its_files": 0.0
+        },
+        "luajit_src": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "first-party headers": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        }
+      },
+      "sol2_bridge.cpp": {
+        "toolchain": {
+          "seconds": 0.6,
+          "in_its_files": 0.4
+        },
+        "sol2": {
+          "seconds": 0.24,
+          "in_its_files": 0.15
+        },
+        "unit body and backend": {
+          "seconds": 0.1,
+          "in_its_files": 0.0
+        },
+        "glm": {
+          "seconds": 0.08,
+          "in_its_files": 0.08
+        },
+        "fmt": {
+          "seconds": 0.04,
+          "in_its_files": 0.03
+        },
+        "first-party headers": {
+          "seconds": 0.04,
+          "in_its_files": 0.04
+        },
+        "spdlog": {
+          "seconds": 0.01,
+          "in_its_files": 0.01
+        },
+        "easy_profiler": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        },
+        "luajit_src": {
+          "seconds": 0.0,
+          "in_its_files": 0.0
+        }
+      }
+    }
+  },
+  "finished_utc": "2027-01-01T16:59:49.464158Z"
+}
