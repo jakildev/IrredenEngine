@@ -178,6 +178,16 @@ sealed class StartLog : IDisposable
 
 sealed class StarterForm : Form
 {
+    // Form.Close and a click on the window's close box reach OnFormClosing
+    // with the same reason, so the state says which of them may end the
+    // starter: while the result is Pending a close only hides the notice.
+    enum Result
+    {
+        Pending,
+        Finished,
+        Failed
+    }
+
     const int PollMs = 200;
     const int NoticeDelayMs = 2000;
     const int DrainMs = 600;
@@ -195,7 +205,7 @@ sealed class StarterForm : Form
     readonly Stopwatch m_sinceWindow = Stopwatch.StartNew();
     readonly Stopwatch m_sinceExit = new Stopwatch();
     Process m_child;
-    bool m_failed;
+    Result m_result = Result.Pending;
     bool m_dismissed;
 
     public int ExitCode { get; private set; }
@@ -246,7 +256,7 @@ sealed class StarterForm : Form
         {
             CreateHandle();
             Begin();
-            value = m_failed;
+            value = m_result == Result.Failed;
         }
         base.SetVisibleCore(value);
     }
@@ -309,7 +319,7 @@ sealed class StarterForm : Form
     void Poll()
     {
         bool showRequested = m_showRequest.WaitOne(0);
-        if (m_failed)
+        if (m_result == Result.Failed)
         {
             if (showRequested)
             {
@@ -331,6 +341,7 @@ sealed class StarterForm : Form
             if (m_child.ExitCode == 0)
             {
                 m_timer.Stop();
+                m_result = Result.Finished;
                 Close();
                 return;
             }
@@ -406,7 +417,7 @@ sealed class StarterForm : Form
 
     void Fail(params string[] lines)
     {
-        m_failed = true;
+        m_result = Result.Failed;
         ExitCode = m_child != null ? m_child.ExitCode : 1;
         m_log.Add(lines[0]);
         m_headline.Text = "Irreden could not start";
@@ -421,11 +432,12 @@ sealed class StarterForm : Form
     }
 
     // Closing the notice hides it. The start goes on, and the window comes
-    // back for the next wait or for a failure.
+    // back for the next wait or for a failure. That holds after the child has
+    // exited too: its result is handled one drain later, and a close let
+    // through in between would end the starter with a failure unreported.
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        bool running = !m_failed && m_child != null && !m_child.HasExited;
-        if (running && e.CloseReason == CloseReason.UserClosing)
+        if (m_result == Result.Pending && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
             m_dismissed = true;

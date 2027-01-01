@@ -309,6 +309,14 @@ show() { printf '%s\n' "$1" | sed 's/^/    | /'; }
 
 glob_matches() { compgen -G "$1" >/dev/null; }
 
+fails() { ! "$@"; }
+
+# The summary of a start whose up window was its only window in every sample
+# from the end of the notice's grace period through the one at the boundary.
+held_up() {  # <summary line>
+    [[ "$1" == *" up=1 up_windows=1 up_others=0 up_least=1 "* && "$1" == *" up_boundary=1 "* ]]
+}
+
 # Control: the counter has to see the console that a cmd.exe target opens, or
 # its zero for the starter means nothing. Returns 1 when there is no desktop
 # to draw on.
@@ -331,8 +339,77 @@ counter_sees_a_console() {
         "control: a cmd.exe shortcut opens one console window, and the counter sees it"
 }
 
+# StubLauncher.exe: a program whose window is up for STUB_WINDOW_MS and which
+# exits at STUB_EXIT_MS, both counted from the window's first showing.
+make_stub_launcher() {
+    cat > "$TMPROOT/stub-launcher.cs" <<'CS'
+using System;
+using System.Windows.Forms;
+
+static class StubLauncher
+{
+    static void After(string variable, EventHandler action)
+    {
+        Timer timer = new Timer();
+        timer.Interval = int.Parse(Environment.GetEnvironmentVariable(variable));
+        timer.Tick += action;
+        timer.Start();
+    }
+
+    [STAThread]
+    static void Main()
+    {
+        Form form = new Form();
+        form.Text = "stub launcher";
+        form.Shown += delegate
+        {
+            After("STUB_WINDOW_MS", delegate { form.Hide(); });
+            After("STUB_EXIT_MS", delegate { Application.Exit(); });
+        };
+        Application.Run(form);
+    }
+}
+CS
+    "$CSC" -nologo -target:winexe "-out:$(cygpath -w "$TMPROOT/StubLauncher.exe")" \
+        "$(cygpath -w "$TMPROOT/stub-launcher.cs")" >/dev/null 2>&1
+}
+
+watch_stub_launcher() {  # <case> <window ms> <exit ms>
+    watch "$1" -Link "$(cygpath -w "$TMPROOT/StubLauncher.exe")" -UpProcess StubLauncher \
+        -UpSeconds 5 -Environment "STUB_WINDOW_MS=$2;STUB_EXIT_MS=$3" -TimeoutSeconds 40
+}
+
+# Controls: the up check has to fail a window that is gone before the
+# boundary, or its pass for the launcher means nothing.
+up_check_controls() {
+    local out summary
+    echo "== on screen: the up check =="
+    make_stub_launcher
+    out="$(watch_stub_launcher stub-stays 8000 8000)"
+    show "$out"
+    summary="$(grep '^summary ' <<< "$out")"
+    check "control: a window that stays past the boundary passes the up check" held_up "$summary"
+
+    out="$(watch_stub_launcher stub-exits 1200 1200)"
+    show "$out"
+    summary="$(grep '^summary ' <<< "$out")"
+    assert_contains "$summary" " up=1 " "control: the counter finds a window that is up for 1.2 s"
+    assert_contains "$summary" " up_boundary=0 " \
+        "control: a start that ends 1.2 s in has no sample at the boundary"
+    check "control: a start that ends 1.2 s in fails the up check" fails held_up "$summary"
+
+    out="$(watch_stub_launcher stub-hides 1200 8000)"
+    show "$out"
+    summary="$(grep '^summary ' <<< "$out")"
+    assert_contains "$summary" " up_least=0 " \
+        "control: a window that leaves 1.2 s in is missing from a counted sample"
+    assert_contains "$summary" " up_boundary=1 " \
+        "control: the start of that window is sampled at the boundary"
+    check "control: a window that leaves 1.2 s in fails the up check" fails held_up "$summary"
+}
+
 stub_cases() {
-    local out link_w programs_w install_w checkout_w log_w
+    local out link_w programs_w install_w checkout_w log_w drain_ms
     echo "== on screen: the starter with stub tools =="
     programs_w="$(cygpath -w "$TMPROOT/Programs")"
     install_w="$(cygpath -w "$TMPROOT/Install")"
@@ -376,6 +453,26 @@ stub_cases() {
         "the failure message holds the build's own text"
     assert_contains "$out" "$log_w" "the failure message names the log"
 
+    # A user's close of the notice after the build has failed and before the
+    # starter has said so. The starter handles its child's exit one drain after
+    # seeing it, so a close within half a drain of the exit is inside that wait.
+    drain_ms="$(grep -m1 -oE 'DrainMs = [0-9]+' "$STARTER" | tr -dc '0-9')"
+    stub_build "$CHECKOUT" \
+        'echo "stub build: linking"; sleep 5; echo "stub build: cannot link IRLauncher"; exit 3'
+    out="$(watch closed-notice -Link "$link_w" -Environment "IRREDEN_OFFLINE=1" \
+        -CloseNoticeWithinMs "$((${drain_ms:-0} / 2))" -TimeoutSeconds 40)"
+    show "$out"
+    assert_contains "$out" "Starting Irreden | stub build: linking" \
+        "a slow failing build shows a notice"
+    assert_contains "$out" "drain_close=1 " \
+        "the case closes that notice between the build's exit and the starter's report of it"
+    assert_contains "$out" "Irreden could not start" \
+        "a notice closed in that interval gives way to the failure message"
+    assert_contains "$out" "stub build: cannot link IRLauncher" \
+        "that message holds the build's own text"
+    assert_contains "$out" "$log_w" "that message names the log"
+    assert_eq "$(field exit "$out")" "3" "the starter exits with the failed start's code"
+
     out="$(watch no-git -Link "$link_w" -TimeoutSeconds 40 \
         -Environment "IRREDEN_OFFLINE=1;$(program_folders "$TMPROOT/empty")")"
     show "$out"
@@ -413,8 +510,8 @@ launcher_case() {
     # The counter has to find the launcher before its count means anything.
     assert_contains "$summary" " up=1 " "the counter finds the launcher's window in the start"
     assert_contains "$summary" "summary consoles=0 " "starting the launcher opens no console window"
-    assert_contains "$summary" " up_windows=1 up_others=0 " \
-        "once the launcher is up, its window is the only one of the start"
+    check "once the launcher is up, its window is the only one of the start for 5 s" \
+        held_up "$summary"
     log="$(cat "$TMPROOT/real/Install"/start-*.log 2>/dev/null | tr -d '\r')"
     reported="$(grep -m1 -o 'Application id: [^ ]*' <<< "$log" | cut -d' ' -f3)"
     link="$(helper -Mode ReadLink -Link "$programs_w\\Irreden.lnk")"
@@ -440,6 +537,7 @@ onscreen_cases() {
         return 0
     fi
     counter_sees_a_console || return 0
+    up_check_controls
     [[ "$mode" == launcher ]] || stub_cases
     [[ "$mode" == stub ]] || launcher_case
 }

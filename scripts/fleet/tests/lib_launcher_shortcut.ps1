@@ -6,8 +6,9 @@
 #                    the control that proves Watch can see a console window
 #   RunByHand        a .cmd with no window and an empty stdin, as a user's own
 #                    console would run it
-#   Watch            opens a shortcut through the shell and samples the windows
-#                    of that start until it ends. This mode draws on screen.
+#   Watch            opens a shortcut, or a program, through the shell and
+#                    samples the windows of that start until it ends. This
+#                    mode draws on screen.
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('ReadLink', 'WriteLegacyLink', 'RunByHand', 'Watch')]
@@ -23,6 +24,10 @@ param(
     # windows are counted from then on.
     [string]$UpProcess = '',
     [double]$UpSeconds = 5,
+    # Watch: close the starter's notice as its user would once the starter's
+    # own child has exited, and report whether the close went out within this
+    # many milliseconds of the exit. 0 = never.
+    [int]$CloseNoticeWithinMs = 0,
     # Watch: a folder for pictures of the notice, the failure message and the
     # up window, each rendered from the window itself so that nothing else on
     # the desktop is in it.
@@ -139,6 +144,8 @@ namespace IrredenTest
 
         const uint GetText = 0x000D;
         const uint CloseMessage = 0x0010;
+        const uint SystemCommand = 0x0112;
+        const int CloseCommand = 0xF060;
         const uint AbortIfHung = 0x0002;
         const uint RenderFullContent = 0x0002;
 
@@ -197,6 +204,14 @@ namespace IrredenTest
         public static void Close(long handle)
         {
             PostMessage(new IntPtr(handle), CloseMessage, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        // What the close box and Alt+F4 send. A form reads this as its user
+        // closing it, and a bare close message as the system doing so.
+        public static void UserClose(long handle)
+        {
+            PostMessage(
+                new IntPtr(handle), SystemCommand, new IntPtr(CloseCommand), IntPtr.Zero);
         }
 
         public static bool Capture(long handle, string path)
@@ -298,7 +313,7 @@ foreach ($row in [IrredenTest.Desktop]::VisibleWindows()) {
     $before[$row.Split('|')[0]] = $true
 }
 $previous = Set-StartEnvironment $Environment
-Start-Process -FilePath $Link
+$started = Start-Process -FilePath $Link -PassThru
 $clock = [Diagnostics.Stopwatch]::StartNew()
 
 function Save-Picture([string]$handle, [string]$label) {
@@ -308,6 +323,44 @@ function Save-Picture([string]$handle, [string]$label) {
     if ([IrredenTest.Desktop]::Capture([long]$handle, $picture)) { "capture=$picture" }
 }
 
+# The started program's own cmd.exe child, held by a handle so that its exit
+# is read from the process and not from an id the system may hand out again.
+function Find-Child {
+    $filter = "ParentProcessId = $($started.Id) AND Name = 'cmd.exe'"
+    foreach ($row in @(Get-CimInstance Win32_Process -Filter $filter)) {
+        try {
+            $process = [Diagnostics.Process]::GetProcessById([int]$row.ProcessId)
+            $null = $process.Handle
+            return $process
+        } catch { }
+    }
+}
+
+# One sample interval. With a close to post it ends at the child's exit: the
+# exit falls after the last reading that found the child alive, so the time
+# since that reading bounds how long after the exit the close goes out.
+function Wait-Sample {
+    if (-not ($child -and $notice) -or $drainClosed) {
+        Start-Sleep -Milliseconds 100
+        return
+    }
+    $until = $clock.ElapsedMilliseconds + 100
+    while ($clock.ElapsedMilliseconds -lt $until) {
+        $read = $clock.ElapsedMilliseconds
+        if (-not $child.HasExited) {
+            $script:childAliveMs = $read
+            Start-Sleep -Milliseconds 10
+            continue
+        }
+        [IrredenTest.Desktop]::UserClose([long]$notice)
+        $within = $clock.ElapsedMilliseconds - $childAliveMs
+        $script:drainClosed = $true
+        'drain_close={0} t={1:n1} within_ms={2}' -f `
+            [int]($within -le $CloseNoticeWithinMs), $clock.Elapsed.TotalSeconds, $within
+        return
+    }
+}
+
 $names = @{}
 $seen = @{}
 $texts = @{}
@@ -315,12 +368,19 @@ $closed = @{}
 $captured = @{}
 $consoles = 0
 $secondStarted = $false
+$child = $null
+$childAliveMs = 0
+$notice = ''
+$drainClosed = $false
 $upAt = -1.0
 $upWindows = 0
 $upOthers = 0
+$upLeast = -1
+$upSamples = 0
+$upBoundary = $false
 $ended = 0
 while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
-    Start-Sleep -Milliseconds 100
+    Wait-Sample
     $now = $clock.Elapsed.TotalSeconds
     if ($SecondStartAt -gt 0 -and -not $secondStarted -and $now -ge $SecondStartAt) {
         Start-Process -FilePath $Link
@@ -331,8 +391,13 @@ while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
     foreach ($id in $job.ProcessIds()) {
         if ($id -ne $PID) { $members["$id"] = $true }
     }
+    if ($CloseNoticeWithinMs -gt 0 -and -not $child -and $started) {
+        $childAliveMs = $clock.ElapsedMilliseconds
+        $child = Find-Child
+    }
     $sampleWindows = 0
     $sampleOthers = 0
+    $sampleUp = 0
     foreach ($row in [IrredenTest.Desktop]::VisibleWindows()) {
         $handle, $id, $class, $title = $row.Split('|', 4)
         if ($before.ContainsKey($handle)) { continue }
@@ -352,12 +417,13 @@ while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         if ($console) { continue }
         $sampleWindows++
         if ($UpProcess -and $name -ne $UpProcess) { $sampleOthers++ }
-        if ($UpProcess -and $name -eq $UpProcess -and $upAt -lt 0) {
-            $upAt = $now
-            'up t={0:n1}' -f $now
-        }
-        if ($UpProcess -and $name -eq $UpProcess -and $now -ge $upAt + 2) {
-            Save-Picture $handle 'up'
+        if ($UpProcess -and $name -eq $UpProcess) {
+            $sampleUp++
+            if ($upAt -lt 0) {
+                $upAt = $now
+                'up t={0:n1}' -f $now
+            }
+            if ($now -ge $upAt + 2) { Save-Picture $handle 'up' }
         }
         if ($name -notlike 'Irreden*') { continue }
         $text = [IrredenTest.Desktop]::AllText([long]$handle)
@@ -366,6 +432,7 @@ while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
             'text t={0:n1} {1}' -f $now, $text
         }
         if ($text -notlike '*Log: *') {
+            $notice = $handle
             if ($now -ge $seen[$handle] + 1) { Save-Picture $handle 'notice' }
             continue
         }
@@ -377,10 +444,18 @@ while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
             [IrredenTest.Desktop]::Close([long]$handle)
         }
     }
-    # The notice has one poll interval to leave once the launcher is up.
-    if ($upAt -ge 0 -and $now -ge $upAt + 1 -and $now -le $upAt + $UpSeconds) {
+    # The notice has one poll interval to leave once the launcher is up. Every
+    # sample from then on counts, through the first one at or past the
+    # boundary; a start that ends sooner never has that one.
+    if ($upAt -ge 0 -and -not $upBoundary -and $now -ge $upAt + 1) {
+        $upSamples++
         $upWindows = [Math]::Max($upWindows, $sampleWindows)
         $upOthers = [Math]::Max($upOthers, $sampleOthers)
+        $upLeast = if ($upLeast -lt 0) { $sampleUp } else { [Math]::Min($upLeast, $sampleUp) }
+        if ($now -ge $upAt + $UpSeconds) {
+            $upBoundary = $true
+            'up_boundary t={0:n1}' -f $now
+        }
     }
     if ($members.Count -eq 0 -and $now -ge 1 -and ($SecondStartAt -le 0 -or $secondStarted)) {
         $ended = 1
@@ -388,6 +463,11 @@ while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
     }
 }
 Restore-StartEnvironment $previous
+if ($started -and $started.HasExited) { "exit=$($started.ExitCode)" }
 $starters = @($texts.Keys).Count
+# Over the counted samples: up_windows is the most windows of the start in one
+# of them, up_others the most that were not the up process's, and up_least the
+# fewest that were.
 "summary consoles=$consoles starter_windows=$starters up=$([int]($upAt -ge 0))" +
-    " up_windows=$upWindows up_others=$upOthers ended=$ended"
+    " up_windows=$upWindows up_others=$upOthers up_least=$([Math]::Max($upLeast, 0))" +
+    " up_samples=$upSamples up_boundary=$([int]$upBoundary) ended=$ended"
