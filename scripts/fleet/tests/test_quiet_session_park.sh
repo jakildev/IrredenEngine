@@ -195,6 +195,10 @@ def call(name, bound, weight="light"):
 
 
 if len(sys.argv) > 3:
+    while not (root / "arm-sample").exists():
+        if (root / "release").exists():
+            sys.exit(0)
+        time.sleep(.02)
     sample_work()
     # Keep this PID in the holder's tree through the ending snapshot.
     sys.stdin.read()
