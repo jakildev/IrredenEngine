@@ -75,6 +75,8 @@ cmake/run_save_inventory_population_check.cmake                  test_workflow_m
 cmake/run_test_source_list_check.cmake                           test_format_changed_diff_root.sh
 cmake/run_test_source_list_check.cmake                           test_format_changed_standalone.sh
 cmake/run_test_source_list_check.cmake                           test_quality_files_gitignore.sh
+cmake/sanitizer_test_baseline.txt                                test_format_changed_diff_root.sh
+cmake/sanitizer_test_baseline.txt                                test_quality_files_gitignore.sh
 cmake/save_inventory_consumer_allowlist.cmake                    test_format_changed_diff_root.sh
 cmake/save_inventory_consumer_allowlist.cmake                    test_format_changed_standalone.sh
 cmake/save_inventory_consumer_allowlist.cmake                    test_quality_files_gitignore.sh

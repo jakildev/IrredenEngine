@@ -164,6 +164,7 @@ OUT_OF_TREE_SUBJECTS=(
     'cmake/run_metal_scratch_consumer_check.cmake'
     'cmake/run_save_inventory_population_check.cmake'
     'cmake/run_test_source_list_check.cmake'
+    'cmake/sanitizer_test_baseline.txt'
     'cmake/save_inventory_consumer_allowlist.cmake'
     'creations/CLAUDE.md'
     'creations/editors/font_maker/README.md'
