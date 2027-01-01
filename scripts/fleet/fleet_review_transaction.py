@@ -38,7 +38,8 @@ event. A submitted journaled review is final; nothing replays it.
 A budget park (`replay.ROUTES`) is never taken back, because the events cannot
 tell its labels from a person's. Once it has landed its findings are published,
 on whatever head and beside whatever label came later. Before that the draft is
-withdrawn and no label is written. So an interrupted park always ends as if the
+withdrawn and no label is written. Its edge is `add_first` in the state machine,
+so one that has not landed has removed nothing. So an interrupted park always ends as if the
 submission had finished before the later edit or push, or had never started.
 
 GitHub shows a pending review only to its author. Reviews are written under

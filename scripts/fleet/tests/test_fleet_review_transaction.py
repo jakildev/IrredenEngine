@@ -41,6 +41,8 @@ TEXT = ("## Review\n\n**Verdict:** needs-fix\n\nBroken.\n\n"
 APPROVE_TEXT = TEXT.replace("needs-fix", "approve")
 BEFORE = ["fleet:changes-made", "fleet:needs-opus-recheck"]
 EDGE_LABELS = functools.cache(tx.edge_labels)
+with open(tx.state_machine_path(), encoding="utf-8") as _handle:
+    ADD_FIRST = {t["name"] for t in json.load(_handle)["transitions"] if t.get("add_first")}
 
 
 class Died(BaseException):
@@ -56,7 +58,6 @@ class TransactionCase(unittest.TestCase):
                                          "label": {"name": name}})
         self.transitions = []
         self.die_at = None
-        self.adds_first = True
         self.beside = lambda: None
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -80,9 +81,11 @@ class TransactionCase(unittest.TestCase):
         self.transitions.append(argv[2])
         self._maybe_die("before-edge", argv)
         add, remove = tx.edge_labels(argv[2])
-        halves = [(remove, False), (add, True)]
-        for names, on in halves[::-1] if self.adds_first else halves:
-            for name in sorted(names):
+        # As over REST: one call adds every label, one call removes each.
+        steps = [[(name, False)] for name in sorted(remove & set(self.state["labels"]))]
+        steps.insert(0 if argv[2] in ADD_FIRST else len(steps), [(name, True) for name in add])
+        for step in steps:
+            for name, on in step:
                 fake.set_label(self.state, name, on)
             self._maybe_die("half-edge", argv)
         self._maybe_die("after-edge", argv)
@@ -284,7 +287,8 @@ class Budget(TransactionCase):
     def starts(self):
         """(name, published count) of each start, with the state set to it."""
         for owner, extra in itertools.product(
-                (False, True), ((), ("fleet:approved", "human:re-review"), ("fleet:wip",))):
+                (False, True), ((), ("fleet:approved", "human:re-review"), ("fleet:wip",),
+                                ("fleet:needs-fix", "human:re-review"))):
             count = self.over_budget(owner)
             for label in extra:
                 fake.set_label(self.state, label)
@@ -409,33 +413,51 @@ class Budget(TransactionCase):
                             self.assertEqual(self.recover(), 0, self.said.getvalue())
                         self.check_serial(start, count, (*first, *more))
 
-    def test_an_edge_that_ends_after_its_removals_leaves_a_reviewable_pull_request(self):
-        """The removals alone do not park, so an edit or a push withdraws the
-        review. What they took off is not put back: nothing says whose it was."""
-        for name, count in self.starts():
-            start = copy.deepcopy(self.state)
+    def test_a_park_cut_off_between_removals_leaves_the_new_head_to_no_other_lane(self):
+        """Whatever the edge still had to remove, the pushed head is parked with
+        its findings: not reviewed again, and not sent to its author."""
+        for owner, trigger, via_replay in itertools.product(
+                (False, True), ("human:re-review", "fleet:changes-made"), (True, False)):
+            count = self.over_budget(owner)
+            fake.set_label(self.state, "fleet:changes-made", False)
+            for label in ("fleet:needs-fix", trigger):
+                fake.set_label(self.state, label)
+            start, points = copy.deepcopy(self.state), self.points_of(self.submit)
+            stops = [at for at, point in enumerate(points) if point == "half-edge"]
             _add, remove = tx.edge_labels(self.edge)
-            for acts, via_replay in itertools.product(
-                    ((), ("push",), (("human:re-review", True),),
-                     (("fleet:needs-human", True), "push")), (True, False)):
-                with self.subTest(name, acts=acts, via_replay=via_replay):
-                    self.state, self.adds_first = copy.deepcopy(start), False
-                    self.die_at = lambda point, _a: point == "half-edge"
+            self.assertEqual(len(stops), 1 + len(remove & set(start["labels"])))
+            for index in stops:
+                with self.subTest(owner=owner, trigger=trigger, via_replay=via_replay,
+                                  index=index):
+                    self.state = copy.deepcopy(start)
+                    self.at(index, ("push",), True)
                     with self.assertRaises(Died):
                         self.submit()
-                    self.act(*acts)
                     self.finish(via_replay)
-                    if not acts:
-                        self.assertEqual(self.check_serial(start, count, acts), "published")
-                        continue
-                    self.assertEqual((len(self.published()), self.pending()), (count, []))
-                    asked = {act[0] for act in acts if act != "push"}
-                    self.assertEqual(set(self.state["labels"]),
-                                     set(start["labels"]) - remove | asked)
-                    if not {"fleet:needs-human", "fleet:wip"} & set(self.state["labels"]):
-                        self.assertIsNone(fleet_launch_admission.review_refusal(
-                            set(self.state["labels"]) - {CLAIM},
-                            fleet_launch_admission.SONNET_LANE))
+                    self.assertEqual(self.check_serial(start, count, ("push",)), "published")
+                    labels = set(self.state["labels"]) - {CLAIM}
+                    self.assertIn("fleet:design-blocked", labels)
+                    self.assertNotIn("fleet:needs-fix", labels)
+                    self.assertIsNotNone(fleet_launch_admission.review_refusal(
+                        labels, fleet_launch_admission.SONNET_LANE))
+
+    def test_an_interrupted_route_of_a_review_without_a_journal_is_parked_or_untouched(self):
+        self.seed(4)
+        self.state["head"] = "4" * 40
+        fake.set_label(self.state, "fleet:needs-fix")
+        before = sorted(self.state["labels"])
+
+        def finish():
+            blocked = "fleet:design-blocked" in self.state["labels"]
+            self.assertTrue(blocked or sorted(self.state["labels"]) == before)
+            self.assertEqual(self.recover(), 0)
+
+        def check():
+            self.assertEqual(len(self.published()), 4)
+            self.assertEqual(set(self.state["labels"]),
+                             {"fleet:design-blocked", "fleet:wip", CLAIM})
+
+        self.sweep(self.recover, finish, check)
 
     def test_a_new_heads_review_waits_for_the_stale_park_then_lands(self):
         for owner in (False, True):

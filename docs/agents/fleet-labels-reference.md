@@ -27,8 +27,9 @@ scout tick.
 ## Named edges
 
 `fleet-review-verdict` (reviewers, guarded by the reviewing claim) and
-`fleet-transition` apply a named edge as one idempotent `gh pr edit` against the
-live label set. The remove/add sets live in the JSON; edit there, never here.
+`fleet-transition` apply a named edge idempotently against the live label set, in
+one edit (additions then removals on an `add_first` edge). The sets live in the
+JSON; edit there, never here.
 
 | Edge | Meaning |
 |---|---|

@@ -488,6 +488,7 @@
       "name": "verdict-over-budget",
       "scope": "pr",
       "owner": "reviewer",
+      "add_first": true,
       "remove": [
         "fleet:approved",
         "fleet:has-nits",
@@ -511,6 +512,7 @@
       "name": "verdict-over-budget-owner",
       "scope": "pr",
       "owner": "reviewer",
+      "add_first": true,
       "remove": [
         "fleet:approved",
         "fleet:has-nits",
@@ -605,6 +607,7 @@
       "name": "design-unblock",
       "scope": "pr",
       "owner": "architect",
+      "add_first": true,
       "remove": [
         "fleet:design-blocked",
         "fleet:design-proposed"
