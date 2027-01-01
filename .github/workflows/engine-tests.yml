@@ -290,8 +290,9 @@ jobs:
             timeout 300 ./IRSpriteDemo --auto-screenshot 10)
           shopt -s nullglob
           captures=("$demo_dir"/save_files/screenshots/screenshot_[0-9][0-9][0-9][0-9][0-9][0-9].png)
-          if [[ ${#captures[@]} -lt 2 ]]; then
-            echo "expected the demo's two shots, found ${#captures[@]} capture(s)" >&2
+          expected_captures=5
+          if [[ ${#captures[@]} -ne $expected_captures ]]; then
+            echo "expected $expected_captures sprite captures, found ${#captures[@]}" >&2
             exit 1
           fi
           python3 scripts/render-sprite-orientation-metric.py "${captures[@]}"

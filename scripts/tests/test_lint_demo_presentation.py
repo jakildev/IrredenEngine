@@ -378,6 +378,49 @@ class DemoPresentationLintTest(unittest.TestCase):
             self.assertEqual(failed.returncode, 1)
             self.assertIn("R12", failed.stderr)
 
+    def test_reports_strict_manifest_and_tool_failures_together(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root, tier="tool")
+            data = json.loads(manifest.read_text())
+            del data["tier"]
+            data["targets"][0]["tier"] = "tool"
+            data["targets"].append({"name": "IRTool", "tier": "tool"})
+            manifest.write_text(json.dumps(data))
+            baseline = root / BASELINE
+            original_baseline = '{"IRTool": {"R4": 8}}\n'
+            baseline.write_text(original_baseline)
+            base = self.commit(root, "existing tool debt")
+            data["targets"][0]["tier"] = "showcase"
+            data["targets"].extend([
+                {"name": "IRMissingTier"},
+                {"name": "IRBadFixture", "tier": "fixture"},
+            ])
+            manifest.write_text(json.dumps(data))
+
+            for args in ((), ("--against", base), ("--update-baseline",)):
+                with self.subTest(args=args):
+                    failed = self.run_lint(root, *args)
+                    self.assertEqual(failed.returncode, 1)
+                    self.assertIn("IRModifierDemo: R4=9, budget=0", failed.stderr)
+                    output = failed.stdout + failed.stderr
+                    self.assertIn("IRMissingTier: R1 tier is not declared", output)
+                    self.assertIn("IRBadFixture: R12 description", output)
+                    self.assertIn("IRTool: R4=9, budget=8", output)
+            self.assertEqual(baseline.read_text(), original_baseline)
+
+    def test_against_cannot_inherit_tool_debt_as_a_showcase(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = self.fixture(root, tier="tool")
+            base = self.commit(root, "tool with R4 debt and no budget")
+            data = json.loads(manifest.read_text())
+            data["tier"] = "showcase"
+            manifest.write_text(json.dumps(data))
+            failed = self.run_lint(root, "--against", base)
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn("IRModifierDemo: R4=9, budget=0", failed.stderr)
+
     def test_fixture_description_names_its_harness(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

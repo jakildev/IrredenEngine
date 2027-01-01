@@ -30,7 +30,9 @@ keycapSize(std::string_view shortcut, const Text::TextSpec &spec = keycapTextSpe
     return Text::measure(shortcut, spec).size_ + IRMath::ivec2(4);
 }
 
-inline void drawKeycap(
+namespace detail {
+
+inline std::size_t drawKeycapAndCountNativeGlyphs(
     IRComponents::C_TriangleCanvasTextures &canvas,
     IRRender::RectFillScratch &scratch,
     std::vector<IRRender::GlyphDrawCommand> &commands,
@@ -38,7 +40,7 @@ inline void drawKeycap(
     std::string_view shortcut,
     IRMath::Color background,
     IRMath::Color foreground,
-    const Text::TextSpec &spec = keycapTextSpec()
+    const Text::TextSpec &spec
 ) {
     const IRMath::ivec2 size = keycapSize(shortcut, spec);
     IRRender::fillRect(canvas, pos, size, background, IRRender::kWidgetBorderDistance, scratch);
@@ -54,8 +56,11 @@ inline void drawKeycap(
         1,
         scratch
     );
-    if (Text::detail::queueResolved(shortcut, pos + IRMath::ivec2(2, 2), spec, foreground)) {
-        return;
+    if (Text::isNative(spec)) {
+        const auto &instances = spec.native_.queue_->instances_;
+        const std::size_t first = instances.size();
+        Text::detail::queueResolved(shortcut, pos + IRMath::ivec2(2, 2), spec, foreground);
+        return instances.size() - first;
     }
     GuiText::queueGuiText(
         commands,
@@ -70,6 +75,31 @@ inline void drawKeycap(
         0,
         0,
         spec.size_
+    );
+    return 0;
+}
+
+} // namespace detail
+
+inline void drawKeycap(
+    IRComponents::C_TriangleCanvasTextures &canvas,
+    IRRender::RectFillScratch &scratch,
+    std::vector<IRRender::GlyphDrawCommand> &commands,
+    IRMath::ivec2 pos,
+    std::string_view shortcut,
+    IRMath::Color background,
+    IRMath::Color foreground,
+    const Text::TextSpec &spec = keycapTextSpec()
+) {
+    detail::drawKeycapAndCountNativeGlyphs(
+        canvas,
+        scratch,
+        commands,
+        pos,
+        shortcut,
+        background,
+        foreground,
+        spec
     );
 }
 
