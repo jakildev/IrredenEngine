@@ -249,20 +249,28 @@
     {
       "name": "native_text",
       "demo_args": ["--native-text-sample", "--text-scale", "1"],
-      "shots": ["native_text_sample"],
+      "shots": ["native_text_sample", "native_text_32px"],
+      "structural_only": ["native_text_32px"],
       "capture_offset": 0,
       "structural": {
-        "native_text_sample": [{"metric": "native-text-exact", "max_errors": 0, "text_scale": 1}]
+        "native_text_sample": [{"metric": "native-text-exact", "max_errors": 0, "text_scale": 1}],
+        "native_text_32px": [
+          {"metric": "native-text-exact", "max_errors": 0, "text_scale": 1, "extra_size": 32}
+        ]
       }
     },
     {
       "name": "native_text_scale2",
       "demo_args": ["--native-text-sample", "--text-scale", "2"],
-      "shots": ["native_text_sample_scale2"],
+      "shots": ["native_text_sample_scale2", "native_text_32px_scale2"],
+      "structural_only": ["native_text_32px_scale2"],
       "capture_offset": 0,
       "structural": {
         "native_text_sample_scale2": [
           {"metric": "native-text-exact", "max_errors": 0, "text_scale": 2}
+        ],
+        "native_text_32px_scale2": [
+          {"metric": "native-text-exact", "max_errors": 0, "text_scale": 2, "extra_size": 16}
         ]
       }
     },

@@ -14,8 +14,8 @@ import render_metric_util as util
 
 FONT_ROOT = Path(__file__).resolve().parents[1] / "engine/data/fonts/irreden_mono"
 # Irreden Mono's regular strikes by pixel size.
-STRIKES = {11: "6x11", 12: "6x12", 16: "8x16", 20: "10x20", 24: "12x24", 36: "18x36",
-           48: "24x48"}
+STRIKES = {11: "6x11", 12: "6x12", 16: "8x16", 20: "10x20", 24: "12x24", 32: "16x32",
+           36: "18x36", 48: "24x48"}
 SAMPLE = "Agjp 0159 ->"
 HIDDEN = "HIDDEN BEFORE"
 LATER = "After gj 09"
@@ -90,7 +90,7 @@ def run_at(text: str, size: int, text_scale: int):
     return bdf_run(FONT_ROOT / f"irreden_mono_{STRIKES[strike]}.bdf", text, factor)
 
 
-def fixture(width: int, height: int, text_scale: int = 1) -> dict:
+def fixture(width: int, height: int, text_scale: int = 1, extra_size: int = 0) -> dict:
     # The fixture uses the default 1280x720 game resolution and GUI scale 1:
     # a GUI texel is 2x1 game pixels.
     scale_x, scale_y = width / 1280, height / 720
@@ -103,12 +103,15 @@ def fixture(width: int, height: int, text_scale: int = 1) -> dict:
                 math.floor(height / 2 + y * texel_y + .5))
 
     blocks = {}
-    for size, y in ((12, -80), (24, -40)):
+    runs = [(12, -80), (24, -40)]
+    if extra_size:
+        runs.append((extra_size, -140))
+    for size, y in runs:
         ox, oy = origin(-80, y)
-        ink, _ = run_at(SAMPLE, size, text_scale)
+        ink, (run_width, run_height) = run_at(SAMPLE, size, text_scale)
+        check_width = max(run_width, 12 * len(SAMPLE) * text_scale)
         blocks[str(size)] = {"ink": {(ox + x, oy + y) for x, y in ink},
-                             "rect": (ox - 2, oy - 2, 12 * len(SAMPLE) * text_scale + 4,
-                                      size * text_scale + 4)}
+                             "rect": (ox - 2, oy - 2, check_width + 4, run_height + 4)}
     ox, oy = origin(-79, 41)
     later = {(ox + x, oy + y) for x, y in run_at(LATER, 12, text_scale)[0]}
     # The cover keeps a 2-texel margin round the hidden run, and is never
@@ -121,8 +124,9 @@ def fixture(width: int, height: int, text_scale: int = 1) -> dict:
     return {"blocks": blocks, "later": later, "cover": (left, top, right - left, bottom - top)}
 
 
-def score(width: int, height: int, bpp: int, pixels: bytes, text_scale: int = 1) -> dict:
-    expected = fixture(width, height, text_scale)
+def score(width: int, height: int, bpp: int, pixels: bytes,
+          text_scale: int = 1, extra_size: int = 0) -> dict:
+    expected = fixture(width, height, text_scale, extra_size)
 
     def rgb(point):
         x, y = point
@@ -141,6 +145,7 @@ def score(width: int, height: int, bpp: int, pixels: bytes, text_scale: int = 1)
             "unexpected": sum(rgb(p) != (0, 0, 0)
                               for p in rectangle(block["rect"]) if p not in ink),
         }
+    exact = all(row["missing"] == row["unexpected"] == 0 for row in result.values())
     later = expected["later"]
     result["cover"] = {
         "ink_inside_cover": sum(rgb(p)[0] > 80
@@ -150,8 +155,7 @@ def score(width: int, height: int, bpp: int, pixels: bytes, text_scale: int = 1)
         "later_text_unexpected": sum(rgb(p) == GREEN
                                      for p in rectangle(expected["cover"]) if p not in later),
     }
-    result["pass"] = all(row["missing"] == row["unexpected"] == 0 for row in
-                         (result["12"], result["24"])) and all(
+    result["pass"] = exact and all(
         result["cover"][key] == 0 for key in
         ("ink_inside_cover", "later_text_missing", "later_text_unexpected"))
     return result
@@ -164,9 +168,11 @@ def main() -> int:
                         help="Exact equality requires zero pixel errors")
     parser.add_argument("--text-scale", type=int, choices=[1, 2, 3, 4], default=1,
                         help="The --text-scale the sample was captured at")
+    parser.add_argument("--extra-size", type=int, choices=[16, 32], default=0,
+                        help="Additional sample size on the second capture")
     args = parser.parse_args()
     return util.run_sweep_metric(
-        lambda: score(*util.read_png(args.image), text_scale=args.text_scale))
+        lambda: score(*util.read_png(args.image), args.text_scale, args.extra_size))
 
 
 if __name__ == "__main__":

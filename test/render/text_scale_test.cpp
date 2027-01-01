@@ -82,7 +82,10 @@ TEST_F(TextScale, StrikeSelectionTableForIrredenMono) {
         {12, 1, 12, 1},
         {12, 2, 24, 1},
         {12, 3, 36, 1},
-        {16, 2, 16, 2},
+        {32, 1, 32, 1},
+        {16, 2, 32, 1},
+        {8, 4, 32, 1},
+        {33, 1, 11, 3},
         {11, 2, 11, 2},
         {24, 3, 36, 2},
         {19, 1, 16, 1},
@@ -141,14 +144,14 @@ TEST_F(TextScale, SettingsRowReadsAndPinsTheTextScale) {
 }
 
 // Irreden Mono's strike sizes, the bold 16 beside the regular one.
-constexpr int kMonoStrikePx[] = {11, 12, 16, 16, 20, 24, 36, 48};
+constexpr int kMonoStrikePx[] = {11, 12, 16, 16, 20, 24, 32, 36, 48};
 
 TEST_F(TextScale, StrikeSizesAreTheStrikesTheScaleDividesWhole) {
     using IRPrefab::Text::strikeSizes;
-    EXPECT_EQ(strikeSizes(kMonoStrikePx, 1), (std::vector<int>{11, 12, 16, 20, 24, 36, 48}));
-    EXPECT_EQ(strikeSizes(kMonoStrikePx, 2), (std::vector<int>{6, 8, 10, 12, 18, 24}));
+    EXPECT_EQ(strikeSizes(kMonoStrikePx, 1), (std::vector<int>{11, 12, 16, 20, 24, 32, 36, 48}));
+    EXPECT_EQ(strikeSizes(kMonoStrikePx, 2), (std::vector<int>{6, 8, 10, 12, 16, 18, 24}));
     EXPECT_EQ(strikeSizes(kMonoStrikePx, 3), (std::vector<int>{4, 8, 12, 16}));
-    EXPECT_EQ(strikeSizes(kMonoStrikePx, 4), (std::vector<int>{3, 4, 5, 6, 9, 12}));
+    EXPECT_EQ(strikeSizes(kMonoStrikePx, 4), (std::vector<int>{3, 4, 5, 6, 8, 9, 12}));
     EXPECT_EQ(strikeSizes(kMonoStrikePx, 5), (std::vector<int>{4}));
     EXPECT_TRUE(strikeSizes(kMonoStrikePx, 7).empty());
     EXPECT_TRUE(strikeSizes({}, 2).empty());
@@ -165,18 +168,18 @@ TEST_F(TextScale, StepSizeMovesToTheNextListedSizeAndStopsAtTheEnds) {
     };
     constexpr Row kTable[] = {
         {1, 16, 20, 12},
-        {1, 24, 36, 20},
+        {1, 24, 32, 20},
         {1, 11, 12, 11},
         {1, 48, 48, 36},
         {1, 13, 16, 12},
         {1, 60, 60, 48},
         {1, 5, 11, 5},
-        {2, 12, 18, 10},
+        {2, 12, 16, 10},
         {2, 16, 18, 12},
         {2, 24, 24, 18},
         {3, 12, 16, 8},
         {3, 4, 8, 4},
-        {4, 6, 9, 5},
+        {4, 6, 8, 5},
         {4, 12, 12, 9},
         {4, 3, 4, 3},
     };
@@ -211,7 +214,7 @@ TEST_F(TextScale, FontStrikeSizesAreTheSizesTheSelectorDrawsUnscaled) {
 
 TEST_F(TextScale, FontStepSizeFollowsTheFamilysSource) {
     using IRPrefab::Text::stepSize;
-    EXPECT_EQ(stepSize(m_fonts, m_mono, 2, 12, 1), 18);
+    EXPECT_EQ(stepSize(m_fonts, m_mono, 2, 12, 1), 16);
     EXPECT_EQ(stepSize(m_fonts, m_mono, 2, 12, -1), 10);
     EXPECT_EQ(stepSize(m_fonts, m_mono, 2, 24, 1), 24);
 
@@ -254,8 +257,8 @@ TEST_F(TextScale, FontStepSizeFollowsTheFamilysSource) {
 }
 
 TEST_F(TextScale, ResolvedSpecCarriesTheFactorIntoMetrics) {
-    const IRPrefab::Text::TextSpec unit = resolved(m_mono, 16, 1);
-    const IRPrefab::Text::TextSpec doubled = resolved(m_mono, 16, 2);
+    const IRPrefab::Text::TextSpec unit = resolved(m_mono, 20, 1);
+    const IRPrefab::Text::TextSpec doubled = resolved(m_mono, 20, 2);
     ASSERT_TRUE(IRPrefab::Text::isNative(unit));
     ASSERT_TRUE(IRPrefab::Text::isNative(doubled));
     EXPECT_EQ(doubled.native_.strike_, unit.native_.strike_);
@@ -275,7 +278,7 @@ TEST_F(TextScale, ResolvedSpecCarriesTheFactorIntoMetrics) {
 }
 
 TEST_F(TextScale, QueuedGlyphsReplicateTheStrikeByItsFactor) {
-    const IRPrefab::Text::TextSpec spec = resolved(m_mono, 16, 2);
+    const IRPrefab::Text::TextSpec spec = resolved(m_mono, 20, 2);
     ASSERT_TRUE(
         IRPrefab::Text::detail::queueResolved("AB", {10, 20}, spec, IRMath::IRColors::kWhite)
     );
@@ -302,44 +305,44 @@ TEST_F(TextScale, FallbackChainSelectsEveryFontAtTheDeviceSize) {
     const auto arrowAtTwo = IRPrefab::Text::detail::resolveGlyph(
         m_fonts,
         font,
-        32,
+        40,
         IRRender::FontWeight::REGULAR,
         U'→'
     );
     ASSERT_NE(arrowAtTwo.glyph_, nullptr);
     EXPECT_EQ(arrowAtTwo.glyph_->codepoint_, U'→');
     EXPECT_EQ(arrowAtTwo.strike_->outline_, nullptr);
-    EXPECT_EQ(arrowAtTwo.strike_->pixelSize_, 16);
+    EXPECT_EQ(arrowAtTwo.strike_->pixelSize_, 20);
     EXPECT_EQ(arrowAtTwo.factor_, 2);
 
     const auto letterAtTwo = IRPrefab::Text::detail::resolveGlyph(
         m_fonts,
         font,
-        32,
+        40,
         IRRender::FontWeight::REGULAR,
         U'A'
     );
     ASSERT_NE(letterAtTwo.glyph_, nullptr);
     EXPECT_NE(letterAtTwo.strike_->outline_, nullptr);
-    EXPECT_EQ(letterAtTwo.strike_->pixelSize_, 32);
+    EXPECT_EQ(letterAtTwo.strike_->pixelSize_, 40);
     EXPECT_EQ(letterAtTwo.factor_, 1);
 
     const auto arrowAtOne = IRPrefab::Text::detail::resolveGlyph(
         m_fonts,
         font,
-        16,
+        20,
         IRRender::FontWeight::REGULAR,
         U'→'
     );
     ASSERT_NE(arrowAtOne.glyph_, nullptr);
-    EXPECT_EQ(arrowAtOne.strike_->pixelSize_, 16);
+    EXPECT_EQ(arrowAtOne.strike_->pixelSize_, 20);
     EXPECT_EQ(arrowAtOne.factor_, 1);
 }
 
 TEST_F(TextScale, FallbackGlyphsQueueAtTheirOwnFactor) {
     const IRRender::FontId font = outlineWithMonoFallback();
     ASSERT_NE(font, IRRender::kInvalidFontId);
-    const IRPrefab::Text::TextSpec spec = resolved(font, 16, 2);
+    const IRPrefab::Text::TextSpec spec = resolved(font, 20, 2);
     ASSERT_TRUE(IRPrefab::Text::isNative(spec));
     ASSERT_EQ(spec.native_.chain_.size(), 2u);
     EXPECT_EQ(spec.native_.factor_, 1);

@@ -18,6 +18,8 @@ constexpr vec3 kMovingCasterSunDirection{0.5f, 0.7f, -0.5f};
 constexpr const char *kNativeTextHiddenRun = "HIDDEN BEFORE";
 constexpr int kNativeTextHiddenSizePx = 24;
 
+void addNativeTextStrikeSample(int sizePx);
+
 class SceneBuilder {
   public:
     explicit SceneBuilder(ShapeDebugState &state)

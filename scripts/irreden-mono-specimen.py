@@ -299,7 +299,7 @@ def main() -> int:
     images = {
         "ladder.png": ladder(),
         "specimen-small-2x.png": small.zoomed(2),
-        "specimen-large.png": text_block(["14", "21", "28"], 1900),
+        "specimen-large.png": text_block(["14", "20", "21", "28"], 1900),
         "glyphs-8-6x.png": glyph_sheet("8", 6),
         "glyphs-14-3x.png": glyph_sheet("14", 3),
         "comparison.png": comparison(),

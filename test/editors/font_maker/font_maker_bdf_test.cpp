@@ -39,6 +39,7 @@ const char *const kStrikes[] = {
     "irreden_mono_10x16b.bdf",
     "irreden_mono_10x20.bdf",
     "irreden_mono_12x24.bdf",
+    "irreden_mono_16x32.bdf",
     "irreden_mono_18x36.bdf",
     "irreden_mono_24x48.bdf",
 };
