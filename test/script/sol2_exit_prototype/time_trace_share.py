@@ -16,9 +16,12 @@ of event own time: a `Source` event (one included file), an `InstantiateClass`
 or `InstantiateFunction` event and a `CodeGen Function` or `OptFunction` event
 whose name starts in a known package's namespace. Each owns its duration less
 the owning events nested inside it, so no second is counted twice. A file
-belongs to the package whose directory holds it. Time no such event owns is
-"unit body and backend": the source file's own text, instantiations of
-first-party templates outside any header, and code generation.
+belongs to the package whose directory holds it. "In its files" is the part of
+a package's seconds spent while one of its own files was the innermost file
+being read; the rest is its templates instantiated from other code. Time no
+owning event covers is "unit body and backend": the source
+file's own text, instantiations of first-party templates outside any header,
+and code generation.
 
 The split understates a library in two ways. A standard-library header or
 template that a library pulls in is counted as the toolchain's. Clang drops
@@ -80,10 +83,12 @@ def package_of_name(detail: str) -> Optional[str]:
     return NAMESPACES.get(detail.split("::", 1)[0]) if "::" in detail else None
 
 
-def unit_shares(trace: dict, tree: Path) -> Dict[str, float]:
-    """Seconds of one unit by package; the values sum to the unit's total."""
+def unit_shares(trace: dict, tree: Path) -> Dict[str, List[float]]:
+    """{package: [seconds, seconds of those inside its own files]} for one unit.
+
+    The first values sum to the unit's total."""
     total = 0.0
-    owners: List[list] = []  # [start, end, package]
+    owners: List[list] = []  # [start, end, package, is a file]
     open_sources: List[tuple] = []
     for event in trace["traceEvents"]:
         name = event.get("name")
@@ -93,27 +98,33 @@ def unit_shares(trace: dict, tree: Path) -> Dict[str, float]:
             open_sources.append((event["args"]["detail"], event["ts"]))
         elif name == "Source" and event["ph"] == "e":
             detail, started = open_sources.pop()
-            owners.append([started, event["ts"], package_of_file(detail, tree)])
+            owners.append([started, event["ts"], package_of_file(detail, tree), True])
         elif name in OWNING_NAMES and event.get("ph") == "X":
             package = package_of_name(event.get("args", {}).get("detail", ""))
             if package:
-                owners.append([event["ts"], event["ts"] + event["dur"], package])
+                owners.append([event["ts"], event["ts"] + event["dur"], package, False])
     owners.sort(key=lambda owner: (owner[0], -owner[1]))
-    shares: Dict[str, float] = collections.defaultdict(float)
-    enclosing: List[list] = []
-    for start, end, package in owners:
+    shares: Dict[str, List[float]] = collections.defaultdict(lambda: [0.0, 0.0])
+    enclosing: List[list] = []  # each owner, then its own seconds so far
+    def settle(owner: list) -> None:
+        package, own = owner[2], owner[4]
+        file_package = next((outer[2] for outer in reversed(enclosing + [owner]) if outer[3]), None)
+        shares[package][0] += own
+        shares[package][1] += own * (file_package == package)
+    for start, end, package, is_file in owners:
         while enclosing and enclosing[-1][1] <= start:
-            enclosing.pop()
+            settle(enclosing.pop())
         seconds = (end - start) / 1e6
-        shares[package] += seconds
         if enclosing:
-            shares[enclosing[-1][2]] -= seconds
-        enclosing.append([start, end, package])
-    shares[UNIT_BODY] = total - sum(shares.values())
+            enclosing[-1][4] -= seconds
+        enclosing.append([start, end, package, is_file, seconds])
+    while enclosing:
+        settle(enclosing.pop())
+    shares[UNIT_BODY] = [total - sum(pair[0] for pair in shares.values()), 0.0]
     return dict(shares)
 
 
-def traced_units(build_dir: Path, tree: Path) -> Dict[str, Dict[str, float]]:
+def traced_units(build_dir: Path, tree: Path) -> Dict[str, Dict[str, List[float]]]:
     units = {}
     for path in build_dir.rglob("*.json"):
         if not path.with_suffix(".o").is_file() and not path.with_suffix(".obj").is_file():
@@ -129,23 +140,36 @@ def traced_units(build_dir: Path, tree: Path) -> Dict[str, Dict[str, float]]:
     return units
 
 
-def summed(units: Dict[str, Dict[str, float]], keep) -> dict:
+def rounded(shares: Dict[str, List[float]], digits: int) -> dict:
+    ordered = sorted(shares.items(), key=lambda item: -item[1][0])
+    return {package: {"seconds": round(pair[0], digits), "in_its_files": round(pair[1], digits)}
+            for package, pair in ordered}
+
+
+def summed(units: Dict[str, Dict[str, List[float]]], keep, list_units: bool = False) -> dict:
     chosen = {unit: shares for unit, shares in units.items() if keep(unit, shares)}
-    packages: Dict[str, float] = collections.defaultdict(float)
+    packages: Dict[str, List[float]] = collections.defaultdict(lambda: [0.0, 0.0])
     for shares in chosen.values():
-        for package, seconds in shares.items():
-            packages[package] += seconds
-    ordered = sorted(packages.items(), key=lambda item: -item[1])
-    return {"units": len(chosen),
-            "seconds": round(sum(packages.values()), 1),
-            "packages": {package: round(seconds, 1) for package, seconds in ordered}}
+        for package, pair in shares.items():
+            packages[package][0] += pair[0]
+            packages[package][1] += pair[1]
+    table = {"units": len(chosen),
+             "seconds": round(sum(pair[0] for pair in packages.values()), 1),
+             "packages": rounded(packages, 1)}
+    if list_units:
+        table["unit_seconds"] = {
+            unit: {"seconds": round(sum(pair[0] for pair in shares.values()), 1),
+                   "sol2": round(shares.get("sol2", [0.0])[0], 1)}
+            for unit, shares in sorted(chosen.items())}
+    return table
 
 
 def share_tables(build_dir: Path, tree: Path) -> dict:
     units = traced_units(build_dir, tree)
     return {
         "whole_build": summed(units, lambda unit, shares: True),
-        "script_module": summed(units, lambda unit, shares: unit.startswith("engine/script/src/")),
+        "script_module": summed(
+            units, lambda unit, shares: unit.startswith("engine/script/src/"), list_units=True),
         "units_reading_sol2": summed(units, lambda unit, shares: "sol2" in shares),
         "units_not_reading_sol2": summed(units, lambda unit, shares: "sol2" not in shares),
     }
@@ -168,17 +192,18 @@ def compile_in_turn(build_dir: Path, tree: Path, rounds: int) -> dict:
                 argv[argv.index("-o") + 1] = str(output)
                 subprocess.run(argv, cwd=entry["directory"], check=True)
                 shares = unit_shares(json.loads(output.with_suffix(".json").read_text()), tree)
-                seconds[name].append(round(sum(shares.values()), 2))
-                packages[name] = {package: round(value, 2) for package, value
-                                  in sorted(shares.items(), key=lambda item: -item[1])}
+                seconds[name].append(round(sum(pair[0] for pair in shares.values()), 2))
+                packages[name] = rounded(shares, 2)
     return {"rounds": rounds, "seconds": seconds, "packages_last_round": packages}
 
 
 def print_report(document: dict) -> None:
     for title, table in document["shares"].items():
         print(f"\n{title}: {table['units']} units, {table['seconds']} s")
-        for package, seconds in table["packages"].items():
-            print(f"  {package:28} {seconds:9.1f} s  {100 * seconds / table['seconds']:5.1f}%")
+        for package, row in table["packages"].items():
+            percent = 100 * row["seconds"] / table["seconds"]
+            print(f"  {package:24} {row['seconds']:8.1f} s {percent:5.1f}%"
+                  f"   in its files {row['in_its_files']:7.1f} s")
     turn = document.get("compiled_in_turn")
     if turn:
         print(f"\ncompiled in turn, {turn['rounds']} rounds, seconds per round")
