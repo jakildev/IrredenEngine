@@ -10,7 +10,7 @@ source "$(dirname "$0")/lib_class_dispatch.sh"
 source "$(dirname "$0")/lib_class_dispatch_live_labels.sh"
 
 echo "T25b7: the labels that clear a decline wait are judged before the launch"
-write_slice sonnet-reviewer '{"candidate_prs":[{"number":86,"repo":"engine","labels":[]}]}'
+write_slice sonnet-reviewer '{"candidate_prs":[{"number":86,"repo":"engine","labels":[],"headRefOid":"one","baseRefName":"master","review_since":1000}]}'
 write_slice opus-reviewer '{"flagged_prs":[],"plan_review":[{"number":87,"repo":"engine","labels":[]}]}'
 waited() {  # $1 = lane, $2 = kind, $3 = number, $4 = the target's one label, $5... = its labels from the wait check on
     local lane="$1" kind="$2" label="$4"; num="$3"; shift 4

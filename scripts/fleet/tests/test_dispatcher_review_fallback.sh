@@ -95,7 +95,7 @@ tick() {
     rm -rf "$FLEET_STATE_DIR/target-dispatch-counts"
     : > "$SEND_LOG"
     : > "$GH_LOG"
-    printf '{"candidate_prs":[{"number":%s,"repo":"%s","labels":%s,"review_class":"opus"}]}\n' \
+    printf '{"candidate_prs":[{"number":%s,"repo":"%s","labels":%s,"review_class":"opus","headRefOid":"one","baseRefName":"master","review_since":1000}]}\n' \
         "$number" "$repo" "$labels" > "$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
     : > "$FLEET_STATE_DIR/triggers/sonnet-reviewer"
     env "$@" "$DISPATCHER" --dispatch-role sonnet-reviewer 1 2>&1 >/dev/null
@@ -175,5 +175,49 @@ assert_contains "$out" "codex-cooldown" "the unstamped hold names the Codex gate
 out=$(tick engine 501 "$CLAUDE" FLEET_CROSS_PROVIDER_REVIEW=0)
 assert_absent "$out" "dispatching " "with the knob at 0 the review waits as well"
 assert_contains "$out" "codex-cooldown" "the knob-off hold names the Codex gate"
+
+echo "T9: final live admission reads the claimed head and its short checks"
+export FLEET_TEST_HOST=mac FLEET_CLAIM_NO_SLEEP=1 FLEET_CHECKS_RED_NOW=1300
+export FLEET_CLAIMS_DIR="$TMPROOT/claims" FLEET_HEARTBEATS_DIR="$TMPROOT/heartbeats"
+mkdir -p "$FLEET_CLAIMS_DIR" "$FLEET_HEARTBEATS_DIR"
+rm -f "$BIN/fleet-claim" "$FLEET_STATE_DIR/usage"/*.json
+export PATH="$BIN:$SCRIPT_DIR:$PATH"
+cat > "$BIN/gh" <<'GHEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_LOG"
+label='{"name":"fleet:reviewing-mac-pool-1"}'
+case "$*" in
+    "issue view 501 "*) echo '{"state":"OPEN","labels":[],"body":""}' ;;
+    "issue edit 501 "*) exit 0 ;;
+    "api repos/jakildev/IrredenEngine/issues/501/labels --method POST "*) echo "[$label]" ;;
+    "api repos/jakildev/IrredenEngine/issues/501/labels?per_page=100 --paginate --slurp")
+        echo "[[$label]]" ;;
+    "api repos/jakildev/IrredenEngine/issues/501/comments?per_page=100 --paginate") echo '[]' ;;
+    "api repos/jakildev/IrredenEngine/pulls/501")
+        [[ "$LIVE" != unread ]] || exit 1
+        head=one
+        [[ "$LIVE" != push ]] || head=two
+        printf '{"state":"open","draft":false,"mergeable":true,"labels":[%s],"head":{"sha":"%s"},"base":{"ref":"master"}}\n' "$label" "$head" ;;
+    "api repos/jakildev/IrredenEngine/commits/one/check-runs?per_page=100")
+        case "$LIVE" in
+            red) echo '{"check_runs":[{"id":1,"name":"whitespace","status":"completed","conclusion":"failure"}]}' ;;
+            outage) exit 1 ;;
+            *) echo '{"check_runs":[]}' ;;
+        esac ;;
+    *) exit 99 ;;
+esac
+GHEOF
+open_codex
+for live in push unread red waiting outage; do
+    now=1300
+    [[ "$live" != waiting ]] || now=1299
+    out=$(tick engine 501 '[]' LIVE="$live" FLEET_CHECKS_RED_NOW="$now")
+    if [[ "$live" == outage ]]; then
+        assert_contains "$(<"$SEND_LOG")" "target=review:engine:501" "unread checks at expiry launch"
+    else
+        assert_absent "$out" "dispatching " "$live prevents a stale review launch"
+        assert_contains "$(<"$GH_LOG")" "--remove-label fleet:reviewing-mac-pool-1" "$live releases"
+    fi
+done
 
 summarize "review fallback dispatcher tests"

@@ -1050,19 +1050,12 @@ class GateReader:
     def stale_failures(self, sha):
         """Return stale run descriptions, or an exclusion reason."""
         self.load_branch()
-        runs = self.all_runs(sha)
         if self.in_flight(sha):
             return [], "head has an in-flight run"
-        latest = {}
-        for run in runs:
-            if run.get("status") != "completed" or run.get("conclusion") == "cancelled":
-                continue
-            path = run.get("path", "").split("@", 1)[0]
-            if path not in latest or (run["created_at"], run["id"]) > (
-                latest[path]["created_at"],
-                latest[path]["id"],
-            ):
-                latest[path] = run
+        return self.stale_runs(self.latest_runs(sha))
+
+    def stale_runs(self, latest):
+        """Compare just the selected effective runs, independent of approval."""
         stale = []
         inherited = False
         for path, run in sorted(latest.items()):

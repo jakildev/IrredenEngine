@@ -15,10 +15,10 @@ source "$(dirname "$0")/lib_class_dispatch_live_labels.sh"
 
 echo "T25b6: the real claim refuses a stale review candidate and the walk goes on"
 for first_pass in sonnet opus; do
-    live 81 fleet:needs-fix; live 82 fleet:needs-opus-recheck; live 83 ""
+    live 81 fleet:needs-fix; live 82 fleet:needs-opus-recheck; live 83 fleet:claim-mac-pool-9
     write_slice sonnet-reviewer '{"candidate_prs":[
       {"number":81,"repo":"engine","labels":[]},{"number":82,"repo":"engine","labels":[]},
-      {"number":83,"repo":"engine","labels":[]}]}'
+      {"number":83,"repo":"engine","labels":["fleet:claim-mac-pool-9"],"headRefOid":"one","baseRefName":"master","review_since":1000}]}'
     out=$(live_tick sonnet-reviewer 3 "$first_pass")
     assert_eq "$(grep -c 'sonnet-reviewer: claim of review:engine:81 .*live verdict label \[fleet:needs-fix\]' <<< "$out")" "1" \
         "$first_pass first pass: one line names the lane and the live verdict"
@@ -39,8 +39,8 @@ assert_contains "$out" "fleet-claim review-release 83 pool-1" \
     "a claim the last session left: the log names the release command"
 assert_eq "$(count_dispatches "$out")" "0" "a claim the last session left: nothing launches"
 session_over
-live 81 fleet:needs-fix; live 82 fleet:needs-opus-recheck; live 84 ""; live 85 fleet:plan-review
-write_slice opus-reviewer '{"flagged_prs":[{"number":81,"repo":"engine","labels":[]},{"number":82,"repo":"engine","labels":[]}],
+live 81 fleet:needs-fix; live 82 fleet:needs-opus-recheck fleet:claim-mac-pool-9; live 84 ""; live 85 fleet:plan-review
+write_slice opus-reviewer '{"flagged_prs":[{"number":81,"repo":"engine","labels":[]},{"number":82,"repo":"engine","labels":["fleet:needs-opus-recheck","fleet:claim-mac-pool-9"],"headRefOid":"one","baseRefName":"master","review_since":1000}],
  "plan_review":[{"number":84,"repo":"engine","labels":[]},{"number":85,"repo":"engine","labels":[]}]}'
 out=$(live_tick opus-reviewer 1 opus)
 assert_eq "$(grep -c 'opus-reviewer: claim of review:engine:81 .*required label \[fleet:needs-opus-recheck\] is not live' <<< "$out")" "1" \
