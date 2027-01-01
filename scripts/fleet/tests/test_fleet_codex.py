@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
 import fleet_codex_policy as policy
+from fake_display import FakeDisplay
 
 
 class Transport(unittest.TestCase):
@@ -429,6 +430,44 @@ class Transport(unittest.TestCase):
         self.assertEqual(doctor.classify_display(1, 1, 0), "mismatch")
         self.assertEqual(doctor.classify_display(0, 0, 0), "none")
 
+    def test_worker_allows_the_demo_launcher_without_a_general_interpreter(self):
+        with tempfile.TemporaryDirectory() as temp:
+            text = policy.rules(Path(temp), "worker")
+        self.assertIn('pattern=["fleet-run"], decision="allow"', text)
+        for tool in ("sh", "bash", "zsh", "python", "python3", "env"):
+            self.assertNotIn(f'pattern=["{tool}"], decision="allow"', text)
+
+    @unittest.skipIf(os.name == "nt", "FakeDisplay uses executable POSIX scripts")
+    def test_demo_capture_through_fleet_run(self):
+        shim = Path(__file__).resolve().parents[1] / "fleet-run"
+        for sandbox, counts, reason in (
+            ("allowed", "1 1 1", ""),
+            ("allowed", "0 0 0", "no online CoreGraphics display"),
+            ("denied", "1 1 1", "sandbox that denies"),
+        ):
+            with self.subTest(sandbox=sandbox, state=counts), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                display = FakeDisplay(root, state=counts, wake_to=None)
+                demo = root / "IRShapeDebug"
+                demo.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > capture.txt\n")
+                demo.chmod(0o755)
+                env = dict(PATH=os.environ["PATH"], HOME=temp, IR_LOCK_ROOT=str(root / "locks"),
+                           IRREDEN_BUILD_DIR=temp, **display.env(timeout="0", sandbox=sandbox))
+                run = subprocess.run([shutil.which("bash") or "bash", str(shim), demo.name,
+                                      "--auto-screenshot", "10"], env=env, text=True,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                capture = root / "capture.txt"
+                if reason:
+                    self.assertEqual(run.returncode, 69, run.stdout)
+                    self.assertIn("RESULT=NO-DISPLAY", run.stdout)
+                    self.assertIn(reason, run.stdout)
+                    self.assertFalse(capture.exists())
+                else:
+                    self.assertEqual(run.returncode, 0, run.stdout)
+                    self.assertIn("RESULT=CLEAN", run.stdout)
+                    self.assertIn("display ready", run.stdout)
+                    self.assertEqual(capture.read_text().splitlines(), ["--auto-screenshot", "10"])
+
     def test_display_validators_run_outside_the_sandbox(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -529,6 +568,8 @@ class Transport(unittest.TestCase):
     @unittest.skipUnless(shutil.which("codex"), "codex CLI absent; text-level case above")
     def test_fleet_jobs_profiles_keep_their_execpolicy_decisions(self):
         cases = (
+            (["fleet-run", "IRShapeDebug", "--auto-screenshot", "10"], "allow"),
+            (["bash", "-c", "fleet-run IRShapeDebug --auto-screenshot 10"], None),
             (["fleet-jobs", "start", "render-verify", "--", "--target", "IRShapeDebug"], "allow"),
             (["fleet-jobs", "start", "light-verify", "--", "--if-changed"], "allow"),
             (["fleet-jobs", "start", "gui-verify", "--", "IRVoxelEditor", "--no-build"], "allow"),
@@ -740,15 +781,12 @@ class Transport(unittest.TestCase):
                     patch.object(codex.subprocess, "run", return_value=rev_parse), \
                     patch.dict(codex.os.environ, {}, clear=True):
                 roots = codex.writable_roots(worktree, root / ".fleet/state")
-            self.assertIn(str(worktree), roots)
-            self.assertIn(str(common), roots)
-            # The sandbox protects the resolved gitdir of a linked worktree even
-            # when its parent .git is a writable root; it must be named itself.
-            self.assertIn(str(gitdir), roots)
-            self.assertNotIn(str(root / "repo"), roots)
-            for name in ("claims", "heartbeats", "molecules", "iteration-summaries", "handoff"):
-                self.assertIn(str(root / ".fleet" / name), roots)
-            self.assertIn(str(root / ".cache" / "gh"), roots)
+            fleet_dirs = ("state", "sessions", "reservations", "claims", "molecules", "locks",
+                          "feedback", "plans", "logs", "alerts", "heartbeats",
+                          "iteration-summaries", "amend-snapshots", "orphans", "handoff")
+            expected = [worktree, gitdir, common, root / ".cache/gh", root / ".cache/irreden"]
+            expected.extend(root / ".fleet" / name for name in fleet_dirs)
+            self.assertCountEqual(roots, list(map(str, expected)))
 
     def test_write_roots_put_gh_cache_under_xdg_cache_home(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -849,16 +887,17 @@ class Transport(unittest.TestCase):
             resumed = codex.command("gpt-6-astra", "xhigh", "/work",
                                     ["/work"], "task", "abc")
         self.assertEqual(fresh[:2], ["codex", "exec"])
-        self.assertIn('approval_policy="never"', fresh)
-        self.assertIn('sandbox_mode="workspace-write"', fresh)
-        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", fresh)
         self.assertEqual(resumed[-3:], ["resume", "abc", "task"])
         self.assertNotIn("-C", resumed)
-        for args in (fresh, resumed):
+        for args, roots in ((fresh, ["/work", "/state"]), (resumed, ["/work"])):
+            overrides = [args[i + 1] for i, flag in enumerate(args) if flag == "-c"]
+            config = tomllib.loads("\n".join(overrides))
+            self.assertEqual(config["approval_policy"], "never")
+            self.assertEqual(config["sandbox_mode"], "workspace-write")
+            self.assertEqual(config["sandbox_workspace_write"],
+                             {"network_access": True, "writable_roots": roots})
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", args)
             self.assertEqual(args.count("--dangerously-bypass-hook-trust"), 1)
-            overrides = [value for value in args if value.startswith("hooks.PreToolUse=")]
-            self.assertEqual(len(overrides), 1)
-            config = tomllib.loads(overrides[0])
             group = config["hooks"]["PreToolUse"][0]
             self.assertNotIn("matcher", group)
             hook = group["hooks"][0]
