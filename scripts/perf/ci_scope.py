@@ -23,7 +23,6 @@ from compare_perf_runs import MEASUREMENT_INPUTS, merge_first_parent, pull_reque
 # checks these against what one configure and build really read.
 BUILD_ROOTS: Tuple[str, ...] = (
     "engine/", "creations/", "cmake/", "CMakeLists.txt", "CMakePresets.json",
-    "test/test_paths.hpp.in",
 )
 
 # The Python files the workflow runs. What they import
@@ -51,10 +50,10 @@ CAPTURE_INPUTS = frozenset({
 
 
 def is_build_input(path: str) -> bool:
-    """A file under a build root, or a CMake file anywhere: the configure step
-    reads the whole tree's, including directories no measured target uses."""
+    """Configure reads CMake files and header templates even in directories
+    that no measured target uses."""
     name = PurePosixPath(path).name
-    return (name == "CMakeLists.txt" or name.endswith(".cmake")
+    return (name == "CMakeLists.txt" or name.endswith((".cmake", ".hpp.in"))
             or any(path.startswith(root) if root.endswith("/") else path == root
                    for root in BUILD_ROOTS))
 
