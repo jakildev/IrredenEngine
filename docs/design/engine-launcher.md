@@ -596,11 +596,13 @@ already is. The worker compares the staged copy with the live one, leaving out
 the two things only an installed copy has (`irreden-source-revision` and
 `save_files/`). When they match it drops the staged copy, moves the live
 copy's revision to the source it built, and writes `current`, so the header
-asks for no restart and the next launch builds nothing. Only the background
-update does this: an update asked for from the window or by `--update` is
-installed whatever it holds. The revision is therefore the newest source the
-copy is known to equal a build of, and no longer always the one it was
-compiled from.
+asks for no restart and the next launch builds nothing. When they differ it
+names the copy in `build-launcher/staged`, and not before: a session that ends
+during the comparison installs nothing, and recovery drops the copy. Only the
+background update does this: an update asked for from the window or by
+`--update` is installed whatever it holds. The revision is therefore the newest
+source the copy is known to equal a build of, and no longer always the one it
+was compiled from.
 
 The "fails" row is how a broken installed copy is replaced from the Dock. "Once"
 survives the `exec` as an internal flag. A staged copy whose supervisor was

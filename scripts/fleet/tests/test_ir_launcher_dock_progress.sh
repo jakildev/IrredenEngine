@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for what ir-launcher's Dock supervisor tells the window about a
 # background build: its progress while it runs, and that a build matching the
-# installed copy is no update.
+# installed copy is no update, also for a session that ends while the two are
+# compared.
 # One function per row, each on its own fixture and lock root.
 
 set -uo pipefail
@@ -141,7 +142,66 @@ dock_same_build() {
         "a copy the comparison could not read through is not called the same"
 }
 
-run_dock_rows dock_build_progress dock_same_build
+# hold_comparison <fixture> — a session whose worker waits inside its diff of a
+# build that matches the installed copy.
+hold_comparison() {
+    dock_fixture "$1"
+    advance_remote "revision B"
+    touch "$STUB_FIX/build-same" "$STUB_FIX/diff-hold"
+    set_codes hold
+    start_supervisor
+    wait_for "$STUB_FIX/diff-up" 300 || bad "$1: the comparison never started"
+}
+
+# nothing_installed <label> <id> — the session that just ended left <id> in
+# place, and so does the next launch, whose comparison runs to its end.
+nothing_installed() {
+    assert_eq "$(current)" "$2" "$1: current keeps the old copy"
+    rm -f "$STUB_FIX/diff-hold"
+    : > "$STUB_FIX/events.log"
+    set_codes settle
+    launch --app-supervise
+    assert_contains "$(nth_launch 1)" "dir=$2 " "$1: the next launch opens the old copy"
+    assert_eq "$(status_field "$STUB_FIX/settled" state)" "current" "$1: and finds it current"
+    assert_eq "$(current) $(installed_dirs)" "$2 $2 " "$1: the copy that was compared is gone"
+}
+
+dock_held_comparison() {
+    echo "T14: a build still being compared is not installed"
+    local id before
+    { printf '#!/usr/bin/env bash\nREAL_DIFF="%s"\n' "$(command -v diff)"; cat <<'EOS'; } > "$STUB/diff"
+F="${STUB_FIX:-/nonexistent}"
+if [[ -e "$F/diff-hold" ]]; then
+    echo "$$" >> "$F/pids"
+    touch "$F/diff-up"
+    i=0
+    while [[ -e "$F/diff-hold" ]] && (( i < 1200 )); do sleep 0.05; i=$(( i + 1 )); done
+fi
+exec "$REAL_DIFF" "$@"
+EOS
+    chmod +x "$STUB/diff"
+
+    hold_comparison compare-quit
+    id=$(current)
+    [[ ! -e "$R/build-launcher/staged" ]] && ok "the copy is not offered while it is compared" \
+        || bad "a copy still being compared is already staged"
+    assert_eq "$(status_field "$STATUS" state)" "updating" "the window still reads updating"
+    before=$(descendants "$S")
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 100
+    assert_eq "$RC" "0" "quit: the session ends with the launcher's code"
+    assert_eq "$(still_alive $before)" "" "quit: the comparison is gone"
+    assert_contains "$(cat "$LAUNCH_LOG")" "outcome state=cancelled" "quit: the update is logged as cancelled"
+    nothing_installed quit "$id"
+
+    hold_comparison compare-interrupted
+    id=$(current)
+    kill -TERM "$S"
+    supervisor_rc 100
+    nothing_installed interrupted "$id"
+}
+
+run_dock_rows dock_build_progress dock_same_build dock_held_comparison
 
 assert_no_launcher_left
 

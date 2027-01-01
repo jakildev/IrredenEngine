@@ -1054,7 +1054,8 @@ watch_build() {
 }
 
 # stage_new — update steps 1 and 2: builds, and leaves a complete
-# installed/<id>.staging/ without save_files, named by $STAGED.
+# installed/<id>.staging/ without save_files, its <id> in NEW_ID. Nothing
+# installs that copy, and recovery drops it, until offer_staged names it.
 stage_new() {
     local built staging jobs rc=0 pid
     local -a build
@@ -1093,9 +1094,18 @@ stage_new() {
     new_id
     staging="$INST/$NEW_ID.staging"
     if ! { cp -R "$built" "$staging" && rm -rf "$staging/CMakeFiles" "$staging/save_files" && \
-            printf '%s\n' "$SOURCE_REVISION" > "$staging/irreden-source-revision" && \
-            printf '%s\n' "$NEW_ID" > "$STAGED.tmp" && mv -f "$STAGED.tmp" "$STAGED"; }; then
+            printf '%s\n' "$SOURCE_REVISION" > "$staging/irreden-source-revision"; }; then
         fail_update "could not copy $built into $staging"
+        return 1
+    fi
+    return 0
+}
+
+# offer_staged — names the copy stage_new just left in $STAGED, from where the
+# end of the session, or the next launch after an interruption, installs it.
+offer_staged() {
+    if ! { printf '%s\n' "$NEW_ID" > "$STAGED.tmp" && mv -f "$STAGED.tmp" "$STAGED"; }; then
+        fail_update "could not name $INST/$NEW_ID.staging in $STAGED"
         return 1
     fi
     return 0
@@ -1120,7 +1130,6 @@ staged_is_live() {
 # make every later build read as different. A revision that cannot be written
 # costs the next launch one more build that ends here.
 keep_live() {
-    rm -f "$STAGED"
     remove_dir "$INST/$NEW_ID.staging"
     if { printf '%s\n' "$SOURCE_REVISION" > "$INST/revision.tmp" && \
             mv -f "$INST/revision.tmp" "$INST/$LIVE/irreden-source-revision"; } 2>/dev/null; then
@@ -1173,9 +1182,11 @@ commit_staged() {
 # source, builds and stages; it never writes `current` and never takes or
 # releases the lock. It exits 1 only when an update failed.
 #
-# Only the background update compares its build with the live copy. A build
-# the user asked for is installed whatever it holds, and the supervisor that
-# waits for one takes a missing staged copy for a failure.
+# Only the background update compares its build with the live copy, and it
+# offers the copy after that: the session can end, and the worker with it, at
+# any point of the comparison. A build the user asked for is installed whatever
+# it holds, and the supervisor that waits for one takes a missing staged copy
+# for a failure.
 
 worker_begin() {
     trap - EXIT INT TERM
@@ -1197,6 +1208,7 @@ worker_stage() {
 }
 
 worker_ready() {
+    offer_staged || return 1
     write_status ready "$1"
     record "outcome state=ready $(revisions)"
 }
@@ -1323,6 +1335,7 @@ install_now() {
     else
         record "decision update=yes $(revisions) reason=foreground build"
         stage_new || return 1
+        offer_staged || return 1
     fi
     commit_staged
 }
