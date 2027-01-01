@@ -1007,12 +1007,19 @@ struct C_VoxelPool {
     // by VOXEL_TO_TRIXEL_STAGE_1 (`flushPendingRecordUploads`). Records are
     // queued in slots, the mask in 32-bit words. Shaped like the position
     // queue: main-thread only, coalesced at flush, and a queue that reaches
-    // `kMaxPendingUploadRanges` stops recording because the flusher uploads the
-    // whole live prefix instead. An append that touches the previous entry
-    // extends it, so a per-slot writer walking a span costs one entry. The cap
-    // is above the position queue's: per-set fog restamps of single-voxel
-    // sets queue tens of thousands of scattered slots in one frame.
+    // its limit stops recording because the flusher uploads the whole live
+    // prefix instead. An append that touches the previous entry extends it, so
+    // a per-slot writer walking a span costs one entry. The ceiling admits the
+    // tens of thousands of scattered slots that per-set fog restamps of
+    // single-voxel sets queue in one frame.
     static constexpr std::size_t kMaxPendingUploadRanges = std::size_t{1} << 16;
+
+    // The limit of a queue over an array of @p elementCount elements. The
+    // append and the flusher must read the same limit: a queue that stopped
+    // recording below the flusher's limit would lose ranges with no fallback.
+    static constexpr std::size_t pendingUploadRangeLimit(std::size_t elementCount) {
+        return IRMath::min(elementCount, kMaxPendingUploadRanges);
+    }
 
     void queueRecordRange(std::size_t start, std::size_t count) {
         IR_ASSERT(
@@ -1023,7 +1030,7 @@ struct C_VoxelPool {
             count,
             m_voxelPoolSize
         );
-        appendPendingRange(m_pendingRecordRanges, start, count);
+        appendPendingRange(m_pendingRecordRanges, m_voxelColors.size(), start, count);
     }
 
     const std::vector<std::pair<size_t, size_t>> &getPendingRecordRanges() const {
@@ -1291,7 +1298,7 @@ struct C_VoxelPool {
     std::vector<std::pair<size_t, size_t>> m_pendingPositionRanges;
     bool m_positionRangesSaturated = false;
     // Record slots and active-mask words rewritten since the last GPU flush;
-    // see `queueRecordRange`. Capacity is preserved across frames.
+    // see `queueRecordRange`. Reserved to their limit with the first span.
     std::vector<std::pair<size_t, size_t>> m_pendingRecordRanges;
     std::vector<std::pair<size_t, size_t>> m_pendingMaskWordRanges;
     // Per-voxel GPU transform-slot index (see `setTransformIndexForRange`).
@@ -1364,6 +1371,7 @@ struct C_VoxelPool {
             std::span<C_Voxel>{m_voxelColors.data() + startIndex, size}
         };
         applyFogCarrierPolicy(allocation.voxels_);
+        reservePendingUploadRanges();
         queueAllocatedSpanUpload(startIndex, size);
         return allocation;
     }
@@ -1622,7 +1630,12 @@ struct C_VoxelPool {
         const std::size_t firstWord = start / kVoxelActiveMaskBits;
         const std::size_t endWord =
             (start + count + kVoxelActiveMaskBits - 1) / kVoxelActiveMaskBits;
-        appendPendingRange(m_pendingMaskWordRanges, firstWord, endWord - firstWord);
+        appendPendingRange(
+            m_pendingMaskWordRanges,
+            m_activeMask.size(),
+            firstWord,
+            endWord - firstWord
+        );
     }
 
     // A fresh or recycled span: its records and mask words reach the GPU even
@@ -1633,10 +1646,21 @@ struct C_VoxelPool {
         queueMaskSlots(start, count);
     }
 
+    // Reserving the limit keeps every later append free of allocation, from any
+    // system's tick. It runs per span, not in the constructor: copying a pool
+    // into its archetype row drops the spare capacity.
+    void reservePendingUploadRanges() {
+        m_pendingRecordRanges.reserve(pendingUploadRangeLimit(m_voxelColors.size()));
+        m_pendingMaskWordRanges.reserve(pendingUploadRangeLimit(m_activeMask.size()));
+    }
+
     static void appendPendingRange(
-        std::vector<std::pair<size_t, size_t>> &ranges, std::size_t start, std::size_t count
+        std::vector<std::pair<size_t, size_t>> &ranges,
+        std::size_t elementCount,
+        std::size_t start,
+        std::size_t count
     ) {
-        if (count == 0 || ranges.size() >= kMaxPendingUploadRanges) {
+        if (count == 0 || ranges.size() >= pendingUploadRangeLimit(elementCount)) {
             return;
         }
         if (!ranges.empty()) {

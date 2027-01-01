@@ -302,8 +302,9 @@ std::size_t flushPendingPoolUploads(
     [[maybe_unused]] const char *bufferName
 ) {
     liveCount = IRMath::min(liveCount, source.size());
-    const bool wholePrefix = !target.bufferHoldsPool_ ||
-                             pending.size() >= IRComponents::C_VoxelPool::kMaxPendingUploadRanges;
+    const bool wholePrefix =
+        !target.bufferHoldsPool_ ||
+        pending.size() >= IRComponents::C_VoxelPool::pendingUploadRangeLimit(source.size());
     if (wholePrefix) {
         pending.assign(1, {0, liveCount});
     }

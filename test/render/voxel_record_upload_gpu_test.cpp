@@ -175,14 +175,19 @@ TEST_F(RecordUploadTest, CoalescingBoundsTheRunCount) {
     EXPECT_LE(covered, live);
 }
 
-TEST_F(RecordUploadTest, SaturationUploadsTheWholePrefix) {
+TEST_F(RecordUploadTest, FullRecordQueueUploadsTheWholePrefix) {
     IRComponents::C_VoxelPool pool = makeUploadPool();
     UploadBuffers buffers;
-    while (pool.getPendingRecordRanges().size() <
-           IRComponents::C_VoxelPool::kMaxPendingUploadRanges) {
-        pool.queueRecordRange(2, 1);
-        pool.queueRecordRange(0, 1);
+    const std::size_t limit =
+        IRComponents::C_VoxelPool::pendingUploadRangeLimit(pool.getColors().size());
+    for (std::size_t i = 0; i < limit; ++i) {
+        pool.queueRecordRange(i % 2 == 0 ? 2 : 0, 1);
     }
+    ASSERT_EQ(pool.getPendingRecordRanges().size(), limit);
+    pool.getColors()[40].color_ = IRMath::Color{7, 7, 7, 255};
+    pool.markRecordsChanged(40, 1);
+    ASSERT_EQ(pool.getPendingRecordRanges().size(), limit) << "a full queue records nothing";
+
     EXPECT_EQ(
         flushRecords(pool, buffers.records_, true),
         kUploadSlots * sizeof(IRComponents::C_Voxel)
@@ -191,6 +196,52 @@ TEST_F(RecordUploadTest, SaturationUploadsTheWholePrefix) {
     for (std::size_t i = 0; i < kUploadSlots; ++i) {
         EXPECT_TRUE(sameVoxel(readback[i], pool.getColors()[i])) << "slot " << i;
     }
+}
+
+TEST_F(RecordUploadTest, FullMaskQueueUploadsTheWholePrefix) {
+    // Three mask words: a full queue of separate entries needs a word between
+    // them that no entry covers.
+    constexpr std::size_t slots = 3 * IRComponents::kVoxelActiveMaskBits;
+    IRComponents::C_VoxelPool pool(IRMath::ivec3(slots, 1, 1));
+    pool.allocateVoxels(slots);
+    pool.setActiveMaskRange(0, slots);
+    pool.clearPendingRecordUploads();
+    const std::size_t words = pool.getActiveMask().size();
+    const std::size_t bytes = words * sizeof(std::uint32_t);
+    IRRender::Buffer buffer(
+        UploadBuffers::sentinel(bytes).data(),
+        bytes,
+        IRRender::BUFFER_STORAGE_DYNAMIC
+    );
+
+    for (const std::size_t slot : {64, 0, 65}) {
+        pool.clearActiveBit(slot);
+    }
+    ASSERT_EQ(
+        pool.getPendingMaskWordRanges().size(),
+        IRComponents::C_VoxelPool::pendingUploadRangeLimit(words)
+    );
+    pool.clearActiveBit(40);
+    ASSERT_EQ(pool.getPendingMaskWordRanges().size(), words) << "a full queue records nothing";
+
+    std::vector<IRRender::BufferUploadRange> scratch;
+    EXPECT_EQ(
+        IRSystem::flushPendingPoolUploads(
+            pool.getPendingMaskWordRanges(),
+            pool.getActiveMask(),
+            words,
+            IRSystem::PoolUploadTarget{&buffer, true},
+            scratch,
+            static_cast<std::vector<std::uint32_t> *>(nullptr),
+            false,
+            "mask"
+        ),
+        bytes
+    );
+    IRRender::device()->finish();
+    std::vector<std::uint32_t> readback(words);
+    buffer.getSubData(0, bytes, readback.data());
+    EXPECT_EQ(readback, pool.getActiveMask());
 }
 
 TEST_F(RecordUploadTest, CanvasSwitchUploadsTheWholePrefix) {
