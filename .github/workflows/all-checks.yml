@@ -55,6 +55,7 @@ on:
       - Home Paths
       - Instruction Size
       - Linux Package
+      - Lua API Check
       - No Plan Files
       - Perf Gate
       - PR Closes Lint

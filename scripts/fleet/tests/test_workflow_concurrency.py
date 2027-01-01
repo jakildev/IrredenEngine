@@ -37,6 +37,7 @@ POLICY = {
     "home-paths.yml": PR_REPLACE,
     "instruction-size.yml": PR_REPLACE,
     "linux-package.yml": BRANCH_REPLACE,
+    "lua-api-check.yml": BRANCH_REPLACE,
     "no-plan-files.yml": BRANCH_REPLACE,
     "perf-gate.yml": PR_REPLACE,
     "pr-closes-lint.yml": PR_REPLACE,

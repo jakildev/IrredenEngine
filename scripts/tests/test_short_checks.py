@@ -40,6 +40,7 @@ EXPECTED = {
     "home-paths.yml": "c6a0b1a44f0e25a0",
     "instruction-size.yml": "3a84e3cb25d658aa",
     "linux-package.yml": "e061839b4c7c1f6e",
+    "lua-api-check.yml": "8f2ae22e872f4264",
     "no-plan-files.yml": "02728b0927b6b7d9",
     "perf-gate.yml": "29e4062b9b0fbac9",
     "pr-closes-lint.yml": "5631523e55fc868b",

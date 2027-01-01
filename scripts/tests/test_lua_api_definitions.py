@@ -72,6 +72,13 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         self.assertIn("---@field x any", rendered["vec3.lua"])
         self.assertIn("function vec3.new(...) end", rendered["vec3.lua"])
 
+    def test_every_plain_table_carries_a_class(self):
+        size = node("table", members={"SMALL": node("integer")})
+        data = dump({"IRText": node("table", members={"Size": size})})
+        lines = self.generator.render_definitions(data)["IRText.lua"].splitlines()
+        for name in ("IRText", "IRText.Size"):
+            self.assertEqual(lines[lines.index(f"{name} = {{}}") - 1], f"---@class {name}")
+
     def test_baseline_emits_only_added_names(self):
         current = self.sample_dump()
         baseline = self.sample_dump()
