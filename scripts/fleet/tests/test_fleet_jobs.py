@@ -267,7 +267,8 @@ class JobsCase(unittest.TestCase):
     def supervise(self, args):
         """(job id, result) of a build job whose supervisor runs as a plain subprocess,
         unlike cmd_start's launch, and has ended."""
-        job_dir = self.state / "jobs" / self.pane_a / f"20260101T000000Z-build-{secrets.token_hex(3)}"
+        job_dir = (self.state / "jobs" / self.pane_a
+                   / f"20260101T000000Z-build-{secrets.token_hex(3)}")
         job_dir.mkdir(parents=True)
         (job_dir / "job.log").touch()
         (job_dir / "meta.json").write_text(json.dumps(
