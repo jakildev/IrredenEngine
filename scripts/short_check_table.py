@@ -18,15 +18,12 @@ STEPS = {
     "comment-refs": (None, "comment-refs"),
     "home-paths": ("home-paths",),
     "instruction-size": (None, "instruction-size"),
-    "instruction-refs": (None, "instruction-refs"),
-    "duplicate-functions": (None, "duplicate-functions"),
+    "base-ratchets": (None, "include-layering", "duplicate-functions", "instruction-refs",
+                      "cpp-portability", "creation-size-suite", "creation-size",
+                      "creation-pipelines-suite", "creation-pipelines"),
     "dependency-pins": ("dependency-pins", "dependency-pins-suite"),
     "capture-evidence": ("capture-evidence",),
-    "cpp-portability": (None, "cpp-portability"),
-    "creation-pipelines": (None, "creation-pipelines-suite", "creation-pipelines"),
-    "creation-size": (None, "creation-size-suite", "creation-size"),
     "demo-presentation": (None, "demo-presentation-suite", "demo-presentation"),
-    "include-layering": (None, "include-layering"),
     "header-checks": ("header-suite", "header-checks", None, "tick-singletons",
                       "cmake-ratchets", "pipeline-edges", "creation-manifests"),
     "python-lint": (None, "ruff", "state-mtime"),
@@ -65,19 +62,29 @@ class Check:
         )
 
 
+# The annotation turns every failure into exit 1. The runner needs the check's
+# own code: 2 is a tool error, not a finding.
+ANNOTATION = re.compile(r' \|\| \{ echo "::error title=[^"\n]*"; exit 1; \}$')
+
+
 def commands(text):
-    """Only the literal and single-line scalars in the indexed jobs."""
-    for match in re.finditer(r"^        run: (.+)$", text, re.M):
+    """(command, tight) for the literal and single-line scalars in the indexed job."""
+    setup, _, job = text.partition("\n    steps:\n")
+    for step in re.split(r"^      - ", job, flags=re.M)[1:]:
+        match = re.search(r"^        run: (.+)$", step, re.M)
+        if not match:
+            continue
+        tight = "  RATCHET_TIGHT_BASE:" in setup or "  RATCHET_TIGHT_BASE:" in step
         value = match[1]
         if value == "|":
-            body = re.match(r"(?:\n(?:          [^\n]*)?)+", text[match.end():])[0]
+            body = re.match(r"(?:\n(?:          [^\n]*)?)+", step[match.end():])[0]
             value = textwrap.dedent(body).strip()
         if not value or value.startswith(">") or "${{" in value:
             if value.startswith('case "${{ github.event_name }}"'):
-                yield None  # Hosted format base resolution.
+                yield None, tight  # Hosted format base resolution.
                 continue
             raise ValueError(f"unsupported run step {value!r}")
-        yield value
+        yield ANNOTATION.sub("", value), tight
 
 
 def table(root: Path):
@@ -90,16 +97,15 @@ def table(root: Path):
     for workflow, names in STEPS.items():
         text = (workflows / f"{workflow}.yml").read_text()
         paths = tuple(subjects.paths_list(text, "pull_request"))
-        tight = "  RATCHET_TIGHT_BASE:" in text
         steps = dict(zip(names, commands(text), strict=True))
-        for name, command in steps.items():
+        for name, (command, tight) in steps.items():
             if name is None or name == "format-diff":
                 continue
             pin = ""
             if workflow == "format-check":
                 pin = "clang-format"
                 if name == "format-check":
-                    command += "\n" + steps["format-diff"]
+                    command += "\n" + steps["format-diff"][0]
             elif name == "ruff":
                 pin = "ruff"
             yield Check(name, command, paths, tight, pin)

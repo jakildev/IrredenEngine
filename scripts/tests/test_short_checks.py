@@ -25,24 +25,19 @@ from short_checks import Incomplete, Runner, findings  # noqa: E402
 # lock their executable steps, so tuning resource settings needs no update.
 EXPECTED = {
     "auto-rereview.yml": "e6fd5566591cacbf",
+    "base-ratchets.yml": "3326e4fe53d7f233",
     "baseline-edits-label.yml": "2a967eeec02c9cb6",
     "capture-evidence.yml": "9e63f704c29c05db",
     "comment-refs.yml": "3f99c55c7f2735a1",
-    "cpp-portability.yml": "ad0748cc5455cc32",
-    "creation-pipelines.yml": "8eb0305031668032",
-    "creation-size.yml": "e6accd81f9ba8d69",
     "demo-presentation.yml": "2f6fd536ab01ebb9",
-    "dependency-pins.yml": "e5191d5892ccf323",
-    "duplicate-functions.yml": "15e1d5be1473a8ea",
+    "dependency-pins.yml": "1095b076f36db416",
     "editor-build.yml": "8fc9487eee784092",
     "engine-tests.yml": "e6fd75b5b0d70aad",
     "fleet-tests.yml": "f7f4eb3661962308",
-    "format-check.yml": "df36a11a6e52708c",
+    "format-check.yml": "1ff24aa19b8c4914",
     "glsl-front-end.yml": "6fcdbf176c0fa86c",
-    "header-checks.yml": "facb403e475cf788",
+    "header-checks.yml": "66e53e1fb8e0cfba",
     "home-paths.yml": "c6a0b1a44f0e25a0",
-    "include-layering.yml": "ff0aaa7f2df5ccd8",
-    "instruction-refs.yml": "7ad44bc0118340d7",
     "instruction-size.yml": "3a84e3cb25d658aa",
     "linux-package.yml": "e061839b4c7c1f6e",
     "lua-api-check.yml": "18399b69ef7d6a9b",
@@ -105,18 +100,33 @@ class WorkflowContract(unittest.TestCase):
             root = Path(temp)
             directory = root / ".github/workflows"
             shutil.copytree(ROOT / ".github/workflows", directory)
-            path = directory / "creation-size.yml"
-            original = path.read_text()
-            for old, new in (("$AGAINST_ARGS", "--flat"), ("'1'", "'0'"),
-                             ("creations/**", "tools/**"), ("run: python3", "run: other")):
-                with self.subTest(old=old), self.assertRaises(ValueError):
+            for name, old, new in (("base-ratchets", "$AGAINST_ARGS", "--flat"),
+                                   ("base-ratchets", "'1'", "'0'"),
+                                   ("base-ratchets", "python3", "other"),
+                                   ("demo-presentation", "creations/**", "tools/**")):
+                path = directory / f"{name}.yml"
+                original = path.read_text()
+                self.assertIn(old, original)
+                with self.subTest(old=old), self.assertRaisesRegex(ValueError, path.name):
                     path.write_text(original.replace(old, new))
                     verify(root)
-            path.write_text(original)
+                path.write_text(original)
+            verify(root)
             (directory / "new.yaml").write_text(
                 "on: [pull_request]\njobs:\n  job:\n    steps:\n      - run: lint\n")
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "new.yaml"):
                 verify(root)
+
+    def test_base_ratchet_steps(self):
+        checks = {check.name: check for check in registry.table(ROOT)}
+        names = [name for name in registry.STEPS["base-ratchets"] if name]
+        for name in names:
+            # Without the workflow's annotation, which would hide a lint's exit 2.
+            with self.subTest(name=name):
+                self.assertRegex(checks[name].command,
+                                 r"^python3 scripts/[\w/]+\.py( \$AGAINST_ARGS)?$")
+        self.assertEqual({name for name in names if not checks[name].tight},
+                         {"cpp-portability", "creation-size-suite", "creation-pipelines-suite"})
 
 
 SOURCE = "creations/demos/sample/main.cpp"
@@ -233,7 +243,7 @@ class TrialMerge(unittest.TestCase):
             _, _, paths = Runner().prepare(self.root, Path(temp) / "tree", "parent")
             self.assertEqual(paths, {"CLAUDE.md", SOURCE, "outside"})
             self.assertTrue(next(c for c in fixture_checks(self.root)
-                                 if c.name == "creation-size").selected(paths))
+                                 if c.name == "format-check").selected(paths))
 
     def test_conflict(self):
         self.git("switch", "-q", "parent")
