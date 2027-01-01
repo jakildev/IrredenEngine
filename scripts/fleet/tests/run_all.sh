@@ -552,7 +552,7 @@ end_native() {
     pids=$(sed -n 's/^w\([0-9]*\).*/\1/p' "$2" | tr '\n' ',')
     [[ -n "$pids" ]] || return 0
     suite_jobs "$1" "$3"
-    python3 -B "$ANCHOR_TOOL" end "${pids%,}" "${job_names[@]}" 2>/dev/null
+    python3 -B "$ANCHOR_TOOL" end "${pids%,}" ${job_names[@]+"${job_names[@]}"} 2>/dev/null
 }
 
 # Ends the processes in rows file $2, which owned_processes has just read for
