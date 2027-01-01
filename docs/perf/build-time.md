@@ -49,6 +49,31 @@ during its hold. It is under `set_aside` in the record.
 These runs had the machine to themselves. A worktree that builds beside other
 sessions gets fewer jobs and takes longer.
 
+### Ninja on macOS
+
+The same commit built with `macos-debug` (Unix Makefiles) and with
+`macos-debug-ninja`, in the order Makefiles, Ninja, Makefiles, Ninja.
+
+| | |
+|---|---|
+| Commit | `2a2d86182`, all eight sets of runs |
+| Build | `-j13`, `IRREDEN_DEBUG_INFO=LINES`, no compiler launcher, Ninja 1.13.2 |
+| Runs | labels [`ninja-base`](build-time/darwin-arm64-m4-max-m4-max/ninja-base/manifest.json) and [`ninja-head`](build-time/darwin-arm64-m4-max-m4-max/ninja-head/manifest.json), each run `GUARDED` |
+
+| Scenario | Makefiles, wall s | Makefiles, CPU s | Ninja, wall s | Ninja, CPU s | Wall verdict |
+|---|---|---|---|---|---|
+| `full` | 238.0 / 235.9 | 1907.3 / 1905.5 | 199.9 / 212.7 | 1915.3 / 1965.1 | improved |
+| `noop` | 3.9 / 3.7 | 5.7 / 5.4 | 0.2 / 0.2 | 0.2 / 0.2 | improved |
+| `leaf` | 8.8 / 11.7 | 10.0 / 13.5 | 7.4 / 7.7 | 7.5 / 7.6 | improved |
+| `header` | 227.4 / 236.8 | 1738.4 / 1800.0 | 178.7 / pending | 1719.5 / pending | pending |
+
+Verdict: **the preset is kept.** The rule was `noop` and `leaf` improved and
+`full` not worse. Both generators compile the same 715 objects in `full` and 460
+in `header`, for about the same CPU time.
+
+The Makefile preset stays the default, because the build records cannot read a
+Ninja tree ([the trial](../design/ninja-generator-trial.md)).
+
 ## Linux, hosted CI
 
 There is no Linux authoring host, so this is read from the `linux-build` job of
