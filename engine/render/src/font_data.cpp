@@ -17,6 +17,10 @@ namespace {
 constexpr std::uintmax_t kMaxBdfBytes = 16 * 1024 * 1024;
 constexpr int kMaxGlyphs = 65536;
 constexpr int kMaxGlyphDimension = 256;
+static_assert(
+    kMaxOutlineStrikePixelSize <= kMaxGlyphDimension,
+    "an outline strike's glyphs must fit the glyph dimension limit"
+);
 constexpr char32_t kMissingGlyphCodepoint = 0x110000;
 
 std::uint16_t readU16(std::string_view bytes, std::size_t offset) {
@@ -477,8 +481,11 @@ std::expected<FontStrike, std::string> rasterizeOutlineStrike(
     if (!outline) {
         return std::unexpected("outline font data is missing");
     }
-    if (pixelSize <= 0 || pixelSize > kMaxGlyphDimension) {
-        return std::unexpected("outline strike pixel size must be between 1 and 256");
+    if (pixelSize <= 0 || pixelSize > kMaxOutlineStrikePixelSize) {
+        return std::unexpected(
+            "outline strike pixel size must be between 1 and " +
+            std::to_string(kMaxOutlineStrikePixelSize)
+        );
     }
     stbtt_fontinfo info{};
     if (!initializeOutline(*outline, info)) {

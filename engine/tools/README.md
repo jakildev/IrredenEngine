@@ -104,6 +104,9 @@ What follows from the contract:
 - **The first build in a tree without a usable `.ir-build/settled` compiles its
   target in full**, and so does the first build of each other target after it.
   Nothing shows what the tree's outputs were made from, so none of them is kept.
+- **An output the next build must remake is dated 1980-01-02 (UTC)** until that
+  build writes it. A file listing, and the launcher's "Built" time, show that
+  date for a target not built since.
 - **Each build drops every record of its directory**, whatever it was asked for:
   it can change what any target staged or reads. Name all the targets you need in
   one build, `fleet-build --target <T1> <T2>`. A target that is already built
@@ -623,6 +626,7 @@ scripts/fleet/tests/test_ir_build_record.sh             # build records against 
 scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would miss reach the executable
 scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a failed, raw or unknown earlier build
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
+python3 scripts/fleet/tests/test_ir_build_record_stamp.py  # the host's make remakes an output made old
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
 scripts/fleet/tests/test_ir_run_exit_code.sh            # self-terminating launch exit verdicts
 scripts/fleet/tests/test_quiet_budget.sh                # guarded windows' dispatch budget, --quiet-report

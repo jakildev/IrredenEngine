@@ -309,6 +309,21 @@ inline float displayContentScale() {
     return IRMath::max(scale.x, scale.y);
 }
 
+// The whole scale native text draws at on a route: `setting` when above 0,
+// else the display's, on screen; 1 through the main framebuffer.
+inline int routeTextScale(bool onScreen, int setting) {
+    return onScreen ? resolveTextScale(setting, displayContentScale()) : 1;
+}
+
+// The text scale the GUI's native text draws at as things stand: a style's
+// `sizePx` run is `sizePx * textScale()` device pixels. It follows the text
+// scale setting, the display the window is on and the GUI's composite route,
+// so read it where it is used rather than keep it. The route is the one
+// registered now: before the render pipeline is registered it reads 1.
+inline int textScale() {
+    return routeTextScale(IRPrefab::GuiCanvas::compositesOnScreen(), textScaleSetting());
+}
+
 // Latches this frame's native text route, text scale and texel geometry at the
 // frame boundary, before any text is queued (TEXT_TO_TRIXEL's `beginTick`).
 // The GUI canvas's composite picks the route. On screen, SCREEN_TEXT draws in
@@ -329,10 +344,10 @@ inline void latchRoute(
         IRSystem::findSystem(
             onScreen ? IRSystem::SCREEN_TEXT : IRSystem::SCREEN_TEXT_TO_FRAMEBUFFER
         ) != IRSystem::kNullSystemId;
+    queue.textScale_ = routeTextScale(onScreen, fonts == nullptr ? 0 : fonts->textScaleSetting_);
     if (!onScreen) {
         queue.canvasOriginPx_ = IRMath::vec2(0.0f);
         queue.texelScreenPx_ = framebufferPx / texels;
-        queue.textScale_ = 1;
         return;
     }
     const bool window = IRRender::g_renderManager != nullptr;
@@ -342,8 +357,6 @@ inline void latchRoute(
     const IRMath::vec2 viewport = window ? IRMath::vec2(IRRender::getViewport()) : quadPixels;
     queue.canvasOriginPx_ = (viewport - quadPixels) * 0.5f;
     queue.texelScreenPx_ = quadPixels / texels;
-    queue.textScale_ =
-        resolveTextScale(fonts == nullptr ? 0 : fonts->textScaleSetting_, displayContentScale());
 }
 
 namespace detail {
