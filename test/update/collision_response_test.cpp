@@ -1765,6 +1765,48 @@ TEST_P(CollisionSleepResponseWorkersTest, MaskDisjointSleeperUsesDirectPathAndAc
     EXPECT_EQ(index.sleeperLayerCounts_[3], 0u);
 }
 
+// 2,000 bodies dropped on 40 undeclared boxes, the layout of
+// `IRCollisionOverlapDemo --response-stress`.
+TEST_P(CollisionSleepResponseWorkersTest, AwakeRowsOfASettledStressSceneStillFillTwoChunks) {
+    for (int bx = 0; bx < 8; ++bx) {
+        for (int by = 0; by < 5; ++by) {
+            IREntity::createEntity(
+                C_LocalTransform{vec3(-28.0f + 8.0f * bx, -16.0f + 8.0f * by, -1.0f)},
+                C_ColliderIso3DAABB{vec3(2.0f, 2.0f, 1.0f)},
+                C_CollisionLayer{kBoxLayer, 0u, true}
+            );
+        }
+    }
+    for (int n = 0; n < 2000; ++n) {
+        IREntity::createEntity(
+            C_LocalTransform{vec3(
+                -30.6f + 1.25f * static_cast<float>(n / 40),
+                -24.4f + 1.25f * static_cast<float>(n % 40),
+                -6.0f - 0.5f * static_cast<float>(n % 8)
+            )},
+            C_Velocity3D{0.5f * static_cast<float>((n % 5) - 2), 0.0f, 0.0f},
+            C_Acceleration3D{0.0f, 0.0f, kGravity},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kBodyLayer, kBoxLayer, true},
+            C_CollisionResponse{
+                0.2f + 0.1f * static_cast<float>(n % 4),
+                0.1f + 0.1f * static_cast<float>(n % 3),
+                true,
+                0.0f
+            }
+        );
+    }
+    for (int update = 0; update < 150; ++update) {
+        tick();
+    }
+
+    const std::uint64_t awakeRows = responseSystem().rows_ - responseSystem().solidCount();
+    constexpr int kGrain =
+        IRSystem::detail::grainSizeOf<IRSystem::System<IRSystem::COLLISION_RESPONSE>>();
+    EXPECT_LT(awakeRows, 1000u);
+    EXPECT_GE(awakeRows, 2u * static_cast<std::uint64_t>(kGrain));
+}
+
 INSTANTIATE_TEST_SUITE_P(
     InlineAndTwoWorkers, CollisionSleepResponseWorkersTest, testing::Values(0, 2)
 );

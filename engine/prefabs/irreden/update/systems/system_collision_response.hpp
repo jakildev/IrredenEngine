@@ -431,6 +431,9 @@ inline void resolveCollisionBody(
 template <> struct System<COLLISION_RESPONSE> {
     static constexpr Concurrency kConcurrency = Concurrency::PARALLEL_FOR;
     static constexpr bool kCadenceClassed = true;
+    // Sleep leaves a settled scene few awake rows, each in contact, so a chunk
+    // pays for its worker at half the default row count.
+    static constexpr int kGrainSize = 256;
     static constexpr std::size_t kMaxDirectSolidLimit =
         IRPrefab::ColliderIndex::kMaxDirectResponseSolids;
 
