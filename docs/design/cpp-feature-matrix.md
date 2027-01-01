@@ -64,6 +64,27 @@ The features most often reached for, by verdict:
   the fleet's native host lane, and that lane is a post-merge ledger
   (`docs/agents/FLEET-CROSS-HOST-SMOKE.md`, "Ledger, not a gate").
 
+### GCC 16 (non-gating CI)
+
+`.github/workflows/gcc-16.yml` builds `IrredenEngineTest` in the official
+`gcc:16` image every day and runs the unit tests. It reports and never fails,
+and no verdict on this page depends on it. First reading, 2027-01-01, on
+commit 098173766 merged into `master` 83402c311:
+
+```
+g++ (GCC) 16.2.0
+GCC16 RESULT: toolchain=pass configure=pass build=pass tests=pass warnings=13
+```
+
+5433 tests passed, none failed, and 100 were skipped. The 13 warnings are
+distinct first-party positions. The count leaves out 430
+`-Wstringop-overflow` lines at one place in libstdc++'s
+`bits/stl_construct.h`, reached from the `resize` call in
+`C_VoxelPool::markCullChunksPending`.
+
+The `gcc 16.2` readings in the Windows column are by proxy (MinGW-w64 on
+Compiler Explorer) and do not come from this job.
+
 ### Evidence classes
 
 Each matrix cell says `yes` or `NO`, then how it is known.
