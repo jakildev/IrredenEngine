@@ -26,9 +26,12 @@ struct VideoManagerTestAccess {
     }
 
     static void armCapture(
-        VideoManager &manager, std::function<std::string()> failure, std::function<void()> afterStop
+        VideoManager &manager,
+        std::string (*failure)(void *),
+        void *context,
+        std::function<void()> afterStop
     ) {
-        manager.m_videoRecorder.failEncoderOnStopForTesting(std::move(failure));
+        manager.m_videoRecorder.failEncoderOnStopForTesting(failure, context);
         manager.m_afterStopForTesting = std::move(afterStop);
         enableTake(manager);
     }

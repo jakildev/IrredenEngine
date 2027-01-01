@@ -16,7 +16,6 @@
 #include <future>
 #include <memory>
 #include <optional>
-#include <semaphore>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -31,8 +30,8 @@ class FakeAudioCaptureSource final : public IRAudio::IAudioCaptureSource {
   public:
     int starts_ = 0;
     mutable std::atomic<int> levelReads_ = 0;
-    mutable std::binary_semaphore entered_{0};
-    mutable std::binary_semaphore release_{0};
+    mutable std::promise<void> entered_;
+    mutable std::promise<void> release_;
     bool acceptsStart_ = true;
     int deliveredSampleRate_ = 44'100;
     int deliveredChannels_ = 2;
@@ -79,8 +78,8 @@ class FakeAudioCaptureSource final : public IRAudio::IAudioCaptureSource {
 
     [[nodiscard]] std::optional<IRAudio::AudioInputLevels> getInputLevels() const override {
         if (++levelReads_ == 1) {
-            entered_.release();
-            EXPECT_TRUE(release_.try_acquire_for(10s));
+            entered_.set_value();
+            EXPECT_EQ(release_.get_future().wait_for(10s), std::future_status::ready);
         }
         return std::nullopt;
     }
@@ -185,17 +184,17 @@ void checkAudioDrain(StopPath path) {
     VideoManagerTestAccess::enableTake(manager);
 
     auto held = std::async(std::launch::async, [&] { source.deliver(0.25f); });
-    if (!source.entered_.try_acquire_for(2s)) {
-        source.release_.release();
+    if (source.entered_.get_future().wait_for(2s) != std::future_status::ready) {
+        source.release_.set_value();
         FAIL() << "delivery did not reach the meter";
     }
-    std::binary_semaphore renderReturned{0};
+    std::promise<void> renderReturned;
     auto stop = std::async(std::launch::async, [&] {
         switch (path) {
         case StopPath::TOGGLE:
             manager.toggleRecording();
             manager.render();
-            renderReturned.release();
+            renderReturned.set_value();
             VideoManagerTestAccess::joinFinalize(manager);
             break;
         case StopPath::CAPTURE_FAILURE:
@@ -217,13 +216,13 @@ void checkAudioDrain(StopPath path) {
     EXPECT_TRUE(manager.isRecording()) << "retired while the admitted delivery was held";
     EXPECT_EQ(stop.wait_for(0s), std::future_status::timeout);
     if (path == StopPath::TOGGLE) {
-        EXPECT_TRUE(renderReturned.try_acquire_for(2s));
+        EXPECT_EQ(renderReturned.get_future().wait_for(2s), std::future_status::ready);
         EXPECT_EQ(manager.recordingState(), IRVideo::RecordingState::FINALIZING);
     }
     auto late = std::async(std::launch::async, [&] { source.deliver(-0.5f); });
     EXPECT_EQ(late.wait_for(2s), std::future_status::ready);
     EXPECT_EQ(source.levelReads_.load(), 1);
-    source.release_.release();
+    source.release_.set_value();
     held.get();
     late.get();
     ASSERT_EQ(stop.wait_for(2s), std::future_status::ready);

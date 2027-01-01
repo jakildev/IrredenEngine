@@ -145,6 +145,7 @@ class VideoManager {
     std::atomic<FinalizePhase> m_finalizePhase = FinalizePhase::IDLE;
     std::thread m_finalizeThread;
     std::mutex m_recorderMutex;
+    const std::thread::id m_mainThread = std::this_thread::get_id();
     mutable std::string m_publishedError;
     std::function<void()> m_afterStopForTesting;
 

@@ -13,7 +13,6 @@
 #include <irreden/ir_video.hpp>
 #include <irreden/ir_window.hpp>
 #include <irreden/render/components/component_trixel_framebuffer.hpp>
-#include <irreden/system/ir_assert_main_thread.hpp>
 
 #include "video_backend.hpp"
 
@@ -291,7 +290,10 @@ std::int64_t VideoManager::capturedUpdateTicks() const {
 }
 
 const std::string &VideoManager::getLastError() const {
-    IR_ASSERT_MAIN_THREAD();
+    IR_ASSERT(
+        std::this_thread::get_id() == m_mainThread,
+        "Recorder error queries require the main thread"
+    );
     // Only main can launch another stop. Observing completion publishes the
     // recorder's writes without waiting for the mutex held through the flush.
     if (m_finalizePhase.load() == FinalizePhase::IDLE) {

@@ -6,7 +6,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -151,7 +150,8 @@ class VideoRecorder {
     void holdEncoderForTesting(bool held);
     /// Inject a failure for this take. stop invokes the callback after joining
     /// the encoder, just before publishing its result. No-op when idle.
-    void failEncoderOnStopForTesting(std::function<std::string()> failure);
+    /// The caller owns context through stop.
+    void failEncoderOnStopForTesting(std::string (*failure)(void *), void *context);
 
   private:
     // Atomic because `stop()` clears it from VideoManager's async finalize

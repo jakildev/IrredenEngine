@@ -184,7 +184,8 @@ struct VideoRecorder::FFmpegState {
     bool stopRequested = false;
     bool encodeFailed = false;
     std::string workerError;
-    std::function<std::string()> failureOnStop;
+    std::string (*failureOnStop)(void *) = nullptr;
+    void *failureContext = nullptr;
     std::size_t maxQueuedAudioChunks = 128;
     int64_t droppedVideoFrames = 0;
 
@@ -734,7 +735,7 @@ void VideoRecorder::stop() {
         {
             std::lock_guard<std::mutex> lock(state->queueMutex);
             if (state->failureOnStop) {
-                state->workerError = state->failureOnStop();
+                state->workerError = state->failureOnStop(state->failureContext);
                 state->encodeFailed = true;
             }
             if (state->encodeFailed) {
@@ -1013,13 +1014,15 @@ const std::string &VideoRecorder::getLastError() const {
     return m_lastError;
 }
 
-void VideoRecorder::failEncoderOnStopForTesting(std::function<std::string()> failure) {
+void VideoRecorder::failEncoderOnStopForTesting(std::string (*failure)(void *), void *context) {
 #if IR_VIDEO_HAS_FFMPEG
     if (m_state != nullptr) {
-        m_state->failureOnStop = std::move(failure);
+        m_state->failureOnStop = failure;
+        m_state->failureContext = context;
     }
 #else
     (void)failure;
+    (void)context;
 #endif
 }
 

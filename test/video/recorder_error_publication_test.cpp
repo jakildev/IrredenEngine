@@ -7,7 +7,7 @@
 #include "video_manager_test_access.hpp"
 
 #include <chrono>
-#include <semaphore>
+#include <future>
 #include <string>
 #include <thread>
 
@@ -22,23 +22,26 @@ constexpr char kFailure[] = "Injected encoder flush failure";
 class FinalizePause {
   public:
     void park() {
-        m_arrived.release();
-        EXPECT_TRUE(m_resume.try_acquire_for(kTimeout))
+        m_arrived.set_value();
+        EXPECT_EQ(m_resume.get_future().wait_for(kTimeout), std::future_status::ready)
             << "main thread blocked during finalization";
     }
 
     bool reached() {
-        return m_arrived.try_acquire_for(kTimeout);
+        return m_arrived.get_future().wait_for(kTimeout) == std::future_status::ready;
     }
 
     void resume() {
-        m_resume.release();
+        if (!m_resumed) {
+            m_resume.set_value();
+            m_resumed = true;
+        }
     }
 
   private:
-    std::binary_semaphore m_arrived{0};
-    // TearDown releases both pauses even if the test already did.
-    std::counting_semaphore<2> m_resume{0};
+    std::promise<void> m_arrived;
+    std::promise<void> m_resume;
+    bool m_resumed = false;
 };
 
 class RecorderErrorPublicationTest : public testing::Test {
@@ -63,10 +66,11 @@ class RecorderErrorPublicationTest : public testing::Test {
         ASSERT_TRUE(startTake()) << m_manager.getLastError();
         IRVideo::VideoManagerTestAccess::armCapture(
             m_manager,
-            [this] {
-                m_beforeWrite.park();
-                return kFailure;
+            [](void *context) {
+                static_cast<FinalizePause *>(context)->park();
+                return std::string(kFailure);
             },
+            &m_beforeWrite,
             [this] { m_afterStop.park(); }
         );
         m_manager.toggleRecording();
