@@ -149,11 +149,12 @@ creation flags.*
 **R8. Visual defaults.** Overlay and widget text use the built-in native
 face (`gui_font = "builtin"`, 12 px body, 16 px title), set in the
 creation's config. Lettering that is part of the picture uses voxel or
-lattice text. The default widget theme supplies every chrome colour. Four
-screen zones are reserved: help panel top left, perf statistics top right,
-perf HUD bottom right, help strip bottom left. No developer shorthand
-appears on screen (task ids, phase names, raw counter rows). *Check: lint
-for the config keys and for shorthand patterns in string literals.*
+lattice text. The default widget theme supplies every chrome colour. The
+help panel uses the top left, the F3 frame-rate HUD uses the bottom right,
+and the help strip uses the bottom left. Showcases and examples never draw
+raw counter rows. Keep developer shorthand such as task IDs and phase names
+off screen. *Check: lint for the config keys and for shorthand patterns in
+string literals.*
 
 **R9. Code pointer.** `creation.json` carries `source`: one to three entries
 of `{path, note}` naming the file to read first and the engine header that
