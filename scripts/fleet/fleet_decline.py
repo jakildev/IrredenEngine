@@ -112,7 +112,8 @@ def metadata(kind, record, role=None, extra=None):
     return {"updated_at": stored, "reason": reason, "role": stored_role,
             "marker": marker, "delivered_pr": delivered_pr,
             "shadow_merged_pr": shadow, "transient": marker is None and not device,
-            "class": decline_class, "runtime": keyed.get("runtime") or None,
+            "class": decline_class, "device_unavailable": device,
+            "runtime": keyed.get("runtime") or None,
             "age_seconds": max(0, int(age))}
 
 

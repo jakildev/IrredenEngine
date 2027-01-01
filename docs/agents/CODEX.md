@@ -273,6 +273,7 @@ The default same-tree runs launch both sides and fail the distinct-artifact chec
 |---|---|
 | Build, tests, Lua, audio, virtual MIDI, save, video, screenshots | `fleet-build --target …`, `fleet-run IrredenEngineTest`, `fleet-run [--release or --build-dir DIR] [--timeout SEC] [--env IR_SHAPE_PROBE=1] TARGET …` |
 | Shader compile, Dock, package, direct render/GUI/light and Python capture drivers | `python3 scripts/…` using the outer driver in [DISPLAY_VALIDATORS or MAC_DISPLAY_VALIDATORS](../../scripts/fleet/fleet_codex_policy.py), including `python3 scripts/perf/collider_controls.py --release …`. Use the driver's `--quiet-guard` for timing evidence. |
+| Canvas capture and rotation sweeps | `bash scripts/dev/canvas-stress-capture …` and the same form for `canvas-stress-rotate-jitter-sweep`, `perf-grid-rotate-sweep` and `shape-rotate-jitter-sweep` |
 | Grid matrix and CPU math | `bash scripts/perf/perf_grid_matrix.sh …` and `bash scripts/perf/run_math_bench.sh …` (CPU only, sandboxed) |
 | GPU lock, guarded benchmark | `ir-acquire gpu -- fleet-run …`, `ir-acquire --quiet-guard benchmark -- fleet-run …` |
 | Native Metal | `ir-acquire gpu -- python3 scripts/perf/sun_hierarchy_probe.py --self-test --spatial --output DIR`. Same prefix for other `METAL_VALIDATORS`, or use the benchmark lease for measurements. Run `sun_hierarchy_build_probe.py` on the matching two-pass revision `0def88754` with its default 14-pass base `e766f2bb8`. |
@@ -286,7 +287,8 @@ that restriction to its children. Use `--env` (also supports `IR_WINDOW_MODE`)
 or set build overrides in the session environment. Decline an unresolved
 launch with the literal `NO-DISPLAY` (exit 69) or `No Metal device`. The Mac
 dispatcher returns that Codex grant and routes the unchanged target to Claude
-for up to seven days, subject to pins and provider gates.
+for up to seven days, subject to pins and provider gates. A Codex-only host
+keeps the ordinary 30-minute decline and charges the attempt.
 
 After a failed checkout, verify `git rev-parse HEAD` against the PR's
 `headRefOid` before testing — never attribute the old checkout's results
@@ -331,11 +333,11 @@ Every host must enable cross-provider review; a Claude-only host declares
 `FLEET_RUNTIMES="claude"` and waits when the required reviewer is Codex. A
 PR last amended by Codex goes to Claude and vice versa.
 
-One direction falls back. While the Codex gate is closed and the Claude gate
-is open, the review of a Claude-authored PR goes to Claude; the launch line
-says `review-fallback=codex-gate-closed` and the dispatcher adds
-`fleet:same-provider-review` to the PR. Once the gate reopens, the next review
-goes to Codex. The review waits instead when the PR carries
+With the Claude gate open, Claude can review a Claude-authored PR when
+the Codex gate is closed (`review-fallback=codex-gate-closed`) or a Mac device
+decline holds (`review-fallback=codex-device-unavailable`). The dispatcher
+logs the reason and adds `fleet:same-provider-review` at launch. When neither
+condition holds, the next review goes to Codex. The review waits instead when the PR carries
 `fleet:runtime-codex`, when both gates are closed, when the author is
 Codex and the Claude gate is closed, and on a Claude-only host. The Claude
 gate here is the one for the model the review runs at.

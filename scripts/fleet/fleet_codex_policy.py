@@ -31,6 +31,8 @@ DISPLAY_VALIDATORS = (
     "scripts/perf/sun_record_loss_stability.py",
     "scripts/perf/perf_grid_matrix.sh")
 MAC_DISPLAY_VALIDATORS = (
+    "scripts/dev/canvas-stress-capture", "scripts/dev/canvas-stress-rotate-jitter-sweep",
+    "scripts/dev/perf-grid-rotate-sweep", "scripts/dev/shape-rotate-jitter-sweep",
     "scripts/perf/box_shadow_controls.py", "scripts/perf/capacity_envelope.py",
     "scripts/perf/million_controls.py", "scripts/perf/rotation_controls.py",
     "scripts/perf/surface_lighting_controls.py", "scripts/perf/timing_controls.py")
@@ -114,7 +116,7 @@ def rules(worktree, role, *, macos=sys.platform == "darwin"):
                 for path in (script, str(worktree / script)):
                     rule([*lease, "python3", path], "allow")
     for script in validators:
-        runners = (["bash"], []) if script.endswith(".sh") else (["python3"],)
+        runners = (["python3"],) if script.endswith(".py") else (["bash"], [])
         for path in (script, str(worktree / script)):
             for runner in runners:
                 rule(runner + [path], "allow")

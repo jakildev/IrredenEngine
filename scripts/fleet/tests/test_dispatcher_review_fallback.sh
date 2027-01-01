@@ -95,7 +95,7 @@ tick() {
     rm -rf "$FLEET_STATE_DIR/target-dispatch-counts"
     : > "$SEND_LOG"
     : > "$GH_LOG"
-    printf '{"candidate_prs":[{"number":%s,"repo":"%s","labels":%s,"review_class":"opus"}]}\n' \
+    printf '{"candidate_prs":[{"number":%s,"repo":"%s","labels":%s,"review_class":"opus","updatedAt":"2026-11-18T00:00:00Z"}]}\n' \
         "$number" "$repo" "$labels" > "$FLEET_STATE_DIR/projections/sonnet-reviewer.json"
     : > "$FLEET_STATE_DIR/triggers/sonnet-reviewer"
     env "$@" "$DISPATCHER" --dispatch-role sonnet-reviewer 1 2>&1 >/dev/null
@@ -175,5 +175,20 @@ assert_contains "$out" "codex-cooldown" "the unstamped hold names the Codex gate
 out=$(tick engine 501 "$CLAUDE" FLEET_CROSS_PROVIDER_REVIEW=0)
 assert_absent "$out" "dispatching " "with the knob at 0 the review waits as well"
 assert_contains "$out" "codex-cooldown" "the knob-off hold names the Codex gate"
+
+echo "T9: a device decline uses the review model's gate even with Codex open"
+open_codex
+mkdir -p "$FLEET_STATE_DIR/declined"
+printf '2026-11-18T00:00:00Z\nNO-DISPLAY\nsonnet-reviewer\nruntime=codex\ndevice=unavailable\n' \
+    > "$FLEET_STATE_DIR/declined/review-engine-501"
+close_family sonnet
+out=$(tick engine 501 "$CLAUDE")
+assert_contains "$out" "review-fallback=codex-device-unavailable target=review:engine:501] runtime=claude" \
+    "an available opus model reviews despite the lane's closed sonnet gate"
+assert_eq "$(count "$LABEL" < "$GH_LOG")" "1" "the same-provider review is labeled"
+close_family opus
+out=$(tick engine 501 "$CLAUDE")
+assert_absent "$out" "dispatching " "the review waits for opus without retrying Codex"
+assert_eq "$(count "$LABEL" < "$GH_LOG")" "0" "no label before launch"
 
 summarize "review fallback dispatcher tests"

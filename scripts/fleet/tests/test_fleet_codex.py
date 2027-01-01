@@ -657,12 +657,16 @@ class Transport(unittest.TestCase):
         scripts = repo / "scripts"
         sources = {}
         for path in scripts.rglob("*"):
-            if path.suffix not in (".py", ".sh") or path.name.startswith("test_"):
+            if not path.is_file() or path.name.startswith("test_"):
                 continue
             if path.is_relative_to(scripts / "fleet") or "tests" in path.relative_to(scripts).parts:
                 continue
+            with path.open("rb") as stream:
+                first = stream.readline(256)
+            if path.suffix not in (".py", ".sh") and not first.startswith(b"#!"):
+                continue
             source = path.read_text(encoding="utf-8")
-            if path.suffix == ".py":
+            if path.suffix == ".py" or (first.startswith(b"#!") and b"python" in first):
                 tree = ast.parse(source)
                 if ast.get_docstring(tree) is not None:
                     tree.body.pop(0)
@@ -672,7 +676,7 @@ class Transport(unittest.TestCase):
             sources[path.relative_to(repo).as_posix()] = source
 
         direct = re.compile(
-            r"""(?:['"]|--\s+|(?m:^\s*(?:exec\s+)?))(?:fleet-run|ir-run|ir-perf-grid)"""
+            r"""(?:['"]|--\s+|(?m:^\s*(?:exec\s+)?))(?:fleet-run|ir-run|ir-perf-grid|\$(?:FLEET_RUN|\{FLEET_RUN\}))"""
             r"""(?=[\s'";]|$)|/(?:fleet-run|ir-run)['"]|"""
             r"\b(?:resolve_fleet_run|run_capture|run_rounds|settle_binaries|"
             r"MTLCreateSystemDefaultDevice|MTLCopyAllDevices)\s*\(")
@@ -683,7 +687,7 @@ class Transport(unittest.TestCase):
             children = {Path(name).name for name in drivers}
             parents = {name for name, source in sources.items()
                        if ("sys.executable" in source or "python3" in source
-                           or "runpy." in source or name.endswith(".sh"))
+                           or "runpy." in source or not name.endswith(".py"))
                        and any(child in source for child in children)}
             if parents <= drivers:
                 break
@@ -745,6 +749,11 @@ class Transport(unittest.TestCase):
         self.assertNotIn('pattern=["ir-acquire"', other_hosts)
         for script in policy.MAC_DISPLAY_VALIDATORS + policy.METAL_VALIDATORS:
             self.assertNotIn(script, other_hosts)
+        for script in policy.MAC_DISPLAY_VALIDATORS:
+            if script.startswith("scripts/dev/"):
+                for path in (script, str(root / script)):
+                    for argv in ([path], ["bash", path]):
+                        self.assertIn(f'pattern={json.dumps(argv)}, decision="allow"', rules)
         leases = [json.loads(line.split("pattern=")[1].split(", decision=")[0])
                   for line in rules.splitlines() if 'pattern=["ir-acquire"' in line]
         children = [["fleet-run"]] + [

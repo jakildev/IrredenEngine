@@ -12,6 +12,8 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import fleet_decline  # noqa: E402
+import fleet_runtime  # noqa: E402
+import fleet_task_class  # noqa: E402
 
 
 class DeclineMetadataTests(unittest.TestCase):
@@ -85,6 +87,22 @@ class DeclineMetadataTests(unittest.TestCase):
         self.assertIsNone(self.metadata(dict(self.record, updatedAt="2026-11-19T00:00:00Z")))
         self.write_decline("NO-DISPLAY", 8 * 86400, runtime="codex\ndevice=unavailable")
         self.assertIsNone(self.metadata())
+
+    def test_device_decline_allows_same_provider_review_only_when_available(self):
+        role = "sonnet-reviewer"
+        row = dict(self.record, labels=["fleet:author-claude"], review_class="sonnet")
+        env = {"FLEET_RUNTIMES": "claude,codex", "FLEET_CROSS_PROVIDER_REVIEW": "1"}
+        path = self.state_dir / "declined" / "review-engine-42"
+        path.write_text(f"{row['updatedAt']}\nNO-DISPLAY\n{role}\nruntime=codex\ndevice=unavailable\n")
+        self.assertFalse(fleet_task_class._declined("review", row, role, env=env))
+        args = ({"candidate_prs": [row]}, "review:engine:42", role, "sonnet", "sonnet", "high", env)
+        assignment, reason = fleet_runtime.route_explained(
+            *args, claude_gate="closed", review_claude_gate="open")
+        self.assertEqual((assignment[0], reason), ("claude", "codex-device-unavailable"))
+        with self.assertRaises(fleet_runtime.DeclinedRuntimeWithheld):
+            fleet_runtime.route_explained(*args, review_claude_gate="closed")
+        row["labels"].append("fleet:runtime-codex")
+        self.assertTrue(fleet_task_class._declined("review", row, role, env=env))
 
     def test_incident_reasons_are_temporary(self):
         reasons = (

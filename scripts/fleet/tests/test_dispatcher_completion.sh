@@ -515,7 +515,7 @@ for reason in "RESULT=NO-DISPLAY exit=69" "RuntimeError: No Metal device" "missi
     printf '5' > "$COUNTS_DIR/task-engine-42"
     comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: worker/opus @mac-pool-3 $reason\"}]"
     record 1 task:engine:42 "" "" "" codex
-    complete >/dev/null
+    FLEET_RUNTIMES=claude,codex complete >/dev/null
     assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "4" "$reason: below the park threshold"
     route=$(python3 -c "
 import sys; sys.path.insert(0, sys.argv[1])
@@ -528,6 +528,11 @@ print(tasks._declined('task', row, 'worker', env=env),
 " "$SCRIPT_DIR" | tr -d '\r')
     assert_eq "$route" "False claude" "$reason: eligible for Claude even across a gate hold"
 done
+record 1 task:engine:42 "" "" "" codex
+FLEET_RUNTIMES=codex complete >/dev/null
+assert_absent "$(cat "$FLEET_STATE_DIR/declined/task-engine-42")" "device=unavailable" \
+    "a Codex-only host keeps the temporary decline"
+assert_eq "$(cat "$COUNTS_DIR/task-engine-42")" "4" "no handback without Claude"
 comments '[]'
 
 echo "T8b: noop keeps the target counter; later progress clears it"
