@@ -8,6 +8,7 @@
 //   local font = IRText.loadFont(path)       -- .bdf, .ttf, .otf or .irfont, run-dir relative
 //   local mono = IRText.builtin()            -- Irreden Mono
 //   IRText.setDefault(font, sizePx)          -- every widget's text
+//   IRText.registerSizeSetting()             -- a TEXT SIZE settings-menu row
 //   local scale = IRText.textScale()         -- device pixels per style pixel
 //   local sizes = IRText.strikeSizes(font?)  -- sizes a strike draws unscaled
 //   local px = IRText.stepSize(sizePx, direction, font?)  -- next such size
@@ -16,7 +17,8 @@
 //
 // A font is an integer handle. A text `spec` is an `IRText.Size` value (absent
 // or nil = LARGE) or a font spec `{ font = <font>, size = <px> }`, where an
-// absent `font` or `size` takes the default `setDefault` set. Every call that
+// absent `font` or `size` takes the default `setDefault` set, at the size the
+// default draws (`Text::defaultDrawnSizePx`). Every call that
 // takes a spec reads it through textSpecFromLua; in-picture text, which keeps
 // the lattice sets, reads an `IRText.Size` alone through textSizeFromLua.
 //
@@ -35,6 +37,7 @@
 #include <irreden/render/font_data.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_default.hpp>
+#include <irreden/render/text_size_setting.hpp>
 #include <irreden/render/text_size_steps.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/voxel_text.hpp>
@@ -156,7 +159,7 @@ inline IRPrefab::Text::TextSpec textSpecFromLua(const sol::object &value, const 
     IRPrefab::Text::TextSpec spec{IRRender::TextSize::LARGE, 1, 0};
     spec.font_ = fontOrDefaultFromLua(font, caller);
     spec.sizePx_ = size.get_type() == sol::type::lua_nil
-                       ? IRPrefab::Text::defaultSizePx()
+                       ? IRPrefab::Text::defaultDrawnSizePx()
                        : pixelSizeFromLua(size, caller, "a font spec's size");
     return spec;
 }
@@ -244,6 +247,8 @@ inline void bindText(LuaScript &script) {
             pixelSizeFromLua(sizePx, "IRText.setDefault", "sizePx")
         );
     };
+
+    text["registerSizeSetting"] = []() { IRPrefab::Text::registerTextSizeSetting(); };
 
     text["textScale"] = []() -> lua_Integer {
         return static_cast<lua_Integer>(IRPrefab::Text::textScale());

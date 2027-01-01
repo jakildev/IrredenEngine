@@ -67,6 +67,14 @@ struct SettingEntry {
     // ENUM only — one label per value, indexed by the value itself.
     std::vector<std::string> enumLabels_;
 
+    // ENUM only, optional — for a list that changes while the program runs.
+    // Brings the `enumLabels_` it is handed up to date and returns whether it
+    // changed them. `C_SettingsRegistry::refreshEnumLabels` calls it, so a
+    // reader refreshes first and then reads `enumLabels_`. The menu asks every
+    // frame it is open: leave an unchanged list untouched and allocate
+    // nothing. It may not register a setting either.
+    std::function<bool(std::vector<std::string> &)> liveEnumLabels_;
+
     // FLOAT only — slider bounds.
     float min_ = 0.0f;
     float max_ = 1.0f;
@@ -137,6 +145,23 @@ struct C_SettingsRegistry {
         set(index, value);
     }
 
+    // Brings a live ENUM setting's `enumLabels_` up to date. True when they
+    // changed, which gives every index a new meaning: the caller re-reads the
+    // value rather than keep one it held. False for a setting with fixed
+    // labels.
+    bool refreshEnumLabels(std::size_t index) {
+        SettingEntry &entry = settings_.at(index);
+        if (!entry.liveEnumLabels_) {
+            return false;
+        }
+        CallbackScope scope{*this};
+        return entry.liveEnumLabels_(entry.enumLabels_);
+    }
+
+    bool refreshEnumLabels(std::string_view name) {
+        return refreshEnumLabels(requireIndex(name));
+    }
+
   private:
     struct CallbackScope {
         explicit CallbackScope(C_SettingsRegistry &registry)
@@ -195,6 +220,27 @@ inline void registerBool(
     registry().registerSetting(std::move(entry));
 }
 
+namespace detail {
+
+// An ENUM entry with no labels yet: the int-valued pair adapted onto the
+// entry's float-valued one.
+inline IRComponents::SettingEntry enumEntry(
+    std::string name,
+    std::function<int()> get,
+    std::function<void(int)> set,
+    std::string description
+) {
+    IRComponents::SettingEntry entry;
+    entry.name_ = std::move(name);
+    entry.description_ = std::move(description);
+    entry.kind_ = IRComponents::SettingEntry::Kind::ENUM;
+    entry.get_ = [get = std::move(get)] { return static_cast<float>(get()); };
+    entry.set_ = [set = std::move(set)](float value) { set(static_cast<int>(value)); };
+    return entry;
+}
+
+} // namespace detail
+
 /// Registers a dropdown-backed enumerated setting. @p labels is indexed by the
 /// value @p get returns, so the labels must cover the full range the setter
 /// accepts — an out-of-range value renders as the dropdown's "---" placeholder
@@ -206,13 +252,29 @@ inline void registerEnum(
     std::function<void(int)> set,
     std::string description = {}
 ) {
-    IRComponents::SettingEntry entry;
-    entry.name_ = std::move(name);
-    entry.description_ = std::move(description);
-    entry.kind_ = IRComponents::SettingEntry::Kind::ENUM;
+    IRComponents::SettingEntry entry =
+        detail::enumEntry(std::move(name), std::move(get), std::move(set), std::move(description));
     entry.enumLabels_ = std::move(labels);
-    entry.get_ = [get = std::move(get)] { return static_cast<float>(get()); };
-    entry.set_ = [set = std::move(set)](float value) { set(static_cast<int>(value)); };
+    registry().registerSetting(std::move(entry));
+}
+
+/// Registers a dropdown-backed enumerated setting whose labels change while
+/// the program runs. @p labels brings the list it is handed up to date and
+/// returns whether it changed it; nothing is read at registration. The
+/// settings menu asks every frame it is open and shows a changed list at once,
+/// in the row width it was opened with, so @p labels leaves an unchanged list
+/// untouched and allocates nothing. @p get returns an index into the list as
+/// @p labels leaves it, or a value outside it for the "---" placeholder.
+inline void registerLiveEnum(
+    std::string name,
+    std::function<bool(std::vector<std::string> &)> labels,
+    std::function<int()> get,
+    std::function<void(int)> set,
+    std::string description = {}
+) {
+    IRComponents::SettingEntry entry =
+        detail::enumEntry(std::move(name), std::move(get), std::move(set), std::move(description));
+    entry.liveEnumLabels_ = std::move(labels);
     registry().registerSetting(std::move(entry));
 }
 

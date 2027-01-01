@@ -307,6 +307,16 @@ a route whose pass is not registered draws the lattice font.
   caller outside a frame; it reads the composite route registered at the
   call. A control that changes the size of text steps along this list, so it
   never lands on a replicated strike.
+- **Text size setting.** `Text::registerTextSizeSetting()` (Lua
+  `IRText.registerSizeSetting()`) adds a `TEXT SIZE` row to the settings menu
+  and sets the widget theme's `snapSizeToStrikes_`. The row lists the default
+  font's `strikeSizes` at the text scale, so its list changes with
+  `TEXT SCALE`. The theme's `sizePx_` stays the size that was asked for;
+  default text draws at `Text::drawnSizePx`, the listed size nearest it, the
+  smaller of two equally near. Irreden Mono asked for 20 draws 18 at scale 2
+  and 20 again at scale 1. A creation opts in; the row lists nothing while the
+  default is the lattice sets or a family with an outline source. The choice
+  lasts for the run, like the text scale.
 - **Chain order** is unchanged: the font's own entry, then each fallback's in
   manifest order. A codepoint draws from the first entry that has it; one no
   entry has draws the first entry's box.

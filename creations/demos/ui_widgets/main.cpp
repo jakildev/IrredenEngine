@@ -50,16 +50,20 @@
 #include <irreden/render/gui_layout_audit.hpp>
 #include <irreden/render/gui_test_assertions.hpp>
 #include <irreden/render/presentation.hpp>
+#include <irreden/render/text_scale_setting.hpp>
+#include <irreden/render/text_size_setting.hpp>
 #include <irreden/render/widgets.hpp>
 #include <irreden/render/widget_theme.hpp>
 
 // Commands
 #include <irreden/common/command_suite_capture.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <iterator>
 #include <list>
 #include <string>
+#include <vector>
 
 namespace IRWidgetsDemo {
 
@@ -162,7 +166,14 @@ constexpr IRVideo::GuiTestShot kShots[] = {
     {{1.0f, IRMath::vec2(0.0f), 0.0f, "number_field_cancelled"},
      kCancelledEvents,
      static_cast<int>(std::size(kCancelledEvents))},
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "text_size_scale_one"}, nullptr, 0},
+    {{1.0f, IRMath::vec2(0.0f), 0.0f, "text_size_scale_two"}, nullptr, 0},
 };
+constexpr int kTextSizeScaleOneShot = 6;
+static_assert(
+    std::size(kShots) == kTextSizeScaleOneShot + 2,
+    "the two text size shots close the table: they leave the text scale and size changed"
+);
 
 struct ExpectedState {
     bool editing_;
@@ -246,6 +257,78 @@ const IRPrefab::GuiTest::Assertion kIdleAssertions[] = {
     IRPrefab::GuiTest::predicate(&missingImageDrawsPlaceholder, nullptr, "missing_placeholder"),
 };
 
+// The TEXT SIZE row at one text scale: what it lists, which entry it shows,
+// and the strike the theme's text is drawn from.
+struct TextSizeExpected {
+    int scale_;
+    const char *listed_;
+    const char *selected_;
+    int strikePx_;
+};
+
+// 11 is asked for at scale 1. Scale 2 lists no 11, and 10 and 12 are equally
+// near it, so the smaller is drawn.
+constexpr const char *kTextSizeAsked = "11";
+constexpr TextSizeExpected kTextSizeAtOne{1, "11 12 16 20 24 36 48", kTextSizeAsked, 11};
+constexpr TextSizeExpected kTextSizeAtTwo{2, "6 8 10 12 18 24", "10", 20};
+
+const std::vector<std::string> &textSizeLabels() {
+    auto &registry = IRPrefab::Settings::registry();
+    registry.refreshEnumLabels(IRPrefab::Text::kTextSizeSettingName);
+    return registry.find(IRPrefab::Text::kTextSizeSettingName)->enumLabels_;
+}
+
+// Drives the two rows' setters, the ones the settings menu applies.
+void driveTextSizeShot(int shotIndex) {
+    auto &registry = IRPrefab::Settings::registry();
+    registry.set(
+        IRPrefab::Text::kTextScaleSettingName,
+        shotIndex == kTextSizeScaleOneShot ? 1.0f : 2.0f
+    );
+    if (shotIndex != kTextSizeScaleOneShot) {
+        return;
+    }
+    const std::vector<std::string> &labels = textSizeLabels();
+    const auto asked = std::find(labels.begin(), labels.end(), kTextSizeAsked);
+    if (asked != labels.end()) {
+        registry.set(
+            IRPrefab::Text::kTextSizeSettingName,
+            static_cast<float>(asked - labels.begin())
+        );
+    }
+}
+
+bool textSizeRow(const void *context, std::string &actual) {
+    const auto &expected = *static_cast<const TextSizeExpected *>(context);
+    const std::vector<std::string> &labels = textSizeLabels();
+    std::string listed;
+    for (const std::string &label : labels) {
+        listed += (listed.empty() ? "" : " ") + label;
+    }
+    const int index =
+        static_cast<int>(IRPrefab::Settings::registry().get(IRPrefab::Text::kTextSizeSettingName));
+    const std::string selected = index >= 0 && index < static_cast<int>(labels.size())
+                                     ? labels[static_cast<std::size_t>(index)]
+                                     : "---";
+    const IRPrefab::Text::TextSpec themeText =
+        IRPrefab::Widget::detail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    const bool native = IRPrefab::Text::isNative(themeText);
+    const int strikePx = native ? themeText.native_.strike_->pixelSize_ : 0;
+    const int factor = native ? themeText.native_.factor_ : 0;
+    const int latched = IRPrefab::Text::screenQueue().textScale_;
+    actual = "scale=" + std::to_string(latched) + " listed=" + listed + " selected=" + selected +
+             " strike_px=" + std::to_string(strikePx) + " factor=" + std::to_string(factor);
+    return latched == expected.scale_ && listed == expected.listed_ &&
+           selected == expected.selected_ && strikePx == expected.strikePx_ && factor == 1;
+}
+
+const IRPrefab::GuiTest::Assertion kTextSizeAtOneAssertions[] = {
+    IRPrefab::GuiTest::predicate(&textSizeRow, &kTextSizeAtOne, "text_size_row_at_scale_one"),
+};
+const IRPrefab::GuiTest::Assertion kTextSizeAtTwoAssertions[] = {
+    IRPrefab::GuiTest::predicate(&textSizeRow, &kTextSizeAtTwo, "text_size_row_at_scale_two"),
+};
+
 IRPrefab::GuiTest::LatchState g_guiLatch;
 
 void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
@@ -263,6 +346,14 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
     } else if (shotIndex == 5) {
         assertions = kCancelledAssertions;
         count = static_cast<int>(std::size(kCancelledAssertions));
+    } else if (shotIndex == kTextSizeScaleOneShot) {
+        driveTextSizeShot(shotIndex);
+        assertions = kTextSizeAtOneAssertions;
+        count = static_cast<int>(std::size(kTextSizeAtOneAssertions));
+    } else if (shotIndex == kTextSizeScaleOneShot + 1) {
+        driveTextSizeShot(shotIndex);
+        assertions = kTextSizeAtTwoAssertions;
+        count = static_cast<int>(std::size(kTextSizeAtTwoAssertions));
     }
     IRPrefab::GuiTest::onFrame(
         g_guiLatch,
@@ -460,6 +551,7 @@ void initCommands() {
     IRPrefab::Camera::registerStandardKeyboardCommands({.omit_ = {IRCommand::CLOSE_WINDOW}});
     IRCommand::registerCaptureCommands();
     IRPrefab::Presentation::registerCommands(IRWidgetsDemo::kPresentationOptions);
+    IRPrefab::Text::registerTextSizeSetting();
     if (IRWidgetsDemo::g_autoWarmupFrames > 0) {
         IRCommand::createCommand(
             IRInput::KEY_MOUSE,

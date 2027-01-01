@@ -5,6 +5,7 @@
 
 #include <irreden/render/font_data.hpp>
 #include <irreden/render/text.hpp>
+#include <irreden/render/text_size_steps.hpp>
 #include <irreden/render/widget_theme.hpp>
 
 namespace IRPrefab::Text {
@@ -33,8 +34,34 @@ inline IRRender::FontId defaultFont() {
     return IRPrefab::Widget::defaultTheme().font_;
 }
 
+// The size `setDefault` was given. Text that names no size draws at
+// `defaultDrawnSizePx`.
 inline int defaultSizePx() {
     return IRPrefab::Widget::defaultTheme().sizePx_;
+}
+
+// The pixel size `theme`'s text draws at when the text scale is `textScale`:
+// `sizePx_`, or under `snapSizeToStrikes_` the size nearest it that the
+// theme's font draws from a strike of its own (`nearestStrikeSize`).
+inline int drawnSizePx(
+    const IRPrefab::Widget::WidgetTheme &theme,
+    const IRComponents::C_FontLibrary *fonts,
+    int textScale
+) {
+    if (!theme.snapSizeToStrikes_ || fonts == nullptr) {
+        return theme.sizePx_;
+    }
+    return nearestStrikeSize(*fonts, theme.font_, textScale, theme.sizePx_);
+}
+
+// The pixel size default text draws at as things stand: `drawnSizePx` at the
+// text scale `textScale` returns.
+inline int defaultDrawnSizePx() {
+    return drawnSizePx(
+        IRPrefab::Widget::defaultTheme(),
+        IREntity::singletonOrNull<IRComponents::C_FontLibrary>(),
+        textScale()
+    );
 }
 
 } // namespace IRPrefab::Text

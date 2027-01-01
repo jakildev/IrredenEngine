@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <irreden/ir_math.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_scale_setting.hpp>
@@ -251,6 +252,58 @@ TEST_F(TextScale, FontStepSizeFollowsTheFamilysSource) {
     EXPECT_TRUE(IRPrefab::Text::strikeSizes(m_fonts, IRRender::kInvalidFontId, 1).empty());
     EXPECT_EQ(stepSize(m_fonts, IRRender::kInvalidFontId, 1, 12, 1), 12);
     EXPECT_EQ(stepSize(m_fonts, outline + 1, 1, 12, -1), 12);
+}
+
+TEST_F(TextScale, StrikeSizeAboveWalksTheListInOrder) {
+    using IRPrefab::Text::strikeSizeAbove;
+    for (int scale = 1; scale <= 4; ++scale) {
+        std::vector<int> walked;
+        for (int size = strikeSizeAbove(m_fonts, m_mono, scale, 0); size != 0;
+             size = strikeSizeAbove(m_fonts, m_mono, scale, size)) {
+            walked.push_back(size);
+        }
+        EXPECT_EQ(walked, IRPrefab::Text::strikeSizes(m_fonts, m_mono, scale)) << "scale " << scale;
+    }
+    EXPECT_EQ(strikeSizeAbove(m_fonts, m_mono, 2, 11), 12) << "11 itself is not listed at 2";
+    EXPECT_EQ(strikeSizeAbove(m_fonts, m_mono, 1, 48), 0);
+    EXPECT_EQ(strikeSizeAbove(m_fonts, m_mono, 7, 0), 0) << "no strike divides by 7";
+    EXPECT_EQ(strikeSizeAbove(m_fonts, m_mono, 0, 0), 0);
+    EXPECT_EQ(strikeSizeAbove(m_fonts, IRRender::kInvalidFontId, 1, 0), 0);
+    const IRRender::FontId outline = outlineWithMonoFallback();
+    ASSERT_NE(outline, IRRender::kInvalidFontId);
+    EXPECT_EQ(strikeSizeAbove(m_fonts, outline, 1, 0), 0) << "an outline lists nothing";
+}
+
+TEST_F(TextScale, NearestStrikeSizeIsTheNearestListedSizeTheSmallerOnATie) {
+    using IRPrefab::Text::nearestStrikeSize;
+    EXPECT_EQ(nearestStrikeSize(m_fonts, m_mono, 2, 16), 18);
+    EXPECT_EQ(nearestStrikeSize(m_fonts, m_mono, 1, 18), 16) << "16 and 20 are equally near";
+    EXPECT_EQ(nearestStrikeSize(m_fonts, m_mono, 2, 11), 10) << "10 and 12 are equally near";
+    EXPECT_EQ(nearestStrikeSize(m_fonts, m_mono, 1, 100), 48);
+    EXPECT_EQ(nearestStrikeSize(m_fonts, m_mono, 4, 1), 3);
+
+    for (int scale = 1; scale <= 4; ++scale) {
+        const std::vector<int> sizes = IRPrefab::Text::strikeSizes(m_fonts, m_mono, scale);
+        ASSERT_FALSE(sizes.empty());
+        for (int sizePx = 1; sizePx <= 60; ++sizePx) {
+            int expected = sizes.front();
+            for (const int size : sizes) {
+                if (IRMath::abs(size - sizePx) < IRMath::abs(expected - sizePx)) {
+                    expected = size;
+                }
+            }
+            EXPECT_EQ(nearestStrikeSize(m_fonts, m_mono, scale, sizePx), expected)
+                << sizePx << " px at scale " << scale;
+        }
+    }
+
+    EXPECT_EQ(nearestStrikeSize(m_fonts, m_mono, 7, 13), 13) << "no strike divides by 7";
+    EXPECT_EQ(nearestStrikeSize(m_fonts, m_mono, 0, 13), 13);
+    EXPECT_EQ(nearestStrikeSize(m_fonts, IRRender::kInvalidFontId, 1, 13), 13);
+    const IRRender::FontId outline = outlineWithMonoFallback();
+    ASSERT_NE(outline, IRRender::kInvalidFontId);
+    EXPECT_EQ(nearestStrikeSize(m_fonts, outline, 2, 13), 13) << "an outline draws every size";
+    EXPECT_EQ(nearestStrikeSize(m_fonts, outline + 1, 1, 13), 13);
 }
 
 TEST_F(TextScale, ResolvedSpecCarriesTheFactorIntoMetrics) {

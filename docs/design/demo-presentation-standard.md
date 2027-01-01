@@ -31,7 +31,7 @@ missing is adoption, one shared convention, and four small facilities.
 |---|---|
 | A list of every command and its key | `IRPrefab::HelpOverlay` (`engine/prefabs/irreden/render/help_overlay.hpp`): a panel generated from the command registry, toggled by F1 by default |
 | Frame statistics | `IRPrefab::PerfHud` (`perf_hud.hpp`), F3 |
-| Viewer-tunable values | `IRPrefab::Settings::register{Bool,Enum,Float}` (`engine/prefabs/irreden/common/settings_registry.hpp`, Lua `IRSettings`) and the settings menu on Escape |
+| Viewer-tunable values | `IRPrefab::Settings::register{Bool,Enum,LiveEnum,Float}` (`engine/prefabs/irreden/common/settings_registry.hpp`, Lua `IRSettings`) and the settings menu on Escape |
 | Rebinding and searching actions | The Actions window, `Widget::bindAction`, keycap badges while Alt is held ([`command-actions-keymap.md`](command-actions-keymap.md)) |
 | Knowing what the cursor is over | The GUI hover-state singleton (`component_gui_hover_state.hpp`) and entity hover detection (`system_entity_hover_detect.hpp`) |
 | A consistent look | The widget theme singleton (`component_widget_theme.hpp`) |

@@ -8,6 +8,10 @@
 #include <irreden/render/presentation_probe.hpp>
 #include <irreden/render/systems/system_settings_menu.hpp>
 
+#include <stdexcept>
+#include <string>
+#include <vector>
+
 namespace {
 
 // SETTINGS_MENU caches its built widgets' ids (`panel_`,
@@ -253,6 +257,111 @@ TEST_F(SettingsMenuResetTest, FloatSliderClampsExternalValuesWithoutWritingThemB
     tickMenu();
     EXPECT_FLOAT_EQ(settingValue, kEditedValue);
     EXPECT_EQ(setterCalls, 1);
+}
+
+// A live label source that shows `labels` as they stand at each refresh.
+auto showing(const std::vector<std::string> &labels) {
+    return [&labels](std::vector<std::string> &shown) {
+        if (shown == labels) {
+            return false;
+        }
+        shown = labels;
+        return true;
+    };
+}
+
+TEST_F(SettingsMenuResetTest, LiveEnumLabelsRefreshOnlyWhenTheyChange) {
+    std::vector<std::string> labels{"A", "B"};
+    IRPrefab::Settings::registerLiveEnum("LIVE", showing(labels), [] { return 0; }, [](int) {});
+    IRPrefab::Settings::registerEnum("FIXED", {"X", "Y"}, [] { return 0; }, [](int) {});
+    auto &registry = IRPrefab::Settings::registry();
+    ASSERT_NE(registry.find("LIVE"), nullptr);
+    EXPECT_TRUE(registry.find("LIVE")->enumLabels_.empty()) << "nothing is read at registration";
+
+    EXPECT_TRUE(registry.refreshEnumLabels("LIVE"));
+    EXPECT_EQ(registry.find("LIVE")->enumLabels_, labels);
+    EXPECT_FALSE(registry.refreshEnumLabels("LIVE"));
+
+    labels = {"A", "B", "C"};
+    EXPECT_TRUE(registry.refreshEnumLabels("LIVE"));
+    EXPECT_EQ(registry.find("LIVE")->enumLabels_, labels);
+
+    EXPECT_FALSE(registry.refreshEnumLabels("FIXED"));
+    EXPECT_EQ(registry.find("FIXED")->enumLabels_, (std::vector<std::string>{"X", "Y"}));
+    EXPECT_THROW(registry.refreshEnumLabels("MISSING"), std::out_of_range);
+
+    IRPrefab::Settings::registerLiveEnum(
+        "REENTRANT",
+        [](std::vector<std::string> &) {
+            IRPrefab::Settings::registerBool("LATE", [] { return false; }, [](bool) {});
+            return false;
+        },
+        [] { return 0; },
+        [](int) {}
+    );
+    EXPECT_THROW(registry.refreshEnumLabels("REENTRANT"), std::logic_error);
+    EXPECT_EQ(registry.find("LATE"), nullptr);
+}
+
+TEST_F(SettingsMenuResetTest, LiveEnumRowTakesAChangedListAndTheGettersValueWithoutAnEdit) {
+    IRCommand::CommandManager commandManager;
+    std::vector<std::string> labels{"11", "12", "16"};
+    int value = 2;
+    int setterCalls = 0;
+    IRPrefab::Settings::registerLiveEnum(
+        "LIVE",
+        showing(labels),
+        [&] { return value; },
+        [&](int index) {
+            ++setterCalls;
+            value = index;
+        }
+    );
+
+    using Menu = IRSystem::System<IRSystem::SETTINGS_MENU>;
+    const auto sysId = IRSystem::createSystem<IRSystem::SETTINGS_MENU>();
+    auto *menu = m_system_manager.getSystemParams<Menu>(sysId);
+    ASSERT_NE(menu, nullptr);
+    IRPrefab::SettingsMenu::setOpen(true);
+    menu->buildMenuForCanvas(IRMath::ivec2(320, 240));
+    ASSERT_EQ(menu->rows_.size(), 1u);
+    const auto dropdown = menu->rows_.front().control_;
+    const auto items = [&]() -> const std::vector<std::string> & {
+        return IREntity::getComponent<IRComponents::C_WidgetDropdown>(dropdown).items_;
+    };
+    const auto tickMenu = [&] {
+        menu->beginTick();
+        menu->tick(IRPrefab::SettingsMenu::state());
+        menu->endTick();
+    };
+    EXPECT_EQ(items(), labels) << "the menu reads the live labels as it opens";
+    EXPECT_EQ(IRPrefab::Widget::dropdownSelectedIndex(dropdown), 2);
+
+    // The list shrinks under the selection: the widget clamps, which must not
+    // read as the user picking the clamped row.
+    labels = {"6", "8"};
+    value = 0;
+    tickMenu();
+    EXPECT_EQ(items(), labels);
+    EXPECT_EQ(IRPrefab::Widget::dropdownSelectedIndex(dropdown), 0);
+    tickMenu();
+    EXPECT_EQ(setterCalls, 0);
+
+    labels = {};
+    value = -1;
+    tickMenu();
+    tickMenu();
+    EXPECT_TRUE(items().empty());
+    EXPECT_EQ(IRPrefab::Widget::dropdownSelectedIndex(dropdown), -1);
+    EXPECT_EQ(setterCalls, 0);
+
+    labels = {"3", "4", "5"};
+    value = 1;
+    tickMenu();
+    IRPrefab::Widget::setDropdownSelectedIndex(dropdown, 2);
+    tickMenu();
+    EXPECT_EQ(setterCalls, 1) << "a pick in an unchanged list is an edit";
+    EXPECT_EQ(value, 2);
 }
 
 TEST(SettingsMenuProbeTest, EveryRowDescribedFailsWhenOneDescriptionIsEmpty) {
