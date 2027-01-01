@@ -10,10 +10,12 @@
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_scale_setting.hpp>
+#include <irreden/render/text_size_steps.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -135,6 +137,93 @@ TEST_F(TextScale, SettingsRowReadsAndPinsTheTextScale) {
     EXPECT_EQ(row->get_(), 3.0f);
     row->set_(0.0f);
     EXPECT_EQ(IRPrefab::Text::textScaleSetting(), 0);
+}
+
+// Irreden Mono's strike sizes, the bold 16 beside the regular one.
+constexpr int kMonoStrikePx[] = {11, 12, 16, 16, 20, 24, 36, 48};
+
+TEST_F(TextScale, StrikeSizesAreTheStrikesTheScaleDividesWhole) {
+    using IRPrefab::Text::strikeSizes;
+    EXPECT_EQ(strikeSizes(kMonoStrikePx, 1), (std::vector<int>{11, 12, 16, 20, 24, 36, 48}));
+    EXPECT_EQ(strikeSizes(kMonoStrikePx, 2), (std::vector<int>{6, 8, 10, 12, 18, 24}));
+    EXPECT_EQ(strikeSizes(kMonoStrikePx, 3), (std::vector<int>{4, 8, 12, 16}));
+    EXPECT_EQ(strikeSizes(kMonoStrikePx, 4), (std::vector<int>{3, 4, 5, 6, 9, 12}));
+    EXPECT_EQ(strikeSizes(kMonoStrikePx, 5), (std::vector<int>{4}));
+    EXPECT_TRUE(strikeSizes(kMonoStrikePx, 7).empty());
+    EXPECT_TRUE(strikeSizes({}, 2).empty());
+    EXPECT_THROW(strikeSizes(kMonoStrikePx, 0), std::runtime_error);
+}
+
+TEST_F(TextScale, StepSizeMovesToTheNextListedSizeAndStopsAtTheEnds) {
+    using IRPrefab::Text::stepSize;
+    struct Row {
+        int scale_;
+        int sizePx_;
+        int larger_;
+        int smaller_;
+    };
+    constexpr Row kTable[] = {
+        {1, 16, 20, 12},
+        {1, 24, 36, 20},
+        {1, 11, 12, 11},
+        {1, 48, 48, 36},
+        {1, 13, 16, 12},
+        {1, 60, 60, 48},
+        {1, 5, 11, 5},
+        {2, 12, 18, 10},
+        {2, 16, 18, 12},
+        {2, 24, 24, 18},
+        {3, 12, 16, 8},
+        {3, 4, 8, 4},
+        {4, 6, 9, 5},
+        {4, 12, 12, 9},
+        {4, 3, 4, 3},
+    };
+    for (const Row &row : kTable) {
+        const std::vector<int> sizes = IRPrefab::Text::strikeSizes(kMonoStrikePx, row.scale_);
+        EXPECT_EQ(stepSize(sizes, row.sizePx_, 1), row.larger_)
+            << row.sizePx_ << " px at scale " << row.scale_;
+        EXPECT_EQ(stepSize(sizes, row.sizePx_, -1), row.smaller_)
+            << row.sizePx_ << " px at scale " << row.scale_;
+        EXPECT_EQ(stepSize(sizes, row.sizePx_, 0), row.sizePx_);
+    }
+    EXPECT_EQ(stepSize({}, 12, 1), 12);
+    EXPECT_EQ(stepSize({}, 12, -1), 12);
+}
+
+// The list is exactly the sizes the selector draws from a strike of the
+// target size at factor 1: no listed size is replicated or drawn smaller, and
+// no unlisted size up to the largest strike is drawn that way.
+TEST_F(TextScale, FontStrikeSizesAreTheSizesTheSelectorDrawsUnscaled) {
+    for (int scale = 1; scale <= 4; ++scale) {
+        const std::vector<int> sizes = IRPrefab::Text::strikeSizes(m_fonts, m_mono, scale);
+        EXPECT_EQ(sizes, IRPrefab::Text::strikeSizes(kMonoStrikePx, scale)) << "scale " << scale;
+        for (int sizePx = 1; sizePx <= 48; ++sizePx) {
+            const auto selected = select(sizePx, scale);
+            const bool exact = selected.strike_ != nullptr && selected.factor_ == 1 &&
+                               selected.strike_->pixelSize_ == sizePx * scale;
+            const bool listed = std::find(sizes.begin(), sizes.end(), sizePx) != sizes.end();
+            EXPECT_EQ(listed, exact) << sizePx << " px at scale " << scale;
+        }
+    }
+}
+
+TEST_F(TextScale, FontStepSizeFollowsTheFamilysSource) {
+    using IRPrefab::Text::stepSize;
+    EXPECT_EQ(stepSize(m_fonts, m_mono, 2, 12, 1), 18);
+    EXPECT_EQ(stepSize(m_fonts, m_mono, 2, 12, -1), 10);
+    EXPECT_EQ(stepSize(m_fonts, m_mono, 2, 24, 1), 24);
+
+    const IRRender::FontId outline = outlineWithMonoFallback();
+    ASSERT_NE(outline, IRRender::kInvalidFontId);
+    EXPECT_TRUE(IRPrefab::Text::strikeSizes(m_fonts, outline, 2).empty());
+    EXPECT_EQ(stepSize(m_fonts, outline, 2, 13, 1), 14);
+    EXPECT_EQ(stepSize(m_fonts, outline, 2, 13, -1), 12);
+    EXPECT_EQ(stepSize(m_fonts, outline, 2, 1, -1), 1);
+
+    EXPECT_TRUE(IRPrefab::Text::strikeSizes(m_fonts, IRRender::kInvalidFontId, 1).empty());
+    EXPECT_EQ(stepSize(m_fonts, IRRender::kInvalidFontId, 1, 12, 1), 12);
+    EXPECT_EQ(stepSize(m_fonts, outline + 1, 1, 12, -1), 12);
 }
 
 TEST_F(TextScale, ResolvedSpecCarriesTheFactorIntoMetrics) {

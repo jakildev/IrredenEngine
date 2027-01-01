@@ -298,6 +298,15 @@ a route whose pass is not registered draws the lattice font.
   Irreden Mono 12 at scale 2 is the 24 strike, 16 at scale 2 is the 16 strike
   replicated by 2. A family with no strike at or below `target` contributes no
   entry.
+- **Sizes a strike draws.** For a bitmap-only family, only a size whose
+  `target` is itself a regular strike draws at factor 1.
+  `Text::strikeSizes(fonts, font, textScale)` lists those sizes (Irreden Mono:
+  11, 12, 16, 20, 24, 36, 48 at scale 1 and 6, 8, 10, 12, 18, 24 at scale 2),
+  and `Text::stepSize` moves a size to its neighbour in the list
+  (`text_size_steps.hpp`). `Text::textScale()` is the scale as it stands for a
+  caller outside a frame; it reads the composite route registered at the
+  call. A control that changes the size of text steps along this list, so it
+  never lands on a replicated strike.
 - **Chain order** is unchanged: the font's own entry, then each fallback's in
   manifest order. A codepoint draws from the first entry that has it; one no
   entry has draws the first entry's box.
@@ -325,6 +334,12 @@ int caretOffset(std::string_view utf8, std::size_t byteIndex, const TextSpec &sp
 local mono = IRText.loadFont("data/fonts/spleen/spleen.irfont")
 IRText.setDefault(IRText.builtin(), 12)
 IRGui.makeLabel(x, y, "Half extents", color, { font = mono, size = 16 })
+```
+
+```lua
+-- "Text larger": the next size the default font draws from a strike of its own.
+local larger = IRText.stepSize(sizePx, 1)      -- IRText.strikeSizes() is the list
+IRText.setDefault(IRText.builtin(), larger)
 ```
 
 - `C_TextStyle` gains `font_` and `sizePx_`. A style with no font keeps the

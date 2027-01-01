@@ -7,7 +7,10 @@
 #include <irreden/command/command_manager.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/components/component_text_style_lua.hpp>
+#include <irreden/render/components/component_gui_canvas.hpp>
 #include <irreden/render/components/component_widget.hpp>
+#include <irreden/render/gui_canvas.hpp>
+#include <irreden/render/systems/system_gui_canvas_to_screen.hpp>
 #include <irreden/render/text_default.hpp>
 #include <irreden/render/widget_text_layout.hpp>
 #include <irreden/render/widget_theme.hpp>
@@ -60,6 +63,15 @@ class LuaTextFont : public testing::Test {
         queue.canvasSize_ = {640, 720};
         queue.texelScreenPx_ = {4.0f, 2.0f};
         IRPrefab::Text::resetScreenQueue(queue);
+    }
+
+    // Registers the screen composite without its `create()`, which builds GPU
+    // resources: the registry entry is all the route decision reads.
+    void registerScreenComposite() {
+        IRSystem::registerSystem<
+            IRSystem::GUI_CANVAS_TO_SCREEN,
+            IRComponents::C_TriangleCanvasTextures,
+            IRComponents::C_GuiCanvas>("GuiCanvasToScreen");
     }
 
     void run(const char *script) {
@@ -136,6 +148,86 @@ TEST_F(LuaTextFont, CppSetDefaultRejectsAnUnloadedFontAndANonPositiveSize) {
     EXPECT_EQ(IRPrefab::Text::defaultFont(), font);
     IRPrefab::Text::setDefault(IRRender::kInvalidFontId, 12);
     EXPECT_EQ(IRPrefab::Text::defaultFont(), IRRender::kInvalidFontId);
+}
+
+TEST_F(LuaTextFont, TextScaleReadsTheSettingOnTheScreenRouteOnly) {
+    ASSERT_EQ(IRRender::g_renderManager, nullptr) << "no window: the display's scale reads 1";
+    EXPECT_EQ(eval<int>("IRText.textScale()"), 1);
+    IRPrefab::Text::setTextScale(3);
+    EXPECT_EQ(eval<int>("IRText.textScale()"), 1) << "no screen composite: the framebuffer route";
+
+    registerScreenComposite();
+    EXPECT_EQ(eval<int>("IRText.textScale()"), 3);
+    IRPrefab::Text::setTextScale(0);
+    EXPECT_EQ(eval<int>("IRText.textScale()"), 1) << "the setting follows the display";
+
+    IRPrefab::Text::setTextScale(2);
+    IRPrefab::GuiCanvas::setPixelated(true);
+    EXPECT_EQ(eval<int>("IRText.textScale()"), 1) << "the pixelated GUI draws at scale 1";
+}
+
+TEST_F(LuaTextFont, StrikeSizesListTheSizesAStrikeDrawsAtTheTextScale) {
+    registerScreenComposite();
+    run("mono = IRText.loadFont(kMonoPath)");
+    using Sizes = std::vector<int>;
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{11, 12, 16, 20, 24, 36, 48}));
+    IRPrefab::Text::setTextScale(2);
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{6, 8, 10, 12, 18, 24}));
+    IRPrefab::Text::setTextScale(3);
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{4, 8, 12, 16}));
+    IRPrefab::Text::setTextScale(4);
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{3, 4, 5, 6, 9, 12}));
+    // A plain table: `ipairs` and `#` both walk it.
+    EXPECT_EQ(
+        eval<int>("(function() local n = 0 for _ in ipairs(IRText.strikeSizes(mono)) do n = n + 1 "
+                  "end return n end)()"),
+        6
+    );
+    EXPECT_EQ(eval<int>("#IRText.strikeSizes(mono)"), 6);
+
+    EXPECT_EQ(eval<int>("#IRText.strikeSizes()"), 0) << "the lattice default has no strike";
+    run("IRText.setDefault(mono, 12)");
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes()"), (Sizes{3, 4, 5, 6, 9, 12}));
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(nil)"), (Sizes{3, 4, 5, 6, 9, 12}));
+    EXPECT_NE(
+        error("IRText.strikeSizes(mono + 1)").find("IRText.strikeSizes: font must be"),
+        std::string::npos
+    );
+}
+
+TEST_F(LuaTextFont, StepSizeMovesThroughTheStrikeSizes) {
+    registerScreenComposite();
+    run("mono = IRText.loadFont(kMonoPath)");
+    EXPECT_EQ(eval<int>("IRText.stepSize(16, 1, mono)"), 20);
+    EXPECT_EQ(eval<int>("IRText.stepSize(16, -1, mono)"), 12);
+    EXPECT_EQ(eval<int>("IRText.stepSize(48, 1, mono)"), 48);
+    EXPECT_EQ(eval<int>("IRText.stepSize(11, -1, mono)"), 11);
+    EXPECT_EQ(eval<int>("IRText.stepSize(16, 0, mono)"), 16);
+    EXPECT_EQ(eval<int>("IRText.stepSize(16, 5, mono)"), 20) << "only the sign is read";
+
+    IRPrefab::Text::setTextScale(2);
+    EXPECT_EQ(eval<int>("IRText.stepSize(16, 1, mono)"), 18);
+    EXPECT_EQ(eval<int>("IRText.stepSize(16, -1, mono)"), 12);
+
+    EXPECT_EQ(eval<int>("IRText.stepSize(12, 1)"), 12) << "the lattice default has no steps";
+    run("IRText.setDefault(mono, 12)");
+    EXPECT_EQ(eval<int>("IRText.stepSize(12, 1)"), 18);
+    EXPECT_EQ(eval<int>("IRText.stepSize(12, -1, nil)"), 10);
+
+    for (const char *call : {"IRText.stepSize(0, 1, mono)", "IRText.stepSize(12.5, 1, mono)"}) {
+        EXPECT_NE(error(call).find("IRText.stepSize: sizePx must be"), std::string::npos) << call;
+    }
+    for (const char *call :
+         {"IRText.stepSize(12, 0.5, mono)",
+          "IRText.stepSize(12, nil, mono)",
+          "IRText.stepSize(12, 'up', mono)"}) {
+        EXPECT_NE(error(call).find("IRText.stepSize: direction must be"), std::string::npos)
+            << call;
+    }
+    EXPECT_NE(
+        error("IRText.stepSize(12, 1, mono + 1)").find("IRText.stepSize: font must be"),
+        std::string::npos
+    );
 }
 
 TEST_F(LuaTextFont, MeasureMatchesCpp) {
