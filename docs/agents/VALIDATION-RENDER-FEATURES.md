@@ -39,7 +39,7 @@ its name to this page's line in the index's area table.
 | Sphere shadow receiver | retained-sample sphere intersection, unchanged display normals, finite shadow routing, and an isolated external-blocker interior check | `python3 scripts/tests/test_render_sphere_shadow_receiver.py`; [native capture recipe and limits](https://github.com/jakildev/IrredenEngine/blob/d99aba4ccd648fd3c336b5b55fef85dbb8a8aceb/docs/pr-screenshots/codex/shape-shadow-sun-space/sphere-receiver/README.md) | shader adapters run in render-harness-tests.yml; native captures run manually |
 | Shadow edge geometry | how straight a fully-shadowed rim is, independent of how much is shadowed: local deviation from a straight fit, tread runs, rim orientations | `python3 scripts/render-shadow-edge-metric.py <capture.png> --roi <x,y,w,h> [--window <px>]` on SHADOW debug-overlay captures | render-harness-tests.yml tests the validator |
 | Shadow pan stability | a sampled sun-shadow mask stays on one world-space texel lattice during a whole-iso camera pan: after the known framebuffer translation, every shot has zero changed shadow pixels and zero edge displacement | `fleet-run IRCanvasStress --no-spin --no-auto-rotate --probe-particle-raster --debug-overlay shadow --zoom <1\|4> --sweep-pan 0 0 <256\|64> 0 17 --auto-screenshot 6`, then `python3 scripts/render-shadow-pan-stability-metric.py build/creations/demos/canvas_stress/save_files/screenshots --pan-to <256\|64> 0 --zoom <1\|4>`; `python3 scripts/tests/test_render_shadow_pan_stability_metric.py` runs hermetic pass, shifted-edge failure and blank-capture controls | native captures run manually; render-harness-tests.yml runs the validator controls |
-| Shadow shade-only change | every changed pixel between paired parent/head captures moves all RGB channels in one direction; reports lighter/darker counts and the 3×3-erosion depth of the changed region; the [re-bless clause](#shade-factor-re-bless-clause) it grades | `python3 scripts/render-shadow-shade-metric.py <parent-root> <head-root> <relative.png>...`; `python3 scripts/tests/test_render_shadow_shade_metric.py` runs shade-only pass, opposed-channel failure and identical-pair controls | native captures run manually; render-harness-tests.yml runs the validator controls |
+| Shadow shade-only change | every changed pixel between paired parent/head captures moves all RGB channels in one direction; reports lighter/darker counts and the 3×3-erosion depth of the changed region; the [re-bless clause](#shade-factor-re-bless-clause) it grades | `python3 scripts/render-shadow-shade-metric.py [--keep-going] [--twin ROW.png=TWIN.png] <parent-root> <head-root> [<relative.png> ...]`. Repeat `--twin` to grade rows on same-pose effect-off pairs. `python3 scripts/tests/test_render_shadow_shade_metric.py` runs direct, twin and batch controls. | native captures run manually; render-harness-tests.yml runs the validator controls |
 | Cardinal receiver edge speckles | one-trixel shadowed islands on the boundary between two lit faces of one albedo, sized in trixels measured from the capture so one ceiling grades every DPI scale, in lit presentation captures (debug overlays bypass the cardinal receiver path), against a per-row ceiling calibrated by a CPU shadow oracle (a true shadow tip can be one trixel wide); scoped to GRID cardinal receivers, not detached tumbling solids | `python3 scripts/render-shadow-speckle-metric.py <capture.png> [--roi <x,y,w,h>] [--max-edge-speckles <n>]`; `python3 scripts/render-verify.py --target IRCanvasStress` runs it as the `shadow-speckle` structural gate on the five GRID mode-switch, detach and impulse rows; [attribution, oracle and limits](../evidence/4763-canvas-stress-mismatch-attribution/README.md) | render-harness-tests.yml tests the validator and the manifest ceilings against the committed references and retained unlimited-receiver frames, at 2x and at rescaled 1x and 3x; native captures run manually |
 | Detached lighting | world-sun face colors at four cardinal camera yaws | `python3 scripts/render-detached-lighting-metric.py <yaw0.png> <yaw90.png> <yaw180.png> <yaw270.png>`; capture recipe in script help | none |
 | Rigid-cube receiver shadow | independently projected finite silhouette, geometric occlusion exclusion, alpha/palette/coverage controls and retained native pass/fail cases | `python3 scripts/tests/test_render_receiver_shadow_polygon.py`; [scope and evidence](../evidence/receiver-shadow-polygon/README.md) | render-harness-tests.yml |
@@ -64,7 +64,9 @@ captures.
   in the same direction: exact compare, no tolerance, no window. The direction
   is per pixel, so one pixel may get lighter while another gets darker. A row
   identical to its parent is reported as not moved. The Shadow shade-only
-  change row above grades it and exits non-zero on the first failing row.
+  change row above exits 1 on the first failing verdict. Use `--keep-going`
+  to print all selected rows and exit 1 if any verdict fails. Input errors
+  stop the run with exit 2.
 - **Parent.** The base branch's code built and captured in the same session as
   the head, at the same pose and presentation settings, with the harnesses' own
   command lines. A committed reference is never the parent for this class: it
@@ -72,7 +74,17 @@ captures.
   change.
 - **Post passes.** A row presented through a post pass that mixes neighbouring
   pixels or channels (bloom, blur, colour grade, a channel split) is graded on
-  its effect-off twin at the same pose, and the PR lists the row with its twin.
+  its effect-off twin at the same pose. Verify the pose and pass a repeatable
+  `--twin ROW.png=TWIN.png` mapping with both paths relative to the parent
+  and head roots. The table keeps the post-pass row's own counts and depth
+  and names the twin with its verdict. The PR lists each row with its twin.
+
+  ```sh
+  python3 scripts/render-shadow-shade-metric.py \
+    --twin post_effects_grade.png=post_effects_off.png \
+    parent-captures head-captures post_effects_grade.png
+  ```
+
 - **What it proves.** Only the shading factor changed: the head re-shades and
   adds no new content. It does not prove placement, and it does not bound how
   far the change reaches. The change's own placement oracle carries placement.
