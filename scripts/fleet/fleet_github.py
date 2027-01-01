@@ -41,12 +41,14 @@ import datetime as dt
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import fleet_gh_fallback
 import fleet_label_guard
@@ -67,6 +69,9 @@ ACCOUNTING_ENV = (ENV_ENABLED, ENV_REAL, ENV_LAUNCHER, ENV_PYTHON, ENV_EVENT_ROO
 # the caller's timeout. A legitimate nested call (gh -> git -> credential
 # helper -> gh) is two or three passes deep.
 MAX_LAUNCH_DEPTH = 8
+
+# One owner/name, as a REST path takes it.
+_SLUG_RE = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 
 LAUNCHER_PATH = Path(__file__).resolve().parent / "gh-accounting-bin" / "gh"
 RETENTION_HOURS = 48
@@ -372,10 +377,11 @@ def comment_args(kind, *args):
 
 
 def run(args, override_var=None, env=None, *, once=False, before_launch=None, **kwargs):
-    """`subprocess.run` of `gh <args>` through the resolver. `before_launch()`
-    is called with the command resolved and counted, so nothing but the launch
-    follows it; what it raises keeps the command from starting. A comment may
-    take several launches and accepts none."""
+    """`subprocess.run` of `gh <args>` through the resolver. `env`, when given,
+    is the child's whole environment. `before_launch()` is called with the
+    command resolved and counted, so nothing but the launch follows it; what it
+    raises keeps the command from starting. A comment may take several launches
+    and accepts none."""
     if args[:2] in (["issue", "comment"], ["pr", "comment"]):
         if before_launch is not None:
             raise ValueError("before_launch: a comment is not one launch")
@@ -383,7 +389,83 @@ def run(args, override_var=None, env=None, *, once=False, before_launch=None, **
     command = argv(args, override_var, env, stdin=kwargs.get("input"))
     if before_launch is not None:
         before_launch()
-    return subprocess.run(command, **kwargs)
+    return subprocess.run(command, env=env, **kwargs)
+
+
+# --- The merge-hold tool's label write -------------------------------------------
+
+def write_hold_label(repo, number, label, on, **kwargs):
+    """Put `label` on one pull request, or take it off, for `fleet_merge_hold`,
+    which has checked that the caller may. Returns the CompletedProcess.
+
+    `fleet_label_guard` refuses this write to a dispatched session wherever it
+    arrives as a `gh` argv, so for one the call is built and started here, past
+    the guard. It covers one hold's own label on one pull request and raises
+    LabelRefused for anything else. Whoever is not dispatched meets no guard,
+    and may take off a label that names no record too."""
+    path = f"repos/{repo}/issues/{number}/labels"
+    args = (["api", "-X", "POST", path, "-f", f"labels[]={label}"] if on
+            else ["api", "-X", "DELETE", f"{path}/{quote(label, safe='')}"])
+    if not fleet_label_guard.dispatched():
+        return run(args, **kwargs)
+    if not (_SLUG_RE.fullmatch(repo) and type(number) is int and number > 0
+            and fleet_label_guard.RECORD_LABEL.fullmatch(label)):
+        raise fleet_label_guard.LabelRefused(
+            f"{label!r} on {repo}#{number} is not one hold's label on one pull request")
+    return _run_unguarded(args, **kwargs)
+
+
+def _run_unguarded(args, **kwargs):
+    """`run` for a call `write_hold_label` built: the same resolution and one
+    event, then the CLI itself. The token shim would ask the guard again, so it
+    is passed over and its choice of token is made here."""
+    env = dict(os.environ)
+    res = resolve(env=env)
+    prefix = res.argv
+    if _is_fleet_wrapper(prefix[0]):
+        cli = next((path for path in _path_candidates(env) if not _is_fleet_wrapper(path)), None)
+        if cli is None:
+            raise FileNotFoundError("no gh on PATH behind the fleet's own")
+        prefix = _launch_argv(cli)
+    if res.accounted:
+        record(args, env)
+        env[LAUNCH_DEPTH_VAR] = "1"
+    if not _drop_tokens_of_user(env):
+        _refresh_app_token(env, kwargs.get("timeout"))
+    return subprocess.run([*prefix, *args], env=env, **kwargs)
+
+
+def _is_fleet_wrapper(path):
+    """Whether a `gh` is the token shim or the accounting launcher, of this
+    clone or of another."""
+    here = Path(os.path.realpath(path)).parent
+    fleet_dir = here.parent if here.name == LAUNCHER_PATH.parent.name else here
+    return (fleet_dir / Path(__file__).name).is_file()
+
+
+def _drop_tokens_of_user(env):
+    """The token shim's user-identity arm: whether `env` selects that identity,
+    whose credentials are gh's own and no inherited token."""
+    if env.get("FLEET_GH_IDENTITY") != "user":
+        return False
+    env.pop("GH_TOKEN", None)
+    env.pop("GITHUB_TOKEN", None)
+    return True
+
+
+def _refresh_app_token(env, timeout=None):
+    """The token shim's other arm: a fresh installation token in place of the
+    inherited one, which stays when none can be minted."""
+    if env.get("FLEET_GH_SHIM") == "0" or not env.get("GH_TOKEN", "").startswith("ghs_"):
+        return
+    try:
+        fresh = subprocess.run(["fleet-gh-token"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               encoding="utf-8", timeout=timeout).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return
+    if fresh:
+        env["GH_TOKEN"] = fresh
 
 
 def load_pages(text):
@@ -461,11 +543,9 @@ def launch(args, env=None):
         record(args, env)
     full = res.argv + list(args)
     child_env = {**env, LAUNCH_DEPTH_VAR: str(depth + 1)}
-    # The token shim's user-identity arm, applied here too: on native Windows
-    # the pin is gh.exe itself, so a pane's shell call never reaches the shim.
-    if child_env.get("FLEET_GH_IDENTITY") == "user":
-        child_env.pop("GH_TOKEN", None)
-        child_env.pop("GITHUB_TOKEN", None)
+    # Applied here too: on native Windows the pin is gh.exe itself, so a pane's
+    # shell call never reaches the shim.
+    _drop_tokens_of_user(child_env)
     if os.name != "nt":
         sys.stdout.flush()
         if stdin:

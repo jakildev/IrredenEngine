@@ -608,17 +608,42 @@ quiet_lease_cleanup() {
     return 0
 }
 trap quiet_lease_cleanup EXIT
+
+# quiet_lease_register — returns once this dispatch holds a lease, whose id it
+# exports. No quiet window can see a runtime without one: it would work through
+# a hold that reads GUARDED. So a registration that fails, for whatever reason,
+# is tried again until it lands, and the launch waits here meanwhile. The pane
+# stays occupied and its target claimed, as in a wait for a window to close.
+quiet_lease_register() {
+    local alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/quiet-lease-$worktree_name"
+    local failures=0 id
+    local create=(ir-acquire --quiet-lease "$IR_QUIET_OWNER" create "$$" --print-id)
+    # The attempt that shows its error inherits stderr: a sandbox may refuse to
+    # open /dev/stderr, and the helper would then not run.
+    until id=$(if (( failures == 3 )); then "${create[@]}"; else "${create[@]}" 2>/dev/null; fi); do
+        failures=$(( failures + 1 ))
+        if (( failures == 3 )); then
+            echo "fleet-dispatch-wrap: $worktree_name could not register its quiet-window lease; $ROLE starts once it can. The next attempt's error:" >&2
+        fi
+        if (( failures >= 3 )); then
+            mkdir -p "${alert%/*}" 2>/dev/null || true
+            printf 'dispatch waiting: pane=%s error=no quiet-window lease attempts=%s remedy=make %s/quiet writable; the launch then goes on by itself\n' \
+                "$worktree_name" "$failures" "$IR_LOCK_ROOT" 2>/dev/null > "$alert" || true
+        fi
+        sleep 2
+    done
+    rm -f "$alert" 2>/dev/null || true
+    export FLEET_QUIET_LEASE_ID="${id%$'\r'}"
+}
 if command -v ir-acquire >/dev/null 2>&1; then
-    if _lease_id=$(ir-acquire --quiet-lease "$IR_QUIET_OWNER" create "$$" --print-id 2>/dev/null); then
-        export FLEET_QUIET_LEASE_ID="${_lease_id%$'\r'}"
-        _quiet_lease_active=1
-        # Samples this dispatch's process tree through every quiet window, so
-        # a window outlives any one held call. It ends with this shell, which
-        # must not poll it: the shell is inside the sampled tree.
-        ir-acquire --quiet-session "$IR_QUIET_OWNER" "$$" </dev/null >/dev/null 2>&1 &
-        _quiet_session_pid=$!
-        fleet-quiet-wait
-    fi
+    quiet_lease_register
+    _quiet_lease_active=1
+    # Samples this dispatch's process tree through every quiet window, so
+    # a window outlives any one held call. It ends with this shell, which
+    # must not poll it: the shell is inside the sampled tree.
+    ir-acquire --quiet-session "$IR_QUIET_OWNER" "$$" </dev/null >/dev/null 2>&1 &
+    _quiet_session_pid=$!
+    fleet-quiet-wait
 fi
 # The worktree's CURRENT dispatch. Written at every launch and never cleared on
 # exit: the contract is "the most recent dispatch launched into this worktree",
@@ -668,10 +693,13 @@ else
     fi
     if (( _resume_role )); then
         [[ "$FLEET_RUNTIME" == codex ]] && SESSION_ID=""
+        _scratch_inventory=$(sed -n 's/.*"scratch_inventory":"\([^"]*\)".*/\1/p' \
+            "$DISPATCH_DIR/$PANE_KEY.json" 2>/dev/null | head -n 1) || _scratch_inventory=""
         _sidecar_tmp=$(mktemp "$SESSIONS_DIR/.session.XXXXXX")
-        printf '{"session_id":"%s","role":"%s","model":"%s","effort":"%s","runtime":"%s","target":"%s","class":"%s","dispatch_id":"%s","created_epoch":%s}\n' \
-            "$SESSION_ID" "$ROLE" "$MODEL" "$EFFORT" "$FLEET_RUNTIME" "${FLEET_DISPATCH_TARGET:-}" "$FLEET_ROLE_MODEL" "$DISPATCH_ID" "$(date +%s)" > "$_sidecar_tmp"
+        printf '{"session_id":"%s","role":"%s","model":"%s","effort":"%s","runtime":"%s","target":"%s","class":"%s","dispatch_id":"%s","scratch_inventory":"%s","created_epoch":%s}\n' \
+            "$SESSION_ID" "$ROLE" "$MODEL" "$EFFORT" "$FLEET_RUNTIME" "${FLEET_DISPATCH_TARGET:-}" "$FLEET_ROLE_MODEL" "$DISPATCH_ID" "$_scratch_inventory" "$(date +%s)" > "$_sidecar_tmp"
         mv -f "$_sidecar_tmp" "$SIDECAR"
+        unset _scratch_inventory
     fi
 fi
 
@@ -714,18 +742,49 @@ if [[ "${FLEET_GH_ACCOUNTING:-}" == "1" && -f "${FLEET_GH_LAUNCHER:-}" ]]; then
     source "${FLEET_GH_LAUNCHER%/*}/gh-function.sh"
 fi
 
+# resume_unrecorded — a resume whose time cannot be written into the sidecar does
+# not start: its new scratch would go by the date of an older launch. The sidecar
+# stays, and the throttle marker paces the retry.
+resume_unrecorded() {
+    echo "fleet-dispatch-wrap: cannot record the resume in $SIDECAR — not launching $ROLE" >&2
+    mkdir -p "$RATE_LIMIT_DIR" "$STATE_DIR/triggers"
+    date +%s > "$RATE_LIMIT_DIR/$PANE_KEY.throttle.ts"
+    touch "$STATE_DIR/triggers/$ROLE"
+    rm -f "$_resume_note"
+    exit 1
+}
+
+# A resume is dated by the process that starts its agent, right before, and that
+# process takes the date back when the agent cannot be started. So a resume that
+# ends anywhere on the way there renews nothing.
+#
+# That process empties this note when it starts nothing because it cannot write
+# the date. An exit status cannot say so, since the agent may exit with any. The
+# note is there before, because emptying a file takes no space on a full disk.
+_resume_note="$RATE_LIMIT_DIR/$PANE_KEY.resume-launch"
+if (( RESUMED )); then
+    { echo launched > "$_resume_note"; } 2>/dev/null && [[ -s "$_resume_note" ]] || resume_unrecorded
+fi
 if [[ "$FLEET_RUNTIME" == codex ]]; then
     export FLEET_CODEX_SIDECAR="$SIDECAR"
     python3 "$(_runtime_dir)/fleet_codex.py" --role "$ROLE" --model "$MODEL" \
-        --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID"
+        --effort "$EFFORT" --mode "$ROLE_MODE" --resume "$RESUME_ID" --resume-note "$_resume_note"
     rc=$?
 else
     if [[ -n "${FLEET_QUIET_LEASE_ID:-}" ]]; then
         ir-acquire --quiet-launch "$IR_QUIET_OWNER" "$FLEET_QUIET_LEASE_ID" || true
     fi
-    claude "${CLAUDE_ARGS[@]}" "$PROMPT" | fleet-claude-stream
+    _agent=(claude "${CLAUDE_ARGS[@]}" "$PROMPT")
+    if (( RESUMED )); then
+        _agent=("$BASH" "$(_runtime_dir)/fleet_start_resumed.sh" "$worktree_name" "$(date +%s)" "$_resume_note" "${_agent[@]}")
+    fi
+    "${_agent[@]}" | fleet-claude-stream
     rc="${PIPESTATUS[0]}"
 fi
+if (( RESUMED )) && [[ -e "$_resume_note" && ! -s "$_resume_note" ]]; then
+    resume_unrecorded
+fi
+rm -f "$_resume_note"
 quiet_lease_cleanup
 TRIGGERS_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}/triggers"
 AUTH_SEEN=0

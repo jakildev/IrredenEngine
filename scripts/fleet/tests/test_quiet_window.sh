@@ -322,16 +322,19 @@ HOLDER_PID=""
 
 # A requester's own lease is sampled too. Sibling work outside ir-acquire's
 # measurement subtree refuses, while work inside the command is excluded.
-# One short sample of one busy process can read idle on a loaded host, so the
-# siblings together exceed the threshold many times over and the sample is long.
-requester_benchmark() {
-    IR_QUIET_DRAIN=5 IR_QUIET_SETTLE_CPU=.25 IR_QUIET_SETTLE_SAMPLE=.5 IR_QUIET_OWNER=requester \
+# A loaded host gives a busy process a small share of a core, so the threshold
+# is low, the sample is long, and several siblings run.
+requester_benchmark() {  # requester_benchmark <marker> <report>
+    IR_QUIET_REPORT_FILE="$2" \
+        IR_QUIET_DRAIN=5 IR_QUIET_SETTLE_CPU=.03 IR_QUIET_SETTLE_SAMPLE=.5 IR_QUIET_OWNER=requester \
         bash -c 'export IR_QUIET_MEASURE_ROOT=$$; "$1" benchmark -- touch "$2"' \
         _ "$IR_ACQUIRE" "$1" 2>&1
 }
 "$IR_ACQUIRE" --quiet-lease requester create "$BASHPID"
-OUT=$(requester_benchmark "$TMP_ROOT/self-idle-ran")
+REPORT="$TMP_ROOT/requester-idle.report"
+OUT=$(requester_benchmark "$TMP_ROOT/self-idle-ran" "$REPORT")
 assert_eq "$?" "0" "a requester with no sibling work is admitted (control)"
+assert_eq "$(head -1 "$REPORT")" "GUARDED" "the admitted requester run is guarded (control)"
 assert_contains "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/self-idle-ran" \
     "the admitted requester command runs (control)"
 for sibling in 1 2 3 4; do
@@ -347,9 +350,11 @@ for _attempt in $(seq 1 500); do
     sleep 0.02
 done
 assert_eq "$RUNNING" "${#SIBLING_PIDS[@]}" "every requester sibling is running"
-OUT=$(requester_benchmark "$TMP_ROOT/self-ran")
+OUT=$(requester_benchmark "$TMP_ROOT/self-ran" "$TMP_ROOT/requester-busy.report")
 RC=$?
 assert_eq "$RC" "75" "requester sibling work refuses its own benchmark"
+assert_contains "$OUT" "QUIET-REFUSED requester pid=$BASHPID state=busy" \
+    "the refusal names the busy requester"
 assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/self-ran" \
     "refused requester command never runs"
 stop_siblings
@@ -609,11 +614,11 @@ HOLDER_PID=""
 # A queued gpu waiter keeps its contention budget while a benchmark window is
 # held, and can wait longer than that budget in wall time before it runs. The
 # gpu lock is free when the window closes, so none of the budget goes on the
-# benchmark's own cleanup.
+# benchmark's own cleanup. The drain leaves a loaded host time to park the waiter.
 sleep 30 &
 HOLDER_PID=$!
 "$IR_ACQUIRE" --quiet-lease gpu-waiter create "$HOLDER_PID"
-"$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
+IR_QUIET_DRAIN=9 "$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
     _ "$TMP_ROOT/gpu-window.started" "$TMP_ROOT/gpu-window.release" \
     >"$TMP_ROOT/gpu-bench.out" 2>&1 &
 BENCH_PID=$!
@@ -627,7 +632,8 @@ IR_QUIET_OWNER=gpu-waiter IR_QUEUE_TIMEOUT=1 "$IR_ACQUIRE" gpu -- \
     touch "$TMP_ROOT/gpu-waiter.ran" >"$TMP_ROOT/gpu-waiter.out" 2>&1 &
 BUILD_PID=$!
 wait_for_file "$TMP_ROOT/gpu-window.started"
-sleep 1.2
+# Over 2 s, so whole-second stamps read more than the 1 s budget at any phase.
+sleep 2.2
 assert_absent "$(find "$TMP_ROOT" -maxdepth 1 -type f -print)" "$TMP_ROOT/gpu-waiter.ran" \
     "gpu waiter remains parked after its contention budget elapses"
 touch "$TMP_ROOT/gpu-window.release"
@@ -668,7 +674,7 @@ IR_QUIET_OWNER=budget-waiter IR_QUEUE_TIMEOUT=4 "$IR_ACQUIRE" gpu -- \
     touch "$TMP_ROOT/budget-waiter.ran" >"$TMP_ROOT/budget-waiter.out" 2>&1 &
 BUILD_PID=$!
 sleep 2.2
-"$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
+IR_QUIET_DRAIN=9 "$IR_ACQUIRE" benchmark -- bash -c "$HOLD_WITHOUT_GPU" \
     _ "$TMP_ROOT/budget-window.released" "$TMP_ROOT/budget-window.exit" \
     >"$TMP_ROOT/budget-benchmark.out" 2>&1 &
 BENCH_PID=$!

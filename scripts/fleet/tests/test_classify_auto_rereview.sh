@@ -310,4 +310,239 @@ git -C "$R" checkout -qb retarget
 add "$R" own.py own
 expect "squash with independent same-file edit" "$(classify "$R" child retarget master)" "rebase_only=true"
 
+text=$'a\nb\nc'
+own=$'one\ntwo\nthree'
+docs_kept=$'rebase_only=false\ndocs_only=true'
+
+branch() {  # $1 = repo  $2 = new branch  [$3 = start]
+    git -C "$1" checkout -qb "$2" ${3:+"$3"}
+}
+
+new_text_repo() {  # $1 = name -> echoes path
+    local d
+    d=$(new_repo "$1")
+    add_at "$d" f.txt "$text" initial
+    echo "$d"
+}
+
+new_undo_stack() {  # $1 = name -> echoes path, on a child that removed its parent's line
+    local d
+    d=$(new_text_repo "$1")
+    branch "$d" parent
+    add_at "$d" f.txt "$text"$'\nskip=1' parent
+    branch "$d" child
+    add_at "$d" f.txt "$text" undo
+    echo "$d"
+}
+
+squash_parent() {  # $1 = repo; leaves master checked out
+    git -C "$1" checkout -q master
+    git -C "$1" merge --squash -q parent >/dev/null
+    git -C "$1" commit -qm "squash parent"
+}
+
+add_own_in_three() {  # $1 = repo
+    add_at "$1" own.py one own1
+    add_at "$1" own.py $'one\ntwo' own2
+    add_at "$1" own.py "$own" own3
+}
+
+R=$(new_undo_stack undo)
+add "$R" own.py own
+squash_parent "$R"
+branch "$R" replay
+add "$R" own.py own
+expect "dropped undo of the parent" "$(classify "$R" child replay master)" "$review"
+
+R=$(new_undo_stack undo-docs)
+add_at "$R" notes.md v1 notes
+squash_parent "$R"
+branch "$R" replay
+add_at "$R" notes.md v2 notes
+expect "dropped undo and amended Markdown" "$(classify "$R" child replay master)" "$review"
+
+# The conflicted merge keeps AFTER's copy of a binary, so only the conflicted
+# name reports the loss.
+binary_undo() {  # $1 = repo name  $2 = binary path -> echoes the decision
+    local d
+    d=$(new_repo "$1")
+    put_binary() { printf "$2"'\0bc\n' > "$d/$1"; git -C "$d" add "$1"; }
+    put_binary "$2" a
+    git -C "$d" commit -qm initial
+    branch "$d" parent
+    put_binary "$2" b
+    git -C "$d" commit -qm parent
+    branch "$d" child
+    put_binary "$2" a
+    git -C "$d" commit -qm undo
+    add_at "$d" notes.md v1 notes
+    squash_parent "$d"
+    put_binary "$2" c
+    git -C "$d" commit -qm upstream
+    branch "$d" replay
+    add_at "$d" notes.md v2 notes
+    classify "$d" child replay master
+}
+expect "dropped undo of a binary" "$(binary_undo undo-binary logic.dat)" "$review"
+expect "dropped undo of a binary Markdown file" "$(binary_undo undo-binary-docs memo.md)" "$docs_kept"
+
+R=$(new_text_repo undo-delete)
+branch "$R" parent
+git -C "$R" rm -q f.txt
+git -C "$R" commit -qm parent
+branch "$R" child
+add_at "$R" f.txt "$text" restore
+add "$R" own.py own
+squash_parent "$R"
+branch "$R" replay
+add "$R" own.py own
+expect "dropped restore of a file the parent deleted" "$(classify "$R" child replay master)" "$review"
+
+R=$(new_undo_stack undo-then-merge)
+git -C "$R" checkout -q master
+add "$R" upstream.py upstream
+git -C "$R" checkout -q child
+git -C "$R" merge -q --no-edit master
+add "$R" own.py own
+squash_parent "$R"
+branch "$R" replay
+add "$R" own.py own
+expect "dropped undo below a merge of master" "$(classify "$R" child replay master)" "$review"
+
+R=$(new_text_repo undo-in-merge)
+branch "$R" parent
+add_at "$R" f.txt "$text"$'\nskip=1' parent
+branch "$R" child master
+git -C "$R" merge -q --no-ff --no-edit -s ours parent
+add "$R" own.py own
+squash_parent "$R"
+branch "$R" replay
+add "$R" own.py own
+expect "dropped undo inside the merge of the parent" "$(classify "$R" child replay master)" "$review"
+
+R=$(new_repo undo-union)
+add_at "$R" .gitattributes '*.txt merge=union' attributes
+add_at "$R" f.txt "$text" initial
+branch "$R" parent
+add_at "$R" f.txt "$text"$'\nskip=1' parent
+branch "$R" child
+add_at "$R" f.txt "$text" undo
+add "$R" own.py own
+squash_parent "$R"
+add_at "$R" f.txt "$text"$'\nskip=2' upstream
+branch "$R" replay
+add "$R" own.py own
+expect "dropped undo under merge=union" "$(classify "$R" child replay master)" "$review"
+
+R=$(new_undo_stack undo-split)
+add_at "$R" own.py "$own" own
+squash_parent "$R"
+branch "$R" split
+add_own_in_three "$R"
+expect "dropped undo, survivor split in three" "$(classify "$R" child split master)" "$review"
+echo notes > "$R/notes.md"
+git -C "$R" add notes.md
+git -C "$R" commit -q --amend --no-edit
+expect "dropped undo, split survivor plus Markdown" "$(classify "$R" child split master)" "$review"
+
+R=$(new_text_repo undo-split-parent)
+branch "$R" parent
+add "$R" other.py other
+add_at "$R" f.txt "$text"$'\nskip=1' parent
+branch "$R" child
+add_at "$R" f.txt "$text" undo
+add_at "$R" own.py "$own" own
+squash_parent "$R"
+branch "$R" split
+add_own_in_three "$R"
+expect "dropped undo, split survivor, two parent commits" "$(classify "$R" child split master)" "$review"
+
+R=$(new_undo_stack undo-merge)
+add "$R" own.py own
+squash_parent "$R"
+branch "$R" merged child
+git -C "$R" merge -q --no-edit master
+expect "merge of the squashed parent reverts the undo" "$(classify "$R" child merged master)" "$review"
+add "$R" notes.md notes
+expect "the same merge plus Markdown" "$(classify "$R" child merged master)" "$review"
+
+R=$(new_text_repo parent-rewrite)
+branch "$R" parent
+add_at "$R" f.txt "$text"$'\ndebug=1' parent
+add_at "$R" f.txt "$text"$'\nkeep=1' rewrite
+branch "$R" child
+add "$R" own.py own
+squash_parent "$R"
+branch "$R" replay
+add "$R" own.py own
+expect "parent rewrote its own line" "$(classify "$R" child replay master)" "rebase_only=true"
+
+R=$(new_text_repo parent-merge)
+branch "$R" parent
+add "$R" parent.py parent
+git -C "$R" checkout -q master
+add_at "$R" f.txt $'a\nb\nc1' upstream1
+git -C "$R" checkout -q parent
+git -C "$R" merge -q --no-edit master
+branch "$R" child
+add "$R" own.py own
+git -C "$R" checkout -q master
+add_at "$R" f.txt $'a\nb\nc2' upstream2
+squash_parent "$R"
+branch "$R" replay
+add "$R" own.py own
+expect "parent merged master, upstream edits again" "$(classify "$R" child replay master)" "rebase_only=true"
+
+R=$(new_text_repo older-parent)
+branch "$R" parent
+add "$R" parent1.py parent1
+branch "$R" child
+add "$R" own.py own
+git -C "$R" checkout -q parent
+add "$R" parent2.py parent2
+squash_parent "$R"
+branch "$R" replay
+add "$R" own.py own
+expect "child forked from an older parent commit" "$(classify "$R" child replay master)" "rebase_only=true"
+no_identity=$(
+    unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true
+    if git -C "$R" commit-tree "HEAD^{tree}" -m probe >/dev/null 2>&1; then
+        echo "setup: git found an identity"
+    fi
+    classify "$R" child replay master
+)
+expect "squash retarget without a git identity" "$no_identity" "rebase_only=true"
+
+R=$(new_text_repo resolved)
+branch "$R" child
+add_at "$R" f.txt $'a\nb\nchild' edit
+add "$R" own.py own
+git -C "$R" checkout -q master
+add_at "$R" f.txt $'a\nb\nmaster' upstream
+git -C "$R" checkout -q child
+if git -C "$R" merge -q --no-edit master >/dev/null 2>&1; then
+    bad "resolved conflict setup: expected a conflict in f.txt"
+    summarize
+fi
+add_at "$R" f.txt $'a\nb\nboth' resolution
+git -C "$R" checkout -q master
+add "$R" upstream.py upstream
+branch "$R" merged child
+git -C "$R" merge -q --no-edit master
+expect "clean merge after a resolved conflict" "$(classify "$R" child merged master)" "rebase_only=true"
+
+R=$(new_text_repo retarget-docs)
+branch "$R" parent
+add "$R" parent.py parent
+branch "$R" child
+add "$R" own.py own
+add_at "$R" notes.md v1 notes
+squash_parent "$R"
+branch "$R" replay
+add "$R" own.py own
+add_at "$R" notes.md v2 notes
+expect "squash retarget that amends Markdown" "$(classify "$R" child replay master)" "$docs_kept"
+
 summarize

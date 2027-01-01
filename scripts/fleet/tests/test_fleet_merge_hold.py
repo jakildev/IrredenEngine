@@ -1,7 +1,8 @@
 """Tests for fleet-merge-hold: the merge-only hold, its record and its release.
 
 GitHub is `lib_merge_hold_gh.py`, a stateful stand-in that fails closed. The
-cases call it in process; one runs the installed command over a PATH `gh`.
+cases call it in process; `Command` and `BehindTheGuard` run the installed command
+over a PATH `gh`, the second with the fleet's shim and label guard in front of it.
 """
 
 import json
@@ -23,12 +24,14 @@ if not SUBJECT.is_file():
     sys.exit(3)
 sys.path[:0] = [str(ROOT), str(TESTS)]
 import fleet_github  # noqa: E402
+import fleet_label_guard  # noqa: E402
 import fleet_merge_class  # noqa: E402
 import fleet_merge_hold as hold  # noqa: E402
 import lib_merge_hold_gh as gh  # noqa: E402
 
 REPO = "jakildev/IrredenEngine"
 PR = f"{REPO}#10"
+PERMIT = "human:baseline-raise"
 OLD, NEW = "a" * 40, "b" * 40
 WHY = ("--reason", "the baseline moves first")
 COMMENT = f"pr comment 10 --repo {REPO} --body-file -"
@@ -52,7 +55,8 @@ class HoldCase(unittest.TestCase):
                    GH_CONFIG_DIR=str(self.dir), GH_HOST="invalid.invalid",
                    FLEET_MERGE_HOLD_POLL_SECS="0", **self.dispatch)
         for patch in (mock.patch.dict(os.environ, env, clear=True),
-                      mock.patch.object(fleet_github, "run", gh.run)):
+                      mock.patch.object(fleet_github, "run", gh.run),
+                      mock.patch.object(fleet_github, "_run_unguarded", gh.run)):
             patch.start()
             self.addCleanup(patch.stop)
         self.edit(lambda state: None, gh.new_state(**{
@@ -78,14 +82,19 @@ class HoldCase(unittest.TestCase):
         """The hold labels on the pull request."""
         return [name for name in self.row()["labels"] if hold.is_hold(name)]
 
-    def refused(self, head=None):
+    def refused(self, head=None, met=()):
         """Why the merge lane's two hold gates refuse `head`, by default the
-        current one."""
+        current one. `met` are the hold labels the lane leaves out."""
         row = self.row()
         head = head or row["head"]
+        labels = [name for name in row["labels"] if name not in met]
         with mock.patch.object(fleet_github, "run", gh.run):
-            return (fleet_merge_class.label_block_reason(row["labels"], head=head)
-                    or hold.block_reason(REPO, 10, row["labels"], head))
+            return (fleet_merge_class.label_block_reason(labels, head=head)
+                    or hold.block_reason(REPO, 10, labels, head))
+
+    def lane_refused(self):
+        """`refused` as the lane asks it: without the holds the owner's label met."""
+        return self.refused(met=hold.met_labels(REPO, 10, self.row()["labels"]))
 
     @staticmethod
     def delete_call(label):
@@ -143,6 +152,31 @@ class Set(HoldCase):
         self.run_ok("set", "10", *WHY, "--after-close", f"{REPO}#30")
         record = hold.parse_record(self.row()["comments"][0])
         self.assertEqual((record["repo"], record["number"]), (REPO, 30))
+
+    def test_the_one_owner_step_is_the_baseline_label_and_never_the_merge(self):
+        for what in ("Decide whether to merge this policy change",
+                     "the owner authorizes merging this pull request",
+                     "Owner merge decision after Linux Fleet Tests completes",
+                     "Decide whether to merge this policy change (human:baseline-raise)",
+                     "apply human:baseline-raise, then decide the merge",
+                     "apply human:baseline-raise-later", "apply human:hold",
+                     "human:baseline-raise"):
+            with self.subTest(what=what):
+                self.run_refused("set", "10", *WHY, "--owner-step", what,
+                                 says="The merge is not an owner step")
+        self.assertEqual(self.row()["comments"], [])
+        self.run_ok("set", "10", *WHY, "--owner-step", "  apply   human:baseline-raise ")
+        record = hold.parse_record(self.row()["comments"][0])
+        self.assertEqual((record["kind"], record["what"]), ("owner", hold.OWNER_STEP))
+
+    def test_an_older_record_that_says_more_around_the_label_is_still_read(self):
+        body = hold.record_body({"v": 1, "kind": "owner", "reason": "x",
+                                 "what": "apply human:baseline-raise for the budget"}, REPO)
+        self.put_on(self.forge(body, login=gh.FLEET))
+        (found, state, _), = hold.assess(REPO, 10)
+        self.assertEqual((found.record["what"], state),
+                         ("apply human:baseline-raise for the budget", hold.WAITING))
+        self.assertTrue(hold.names_baseline_step(found.record["what"]))
 
     def test_a_blank_missing_or_second_condition_writes_nothing(self):
         for args, code in (
@@ -257,7 +291,7 @@ class Release(HoldCase):
 
     def test_an_owner_step_is_released_only_as_done(self):
         self.set_hold("owner")
-        self.run_refused("release", "10", says="only the owner releases it")
+        self.run_refused("release", "10", says=f"the owner has not added {PERMIT}")
         self.run_ok("release", "10", "--owner-done")
         self.assertFalse(self.held())
 
@@ -396,11 +430,12 @@ class PutBack(HoldCase):
         self.put_on(label)
         (_, state, _), = hold.assess(REPO, 10)
         self.assertEqual(state, hold.WAITING)
-        self.run_refused("release", "10", says="only the owner releases it")
+        self.run_refused("release", "10", says=f"the owner has not added {PERMIT}")
         with self.assertRaises(hold.Refused):
             hold.lift(REPO, 10, label)
         self.run_ok("release", "10", "--owner-done")
         self.assertEqual(self.held(), [])
+
 
     def test_a_head_bound_label_lets_its_head_pass_with_the_proof_there(self):
         self.set_hold("reading")
@@ -431,6 +466,114 @@ class PutBack(HoldCase):
         self.assertEqual(len(self.held()), 1)
         self.assertIsNone(self.refused())
         self.assertIn("blocked by label", self.refused(NEW))
+
+
+class OwnerLabel(HoldCase):
+    """The owner's label on the pull request is the whole owner step."""
+
+    def test_the_label_meets_the_step_and_reconcile_lifts_it(self):
+        self.set_hold("owner")
+        label, = self.held()
+        (_, state, why), = hold.assess(REPO, 10)
+        self.assertEqual((state, why), (hold.WAITING, f"the owner has not added {PERMIT}"))
+        row = self.row()
+        self.assertEqual(hold.block_reason(REPO, 10, row["labels"], row["head"]),
+                         f"blocked by label {label}: the owner has not added {PERMIT}")
+        self.assertIn(f"blocked by label {label}", self.refused())
+        self.put_on(PERMIT)
+        (_, state, why), = hold.assess(REPO, 10)
+        self.assertEqual((state, why), (hold.MET, f"the owner added {PERMIT}"))
+        row = self.row()
+        self.assertIsNone(hold.block_reason(REPO, 10, row["labels"], row["head"]))
+        self.assertEqual(self.held(), [label])
+        self.assertIsNone(self.lane_refused())
+        self.assertIn("lifted", hold.lift(REPO, 10, label))
+        self.assertEqual(self.held(), [])
+        self.assertIsNone(self.refused())
+
+    def test_the_label_lets_a_merge_through_the_hold_it_meets_and_no_other(self):
+        """The record is the proof. Whatever else carries a hold label's name
+        stays among the labels the lane judges."""
+        self.set_hold("owner")
+        label, = self.held()
+        self.put_on(PERMIT)
+
+        def record(**fields):
+            return hold.record_body({"v": 1, "reason": "x", **fields}, REPO)
+        others = (
+            ("another owner step",
+             self.forge(record(kind="owner", what="decide the merge"), login=gh.FLEET)),
+            ("a stranger's record of the same step",
+             self.forge(record(kind="owner", what=hold.OWNER_STEP))),
+            ("an item that has not merged",
+             self.forge(record(kind="merge", repo=REPO, number=20, what="x"),
+                        login=gh.FLEET)),
+            ("a number that is no record", f"{hold.LABEL}-999999"),
+            ("the bare label", hold.LABEL))
+        for case, other in others:
+            with self.subTest(case=case):
+                self.put_on(other)
+                self.assertEqual(hold.met_labels(REPO, 10, self.row()["labels"]), {label})
+                self.assertIn(f"blocked by label {other}", self.lane_refused())
+                self.edit(lambda state, other=other: gh.label_off(state, PR, other))
+        self.assertIsNone(self.lane_refused())
+
+    def test_nothing_is_read_for_a_hold_while_the_owners_label_is_off(self):
+        self.set_hold("owner")
+        with mock.patch.object(hold, "comments_of") as read:
+            self.assertEqual(hold.met_labels(REPO, 10, self.row()["labels"]), frozenset())
+            self.assertEqual(hold.met_labels(REPO, 10, ["fleet:approved", PERMIT]),
+                             frozenset())
+        read.assert_not_called()
+
+    def test_an_older_record_that_says_more_around_the_label_is_met_by_it(self):
+        body = hold.record_body({
+            "v": 1, "kind": "owner", "reason": "x",
+            "what": f"review the raised rows, then add {PERMIT}"}, REPO)
+        label = self.forge(body, login=gh.FLEET)
+        self.put_on(label)
+        (_, state, _), = hold.assess(REPO, 10)
+        self.assertEqual(state, hold.WAITING)
+        self.assertIn(f"blocked by label {label}", self.refused())
+        self.put_on(PERMIT)
+        (_, state, _), = hold.assess(REPO, 10)
+        self.assertEqual(state, hold.MET)
+        self.assertIsNone(self.lane_refused())
+        self.assertIn("lifted", hold.lift(REPO, 10, label))
+        self.assertEqual(self.held(), [])
+
+    def test_the_label_taken_off_before_the_removal_keeps_the_hold(self):
+        self.set_hold("owner")
+        label, = self.held()
+        self.put_on(PERMIT)
+        (held, _, why), = hold.assess(REPO, 10)
+        self.edit(lambda state: gh.label_off(state, PR, PERMIT))
+        with self.assertRaises(hold.Unmet):
+            hold.remove_met(REPO, 10, held, why)
+        self.assertEqual(self.held(), [label])
+
+    def test_a_step_that_names_no_label_is_met_by_nothing_on_the_pull_request(self):
+        body = hold.record_body({"v": 1, "kind": "owner", "what": "decide the merge",
+                                 "reason": "x"}, REPO)
+        label = self.forge(body, login=gh.FLEET)
+        self.put_on(label)
+        self.put_on(PERMIT)
+        (_, state, why), = hold.assess(REPO, 10)
+        self.assertEqual((state, why), (hold.WAITING, "only the owner releases it"))
+        with self.assertRaises(hold.Refused):
+            hold.lift(REPO, 10, label)
+        self.run_ok("release", "10", "--owner-done")
+        self.assertEqual(self.held(), [])
+
+    def test_no_comment_meets_the_step(self):
+        self.set_hold("owner")
+        label, = self.held()
+        self.edit(lambda state: gh.comment(state, PR, f"The owner added {PERMIT}."))
+        (_, state, _), = hold.assess(REPO, 10)
+        self.assertEqual(state, hold.WAITING)
+        with self.assertRaises(hold.Refused):
+            hold.lift(REPO, 10, label)
+        self.assertEqual(self.held(), [label])
 
 
 class Interleaved(HoldCase):
@@ -946,7 +1089,14 @@ class Dispatched(HoldCase):
         self.set_hold("owner")
         for how in ("--owner-done", "--withdraw"):
             self.run_refused("release", "10", how, says="owner step")
+        self.run_refused("release", "10", says=f"the owner has not added {PERMIT}")
         self.assertTrue(self.held())
+
+    def test_it_lifts_an_owner_step_the_owners_label_has_met(self):
+        self.set_hold("owner")
+        self.put_on(PERMIT)
+        self.run_ok("release", "10")
+        self.assertFalse(self.held())
 
     def test_it_withdraws_only_its_own_hold(self):
         self.set_hold("merge")
@@ -958,6 +1108,34 @@ class Dispatched(HoldCase):
     def test_it_does_not_withdraw_a_bare_label(self):
         self.edit(lambda state: gh.label_on(state, PR, hold.LABEL))
         self.run_refused("release", "10", "--withdraw", says="a hold it set itself")
+
+
+    def test_the_label_write_covers_one_holds_own_label_and_nothing_else(self):
+        good = {"repo": REPO, "number": 10, "label": f"{hold.LABEL}-5"}
+        for field, values in {
+                "repo": ("", "o", "o/r/x", "o/..", "o/r?x=1"),
+                "number": (0, -1, True, "10", 10.0),
+                "label": (hold.LABEL, f"{hold.LABEL}-", f"{hold.LABEL}-junk", f"{hold.LABEL}-5.ab",
+                          f"{hold.LABEL}-5,human:hold", "human:hold", "fleet:wip", "")}.items():
+            for value in values:
+                for on in (True, False):
+                    with self.subTest(field=field, value=value, on=on), \
+                            self.assertRaises(fleet_label_guard.LabelRefused):
+                        fleet_github.write_hold_label(**{**good, field: value}, on=on)
+        self.assertEqual(gh.writes(), [])
+        for label in (good["label"], f"{good['label']}.{OLD[:12]}"):
+            for on in (True, False):
+                done = fleet_github.write_hold_label(REPO, 10, label, on)
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_the_guard_knows_the_hold_labels_by_the_same_names(self):
+        self.assertEqual(fleet_label_guard.HOLD_LABEL, hold.LABEL)
+        for tail in ("", "-", "-5", "-x", "-5.", f"-5.{OLD[:12]}", f"-5.{OLD[:11]}",
+                     f"-5.{OLD[:13]}", f"-5.{'A' * 12}", "-5-6", " -5"):
+            with self.subTest(tail=tail):
+                name = hold.LABEL + tail
+                self.assertEqual(bool(fleet_label_guard.RECORD_LABEL.fullmatch(name)),
+                                 bool(hold.hold_name(name)))
 
 
 class Command(HoldCase):
@@ -982,6 +1160,152 @@ class Command(HoldCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn(says, done.stdout)
         self.assertFalse(self.held())
+
+
+class BehindTheGuard(HoldCase):
+    """The installed command where a dispatched session runs it: the token shim
+    first on PATH, the label guard behind it and the stand-in as the real gh."""
+    TOKENS = {"GH_TOKEN": "inherited-one", "GITHUB_TOKEN": "inherited-two"}
+
+    def setUp(self):
+        super().setUp()
+        cli = self.dir / "cli"
+        cli.mkdir()
+        shutil.copy(TESTS / "lib_merge_hold_gh.py", cli / "gh")
+        (cli / "gh").chmod(0o755)
+        (cli / "gh.bat").write_text('@echo off\npython3 "%~dp0gh" %*\n', encoding="utf-8")
+        path = [str(cli), os.environ["PATH"]]
+        self.pin = cli / "gh.bat"
+        if os.name != "nt":
+            # Native Python finds no extensionless shim, and fleet-up pins gh.exe there.
+            self.pin = self.dir / "bin" / "gh"
+            self.pin.parent.mkdir()
+            self.pin.symlink_to(ROOT / "gh")
+            path.insert(0, str(self.pin.parent))
+        self.seen_log = self.dir / "seen.log"
+        self.events = self.dir / "events"
+        self.env = {**os.environ, **self.TOKENS, "FLEET_GH_IDENTITY": "user",
+                    "HOLD_GH_SEEN": str(self.seen_log), "PATH": os.pathsep.join(path)}
+
+    def account(self, on):
+        """The accounting environment fleet-up gives a pane, or none of it."""
+        if on:
+            self.env.update(
+                FLEET_GH_ACCOUNTING="1", FLEET_GH_REAL=str(self.pin),
+                FLEET_GH_LAUNCHER=str(ROOT / "gh-accounting-bin" / "gh"),
+                FLEET_GH_PYTHON=sys.executable, FLEET_GH_EVENT_ROOT=str(self.events))
+
+    def start(self, argv, dispatch=None, **kwargs):
+        env = {**self.env, **({"FLEET_DISPATCH_ID": dispatch} if dispatch else {})}
+        return subprocess.run([str(arg) for arg in argv], env=env, text=True, capture_output=True,
+                              timeout=120, check=False, **kwargs)
+
+    def command(self, *args, dispatch="one"):
+        done = self.start([sys.executable, SUBJECT, *args], dispatch)
+        self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+        return done.stdout
+
+    def command_refused(self, *args, says, dispatch="one"):
+        before = self.row(), gh.writes()
+        done = self.start([sys.executable, SUBJECT, *args], dispatch)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(says, done.stderr)
+        self.assertEqual((self.row(), gh.writes()), before)
+
+    def label_writes(self):
+        """Every label write that reached the stand-in, as `(method, label)`."""
+        found = []
+        for call in gh.writes():
+            words = call.split()
+            if words[0] == "api":
+                last = unquote(words[-1])
+                found.append((words[2], last.partition("=")[2] or last.rpartition("/")[2]))
+        return found
+
+    def direct_writes_are_refused(self, label):
+        """The tool's own two calls, made as a session would make them."""
+        labels = f"repos/{REPO}/issues/10/labels"
+        before = self.row(), gh.writes()
+        bash = shutil.which("bash") or "bash"
+        for launcher in ([bash, ROOT / "gh"], [sys.executable, ROOT / "fleet_github.py", "launch"]):
+            for call in (["-X", "DELETE", f"{labels}/{label.replace(':', '%3A')}"],
+                         ["-X", "POST", labels, "-f", f"labels[]={label}"]):
+                done = self.start([*launcher, "api", *call], "one")
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn("fleet-merge-hold release", done.stderr)
+        self.assertEqual((self.row(), gh.writes()), before)
+
+    def rest_write_events(self):
+        events = [json.loads(path.read_text(encoding="utf-8"))
+                  for path in self.events.rglob("[!.]*.json")]
+        return [e for e in events if (e["route"], e["access"]) == ("rest", "write")]
+
+    def test_a_dispatched_session_uses_the_tool_and_no_direct_write(self):
+        for accounting in (False, True):
+            with self.subTest(accounting=accounting):
+                self.setUp()
+                self.account(accounting)
+                self.command("set", "10", *WHY, *CONDITIONS["merge"])
+                first, = self.held()
+                self.assertEqual(self.row()["comments"][0]["id"], hold.record_id(first))
+                self.direct_writes_are_refused(first)
+                self.command_refused("release", "10", "--withdraw", dispatch="two",
+                                     says="a hold it set itself")
+                self.command("release", "10", "--withdraw")
+                self.assertEqual(self.held(), [])
+
+                self.command("set", "10", *WHY, *CONDITIONS["reading"])
+                second, = self.held()
+                evidence = self.edit(lambda state: gh.comment(state, PR, "Frame time: 4 ms."))
+                self.command("reading", "10", "--evidence", evidence, "--head", OLD)
+                self.command("release", "10")
+                bound = f"{second}.{OLD[:12]}"
+                self.assertEqual(self.held(), [bound])
+
+                self.assertEqual(self.label_writes(), [
+                    ("POST", first), ("DELETE", first),
+                    ("POST", second), ("POST", bound), ("DELETE", second)])
+                seen = [json.loads(line)
+                        for line in self.seen_log.read_text(encoding="utf-8").splitlines()]
+                labels = [call for call in seen if call["argv"][0] == "api"]
+                self.assertEqual(len(labels), 5)
+                for call in labels:
+                    self.assertEqual((call["dispatch"], call["tokens"]), ("one", {}))
+                self.assertEqual(len(self.rest_write_events()), 5 if accounting else 0)
+
+    def test_an_owner_step_and_reconcile_need_no_dispatch(self):
+        for accounting in (False, True):
+            with self.subTest(accounting=accounting):
+                self.setUp()
+                self.account(accounting)
+                self.command("set", "10", *WHY, *CONDITIONS["owner"])
+                for how in ("--owner-done", "--withdraw"):
+                    self.command_refused("release", "10", how, says="owner step")
+                self.command("release", "10", "--owner-done", dispatch=None)
+                self.assertEqual(self.held(), [])
+
+                self.command("set", "10", *WHY, *CONDITIONS["close"])
+                label, = self.held()
+                self.meet("close")
+                finding = {"apply": {"type": hold.LIFT, "repo": REPO, "pr": 10, "label": label}}
+                done = self.start([sys.executable, ROOT / "fleet_merge_hold.py", "apply"],
+                                  input=json.dumps(finding))
+                self.assertIn("R17 lifted", done.stdout, done.stderr)
+                self.assertEqual(self.held(), [])
+
+    @unittest.skipIf(os.name == "nt", "the minter is a shell script native Python cannot start")
+    def test_an_installation_token_is_refreshed_as_the_shim_does(self):
+        minter = self.dir / "bin" / "fleet-gh-token"
+        for minted, given in (("ghs_new", "ghs_new"), ("", "ghs_old")):
+            with self.subTest(minted=minted):
+                minter.write_text(f"#!/bin/sh\necho {minted}\n", encoding="utf-8")
+                minter.chmod(0o755)
+                self.env.update(FLEET_GH_IDENTITY="", GH_TOKEN="ghs_old")
+                self.command("set", "10", *WHY, *CONDITIONS["merge"])
+                self.command("release", "10", "--withdraw")
+                seen = self.seen_log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(json.loads(seen[-2])["argv"][2], "DELETE")
+                self.assertEqual(json.loads(seen[-2])["tokens"]["GH_TOKEN"], given)
 
 
 if __name__ == "__main__":

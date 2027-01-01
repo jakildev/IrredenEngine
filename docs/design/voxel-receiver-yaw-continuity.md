@@ -35,6 +35,12 @@ receivers retain their per-fragment reconstruction. Sun visibility also
 remains the continuous per-fragment model described above; face-canonical
 contact AO does not quantize the sun-shadow receiver.
 
+At cardinal yaws, voxels and analytic shapes share the main canvas. The
+per-fragment loop accepts a neighbour or a staircase return only if its
+cardinal-voxel marker matches the receiver's. This keeps the two kinds
+separate just as they are on rotating frames. The marker includes fractional
+and fog-cut voxels even when they cannot use the occupancy grid.
+
 The switch is `C_PerAxisSurfaceLighting::enabled_`, unset by default. Unset,
 it is on for every pipeline (`IRPrefab::PerAxisSurfaceLighting::enabledFor`),
 whether or not the pipeline registers `FOG_TO_TRIXEL`.

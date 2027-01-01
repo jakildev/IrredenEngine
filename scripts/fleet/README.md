@@ -106,7 +106,8 @@ fleet workflow.
   (scout, tier-0 `fleet-rebase`, periodic worker re-arm), the merger
   ladder's tier-0 → LLM hand-offs, provider readiness plus the open PRs
   still missing a `fleet:author-*` stamp, standing alerts, and the
-  performance-capture lane's durable wait status, iterations in flight, and
+  performance-capture lane's durable wait status, iterations in flight, any
+  live dispatch whose quiet-window session parker has ended, and
   any worktree outside the pool layout. Window defaults to the current dispatcher boot
   (`--since 24h`, `7d`, or an ISO timestamp to widen); `--json` for
   scripting; exit 1 when it has a WARN line.
@@ -148,7 +149,17 @@ fleet workflow.
   or a tracked file, and re-runs each item's checks immediately before its
   `--apply` deletion. It writes
   nothing while finding items and deletes whole directories first, so it runs
-  on a full disk; `fleet-clean --help` lists every rule.
+  on a full disk; `fleet-clean --help` lists every rule. The main clone's
+  `build/` and `build-launcher/` stay at any age. `--temp-only` limits a run to
+  the named temp dirs and keeps whatever appeared in them during a dispatch that
+  runs or can still be resumed; the dispatcher runs it hourly where `FLEET_AUTO_CLEAN=1`.
+- **`fleet_host_disk.py`** — free space on the clones' and the temp dir's
+  volumes against `FLEET_DISK_MIN_GIB`, for `fleet-health`,
+  `fleet-gate-status` and the dispatcher, which launches nothing under it.
+- **`fleet_dispatch_scratch.py`** — the inventory of the temp dir taken before
+  each launch, and from it the entries that appeared during that dispatch or a
+  resume of it. Its docstring is the contract. `fleet_start_resumed.sh` starts
+  the agent of a resumed Claude session and dates the resume there.
 - **`fleet-edit`** — exact string replacement CLI (Python3). Takes a
   target file, an old-text file, and a new-text file; replaces exactly
   one occurrence (or all with `--replace-all`). Use for tasks that need

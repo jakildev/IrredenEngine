@@ -1,6 +1,7 @@
 """Codex CLI transport for transient fleet iterations or an interactive architect."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from fleet_codex_doctor import probe, probe_display
 from fleet_codex_policy import check, prepare
+from fleet_dispatch_scratch import Unknown, resuming
 from fleet_runtime import CODEX_BATCH_ROLES as BATCH_ROLES
 from fleet_runtime import CODEX_MODELS, atomic_json
 from fleet_task_class import merged_refs_brief_from
@@ -30,6 +32,12 @@ DISPLAY_ROLES = ("worker", "smoke-worker", "opus-architect")
 # A hook that reaches it is killed and its call runs, so the park ends first.
 QUIET_HOOK_TIMEOUT_SECONDS = 600
 QUIET_PARK_SECONDS = 540
+QUIET_WAIT_GUIDANCE = (
+    ' "Script running" with empty polls may mean a benchmark quiet window. '
+    "Keep waiting on the same call in long intervals. Silence alone is no reason "
+    "to cancel, repeat, probe, report runner failure, decline or end the turn. "
+    "If the quiet hook explicitly says the call was not run, issue it again."
+)
 
 
 def posix_path(path):
@@ -158,6 +166,7 @@ def command(model, effort, worktree, writable, task_prompt, resume="", interacti
              "-c", "sandbox_workspace_write.writable_roots=" + json.dumps(writable)]
     if not interactive and allow_quiet_hook and os.environ.get("IR_QUIET_OWNER"):
         args += ["--dangerously-bypass-hook-trust", "-c", quiet_hook_override()]
+        task_prompt += QUIET_WAIT_GUIDANCE
     if not interactive:
         args += ["--json"]
     if resume:
@@ -339,7 +348,15 @@ def run(args):
                                 env["IR_QUIET_OWNER"], lease_id], check=False)
             except OSError as exc:
                 print(f"fleet-codex: quiet launch stamp unavailable: {exc}", file=sys.stderr)
-        proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
+        try:
+            with resuming(sidecar, int(time.time())) if args.resume else contextlib.nullcontext():
+                proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors,
+                                        text=True)
+        except Unknown as exc:
+            print(f"fleet-codex: resume not recorded; no model launched: {exc}", file=sys.stderr)
+            if args.resume_note:
+                Path(args.resume_note).write_text("")
+            return 1
         register_quiet_runtime(proc.pid)
         try:
             for line in proc.stdout:
@@ -399,6 +416,9 @@ def main(argv=None):
     parser.add_argument("--effort", default="xhigh")
     parser.add_argument("--mode", default="live")
     parser.add_argument("--resume", default="")
+    parser.add_argument("--resume-note", default="",
+                        help="file to empty when the resume is not started because its time "
+                             "cannot be recorded; Codex may exit with any status")
     parser.add_argument("--interactive", action="store_true")
     parser.add_argument("--print-launch", action="store_true")
     parser.add_argument("--prepare", action="store_true",

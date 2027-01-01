@@ -214,9 +214,9 @@ usage: ir-run [options] <executable-name> [args...]
    or: ir-run [options] --targets [list-options...]
 
 Run mode
-  Finds <executable-name> anywhere under the build tree, cd's to that
-  executable's directory, and runs it so sibling data/, shaders/, and
-  scripts/ are on the process cwd.
+  Finds <executable-name> anywhere under the build tree except its top-level
+  package/ (packaged copies), cd's to that executable's directory, and runs
+  it so sibling data/, shaders/, and scripts/ are on the process cwd.
 
   Arguments after <executable-name> are passed through to the program.
 
@@ -616,12 +616,21 @@ if [[ "$IR_IS_WINDOWS" == "1" && "$EXE_NAME" == IRLauncher &&
       ! -L "$BUILD_DIR/creations/launcher/IRLauncher.exe" ]]; then
     EXE_PATH="$BUILD_DIR/creations/launcher/IRLauncher.exe"
 else
-    # Find the executable in the build tree.
-    EXE_PATH=$(find "$BUILD_DIR" -maxdepth 8 -name "$EXE_NAME" -type f -perm -u=x 2>/dev/null | head -1)
+    # Find the executable in the build tree. The tree's own package/ holds the
+    # copy irreden_package_target staged, which building the target leaves old.
+    # -path takes a pattern, so the search starts at "." and no character of the
+    # tree's own name is read as one.
+    ir_find_exe() {
+        local found
+        found="$(cd "$IRREDEN_BUILD_DIR" && find . -maxdepth 8 -path ./package -prune -o \
+            "$@" -type f -print 2>/dev/null | head -1)"
+        [[ -z "$found" ]] || echo "$IRREDEN_BUILD_DIR/${found#./}"
+    }
+    EXE_PATH=$(ir_find_exe -name "$EXE_NAME" -perm -u=x)
 
     # Windows build artifacts carry a `.exe` suffix the caller usually omits.
     if [[ -z "$EXE_PATH" && "$IR_IS_WINDOWS" == "1" ]]; then
-        EXE_PATH=$(find "$BUILD_DIR" -maxdepth 8 -name "$EXE_NAME.exe" -type f 2>/dev/null | head -1)
+        EXE_PATH=$(ir_find_exe -name "$EXE_NAME.exe")
     fi
 fi
 

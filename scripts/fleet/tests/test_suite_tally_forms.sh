@@ -147,6 +147,8 @@ render_tally_echo() {
 check_tally_forms() {
     local tests_dir="$1"; shift
     local -a baseline=("$@")
+    local baseline_lines
+    printf -v baseline_lines '%s\n' "${baseline[@]+"${baseline[@]}"}"
     local findings=0 f name line rendered got
     local probe="$TMPROOT/rendered.txt"
 
@@ -162,7 +164,7 @@ check_tally_forms() {
         fi
         grep -qE '^[[:space:]]*summarize\b' "$f" && continue
         # check 1 — own-tally, so it must be a known legacy suite.
-        if ! printf '%s\n' "${baseline[@]+"${baseline[@]}"}" | grep -qxF "$name"; then
+        if ! grep -qxF -- "$name" <<<"$baseline_lines"; then
             echo "$name: keeps its own tally but is not in OWN_TALLY_BASELINE — end it with \`summarize\` (tests/lib_assert.sh)"
             findings=$((findings + 1))
         fi
@@ -228,6 +230,17 @@ echo "PASS: $PASS  FAIL: $FAIL"'
 OUT=$(check_tally_forms "$FIX" test_b_legacy.sh) && RC=0 || RC=$?
 assert_eq "$RC" "0" "T1: a summarize caller + a baselined legacy suite pass"
 assert_eq "$OUT" "" "T1: a clean population emits no findings"
+
+echo "--- an early match in a long baseline still counts as baselined ---"
+# 1 MiB behind the matching entry is far past any pipe's capacity, so a lookup
+# that pipes the baseline into a quiet reader breaks on every run, not by luck.
+printf -v pad '%016384d' 0
+PADDING=()
+for ((i = 0; i < 64; i++)); do PADDING+=("$pad"); done
+OUT=$(check_tally_forms "$FIX" test_b_legacy.sh "${PADDING[@]}") && RC=0 || RC=$?
+assert_eq "$RC" "1" "T1b: the padding entries name no file, so the run reports them"
+assert_eq "$(grep -v 'not on disk' <<<"$OUT" || true)" "" \
+    "T1b: the suite named first in the long baseline is not reported"
 
 echo "--- an unbaselined own-tally suite is flagged (check 1) ---"
 write_fixture test_c_new_owntally.sh '#!/usr/bin/env bash

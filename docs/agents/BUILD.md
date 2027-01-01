@@ -159,18 +159,18 @@ fleet-build --target lint            # clang-tidy
 fleet-build --target header-checks   # header-global / namespace bans
 ```
 
-`format-changed` rewrites only the lines your branch modified (committed vs
-`@{upstream}` plus working tree), so a touched file's pre-existing drift
-stays out of your diff; brand-new files are formatted in full. Bare `format`
-is for intentional cleanup PRs only.
+`format-changed` rewrites only the lines your branch changed since it left its
+merge target, plus the working tree (new files in full; bare `format` is for
+cleanup PRs). Its summary names the base: `override` (`FORMAT_DIFF_BASE`, `-D`
+or env), else `base of pull request #N` (its tip on GitHub: `git fetch` first),
+else `default` (`origin/HEAD` or `origin/master`). Override with `origin/<base>`
+for a stacked branch with no PR, a detached or fork checkout, or offline work.
 
-**Which tree it diffs.** `format-changed` diffs the tree the build was
-configured *against*: on a downstream-creation build
-([§ Downstream-creation worktree builds](#downstream-creation-worktree-builds))
-that is the creation worktree, announced as `-- format-changed diff root:
-<path> (user project)`. A run rooted at an unedited tree exits 0 like a clean
-one, so read the root and the count in `no diff vs <base> in <root> (0 changed
-file(s) examined)` / `<N> changed file(s) examined, 0 on the quality list`.
+**Which tree it diffs.** The tree the build was configured *against*: on a
+[downstream-creation build](#downstream-creation-worktree-builds) the creation
+worktree, announced as `-- format-changed diff root: <path> (user project)`. An
+unedited tree exits 0 like a clean one, so read the root and the count in
+`no diff vs <base> in <root> (0 changed file(s) examined)`.
 
 ### Pinned development tools
 
@@ -361,7 +361,7 @@ engine/tools/bin/ir-launcher --install-app
 open "$HOME/Applications/Irreden.app"
 ```
 `--install-app` records the caller's `PATH`: run it from the terminal whose tools the app should use, and again after changing that `PATH`. The stable path is `$HOME/Applications/Irreden.app` and the identifier is `dev.jakil.irreden.launcher`.
-A Dock launch opens the installed copy at once, then fast-forwards a clean default-branch checkout and builds the update behind the window; "Restart" or the next launch opens it. Local work is preserved. Diagnose a launch that shows nothing in `build-launcher/launch.log`: source refresh, revisions, update decision and outcome.
+A Dock launch opens the installed copy at once, then fast-forwards a clean default-branch checkout and builds the update behind the window; "Restart" or the next launch opens it. It also fast-forwards each clean nested checkout (a `creations/<name>` with its own `.git` directory) on the branch it is on; Settings → Nested checkouts shows the result and switches that branch (§D6). Local work is preserved. Diagnose a launch that shows nothing in `build-launcher/launch.log`: source refresh, revisions, update decision and outcome.
 Use `engine/tools/bin/ir-launcher --update` to refresh only the launcher, or `--uninstall-app` to remove only the managed app. Uninstall retains the checkout and `build-launcher/` (logs and settings included); remove that directory separately to discard state.
 Install and uninstall refuse a foreign app at the stable path.
 

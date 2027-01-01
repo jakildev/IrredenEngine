@@ -2,6 +2,10 @@
 
 The interval is surface geometry; its quantized integer depth is not. These
 controls protect that distinction without blessing current floor-shadow edges.
+
+At an exact cardinal yaw every slab bound of a scaled box is a multiple of one
+half, so `findSurfaceDepth` is held to an integer oracle there: no tolerance,
+and a ray that enters and leaves at one depth is a hit.
 """
 
 import re
@@ -11,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from shader_contract_helpers import extract_function
+from shader_contract_helpers import extract_function, replace_once
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = shutil.which("c++")
@@ -131,6 +135,126 @@ int main() {
 }
 """
 
+CARDINAL_PREAMBLE = r"""
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <algorithm>
+#include <initializer_list>
+using std::min;
+using std::max;
+using std::abs;
+using uint = unsigned;
+struct ivec2 { int x,y; };
+struct vec2 { float x,y; vec2(int a,int b): x(float(a)),y(float(b)) {} };
+struct vec3 { float x,y,z; vec3()=default;
+    explicit vec3(float a): x(a),y(a),z(a) {}
+    vec3(float a,float b,float c): x(a),y(b),z(c) {} };
+struct vec4 { float x,y,z,w; };
+vec3 operator+(vec3 a,vec3 b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
+vec3 operator-(vec3 a,vec3 b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
+vec3 operator*(vec3 a,float b) { return {a.x*b,a.y*b,a.z*b}; }
+vec3 abs(vec3 a) { return {abs(a.x),abs(a.y),abs(a.z)}; }
+template<class V> vec3 xyz(V v) { return {v.x,v.y,v.z}; }
+template<class V> vec3 yxz(V v) { return {v.y,v.x,v.z}; }
+const uint FLAG_HOLLOW=1u;
+const uint SHAPE_BOX=0u,SHAPE_SPHERE=1u,SHAPE_CYLINDER=2u,SHAPE_ELLIPSOID=3u;
+// The dispatcher's other shapes; a box that reaches one fails the oracle.
+template<class... A> int sphereDepthIntersect(A...) { return -99999; }
+template<class... A> int cylinderDepthIntersect(A...) { return -99999; }
+template<class... A> int ellipsoidDepthIntersect(A...) { return -99999; }
+template<class... A> int ellipsoidDepthIntersectYaw(A...) { return -99999; }
+template<class... A> int generalDepthSearch(A...) { return -99999; }
+template<class... A> int generalDepthSearchYaw(A...) { return -99999; }
+"""
+
+CARDINAL_CASES = r"""
+// First integer depth whose sample is inside the box grown by half a cell.
+// Six times the view position is integral, a quarter turn permutes and
+// negates it, and the size is integral, so every comparison is exact. A
+// hollow box shares the entry surface: its cavity starts three depths in.
+bool oracle(int x,int y,int c,int s,const int *size,int &depth) {
+    const int reach=3*(size[0]+size[1]+size[2]+3);
+    for(depth=-reach;depth<=reach;++depth) {
+        const int view[]={2*depth-3*x-y,2*depth+3*x-y,2*(depth+y)};
+        const int local[]={c*view[0]-s*view[1],s*view[0]+c*view[1],view[2]};
+        bool inside=true;
+        for(int axis=0;axis<3;++axis)
+            inside&=std::abs(local[axis])<=3*(size[axis]+1);
+        if(inside) return true;
+    }
+    return false;
+}
+int main() {
+    const int cells[][3]={{7,7,7},{9,4,6},{3,8,5}};
+    const int turns[][2]={{1,0},{0,1},{-1,0},{0,-1}};
+    long hits=0,misses=0,dropped[4]={0,0,0,0},wrong[4]={0,0,0,0};
+    for(const auto &box:cells) for(int sub:{2,4,8}) {
+        const int size[]={(box[0]-1)*sub,(box[1]-1)*sub,(box[2]-1)*sub};
+        const vec4 params{float(size[0]),float(size[1]),float(size[2]),0.f};
+        const int ix=(size[0]+size[1])/2+3,iy=ix+size[2]+3;
+        for(int turn=0;turn<4;++turn)
+        for(int x=-ix;x<=ix;++x) for(int y=-iy;y<=iy;++y) {
+            const int c=turns[turn][0],s=turns[turn][1];
+            int expected;
+            const bool hit=oracle(x,y,c,s,size,expected);
+            hit ? ++hits : ++misses;
+            for(uint flags:{0u,FLAG_HOLLOW}) {
+                const int actual=findSurfaceDepth({x,y},SHAPE_BOX,params,flags,
+                    float(iy),float(c),float(s));
+                if(hit && actual==kInvalidDepth) ++dropped[turn];
+                else if(actual!=(hit ? expected : kInvalidDepth)) ++wrong[turn];
+            }
+        }
+    }
+    // A pose beside a cardinal keeps the yaw solver.
+    const vec4 params{24.f,12.f,20.f,0.f};
+    long beside=0;
+    for(int turn=0;turn<4;++turn) for(float tilt:{-1.e-3f,1.e-3f})
+    for(int x=-24;x<=24;++x) for(int y=-48;y<=48;++y) {
+        const float c=turns[turn][0]-tilt*turns[turn][1];
+        const float s=turns[turn][1]+tilt*turns[turn][0];
+        beside+=findSurfaceDepth({x,y},SHAPE_BOX,params,0u,48.f,c,s)
+            !=boxDepthIntersectYaw({x,y},xyz(params)*0.5f,false,c,s);
+    }
+    long failures=beside;
+    for(int turn=0;turn<4;++turn) failures+=dropped[turn]+wrong[turn];
+    std::printf("cardinal hits=%ld misses=%ld dropped=%ld/%ld/%ld/%ld "
+        "wrong=%ld/%ld/%ld/%ld beside=%ld\n",hits,misses,
+        dropped[0],dropped[1],dropped[2],dropped[3],
+        wrong[0],wrong[1],wrong[2],wrong[3],beside);
+    if(hits==0 || misses==0) return 2;
+    return failures ? 1 : 0;
+}
+"""
+
+
+def lift_box_dispatch(suffix, directory):
+    """`findSurfaceDepth` and everything its box route calls, as C++."""
+    shaders = ROOT / "engine/render/src/shaders" / directory
+    body = (shaders / f"c_shapes_to_trixel_body.{suffix}").read_text()
+    sdf = (shaders / f"ir_sdf_common.{suffix}").read_text()
+    iso = (shaders / f"ir_iso_common.{suffix}").read_text()
+    constants = (shaders / f"ir_constants.{suffix}").read_text()
+    parts = []
+    for name, source in (("kInvalidDepth", constants), ("kCeilBiasEpsilon", body),
+                         ("kSdfBiasEpsilon", body)):
+        parts.append(re.search(
+            r"(?:const|constant) (?:int|float) " + name + r" = [^;]+;", source).group())
+    for source, names in (
+            (iso, ("isoPositionToPos3D", "isoPixelToPos3D", "isoToLocal3D")),
+            (sdf, ("sdfBox", "slabFromLinear", "boxSurfaceIntervalYaw")),
+            (body, ("stableCeilToInt", "boxSlabIntersect", "boxSlabIntersectYaw",
+                    "viewToLocalYaw", "boxDepthIntersect", "boxDepthIntersectYaw",
+                    "findSurfaceDepth"))):
+        parts.extend(extract_function(source, name) for name in names)
+    lifted = "\n".join(parts)
+    lifted = re.sub(r"out (float|vec3) (\w+)", r"\1& \2", lifted)
+    lifted = lifted.replace("thread ", "").replace("constant ", "const ")
+    lifted = re.sub(r"\bfloat([234])\b", r"vec\1", lifted)
+    lifted = re.sub(r"\bint2\b", "ivec2", lifted)
+    return re.sub(r"\b(\w+)\.(xyz|yxz)\b", r"\2(\1)", lifted)
+
 
 @unittest.skipUnless(COMPILER, "SDF surface controls require a C++ compiler")
 class SdfSurfaceContractTest(unittest.TestCase):
@@ -214,6 +338,38 @@ class SdfSurfaceContractTest(unittest.TestCase):
                         print(suffix, run.stdout.strip())
                     else:
                         self.assertIn(run.returncode, (1, 2, 3, 4, 10, 11, 12), name)
+
+    def test_box_depth_is_exact_at_every_cardinal(self):
+        for suffix, directory in (("glsl", ""), ("metal", "metal/")):
+            production = lift_box_dispatch(suffix, directory)
+            half_turn, quarter_turn = "if (yawS == 0.0)", "if (yawC == 0.0)"
+            variants = {
+                "production": production,
+                "yaw_solver_at_cardinals": replace_once(
+                    replace_once(production, half_turn, "if (yawZero)"),
+                    quarter_turn, "if (false)"),
+                "extents_not_swapped": replace_once(
+                    production, "yxz(halfSize)", "halfSize"),
+                "exact_solver_beside_cardinals": replace_once(
+                    production, quarter_turn, "if (abs(yawC) < 0.01)"),
+            }
+            for name, body in variants.items():
+                with (
+                    self.subTest(backend=suffix, variant=name),
+                    tempfile.TemporaryDirectory() as tmp,
+                ):
+                    cpp, binary = Path(tmp) / "cardinal.cpp", Path(tmp) / "cardinal"
+                    cpp.write_text(CARDINAL_PREAMBLE + body + CARDINAL_CASES)
+                    # Contraction off: the oracle grades the written arithmetic.
+                    build = subprocess.run(
+                        [COMPILER, "-std=c++17", "-O1", "-ffp-contract=off",
+                         str(cpp), "-o", str(binary)],
+                        capture_output=True, text=True)
+                    self.assertEqual(build.returncode, 0, build.stderr)
+                    run = subprocess.run([str(binary)], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0 if name == "production" else 1,
+                                     name + ": " + run.stdout + run.stderr)
+                    print(suffix, name, run.stdout.strip())
 
 
 if __name__ == "__main__":

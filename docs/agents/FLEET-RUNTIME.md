@@ -286,11 +286,11 @@ every dispatched role is resume-eligible, `fleet-up` preserves reserved /
 dirty / unpushed `claude/*` worktrees and seeds a trigger for a surviving
 sidecar, and the boot claim sweep keeps the GitHub claim label on any
 issue a local reservation will resume. A resume that fails on quota keeps
-the sidecar; any other failure gets one more attempt before the next
-dispatch goes fresh. A fresh launch also starts without the gitignored
-scratch bodies (`.review-body.md`, `.pr-body.md`, `.merger-body.md`, …):
-the wrapper removes them, so no iteration inherits a stale one. It also starts
-from a clean pane — the wrapper backs up and discards any tracked modifications
+the sidecar; any other failure gets one more attempt before the next dispatch
+goes fresh, as does one over 8 days after the last launch. A fresh launch also
+starts without the gitignored scratch bodies (`.review-body.md`,
+`.pr-body.md`, `.merger-body.md`, …): the wrapper removes them, so no iteration
+inherits a stale one. It also starts from a clean pane — the wrapper backs up and discards any tracked modifications
 a prior lane left and drops stale untracked `.retry-*.sh` scripts, unless the
 session is resumed or a reservation shows in-flight work (a recorded branch or a
 checked-out task branch; the dispatch's own branchless pre-claim does not exempt
@@ -335,7 +335,7 @@ any one missing means unconfigured. One table carries the whole contract:
 | Knob `FLEET_GH_APP_KEY_PATH` | path to the private key (`.pem`) |
 | Setup 5 — verify | `fleet-gh-token` prints a token; `fleet-gate-status` lists both identities |
 | Pool **app** | Scout polling and detail refresh; dispatcher polling, pre-claims, and target-completion bookkeeping; recurring queue ingest, cleanup, reconcile, and stalled sweep. Without App configuration these lanes use the user's keychain login. |
-| Pool **user** | Every dispatched Codex/Claude pane, including resumed iterations; every `fleet-babysit` launch and relaunch (lane `babysit`); its GitHub reads, comments, reviews, and task/review/feedback/conflict/planning claim mutations and releases; the human shell. |
+| Pool **user** | Every dispatched Codex/Claude pane, including resumed iterations; every `fleet-babysit` launch and relaunch (lane `babysit`); its GitHub reads, comments, reviews, and task/review/feedback/conflict/planning claim mutations and releases; the human shell; the pull requests a daemon opens as the user (`fleet-master-red`'s revert, `fleet-ratchet-tighten`'s). |
 | Boundary | `fleet-dispatch-wrap` and `fleet-babysit` select `FLEET_GH_IDENTITY=user` and remove both `GH_TOKEN` and `GITHUB_TOKEN` before any pane-side operation. `fleet-claim` preserves the selected lane; an unselected standalone invocation selects the daemon lane. The `gh` shim cannot refresh an App token into an explicitly user-routed call. |
 | Credential storage | No GitHub token is seeded into tmux global state. App tokens remain process-local or in the minter's existing cache; user auth stays in `gh`'s credential store. Projections, dispatch records, and session sidecars carry no credential. |
 | Ownership | Authentication selection does not change the dispatch ID, reservation, host-agent label, or claim namespace. A dispatcher App pre-claim remains the same claim when its user-routed pane resumes, mutates, or releases it. |

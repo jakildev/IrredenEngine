@@ -40,6 +40,16 @@ OUT=""
 RC=0
 run() { set +e; OUT=$("$@" 2>&1); RC=$?; set -e; }
 
+# unpack_scripts <dir>: HEAD's scripts/fleet, unpacked into <dir> through a file.
+# Never a pipe: macOS tar exits at the end-of-archive blocks, and a git still
+# writing its padding dies of SIGPIPE, which pipefail turns into a suite abort.
+unpack_scripts() {
+    mkdir -p "$1"
+    git -C "$REPO_ROOT" archive -o "$1.tar" HEAD scripts/fleet
+    tar -x -f "$1.tar" -C "$1"
+    rm -f "$1.tar"
+}
+
 # --- the guard: require_fleet_lib_dir ---------------------------------------
 # Driven through a fresh bash that sources lib_assert with SCRIPT_DIR set, which
 # exercises the preflight's SCRIPT_DIR belt against a tree other than its own
@@ -75,8 +85,7 @@ assert_absent "$OUT" "passed:" "a partial stage prints NO pass/fail tally"
 
 echo "--- a complete stage runs normally ---"
 COMPLETE="$TMPROOT/complete"
-git -C "$REPO_ROOT" archive HEAD scripts/fleet | tar -x -C "$COMPLETE" 2>/dev/null || {
-    mkdir -p "$COMPLETE"; git -C "$REPO_ROOT" archive HEAD scripts/fleet | tar -x -C "$COMPLETE"; }
+unpack_scripts "$COMPLETE"
 probe_guard "$COMPLETE/scripts/fleet"
 assert_eq "$RC" "0" "complete stage exits 0"
 assert_contains "$OUT" "REACHED-BODY" "the suite body runs on a complete stage"
@@ -126,9 +135,8 @@ assert_absent "$OUT" "REACHED-BODY" "the driver body never runs"
 echo "--- a partial stage aborts suites in both formerly-uncovered lanes ---"
 LANE_COMPLETE="$TMPROOT/lanes-complete"
 LANE_PARTIAL="$TMPROOT/lanes-partial"
-mkdir -p "$LANE_COMPLETE" "$LANE_PARTIAL"
-git -C "$REPO_ROOT" archive HEAD scripts/fleet | tar -x -C "$LANE_COMPLETE"
-git -C "$REPO_ROOT" archive HEAD scripts/fleet | tar -x -C "$LANE_PARTIAL"
+unpack_scripts "$LANE_COMPLETE"
+unpack_scripts "$LANE_PARTIAL"
 rm -f "$LANE_PARTIAL"/scripts/fleet/fleet_*.py
 
 for LANE_SUITE in test_fleet_claim_model_gate.sh test_fleet_queue_ingest_plan_race.sh; do

@@ -121,13 +121,13 @@ jobs:
       # it fails loudly rather than falling through to "no diff".
       #
       # On a `pull_request` event actions/checkout checks out refs/pull/N/merge,
-      # not the PR head. That is fine and in fact exactly the range wanted:
-      # base.sha is an ancestor of the merge commit, so `<base.sha>...HEAD` and
-      # `git merge-base <base.sha> HEAD` both reduce to the PR's own changes.
+      # not the PR head, so the PR's own changes are what that merge adds to its
+      # first parent. The event's base.sha can be older than that parent, and a
+      # diff from it also grades what the base branch gained in between.
       - name: Resolve the diff base
         run: |
           case "${{ github.event_name }}" in
-            pull_request) base='${{ github.event.pull_request.base.sha }}' ;;
+            pull_request) base="$(git rev-parse --verify --quiet 'HEAD^1^{commit}' || true)" ;;
             push)         base='${{ github.event.before }}' ;;
             *)            base='' ;;   # workflow_dispatch: no event base
           esac

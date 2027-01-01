@@ -124,7 +124,7 @@ push_new_commit d
 reset_rate_limit
 out=$(advance_main_clone "$CLONE" 2>&1 || true)
 [[ "$(git -C "$CLONE" rev-parse HEAD)" == "$feat_head" ]] && ok "feature branch HEAD untouched" || fail "advance moved a feature branch"
-echo "$out" | grep -q "not master" && ok "warns about non-master clone" || fail "no off-master warning: $out"
+grep -q "not master" <<<"$out" && ok "warns about non-master clone" || fail "no off-master warning: $out"
 git_q "$CLONE" checkout master
 git_q "$CLONE" branch -D feature/x
 
@@ -140,7 +140,7 @@ out=$(advance_main_clone "$CLONE" 2>&1 || true)
 behind=$(clone_behind_count "$CLONE")
 [[ "$behind" == "0" ]] && ok "advance continued after self-heal (behind 0)" || fail "behind=$behind after self-heal"
 if git -C "$CLONE" rev-parse --verify --quiet refs/heads/claude/opus-reviewer-scratch >/dev/null; then fail "junk scratch branch not deleted"; else ok "junk scratch branch deleted"; fi
-echo "$out" | grep -q "self-healed" && ok "logs the self-heal" || fail "no self-heal log: $out"
+grep -q "self-healed" <<<"$out" && ok "logs the self-heal" || fail "no self-heal log: $out"
 
 # --- T5c: reviewer-scratch + dirty tree — refuse self-heal, warn loudly ------
 echo "T5c: reviewer-scratch with dirty tree is NOT self-healed"
@@ -150,7 +150,7 @@ push_new_commit s2
 reset_rate_limit
 out=$(advance_main_clone "$CLONE" 2>&1 || true)
 [[ "$(git -C "$CLONE" rev-parse --abbrev-ref HEAD)" == "claude/sonnet-reviewer-scratch" ]] && ok "dirty scratch clone left untouched" || fail "branch changed on dirty scratch clone"
-echo "$out" | grep -q "FROZEN" && ok "loud frozen-master warning" || fail "no loud warning: $out"
+grep -q "FROZEN" <<<"$out" && ok "loud frozen-master warning" || fail "no loud warning: $out"
 git_q "$CLONE" checkout -- file
 git_q "$CLONE" checkout master
 git_q "$CLONE" branch -D claude/sonnet-reviewer-scratch
@@ -165,7 +165,7 @@ push_new_commit e
 reset_rate_limit
 out=$(advance_main_clone "$CLONE" 2>&1 || true)
 [[ "$(git -C "$CLONE" rev-parse master)" == "$clean_head" ]] && ok "dirty clone not advanced" || fail "advanced over uncommitted changes"
-echo "$out" | grep -q "uncommitted changes" && ok "warns about dirty tree" || fail "no dirty warning: $out"
+grep -q "uncommitted changes" <<<"$out" && ok "warns about dirty tree" || fail "no dirty warning: $out"
 git_q "$CLONE" checkout -- file
 
 # --- T7: diverged guard — refuse a non-fast-forwardable advance --------------
@@ -180,7 +180,7 @@ push_new_commit f                          # origin also moves -> true divergenc
 reset_rate_limit
 out=$(advance_main_clone "$CLONE" 2>&1 || true)
 [[ "$(git -C "$CLONE" rev-parse master)" == "$diverged_head" ]] && ok "diverged clone not advanced" || fail "advanced a diverged clone"
-echo "$out" | grep -q "diverged" && ok "warns about divergence" || fail "no diverge warning: $out"
+grep -q "diverged" <<<"$out" && ok "warns about divergence" || fail "no diverge warning: $out"
 
 # --- T8: missing repo is a safe no-op ----------------------------------------
 echo "T8: nonexistent root is a safe no-op"
@@ -205,7 +205,7 @@ branch=$(git -C "$CLONE2" rev-parse --abbrev-ref HEAD)
 [[ "$branch" == "master" ]] && ok "returned to master" || fail "still on $branch"
 [[ "$(git -C "$CLONE2" rev-parse master)" == "$(git -C "$CLONE2" rev-parse origin/master)" ]] \
     && ok "master ff-advanced to origin/master" || fail "master not advanced"
-echo "$out" | grep -q "returned to master" && ok "logs the restore" || fail "no restore log: $out"
+grep -q "returned to master" <<<"$out" && ok "logs the restore" || fail "no restore log: $out"
 
 # --- T10: parked branch WITH tracked modification -> untouched ----------------
 echo "T10: parked branch with tracked WIP -> left alone"
@@ -215,7 +215,7 @@ out=$(restore_main_clone_to_master "$CLONE2" 2>&1 || true)
 branch=$(git -C "$CLONE2" rev-parse --abbrev-ref HEAD)
 [[ "$branch" == "claude/live-wip" ]] && ok "branch untouched" || fail "branch switched to $branch"
 grep -q "wip" "$CLONE2/file" && ok "WIP preserved" || fail "WIP lost"
-echo "$out" | grep -q "live WIP wins" && ok "warns loudly" || fail "no WIP warning: $out"
+grep -q "live WIP wins" <<<"$out" && ok "warns loudly" || fail "no WIP warning: $out"
 git_q "$CLONE2" checkout -- file   # clean up for T11
 
 # --- T11: parked branch with only untracked junk -> restored, junk kept ------
@@ -256,7 +256,7 @@ out=$(restore_main_clone_to_master "$CLONE2" 2>&1 || true)
 [[ "$(git -C "$CLONE2" rev-parse master)" == "$on_master_head" ]] \
     && ok "on-master disjoint-dirty clone NOT advanced" || fail "advanced master under uncommitted WIP"
 grep -q "disjoint-wip" "$CLONE2/other" && ok "on-master WIP preserved" || fail "WIP lost"
-echo "$out" | grep -q "live WIP wins" && ok "warns loudly on-master too" || fail "no WIP warning: $out"
+grep -q "live WIP wins" <<<"$out" && ok "warns loudly on-master too" || fail "no WIP warning: $out"
 
 # --- scratch-namespace self-heal + persistent-skip escalation ---------------
 # Fresh fixture again: CLONE is diverged (T7) and CLONE2 carries the T14 WIP.
@@ -286,8 +286,8 @@ reset_rate_limit
 out=$(advance_main_clone "$CLONE3" 2>&1 || true)
 [[ "$(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)" == "claude/render-glow-pulse" ]] && ok "live cursor-session park untouched" || fail "healed a live session onto $(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)"
 [[ "$(git -C "$CLONE3" rev-parse HEAD)" == "$session_head" ]] && ok "session HEAD unmoved" || fail "HEAD moved under a live session"
-! echo "$out" | grep -q "self-healed" && ok "no self-heal attempted" || fail "self-healed a live session: $out"
-echo "$out" | grep -q "not master" && ok "warns (escalates) instead of healing" || fail "no park warning: $out"
+! grep -q "self-healed" <<<"$out" && ok "no self-heal attempted" || fail "self-healed a live session: $out"
+grep -q "not master" <<<"$out" && ok "warns (escalates) instead of healing" || fail "no park warning: $out"
 
 # --- T16: pool scratch ref -> healed, junk ref dropped -----------------------
 # The namespace that IS junk: claude/pool-<N>-scratch (and its game twin /
@@ -322,7 +322,7 @@ reset_rate_limit
 out=$(advance_main_clone "$CLONE3" 2>&1 || true)
 [[ "$(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)" == "claude/pool-8-scratch" ]] && ok "scratch ref with unique commit untouched" || fail "branch switched to $(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)"
 [[ "$(git -C "$CLONE3" rev-parse HEAD)" == "$unpushed_head" ]] && ok "unique commit preserved" || fail "HEAD moved under a unique commit"
-echo "$out" | grep -q "not master" && ok "warns about the unhealed park" || fail "no park warning: $out"
+grep -q "not master" <<<"$out" && ok "warns about the unhealed park" || fail "no park warning: $out"
 
 # --- T18: scratch ref with a dirty tree -> untouched -------------------------
 echo "T18: claude/*-scratch with a dirty tree -> left alone"
@@ -336,7 +336,7 @@ push_new_commit t18
 reset_rate_limit
 out=$(advance_main_clone "$CLONE3" 2>&1 || true)
 [[ "$(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)" == "claude/pool-9-scratch" ]] && ok "dirty scratch park untouched" || fail "branch switched on a dirty scratch park"
-echo "$out" | grep -q "not master" && ok "warns about the dirty park" || fail "no park warning: $out"
+grep -q "not master" <<<"$out" && ok "warns about the dirty park" || fail "no park warning: $out"
 git_q "$CLONE3" checkout -- file
 
 # --- T19: persistent identical skip escalates once, then goes quiet ----------
@@ -352,13 +352,13 @@ reset_rate_limit; esc3=$(advance_main_clone "$CLONE3" 2>&1 || true)
 # it (T22), so its count= advances from here on.
 alert_at_n=$(cat "$ALERT3" 2>/dev/null || true)
 reset_rate_limit; esc4=$(advance_main_clone "$CLONE3" 2>&1 || true)
-echo "$esc1" | grep -q "not master" && ! echo "$esc1" | grep -q "ESCALATION" && ok "tick 1 warns normally" || fail "tick 1 wrong: $esc1"
-echo "$esc2" | grep -q "not master" && ! echo "$esc2" | grep -q "ESCALATION" && ok "tick 2 warns normally" || fail "tick 2 wrong: $esc2"
-echo "$esc3" | grep -q "ESCALATION" && ok "tick 3 (== N) escalates" || fail "tick 3 did not escalate: $esc3"
+grep -q "not master" <<<"$esc1" && ! grep -q "ESCALATION" <<<"$esc1" && ok "tick 1 warns normally" || fail "tick 1 wrong: $esc1"
+grep -q "not master" <<<"$esc2" && ! grep -q "ESCALATION" <<<"$esc2" && ok "tick 2 warns normally" || fail "tick 2 wrong: $esc2"
+grep -q "ESCALATION" <<<"$esc3" && ok "tick 3 (== N) escalates" || fail "tick 3 did not escalate: $esc3"
 [[ -n "$alert_at_n" ]] && ok "alert file written" || fail "no alert file at $ALERT3"
-echo "$alert_at_n" | grep -q "reason=parked" && ok "alert records reason=parked" || fail "alert missing reason: $alert_at_n"
-echo "$alert_at_n" | grep -q "count=3" && ok "alert records count=3" || fail "alert missing count: $alert_at_n"
-echo "$alert_at_n" | grep -q "branch=feature/persistent" && ok "alert records the parked branch" || fail "alert missing branch: $alert_at_n"
+grep -q "reason=parked" <<<"$alert_at_n" && ok "alert records reason=parked" || fail "alert missing reason: $alert_at_n"
+grep -q "count=3" <<<"$alert_at_n" && ok "alert records count=3" || fail "alert missing count: $alert_at_n"
+grep -q "branch=feature/persistent" <<<"$alert_at_n" && ok "alert records the parked branch" || fail "alert missing branch: $alert_at_n"
 [[ -z "$esc4" ]] && ok "tick 4 (> N) is silent" || fail "tick 4 still warned: $esc4"
 
 # --- T20: a different skip key restarts the count ---------------------------
@@ -366,8 +366,8 @@ echo "T20: changing the skip condition re-arms the warning"
 git_q "$CLONE3" checkout -b feature/other
 reset_rate_limit
 out=$(advance_main_clone "$CLONE3" 2>&1 || true)
-echo "$out" | grep -q "not master" && ok "new key warns again (not suppressed)" || fail "new key stayed suppressed: $out"
-! echo "$out" | grep -q "ESCALATION" && ok "new key does not re-escalate immediately" || fail "re-escalated on a fresh key: $out"
+grep -q "not master" <<<"$out" && ok "new key warns again (not suppressed)" || fail "new key stayed suppressed: $out"
+! grep -q "ESCALATION" <<<"$out" && ok "new key does not re-escalate immediately" || fail "re-escalated on a fresh key: $out"
 
 # --- T21: clearing the condition removes the counter and the alert ----------
 echo "T21: healthy pass clears the counter + alert file"
@@ -419,8 +419,8 @@ reset_rate_limit
 out=$(advance_main_clone "$CLONE3" 2>&1 || true)
 [[ "$(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)" == "master" ]] && ok "healed to master despite the refused delete" || fail "still on $(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)"
 if git -C "$CLONE3" rev-parse --verify --quiet refs/heads/claude/pool-6-scratch >/dev/null; then ok "ref survives the refusal (fixture reproduces it)"; else fail "ref deleted — fixture did not reproduce the refusal"; fi
-echo "$out" | grep -q "left the junk branch in place" && ok "line reports the ref as left" || fail "wrong heal line: $out"
-! echo "$out" | grep -q "deleted the junk branch" && ok "no false delete claim" || fail "claimed a delete git refused: $out"
+grep -q "left the junk branch in place" <<<"$out" && ok "line reports the ref as left" || fail "wrong heal line: $out"
+! grep -q "deleted the junk branch" <<<"$out" && ok "no false delete claim" || fail "claimed a delete git refused: $out"
 behind=$(clone_behind_count "$CLONE3")
 [[ "$behind" == "0" ]] && ok "advance continued past the refusal (behind 0)" || fail "behind=$behind after the refused delete"
 rm -f "$CLONE3/.git/refs/heads/claude/pool-6-scratch.lock"
@@ -445,8 +445,8 @@ reset_rate_limit
 out=$(advance_main_clone "$CLONE3" 2>&1 || true)
 [[ "$(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)" == "claude/editor-timeline-polish" ]] && ok "contained-HEAD session park untouched" || fail "healed a contained session onto $(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)"
 [[ "$(git -C "$CLONE3" rev-parse HEAD)" == "$session_head" ]] && ok "session HEAD unmoved" || fail "HEAD moved under a contained session"
-! echo "$out" | grep -q "self-healed" && ok "namespace refuses it (containment alone would not)" || fail "self-healed a contained session: $out"
-echo "$out" | grep -q "not master" && ok "warns (escalates) instead of healing" || fail "no park warning: $out"
+! grep -q "self-healed" <<<"$out" && ok "namespace refuses it (containment alone would not)" || fail "self-healed a contained session: $out"
+grep -q "not master" <<<"$out" && ok "warns (escalates) instead of healing" || fail "no park warning: $out"
 git_q "$CLONE3" checkout master
 
 # --- T25: a persistently refused ff-only advance escalates like any other skip -
@@ -480,12 +480,12 @@ reset_rate_limit; ff4=$(advance_main_clone "$CLONE3" 2>&1 || true)
     && ok "still on master (guard 1 cannot catch it either)" || fail "left master: $(git -C "$CLONE3" rev-parse --abbrev-ref HEAD)"
 behind=$(clone_behind_count "$CLONE3")
 [[ "$behind" == "1" ]] && ok "clone stayed behind across all 4 ticks" || fail "behind=$behind, expected 1 (the refusal should never advance)"
-echo "$ff1" | grep -q "refused" && ! echo "$ff1" | grep -q "ESCALATION" && ok "tick 1 warns normally" || fail "tick 1 wrong: $ff1"
-echo "$ff2" | grep -q "refused" && ! echo "$ff2" | grep -q "ESCALATION" && ok "tick 2 warns normally" || fail "tick 2 wrong: $ff2"
-echo "$ff3" | grep -q "ESCALATION" && ok "tick 3 (== N) escalates" || fail "tick 3 did not escalate: $ff3"
+grep -q "refused" <<<"$ff1" && ! grep -q "ESCALATION" <<<"$ff1" && ok "tick 1 warns normally" || fail "tick 1 wrong: $ff1"
+grep -q "refused" <<<"$ff2" && ! grep -q "ESCALATION" <<<"$ff2" && ok "tick 2 warns normally" || fail "tick 2 wrong: $ff2"
+grep -q "ESCALATION" <<<"$ff3" && ok "tick 3 (== N) escalates" || fail "tick 3 did not escalate: $ff3"
 [[ -n "$ff_alert_at_n" ]] && ok "alert file written" || fail "no alert file at $ALERT3"
-echo "$ff_alert_at_n" | grep -q "reason=ff-refused" && ok "alert records reason=ff-refused" || fail "alert missing/wrong reason: $ff_alert_at_n"
-echo "$ff_alert_at_n" | grep -q "count=3" && ok "alert records count=3" || fail "alert missing count: $ff_alert_at_n"
+grep -q "reason=ff-refused" <<<"$ff_alert_at_n" && ok "alert records reason=ff-refused" || fail "alert missing/wrong reason: $ff_alert_at_n"
+grep -q "count=3" <<<"$ff_alert_at_n" && ok "alert records count=3" || fail "alert missing count: $ff_alert_at_n"
 [[ -z "$ff4" ]] && ok "tick 4 (> N) is silent" || fail "tick 4 still warned: $ff4"
 # Pin that both artifacts are actually present here: a tail that never wrote
 # either file would satisfy the two clear-assertions below trivially.
@@ -514,8 +514,8 @@ git_q "$CLONE3" checkout master
 push_new_commit t26                                        # origin/master moves ahead by 1
 : > "$CLONE3/.git/index.lock"                              # same wedge as T25
 out=$(restore_main_clone_to_master "$CLONE3" 2>&1 || true)
-echo "$out" | grep -q "refused" && ok "one-shot warns on the refusal" || fail "no refusal warning: $out"
-! echo "$out" | grep -q "ESCALATION" && ok "one-shot never escalates" || fail "one-shot escalated: $out"
+grep -q "refused" <<<"$out" && ok "one-shot warns on the refusal" || fail "no refusal warning: $out"
+! grep -q "ESCALATION" <<<"$out" && ok "one-shot never escalates" || fail "one-shot escalated: $out"
 [[ ! -f "$COUNTER3" ]] && ok "one-shot wrote no skip counter" || fail "one-shot wrote a counter: $(cat "$COUNTER3" 2>/dev/null)"
 [[ ! -f "$ALERT3" ]] && ok "one-shot wrote no alert" || fail "one-shot wrote an alert: $(cat "$ALERT3" 2>/dev/null)"
 behind=$(clone_behind_count "$CLONE3")
@@ -539,7 +539,7 @@ reset_rate_limit
 out=$(advance_main_clone "$CLONE3" 2>&1 || true)
 [[ "$(git -C "$CLONE3" rev-parse master)" == "$(git -C "$CLONE3" rev-parse origin/master)" ]] \
     && ok "untracked-only clone advanced to origin/master" || fail "untracked junk blocked the advance: $out"
-! echo "$out" | grep -q "uncommitted changes" && ok "no dirty warning for untracked junk" || fail "warned on untracked junk: $out"
+! grep -q "uncommitted changes" <<<"$out" && ok "no dirty warning for untracked junk" || fail "warned on untracked junk: $out"
 [[ ! -f "$COUNTER3" ]] && ok "no skip counted" || fail "skip counter written: $(cat "$COUNTER3" 2>/dev/null)"
 [[ -f "$CLONE3/pycache_junk/x.pyc" ]] && ok "untracked junk left in place" || fail "untracked junk was removed"
 
@@ -554,11 +554,11 @@ reset_rate_limit
 out=$(advance_main_clone "$CLONE3" 2>&1 || true)
 unset FLEET_FRESHNESS_SKIP_ESCALATE_N
 [[ "$(git -C "$CLONE3" rev-parse master)" == "$head_before" ]] && ok "tracked-dirty clone not advanced" || fail "advanced over a tracked modification"
-echo "$out" | grep -q "uncommitted changes" && ok "tracked-dirty warns" || fail "no dirty warning: $out"
-echo "$out" | grep -q "first tracked path: file" && ok "warn names the tracked path" || fail "warn lacks the path: $out"
+grep -q "uncommitted changes" <<<"$out" && ok "tracked-dirty warns" || fail "no dirty warning: $out"
+grep -q "first tracked path: file" <<<"$out" && ok "warn names the tracked path" || fail "warn lacks the path: $out"
 alert_t28=$(cat "$ALERT3" 2>/dev/null || true)
-echo "$alert_t28" | grep -q "reason=dirty" && ok "alert records reason=dirty" || fail "alert missing reason: $alert_t28"
-echo "$alert_t28" | grep -q "detail='file'" && ok "alert names the tracked path" || fail "alert lacks the path: $alert_t28"
+grep -q "reason=dirty" <<<"$alert_t28" && ok "alert records reason=dirty" || fail "alert missing reason: $alert_t28"
+grep -q "detail='file'" <<<"$alert_t28" && ok "alert names the tracked path" || fail "alert lacks the path: $alert_t28"
 grep -q "dirty|master" "$COUNTER3" 2>/dev/null && ok "dirty|master counter written" || fail "no dirty|master counter: $(cat "$COUNTER3" 2>/dev/null)"
 git_q "$CLONE3" checkout -- file
 
@@ -578,7 +578,7 @@ unset -f git
 unset FLEET_FRESHNESS_SKIP_ESCALATE_N
 [[ "$(git -C "$CLONE3" rev-parse master)" == "$head_before" ]] \
     && ok "advance skipped on a failed status" || fail "advanced past a failed git status"
-echo "$out" | grep -q "'git status' failed" && ok "advance warns on the failed status" || fail "no status-failed warning: $out"
+grep -q "'git status' failed" <<<"$out" && ok "advance warns on the failed status" || fail "no status-failed warning: $out"
 grep -q "reason=status-failed" "$ALERT3" 2>/dev/null && ok "alert records reason=status-failed" || fail "alert missing reason: $(cat "$ALERT3" 2>/dev/null)"
 reset_rate_limit
 advance_main_clone "$CLONE3" 2>/dev/null
@@ -596,7 +596,7 @@ unset -f git
     && ok "restore left the parked branch alone" || fail "restore switched branches past a failed status"
 [[ "$(git -C "$CLONE3" rev-parse master)" == "$head_before" ]] \
     && ok "restore did not advance master" || fail "restore advanced master past a failed status"
-echo "$out" | grep -q "'git status' failed" && ok "restore warns on the failed status" || fail "no status-failed warning: $out"
+grep -q "'git status' failed" <<<"$out" && ok "restore warns on the failed status" || fail "no status-failed warning: $out"
 git_q "$CLONE3" checkout master
 git_q "$CLONE3" branch -D claude/t29-parked
 
@@ -710,7 +710,7 @@ for path in tick boot; do
         && ok "$path: HEAD at origin/master" || fail "$path: HEAD not advanced: $out"
     [[ "$(git -C "$CLONE4" status --porcelain)" == "?? unrelated" ]] \
         && ok "$path: only the unrelated untracked file is left" || fail "$path: porcelain: $(git -C "$CLONE4" status --porcelain)"
-    [[ "$(echo "$out" | grep -c "half-applied")" == "1" ]] && echo "$out" | grep "half-applied" | grep -q "${C4:0:9}" \
+    [[ "$(echo "$out" | grep -c "half-applied")" == "1" ]] && grep -q "${C4:0:9}" <<<"$(grep "half-applied" <<<"$out")" \
         && ok "$path: one line names the heal and C" || fail "$path: heal line: $out"
     if [[ "$path" == tick ]]; then
         [[ ! -f "$COUNTER4" && ! -f "$ALERT4" ]] && ok "tick: earlier counter and alert cleared" || fail "tick: counter or alert survived the heal"
@@ -823,7 +823,7 @@ for path in tick boot; do
     out=$(run_path "$path")
     unset -f git
     [[ "$(snapshot "$CLONE4")" == "$before" ]] && ok "$path: refused reset leaves the clone unchanged" || fail "$path: refused reset changed the clone"
-    echo "$out" | grep -q "fatal: reset 'refused' here" && ok "$path: warn carries the reset's reason" || fail "$path: no reset reason: $out"
+    grep -q "fatal: reset 'refused' here" <<<"$out" && ok "$path: warn carries the reset's reason" || fail "$path: no reset reason: $out"
 done
 [[ "$(alert_field "$ALERT4" detail)" == *"fatal: reset refused here" ]] \
     && ok "alert detail carries the reset's reason" || fail "alert: $(cat "$ALERT4" 2>/dev/null)"
@@ -837,7 +837,7 @@ fresh_clone_at "$C4"
 export FLEET_FRESHNESS_SKIP_ESCALATE_N=1
 for path in tick boot; do
     out=$(run_path "$path")
-    echo "$out" | grep "refused" | grep -q "index.lock': File exists" \
+    grep -q "index.lock': File exists" <<<"$(grep "refused" <<<"$out")" \
         && ok "$path: warn carries git's message" || fail "$path: no git message: $out"
 done
 detail=$(alert_field "$ALERT4" detail)

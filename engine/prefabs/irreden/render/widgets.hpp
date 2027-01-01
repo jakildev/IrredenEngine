@@ -1060,6 +1060,7 @@ inline std::vector<SystemSpec> selectedSystemSpecs(
     }
 
     std::uint32_t seen = 0;
+    std::optional<SystemSpec> dropdownRender;
     for (const Kind kind : kinds) {
         const std::uint32_t bit = kindMask(kind);
         if ((seen & bit) != 0) {
@@ -1068,9 +1069,17 @@ inline std::vector<SystemSpec> selectedSystemSpecs(
         seen |= bit;
         const std::optional<SystemSpec> spec =
             event == SuiteEvent::INPUT ? inputSystemSpec(kind) : renderSystemSpec(kind);
-        if (spec) {
-            specs.push_back(*spec);
+        if (!spec) {
+            continue;
         }
+        if (event == SuiteEvent::RENDER && kind == Kind::DROPDOWN) {
+            dropdownRender = spec;
+            continue;
+        }
+        specs.push_back(*spec);
+    }
+    if (dropdownRender) {
+        specs.push_back(*dropdownRender);
     }
     return specs;
 }
@@ -1104,7 +1113,9 @@ inputSystems(std::initializer_list<IRComponents::WidgetKind> kinds) {
 
 // TEXT_TO_TRIXEL heads every non-empty render suite because its beginTick clears
 // the GUI canvas before widget renderers paint it. The kind sequence is the
-// painter order, so callers put DROPDOWN after every surface it may cover.
+// painter order, except that DROPDOWN's renderer is last wherever it sits in
+// `kinds`: an open strip covers every other kind. A renderer a creation adds
+// by hand goes before the list's last entry for the same reason.
 inline std::list<IRSystem::SystemId>
 renderSystems(std::initializer_list<IRComponents::WidgetKind> kinds) {
     return detail::createSelectedSystems(kinds, detail::SuiteEvent::RENDER);

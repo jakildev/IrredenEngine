@@ -65,6 +65,16 @@ pull request it collided with.
   but it did not pass either. When a merge adds a suite that fails, no culprit is
   named. The section says on which merge the suites first fail and which of them
   its first parent does not have.
+- A suite that hangs on a candidate is this host's failure when the hosted run on
+  that commit names the suite too, and unread otherwise
+  ([limit, record and retry](auto-merge-lane.md#superseded-suite-run)). Both
+  readings of the pair are still this host's own. The section says that the suite
+  timed out and names the hosted run, which is asked again after the thread has
+  been read, right before the section is written. When another reader has since
+  replaced the hang in this host's records, with a pass or a plain failure, or the
+  record is gone, that search names nobody and the next one reads the suite or the
+  new record. Without the record a hang would pass for a plain failure. A hang on a
+  candidate whose hosted run was cancelled leaves the culprit unnamed.
 - Several candidates on any other workflow stay unresolved. No other workflow
   can be read on the host in bounded time.
 
@@ -89,7 +99,9 @@ it.
   none is named it searches too, and posts its own section only when it finds the
   culprit. The other host then deletes the one it wrote.
 - The thread is read before a write, because a search takes minutes, and again
-  after it, because another host can write at the same time.
+  after it, because another host can write at the same time. A host deletes its
+  spare sections when a pass starts and after that second read, never between the
+  first read and the write.
 
 A second section can so stand until the next pass of the host that wrote it. An
 unresolved section says that a comment which names a culprit replaces it. It stays
@@ -151,6 +163,11 @@ and a run stays known after its incident closes.
   with the newest comment. The comment names its own ones apart, and only those are
   evidence for a culprit.
 
+A shared failure that the merge lane posts can be such a confirmed hang. The hosted
+run is asked again right before the post, after the incident has been read, and
+nothing is posted when it no longer agrees. A post is not withdrawn: a rerun that
+turns green later leaves it as this host's red. A green on a later commit settles it.
+
 A host stores a red reading before it delivers it. Until the delivery, a hosted
 green on the same commit changes nothing on that host.
 
@@ -170,6 +187,12 @@ in the daemon's `fleet-up.conf` (default 60 minutes, zero disables proposals),
 or pushes to master. An approved fix or an open revert of the same pull
 request takes precedence. An unapproved fix can race the revert.
 
+The pull request is opened as the user's account, not the daemon's GitHub App,
+because the merge lane takes only a lane account's pull request
+([`auto-merge-lane.md`](auto-merge-lane.md), gate 2). That one `pr create` call
+runs with `FLEET_GH_IDENTITY=user` and neither GitHub token. Every other call
+the tool makes keeps the daemon's identity.
+
 The standing section must name a culprit with a red reading and a green
 first parent. The host checks its own merge ledger for that exact commit,
 repository and pull request, and refuses a recorded rollback. The host that
@@ -185,12 +208,31 @@ suites. A new tip starts a new trial on both trees.
 
 - At least one suite must fail on the tip. Every suite must pass on the
   reverted tree or be absent there because the revert removed it.
+- A suite that hangs on the tip fails there when the tip's hosted run names it too.
+  The stored result stays a timeout, so each pass asks the hosted run again, and the
+  pull request's body names that run. Each hosted run the body names for a hang, on
+  the culprit or on the tip, is asked again before the push and before the pull
+  request is opened. Two commits are two reads, and the first run can change during
+  the second, so one listing of `master`'s newest 100 runs then has to show both
+  unchanged. When one no longer agrees or is older than that listing, or another
+  reading has replaced a hang in this host's records, nothing is opened. A section
+  that another host wrote cites that host's readings, so only the hosted run is
+  asked about its hang. A record of this host that cannot be read stops it like a
+  replaced one. So does a missing record of the tip, which this pass has just read;
+  a section this host wrote earlier may outlive its record. No hosted run reads the
+  reverted tree, so a hang there leaves the trial unread.
 - A skip on either tree prevents a proposal. An unreadable trial waits for
   the next pass. The incident gets one comment per refusal reason.
-- The tool checks for changed evidence, a moving tip and competing fixes
-  again before pushing. Review still matters because an intermittent
-  failure can disappear between runs. Another workflow's incident can hold
-  the proposal at the ordinary merge gate.
+- Everything the trial was judged by is read again before the push and before the
+  pull request is opened: the tip, the merge ledger, competing fixes, the incident
+  and the culprit section, which has to be the same text by the same writer. The
+  hosted runs a hang rests on are read before all of that and once more after it, so
+  it all held at one moment. These checks only read. When something changed, nothing
+  is opened on that pass.
+  A branch that was pushed by then stays, and the next pass on the same tip uses it.
+  GitHub has no conditional write, so a change after the last read is not seen.
+  Review still matters because an intermittent failure can disappear between runs.
+  Another workflow's incident can hold the proposal at the ordinary merge gate.
 
 The proposing host records the branch and readings under
 `state/master-red-reverts/` before asking GitHub to open the pull request.

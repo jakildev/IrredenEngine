@@ -328,6 +328,29 @@
 # FLEET_LOAD_SECONDS=60
 # FLEET_LOAD_FLOOR=2
 
+# --- Disk floor and unattended temp cleanup ---------------------------------
+#
+# The dispatcher launches nothing, resumes included, while the volume of the
+# clones or the one of the temp dir has less free space than this many GiB, or
+# cannot be read. `fleet-health` warns on the same reading. 0 disables the
+# hold. A host whose temp volume is smaller than the floor needs a lower value,
+# or nothing ever launches there.
+# FLEET_DISK_MIN_GIB=32
+#
+# 1 lets the dispatcher run `fleet-clean --apply --temp-only` over the fleet
+# shell's /tmp: at its start, then hourly, also while the disk floor holds
+# launches. Off by default, because it deletes the files of every session of
+# this user in that dir, whoever made them, once nothing in an entry changed
+# for FLEET_AUTO_CLEAN_DAYS (whole days, at least 1) and fleet-clean's rules
+# find no unsaved git work, lock dir or socket in it. The scratch of a dispatch
+# is kept whatever its age while it runs or can be resumed. An interrupted session
+# can be resumed for 8 days after its last launch; the pane starts fresh after
+# that. A session the dispatcher did not launch is NOT recognised: an architect
+# pane's and your own shell's files go once they are that old. Turn it on per
+# host, knowing that.
+# FLEET_AUTO_CLEAN=0
+# FLEET_AUTO_CLEAN_DAYS=1
+
 # FLEET_DISPATCH_MIN_GAP_SECONDS is a MINIMUM wall-clock gap between any two
 # claude launches, across all roles and panes. It spreads the burst (with a
 # 10s poll, launches land ~one per tick); a lone steady-state dispatch whose

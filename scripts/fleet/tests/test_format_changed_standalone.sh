@@ -15,8 +15,7 @@
 #     never rewrites the generated GL wrapper or the Metal backend, which are
 #     excluded from formatting on purpose (.claude/rules/cpp-globals.md
 #     §Detection/Scope lists this call among the legitimate bare ones)
-#   - FORMAT_DIFF_BASE wins over the @{upstream} probe rather than losing to
-#     it, and moves BOTH the file set and the line ranges — parameterizing
+#   - FORMAT_DIFF_BASE is the base whatever branch HEAD tracks, and moves BOTH the file set and the line ranges — parameterizing
 #     only the three-dot file-list range yields a gate that picks the right
 #     files and the wrong lines
 #   - an unresolvable FORMAT_DIFF_BASE is fatal, not a silent "nothing to
@@ -77,6 +76,7 @@ trap 'rm -rf "$TMPROOT"' EXIT
 REAL_HOME="${HOME:-}"
 export HOME="$TMPROOT/home"
 mkdir -p "$HOME"
+unset FORMAT_DIFF_BASE
 
 # A misformatted line, distinctive enough to grep for before and after.
 BAD_B='int  b( int x ){return x   +2;}'
@@ -436,7 +436,7 @@ assert_contains \
     "gl_wrap/ is left alone — bare collect, no INCLUDE_RENDER_BACKENDS"
 
 echo ""
-echo "T3: FORMAT_DIFF_BASE beats the @{upstream} probe and moves the LINE range"
+echo "T3: FORMAT_DIFF_BASE beats the tracking branch and moves the LINE range"
 # Two commits, each adding a separately misformatted line to the same file.
 # With the base at commit B only C's line is in range; with the derived base
 # (origin/master, at the init commit) both are. Same file either way, so a
@@ -449,8 +449,7 @@ git -C "$REPO" commit -qam "B: add a misformatted line"
 B_SHA=$(git -C "$REPO" rev-parse HEAD)
 printf '#pragma once\nint a(int x) { return x + 1; }\n%s\n%s\n' "$BAD_B" "$BAD_C" > "$TARGET"
 git -C "$REPO" commit -qam "C: add another misformatted line"
-# An upstream that resolves to the init commit, so the probe has a real answer
-# to give — the override has to be tested BEFORE it, not after.
+# A tracking branch at the init commit, which would put both lines in range.
 git -C "$REPO" branch -q up refs/remotes/origin/master
 git -C "$REPO" branch -q --set-upstream-to=up >/dev/null 2>&1
 UPSTREAM_OK=$(git -C "$REPO" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || true)
@@ -458,21 +457,22 @@ assert_eq "$UPSTREAM_OK" "up" "fixture really does carry an upstream to be ignor
 
 OUT=$(run_shim "$REPO" -DFORMAT_DIFF_BASE="$B_SHA")
 BODY=$(cat "$TARGET")
-assert_contains "$OUT" "vs $B_SHA" "runs against the supplied base, not @{upstream}"
+assert_contains "$OUT" "vs $B_SHA (override" "runs against the supplied base, and says so"
 assert_absent "$BODY" "$BAD_C" "the line changed since the supplied base IS formatted"
 assert_contains "$BODY" "$BAD_B" \
     "the line changed BEFORE the supplied base is left alone (line range moved too)"
 
 echo ""
-echo "T3b: control — the same tree with the derived base formats both lines"
+echo "T3b: control — the same tree with the default base formats both lines"
 REPO="$TMPROOT/t3b"; mkdir -p "$REPO"; make_fixture "$REPO"
 TARGET="$REPO/engine/include/irreden/plain.hpp"
 printf '#pragma once\nint a(int x) { return x + 1; }\n%s\n' "$BAD_B" > "$TARGET"
 git -C "$REPO" commit -qam "B: add a misformatted line"
 printf '#pragma once\nint a(int x) { return x + 1; }\n%s\n%s\n' "$BAD_B" "$BAD_C" > "$TARGET"
 git -C "$REPO" commit -qam "C: add another misformatted line"
-run_shim "$REPO" >/dev/null
+OUT=$(run_shim "$REPO")
 BODY=$(cat "$TARGET")
+assert_contains "$OUT" "vs origin/master (default" "reports the default base"
 assert_absent "$BODY" "$BAD_B" "without the override both lines are in range (B formatted)"
 assert_absent "$BODY" "$BAD_C" "without the override both lines are in range (C formatted)"
 

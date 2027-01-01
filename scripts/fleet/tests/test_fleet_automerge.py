@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT))
 import fleet_checks_aggregate as agg  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_merge_class as mc  # noqa: E402
+import test_fleet_checks_aggregate as aggregate_suite  # noqa: E402
 from fleet_runtime import REPO_SLUGS  # noqa: E402
 
 _loader = importlib.machinery.SourceFileLoader("fleet_automerge", str(SUBJECT))
@@ -55,6 +56,13 @@ MASTER_TIP = "f" * 40
 NEW_TIP = "8" * 40
 REGISTRY_OID = "c" * 40
 CHECKER_OID = "d" * 40
+PERMIT = "human:baseline-raise"
+
+
+def graded(permitted):
+    """A green baseline-edits answer, graded with the owner's permit on or off."""
+    return {"context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:master;l:{int(permitted)};r:{REGISTRY_OID};c:{CHECKER_OID}"}
 GREEN = [{"__typename": "CheckRun", "name": "linux-build", "workflowName": "Engine Tests",
           "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://x/1"},
          {"__typename": "CheckRun", "name": "closes-lint", "workflowName": "PR closes lint",
@@ -124,6 +132,26 @@ WORKFLOW_QUERY = """query($owner: String!, $name: String!, $at: String!) {
       object { ... on Tree { entries { name object { ... on Blob { text isTruncated } } } } }
     } } } } }"""
 
+LAST_READ_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $asked: Boolean!, $ran: Boolean!,
+      $run: ID!, $workflow: URI!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { labels(first: 100) { totalCount nodes { name } } }
+    ref(qualifiedName: "refs/heads/master") { target { oid } }
+  }
+  run: node(id: $run) @include(if: $ran) {
+    ... on WorkflowRun { databaseId updatedAt checkSuite { status conclusion } }
+  }
+  workflow: resource(url: $workflow) @include(if: $asked) {
+    ... on Workflow {
+      runs(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
+        pageInfo { hasNextPage }
+        nodes { databaseId createdAt checkSuite { commit { oid } branch { name } } }
+      }
+    }
+  }
+}"""
+
 def listing(state, argv):
     """One page of a head's REST listing: the combined status, its check runs,
     or its workflow runs. A head answers under `rec["head"]` or, once it has
@@ -161,7 +189,7 @@ def suite_run_read(state, path):
     route, _, query = path.partition("?")
     parts = route.split("/")[3:]
     params = dict(kv.split("=", 1) for kv in query.split("&")) if query else {}
-    params.pop("per_page", None)
+    size = params.pop("per_page", None)
     runs = state.get("suite_runs", [])
 
     def run_of(job_id):
@@ -172,7 +200,8 @@ def suite_run_read(state, path):
         done = r["conclusion"] is not None
         return {"id": r["id"], "head_sha": r["sha"], "conclusion": r["conclusion"],
                 "status": "completed" if done else "in_progress",
-                "created_at": r.get("created_at", "2026-10-20T09:00:00Z"),
+                "node_id": "WFR_%d" % r["id"], "updated_at": updated(r),
+                "created_at": created(r),
                 "event": r.get("event", "pull_request" if r.get("base") else "push"),
                 "run_attempt": r.get("attempt", 1), "head_branch": r.get("branch"),
                 "path": r.get("path", ".github/workflows/fleet-tests.yml")}
@@ -187,6 +216,8 @@ def suite_run_read(state, path):
         if params == {"status": "completed"}:
             return {"workflow_runs": [row(r) for r in runs if r["conclusion"]
                                       and not r.get("base")]}
+    if parts == ["actions", "workflows", "fleet-tests.yml", "runs"] and not params:
+        return {"workflow_runs": [row(r) for r in newest_first(runs)[:int(size)]]}
     if parts[:2] == ["actions", "runs"] and parts[3:] == ["jobs"] and not params:
         r = next((r for r in runs if r["id"] == int(parts[2])), None) or die("no run", 1)
         return {"jobs": [{"id": r["id"] * 10, "name": "fleet-tests", "steps": [{"number": 1}],
@@ -208,6 +239,57 @@ def suite_run_read(state, path):
         return {"status": "ahead", "total_commits": len(later),
                 "commits": [{"sha": sha} for sha in later]}
     die("unmodeled suite read " + path)
+
+def master_tip(state):
+    tips = state.get("master_tips")
+    if not tips:
+        return state.get("master_tip", "f" * 40)
+    tip = tips.pop(0) if len(tips) > 1 else tips[0]
+    save(state)
+    return tip
+
+def updated(run):
+    return "2026-10-20T10:%02d:00Z" % run.get("attempt", 1)
+
+def created(run):
+    return run.get("created_at", "2026-10-20T09:00:00Z")
+
+def newest_first(runs):
+    return sorted(runs, key=lambda r: (created(r), r["id"]), reverse=True)
+
+def last_read(state, argv):
+    """LAST_READ_QUERY: a pull request's labels, master's tip and its suite run."""
+    given = [(argv[i], *argv[i + 1].split("=", 1)) for i in range(2, len(argv), 2)]
+    fields = {key: value for _, key, value in given}
+    typed = {key for flag, key, _ in given if flag == "-F"}
+    if len(argv) % 2 or typed != {"number", "asked", "ran"} or set(fields) - typed != {
+            "query", "owner", "name", "run", "workflow"} \
+            or fields["query"].split() != LAST_READ_QUERY.split() \
+            or fields["owner"] + "/" + fields["name"] != state["repo"] \
+            or fields["workflow"] != ("https://github.com/" + state["repo"]
+                                      + "/actions/workflows/fleet-tests.yml"):
+        die("unmodeled query " + " ".join(argv))
+    labels = [{"name": n} for n in state["pulls"][fields["number"]]["labels"]]
+    data = {"repository": {
+        "pullRequest": {"labels": {"totalCount": len(labels), "nodes": labels[:100]}},
+        "ref": {"target": {"oid": master_tip(state)}}}}
+    runs = state.get("suite_runs", [])
+    if fields["ran"] == "true":
+        run = next((r for r in runs if "WFR_%d" % r["id"] == fields["run"]), None)
+        if run is None:
+            print(json.dumps({"data": {**data, "run": None}, "errors": [{"type": "NOT_FOUND"}]}))
+            die("gh: Could not resolve to a node with the global id", 1)
+        done = run["conclusion"]
+        data["run"] = {"databaseId": run["id"], "updatedAt": updated(run),
+                       "checkSuite": {"status": "COMPLETED" if done else "IN_PROGRESS",
+                                      "conclusion": done and done.upper()}}
+    if fields["asked"] == "true":
+        data["workflow"] = {"runs": {"pageInfo": {"hasNextPage": len(runs) > 100}, "nodes": [
+            {"databaseId": r["id"], "createdAt": created(r),
+             "checkSuite": {"commit": {"oid": r["sha"]},
+                            "branch": {"name": "feature" if r.get("base") else "master"}}}
+            for r in newest_first(runs)[:100]]}}
+    print(json.dumps({"data": data}))
 
 def workflow_files(state, argv):
     """The files at master's ref, read on commit 555..., or at one commit:
@@ -311,6 +393,11 @@ def main():
             if label and label not in rec.get("labels", []): continue
             rows.append({k: view_obj(rec, int(num))[k] for k in fields})
         print(json.dumps(rows[:limit])); return
+    if argv[:1] == ["api"] and len(argv) == 2 and argv[1] in state.get("proof", {}):
+        # A read of settled_runs, answered from the fixture under its whole path.
+        if state.get("fail_read") == argv[1]: die("gh: Bad Gateway (HTTP 502)", 1)
+        answer = state["proof"][argv[1]]
+        print(answer if isinstance(answer, str) else json.dumps(answer)); return
     if argv[:1] == ["api"] and argv[1].startswith("repos/") and "/pulls?" in argv[1]:
         # GET /pulls is newest first, one per_page page unless --paginate walks them all.
         path, _, query = argv[1].partition("?")
@@ -448,7 +535,8 @@ def main():
             "merge_action": "direct_merge", "expected_head_sha": rec["head"]}}))
         return
     if argv[:2] == ["api", "graphql"]:
-        workflow_files(state, argv); return
+        last = any(arg.startswith("run=") for arg in argv)
+        (last_read if last else workflow_files)(state, argv); return
     if argv[:3] == ["api", "-X", "POST"] and "/statuses/" in argv[3]:
         parts = argv[3].split("/")
         if parts[:3] != ["repos", "jakildev", "IrredenEngine"] or parts[3] != "statuses":
@@ -491,14 +579,7 @@ def main():
             return
         parts = path.split("/")
         if parts == ["repos", "jakildev", "IrredenEngine", "commits", "master"]:
-            tips = state.get("master_tips")
-            if tips:
-                tip = tips.pop(0) if len(tips) > 1 else tips[0]
-                state["master_tips"] = tips
-                save(state)
-            else:
-                tip = state.get("master_tip", "f" * 40)
-            print(json.dumps({"sha": tip})); return
+            print(json.dumps({"sha": master_tip(state)})); return
         if (len(parts) == 6 and parts[:3] == ["repos", "jakildev", "IrredenEngine"]
                 and parts[3] == "commits" and parts[5] == "pulls"):
             collision_map = state.get("collision_prs")
@@ -926,6 +1007,63 @@ class Gates(AutomergeCase):
     def test_human_hold_refuses(self):
         self.mutate(labels=["fleet:approved", "human:hold"])
         self.assert_refused("blocked by label human:hold")
+
+    def test_the_owners_baseline_permit_merges_once_its_answer_is_graded_with_it(self):
+        labels = ["fleet:approved", "human:baseline-raise"]
+        self.mutate(labels=labels)
+        self.assert_refused("label input changed")
+        self.gh_log.write_text("")
+        self.mutate(labels=labels, baseline_status={
+            "context": "baseline-edits", "state": "SUCCESS",
+            "description": f"b:master;l:1;r:{REGISTRY_OID};c:{CHECKER_OID}"})
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [10])
+
+    def test_the_owners_baseline_permit_leaves_every_other_gate(self):
+        for case, over, says in (
+                ("the owner's stop", {"labels": ["fleet:approved", PERMIT, "human:hold"]},
+                 "blocked by label human:hold"),
+                ("a red answer", {"baseline_status": {**graded(True), "state": "FAILURE"}},
+                 "baseline-edits"),
+                ("a red check", {"rollup": [dict(GREEN[0], conclusion="FAILURE"), GREEN[1]]},
+                 "linux-build is COMPLETED/FAILURE")):
+            with self.subTest(case=case):
+                self.gh_log.write_text("")
+                self.mutate(**{"labels": ["fleet:approved", PERMIT],
+                               "baseline_status": graded(True), **over})
+                self.assert_refused(says)
+        self.mutate(labels=[PERMIT], baseline_status=graded(True))
+        self.assertIn("0 candidate(s)", self.run_tool("--dry-run", "--repo", SLUG).stdout)
+
+    def test_a_permit_that_comes_or_goes_after_the_assessment_stops_the_request(self):
+        """The baseline answer was graded for the label state the assessment
+        read, so the request needs that state at the last read too."""
+        refusal = lane.stale_trial_refusal
+        for permitted, says in ((True, "removed"), (False, "added")):
+            with self.subTest(permitted=permitted):
+                self.tearDown()
+                self.setUp()
+                self.mutate(labels=["fleet:approved", *[PERMIT] * permitted],
+                            baseline_status=graded(permitted))
+
+                def flip(*args, permitted=permitted):
+                    result = refusal(*args)
+                    state = self.state()
+                    state["pulls"]["10"]["labels"] = [
+                        "fleet:approved", *[PERMIT] * (not permitted)]
+                    self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                    return result
+                with mock.patch.object(lane, "stale_trial_refusal", flip):
+                    result = self.run_in_process("--auto", "--repo", SLUG)
+                self.assertIn(f"refused at the merge request: {PERMIT} was {says} after "
+                              "baseline-edits was read", result.stderr)
+                self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+                self.assertEqual(self.events("merge"), [])
+                self.mutate(labels=["fleet:approved", *[PERMIT] * permitted],
+                            baseline_status=graded(permitted))
+                self.assertIn("merged=1",
+                              self.run_in_process("--auto", "--repo", SLUG).stderr)
 
     def test_missing_approval_never_lists(self):
         self.mutate(labels=["fleet:needs-macos-smoke"])
@@ -1431,6 +1569,8 @@ class ComputedAllChecks(AutomergeCase):
                 self.head(files=self.FILES + [new], extra=extra, workflow_runs=runs)
                 self.refused("all-checks not computed: ApiError")
 
+    # The last read before a merge is a query too, and none of the workflow files.
+    @mock.patch.object(lane, "last_labels", lambda *_: ["fleet:approved"])
     def test_an_uncomputable_head_does_not_end_the_run(self):
         """A row the module cannot read refuses its own head only; the workflow
         files are read once for both, and once at the tip the second goes onto."""
@@ -1443,6 +1583,108 @@ class ComputedAllChecks(AutomergeCase):
         self.assertEqual([call.rsplit(" at=", 1)[1].strip()
                           for call in self.gh_log.read_text(encoding="utf-8").splitlines()
                           if " at=" in call], ["refs/heads/master", MASTER_TIP])
+
+    def twin_head(self, twin, **extra):
+        """PR #10's head with `twin`'s two lint runs beside the green rest."""
+        self.head(check_runs=self.CHECKS[1:] + [twin.check, twin.cancelled_check],
+                  workflow_runs=self.RUNS + [twin.green, twin.cancelled],
+                  extra={"proof": twin.proof(), **extra})
+
+    def test_a_cancelled_lint_twin_merges_with_no_rerun(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+        self.assertEqual(twin.green["head_sha"], HEAD_A)
+        self.twin_head(twin)
+        result = self.run_in_process("--auto", "--repo", SLUG)
+        self.assertIn("all-checks verdict computed as success: 2 checks passed", result.stderr)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [10])
+        calls = self.gh_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([c for c in calls if "rerun" in c or "/dispatches" in c], [])
+        reads = [calls.index(f"api {path}") for path in twin.lane_paths()]
+        # The head is read again after the last of them, so a push is seen.
+        self.assertTrue(any(c.startswith("pr view 10") and c.endswith("--json headRefOid")
+                            for c in calls[max(reads):]), calls)
+
+    def test_a_twin_of_another_pull_request_at_the_same_head_blocks(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=11)
+        self.twin_head(twin)
+        self.refused("computed as pending: waiting on: PR Closes Lint")
+
+    def posted_head(self, twin, posted, numbers=(10,), **extra):
+        """Each of `numbers` at `twin`'s head, whose `all-checks` status is `posted`."""
+        self.gh_log.write_text("")
+        state, description = posted
+        row = {"__typename": "StatusContext", "context": "all-checks", "state": state.upper()}
+        over = {"rollup": [row] + GREEN,
+                "statuses": [BASELINE_ROW, dict(STALE, state=state, description=description)],
+                "check_runs": self.CHECKS[1:] + [twin.check, twin.cancelled_check],
+                "workflow_runs": self.RUNS + [twin.green, twin.cancelled]}
+        self.set_state({str(n): self.stale_pr(n, **over) for n in numbers},
+                       workflow_files=self.FILES, proof=twin.proof(), **extra)
+
+    def success_of_a_twin(self):
+        """What the aggregator posts while the linted pull request is alone at the head."""
+        workflows = self.dir / "master" / agg.WORKFLOW_DIR
+        workflows.mkdir(parents=True)
+        (workflows / "always.yml").write_text(aggregate_suite.ALWAYS_YML, encoding="utf-8")
+        api = aggregate_suite.TwinHead(number=11).api()
+        posted = agg.reconcile(api, aggregate_suite.REPO, HEAD_A, self.dir / "master")
+        self.assertEqual(posted[0], "success")
+        return posted
+
+    def test_a_posted_success_of_a_twin_passes_the_linted_pull_request_alone(self):
+        """#10 opens at the head after the status turned green, and no later
+        verdict has replaced it."""
+        self.posted_head(aggregate_suite.TwinHead(repo=SLUG, number=11),
+                         self.success_of_a_twin(), numbers=(10, 11))
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn("2 candidate(s), 1 would merge", dry.stdout)
+        self.assertRegex(dry.stdout, r"PR #10  human .*computed as pending: "
+                                     r"waiting on: PR Closes Lint")
+        self.assertRegex(dry.stdout, r"PR #11  auto:rebless .*computed as success: "
+                                     r"2 checks passed")
+        self.run_in_process("--auto", "--repo", SLUG)
+        self.assertEqual([e["pr"] for e in self.events("merge")], [11])
+
+    def test_an_ordinary_posted_success_costs_one_read(self):
+        self.posted_head(aggregate_suite.TwinHead(repo=SLUG), ("success", "2 checks passed"))
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn("1 would merge", dry.stdout)
+        self.assertNotIn("verdict computed", dry.stdout)
+        status = f"/commits/{HEAD_A}/status?per_page="
+        self.assertEqual(len([c for c in self.reads() if status in c]), 1)
+        self.assertEqual([c for c in self.reads() if "/check-runs?" in c], [])
+
+    def test_a_posted_success_that_cannot_be_read_or_has_gone_refuses(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG)
+        self.posted_head(twin, ("success", "2 checks passed"), fail_read="statuses")
+        self.refused("status all-checks is unreadable: ApiError")
+        self.posted_head(twin, ("success", "2 checks passed"))
+        state = self.state()
+        state["pulls"]["10"]["statuses"] = [BASELINE_ROW]
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.refused("status all-checks is gone from the head")
+
+    def test_a_twin_that_ran_its_own_copy_of_the_lint_blocks(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+        twin.files.append({"filename": "scripts/fleet/fleet-pr-closes-lint"})
+        self.twin_head(twin)
+        self.refused("computed as pending: waiting on: PR Closes Lint")
+
+    def test_a_cancelled_lint_run_for_a_later_edit_still_blocks(self):
+        for created in ("2026-12-27T14:20:00Z", "2026-12-27T14:18:27Z"):
+            with self.subTest(created=created):
+                twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+                twin.cancelled["created_at"] = created
+                self.twin_head(twin)
+                self.refused("computed as pending: waiting on: PR Closes Lint")
+
+    def test_a_cancelled_lint_twin_with_an_unreadable_proof_refuses(self):
+        twin = aggregate_suite.TwinHead(repo=SLUG, number=10)
+        for path in twin.lane_paths():
+            with self.subTest(path=path):
+                self.twin_head(twin, fail_read=path)
+                self.refused("all-checks not computed: ApiError")
+                self.refused("HTTP 502")
 
     def test_a_held_head_stays_quiet(self):
         self.head(merge_fail="GraphQL: Resource not accessible by integration (mergePullRequest)")
@@ -1634,6 +1876,10 @@ class ObjectiveFiles(AutomergeCase):
         result = self.run_in_process("--auto", "--repo", SLUG)
         self.assertIn("merged=1", result.stderr)
         return self.events("merge")[-1]
+
+    def test_the_owners_baseline_permit_does_not_admit_an_objective_file(self):
+        self.assert_owners(files=[CODE_FILE, OBJECTIVE_FILE],
+                           labels=["fleet:approved", PERMIT], baseline_status=graded(True))
 
     def test_one_objective_file_holds_the_pull_request(self):
         for files in ([CODE_FILE, OBJECTIVE_FILE], [OBJECTIVE_FILE], [DOCS_FILE, OBJECTIVE_FILE]):
@@ -4114,7 +4360,8 @@ class MergeHold(AutomergeCase):
     LABEL = "fleet:merge-hold"
     CONDITIONS = {
         "merge": ("--after-merge", "#20"), "close": ("--after-close", "#30"),
-        "reading": ("--reading", "a frame time"), "owner": ("--owner-step", "apply the label")}
+        "reading": ("--reading", "a frame time"),
+        "owner": ("--owner-step", "apply human:baseline-raise")}
 
     def hold_tool(self, *args, change=None):
         """`fleet-merge-hold <args>` over its own GitHub, whose label state the
@@ -4214,9 +4461,87 @@ class MergeHold(AutomergeCase):
         return [name for name in self.state()["pulls"]["10"]["labels"]
                 if name.startswith(self.LABEL)]
 
+    def permit(self, on=True, graded_with=None, also=()):
+        """Put the owner's baseline label on PR #10 or take it off, beside a
+        baseline answer graded with it on or off, and the labels `also`."""
+        state = self.state()
+        pull = state["pulls"]["10"]
+        pull["labels"][:] = [name for name in pull["labels"]
+                             if name not in (PERMIT, "human:hold")] + [PERMIT] * on + [*also]
+        pull["baseline_status"] = graded(on if graded_with is None else graded_with)
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+
+    def owner_hold(self):
+        """Hold PR #10 for the owner's baseline label: `(label, hold_comments)`."""
+        status, err, _ = self.hold_tool("set", "10", "--reason", "a baseline moves",
+                                        *self.CONDITIONS["owner"])
+        self.assertEqual(status, 0, err)
+        label, = self.hold_labels()
+        return label, self.state()["pulls"]["10"]["hold_comments"]
+
+    def test_the_owners_label_merges_through_the_hold_it_meets_and_no_other(self):
+        """The hold's record is the proof. Reconcile takes the label off later,
+        and the merge does not wait for that."""
+        held, comments = self.owner_hold()
+        self.assert_refused(f"blocked by label {held}")
+        self.permit(graded_with=False)
+        self.assert_refused("label input changed")
+        self.permit()
+        reading = {**self.with_record(comments, "kind", "reading")[0],
+                   "id": comments[0]["id"] + 1000}
+        beside = f"{self.LABEL}-{reading['id']}"
+        for case, labels, behind, says in (
+                ("another owner step", [held],
+                 self.with_record(comments, "what", "Decide when to merge"),
+                 f"blocked by label {held}"),
+                ("a reading under the same number", [held],
+                 self.with_record(comments, "kind", "reading"), f"blocked by label {held}"),
+                ("no record", [held], [], f"blocked by label {held}"),
+                ("a second hold that waits", [held, beside], [*comments, reading],
+                 f"blocked by label {beside}")):
+            with self.subTest(case=case):
+                self.set_label(*labels, hold_comments=behind)
+                self.assert_refused(says)
+        self.set_label(held, hold_comments=comments)
+        self.edit_state(fail_read="hold_comments")
+        self.assert_refused("the merge hold is unreadable")
+        self.edit_state(fail_read=None)
+        self.permit(also=["human:hold"])
+        self.assert_refused("blocked by label human:hold")
+        self.permit()
+        self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+        self.assertEqual(self.lane_pass()[0], 1)
+        self.assertEqual(self.hold_labels(), [held])
+        self.assertEqual(self.lane_pass()[0], 1)
+
+    def test_a_hold_the_owners_label_met_is_proven_again_at_the_request(self):
+        """The label or the record can go between the assessment and the request."""
+        held, comments = self.owner_hold()
+        self.permit()
+        refusal = lane.stale_trial_refusal
+        for case, change, says in (
+                ("the label goes", lambda: self.permit(False, graded_with=True),
+                 f"{PERMIT} was removed after baseline-edits was read"),
+                ("the record names another step", lambda: self.set_label(
+                    held, hold_comments=self.with_record(comments, "what", "Decide it")),
+                 f"blocked by label {held}")):
+            with self.subTest(case=case):
+                def late(*args, change=change):
+                    result = refusal(*args)
+                    change()
+                    return result
+                with mock.patch.object(lane, "stale_trial_refusal", late):
+                    merges, err = self.lane_pass()
+                self.assertEqual(merges, 0)
+                self.assertEqual(self.gh_calls("pr merge") + self.gh_calls(ASYNC_PUT), [])
+                self.assertIn(f"refused at the merge request: {says}", err)
+                self.permit()
+                self.set_label(held, hold_comments=comments)
+        self.assertEqual(self.lane_pass()[0], 1)
+
     def test_a_merge_hold_without_one_condition_is_refused_with_no_writes(self):
         why = ("--reason", "it goes second")
-        for args in (why, (*why, "--owner-step", " "), ("--owner-step", "apply the label"),
+        for args in (why, (*why, "--owner-step", " "), self.CONDITIONS["owner"],
                      (*why, *self.CONDITIONS["merge"], *self.CONDITIONS["close"])):
             with self.subTest(args=args):
                 status, err, wrote = self.hold_tool("set", "10", *args)
@@ -4418,16 +4743,26 @@ class MergeHold(AutomergeCase):
 
     def test_labels_that_cannot_be_read_at_the_request_refuse_it(self):
         gh_json = lane.gh_json
+        whole = {"repository": {"pullRequest": {"labels": {"totalCount": 1, "nodes": [
+            {"name": "fleet:approved"}]}}, "ref": {"target": {"oid": MASTER_TIP}}}}
+        cut = json.loads(json.dumps(whole))
+        cut["repository"]["pullRequest"]["labels"]["totalCount"] = 101
+        for trial, answer, says in (("off", None, "HTTP 502"), ("on", None, "HTTP 502"),
+                                    ("on", cut, "only 1 of 101 labels were listed"),
+                                    ("on", {"repository": None}, "")):
+            def answered(args, answer=answer, **kwargs):
+                if args[-1] != "labels" and "asked=false" not in args:
+                    return gh_json(args, **kwargs)
+                if answer is None:
+                    raise lane.GhError("HTTP 502")
+                return {"data": answer}
 
-        def unread(args, **kwargs):
-            if args[-1] == "labels":
-                raise lane.GhError("HTTP 502")
-            return gh_json(args, **kwargs)
-
-        with mock.patch.object(lane, "gh_json", unread):
-            merges, err = self.lane_pass()
-        self.assertEqual((merges, self.gh_calls("pr merge")), (0, []))
-        self.assertIn("refused at the merge request: unreadable", err)
+            with self.subTest(trial=trial, says=says):
+                self.write_conf(f"FLEET_AUTOMERGE_CLASSES=rebless\nFLEET_AUTOMERGE_TRIAL={trial}\n")
+                with mock.patch.object(lane, "gh_json", answered):
+                    merges, err = self.lane_pass()
+                self.assertEqual((merges, self.gh_calls("pr merge")), (0, []))
+                self.assertIn(f"refused at the merge request: unreadable: {says}", err)
 
     def assert_no_merge_while_held(self):
         """A pass during which a hold arrives makes no merge request."""
@@ -4599,6 +4934,67 @@ class SupersededSuiteRun(SuiteCase):
     and the trial tree has none of them."""
 
     TODAY = "PR #10: refused: check fleet-tests is COMPLETED/FAILURE"
+
+    def perf_control_red(self, child=False, own=False):
+        workflows = ROOT.parents[1] / ".github/workflows"
+        gate = (workflows / "perf-gate.yml").read_text()
+        if "scripts/tests/run_all.sh scripts/perf" in gate:
+            workflow, suite = "perf-gate", "test_repeat_profile.py"
+        else:
+            (workflow,) = [path.stem for path in workflows.glob("*.yml")
+                           if "bash scripts/fleet/tests/run_all.sh" in path.read_text()]
+            (suite,) = [path.name for path in (ROOT / "tests").glob("test_*.py")
+                        if re.search(r"^from fleet_test_subjects import PERF_CONTROLS",
+                                     path.read_text(encoding="utf-8"), re.M)]
+
+        parent = self.red_head(stack=child, head_branch="perf-parent")
+        parent["rollup"][-2].update(name=workflow, workflowName=workflow.replace("-", " ").title())
+        parent["check_runs"][1]["name"] = workflow
+        parent["workflow_runs"][1] = workflow_run(SUITE_RUN, workflow, "failure", suite=7)
+        pulls = {"10": parent}
+        if child:
+            pulls["11"] = eligible_pr(11, HEAD_B, base=parent["head_branch"])
+        view = {"number": 10, "headRefName": parent["head_branch"], "baseRefName": parent["base"],
+                "labels": parent["labels"], "mergeable": parent["mergeable"], "headRefOid": HEAD_A}
+        children = [{"number": 11, "baseRefName": pulls["11"]["base"]}] if child else []
+        commit = {"sha": HEAD_A, "parents": [HEAD_B, TESTED_BASE]}
+        compare = {"status": "ahead", "commits": [commit]}
+        reader = lane.fleet_gate_reader
+        with mock.patch.object(reader, "gh_api", return_value=compare):
+            result = reader.classify_pr(reader.GateReader(SLUG), view, children)
+        self.assertEqual(result["reason"], "open child" if child else "merge commit in range")
+
+        self.trial(suites={f"{HEAD_A}:{MASTER_TIP}": {suite: "pass"}})
+        base = (self.master_run(conclusion="success", failed=None) if own
+                else self.master_run(failed=f"{suite}@42"))
+        self.set_heads(pulls, self.head_run(failed=f"{suite}@42"), base)
+        if own:
+            self.refused("its base 111111111 does not fail " + suite)
+            self.assertEqual(self.trials_taken(), [])
+            return
+        with mock.patch.object(subprocess, "Popen", wraps=subprocess.Popen) as calls:
+            err = self.auto()
+        for call in calls.call_args_list:
+            self.assertNotIn("push", call.args[0])
+        self.assertEqual(len(self.events("merge")), 1, err)
+        (merge,) = self.events("merge")
+        self.assertEqual((merge["pr"], merge["head"]), (10, HEAD_A))
+        self.assertEqual(merge["superseded_run"], {
+            "run": SUITE_RUN, "attempt": 1, "suites": [suite],
+            "base": TESTED_BASE, "base_reading": "hosted run 600"})
+        for command in ("pr close", "pr reopen", "pr update-branch"):
+            self.assertEqual(self.gh_calls(command), [])
+        if child:
+            self.assertEqual(self.state()["pulls"]["11"]["state"], "OPEN")
+
+    def test_perf_control_red_on_a_merge_commit(self):
+        self.perf_control_red()
+
+    def test_perf_control_red_with_an_open_child(self):
+        self.perf_control_red(child=True)
+
+    def test_perf_control_green_at_base_refuses_without_trial(self):
+        self.perf_control_red(own=True)
 
     def test_a_stack_bottom_red_from_its_base_merges_with_seven_open_children(self):
         parent = self.red_head(stack=True, head_branch="stack-parent")
@@ -5108,8 +5504,8 @@ class MergeThroughIncident(SuiteCase):
         self.assertEqual(self.told, [(900, MASTER_TIP, [SUITE_A])])
         self.assertEqual([row["state"] for row in self.state()["statuses"]], ["success"])
         (comment,) = self.state()["pulls"]["10"]["comments"]
-        self.assertIn(f"trial tree 777777777 fails only {SUITE_A}, as master's tip does, "
-                      "merged through suite incident #900", comment)
+        self.assertIn("trial tree 777777777 adds no failure to master's tip, which fails "
+                      f"{SUITE_A}, merged through suite incident #900", comment)
 
     def test_a_trial_failing_one_suite_more_is_refused_by_that_suite(self):
         self.incident(SUITE_A, SUITE_B)
@@ -5249,6 +5645,706 @@ class MergeThroughIncident(SuiteCase):
         self.refused("trial unread: runner did not produce a usable reading: "
                      "test_new.sh (wrote into the profile directory)")
         self.assertNotIn("statuses", self.state())
+
+
+class SuiteThatHangs(SuiteCase):
+    """The slow suite hangs on master's tip and on the trial tree. The host's
+    timeout is a failure only while the tip's hosted run fails that suite too."""
+
+    TIP_RUN = 610
+    PAIR = f"{HEAD_A}:{MASTER_TIP}"
+    LABEL = f"{SLOW_SUITE} (timed out on this host, and hosted run 610 fails it too)"
+    UNREAD = (f"trial unread: host suite reading: no usable reading of {SLOW_SUITE} on "
+              f"{MASTER_TIP[:9]}: it timed out on this host")
+    UNTOLD = (f"master {MASTER_TIP[:9]} now fails {SLOW_SUITE} too, which this run has told no "
+              "incident")
+    GONE = f"master {MASTER_TIP[:9]} no longer fails {SLOW_SUITE} on this host"
+
+    def setUp(self):
+        super().setUp()
+        self.started = []
+        record = lane.fleet_trial_merge._record_suite
+
+        def recorded(root, slug, commit, head, suite, value):
+            self.started.append((f"{head}:{commit}" if head else commit, suite))
+            record(root, slug, commit, head, suite, value)
+
+        for target, name, stub in (
+                (lane.fleet_trial_merge, "_record_suite", recorded),
+                (lane.fleet_master_reading, "_utc_now", lambda: self.clock)):
+            patch = mock.patch.object(target, name, stub)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.at(0)
+        self.hang()
+
+    def at(self, seconds):
+        stamp = lane.dt.datetime(2026, 10, 20, 12) + lane.dt.timedelta(seconds=seconds)
+        self.clock = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def hang(self, tip="timeout", merged="timeout"):
+        self.trial(suites={MASTER_TIP: {SLOW_SUITE: tip}, self.PAIR: {SLOW_SUITE: merged}})
+
+    def on_record(self, value, head=None):
+        lane.fleet_trial_merge._record_suite(
+            self.home / ".fleet", SLUG, MASTER_TIP, head, SLOW_SUITE, value)
+
+    def hang_on_record_with_a_trial_pass(self):
+        self.on_record("timeout")
+        self.on_record("pass", HEAD_A)
+
+    def tip_run(self, failed=f"{SLOW_SUITE}@?", conclusion="failure"):
+        return self.master_run(MASTER_TIP, conclusion, failed, self.TIP_RUN)
+
+    def heads(self, *tip_runs, incident=900, **over):
+        self.set_heads({"10": self.red_head(**over)}, self.head_run(failed=f"{SLOW_SUITE}@1"),
+                       self.master_run(failed=f"{SLOW_SUITE}@2"), *tip_runs,
+                       master_red=[incident] if incident else [],
+                       tracker_bodies={"900": SUITE_INCIDENT} if incident else {})
+
+    def merged(self):
+        (merge,) = self.events("merge")
+        return merge["merged_through"]
+
+    def test_a_hang_the_hosted_run_confirms_merges_through_the_incident(self):
+        self.heads(self.tip_run())
+        err = self.auto()
+        self.assertNotIn("refused", err)
+        self.assertIn(f"PR #10: master {MASTER_TIP[:9]} fails {self.LABEL}", err)
+        self.assertEqual(self.merged(), {"incidents": [900], "suites": [SLOW_SUITE],
+                                         "timed_out": {SLOW_SUITE: "hosted run 610"}})
+        self.assertEqual(self.started, [(MASTER_TIP, SLOW_SUITE)])
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+        (comment,) = self.state()["pulls"]["10"]["comments"]
+        self.assertIn(f"which fails {self.LABEL}, merged through suite incident #900", comment)
+
+    def test_a_merge_left_in_flight_keeps_the_hosted_run(self):
+        self.heads(self.tip_run(), stack=True, **{"async": "pending"})
+        self.env["FLEET_AUTOMERGE_ASYNC_WAIT_SECS"] = "0"
+        self.auto()
+        (pending,) = self.events("merge-pending")
+        self.assertIn(self.LABEL, lane.audit_comment(lane.recorded_assessment(pending), 0))
+
+    def test_a_hang_no_hosted_run_confirms_refuses_and_blames_nobody(self):
+        cases = {
+            "no hosted run": (),
+            "cancelled": (self.tip_run(conclusion="cancelled", failed=None),),
+            "green": (self.tip_run(conclusion="success", failed=None),),
+            "another suite": (self.tip_run(f"{SUITE_A}@5"),),
+            "malformed": (self.tip_run(f"{SLOW_SUITE}@? <b>"),),
+            "an undeclared read": (self.tip_run(f"{SLOW_SUITE}@undeclared-read-5"),),
+            "a changed checkout": (self.tip_run(f"{SLOW_SUITE}@host-worktree-mutation"),),
+        }
+        for merged in ("timeout", "fail"):
+            for name, runs in cases.items():
+                with self.subTest(name, merged=merged):
+                    self.hang(merged=merged)
+                    self.heads(*runs)
+                    self.refused(f"trial unread: host suite reading: no usable reading of "
+                                 f"{SLOW_SUITE}", "it timed out on this host")
+                    self.assertNotIn("statuses", self.state())
+                    self.assertEqual(self.told, [])
+                    for record in (self.home / ".fleet" / "trial-merge").glob("*/suites/*"):
+                        record.unlink()
+
+    def test_an_unreadable_hosted_run_is_not_a_disagreement(self):
+        self.heads(self.tip_run())
+        with mock.patch.object(lane.fleet_gate_reader.HostedSuites, "_run",
+                               side_effect=lane.fleet_gate_reader.Unreadable("HTTP 502")):
+            err = self.refused("trial unread: ", "HTTP 502")
+        self.assertNotIn("no hosted run", err)
+        self.assertEqual(self.started, [])
+
+    def test_a_rerun_after_the_trial_stops_the_merge(self):
+        unanswered = f"no reading on record answers for {SLOW_SUITE} any more"
+        withdrawn = self.UNREAD.removeprefix("trial unread: ")
+        for name, conclusion, passed_before, reason in (
+                ("green", "success", False, unanswered),
+                ("running", None, False, self.UNREAD),
+                ("green, the trial tree passed", "success", True, withdrawn),
+                ("cancelled, the trial tree passed", "cancelled", True, withdrawn),
+                ("running, the trial tree passed", None, True, self.UNREAD)):
+            for run, merge_calls, over in (
+                    (self.auto_with_change_after_the_trial, 0, {}),
+                    (self.auto_with_change_at_the_stack_refusal, 1, {"stack": True})):
+                with self.subTest(name, merge_calls=merge_calls):
+                    if passed_before:
+                        lane.fleet_trial_merge._record_suite(
+                            self.home / ".fleet", SLUG, MASTER_TIP, HEAD_A, SLOW_SUITE, "pass")
+                    self.heads(self.tip_run(), **over)
+                    rerun = self.tip_run(conclusion=conclusion, failed=None)
+                    self.assert_stale(run(lambda rerun=rerun, over=over: self.heads(rerun, **over)),
+                                      merge_calls, reason)
+
+    def test_a_rerun_while_the_tip_is_looked_up_at_the_merge_stops_it(self):
+        """The hosted run turns green, or stops being green on a failure the trial
+        counted for nothing, or another reader replaces the hang on record, as the last lookup
+        of master's tip returns, at each of the two merge requests."""
+        stale = lane.stale_trial_reason
+        red, green = self.tip_run(), self.tip_run(conclusion="success", failed=None)
+        delivered = [(900, MASTER_TIP, [SLOW_SUITE])]
+        unread = self.UNREAD.removeprefix("trial unread: ")
+        for before, after, record, told, reason in (
+                (green, red, "timeout", [], self.UNTOLD),
+                (green, self.tip_run(None, None), "fail", [], self.UNTOLD),
+                (green, self.tip_run(None, None), "timeout", [], unread),
+                (red, green, "timeout", delivered, unread),
+                (red, green, "pass", delivered, self.GONE),
+                (red, red, "pass", delivered, self.GONE),
+                (red, red, "fail", delivered, f"what confirms that {SLOW_SUITE} hangs")):
+            for request, merge_calls, over in ((2, 0, {}), (3, 1, {"stack": True})):
+                with self.subTest(before=before["conclusion"], after=after["conclusion"],
+                                  record=record, merge_calls=merge_calls):
+                    self.hang_on_record_with_a_trial_pass()
+                    self.heads(before, **over)
+                    lookups = []
+
+                    def looked_up(*args, request=request, after=after, record=record,
+                                  over=over, lookups=lookups):
+                        answer = stale(*args)
+                        lookups.append(answer)
+                        if len(lookups) == request:
+                            calls = self.gh_log.read_text()
+                            self.heads(after, **over)
+                            self.on_record(record)
+                            self.gh_log.write_text(calls)
+                        return answer
+
+                    with mock.patch.object(lane, "stale_trial_reason", looked_up):
+                        err = self.auto()
+                    self.assert_stale(err, merge_calls, reason)
+                    self.assertEqual(lookups, [None] * request)
+                    self.assertEqual(self.told, told)
+
+    def test_a_tip_failure_the_trial_was_not_judged_by_holds_nothing(self):
+        """The tip has a failure on record, its hosted run does not name the
+        suite, and the trial tree passes it. The merge rests on that pass."""
+        for name, incident, conclusion, over in (
+                ("green", 900, "success", {}),
+                ("green, a stack", 900, "success", {"stack": True}),
+                ("green, no incident", None, "success", {}),
+                ("unfinished, no incident", None, None, {})):
+            with self.subTest(name):
+                self.on_record("fail")
+                self.on_record("pass", HEAD_A)
+                self.heads(self.tip_run(conclusion=conclusion, failed=None),
+                           incident=incident, **over)
+                self.auto()
+                self.assertEqual(self.events("merge")[-1].get("merged_through"),
+                                 {"incidents": [900], "suites": []} if incident else None)
+                self.assertEqual(self.told, [])
+                self.ledger.unlink()
+
+    def test_a_run_that_changes_while_its_jobs_are_read_gives_no_answer(self):
+        self.heads(self.tip_run())
+        started = lane.fleet_gate_reader.GateReader.known_started
+
+        def rerun(reader, run):
+            started(reader, run)
+            self.heads(self.tip_run(None, None))
+            return False
+
+        hosted = lane.fleet_gate_reader.HostedSuites(SLUG, MASTER_TIP)
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(lane.fleet_gate_reader.GateReader, "known_started", rerun), \
+                self.assertRaisesRegex(lane.fleet_gate_reader.Unreadable, "run 610 changed"):
+            hosted.fails(SLOW_SUITE)
+
+    def test_the_hosted_run_is_read_right_before_each_write(self):
+        """A merge request follows the one answer that also has the labels. Also when
+        a merge hold has to be proven, which takes reads of its own."""
+        last = "api graphql -f query=" + lane.LAST_READ_QUERY
+        bound = ["fleet:approved", f"fleet:merge-hold-7.{HEAD_A[:12]}"]
+        hosted = (f"api repos/{SLUG}/actions/workflows/fleet-tests.yml/runs"
+                  f"?branch=master&head_sha={MASTER_TIP}&per_page=100")
+        ci = lane.fleet_master_ci
+        for over, writes in (({}, ["incident", "api -X POST", "pr merge"]),
+                             ({"stack": True}, ["pr merge", "api -X PUT"]),
+                             ({"labels": bound}, ["pr merge"]),
+                             ({"labels": bound, "stack": True}, ["pr merge", "api -X PUT"])):
+            with self.subTest(over=over), contextlib.ExitStack() as patches:
+                calls = []
+                patches.enter_context(mock.patch.object(
+                    lane.fleet_merge_hold, "block_reason",
+                    lambda *_args, calls=calls: calls.append("read the hold's proof")))
+                for owner, name, label in ((sys.modules[__name__], "run_stub", None),
+                                           (ci, "_trackers", "read the trackers"),
+                                           (ci, "_comments", "read the incident"),
+                                           (ci, "_send_body", "incident")):
+                    def noted(*args, answer=getattr(owner, name), label=label, **kwargs):
+                        # Once it returns: a write can ask for a last check itself.
+                        found = answer(*args, **kwargs)
+                        calls.append(label or " ".join(args[0]))
+                        return found
+                    patches.enter_context(mock.patch.object(owner, name, noted))
+                self.heads(self.tip_run(), **over)
+                self.auto()
+                merged = next(i for i, call in enumerate(calls) if call.startswith(writes[-1]))
+                at = [i for i, call in enumerate(calls[:merged + 1])
+                      if call.startswith(("incident", "api -X", "pr merge", "pr comment"))]
+                self.assertEqual([next(kind for kind in writes if calls[i].startswith(kind))
+                                  for i in at], writes)
+                merges = [i for i in at if calls[i].startswith(("pr merge", "api -X PUT"))]
+                self.assertTrue(merges)
+                for i in merges:
+                    self.assertTrue(calls[i - 1].startswith(last), calls[i - 1])
+                    self.assertIn("-F asked=true -F ran=true -f run=WFR_610", calls[i - 1])
+                self.assertEqual([calls[i - 1 - (i in merges)] for i in at], [hosted] * len(at))
+
+    def test_a_hang_replaced_while_a_write_asks_its_hosted_run_is_not_written(self):
+        """The retry of an expired hang ends as the last GitHub answer before the incident's
+        post, or before the trial status, comes back. That run is as red as before."""
+        confirm, hosted = lane.confirm_tip_failures, lane.fleet_gate_reader.HostedSuites
+        run = hosted._run
+        for write, check, incident, record in (
+                ("the incident", 1, 900, "pass"), ("the incident", 1, 900, "fail"),
+                ("a new incident", 1, None, "pass"), ("a new incident", 1, None, "fail"),
+                # The first of these tells the incident, so the next run does not.
+                ("the status", 2, 900, "pass"), ("the status", 1, 900, "fail")):
+            with self.subTest(write, record=record):
+                self.on_record("timeout")
+                self.heads(self.tip_run(), incident=incident)
+                checks, answers = [], []
+
+                def checked(*args, checks=checks, **kwargs):
+                    checks.append(args)
+                    return confirm(*args, **kwargs)
+
+                def answered(asked, check=check, record=record, checks=checks, answers=answers):
+                    answer = run(asked)
+                    if len(checks) == check:
+                        answers.append(answer["conclusion"])
+                        if len(answers) == 2:
+                            self.on_record(record)
+                    return answer
+
+                with mock.patch.object(lane, "confirm_tip_failures", checked), \
+                        mock.patch.object(hosted, "_run", answered):
+                    self.refused()
+                self.assertEqual(answers, ["failure"] * 2)
+                self.assertEqual(len(checks), check)
+                self.assertNotIn("statuses", self.state())
+                self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])]
+                                 if write == "the status" else [])
+
+    def auto_with_change_at_the_last_read(self, request, change):
+        """Run once, calling `change` after everything before the last answer of
+        merge request `request` was read, and right before GitHub gives it."""
+        gh, reads = lane.gh, []
+
+        def answered(args, **kwargs):
+            if f"query={lane.LAST_READ_QUERY}" in args:
+                reads.append(args)
+                if len(reads) == request:
+                    calls = self.gh_log.read_text()
+                    change()
+                    self.gh_log.write_text(calls)
+            return gh(args, **kwargs)
+
+        with mock.patch.object(lane, "gh", answered):
+            err = self.auto()
+        self.assertGreaterEqual(len(reads), request)
+        return err
+
+    def test_what_changes_while_the_labels_are_read_stops_the_merge(self):
+        """The hosted run, the tip, this host's record and the labels, at each of
+        the two merge requests."""
+        changed = f"unreadable: the hosted run on {MASTER_TIP[:9]} changed during the last reads"
+        red = self.tip_run()
+        newer = {**self.master_run(MASTER_TIP, None, None, 611),
+                 "created_at": "2026-10-20T09:30:00Z"}
+        held = ["fleet:approved", "fleet:merge-hold-7"]
+        for name, runs, over, extra, record, reason in (
+                ("green", [self.tip_run(conclusion="success", failed=None)], {}, {}, None, changed),
+                ("cancelled", [self.tip_run("", "cancelled")], {}, {}, None, changed),
+                ("running", [self.tip_run(None, None)], {}, {}, None, changed),
+                ("red again", [{**red, "attempt": 2}], {}, {}, None, changed),
+                ("a newer run", [red, newer], {}, {}, None, changed),
+                ("the run is gone", [], {}, {}, None, "unreadable: "),
+                ("the tip moved", [red], {}, {"master_tips": ["9" * 40]}, None,
+                 "trial stale: master moved from"),
+                ("a pass on record", [red], {}, {}, "pass", self.GONE),
+                ("a plain failure on record", [red], {}, {}, "fail",
+                 f"what confirms that {SLOW_SUITE} hangs"),
+                ("a hold", [red], {"labels": held}, {}, None,
+                 "blocked by label fleet:merge-hold-7")):
+            for request, stack in ((1, {}), (2, {"stack": True})):
+                with self.subTest(name, request=request):
+                    self.on_record("timeout")
+                    self.heads(red, **stack)
+
+                    def change(runs=runs, over={**stack, **over}, extra=extra, record=record):
+                        self.heads(*runs, **over)
+                        self.state_file.write_text(json.dumps({**self.state(), **extra}))
+                        if record:
+                            self.on_record(record)
+
+                    self.assert_stale(self.auto_with_change_at_the_last_read(request, change),
+                                      request - 1, reason)
+
+    def branch_runs(self, count, created_at, id_=800):
+        """`count` pull request runs, which share the workflow with master's."""
+        return [{**self.master_run("8" * 40, None, None, id_ + i), "base": TESTED_BASE,
+                 "created_at": created_at} for i in range(count)]
+
+    def test_a_newer_run_behind_runs_of_other_branches_stops_the_merge(self):
+        """The last answer lists the runs of all branches together, newest first and
+        100 at most. A run on the tip that the page may lack stops both requests."""
+        red = self.tip_run()
+        newer = {**self.master_run(MASTER_TIP, None, None, 611),
+                 "created_at": "2026-10-20T09:30:00Z"}
+        listed = f"unreadable: the hosted run on {MASTER_TIP[:9]} changed during the last reads"
+        beyond = "unreadable: GitHub's last answer does not list every newer hosted run"
+        for later, there, reason in (
+                (20, [newer], listed), (96, [newer], listed), (100, [newer], beyond),
+                # Nothing newer on the tip, which a full page cannot tell.
+                (100, [], beyond)):
+            for request, stack in ((1, {}), (2, {"stack": True})):
+                with self.subTest(later=later, newer=len(there), request=request):
+                    self.on_record("timeout")
+                    self.heads(red, **stack)
+                    rows = [red, *there, *self.branch_runs(later, "2026-10-20T09:31:00Z")]
+                    self.assert_stale(self.auto_with_change_at_the_last_read(
+                        request, lambda rows=rows, stack=stack: self.heads(*rows, **stack)),
+                        request - 1, reason)
+
+    def test_a_full_page_that_ends_within_the_noted_second_stops_the_merge(self):
+        """The noted run shares its second with a later run on the tip that the page cut."""
+        red, second = self.tip_run(), "2026-10-20T09:30:00Z"
+        noted = self.branch_runs(1, second, id_=690)
+        newer = {**self.master_run(MASTER_TIP, None, None, 611), "created_at": second}
+        self.on_record("timeout")
+        self.heads(red, *noted)
+        rows = [red, newer, *noted, *self.branch_runs(99, "2026-10-20T09:31:00Z")]
+        self.assert_stale(
+            self.auto_with_change_at_the_last_read(1, lambda: self.heads(*rows)), 0,
+            "unreadable: GitHub's last answer does not list every newer hosted run")
+
+    def test_a_last_answer_without_the_noted_run_stops_the_merge(self):
+        """GitHub's two APIs can lag each other, and then a newer run can be missing."""
+        red = self.tip_run()
+        self.on_record("timeout")
+        self.heads(red, *self.branch_runs(1, "2026-10-20T09:30:00Z"))
+        self.assert_stale(
+            self.auto_with_change_at_the_last_read(1, lambda: self.heads(red)), 0,
+            "unreadable: GitHub's last answer does not list every newer hosted run")
+
+    def test_a_tip_run_older_than_the_page_still_merges(self):
+        """The page has to reach back past the noted run only, not to the tip's."""
+        red = self.tip_run()
+        old, noted = (self.branch_runs(1, f"2026-10-20T09:{minute}:00Z", id_=id_)
+                      for minute, id_ in ((10, 680), (20, 690)))
+        during = self.branch_runs(98, "2026-10-20T09:31:00Z")
+        for request, stack in ((1, {}), (2, {"stack": True})):
+            with self.subTest(request=request):
+                self.on_record("timeout")
+                self.heads(red, *old, *noted, **stack)
+                self.auto_with_change_at_the_last_read(
+                    request,
+                    lambda stack=stack: self.heads(red, *old, *noted, *during, **stack))
+                self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
+                self.ledger.unlink()
+
+    def test_what_leaves_the_evidence_alone_during_the_last_read_holds_nothing(self):
+        red = self.tip_run()
+        older = {**self.master_run(MASTER_TIP, "cancelled", None, 609),
+                 "created_at": "2026-10-20T08:00:00Z"}
+        branch = {**self.master_run(MASTER_TIP, None, None, 612), "base": TESTED_BASE,
+                  "created_at": "2026-10-20T09:30:00Z"}
+        other = {**self.master_run("9" * 40, None, None, 613),
+                 "created_at": "2026-10-20T09:30:00Z"}
+        for request, stack in ((1, {}), (2, {"stack": True})):
+            with self.subTest(request=request):
+                self.on_record("timeout")
+                self.heads(red, **stack)
+                self.auto_with_change_at_the_last_read(
+                    request, lambda stack=stack: self.heads(older, red, branch, other, **stack))
+                self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
+                self.ledger.unlink()
+
+    def test_a_failure_the_tip_has_while_its_run_is_unfinished_merges_until_it_ends(self):
+        """A plain failure needs no hosted run. The suites it was compared by do."""
+        for after, merges in ((self.tip_run(None, None), 1), (self.tip_run(), 0)):
+            with self.subTest(merges=merges):
+                self.on_record("pass")
+                self.on_record("pass", HEAD_A)
+                self.heads(self.tip_run(None, None))
+                err = self.auto_with_change_at_the_last_read(
+                    1, lambda after=after: self.heads(after))
+                self.assertEqual(len(self.events("merge")), merges, err)
+                if merges:
+                    self.ledger.unlink()
+
+    def test_a_run_that_starts_on_a_tip_without_one_stops_the_merge(self):
+        for after, merges in (((), 1), ((self.tip_run(None, None),), 0)):
+            with self.subTest(merges=merges):
+                self.on_record("pass", HEAD_A)
+                self.heads()
+                err = self.auto_with_change_at_the_last_read(
+                    1, lambda after=after: self.heads(*after))
+                self.assertEqual(len(self.events("merge")), merges, err)
+                if merges:
+                    self.ledger.unlink()
+
+    def test_a_rerun_while_the_hosted_list_is_read_confirms_nothing(self):
+        self.heads(self.tip_run())
+        listed = lane.fleet_gate_reader.GateReader.listed_suites
+
+        def rerun(reader, run_id):
+            answer = listed(reader, run_id)
+            if run_id == self.TIP_RUN:
+                self.heads(self.tip_run(None, None))
+            return answer
+
+        with mock.patch.object(lane.fleet_gate_reader.GateReader, "listed_suites", rerun):
+            self.refused("hosted run 610 changed while its suites were read")
+        self.assertEqual((self.told, self.started), ([], []))
+
+    def test_another_hosted_run_on_the_tip_is_not_the_one_the_merge_cites(self):
+        self.heads(self.tip_run())
+        other = self.master_run(MASTER_TIP, "failure", f"{SLOW_SUITE}@?", self.TIP_RUN + 1)
+        self.assert_stale(self.auto_with_change_after_the_trial(lambda: self.heads(other)), 0,
+                          f"what confirms that {SLOW_SUITE} hangs on {MASTER_TIP[:9]} changed "
+                          "from hosted run 610 to hosted run 611")
+
+    def test_a_rerun_that_confirms_the_hang_after_the_trial_waits_for_the_delivery(self):
+        for run, merge_calls, over in (
+                (self.auto_with_change_after_the_trial, 0, {}),
+                (self.auto_with_change_at_the_stack_refusal, 1, {"stack": True})):
+            with self.subTest(merge_calls=merge_calls):
+                self.hang_on_record_with_a_trial_pass()
+                self.heads(self.tip_run(conclusion="success", failed=None), **over)
+                self.assert_stale(
+                    run(lambda over=over: self.heads(self.tip_run(), **over)), merge_calls,
+                    self.UNTOLD)
+                self.assertEqual(self.told, [])
+        self.auto()
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+        self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
+
+    def test_a_record_that_is_lost_before_the_merge_stops_it(self):
+        """The hosted run confirms the hang after the trial, and from then on this host
+        cannot read a record, or has none. The next run reads or makes it again, tells
+        the incident and merges."""
+        lost_trial = f"the trial of {HEAD_A[:9]} on master {MASTER_TIP[:9]} is not readable"
+        lost_tip = f"no reading on record answers for {SLOW_SUITE} any more"
+        read = Path.read_text
+        for name, part, reason in (
+                ("the trial's index", f"/{HEAD_A}.{MASTER_TIP}.json", lost_trial),
+                ("the trial's reading", "/records/", lost_trial),
+                ("the tip's reading", f"/suites/{MASTER_TIP}.", lost_tip)):
+            for error in (OSError(24, "Too many open files"), FileNotFoundError(2, "gone")):
+                for run, merge_calls, over in (
+                        (self.auto_with_change_after_the_trial, 0, {}),
+                        (self.auto_with_change_at_the_stack_refusal, 1, {"stack": True})):
+                    with self.subTest(name, error=error, merge_calls=merge_calls):
+                        told = list(self.told)
+                        self.hang_on_record_with_a_trial_pass()
+                        self.heads(self.tip_run(conclusion="success", failed=None), **over)
+                        confirmed = []
+
+                        def change(over=over, confirmed=confirmed):
+                            self.heads(self.tip_run(), **over)
+                            confirmed.append(True)
+
+                        def answered(path, *args, part=part, error=error, confirmed=confirmed,
+                                     **kwargs):
+                            if confirmed and part in path.as_posix():
+                                raise error
+                            return read(path, *args, **kwargs)
+
+                        with mock.patch.object(Path, "read_text", answered):
+                            err = run(change)
+                        self.assert_stale(err, merge_calls, reason)
+                        self.assertEqual(self.told, told)
+                        self.auto()
+                        self.assertEqual(self.merged()["timed_out"],
+                                         {SLOW_SUITE: "hosted run 610"})
+                        self.ledger.unlink()
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+
+    def test_a_tip_reading_that_is_lost_during_the_last_look_stops_the_merge(self):
+        """The hosted run confirms the hang before the new comparison, which shares it,
+        or after. The tip's record goes as that look asks for master's tip."""
+        stale = lane.stale_trial_reason
+        green, red = self.tip_run(conclusion="success", failed=None), self.tip_run()
+        unanswered = (f"host suite reading: no reading on record answers for {SLOW_SUITE} on "
+                      f"{MASTER_TIP[:9]}")
+        record = lane.fleet_trial_merge._suite_record_path(
+            self.home / ".fleet", SLUG, MASTER_TIP, None, SLOW_SUITE)
+        for shared, reason in ((True, self.UNTOLD), (False, unanswered)):
+            for request, run, over in (
+                    (2, self.auto_with_change_after_the_trial, {}),
+                    (3, self.auto_with_change_at_the_stack_refusal, {"stack": True})):
+                with self.subTest(shared=shared, request=request):
+                    self.hang_on_record_with_a_trial_pass()
+                    self.heads(green, **over)
+                    lookups = []
+
+                    def looked_up(*args, request=request, over=over, lookups=lookups):
+                        answer = stale(*args)
+                        lookups.append(answer)
+                        if len(lookups) == request:
+                            calls = self.gh_log.read_text()
+                            self.heads(red, **over)
+                            self.gh_log.write_text(calls)
+                            record.unlink()
+                        return answer
+
+                    with mock.patch.object(lane, "stale_trial_reason", looked_up):
+                        err = run(lambda shared=shared, over=over: self.heads(
+                            red if shared else green, **over))
+                    self.assert_stale(err, request - 2, reason)
+                    self.assertEqual(self.told, [])
+
+    def test_a_confirmed_hang_merges_though_the_trial_tree_passed_before(self):
+        lane.fleet_trial_merge._record_suite(
+            self.home / ".fleet", SLUG, MASTER_TIP, HEAD_A, SLOW_SUITE, "pass")
+        self.heads(self.tip_run())
+        self.auto()
+        self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
+
+    def test_a_rerun_before_the_delivery_tells_the_incident_nothing(self):
+        self.heads(self.tip_run())
+        stale = lane.stale_trial_reason
+
+        def rerun_then_read(*args):
+            self.heads(self.tip_run(conclusion="success", failed=None))
+            return stale(*args)
+
+        with mock.patch.object(lane, "stale_trial_reason", rerun_then_read):
+            self.refused("it timed out on this host")
+        self.assertEqual(self.told, [])
+        self.assertNotIn("statuses", self.state())
+
+    def refused_when_the_tracker_read_ends_with(self, *tip_runs, incident=900, record="timeout",
+                                                reason):
+        """The hosted runs become `tip_runs`, and the tip's reading `record`, right
+        after the delivery has read the incident, or the tracker list when there is
+        none."""
+        ci = lane.fleet_master_ci
+        last = "_comments" if incident else "_trackers"
+        read = getattr(ci, last)
+
+        def changed(*args):
+            answer = read(*args)
+            self.heads(*tip_runs, incident=incident)
+            self.on_record(record)
+            return answer
+
+        with mock.patch.object(ci, last, changed):
+            self.refused(reason)
+        self.assertNotIn("statuses", self.state())
+
+    def test_a_rerun_while_the_incident_is_read_tells_it_nothing(self):
+        self.reading_fixture.write_text(json.dumps(
+            {"default": {"verdict": "green", "suites": self.TIER}}), encoding="utf-8")
+        green = self.tip_run(conclusion="success", failed=None)
+        other = self.master_run(MASTER_TIP, "failure", f"{SLOW_SUITE}@?", self.TIP_RUN + 1)
+        for incident, rerun, record, reason in (
+                (incident, *change) for incident in (900, None) for change in (
+                    (green, "timeout", "it timed out on this host"),
+                    (green, "pass", self.GONE),
+                    (self.tip_run(), "pass", self.GONE),
+                    (other, "timeout", "changed from hosted run 610 to hosted run 611"))):
+            with self.subTest(incident=incident, record=record, reason=reason):
+                self.on_record("timeout")
+                self.heads(self.tip_run(), incident=incident)
+                self.refused_when_the_tracker_read_ends_with(
+                    rerun, incident=incident, record=record, reason=reason)
+                self.assertEqual(self.told, [])
+                self.assertEqual(self.gh_calls("issue create"), [])
+
+    def test_a_rerun_while_a_told_incident_is_read_posts_no_status(self):
+        other = self.master_run(MASTER_TIP, "failure", f"{SLOW_SUITE}@?", self.TIP_RUN + 1)
+        self.heads(self.tip_run())
+        with mock.patch.object(lane, "_post_trial_status", side_effect=lane.GhError("no answer")):
+            self.refused("no answer")
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+        for name, rerun, record, reason in (
+                ("green", self.tip_run(conclusion="success", failed=None), "timeout",
+                 "it timed out on this host"),
+                ("another run", other, "timeout",
+                 "changed from hosted run 610 to hosted run 611"),
+                ("a replaced record", self.tip_run(), "pass", self.GONE)):
+            with self.subTest(name):
+                self.on_record("timeout")
+                self.heads(self.tip_run())
+                self.refused_when_the_tracker_read_ends_with(rerun, record=record, reason=reason)
+                self.assertEqual(len(self.told), 1)
+
+    def test_a_hang_is_not_run_again_within_the_hour(self):
+        for name, runs, where in (("no hosted run", (), self.PAIR),
+                                  ("an unfinished one", (self.tip_run(None, None),), MASTER_TIP)):
+            with self.subTest(name):
+                for seconds, started in ((0, 1), (3599, 0), (3600, 1), (3601, 0)):
+                    self.at(seconds)
+                    self.heads(*runs)
+                    self.started.clear()
+                    self.refused("it timed out on this host")
+                    self.assertEqual(self.started, [(where, SLOW_SUITE)] * started, seconds)
+
+    def test_a_hosted_run_that_finishes_confirms_the_hang_on_record(self):
+        self.heads(self.tip_run(None, None))
+        self.refused(self.UNREAD)
+        self.assertEqual(self.started, [(MASTER_TIP, SLOW_SUITE)])
+        # An agreed timeout does not expire either.
+        self.at(100_000)
+        self.heads(self.tip_run())
+        self.auto()
+        self.assertEqual(self.merged()["timed_out"], {SLOW_SUITE: "hosted run 610"})
+        self.assertEqual(len(self.started), 1)
+
+    def test_the_trial_tree_is_read_first_unless_the_tip_may_fail_the_suite(self):
+        for name, incident, runs, first in (
+                ("named", 900, (self.tip_run(),), MASTER_TIP),
+                ("named, no incident", None, (self.tip_run(),), MASTER_TIP),
+                ("unfinished, no incident", None, (self.tip_run(None, None),), self.PAIR),
+                ("not named", 900, (self.tip_run(f"{SUITE_A}@5"),), self.PAIR)):
+            with self.subTest(name):
+                self.hang(tip="pass", merged="pass")
+                self.started.clear()
+                self.heads(*runs, incident=incident)
+                self.auto()
+                self.assertEqual(self.started[0], (first, SLOW_SUITE))
+                self.assertIn((self.PAIR, SLOW_SUITE), self.started)
+                self.assertEqual(self.events("merge")[-1].get("merged_through"),
+                                 {"incidents": [900], "suites": []} if incident else None)
+                for record in (self.home / ".fleet" / "trial-merge").glob("*/suites/*"):
+                    record.unlink()
+
+    def test_the_fix_still_has_to_pass_the_suite(self):
+        """And it merges once it does, whatever hang the tip has on record."""
+        lane.fleet_trial_merge._record_suite(
+            self.home / ".fleet", SLUG, MASTER_TIP, None, SLOW_SUITE, "timeout")
+        self.started.clear()
+        self.heads(self.tip_run(), closes=[900])
+        self.refused(f"no usable reading of {SLOW_SUITE} on {HEAD_A[:9]} on {MASTER_TIP[:9]}")
+        self.hang(merged="pass")
+        self.at(3600)
+        self.auto()
+        self.assertEqual(len(self.events("merge")), 1)
+        self.assertEqual(self.started, [(self.PAIR, SLOW_SUITE)] * 2)
+
+    def test_with_no_incident_the_hang_opens_one(self):
+        self.reading_fixture.write_text(json.dumps(
+            {"default": {"verdict": "green", "suites": self.TIER}}), encoding="utf-8")
+        self.heads(self.tip_run(), incident=None)
+        self.refused(f"master {MASTER_TIP[:9]} fails {self.LABEL} without this head")
+        self.assertEqual(self.told, [(900, MASTER_TIP, [SLOW_SUITE])])
+
+    def test_a_dry_run_judges_the_record_and_writes_nothing(self):
+        self.heads(self.tip_run())
+        with mock.patch.object(lane, "merge_one", return_value="failed"):
+            self.auto()
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn(f"master {MASTER_TIP[:9]} fails {self.LABEL} too", dry.stdout)
+        self.assertIn("1 would merge", dry.stdout)
+        self.heads(self.tip_run(None, None))
+        dry = self.run_in_process("--dry-run", "--repo", SLUG)
+        self.assertIn(self.UNREAD, dry.stdout)
+        self.assertIn("0 would merge", dry.stdout)
+        self.assertEqual(len(self.started), 1)
 
 
 class TipBrokenWithNoIncident(SuiteCase):

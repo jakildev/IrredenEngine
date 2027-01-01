@@ -30,15 +30,18 @@ export IR_QUIET_LINGER=0 IR_QUIET_MAX=10 IR_QUIET_DRAIN=3
 export IR_QUIET_SETTLE_CPU=.25 IR_QUIET_SETTLE_SAMPLE=.05
 export PATH="$REPO_ROOT/engine/tools/bin:$REPO_ROOT/scripts/fleet:$PATH"
 
+# The bound separates a hook that returns from one that waits. It has to clear
+# the process starts of the path on native Windows, about 200 ms for each Python.
+# The shell's own `time` adds no process start to the span.
 assert_quick_wait() {
-    local label="$1" limit_ms="$2" started finished elapsed_ms out rc
-    started=$(python3 -c 'import time; print(time.monotonic_ns())')
-    out=$(fleet-quiet-wait 2>&1)
+    local label="$1" limit_ms="$2" elapsed elapsed_ms rc
+    local TIMEFORMAT=%3R
+    elapsed=$( { time fleet-quiet-wait >"$TMP_ROOT/quick.out" 2>&1; } 2>&1 )
     rc=$?
-    finished=$(python3 -c 'import time; print(time.monotonic_ns())')
-    elapsed_ms=$(( (finished - started) / 1000000 ))
+    # Seconds with three decimals, in the locale's decimal mark.
+    elapsed_ms=$(( 10#${elapsed//[!0-9]/} ))
     assert_eq "$rc" "0" "$label returns successfully"
-    assert_eq "$out" "" "$label writes no output"
+    assert_eq "$(cat "$TMP_ROOT/quick.out")" "" "$label writes no output"
     if (( elapsed_ms < limit_ms )); then
         ok "$label stays below ${limit_ms} ms (${elapsed_ms} ms)"
     else
@@ -46,7 +49,7 @@ assert_quick_wait() {
     fi
 }
 
-assert_quick_wait "unset-owner fast path" 100
+assert_quick_wait "unset-owner fast path" 500
 
 # A bound the hook cannot read is no bound; a parker that fails is no refusal.
 STUB_ROOT="$TMP_ROOT/stub"
@@ -172,7 +175,7 @@ record_expired=$(IR_QUIET_NOW=100 \
 export IR_QUIET_NOW=102
 assert_contains "$(ir-acquire --quiet-status --json 2>&1)" '"state": "expired"' \
     "the hook meets an expired window"
-assert_quick_wait "expired hook" 500
+assert_quick_wait "expired hook" 1500
 unset IR_QUIET_NOW
 python3 "$REPO_ROOT/engine/tools/lib/quiet_window.py" refuse "$record_expired"
 

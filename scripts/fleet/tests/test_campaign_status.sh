@@ -177,7 +177,7 @@ assert_contains "$out" "verdict    SUPERSEDED" \
 assert_contains "$out" "RESET" "the superseded verdict prescribes a reset"
 assert_contains "$out" "unmatched by \`git cherry\`" \
     "the patch-id count is reported, because it disagrees with the content verdict"
-if echo "$out" | grep -q "2 of 2 commits unmatched"; then
+if grep -q "2 of 2 commits unmatched" <<<"$out"; then
     ok "git cherry matches neither squashed commit — the trap is quantified"
 else
     bad "expected both commits unmatched by patch-id: $(echo "$out" | grep cherry || true)"
@@ -407,7 +407,7 @@ out=$("$TOOL" "$SLUG" --worktree "$WT13" --no-fetch --pr-json "$PRJSON_MERGED" |
 assert_contains "$out" "other lane (#99)" "the other lane's merge is reported"
 assert_absent "$out" "campaign slice two (#2)" \
     "a campaign merge INSIDE the window is excluded by number, not by the anchor"
-if echo "$out" | grep -q "merged campaign PRs"; then
+if grep -q "merged campaign PRs" <<<"$out"; then
     ok "the merged campaign PR is listed in its own section"
 else
     bad "the merged campaign PR row was dropped"

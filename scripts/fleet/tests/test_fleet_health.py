@@ -10,13 +10,16 @@ import datetime as dt
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import uuid
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 SUBJECT = Path(__file__).resolve().parents[1] / "fleet-health"
@@ -35,10 +38,18 @@ sys.path.insert(0, str(SUBJECT.parent))
 import fleet_host_load  # noqa: E402
 
 try:
+    import fleet_host_disk  # noqa: E402
+except ImportError:
+    fleet_host_disk = None
+
+try:
     from fleet_perf_capture import write_capture_status  # noqa: E402
 except ImportError:
     def write_capture_status(state_dir, value):
         (state_dir / "perf-capture-status.json").write_text(json.dumps(value))
+
+
+GIB = 1 << 30
 
 
 def _line(ts, source, msg):
@@ -174,6 +185,30 @@ STATE_JSON = {
 }
 
 
+# Four worker dispatches on one pane, after an earlier one that never logged a
+# completion. The dispatcher reloads in place while the last of the four runs.
+UNPAIRED_START = _line("2026-06-25T10:00:00Z", "dispatcher", "dispatching worker -> %0")
+PAIRED_DISPATCHES = [
+    _line(f"2026-12-26T{ts}Z", "dispatcher", msg)
+    for ts, msg in (
+        ("21:00:57", "dispatching worker -> %0"),
+        ("21:09:11", "dispatch for worker on %0 completed (pane returned to "
+                     "shell, outcome=yes, verdict=finished)"),
+        ("21:22:26", "dispatching worker -> %0"),
+        ("21:29:27", "dispatch for worker on %0 completed (pane returned to "
+                     "shell, outcome=yes, verdict=finished)"),
+        ("21:41:45", "dispatching worker -> %0"),
+        ("21:47:41", "dispatch for worker on %0 completed (pane returned to "
+                     "shell, outcome=yes, verdict=finished)"),
+        ("22:34:54", "dispatching worker -> %0"),
+        ("22:37:22", "started (pid=4242, interval=10s)"),
+        ("22:56:19", "dispatch for worker on %0 completed (pane returned to "
+                     "shell, outcome=yes, verdict=finished)"),
+    )
+]
+PAIRED_SECONDS = [494, 421, 356, 1285]
+
+
 def build_fleet_dir(root, conf="FLEET_RUNTIMES=\"claude,codex\"\nFLEET_CROSS_PROVIDER_REVIEW=1\n"):
     root = Path(root)
     (root / "logs").mkdir(parents=True)
@@ -211,7 +246,8 @@ class Env(unittest.TestCase):
         self._saved = {k: os.environ.pop(k, None) for k in
                        ("FLEET_STATE_DIR", "FLEET_SESSIONS_DIR", "FLEET_ALERTS_DIR",
                         "FLEET_CONF", "FLEET_DIR", "FLEET_HEALTH_NOW",
-                        "FLEET_PUBLIC_TEXT_TERM_FILE", "HOME", "TZ")}
+                        "FLEET_PUBLIC_TEXT_TERM_FILE", "HOME", "TZ", "IR_LOCK_ROOT",
+                        "XDG_RUNTIME_DIR")}
         os.environ["TZ"] = "UTC"
         if hasattr(time, "tzset"):
             time.tzset()
@@ -220,17 +256,28 @@ class Env(unittest.TestCase):
         self.home = Path(self.tmp.name) / "home"
         self.home.mkdir()
         os.environ["HOME"] = str(self.home)
+        os.environ["IR_LOCK_ROOT"] = str(Path(self.tmp.name) / "locks")
         # The process-table probe reads the live host; pin it to the healthy
         # reading so no fixture depends on what is running where the suite runs.
         self._probe = fleet_health.scout_process_count
         fleet_health.scout_process_count = lambda: 1
         # The worktree sweep reads the live clones; pin it to the clean reading.
         self._sweep = fleet_health.collect_worktree_leaks
+        self._saved.update({k: os.environ.pop(k, None) for k in
+                            ("FLEET_DISK_MIN_GIB", "FLEET_DISK_TEMP_ROOT", "FLEET_ENGINE_ROOT")})
+        # The host's own volumes may be under the floor; pin both to a roomy one.
+        self.volumes = {"clones": (100 * GIB, 200 * GIB), "temp": (100 * GIB, 200 * GIB)}
+        self.measured = {}
+        if fleet_host_disk:
+            self._usage = fleet_host_disk.usage
+            fleet_host_disk.usage = self.usage
         fleet_health.collect_worktree_leaks = lambda: {"leaks": [], "error": None}
 
     def tearDown(self):
         fleet_health.scout_process_count = self._probe
         fleet_health.collect_worktree_leaks = self._sweep
+        if fleet_host_disk:
+            fleet_host_disk.usage = self._usage
         self.tmp.cleanup()
         for k, v in self._saved.items():
             # Pop first: a test that pins one of these must not leak it into
@@ -240,6 +287,14 @@ class Env(unittest.TestCase):
                 os.environ[k] = v
         if hasattr(time, "tzset"):
             time.tzset()
+
+    def usage(self, name, path):
+        self.measured[name] = path
+        reading = self.volumes[name]
+        if isinstance(reading, Exception):
+            raise reading
+        free, total = reading
+        return free, total - free, total
 
     def run_report(self, *args):
         out = io.StringIO()
@@ -376,6 +431,112 @@ class HostLoad(Env):
                 self.assertEqual(later["host_load"]["hour"]["samples"], 0)
 
 
+class HostDisk(Env):
+    def disk_warnings(self, report):
+        return [w for w in report["warnings"] if w.startswith("Disk low")]
+
+    def setUp(self):
+        super().setUp()
+        self.clones = Path(self.tmp.name) / "clones"
+        self.temp = Path(self.tmp.name) / "agents" / "tmp"
+        self.clones.mkdir()
+        self.temp.mkdir(parents=True)
+        os.environ["FLEET_ENGINE_ROOT"] = str(self.clones)
+        os.environ["FLEET_DISK_TEMP_ROOT"] = str(self.temp)
+
+    def test_readings_of_separate_volumes(self):
+        self.volumes = {"clones": (50 * GIB, 200 * GIB), "temp": (90 * GIB, 100 * GIB)}
+        _, report = self.run_report()
+        self.assertEqual(report["disk"], {
+            "clones": {"path": self.clones.resolve().as_posix(), "free_bytes": 50 * GIB,
+                       "total_bytes": 200 * GIB, "used_percent": 75.0,
+                       "floor_bytes": 32 * GIB, "error": None},
+            "temp": {"path": self.temp.resolve().as_posix(), "free_bytes": 90 * GIB,
+                     "total_bytes": 100 * GIB, "used_percent": 10.0,
+                     "floor_bytes": 32 * GIB, "error": None}})
+        self.assertEqual(self.measured, {name: row["path"] for name, row in report["disk"].items()})
+        self.assertEqual(self.disk_warnings(report), [])
+        self.assertIn("Disk: clones 50.0 GiB free (75% used); temp 90.0 GiB free (10% used); "
+                      "launch floor 32 GiB", fleet_health.render_text(report))
+
+    def test_boundary_names_the_volume(self):
+        at, below = (32 * GIB, 100 * GIB), (32 * GIB - 1, 100 * GIB)
+        for volumes, named in (((at, at), []), ((below, at), ["clones"]), ((at, below), ["temp"]),
+                               ((below, below), ["clones", "temp"])):
+            with self.subTest(named=named):
+                self.volumes = dict(zip(("clones", "temp"), volumes))
+                rc, report = self.run_report()
+                warnings = self.disk_warnings(report)
+                self.assertEqual([w.split(": ")[1].split()[0] for w in warnings], named)
+                for warning in warnings:
+                    self.assertIn("floor 32 GiB", warning)
+                    self.assertEqual(rc, 1)
+
+    def test_unreadable_volume_warns(self):
+        self.volumes["temp"] = PermissionError("no")
+        _, report = self.run_report()
+        self.assertIsNone(report["disk"]["temp"]["free_bytes"])
+        self.assertEqual(len(self.disk_warnings(report)), 1)
+        self.assertIn("cannot read the volume: PermissionError", self.disk_warnings(report)[0])
+        self.assertIn("temp unreadable", fleet_health.render_text(report))
+
+    def test_conf_floor(self):
+        self.volumes["temp"] = (10 * GIB, 100 * GIB)
+        for text, warned in (("10", False), ("10.5", True), ("0", False), ("many", True),
+                             ("0 # disable admission", False), ("'0'  # off", False),
+                             ("$((4 + 5))", False), ("9; FLEET_DISK_MIN_GIB=11", True),
+                             ("${FLEET_DISK_MIN_GIB:-9}", False), ("", True)):
+            with self.subTest(floor=text):
+                (self.root / "fleet-up.conf").write_text(f"FLEET_DISK_MIN_GIB={text}\n")
+                _, report = self.run_report()
+                self.assertEqual(bool(self.disk_warnings(report)), warned)
+
+    def test_conf_floor_wins_over_the_environment(self):
+        self.volumes["temp"] = (10 * GIB, 100 * GIB)
+        os.environ["FLEET_DISK_MIN_GIB"] = "11"
+        for text, warned in (("FLEET_DISK_MIN_GIB=9 # GiB", False), ("OTHER=1", True)):
+            with self.subTest(conf=text):
+                (self.root / "fleet-up.conf").write_text(text + "\n")
+                _, report = self.run_report()
+                self.assertEqual(bool(self.disk_warnings(report)), warned)
+
+    def test_test_seams_in_the_conf_are_ignored(self):
+        (self.root / "fleet-up.conf").write_text("export FLEET_DISK_TEMP_ROOT=/\n")
+        _, report = self.run_report()
+        self.assertEqual(report["disk"]["temp"]["path"], self.temp.resolve().as_posix())
+
+    def test_settings_that_cannot_be_read_warn(self):
+        def failed(_conf):
+            raise OSError("no shell")
+        self.addCleanup(setattr, fleet_host_disk, "conf_settings", fleet_host_disk.conf_settings)
+        fleet_host_disk.conf_settings = failed
+        _, report = self.run_report()
+        self.assertEqual(len(self.disk_warnings(report)), 2)
+        self.assertIn("cannot read the settings: OSError: no shell", self.disk_warnings(report)[0])
+
+    def test_clones_root_set_only_in_the_conf(self):
+        self.addCleanup(os.environ.__setitem__, "HOME", os.environ.get("HOME", ""))
+        os.environ["HOME"] = Path(self.tmp.name).as_posix()
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        conf = self.root / "fleet-up.conf"
+        for value in (f'"{other.as_posix()}"', '"$HOME/other"  # the data volume'):
+            with self.subTest(conf=value):
+                conf.write_text(f"echo noise\nFLEET_ENGINE_ROOT={value}\n")
+                os.environ["FLEET_ENGINE_ROOT"] = str(self.clones)
+                _, report = self.run_report()
+                self.assertEqual(report["disk"]["clones"]["path"], self.clones.resolve().as_posix())
+                del os.environ["FLEET_ENGINE_ROOT"]
+                _, report = self.run_report()
+                self.assertEqual(report["disk"]["clones"]["path"], other.resolve().as_posix())
+                self.assertEqual(self.measured["clones"], other.resolve().as_posix())
+
+    def test_live_probe_reads_this_host(self):
+        free, used, total = self._usage("temp", str(self.temp))
+        self.assertGreater(total, 0)
+        self.assertLessEqual(free + used, total)
+
+
 class Dispatches(Env):
     def test_window_defaults_to_the_dispatcher_boot(self):
         rc, rep = self.run_report()
@@ -451,6 +612,53 @@ class Dispatches(Env):
         text = fleet_health.render_text(rep)
         self.assertIn("over-cap=1", text)
         self.assertNotIn("over-cap=0", text)
+
+
+class UnpairedDispatches(Env):
+    def report(self, lines, since="2026-12-26T20:00:00Z"):
+        (self.root / "logs" / "dispatcher.log").write_text("\n".join(lines) + "\n")
+        return self.run_report_at("2026-12-26T23:00:00Z", "--since", since)[1]
+
+    def test_an_unpaired_start_leaves_later_pairing_alone(self):
+        worker = self.report([UNPAIRED_START, *PAIRED_DISPATCHES])["roles"]["worker"]
+        self.assertEqual(
+            (worker["dispatches"], worker["productive"], worker["lost"],
+             worker["median_s"], worker["max_s"]),
+            (4, 4, 0, 458, 1285))
+
+    def test_an_unpaired_start_inside_the_window_is_lost(self):
+        rep = self.report([UNPAIRED_START, *PAIRED_DISPATCHES], since="2026-06-01T00:00:00Z")
+        self.assertEqual(
+            [(d["outcome"], d["seconds"]) for d in rep["dispatches"][1:]],
+            [("yes", s) for s in PAIRED_SECONDS])
+        self.assertEqual(rep["dispatches"][0]["outcome"], "lost")
+
+    def test_only_the_open_dispatch_of_a_pane_reads_as_running(self):
+        (self.root / "state" / "dispatch" / "pane-0.json").write_text(
+            json.dumps({"role": "worker", "pane": "%0", "runtime": "claude"}))
+        rep = self.report([
+            UNPAIRED_START,
+            _line("2026-12-26T22:00:00Z", "dispatcher", "dispatching worker -> %0"),
+        ], since="2026-06-01T00:00:00Z")
+        self.assertEqual([d["outcome"] for d in rep["dispatches"]], ["lost", "running"])
+
+    def test_a_dispatch_of_another_role_ends_the_unpaired_one(self):
+        rep = self.report([
+            UNPAIRED_START,
+            _line("2026-12-26T20:10:00Z", "dispatcher", "dispatching merger -> %0"),
+            _line("2026-12-26T20:11:00Z", "dispatcher",
+                  "dispatch for merger on %0 completed (pane returned to shell, "
+                  "outcome=no)"),
+            *PAIRED_DISPATCHES[:2],
+        ])
+        self.assertEqual(rep["roles"]["merger"]["max_s"], 60)
+        self.assertEqual(rep["roles"]["worker"]["max_s"], 494)
+
+    def test_a_completion_after_a_dispatcher_start_pairs_with_its_own_start(self):
+        rep = self.report([UNPAIRED_START, *PAIRED_DISPATCHES[-3:]])
+        self.assertEqual(
+            [(d["outcome"], d["seconds"]) for d in rep["dispatches"]],
+            [("yes", PAIRED_SECONDS[-1])])
 
 
 class TriggersAndLadder(Env):
@@ -1374,6 +1582,193 @@ GH_NOW = "2026-09-29T12:00:00Z"
 
 def _epoch(iso):
     return dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+class SessionParkers(Env):
+    """A live dispatch, its lease, and real processes as the writers of its rows."""
+
+    HELPER = SUBJECT.parents[2] / "engine/tools/lib/quiet_window.py"
+    PANE_WARNING = "pane %6 (worker): no session parker at "
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(fleet_health.QUIET_WINDOW, self.HELPER)
+        self.quiet = fleet_health.load_quiet_window()
+        self.launched = int(time.time()) - 600
+        self.wrapper = self.process()
+        self.parker = self.process()
+        self.call = self.process()
+        self.slept = []
+        # fleet-health's own name for the module: subprocess sleeps through the
+        # shared one while it waits for a child.
+        self.enterContext(patch.object(fleet_health, "time",
+                                       SimpleNamespace(**{**vars(time), "sleep": self.recheck})))
+        self.on_recheck = lambda: None
+        self.dispatch()
+        self.meta = self.lease()
+        self.row(self.parker, session=True)
+        self.row(self.call, session=False)
+
+    def recheck(self, seconds):
+        self.slept.append(seconds)
+        self.on_recheck()
+
+    def process(self):
+        child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(self.end, child)
+        return child
+
+    def end(self, child):
+        child.kill()
+        child.communicate()
+
+    def dispatch(self, **values):
+        (self.root / "state/dispatch/pane-6.json").write_text(json.dumps({
+            "role": "worker", "pane": "%6", "class": "opus", "agent": "pool-5",
+            "dispatched_epoch": self.launched, "wrapper_pid": self.wrapper.pid, **values}))
+
+    def lease(self, tag="dispatch-1", **values):
+        meta = {"id": uuid.uuid4().hex, "tag": tag, "holder_pid": self.wrapper.pid,
+                "owner_token": "", "created_at": self.launched + 1.5, **values}
+        self.quiet.atomic_json(self.quiet.lease_path(tag) / "lease.json", meta)
+        return meta
+
+    def row(self, child, session, meta=None, **values):
+        meta = meta or self.meta
+        self.quiet.atomic_json(
+            self.quiet.parker_dir(self.quiet.lease_path(meta["tag"]), meta) / f"{child.pid}.json",
+            {"pid": child.pid, "owner_token": str(child.pid) if os.name == "nt" else "",
+             "start_time": self.quiet.process_start(child.pid, str(child.pid)) or 0,
+             "session": session, "state": "busy", **values})
+
+    def read(self):
+        """The dispatch's state and its warnings, which JSON and text must agree on."""
+        _, report = self.run_report()
+        warned = [line for line in report["warnings"] if "session parker" in line]
+        text = fleet_health.render_text(report)
+        for line in warned:
+            self.assertIn(f"  - {line}\n", text)
+        self.assertEqual("missing at" in text, bool(warned))
+        return [row["state"] for row in report["session_parkers"]], warned
+
+    def assert_missing(self):
+        before = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        states, warned = self.read()
+        self.assertEqual(states, ["missing"])
+        self.assertEqual(len(warned), 1)
+        self.assertTrue(warned[0].startswith(self.PANE_WARNING), warned[0])
+        stamp = warned[0][len(self.PANE_WARNING):].split(";")[0]
+        self.assertGreaterEqual(fleet_health.parse_ts(stamp), before)
+
+    def test_running_parker_is_quiet(self):
+        self.assertEqual(self.read(), (["running"], []))
+        self.assertEqual(self.slept, [])
+
+    def test_killed_parker_warns_beside_a_live_call_row(self):
+        self.end(self.parker)
+        self.assert_missing()
+
+    def test_parker_that_removed_its_row_warns(self):
+        for row in self.quiet.parker_dir(self.quiet.lease_path("dispatch-1"),
+                                         self.meta).glob(f"{self.parker.pid}.json"):
+            row.unlink()
+        self.assert_missing()
+
+    def test_reused_pid_is_not_the_parker(self):
+        self.row(self.parker, session=True, start_time=1)
+        self.assert_missing()
+
+    def test_unstamped_row_does_not_vouch_for_its_pid(self):
+        """Without a start stamp the pid may name another live process."""
+        self.row(self.parker, session=True, start_time=0)
+        self.assertEqual(self.read(), (["unread"], []))
+        self.row(self.process(), session=True)
+        self.assertEqual(self.read(), (["running"], []))
+
+    def test_unstamped_row_of_an_ended_parker_warns(self):
+        self.row(self.parker, session=True, start_time=0)
+        self.end(self.parker)
+        self.assert_missing()
+
+    def test_row_of_an_earlier_lease_on_the_tag_is_not_the_parker(self):
+        self.lease()
+        self.assert_missing()
+
+    def test_report_leaves_the_lease_and_its_rows_alone(self):
+        self.end(self.parker)
+        root = self.quiet.ROOT
+        before = {path: path.stat().st_mtime_ns for path in root.rglob("*")}
+        self.assert_missing()
+        self.assertEqual({path: path.stat().st_mtime_ns for path in root.rglob("*")}, before)
+
+    def test_teardown_is_quiet(self):
+        """The parker ends first and the lease goes just after it."""
+        self.end(self.parker)
+        self.on_recheck = lambda: (self.quiet.lease_path("dispatch-1") / "lease.json").unlink()
+        self.assertEqual(self.read(), (["unleased"], []))
+        self.assertEqual(self.slept, [fleet_health.SESSION_PARKER_RECHECK_S])
+        self.assertEqual(self.read(), (["unleased"], []))
+
+    def test_ended_dispatch_is_quiet(self):
+        self.end(self.parker)
+        self.end(self.wrapper)
+        self.assertEqual(self.read(), (["unleased"], []))
+
+    def test_new_lease_gets_time_to_start_its_parker(self):
+        self.end(self.parker)
+        self.launched = int(time.time()) - 10
+        self.dispatch()
+        self.lease()
+        self.assertEqual(self.read(), (["starting"], []))
+
+    def test_unleased_dispatch_and_a_leftover_lease_are_quiet(self):
+        self.end(self.parker)
+        self.dispatch(dispatched_epoch=self.launched + 60)
+        self.assertEqual(self.read(), (["unleased"], []))
+
+    def test_unreadable_lease_is_listed_and_not_called_missing(self):
+        damaged = [json.dumps({**self.meta, "id": value}) for value in (None, self.meta["id"][:-1])]
+        for text in ("{", *damaged):
+            with self.subTest(text=text):
+                (self.quiet.lease_path("dispatch-1") / "lease.json").write_text(text)
+                self.assertEqual(self.read(), (["unread"], []))
+
+    def test_damaged_lease_of_another_dispatch_hides_nothing(self):
+        """It sorts on either side of this dispatch's lease."""
+        for tag in ("aaa-other", "zzz-other"):
+            other = self.lease(tag, holder_pid=self.call.pid)
+            for text in ("{", json.dumps({**other, "id": other["id"][:-1]})):
+                with self.subTest(tag=tag, text=text):
+                    (self.quiet.lease_path(tag) / "lease.json").write_text(text)
+                    self.assertEqual(self.read(), (["running"], []))
+        self.end(self.parker)
+        self.assert_missing()
+
+    def test_damaged_lease_may_be_the_one_not_found(self):
+        self.lease("aaa-other", holder_pid=self.call.pid, id="short")
+        (self.quiet.lease_path("dispatch-1") / "lease.json").unlink()
+        self.assertEqual(self.read(), (["unread"], []))
+
+    def test_record_without_a_wrapper_reads_no_lease(self):
+        self.dispatch(wrapper_pid=0)
+        with patch.object(fleet_health, "load_quiet_window", side_effect=AssertionError):
+            self.assertEqual(self.read(), ([], []))
+
+    def test_lock_root_matches_the_wrapper(self):
+        """The wrapper's own block, against the reader's spelling of the same default."""
+        wrapper = (SUBJECT.parent / "fleet-dispatch-wrap").read_text()
+        block = wrapper[wrapper.index('if [[ -z "${IR_LOCK_ROOT:-}" ]]'):]
+        block = block[:block.index("\nfi\n") + 4]
+        bash = shutil.which("bash") or "bash"
+        for env in ({"IR_LOCK_ROOT": "/fixture/locks"}, {"XDG_RUNTIME_DIR": "/fixture/run"},
+                    {"USER": "fixture"}):
+            with self.subTest(env=env), patch.dict(os.environ, env):
+                for name in {"IR_LOCK_ROOT", "XDG_RUNTIME_DIR"} - env.keys():
+                    os.environ.pop(name, None)
+                said = subprocess.run([bash, "-c", block + 'printf %s "$IR_LOCK_ROOT"'],
+                                      capture_output=True, text=True, check=True).stdout
+                self.assertEqual(os.path.realpath(said),
+                                 os.path.realpath(fleet_health.quiet_lock_root()))
 
 
 class GitHubCommands(Env):

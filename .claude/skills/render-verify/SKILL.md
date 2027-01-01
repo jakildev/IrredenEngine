@@ -136,7 +136,8 @@ and commit the PNGs.
 
 ### Adding a demo
 
-1. Implement `--auto-screenshot` with a shot table (`shape_debug/main.cpp`).
+1. Implement `--auto-screenshot` with a shot table (`kShots` in
+   `shape_debug/shape_debug_capture.cpp`).
 2. Add `test/references/manifest.json` with `target`, ordered `shots`, and
    thresholds (plus `demo_args` when the fixture needs flags, as `perf_grid` does).
 3. `python3 scripts/render-verify.py --target IR<Demo> --update-references --force`

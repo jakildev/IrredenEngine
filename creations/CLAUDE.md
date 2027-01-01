@@ -40,7 +40,7 @@ work. A private creation that wants different conventions should:
 
 Every tracked demo and editor ships a `creation.json` v1 manifest for the
 launcher. The schema is [`docs/design/engine-launcher.md`](../docs/design/engine-launcher.md)
-§D2; validate it with `python3 scripts/lint_creation_manifests.py`.
+§D2. Declare `tier` and `source`, then run `python3 scripts/lint_creation_manifests.py`.
 
 A creation with render references keeps them in
 `test/references/<preset>/` beside a `manifest.json`. Its `sweep_backends`
@@ -51,7 +51,10 @@ affects a direct `--target` run. Blessing a set for a new preset uses
 
 Every manifest target name is `IR` followed by PascalCase words; `UI` is
 capitalized as an initialism. There are no exceptions. Every target also has
-a non-empty `display` name for the launcher catalog.
+a non-empty `display` name for the launcher catalog. Its CMake calls
+`irreden_args_descriptor(<target>)` after the asset and DLL staging
+(`irreden_lua_creation` makes the call), so the launcher reads the target's
+options from the build; the lint's `--build-dir` mode fails a target without it.
 
 Minimum for a C++-only creation:
 

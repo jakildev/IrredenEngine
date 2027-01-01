@@ -26,6 +26,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,10 @@ from fleet import fleet_display_session
 from fleet.fleet_codex_doctor import display_counts
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR.parent / "engine" / "tools" / "py"))
+
+import ir_build_record  # noqa: E402
+
 RENDER_COMPARE = SCRIPT_DIR / "render-compare.py"
 
 # One GUI-ASSERT line emitted by IRPrefab::GuiTest::evaluate() under
@@ -212,6 +217,94 @@ def resolve_fleet_run() -> str:
     if not wrapper.is_file():
         raise FileNotFoundError(f"no fleet-run wrapper at {wrapper}")
     return wrapper.as_posix()
+
+
+def resolve_fleet_build() -> str:
+    """This checkout's ``scripts/fleet/fleet-build``, or ``$FLEET_BUILD``.
+
+    An installed ``fleet-build`` from an older clone writes no build record, so
+    a run that built through it would be refused as stale.
+    """
+    wrapper = Path(os.environ.get("FLEET_BUILD") or SCRIPT_DIR / "fleet" / "fleet-build")
+    if not wrapper.is_file():
+        raise FileNotFoundError(f"no fleet-build wrapper at {wrapper}")
+    return wrapper.as_posix()
+
+
+def resolve_build_dir(explicit: str | None, worktree: Path) -> Path:
+    """The absolute build directory a verifier builds, launches and grades.
+
+    ``--build-dir``, then ``$IRREDEN_BUILD_DIR`` (which ir-build and ir-run
+    also follow), then ``<worktree>/build``.
+    """
+    selected = explicit or os.environ.get("IRREDEN_BUILD_DIR") or worktree / "build"
+    return Path(selected).resolve()
+
+
+def build_targets(targets: list[str], worktree: Path, build_dir: Path) -> None:
+    """Build ``targets`` into ``build_dir`` through this checkout's wrapper.
+
+    In one build, because each build drops the records of the one before it.
+    """
+    run([resolve_fleet_build(), "--target", *dict.fromkeys(targets)], cwd=worktree,
+        env={**os.environ, "IRREDEN_BUILD_DIR": str(build_dir.resolve())})
+
+
+class StaleBuildExit(SystemExit):
+    """A target is not a current build; the message names the rebuild command.
+
+    The command names every one of ``targets``: a build of one drops the
+    records of the rest.
+    """
+
+    def __init__(self, build_dir: Path, targets: list[str],
+                 stale: ir_build_record.StaleBuild) -> None:
+        newer = f"\n  changed: {stale.newer}" if stale.newer else ""
+        super().__init__(
+            f"STALE-BUILD: {stale.target} in {build_dir}: {stale.reason}{newer}\n"
+            f"  rebuild: IRREDEN_BUILD_DIR={shlex.quote(str(build_dir))} "
+            f"{shlex.quote(resolve_fleet_build())} --target {' '.join(targets)}")
+
+
+def require_fresh_builds(build_dir: Path, targets: list[str]) -> Callable[[], None]:
+    """Stop unless every target's executable matches the tree it was built from.
+
+    That tree is the one ``build_dir`` was configured from, which need not be
+    the caller's checkout. Raises ``StaleBuildExit``.
+
+    Nothing keeps a build out afterwards, so the caller calls the returned
+    function after each launch, before it reads the exit status, grades or
+    stores anything. It raises too if a build has started since this check.
+    """
+    targets = list(dict.fromkeys(targets))
+
+    def exit_if_stale(check: Callable[[], Any]) -> Any:
+        try:
+            return check()
+        except ir_build_record.StaleBuild as stale:
+            raise StaleBuildExit(build_dir, targets, stale) from None
+
+    proof = exit_if_stale(lambda: ir_build_record.prove(build_dir, targets))
+    return lambda: exit_if_stale(proof.confirm)
+
+
+def differs_within_tolerance(result: dict[str, Any] | None) -> bool:
+    """True for a passing reference comparison that is not identical.
+
+    ``match_pct`` counts pixels past a per-pixel tolerance, so it reads 100 for
+    a small change; only ``max_delta`` separates it from an identical image.
+    """
+    return bool(result and result.get("pass") and result.get("max_delta", 0) > 0)
+
+
+def report_differences(prefix: str, names: list[str], list_names: bool) -> None:
+    """Print how many passing comparisons differ, and which with ``list_names``."""
+    hint = "" if list_names or not names else " (--list-differences names them)"
+    print(f"{prefix}{len(names)} passing image comparison(s) differ from their "
+          f"reference{hint}")
+    if list_names:
+        for name in names:
+            print(f"  ~ {name}")
 
 
 def select_package_zip(build_dir: Path, target: str, host_platform: str,
@@ -459,8 +552,11 @@ def find_exe(build_dir: Path, target_name: str, demo_name: str) -> Path:
     Scoped to ``build/creations/demos/<demo>/`` first so we don't
     accidentally pick up a build-intermediate copy from elsewhere in
     the tree. Falls back to the full ``build/`` walk if that subtree
-    is absent (e.g. editor creations under a different layout).
+    is absent (e.g. editor creations under a different layout). The tree's
+    top-level ``package/`` is skipped: a build of the target does not refresh
+    the copy staged there.
     """
+    package_dir = build_dir / ir_build_record.PACKAGE_DIR
     search_roots = [
         build_dir / "creations" / "demos" / demo_name,
         build_dir,
@@ -471,7 +567,8 @@ def find_exe(build_dir: Path, target_name: str, demo_name: str) -> Path:
             continue
         for name in names:
             candidates = [p for p in root.rglob(name)
-                          if p.is_file() and os.access(p, os.X_OK)]
+                          if p.is_file() and os.access(p, os.X_OK)
+                          and not p.is_relative_to(package_dir)]
             if candidates:
                 candidates.sort(key=lambda p: len(p.parts))
                 return candidates[0]

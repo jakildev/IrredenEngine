@@ -913,6 +913,7 @@ class HostClosedRetry(unittest.TestCase):
                 patch.object(_rv.verify_common, "platform_launch_argv", new=lambda cmd: cmd), \
                 patch.object(_rv.verify_common, "find_exe", return_value=self.exe), \
                 patch.object(_rv.verify_common, "display_preflight", return_value=None), \
+                patch.object(_rv.verify_common, "require_fresh_builds"), \
                 redirect_stdout(out), redirect_stderr(err):
             tally = _rv._verify_one(
                 args=args, worktree=self.worktree, build_dir=self.worktree / "build",
@@ -1373,6 +1374,7 @@ def capture_pass(*, shots_dir, pass_label, **_kwargs):
 rv._capture_pass = capture_pass
 rv.verify_common.find_exe = lambda *_args: exe
 rv.verify_common.display_preflight = lambda _prefix: None
+rv.verify_common.require_fresh_builds = lambda *_args: None
 args = argparse.Namespace(no_build=True, warmup=None, timeout=60, demo_arg=[],
                           update_references=False, force=True, extra_run=None)
 rv._verify_one(args=args, worktree=root, build_dir=root / "build",
@@ -1556,10 +1558,12 @@ class LockFailedThroughRealIrRun(unittest.TestCase):
         with patch.object(_rv.verify_common, "platform_launch_argv", side_effect=launch_argv), \
                 patch.object(_rv.subprocess, "Popen", side_effect=recording_popen), \
                 patch.object(_rv.verify_common, "display_preflight", return_value=None), \
+                patch.object(_rv.verify_common, "require_fresh_builds"), \
                 redirect_stdout(out), redirect_stderr(err):
             outcome = _rv._run_capture(
                 worktree=self.root, target="IRFake", shots_dir=self.root / "shots",
-                warmup=1, timeout=30, demo_args=[], pass_label="default")
+                warmup=1, timeout=30, demo_args=[], pass_label="default",
+                confirm_builds=lambda: None)
         elapsed = time.monotonic() - start
 
         self.assertIsNotNone(outcome)
@@ -1650,6 +1654,7 @@ class PassBackstop(unittest.TestCase):
                 patch.dict(os.environ, {"IR_RUN_KILL_GRACE": "1"}), \
                 patch.object(_rv.verify_common, "find_exe", return_value=self.exe), \
                 patch.object(_rv.verify_common, "display_preflight", return_value=None), \
+                patch.object(_rv.verify_common, "require_fresh_builds"), \
                 redirect_stdout(out), redirect_stderr(err):
             tally = _rv._verify_one(
                 args=args, worktree=self.worktree, build_dir=self.worktree / "build",
@@ -1953,6 +1958,7 @@ class SweepScope(unittest.TestCase):
                 patch.object(_rv.verify_common, "find_exe",
                              side_effect=lambda _b, target, _d: self.exes[target]), \
                 patch.object(_rv.verify_common, "display_preflight", return_value=None), \
+                patch.object(_rv.verify_common, "require_fresh_builds"), \
                 patch.object(_rv, "_verify_one", wraps=_rv._verify_one) as verify, \
                 patch.object(_rv, "_compare_shot", wraps=_rv._compare_shot) as compare, \
                 redirect_stdout(out), redirect_stderr(err):

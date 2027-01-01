@@ -67,11 +67,11 @@ one world suite, never both.
 
 ## Presentation
 
-What a demo shows in its own window (title, description, help panel, hover
-help, tiers) is set by
-[`docs/design/demo-presentation-standard.md`](../../docs/design/demo-presentation-standard.md).
-Its facilities are still landing; the lint it names is the check once they
-have.
+Follow the [presentation standard](../../docs/design/demo-presentation-standard.md) for each new demo.
+- Set its manifest tier to `showcase`, `example`, or `fixture`.
+- Write an 80–400 character description for that tier.
+- Stage the presentation suite for showcases and examples.
+- Supply their `default_view` reference and passing help probe.
 
 ## Gotchas
 

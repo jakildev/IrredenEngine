@@ -280,6 +280,12 @@ sidecar sonnet-reviewer "$FLEET_MODEL_FABLE"
 out=$(tick)
 assert_contains "$out" "dispatching worker -> %1" \
     "control: a sidecar the wrapper launches fresh is gated on the slice's model"
+printf '{"session_id":"sid","role":"worker","model":"%s","effort":"high","runtime":"claude","created_epoch":%s}\n' \
+    "$FLEET_MODEL_FABLE" "$(($(date +%s) - 9 * 86400))" > "$FLEET_SESSIONS_DIR/pool-1.session.json"
+out=$(tick)
+assert_contains "$out" "the interrupted session on pool-1 is too old to resume" "a session over the resume limit is given up"
+assert_contains "$out" "dispatching worker -> %1" "and its pane launches fresh, gated on the slice's model"
+[[ ! -e "$FLEET_SESSIONS_DIR/pool-1.session.json" ]] && ok "with no sidecar left for the wrapper" || bad "the wrapper would resume it"
 clear_walls
 sidecar worker "$FLEET_MODEL_FABLE"
 out=$(tick)

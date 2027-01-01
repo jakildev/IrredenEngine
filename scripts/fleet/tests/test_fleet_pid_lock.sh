@@ -30,6 +30,8 @@
 #       names the surviving breaking process, so no contender passes it; once
 #       resumed the orphan breaks the lock, one contender takes it and a third
 #       finds it held.
+#   H10 the pause marker is never readable without its pid: a reader polling
+#       without sleeping finds it whole at every one of 200 pauses.
 #   S1  synchronized two-contender races on a fresh path: exactly one owner.
 #   S2  the same races on a dead holder's lock: exactly one owner. A
 #       create-then-stamp control through the same harness is logged only.
@@ -397,6 +399,47 @@ else
     bad "H9: the breaker never reached the break pause"
 fi
 : > "$d/release"
+
+echo "== H10: the pause marker appears with its pid"
+d="$TMPROOT/h10"; mkdir -p "$d/hold"; pauses=200
+python3 -c "$_FLEET_PID_LOCK_PY"'
+for _ in range(int(sys.argv[2])):
+    hold_at(sys.argv[1])
+' "$d/hold" "$pauses" &
+writer=$!
+LIVE_PIDS+=("$writer")
+# Prints "<pauses read> <first reads without a whole line>". A short first read
+# is reread until whole, so the marker is never removed under its writer.
+python3 - "$d/hold/paused" "$pauses" > "$d/reads" <<'PY' || true
+import os, sys, time
+paused, pauses = sys.argv[1], int(sys.argv[2])
+seen = short = 0
+while seen < pauses:
+    deadline = time.time() + 10
+    first = None
+    while time.time() < deadline:
+        try:
+            with open(paused, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if first is None:
+            first = data
+        if data.endswith(b"\n"):
+            break
+    else:
+        break
+    seen += 1
+    short += not first.endswith(b"\n")
+    os.remove(paused)
+print(seen, short)
+PY
+kill "$writer" 2>/dev/null || true
+wait "$writer" 2>/dev/null || true
+seen="" short=""
+read -r seen short < <(tr -d '\r' < "$d/reads") || true
+assert_eq "$seen" "$pauses" "H10: every pause is read"
+assert_eq "$short" "0" "H10: no read finds the marker without its pid"
 
 # run_races <prim> <label> <seed> — two-contender races, BATCH at a time.
 # <seed> `fresh` races on an absent path, `dead` on a dead holder's lock.

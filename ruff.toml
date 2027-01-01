@@ -50,6 +50,7 @@ extend-include = [
     "scripts/fleet/fleet-merge-preview",
     "scripts/fleet/fleet-migrate-plan-files",
     "scripts/fleet/fleet-perf-capture",
+    "scripts/fleet/fleet-retro",
     "scripts/fleet/fleet-pr",
     "scripts/fleet/fleet-survey",
     "scripts/fleet/fleet-pr-body-lint",

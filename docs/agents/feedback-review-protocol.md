@@ -36,6 +36,15 @@ but closes no fix; closing requires a complete read and seven quiet days.
 `apply` in the cue-only flow accepts the same cluster-to-row assignments, while
 `digest` retains regex groups only as hints and merged-PR detection.
 
+## Review numbers
+
+When the snapshot is due, run `fleet-retro`, then `fleet-retro --repo game`.
+Each prints the week's review and merge numbers beside the previous week's and
+marks `WORSE` any that rose by more than a quarter. For a marked number, read
+the pull requests it lists under `most rounds` and add at most three `propose`
+rows a pass. A row names the check, tool change or deletion that would have
+saved the rounds, never an added prose rule.
+
 ## Repository boundary
 
 Engine-bound issue text passes `fleet_public_text.py`. Feedback that names the

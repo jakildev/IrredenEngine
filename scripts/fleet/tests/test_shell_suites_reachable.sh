@@ -68,11 +68,16 @@ def run_blocks(text):
 
 
 commands = [block for workflow in workflows for block in run_blocks(workflow.read_text())]
+controls = set()
+if (root / "scripts/fleet/tests/test_perf_gate_controls.py").is_file():
+    sys.path.insert(0, str(root / "scripts/fleet"))
+    from fleet_test_subjects import PERF_CONTROLS
+    controls = {p.relative_to(root).as_posix() for pattern in PERF_CONTROLS for p in root.glob(pattern)}
 for path in tracked:
     if not re.fullmatch(r"(?:test|scripts)/.*_test\.sh", path):
         continue
     reachable = bool(re.fullmatch(r"scripts/fleet/tests/test_[^/]+\.sh", path))
-    if any(path in command for command in commands):
+    if path in controls or any(path in command for command in commands):
         reachable = True
     if not reachable:
         print(path)

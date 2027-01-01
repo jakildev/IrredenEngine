@@ -2,6 +2,7 @@
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
+#include <irreden/command/command_manager.hpp>
 #include <irreden/common/sim_clock.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/presentation_probe.hpp>
@@ -199,6 +200,59 @@ TEST_F(SettingsMenuResetTest, RowBuilderPublishesHelpOnlyForTheDescribedRow) {
         EXPECT_EQ(hoverHelp.resolveText(), "A described setting.");
         hitbox.hovered_ = false;
     }
+}
+
+TEST_F(SettingsMenuResetTest, FloatSliderClampsExternalValuesWithoutWritingThemBack) {
+    IRCommand::CommandManager commandManager;
+    constexpr float kMin = 0.25f;
+    constexpr float kMax = 8.0f;
+    float settingValue = 0.0f;
+    int setterCalls = 0;
+    IRPrefab::Settings::registerFloat(
+        "TIME SCALE",
+        kMin,
+        kMax,
+        [&] { return settingValue; },
+        [&](float value) {
+            ++setterCalls;
+            settingValue = value;
+        }
+    );
+
+    using Menu = IRSystem::System<IRSystem::SETTINGS_MENU>;
+    const auto sysId = IRSystem::createSystem<IRSystem::SETTINGS_MENU>();
+    auto *menu = m_system_manager.getSystemParams<Menu>(sysId);
+    ASSERT_NE(menu, nullptr);
+    IRPrefab::SettingsMenu::setOpen(true);
+    menu->buildMenuForCanvas(IRMath::ivec2(320, 240));
+    ASSERT_TRUE(menu->built_);
+    ASSERT_EQ(menu->rows_.size(), 1u);
+    const auto slider = menu->rows_.front().control_;
+    const auto tickMenu = [&] {
+        menu->beginTick();
+        menu->tick(IRPrefab::SettingsMenu::state());
+        menu->endTick();
+    };
+
+    tickMenu();
+    tickMenu();
+    EXPECT_FLOAT_EQ(IRPrefab::Widget::sliderValue(slider), kMin);
+    EXPECT_FLOAT_EQ(settingValue, 0.0f);
+    EXPECT_EQ(setterCalls, 0);
+
+    settingValue = kMax + 1.0f;
+    tickMenu();
+    tickMenu();
+    EXPECT_FLOAT_EQ(IRPrefab::Widget::sliderValue(slider), kMax);
+    EXPECT_FLOAT_EQ(settingValue, kMax + 1.0f);
+    EXPECT_EQ(setterCalls, 0);
+
+    constexpr float kEditedValue = 2.0f;
+    IRPrefab::Widget::setSliderValue(slider, kEditedValue);
+    tickMenu();
+    tickMenu();
+    EXPECT_FLOAT_EQ(settingValue, kEditedValue);
+    EXPECT_EQ(setterCalls, 1);
 }
 
 TEST(SettingsMenuProbeTest, EveryRowDescribedFailsWhenOneDescriptionIsEmpty) {

@@ -158,12 +158,12 @@ FLEET_TESTS_WORKFLOW="$WORKFLOWS_DIR/fleet-tests.yml"
 missing_triggers() {
     local file="$1" entries wf name
     entries=$(fleet_coverage_list "$file")
-    if printf '%s\n' "$entries" | grep -qF -- "'.github/workflows/**'"; then
+    if grep -qF -- "'.github/workflows/**'" <<<"$entries"; then
         return
     fi
     for wf in ${covered_workflows[@]+"${covered_workflows[@]}"}; do
         name=$(basename "$wf")
-        printf '%s' "$entries" | grep -qF -- ".github/workflows/$name" \
+        grep -qF -- ".github/workflows/$name" <<<"$entries" \
             || echo ".github/workflows/$name"
     done
 }

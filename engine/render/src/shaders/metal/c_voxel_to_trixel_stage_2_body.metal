@@ -446,8 +446,10 @@ kernel void IR_STAGE2_KERNEL_NAME(
     // position lies outside the un-widened visible viewport but inside the
     // shadow-feeder-widened cull is an off-screen SHADOW FEEDER: it only casts
     // sun shadows via stage 1's distance bake and is never displayed/lit/picked.
-    // Stage 1 writes its full-res depth (the bake + AO read only trixelDistances),
-    // so skipping its colour/entity-id taps leaves rendered output unchanged.
+    // Stage 1 supplies depth for the sun bake. The four-iso-pixel
+    // margin covers the two-pixel footprint and AO's two-pixel neighbour
+    // reach. A four-pixel staircase probe can reach unmarked feeder depth
+    // at the low-y edge and miss a return on a fractional or cut voxel.
     // With sun shadows off visibleIsoBounds equals cullIsoMin/Max so nothing is
     // skipped.
     //

@@ -381,7 +381,7 @@ Write the body to a scratch file with the Write tool, then run `gh pr create --t
 
 Gates resume automatically. Keep `fleet-gate-status` in sync with `fleet-dispatcher`.
 
-- **Host load** — after 60 awake seconds at ≥2× logical cores, hold launches above two live sessions until load falls below 1.5×. See `FLEET_LOAD_*` in `fleet-up.conf.sample` and `fleet-health --json` for the last hour.
+- **Host load** — after 60 awake seconds at ≥2× logical cores, hold launches above two live sessions until load falls below 1.5×. See `FLEET_LOAD_*` in `fleet-up.conf.sample` and `fleet-health --json` for the last hour. **Disk floor**: no launch or resume if the clones' or temp volume is under `FLEET_DISK_MIN_GIB`. `FLEET_AUTO_CLEAN=1` clears temp scratch.
 
 - **Fleet-wide usage gate** — `fleet-claude-stream` latches every `rate_limit_event`
   into `~/.fleet/state/usage/<type>.json` (with the observing `model`); the wall's
@@ -441,8 +441,8 @@ its lines:
 - **Reviews block on the big picture.** Needs-fix is for defects in what
   the code does; wording and comments are nits that never block
   (REVIEWER-PROTOCOL.md §"Nits vs needs-fix").
-- **Filing is rare.** A `fleet:coding-improvement` ticket needs a fired incident
-  and a validator shape; batch triage runs a few times a month, not per ticket.
+- **Filing is rare.** An improvement is filed only as a validator with the
+  incident that fired, as an ordinary follow-up ([`TASK-FILING.md`](TASK-FILING.md)).
 
 ## Fleet feedback channel
 

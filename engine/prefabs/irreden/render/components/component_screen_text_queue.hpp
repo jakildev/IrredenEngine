@@ -33,6 +33,8 @@ static_assert(
 struct C_ScreenTextQueue {
     std::vector<ScreenTextInstance> instances_;
     std::vector<IRPrefab::GuiRect> runBounds_;
+    // Holds every cover queued this frame.
+    IRPrefab::GuiRect coverBounds_{};
     std::vector<IRRender::GlyphDrawCommand> latticeCommands_;
     // Where GUI texel (0, 0) lands and how many target pixels one texel spans:
     // device pixels on the screen route, main-framebuffer pixels on the
@@ -45,9 +47,12 @@ struct C_ScreenTextQueue {
     int textScale_ = 1;
     // Instances the last native text pass drew.
     std::size_t drawnInstances_ = 0;
-    // Instances and runs this frame asked to queue, dropped ones included.
+    // Instances and runs this frame asked to queue, dropped and erased ones
+    // included: never below the room the frame needs.
     std::size_t demandInstances_ = 0;
     std::size_t demandRuns_ = 0;
+    // Instances lost for want of room; an erased instance is not one.
+    std::size_t droppedInstances_ = 0;
     // The largest demand of any frame.
     std::size_t peakInstances_ = 0;
     std::size_t peakRuns_ = 0;

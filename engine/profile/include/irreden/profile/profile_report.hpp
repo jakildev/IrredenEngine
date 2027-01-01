@@ -243,9 +243,10 @@ struct FrameStartPacingSample {
 
 /// How an overlapping backend started a frame's CPU work against the
 /// submission before it. JOINED: nothing was executing (overlap off, or the
-/// preceding frame was waited for). UNPACED: a frame was executing but the
-/// predictor set no deadline (no estimate yet, or the CPU estimate reached the
-/// GPU estimate). SHORT_LEAD / LONG_LEAD: the predictor's two lead modes.
+/// preceding frame was waited for). UNPACED: a submitted frame was uncollected
+/// but the predictor set no deadline (no estimate yet, the CPU estimate reached
+/// the GPU estimate, or the frame had already finished). SHORT_LEAD /
+/// LONG_LEAD: the predictor's two lead modes.
 enum class FrameOverlapStart : uint8_t {
     JOINED,
     UNPACED,
@@ -258,7 +259,8 @@ enum class FrameOverlapStart : uint8_t {
 /// frame's start read, before its own sample; `hasEstimates_` is false when
 /// the start read none. `cpuSampleMs_` is the predictor's raw CPU sample, an
 /// elapsed interval from the CPU start to the top of present();
-/// `cpuOnCpuMs_` is the main thread's on-CPU time over the same interval.
+/// `cpuOnCpuMs_` is the main thread's on-CPU time over the same interval,
+/// empty on a backend that does not measure it.
 /// Present-side fields are meaningless when `presented_` is false. A core
 /// number of -1 is unavailable.
 struct FrameOverlapRecord {
@@ -270,16 +272,21 @@ struct FrameOverlapRecord {
     /// The start's wait: the pacing sleep and spin, or the join on the
     /// executing frame when overlap is off.
     float startWaitMs_ = 0.0f;
+    /// Pacing sleep calls made by the start's wait; 0 when it only spun or
+    /// did not wait.
+    uint32_t startWaitSleeps_ = 0;
     /// The executing frame finished before the pacing deadline.
     bool startWaitEndedByCompletion_ = false;
     /// Sum over the frame's input polls of the hold before each poll.
     float inputWaitMs_ = 0.0f;
+    /// The polls among them that were held.
     uint32_t inputWaits_ = 0;
     bool presented_ = false;
     float cpuSampleMs_ = 0.0f;
     float cpuEstimateAfterMs_ = 0.0f;
-    float cpuOnCpuMs_ = 0.0f;
-    /// The join on the preceding submission at the top of present().
+    std::optional<float> cpuOnCpuMs_;
+    /// present()'s wait for the preceding submission: before this frame's
+    /// commit on Metal, after it on OpenGL.
     float submitJoinMs_ = 0.0f;
     /// The wait for this frame's own submission when present() serializes.
     float serializeJoinMs_ = 0.0f;
@@ -316,6 +323,10 @@ struct InputLatencyFrame {
     uint32_t framesInFlight_ = 0;
     bool ended_ = false;
     bool drawableWaited_ = false;
+    /// When the GPU reached the frame's first command; empty on a backend that
+    /// does not time it. A driver may flush part of a frame early, so this can
+    /// precede the frame's submission.
+    std::optional<double> gpuBeginSeconds_;
 };
 
 /// The input latency probe's run. `frames_` runs parallel to the report's

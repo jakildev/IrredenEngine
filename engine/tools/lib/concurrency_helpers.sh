@@ -194,7 +194,7 @@ fi
 IR_CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/irreden"
 export IR_LOCK_ROOT IR_CACHE_ROOT
 
-mkdir -p "$IR_LOCK_ROOT/cpu" "$IR_LOCK_ROOT/gpu" "$IR_LOCK_ROOT/perf" \
+mkdir -p "$IR_LOCK_ROOT/cpu" "$IR_LOCK_ROOT/gpu" "$IR_LOCK_ROOT/perf" "$IR_LOCK_ROOT/build" \
     "$IR_LOCK_ROOT/quiet/records" "$IR_LOCK_ROOT/quiet/leases" "$IR_CACHE_ROOT"
 
 # ---------------------------------------------------------------------------
@@ -479,7 +479,7 @@ _ir_quiet_defer_nonbenchmark() {
 # Lock primitives — exclusive owner record, dead-holder transfer
 # ---------------------------------------------------------------------------
 #
-# A "lock" is a directory under $IR_LOCK_ROOT/{cpu,gpu,perf}/. The directory
+# A "lock" is a directory under $IR_LOCK_ROOT/{cpu,gpu,perf,build}/. The directory
 # is only a container: holding the lock means owning its `owner` file, a
 # record (pid, token, nonce "<epoch>.<writer>.<hex>", optional command and session).
 # A record is written complete as a dotfile in the lock's parent and then

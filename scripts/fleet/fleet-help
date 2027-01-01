@@ -270,6 +270,9 @@ Parallel-agent fleet (tmux + Claude)
                                  merge queue (and what the auto-merge lane
                                  takes), outside pull requests, parked
                                  decisions, backlog cues, unread feedback
+  fleet-retro [--repo engine|game] [--days N]
+                                 a period's review rounds, red-master hours
+                                 and instruction size beside the last record
   fleet-decisions --round-check [--json]
                                  decide whether a timed owner-decision round
                                  should open; exits 0 open, 3 skip, 2 unreadable
@@ -395,7 +398,8 @@ Parallel-agent fleet (tmux + Claude)
                                  of the lane a role may run; refuses every
                                  other argument
   fleet-merge-hold set <PR> --reason <why> (--after-merge <PR> |
-        --after-close <issue> | --reading <what> | --owner-step <what>)
+        --after-close <issue> | --reading <what> |
+        --owner-step "apply human:baseline-raise")
                                  keep an approved PR from merging until one
                                  named thing has happened; review and fixes go
                                  on, and reconcile R17 lifts it. Also: reading
@@ -427,7 +431,7 @@ Parallel-agent fleet (tmux + Claude)
                                  contains a kept one; exit 0 clean / 1 leaks
                                  / 3 a clone's worktrees unlistable
   fleet-clean [--days N] [--apply] [--wipe-builds] [--temp-scratch <dir>]...
-              [--root <clone>]
+              [--temp-only [--temp-id <id>]] [--root <clone>]
                                  report (dry run) or reclaim regenerable disk:
                                  build / build-* / cmake-build-* dirs untouched
                                  N days (default 14) in pools, at the engine
@@ -448,8 +452,15 @@ Parallel-agent fleet (tmux + Claude)
                                  a socket or a locks/ dir; the dir is never
                                  guessed (name the fleet shell's /tmp). Scratch
                                  age counts change time, so a tree copied in
-                                 with old timestamps is new. Works on a full
-                                 disk
+                                 with old timestamps is new. The main clone's
+                                 build/ and build-launcher/ always stay.
+                                 --temp-only looks at the named temp dirs
+                                 alone and keeps the scratch of a dispatch
+                                 that runs or can be resumed
+                                 (exit 3: it could not tell, and stopped).
+                                 --temp-id <id> makes it refuse any other
+                                 directory of that name.
+                                 Works on a full disk
   fleet-catchup-state start|record|batch-end|done|show|covered …
                                  the platform-catchup run record: selects or
                                  resumes this host's run, holds its owner's

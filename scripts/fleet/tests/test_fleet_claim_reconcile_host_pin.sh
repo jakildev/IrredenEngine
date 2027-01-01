@@ -66,7 +66,7 @@ case "$1" in
     issue)
         case "$2" in
             list)
-                if printf '%s ' "$@" | grep -q 'fleet:state-drift'; then
+                if grep -q 'fleet:state-drift' <<<"$*"; then
                     exit 0
                 fi
                 cat "$ISSUES_JSON"; exit 0 ;;
@@ -86,7 +86,7 @@ case "$1" in
     api)
         # label_added_epoch passes the label through the environment and
         # reads the created_at lines the --jq filter selects.
-        if printf '%s ' "$@" | grep -q '/events'; then
+        if grep -q '/events' <<<"$*"; then
             awk -F'\t' -v l="${FLEET_LABEL_NAME:-}" '$1 == l { print $2 }' "$EVENTS_TABLE"
         fi
         exit 0 ;;

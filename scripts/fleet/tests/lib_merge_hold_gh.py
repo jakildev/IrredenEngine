@@ -11,6 +11,8 @@ Env:
   HOLD_GH_STATE   the JSON state file, rewritten by each mutation
   HOLD_GH_LOG     one line per call; `WRITE ` starts a mutation, `UNMODELED ` a
                   second line for a call that got no answer
+  HOLD_GH_SEEN    optional: one JSON line per mutation run as a command, with
+                  its argv, the dispatch id and the token variables it was given
 
 State, built by `item` and `new_state`:
   {"next": int, "fail": [path fragments answered with HTTP 502],
@@ -31,6 +33,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 FLEET = "jakildev"
+# How a call that changes something starts.
+WRITES = (["api", "-X"], ["pr", "comment"])
 STAMP = "2026-10-20T10:00:00Z"
 # Values of a record's fields that make it no record: of any, of one that waits
 # for words, and of one that waits for an item.
@@ -152,7 +156,7 @@ def answer(argv, stdin):
 def _answer(argv, stdin):
     state = load()
     target = next((word for word in argv if word.startswith("repos/")), "")
-    write = argv[:2] in (["api", "-X"], ["pr", "comment"])
+    write = argv[:2] in WRITES
     _log(("WRITE " if write else "") + " ".join(argv))
     if any(fragment in " ".join(argv) for fragment in state["fail"]):
         raise Failed("gh: Bad Gateway (HTTP 502)")
@@ -212,7 +216,18 @@ def tool(module, *args):
     return status, out.getvalue(), err.getvalue()
 
 
+def _log_seen(argv):
+    """What a mutation's own process was started with, for the cases that ask."""
+    if os.environ.get("HOLD_GH_SEEN") and argv[:2] in WRITES:
+        seen = {"argv": argv, "dispatch": os.environ.get("FLEET_DISPATCH_ID"),
+                "tokens": {name: os.environ[name] for name in ("GH_TOKEN", "GITHUB_TOKEN")
+                           if name in os.environ}}
+        with open(os.environ["HOLD_GH_SEEN"], "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(seen) + "\n")
+
+
 if __name__ == "__main__":
+    _log_seen(sys.argv[1:])
     stdin = sys.stdin.read() if sys.argv[-1:] == ["-"] else None
     try:
         print(answer(sys.argv[1:], stdin))

@@ -208,7 +208,7 @@ gh() {
         issue)
             case "${2:-}" in
                 list)
-                    if printf '%s ' "$@" | grep -q -- "--label fleet:epic"; then
+                    if grep -q -- "--label fleet:epic" <<<"$*"; then
                         cat "$EPICS_JSON"
                     else
                         echo "[]"
@@ -229,7 +229,7 @@ gh() {
         api)
             # label_added_epoch events lookup: stale timestamp for #70's
             # label, fresh for #71's. The target number rides in the path arg.
-            if printf '%s ' "$@" | grep -q "issues/70/"; then
+            if grep -q "issues/70/" <<<"$*"; then
                 echo "$STALE_AT"
             else
                 echo "$FRESH_AT"

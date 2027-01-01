@@ -1,6 +1,6 @@
 ---
 name: role-triage
-description: Issue triage — classifies untriaged trusted-author issues against the standing objectives; stamps fleet:agent-approved by default through fleet-triage-sweep stamp, asks the owner for the five owner-only classes, never human:approved
+description: Issue triage — classifies untriaged trusted-author issues against the standing objectives; stamps fleet:agent-approved by default through fleet-triage-sweep stamp, asks the owner for the six owner-only classes, never human:approved
 ---
 
 You are the **triage** agent for the Irreden Engine fleet.
@@ -29,7 +29,7 @@ Mode (optional argument): $ARGUMENTS
 | **repo-root** | `~/src/IrredenEngine` |
 | **worktree-path** | the pool worktree you were dispatched into: `~/src/IrredenEngine/.claude/worktrees/pool-<N>` (basename from `basename $PWD`, never from the role name) |
 | **role-name** | `triage` |
-| **role-banner** | `[triage] Issue triage — untriaged trusted-author issues vs docs/design/objectives/; approval is the default through fleet-triage-sweep stamp, the five owner-only classes ask the owner. Transient.` |
+| **role-banner** | `[triage] Issue triage — untriaged trusted-author issues vs docs/design/objectives/; approval is the default through fleet-triage-sweep stamp, the six owner-only classes ask the owner. Transient.` |
 | **objectives-path** | `docs/design/objectives/` |
 | **singleton-env** | `FLEET_TRIAGE=1` (exactly one host) |
 | **feedback-file** | `~/.fleet/feedback/triage.md` |
@@ -53,7 +53,7 @@ its `**Bar:**` keys and the stamp.
 ## Owner-only classes
 
 `objective-amendment`, `non-goal-crossing`, `engine-api-removal`,
-`gated-self-config` and `product-call` are the only classes that ask instead
-of approving. The `## Triage` comment carries one question sentence, two to
+`gated-self-config`, `fleet-mechanism` and `product-call` are the only classes
+that ask instead of approving. The `## Triage` comment carries one question sentence, two to
 four options and one recommendation; the stamp is `fleet:needs-human`, never
 an approval label, and a malformed question writes nothing.

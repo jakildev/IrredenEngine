@@ -488,13 +488,11 @@ void AudioPlayback::tickPlayback() {
     if (!m_impl->initialized_ || m_impl->sounds_.empty()) {
         return;
     }
-    // Reap finished one-shots (and faded-out sounds that have stopped). A
-    // looping sound never auto-reaps — it lives until an explicit stop() — and
-    // neither does a prepared or paused one.
+    // Reap every stopped sound that is not held: finished one-shots and ended
+    // fade-outs, looping ones included. Prepared and paused sounds are held.
     for (auto it = m_impl->sounds_.begin(); it != m_impl->sounds_.end();) {
         ma_sound *sound = it->second.sound();
-        if (!it->second.held_ && ma_sound_is_looping(sound) == MA_FALSE &&
-            ma_sound_is_playing(sound) == MA_FALSE) {
+        if (!it->second.held_ && ma_sound_is_playing(sound) == MA_FALSE) {
             ma_sound_uninit(sound);
             it = m_impl->sounds_.erase(it);
         } else {

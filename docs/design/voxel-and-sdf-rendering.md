@@ -252,8 +252,23 @@ The [torus ownership probe](https://github.com/jakildev/IrredenEngine/blob/d99ab
 retains the unresolved face-coverage evidence. An explicit finite-face display
 contract must precede changes to those bands; normal averaging is not a repair.
 
+### Lit normal of a curved shape under residual yaw
+
+Which of the three face slots a curved-shape texel displays changes from frame
+to frame as the camera turns, so the slot's normal is not a stable lighting
+input between cardinals. The lighting kernel lights such a texel by the gradient
+of its owner's field at the recovered position instead; the store, the displayed
+slot, coverage and the shadow receiver above are unchanged, and nothing is
+averaged across texels. Boxes and cardinal frames keep their face normals. The
+rule, its limits and its tests are in
+[Field normals under residual yaw](sdf-receiver-geometry.md#field-normals-under-residual-yaw).
+
 Ambient occlusion is local ambient visibility, separate from sun visibility and
-Lambert shading. A rotated voxel staircase has actual exposed faces and can have
+Lambert shading. On the main canvas, voxel and SDF surfaces do not cast contact
+AO on each other at any yaw. The [contact sampling rule](voxel-receiver-yaw-continuity.md#contact-ambient-occlusion)
+also keeps one kind from masking a crease on the other.
+
+A rotated voxel staircase has actual exposed faces and can have
 actual concave contacts. Do not erase those normals or darken every face solely
 because it is an X/Y/Z face. The quantized step of a tilted-flat surface is the
 exception: locally identical to a crease, it is told apart only by the surface
@@ -327,9 +342,9 @@ device-wide.
 
 These are open correctness gates, not approved visual baselines:
 
-1. Remove the hard AO contact bands while retaining real concave contact shading
-   and checking rotated GRID/revoxelized occupancy. Isolated ShapeDebug runs show
-   the lower cube band persists without sun shadows and disappears without AO.
+1. Preserve concave contact shading when checking rotated GRID and revoxelized
+   occupancy. In ShapeDebug the SDF floor below the voxel cube must match the
+   AO-off box fixture through each cardinal crossing.
 2. Mixed private SDF/voxel canvas density, local placement, owner rotation and
    atomic-depth lifecycle are gated
    ([mixed private canvas lifecycle](mixed-private-canvas-lifecycle.md)); the

@@ -113,7 +113,7 @@ case "$1" in
     api)
         # events endpoint — report every claim label as added JUST NOW so the
         # age TTL never clears on its own. Only the orphan fast path can sweep.
-        printf '%s ' "$@" | grep -q 'events' && date -u +%Y-%m-%dT%H:%M:%SZ
+        grep -q 'events' <<<"$*" && date -u +%Y-%m-%dT%H:%M:%SZ
         exit 0 ;;
     *) exit 0 ;;
 esac
@@ -168,14 +168,14 @@ assert_removed_contains $'904\tfleet:claim-mac-worker-1' "orphan on a PARKED iss
 echo "=== stub fidelity: the fleet:queued population excludes the parked row ==="
 queued_pop=$("$STUB_DIR/gh" issue list --repo jakildev/IrredenEngine --state open \
     --search 'label:"fleet:queued"' --json number,labels)
-if echo "$queued_pop" | grep -q '904'; then
+if grep -q '904' <<<"$queued_pop"; then
     bad "label:\"fleet:queued\" listing still returns the parked row (fixture is inert)"
 else
     ok "label:\"fleet:queued\" listing drops the parked row"
 fi
 unqualified_pop=$("$STUB_DIR/gh" issue list --repo jakildev/IrredenEngine --state open \
     --json number,labels)
-if echo "$unqualified_pop" | grep -q '904'; then
+if grep -q '904' <<<"$unqualified_pop"; then
     ok "unqualified listing returns the parked row"
 else
     bad "unqualified listing dropped the parked row (stub filter is wrong)"

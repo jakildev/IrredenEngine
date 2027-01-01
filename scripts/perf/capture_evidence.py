@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -113,17 +114,16 @@ def _evaluate(path: PurePosixPath, root: PurePosixPath, read: Reader) -> Record 
     data = read(path)
     if data is None:
         return None
-    try:
-        document = json.loads(data)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        return Record(path, (Finding("record", f"invalid-json: {error}", False),))
-
     set_aside = _set_aside(path, root)
     if set_aside:
         return Record(path, (), set_aside)
     _, diagnostic = _covering_marker(path, root, "DIAGNOSTIC", read)
     if diagnostic:
         return Record(path, (), f"diagnostic: {diagnostic}")
+    try:
+        document = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return Record(path, (Finding("record", f"invalid-json: {error}", False),))
 
     _, hold = _covering_marker(path, root, "quiet.report", read)
     if path.name == "manifest.json" and isinstance(document, dict):
@@ -198,6 +198,7 @@ def _diff(repo: Path, ref: str, roots: list[PurePosixPath]):
             "git",
             "diff",
             "--name-status",
+            "-z",
             "-M100%",
             ref,
             "HEAD",
@@ -206,17 +207,16 @@ def _diff(repo: Path, ref: str, roots: list[PurePosixPath]):
         ],
         cwd=repo,
         capture_output=True,
-        text=True,
     )
     if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "git diff failed")
+        raise RuntimeError(os.fsdecode(result.stderr).strip() or "git diff failed")
     changed: set[PurePosixPath] = set()
     renamed: dict[PurePosixPath, PurePosixPath] = {}
     markers: set[PurePosixPath] = set()
-    for line in result.stdout.splitlines():
-        fields = line.split("\t")
-        status = fields[0]
-        paths = [PurePosixPath(field) for field in fields[1:]]
+    fields = iter(os.fsdecode(result.stdout).split("\0")[:-1])
+    for status in fields:
+        count = 2 if status[:1] in {"R", "C"} else 1
+        paths = [PurePosixPath(next(fields)) for _ in range(count)]
         if status.startswith("R") and len(paths) == 2:
             renamed[paths[1]] = paths[0]
             changed.add(paths[1])

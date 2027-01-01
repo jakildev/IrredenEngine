@@ -314,11 +314,12 @@ void initSystems() {
         std::next(widgetRenderSystems.begin()),
         {layoutCompute, panelHitboxes}
     );
+    // The dropdown renderer is the list's last entry, so an open strip covers the splitters.
     widgetRenderSystems.insert(
-        widgetRenderSystems.end(),
-        {IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create(),
-         IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create()}
+        std::prev(widgetRenderSystems.end()),
+        IRSystem::System<IRSystem::WIDGET_RENDER_SPLITTER>::create()
     );
+    widgetRenderSystems.push_back(IRSystem::System<IRSystem::WIDGET_RENDER_DOCK_PREVIEW>::create());
     renderPipeline.splice(renderPipeline.end(), widgetRenderSystems);
     renderPipeline.splice(renderPipeline.end(), Presentation::renderSystems(kPresentationOptions));
     renderPipeline.splice(

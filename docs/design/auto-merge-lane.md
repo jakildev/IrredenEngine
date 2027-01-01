@@ -77,7 +77,8 @@ shorter than GitHub's count, never reads as the lane's.
    fork's pull request alone too
    ([`fleet-tooling-contracts.md` § Pull requests from forks](fleet-tooling-contracts.md#pull-requests-from-forks)).
 3. The canonical label predicate (`label_block_reason`): `fleet:approved`
-   present; refuses every `human:*` label (`human:hold` included), every
+   present; refuses every `human:*` label (`human:hold` included) but
+   `human:baseline-raise`, the owner's permit that gate 5 reads, every
    `fleet:design-*`, every live `fleet:claim-*` / `fleet:amending-*` /
    `fleet:resolving-*` / `fleet:reviewing-*` claim, and the exact set that
    unions `fleet_launch_admission::MERGER_PROJECTION_SKIP_LABELS`,
@@ -116,8 +117,24 @@ shorter than GitHub's count, never reads as the lane's.
    workflows has no run on the head, it is owed only if it was already
    always-run on master at the head's earliest `pull_request` run. The lane
    reads that historical master commit and workflow through the API; missing
-   or unreadable history fails closed. A computed `success`
-   merges, and the log and `--dry-run` say the verdict was computed, from
+   or unreadable history fails closed. A cancelled newest run is waited for,
+   because it may be the only run of a later edit, with one exception:
+   `pr-closes-lint.yml`, whose green run can have the lower id of two started
+   by events a second apart (`settled_runs`). The lint reads the title and body
+   live, so a green lint job that started after the cancelled run was created
+   answers for it. That holds only when both runs belong to the pull request
+   being merged, aimed at `master` since the green run was created, and the
+   merge commit the green job checked out (its log names it) joins the head to
+   a commit of `master` and changes nothing the lint could load, new files on
+   its import path included (`can_change_lint`). The posted status covers every
+   pull request at the head, so no other open one may share it. Another can
+   open or reopen there once the status is green, so that success says in its
+   description that it rests on the lint of one pull request
+   (`ONE_PULL_NOTE`). The lane reads the description of a green `all-checks`
+   and computes the verdict for its own candidate unless the words are those of
+   an ordinary pass (`verdict_unsettled`). Without the proof the head stays
+   pending. The lane never re-runs a workflow: its App has read access to
+   Actions, and a re-run needs write. A computed `success` merges, and the log and `--dry-run` say the verdict was computed, from
    which master commit, and what the stale status said since when. Everything
    else refuses: a computed `failure` or `pending`, with the module's own
    description; an API error; a listing still full at its page limit; a
@@ -145,7 +162,11 @@ shorter than GitHub's count, never reads as the lane's.
    refuses. This is read after gates 5 to 9, just before a pending `all-checks`
    is settled.
 5. A current green `baseline-edits` answer whose base, owner label and master
-   rule blobs all match.
+   rule blobs all match. The owner label is `human:baseline-raise`, read with
+   the PR's other labels at the assessment. The last label read before the
+   merge request must show it as the assessment did: a label that came or went
+   in between makes the answer one for another label state, and the request is
+   not made.
 6. The path class is enabled (above). A `ratchet` head is also re-read against
    master immediately before merge and refused if any entry adds or raises.
 7. Approval provenance: a lane account's non-empty review on the current
@@ -165,9 +186,10 @@ shorter than GitHub's count, never reads as the lane's.
    0.
 10. The kill switches are absent: `~/.fleet/automerge.off` on the host, and
    `human:hold` on the PR (covered by gate 3). A dispatched session neither
-   sets nor removes that label: `fleet_label_guard.py` refuses the write in the
-   `gh` shim, both launchers and the REST fallback, and with it any write that
-   does not show which labels it changes.
+   sets nor removes that label or `human:baseline-raise`, the two labels that
+   are the owner's word to the lane: `fleet_label_guard.py` refuses the write
+   in the `gh` shim, both launchers and the REST fallback, and with it any
+   write that does not show which labels it changes.
 
 A missing, empty or unreadable field refuses. A refusal is logged with the
 decisive reason and the class; `--dry-run` prints the same partition for the
@@ -188,7 +210,7 @@ the label `fleet:merge-hold-<id of that comment>`; the module docstring of
 | `--after-merge <PR>` | that PR merged; closing it unmerged never counts | reconcile R17 |
 | `--after-close <issue>` | that issue closed | R17 |
 | `--reading <what>` | `fleet-merge-hold reading` posted a receipt for the current head that names a fleet comment on the PR | R17 |
-| `--owner-step <what>` | the owner says so | the owner: `fleet-merge-hold release <PR> --owner-done`, with `--hold <id>` when two wait |
+| `--owner-step "apply human:baseline-raise"` (the one owner step; the merge is never one) | that label is on the PR | R17; the lane does not wait for it (rule 2) |
 
 Five rules:
 
@@ -205,12 +227,25 @@ Five rules:
    unreadable holds. The digest uses the same rule (`passes` in
    `fleet_merge_hold.py`); the scout reads the name alone, and only to wake the
    merger.
-3. **Lifting takes proof read at the write:** the PR merged, the issue closed, or
-   a receipt for the current head. An owner step is lifted by the owner's command
-   and by nothing else, because every fleet session posts under the owner's login
-   and no comment can stand for the owner's word. A label that was put back is
-   judged by this rule again. The PR or issue is read once more as the last call
-   before the label comes off, after any work on other holds.
+
+   One hold lets every head pass with its label still on: an owner step, once
+   the PR carries `human:baseline-raise` (`owner_met`). The lane and the digest
+   leave that hold's label out of the labels they judge (`met_labels`), so the
+   merge does not wait for R17 to take it off, and it stays on a PR that
+   merged first. The proof is the record: from a fleet account, an owner step,
+   its text naming the label. A hold label with no such record is judged as
+   before, whatever else the PR carries. The scout does not read records, so it
+   wakes the merger for such a PR only once R17 has taken the label off; the
+   lane's own pass needs no wake.
+3. **Lifting takes proof read at the write:** the PR merged, the issue closed, a
+   receipt for the current head, or the owner's `human:baseline-raise` on the PR.
+   No comment lifts an owner step, because every fleet session posts under the
+   owner's login and none can stand for the owner's word. The label can:
+   `fleet_label_guard.py` refuses a dispatched session's write to it, as to
+   `human:hold`. A hold label that was put back is
+   judged by this rule again. The PR or issue, or for an owner step the PR's own
+   labels, is read once more as the last call before the label comes off, after
+   any work on other holds.
 4. **A label alone is enough to hold.** Every `fleet:merge-hold` label refuses
    every head unless rule 2 admits it. One with no valid record, such as the bare
    name a person can pick in the web page, names no condition: it blocks, R17
@@ -219,16 +254,23 @@ Five rules:
 5. **A release writes to the labels of its own PR and to nothing else.** It takes
    off only the hold it read, because GitHub removes a label by name and each hold
    has its own. The name stays in the repository's label list: deleting it there
-   would take it off every item that carries it.
+   would take it off every item that carries it, so only retirement does (below).
 
-Four limits, from how labels work on GitHub:
+Five limits, from how labels work on GitHub:
 
-- A hold label that is taken off by hand is off. Sessions use the tool.
+- A hold label that is taken off by hand is off. Sessions use the tool: the
+  fleet's `gh` launchers refuse a dispatched session's direct write of one
+  (`fleet_label_guard.py`), but not a caller with a `gh` or credentials of its own.
 - GitHub's merge request pins the head and no label, so a hold that lands after
   the lane's last label read is too late. That read comes right before each merge
-  request, with trials on or off. Set the hold before the approval.
+  request, with trials on or off; with a trial, the same answer shows `master`'s tip
+  and the hosted run a hang rests on. Set the hold before the approval.
 - GitHub's label removal takes no condition. An issue that opens again after that
   last read counts as opened after the release, which no hold covers.
+- Neither does its deletion of a label name. A person who unarchives a name in the
+  web page and puts it on a PR after retirement's last read of it loses that label,
+  as does one who opens a closed PR again after the read right before its removal,
+  or puts the name on a discussion after the last read of the discussions.
 - Every rule is judged on what GitHub answers at the read. A comment list that is
   behind keeps a hold on. A label list that is behind can miss a hold set a moment
   ago. A deleted receipt or evidence comment counts until the list shows it gone.
@@ -242,15 +284,33 @@ Around them:
   it has a reading of its own. No release removes a label that names a head, so
   one that is late, run again or beside another cannot leave the PR bare. The
   hold admits each head it has such a label for, by rule 2, and none while
-  `fleet:merge-hold-<id>` is on. The labels stay on the merged PR; `--withdraw`
-  takes them all off.
+  `fleet:merge-hold-<id>` is on. `--withdraw` takes them all off; after the PR
+  merges or closes, retirement does.
+- **Retirement is not a release.** A release writes to one open PR. R17 also clears
+  what old holds leave behind (`fleet_merge_hold_retire.py`): it takes generated
+  hold labels off a PR that a direct read shows merged or closed, and removes a
+  name from the repository's label list when no issue, PR or discussion carries it.
+  No single empty answer decides that. The name is archived first, because GitHub
+  adds an archived label to no issue or PR and keeps it, and so the hold, on
+  whatever has it. It is deleted by its node id after two more empty reads, with
+  the same archive still standing; the second starts five minutes or more after
+  the first has ended. A carrier found meanwhile keeps its label, and the name stays
+  archived: another host may be about to delete it, so no host makes it assignable
+  again. A second PR that needs a hold gets its own from `set`. Nothing is retired
+  from a dispatched session. A PR that is closed and later opened again has lost its
+  hold: set it again.
 - **A lifted hold restores nothing.** The lane reads every other gate again.
 - **An owner step that names `human:baseline-raise` keeps the approval.** Until
   the owner applies that label, R12 does not send the PR back for a red
   `baseline-edits`. Any other failure of its own still does.
 
-`fleet-decisions` lists an owner step under Decisions with its reason and age,
-the other holds on one status line, and no held PR in a merge queue. A reason
+`fleet-decisions` lists an owner step under Decisions with its reason and age
+until the label is on, the other holds on one status line, and no held PR in a
+merge queue. The label is the owner's whole step: it turns `baseline-edits`
+green, meets the hold and passes the label predicate, and the lane merges the PR
+like any other. It permits the PR and not one head, so a later push that widens
+the raise merges on its next approval: the review of a push to a PR that
+carries the label reads the baseline rows that push changes. A reason
 or condition that names a private repository is refused on a public PR; use
 `--reading` with wording that can be published.
 
@@ -593,7 +653,7 @@ when all of these hold:
 4. The trial of the head on `master`'s tip passes the fast tier and each named
    suite. A named suite outside the tier is run on the trial tree as well. One
    the runner skips has not passed, though the runner exits 0: the trial is
-   unread.
+   unread. So is one that hangs there.
 5. The `all-checks` verdict, computed as gate 4 computes a pending one but with
    that run counted as passed, is `success`.
 
@@ -615,6 +675,56 @@ reading. A tree's full reading does answer for the suites it lists as passed or
 failed; one it skipped, or a record that lists no passes, is read by name. A
 failure counts only when a second run repeats it.
 
+**A suite that hangs.** A named suite gets at most 180 seconds
+(`SUITE_LIMIT_SECONDS`) of the 300-second budget, so its runner can still report
+the timeout. A busy host makes a healthy suite slow, so a timeout that only the
+host saw is no reading. It is a failure when `master`'s hosted run on that exact
+commit is completed, red, and names the suite in a well-formed list. A name given
+only for an undeclared read or a changed checkout does not count. A hosted run is
+never taken from another commit, so a hang on a trial tree is always unread.
+
+- The record says `timeout`, never `fail`. The hosted run is asked each time the
+  record is used, and once more before each write that rests on it: the incident's
+  post, the trial status, each merge request. That is the last read before the
+  write, and the run's own state is the last part of it. Before a merge request
+  one GitHub answer follows it (`LAST_READ_QUERY`), which shows that run again
+  together with `master`'s tip and the labels (§ Merge holds). All three so held at
+  one moment, and neither a hold nor a rerun can arrive while the other is read. The
+  run has to be the one that was read, unchanged, with no newer one on the tip; an
+  unfinished one has to be unfinished still. That answer lists the workflow's newest
+  100 runs of all branches together, so the lane notes the newest run of any branch
+  before it reads the tip's run for the last time. A page that does not reach back
+  past the noted run may lack a newer run on the tip, and refuses the merge.
+  A rerun that starts or turns green therefore stops the merge, even when an earlier
+  run on the trial tree passed the suite. One that turns red after the trial stops it too, up to the
+  merge request: the last read covers every named suite the trial compared with the
+  tip, not only the ones that were shared. The next run tells the incident first.
+  GitHub has no conditional write, so a rerun or a hold between the last answer and
+  the write is not seen.
+- The host's own records are read right after GitHub's last answer. Another reader can
+  replace a hang with a pass once its hosted run is withdrawn, or while GitHub
+  answers, when its own run began before the hosted one failed. So a shared failure
+  that is no longer on record, or not for the same hosted run, stops the write. A
+  failure of the tip that was not shared stops it only when a new comparison would
+  share it. One whose hosted run does not name the suite says nothing about a head
+  that passes it on the trial tree. While an incident is open and the hosted run is
+  unfinished, the comparison reads such a suite on the tip first, so a hang there
+  that no hosted run confirms yet stops the merge.
+- A record that is gone or cannot be read is no pass. The check before a merge
+  request compares from records alone, so it refuses when the trial itself has none,
+  or when a suite that the tip's hosted run fails has no reading on the tip. The next
+  run takes what is missing.
+- A recorded timeout costs no run for an hour (`TIMEOUT_RETRY_SECONDS`). It turns
+  into a failure as soon as the hosted run confirms it. After the hour an
+  unconfirmed one is run once more; a confirmed one is not. One suite on one tree
+  so costs at most one 180-second run an hour, whichever tool reads it: the lane
+  and the culprit search hold different locks, so each suite on a tree has a lock
+  of its own. A second reader waits for the first inside its own budget, then uses
+  its record.
+- A run that had less than 180 seconds says nothing when it times out, and is not
+  recorded. The repeat of a plain failure does count, whatever time it had.
+- A hosted run that cannot be read refuses as unreadable, not as a disagreement.
+
 ### Merging through a suite incident
 
 While every open `fleet:master-red` incident is for `fleet-tests.yml`, by the
@@ -624,6 +734,14 @@ suites the trial fails on the tip itself and refuses for any that pass there,
 naming them; the collision search and the comment cover those suites alone.
 Condition 4 above then reads: passes each named suite, or the tip fails it too.
 A PR that closes any open incident is judged as before, on a green trial.
+
+A hang on the tip that the hosted run confirms is such a failure (§ Superseded
+suite run). On the trial tree nothing can confirm it, so the lane reads the tip
+first for each named suite that the tip's hosted run fails, and for every named
+suite while that run is unfinished and an incident is open. One the tip fails is
+shared, and is not run on the trial tree. The log line, the trial status and the
+audit comment then say that the suite timed out on the host, and name the hosted
+run.
 
 The trial vouches for suites and nothing else, so an incident for any other
 workflow, or one whose workflow cannot be read, holds every merge but its own
@@ -710,7 +828,8 @@ Ledger events (JSONL, one object per line, `ts` first): `merge` (`repo`,
 `files`, `areas`, `flags`, `trial_tree`, `trial_duration`; `branch` for
 synchronous merges; `superseded_run` with `run`, `suites`, `base` and
 `base_reading` when a suite run was superseded; `merged_through` with
-`incidents` and the `suites` the tip fails too when an incident was open),
+`incidents` and the `suites` the tip fails too when an incident was open, plus
+`timed_out`, the hosted run for each of them that hung on the host),
 `branch-settled` (`repo`, `pr`, `head`, `branch`, `reason`, and the current
 `tip` when it moved), `merge-pending` (the `merge` fields less `merge_sha` and
 `branch`, plus the request `uuid`), `audit-complete` (`steps`, `nit_closed`),
@@ -806,7 +925,7 @@ has the lane's gates as its only merge guard.
 branch update and the suite-freshness refresh), `fleet_suite_freshness.py`, `fleet-dispatcher`
 (merger tick), `fleet-digest-tick`, `fleet-decisions`, `fleet-health`,
 `fleet-labels` / `fleet-state-machine.json`, `.claude/settings.json` and
-`fleet_codex_policy.py` (denials), `fleet_merge_hold.py` and
+`fleet_codex_policy.py` (denials), `fleet_merge_hold.py`, `fleet_merge_hold_retire.py` and
 `fleet-claim reconcile` R17 (merge holds), `docs/agents/FLEET.md` § Who merges,
 `REVIEWER-PROTOCOL.md` (approval is the merge decision for an enabled class),
 `CODEX.md` (adapter boundary), `CLAUDE-BASELINE.md` (hard rule).

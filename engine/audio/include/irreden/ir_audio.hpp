@@ -229,8 +229,8 @@ void setBusVolume(AudioBus bus, float volume);
 void setMasterVolume(float volume);
 /// Moves the single engine listener (the positional-audio seam).
 void setListenerPosition(const IRMath::vec3 &position);
-/// Reclaims finished one-shot sounds. Called once per frame by the engine
-/// runtime next to `MidiIn::tick()`; creations do not call this.
+/// Reclaims finished one-shots and faded-out sounds. Called once per frame by the
+/// engine runtime next to `MidiIn::tick()`; creations do not call this.
 void tickAudioPlayback();
 /// @}
 

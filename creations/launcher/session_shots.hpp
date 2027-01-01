@@ -28,6 +28,7 @@ enum class Session {
     MULTI_ROOT,
     LAYOUT_CLOSE,
     LAYOUT_REOPEN,
+    CHECKOUT_SWITCH,
 };
 
 /// The `--gui-session` spellings, in `Session` order.
@@ -44,7 +45,8 @@ constexpr const char *kSessionNames[] = {
     "update_status",
     "multi_root",
     "layout_close",
-    "layout_reopen"
+    "layout_reopen",
+    "checkout_switch"
 };
 
 // Steps name the control they click; the scripts mark each one as they build
@@ -161,6 +163,27 @@ constexpr Step kAssetPrefabEvents[] = {
     IR_LAUNCHER_CLICK(8, kAssetRow0),
 };
 constexpr Step kOpenSettingsEvents[] = {IR_LAUNCHER_CLICK(0, kSettings)};
+// checkout_switch: every fixture checkout is on its first branch.
+constexpr Target kCheckoutPage{"checkoutPage"};
+constexpr Target kCheckoutPick{"checkoutPick"};
+constexpr Target kCheckoutPickItem4{"checkoutPick", Spot::DROPDOWN_ITEM, 3};
+constexpr Target kCheckoutBranch{"checkoutBranch"};
+constexpr Target kCheckoutBranchItem2{"checkoutBranch", Spot::DROPDOWN_ITEM, 1};
+constexpr Target kCheckoutSwitch{"checkoutSwitch"};
+constexpr Step kCheckoutSameEvents[] = {
+    IR_LAUNCHER_CLICK(0, kSettings),
+    IR_LAUNCHER_CLICK(8, kCheckoutPage),
+    IR_LAUNCHER_CLICK(16, kCheckoutSwitch),
+    move(24, kAwayFromWidgets),
+};
+constexpr Step kCheckoutFourthEvents[] = {
+    IR_LAUNCHER_CLICK(0, kCheckoutPick),
+    IR_LAUNCHER_CLICK(8, kCheckoutPickItem4),
+    IR_LAUNCHER_CLICK(16, kCheckoutBranch),
+    IR_LAUNCHER_CLICK(24, kCheckoutBranchItem2),
+    IR_LAUNCHER_CLICK(32, kCheckoutSwitch),
+    move(40, kAwayFromWidgets),
+};
 constexpr Step kSaveEvents[] = {
     IR_LAUNCHER_CLICK(0, kSettings),
     IR_LAUNCHER_CLICK(6, kEditorHeader),
@@ -329,6 +352,11 @@ constexpr SessionShot kUpdateStatusShots[] = {
     shot("update_status_failed", kStatusEvents),
     shot("update_status_ready", kStatusEvents),
     shot("update_status_current", kStatusEvents),
+};
+
+constexpr SessionShot kCheckoutSwitchShots[] = {
+    shot("checkout_same_branch", kCheckoutSameEvents),
+    shot("checkout_fourth_switch", kCheckoutFourthEvents),
 };
 
 constexpr SessionShot kMultiRootShots[] = {

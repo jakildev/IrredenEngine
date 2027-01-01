@@ -15,7 +15,7 @@ The dispatched mode never writes `human:approved`; a human-cued sweep
 applies it only under the owner-cued stamp rule in
 [`TASK-FILING.md`](TASK-FILING.md). Exact `recommend-approve` on a trusted
 author's ordinary issue stamps `fleet:agent-approved` through one executable
-judge. Five closed owner-only classes ask instead (§ Graduation).
+judge. Six closed owner-only classes ask instead (§ Graduation).
 
 ## Repo deltas this flow needs
 
@@ -84,8 +84,8 @@ duplicate. Then exactly one verdict:
   plannable surface. Include a suggested `**Model:**` and, if the body lacks
   it, the `**Objective:** <slug>` line to add.
 - **recommend-approve + owner-only class** — an objective amendment, Non-goal
-  crossing, engine API removal, gated self-config edit, or product call. Add
-  the complete owner question described in § Graduation.
+  crossing, engine API removal, gated self-config edit, new fleet mechanism,
+  or product call. Add the complete owner question described in § Graduation.
 - **park (needs-human)** — the premise could not be verified either way.
 - **recommend-close** — duplicate (cite the open issue) or already shipped
   (cite the merged PR or the master evidence).
@@ -95,7 +95,7 @@ duplicate. Then exactly one verdict:
 
 A recommend-approve verdict also names its **class**: `default` for ordinary
 trusted-author work, one of the five legacy evidence classes when its bar is
-cited, or one of the five owner-only classes in § Graduation. Unknown and
+cited, or one of the six owner-only classes in § Graduation. Unknown and
 decorated values fail closed.
 
 ## Dispatched mode
@@ -119,7 +119,7 @@ question, and `fleet:triage-recommend` for every other verdict. Never
 ## Triage
 
 **Verdict:** recommend-approve | park | recommend-close | insufficient-info
-**Class:** default | rebless | docs-capture | plan-residual | verification-run | objective-row | objective-amendment | non-goal-crossing | engine-api-removal | gated-self-config | product-call
+**Class:** default | rebless | docs-capture | plan-residual | verification-run | objective-row | objective-amendment | non-goal-crossing | engine-api-removal | gated-self-config | fleet-mechanism | product-call
 **Objective:** <slug + Done-means row, or "(none — defect-shaped)" or "(none — see verdict)">
 **Suggested model:** opus | sonnet | (n/a)
 **Bar:**
@@ -251,15 +251,13 @@ skipped with no line. Neither `list` nor `apply` closes anything.
 
 ### 6. Extended sweep — backlog drains
 
-Two sibling human-gated backlogs — the `fleet:coding-improvement` pile and
-the `~/.fleet/feedback/` channel — have cue-only drain skills
-(`triage-coding-improvements`, `review-fleet-feedback`); the opt-in
+The `~/.fleet/feedback/` channel has a cue-only drain skill
+(`review-fleet-feedback`); the opt-in
 [`feedback-review`](feedback-review-protocol.md) batch pass separately handles
-weekly verified defects and owner proposals. `fleet-decisions`
-flips their cues to OVERDUE past the thresholds (12 open tickets; a
-`.last-reviewed` marker 14+ days old or absent). After step 5, check
-`fleet-decisions` and run each drain whose cue shows, issues first. The
-sweep cue carries the drain cues; dispatched triage never runs them.
+weekly verified defects and owner proposals. `fleet-decisions` flips the cue
+to OVERDUE once the `.last-reviewed` marker is 14+ days old or absent. After
+step 5, check `fleet-decisions` and run the drain when its cue shows. The
+sweep cue carries the drain cue; dispatched triage never runs it.
 
 ## Graduation
 
@@ -276,8 +274,10 @@ evidence classes below; no dispatched role ever stamps `human:approved`.
 | `objective-row` — objective Done-means row | `objective`: the active objective file; `row`: verbatim; `filer`: `architect` or `steward` |
 
 The owner-only vocabulary is exactly `objective-amendment`,
-`non-goal-crossing`, `engine-api-removal`, `gated-self-config`, and
-`product-call`. Each produces `fleet:needs-human`, never an approval label,
+`non-goal-crossing`, `engine-api-removal`, `gated-self-config`,
+`fleet-mechanism` (fleet tooling that adds a lane, gate, label, role, daemon,
+hook or tool; a fleet defect with a fired incident, and a change that only
+removes or simplifies, stay `default`), and `product-call`. Each produces `fleet:needs-human`, never an approval label,
 and its `## Triage` comment carries one question sentence, two to four options,
 and one recommendation. The judge validates the whole question before the
 comment is posted, so malformed questions write no state.

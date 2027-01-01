@@ -45,6 +45,8 @@ if ! resolve_pinned_clang_format "$SCRIPT_DIR"; then
     exit 0
 fi
 
+unset FORMAT_DIFF_BASE
+
 TMPROOT=""
 cleanup() { [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "$TMPROOT"; }
 trap cleanup EXIT
@@ -152,7 +154,7 @@ DRIFT_AFTER=$(git -C "$REPO" diff -U0 -- drift.cpp | grep -cE '^\+int ' || true)
 assert_eq "$DRIFT_AFTER" "0" "deletion-only edit pulls in no drift"
 
 echo ""
-echo "T5: falls back to whole-file formatting when no merge-base exists"
+echo "T5: a default base that does not exist stops the run before formatting"
 REPO="$TMPROOT/t5"
 mkdir -p "$REPO"
 git -C "$REPO" init -q .
@@ -162,13 +164,24 @@ cp "$STYLE_FILE" "$REPO/.clang-format"
 write_drift_file "$REPO/drift.cpp"
 git -C "$REPO" add -A
 git -C "$REPO" commit -qm init
-# No origin/master ref at all -> merge-base lookup fails.
+# No origin/master ref at all.
 sed -i.bak 's|// MARKER|// MARKER edited|' "$REPO/drift.cpp" && rm -f "$REPO/drift.cpp.bak"
+BEFORE=$(cat "$REPO/drift.cpp")
 OUT=$(run_format_changed "$REPO" drift.cpp)
-assert_contains "$OUT" "falling back to whole-file formatting" \
-    "announces the whole-file fallback instead of silently skipping"
-REMAINING=$("$CF_BIN" --style=file "$REPO/drift.cpp" | diff - "$REPO/drift.cpp" | grep -cE '^[<>]' || true)
-assert_eq "$REMAINING" "0" "fallback still formats the file (old behavior preserved)"
+RC=$?
+assert_eq "$([[ $RC -ne 0 ]] && echo failed || echo passed)" "failed" "exits non-zero"
+assert_contains "$(printf '%s' "$OUT" | tr -s ' \n' ' ')" "origin/master" "names the missing base"
+assert_eq "$(cat "$REPO/drift.cpp")" "$BEFORE" "the edited file is left byte-for-byte"
+
+echo ""
+echo "T5b: a base sharing no history with HEAD stops the run before formatting"
+ORPHAN=$(git -C "$REPO" commit-tree -m orphan "$(git -C "$REPO" mktree </dev/null)")
+git -C "$REPO" update-ref refs/remotes/origin/master "$ORPHAN"
+OUT=$(run_format_changed "$REPO" drift.cpp)
+RC=$?
+assert_eq "$([[ $RC -ne 0 ]] && echo failed || echo passed)" "failed" "exits non-zero"
+assert_contains "$(printf '%s' "$OUT" | tr -s ' \n' ' ')" "no merge base" "says why"
+assert_eq "$(cat "$REPO/drift.cpp")" "$BEFORE" "the edited file is left byte-for-byte"
 
 echo ""
 echo "T6: a new file COMMITTED on the branch is formatted in full"
