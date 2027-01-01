@@ -264,6 +264,19 @@ class JobsCase(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.split()[1]
 
+    def supervise(self, args):
+        """(job id, result) of a build job whose supervisor runs as a plain subprocess,
+        unlike cmd_start's launch, and has ended."""
+        job_dir = self.state / "jobs" / self.pane_a / f"20260101T000000Z-build-{secrets.token_hex(3)}"
+        job_dir.mkdir(parents=True)
+        (job_dir / "job.log").touch()
+        (job_dir / "meta.json").write_text(json.dumps(
+            {"id": job_dir.name, "pane": self.pane_a, "profile": "build", "name": "build",
+             "cwd": str(self.repo), "created_at": "2026-01-01T00:00:00Z",
+             "created_epoch": time.time(), "status": "starting", "exit_code": None}))
+        spec = {"id": job_dir.name, "cwd": str(self.repo), "args": args}
+        return job_dir.name, self.jobs(["_supervise"], stdin=json.dumps(spec))
+
     def status(self, job, pane=None):
         result = self.jobs(["status", "--json", job], pane=pane)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -608,11 +621,20 @@ class DisplayHold(JobsCase):
 class NaturalExit(JobsCase):
     MODES = ("group",) if os.name == "nt" else ("group", "session", "quiet-session", "daemon")
 
+    def begin(self, args):
+        if os.name != "nt":
+            return self.start(["build", *args])
+        # start needs a breakaway, which the job object run_all.sh holds a
+        # suite in forbids.
+        job, result = self.supervise(args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return job
+
     def test_exit_drains_a_term_resistant_descendant_before_terminal_status(self):
         # Each job waits out SIGKILL's grace, so they wait side by side.
         pidfiles = {mode: self.root / f"orphan-{mode}" for mode in self.MODES}
-        started = {mode: self.start(["build", "--", "orphan", str(pidfiles[mode]),
-                                     sys.executable, mode]) for mode in self.MODES}
+        started = {mode: self.begin(["--", "orphan", str(pidfiles[mode]), sys.executable, mode])
+                   for mode in self.MODES}
         for mode, job in started.items():
             with self.subTest(mode=mode):
                 pidfile = pidfiles[mode]
@@ -988,22 +1010,14 @@ class StartRefusedBySupervisor(JobsCase):
 @unittest.skipUnless(sys.platform == "darwin", "macOS responsible-process anchor")
 class Unanchored(JobsCase):
     def test_supervisor_not_spawned_disclaimed_never_runs_the_child(self):
-        job_dir = self.state / "jobs" / self.pane_a / "20260101T000000Z-build-abcdef"
-        job_dir.mkdir(parents=True)
-        (job_dir / "job.log").touch()
-        (job_dir / "meta.json").write_text(json.dumps(
-            {"id": job_dir.name, "pane": self.pane_a, "profile": "build", "name": "build",
-             "cwd": str(self.repo), "created_at": "2026-01-01T00:00:00Z",
-             "created_epoch": time.time(), "status": "starting", "exit_code": None}))
-        spec = {"id": job_dir.name, "cwd": str(self.repo), "args": ["--", "probe"]}
-        # A plain subprocess, unlike cmd_start's launch, keeps the caller's
-        # responsible process.
-        result = self.jobs(["_supervise"], stdin=json.dumps(spec))
+        # A plain subprocess keeps the caller's responsible process.
+        job, result = self.supervise(["--", "probe"])
         self.assertEqual(result.returncode, 127, result.stderr)
-        status = self.status(job_dir.name)
+        status = self.status(job)
         self.assertEqual((status["status"], status["exit_code"]), ("failed", 127))
         self.assertIn("cannot contain the job", status["reason"])
-        self.assertEqual((job_dir / "job.log").read_bytes(), b"", "the child ran unanchored")
+        log = self.state / "jobs" / self.pane_a / job / "job.log"
+        self.assertEqual(log.read_bytes(), b"", "the child ran unanchored")
 
 
 @unittest.skipUnless(os.name == "nt", "native-Windows job-object arm")

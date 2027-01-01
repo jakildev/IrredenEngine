@@ -299,11 +299,17 @@ fi
 # The runner ends every linked process at the deadline, at a stop and when the
 # suite ends by itself, and signals nothing else.
 #
-# With an anchor, every process a suite started is linked. With none (native
-# Windows, or a macOS sandbox that allows no second one inside it), a process
-# that left the suite's group and lost its parent before a reading listed it is
-# not linked: it is not signalled, and can outlive the suite. The run says so
-# before its first suite.
+# With an anchor, every process a suite started is linked. With none (a macOS
+# sandbox that allows no second one inside it, or a host where the look for one
+# failed), a process that left the suite's group and lost its parent before a
+# reading listed it is not linked: it is not signalled, and can outlive the
+# suite. The run says so before its first suite.
+#
+# On native Windows a suite can also start processes that MSYS does not know: a
+# native program started by a native program. Only the suite's job object names
+# those. Their rows start with `w` and the Windows pid, which bash's `kill` is
+# never given. They cannot receive a TERM, and are ended at the KILL, or as soon
+# as nothing that can receive one is left.
 #
 # A leader ends what its suite left running before it ends itself: once it is
 # gone, nothing ties those processes to this run. A suite whose leader could not
@@ -327,15 +333,23 @@ fi
 owned_processes() (
     tries=0
     rm -f "$2.done"
+    [[ "$anchor" != job ]] || suite_jobs "$1" "$3"
     # The body is a subshell, and leaves itself and all it starts out: a process
     # the caller started to wait for the reading would be in every reading.
     sh -c 'echo "$PPID"' > "$2.reader"
     (
+        # No other command of this reading runs beside the two looks at the jobs,
+        # where it would be taken for the suite's.
+        if [[ "$anchor" == job ]] && ! python3 -B "$ANCHOR_TOOL" holds \
+            ${job_names[@]+"${job_names[@]}"} > "$2.before"; then
+            echo unread > "$2.done"
+            exit
+        fi
         # MSYS ps has no -o. Its `-e` rows lead with the pid, the parent pid and
         # the group, after a state letter on some, and give no elapsed time.
         # A macOS sandbox can refuse ps, which is set-uid, and still let a
         # process read the table itself.
-        if [[ "${independent:-0}" == 1 && "$OSTYPE" == msys* ]]; then
+        if [[ "${independent:-0}" == 1 && ( "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ) ]]; then
             # MSYS ps accepts one pid per query. The full list supplies
             # parentage and includes the reader itself.
             LC_ALL=C ps -e > "$2.table" || { echo unread > "$2.done"; exit; }
@@ -364,6 +378,11 @@ owned_processes() (
         : > "$2.marked"
         if [[ "$anchor" == mark ]] && ! awk '{ print $1 }' "$2.table" \
             | python3 -B "$ANCHOR_TOOL" marked "$3" > "$2.marked"; then
+            echo unread > "$2.done"
+            exit
+        fi
+        if [[ "$anchor" == job ]] && ! python3 -B "$ANCHOR_TOOL" rows "$2.table" "$2.before" \
+            "$2.native" ${job_names[@]+"${job_names[@]}"} > "$2.marked"; then
             echo unread > "$2.done"
             exit
         fi
@@ -422,8 +441,17 @@ owned_processes() (
             function is_held(p) {
                 return (p in held) && (parent[p] == runner || is_held(parent[p]))
             }
+            # MSYS ps shows the program alone.
+            function arguments_of(p,   file, word, line, separator) {
+                file = "/proc/" p "/cmdline"; separator = RS; RS = "\0"
+                while ((getline word < file) > 0) line = line (line == "" ? "" : " ") word
+                close(file); RS = separator
+                gsub(/[^ -~]/, "?", line)
+                return (line == "") ? command[p] : substr(line, 1, 300)
+            }
             function show(p, depth,   i) {
                 shown[p] = 1
+                if (form == "msys" && !is_held(p)) command[p] = arguments_of(p)
                 if (!ended[p] && !is_held(p))
                     printf "%s\t%s\t%7s %7s %11s  %*s%s\n", p, key[p], p, parent[p], elapsed[p], depth * 2, "", command[p]
                 for (i = 1; i <= count; i++)
@@ -479,6 +507,7 @@ owned_processes() (
             echo unread > "$2.done"
             exit
         fi
+        [[ "$anchor" != job ]] || cat "$2.native" >> "$2.new"
         # What exists and is not in the table was left out of it.
         complete=1
         while read -r id; do
@@ -501,20 +530,50 @@ owned_processes() (
     [[ "$(cat "$2.done")" == read ]]
 )
 
+# Sets job_names to the job objects that hold what scope $1 owns: the one named
+# by mark $2, or for `shell` those of every suite whose leader joined one.
+suite_jobs() {
+    local joined
+    job_names=("$2")
+    [[ "$1" == shell ]] || return 0
+    job_names=()
+    for joined in "$work"/owned/*/joined; do
+        [[ -e "$joined" ]] || continue
+        joined=${joined%/joined}
+        job_names+=("$2.${joined##*/}")
+    done
+}
+
+# Ends the processes in rows file $2 that MSYS does not know, for scope $1 and
+# mark $3.
+end_native() {
+    local pids
+    local -a job_names
+    pids=$(sed -n 's/^w\([0-9]*\).*/\1/p' "$2" | tr '\n' ',')
+    [[ -n "$pids" ]] || return 0
+    suite_jobs "$1" "$3"
+    python3 -B "$ANCHOR_TOOL" end "${pids%,}" "${job_names[@]}" 2>/dev/null
+}
+
 # Ends the processes in rows file $2, which owned_processes has just read for
 # scope $1 and mark $3: TERM, then KILL for what still runs after $4 seconds.
 # Returns 1 when a process is left, and 2 when the table can no longer be read.
 end_owned() {
-    local signal=TERM deadline=$((SECONDS + $4)) kills=0 empty=0
+    local signal=TERM deadline=$((SECONDS + $4)) kills=0 empty=0 pids now
     while :; do
         if [[ -s "$2" ]]; then
             empty=0
-            if [[ "$signal" == KILL ]]; then
+            pids=$(cut -f1 "$2" | grep -v '^w')
+            # No time is given when no process is left that can receive a TERM.
+            now=$signal
+            [[ -n "$pids" ]] || now=KILL
+            if [[ "$now" == KILL ]]; then
                 [[ $kills -lt 20 ]] || return 1
                 kills=$((kills + 1))
+                [[ "${anchor:-}" != job ]] || end_native "$1" "$2" "$3"
             fi
-            [[ "$signal" == sent ]] || kill "-$signal" $(cut -f1 "$2") 2>/dev/null
-            [[ "$signal" == KILL ]] || signal=sent
+            [[ "$now" == sent || -z "$pids" ]] || kill "-$now" $pids 2>/dev/null
+            [[ "$now" != TERM ]] || signal=sent
         else
             # A process that starts another and ends while the table is being
             # read can leave both out of that reading, so one empty reading
@@ -611,6 +670,21 @@ drain_suite() {
     ( end_linked parent "$1/rows" "$mark.${1##*/}" 2 ) && : > "$1/drained"
 }
 
+# Puts the calling leader in the job object of the suite in directory $1, before
+# it has started anything of the suite. A leader that cannot join starts no suite.
+enter_job() {
+    local winpid
+    read -r winpid < "/proc/$$/winpid"
+    if python3 -B "$ANCHOR_TOOL" join "$mark.${1##*/}" "$winpid" "$runner_winpid" > "$1/output" 2>&1; then
+        : > "$1/joined"
+        return 0
+    fi
+    echo "not started: nothing would hold the processes of this suite" >> "$1/output"
+    echo 1 > "$1/status"
+    : > "$1/drained"
+    return 1
+}
+
 # The leader's body: runs the command after $2 with a deadline of $1 seconds (0
 # for none), its output in $2/output and its exit status in $2/status.
 lead_suite() {
@@ -620,7 +694,9 @@ lead_suite() {
     # Bash holds the trap back while the suite runs, so the suite gets the same
     # signal and the time to act on it.
     trap '[[ ! -e "$work/release" ]] || signal_group KILL' TERM
-    if [[ ! -e "$work/stopping" ]]; then
+    # Looked at again after the join: a stop reads the jobs joined by then.
+    if [[ ! -e "$work/stopping" ]] && { [[ "$anchor" != job ]] || enter_job "$dir"; } \
+        && [[ ! -e "$work/stopping" ]]; then
         if [[ "$secs" -gt 0 ]]; then
             watch_deadline "$secs" "$dir" &
             watcher=$!
@@ -648,9 +724,13 @@ lead_suite() {
 #   mark       macOS: the leader runs in a sandbox that refuses one made-up
 #              service name. Every process below it keeps that refusal, but for
 #              the programs mark_profile lets out.
-#   none       neither works here.
+#   job        native Windows: the leader joins a job object, which whatever it
+#              starts is then in. It allows no breakaway: MSYS starts programs
+#              outside a job that does. This runner holds a handle to each job,
+#              so that one can be opened by name after its leader has ended.
+#   none       none of them works here.
 find_anchor() {
-    anchor=none
+    anchor=none runner_winpid=""
     case "$(uname -s 2>/dev/null)" in
         Linux)
             ! python3 -B "$ANCHOR_TOOL" lead true || anchor=subreaper ;;
@@ -658,6 +738,12 @@ find_anchor() {
             [[ -z "$(sandbox-exec -p "$(mark_profile "$mark")" sh -c \
                 'echo "$$" | python3 -B "$1" marked "$2"' sh "$ANCHOR_TOOL" "$mark")" ]] \
                 || anchor=mark ;;
+        MINGW*|MSYS*|CYGWIN*)
+            read -r runner_winpid < "/proc/$$/winpid"
+            ! "$BASH" -c 'read -r winpid < "/proc/$$/winpid"
+                python3 -B "$1" join "$2" "$winpid" "$3" \
+                    && python3 -B "$1" holds "$2" | grep -q "^$winpid "' \
+                "$PROG" "$ANCHOR_TOOL" "$mark" "$runner_winpid" || anchor=job ;;
     esac
 } 2>/dev/null
 
@@ -844,8 +930,8 @@ find_anchor
 [[ "$anchor" != none ]] || echo "$PROG: no process anchor on this host: a process that leaves its suite's group and loses its parent can outlive the suite"
 # A leader is a new shell, so it is handed the functions and values it uses.
 leader_script="set -uo pipefail
-$(declare -p work anchor ANCHOR_TOOL mark)
-$(declare -f owned_processes end_owned end_linked signal_group watch_deadline await_stop drain_suite lead_suite)
+$(declare -p work anchor ANCHOR_TOOL mark runner_winpid)
+$(declare -f owned_processes suite_jobs end_native end_owned end_linked signal_group watch_deadline await_stop drain_suite enter_job lead_suite)
 lead_suite \"\$@\""
 trap 'stop_run 129' HUP
 trap 'stop_run 130' INT

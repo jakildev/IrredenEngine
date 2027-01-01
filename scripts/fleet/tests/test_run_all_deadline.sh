@@ -13,6 +13,8 @@ source "$SCRIPT_DIR/lib_run_all.sh"
 source "$SCRIPT_DIR/lib_run_all_processes.sh"
 # shellcheck source=scripts/fleet/tests/lib_run_all_leftovers.sh
 source "$SCRIPT_DIR/lib_run_all_leftovers.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_detached.sh
+source "$SCRIPT_DIR/lib_run_all_detached.sh"
 
 # Prints the row of process role $1 in the timed-out suite's result block $2.
 tree_row() { grep -nE "^ *$(tree_pid "$1") " <<<"$2" | head -n 1; }
@@ -117,11 +119,31 @@ if anchors_work; then
         assert_contains "$out" "FAIL  test_detach.sh (timed out after 3s)" "T35c $arm: the suite is timed out"
         assert_contains "$(tree_row detached "$(sed -n 's/^      | //p' <<<"$out")")" "sleep 60" \
             "T35c $arm: the process is in the tree"
+        if [[ -n "$NATIVE_TOOL" ]]; then
+            native=$(sed -E 's|^native ([0-9]+)/.*|\1|' "$TREE_DIR/natives")
+            assert_eq "$(sed -nE 's/^      \| +([0-9]+) .*python.* \(Windows pids\)$/\1/p' <<<"$out")" "$native" \
+                "T35c $arm: so is the native one, and no other native process"
+        fi
         assert_eq "$(tree_survivors)" "" "T35c $arm: it does not survive"
         end_bystander "T35c $arm:"
     done
 else
     echo "T35c: not run: this host ties no process to a suite once its parent has ended"
+fi
+
+if [[ -n "$NATIVE_TOOL" ]]; then
+    echo "T35f: a native program the suite's shell started has one row, and the shell that waits for it none"
+    d=$(new_sandbox t35f)
+    cat > "$d/test_python.sh" <<'EOF'
+#!/usr/bin/env bash
+python3 -c 'import sys, time; open(sys.argv[1], "w"); time.sleep(60)' "$TREE_DIR/ready"
+EOF
+    tree_env "$tree_repo" python
+    out=$(PATH="$FIXTURE_DIR:$PATH" bash "$d/run_all.sh" --timeout 3 2>&1)
+    assert_contains "$out" "FAIL  test_python.sh (timed out after 3s)" "T35f the suite is timed out"
+    assert_eq "$(grep -c 'python3.*time.sleep' <<<"$out")" "1" "T35f the program has a row with its command"
+    assert_absent "$out" "(Windows pids)" "T35f nothing is shown as a native process beside it"
+    assert_absent "$out" "cleanup incomplete" "T35f nothing was left"
 fi
 
 if [[ "$(uname -s)" == Darwin ]] && anchors_work; then

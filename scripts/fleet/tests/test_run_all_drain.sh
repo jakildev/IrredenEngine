@@ -13,6 +13,8 @@ source "$SCRIPT_DIR/lib_run_all.sh"
 source "$SCRIPT_DIR/lib_run_all_processes.sh"
 # shellcheck source=scripts/fleet/tests/lib_run_all_leftovers.sh
 source "$SCRIPT_DIR/lib_run_all_leftovers.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_detached.sh
+source "$SCRIPT_DIR/lib_run_all_detached.sh"
 
 echo "T44: a suite passes only when the process table has shown that it left nothing running"
 d=$(new_repo_sandbox t44)
@@ -47,7 +49,7 @@ for arm in timed untimed jobs; do
     assert_eq "$lines" "$undrained_lines" "T44 $arm: a passed and a skipped suite both count as failed"
     assert_eq "$(grep -cFx "$note" <<<"$out")" "3" "T44 $arm: each result block says that processes may still run"
     assert_eq "$(grep -cFx '      | the process table could not be read' <<<"$out")" "3" "T44 $arm: ... and why"
-    assert_eq "$left" "$(grep -c . "$TREE_DIR/pids")" "T44 $arm: control: what the suites left did still run"
+    assert_eq "$left" "$(tree_started | grep -c .)" "T44 $arm: control: what the suites left did still run"
 done
 
 # The process this ps adds is in the suite's group and does not end.
@@ -233,9 +235,9 @@ if [[ -e "$TREE_DIR/orphaned" ]]; then
 fi
 printf '%s\n' "$table"
 EOF
-    printf '#!/usr/bin/env bash\n[[ "$1" == -axww ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+    printf '#!/usr/bin/env bash\n[[ "$1" == -axww || "$1" == -e ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
         "$real_ps" "$hiding" "$real_ps" > "$hiding/ps"
-    printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\n[[ "$3" == table ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+    printf '#!/usr/bin/env bash\n[[ "$3" != lead && "$3" != join ]] || exit 1\n[[ "$3" == table ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
         "$(command -v python3)" "$hiding" "$(command -v python3)" > "$hiding/python3"
     chmod +x "$hiding/"*
     # $1 = whether the suite `ends` or `hangs`, $2 = `stops` when the runner is to
@@ -260,8 +262,13 @@ EOF
         "hangs stops serial 1 held" "ends stops serial 1 held" "ends - serial 1 held"
         "hangs - serial 1 held" "ends - serial 2 held" "ends - serial 99 held"
         "hangs - serial 99 held" "ends stops serial 99 held"
-        "hangs stops serial 0 late" "ends stops serial 0 late" "ends - serial 0 late"
     )
+    # Only the leader's own session ties a late child to its suite by then.
+    if [[ -n "$NATIVE_TOOL" ]]; then
+        echo "T48: the late child was not run: with no anchor a leader has no session of its own on native Windows"
+    else
+        holder_cases+=("hangs stops serial 0 late" "ends stops serial 0 late" "ends - serial 0 late")
+    fi
     running=0
     for holder_case in "${holder_cases[@]}"; do
         read -r suite stops arm hides child <<<"$holder_case"
@@ -286,6 +293,95 @@ EOF
         assert_eq "$(cat "$TREE_DIR/rc"):$(result_lines "$out")" "$want" "$case_name the result"
         assert_eq "$(tree_survivors)" "" "$case_name nothing survives"
     done
+fi
+
+if [[ -n "$NATIVE_TOOL" ]]; then
+    echo "T49: a fault of the job object fails the suite, unless a later reading works"
+    d=$(new_repo_sandbox t49)
+    write_leftover_suite "$d/test_exit0.sh" 0
+    printf '#!/usr/bin/env bash\npython3 -c pass\nenv python3 -c pass\n' > "$d/test_python.sh"
+    commit_sandbox "$d"
+    # Fails the first $2 calls of suite_anchor.py with verb $1 for a suite's job.
+    failing() {
+        echo 'if [[ " $* " == *" '"$1"' "*.test_* ]]; then
+    echo call >> "$TREE_DIR/calls"
+    [[ $(grep -c . "$TREE_DIR/calls") -gt '"$2"' ]] || exit 1
+fi'
+    }
+    # The name passes to another process before the leader asks for it.
+    taken='if [[ "$3:$4" == join:*.test_* ]]; then
+    "$REAL_SLEEP" 60 &
+    "$real" "$1" "$2" join "$4" "$(cat "/proc/$!/winpid")" "$6"
+    "$real" "$@"
+    status=$?
+    kill -KILL "$!"
+    exit "$status"
+fi'
+    FAILED="1:FAIL  test_exit0.sh (exit 1)" UNDRAINED="1:FAIL  test_exit0.sh (cleanup incomplete)" PASSED="0:PASS  test_exit0.sh"
+    faults=0
+    # $1 = name, $2 = code of python3, $3 = the result, $4 = text in the output,
+    # $5 = whether what the suite left is `gone`, still `there` or `unstarted`.
+    fault_case() {
+        faults=$((faults + 1))
+        passed_run_of "$1" "$(python_bin "fault-$1" "$2")" --only exit0
+        tree_survivors > /dev/null
+        assert_eq "$rc:$lines" "$3" "T49 $1: the result"
+        assert_contains "$out" "$4" "T49 $1: the output says so"
+        assert_absent "$out" "$NO_ANCHOR" "T49 $1: control: the runner had found its anchor"
+        case "$5" in
+            gone) assert_eq "$left:$(tree_started | grep -c .)" "0:3" "T49 $1: what the suite left is gone" ;;
+            there) assert_eq "$left" "3" "T49 $1: control: what the suite left did still run" ;;
+            unstarted) assert_eq "$(tree_started)" "" "T49 $1: the suite did not start" ;;
+        esac
+    }
+    fault_case join-refused "$(failing join 99)" "$FAILED" "not started: nothing would hold the processes" unstarted
+    fault_case name-taken "$taken" "$FAILED" "cannot create job object" unstarted
+    fault_case first-look-fails-twice "$(failing holds 2)" "$PASSED" "PASS" gone
+    fault_case second-look-fails-twice "$(failing rows 2)" "$PASSED" "PASS" gone
+    fault_case first-look-always-fails "$(failing holds 99)" "$UNDRAINED" "$note" there
+    fault_case second-look-always-fails "$(failing rows 99)" "$UNDRAINED" "$note" there
+    faults=$((faults + 1))
+    passed_run_of python "$TMPROOT" --only python
+    assert_eq "$rc:$lines" "0:PASS  test_python.sh" "T49 a suite that ran python3 from its shell leaves nothing to report"
+
+    job="fleet-test.${TMPROOT##*/}"
+    job_tool() { python3 -B "$SCRIPT_DIR/suite_anchor.py" "$@"; }
+    winpid_of() { cat "/proc/$1/winpid"; }
+    job_pids() { job_tool holds "$job" | cut -d' ' -f1 | sort; }
+    bash -c 'until [[ -e "$1.go" ]]; do "$REAL_SLEEP" 0.05; done
+        for i in 1 2 3; do "$REAL_SLEEP" 60 & echo "$!" >> "$1.up"; done
+        : > "$1.ready"
+        wait' _ "$TMPROOT/members" &
+    member=$!
+    "$REAL_SLEEP" 60 &
+    outsider=$!
+    faults=$((faults + 1))
+    job_tool holds "$job" 2>/dev/null && bad "T49 a job that cannot be opened is no reading" \
+        || ok "T49 a job that cannot be opened is no reading"
+    job_tool join "$job" "$(winpid_of "$member")" "$(winpid_of "$$")"
+    : > "$TMPROOT/members.go"
+    until [[ -e "$TMPROOT/members.ready" ]]; do sleep 0.05; done
+    sleep 0.2
+    members=$(for pid in "$member" $(cat "$TMPROOT/members.up"); do winpid_of "$pid"; done | sort)
+    faults=$((faults + 1))
+    small_room=$(python3 -B - "$SCRIPT_DIR" "$job" <<'PY' | cut -d' ' -f1 | sort
+import sys
+sys.path.insert(0, sys.argv[1])
+import suite_anchor
+suite_anchor.FIRST_ROOM = 1
+suite_anchor.main(["holds", sys.argv[2]])
+PY
+    )
+    assert_eq "$small_room" "$members" "T49 a job with more processes than the first query has room for is read whole"
+    faults=$((faults + 1))
+    first=$(winpid_of "$(head -n 1 "$TMPROOT/members.up")")
+    job_tool end "$(winpid_of "$outsider"),$first" "$job"
+    for (( i = 0; i < 50; i++ )); do [[ "$(job_pids)" == *"$first"* ]] || break; sleep 0.05; done
+    assert_eq "$(job_pids)" "$(grep -vFx "$first" <<<"$members")" "T49 a process in the job is ended"
+    kill -0 "$outsider" 2>/dev/null && ok "T49 ... and one outside it is not" || bad "T49 ... and one outside it is not"
+    kill -KILL "$outsider" "$member" $(cat "$TMPROOT/members.up") 2>/dev/null
+    wait "$outsider" "$member" 2>/dev/null
+    echo "T49: $faults cases"
 fi
 
 summarize "run_all.sh drain tests"

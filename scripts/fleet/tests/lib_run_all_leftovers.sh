@@ -1,4 +1,4 @@
-# Fixtures for what a suite leaves running, and for a runner that cannot see it.
+# Fixtures for a runner that cannot read the process table.
 # Sourced after lib_run_all_processes.sh, never executed; the name keeps it out
 # of the test_*.sh glob.
 
@@ -26,28 +26,3 @@ exec "'"$(command -v ps || echo false)"'" "$@"')
         "$2" "$(command -v python3)" > "$bin/python3"
     echo "$bin"
 }
-
-# Writes suite $1, which exits with status $2 and leaves $leftovers processes: a
-# job, and where DETACH is set a process that lost its parent as well as the
-# suite's group. OWN_GROUP gives the job a group of its own, so that it too has
-# no link to the suite once the suite has ended.
-write_leftover_suite() {
-    cat > "$1" <<'EOF'
-#!/usr/bin/env bash
-[[ -z "$OWN_GROUP" ]] || set -m
-sleep 60 &
-echo "job $!" >> "$TREE_DIR/pids"
-[[ -z "$DETACH" ]] || python3 - "$TREE_DIR/pids" <<'PY'
-import subprocess, sys
-child = subprocess.Popen(["sleep", "60"], start_new_session=True, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-open(sys.argv[1], "a").write(f"detached {child.pid}\n")
-PY
-disown -a
-EOF
-    echo "exit $2" >> "$1"
-}
-# By default a suite leaves what a runner on this host has to find.
-DETACH="" OWN_GROUP="" leftovers=1
-if anchors_work; then DETACH=1 OWN_GROUP=1 leftovers=2; fi
-export DETACH OWN_GROUP

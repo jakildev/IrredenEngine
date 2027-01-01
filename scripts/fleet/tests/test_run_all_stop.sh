@@ -13,6 +13,8 @@ source "$SCRIPT_DIR/lib_run_all.sh"
 source "$SCRIPT_DIR/lib_run_all_processes.sh"
 # shellcheck source=scripts/fleet/tests/lib_run_all_leftovers.sh
 source "$SCRIPT_DIR/lib_run_all_leftovers.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_detached.sh
+source "$SCRIPT_DIR/lib_run_all_detached.sh"
 
 # Starts sandbox $1's runner the way arm $2 names, sends it TERM once the
 # fixture is up, and sets rc to its exit status. The output is in
@@ -83,6 +85,34 @@ if anchors_work; then
     done
 else
     echo "T37: not run: this host ties no process to a suite once its parent has ended"
+fi
+
+if [[ -n "$NATIVE_TOOL" ]]; then
+    echo "T37c: a stop ends what a suite left whose leader had ended, for this runner keeps the job's name alive"
+    d=$(new_repo_sandbox t37c)
+    printf '#!/usr/bin/env bash\nbash "$DETACH_TOOL"\necho "suite $$" >> "$TREE_DIR/pids"\nkill -KILL "$PPID"\nsleep 60\n' > "$d/test_a.sh"
+    printf '#!/usr/bin/env bash\n: > "$TREE_DIR/ready"\nsleep 60\n' > "$d/test_b.sh"
+    commit_sandbox "$d"
+    tree_env "$d" leaderless
+    stop_run_of "$d" timed
+    assert_eq "$rc" "143" "T37c the exit status is the signal's"
+    assert_contains "$(cat "$TREE_DIR/runner.out")" "FAIL  test_a.sh" "T37c control: the leader's end failed its suite"
+    assert_eq "$(tree_started | cut -d' ' -f1 | sort | tr '\n' ' ')" "detached native suite " "T37c control: the suite left three processes"
+    assert_eq "$(tree_survivors)" "" "T37c none of them survives"
+
+    echo "T37d: a stop that comes while a leader joins its job starts no suite"
+    d=$(new_repo_sandbox t37d)
+    printf '#!/usr/bin/env bash\n: > "$TREE_DIR/started"\n' > "$d/test_a.sh"
+    commit_sandbox "$d"
+    slow_join=$(python_bin slow-join '[[ "$3:$4" != join:*.test_* ]] || { : > "$TREE_DIR/ready"; "$REAL_SLEEP" 2; }')
+    for arm in timed jobs; do
+        tree_env "$d" "joining-$arm"
+        PATH="$slow_join:$PATH" stop_run_of "$d" "$arm"
+        assert_eq "$rc" "143" "T37d $arm: the exit status is the signal's"
+        [[ -e "$TREE_DIR/ready" && ! -e "$TREE_DIR/started" ]] && ok "T37d $arm: the suite did not start" \
+            || bad "T37d $arm: the suite did not start"
+        assert_eq "$(left_under "$TREE_DIR/tmp")" "0" "T37d $arm: the runner's directory is removed"
+    done
 fi
 
 if [[ -n "${TREE_OWN_GROUP:-}" ]]; then
@@ -243,6 +273,7 @@ cat > "$d/test_b.sh" <<'EOF'
 while read -r role pid; do
     ! kill -0 "$pid" 2>/dev/null || echo "$role" >> "$TREE_DIR/left"
 done < "$TREE_DIR/pids"
+[[ ! -e "$TREE_DIR/natives" ]] || python3 "$NATIVE_TOOL" running "$TREE_DIR/natives" >> "$TREE_DIR/left"
 : > "$TREE_DIR/ready"
 sleep 60
 EOF
@@ -285,6 +316,9 @@ shown=$(
     cut -f1 "$work/rows" | tr '\n' ' '
 )
 assert_eq "$shown" "14 15 " "T43 the suite and its child are the only ones to end"
+# These tables have the POSIX form on every host. Native Windows, whose own has
+# another form, has no sessions to look up for them.
+[[ -z "$NATIVE_TOOL" ]] || python3() { [[ "$3" == members ]] && cat > /dev/null; }
 # A suite's earlier readings named process 20 and the groups 21, 23 and 25. By now
 # 20 and 21 are the numbers of other processes, 21 with a child (22) in its group.
 # Group 23 lost its head and kept a member (24), and group 25 is gone.
