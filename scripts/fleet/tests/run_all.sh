@@ -381,8 +381,7 @@ owned_processes() (
             echo unread > "$2.done"
             exit
         fi
-        if [[ "$anchor" == job ]] && ! python3 -B "$ANCHOR_TOOL" rows "$2.table" "$2.before" \
-            "$2.native" ${job_names[@]+"${job_names[@]}"} > "$2.marked"; then
+        if [[ "$anchor" == job ]] && ! mark_members "$2" > "$2.marked"; then
             echo unread > "$2.done"
             exit
         fi
@@ -529,6 +528,25 @@ owned_processes() (
     fi
     [[ "$(cat "$2.done")" == read ]]
 )
+
+# Prints the pids in $1.table whose process is in one of job_names, and writes
+# $1.native. It looks again at a pid that the jobs cannot place, for as long as
+# the reading is given.
+mark_members() {
+    local pid winpid
+    python3 -B "$ANCHOR_TOOL" rows "$1" ${job_names[@]+"${job_names[@]}"} || return 1
+    while [[ -s "$1.unsettled" ]]; do
+        # Moved before the pids are read. A lister that outlived its own reading
+        # can write this file too, and its list is then still the earlier one.
+        mv -f "$1.now" "$1.before" || return 1
+        # A process that has ended has no such file.
+        while read -r pid; do
+            read -r winpid < "/proc/$pid/winpid" && echo "$pid $winpid"
+        done < "$1.unsettled" > "$1.again"
+        [[ -s "$1.again" ]] || break
+        python3 -B "$ANCHOR_TOOL" settle "$1" ${job_names[@]+"${job_names[@]}"} || return 1
+    done
+}
 
 # Sets job_names to the job objects that hold what scope $1 owns: the one named
 # by mark $2, or for `shell` those of every suite whose leader joined one.
@@ -931,7 +949,7 @@ find_anchor
 # A leader is a new shell, so it is handed the functions and values it uses.
 leader_script="set -uo pipefail
 $(declare -p work anchor ANCHOR_TOOL mark runner_winpid)
-$(declare -f owned_processes suite_jobs end_native end_owned end_linked signal_group watch_deadline await_stop drain_suite enter_job lead_suite)
+$(declare -f owned_processes mark_members suite_jobs end_native end_owned end_linked signal_group watch_deadline await_stop drain_suite enter_job lead_suite)
 lead_suite \"\$@\""
 trap 'stop_run 129' HUP
 trap 'stop_run 130' INT

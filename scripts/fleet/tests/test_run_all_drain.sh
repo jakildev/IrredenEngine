@@ -300,6 +300,8 @@ if [[ -n "$NATIVE_TOOL" ]]; then
     d=$(new_repo_sandbox t49)
     write_leftover_suite "$d/test_exit0.sh" 0
     printf '#!/usr/bin/env bash\npython3 -c pass\nenv python3 -c pass\n' > "$d/test_python.sh"
+    mkdir "$d/fixture"
+    cp "$tree_repo/fixture/tree-late" "$d/fixture/"
     commit_sandbox "$d"
     # Fails the first $2 calls of suite_anchor.py with verb $1 for a suite's job.
     failing() {
@@ -340,6 +342,51 @@ fi'
     fault_case second-look-fails-twice "$(failing rows 2)" "$PASSED" "PASS" gone
     fault_case first-look-always-fails "$(failing holds 99)" "$UNDRAINED" "$note" there
     fault_case second-look-always-fails "$(failing rows 99)" "$UNDRAINED" "$note" there
+
+    # Runs suite_anchor.py with a kernel32 whose function $1 is refused the native
+    # process the suite left, the first $2 times.
+    cat > "$TMPROOT/unreadable.py" <<'PY'
+import ctypes, os, sys
+from pathlib import Path
+name, refusals, tool, *arguments = sys.argv[1:]
+sys.path.insert(0, str(Path(tool).parent))
+import suite_anchor
+ACCESS_DENIED = 5
+natives = Path(os.environ["TREE_DIR"], "natives")
+unreadable = [int(line.split()[1].split("/")[0]) for line in natives.open()] if natives.exists() else []
+library, refusals = suite_anchor.windows(), int(refusals)
+function = getattr(library, name)
+def refusing(*given):
+    global refusals
+    pid = given[2] if name == "OpenProcess" else library.GetProcessId(ctypes.c_void_p(given[0]))
+    if refusals and pid in unreadable:
+        refusals -= 1
+        ctypes.set_last_error(ACCESS_DENIED)
+        return 0
+    return function(*given)
+setattr(library, name, refusing)
+suite_anchor.windows = lambda: library
+sys.exit(suite_anchor.main(arguments))
+PY
+    unreadable() { echo 'case "$3" in holds|rows|settle) exec "$real" -B "'"$TMPROOT"'/unreadable.py" '"$1 $2"' "$2" "${@:3}" ;; esac'; }
+    for call in OpenProcess GetExitCodeProcess GetProcessTimes; do
+        fault_case "unreadable-$call" "$(unreadable "$call" 9999)" "$UNDRAINED" "$note" there
+    done
+    fault_case unreadable-twice "$(unreadable OpenProcess 2)" "$PASSED" "PASS" gone
+
+    # A process of the suite has ended since the first look, and another process
+    # has its Windows pid by the time the table is read.
+    tree_env "$d" undrained-recycled
+    start_bystander
+    export RECYCLED
+    RECYCLED=$(cat "/proc/$bystander/winpid")
+    fault_case recycled 'if [[ " $* " == *" holds "*.test_* ]]; then
+    "$real" "$@" || exit
+    echo "$RECYCLED 1"
+    exit
+fi' "$PASSED" "PASS" gone
+    end_bystander "T49 recycled:"
+
     faults=$((faults + 1))
     passed_run_of python "$TMPROOT" --only python
     assert_eq "$rc:$lines" "0:PASS  test_python.sh" "T49 a suite that ran python3 from its shell leaves nothing to report"
@@ -373,6 +420,31 @@ suite_anchor.main(["holds", sys.argv[2]])
 PY
     )
     assert_eq "$small_room" "$members" "T49 a job with more processes than the first query has room for is read whole"
+    faults=$((faults + 1))
+    # Windows pid 1 is one process in both looks and 4 two; 5 is in neither.
+    placed=$(python3 -B - "$SCRIPT_DIR" "$TMPROOT/placed" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import suite_anchor
+sys.stdout.reconfigure(newline="\n")
+suite_anchor.place([(10 + image, image) for image in range(1, 6)], sys.argv[2],
+                   {1: 7, 2: 7, 4: 7}, {1: 7, 3: 7, 4: 8})
+print("unsettled", *open(f"{sys.argv[2]}.unsettled").read().split())
+PY
+    )
+    assert_eq "$placed" "11
+unsettled 12 13 14" "T49 a row is the suite's only when one process had its Windows pid in both looks"
+    faults=$((faults + 1))
+    # The first look missed every member, and named the outsider's Windows pid.
+    marked=$(
+        eval "$(sed -n '/^mark_members() {$/,/^}$/p' "$RUNNER")"
+        ANCHOR_TOOL="$SCRIPT_DIR/suite_anchor.py" job_names=("$job")
+        echo "$(winpid_of "$outsider") 1" > "$TMPROOT/look.before"
+        "$REAL_PS" -e > "$TMPROOT/look.table"
+        mark_members "$TMPROOT/look" 2>/dev/null | sort
+    )
+    assert_eq "$marked" "$({ echo "$member"; cat "$TMPROOT/members.up"; } | sort)" \
+        "T49 a second look finds the members the first one missed, and no other process"
     faults=$((faults + 1))
     first=$(winpid_of "$(head -n 1 "$TMPROOT/members.up")")
     job_tool end "$(winpid_of "$outsider"),$first" "$job"

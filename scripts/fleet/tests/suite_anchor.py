@@ -9,7 +9,8 @@
     suite_anchor.py resample
     suite_anchor.py join <job> <pid> <holder pid>
     suite_anchor.py holds [job ...]
-    suite_anchor.py rows <table> <before> <native rows> [job ...]
+    suite_anchor.py rows <files> [job ...]
+    suite_anchor.py settle <files> [job ...]
     suite_anchor.py end <pid,...> <job> [job ...]
 
 On POSIX hosts without an anchor, `session` gives the leader its own session.
@@ -27,14 +28,20 @@ life, so a name made up for one suite marks whatever that suite started.
 pid=,ppid=,pgid=,stat=,etime=,lstart=,command=` does, for a sandbox that refuses
 to start ps. It fails when it cannot read a process that still exists.
 
-The last four (native Windows) take Windows pids and named job objects. A
+The last five (native Windows) take Windows pids and named job objects. A
 process cannot leave its job, and what it starts is in the job too.
 `join` creates <job>, refusing a name that exists, and puts <pid> in it. The
 name lasts while <holder pid> runs, for that process is given a handle.
-`holds` prints the processes in the jobs, one `pid start` a line.
-`rows` reads <before>, which `holds` printed before MSYS `ps -e` printed
-<table>. It prints the MSYS pids in the table that are in a job, and writes a
-row for each process of a job that MSYS does not know to <native rows>.
+`holds` prints the processes in the jobs, one `pid start` a line. It fails when
+it cannot tell whether a listed process still runs.
+`rows` reads <files>.before, which `holds` printed before MSYS `ps -e` printed
+<files>.table. It prints the MSYS pids in the table that are in a job, and writes
+a row for each process of a job that MSYS does not know to <files>.native. The
+MSYS pids it cannot place go to <files>.unsettled, and what the jobs hold now to
+<files>.now.
+`settle` places those from <files>.again, lines `pid windows-pid` that were read
+after the last <files>.now had become <files>.before. It writes the same files,
+but no native rows.
 `end` ends those of the processes that are in one of the jobs.
 """
 
@@ -193,12 +200,17 @@ JOB_PROCESS_ID_LIST = 3
 DUPLICATE_SAME_ACCESS = 2
 SNAPSHOT_PROCESSES = 2
 STILL_ACTIVE = 259
+ERROR_INVALID_PARAMETER = 87
 ERROR_MORE_DATA = 234
 ERROR_ALREADY_EXISTS = 183
 # Seconds from 1601, where Windows counts from, to 1970.
 WINDOWS_EPOCH = 11644473600
 # How many pids the first query of a job has room for.
 FIRST_ROOM = 256
+# How often the jobs are read while a process in them cannot be, and the seconds
+# between: a process that is ending can refuse for a moment.
+LOOKS = 5
+LOOK_INTERVAL = 0.05
 MSYS_RUNTIMES = {"msys-2.0.dll", "cygwin1.dll"}
 
 
@@ -298,14 +310,20 @@ def pids_in(library, job):
 
 
 def started(library, pid):
-    """When the running process pid started, in Windows' 100 ns, or None."""
+    """When process pid started, in Windows' 100 ns, or None when it has ended.
+
+    Raises OSError when neither can be read.
+    """
     with process(library, PROCESS_QUERY_LIMITED, pid) as handle:
         code, times = ctypes.c_uint32(), [ctypes.c_uint64() for _ in range(4)]
-        if (not handle or not library.GetExitCodeProcess(handle, ctypes.byref(code))
-                or code.value != STILL_ACTIVE
-                or not library.GetProcessTimes(handle, *map(ctypes.byref, times))):
+        if not handle and ctypes.get_last_error() == ERROR_INVALID_PARAMETER:
             return None
-        return times[0].value
+        if handle and library.GetExitCodeProcess(handle, ctypes.byref(code)):
+            if code.value != STILL_ACTIVE:
+                return None
+            if library.GetProcessTimes(handle, *map(ctypes.byref, times)):
+                return times[0].value
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def held(library, names):
@@ -314,17 +332,61 @@ def held(library, names):
     An MSYS process that became a native program stays, under its old Windows
     pid, to wait for that program. This one has such a parent, also left out.
     """
-    pids = set()
-    for name in names:
-        with job_named(library, name) as job:
-            pids.update(pids_in(library, job))
-    starts = {pid: started(library, pid) for pid in pids - {os.getpid(), os.getppid()}}
-    return {pid: start for pid, start in starts.items() if start is not None}
+    for look in range(LOOKS):
+        if look:
+            time.sleep(LOOK_INTERVAL)
+        pids = set()
+        for name in names:
+            with job_named(library, name) as job:
+                pids.update(pids_in(library, job))
+        try:
+            starts = {pid: started(library, pid) for pid in pids - {os.getpid(), os.getppid()}}
+        except OSError as error:
+            unreadable = error
+            continue
+        return {pid: start for pid, start in starts.items() if start is not None}
+    raise unreadable
+
+
+def write_held(processes, stream):
+    for pid, start in processes.items():
+        print(pid, start, file=stream)
+
+
+def read_held(files):
+    with open(f"{files}.before") as stream:
+        return {int(pid): int(start) for pid, start in map(str.split, stream)}
 
 
 def holds(names):
-    for pid, start in held(windows(), names).items():
-        print(pid, start)
+    write_held(held(windows(), names), sys.stdout)
+    return 0
+
+
+def place(pairs, files, before, now):
+    """Prints the MSYS pids that are certainly in a job.
+
+    pairs are (MSYS pid, Windows pid), read after before and ahead of now.
+    Windows gives a pid to another process, but not while the first one runs: a
+    pid with one start time on both sides was that process in between too. On one
+    side only, the MSYS process can be a stranger that got the number, or one of
+    the suite's that became another program.
+    """
+    certain = {pid for pid, image in pairs if image in now and before.get(image) == now[image]}
+    touched = {pid for pid, image in pairs if image in before or image in now}
+    for pid in sorted(certain):
+        print(pid)
+    with open(f"{files}.unsettled", "w", newline="\n") as stream:
+        for pid in sorted(touched - certain):
+            print(pid, file=stream)
+    with open(f"{files}.now", "w", newline="\n") as stream:
+        write_held(now, stream)
+
+
+def settle(files, names):
+    before, now = read_held(files), held(windows(), names)
+    with open(f"{files}.again") as stream:
+        place([tuple(map(int, line.split())) for line in stream], files, before, now)
     return 0
 
 
@@ -359,21 +421,19 @@ def program_of(library, pid):
         return "".join(letter if " " <= letter <= "~" else "?" for letter in path.value)
 
 
-def rows(table_file, before_file, native_file, names):
+def rows(files, names):
     library = windows()
-    with open(before_file) as stream:
-        before = {int(pid): int(start) for pid, start in map(str.split, stream)}
-    now = held(library, names)
-    known = set()
-    with open(table_file, errors="replace") as stream:
+    before, now = read_held(files), held(library, names)
+    pairs = []
+    with open(f"{files}.table", errors="replace") as stream:
         for line in stream:
             # A state letter can come before the pid.
             fields = line.lstrip("SIO ").split(None, 4)
             if len(fields) < 4 or not (fields[0].isdigit() and fields[3].isdigit()):
                 continue
-            known.add(int(fields[3]))
-            if int(fields[3]) in before or int(fields[3]) in now:
-                print(fields[0])
+            pairs.append((int(fields[0]), int(fields[3])))
+    place(pairs, files, before, now)
+    known = {image for _, image in pairs}
     # In the job on both sides of the table: had MSYS known it, it had a row.
     native = {pid: start for pid, start in now.items()
               if before.get(pid) == start and pid not in known}
@@ -381,7 +441,7 @@ def rows(table_file, before_file, native_file, names):
     # The row of an MSYS process that waits for the program it became has the
     # Windows pid of the program.
     waiting = {parent_of.get(pid) for pid in known}
-    with open(native_file, "w", newline="\n") as stream:
+    with open(f"{files}.native", "w", newline="\n") as stream:
         for pid, start in sorted(native.items(), key=lambda item: item[1]):
             if pid in waiting and runs_msys(library, pid):
                 continue
@@ -412,8 +472,10 @@ def job_command(argv):
         return join(argv[1], int(argv[2]), int(argv[3]))
     if argv[:1] == ["holds"]:
         return holds(argv[1:])
-    if argv[:1] == ["rows"] and len(argv) >= 4:
-        return rows(argv[1], argv[2], argv[3], argv[4:])
+    if argv[:1] == ["rows"] and len(argv) >= 2:
+        return rows(argv[1], argv[2:])
+    if argv[:1] == ["settle"] and len(argv) >= 2:
+        return settle(argv[1], argv[2:])
     if argv[:1] == ["end"] and len(argv) >= 3:
         return end([int(pid) for pid in argv[1].split(",")], argv[2:])
     return None
