@@ -49,6 +49,41 @@ during its hold. It is under `set_aside` in the record.
 These runs had the machine to themselves. A worktree that builds beside other
 sessions gets fewer jobs and takes longer.
 
+### Sharing ccache across macOS worktrees
+
+Commit `7481bd0d1` used the same host, preset, generator, compiler and debug
+level as above, with ccache 4.14.4. **No guarded timing is available yet.**
+The [cold build](build-time/darwin-arm64-m4-max-m4-max/cache-cold.rejected-1/manifest.json)
+finished during a quiet-window breach. The host refused the next hold.
+
+Starting from an empty directory, `ccache --print-stats` reported 221,400 KiB
+after 633 misses. The 5 GiB limit fits about 23 builds of that size,
+leaving room for other configurations and revisions. The cleanup counter
+read zero after the cold build and after the edit checks.
+
+The following counts come from **untimed** builds in fresh worktrees using
+that cache. Each build had its own `CCACHE_STATSLOG`. Object counts compare
+modification times before and after each edit.
+
+| Check | Result |
+|---|---|
+| Full build in a second worktree | 633 cacheable calls, 586 direct hits, 9 preprocessed hits and 38 misses |
+| Edit `utf8_test.cpp` after a warm build | 1 object rebuilt, 1 miss |
+| Edit `ir_math.hpp` | 460 objects rebuilt, matching the [cache-off check](build-time/darwin-arm64-m4-max-m4-max/cache-off-header/manifest.json) at the same commit |
+| Change `IRREDEN_DEBUG_OPT` to `-O2` | 534 misses, zero hits |
+| Substitute Homebrew clang++ 22.1.1 for Apple clang++ on `utf8_test.cpp` | 1 miss, zero hits |
+
+All 38 misses in the second worktree listed `test_paths.hpp` in their
+dependency files. The header embeds absolute fixture paths. The misses were
+in `test/render` (25), `script` (8), `catalog` (2), `editors` (2) and `asset` (1).
+
+For a guarded pair, export a fresh `CCACHE_DIR=$(mktemp -d)` outside the
+repository. Run `full` twice at the same commit with labels `cache-cold` and
+`cache-warm`, keeping that directory for the second run. Use `--attempts 1`
+on the cold run and start with a new empty directory after a breach. Even
+a rejected build populates the cache. Each record's `ccache` counters cover
+only the timed command, excluding the preparation build for `leaf` or `header`.
+
 ## Linux, hosted CI
 
 There is no Linux authoring host, so this is read from the `linux-build` job of
