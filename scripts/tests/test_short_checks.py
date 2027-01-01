@@ -25,7 +25,7 @@ from short_checks import Incomplete, Runner, findings  # noqa: E402
 # lock their executable steps, so tuning resource settings needs no update.
 EXPECTED = {
     "auto-rereview.yml": "e6fd5566591cacbf",
-    "base-ratchets.yml": "149298a4cf4d199e",
+    "base-ratchets.yml": "0f431727039a9440",
     "baseline-edits-label.yml": "2a967eeec02c9cb6",
     "capture-evidence.yml": "9e63f704c29c05db",
     "comment-refs.yml": "3f99c55c7f2735a1",

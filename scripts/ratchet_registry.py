@@ -28,6 +28,11 @@ RATCHETS = (
         ("python3", "scripts/lint_include_layering.py", "--update-baseline"),
     ),
     Ratchet(
+        "scripts/lint_include_weight_baseline.json",
+        "integer-map",
+        ("python3", "scripts/lint_include_weight.py", "--update-baseline"),
+    ),
+    Ratchet(
         "scripts/lint_duplicate_functions_baseline.json",
         "duplicate-functions",
         ("python3", "scripts/lint_duplicate_functions.py", "--update-baseline"),

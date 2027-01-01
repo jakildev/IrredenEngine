@@ -437,7 +437,7 @@ class _GitHub(test_fleet_master_ci.FakeGitHub):
 
 class _FixtureTree:
     """A scratch repository whose tree every ratchet of the two shared jobs
-    passes. The six lints of the pull-request job are the real ones."""
+    passes. The lints of the pull-request job are the real ones."""
 
     LAYERS = {"layers": [{"name": "foundation", "ordered": True,
                           "modules": ["engine/low", "engine/high",
@@ -483,6 +483,8 @@ struct Fixture {
             "CLAUDE.md": "# Fixture\n",
             "engine/layers.json": json.dumps(self.LAYERS),
             "scripts/lint_include_layering_baseline.json": '{"violations": {}, "orphans": []}',
+            "scripts/lint_include_weight_baseline.json": '{}',
+            "scripts/lint_include_weight_table.json": '{}',
             "engine/low/include/irreden/low.hpp": "#pragma once\n",
             "engine/high/include/irreden/high.hpp": "#pragma once\n",
             "engine/high/src/high.cpp": "#include <irreden/high.hpp>\n#include <irreden/low.hpp>\n",
@@ -515,9 +517,10 @@ struct Fixture {
 
 
 class SharedPullRequestJob(_FixtureTree, unittest.TestCase):
-    """base-ratchets.yml: six ratchets, one job, no red hidden by another."""
+    """base-ratchets.yml: shared ratchets, one job, no red hidden by another."""
 
-    LINTS = (LAYERING, DUPLICATES, "scripts/lint_instruction_refs.py", PORTABILITY,
+    LINTS = (LAYERING, "scripts/lint_include_weight.py", DUPLICATES,
+             "scripts/lint_instruction_refs.py", PORTABILITY,
              "scripts/lint_creation_args.py", "scripts/lint_creation_pipelines.py")
     SUITES = ("scripts/tests/test_lint_creation_args.py",
               "scripts/tests/test_lint_creation_pipelines.py")
@@ -542,7 +545,7 @@ class SharedPullRequestJob(_FixtureTree, unittest.TestCase):
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertNotIn("permissions", workflow["jobs"]["base-ratchets"])
 
-    def test_it_alone_measures_the_six_and_runs_both_suites(self):
+    def test_it_alone_measures_all_lints_and_runs_both_suites(self):
         measured = ratchets(read_workflows())
         self.assertEqual({lint for lint, name in measured.items() if name == BASE},
                          set(self.LINTS))
