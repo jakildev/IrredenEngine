@@ -1,3 +1,4 @@
+#include "common/allocation_counter.hpp"
 #include <gtest/gtest.h>
 
 #include <irreden/ir_entity.hpp>
@@ -10,6 +11,7 @@
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/update/body_contact_solver.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_body_contact_response.hpp>
@@ -698,6 +700,258 @@ class CollisionBodyResponseTest : public testing::TestWithParam<int> {
     std::unique_ptr<IRJob::JobManager> m_jobs;
     IRSystem::SystemId m_response;
 };
+
+using ResponseSystem = IRSystem::System<IRSystem::COLLISION_RESPONSE>;
+
+void checkContactStorage(bool control, bool indexed, int distant) {
+    IRTime::TimeManager time;
+    IREntity::EntityManager entities;
+    IRSystem::SystemManager systems;
+    ResponseSystem system;
+    if (indexed)
+        system.directSolidLimit_ = 0;
+    std::array<std::size_t, 2> allocations{};
+    const auto id = IRSystem::createSystem<
+        C_LocalTransform,
+        C_WorldTransform,
+        C_Velocity3D,
+        C_ColliderIso3DAABB,
+        C_CollisionLayer,
+        C_CollisionResponse>(
+        "CollisionResponse",
+        [&](EntityId entity,
+            C_LocalTransform &local,
+            C_WorldTransform &world,
+            C_Velocity3D &velocity,
+            const C_ColliderIso3DAABB &box,
+            const C_CollisionLayer &layer,
+            C_CollisionResponse &response) {
+            const IRTest::AllocationCounter counter;
+            system.tick(entity, local, world, velocity, box, layer, response);
+            allocations[system.class_] += counter.allocations();
+        },
+        [&] {
+            system.beginTick();
+            system.bodyRowsByWorker_[0].reserve(6);
+            if (!indexed)
+                system.contactsByWorker_[0].reserve(8);
+            if (control)
+                system.bodySolidContactsByWorker_[0].reserve(32);
+        },
+        [&] { system.endTick(); }
+    );
+    systems.recordEngineSystemId(IRSystem::COLLISION_RESPONSE, id);
+    IRSystem::setSystemCadenceClassed(id, true);
+    IRSystem::setCadenceClass(1, 1);
+    systems.registerPipeline(
+        IRTime::UPDATE,
+        {IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(), id}
+    );
+    IREntity::singletonEntity<C_ContactBuffer>();
+    const auto solid = [](vec3 position) {
+        return IREntity::createEntity(
+            C_LocalTransform{position},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kSolidLayer, kLayer, true},
+            C_ContactEvent{}
+        );
+    };
+    for (int i = 0; i < distant; ++i)
+        solid(vec3(100 + 4 * i, 0, 1));
+    std::vector<EntityId> bodies, supports;
+    for (int i = 0; i < 6; ++i) {
+        const float x = 4.0f * i;
+        const auto body = IREntity::createEntity(
+            C_LocalTransform{vec3(x, 0, 0)},
+            C_Velocity3D{0, 0, 1},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kLayer, kSolidLayer, true},
+            C_CollisionResponse{0, 0, true},
+            C_BodyContactResponse{},
+            C_ContactEvent{}
+        );
+        if (i >= 3)
+            IREntity::setComponent(body, IRComponents::C_CadenceClass<1>{});
+        bodies.push_back(body);
+        supports.push_back(solid(vec3(x, 0, 1)));
+    }
+    systems.executePipeline(IRTime::UPDATE);
+    EXPECT_EQ(allocations[0], 0u);
+    EXPECT_EQ(allocations[1], 0u);
+    ASSERT_EQ(system.bodyRows_.size(), 6u);
+    ASSERT_EQ(system.sleepResultsByWorker_[0].size(), 6u);
+    EXPECT_EQ(system.sleepSupportsByWorker_[0], supports);
+    const auto &pending = IREntity::singleton<C_ContactBuffer>().responsePending_;
+    ASSERT_EQ(pending.size(), 12u);
+    if (!control) {
+        EXPECT_LE(system.bodySolidContactsByWorker_[0].capacity(), 6u);
+        EXPECT_LE(system.bodyRecords_.size(), 12u);
+        EXPECT_LE(system.contactsByWorker_[0].capacity(), indexed ? 1u : 64u);
+    }
+    for (std::size_t i = 0; i < 6; ++i) {
+        const auto &row = system.bodyRows_[i];
+        EXPECT_EQ(row.entity_, bodies[i]);
+        ASSERT_EQ(row.contacts_.count_, 1u);
+        const auto &hit =
+            system.bodySolidContactsByWorker_[row.contacts_.worker_].at(row.contacts_.offset_);
+        EXPECT_EQ(hit.solid_, supports[i]);
+        EXPECT_EQ(hit.solidLayer_, kSolidLayer);
+        EXPECT_EQ(
+            hit.solidFlags_,
+            IRPrefab::ColliderIndex::kSolid | IRPrefab::ColliderIndex::kAwake |
+                IRPrefab::ColliderIndex::kListener
+        );
+        EXPECT_EQ(hit.axis_, 2);
+        EXPECT_EQ(hit.sign_, -1);
+        const auto &result = system.sleepResultsByWorker_[0][i];
+        EXPECT_EQ(result.entity_, bodies[i]);
+        EXPECT_EQ(result.supportOffset_, i);
+        EXPECT_EQ(result.supportCount_, 1u);
+        EXPECT_EQ(result.class_, i / 3);
+        for (int side = 0; side < 2; ++side) {
+            const auto &record = pending[2 * i + side];
+            EXPECT_EQ(record.self_, side ? supports[i] : bodies[i]);
+            EXPECT_EQ(record.other_, side ? bodies[i] : supports[i]);
+            EXPECT_EQ(record.axis_, 2);
+            EXPECT_EQ(record.sign_, side ? 1 : -1);
+            EXPECT_EQ(record.time_, -1.0f);
+            EXPECT_EQ(record.clock_, i / 3);
+            EXPECT_EQ(record.selfLayer_, side ? kSolidLayer : kLayer);
+            EXPECT_EQ(record.otherLayer_, side ? kLayer : kSolidLayer);
+        }
+        EXPECT_EQ(row.local_->translation_, vec3(4.0f * i, 0, 0));
+        EXPECT_EQ(row.world_->translation_, row.local_->translation_);
+        EXPECT_TRUE(row.response_->resting_);
+        EXPECT_EQ(row.velocity_->velocity_, vec3(0));
+    }
+    if (indexed) {
+        for (int i = 0; i < 7; ++i)
+            solid(vec3(20, 0, 1));
+        for (auto body : bodies)
+            IREntity::getComponent<C_Velocity3D>(body).velocity_ = vec3(0, 0, 1);
+        systems.executePipeline(IRTime::UPDATE);
+        EXPECT_EQ(allocations[0], 0u);
+        EXPECT_EQ(allocations[1], 0u);
+        ASSERT_EQ(system.bodyRows_.size(), 6u);
+        EXPECT_EQ(system.bodyRows_.back().contacts_.count_, 8u);
+        EXPECT_EQ(system.sleepSupportsByWorker_[0].size(), 13u);
+        EXPECT_EQ(pending.size(), 26u);
+    }
+    for (auto body : bodies)
+        IREntity::destroyEntity(body);
+    entities.destroyMarkedEntities();
+    systems.executePipeline(IRTime::UPDATE);
+    EXPECT_TRUE(system.bodyRows_.empty());
+    EXPECT_TRUE(system.bodySolidContactsByWorker_[0].empty());
+    EXPECT_TRUE(pending.empty());
+}
+
+TEST(CollisionBodyResponseScratch, RetainsBothClassesWithoutRowGrowth) {
+    checkContactStorage(true, false, 0);
+    checkContactStorage(false, false, 0);
+}
+
+TEST(CollisionBodyResponseScratch, OnlyLocalSolidsContributeToRetainedCapacity) {
+    checkContactStorage(false, false, 5);
+    checkContactStorage(false, false, 50);
+    checkContactStorage(false, true, 80);
+    checkContactStorage(false, true, 800);
+}
+
+TEST_F(CollisionBodyResponseTest, HeldSweepCanReplaceOneSupportWithEightSideContacts) {
+    auto &system = *IRSystem::getSystemParams<ResponseSystem>(m_response);
+    system.directSolidLimit_ = 0;
+    Body spec;
+    spec.gravity_ = 0;
+    spec.response_ = C_CollisionResponse{0, 0, true};
+    spec.position_ = vec3(-1, -1, -1) * static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
+    spec.velocity_ = vec3(1);
+    spawn(spec);
+    const auto solid = [](vec3 position) {
+        return IREntity::createEntity(
+            C_LocalTransform{position},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kSolidLayer, kLayer, true}
+        );
+    };
+    solid(vec3(0, 0, 1));
+    std::vector<EntityId> walls;
+    for (int i = 0; i < 8; ++i)
+        walls.push_back(solid(vec3(1, 0, -4)));
+    tick();
+    ASSERT_EQ(system.bodyRows_.size(), 1u);
+    const auto &range = system.bodyRows_[0].contacts_;
+    ASSERT_EQ(range.count_, 1u);
+    ResponseSystem::BodyObstacles{system}.resolveHeldAt(system.bodies_[0], -4.0f);
+    ASSERT_EQ(range.count_, walls.size());
+    for (std::size_t i = 0; i < walls.size(); ++i) {
+        const auto &hit = system.bodySolidContactsByWorker_[range.worker_].at(range.offset_ + i);
+        EXPECT_EQ(hit.solid_, walls[i]);
+        EXPECT_EQ(hit.axis_, 0);
+        EXPECT_EQ(hit.sign_, -1);
+    }
+}
+
+TEST(CollisionBodyResponseScratch, ParallelRowsKeepTheirOwnTies) {
+    for (int workers : {0, 2}) {
+        IRTime::TimeManager time;
+        IREntity::EntityManager entities;
+        IRSystem::SystemManager systems;
+        IRJob::JobManager jobs(workers);
+        const auto id = IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>();
+        systems.registerPipeline(
+            IRTime::UPDATE,
+            {IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(), id}
+        );
+        std::vector<EntityId> bodies, supports;
+        for (int i = 0; i < 600; ++i) {
+            const float x = 4.0f * i;
+            bodies.push_back(
+                IREntity::createEntity(
+                    C_LocalTransform{vec3(x, 0, 0)},
+                    C_Velocity3D{0, 0, 1},
+                    C_ColliderIso3DAABB{vec3(0.5f)},
+                    C_CollisionLayer{kLayer, kSolidLayer, true},
+                    C_CollisionResponse{0, 0, true},
+                    C_BodyContactResponse{}
+                )
+            );
+            for (int j = 0; j < 2; ++j)
+                supports.push_back(
+                    IREntity::createEntity(
+                        C_LocalTransform{vec3(x, 0, 1)},
+                        C_ColliderIso3DAABB{vec3(0.5f)},
+                        C_CollisionLayer{kSolidLayer, kLayer, true}
+                    )
+                );
+        }
+        systems.executePipeline(IRTime::UPDATE);
+        const auto &system = *IRSystem::getSystemParams<ResponseSystem>(id);
+        ASSERT_EQ(system.bodyRows_.size(), 600u);
+        std::size_t retained = 0;
+        for (const auto &slot : system.bodySolidContactsByWorker_)
+            retained += slot.capacity();
+        EXPECT_LE(retained, 1200u);
+        for (const auto &slot : system.contactsByWorker_)
+            EXPECT_EQ(slot.capacity(), 2u);
+        for (const auto &row : system.bodyRows_) {
+            const auto i = static_cast<std::size_t>(row.world_->translation_.x / 4);
+            ASSERT_LT(i, bodies.size());
+            EXPECT_EQ(row.entity_, bodies[i]);
+            EXPECT_TRUE(row.response_->resting_);
+            EXPECT_EQ(row.velocity_->velocity_, vec3(0));
+            EXPECT_EQ(row.local_->translation_, vec3(4 * i, 0, 0));
+            ASSERT_EQ(row.contacts_.count_, 2u);
+            for (int j = 0; j < 2; ++j)
+                EXPECT_EQ(
+                    system.bodySolidContactsByWorker_[row.contacts_.worker_]
+                        .at(row.contacts_.offset_ + j)
+                        .solid_,
+                    supports[2 * i + j]
+                );
+        }
+    }
+}
 
 TEST_F(CollisionBodyResponseTest, EqualBodiesMeetingHeadOnBounceApart) {
     Body left;
