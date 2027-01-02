@@ -272,7 +272,9 @@ python3 scripts/lua_api_definitions.py /tmp/irreden-lua-api.json \
 ```
 
 The binder-source check is the inventory ratchet. A new top-level scripting
-binder or prefab `*_lua.hpp` must be included and named by `IRLuaApiDump`.
+binder must be called by `IRLuaApiDump`, and a prefab `*_lua.hpp` included there.
+Any other prefab header that takes a `LuaScript &` must be included, and each
+`bind*` function it defines called.
 
 The dump carries names, not contracts. A function whose signature leaves
 something unsaid gets its prose in `FUNCTION_DOCS` in the generator, which emits

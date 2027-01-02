@@ -347,6 +347,36 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         self.assertTrue(any("bindFile" in item for item in missing))
         self.assertTrue(any("component_probe_lua.hpp" in item for item in missing))
 
+    def test_prefab_binder_outside_the_lua_suffix_is_reported(self):
+        repo = self.root / "repo"
+        prefabs = repo / "engine/prefabs/irreden/test"
+        prefabs.mkdir(parents=True)
+        (prefabs / "lua_probe_namespace.hpp").write_text(
+            "constexpr int kLimit = 10'000;\n"
+            "inline void bindProbeNamespace(LuaScript &script) {}\n"
+            "constexpr char kMark = 'x';\n",
+            encoding="utf-8",
+        )
+        (prefabs / "probe_math.hpp").write_text(
+            "// Called by a binder that takes a LuaScript &.\nint probe();\n",
+            encoding="utf-8",
+        )
+        source = repo / "dump.cpp"
+        include = "#include <irreden/test/lua_probe_namespace.hpp>\n"
+        uncalled = "binder function not called by dump target: bindProbeNamespace"
+        unincluded = (
+            "binding header not included by dump target: "
+            "engine/prefabs/irreden/test/lua_probe_namespace.hpp"
+        )
+        for text, expected in (
+            ("void run() {}\n", [uncalled, unincluded]),
+            (f"{include}void run() {{}}\n", [uncalled]),
+            (f"{include}void run() {{ bindProbeNamespace(script); }}\n", []),
+        ):
+            with self.subTest(source=text):
+                source.write_text(text, encoding="utf-8")
+                self.assertEqual(self.generator.missing_binders(repo, source), expected)
+
     def test_real_dump_target_covers_binder_inventory(self):
         source = ROOT / "engine/script/src/lua_api_dump_main.cpp"
         self.assertEqual(self.generator.missing_binders(ROOT, source), [])
