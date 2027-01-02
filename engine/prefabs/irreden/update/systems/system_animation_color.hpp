@@ -28,7 +28,7 @@ template <> struct System<ANIMATION_COLOR> {
         m_colorTracks.clear();
         IREntity::forEachComponent<C_AnimClipColorTrack>(
             [this](IREntity::EntityId &id, C_AnimClipColorTrack &track) {
-                m_colorTracks.push_back(ColorTrackEntry{id, &track});
+                m_colorTracks.push_back(ColorTrackEntry{id & IREntity::IR_ENTITY_ID_BITS, &track});
             }
         );
         std::sort(
@@ -228,13 +228,15 @@ template <> struct System<ANIMATION_COLOR> {
     // and `endTick`: the index borrows component addresses, which the next
     // structural change can move.
     const C_AnimClipColorTrack *fetchColorTrack(IREntity::EntityId id) const {
+        // An id marked for destruction carries flag bits while its row is live.
+        const IREntity::EntityId entity = id & IREntity::IR_ENTITY_ID_BITS;
         const auto found = std::lower_bound(
             m_colorTracks.begin(),
             m_colorTracks.end(),
-            id,
-            [](const ColorTrackEntry &entry, IREntity::EntityId clip) { return entry.clip_ < clip; }
+            entity,
+            [](const ColorTrackEntry &entry, IREntity::EntityId key) { return entry.clip_ < key; }
         );
-        return found != m_colorTracks.end() && found->clip_ == id ? found->track_ : nullptr;
+        return found != m_colorTracks.end() && found->clip_ == entity ? found->track_ : nullptr;
     }
 
     static SystemId create() {

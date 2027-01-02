@@ -310,4 +310,24 @@ TEST_F(AnimationColorTrackTest, StoppedRowAppliesTrackOfAnEntityWithoutAClip) {
     expectActorColor(actor, kIdle);
 }
 
+TEST_F(AnimationColorTrackTest, MarkedClipIdKeepsItsTrackUntilTheDrain) {
+    const EntityId clip = makeClip(absoluteTrack());
+    EntityId marked = clip;
+    m_entityManager.markEntityForDeletion(marked);
+    ASSERT_NE(marked, clip);
+
+    const EntityId markedIdActor = makeActor(marked);
+    const EntityId plainIdActor = makeActor(clip);
+    tick();
+    expectActorColor(markedIdActor, kPhaseMiddle);
+    expectActorColor(plainIdActor, kPhaseMiddle);
+
+    m_entityManager.destroyMarkedEntities();
+    IREntity::getComponent<C_ActionAnimation>(markedIdActor).stopClip();
+    IREntity::getComponent<C_ActionAnimation>(plainIdActor).stopClip();
+    tick();
+    expectActorColor(markedIdActor, kPhaseMiddle);
+    expectActorColor(plainIdActor, kPhaseMiddle);
+}
+
 } // namespace
