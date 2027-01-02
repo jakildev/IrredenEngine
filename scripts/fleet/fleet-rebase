@@ -5,9 +5,9 @@
 # written every scout tick) and attempts a plain `git rebase` for each
 # eligible PR in a detached scratch worktree. A clean rebase is verified
 # (same changed-file set before and after) and force-with-lease pushed to
-# the PR branch — no claude process anywhere. A rebase range containing a
-# merge commit goes to the LLM pass because a plain rebase drops merge-only
-# content. Only PRs in the scout's merger_candidates can be handed off,
+# the PR branch — no claude process anywhere. Only a suite-freshness hold permits
+# merging master into the branch when replay is unsafe or conflicts.
+# Only PRs in the scout's merger_candidates can be handed off,
 # even when a mechanical attempt fails or a refresh finds a conflict.
 # This script writes one `merge:<repo>:<N>` line per target into the merger
 # trigger, and fleet-dispatcher launches the (sonnet) merger iteration bound
@@ -49,8 +49,8 @@
 #     (RETIRED_PATH_RE below): master deleted the file and the PR still
 #     edits it, and the deletion is the answer by policy, so the rebase
 #     takes it and continues.
-#   - A rebase range containing a merge commit goes to the LLM pass: a plain
-#     rebase drops merge-only content.
+#   - A range containing a merge commit cannot be replayed safely because
+#     plain rebase drops merge-only content.
 #   - An approved, mergeable, master-based PR whose failed checks are all
 #     stale is refreshed after live eligibility checks. At most one branch is
 #     refreshed per pass, and none while FLEET_REBASE_STALE_REFRESH_MAX
@@ -58,8 +58,8 @@
 #   - A PR fleet-automerge holds because master changed a path the PR changes
 #     too after the PR's green suite run (fleet_suite_freshness.py) is refreshed
 #     within that same one-a-pass allowance, memo and bound, ahead of the stale
-#     heads. At most two such refreshes are made for one PR, whatever its head. A
-#     head that already holds master gets the same commits under new names.
+#     heads. Each host refreshes a PR at most twice. A linear head that already
+#     holds master gets the same commits under new names.
 #   - A PR whose merge GitHub refused because the fleet's App lacks the
 #     `workflows` permission (the hold record fleet-automerge writes) is
 #     rebased when master changed one of its workflow files since it branched:
@@ -1107,19 +1107,19 @@ cleanup_stale_base_park() {
 }
 
 # Drive a rebase that stopped on conflicts to completion by taking
-# origin/<target>'s deletion of every conflicted retired path. Prints the
+# the pinned base’s deletion of every conflicted retired path. Prints the
 # dropped paths, one per line. Returns 1 — leaving the rebase stopped for the
 # caller to abort — as soon as a conflicted path is outside RETIRED_PATH_RE
 # or still exists on the target (a content conflict, not a deletion), or the
 # rebase halts for any reason other than a conflict.
 take_retired_path_deletions() {
-    local wt="$1" target="$2" conflicted path
+    local wt="$1" onto="$2" conflicted path
     while :; do
         conflicted=$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null) || return 1
         [[ -n "$conflicted" ]] || return 1
         while IFS= read -r path; do
             [[ "$path" =~ $RETIRED_PATH_RE ]] || return 1
-            if git -C "$wt" cat-file -e "origin/$target:$path" 2>/dev/null; then
+            if git -C "$wt" cat-file -e "$onto:$path" 2>/dev/null; then
                 return 1
             fi
             git -C "$wt" rm -q -- "$path" >/dev/null 2>&1 || return 1
@@ -1158,12 +1158,22 @@ refresh_unknown() {
     fi
 }
 
-# Attempt one PR. Returns 0 = cleanly rebased+pushed (or nothing to do),
+# The old tip stays first parent, so the exact-lease push is a fast-forward.
+merge_held_head() {
+    local wt="$1" head_sha="$2" onto="$3" tree commit
+    tree=$(merge_git "$wt" merge-tree --write-tree "$head_sha" "$onto") || return 1
+    commit=$(git -C "$wt" commit-tree "$tree" -p "$head_sha" -p "$onto" \
+        -m "Merge master for a fresh suite run") || return 1
+    git -C "$wt" checkout -q --detach "$commit"
+}
+
+# Attempt one PR. Returns 0 = cleanly updated+pushed (or nothing to do),
 # 1 = needs the LLM pass, 2 = on the human's click (nothing mechanical is
 # left to do for it, and the LLM pass could do no better), 3 = deferred.
 attempt_pr() {
     local repo_key="$1" pr="$2" head="$3" base="$4" claim_scope="${5:-shared}"
-    local expected_head_sha="${6:-}"
+    local expected_head_sha="${6:-}" suite_hold=0
+    [[ "${7:-}" != suite-freshness ]] || suite_hold=1
     local repo_slug wt
     PUSHED_HEAD=""
     CHILD_HELD=0
@@ -1242,9 +1252,10 @@ attempt_pr() {
     # Already up to date? Nothing to do, unless the caller needs a new head: a
     # rerun repeats the merge the old run tested, and only a push starts one on
     # the base of now.
-    local already_current=0
-    if git -C "$wt" merge-base --is-ancestor "origin/$target" "$head_sha" 2>/dev/null; then
-        if (( ! ${NEEDS_NEW_HEAD:-0} )); then
+    local already_current=0 onto
+    onto=$(git -C "$wt" rev-parse "refs/remotes/origin/$target") || return 1
+    if git -C "$wt" merge-base --is-ancestor "$onto" "$head_sha" 2>/dev/null; then
+        if (( ! suite_hold )); then
             log "$repo_key#$pr: already based on origin/$target; nothing to do"
             return 0
         fi
@@ -1258,11 +1269,14 @@ attempt_pr() {
     # push and silently clobber it. Leasing against this exact SHA means
     # any concurrent push refuses ours instead.
     local merge_commits
-    merge_commits=$(git -C "$wt" rev-list --merges --max-count=1 "origin/$target..$head_sha" 2>/dev/null) || {
+    merge_commits=$(git -C "$wt" rev-list --merges --max-count=1 "$onto..$head_sha" 2>/dev/null) || {
         log "$repo_key#$pr: cannot inspect rebase range for merge commits; leaving for LLM"
         return 1
     }
-    if [[ -n "$merge_commits" ]]; then
+    local operation=rebase
+    if [[ -n "$merge_commits" ]] && (( suite_hold && ! already_current )); then
+        operation=merge
+    elif [[ -n "$merge_commits" ]]; then
         log "$repo_key#$pr: rebase range contains merge commits; leaving for LLM"
         return 1
     fi
@@ -1281,19 +1295,12 @@ attempt_pr() {
     # compiled inputs but cannot protect documentation-only content. The
     # merge-range precondition excludes the second.
     local pre_files post_files dropped=""
-    local onto="origin/$target"
     local -a rebase_args=("$onto")
     (( already_current )) && rebase_args=(--force-rebase "$onto")
     if [[ "$target" == "master" ]]; then
-        pre_files=$(git -C "$wt" diff --name-only "origin/$target...$head_sha" | sort)
+        pre_files=$(git -C "$wt" diff --name-only "$onto...$head_sha" | sort) || return 1
     else
-        # The boundary is proven against one parent commit, so the replay names
-        # that commit: another worktree's fetch can move the tracking ref.
         local NET_CHILD_BOUNDARY="" NET_CHILD_FILES="" derive_rc=0
-        onto=$(git -C "$wt" rev-parse "origin/$target" 2>/dev/null) || {
-            log "$repo_key#$pr: cannot resolve fetched base SHA; leaving for LLM"
-            return 1
-        }
         derive_net_child_patch "$repo_key#$pr" "$wt" "$onto" "$head_sha" || derive_rc=$?
         if (( derive_rc == 2 )); then
             log "$repo_key#$pr: every child commit is already present; nothing left to push — close or re-scope the PR"
@@ -1307,38 +1314,49 @@ attempt_pr() {
         rebase_args=(--onto "$onto" "$NET_CHILD_BOUNDARY")
     fi
 
-    if ! merge_git "$wt" rebase "${rebase_args[@]}" >/dev/null 2>&1; then
-        if ! dropped=$(take_retired_path_deletions "$wt" "$target"); then
-            git -C "$wt" rebase --abort >/dev/null 2>&1 || true
-            log "$repo_key#$pr: rebase onto origin/$target conflicts; leaving for LLM"
-            return 1
+    if [[ "$operation" == rebase ]] && ! merge_git "$wt" rebase "${rebase_args[@]}" >/dev/null 2>&1; then
+        if dropped=$(take_retired_path_deletions "$wt" "$onto"); then
+            log "$repo_key#$pr: took origin/$target's deletion of retired path(s) [$(printf '%s' "$dropped" | tr '\n' ' ')] to finish the rebase"
+        else
+            local conflicts
+            conflicts=$(git -C "$wt" ls-files -u) || conflicts=""
+            git -C "$wt" rebase --abort >/dev/null 2>&1 || return 1
+            if (( ! suite_hold || already_current )) || [[ -z "$conflicts" ]]; then
+                log "$repo_key#$pr: rebase onto origin/$target conflicts; leaving for LLM"
+                return 1
+            fi
+            dropped=""
+            operation=merge
         fi
-        log "$repo_key#$pr: took origin/$target's deletion of retired path(s) [$(printf '%s' "$dropped" | tr '\n' ' ')] to finish the rebase"
+    fi
+    if [[ "$operation" == merge ]] && ! merge_held_head "$wt" "$head_sha" "$onto"; then
+        log "$repo_key#$pr: cannot cleanly merge origin/$target into the held head"
+        return 1
     fi
 
     # A PR whose every commit edited only retired paths rebases to nothing.
     # Force-pushing an empty branch would hollow out the PR under the human;
     # it is theirs to close, and no LLM rebase could do better.
-    if [[ -n "$dropped" ]] && git -C "$wt" merge-base --is-ancestor HEAD "origin/$target" 2>/dev/null; then
+    if [[ -n "$dropped" ]] && git -C "$wt" merge-base --is-ancestor HEAD "$onto" 2>/dev/null; then
         log "$repo_key#$pr: every commit touched only retired paths; nothing left to push — close or re-scope the PR"
         return 2
     fi
 
     # The dropped paths are expected to leave the changed-file set.
-    post_files=$(git -C "$wt" diff --name-only "$onto..HEAD" | sort)
+    post_files=$(git -C "$wt" diff --name-only "$onto..HEAD" | sort) || return 1
     if [[ "$(comm -23 <(printf '%s\n' "$pre_files") <(printf '%s\n' "$dropped" | sort))" != "$post_files" ]]; then
-        log "$repo_key#$pr: changed-file set drifted across rebase; leaving for LLM"
+        log "$repo_key#$pr: changed-file set drifted across $operation; leaving for LLM"
         return 1
     fi
 
     # Commits written again within the second they were made keep their names.
     if [[ "$(git -C "$wt" rev-parse HEAD)" == "$head_sha" ]]; then
-        log "$repo_key#$pr: the rebase made no new head; nothing pushed"
+        log "$repo_key#$pr: the $operation made no new head; nothing pushed"
         return 1
     fi
 
     if (( DRY_RUN )); then
-        log "$repo_key#$pr: clean rebase onto origin/$target (dry-run; not pushed)"
+        log "$repo_key#$pr: clean $operation onto origin/$target (dry-run; not pushed)"
         return 0
     fi
 
@@ -1358,7 +1376,11 @@ attempt_pr() {
     if git -C "$wt" push origin "HEAD:refs/heads/$head" \
             --force-with-lease="refs/heads/$head:$head_sha" >/dev/null 2>&1; then
         PUSHED_HEAD=$(git -C "$wt" rev-parse HEAD)
-        log "$repo_key#$pr: rebased onto origin/$target and pushed (zero tokens)"
+        if [[ "$operation" == merge ]]; then
+            log "$repo_key#$pr: merged origin/$target into the held head and pushed (zero tokens)"
+        else
+            log "$repo_key#$pr: rebased onto origin/$target and pushed (zero tokens)"
+        fi
         return 0
     fi
     log "$repo_key#$pr: push refused (branch moved underneath us); leaving for LLM"
@@ -1451,7 +1473,7 @@ admit_refresh() {
     stale_bound_all_clear
     record_stale_refresh "$repo_key" "$pr" "$master_sha"
     ATTEMPT_RESULT=0
-    attempt_pr "$repo_key" "$pr" "$head" master all "$head_sha" || ATTEMPT_RESULT=$?
+    attempt_pr "$repo_key" "$pr" "$head" master all "$head_sha" "$what" || ATTEMPT_RESULT=$?
     if [[ -n "$PUSHED_HEAD" ]]; then
         record_stale_refresh "$repo_key" "$pr" "$master_sha" "$PUSHED_HEAD"
     elif (( CHILD_HELD && ! DRY_RUN )); then
@@ -1506,11 +1528,9 @@ refresh_one_held_head() {
         fi
         admitted=0
         BEFORE_PUSH=intend_freshness_push
-        NEEDS_NEW_HEAD=1
         admit_refresh engine "$pr" "$head" "$head_sha" "$master_sha" suite-freshness \
             || admitted=$?
         BEFORE_PUSH=""
-        NEEDS_NEW_HEAD=0
         (( admitted == 1 )) && continue
         defer_tier0 "$FRESHNESS_RETRY_SECONDS"
         if (( admitted == 0 && ! DRY_RUN )); then

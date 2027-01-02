@@ -48,6 +48,7 @@ EXPECTED = {
     "render-harness-tests.yml": "0065b9d6e7d49ea3",
     "rules-sweep.yml": "dbf6510a22a18bd3",
     "shader-parity.yml": "94589617c54e9744",
+    "shader-translation.yml": "ecab47fb65a1a688",
     "whitespace.yml": "087dba7138729820"
 }
 

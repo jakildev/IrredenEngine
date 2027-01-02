@@ -62,6 +62,7 @@ struct ColliderGridCapacity {
 
 namespace detail {
 struct ColliderGridMaintenanceProbe;
+struct ColliderGridOccupancy;
 }
 
 class ColliderGrid {
@@ -259,6 +260,7 @@ class ColliderGrid {
 
   private:
     friend struct detail::ColliderGridMaintenanceProbe;
+    friend struct detail::ColliderGridOccupancy;
 
     static constexpr std::uint16_t kFineSlotCount = 512;
     static constexpr std::uint16_t kCoarseSlotOffset = kFineSlotCount;
@@ -850,6 +852,108 @@ namespace detail {
 struct ColliderGridMaintenanceProbe {
     static std::pair<std::uint64_t, std::uint64_t> work(const ColliderGrid &grid) {
         return {grid.m_staticCompactions, grid.m_staticRecordsExamined};
+    }
+};
+
+struct ColliderGridOccupancy {
+    // At least as many as the hits `appendQuery` adds for the same arguments:
+    // the entries in the cells the query reads, none of them tested. It costs a
+    // fraction of the query, so a caller can skip one that cannot matter.
+    static std::size_t hitBound(
+        const ColliderGrid &grid,
+        const ColliderHit &queryHit,
+        std::uint32_t requiredFlags,
+        std::uint32_t excludedFlags
+    ) {
+        const ColliderBox queryBox =
+            ColliderGrid::filedBox(queryHit.record_.box_, queryHit.displacement_);
+        std::size_t bound = 0;
+        ColliderGrid::forEachChunk(
+            queryBox,
+            [&](IRMath::ivec3 chunkCoord, IRWorld::Chunk::ChunkKey key) {
+                const auto found = grid.m_chunks.find(key);
+                if (found == grid.m_chunks.end()) {
+                    return;
+                }
+                const ColliderGrid::Partition &partition = grid.m_partitions[found->second];
+                bound += partition.staticTail_.size();
+                if (!partition.staticRecords_.empty()) {
+                    const std::vector<std::uint32_t> &offsets = partition.staticOffsets_;
+                    forEachSlotRun(
+                        partition.staticLevels_,
+                        queryBox,
+                        chunkCoord,
+                        [&](std::uint16_t first, std::uint16_t last) {
+                            bound += offsets[last + 1u] - offsets[first];
+                        }
+                    );
+                }
+                if ((partition.moverFlagsAny_ & requiredFlags) == requiredFlags &&
+                    (partition.moverFlagsAll_ & excludedFlags) == 0u) {
+                    forEachSlotRun(
+                        partition.moverLevels_,
+                        queryBox,
+                        chunkCoord,
+                        [&](std::uint16_t first, std::uint16_t last) {
+                            bound += moversIn(partition.moverEntries_, first, last);
+                        }
+                    );
+                }
+            }
+        );
+        return bound;
+    }
+
+  private:
+    static std::size_t moversIn(
+        const std::vector<ColliderGrid::Entry> &entries, std::uint16_t first, std::uint16_t last
+    ) {
+        const auto begin = std::lower_bound(
+            entries.begin(),
+            entries.end(),
+            first,
+            [](const ColliderGrid::Entry &entry, std::uint16_t slot) { return entry.slot_ < slot; }
+        );
+        const auto end = std::upper_bound(
+            begin,
+            entries.end(),
+            last,
+            [](std::uint16_t slot, const ColliderGrid::Entry &entry) { return slot < entry.slot_; }
+        );
+        return static_cast<std::size_t>(end - begin);
+    }
+
+    // The slots a query reads, as runs of consecutive slots: a level numbers
+    // its cells along x first.
+    template <typename Callback>
+    static void forEachSlotRun(
+        std::uint8_t levels, const ColliderBox &box, IRMath::ivec3 chunkCoord, Callback callback
+    ) {
+        const IRMath::ivec3 origin = IRWorld::Chunk::chunkOriginVoxel(chunkCoord);
+        const IRMath::ivec3 end = origin + IRMath::ivec3(ColliderGrid::kChunkEdge - 1);
+        const IRMath::ivec3 lo = IRMath::clamp(ColliderGrid::floored(box.min_), origin, end);
+        const IRMath::ivec3 hi = IRMath::clamp(ColliderGrid::floored(box.max_), origin, end);
+        for (const int edge : {ColliderGrid::kFineCellEdge, ColliderGrid::kCoarseCellEdge}) {
+            if ((levels & (edge == ColliderGrid::kFineCellEdge ? ColliderGrid::kFineLevel
+                                                               : ColliderGrid::kCoarseLevel)) ==
+                0u) {
+                continue;
+            }
+            const IRMath::ivec3 first = (lo - origin) / edge;
+            const IRMath::ivec3 last = (hi - origin) / edge;
+            for (int z = first.z; z <= last.z; ++z) {
+                for (int y = first.y; y <= last.y; ++y) {
+                    const IRMath::ivec3 row = origin + IRMath::ivec3(0, y, z) * edge;
+                    callback(
+                        ColliderGrid::slotFor(IRMath::ivec3(lo.x, row.y, row.z), chunkCoord, edge),
+                        ColliderGrid::slotFor(IRMath::ivec3(hi.x, row.y, row.z), chunkCoord, edge)
+                    );
+                }
+            }
+        }
+        if ((levels & ColliderGrid::kChunkLevel) != 0u) {
+            callback(ColliderGrid::kChunkSlot, ColliderGrid::kChunkSlot);
+        }
     }
 };
 } // namespace detail

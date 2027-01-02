@@ -1,7 +1,7 @@
 ## Irreden Engine: glslang
 
 ### Details:
--   **Found in modules:** IRRender (build-time tool `ir_glsl_to_msl`, Metal backend only)
+-   **Found in modules:** IRRender (build-time tool `ir_glsl_to_msl`, Metal backend, or `IRREDEN_SHADER_TRANSLATION_TOOLS`)
 -   **Package type:** Static library
 -   **Precompiled:** No
 -   **Version:** vulkan-sdk-1.4.363.0

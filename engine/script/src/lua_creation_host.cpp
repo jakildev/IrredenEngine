@@ -31,6 +31,7 @@
 #include <irreden/render/systems/system_text_to_trixel.hpp>
 #include <irreden/render/systems/system_update_joint_matrices.hpp>
 #include <irreden/render/systems/system_update_voxel_positions_gpu.hpp>
+#include <irreden/render/systems/system_widget_render_label.hpp>
 #include <irreden/spatial/systems/system_build_spatial_index.hpp>
 #include <irreden/update/systems/system_lifetime.hpp>
 #include <irreden/update/systems/system_velocity.hpp>
@@ -125,6 +126,7 @@ const Stage kStages[] = {
     stage<IRSystem::SCREEN_TEXT>(),
 
     stage<IRSystem::TEXT_TO_TRIXEL>(),
+    stage<IRSystem::WIDGET_RENDER_LABEL>(),
     stage<IRSystem::CANVAS_DRAW>(),
     stage<IRSystem::LIFETIME>(),
     stage<IRSystem::VELOCITY_3D>(),

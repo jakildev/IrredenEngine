@@ -102,7 +102,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
         (feedback / "pool.md").write_text("".join(
             f"## 2026-12-19 — snag {index}\nfix {index}\n" for index in range(20)
         ))
-        env = dict(os.environ, HOME=str(root),
+        env = dict(os.environ, HOME=str(root), FLEET_HOME="",
                    FLEET_FEEDBACK_REVIEW_NOW="2026-12-20T12:00:00")
         output = root / "snapshot"
         result = subprocess.run(
@@ -235,7 +235,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions), "--dry-run"],
-                env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
+                env=dict(os.environ, HOME=str(root), FLEET_HOME=""), capture_output=True, text=True,
                 check=True,
             )
             verdict = json.loads(result.stdout)["decisions"][0]
@@ -263,7 +263,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
             subprocess.run(
                 [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions)],
-                env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
+                env=dict(os.environ, HOME=str(root), FLEET_HOME=""), capture_output=True, text=True,
                 check=True,
             )
             rows = [json.loads(line) for line in
@@ -280,7 +280,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
             path.write_text(f"## {today} — first\nfirst body\n")
             result = subprocess.run(
                 [sys.executable, str(ROOT / "review-fleet-feedback"), "digest"],
-                env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
+                env=dict(os.environ, HOME=str(root), FLEET_HOME=""), capture_output=True, text=True,
                 check=True,
             )
             digest = root / "digest.json"
@@ -291,7 +291,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
             subprocess.run(
                 [sys.executable, str(ROOT / "review-fleet-feedback"), "bump",
                  "--digest", str(digest)],
-                env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
+                env=dict(os.environ, HOME=str(root), FLEET_HOME=""), capture_output=True, text=True,
                 check=True,
             )
             reviewed = MODULE.load_reviewed(feedback / ".reviewed-entries")
@@ -311,7 +311,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
             }
             (feedback / ".fix-log.jsonl").write_text(json.dumps(base) + "\n")
             decisions = root / "decisions.json"
-            env = dict(os.environ, HOME=str(root))
+            env = dict(os.environ, HOME=str(root), FLEET_HOME="")
 
             decisions.write_text(json.dumps({
                 "now": "2026-12-10T00:00:00", "complete_read": False,
@@ -367,8 +367,8 @@ class WeeklyFeedbackTest(unittest.TestCase):
                 result = subprocess.run(
                     [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
                      "--manifest", str(manifest), "--decisions", str(decisions), "--dry-run"],
-                    env={**os.environ, "HOME": str(root)}, capture_output=True, text=True,
-                    check=True,
+                    env=dict(os.environ, HOME=str(root), FLEET_HOME=""),
+                    capture_output=True, text=True, check=True,
                 )
                 verdict = json.loads(result.stdout)["decisions"][0]
                 self.assertEqual("propose", verdict["effective"])
@@ -396,8 +396,8 @@ class WeeklyFeedbackTest(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions), "--dry-run"],
-                env={**os.environ, "HOME": str(root),
-                     "FLEET_FEEDBACK_REVIEW_MAX_ISSUES": "1"},
+                env=dict(os.environ, HOME=str(root), FLEET_HOME="",
+                         FLEET_FEEDBACK_REVIEW_MAX_ISSUES="1"),
                 capture_output=True, text=True, check=True,
             )
             verdicts = json.loads(result.stdout)["decisions"]
@@ -409,11 +409,53 @@ class WeeklyFeedbackTest(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "review-fleet-feedback"),
                  "file-tasks", "--dry-run"],
-                env={**os.environ, "HOME": temp, "FLEET_DISPATCH_ID": "dispatch"},
+                env=dict(os.environ, HOME=temp, FLEET_HOME="", FLEET_DISPATCH_ID="dispatch"),
                 capture_output=True, text=True,
             )
             self.assertEqual(2, result.returncode)
             self.assertIn("cue-only", result.stderr)
+
+    def _write_proposal_log(self, fleet_home, **fields):
+        log = fleet_home / "feedback" / ".fix-log.jsonl"
+        log.parent.mkdir(parents=True)
+        row = {"id": "fix-001", "status": "proposed", **fields}
+        log.write_text(json.dumps(row) + "\n")
+        return log
+
+    def _drop_proposal(self, root, fleet_home):
+        decisions = root / "decisions.json"
+        decisions.write_text(json.dumps({"status_transitions": [{
+            "id": "fix-001", "to": "dropped", "notes": "Owner declined",
+        }]}))
+        subprocess.run(
+            [sys.executable, str(ROOT / "review-fleet-feedback"),
+             "apply", "--decisions", str(decisions)],
+            env=dict(os.environ, HOME=str(root), FLEET_HOME=fleet_home),
+            capture_output=True, text=True, check=True,
+        )
+
+    def test_apply_uses_fleet_home_and_leaves_home_log_unchanged(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            home_log = self._write_proposal_log(root / ".fleet")
+            fleet_home = root / "separate-fleet-home"
+            fleet_log = self._write_proposal_log(fleet_home)
+            home_bytes = home_log.read_bytes()
+            self._drop_proposal(root, str(fleet_home))
+            self.assertEqual("dropped", json.loads(fleet_log.read_text())["status"])
+            self.assertEqual(home_bytes, home_log.read_bytes())
+            self.assertTrue((fleet_log.parent / ".review.lock").is_file())
+            self.assertFalse((home_log.parent / ".review.lock").exists())
+
+    def test_apply_preserves_unknown_fix_log_fields(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            extra = {"history": ["2026-12-01T00:00:00", None]}
+            log = self._write_proposal_log(root / ".fleet", future_metadata=extra)
+            self._drop_proposal(root, "")
+            row = json.loads(log.read_text())
+            self.assertEqual("dropped", row["status"])
+            self.assertEqual(extra, row.get("future_metadata"))
 
 
 if __name__ == "__main__":

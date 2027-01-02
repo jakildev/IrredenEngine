@@ -13,6 +13,7 @@
 //   local px = IRText.stepSize(sizePx, direction, font?)  -- next such size
 //   local w, h = IRText.measure(text, spec?, wrapWidth?)  -- free text, GUI trixels
 //   local w, h = IRText.measureCaption(text, spec?)       -- widget text, GUI trixels
+//   local layout = IRText.layoutTable(table, spec?)       -- widget text, GUI trixels
 //
 // A font is an integer handle. A text `spec` is an `IRText.Size` value (absent
 // or nil = LARGE) or a font spec `{ font = <font>, size = <px> }`, where an
@@ -25,6 +26,22 @@
 //
 // `measure` and `measureCaption` part on an `IRText.Size`: free text draws it in
 // that lattice set, a widget draws it in the default font while one draws natively.
+//
+// `layoutTable` lays a table of text out as `IRPrefab::TextTable` does, measured
+// as `measureCaption` measures:
+//
+//   IRText.layoutTable({ header = { "Mode", "Name" },        -- optional
+//                        rows = { { "1", "basic" }, ... },
+//                        width = 300,                         -- GUI trixels
+//                        gap =, minLastColumn =, stackedIndent =,
+//                        columnWidths = { 40 }, columnMaxWidths = { 60 } }, spec?)
+//   -> { stacked = false, columnOffsets = { 0, 52 }, columnWidths = { 40, 248 },
+//        lines = { { row = 0, segments = { { column = 1, offset = 0, text = "Mode" },
+//                                          ... } }, ... } }
+//
+// `row` is 0 on the header line and the row's index otherwise; `column` counts
+// from 1; an offset is from the table's left edge. `gap` and `stackedIndent`
+// default to the width of two characters and `minLastColumn` to that of eight.
 
 #include <sol/sol.hpp>
 
@@ -36,16 +53,21 @@
 #include <irreden/render/text.hpp>
 #include <irreden/render/text_default.hpp>
 #include <irreden/render/text_size_steps.hpp>
+#include <irreden/render/text_table.hpp>
 #include <irreden/render/trixel_font.hpp>
 #include <irreden/render/voxel_text.hpp>
 #include <irreden/render/widget_draw.hpp>
 #include <irreden/render/widget_theme.hpp>
 
+#include <array>
 #include <cstddef>
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace IRScript {
 
@@ -194,6 +216,119 @@ inline LuaWidgetText widgetTextFromLua(const sol::object &value, const char *cal
     return {spec.size_, {spec.font_, spec.sizePx_}};
 }
 
+inline constexpr int kTextTableMaxWidth = 1 << 20;
+
+inline constexpr std::array<std::string_view, 8> kTextTableKeys{
+    "header",
+    "rows",
+    "width",
+    "gap",
+    "minLastColumn",
+    "stackedIndent",
+    "columnWidths",
+    "columnMaxWidths",
+};
+
+// The array in `value`, each element read by `read`, which returns an empty
+// optional for one of the wrong shape. An absent value is an empty list.
+// Raises `<caller>: <what> must be <shape>` on anything else.
+template <typename Element, typename Read>
+std::vector<Element> textTableList(
+    const sol::object &value, const char *caller, const char *what, const char *shape, Read &&read
+) {
+    std::vector<Element> elements;
+    if (!value.valid() || value.get_type() == sol::type::lua_nil) {
+        return elements;
+    }
+    const std::string message = std::string(caller) + ": " + what + " must be " + shape;
+    if (value.get_type() != sol::type::table) {
+        throw sol::error{message};
+    }
+    const sol::table list = value.as<sol::table>();
+    elements.reserve(list.size());
+    for (std::size_t index = 1; index <= list.size(); ++index) {
+        std::optional<Element> element = read(list[index]);
+        if (!element) {
+            throw sol::error{message};
+        }
+        elements.push_back(std::move(*element));
+    }
+    return elements;
+}
+
+inline std::vector<std::string>
+textTableCells(const sol::object &value, const char *caller, const char *what) {
+    return textTableList<std::string>(
+        value,
+        caller,
+        what,
+        "a list of strings",
+        [](const sol::object &cell) -> std::optional<std::string> {
+            if (cell.get_type() != sol::type::string) {
+                return std::nullopt;
+            }
+            return cell.as<std::string>();
+        }
+    );
+}
+
+// The array of whole numbers in [0, kTextTableMaxWidth] under `key`.
+inline std::vector<int>
+textTableWidths(const sol::table &table, const char *key, const char *caller) {
+    return textTableList<int>(
+        table[key],
+        caller,
+        key,
+        "a list of whole numbers, 0 or more",
+        [](const sol::object &entry) -> std::optional<int> {
+            const std::optional<lua_Integer> width = wholeNumberFromLua(entry);
+            if (!width || *width < 0 || *width > kTextTableMaxWidth) {
+                return std::nullopt;
+            }
+            return static_cast<int>(*width);
+        }
+    );
+}
+
+// Calls `use` with the spec a widget built with `spec` draws in. Preparing a
+// font spec's face here, as the widget builders do, is what lets
+// `widgetTextSpec` select it before any such widget exists.
+template <typename Use>
+auto withCaptionSpec(const sol::object &spec, const char *caller, Use &&use) {
+    namespace WidgetDetail = IRPrefab::Widget::detail;
+    const LuaWidgetText caption = widgetTextFromLua(spec, caller);
+    WidgetDetail::prepareWidgetFont(caption.font_);
+    const IRPrefab::Text::TextSpec themeText =
+        WidgetDetail::resolveThemeText(IRPrefab::Widget::defaultTheme());
+    return use(WidgetDetail::widgetTextSpec(themeText, caption.size_, caption.font_));
+}
+
+inline sol::table textTableToLua(sol::state_view lua, const IRPrefab::TextTable::Layout &layout) {
+    sol::table result = lua.create_table();
+    result["stacked"] = layout.stacked_;
+    result["columnOffsets"] = sol::as_table(layout.columnOffsets_);
+    result["columnWidths"] = sol::as_table(layout.columnWidths_);
+    sol::table lines = lua.create_table(static_cast<int>(layout.lines_.size()), 0);
+    for (std::size_t lineIndex = 0; lineIndex < layout.lines_.size(); ++lineIndex) {
+        const IRPrefab::TextTable::Line &line = layout.lines_[lineIndex];
+        sol::table segments = lua.create_table(static_cast<int>(line.segments_.size()), 0);
+        for (std::size_t index = 0; index < line.segments_.size(); ++index) {
+            const IRPrefab::TextTable::Segment &segment = line.segments_[index];
+            segments[index + 1] = lua.create_table_with(
+                "column",
+                segment.column_ + 1,
+                "offset",
+                segment.offset_,
+                "text",
+                segment.text_
+            );
+        }
+        lines[lineIndex + 1] = lua.create_table_with("row", line.row_ + 1, "segments", segments);
+    }
+    result["lines"] = lines;
+    return result;
+}
+
 inline void bindText(LuaScript &script) {
     sol::state &lua = script.lua();
     // Extend (never replace) IRText so a creation's own entries survive.
@@ -291,22 +426,72 @@ inline void bindText(LuaScript &script) {
         return std::make_tuple(extent.x, extent.y);
     };
 
-    // Measures the spec a widget built with `spec` draws in. Preparing a font
-    // spec's face here, as the widget builders do, is what lets
-    // `widgetTextSpec` select it before any such widget exists.
     text["measureCaption"] = [](const std::string &str, sol::object spec) {
-        namespace WidgetDetail = IRPrefab::Widget::detail;
-        const LuaWidgetText caption = widgetTextFromLua(spec, "IRText.measureCaption");
-        WidgetDetail::prepareWidgetFont(caption.font_);
-        const IRPrefab::Text::TextSpec themeText =
-            WidgetDetail::resolveThemeText(IRPrefab::Widget::defaultTheme());
-        const IRMath::ivec2 extent =
-            IRPrefab::Text::measure(
-                str,
-                WidgetDetail::widgetTextSpec(themeText, caption.size_, caption.font_)
-            )
-                .size_;
+        const IRMath::ivec2 extent = withCaptionSpec(
+            spec,
+            "IRText.measureCaption",
+            [&str](const IRPrefab::Text::TextSpec &caption) {
+                return IRPrefab::Text::measure(str, caption).size_;
+            }
+        );
         return std::make_tuple(extent.x, extent.y);
+    };
+
+    text["layoutTable"] = [](sol::this_state state, sol::object tableObject, sol::object spec) {
+        constexpr const char *kCaller = "IRText.layoutTable";
+        if (tableObject.get_type() != sol::type::table) {
+            throw sol::error{std::string(kCaller) + ": the table must be a Lua table"};
+        }
+        const sol::table table = tableObject.as<sol::table>();
+        rejectUnknownKeys(table, kTextTableKeys, kCaller);
+
+        IRPrefab::TextTable::Spec tableSpec;
+        tableSpec.header_ = textTableCells(table["header"], kCaller, "header");
+        const sol::object rows = table["rows"];
+        if (rows.get_type() != sol::type::table) {
+            throw sol::error{std::string(kCaller) + ": rows must be a list of rows"};
+        }
+        const sol::table rowList = rows.as<sol::table>();
+        tableSpec.rows_.reserve(rowList.size());
+        for (std::size_t index = 1; index <= rowList.size(); ++index) {
+            const sol::object row = rowList[index];
+            if (row.get_type() != sol::type::table) {
+                throw sol::error{std::string(kCaller) + ": a row must be a list of strings"};
+            }
+            tableSpec.rows_.push_back(textTableCells(row, kCaller, "a row"));
+        }
+        tableSpec.width_ = integerOption(table, "width", 0, 1, kTextTableMaxWidth, kCaller);
+        if (tableSpec.width_ == 0) {
+            throw sol::error{std::string(kCaller) + ": width is required"};
+        }
+        tableSpec.columnWidths_ = textTableWidths(table, "columnWidths", kCaller);
+        tableSpec.columnMaxWidths_ = textTableWidths(table, "columnMaxWidths", kCaller);
+
+        return withCaptionSpec(spec, kCaller, [&](const IRPrefab::Text::TextSpec &caption) {
+            const int twoCharacters = IRPrefab::Text::measure("mm", caption).size_.x;
+            tableSpec.gap_ =
+                integerOption(table, "gap", twoCharacters, 0, kTextTableMaxWidth, kCaller);
+            tableSpec.minLastColumnWidth_ = integerOption(
+                table,
+                "minLastColumn",
+                4 * twoCharacters,
+                0,
+                kTextTableMaxWidth,
+                kCaller
+            );
+            tableSpec.stackedIndent_ = integerOption(
+                table,
+                "stackedIndent",
+                twoCharacters,
+                0,
+                kTextTableMaxWidth,
+                kCaller
+            );
+            return textTableToLua(
+                sol::state_view{state},
+                IRPrefab::TextTable::layout(tableSpec, caption)
+            );
+        });
     };
 }
 

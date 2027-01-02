@@ -65,6 +65,7 @@ on:
       - Restack carry
       - Rules Sweep
       - Shader Parity
+      - Shader Translation
       - Whitespace
       - Demo presentation
     types: [completed]

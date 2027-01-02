@@ -460,4 +460,74 @@ TEST(ColliderGridTest, QueriesMatchBruteForceInADroppedChunksReusedPartition) {
     EXPECT_EQ(hits.size(), kept.size());
 }
 
+TEST(ColliderGridTest, OccupancyBoundCoversEveryQuery) {
+    using IRPrefab::Spatial::detail::ColliderGridOccupancy;
+    constexpr std::uint32_t kWanted = 1u;
+    constexpr std::uint32_t kUnwanted = 2u;
+    std::uint32_t random = 0x7069u;
+    ColliderGrid grid;
+    std::vector<ColliderRecord> records = seededRecords(1, 3000, 0x7069u, 0.125f);
+    // One box too large for a cell, and one more on each side of a chunk face.
+    records.push_back(record(3001, IRMath::vec3(-20.0f), IRMath::vec3(20.0f)));
+    records.push_back(record(3002, IRMath::vec3(31.0f), IRMath::vec3(32.0f)));
+    records.push_back(record(3003, IRMath::vec3(32.0f), IRMath::vec3(33.0f)));
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        records[i].flags_ = nextRandom(random) % 4u;
+        if (i % 3u == 0u) {
+            grid.insertMover(records[i], IRMath::vec3(static_cast<float>(i % 7u), 0.0f, -2.0f));
+        } else {
+            grid.insertStatic(records[i]);
+        }
+    }
+
+    std::size_t hitQueries = 0;
+    const auto expectBounds = [&](std::uint32_t required, std::uint32_t excluded) {
+        std::vector<ColliderHit> hits;
+        for (const ColliderRecord &item : records) {
+            const IRMath::vec3 displacement(
+                static_cast<float>(item.id_ % 9u) - 4.0f,
+                static_cast<float>(item.id_ % 5u) - 2.0f,
+                0.0f
+            );
+            const ColliderHit query{item, displacement};
+            grid.query(query, hits, required, excluded);
+            hitQueries += hits.empty() ? 0u : 1u;
+            EXPECT_GE(ColliderGridOccupancy::hitBound(grid, query, required, excluded), hits.size())
+                << item.id_;
+        }
+    };
+    // Statics in the tail, then in sorted records, then with removals pending.
+    expectBounds(0u, 0u);
+    grid.build();
+    expectBounds(0u, 0u);
+    expectBounds(kWanted, kUnwanted);
+    const ColliderGridRemoval removal{records[1].id_, records[1].box_};
+    grid.removeStatics(std::span<const ColliderGridRemoval>(&removal, 1));
+    expectBounds(0u, 0u);
+    EXPECT_GT(hitQueries, records.size());
+}
+
+TEST(ColliderGridTest, OccupancyBoundReadsOnlyTheCellsOfTheQuery) {
+    using IRPrefab::Spatial::detail::ColliderGridOccupancy;
+    ColliderGrid grid;
+    for (IREntity::EntityId id = 1; id <= 100; ++id) {
+        // The same chunk as the query, and not one of its cells.
+        grid.insertStatic(record(id, IRMath::vec3(20.5f), IRMath::vec3(21.0f)));
+        grid.insertMover(
+            record(id + 100, IRMath::vec3(12.5f), IRMath::vec3(13.0f)),
+            IRMath::vec3(0.0f)
+        );
+    }
+    grid.insertStatic(record(201, IRMath::vec3(1.0f), IRMath::vec3(2.0f)));
+    grid.insertMover(record(202, IRMath::vec3(3.0f), IRMath::vec3(3.5f)), IRMath::vec3(0.0f));
+    grid.build();
+
+    const auto boundOf = [&grid](IRMath::vec3 min, IRMath::vec3 max) {
+        return ColliderGridOccupancy::hitBound(grid, ColliderHit{record(300, min, max)}, 0u, 0u);
+    };
+    EXPECT_EQ(boundOf(IRMath::vec3(1.0f), IRMath::vec3(1.5f)), 2u);
+    EXPECT_EQ(boundOf(IRMath::vec3(5.0f), IRMath::vec3(6.0f)), 0u);
+    EXPECT_EQ(boundOf(IRMath::vec3(40.0f), IRMath::vec3(41.0f)), 0u);
+}
+
 } // namespace
