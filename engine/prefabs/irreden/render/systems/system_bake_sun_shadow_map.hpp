@@ -421,11 +421,36 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
     // Main-canvas-sized front-most iso-depth scratch + the resolve texture the
     // extra bake dispatch reads. Same buffer-not-texture rationale as the
     // per-axis resolve (Metal has no portable image-atomic syntax); the blit
-    // self-resets the scratch each frame. (Re)allocated on canvas resize only.
+    // self-resets the scratch each frame. Created and replaced only by
+    // prepareWorldPlacedCast().
     ResourceId worldPlacedScratchId_ = 0;
     Buffer *worldPlacedScratch_ = nullptr;
     std::pair<ResourceId, Texture2D *> worldPlacedResolveDepth_{0, nullptr};
     ivec2 worldPlacedResolveSize_ = ivec2(0, 0);
+    // This frame's main-canvas tick casts worldPlacedCasters_ through the pair
+    // above, which then has the main canvas's backing size.
+    bool worldPlacedCastReady_ = false;
+
+    // Admits this frame's world-placed cast and readies its storage, so the
+    // canvas tick never allocates. The admission repeats the bake's own query
+    // because the main canvas can lack a component the tick needs; a frame it
+    // rejects leaves an existing pair resident.
+    void prepareWorldPlacedCast() {
+        worldPlacedCastReady_ = false;
+        if (frameUsesFiniteCoverage_ || frameData_.shadowsEnabled_ == 0 ||
+            worldPlacedCasters_.empty() || mainTextures_ == nullptr || mainPool_ == nullptr ||
+            mainRotation_ == nullptr) {
+            return;
+        }
+        const auto behavior =
+            IREntity::getComponentOptional<C_TrixelCanvasRenderBehavior>(perAxisCanvasEntity_);
+        if (!behavior.has_value() || !behavior.value()->useCameraPositionIso_ ||
+            !IREntity::getComponentOptional<C_CanvasSunShadow>(perAxisCanvasEntity_).has_value()) {
+            return;
+        }
+        ensureWorldPlacedResolve(mainTextures_->size_);
+        worldPlacedCastReady_ = true;
+    }
 
     // (Re)allocate the scratch SSBO + resolve texture to @p mainSize. Runs only
     // on first use and on a canvas resize, not per frame. One seed dispatch of
@@ -471,7 +496,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
             1
         );
         // ALL, not SHADER_STORAGE: the seed also image-writes the resolve
-        // texture, which the per-frame blit image-writes again this tick.
+        // texture, which the per-frame blit image-writes again this frame.
         IRRender::device()->memoryBarrier(BarrierType::ALL);
     }
 
@@ -635,11 +660,9 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         // distance textures, whose data lives behind the image-atomic scratch
         // indirection and reads empty in a second in-tick bake dispatch. A direct
         // second bake therefore cannot consume them. Requires a
-        // voxel main canvas (the frame restore below re-authors its UBO state).
-        if (entity == perAxisCanvasEntity_ && !worldPlacedCasters_.empty() &&
-            mainTextures_ != nullptr && mainPool_ != nullptr && mainRotation_ != nullptr) {
-            ensureWorldPlacedResolve(canvasTextures.size_);
-
+        // voxel main canvas (the frame restore below re-authors its UBO state),
+        // which prepareWorldPlacedCast() admitted.
+        if (entity == perAxisCanvasEntity_ && worldPlacedCastReady_) {
             // Author the MAIN frame fresh so the scatter's output projection
             // (main canvas size, camera raster yaw, camera pan) is known-good
             // regardless of which canvas STAGE_1 left resident. Byte-identical
@@ -1063,6 +1086,7 @@ template <> struct System<BAKE_SUN_SHADOW_MAP> {
         if (!frameUsesFiniteCoverage_) {
             updateSunFrameData();
         }
+        prepareWorldPlacedCast();
     }
 
     void updateSunFrameData() {

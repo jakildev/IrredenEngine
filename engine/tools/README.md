@@ -143,6 +143,29 @@ What follows from the contract:
   target's name is refused. On Windows `<T>` and `<T>.exe` count as the same name,
   and so does the launcher's fixed path in any case.
 
+### Ninja trees
+
+`cmake --preset macos-debug-ninja` configures a second tree in `build-ninja/`.
+`ir-build` always picks the Makefile preset by itself, so name the tree:
+
+```sh
+cmake --preset macos-debug-ninja
+IRREDEN_BUILD_DIR=$PWD/build-ninja fleet-build --target IrredenEngineTest
+ctest --test-dir build-ninja
+```
+
+- **Use it to build and to run unit tests.** The records read makefiles only, so
+  `check`, and every verifier run with `--no-build`, refuses the tree and names
+  its generator.
+- `fleet-run --targets --plan`, `build_input_census.py` and
+  `lint_creation_manifests.py --build-dir` cannot read it either.
+- A failed build is not retried. Ninja generates the tree again by itself when a
+  CMake file changes, so a target added since the last configure builds in one
+  call.
+
+What each tool does in a Ninja tree, with the reading:
+[the trial](../../docs/design/ninja-generator-trial.md).
+
 ## Three-layer config
 
 Highest specificity wins:
@@ -625,6 +648,7 @@ test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate de
 scripts/fleet/tests/test_ir_build_record.sh             # build records against real cmake and make
 scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would miss reach the executable
 scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a failed, raw or unknown earlier build
+scripts/fleet/tests/test_ir_build_ninja_tree.sh         # a Ninja tree: refused by name, no Makefile-only retry
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 python3 scripts/fleet/tests/test_ir_build_record_stamp.py  # the host's make remakes an output made old
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window

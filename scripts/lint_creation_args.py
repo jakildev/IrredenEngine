@@ -20,9 +20,10 @@ FLAG_DECLARATION = re.compile(
 )
 
 
-def tracked_files():
+def tree_files():
     result = subprocess.run(
-        ["git", "-C", str(REPO), "ls-files", "-z", "--", "creations"],
+        ["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others",
+         "--exclude-standard", "--", "creations"],
         capture_output=True,
         check=True,
     )
@@ -54,7 +55,7 @@ def measure(sources):
 
 def scan_tree():
     def sources():
-        for rel in source_paths(tracked_files()):
+        for rel in source_paths(tree_files()):
             path = REPO / rel
             if path.is_file() and not path.is_symlink():
                 yield rel, path.read_bytes()
@@ -69,6 +70,29 @@ def scan_ref(ref):
     names = measure((rel, blobs[files[rel]]) for rel in paths)
     text = ratchet_against.ref_text(REPO, ref, BASELINE.relative_to(REPO).as_posix())
     return names, json.loads(text).get("flags", {}) if text is not None else {}
+
+
+def head_contains(ref):
+    result = subprocess.run(
+        ["git", "-C", str(REPO), "merge-base", "--is-ancestor", ref, "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def print_loose_grading_note(ref):
+    """Say when this run cannot grade as the hosted pull-request run does, which
+    compares the merged tree with its base parent."""
+    if ref is None:
+        reason = "no --against"
+    elif not head_contains(ref):
+        reason = f"HEAD does not contain {ref}"
+    else:
+        return
+    print(f"note: the hosted pull-request run may grade this tree differently ({reason}); "
+          "to match it, run `python3 scripts/lint_creation_args.py --against origin/master` "
+          "on a branch that contains origin/master")
 
 
 def write_baseline(totals, prior):
@@ -118,6 +142,7 @@ def main(argv=None):
         budgets = {root: len(items) for root, items in before.items()}
         if os.environ.get("RATCHET_ALLOW_BASELINE_RAISE") == "1":
             budgets.update(baseline)
+    print_loose_grading_note(args.against)
 
     failed = False
     for root, count in totals.items():

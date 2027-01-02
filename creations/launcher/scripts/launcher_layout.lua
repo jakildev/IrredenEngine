@@ -142,7 +142,8 @@ function L.refreshMetrics()
     return changed
 end
 
--- @p banner is the update row to show, `{ full, short, ready, log }`, or nil.
+-- @p banner is the update row to show, `{ full, short, ready, log }`, or nil;
+-- its `widest`, when it has one, is the text the full form is given room for.
 -- @p pull offers a source pull in place of the update, and leaves the hint out.
 -- @p fixtures is the fixtures button's captions, longest first, or nil for no
 -- button. With it the picker gives up width so the hint keeps its place.
@@ -189,10 +190,11 @@ function L.updateHeader(width, banner, pull, fixtures)
         local x = left + 28
         local room = controls - x - 4
         -- The full text leaves the picker room for a few characters.
-        local wide = L.width(banner.full) + DROPDOWN_INSET + L.width("......") + 24 <= room
+        local span = L.width(banner.widest or banner.full)
+        local wide = span + DROPDOWN_INSET + L.width("......") + 24 <= room
         local text = wide and banner.full or L.fit(banner.short, room)
-        header.banner = { x = x, y = middle(b), text = text }
-        header.picker = picker(x + L.width(text) + (wide and 20 or 34), 140, controls)
+        header.banner = { x = x, y = middle(b), text = text, wide = wide }
+        header.picker = picker(x + (wide and span or L.width(text)) + (wide and 20 or 34), 140, controls)
     else
         local x, full = left + 36, 160 + L.width("M") * 10
         local hintX = (header.fixtures or header.update).x - 22 - L.width(HINT)

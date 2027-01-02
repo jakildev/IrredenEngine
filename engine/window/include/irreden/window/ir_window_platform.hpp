@@ -3,6 +3,9 @@
 
 #include <irreden/window/ir_glfw_window.hpp>
 
+#include <string>
+#include <string_view>
+
 namespace IRWindow {
 
 /// Per-OS adjustments GLFW's hints cannot express, applied around window
@@ -20,6 +23,15 @@ namespace IRWindow {
 ///     top of everything.
 void platformPrepareWindowMode(WindowMode mode);
 void platformApplyWindowMode(GLFWwindow *window, WindowMode mode);
+
+/// Gives the process the taskbar identity @p applicationId (ASCII, at most
+/// 128 characters, no spaces) and returns the identity the OS reports
+/// afterwards. Windows groups a process's windows under the taskbar button of
+/// a shortcut that carries the same id, and reads the id when a window is
+/// first shown, so this runs before the window is created. Returns an empty
+/// string when the OS refused the id, and on every other host, where the call
+/// does nothing.
+std::string platformApplyApplicationId(std::string_view applicationId);
 
 // The returned token belongs to this window; remove it before GLFW destruction.
 // A null token leaves input on the GLFW fallback path.

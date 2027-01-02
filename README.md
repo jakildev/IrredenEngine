@@ -36,8 +36,11 @@ rebuilds the launcher. To refresh uncommitted changes, run
 `engine/tools/bin/ir-build --target IRLauncher` in Git Bash.
 
 Run `.\Irreden.cmd --install` once to add **Irreden** to your Windows Start menu.
-Right-click that shortcut and choose **Pin to taskbar**. The shortcut points to
-this checkout. Repeat the install if you move it.
+Unpin any entry from an earlier install, then right-click that shortcut and
+choose **Pin to taskbar**. The shortcut opens no console: a small window follows
+a build or update, and a failed start shows the end of its log, which is kept in
+`%LOCALAPPDATA%\Irreden`. The shortcut points to this checkout. Repeat the
+install if you move it.
 
 Choose **Voxel editor → Interactive → Run** or press **Enter** with the editor selected.
 Run builds a missing target. Build + Run always builds first and launches only on success. Close the editor to return to the launcher.
