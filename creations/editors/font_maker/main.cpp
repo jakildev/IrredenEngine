@@ -899,13 +899,12 @@ void setHoverHelp() {
     IRPrefab::HoverHelp::set(widgets.sampleText_, "Change the sample text preview.");
     IRPrefab::HoverHelp::set(
         widgets.tableHelp_ = IRPrefab::Widget::makeHitRegion({4, 42}, {160, 64}, -1),
-        "Click to select. Blue: empty, red: missing, orange: malformed, red bar: finding, green: "
-        "unsaved."
+        "Glyph states: blue empty, red missing, orange malformed, red bar finding, green unsaved."
     );
     widgets.gridHelp_ = IRPrefab::Widget::makeHitRegion({4, 112}, {160, 124}, -1);
     IRPrefab::HoverHelp::set(
         widgets.gridHelp_,
-        "Click a texel to toggle it; parity shading shows orientation and red marks findings."
+        "Toggle a texel; parity shading shows orientation and red marks findings."
     );
     IRPrefab::HoverHelp::setProbeTarget(widgets.gridHelp_);
 }

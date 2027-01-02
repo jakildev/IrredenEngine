@@ -57,6 +57,7 @@
 #include <deque>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -140,6 +141,8 @@ struct SculptState {
 
 struct LoftToolState {
     bool active_ = false;
+    /// The line drawn under the mask grids on the last frame, empty for none.
+    std::string_view caption_;
     std::vector<bool> maskXZ_;
     std::vector<bool> maskYZ_;
 };

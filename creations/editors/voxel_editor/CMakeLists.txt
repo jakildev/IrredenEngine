@@ -23,6 +23,7 @@ add_executable(IRVoxelEditor
     panels/components_panel.cpp
     panels/recipes_panel.cpp
     session_checks/camera_checks.cpp
+    session_checks/help_text_checks.cpp
     session_checks/part_checks.cpp
     session_checks/pick_checks.cpp
     session_checks/session_driver.cpp

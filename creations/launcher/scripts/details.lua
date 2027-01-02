@@ -230,7 +230,8 @@ local function drawOptions(d)
             id = IRGui.makeTextInput(x, y, control, h, "", 256)
             IRGui.setTextInputValue(id, opt.value)
         end
-        local field = {opt=opt, id=add(d.fields, id), custom=custom}
+        local field = {opt=opt, id=WidgetList.mark("option:" .. opt.name, add(d.fields, id)),
+            custom=custom}
         d.inputs[#d.inputs+1] = field
         mark(field)
     end
@@ -265,7 +266,8 @@ local function controls(app, d, creation)
         local p = places[slot]
         local action = actions[caption] or { "buildRun", function() app.run(index, true) end }
         add(ids, WidgetList.mark(action[1], IRGui.makeButton(x+p.x, y+p.row*l.buttonRowStep, p.w,
-            L.bodyH+12, L.fit(caption, p.w, action[3]), action[2], action[3] or SMALL)))
+            L.bodyH+12, L.withKey(caption, IRLauncher.shortcut(caption), p.w, action[3]), action[2],
+            action[3] or SMALL)))
     end
     local status = builtText(target) .. "   " .. verdictText(target)
     if not target.rebuildSuggested and manifest.package and target.packagePath ~= "" then
@@ -273,8 +275,9 @@ local function controls(app, d, creation)
     end
     d.lastStatus = nil
     d.statusText = L.fit(status, w)
-    d.status = label(ids, x, l.statusY, d.problem and "" or status, w, L.muted)
-    d.errorLabel = label(ids, x, l.statusY, "", w, invalid)
+    d.status = WidgetList.mark("launchStatus",
+        label(ids, x, l.statusY, d.problem and "" or status, w, L.muted))
+    d.errorLabel = WidgetList.mark("launchError", label(ids, x, l.statusY, "", w, invalid))
     if IRTest then
         IRTest.report("packageControls", manifest.package and "1" or "0")
         IRTest.report("packagePaths", manifest.package and (target.name .. "=" .. target.packagePath) or "")
@@ -369,8 +372,8 @@ function M.show(app, d, creation)
     local count = #d.model.target
     d.global = d.global or count == 0
     local function tab(p, title, active, fn)
-        add(ids, IRGui.makeButton(x+p.x, py+p.y, p.w, l.tabH,
-            L.fit((active and "> " or "") .. title, p.w), fn, SMALL))
+        add(ids, WidgetList.mark("optionTab:" .. title:match("%a+"), IRGui.makeButton(x+p.x, py+p.y,
+            p.w, l.tabH, L.fit((active and "> " or "") .. title, p.w), fn, SMALL)))
     end
     local function choose(global)
         d.options.offset, d.global, d.query = 0, global, ""
@@ -423,8 +426,7 @@ function M.pollPresets(app, d)
     if x >= r.x and x < r.x+r.w and y >= r.y and y < r.y+r.h then
         local opt = d.group[d.options.offset+1+math.floor((y-r.y)/L.details.optionStep)]
         if opt then
-            local hint = opt.help or (opt.kind == "optionalInt" and "Frame count or auto" or opt.kind)
-            status = L.fit(opt.name .. "   " .. hint, r.w)
+            status = L.whole(Options.facts(opt, d.global), r.w)
             if problem then
                 local reason = Options.validate(opt)
                 if reason then problem, global = opt.name .. "   " .. reason, d.global end

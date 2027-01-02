@@ -35,6 +35,9 @@
 //     control and no archive; PACKAGE builds `IRLauncherStubPackage` through
 //     the stub, and the rescan finds and shows the archive it wrote. A target
 //     without `package` shows no control.
+//   * option_help — a hovered launch option shows one whole fact or no line,
+//     an invalid value keeps its error, and the launcher's controls show the
+//     keys bound now: Build and the filter follow a rebind made mid-session.
 //   * run_hand_off — Run hands off to IRLuaWidgetsDemo's screenshot take
 //     (built in <root>/build first) and shows its CLEAN verdict.
 //   * settings_roundtrip — with only a stub `code` on PATH, opening settings
@@ -64,6 +67,7 @@
 //     root-qualified presets and roots survive a save and revert,
 //     and once the worktree is deleted its stale selection launches nothing.
 
+#include "help_checks.hpp"
 #include "session_shots.hpp"
 #include "session_targets.hpp"
 
@@ -613,6 +617,39 @@ const ShotAssertions kDetailsPackageAssertions[] = {
      predicate(&reportMatches, &kOnePackageControl, "package_control_kept")},
     {predicate(&reportMatches, &kNoPackageControl, "package_control_absent")},
 };
+const ReportCheck kOneLaunch{"launches", "1"};
+const ReportCheck kReboundBuild{"log", "BUILD IRDeltaProbe started", true};
+const HelpCheck kHeaderBare{HelpFact::HEADER_BARE};
+const HelpCheck kBuildKeyShown{HelpFact::KEY_ON_BUTTON, "Build", "build"};
+const HelpCheck kRunKeyShown{HelpFact::KEY_ON_BUTTON, "Run", "run"};
+const HelpCheck kFilterKeyShown{HelpFact::KEY_ON_LABEL, "Filter", "filterKey"};
+const HelpCheck kBuildKeyMoved{HelpFact::KEY_IS, "Build", "N"};
+const HelpCheck kFilterKeyMoved{HelpFact::KEY_IS, "Filter", "K"};
+const HelpCheck kScaleModeFact{HelpFact::FACT_SHOWN, "ollision workload"};
+const HelpCheck kWindowModeFact{HelpFact::FACT_SHOWN, "indow"};
+const HelpCheck kNoFact{HelpFact::NO_LINE};
+const HelpCheck kStatusBack{HelpFact::STATUS_BACK, "Build"};
+const HelpCheck kOptionError{HelpFact::ERROR_SHOWN, "--plain-count"};
+
+const ShotAssertions kOptionHelpAssertions[] = {
+    {predicate(&helpHolds, &kHeaderBare, "header_types_no_keys"),
+     predicate(&helpHolds, &kBuildKeyShown, "build_shows_its_key"),
+     predicate(&helpHolds, &kRunKeyShown, "run_shows_its_key"),
+     predicate(&helpHolds, &kFilterKeyShown, "filter_shows_its_key")},
+    {predicate(&helpHolds, &kScaleModeFact, "scale_mode_fact_is_whole")},
+    {predicate(&helpHolds, &kNoFact, "no_fact_no_line")},
+    {predicate(&helpHolds, &kStatusBack, "status_back_when_pointer_leaves")},
+    {predicate(&helpHolds, &kWindowModeFact, "window_mode_fact_is_whole")},
+    {predicate(&helpHolds, &kBuildKeyMoved, "build_key_moved"),
+     predicate(&helpHolds, &kFilterKeyMoved, "filter_key_moved"),
+     predicate(&helpHolds, &kHeaderBare, "header_types_no_keys_after_rebind"),
+     predicate(&helpHolds, &kBuildKeyShown, "build_shows_the_new_key"),
+     predicate(&helpHolds, &kFilterKeyShown, "filter_shows_the_new_key"),
+     predicate(&reportMatches, &kReboundBuild, "new_key_builds"),
+     predicate(&reportMatches, &kOneLaunch, "old_key_does_nothing")},
+    {predicate(&helpHolds, &kOptionError, "error_before_fact")},
+};
+
 const ShotAssertions kRunHandOffAssertions[] = {
     {predicate(&reportMatches, &kRunVerdict, "run_verdict"),
      predicate(&reportMatches, &kVerdictShown, "verdict_shown")},
@@ -750,6 +787,7 @@ const SessionTable kSessionTables[] = {
     {kCatalogTreeShots, kCatalogTreeAssertions},
     {kDetailsBuildShots, kDetailsBuildAssertions},
     {kDetailsPackageShots, kDetailsPackageAssertions},
+    {kOptionHelpShots, kOptionHelpAssertions},
     {kRunHandOffShots, kRunHandOffAssertions},
     {kSettingsShots, kSettingsAssertions},
     {kAssetPreviewShots, kAssetPreviewAssertions},
@@ -770,6 +808,10 @@ void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
     if (g_session == Session::MULTI_ROOT && shotIndex == kMultiRootVanishedShot) {
         std::error_code error;
         std::filesystem::remove_all(g_multiRootBase / kSecondRoot, error);
+    }
+    if (g_session == Session::OPTION_HELP && shotIndex == kOptionHelpReboundShot &&
+        !IRCommand::actions().isRegistered("launcher.build")) {
+        rebindLauncherKeys();
     }
     g_script.aim(shotIndex);
     const SessionTable &table = kSessionTables[static_cast<std::size_t>(g_session)];
@@ -823,6 +865,10 @@ void bindEngineOptions(sol::state &lua, sol::table launcher) {
 
 } // namespace
 
+const SessionScript &sessionScript() {
+    return g_script;
+}
+
 } // namespace IRLauncher
 
 void registerLuaBindings();
@@ -874,7 +920,8 @@ int main(int argc, char **argv) {
     theme.focusRing_ = theme.borderFocused_;
     theme.listRowHover_ = theme.backgroundHover_;
     IRLauncher::g_autoWarmupFrames = IREngine::args().autoScreenshotWarmupFrames();
-    if (IRLauncher::g_session == IRLauncher::Session::DETAILS_BUILD) {
+    if (IRLauncher::g_session == IRLauncher::Session::DETAILS_BUILD ||
+        IRLauncher::g_session == IRLauncher::Session::OPTION_HELP) {
         IRLauncher::useStubBuildTool();
     } else if (IRLauncher::g_session == IRLauncher::Session::DETAILS_PACKAGE) {
         IRLauncher::useStubBuildTool();
@@ -926,6 +973,15 @@ void registerLuaBindings() {
         sol::state &lua = script.lua();
         sol::table launcher = lua.create_named_table("IRLauncher");
         IRLauncher::bindEngineOptions(lua, launcher);
+        // The key of a named command as it is bound now, or "" for none.
+        launcher["shortcut"] = [](const std::string &name) {
+            return IRLauncher::shortcutLabel(name);
+        };
+        launcher["bindingRevision"] = []() {
+            return static_cast<lua_Integer>(
+                IRCommand::getCommandManager().getRegistrationGeneration()
+            );
+        };
         launcher["isInteger"] = &IRArgs::isIntegerToken;
         launcher["isFloat"] = &IRArgs::isFloatToken;
         launcher["setFieldBorder"] = [](lua_Integer id, sol::object color) {

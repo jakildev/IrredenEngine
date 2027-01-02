@@ -353,6 +353,9 @@ function M.reflow(app, view)
     local f = L.tree.filter
     view.chrome[#view.chrome + 1] = IRGui.makeLabel(
         L.tree.x + 8, f.y + 6, "Search", L.muted, L.body)
+    local key = L.tree.key
+    view.chrome[#view.chrome + 1] = WidgetList.mark("filterKey", IRGui.makeLabel(
+        key.x, key.y, L.whole({ IRLauncher.shortcut("Filter") }, key.w), L.accent, L.body))
     view.filter = WidgetList.mark("filter", IRGui.makeTextInput(f.x, f.y, f.w, f.h, "", 40))
     view.placed = { x = f.x, y = f.y, w = f.w, h = f.h }
     view.chrome[#view.chrome + 1] = view.filter

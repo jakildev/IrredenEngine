@@ -8,9 +8,10 @@ local L = {
     section = { 139, 195, 250 }, warning = { 255, 198, 112 },
 }
 
+-- Characters kept clear between the worktree picker and the fixtures button.
+local PICKER_CLEARANCE = 32
 -- The header inset and the chevron reserve of a dropdown, both sides.
 local DROPDOWN_INSET = 24
-local HINT = "/ Search    B Build    Enter Run"
 local TAB_CAPTIONS = { "VOX", "PFB", "PNG", "Data", "Docs", "Lua", "Cfg", "Code" }
 local SHORT_TAB_CAPTIONS = { "VOX", "PFB", "PNG", "Dat", "Doc", "Lua", "Cfg", "Src" }
 
@@ -80,6 +81,22 @@ function L.pick(choices, width, spec)
     return L.fit(choices[#choices], width, spec)
 end
 
+-- The first of @p choices that fits @p width whole, or nothing.
+function L.whole(choices, width, spec)
+    for _, text in ipairs(choices) do
+        if L.width(text, spec) <= width then
+            return text
+        end
+    end
+    return ""
+end
+
+-- @p caption with its shortcut @p key after it while both fit @p width.
+function L.withKey(caption, key, width, spec)
+    local both = caption .. " (" .. key .. ")"
+    return key ~= "" and L.width(both, spec) + 4 <= width and both or L.fit(caption, width, spec)
+end
+
 function L.dropdownItems(items, width, spec)
     local shown = {}
     for index, text in ipairs(items) do
@@ -144,9 +161,9 @@ end
 
 -- @p banner is the update row to show, `{ full, short, ready, log }`, or nil;
 -- its `widest`, when it has one, is the text the full form is given room for.
--- @p pull offers a source pull in place of the update, and leaves the hint out.
+-- @p pull offers a source pull in place of the update.
 -- @p fixtures is the fixtures button's captions, longest first, or nil for no
--- button. With it the picker gives up width so the hint keeps its place.
+-- button. With it the picker gives up width to stay clear of the button.
 function L.updateHeader(width, banner, pull, fixtures)
     local b = L.bodyH
     local header = rect(0, 0, width, L.titleH + 22)
@@ -197,16 +214,11 @@ function L.updateHeader(width, banner, pull, fixtures)
         header.picker = picker(x + (wide and span or L.width(text)) + (wide and 20 or 34), 140, controls)
     else
         local x, full = left + 36, 160 + L.width("M") * 10
-        local hintX = (header.fixtures or header.update).x - 22 - L.width(HINT)
-        local beside = hintX - 14 - x
+        local beside = controls - 36 - PICKER_CLEARANCE * L.width("M") - x
         if fixtures and not pull and beside >= DROPDOWN_INSET + L.width("M") * 10 then
             full = math.min(full, beside)
         end
         header.picker = picker(x, full, controls)
-        local taken = header.picker and header.picker.x + header.picker.w or left
-        if not pull and hintX >= taken + 14 then
-            header.hint = { x = hintX, y = middle(b), text = HINT }
-        end
     end
     L.header = header
 end
@@ -217,6 +229,7 @@ local function updateTree(tree)
     L.tree = tree
     local fieldX = tree.x + 24 + L.width("Search")
     tree.filter = rect(fieldX, tree.y + L.titleBar + 2, tree.x + tree.w - 8 - fieldX, control)
+    tree.key = { x = fieldX - 12, y = tree.filter.y + 6, w = 10 }
     tree.rowTop, tree.rowStep, tree.indent = tree.filter.y + control + 12, L.headingH + 6, 8
     local footer = tree.y + tree.h - control - 8
     tree.rows = math.max(0, math.floor((footer - 4 - tree.rowTop) / tree.rowStep))

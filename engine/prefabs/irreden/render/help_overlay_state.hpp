@@ -4,6 +4,9 @@
 #include <irreden/render/components/component_help_overlay.hpp>
 #include <irreden/render/overlay_state.hpp>
 
+#include <utility>
+#include <vector>
+
 // Accessors for the help overlay's visibility singleton, split from the
 // component the same way `widget_theme.hpp` splits from
 // `components/component_widget_theme.hpp` — `components/` stays POD-only.
@@ -34,6 +37,15 @@ inline void setVisible(bool visible) {
 
 inline bool isVisible() {
     return State::get();
+}
+
+// The rows the overlay lists after the standard ones in its Mouse section.
+// They are text only: whoever reads the gesture publishes its row, and no row
+// repeats a camera drag binding, which the overlay already lists.
+inline void setMouseRows(std::vector<IRComponents::HelpOverlayRow> rows) {
+    auto &overlay = state();
+    overlay.mouseRows_ = std::move(rows);
+    ++overlay.mouseRowsRevision_;
 }
 
 } // namespace IRPrefab::HelpOverlay

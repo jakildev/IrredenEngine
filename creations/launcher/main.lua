@@ -618,13 +618,10 @@ local function buildHeader(width)
     WidgetList.clear(headerWidgets)
     local widgets = headerWidgets
     widgets[#widgets + 1] = IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
-    local name, product, hint = L.header.name, L.header.product, L.header.hint
+    local name, product = L.header.name, L.header.product
     widgets[#widgets + 1] = IRGui.makeLabel(name.x, name.y, "Irreden", L.accent, L.title)
     if product then
         widgets[#widgets + 1] = IRGui.makeLabel(product.x, product.y, "Launcher", nil, L.heading)
-    end
-    if hint then
-        widgets[#widgets + 1] = IRGui.makeLabel(hint.x, hint.y, hint.text, L.muted, L.body)
     end
     local hs = L.header.settings
     widgets[#widgets + 1] = WidgetList.mark("settings", IRGui.makeButton(hs.x, hs.y, hs.w, hs.h,
@@ -755,6 +752,15 @@ IRCommand.createCommand(KEY, PRESSED, IRInput.Key.ESCAPE, function()
     app.refreshDetails()
 end, nil, nil, "Clear", "Clear the filter and the selection")
 
+-- The controls show the keys bound now, so a binding change builds them again.
+local function pollBindings()
+    local revision = IRLauncher.bindingRevision()
+    if revision == app.bindingRevision then return end
+    app.bindingRevision = revision
+    catalogView.reflow(app, app.tree)
+    if not app.settings.open then details.reflow(app, app.details) end
+end
+
 -- Called once a close is accepted, while the dock tree is still live. Before
 -- the first reflow the tree holds no size the user has seen.
 function IRLauncher.onClose()
@@ -852,6 +858,7 @@ local function poll()
     if app.loading then app.pollStartup() end
     if pollUpdateStatus() then buildHeader(L.header.w) end
     pollCheckouts()
+    pollBindings()
     local tool = app.tool
     if tool then
         local lines = tool.handle:poll()
@@ -998,6 +1005,13 @@ if IRLauncher.session() == "details_build" then
     assert(fields["--window-mode"].choices[1] == "normal")
     Options.select(capture, 2)
     assert(table.concat(Options.argv(model, "hidden"), "|") == "--auto-screenshot|--window-mode|hidden")
+end
+if IRLauncher.session() == "option_help" then
+    local dir = "creations/launcher/test/fixture_root/creations/delta"
+    Project.load(app.byDir[dir], app.assetBrowser.index, app.log).sources.IRDeltaProbe =
+        IRLauncher.readProjectText(dir .. "/options.h")
+    app.toggleFixtures()
+    app.select(dir)
 end
 if IRLauncher.session() == "thumbnail_chain" then
     local names = { "thumb_manifest", "thumb_reference", "thumb_screenshot", "thumb_none" }

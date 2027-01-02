@@ -33,6 +33,7 @@ void initEntities(EditorState &editor) {
         editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_CONTROLS ||
         editor.sessionId_ == IRVoxelEditor::Session::Id::SHAPES_ERASE ||
         editor.sessionId_ == IRVoxelEditor::Session::Id::WORKSPACE_RESTORE ||
+        editor.sessionId_ == IRVoxelEditor::Session::Id::HELP_TEXT ||
         editor.sessionId_ == IRVoxelEditor::Session::Id::MATERIAL_TOOLS ||
         editor.sessionId_ == IRVoxelEditor::Session::Id::REGION_TOOLS ||
         editor.sessionId_ == IRVoxelEditor::Session::Id::ARRAY_WORKFLOW ||
@@ -692,9 +693,8 @@ void initEntities(EditorState &editor) {
         .collect("skeleton", editor.skeletonPanel_, IRVoxelEditor::DockSide::LEFT, dockBefore);
     dockBefore = editor.docks_.before();
     using IRPrefab::HoverHelp::set;
-    set(editor.palettePanel_,
-        "Palette starts with 16 named colors. Edit/Add use hex RGB; Load/Save use .gpl. Existing "
-        "voxels keep their colors.");
+    set(editor.palettePanel_, "Palette: colors for new voxels; existing voxels keep theirs.");
+    editor.paletteUi_.describeControls();
     set(editor.animationPanel_, "ANIM: single voxel assets only; entity parts are static.");
     set(editor.addFrameButton_, "Add a blank frame to a single voxel asset.");
     set(editor.duplicateFrameButton_, "Duplicate the current frame of a single voxel asset.");
@@ -712,10 +712,9 @@ void initEntities(EditorState &editor) {
     set(editor.lodCoarseSlider_, "COARSE: coarsest tier the selected part exists at.");
     set(editor.lodTierSlider_, "Preview the parts at the chosen tier.");
     set(editor.lodFollowCheckbox_, "FOLLOW ZOOM: preview the camera zoom's own tier.");
-    set(editor.arrayPanel_,
-        "Copy the selected part (not its children). Preview shows the new copies; Apply keeps the "
-        "source. Undo removes the copies.");
-    set(editor.arrayApplyButton_, "APPLY: create the configured part array as one undo.");
+    set(editor.arrayPanel_, "Array: copies of the selected part, without its children.");
+    set(editor.arrayPreviewToggle_, "Preview: show the new copies before they are made.");
+    set(editor.arrayApplyButton_, "Apply: add the copies in one undo step and keep the source.");
     set(editor.partModeDropdown_,
         "Preview the part in Grid, Detached or Detached Revoxelize mode.");
     set(editor.partSizePanel_, "Set whole-cell dimensions for File > New or Create Part.");

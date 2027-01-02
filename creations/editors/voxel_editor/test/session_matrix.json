@@ -21,6 +21,7 @@
     {"id": "shapes_erase", "args": ["--gui-session", "shapes_erase"]},
     {"id": "workspace_controls", "args": ["--gui-session", "workspace_controls"], "preferences": "workspace"},
     {"id": "workspace_restore", "args": ["--gui-session", "workspace_restore"], "preferences": "workspace", "predecessor": "workspace_controls"},
+    {"id": "help_text", "args": ["--gui-session", "help_text"]},
     {"id": "shadow_rotation", "args": ["--gui-session", "shadow_rotation"]},
     {"id": "rock", "args": ["--gui-session", "rock"]},
     {"id": "mushroom", "args": ["--gui-session", "mushroom"]},

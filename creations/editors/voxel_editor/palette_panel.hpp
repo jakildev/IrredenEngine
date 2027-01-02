@@ -5,6 +5,7 @@
 #include "editor_typography.hpp"
 #include "palette_model.hpp"
 
+#include <irreden/render/hover_help_state.hpp>
 #include <irreden/render/text_metrics.hpp>
 #include <irreden/render/widgets.hpp>
 
@@ -68,6 +69,18 @@ class PalettePanel {
         m_save = button({108, 366}, {84, 18}, "Save");
         m_defaults = button({12, 390}, {180, 18}, "Restore defaults");
         m_statusLabel = label({12, 416}, "16 default colors");
+    }
+
+    // Gives each control its own help line; the panel's own line is the caller's.
+    void describeControls() const {
+        using IRPrefab::HoverHelp::set;
+        set(m_hex, "Hex: six digits, two each for red, green and blue.");
+        set(m_edit, "Edit: give the selected swatch the hex color.");
+        set(m_add, "Add: append the hex color as a new swatch.");
+        set(m_file, "Palette file: the .gpl path to load or save.");
+        set(m_load, "Load: replace the palette with the file's colors.");
+        set(m_save, "Save: write the palette to the file.");
+        set(m_defaults, "Restore defaults: the 16 named starting colors.");
     }
 
     // Called after WIDGET_INPUT; returns true only when selection or palette
