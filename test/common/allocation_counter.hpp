@@ -4,7 +4,8 @@
 // PURPOSE: The witness for an allocation-free steady state. Counts the global
 //   `operator new` calls the calling thread makes after construction;
 //   allocation_counter.cpp replaces the global operator new/delete for the
-//   whole IrredenEngineTest binary to feed it.
+//   whole IrredenEngineTest binary to feed it. AllocationLimit makes the same
+//   calls fail on demand, for tests of a failed allocation.
 
 #include <cstddef>
 
@@ -19,6 +20,17 @@ class AllocationCounter {
 
   private:
     std::size_t m_start;
+};
+
+/// While alive, lets this thread make `allowed` more `operator new` calls and
+/// throws std::bad_alloc from every later one. Scopes do not nest.
+class AllocationLimit {
+  public:
+    explicit AllocationLimit(std::size_t allowed);
+    ~AllocationLimit();
+
+    AllocationLimit(const AllocationLimit &) = delete;
+    AllocationLimit &operator=(const AllocationLimit &) = delete;
 };
 
 } // namespace IRTest

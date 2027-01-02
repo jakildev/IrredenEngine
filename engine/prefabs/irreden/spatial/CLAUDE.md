@@ -93,7 +93,8 @@ per entity however the population is spread, so after `reserve(n)` and
 `clear()`, in either order, the next `n` inserts allocate nothing.
 `BUILD_SPATIAL_INDEX` clears and reserves for every matching row in
 `beginTick`, which keeps its per-entity tick allocation-free from the first
-build. A caller that never reserves still works: `insert` grows the storage.
+build. A caller that never reserves still works: `insert` grows the storage. A
+copied grid does not inherit the reservation, so reserve it again.
 
 ## Opt-in tagging
 

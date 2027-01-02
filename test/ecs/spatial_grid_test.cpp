@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <new>
 #include <random>
 #include <tuple>
 #include <utility>
@@ -415,6 +416,114 @@ TEST(SpatialGridTest, AssignedGridsAreIndependentAndReusable) {
     copy.queryRadius(IRMath::vec3(0.0f), 100.0f, hits);
     ASSERT_EQ(hits.size(), 1u);
     EXPECT_EQ(hits.front().id_, 7u);
+}
+
+TEST(SpatialGridTest, ReservedCopyCoversInsertsAfterClear) {
+    constexpr int kPopulation = 1000;
+    SpatialGrid source{16.0f};
+    source.reserve(kPopulation);
+    source.insert(1, IRMath::vec3(0.0f));
+
+    SpatialGrid constructed{source};
+    SpatialGrid assigned;
+    assigned = source;
+    for (SpatialGrid *grid : {&source, &constructed, &assigned}) {
+        grid->reserve(kPopulation);
+        grid->clear();
+        const IRTest::AllocationCounter counter;
+        for (int i = 0; i < kPopulation; ++i) {
+            grid->insert(
+                static_cast<IREntity::EntityId>(i + 1),
+                IRMath::vec3(IRMath::ivec3(i % 20, i / 20, 0)) * 16.0f
+            );
+        }
+        EXPECT_EQ(counter.allocations(), 0u);
+    }
+}
+
+// Runs `operation` with `allowed` allocations. Returns whether it finished.
+template <typename Operation> bool finishesWithin(std::size_t allowed, Operation operation) {
+    try {
+        const IRTest::AllocationLimit limit(allowed);
+        operation();
+        return true;
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
+}
+
+TEST(SpatialGridTest, FailedReserveKeepsLiveHitsAndCanBeRetried) {
+    constexpr float kCellSize = 16.0f;
+    constexpr int kPopulation = 1000;
+    SpatialGrid source{kCellSize};
+    std::vector<SpatialHit> inserted;
+    for (int i = 0; i < 60; ++i) {
+        const IRMath::vec3 pos(static_cast<float>(i % 7) * 11.0f - 30.0f, 0.0f, 0.0f);
+        inserted.push_back(SpatialHit{static_cast<IREntity::EntityId>(i + 1), pos});
+        source.insert(inserted.back().id_, pos);
+    }
+    const std::vector<SpatialHit> expected = scanInCellOrder(inserted, kCellSize, anyHit);
+    std::vector<SpatialHit> hits;
+
+    // Fails each of the three allocations in turn: the hit arena, the cell
+    // table and the touched-slot list. A fresh copy each time, because storage
+    // that grew before the failure stays grown.
+    for (std::size_t allowed = 0; allowed < 3; ++allowed) {
+        SCOPED_TRACE(testing::Message() << allowed << " allocations allowed");
+        SpatialGrid grid{source};
+        EXPECT_FALSE(finishesWithin(allowed, [&] { grid.reserve(kPopulation); }));
+        grid.queryAabb(IRMath::vec3(-50.0f), IRMath::vec3(50.0f), hits);
+        ASSERT_NO_FATAL_FAILURE(expectSameHits(hits, expected));
+
+        grid.reserve(kPopulation);
+        grid.queryAabb(IRMath::vec3(-50.0f), IRMath::vec3(50.0f), hits);
+        ASSERT_NO_FATAL_FAILURE(expectSameHits(hits, expected));
+
+        grid.clear();
+        const IRTest::AllocationCounter counter;
+        for (int i = 0; i < kPopulation; ++i) {
+            grid.insert(
+                static_cast<IREntity::EntityId>(i + 1),
+                IRMath::vec3(IRMath::ivec3(i % 20, i / 20, 0)) * kCellSize
+            );
+        }
+        EXPECT_EQ(counter.allocations(), 0u);
+    }
+    SpatialGrid grid{source};
+    EXPECT_TRUE(finishesWithin(3, [&] { grid.reserve(kPopulation); }));
+}
+
+TEST(SpatialGridTest, FailedInsertKeepsLiveHitsAndCanBeRetried) {
+    constexpr float kCellSize = 16.0f;
+    SpatialGrid grid{kCellSize};
+    std::vector<SpatialHit> inserted;
+    std::vector<SpatialHit> hits;
+    const auto expectHitsKept = [&] {
+        grid.queryAabb(
+            IRMath::vec3(-2000.0f, 0.0f, 0.0f),
+            IRMath::vec3(2000.0f, 15.0f, 15.0f),
+            hits
+        );
+        expectSameHits(hits, scanInCellOrder(inserted, kCellSize, anyHit));
+    };
+    int failures = 0;
+    // Alternates the cell at the origin with fresh cells so both grow.
+    for (int i = 0; i < 80; ++i) {
+        const SpatialHit hit{
+            static_cast<IREntity::EntityId>(i + 1),
+            i % 2 == 0 ? IRMath::vec3(1.0f)
+                       : IRMath::vec3(static_cast<float>(i - 40) * kCellSize, 0.0f, 0.0f)
+        };
+        std::size_t allowed = 0;
+        while (!finishesWithin(allowed, [&] { grid.insert(hit.id_, hit.pos_); })) {
+            ASSERT_NO_FATAL_FAILURE(expectHitsKept());
+            ++failures;
+            ++allowed;
+        }
+        inserted.push_back(hit);
+        ASSERT_NO_FATAL_FAILURE(expectHitsKept());
+    }
+    EXPECT_GT(failures, 0);
 }
 
 // ---- BUILD_SPATIAL_INDEX system + IRPrefab::Spatial query surface --------
