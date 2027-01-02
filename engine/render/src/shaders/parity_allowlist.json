@@ -91,6 +91,11 @@
       "reason": "No engine creation dispatches the trixel-to-trixel composite, so there is no runtime speed reading for a generated Metal kernel."
     },
     {
+      "stem": "c_voxel_visibility_compact",
+      "kind": "by-design",
+      "reason": "Generated GLSL dispatch dimensions overlaunch Metal's packed cardinal consumers. Stage 1, winner election and stage 2 all measured slower at both zooms with and without winner counting."
+    },
+    {
       "stem": "c_voxel_visibility_compact_ceiling",
       "kind": "by-design",
       "reason": "Generated Metal measured 11-35% slower on the voxelCompact GPU stage in all 24 head cells of the fog-ceiling IRPerfGrid configuration, against a base pair within 3%; the hand-written twin shares the compact body."

@@ -55,15 +55,18 @@ TEST_F(PositionUploadTest, CardinalOcclusionKeepsTiesPartialCoverageAndSubdivisi
     fog.clear(PixelDataFormat::RG_INTEGER, PixelDataType::UINT32, &revealed);
     vec4 position(-1.5f, 2.25f, 10.0f, 1.0f);
     const std::array<std::uint32_t, 3> voxel{0xFFFFFFFFu, 0u, 0u};
+    const std::array points{position, position};
+    const std::array voxels{voxel, voxel};
+    const std::uint32_t activeMask = 3;
     const std::uint32_t one = 1;
-    Buffer positions(&position, sizeof(position), BUFFER_STORAGE_DYNAMIC);
-    Buffer colors(voxel.data(), sizeof(voxel), BUFFER_STORAGE_DYNAMIC);
-    Buffer active(&one, sizeof(one), BUFFER_STORAGE_DYNAMIC);
+    Buffer positions(points.data(), sizeof(points), BUFFER_STORAGE_DYNAMIC);
+    Buffer colors(voxels.data(), sizeof(voxels), BUFFER_STORAGE_DYNAMIC);
+    Buffer active(&activeMask, sizeof(activeMask), BUFFER_STORAGE_DYNAMIC);
     Buffer chunks(&one, sizeof(one), BUFFER_STORAGE_DYNAMIC);
     Buffer compacted(nullptr, 64 * sizeof(std::uint32_t), BUFFER_STORAGE_DYNAMIC);
     Buffer counts(nullptr, 2 * stride, BUFFER_STORAGE_DYNAMIC);
     FrameDataVoxelToCanvas frame{};
-    frame.voxelCount_ = 1;
+    frame.voxelCount_ = 2;
     frame.voxelDispatchGrid_ = ivec2(1);
     frame.trixelCanvasOffsetZ1_ = ivec2(size);
     frame.canvasSizePixels_ = ivec2(size * 2);
@@ -71,7 +74,7 @@ TEST_F(PositionUploadTest, CardinalOcclusionKeepsTiesPartialCoverageAndSubdivisi
     frame.cullIsoMax_ = ivec2(4096);
     frame.visibleIsoBounds_ = ivec4(-4096, -4096, 4096, 4096);
     frame.feederSubCap_ = 1;
-    frame.feederPassTailBase_ = 1;
+    frame.feederPassTailBase_ = 2;
     Buffer uniform(&frame, sizeof(frame), BUFFER_STORAGE_DYNAMIC);
     const IRComponents::FrameDataFogObservers observers{};
     Buffer fogUniform(&observers, sizeof(observers), BUFFER_STORAGE_DYNAMIC);
@@ -79,6 +82,7 @@ TEST_F(PositionUploadTest, CardinalOcclusionKeepsTiesPartialCoverageAndSubdivisi
         std::string(IR_TEST_RENDER_SHADER_DIR) + "/c_voxel_visibility_compact.glsl";
     ShaderProgram program{std::vector{ShaderStage{path.c_str(), ShaderType::COMPUTE}}};
     std::vector<std::int32_t> pixels(size * size);
+    VoxelIndirectDispatchParams result{};
     auto admitted = [&] {
         hiZ.subImage2D(
             0,
@@ -105,10 +109,25 @@ TEST_F(PositionUploadTest, CardinalOcclusionKeepsTiesPartialCoverageAndSubdivisi
         device()->dispatchCompute(1, 1, 1);
         device()->memoryBarrier(BarrierType::ALL);
         device()->finish();
-        VoxelIndirectDispatchParams result{};
         counts.getSubData(0, sizeof(result), &result);
         return result.visibleCount;
     };
+    // The indirect grid must match the cardinal consumers even when excess
+    // groups would exit early and leave the same pixels and visible count.
+#if defined(IR_GRAPHICS_METAL)
+    constexpr unsigned expectedGroupsX = 1;
+    constexpr unsigned expectedGroupsZ = 8;
+#else
+    constexpr unsigned expectedGroupsX = 2;
+    constexpr unsigned expectedGroupsZ = 32;
+#endif
+    frame.voxelRenderOptions_ = ivec2(2, 1);
+    ASSERT_EQ(admitted(), 2u);
+    EXPECT_EQ(result.numGroupsX, expectedGroupsX);
+    frame.voxelRenderOptions_ = ivec2(2, 16);
+    ASSERT_EQ(admitted(), 2u);
+    EXPECT_EQ(result.numGroupsZ, expectedGroupsZ);
+    frame.voxelCount_ = 1;
     for (int mode : {0, 1, 2}) {
         for (int density : {1, 4, 16}) {
             for (int cardinal = 0; cardinal < 4; ++cardinal) {

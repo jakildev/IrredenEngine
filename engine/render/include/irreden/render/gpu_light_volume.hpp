@@ -88,7 +88,7 @@ static_assert(sizeof(LightVolumeParams) == 48, "LightVolumeParams must match std
 /// bitfields occupy the remainder (see `kLightOcclusionHeaderByteSize`
 /// consumers in `system_build_light_occlusion_grid.hpp` and the SSBO
 /// declarations in `c_propagate_light_volume.glsl` /
-/// `metal/c_propagate_light_volume.metal`). The header avoids a second
+/// the generated Metal propagation kernel). The header avoids a second
 /// buffer slot — Metal compute encoders share one global
 /// `setBuffer(slot)` table per encoder, so a UBO and SSBO at the same
 /// slot fight; embedding the header in the SSBO sidesteps the conflict

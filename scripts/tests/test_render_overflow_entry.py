@@ -76,7 +76,7 @@ def adapter(dialect):
 @unittest.skipUnless(COMPILER, "C++ host compiler required")
 class OverflowEntryTest(unittest.TestCase):
     def test_full_signed_range_and_total_order(self):
-        for dialect in ("glsl", "metal"):
+        for dialect in ("glsl",):
             with self.subTest(backend=dialect):
                 source = adapter(dialect)
                 result = run_host(source)

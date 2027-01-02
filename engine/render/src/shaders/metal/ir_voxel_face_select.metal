@@ -113,7 +113,7 @@ static float fogColumnReveal(
 // vision-circle center. The drop keeps a
 // column iff this is > 0; kFogHiddenKeepCells widens the keep into a ring of
 // fog-hidden columns so FOG_TO_TRIXEL's image-space cut has hidden matter to
-// repaint. Mirrored in c_voxel_visibility_compact.metal's kCullSafetyCells
+// repaint. Mirrored in the generated visibility compact kernel's kCullSafetyCells
 // (keep superset). Grid-memory / OOB / placeholder short-circuits match
 // fogColumnReveal. GLSL twin in ../ir_voxel_face_select.glsl.
 constant float kFogColumnCellHalf = 0.5f;

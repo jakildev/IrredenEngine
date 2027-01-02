@@ -27,8 +27,6 @@ OVERFLOW_WIDTH_SITES = {
          r"idx \* kFaceSortRecordWords", 1),
         ("scatter reader", "peraxis_scatter.metal",
          r"instanceId \* kFaceSortRecordWords", 3),
-        ("fog reader", "c_fog_overflow_faces.metal",
-         r"gid \* kFaceSortRecordWords", 1),
         ("light reader", "c_light_overflow_faces.metal",
          r"gid \* kFaceSortRecordWords", 1),
     ),
@@ -149,7 +147,7 @@ class SourceFaceOrderTest(unittest.TestCase):
         system_path = ROOT / "engine/prefabs/irreden/render/systems/system_voxel_to_trixel.hpp"
         system = system_path.read_text()
         self.assertIn("std::size_t{kFaceSortRecordWords} * orderCapacity", system)
-        for dialect in ("glsl", "metal"):
+        for dialect in ("glsl",):
             with self.subTest(backend=dialect):
                 assert_overflow_width_sites(self, dialect)
                 source = adapter(dialect)
@@ -163,7 +161,7 @@ class SourceFaceOrderTest(unittest.TestCase):
             ("emitter", "index * kFaceSortRecordWords", "index * 3u"),
             ("reader", "instanceId * kFaceSortRecordWords", "instanceId * 3u"),
         )
-        for dialect in ("glsl", "metal"):
+        for dialect in ("glsl",):
             source = adapter(dialect)
             for name, before, after in sites:
                 with self.subTest(backend=dialect, site=name):
