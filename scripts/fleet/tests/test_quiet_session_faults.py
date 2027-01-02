@@ -484,8 +484,17 @@ class Handover(QuietFaults):
 
     def setUp(self):
         super().setUp()
+        # (stamp, seconds): the first read of the counters from `stamp` on returns that late.
+        self.slow_read = None
         meta = self.q.read_json(self.lease / LEASE)
         self.other = self.q.parker_dir(self.lease, meta) / f"{self.OTHER}.json"
+
+    def snapshot(self, *args):
+        counters = super().snapshot(*args)
+        if self.slow_read and self.clock >= self.slow_read[0]:
+            (_, seconds), self.slow_read = self.slow_read, None
+            self.advance(seconds)
+        return counters
 
     def write_other(self, **values):
         """The row of a parker beside the session's, as it would publish it."""
@@ -513,19 +522,29 @@ class Handover(QuietFaults):
         self.work += [(self.began + begun, self.began + ended, 2) for begun, ended in held_work]
         self.at(self.began + 10, lambda: self.end_hold("next"))
 
-    def hand_over(self, held_work=(), reaped=0.0):
-        """Both windows; the report of the second, None where it was refused."""
+    def hand_over(self, held_work=(), reaped=0.0, *, drain=DRAIN, reaped_at=REAPED,
+                  serialized=False):
+        """Both windows; the report of the second, None where it was refused.
+
+        With `serialized` the first hold stops runtimes, so the second waits for its end.
+        """
         self.code = None
         self.request()
-        self.at(BARRIER, self.hold)
+        first = {"hold_runtimes": "on"} if serialized else {}
+        self.at(BARRIER, lambda: self.request(
+            phase="held", held_at=self.clock, barrier_at=self.clock, **first))
         self.children = {77: 8.0}
         self.at(BARRIER, lambda: self.write_other(
             measurement_root=77, covered_through=self.clock))
-        self.at(BARRIER + 10, lambda: self.request(
-            "next", phase="waiting", drain_seconds=self.DRAIN_SECONDS))
+        self.at(min(BARRIER + 10, drain), lambda: self.request(
+            "next", phase="waiting", drain_seconds=max(RELEASE - drain, 0) + self.DRAIN_SECONDS))
+        if serialized:
+            for second in range(int(BARRIER) + 1, int(RELEASE) + 1):
+                self.at(second, lambda: self.write_other(
+                    measurement_root=77, covered_through=self.clock))
         self.at(RELEASE, self.end_hold)
-        self.at(self.REAPED, lambda: self.reap(reaped))
-        self.at(self.DRAIN, lambda: self.beside(lambda: self.drain_next(held_work)))
+        self.at(reaped_at, lambda: self.reap(reaped))
+        self.at(drain, lambda: self.beside(lambda: self.drain_next(held_work)))
         self.at(1100.0, self.drop)
         self.assertEqual(self.park(), 0)
         self.assertEqual(self.reports[0], ["GUARDED"])
@@ -555,6 +574,65 @@ class Handover(QuietFaults):
                 # The lease settles anew after that sample.
                 self.assertGreaterEqual(self.began, busy + 4)
                 self.assertLess(self.began, busy + 6)
+
+    # Each way the collected CPU of the first window's benchmark can be in no row yet, though
+    # every row reaches the start of the drain. With the instant before which no hold may begin.
+    UNCOUNTED = {
+        "read before the drain, stamped after it": (
+            RELEASE + 2, (RELEASE + 1, .09),
+            {"reaped_at": RELEASE + 1.01, "drain": RELEASE + 1.075}),
+        "a drain that began under the first hold": (
+            RELEASE + 1, None,
+            {"reaped_at": RELEASE + .02, "drain": RELEASE - 1.35, "serialized": True}),
+        "a parker already noted when the first hold began": (
+            RELEASE + 2, (RELEASE + 1, .09),
+            {"reaped_at": RELEASE + 1.01, "drain": BARRIER - 1.35, "serialized": True}),
+    }
+
+    def each_uncounted(self, check):
+        """`check(counted, reaped, hand_over)` for each, with CPU to collect and with none."""
+        for name, reaped in itertools.product(self.UNCOUNTED, (0.0, 8.0)):
+            counted, slow_read, schedule = self.UNCOUNTED[name]
+            with self.fresh((name, reaped)), patch.object(self.q, "HOLDS_RUNTIMES", True):
+                self.slow_read = slow_read
+                check(counted, reaped, functools.partial(
+                    self.hand_over, reaped=reaped, **schedule))
+
+    def test_cpu_that_no_row_has_counted_is_waited_out(self):
+        def check(counted, reaped, hand_over):
+            self.assertEqual(hand_over(), ["GUARDED"])
+            self.assertGreaterEqual(self.began, counted)
+            if reaped:
+                busy = self.busy_samples()[0]
+                self.assertGreaterEqual(busy, counted)
+                self.assertGreaterEqual(self.began, busy + 4)
+                self.assertLess(self.began, busy + 6)
+
+        self.each_uncounted(check)
+
+    def test_work_inside_a_hold_after_such_a_wait_is_named(self):
+        def check(_, reaped, hand_over):
+            report = hand_over([(.05, .6)])
+            self.assertEqual(report[:2], ["BREACH", "pane uncovered"])
+            self.assertRegex(report[2], r"^pane busy ")
+            self.assertGreater(float(report[2].split("-")[-1]), self.began)
+
+        self.each_uncounted(check)
+
+    def test_a_first_hold_that_never_ends_is_the_cause_named(self):
+        with patch.object(self.q, "HOLDS_RUNTIMES", True):
+            self.at(BARRIER, lambda: self.request(
+                "first", phase="held", held_at=self.clock, barrier_at=self.clock,
+                hold_runtimes="on"))
+            self.at(BARRIER, lambda: self.request(
+                "next", phase="waiting", drain_seconds=self.DRAIN_SECONDS))
+            self.at(BARRIER + 5, lambda: self.beside(lambda: self.drain_next(())))
+            self.at(1100.0, self.drop)
+            self.request("first")
+            self.assertEqual(self.park(), 0)
+        self.assertEqual((self.code, self.phase), (75, "draining"))
+        self.assertEqual(len(self.said.splitlines()), 1)
+        self.assertRegex(self.said, r"QUIET-REFUSED window pid=42 .* still holds")
 
     def test_work_inside_the_hold_is_named(self):
         """Whether or not the hold begins inside the sample that has the work."""
@@ -598,7 +676,8 @@ class Handover(QuietFaults):
                 self.at(self.SHOWN, lambda: self.write_other(covered_through=self.clock))
                 self.assertEqual(self.hand_over(), ["GUARDED"])
                 self.assertGreaterEqual(self.began, self.SHOWN)
-                self.assertLess(self.began, self.SHOWN + .2)
+                # A sweep with an unusable stamp notes no row, so the session shows one sample more.
+                self.assertLess(self.began, self.SHOWN + 1.2)
 
     def test_a_row_that_never_shows_it_refuses_the_hold(self):
         for name, row in self.unshown().items():

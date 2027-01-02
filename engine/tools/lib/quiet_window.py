@@ -1081,14 +1081,50 @@ def check_coverage(tag: str, parkers: list[dict]) -> None:
                 raise IncompletePoll(f"{tag} parker pid={row['pid']} {key} is not a time")
 
 
-def stale_parkers(lease: dict, since: float) -> list[int]:
-    """The pids of the lease's live parkers whose row says nothing of the time up to `since`.
+class Evidence:
+    """Which parkers' rows show all CPU used up to `since`, over the polls of one drain."""
 
-    Such a row can still read parked while its parker takes the sample that
-    will read busy. Each parker is asked: a fresh row of one says nothing of
-    what another has yet to publish.
-    """
-    return [row["pid"] for row in lease["parkers"] if float(row.get("covered_through", 0)) < since]
+    def __init__(self, since: float) -> None:
+        # Infinite while another window's hold keeps this one waiting: no row is fresh then.
+        self.since = since
+        # The first coverage seen from each session parker that reaches `since`.
+        self.reached: dict[int, float] = {}
+
+    def watch_hold(self, record_id: str, record: dict) -> None:
+        """Start over once a hold that kept the window of `record` waiting has ended.
+
+        That hold's command is collected only after its release, which adds all
+        the CPU it used to its session. A record that cannot be read tells nothing.
+        """
+        try:
+            waits = holding_window(record_id, record) is not None
+        except InvalidRecord:
+            return
+        if waits:
+            self.since = math.inf
+        elif self.since == math.inf:
+            self.since = now()
+            self.reached.clear()
+
+    def stale(self, lease: dict) -> list[int]:
+        """The pids of the lease's live parkers whose row can lack CPU used before `since`.
+
+        Such a row can read parked while its parker takes the sample that will
+        read busy. Each parker is asked: a fresh row of one says nothing of what
+        another has yet to publish. A sample is stamped after its counters were
+        read, and a session parker judges the time between two samples with the
+        later one. So its first row that reaches `since` does not do: the next
+        one's sample began after that stamp.
+        """
+        pids = []
+        for row in lease["parkers"]:
+            pid, covered = row["pid"], float(row.get("covered_through", 0))
+            fresh = covered >= self.since
+            if fresh and row.get("session"):
+                fresh = covered > self.reached.setdefault(pid, covered)
+            if not fresh:
+                pids.append(pid)
+        return pids
 
 
 def lease_rows(quiet_seconds: float = math.inf, *, admission: bool = False) -> list[dict]:
@@ -2988,7 +3024,7 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
     return True
 
 
-def refusal_causes(record_id: str, record: dict) -> list[str]:
+def refusal_causes(record_id: str, record: dict, evidence: Evidence) -> list[str]:
     """What still keeps the window of `record` from its hold, a line for each."""
     causes = []
     try:
@@ -2996,13 +3032,14 @@ def refusal_causes(record_id: str, record: dict) -> list[str]:
     except IncompletePoll as error:
         return [str(error)]
     for row in leases:
-        stale = stale_parkers(row, float(record["draining_at"]))
+        # Under another window's hold no row is fresh, and that hold is the cause.
+        stale = evidence.stale(row) if evidence.since < math.inf else []
         if row["state"] != "parked" or stale:
             age = int(now() - float(row["created_at"]))
             cause = f"{row['tag']} pid={row['holder_pid']} state={row['state']} age={age}s"
             if stale:
                 pids = ",".join(map(str, stale))
-                cause += f" no sample since the drain began from parker pid={pids}"
+                cause += f" no fresh sample from parker pid={pids}"
             causes.append(cause)
     holder = holding_window(record_id, record)
     if holder:
@@ -3036,18 +3073,19 @@ def drain_window(record_id: str) -> int:
         draining_at + min(float(record["drain_seconds"]), float(record["max_seconds"])),
         float(record.get("budget_ends_at", math.inf)),
     )
+    evidence = Evidence(draining_at)
     incomplete = None
     while now() < deadline:
         if disabled_row():
             return 77
+        # Before the sweep, so that a row is asked for what the end of a hold added.
+        evidence.watch_hold(record_id, record)
         try:
             leases = lease_rows(settle_quiet(record), admission=True)
             incomplete = None
-            # Work of the window before this one can still be in a sample that
-            # no row shows yet.
-            quiet = all(
-                row["state"] == "parked" and not stale_parkers(row, draining_at) for row in leases
-            )
+            # Every lease is asked, so that each parker's first fresh row is noted.
+            stale = [pid for row in leases for pid in evidence.stale(row)]
+            quiet = not stale and all(row["state"] == "parked" for row in leases)
             if quiet and enter_hold(record_id, leases, deadline):
                 return 0
         except IncompletePoll as error:
@@ -3055,7 +3093,7 @@ def drain_window(record_id: str) -> int:
         except SwitchedOff:
             return 77
         time.sleep(0.1)
-    causes = [incomplete] if incomplete else refusal_causes(record_id, record)
+    causes = [incomplete] if incomplete else refusal_causes(record_id, record, evidence)
     if budget_ended(record):
         return refuse_ended_budget(record, causes)
     return refuse_unless_off(causes)
