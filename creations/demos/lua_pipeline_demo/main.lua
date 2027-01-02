@@ -25,8 +25,11 @@ local update = IRPipeline.voxelUpdate({
         SystemName.REBUILD_GRID_VOXELS_IMPLICIT,
     },
 })
-local render = IRPipeline.unlitWorld()
-local present = IRPipeline.present({ with = { SystemName.DEBUG_OVERLAY } })
+local render = { IRPipeline.system(SystemName.TEXT_TO_TRIXEL) }
+for _, id in ipairs(IRPipeline.unlitWorld()) do
+    table.insert(render, id)
+end
+local present = IRPipeline.present({ with = { SystemName.DEBUG_OVERLAY, SystemName.SCREEN_TEXT } })
 
 table.insert(update, lifetime)
 for _, name in ipairs({
@@ -142,6 +145,11 @@ local hudDrawSysId = IRSystem.registerSystem({
 })
 
 table.insert(render, hudDrawSysId)
+IRGui.makeLabel(8, 72, "Lua builds this render pipeline.", { 235, 235, 235 }, {
+    font = IRText.builtin(),
+    size = 12,
+})
+table.insert(render, IRPipeline.system(SystemName.WIDGET_RENDER_LABEL))
 for _, id in ipairs(present) do
     table.insert(render, id)
 end

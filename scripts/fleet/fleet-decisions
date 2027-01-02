@@ -1282,7 +1282,8 @@ if fix_log.exists():
         if row.get("source_pass"):
             weekly_rows.append(row)
 owner_proposals = [row for row in weekly_rows
-                   if row.get("outcome") == "propose" and not row.get("tracking_issue")]
+                   if row.get("outcome") == "propose" and row.get("status") == "proposed"
+                   and not row.get("tracking_issue")]
 filed_marker = feedback_root / ".weekly-filed-seen"
 filed_rows, filed_advanced = read_unseen(feedback_root / ".weekly-filed.jsonl",
                                          filed_marker)

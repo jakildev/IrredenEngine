@@ -996,6 +996,30 @@ inline void queryColliders(
     }
 }
 
+/// At least as many as the hits `queryColliders` returns for the same
+/// arguments, read from the occupancy of the cells it visits.
+inline std::size_t queryHitBound(
+    const IRComponents::C_ColliderIndex &index,
+    const Spatial::ColliderHit &query,
+    std::uint32_t requiredFlags,
+    std::uint32_t excludedFlags
+) {
+    using Spatial::detail::ColliderGridOccupancy;
+    std::size_t bound =
+        ColliderGridOccupancy::hitBound(index.grid_, query, requiredFlags, excludedFlags);
+    for (const IRComponents::ColliderClassPartition &partition : index.partitions_) {
+        if (!partition.movers_.empty()) {
+            bound += ColliderGridOccupancy::hitBound(
+                partition.grid_,
+                query,
+                requiredFlags,
+                excludedFlags
+            );
+        }
+    }
+    return bound;
+}
+
 /// The solids a response body can meet and the listeners a contact can name:
 /// the statics, this build's class 0 movers and the held records of the other
 /// classes. Counts the bodies this build sampled that respond to each other.

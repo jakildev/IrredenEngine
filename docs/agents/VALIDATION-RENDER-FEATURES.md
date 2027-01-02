@@ -139,8 +139,11 @@ not the broader confinement rule in
   direction, old in new, but never grade it as this clause's gate.
 - **Limit.** Exact colour locality assumes the surface colour is constant across
   neighbouring samples. A shaded gradient can miss on a correct coverage fix.
-  Removal, output scales other than 2, OpenGL, and stages whose samples are not
-  axis-aligned screen blocks have not been measured.
+  OpenGL has been measured at output scale 1 only: on six `IRShapeDebug` rows at
+  1280×720, where `w` is 2 and the window is 5×5, all 268 changed runs were 2
+  pixels wide and all 536 changed pixels were found. Removal, output scales
+  above 2, and stages whose samples are not axis-aligned screen blocks have not
+  been measured.
 
 The clause was measured over seven `IRShapeDebug` reference rows on Metal at
 2560×1440 and output scale 2. The cardinal canvas sample is 2 framebuffer

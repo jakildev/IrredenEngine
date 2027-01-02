@@ -1,11 +1,14 @@
-"""A session parker whose reads fail, for every read it makes.
+"""A session parker whose reads fail, for every read it makes, and a hold right after another.
 
 The subject is engine/tools/lib/quiet_window.py; `lib_quiet_faults` is its simulated host.
 """
 
+import contextlib
 import functools
+import io
 import itertools
 import os
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -465,6 +468,378 @@ class SessionFaults(QuietFaults):
                 self.assertEqual(bool(self.rows), bound)
                 self.assertGreaterEqual(self.ended_at, 1020.0)
                 self.assertLess(self.ended_at, 1023.0)
+
+
+class Handover(QuietFaults):
+    """A window that waits behind a held one, and begins its drain right after that one's release.
+
+    The parker samples whole seconds, so the sample of RELEASE is still being taken at DRAIN.
+    The first window's benchmark is a tree of its own, which its park's row names.
+    """
+
+    DRAIN = RELEASE + .65
+    REAPED = RELEASE + .05
+    DRAIN_SECONDS = 10
+    OTHER = 900
+
+    def setUp(self):
+        super().setUp()
+        # (stamp, seconds): the first read of the counters from `stamp` on returns that late.
+        self.slow_read = None
+        meta = self.q.read_json(self.lease / LEASE)
+        self.other = self.q.parker_dir(self.lease, meta) / f"{self.OTHER}.json"
+
+    def snapshot(self, *args):
+        counters = super().snapshot(*args)
+        if self.slow_read and self.clock >= self.slow_read[0]:
+            (_, seconds), self.slow_read = self.slow_read, None
+            self.advance(seconds)
+        return counters
+
+    def write_other(self, **values):
+        """The row of a parker beside the session's, as it would publish it."""
+        self.q.atomic_json(self.other, {
+            "pid": self.OTHER, "start_time": 1, "state": "parked", "quiet_since": START, **values})
+
+    def reap(self, seconds):
+        """The benchmark ends, and its parent's total takes the CPU seconds it used."""
+        self.children.clear()
+        self.other.unlink()
+        self.work.append((self.clock, self.clock + .01, seconds / .01))
+
+    def drain_next(self, held_work):
+        args = self.parser.parse_args(["barrier", "next"])
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.code = args.func(args)
+        self.said, self.answered_at = said.getvalue(), self.clock
+        record = self.q.read_json(self.q.RECORDS / "next" / RECORD)
+        self.phase = record["phase"]
+        if self.code:
+            self.run_cmd("refuse", "next")
+            return
+        self.began = record["barrier_at"]
+        self.work += [(self.began + begun, self.began + ended, 2) for begun, ended in held_work]
+        self.at(self.began + 10, lambda: self.end_hold("next"))
+
+    def hand_over(self, held_work=(), reaped=0.0, *, drain=DRAIN, reaped_at=REAPED,
+                  serialized=False):
+        """Both windows; the report of the second, None where it was refused.
+
+        With `serialized` the first hold stops runtimes, so the second waits for its end.
+        """
+        self.code = None
+        self.request()
+        first = {"hold_runtimes": "on"} if serialized else {}
+        self.at(BARRIER, lambda: self.request(
+            phase="held", held_at=self.clock, barrier_at=self.clock, **first))
+        self.children = {77: 8.0}
+        self.at(BARRIER, lambda: self.write_other(
+            measurement_root=77, covered_through=self.clock))
+        self.at(min(BARRIER + 10, drain), lambda: self.request(
+            "next", phase="waiting", drain_seconds=max(RELEASE - drain, 0) + self.DRAIN_SECONDS))
+        if serialized:
+            for second in range(int(BARRIER) + 1, int(RELEASE) + 1):
+                self.at(second, lambda: self.write_other(
+                    measurement_root=77, covered_through=self.clock))
+        self.at(RELEASE, self.end_hold)
+        self.at(reaped_at, lambda: self.reap(reaped))
+        return self.reports_of_both(drain, held_work)
+
+    def slip_in(self, held_work=(), reaped=0.0, *, over, runtimes="on"):
+        """As `hand_over`, for a first hold that begins after the second window's sweep.
+
+        That sweep found all quiet, and its check inside the lock comes late: in
+        the first hold, or with that hold `over` and its CPU collected. With
+        `runtimes` off the two holds may overlap, and that check lets the second begin.
+        """
+        self.code = None
+        for name in ("hold", "next"):
+            self.request(name, phase="waiting", drain_seconds=20, hold_runtimes=runtimes)
+        enter_hold, sampled = self.q.enter_hold, RELEASE + 3
+        checks = []
+
+        def late_check(name, *rest):
+            if not checks:
+                self.assertLess(self.clock, sampled - .1)
+                self.q.time.sleep(sampled - .05 - self.clock)
+                self.assertTrue(enter_hold("hold", self.q.lease_rows()))
+                self.at(sampled - .03, self.end_hold)
+                self.at(sampled + .02, lambda: self.work.append(
+                    (self.clock, self.clock + .01, reaped / .01)))
+                if over:
+                    self.q.time.sleep(.09)
+            checks.append(enter_hold(name, *rest))
+            return checks[-1]
+
+        with patch.object(self.q, "enter_hold", late_check):
+            report = self.reports_of_both(self.DRAIN, held_work)
+        self.assertEqual(checks, [False, True] if runtimes == "on" else [True])
+        return report
+
+    def reports_of_both(self, drain, held_work):
+        self.at(drain, lambda: self.beside(lambda: self.drain_next(held_work)))
+        self.at(1100.0, self.drop)
+        self.assertEqual(self.park(), 0)
+        self.assertEqual(self.reports[0], ["GUARDED"])
+        self.assertIsNotNone(self.code)
+        self.assertEqual(len(self.reports), 1 if self.code else 2)
+        return None if self.code else self.reports[1]
+
+    def busy_samples(self):
+        return [row["covered_through"] for row in self.rows
+                if row["state"] == "busy" and BARRIER < row["covered_through"] < BARRIER + 40]
+
+    def test_a_quiet_handover_is_guarded(self):
+        self.assertEqual(self.hand_over(), ["GUARDED"])
+
+    def test_work_before_the_drain_is_waited_out(self):
+        """Its own work, or the CPU of the first window's benchmark, counted once it is reaped."""
+        cases = {
+            "work": ([(RELEASE + .05, RELEASE + .45, 1)], 0.0),
+            "reaped": ([], 8.0),
+        }
+        for name, (work, reaped) in cases.items():
+            with self.fresh(name):
+                self.work += work
+                self.assertEqual(self.hand_over(reaped=reaped), ["GUARDED"])
+                busy = self.busy_samples()[0]
+                self.assertGreater(busy, self.DRAIN)
+                # The lease settles anew after that sample.
+                self.assertGreaterEqual(self.began, busy + 4)
+                self.assertLess(self.began, busy + 6)
+
+    # Each way the collected CPU of the first window's benchmark can be in no row yet, though
+    # every row reaches the start of the drain. With the instant before which no hold may begin.
+    UNCOUNTED = {
+        "read before the drain, stamped after it": (
+            RELEASE + 2, (RELEASE + 1, .09),
+            {"reaped_at": RELEASE + 1.01, "drain": RELEASE + 1.075}),
+        "a drain that began under the first hold": (
+            RELEASE + 1, None,
+            {"reaped_at": RELEASE + .02, "drain": RELEASE - 1.35, "serialized": True}),
+        "a parker already noted when the first hold began": (
+            RELEASE + 2, (RELEASE + 1, .09),
+            {"reaped_at": RELEASE + 1.01, "drain": BARRIER - 1.35, "serialized": True}),
+    }
+
+    def each_uncounted(self, check):
+        """`check(counted, reaped, hand_over)` for each, with CPU to collect and with none."""
+        for name, reaped in itertools.product(self.UNCOUNTED, (0.0, 8.0)):
+            counted, slow_read, schedule = self.UNCOUNTED[name]
+            with self.fresh((name, reaped)), patch.object(self.q, "HOLDS_RUNTIMES", True):
+                self.slow_read = slow_read
+                check(counted, reaped, functools.partial(
+                    self.hand_over, reaped=reaped, **schedule))
+        for over, reaped in itertools.product((False, True), (0.0, 8.0)):
+            with self.fresh(("slipped in", over, reaped)), \
+                    patch.object(self.q, "HOLDS_RUNTIMES", True):
+                check(RELEASE + 4, reaped, functools.partial(
+                    self.slip_in, reaped=reaped, over=over))
+
+    def test_cpu_that_no_row_has_counted_is_waited_out(self):
+        def check(counted, reaped, hand_over):
+            self.assertEqual(hand_over(), ["GUARDED"])
+            self.assertGreaterEqual(self.began, counted)
+            if reaped:
+                busy = self.busy_samples()[0]
+                self.assertGreaterEqual(busy, counted)
+                self.assertGreaterEqual(self.began, busy + 4)
+                self.assertLess(self.began, busy + 6)
+
+        self.each_uncounted(check)
+
+    def test_work_inside_a_hold_after_such_a_wait_is_named(self):
+        def check(_, reaped, hand_over):
+            report = hand_over([(.05, .6)])
+            self.assertEqual(report[:2], ["BREACH", "pane uncovered"])
+            self.assertRegex(report[2], r"^pane busy ")
+            self.assertGreater(float(report[2].split("-")[-1]), self.began)
+
+        self.each_uncounted(check)
+
+    def test_a_hold_that_may_overlap_does_not_restart_the_evidence(self):
+        for over in (False, True):
+            with self.fresh(over), patch.object(self.q, "HOLDS_RUNTIMES", True):
+                self.assertEqual(self.slip_in(over=over, runtimes="off"), ["GUARDED"])
+
+    def test_no_hold_begins_where_the_last_hold_cannot_be_read_or_written(self):
+        def unread(path, *args, **kwargs):
+            if path == self.q.LAST_HOLD:
+                raise OSError("injected")
+            return self.opened(path, *args, **kwargs)
+
+        def unwritten(path, row):
+            if path == self.q.LAST_HOLD:
+                raise OSError("injected")
+            self.q.replace_json(path, row)
+
+        for place, name, fault in ((Path, "open", unread), (self.q, "atomic_json", unwritten)):
+            with self.fresh(name):
+                self.request("next", phase="waiting", drain_seconds=self.DRAIN_SECONDS)
+                self.at(self.DRAIN, lambda: self.beside(lambda: self.drain_next(())))
+                self.at(1100.0, self.drop)
+                with patch.object(place, name, fault):
+                    self.assertEqual(self.park(), 0)
+                self.assertEqual(self.code, 75)
+                self.assertRegex(self.said, r"QUIET-REFUSED .*(last-hold\.json|injected)")
+                self.assertEqual(self.reports, [])
+
+    @contextlib.contextmanager
+    def unread_own(self, fails):
+        """The second window's record is unread in each look for other holds where `fails(locked)`.
+
+        Gives the times of those looks.
+        """
+        own = self.q.RECORDS / "next" / RECORD
+        look, enter_hold = self.q.holding_window, self.q.enter_hold
+        locked = failing = False
+        failed = []
+
+        def opened(path, *args, **kwargs):
+            if failing and path == own:
+                raise OSError("injected")
+            return self.opened(path, *args, **kwargs)
+
+        def looked(*args):
+            nonlocal failing
+            failing = fails(locked)
+            if failing:
+                failed.append(self.clock)
+            try:
+                return look(*args)
+            finally:
+                failing = False
+
+        def entered(*args):
+            nonlocal locked
+            locked = True
+            try:
+                return enter_hold(*args)
+            finally:
+                locked = False
+
+        with patch.object(Path, "open", opened), \
+                patch.object(self.q, "holding_window", looked), \
+                patch.object(self.q, "enter_hold", entered):
+            yield failed
+
+    def test_an_unread_record_of_its_own_before_the_sweep_is_read_again(self):
+        for first in (self.DRAIN, self.DRAIN + 1):
+            with self.fresh(first):
+                with self.unread_own(
+                        lambda locked, first=first: not (locked or failed)
+                        and self.clock >= first) as failed:
+                    self.assertEqual(self.hand_over(reaped=8.0), ["GUARDED"])
+                self.assertEqual(len(failed), 1)
+                self.assertGreaterEqual(self.began, self.busy_samples()[0] + 4)
+
+    def test_an_unread_record_of_its_own_refuses_at_the_deadline_or_inside_the_lock(self):
+        deadline = self.DRAIN + self.DRAIN_SECONDS
+        for inside in (False, True):
+            with self.fresh(inside):
+                with self.unread_own(
+                        lambda locked, inside=inside: locked == inside
+                        and self.clock < deadline) as failed:
+                    self.assertIsNone(self.hand_over())
+                self.assertEqual((self.code, self.phase), (75, "draining"))
+                self.assertRegex(self.said, r"QUIET-REFUSED window record next could not be read")
+                if inside:
+                    self.assertEqual(failed, [self.answered_at])
+                    self.assertLess(self.answered_at, deadline)
+                else:
+                    self.assertGreater(len(failed), 1)
+                    self.assertGreaterEqual(self.answered_at, deadline)
+
+    def test_a_first_hold_that_never_ends_is_the_cause_named(self):
+        with patch.object(self.q, "HOLDS_RUNTIMES", True):
+            self.at(BARRIER, lambda: self.request(
+                "first", phase="held", held_at=self.clock, barrier_at=self.clock,
+                hold_runtimes="on"))
+            self.at(BARRIER, lambda: self.request(
+                "next", phase="waiting", drain_seconds=self.DRAIN_SECONDS))
+            self.at(BARRIER + 5, lambda: self.beside(lambda: self.drain_next(())))
+            self.at(1100.0, self.drop)
+            self.request("first")
+            self.assertEqual(self.park(), 0)
+        self.assertEqual((self.code, self.phase), (75, "draining"))
+        self.assertEqual(len(self.said.splitlines()), 1)
+        self.assertRegex(self.said, r"QUIET-REFUSED window pid=42 .* still holds")
+
+    def test_work_inside_the_hold_is_named(self):
+        """Whether or not the hold begins inside the sample that has the work."""
+        cases = {"straddling": ((.05, .3), 0.0), "later": ((3, 4), 0.0),
+                 "after a wait": ((.05, .3), 8.0)}
+        for name, (held, reaped) in cases.items():
+            with self.fresh(name):
+                report = self.hand_over([held], reaped)
+                self.assertEqual(report[:2], ["BREACH", "pane uncovered"])
+                found = [re.fullmatch(r"pane busy (\S+) (\d+\.\d+)-(\d+\.\d+)", line)
+                         for line in report[2:]]
+                self.assertTrue(found and all(found))
+                if name != "later":
+                    begun, ended = map(float, found[0].groups()[1:])
+                    self.assertLess(begun, self.began)
+                    self.assertGreater(ended, self.began)
+
+    # --- A row that does not show the time up to the drain ---
+
+    BEFORE, SHOWN = RELEASE + .2, 1034.3
+
+    def unshown(self):
+        """Each way a row can fail to vouch for the time before the drain."""
+        cases = {"stale": {"covered_through": self.BEFORE}, "absent": {}}
+        for value in ("soon", None, [], float("nan"), float("inf"), 10 ** 400):
+            cases[f"covered_through {str(value)[:9]}"] = {"covered_through": value}
+        cases["session"] = {"covered_through": "soon", "session": True}
+        cases["session quiet_since"] = {
+            "covered_through": self.BEFORE, "quiet_since": "soon", "session": True}
+        return cases
+
+    def check_refused(self, pid):
+        self.assertEqual((self.code, self.phase), (75, "draining"))
+        self.assertGreaterEqual(self.answered_at, self.DRAIN + self.DRAIN_SECONDS)
+        self.assertRegex(self.said, rf"QUIET-REFUSED pane .*pid={pid}\b")
+
+    def test_a_hold_waits_for_each_row_to_show_the_time_before_the_drain(self):
+        for name, row in self.unshown().items():
+            with self.fresh(name):
+                self.at(RELEASE + .3, lambda row=row: self.write_other(**row))
+                self.at(self.SHOWN, lambda: self.write_other(covered_through=self.clock))
+                self.assertEqual(self.hand_over(), ["GUARDED"])
+                self.assertGreaterEqual(self.began, self.SHOWN)
+                # A sweep with an unusable stamp notes no row, so the session shows one sample more.
+                self.assertLess(self.began, self.SHOWN + 1.2)
+
+    def test_a_row_that_never_shows_it_refuses_the_hold(self):
+        for name, row in self.unshown().items():
+            with self.fresh(name):
+                self.at(RELEASE + .3, lambda row=row: self.write_other(**row))
+                self.assertIsNone(self.hand_over())
+                self.check_refused(self.OTHER)
+
+    def test_a_fresh_row_does_not_vouch_for_one_still_unpublished(self):
+        """The session's own sample is the late one; the other row is ahead of it."""
+        self.at(RELEASE + .3, lambda: self.write_other(covered_through=self.DRAIN + 50))
+        self.work.append((RELEASE + .05, RELEASE + .45, 1))
+        self.assertEqual(self.hand_over(), ["GUARDED"])
+        self.assertGreater(self.began, self.busy_samples()[0])
+
+    def test_a_row_that_is_not_written_shows_nothing(self):
+        """The session parker samples on, and its writes fail until `until`."""
+        for until in (self.SHOWN, 1200.0):
+            with self.fresh(until):
+                def publish(path, row, until=until):
+                    if not RELEASE + .1 < self.clock < until:
+                        self.publish(path, row)
+
+                with patch.object(self.q, "write_parker", publish):
+                    report = self.hand_over()
+                if until == self.SHOWN:
+                    self.assertEqual(report, ["GUARDED"])
+                    self.assertGreaterEqual(self.began, until)
+                else:
+                    self.check_refused(os.getpid())
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ import os
 import signal
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -30,6 +31,8 @@ LEASE, LISTING, RECORD = "lease.json", "records", "record.json"
 STAT = "stat"
 MISSING = "(missing)"
 START, BARRIER, FAULT, RELEASE = 1000.0, 1010.0, 1015.0, 1030.0
+# How long one command waits for the other in real time; only a fault of the suite gets there.
+TURN_SECONDS = 20
 
 
 @functools.cache
@@ -126,6 +129,7 @@ class QuietFaults(unittest.TestCase):
             setattr(q, name, self.root / place)
         self.clock = START
         self.actions = []
+        self.beside_thread = None
         self.work = []
         self.dead = set()
         # A process' start stamp and state where they are not 1 and "S".
@@ -185,6 +189,9 @@ class QuietFaults(unittest.TestCase):
     # --- The simulated host ---
 
     def advance(self, seconds):
+        if threading.current_thread() is self.beside_thread:
+            self.hand_back(seconds)
+            return
         end = self.clock + max(seconds, 0.001)
         while self.actions and self.actions[0][0] <= end:
             at, action = self.actions.pop(0)
@@ -195,6 +202,39 @@ class QuietFaults(unittest.TestCase):
     def at(self, stamp, action):
         self.actions.append((stamp, action))
         self.actions.sort(key=lambda entry: entry[0])
+
+    def beside(self, command):
+        """Run `command` from now on beside the parker, with one of the two running at a time.
+
+        Each of its sleeps gives the clock back to the parker until that sleep is over.
+        """
+        turn, back = threading.Semaphore(0), threading.Semaphore(0)
+        errors = []
+
+        def body():
+            turn.acquire()
+            try:
+                command()
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                back.release()
+
+        def take_turn():
+            turn.release()
+            self.assertTrue(back.acquire(timeout=TURN_SECONDS))
+            if errors:
+                raise errors.pop()
+
+        def hand_back(seconds):
+            self.at(self.clock + max(seconds, 0.001), take_turn)
+            back.release()
+            turn.acquire()
+
+        self.hand_back = hand_back
+        self.beside_thread = threading.Thread(target=body, daemon=True)
+        self.beside_thread.start()
+        take_turn()
 
     def snapshot(self, _, excluded, *rest):
         used = sum(
@@ -324,9 +364,12 @@ class QuietFaults(unittest.TestCase):
         resumed, self.clock = self.clock, released_at
         actions, self.actions = self.actions, []
         report = self.root / f"report-{len(self.reports)}"
-        self.run_cmd("finish", name, "0", "--report", str(report))
-        self.reports.append(report.read_text().splitlines())
-        self.actions, self.clock = actions, max(self.clock, resumed)
+        try:
+            self.run_cmd("finish", name, "0", "--report", str(report))
+            self.reports.append(report.read_text().splitlines())
+        finally:
+            # The parker can swallow an error raised here, and ends by an action.
+            self.actions, self.clock = actions, max(self.clock, resumed)
 
     def publish(self, path, row):
         with contextlib.suppress(FileNotFoundError):

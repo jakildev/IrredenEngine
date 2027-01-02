@@ -29,6 +29,11 @@
 //       in `lua_creation_host.cpp`). Any `MODIFIER_*` resolver name installs
 //       the whole resolver pipeline, so ask for one before the first
 //       `IRModifier` call that needs it.
+//   IRGui.makeLabel(x, y, text, color, { font = IRText.builtin(), size = 12 })
+//       For native screen text, build the RENDER list in this order:
+//       `system(TEXT_TO_TRIXEL)`, the world suite, `system(WIDGET_RENDER_LABEL)`,
+//       then `present({ with = { SCREEN_TEXT } })`. TEXT_TO_TRIXEL resets the
+//       queue before widgets fill it; SCREEN_TEXT draws it after the GUI canvas.
 //   IRCanvas.text(name, text, x, y, opts?)
 //       Queues text on a canvas. The RENDER list starts with TEXT_TO_TRIXEL,
 //       followed by the world suite and other canvas producers, CANVAS_DRAW,

@@ -825,6 +825,17 @@ for classes in "" all; do
 done
 rm -f "$HOLD_CONF"
 
+cat > "$TMP/fleet-home/feedback/.fix-log.jsonl" << 'EOF'
+{"id":"fix-001","source_pass":"weekly-a","outcome":"propose","status":"dropped","proposal":"Declined proposal"}
+{"id":"fix-002","source_pass":"weekly-a","outcome":"propose","status":"proposed","proposal":"Pending proposal"}
+EOF
+status=$(run_decisions --repo=engine)
+assert_eq "$status" "0" "weekly feedback digest exits 0"
+weekly=$(awk '/^## /{show = ($0 == "## Weekly feedback review")} show' "$TMP/out.txt")
+assert_contains "$weekly" "proposal fix-002: Pending proposal" "weekly feedback lists the pending proposal"
+assert_absent "$weekly" "proposal fix-001" "weekly feedback omits the declined proposal"
+rm -f "$TMP/fleet-home/feedback/.fix-log.jsonl"
+
 # --- drain thresholds: both arms of each cue --------------------------------
 
 # Fresh marker (now), one feedback file made newer a second later: unread
