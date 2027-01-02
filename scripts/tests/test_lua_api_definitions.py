@@ -347,6 +347,52 @@ class LuaApiDefinitionsTest(unittest.TestCase):
         self.assertTrue(any("bindFile" in item for item in missing))
         self.assertTrue(any("component_probe_lua.hpp" in item for item in missing))
 
+    def test_prefab_binder_outside_the_lua_suffix_is_reported(self):
+        repo = self.root / "repo"
+        prefabs = repo / "engine/prefabs/irreden/test"
+        prefabs.mkdir(parents=True)
+        header = prefabs / "lua_probe_namespace.hpp"
+        binder = "inline void bindProbeNamespace(LuaScript &script) {}\n"
+        header.write_text(binder, encoding="utf-8")
+        (prefabs / "probe_math.hpp").write_text(
+            "// Called by a binder that takes a LuaScript &.\nint probe();\n",
+            encoding="utf-8",
+        )
+        source = repo / "dump.cpp"
+        include = "#include <irreden/test/lua_probe_namespace.hpp>\n"
+        uncalled = "binder function not called by dump target: bindProbeNamespace"
+        unincluded = (
+            "binding header not included by dump target: "
+            "engine/prefabs/irreden/test/lua_probe_namespace.hpp"
+        )
+        for text, expected in (
+            ("void run() {}\n", [uncalled, unincluded]),
+            (f"{include}void run() {{}}\n", [uncalled]),
+            (f"{include}void run() {{ bindProbeNamespace(script); }}\n", []),
+        ):
+            with self.subTest(source=text):
+                source.write_text(text, encoding="utf-8")
+                self.assertEqual(self.generator.missing_binders(repo, source), expected)
+
+        # Each pair of literals around the binder must not read as one literal.
+        source.write_text("void run() {}\n", encoding="utf-8")
+        for before, after in (
+            ("constexpr int kLimit = 10'000;", "constexpr char kMark = 'x';"),
+            ("constexpr int kMask = 0xFF'FFu;", "constexpr char kMark = 'x';"),
+            ("constexpr auto kQuote = u8'\"';", 'constexpr auto kLabel = "label";'),
+            ("constexpr auto kQuote = L'\"';", 'constexpr auto kLabel = "label";'),
+            (
+                "inline int q(int c) { switch (c) { case'\"': return 1; } return 0; }",
+                'constexpr auto kLabel = "label";',
+            ),
+            ('constexpr auto kText = R"x(a " b)x";', 'constexpr auto kLabel = "label";'),
+        ):
+            with self.subTest(before=before):
+                header.write_text(f"{before}\n{binder}{after}\n", encoding="utf-8")
+                self.assertEqual(
+                    self.generator.missing_binders(repo, source), [uncalled, unincluded]
+                )
+
     def test_real_dump_target_covers_binder_inventory(self):
         source = ROOT / "engine/script/src/lua_api_dump_main.cpp"
         self.assertEqual(self.generator.missing_binders(ROOT, source), [])

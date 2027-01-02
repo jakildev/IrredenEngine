@@ -26,3 +26,27 @@ function ir.render.isGpuTimingEnabled(...) end
 function ir.render.setCpuTimingEnabled(...) end
 
 function ir.render.setGpuTimingEnabled(...) end
+
+---@class ir.sprite
+ir.sprite = {}
+
+---@type integer
+ir.sprite.LOOP = nil
+
+---@type integer
+ir.sprite.ONCE = nil
+
+---@type integer
+ir.sprite.PING_PONG = nil
+
+function ir.sprite.create(...) end
+
+function ir.sprite.getCurrentAnimation(...) end
+
+function ir.sprite.getCurrentFrame(...) end
+
+function ir.sprite.loadSheet(...) end
+
+function ir.sprite.playAnimation(...) end
+
+function ir.sprite.stopAnimation(...) end

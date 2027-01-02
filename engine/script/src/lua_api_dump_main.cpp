@@ -44,6 +44,7 @@
 #include <irreden/render/components/component_trixel_canvas_render_behavior_lua.hpp>
 #include <irreden/render/components/component_viewport_subject_lua.hpp>
 #include <irreden/render/components/component_zoom_level_lua.hpp>
+#include <irreden/render/lua_sprite_namespace.hpp>
 #include <irreden/update/components/component_action_animation_lua.hpp>
 #include <irreden/update/components/component_anim_clip_color_track_lua.hpp>
 #include <irreden/update/components/component_anim_color_state_lua.hpp>
@@ -146,6 +147,7 @@ void registerEngineBindings(IRScript::LuaScript &script, IRScript::LuaCaptureSho
     IRScript::registerLuaCreationComponentPack(script);
     IRScript::bindLuaPipelineSuites(script);
     IRScript::bindLuaCapture(script, shots);
+    IRScript::bindSpriteNamespace(script);
     registerPrefabBindings(script);
 }
 

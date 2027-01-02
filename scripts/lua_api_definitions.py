@@ -146,9 +146,18 @@ FUNCTION_DOCS = {
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 CPP_NON_CODE = re.compile(
-    r'//[^\n]*|/\*.*?\*/|R"\(.*?\)"|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+    r'//[^\n]*|/\*.*?\*/|R"(?P<raw>[^()\\\s]*)\(.*?\)(?P=raw)"|"(?:\\.|[^"\\])*"'
+    # A whole number is one token: its digit separator (10'000) opens no literal.
+    r"|\b[0-9](?:'?[0-9A-Za-z_.])*"
+    r"|'(?:\\.|[^'\\])*'",
     re.DOTALL,
 )
+BINDER_FUNCTION = re.compile(
+    r"\b(?:inline\s+)?void\s+(?:(?:LuaScript::)?(bind[A-Za-z0-9_]+))\s*"
+    r"\(\s*(?:(?:IRScript::)?LuaScript\s*&)?",
+    re.MULTILINE,
+)
+LUA_SCRIPT_REFERENCE = re.compile(r"\bLuaScript\s*&")
 
 
 def load_dump(path: Path) -> dict:
@@ -322,32 +331,37 @@ def write_outputs(expected: dict[str, str], output_directory: Path) -> None:
         (output_directory / name).write_text(content, encoding="utf-8")
 
 
+def defined_binders(text: str) -> list[re.Match[str]]:
+    definitions = []
+    for match in BINDER_FUNCTION.finditer(text):
+        delimiter = re.search(r"[;{]", text[match.end() :])
+        if delimiter is not None and delimiter.group() == "{":
+            definitions.append(match)
+    return definitions
+
+
 def binder_inventory(repo_root: Path) -> tuple[set[str], set[str], str]:
     script_root = repo_root / "engine/script"
     functions: set[str] = set()
-    pattern = re.compile(
-        r"\b(?:inline\s+)?void\s+(?:(?:LuaScript::)?(bind[A-Za-z0-9_]+))\s*"
-        r"\(\s*(?:(?:IRScript::)?LuaScript\s*&)?",
-        re.MULTILINE,
-    )
     call_sources = []
     for path in sorted((*script_root.rglob("*.hpp"), *script_root.rglob("*.cpp"))):
         text = path.read_text(encoding="utf-8")
-        definitions = []
-        for match in pattern.finditer(text):
-            delimiter = re.search(r"[;{]", text[match.end() :])
-            if delimiter is None or delimiter.group() != "{":
-                continue
-            functions.add(match.group(1))
-            definitions.append(match.span())
+        definitions = defined_binders(text)
+        functions.update(match.group(1) for match in definitions)
         if path.name == "lua_script.cpp":
-            for start, end in reversed(definitions):
+            for match in reversed(definitions):
+                start, end = match.span()
                 text = text[:start] + " " * (end - start) + text[end:]
             call_sources.append(text)
-    headers = {
-        path.relative_to(repo_root).as_posix()
-        for path in (repo_root / "engine/prefabs").rglob("*_lua.hpp")
-    }
+    headers: set[str] = set()
+    for path in sorted((repo_root / "engine/prefabs").rglob("*.hpp")):
+        text = CPP_NON_CODE.sub("", path.read_text(encoding="utf-8"))
+        if path.name.endswith("_lua.hpp"):
+            # Its type registration calls its own bind helpers.
+            headers.add(path.relative_to(repo_root).as_posix())
+        elif LUA_SCRIPT_REFERENCE.search(text):
+            headers.add(path.relative_to(repo_root).as_posix())
+            functions.update(match.group(1) for match in defined_binders(text))
     return functions, headers, "\n".join(call_sources)
 
 
