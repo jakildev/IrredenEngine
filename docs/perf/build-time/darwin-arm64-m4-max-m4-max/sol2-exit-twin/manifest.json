@@ -1,0 +1,69 @@
+{
+  "tool": "time_trace_share.py",
+  "host": "darwin-arm64-m4-max-m4-max",
+  "commit": "a02f577467525da9d20aac1f72dcffb77f579a2f",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+  "command": "/usr/bin/c++ -DBUILD_WITH_EASY_PROFILER -DBUILD_WITH_EASY_PROFILER=1 -DEASY_DEFAULT_PORT=28077 -DEASY_PROFILER_STATIC=1 -DEASY_PROFILER_VERSION_MAJOR=2 -DEASY_PROFILER_VERSION_MINOR=1 -DEASY_PROFILER_VERSION_PATCH=0 -DENKITS_TASK_PRIORITIES_NUM=3 -DIR_CATALOG_FIXTURE_ROOT=\\\"<tree>/test/catalog/fixtures\\\" -DIR_CREATION_MANIFEST_FIXTURE_DIR=\\\"<tree>/test/asset/fixtures/creation_manifest\\\" -DIR_FLOWER_ASSET_ROOT=\\\"<tree>\\\" -DIR_FLOWER_PREFAB_PATH=\\\"<tree>/assets/prefabs/flower.prefab.lua\\\" -DIR_GRAPHICS_METAL -DIR_LUA_CODEGEN_BINARY=\\\"<tree>/build/cmake/lua_codegen/ir_lua_codegen\\\" -DIR_LUA_CODEGEN_COMPONENT_FIXTURE=\\\"<tree>/test/script/lua_component_codegen_fixtures.lua\\\" -DIR_LUA_CODEGEN_ENUM_ERROR_FIXTURE=\\\"<tree>/test/script/lua_enum_codegen_error_fixture.lua\\\" -DIR_LUA_CODEGEN_OVERFLOW_FIXTURE=\\\"<tree>/test/script/lua_component_codegen_overflow_fixture.lua\\\" -DIR_LUA_COEXIST_FIXTURE_PATH=\\\"<tree>/test/script/lua_system_coexistence_fixtures.lua\\\" -DIR_LUA_HOST_FIXTURE_DIR=\\\"<tree>/build/test/script/lua_creation_host_fixture\\\" -DIR_LUA_SYSTEM_CODEGEN_FIXTURE=\\\"<tree>/test/script/lua_system_codegen_fixtures.lua\\\" -DIR_LUA_VOXEL_ASSET_PATH=\\\"<tree>/assets/voxel/entities/rock.vxs\\\" -DIR_TEST_CXX_COMPILER=\\\"/usr/bin/c++\\\" -DIR_TEST_ENGINE_DIR=\\\"<tree>/engine\\\" -DIR_TEST_FONT_DATA_DIR=\\\"<tree>/engine/data/fonts/irreden_mono\\\" -DIR_TEST_FONT_HEADER_DIR=\\\"<tree>/engine/render/include/irreden/render\\\" -DIR_TEST_GPU_SHADER_DIR=\\\"<tree>/test/render/shaders\\\" -DIR_TEST_MALFORMED_BDF_DIR=\\\"<tree>/test/data/fonts/malformed\\\" -DIR_TEST_OUTLINE_FONT_DIR=\\\"<tree>/test/data/fonts/proggy_clean\\\" -DIR_TEST_RENDER_SHADER_DIR=\\\"<tree>/engine/render/src/shaders\\\" -DIR_VIDEO_HAS_FFMPEG=1 -DIS_MACOS -DSOL_ALL_SAFETIES_ON=1 -DSOL_EXCEPTIONS_ALWAYS_UNSAFE=1 -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL -D_GLIBCXX_ASSERTIONS -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE -I<tree>/build/test/codegen -I<tree>/test -I<tree>/build/_deps/googletest-src/googlemock/include -I<tree>/creations/editors -I<tree>/creations/demos -I<tree>/engine/include -I<tree>/engine/profile/include -I<tree>/build/_deps/spdlog-src/include -I<tree>/build/_deps/fmt-src/include -I<tree>/build/_deps/easy_profiler-src/easy_profiler_core/include -I<tree>/engine/utility/include -I<tree>/engine/asset/include -I<tree>/build/_deps/glm-src -I<tree>/engine/math/include -I<tree>/engine/platform/include -I<tree>/engine/audio/include -I<tree>/engine/assets -I<tree>/build/_deps/rtaudio-src -I<tree>/build/_deps/rtmidi-src -I<tree>/engine/entity/include -I<tree>/engine/job/include -I<tree>/build/_deps/enkits_src-src/src -I<tree>/engine/common/include -I/include -I<tree>/engine/input/include -I<tree>/engine/system/include -I<tree>/engine/time/include -I<tree>/engine/window/include -I<tree>/build/_deps/glfw-src/include -I<tree>/engine/script/include -I<tree>/engine/catalog/include -I<tree>/engine/prefabs -I<tree>/engine/command/include -I<tree>/engine/world/include -I<tree>/build/_deps/stbimage-src -I<tree>/engine/render/third_party/metal-cpp -I<tree>/engine/render/include -I<tree>/engine/video/include -I<tree>/cmake/lua_codegen -isystem <tree>/build/_deps/googletest-src/googletest/include -isystem <tree>/build/_deps/sol2-src/include -isystem <tree>/build/_deps/luajit_src-src/src -isystem <tree>/build/_deps/googletest-src/googletest -g -std=gnu++23 -arch arm64 -DEASY_CHRONO_STEADY_CLOCK=0 -DEASY_CHRONO_HIGHRES_CLOCK=0 -DEASY_OPTION_START_LISTEN_ON_STARTUP=0 -DEASY_OPTION_MEASURE_STORAGE_EXPAND=0 -DEASY_OPTION_STORAGE_EXPAND_BLOCKS_ON=0 -DEASY_OPTION_TRUNCATE_LONG_RUNTIME_NAMES=0 -DEASY_OPTION_CHECK_MAX_VALUE_DATA_SIZE=0 -DEASY_OPTION_IMPLICIT_THREAD_REGISTRATION=1 -DEASY_OPTION_REMOVE_EMPTY_UNGUARDED_THREADS=0 -DEASY_OPTION_LOG_ENABLED=0 -DEASY_OPTION_PRETTY_PRINT_FUNCTIONS=0 -DEASY_OPTION_BUILTIN_COLORS=1 -O3 -o CMakeFiles/IrredenEngineTest.dir/script/sol2_exit_prototype/sol2_twin.cpp.o -c <tree>/test/script/sol2_exit_prototype/sol2_twin.cpp",
+  "runs": [
+    {
+      "round": 1,
+      "launched_utc": "2027-01-01T21:43:55.743112Z",
+      "finished_utc": "2027-01-01T21:44:01.468646Z",
+      "quiet": "unknown",
+      "seconds": {
+        "sol2_twin.cpp": 2.84,
+        "hierarchy_bindings.cpp": 0.88,
+        "owned_lua.cpp": 0.43,
+        "sol2_bridge.cpp": 1.42
+      }
+    },
+    {
+      "round": 2,
+      "launched_utc": "2027-01-01T21:44:01.468689Z",
+      "finished_utc": "2027-01-01T21:44:06.497013Z",
+      "quiet": "unknown",
+      "seconds": {
+        "sol2_twin.cpp": 2.44,
+        "hierarchy_bindings.cpp": 0.86,
+        "owned_lua.cpp": 0.38,
+        "sol2_bridge.cpp": 1.2
+      }
+    },
+    {
+      "round": 3,
+      "launched_utc": "2027-01-01T21:44:06.497049Z",
+      "finished_utc": "2027-01-01T21:44:11.582108Z",
+      "quiet": "unknown",
+      "seconds": {
+        "sol2_twin.cpp": 2.51,
+        "hierarchy_bindings.cpp": 0.86,
+        "owned_lua.cpp": 0.37,
+        "sol2_bridge.cpp": 1.21
+      }
+    },
+    {
+      "round": 4,
+      "launched_utc": "2027-01-01T21:44:11.582136Z",
+      "finished_utc": "2027-01-01T21:44:16.498338Z",
+      "quiet": "unknown",
+      "seconds": {
+        "sol2_twin.cpp": 2.34,
+        "hierarchy_bindings.cpp": 0.85,
+        "owned_lua.cpp": 0.39,
+        "sol2_bridge.cpp": 1.2
+      }
+    },
+    {
+      "round": 5,
+      "launched_utc": "2027-01-01T21:44:16.498371Z",
+      "finished_utc": "2027-01-01T21:44:21.322746Z",
+      "quiet": "unknown",
+      "seconds": {
+        "sol2_twin.cpp": 2.29,
+        "hierarchy_bindings.cpp": 0.81,
+        "owned_lua.cpp": 0.37,
+        "sol2_bridge.cpp": 1.22
+      }
+    }
+  ]
+}

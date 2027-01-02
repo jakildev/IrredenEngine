@@ -69,6 +69,7 @@
   "libswscale/swscale.h": 217,
   "limits": 30,
   "list": 676,
+  "lua.hpp": 30,
   "mach/mach.h": 274,
   "mach/mach_time.h": 65,
   "map": 915,
