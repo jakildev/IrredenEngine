@@ -9,8 +9,8 @@ namespace IRComponents {
 // by the BUILD_SPATIAL_INDEX system (UPDATE pipeline) from C_WorldTransform +
 // C_SpatialQueryable entities; read by IRPrefab::Spatial::queryRadius /
 // queryAabb. Reach it via IREntity::singleton<C_SpatialIndex>() (lazy-created
-// on first access). The grid's bucket capacity is reused across frames — see
-// spatial_grid.hpp for the allocation contract.
+// on first access). The grid's storage is sized by the indexed population and
+// reused across frames — see spatial_grid.hpp for the allocation contract.
 struct C_SpatialIndex {
     IRPrefab::Spatial::SpatialGrid grid_;
 };

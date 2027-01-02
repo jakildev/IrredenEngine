@@ -518,11 +518,11 @@ field placement kit answers where free space is
 Option (b) is what the first version of this document recommended, for counts
 near the tracked scenes; the scale decision rules it out. Option (c) cannot
 serve as built: `queryAabb` returns entities whose origin lies in the box
-(`spatial/spatial_grid.hpp:119-123`), a hit carries only an id and a point
-(`:34-37`), so the narrow phase would read the other entity once per
+(`SpatialGrid::queryAabb`), a hit carries only an id and a point
+(`SpatialHit`), so the narrow phase would read the other entity once per
 candidate, which `.claude/rules/cpp-ecs.md:27-36` rules out, and the build
 re-inserts every tagged entity each tick
-(`spatial/systems/system_build_spatial_index.hpp:26-37`). Option (d) costs a
+(`System<BUILD_SPATIAL_INDEX>`). Option (d) costs a
 build slot and the ordering rule above.
 
 ## Migration path

@@ -33,6 +33,14 @@
       }
     },
     {
+      "name": "macos-debug-ninja",
+      "displayName": "macOS Debug (Ninja)",
+      "description": "macos-debug with the Ninja generator, in build-ninja/ beside the Makefile tree. Verifiers refuse its builds (engine/tools/README.md).",
+      "inherits": "macos-debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-ninja"
+    },
+    {
       "name": "linux-debug",
       "displayName": "Linux / WSL Debug",
       "description": "Linux and WSL2 local configuration for development. Target environment for the parallel-agent fleet.",

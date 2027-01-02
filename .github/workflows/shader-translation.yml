@@ -1,0 +1,103 @@
+name: Shader Translation
+
+# Every program in generated_metal.json through the build's own GLSL to Metal
+# translator (ir_glsl_to_msl: glslang, then SPIRV-Cross), on gcc and the OpenGL
+# backend. A shader edit the translator rejects fails here instead of on the
+# next macOS build. The generated text is not compiled: that needs Apple's
+# compiler and belongs to scripts/metal-shader-compile.py.
+#
+# The count step is the reading. An empty manifest builds nothing and exits 0,
+# so a green build alone does not prove that a program was translated. The two
+# planted programs prove the built tool still refuses what it must refuse.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'engine/render/src/shaders/**'
+      - 'engine/render/tools/**'
+      - 'engine/render/CMakeLists.txt'
+      - 'cmake/ir_fetch_shader_translators.cmake'
+      - 'cmake/ir_functions.cmake'
+      - 'cmake/ir_dependency_pins.cmake'
+      - '.github/workflows/shader-translation.yml'
+  pull_request:
+    paths:
+      - 'engine/render/src/shaders/**'
+      - 'engine/render/tools/**'
+      - 'engine/render/CMakeLists.txt'
+      - 'cmake/ir_fetch_shader_translators.cmake'
+      - 'cmake/ir_functions.cmake'
+      - 'cmake/ir_dependency_pins.cmake'
+      - '.github/workflows/shader-translation.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: shader-translation-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shader-translation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-13 g++-13 cmake pkg-config \
+            libgl1-mesa-dev libglu1-mesa-dev xorg-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols \
+            libasound2-dev libpulse-dev libjack-jackd2-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+            libavdevice-dev libavfilter-dev
+
+      - name: Configure
+        run: >-
+          cmake --preset linux-debug
+          -DIRREDEN_BUILD_CREATIONS=OFF
+          -DIRREDEN_BUILD_TESTS=OFF
+          -DIRREDEN_BUILD_TOOLS=OFF
+          -DIRREDEN_SHADER_TRANSLATION_TOOLS=ON
+
+      - name: Translate every manifest program
+        run: time cmake --build build --target IrredenEngineGeneratedMetal -j $(nproc)
+
+      - name: Every manifest program has generated Metal source
+        run: |
+          expected=$(jq '.programs | length' engine/render/src/shaders/generated_metal.json)
+          generated=$(find build/engine/render/generated_metal -name '*.metal' -size +0c | wc -l)
+          echo "translated $generated of $expected manifest program(s)"
+          test "$expected" -gt 0
+          test "$generated" -eq "$expected"
+
+      - name: An undeclared identifier is refused by the GLSL front end
+        run: |
+          planted="$RUNNER_TEMP/c_planted_undeclared.glsl"
+          printf '#version 450 core\nlayout(local_size_x = 1) in;\nvoid main() {\n    float x = planted_undeclared;\n}\n' \
+            > "$planted"
+          code=0
+          build/engine/render/ir_glsl_to_msl --out "$RUNNER_TEMP/undeclared.metal" "$planted" > undeclared.log 2>&1 || code=$?
+          cat undeclared.log
+          echo "exit $code"
+          test "$code" -eq 1
+          grep -F "glslang rejected $planted" undeclared.log
+          grep -F "planted_undeclared' : undeclared identifier" undeclared.log
+
+      - name: A program that needs a buffer-size buffer is refused
+        run: |
+          planted="$RUNNER_TEMP/c_planted_unsized.glsl"
+          printf '#version 450 core\nlayout(local_size_x = 1) in;\nlayout(std430, binding = 0) buffer Planted {\n    uint values[];\n};\nvoid main() {\n    values[0] = uint(values.length());\n}\n' \
+            > "$planted"
+          code=0
+          build/engine/render/ir_glsl_to_msl --out "$RUNNER_TEMP/unsized.metal" "$planted" > unsized.log 2>&1 || code=$?
+          cat unsized.log
+          echo "exit $code"
+          test "$code" -eq 1
+          grep -F 'c_planted_unsized needs a buffer-size buffer' unsized.log

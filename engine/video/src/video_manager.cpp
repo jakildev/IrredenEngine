@@ -208,19 +208,24 @@ void VideoManager::shutdown() {
     if (wasRecording || m_videoRecorder.isRecording()) {
         std::lock_guard<std::mutex> lock(m_recorderMutex);
         m_videoRecorder.stop();
+        m_publishedError = m_videoRecorder.getLastError();
     }
 
     releaseReadbackPbos();
 }
 
 bool VideoManager::startRecording(const VideoRecorderConfig &config) {
-    if (m_finalizeThread.joinable()) {
+    // A pending stop could otherwise retire the replacement take. Once stopped,
+    // the finalizer only publishes completion and cannot touch the recorder.
+    if (m_finalizePhase.load() == FinalizePhase::STOPPING) {
         m_finalizeThread.join();
     }
     std::lock_guard<std::mutex> lock(m_recorderMutex);
     // start() retires the previous recorder even when validation fails.
     drainAudioDeliveries();
-    if (!m_videoRecorder.start(config)) {
+    const bool started = m_videoRecorder.start(config);
+    m_publishedError = m_videoRecorder.getLastError();
+    if (!started) {
         if (m_captureEnabled.exchange(false)) {
             setAudioTakeRecording(false);
             releaseReadbackPbos();
@@ -249,6 +254,7 @@ void VideoManager::stopRecording() {
     setAudioTakeRecording(false);
     std::lock_guard<std::mutex> lock(m_recorderMutex);
     m_videoRecorder.stop();
+    m_publishedError = m_videoRecorder.getLastError();
     releaseReadbackPbos();
 }
 
@@ -257,11 +263,14 @@ bool VideoManager::isRecording() const {
 }
 
 RecordingState VideoManager::recordingState() const {
-    // m_finalizeInProgress is set on the main thread by beginAsyncFinalize
+    // m_finalizePhase is set on the main thread by beginAsyncFinalize
     // and cleared by the finalize thread; m_captureEnabled is main-thread
     // owned. Both are atomics, so this never takes m_recorderMutex — which
     // the finalize thread holds for the whole encoder flush.
-    return recordingStateFrom(m_finalizeInProgress.load(), m_captureEnabled.load());
+    return recordingStateFrom(
+        m_finalizePhase.load() != FinalizePhase::IDLE,
+        m_captureEnabled.load()
+    );
 }
 
 bool VideoManager::isAudioInputArmed() const {
@@ -281,7 +290,16 @@ std::int64_t VideoManager::capturedUpdateTicks() const {
 }
 
 const std::string &VideoManager::getLastError() const {
-    return m_videoRecorder.getLastError();
+    IR_ASSERT(
+        std::this_thread::get_id() == m_mainThread,
+        "Recorder error queries require the main thread"
+    );
+    // Only main can launch another stop. Observing completion publishes the
+    // recorder's writes without waiting for the mutex held through the flush.
+    if (m_finalizePhase.load() == FinalizePhase::IDLE) {
+        m_publishedError = m_videoRecorder.getLastError();
+    }
+    return m_publishedError;
 }
 
 IRAudio::IAudioCaptureSource &VideoManager::audioCaptureSource() const {
@@ -370,7 +388,7 @@ void VideoManager::setAudioTakeRecording(bool recording) {
 }
 
 void VideoManager::toggleCapture() {
-    if (m_finalizeInProgress.load()) {
+    if (m_finalizePhase.load() != FinalizePhase::IDLE) {
         return;
     }
 
@@ -689,9 +707,7 @@ bool VideoManager::captureFrame() {
 }
 
 void VideoManager::beginAsyncFinalize() {
-    if (m_finalizeInProgress.exchange(true)) {
-        return;
-    }
+    m_finalizePhase.store(FinalizePhase::STOPPING);
 
     if (m_finalizeThread.joinable()) {
         m_finalizeThread.join();
@@ -706,12 +722,16 @@ void VideoManager::beginAsyncFinalize() {
             std::lock_guard<std::mutex> lock(m_recorderMutex);
             m_videoRecorder.stop();
         }
-        m_finalizeInProgress.store(false);
+        m_finalizePhase.store(FinalizePhase::STOPPED);
+        if (m_afterStopForTesting) {
+            m_afterStopForTesting();
+        }
+        m_finalizePhase.store(FinalizePhase::IDLE);
     });
 }
 
 void VideoManager::joinFinalizeThreadIfDone() {
-    if (m_finalizeThread.joinable() && !m_finalizeInProgress.load()) {
+    if (m_finalizeThread.joinable() && m_finalizePhase.load() == FinalizePhase::IDLE) {
         m_finalizeThread.join();
     }
 }
@@ -724,7 +744,11 @@ bool VideoManager::encodeCurrentRawFrame() {
     std::lock_guard<std::mutex> lock(m_recorderMutex);
     auto buf = m_videoRecorder.acquireFrameBuffer(m_sourceFrameBytes);
     std::memcpy(buf.data(), m_rawFrameBuffer.data(), m_sourceFrameBytes);
-    return m_videoRecorder.submitVideoFrame(std::move(buf));
+    if (!m_videoRecorder.submitVideoFrame(std::move(buf))) {
+        m_publishedError = m_videoRecorder.getLastError();
+        return false;
+    }
+    return true;
 }
 
 // Main thread, GL context current, recorder still accepting frames.

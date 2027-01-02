@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/allocation_counter.hpp"
+
 #include <irreden/ir_constants.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_job.hpp>
@@ -19,6 +21,7 @@
 #include <irreden/update/components/component_acceleration_3d.hpp>
 #include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
+#include <irreden/update/components/component_collider_mover.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
 #include <irreden/update/components/component_contact_buffer.hpp>
@@ -38,11 +41,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <list>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 // The collision pipeline with cadence classes taken from world chunks
@@ -56,6 +62,7 @@ using IRComponents::C_CadenceClass;
 using IRComponents::C_ChunkMembership;
 using IRComponents::C_ColliderIndex;
 using IRComponents::C_ColliderIso3DAABB;
+using IRComponents::C_ColliderMover;
 using IRComponents::C_CollisionLayer;
 using IRComponents::C_CollisionResponse;
 using IRComponents::C_ContactBuffer;
@@ -74,6 +81,7 @@ constexpr std::uint32_t kLayer = IRComponents::COLLISION_LAYER_DEFAULT;
 constexpr ivec3 kFarChunk{1, 0, 0};
 constexpr IRSystem::CadenceClassId kFarClass = 1;
 constexpr int kFarCadence = 4;
+constexpr int kSlowestCadence = 16;
 
 struct C_ChangeGravityAfterColliderBuild {
     bool armed_ = false;
@@ -93,7 +101,8 @@ enum class ListenerChange : std::uint8_t {
     STATIC,
     ASLEEP,
     DISABLE_CLASS,
-    DESTROY
+    DESTROY,
+    LISTEN_TOUCHING
 };
 
 struct C_ChangeListenerAfterColliderBuild {
@@ -102,10 +111,69 @@ struct C_ChangeListenerAfterColliderBuild {
     bool armed_ = false;
 };
 
+// What the detection's row ticks of the classes above 0 did.
+struct SlowRowCounts {
+    std::size_t allocations_ = 0;
+    int entered_ = 0;
+    int exited_ = 0;
+};
+
+// The detection system with `counts` around each slow row's tick alone, so no
+// hook's allocation is counted.
+IRSystem::SystemId createCountedDetection(SlowRowCounts &counts) {
+    using Detection = IRSystem::System<IRSystem::COLLISION_NOTE_PLATFORM>;
+    IREntity::singletonEntity<C_ContactBuffer>();
+    auto owner = std::make_unique<Detection>();
+    Detection *detection = owner.get();
+    const IRSystem::SystemId id = IRSystem::createSystem<
+        const C_WorldTransform,
+        const C_ColliderIso3DAABB,
+        const C_CollisionLayer,
+        const C_ColliderMover,
+        C_ContactEvent,
+        IRSystem::Exclude<C_Static>,
+        IRSystem::Exclude<IRComponents::C_Sleeping>,
+        IRSystem::MainThread>(
+        "CollisionNotePlatform",
+        [detection, &counts](
+            const C_WorldTransform &transform,
+            const C_ColliderIso3DAABB &collider,
+            const C_CollisionLayer &layer,
+            const C_ColliderMover &mover,
+            C_ContactEvent &event
+        ) {
+            const bool slow = IRSystem::dispatchClass(IRSystem::COLLISION_NOTE_PLATFORM) !=
+                              IRSystem::kDefaultCadenceClass;
+            const IRTest::AllocationCounter counter;
+            detection->tick(transform, collider, layer, mover, event);
+            const std::size_t allocations = counter.allocations();
+            if (slow) {
+                counts.allocations_ += allocations;
+                counts.entered_ += event.entered_ ? 1 : 0;
+                counts.exited_ += event.exited_ ? 1 : 0;
+            }
+        },
+        [detection]() { detection->beginTick(); },
+        [detection]() { detection->endTick(); }
+    );
+    IRSystem::setSystemCadenceClassed(id, true);
+    IRSystem::setSystemParams(id, std::move(owner));
+    IRSystem::getSystemManager().recordEngineSystemId(IRSystem::COLLISION_NOTE_PLATFORM, id);
+    IRPrefab::Collision::applyClassCollides(id);
+    return id;
+}
+
 struct World {
-    explicit World(int farCadence = kFarCadence, int workers = 0, bool registerColliderBuild = true)
+    explicit World(
+        int farCadence = kFarCadence,
+        int workers = 0,
+        bool registerColliderBuild = true,
+        SlowRowCounts *slowRows = nullptr
+    )
         : jobs_{workers == 0 ? nullptr : std::make_unique<IRJob::JobManager>(workers)} {
-        detection_ = IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>();
+        detection_ = slowRows == nullptr
+                         ? IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()
+                         : createCountedDetection(*slowRows);
         response_ = IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>();
         const IRSystem::SystemId wake = IRSystem::createSystem<C_WakeAfterColliderBuild>(
             "WakeAfterColliderBuild",
@@ -167,6 +235,9 @@ struct World {
                     case ListenerChange::DESTROY:
                         IREntity::getEntityManager().destroyEntity(trigger.listener_);
                         return;
+                    case ListenerChange::LISTEN_TOUCHING:
+                        IREntity::setComponent(trigger.listener_, C_ContactEvent{true});
+                        return;
                     }
                 }
             );
@@ -195,7 +266,7 @@ struct World {
             {IRSystem::createFrameSystem("CadenceTestRender", []() {})}
         );
         IRSystem::setCadenceClass(kFarClass, static_cast<std::uint32_t>(farCadence));
-        IRSystem::setCadenceClass(2, 16u);
+        IRSystem::setCadenceClass(2, static_cast<std::uint32_t>(kSlowestCadence));
         IRPrefab::CadenceClass::setChunkClass(kFarChunk, kFarClass);
     }
 
@@ -310,6 +381,131 @@ EntityId makeSleepingBody(World &world, bool affectedByGravity = false) {
     }
     EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
     return sleeper;
+}
+
+// A body resting on its own floor plane that meets no collider.
+EntityId makeFloorSleeper(vec3 position) {
+    return IREntity::createEntity(
+        C_LocalTransform{position},
+        C_Velocity3D{vec3(0.0f)},
+        C_Acceleration3D{0.0f, 0.0f, 20.0f},
+        C_ColliderIso3DAABB{vec3(0.25f)},
+        C_CollisionLayer{kLayer, 0u, true},
+        C_CollisionResponse{0.0f, 0.0f, true, position.z + 0.25f}
+    );
+}
+
+// A body that sweeps two blocks along x, centered on `site`, in the next update
+// its class is due in.
+EntityId makeSweepingBody(vec3 site, IRSystem::CadenceClassId cls) {
+    const int updates = cls == kFarClass ? kFarCadence : 1;
+    const float interval =
+        static_cast<float>(updates) * static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
+    const EntityId body = IREntity::createEntity(
+        C_LocalTransform{site - vec3(1.0f, 0.0f, 0.0f)},
+        C_Velocity3D{vec3(2.0f / interval, 0.0f, 0.0f)},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{IRComponents::COLLISION_LAYER_PARTICLE, kLayer, true},
+        C_CollisionResponse{0.0f, 0.0f, false}
+    );
+    if (cls == kFarClass) {
+        IREntity::setComponent(body, C_CadenceClass<1>{});
+    }
+    return body;
+}
+
+struct WakeOutcome {
+    std::vector<vec3> positions_;
+    std::vector<vec3> velocities_;
+    // Woken by both classes, by class 0 alone, by the slow class alone, by none.
+    std::array<bool, 4> asleep_{};
+    std::size_t admitted_ = 0;
+    // By site, the sleepers the executors list once the update has ended.
+    std::set<std::size_t> listed_;
+    std::size_t listedNextUpdate_ = 0;
+    bool strangerSleepsOn_ = false;
+
+    bool operator==(const WakeOutcome &) const = default;
+};
+
+WakeOutcome wakeFromBothClasses(int workers) {
+    World world(kFarCadence, workers);
+    const std::array<vec3, 4> sites{
+        vec3(8.0f, 4.0f, 8.0f),
+        vec3(8.0f, 12.0f, 8.0f),
+        vec3(8.0f, 20.0f, 8.0f),
+        vec3(8.0f, 28.0f, 8.0f)
+    };
+    std::array<EntityId, 4> sleepers{};
+    for (std::size_t site = 0; site < sites.size(); ++site) {
+        sleepers[site] = makeFloorSleeper(sites[site]);
+    }
+    for (int i = 0; i < 80; ++i) {
+        IREntity::createEntity(
+            C_LocalTransform{sites[0]},
+            C_ColliderIso3DAABB{vec3(0.25f)},
+            C_CollisionLayer{kLayer, 0u, true},
+            C_Static{}
+        );
+    }
+    world.tick(40);
+    for (EntityId sleeper : sleepers) {
+        EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
+    }
+    // One update short of the next one both classes are due in.
+    world.tickToFarDue();
+    world.tick(kFarCadence - 1);
+
+    std::vector<EntityId> bodies;
+    for (int i = 0; i < 600; ++i) {
+        bodies.push_back(makeSweepingBody(sites[0], IRSystem::kDefaultCadenceClass));
+        bodies.push_back(makeSweepingBody(sites[0], kFarClass));
+    }
+    bodies.push_back(makeSweepingBody(sites[1], IRSystem::kDefaultCadenceClass));
+    bodies.push_back(makeSweepingBody(sites[2], kFarClass));
+    world.tick();
+    EXPECT_TRUE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
+
+    const auto *response =
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(world.response_);
+    WakeOutcome outcome;
+    for (std::size_t site = 0; site < sites.size(); ++site) {
+        outcome.asleep_[site] = IRPrefab::Collision::isSleeping(sleepers[site]);
+    }
+    outcome.admitted_ = response->sleeperWakes_.sleeperCount();
+    for (const std::vector<EntityId> &ids : response->wakeIdsByWorker_) {
+        for (EntityId id : ids) {
+            outcome.listed_.insert(
+                static_cast<std::size_t>(
+                    std::find(sleepers.begin(), sleepers.end(), id) - sleepers.begin()
+                )
+            );
+        }
+    }
+    for (EntityId body : bodies) {
+        outcome.positions_.push_back(positionOf(body));
+        outcome.velocities_.push_back(IREntity::getComponent<C_Velocity3D>(body).velocity_);
+    }
+    world.tick();
+    for (const std::vector<EntityId> &ids : response->wakeIdsByWorker_) {
+        outcome.listedNextUpdate_ += ids.size();
+    }
+    outcome.strangerSleepsOn_ = IRPrefab::Collision::isSleeping(sleepers[3]);
+    return outcome;
+}
+
+TEST(CollisionCadenceClassWakeTest, WakesOfEveryDueClassLandOnceInThatUpdate) {
+    const WakeOutcome serial = wakeFromBothClasses(0);
+    EXPECT_EQ(serial.asleep_, (std::array<bool, 4>{false, false, false, true}));
+    EXPECT_EQ(serial.admitted_, 3u);
+    EXPECT_EQ(serial.listed_, (std::set<std::size_t>{0u, 1u, 2u}));
+    EXPECT_EQ(serial.listedNextUpdate_, 0u);
+    EXPECT_TRUE(serial.strangerSleepsOn_);
+    // The bodies of the solid site stop on its face, whatever their class.
+    EXPECT_FLOAT_EQ(serial.positions_[0].x, 7.25f);
+    EXPECT_FLOAT_EQ(serial.positions_[1].x, 7.25f);
+
+    EXPECT_EQ(wakeFromBothClasses(2), serial);
 }
 
 std::optional<ContactRecord> contactOf(const C_ContactBuffer &buffer, EntityId a, EntityId b) {
@@ -1637,6 +1833,203 @@ TEST_P(CollisionCadenceClassTest, HeldPairsStayInPairOrderWhenContactTimeOpposes
         EXPECT_EQ(world.buffer().heldPairs_[1].a_, listener);
         EXPECT_EQ(world.buffer().heldPairs_[1].b_, nearWall);
     }
+}
+
+// ---- The edges slow rows note -------------------------------------------
+
+constexpr int kEdgeListeners = 64;
+
+// Listeners that each meet a wall of their own. Every scene takes a new world:
+// the edge list keeps its capacity, so an earlier burst would hide a growth.
+struct EdgeScene {
+    struct Listener {
+        EntityId entity_ = IREntity::kNullEntity;
+        vec3 apart_ = vec3(0.0f);
+        bool touching_ = false;
+        Edges edges_;
+    };
+
+    explicit EdgeScene(int workers)
+        : world_{kFarCadence, workers, true, &slowRows_} {}
+
+    // No velocity, so a listener is tested where it was put and not swept there.
+    void add(int count, IRSystem::CadenceClassId cls, bool listens = true) {
+        for (int i = 0; i < count; ++i) {
+            const vec3 apart(4.0f * static_cast<float>(listeners_.size()), 0.0f, 0.0f);
+            const EntityId entity = IREntity::createEntity(
+                C_LocalTransform{apart},
+                C_ColliderIso3DAABB{vec3(0.5f)},
+                C_CollisionLayer{kLayer, kLayer, true}
+            );
+            if (listens) {
+                IREntity::setComponent(entity, C_ContactEvent{});
+            }
+            if (cls == 1) {
+                IREntity::setComponent(entity, C_CadenceClass<1>{});
+            } else if (cls == 2) {
+                IREntity::setComponent(entity, C_CadenceClass<2>{});
+            }
+            IREntity::createEntity(
+                C_LocalTransform{apart + vec3(0.0f, 3.0f, 0.0f)},
+                C_ColliderIso3DAABB{vec3(0.5f)},
+                C_CollisionLayer{kLayer, kLayer, true},
+                C_Static{}
+            );
+            listeners_.push_back({.entity_ = entity, .apart_ = apart});
+        }
+    }
+
+    // Applies `change` to every listener in the next update, after its build.
+    void changeAfterBuild(ListenerChange change) {
+        for (const Listener &listener : listeners_) {
+            IREntity::createEntity(
+                C_ChangeListenerAfterColliderBuild{listener.entity_, change, true}
+            );
+        }
+    }
+
+    // To the end of an update every slow class is due in.
+    void tickToAllDue() {
+        do {
+            world_.tick();
+        } while (!IRSystem::cadenceClassDue(IRTime::Events::UPDATE, 1) ||
+                 !IRSystem::cadenceClassDue(IRTime::Events::UPDATE, 2));
+    }
+
+    void place(int first, int count, bool touching) {
+        for (int i = first; i < first + count; ++i) {
+            const Listener &listener = listeners_[static_cast<std::size_t>(i)];
+            IREntity::getComponent<C_LocalTransform>(listener.entity_).translation_ =
+                listener.apart_ + vec3(0.0f, touching ? 2.5f : 0.0f, 0.0f);
+        }
+    }
+
+    // Updates in which every listener keeps its contact or its lack of one.
+    void hold(int updates) {
+        for (int update = 0; update < updates; ++update) {
+            world_.tick();
+            for (Listener &listener : listeners_) {
+                const C_ContactEvent &event = eventOf(listener.entity_);
+                listener.edges_.count(event);
+                EXPECT_EQ(event.touching_, listener.touching_) << listener.entity_;
+                EXPECT_FALSE(event.entered_) << listener.entity_;
+                EXPECT_FALSE(event.exited_) << listener.entity_;
+            }
+        }
+    }
+
+    // One update in which the slow rows of `count` listeners, and no other
+    // listener, write an edge.
+    void tickEdges(int first, int count, bool touching) {
+        const SlowRowCounts before = slowRows_;
+        world_.tick();
+        EXPECT_EQ(slowRows_.entered_ - before.entered_, touching ? count : 0);
+        EXPECT_EQ(slowRows_.exited_ - before.exited_, touching ? 0 : count);
+        for (int i = 0; i < static_cast<int>(listeners_.size()); ++i) {
+            Listener &listener = listeners_[static_cast<std::size_t>(i)];
+            const bool crosses = i >= first && i < first + count;
+            listener.touching_ = crosses ? touching : listener.touching_;
+            const C_ContactEvent &event = eventOf(listener.entity_);
+            listener.edges_.count(event);
+            EXPECT_EQ(event.touching_, listener.touching_) << i;
+            EXPECT_EQ(event.entered_, crosses && touching) << i;
+            EXPECT_EQ(event.exited_, crosses && !touching) << i;
+        }
+    }
+
+    // From the end of a due update: moves the listeners in the last interval
+    // of class 1 before the due update `updates` later, which writes the edges.
+    void cross(int first, int count, bool touching, int updates = kFarCadence) {
+        hold(updates - kFarCadence);
+        place(first, count, touching);
+        hold(kFarCadence - 1);
+        tickEdges(first, count, touching);
+    }
+
+    void expectOneEnterAndOneExitEach() const {
+        for (const Listener &listener : listeners_) {
+            EXPECT_EQ(listener.edges_.entered_, 1) << listener.entity_;
+            EXPECT_EQ(listener.edges_.exited_, 1) << listener.entity_;
+        }
+    }
+
+    SlowRowCounts slowRows_;
+    World world_;
+    std::vector<Listener> listeners_;
+};
+
+TEST_P(CollisionCadenceClassTest, SlowRowsNoteABurstOfEdgesWithoutAllocating) {
+    EdgeScene scene(GetParam());
+    scene.add(kEdgeListeners, 1);
+    scene.tickToAllDue();
+    scene.hold(2 * kFarCadence);
+    scene.cross(0, kEdgeListeners, true);
+    scene.hold(2 * kFarCadence);
+    scene.cross(0, kEdgeListeners, false);
+    scene.hold(kFarCadence);
+    scene.expectOneEnterAndOneExitEach();
+    EXPECT_EQ(scene.slowRows_.allocations_, 0u);
+}
+
+TEST_P(CollisionCadenceClassTest, SlowRowsNoteABurstAfterSmallerOnesWithoutAllocating) {
+    constexpr int kStep = 8;
+    EdgeScene scene(GetParam());
+    scene.add(kEdgeListeners, 1);
+    scene.tickToAllDue();
+    for (int first = 0; first < kEdgeListeners; first += kStep) {
+        scene.cross(first, kStep, true);
+    }
+    scene.hold(kFarCadence);
+    scene.cross(0, kEdgeListeners, false);
+    scene.hold(kFarCadence);
+    scene.expectOneEnterAndOneExitEach();
+    EXPECT_EQ(scene.slowRows_.allocations_, 0u);
+}
+
+// The dispatch of class 2 adds its edges to those class 1 listed in the same
+// update.
+TEST_P(CollisionCadenceClassTest, TwoSlowClassesNoteTheirEdgesWithoutAllocating) {
+    constexpr int kClassOneListeners = 32;
+    constexpr int kListeners = kClassOneListeners + kEdgeListeners;
+    EdgeScene scene(GetParam());
+    scene.add(kClassOneListeners, 1);
+    scene.add(kEdgeListeners, 2);
+    scene.tickToAllDue();
+    scene.cross(0, kListeners, true, kSlowestCadence);
+    scene.cross(0, kListeners, false, kSlowestCadence);
+    scene.hold(kSlowestCadence);
+    scene.expectOneEnterAndOneExitEach();
+    EXPECT_EQ(scene.slowRows_.allocations_, 0u);
+}
+
+// The index filed every listener in class 0, so class 1 has no record of it.
+// The overlap starts in the update of the change: class 0 would take the enter
+// in an earlier one.
+TEST_P(CollisionCadenceClassTest, RowsThatJoinedASlowClassAfterTheBuildNoteEdgesWithoutAllocating) {
+    EdgeScene scene(GetParam());
+    scene.add(kEdgeListeners, IRSystem::kDefaultCadenceClass);
+    scene.tickToAllDue();
+    scene.hold(kFarCadence - 1);
+    scene.place(0, kEdgeListeners, true);
+    scene.changeAfterBuild(ListenerChange::TO_CLASS_ONE);
+    scene.tickEdges(0, kEdgeListeners, true);
+    scene.hold(kFarCadence);
+    scene.cross(0, kEdgeListeners, false);
+    scene.hold(kFarCadence);
+    scene.expectOneEnterAndOneExitEach();
+    EXPECT_EQ(scene.slowRows_.allocations_, 0u);
+}
+
+// The index counted no listener in the update these rows write their exit in.
+TEST_P(CollisionCadenceClassTest, RowsThatListenSinceTheBuildNoteEdgesWithoutAllocating) {
+    EdgeScene scene(GetParam());
+    scene.add(kEdgeListeners, 1, false);
+    scene.tickToAllDue();
+    scene.world_.tick(kFarCadence - 1);
+    scene.changeAfterBuild(ListenerChange::LISTEN_TOUCHING);
+    scene.tickEdges(0, kEdgeListeners, false);
+    scene.hold(kFarCadence);
+    EXPECT_EQ(scene.slowRows_.allocations_, 0u);
 }
 
 INSTANTIATE_TEST_SUITE_P(InlineAndTwoWorkers, CollisionCadenceClassTest, testing::Values(0, 2));

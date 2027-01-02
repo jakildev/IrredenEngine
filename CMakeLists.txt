@@ -12,6 +12,7 @@ option(IRREDEN_BUILD_CREATIONS "Build creations present in this tree (engine-own
 option(IRREDEN_BUILD_TESTS "Build engine test targets" ${PROJECT_IS_TOP_LEVEL})
 option(IRREDEN_BUILD_QUALITY_TARGETS "Build engine quality targets" ${PROJECT_IS_TOP_LEVEL})
 option(IRREDEN_BUILD_TOOLS "Build standalone tools (img_diff, etc.)" ${PROJECT_IS_TOP_LEVEL})
+option(IRREDEN_SHADER_TRANSLATION_TOOLS "Build the GLSL to Metal translator and IrredenEngineGeneratedMetal on a non-Metal backend (a Metal configure always builds them)" OFF)
 set(
     IRREDEN_USER_PROJECTS
     ""
@@ -22,6 +23,8 @@ set(
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# No source uses C++ modules. Ninja would scan every one for them at this standard.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # A pin change can remove versioned dylibs still needed by untouched creations.
@@ -112,6 +115,23 @@ endif()
 add_library(IrredenEngineDebugOptimization INTERFACE)
 if(NOT MSVC)
     target_compile_options(IrredenEngineDebugOptimization INTERFACE $<$<CONFIG:Debug>:${IRREDEN_DEBUG_OPT}>)
+endif()
+
+# Link-time optimization for Release. The configuration-specific variable leaves
+# Debug alone, which the perf-gate baselines are measured on. It is set before
+# the first target because a target reads it when it is created. Dependencies
+# whose own minimum CMake version predates CMP0069 need the policy default, or
+# CMake drops the flag for them.
+option(IRREDEN_RELEASE_LTO "Link-time optimization in Release builds" OFF)
+if(IRREDEN_RELEASE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT _irLtoSupported OUTPUT _irLtoOutput LANGUAGES C CXX)
+    if(_irLtoSupported)
+        set(CMAKE_POLICY_DEFAULT_CMP0069 NEW)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+    else()
+        message(WARNING "IRREDEN_RELEASE_LTO: unsupported by this toolchain, building without it: ${_irLtoOutput}")
+    endif()
 endif()
 
 # Clang can use either library. Each reads only its own hardening setting.

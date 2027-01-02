@@ -124,6 +124,10 @@ WORKFLOW_HOLD_REASON = "edits a workflow file; the fleet's app may not merge it"
 # in a repository.
 WORKFLOW_OUTCOME_EVENT = "workflow-hold"
 WORKFLOW_RELEASE_EVENT = "workflow-hold-released"
+# GitHub's refusal of a call for want of any App permission.
+PERMISSION_REFUSAL = "Resource not accessible by"
+# The ledger's record of the lane's call to re-run a cancelled run.
+RERUN_EVENT = "rerun"
 OWNER_OUTCOME = "owner"
 
 # Exact labels that refuse a grant. The first group mirrors

@@ -409,6 +409,8 @@ canvases never world-receive. Cast: `BAKE_SUN_SHADOW_MAP` scatters every
 world-placed re-voxelize canvas's model-frame distances plus its world cell
 origin into one shared main-canvas-layout scratch and bakes that through the
 unchanged cardinal recovery — one extra bake regardless of caster count.
+The bake's `beginTick` admits that cast and sizes its scratch and resolve
+texture to the main canvas; the canvas tick only consumes them.
 
 ## GPU stage timing
 

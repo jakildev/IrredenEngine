@@ -96,8 +96,16 @@ case "${1:-}" in
         [[ -f "$b/Makefile" ]] || { echo "stub cmake: no build files in $b" >&2; exit 1; }
         if [[ -e "$F/build-hold" ]]; then
             touch "$F/build-up"
-            i=0
-            while [[ ! -e "$F/build-release" ]] && (( i < 1200 )); do sleep 0.05; i=$(( i + 1 )); done
+            i=0 said=0
+            # A held build prints each line the test adds to build-says, once.
+            while [[ ! -e "$F/build-release" ]] && (( i < 1200 )); do
+                lines=$(wc -l < "$F/build-says" 2>/dev/null || echo 0)
+                if (( lines > said )); then
+                    sed -n "$(( said + 1 )),${lines}p" "$F/build-says"
+                    said=$lines
+                fi
+                sleep 0.05; i=$(( i + 1 ))
+            done
         fi
         n=$(( $(cat "$F/builds" 2>/dev/null || echo 0) + 1 ))
         echo "$n" > "$F/builds"
@@ -108,8 +116,11 @@ case "${1:-}" in
             echo "error: stub compile failure" >&2
             exit 1
         fi
-        echo "v$n" > "$out/scripts/version"
+        # build-same: a build with nothing to compile leaves its output as it was.
+        [[ -e "$F/build-same" ]] || echo "v$n" > "$out/scripts/version"
         echo "data" > "$out/data/x"
+        # build-unreadable: an entry no comparison can read.
+        [[ ! -e "$F/build-unreadable" ]] || ln -sf "$out/data/nothing-here" "$out/data/dangling"
         echo "obj" > "$out/CMakeFiles/main.o"
         cp "$STUB_LAUNCHER_SRC" "$out/IRLauncher"
         chmod +x "$out/IRLauncher"
@@ -127,7 +138,8 @@ F="$STUB_FIX"
 echo "$(date +%s) $$ ir-run $*" >> "$F/events.log"
 [[ "${1:-}" == "--build-dir" ]] || { echo "stub ir-run: expected --build-dir first" >&2; exit 99; }
 dir="$2"; name="$3"; shift 3
-[[ -f "$dir/$name" ]] || { echo "stub ir-run: no $name under $dir" >&2; exit 98; }
+# As the real one does, it takes only a file its owner may execute.
+[[ -n "$(find "$dir" -name "$name" -perm -u=x -type f)" ]] || { echo "stub ir-run: no $name under $dir" >&2; exit 1; }
 cd "$dir" || exit 98
 exec "./$name" "$@"
 EOF
@@ -214,6 +226,12 @@ case "$src" in
             touch "$F/mv-ready"
             i=0
             while [[ ! -e "$F/mv-release" ]] && (( i < 1200 )); do sleep 0.05; i=$(( i + 1 )); done
+        fi
+        ;;
+    */installed/revision.tmp|installed/revision.tmp)
+        if [[ -e "$F/mv-revision-fail" ]]; then
+            echo "mv: stub replace failure" >&2
+            exit 1
         fi
         ;;
 esac

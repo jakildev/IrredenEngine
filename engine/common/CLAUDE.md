@@ -1,4 +1,4 @@
-# engine/common/ — engine-wide constants
+# engine/common/ — engine-wide constants and lock annotations
 
 Compile-time-only module. No managers, no state. One header most other
 modules include. Platform detection lives below it, in
@@ -9,6 +9,9 @@ modules include. Platform detection lives below it, in
 - `engine/common/include/irreden/ir_constants.hpp` — numeric constants
   that are global engine tuning knobs (frame rate, chunk sizes, zoom
   bounds, trixel distance sentinels, world extents).
+- `engine/common/include/irreden/ir_thread_safety.hpp` — lock annotations for
+  the opt-in macOS check; empty in every ordinary build
+  ([contracts](../../docs/agents/THREAD-SAFETY.md)).
 
 There is no `ir_common.hpp` umbrella — include the specific header.
 

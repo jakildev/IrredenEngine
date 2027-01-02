@@ -133,8 +133,7 @@ shorter than GitHub's count, never reads as the lane's.
    (`ONE_PULL_NOTE`). The lane reads the description of a green `all-checks`
    and computes the verdict for its own candidate unless the words are those of
    an ordinary pass (`verdict_unsettled`). Without the proof the head stays
-   pending. The lane never re-runs a workflow: its App has read access to
-   Actions, and a re-run needs write. A computed `success` merges, and the log and `--dry-run` say the verdict was computed, from
+   pending. A computed `success` merges, and the log and `--dry-run` say the verdict was computed, from
    which master commit, and what the stale status said since when. Everything
    else refuses: a computed `failure` or `pending`, with the module's own
    description; an API error; a listing still full at its page limit; a
@@ -143,6 +142,10 @@ shorter than GitHub's count, never reads as the lane's.
    that moved during the reads, which makes no merge call and so counts as no
    merge refusal. An `all-checks` status in any other state, and every other
    status, is judged as above.
+
+   A head whose only runs of a required check were cancelled has nothing that
+   turns it green, so the lane re-runs the cancelled run, once (§ Re-run of a
+   cancelled required check). The head stays refused until that run passes.
 
    One failed run is superseded instead of refused: the suite workflow's
    (§ Superseded suite run).
@@ -355,6 +358,11 @@ stalled-projection re-arm (30 minutes by default) retries it. Under a
 narrower class the scout adds no row, because the class is decided on changed
 paths: the lane then runs only on the ticks other merger work arms.
 
+An approved engine PR with an open child and unread checks has an
+`unread-parent` row under the same predicates. Tier-0's own repairs leave a parent alone, so without
+the row no tick would come for the
+[re-run of a cancelled check](#re-run-of-a-cancelled-required-check).
+
 A head whose last check finishes under a stale pending `all-checks` status
 wakes nothing either: the scout's row for it does not change at that moment.
 It merges on the next tick other merger work arms, or on the stalled re-arm.
@@ -527,8 +535,11 @@ holds the head again. A hold answered on an earlier head is over.
 **The refresh.** `fleet-rebase` answers a hold with a branch update, under the
 bounds of
 [`fleet-tooling-contracts.md` § Refreshing a held suite run](fleet-tooling-contracts.md#refreshing-a-held-suite-run).
-A pull request gets at most two, over all its heads. Nothing merges because time
-ran out.
+It tries to rebase first. If replay conflicts or the branch already has a
+merge commit above its base, it tries merging `master` into the branch.
+A clean merge must preserve the changed files. Either update can trigger a
+new review and remove approval. Each host refreshes a pull request at most
+twice across all its heads. Nothing merges because time ran out.
 
 **The owner.** `~/.fleet/alerts/fleet-automerge-suite-freshness-<owner_repo>`
 lists each held pull request that no refresh will free, with its move:
@@ -537,7 +548,7 @@ lists each held pull request that no refresh will free, with its move:
 |---|---|
 | open child pull requests | rebase and push the whole stack together; the lane never pushes a parent under its children |
 | refreshed 2 times already | update the branch, wait for its suite run, and merge by hand |
-| 3 refreshes failed | rebase the branch by hand; the update conflicts or changes the file set |
+| 3 refreshes failed | update the branch by hand, resolve any merge conflicts, verify the changed files and push |
 | push the branch to get a new suite run | push it; the run names no commit or no pull request, or another head or pull request |
 
 A green run on the pushed head that answers for the tip also answers the hold, and
@@ -724,6 +735,59 @@ never taken from another commit, so a hang on a trial tree is always unread.
   recorded. The repeat of a plain failure does count, whatever time it had.
 - A hosted run that cannot be read refuses as unreadable, not as a disagreement.
 
+### Re-run of a cancelled required check
+
+GitHub reports a run as cancelled when its concurrency group replaces it, and
+also when a job passes its `timeout-minutes`. A head whose every run of a
+required check ended that way waits for a run that nothing starts. The lane
+re-runs the newest one (`rerun_cancelled`).
+
+**When.** In `--auto` only, at the check gate, so every gate above it has
+passed and none below it is read. The lane must be on for `all`. Everything on
+the head short of green is a cancelled check that GitHub requires on `master`
+(the branch record lists them), a pending `all-checks` aside. The run is the
+newest `pull_request` run of its workflow on the head, is on its first attempt,
+and can belong to this pull request alone (`pull_of_run`). No run on the head is
+queued or running, by its checks and by GitHub's list of its runs: a run has no
+check before its first job. An older green run does not answer for the cancelled
+one, because a re-run reads afresh.
+
+**Once, for all hosts.** GitHub's call takes no condition, and a lane lock or
+ledger covers one host. The limit is one call for each head and workflow. The
+ref `refs/fleet/rerun/<head sha>/<workflow file>` in the engine repository holds it
+(`fleet_rerun_reservation.py`), pushed with an empty expected value, so that
+only the first writer succeeds. It points at a blob with the pull request, the
+run, the host, the time and a nonce. Nothing in the fleet moves or deletes the
+ref. Other repositories get no re-run.
+
+**Each workflow by itself.** The head is judged once in a tick, before any
+reservation. The lane then takes its cancelled workflows one after another, by
+path, in the same tick. It passes over one that already has a reservation on
+this head, whoever made it and whatever became of it. When the head's
+reservations cannot be read, it makes none in that tick.
+
+After a reservation the lane reads the pull request, the workflow's checks and
+runs on the head and the run itself again, and the kill switch at the launch.
+Any change, or no answer, means no call. Nothing it reads of another workflow
+withholds the call: not a check, a run or a reservation, and not a failed read of
+one. Two re-runs of different workflows may be in progress on one head, because
+each required workflow has a concurrency group of its own, so a re-run cancels
+only a run of its own workflow.
+
+One reservation allows one call, whatever becomes of it. A refused call, a lost
+answer and a crash are not retried, and hold no other workflow. The digest then
+hands the head to the owner.
+
+**What can still follow the last read.** Each of these costs one lint run, and
+none reads as green without a passing run.
+
+- A push or an edit: the re-run can cancel the run that replaced this one. A new
+  head has a reservation of its own. On the same head the digest hands over.
+- A person's re-run that finishes first: the lane's call adds an attempt.
+- A person who deletes the ref allows one more call for that head.
+
+The App holds write access to Actions for this one call. Nothing else may use it.
+
 ### Merging through a suite incident
 
 While every open `fleet:master-red` incident is for `fleet-tests.yml`, by the
@@ -889,6 +953,14 @@ under **held** with its reason and the recorded action, even if a workflow
 update is pending. After a push, the digest names the original head and reason
 and waits for a green run on the current head. An unreadable record holds only
 that PR. Answered holds and refreshes left to the fleet do not change the queue.
+
+A head with a cancelled check is held with a line that says who acts. The digest
+reads the head with the lane's own classifier (`GateReader.cancelled_runs`) and
+the reservation. It leaves the head to the lane for two hours after the head's
+last run ended, and for ten minutes after a reservation. Past those, or when this
+host's ledger holds a refusal, it names the run for the owner to re-run by hand.
+A cancelled run other than the reserved one gets that command only when GitHub's
+run list shows that it is the later of the two.
 
 On GitHub, `is:pr is:merged label:fleet:auto-merged` is every merge the lane
 made. `fleet-health`

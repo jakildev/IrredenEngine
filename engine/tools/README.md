@@ -143,6 +143,29 @@ What follows from the contract:
   target's name is refused. On Windows `<T>` and `<T>.exe` count as the same name,
   and so does the launcher's fixed path in any case.
 
+### Ninja trees
+
+`cmake --preset macos-debug-ninja` configures a second tree in `build-ninja/`.
+`ir-build` always picks the Makefile preset by itself, so name the tree:
+
+```sh
+cmake --preset macos-debug-ninja
+IRREDEN_BUILD_DIR=$PWD/build-ninja fleet-build --target IrredenEngineTest
+ctest --test-dir build-ninja
+```
+
+- **Use it to build and to run unit tests.** The records read makefiles only, so
+  `check`, and every verifier run with `--no-build`, refuses the tree and names
+  its generator.
+- `fleet-run --targets --plan`, `build_input_census.py` and
+  `lint_creation_manifests.py --build-dir` cannot read it either.
+- A failed build is not retried. Ninja generates the tree again by itself when a
+  CMake file changes, so a target added since the last configure builds in one
+  call.
+
+What each tool does in a Ninja tree, with the reading:
+[the trial](../../docs/design/ninja-generator-trial.md).
+
 ## Three-layer config
 
 Highest specificity wins:
@@ -316,7 +339,9 @@ ask again, so a switch turned back on a moment later stops nothing twice. Every
 refusal, a spent budget's and one beside another window's hold included, reads
 the switch last, once its causes are known: off, the call runs unguarded.
 The barrier retries an incomplete lease or parker scan until the original
-drain deadline. It refuses immediately if it cannot read its own record.
+drain deadline, and a look for other windows' holds before that scan in which
+its own record could not be read. It refuses immediately if it cannot read that
+record as the drain starts or inside the hold lock.
 Only exit 0 admits a guarded command. Exit 77 means the switch is off.
 Any other unexpected status is printed and treated as refusal (exit 75)
 before the command starts. A finding written while a window record cannot
@@ -389,7 +414,18 @@ drain limit and settling rules unchanged.
   does not sample while no window is open. It can cost a hold: when something
   that was already running in that session wakes and works, the hold ends exit 76
   with the lease named. While a window is open, `ir-acquire --quiet-status`
-  reads leases by the same rule.
+  reads leases by the same rule. The barrier asks for more: every live row must
+  also cover the time up to the start of this window's drain, or up to the end
+  of another window's hold that this one has to wait for, whichever is later.
+  Each hold names itself in `last-hold.json` as it begins, and the barrier
+  compares that inside the lock: a hold that began and ended between two polls
+  counts too. A session parker must then publish one sample more, since its
+  first row past that time can carry counters read before it. Until then
+  earlier work, such as the CPU of the previous window's benchmark, which is
+  counted when that command is collected, can be in a sample that no row shows
+  yet. A parker that publishes no such sample, or a coverage stamp that is no
+  time, refuses the window at its deadline, and the refusal names the lease and
+  the parker's pid.
 - A session parker outlives a read that fails. It ends when its lease is gone
   or carries another id, or when its dispatch ends, and tries anything it could
   not read, or read damaged, again at the next poll. A dispatch whose process it
@@ -625,6 +661,7 @@ test/tools/normalization_test.sh   # comparator: normalize, fingerprint, gate de
 scripts/fleet/tests/test_ir_build_record.sh             # build records against real cmake and make
 scripts/fleet/tests/test_ir_build_hidden_edits.sh       # edits make alone would miss reach the executable
 scripts/fleet/tests/test_ir_build_tree_history.sh       # the same after a failed, raw or unknown earlier build
+scripts/fleet/tests/test_ir_build_ninja_tree.sh         # a Ninja tree: refused by name, no Makefile-only retry
 scripts/fleet/tests/test_ir_build_outside_outputs.sh    # outputs outside the build directory are left alone
 python3 scripts/fleet/tests/test_ir_build_record_stamp.py  # the host's make remakes an output made old
 scripts/fleet/tests/test_ir_run_counts_only.sh          # --counts-only: gpu held, no quiet window
