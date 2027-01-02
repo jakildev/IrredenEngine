@@ -1289,6 +1289,100 @@ class CollisionResponseScratchTest : public CollisionResponseTest {
     std::unique_ptr<IRJob::JobManager> m_jobs;
 };
 
+TEST_F(CollisionResponseTest, TiedSupportsFitOnFirstRow) {
+    IREntity::singletonEntity<C_ContactBuffer>();
+    std::vector<EntityId> supports;
+    for (int i = 0; i < 8; ++i) {
+        C_WorldTransform world;
+        world.translation_ = vec3(0, 0, 1);
+        supports.push_back(
+            IREntity::createEntity(
+                world,
+                C_ColliderIso3DAABB{vec3(0.5f)},
+                C_CollisionLayer{kBoxLayer, kBodyLayer, true},
+                IRComponents::C_Static{},
+                C_ContactEvent{}
+            )
+        );
+    }
+    const auto spawn = [] {
+        return IREntity::createEntity(
+            C_Velocity3D{0, 0, 1},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kBodyLayer, kBoxLayer, true},
+            C_CollisionResponse{0, 0, true},
+            C_ContactEvent{}
+        );
+    };
+    const auto body = spawn();
+    IRPrefab::ColliderIndex::build();
+    const auto late = spawn();
+    for (auto id : {body, late}) {
+        if (id == late) {
+            // Only the unindexed row can see the ties.
+            IREntity::getComponent<C_CollisionLayer>(body).collidesWithMask_ = 0u;
+        }
+        for (bool control : {true, false}) {
+            IRSystem::System<IRSystem::COLLISION_RESPONSE> system;
+            system.directSolidLimit_ = 0;
+            system.beginTick();
+            ASSERT_EQ(system.bodyRecords_.find(id) == nullptr, id == late);
+            system.sleepResultsByWorker_[0].reserve(1);
+            system.sleepSupportsByWorker_[0].reserve(8);
+            system.contactRecordsByWorker_[0].reserve(16);
+            system.bodySolidContactsByWorker_[0].reserve(8);
+            auto &contacts = system.contactsByWorker_[0];
+            if (control)
+                contacts.reserve(8);
+            const auto before = contacts.capacity();
+            auto local = IREntity::getComponent<C_LocalTransform>(id);
+            auto world = IREntity::getComponent<C_WorldTransform>(id);
+            auto velocity = IREntity::getComponent<C_Velocity3D>(id);
+            auto response = IREntity::getComponent<C_CollisionResponse>(id);
+            const auto &box = IREntity::getComponent<C_ColliderIso3DAABB>(id);
+            const auto &layer = IREntity::getComponent<C_CollisionLayer>(id);
+            const IRTest::AllocationCounter counter;
+            system.tick(id, local, world, velocity, box, layer, response);
+            const auto allocations = counter.allocations();
+            EXPECT_EQ(allocations, 0u);
+            EXPECT_EQ(before, contacts.capacity());
+            EXPECT_TRUE(response.resting_);
+            EXPECT_EQ(local.translation_, vec3(0));
+            EXPECT_EQ(world.translation_, vec3(0));
+            EXPECT_EQ(velocity.velocity_, vec3(0));
+            ASSERT_EQ(contacts.size(), supports.size());
+            EXPECT_EQ(system.sleepSupportsByWorker_[0], supports);
+            ASSERT_EQ(system.sleepResultsByWorker_[0].size(), 1u);
+            EXPECT_EQ(system.sleepResultsByWorker_[0][0].supportOffset_, 0u);
+            EXPECT_EQ(system.sleepResultsByWorker_[0][0].supportCount_, 8u);
+            const auto &records = system.contactRecordsByWorker_[0];
+            ASSERT_EQ(records.size(), id == late ? 8u : 16u);
+            for (std::size_t i = 0; i < supports.size(); ++i) {
+                const auto &hit = contacts[i];
+                EXPECT_EQ(hit.solid_, supports[i]);
+                EXPECT_EQ(hit.solidLayer_, kBoxLayer);
+                EXPECT_EQ(
+                    hit.solidFlags_,
+                    IRPrefab::ColliderIndex::kSolid | IRPrefab::ColliderIndex::kListener
+                );
+                EXPECT_EQ(hit.axis_, 2);
+                EXPECT_EQ(hit.sign_, -1);
+                for (int side = id == late ? 1 : 0; side < 2; ++side) {
+                    const auto &record = records[id == late ? i : 2 * i + side];
+                    EXPECT_EQ(record.self_, side ? supports[i] : id);
+                    EXPECT_EQ(record.other_, side ? id : supports[i]);
+                    EXPECT_EQ(record.selfLayer_, side ? kBoxLayer : kBodyLayer);
+                    EXPECT_EQ(record.otherLayer_, side ? kBodyLayer : kBoxLayer);
+                    EXPECT_EQ(record.time_, -1.0f);
+                    EXPECT_EQ(record.axis_, 2);
+                    EXPECT_EQ(record.sign_, side ? 1 : -1);
+                    EXPECT_EQ(record.clock_, 0);
+                }
+            }
+        }
+    }
+}
+
 TEST_F(CollisionResponseScratchTest, EveryWorkerSlotIsReservedForEverySolid) {
     for (int i = 0; i < 4; ++i) {
         makeBox(vec3(3.0f * static_cast<float>(i), 0.0f, 1.0f), vec3(1.0f, 1.0f, 0.5f));
