@@ -4,7 +4,6 @@
     "engine/prefabs/irreden/audio/entities/entity_midi_device.hpp",
     "engine/prefabs/irreden/demo/entities/entity_example.hpp",
     "engine/prefabs/irreden/update/systems/system_action_animation.hpp",
-    "engine/prefabs/irreden/update/systems/system_animation_color.hpp",
     "engine/prefabs/irreden/update/systems/system_spring_color.hpp",
     "engine/render/include/KHR/khrplatform.h",
     "engine/render/include/irreden/render/gl_wrap/GLAPITrace.h"
