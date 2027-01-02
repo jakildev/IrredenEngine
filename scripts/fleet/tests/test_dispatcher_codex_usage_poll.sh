@@ -83,7 +83,7 @@ start_daemon() {
     shift
     mkdir -p "$home/.fleet/state" "$home/.fleet/logs"
     env -i FLEET_LOAD_AVG=0 FLEET_DISK_MIN_GIB=0 HOME="$home" PATH="$SANDBOX_PATH" \
-        FLEET_ENGINE_ROOT="$TMPROOT/no-such-engine" \
+        FLEET_ENGINE_ROOT="$TMPROOT/no-such-engine" FLEET_CODEX_BIN="$TMPROOT/bin/codex" \
         FLEET_DISPATCHER_INTERVAL=1 FLEET_TICK_LOG="$home/events" "$@" \
         "$BASH" "$STAGE/fleet-dispatcher" >"$home/log" 2>&1 &
     DAEMON_PIDS+=("$!")

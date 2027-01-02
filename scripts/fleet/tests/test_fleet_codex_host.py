@@ -635,10 +635,11 @@ class ProtectedPaths(Sandbox):
         root = self.tool_root()
         env = host.launch_environment(self.environ, root, windows=True)
         shims = host.shim_directory(host.resolve_bash(self.environ), root, self.environ)
-        protected = host.protected_paths(env, root)
+        cli = self.temp / "cli folder/codex.exe"
+        protected = host.protected_paths(env, str(cli), root)
         self.assertEqual(self.as_paths(protected), {
-            "files": [shims / f"{doctor.SHELL_PROBE_TOOL}.ps1", root / host.SHIM_EXEC],
-            "folders": [shims, root / "scripts/fleet", root / "engine/tools/bin"],
+            "files": [shims / f"{doctor.SHELL_PROBE_TOOL}.ps1", root / host.SHIM_EXEC, cli],
+            "folders": [shims, root / "scripts/fleet", root / "engine/tools/bin", cli.parent],
             "parents": [self.home]})
         for values in protected.values():
             for value in values:
@@ -646,7 +647,7 @@ class ProtectedPaths(Sandbox):
 
     def test_the_first_path_entry_is_read_as_the_shim_directory(self):
         env = {"PATH": os.pathsep.join(["first entry", "second"])}
-        protected = self.as_paths(host.protected_paths(env, Path("checkout")))
+        protected = self.as_paths(host.protected_paths(env, "cli/codex.exe", Path("checkout")))
         self.assertEqual(protected["folders"][0], Path("first entry"))
         self.assertEqual(protected["files"][0].parent, Path("first entry"))
         self.assertEqual(protected["parents"], [Path("first entry").parent])
@@ -654,13 +655,66 @@ class ProtectedPaths(Sandbox):
     def test_every_path_is_there_after_a_launch_from_the_checkout(self):
         # A missing file or folder would read as one the sandbox cannot write.
         env = host.launch_environment(self.environ, windows=True)
-        protected = self.as_paths(host.protected_paths(env))
-        self.assertEqual(protected["folders"][1:],
+        protected = self.as_paths(host.protected_paths(env, sys.executable))
+        self.assertEqual(protected["folders"][1:-1],
                          [host.ROOT / directory for directory in host.TOOL_DIRS])
         for path in protected["files"]:
             self.assertTrue(path.is_file(), path)
         for path in protected["folders"] + protected["parents"]:
             self.assertTrue(path.is_dir(), path)
+
+
+    def cli_paths(self, environ, root=None):
+        """The protected paths of the CLI the lookup picks under <environ>."""
+        chosen = host.codex_executable(environ, windows=True)
+        env = {"PATH": "shims", **environ}
+        return chosen, self.as_paths(host.protected_paths(env, chosen, root or Path("checkout")))
+
+    def test_an_override_is_protected_with_its_folder(self):
+        override = self.temp / "any folder/codex-build.exe"
+        override.parent.mkdir()
+        override.write_bytes(b"")
+        # A desktop install beside it is not what this launch starts.
+        build = self.temp / "local/OpenAI/Codex/bin/build-1/codex.exe"
+        build.parent.mkdir(parents=True)
+        build.write_bytes(b"")
+        chosen, protected = self.cli_paths({"FLEET_CODEX_BIN": str(override),
+                                            "LOCALAPPDATA": str(self.temp / "local")})
+        self.assertEqual(chosen, str(override))
+        self.assertEqual(protected["files"][-1], override)
+        self.assertEqual(protected["folders"][-1], override.parent)
+        self.assertEqual(protected["parents"], [Path(".")])
+        for values in protected.values():
+            self.assertNotIn(build, values)
+            self.assertNotIn(build.parent, values)
+
+    def test_a_desktop_build_is_protected_with_the_folder_the_lookup_reads(self):
+        builds = self.temp / "local/OpenAI/Codex/bin"
+        build = builds / "build-1/codex.exe"
+        build.parent.mkdir(parents=True)
+        build.write_bytes(b"")
+        chosen, protected = self.cli_paths({"LOCALAPPDATA": str(self.temp / "local")})
+        self.assertEqual(chosen, str(build))
+        self.assertEqual(protected["files"][-1], build)
+        self.assertEqual(protected["folders"][-1], build.parent)
+        # A build folder added beside it would be the newest at the next launch.
+        self.assertEqual(protected["parents"], [Path("."), builds])
+
+    def test_a_cli_on_path_is_protected_with_its_folder_only(self):
+        found = self.temp / "path entry/codex.exe"
+        found.parent.mkdir()
+        found.write_bytes(b"")
+        chosen = host.codex_executable({"PATH": str(found.parent),
+                                        "LOCALAPPDATA": str(self.temp / "local")},
+                                       windows=True)
+        if chosen is None:
+            self.skipTest("this host's shutil.which does not take a bare codex.exe")
+        protected = self.as_paths(host.protected_paths(
+            {"PATH": "shims", "LOCALAPPDATA": str(self.temp / "local")}, chosen,
+            Path("checkout")))
+        self.assertEqual((protected["files"][-1], protected["folders"][-1]),
+                         (Path(chosen), Path(chosen).parent))
+        self.assertEqual(protected["parents"], [Path(".")])
 
 
 class CommandLine(Sandbox):

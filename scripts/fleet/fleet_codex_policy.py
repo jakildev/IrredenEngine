@@ -54,8 +54,10 @@ HOSTED_ONLY = ("scripts/perf/ci_gate.py", "scripts/perf/ci_pair.py",
 DISPLAY_PROFILES = ("render-verify", "light-verify", "gui-verify")
 # The Windows sandbox is a second account with no GitHub login and no SSH key.
 # These commands run sandboxed with the fleet user's login on other hosts, so
-# on Windows each needs a rule; the forbidden rules still win.
-WINDOWS_GH = (["gh", "pr", ["comment", "checkout"]], ["gh", "issue", ["create", "close"]],
+# on Windows each needs a rule; the forbidden rules still win. `gh pr
+# checkout` is not one of them: it switches the worktree to the PR's branch,
+# and fleet-pr-checkout-detached is the fleet's checkout on every host.
+WINDOWS_GH = (["gh", "pr", "comment"], ["gh", "issue", ["create", "close"]],
               ["gh", "api"], ["gh", "stack"], ["gh", "repo", "view"])
 LEASES = (["ir-acquire", "gpu", "--"], ["ir-acquire", "benchmark", "--"],
           ["ir-acquire", "--quiet-guard", "benchmark", "--"])
@@ -215,6 +217,8 @@ def check(path, role):
              (["gh", "pr", "comment", "123", "--body-file", "note.md"], windows_only),
              (["gh", "issue", "create", "--title", "t", "--body-file", "b.md"], windows_only),
              (["gh", "api", "repos/o/r/pulls/1"], windows_only),
+             (["gh", "pr", "checkout", "123"], None),
+             (["fleet-pr-checkout-detached", "123"], "allow"),
              (["gh", "extension", "install", "o/r"], None),
              (["ir-acquire", "gpu", "--", "python3", "other.py"], None),
              (["python3", "-c", "print(1)"], None),

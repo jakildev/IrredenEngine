@@ -29,6 +29,8 @@ ARGV_LIMIT = 32000
 # the sandbox account. The shims therefore live where that account cannot
 # write: under the home directory, outside every writable root.
 SHIM_HOME = ".fleet/codex-shims"
+# Where the desktop app keeps its CLI builds, below %LOCALAPPDATA%.
+DESKTOP_BUILDS = ("OpenAI", "Codex", "bin")
 REPLACE_ATTEMPTS = 40
 REPLACE_RETRY_SECONDS = 0.05
 
@@ -102,6 +104,12 @@ def is_windows():
     return os.name == "nt"
 
 
+def desktop_builds(environ):
+    """The folder the desktop app's CLI builds sit in, or None with no profile to read."""
+    local = environ.get("LOCALAPPDATA")
+    return Path(local, *DESKTOP_BUILDS) if local else None
+
+
 def codex_executable(environ=None, windows=None):
     """Absolute path of a Codex CLI that `subprocess` can start, or None.
 
@@ -121,10 +129,10 @@ def codex_executable(environ=None, windows=None):
     found = shutil.which("codex.exe", path=path)
     if found:
         return found
-    local = environ.get("LOCALAPPDATA")
-    if not local:
+    folder = desktop_builds(environ)
+    if folder is None:
         return None
-    builds = sorted(Path(local, "OpenAI", "Codex", "bin").glob("*/codex.exe"),
+    builds = sorted(folder.glob("*/codex.exe"),
                     key=lambda build: build.stat().st_mtime, reverse=True)
     return str(builds[0]) if builds else None
 
@@ -241,17 +249,27 @@ def shim_directory(bash, root=ROOT, environ=None):
     return home / hashlib.sha256(source).hexdigest()[:16]
 
 
-def protected_paths(env, root=ROOT):
+def protected_paths(env, executable, root=ROOT):
     """What a Windows session runs as the fleet user, for the sandbox-write check.
 
     `files` are opened for writing, `folders` are tried for a new file and
     `parents` for a new directory, which is what replacing a folder takes.
+
+    <executable> is the Codex CLI this launch starts. It decides which
+    commands leave the sandbox and starts them, so it is protected like a
+    fleet tool wherever the lookup or `FLEET_CODEX_BIN` found it.
     """
     shims = Path(env["PATH"].split(os.pathsep)[0])
     tools = [Path(root) / name for name in TOOL_DIRS]
-    return {"files": [str(shims / "fleet-help.ps1"), str(Path(root) / SHIM_EXEC)],
-            "folders": [str(shims), *map(str, tools)],
-            "parents": [str(shims.parent)]}
+    cli = Path(executable)
+    parents = [shims.parent]
+    builds = desktop_builds(env)
+    if builds is not None and cli.parent.parent == builds:
+        # The lookup starts the newest build folder: one added here is next.
+        parents.append(builds)
+    return {"files": [str(shims / "fleet-help.ps1"), str(Path(root) / SHIM_EXEC), str(cli)],
+            "folders": [str(shims), *map(str, tools), str(cli.parent)],
+            "parents": [*map(str, parents)]}
 
 
 def launch_environment(environ, root=ROOT, windows=None):

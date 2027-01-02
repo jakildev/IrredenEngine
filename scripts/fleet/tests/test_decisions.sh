@@ -397,6 +397,9 @@ write_closed_codex() {
     chmod +x "$TMP/bin/codex"
 }
 write_closed_codex
+# The model digest reads this override ahead of PATH and, on Windows, ahead of
+# the desktop app's install: it starts the stub at this path or nothing.
+export FLEET_CODEX_BIN="$TMP/bin/codex"
 
 run_decisions() {
     PATH="$TMP/bin:$PATH" FLEET_HOME="$TMP/fleet-home" \

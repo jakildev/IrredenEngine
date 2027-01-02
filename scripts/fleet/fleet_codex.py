@@ -316,7 +316,8 @@ def run(args):
         report = {"policy_checks": count, "sandbox_writes": checks, "displays": probe_display()}
         if is_windows():
             env = launch_environment(os.environ)
-            report["shell"] = probe_shell(worktree, roots, env, protected_paths(env))
+            report["shell"] = probe_shell(worktree, roots, env,
+                                          protected_paths(env, require_codex()))
         print(json.dumps(report, indent=2))
         return 0
     if args.prepare or args.check:
@@ -355,8 +356,8 @@ def run(args):
     if not args.interactive:
         checks = [("permissions", lambda: probe(worktree, roots))]
         if is_windows():
-            checks.append(("shell",
-                           lambda: probe_shell(worktree, roots, env, protected_paths(env))))
+            checks.append(("shell", lambda: probe_shell(
+                worktree, roots, env, protected_paths(env, argv[0]))))
         if args.role in DISPLAY_ROLES:
             checks.append(("display", probe_display))
         for kind, check_host in checks:

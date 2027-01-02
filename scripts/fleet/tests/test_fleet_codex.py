@@ -332,9 +332,10 @@ class Transport(unittest.TestCase):
 
     # What a sound host hands the shell probe: nothing inside a writable root.
     PROTECTED = {"files": ["/fleet home/shims/fleet-help.ps1",
-                           "/checkout/scripts/fleet/fleet-codex-shim-exec"],
+                           "/checkout/scripts/fleet/fleet-codex-shim-exec",
+                           "/app/build/codex.exe"],
                  "folders": ["/fleet home/shims", "/checkout/scripts/fleet",
-                             "/checkout/engine/tools/bin"],
+                             "/checkout/engine/tools/bin", "/app/build"],
                  "parents": ["/fleet home"]}
     INDEX = b"fleet-help\r\n  fleet-build  build a target\r\n"
 
@@ -450,6 +451,59 @@ class Transport(unittest.TestCase):
                 self.assertEqual(str(outcome), message)
                 # PowerShell is not started on a host that failed the check.
                 self.assertEqual(len(calls), 1)
+
+    def test_shell_probe_refuses_a_cli_override_below_a_writable_root(self):
+        # FLEET_CODEX_BIN may name any file, and a session can write its worktree.
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            writable, outside = base / "worktree", base / "outside"
+            env = {"PATH": str(outside / "shims")}
+            for name, override in (("in a folder of the root", writable / "tools/codex.exe"),
+                                   ("in the root itself", writable / "codex.exe")):
+                with self.subTest(name):
+                    override.parent.mkdir(parents=True, exist_ok=True)
+                    override.write_bytes(b"")
+                    chosen = host.codex_executable({"FLEET_CODEX_BIN": str(override)})
+                    self.assertEqual(chosen, str(override))
+                    protected = host.protected_paths(env, chosen, outside / "checkout")
+                    outcome, calls = self.shell_probe(roots=[str(writable)],
+                                                      protected=protected)
+                    self.assertIsInstance(outcome, ValueError)
+                    self.assertEqual(
+                        str(outcome), f"{override} runs as the fleet user and is inside "
+                                      f"the sandbox-writable root {writable}")
+                    self.assertEqual(calls, [])
+            # The same override outside every root reaches the sandbox probe.
+            sound = outside / "cli/codex.exe"
+            sound.parent.mkdir(parents=True)
+            sound.write_bytes(b"")
+            protected = host.protected_paths(env, str(sound), outside / "checkout")
+            outcome, calls = self.shell_probe(roots=[str(writable)], protected=protected)
+            self.assertEqual((outcome["ok"], len(calls)), (True, 2))
+
+    def test_a_cli_override_the_sandbox_can_write_is_named_with_its_folder(self):
+        # Run as a plain child, the probe can write everything here, as a
+        # sandbox account could on a host that left the override open.
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            override = base / "cli/codex.exe"
+            override.parent.mkdir()
+            override.write_bytes(b"cli")
+            protected = host.protected_paths(
+                {"PATH": str(base / "absent/shims")},
+                host.codex_executable({"FLEET_CODEX_BIN": str(override)}), base / "absent")
+            before = self.tree(base)
+            allowed = self.protected_probe(**protected)
+            self.assertEqual(allowed, [f"write {override}",
+                                       f"add a file to {override.parent}"])
+            self.assertEqual(self.tree(base), before)
+            outcome, calls = self.shell_probe(protect=(0, json.dumps(allowed), ""),
+                                              protected=protected)
+            self.assertIsInstance(outcome, ValueError)
+            self.assertEqual(str(outcome),
+                             "the Codex sandbox can change what runs as the fleet user: "
+                             f"write {override}; add a file to {override.parent}")
+            self.assertEqual(len(calls), 1)
 
     def protected_probe(self, **targets):
         """What PROTECTED_PROBE prints, run as a plain child with no sandbox."""
@@ -678,8 +732,12 @@ class Transport(unittest.TestCase):
         worktree, roots, env, protected = shell.call_args.args
         self.assertEqual((worktree, roots), (self.worktree, [str(self.worktree)]))
         self.assertIs(env, popen.call_args.kwargs["env"])
-        self.assertEqual(protected, host.protected_paths(env))
+        # The CLI the check protects is the one the launch starts.
+        started = popen.call_args.args[0][0]
+        self.assertEqual(protected, host.protected_paths(env, started))
         self.assertEqual(Path(protected["folders"][0]), Path(SHIMS))
+        self.assertEqual((Path(protected["files"][-1]), Path(protected["folders"][-1])),
+                         (Path(started), Path(started).parent))
         _status, popen, shell, _record = self.run_on_host(windows=False)
         shell.assert_not_called()
         self.assertTrue(popen.called)
@@ -741,7 +799,7 @@ class Transport(unittest.TestCase):
                                        resume="", interactive=False, print_launch=False)
                 out = io.StringIO()
                 answer = {"tool": "fleet-help", "ok": True, "protected": [SHIMS]}
-                with launch_host(windows=windows), \
+                with launch_host(windows=windows, codex_cli="C:/app/codex.exe"), \
                         patch.object(codex.Path, "cwd", return_value=worktree), \
                         patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
                         patch.object(codex, "prepare", return_value=Path("fleet.rules")), \
@@ -762,8 +820,11 @@ class Transport(unittest.TestCase):
                     _worktree, _roots, env, protected = shell.call_args.args
                     self.assertEqual(shell.call_args.args[:2], (worktree, [str(worktree)]))
                     self.assertEqual(env["KEPT"], "value")
-                    self.assertEqual(protected, host.protected_paths(env))
+                    self.assertEqual(protected,
+                                     host.protected_paths(env, "C:/app/codex.exe"))
                     self.assertEqual(Path(protected["folders"][0]), Path(SHIMS))
+                    self.assertEqual(Path(protected["files"][-1]), Path("C:/app/codex.exe"))
+                    self.assertEqual(Path(protected["folders"][-1]), Path("C:/app"))
                 else:
                     self.assertNotIn("shell", report)
                     shell.assert_not_called()
@@ -1403,7 +1464,9 @@ class Transport(unittest.TestCase):
                         (["gh", "pr", "view", "--comments", "123"], "forbidden"),
                         (["gh", "issue", "view", "-c", "123"], "forbidden"),
                         (["gh", "pr", "comment", "123", "--body-file", "note.md"], "allow"),
-                        (["gh", "pr", "checkout", "123"], "allow"),
+                        # A checkout goes through the detached wrapper on every host.
+                        (["gh", "pr", "checkout", "123"], None),
+                        (["fleet-pr-checkout-detached", "123"], "allow"),
                         (["gh", "issue", "create", "--title", "t"], "allow"),
                         (["gh", "issue", "close", "123"], "allow"),
                         (["gh", "api", "repos/o/r/pulls/1"], "allow"),

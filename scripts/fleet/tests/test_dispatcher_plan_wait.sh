@@ -106,6 +106,9 @@ exit 99
 WAITGH
 chmod +x "$STUB_BIN/gh"
 export PATH="$STUB_BIN:$PATH"
+# The dispatcher's Codex lookup reads this override ahead of PATH. A value
+# the host exported reaches no tick; the Codex ticks name their own stub.
+unset FLEET_CODEX_BIN
 
 # --- Fixture ----------------------------------------------------------------
 
@@ -315,7 +318,8 @@ mkdir -p "$CODEX_BIN"
 printf '#!/usr/bin/env bash\nexit 99\n' > "$CODEX_BIN/codex"
 chmod +x "$CODEX_BIN/codex"
 slice "$(tasks opus 10)" "$(plan 90 opus "$UNDER_BOUND")"
-out=$(tick PATH="$CODEX_BIN:$PATH" FLEET_RUNTIMES=claude,codex FLEET_WORKER_RUNTIME=codex)
+out=$(tick PATH="$CODEX_BIN:$PATH" FLEET_CODEX_BIN="$CODEX_BIN/codex" \
+    FLEET_RUNTIMES=claude,codex FLEET_WORKER_RUNTIME=codex)
 assert_eq "$(launches "$out")" "class=opus effort=medium target=task:engine:10
 class=opus effort=medium target=plan:engine:90" "an opus task and an opus plan both read medium"
 assert_eq "$(sent_efforts)" "medium medium" "as their commands do"
@@ -340,7 +344,8 @@ assert_eq "$(launches "$out")/$(wrapped_effort)" "$OPUS_10/high" "another role's
 for resumed in task:engine:10=xhigh task:engine:77=medium; do
     session_sidecar xhigh "${resumed%=*}"
     sed -i.bak 's/"runtime":"claude"/"runtime":"codex"/' "$FLEET_SESSIONS_DIR/pool-1.session.json"
-    out=$(tick STUB_PANES=1 PATH="$CODEX_BIN:$PATH" FLEET_RUNTIMES=claude,codex FLEET_WORKER_RUNTIME=codex)
+    out=$(tick STUB_PANES=1 PATH="$CODEX_BIN:$PATH" FLEET_CODEX_BIN="$CODEX_BIN/codex" \
+        FLEET_RUNTIMES=claude,codex FLEET_WORKER_RUNTIME=codex)
     assert_eq "$(launches "$out")/$(wrapped_effort)" \
         "class=opus effort=${resumed#*=} target=task:engine:10/${resumed#*=}" \
         "a Codex launch of task 10 over a session on ${resumed%=*}"

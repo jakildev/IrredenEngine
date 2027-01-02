@@ -48,7 +48,8 @@ Two rule groups exist only on Windows for that reason
 driver rules that macOS needs for its display. `gh api` is allowed whole,
 because a prefix rule cannot tell a read from a write: the REST and GraphQL
 writes that [`CODEX.md` § Command guards](CODEX.md#command-guards) lists as
-residual are residual here too.
+residual are residual here too. `gh pr checkout` gets no rule on any host:
+`fleet-pr-checkout-detached` is the checkout.
 
 An `allow` rule runs two kinds of code as the fleet user. The fleet's own
 tools serve every session, so they come from a checkout the sandbox account
@@ -96,9 +97,11 @@ The launch prompt carries these rules for the model
 - **Creates every writable root before the launch.** The sandbox account
   cannot create a root whose parent it may not write.
 - **Adds a `shell` preflight.** Inside the sandbox it tries to write the
-  shims, the helper and the tool directories, then runs one shim. The launch
-  fails, with the usual 15-minute Codex cooldown, if any write succeeds or the
-  tool's own output does not come back.
+  shims, the helper, the tool directories and the CLI it is about to start
+  with that CLI's folder, then runs one shim. The launch fails, with the
+  usual 15-minute Codex cooldown, if any write succeeds or the tool's own
+  output does not come back. A `FLEET_CODEX_BIN` override is checked like
+  any other CLI: one inside the worktree or another writable root is refused.
 
 ## Host setup
 
