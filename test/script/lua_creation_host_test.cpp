@@ -10,6 +10,7 @@
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/render/active_canvas.hpp>
+#include <irreden/render/buffer.hpp>
 #include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_light_volume.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
@@ -18,6 +19,9 @@
 #include <irreden/render/pipeline_suite_create.hpp>
 #include <irreden/render/rendering_rm.hpp>
 #include <irreden/render/shader.hpp>
+#include <irreden/render/shapes_2d.hpp>
+#include <irreden/render/vao.hpp>
+#include <irreden/render/vertex_attributes.hpp>
 #include <irreden/script/lua_creation_host.hpp>
 #include <irreden/update/components/component_velocity_3d.hpp>
 #include <irreden/voxel/components/component_voxel_set.hpp>
@@ -202,6 +206,15 @@ TEST_F(LuaCreationHostTest, SystemCreatesOnceThenFinds) {
         local id = IRPipeline.system(name)
         assert(IRPipeline.system(name) == id)
         assert(IRSystem.systemId(name) == id)
+    )lua");
+}
+
+TEST_F(LuaCreationHostTest, SystemCreatesWidgetLabelRenderer) {
+    run(R"lua(
+        local name = IRSystem.SystemName.WIDGET_RENDER_LABEL
+        assert(IRSystem.findSystem(name) == nil)
+        local id = IRPipeline.system(name)
+        assert(id ~= nil and id == IRSystem.findSystem(name))
     )lua");
 }
 
@@ -398,6 +411,65 @@ TEST_F(LuaCreationHostGpuTest, SystemCreatesCanvasTextStages) {
         IRRender::getNamedResourceOrNull<IRRender::ShaderProgram>("CanvasImageToTrixelProgram"),
         nullptr
     );
+}
+
+TEST_F(LuaCreationHostGpuTest, RegistersNativeLabelRenderPipeline) {
+    if (IsSkipped()) {
+        return;
+    }
+
+    // The screen passes look up the quad normally created by RenderManager.
+    const auto *vertices = IRRender::createResource<IRRender::Buffer>(
+                               IRShapes2D::kQuadVertices,
+                               sizeof(IRShapes2D::kQuadVertices),
+                               0
+    )
+                               .second;
+    const auto *indices = IRRender::createResource<IRRender::Buffer>(
+                              IRShapes2D::kQuadIndices,
+                              sizeof(IRShapes2D::kQuadIndices),
+                              0
+    )
+                              .second;
+    IRRender::createNamedResource<IRRender::VAO>(
+        "QuadVAO",
+        vertices,
+        indices,
+        1,
+        &IRRender::kAttrFloat2
+    );
+
+    sol::protected_function_result result = m_host->lua_.lua().safe_script(
+        R"lua(
+            local S = IRSystem.SystemName
+            local render = {
+                IRPipeline.system(S.TEXT_TO_TRIXEL),
+                IRPipeline.system(S.WIDGET_RENDER_LABEL),
+            }
+            local present = IRPipeline.present({
+                with = { S.SCREEN_TEXT },
+                omit = { S.TRIXEL_TO_FRAMEBUFFER, S.FRAMEBUFFER_TO_SCREEN },
+            })
+            for _, id in ipairs(present) do
+                table.insert(render, id)
+            end
+            IRSystem.registerPipeline(IRTime.RENDER, render)
+        )lua",
+        sol::script_pass_on_error
+    );
+    ASSERT_TRUE(result.valid()) << sol::error{result}.what();
+
+    std::vector<SystemId> registered;
+    for (const auto &group : m_host->systems_.getPipelineGroups(IRTime::Events::RENDER)) {
+        registered.insert(registered.end(), group.begin(), group.end());
+    }
+    const std::vector<SystemId> expected{
+        IRSystem::findSystem(IRSystem::TEXT_TO_TRIXEL),
+        IRSystem::findSystem(IRSystem::WIDGET_RENDER_LABEL),
+        IRSystem::findSystem(IRSystem::GUI_CANVAS_TO_SCREEN),
+        IRSystem::findSystem(IRSystem::SCREEN_TEXT),
+    };
+    EXPECT_EQ(registered, expected);
 }
 
 // ---- IRCapture.setShots ----------------------------------------------------
