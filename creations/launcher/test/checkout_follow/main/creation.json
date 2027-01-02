@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Main Creation",
+  "description": "What the nested checkout holds on main.",
+  "group": "nested",
+  "kind": "demo",
+  "targets": [
+    {
+      "name": "IRLauncherMainStub",
+      "display": "Stub target"
+    }
+  ]
+}

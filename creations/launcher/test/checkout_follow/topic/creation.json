@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Topic Creation",
+  "description": "What the nested checkout holds on topic.",
+  "group": "nested",
+  "kind": "demo",
+  "targets": [
+    {
+      "name": "IRLauncherStub",
+      "display": "Stub target"
+    }
+  ]
+}

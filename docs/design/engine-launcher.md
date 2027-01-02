@@ -666,10 +666,14 @@ runs makes the command fail. After the engine's own refresh, the
 Dock worker fetches each one and fast-forwards it to origin's branch of the
 same name. No pin is stored: the branch that is checked out is the branch
 followed. The checkout is left exactly as it was, with the reason reported,
-when it has a modified or untracked file, is on no branch, is on a branch
+when it has a modified or untracked file, is on no branch and follows none,
+has an unfinished merge, rebase, pick, revert or bisect, is on a branch
 origin lacks, has commits origin lacks, has history that is not a
-fast-forward, or cannot be fetched. The fetch prunes, so a branch origin has
-deleted counts as one origin lacks and is no longer offered. git's status
+fast-forward, or cannot be fetched. A fetch that succeeds is not proof that it
+saw the branch: a narrowed refspec leaves it out and keeps the old
+remote-tracking ref. So the branch and its commit must be in the `FETCH_HEAD`
+that fetch wrote, or the checkout is skipped. The fetch prunes, so a branch
+origin has deleted counts as one origin lacks and is no longer offered. git's status
 hides an ignored file, and a merge or a switch would replace one the incoming
 revision tracks; both run with `--no-overwrite-ignore`, so they stop instead
 and the file stays. None of those changes the engine refresh or the launch.
@@ -677,18 +681,116 @@ The engine checkout keeps its own default-branch rule and is never switched.
 Branches are compared by full ref name, so a tag that shares a branch's name
 changes nothing.
 
+**A branch another worktree holds is followed from origin.** git allows one
+checkout of a local branch, so the nested checkout takes the commit of origin's
+branch with a detached HEAD, and the supervisor writes
+`.git/irreden-launcher-follow` there: `branch=<name>`, `commit=<HEAD>` and
+`move=<hash of the branch, HEAD's newest reflog entry and the number of entries
+equal to it>`. Later Dock launches fast-forward that HEAD to origin's branch
+under the same rules as above, and rewrite the record. This is safe for these reasons:
+
+- The other worktree has its own HEAD, index and files, and the switches here
+  write none of them. They write no local branch either, so the branch it holds
+  stays where its owner left it, with its unpushed commits.
+  Only the shared objects and origin's remote-tracking refs change, as in any
+  fetch.
+- Work that is only in that worktree is not shown. The launcher says so: the
+  header reads `<branch> (origin)` and the notice names origin.
+- The record is untrusted. It counts only when it is, byte for byte, the one
+  the supervisor would write for HEAD as it is now, and a symlink never counts.
+  A commit, switch or reset by hand in the checkout changes the newest reflog
+  entry and ends the following, also when HEAD comes back to the same commit;
+  the next launch drops the record. A reflog entry's time is in seconds, so a
+  move by hand can write the same entry again; the number of equal entries then
+  differs. A lost or cut-short record does the same,
+  and so does one with another branch's name in it, since `move` covers the name.
+  The checkout is then on no branch, and nothing moves it.
+- Without evidence of the move there is no following. The newest reflog entry
+  must exist and be for the commit HEAD is on. In a repository that keeps no
+  reflog the switch still shows origin's commit, and the notice says that it
+  will not follow.
+- Following only moves forward. When origin rewrites the branch, the checkout
+  stays and the branch can be chosen again, which takes the new history.
+- A signal waits until the switch and its record are both written.
+
+**A change by hand during a refresh.** git has no move that takes the state of a
+checkout as a condition, so a change is seen up to a named point and not after it.
+
+- *What git's own command keeps, at any moment.* The moves are
+  `merge --ff-only --no-overwrite-ignore` for a checkout on a branch and
+  `switch --detach --no-overwrite-ignore` for a followed one, never with force,
+  stash, reset or discard. The merge also names `--no-autostash` and
+  `--no-squash`, since `merge.autoStash` or a branch's `mergeOptions` would turn
+  them on. A changed, untracked or ignored file that the move
+  would overwrite stops it. A branch moves only forward, and the move of a
+  followed checkout writes no branch. Another worktree's HEAD, index, files and
+  branch are not written.
+- *What the supervisor reads.* Three things: whether the tree is clean, whether a
+  merge, rebase, pick, revert or bisect is unfinished, and how HEAD stands (on
+  which branch, or following origin's by which recorded move, and at which
+  commit; a branch and a follow of its namesake at one commit are different). The
+  tree and HEAD are read before the fetch. All three are read after it, and again
+  as the last thing before the move. A difference from the standing before the
+  fetch, a tree that is no longer clean, or an operation begun after the second
+  read skips the checkout with "checkout changed during fetch"; an operation that
+  the second read finds is named as unfinished. The commit to move to is fixed
+  after the fetch, so it cannot change under the move.
+- *After the last read* only what git keeps still holds. A change made then, before
+  git itself starts, has these outcomes:
+
+  | Checkout | Change by hand | Result |
+  |---|---|---|
+  | on a branch | put on another branch at the same commit | that branch is moved forward to origin's commit of the first one; the first stays |
+  | on a branch | put on a branch with a commit origin lacks, or a commit made | nothing moves |
+  | on a branch | detached at the same commit | HEAD goes to origin's commit, detached; the branch stays |
+  | follows origin's | put on the local branch | HEAD goes to origin's commit, detached; no branch is written |
+  | follows origin's | a commit on the detached HEAD | HEAD goes to origin's commit; the commit is on no branch and only the reflog names it |
+  | either | an edit to a file origin's commit changes | nothing moves; the edit stays |
+  | either | a new file that is not in the way | the checkout advances; the file stays |
+
+  Where nothing moves the reason is "fast-forward failed"; the others report
+  `advanced`. #7236 holds the question of closing the first row and the commit
+  left to the reflog.
+
+A switch request is judged again in full when it is applied, and the same limit
+applies between that check and its `git switch`.
+
 The launcher reads the result from the file `IR_SUPERVISOR_CHECKOUTS` names
 (`build-launcher/checkouts`), in the status file's `key=value` form and
 replaced atomically. A `checkout=<name>` line opens a record, followed by
 `branch`, `revision`, `state` (`unknown`, `current`, `advanced`, `skipped`),
-`reason`, and one `option=<branch>` line per branch it can be switched to:
-the current branch, then local branches, then origin's, each newest first, 24
-at most. A `notice=` line ahead of the first record is the outcome of the
-last switch request and is written for one session. Settings has a page of
-its own for them, opened by a button in its title row that is absent without a
-record: one record at a time, with its state, a dropdown of its options and a
-Switch button, and with more than one record a dropdown above them picks
-which. The page has the whole panel, so its controls fit every panel in which
+`reason`, `follows=origin` when HEAD is detached on origin's branch, `blocked`
+(why it can be switched to no branch now, or empty), and one `option=<branch>`
+line per branch it offers. The options are the names of local branches and
+origin's together, once each, dated by the newer of the two tips, newest first,
+ties by name, 24 at most; so the cap drops the oldest. After each option come
+its own fields: `option_time` (committer time), `option_tip` (`local` or
+`origin`, the tip a switch uses), and when they apply `option_held=1` (another
+worktree has it checked out or is rebasing it), `option_differs=1` (the two
+tips differ), `option_moved=1` (the followed branch can be chosen again) and
+`option_refusal` (why it cannot be chosen). `default=<branch>` with the same
+`default_` fields names origin's default branch, read from
+`refs/remotes/origin/HEAD`, also when it is past the cap. Without that ref no
+default is guessed. When the ref names a branch origin no longer has, `default`
+carries that as its refusal, also when a local branch of the name is left; that
+branch keeps its own `option` line. A reader ignores unknown keys, so an older
+copy still reads the names. A `notice=` line ahead of the first record is the
+outcome of the last switch request and is written for one session.
+
+Each record is a button in a row below the window header, `<name>: <branch>`;
+the row is absent, and takes no space, without a record. The button opens the
+chooser page for that checkout in one click. The buttons wrap to three rows at
+most, with whole captions while they fit; past that long captions are cut, then
+the buttons are split into pages that two buttons at the end of the third row
+turn, so every checkout keeps a button with its name and branch. In a window too
+short for both, the Launch panel leaves out its option controls. Settings opens
+the same page from its title row. The page shows one record at a time, with its
+state, the branches as rows with their age and remarks, Switch, and Default
+branch, the one control that returns to origin's default. With more than one record a
+dropdown above them picks which. A branch that cannot be chosen is dimmed,
+the reason shows when it is selected, and the button it applies to is off, so
+a refusal shows before the window closes. The page has the whole panel, and
+its rows take the space that is left, so its controls fit every panel in which
 the Save button does, at each text scale. A skip, an advance and a notice are
 also logged in the window. When a record's revision or branch changes after
 the first read, the launcher scans the catalog again, since the checkout now
@@ -701,13 +803,17 @@ names (`build-launcher/checkout-request`), closes the window, and `main`
 returns `kCheckoutSwitchExit` (87). The supervisor treats the file as
 untrusted text. It must be those two lines byte for byte, at most 1024 bytes,
 and it only selects: the name must equal one this script discovers and the
-branch one of the options it lists for that checkout, the 24 the launcher
-shows and no other, and the script's own copy of each is what reaches git and
-the log. The switch is `git switch --no-guess`, with
-`--create … --track` only for a branch origin has and the checkout lacks.
-Nothing is forced, stashed or discarded, so a checkout with local changes is
-refused, and a switch that would replace an ignored file fails and changes
-nothing. Every refusal becomes the next session's notice. Exit 87 with no
+branch one it offers for that checkout, the 24 the launcher shows or origin's
+default and no other, and the script's own copy of each is what reaches git and
+the log. The reasons in the report only inform; each is read again before the
+switch. The switch is `git switch --no-guess`, with `--create … --track` only
+for a branch origin has and the checkout lacks, and `--detach` with origin's
+commit for a branch another worktree holds. Nothing is forced, stashed or
+discarded. A switch is refused when the checkout has local changes, an
+unfinished merge, rebase, pick, revert or bisect, or a detached HEAD with
+commits that are on no branch; when another worktree holds the branch and
+origin has no copy; and when the branch tracks a file where the checkout has an
+ignored one. Every refusal becomes the next session's notice. Exit 87 with no
 request file is an ordinary failed exit, so a copy that returns 87 for
 another reason cannot reopen without end. A terminal `ir-launcher` writes the
 checkouts file and honours a switch but fetches nothing.
@@ -1090,6 +1196,9 @@ A four-zone dockspace (`ui_dockspace` layout API, serialized to settings):
 
 - **Header.** Title, the worktree picker (only with two or more configured
   roots, D7-v2), the fixtures filter, Settings, and the supervised-only Update.
+  Below it, only with nested checkouts, a row of buttons names each one and its
+  branch and opens its branches (D6). Past three rows, two buttons page through
+  them.
 - **Left — catalog tree.** Groups from `group` paths, collapsible, with a
   filter text input over name, tags, description and tier. Favourites float to
   a pinned group. Invalid manifests and manifest-less directories show in a
@@ -1317,6 +1426,40 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     engine's files or sharing its branches is not listed, and neither a
     refresh nor a switch request for it moves the engine checkout; nor does a
     nested `.git` emptied just before the fast-forward or the switch.
+  - **A held branch** (`test_ir_launcher_nested_held.sh`). With a linked
+    worktree on the branch, one commit ahead and with staged, unstaged and
+    untracked changes, the switch puts the checkout on origin's commit and two
+    later launches advance it, while that worktree's HEAD, branch, index bytes
+    and files stay identical. The checkout stays byte-identical when offline,
+    edited, fetched with a refspec that leaves the branch out, in a bisect,
+    moved away and back by hand, also within one second, with a record that is damaged, names another
+    branch or is a symlink, with a reflog that is missing, empty or lacks the
+    move, and when origin rewrote or deleted the branch.
+  - **A change by hand during the refresh** (`test_ir_launcher_nested_moved.sh`).
+    A followed checkout is put on the local branch at the followed commit, or
+    away and back, at the fetch and after the first check: it stays where it was
+    put and the window says it changed. After the last check it goes to origin's
+    commit. The local branch stays in every case. The same for a checkout on a
+    branch that is moved to a new branch at one commit, after the first check.
+    Between the first check and the last, a new file in a followed checkout and in
+    one on a branch, and a bisect started in a followed one, each leave HEAD,
+    every branch and every file as they are, and the window says it changed.
+    After the last check, an edit to a file origin's commit changes, in both kinds
+    of checkout, and a move onto a branch with a commit origin lacks do the same
+    with "fast-forward failed". With `merge.autoStash` set the edit still stays and
+    no stash is made, and with `--squash` in the branch's merge options the branch
+    itself advances. The stated limit is a row too: a checkout put on a
+    new branch at the same commit then has that branch moved to origin's commit,
+    and no other.
+  - **The offers** (`test_ir_launcher_nested_offers.sh`). Order, ties, a name on
+    both sides, the cap with more than 24 local branches, the default past the
+    cap, a default only a local copy is left of, and each refusal in the report
+    followed by the same refusal of a request. Fourteen collisions between an
+    ignored file or directory and a tracked one match what git refuses, eight of
+    them with names git prints quoted. Five changes made while the window is
+    open, between the offer and the request for it, are each judged again: an
+    edit, a new ignored file, a deleted branch, and a worktree that takes a
+    branch with and without a copy at origin.
   - **No leftovers.** After the script exits, no pid it logged is alive.
   - **Pass-through.** Any other exit code ends the loop with that code and no
     build. `--update` alone runs one update and exits non-zero on a failed
@@ -1353,13 +1496,20 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   `asset_preview` (selecting a `.vxs` shows a viewport whose
   entity-id readback names the loaded entity), `image_widget` (a known PNG
   resamples to the expected texel colours at four probe points),
-  `checkout_switch` (over a committed file of four checkouts, the Settings
-  page shows the first and its branch; Switch on the branch it is on asks for nothing;
-  picking the fourth and another branch asks for that checkout and branch).
+  `checkout_switch` (over a committed file of four checkouts, the header names
+  each and its branch and one click opens its branches; a refused choice shows
+  its reason and asks for nothing; the fourth checkout and another branch, and
+  the default past the listed branches, each ask for exactly that; Settings
+  opens the same page), `checkout_overflow` (over a committed file of 45
+  checkouts, the first and the last page of the header name their checkouts and
+  branches, and one click on a name there opens its branches), `checkout_follow` (no `--catalog-root`: when the report
+  moves to another branch, that branch's creation replaces the old row, and
+  Build and Run name its target in the checkout's root).
 - `fleet-luajit creations/launcher/test/checkouts.lua` — the checkouts file
-  parser (unknown keys, several records, no file), the state text, which
-  option is a switch and which names fit a request, and one catalog rescan
-  per moved revision or branch and none on the first read.
+  parser (unknown keys, older reports, several records, no file), the state text,
+  ages, which option is a switch and why another is not, the default past the
+  options, which names fit a request, and one catalog rescan per moved revision
+  or branch and none on the first read.
 - D7-v2, direct: `IrredenEngineTest --gtest_filter='CatalogScanTest.*:LuaCatalogTest.*'`
   over a temporary base with one live worktree and a symlinked worktree, a
   marker-less one, a symlinked marker, one without `creations/`, and one

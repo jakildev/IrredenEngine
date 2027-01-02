@@ -15,6 +15,8 @@
 // each generates under the run directory, chosen by the compiled session enum
 // alone.
 //
+// The checkout_follow session generates its base under the same rule.
+//
 // `--supervised` is passed only by `ir-launcher`, which reads
 // kUpdateRequestedExit from this process as "update me and relaunch".
 // It names the file in which it reports the update that runs behind this window
@@ -54,9 +56,17 @@
 //   * update_status — the supervisor's skipped, failed, ready and current
 //     status files: the first two name the installed revision and say it is
 //     behind, ready turns Update into Restart, current shows no row.
-//   * checkout_switch — the Settings page over a committed file of four
-//     checkouts: Switch on the branch one is on asks for nothing; picking the
-//     fourth, then another branch, asks for exactly that checkout and branch.
+//   * checkout_switch — over a committed report of four checkouts, the header
+//     names each with its branch and one click opens its branches, newest
+//     first; a checkout with local changes offers no switch and says why;
+//     Switch asks for exactly the row chosen and Default for origin's default
+//     branch, which is past the listed ones; Settings still leads to the page.
+//   * checkout_overflow — over a committed report of 45 checkouts, more than the
+//     header's rows hold, the first and the last page name their checkouts and
+//     branches, and a click on a name there opens that checkout's branches.
+//   * checkout_follow (no --catalog-root) — over a generated base with one
+//     nested checkout, a report of a new revision replaces that checkout's
+//     creation in the tree, and Build and Run then act on the new one.
 //   * multi_root (no --catalog-root) — over a generated base and worktree
 //     `.claude/worktrees/second`: discovery skips the invalid candidates, the
 //     settings panel adds the worktree, the root groups and the picker
@@ -305,6 +315,34 @@ void useStubEditors() {
     setEnvVar("PATH", stubDir("stub_editors").string().c_str());
 }
 
+// The checkout_follow session's nested checkout as the supervisor leaves it on
+// @p branch: the creation that branch holds, then the report that says so.
+void putNestedCheckoutOn(const std::filesystem::path &base, const std::string &branch) {
+    const std::filesystem::path inputs = stubDir("checkout_follow");
+    const auto overwrite = std::filesystem::copy_options::overwrite_existing;
+    const std::filesystem::path nested = base / "creations" / "inner";
+    std::filesystem::remove_all(nested);
+    std::filesystem::create_directories(nested / ".git");
+    std::filesystem::copy(inputs / branch, nested, std::filesystem::copy_options::recursive);
+    std::filesystem::create_directories(base / "build-launcher");
+    std::filesystem::copy_file(
+        inputs / (branch + ".checkouts"),
+        base / "build-launcher" / "checkouts",
+        overwrite
+    );
+}
+
+// That session's base. Its Build and Run use the multi_root session's stub
+// tools.
+std::filesystem::path createNestedCheckoutTree() {
+    useStubRunTools();
+    const std::filesystem::path base = std::filesystem::current_path() / "checkout_follow_session";
+    std::filesystem::remove_all(base);
+    writeStubExecutable(base / "build");
+    putNestedCheckoutOn(base, "main");
+    return std::filesystem::weakly_canonical(base);
+}
+
 // Set by `ir-launcher`. A creation this launcher runs inherits it, so it counts
 // only with --supervised.
 constexpr const char *kSupervisorStatusEnv = "IR_SUPERVISOR_STATUS";
@@ -312,9 +350,9 @@ constexpr const char *kSupervisorCheckoutsEnv = "IR_SUPERVISOR_CHECKOUTS";
 constexpr const char *kSupervisorRequestEnv = "IR_SUPERVISOR_REQUEST";
 
 // The status file the launcher polls or, with @p checkouts, the report on the
-// nested checkouts; nothing without a supervisor. The update_status and
-// checkout_switch sessions read committed fixtures instead, selected by the
-// session, never by a Lua value.
+// nested checkouts; nothing without a supervisor. The update_status,
+// checkout_switch, checkout_overflow and checkout_follow sessions read fixtures
+// instead, selected by the session, never by a Lua value.
 std::optional<std::string> readSupervisorFile(const std::filesystem::path &root, bool checkouts) {
     constexpr const char *kFixtures[] = {"skipped", "failed", "ready", "current"};
     std::string path;
@@ -323,6 +361,10 @@ std::optional<std::string> readSupervisorFile(const std::filesystem::path &root,
     }
     if (checkouts && g_session == Session::CHECKOUT_SWITCH) {
         path = "creations/launcher/test/checkouts/fixture.checkouts";
+    } else if (checkouts && g_session == Session::CHECKOUT_OVERFLOW) {
+        path = "creations/launcher/test/checkouts/overflow.checkouts";
+    } else if (checkouts && g_session == Session::CHECKOUT_FOLLOW) {
+        path = "build-launcher/checkouts";
     } else if (!checkouts && g_session == Session::UPDATE_STATUS) {
         path = fmt::format(
             "creations/launcher/test/update_status/{}.status",
@@ -403,7 +445,7 @@ bool reportMatches(const void *context, std::string &actual) {
 bool rootedReportMatches(const void *context, std::string &actual) {
     const auto &check = *static_cast<const ReportCheck *>(context);
     std::string expected = check.expected_;
-    const std::string base = g_multiRootBase.generic_string();
+    const std::string base = IREngine::toolRoot()->generic_string();
     for (std::size_t at = expected.find("{base}"); at != std::string::npos;
          at = expected.find("{base}", at + base.size())) {
         expected.replace(at, 6, base);
@@ -559,13 +601,47 @@ const ReportCheck kStatusNoRow{"updateRow", "none"};
 const ReportCheck kStatusNoLog{"updateLog", "none"};
 const ReportCheck kUpdateButton{"updateButton", "Update"};
 const ReportCheck kRestartButton{"updateButton", "Restart"};
-const ReportCheck kCheckoutFirstShown{"checkouts", "4:fixture_nested:main:3"};
+const ReportCheck kCheckoutStrip{
+    "checkoutStrip",
+    "fixture_nested: main|fixture_second: topic (origin)|fixture_third: main|fixture_fourth: main"
+};
 const ReportCheck kCheckoutSkipLogged{"log", "CHECKOUT fixture_nested: Not updated: ", true};
-const ReportCheck kCheckoutSameRefused{"log", "fixture_nested: choose a branch it is not on", true};
+const ReportCheck kCheckoutNestedOpened{"checkouts", "4:fixture_nested:main:3"};
+const ReportCheck kCheckoutNestedOrder{
+    "checkoutBranches",
+    "feature/demo 2h |release 3d held by a worktree, uses origin|main 5w default"
+};
+const ReportCheck kCheckoutDirtySelected{"checkoutSelected", "feature/demo"};
+const ReportCheck kCheckoutDirtyReason{
+    "checkoutRemarks", "Unavailable: the checkout has local changes|"
+};
+const ReportCheck kCheckoutDirtyButtons{"checkoutButtons", "off|off"};
 const ReportCheck kCheckoutNoRequest{"checkoutRequest", "none"};
-const ReportCheck kCheckoutFourthShown{"checkouts", "4:fixture_fourth:main:2"};
+const ReportCheck kCheckoutFourthOpened{"checkouts", "4:fixture_fourth:main:3"};
+const ReportCheck kCheckoutHeldReason{
+    "checkoutRemarks", "Unavailable: another worktree holds it and origin has no copy|"
+};
+const ReportCheck kCheckoutHeldButtons{"checkoutButtons", "off|off"};
 const ReportCheck kCheckoutRequested{"checkoutRequest", "fixture_fourth|feature/fourth"};
 const ReportCheck kCheckoutSwitchLogged{"log", "fixture_fourth: switching to feature/fourth", true};
+const ReportCheck kCheckoutDefaultPast{
+    "checkoutBranches", "topic 1h held by a worktree, uses origin"
+};
+const ReportCheck kCheckoutDefaultRequested{"checkoutRequest", "fixture_second|trunk"};
+const ReportCheck kCheckoutSettingsPage{"checkouts", "4:fixture_third:main:2"};
+
+const ReportCheck kOverflowFirstPage{"checkoutStrip", "many_01: topic_01|many_02: topic_02|", true};
+const ReportCheck kOverflowFirstOpened{"checkouts", "45:many_01:topic_01:2"};
+const ReportCheck kOverflowLastPage{"checkoutStrip", "|many_44: topic_44|many_45: topic_45", true};
+const ReportCheck kOverflowLastOpened{"checkouts", "45:many_45:topic_45:2"};
+
+const ReportCheck kFollowMainTree{"tree", "G:nested|C:Main Creation"};
+const ReportCheck kFollowMainStrip{"checkoutStrip", "inner: main"};
+const ReportCheck kFollowTopicTree{"tree", "G:nested|C:Topic Creation"};
+const ReportCheck kFollowTopicStrip{"checkoutStrip", "inner: topic (origin)"};
+const ReportCheck kFollowBuild{"log", "IR_LAUNCHER_STUB line 1 --target IRLauncherStub", true};
+const ReportCheck kFollowBuildRoot{"log", "IR_LAUNCHER_STUB cwd {base} build {base}/build", true};
+const ReportCheck kFollowRun{"lastRuns", ".:IRLauncherStub={base}/build/IRLauncherStub"};
 
 #undef IR_LAUNCHER_FAVOURITE
 
@@ -747,13 +823,40 @@ const ShotAssertions kUpdateStatusAssertions[] = {
 };
 
 const ShotAssertions kCheckoutSwitchAssertions[] = {
-    {predicate(&reportMatches, &kCheckoutFirstShown, "first_of_four_shown_with_its_branch"),
-     predicate(&reportMatches, &kCheckoutSkipLogged, "skip_logged"),
-     predicate(&reportMatches, &kCheckoutSameRefused, "same_branch_asks_for_nothing"),
-     predicate(&reportMatches, &kCheckoutNoRequest, "same_branch_writes_no_request")},
-    {predicate(&reportMatches, &kCheckoutFourthShown, "fourth_reachable_through_the_picker"),
-     predicate(&reportMatches, &kCheckoutRequested, "switch_names_fourth_checkout_and_branch"),
+    {predicate(&reportMatches, &kCheckoutStrip, "header_names_each_checkout_and_branch"),
+     predicate(&reportMatches, &kCheckoutSkipLogged, "skip_logged")},
+    {predicate(&reportMatches, &kCheckoutNestedOpened, "one_click_opens_the_branches"),
+     predicate(&reportMatches, &kCheckoutNestedOrder, "newest_first_with_ages_and_default")},
+    {predicate(&reportMatches, &kCheckoutDirtySelected, "row_chosen"),
+     predicate(&reportMatches, &kCheckoutDirtyReason, "local_changes_say_why"),
+     predicate(&reportMatches, &kCheckoutDirtyButtons, "local_changes_turn_both_off"),
+     predicate(&reportMatches, &kCheckoutNoRequest, "refused_choice_asks_for_nothing")},
+    {predicate(&reportMatches, &kCheckoutFourthOpened, "header_moves_the_open_page"),
+     predicate(&reportMatches, &kCheckoutHeldReason, "held_local_branch_says_why"),
+     predicate(&reportMatches, &kCheckoutHeldButtons, "held_local_branch_turns_switch_off")},
+    {predicate(&reportMatches, &kCheckoutRequested, "switch_names_fourth_checkout_and_branch"),
      predicate(&reportMatches, &kCheckoutSwitchLogged, "switch_logged")},
+    {predicate(&reportMatches, &kCheckoutDefaultPast, "default_is_past_the_listed_branches"),
+     predicate(&reportMatches, &kCheckoutDefaultRequested, "default_names_origins_branch")},
+    {predicate(&reportMatches, &kCheckoutSettingsPage, "settings_leads_to_the_page_and_picker")},
+};
+
+const ShotAssertions kCheckoutOverflowAssertions[] = {
+    {predicate(&reportMatches, &kOverflowFirstPage, "first_page_names_checkouts_and_branches")},
+    {predicate(&reportMatches, &kOverflowLastPage, "back_from_the_first_names_the_last"),
+     predicate(&reportMatches, &kOverflowLastOpened, "one_click_opens_from_the_last_page")},
+    {predicate(&reportMatches, &kOverflowFirstPage, "next_from_the_last_names_the_first"),
+     predicate(&reportMatches, &kOverflowFirstOpened, "one_click_opens_from_the_first_page")},
+};
+
+const ShotAssertions kCheckoutFollowAssertions[] = {
+    {predicate(&reportMatches, &kFollowMainTree, "main_creation_listed"),
+     predicate(&reportMatches, &kFollowMainStrip, "header_on_main")},
+    {predicate(&reportMatches, &kFollowTopicTree, "topic_creation_replaces_it"),
+     predicate(&reportMatches, &kFollowTopicStrip, "header_on_origins_topic")},
+    {predicate(&reportMatches, &kFollowBuild, "build_names_the_new_target"),
+     predicate(&rootedReportMatches, &kFollowBuildRoot, "build_in_the_checkouts_root"),
+     predicate(&rootedReportMatches, &kFollowRun, "run_uses_the_new_target")},
 };
 
 const ShotAssertions kMultiRootAssertions[] = {
@@ -837,6 +940,8 @@ const SessionTable kSessionTables[] = {
     {kDockspaceShots, kDockspaceAssertions},
     {kUpdateStatusShots, kUpdateStatusAssertions},
     {kMultiRootShots, kMultiRootAssertions},
+    {kCheckoutFollowShots, kCheckoutFollowAssertions},
+    {kCheckoutOverflowShots, kCheckoutOverflowAssertions},
     {kLayoutCloseShots, kLayoutCloseAssertions},
     {kLayoutReopenShots, kLayoutReopenAssertions},
     {kCheckoutSwitchShots, kCheckoutSwitchAssertions},
@@ -846,8 +951,14 @@ static_assert(std::size(kSessionTables) == std::size(kSessionNames));
 
 IRPrefab::GuiTest::LatchState g_assertLatch;
 SessionScript g_script;
+int g_enteredShot = -1;
 
 void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
+    if (g_session == Session::CHECKOUT_FOLLOW && shotIndex == kCheckoutFollowMovedShot &&
+        g_enteredShot != shotIndex) {
+        putNestedCheckoutOn(*IREngine::toolRoot(), "topic");
+    }
+    g_enteredShot = shotIndex;
     if (g_session == Session::MULTI_ROOT && shotIndex == kMultiRootVanishedShot) {
         std::error_code error;
         std::filesystem::remove_all(g_multiRootBase / kSecondRoot, error);
@@ -963,7 +1074,8 @@ int main(int argc, char **argv) {
     } else if (
         IRLauncher::g_session == IRLauncher::Session::SETTINGS_ROUNDTRIP ||
         IRLauncher::g_session == IRLauncher::Session::CATALOG_TREE ||
-        IRLauncher::g_session == IRLauncher::Session::CHECKOUT_SWITCH
+        IRLauncher::g_session == IRLauncher::Session::CHECKOUT_SWITCH ||
+        IRLauncher::g_session == IRLauncher::Session::CHECKOUT_OVERFLOW
     ) {
         IRLauncher::useStubEditors();
     } else if (
@@ -982,7 +1094,9 @@ void registerLuaBindings() {
     IREngine::registerLuaBindings([](IRScript::LuaScript &script) {
         const auto &args = IREngine::args();
         IRLauncher::g_session = IRLauncher::parseSession(args.getEnum("--gui-session"));
-        if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
+        if (IRLauncher::g_session == IRLauncher::Session::CHECKOUT_FOLLOW) {
+            IREngine::setToolRoot(IRLauncher::createNestedCheckoutTree());
+        } else if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
             IRLauncher::g_multiRootBase = IRLauncher::createMultiRootTree();
             IREngine::setToolRoot(IRLauncher::g_multiRootBase);
         } else if (IRLauncher::g_session == IRLauncher::Session::RUN_FRESHNESS) {
@@ -1039,6 +1153,12 @@ void registerLuaBindings() {
         auto scan = std::make_shared<std::future<IRCatalog::Catalog>>();
         launcher["startupSeconds"] = [start = std::chrono::steady_clock::now()]() {
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        };
+        launcher["now"] = []() {
+            return std::chrono::duration<double>(
+                       std::chrono::system_clock::now().time_since_epoch()
+            )
+                .count();
         };
         launcher["startCatalogScan"] = [root, scan](sol::table roots) {
             auto ids = IRScript::detail::stringList(roots, "IRLauncher.startCatalogScan");

@@ -19,6 +19,7 @@ fleet-build --target IRLauncher
 fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
 python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> --gui-layout-check \
     --catalog-root creations/launcher/test/fixture_root
+python3 scripts/gui-verify.py IRLauncher -- --gui-session checkout_follow --gui-layout-check
 python3 scripts/gui-verify.py IRLauncher -- --gui-session multi_root --gui-layout-check
 python3 scripts/gui-verify.py IRLauncher -- --gui-session run_freshness --gui-layout-check
 python3 scripts/render-verify.py --target IRLauncher
@@ -27,14 +28,15 @@ bash scripts/fleet/tests/run_all.sh --only launcher_shortcut   # Windows start; 
 python3 scripts/launcher-icon.py --check
 ```
 
-Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
+Sessions: `catalog_tree`, `checkout_overflow`, `details_build`, `details_package`, `run_hand_off`,
 `settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`,
 `checkout_switch`, and `dockspace_roundtrip` (`session_shots.hpp`) take the fixture
 `--catalog-root`; `multi_root` and `run_freshness` take none and generate their
 own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
 on PATH first, or an `ir-run` that knows `--result-file`. `layout_close` then
 `layout_reopen` prove the panel sizes survive a close: run them back to back,
-since every other scripted run clears the store they share.
+since every other scripted run clears the store they share. `checkout_follow`
+also generates its own base.
 
 `--config-preset test/presets/text_scale_1.lua` (or `_2`) pins the text scale,
 which otherwise follows the display; a layout change passes every session at both.
@@ -51,7 +53,8 @@ which otherwise follows the display; a layout change passes every session at bot
   pointer moves.
 - `scripts/launcher_layout.lua` — the dock tree's leaf-relative widget geometry.
 - `scripts/catalog_view.lua`, `details.lua`, `log_panel.lua`, `settings.lua`,
-  `assets.lua` — one zone each; `scripts/widget_list.lua` is the shared
+  `checkout_page.lua` (the branch chooser), `assets.lua` — one zone each;
+  `scripts/widget_list.lua` is the shared
   destroy-and-empty helper for a zone's widget ids.
 - `scripts/update_status.lua` — turns the status file `IR_SUPERVISOR_STATUS`
   names, or `--update-failed` without one, into the header row.
@@ -61,6 +64,7 @@ which otherwise follows the display; a layout change passes every session at bot
   shortcut and the windowed program it targets; `irreden.ico` (written by
   `scripts/launcher-icon.py`, never by hand) and `launcher.rc` — the icon.
 - `test/fixture_root/` — the catalog the sessions and the reference show;
+  `test/checkout_follow/` — the two branches `checkout_follow` moves between;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;
   `test/stub_editors/` — the whole PATH `settings_roundtrip` and `catalog_tree`

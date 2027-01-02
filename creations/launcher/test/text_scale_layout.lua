@@ -252,7 +252,7 @@ local function checkCheckouts(d, what)
         local label = string.format("%s %d checkout(s)", what, count)
         inside(c.toggle, d, label .. " page button")
         holds(c.toggle.w, c.toggle.text, 0, label)
-        holds(c.toggle.w, "Back", 0, label)
+        holds(c.toggle.w, "Close", 0, label)
         assert(#c.toggle.text >= 4, label .. " page button has a caption")
         above(d.y + L.titleBar, c.toggle.y, label .. " page button below the title bar")
         above(s.title.x + c.titleW, c.toggle.x - 1, label .. " title beside the page button")
@@ -266,12 +266,25 @@ local function checkCheckouts(d, what)
             top = c.picker.y + c.picker.h
         end
         above(top + 4, c.caption.y, label .. " caption")
-        above(c.caption.y + L.bodyH + 4, c.dropdown.y, label .. " caption over its controls")
+        above(c.caption.y + L.bodyH + 4, c.list.y, label .. " caption over the rows")
+        assert(c.rows >= 1, label .. " shows a branch")
+        above(L.bodyH + 3, c.rowStep, label .. " row pitch")
+        expect(c.list.h, c.rows * c.rowStep, label .. " rows fill the list")
+        inside(c.list, d, label .. " rows")
+        local bottom = c.list.y + c.list.h + 3
+        for _, at in ipairs(c.remarks) do
+            above(bottom, at.y, label .. " remark")
+            bottom = at.y + L.bodyH
+        end
+        above(bottom, c.switch.y, label .. " buttons below the remarks")
         above(math.min(L.width("Switch"), d.w - 20), c.switch.w, label .. " 'Switch'")
-        inside(c.dropdown, d, label .. " dropdown")
         inside(c.switch, d, label .. " button")
-        assert(c.switch.x > c.dropdown.x + c.dropdown.w or c.switch.y > c.dropdown.y + c.dropdown.h,
-            label .. " dropdown and button apart")
+        assert(c.default or scale > 2, label .. " offers the default branch")
+        if c.default then
+            holds(c.default.w, c.default.text, 0, label)
+            inside(c.default, d, label .. " default button")
+            apart({ c.switch, c.default }, label .. " buttons")
+        end
     end
 end
 
@@ -344,6 +357,84 @@ local function checkHeader(w, what)
     end
 end
 
+local LONG = string.rep("checkout", 8)
+local function entries(count, long)
+    local list = {}
+    for index = 1, count do
+        list[index] = { name = (long and LONG or "nested") .. index,
+            branch = long and "feature/" .. string.rep("branch-", 12) .. index or "main" }
+    end
+    return list
+end
+
+-- The row of nested checkouts takes its height from the dock tree, and nothing
+-- when there is none. Over all its pages each checkout has one button, which
+-- names it and its branch.
+local function checkStrip(w, what)
+    L.updateStrip(w, {})
+    expect(L.stripH .. "/" .. #L.strip.buttons, "0/0", what .. " no checkout, no strip")
+    local plain = L.dockTop
+    expect(plain, L.titleH + 26, what .. " no checkout, no space")
+    for _, long in ipairs({ false, true }) do
+        for _, count in ipairs({ 1, 2, 4, 7, 60 }) do
+            local label = string.format("%s strip of %d%s", what, count, long and " long" or "")
+            local list, h, height = entries(count, long), L.bodyH + 12, nil
+            local shown, pages, page = 0, 1, 1
+            while page <= pages do
+                L.updateStrip(w, list, page)
+                local strip = L.strip
+                pages, height = strip.pages, height or L.stripH
+                local where = string.format("%s page %d/%d", label, page, pages)
+                expect(strip.page, page, where)
+                expect(L.stripH, height, where .. " keeps the height")
+                expect(L.dockTop, plain + L.stripH, where .. " dock top")
+                assert(#strip.buttons > 0, where .. " is not empty")
+                local controls = {}
+                for slot, r in ipairs(strip.buttons) do
+                    shown, controls[slot] = shown + 1, r
+                    expect(r.index, shown, where .. " next checkout")
+                    local ending = long and "-" .. shown or ": main"
+                    assert(r.text:sub(1, 5) == list[shown].name:sub(1, 5) and r.text:find(": ", 1, true) and
+                        r.text:sub(-#ending) == ending, where .. " names the checkout and its branch: " .. r.text)
+                end
+                expect(strip.back ~= nil and strip.next ~= nil, pages > 1, where .. " turns only when there is more")
+                controls[#controls + 1], controls[#controls + 2] = strip.back, strip.next
+                for slot, r in ipairs(controls) do
+                    within(r, 0, L.titleH + 22, w, L.stripH, where)
+                    holds(r.w, r.text, 0, where)
+                    expect(r.h, h, where .. " height")
+                    local before = controls[slot - 1]
+                    assert(not before or r.y >= before.y + h or (r.y == before.y and r.x > before.x + before.w),
+                        where .. " apart")
+                end
+                page = page + 1
+            end
+            expect(shown, count, label .. " has a button for each")
+            assert(count > 4 or pages == 1, label .. " needs no second page")
+            assert(count < 60 or w > 640 * scale or pages > 1, label .. " needs more pages")
+            L.updateStrip(w, list, 0)
+            expect(L.strip.page, pages, label .. " back from the first page is the last")
+            L.updateStrip(w, list, pages + 1)
+            expect(L.strip.page, 1, label .. " next from the last page is the first")
+        end
+    end
+    L.updateStrip(w, {})
+end
+
+-- Captions are whole while they fit three rows, also in a window as narrow as
+-- the text scale allows four of them.
+local function checkWholeCaptions(w, what)
+    local list = { { name = "fixture_nested", branch = "main" },
+        { name = "fixture_second", branch = "topic (origin)" },
+        { name = "fixture_third", branch = "main" }, { name = "fixture_fourth", branch = "main" } }
+    L.updateStrip(w, list)
+    expect(L.strip.pages, 1, what .. " one page")
+    for index, entry in ipairs(list) do
+        expect(L.strip.buttons[index].text, entry.name .. ": " .. entry.branch, what .. " whole caption")
+    end
+    L.updateStrip(w, {})
+end
+
 -- Window points, at the content scale the text scale follows.
 for step = 1, 4 do
     scale = step
@@ -355,15 +446,19 @@ for step = 1, 4 do
         local where = string.format("scale %d in a %dx384 leaf", step, w)
         L.update(L.tree, d, L.assets, L.log)
         local switch, save = L.checkoutPage(2).switch, L.settings.save
-        above(switch.y + switch.h, save.y + save.h, where .. " Switch no lower than Save")
+        above(switch.y + switch.h, math.max(d.y + d.h, save.y + save.h),
+            where .. " Switch in the leaf, or no lower than Save")
         if step <= 3 then
             checkCheckouts(d, where)
         end
     end
+    checkWholeCaptions(320 * step, string.format("scale %d at %d wide", step, 320 * step))
     for _, points in ipairs({ { 1000, 640 }, { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 } }) do
         local w, h = math.floor(points[1] * step / 2), points[2] * step
         local what = string.format("scale %d at %dx%d", step, w, h)
         checkHeader(w, what)
+        checkStrip(w, what)
+        checkWholeCaptions(w, what)
         for _, treeW in ipairs({ 140, 200, 320 }) do
             for _, logH in ipairs({ 112, 176, 112 * step, 176 * step }) do
                 if w - treeW - 148 >= 200 and h - L.dockTop - 6 - logH >= 384 * step then
