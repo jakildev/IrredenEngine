@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -92,34 +93,50 @@ inline bool wakesSleeper(
     return hit.hit_ && hit.axis_ != IRMath::kSweptAabbNoAxis;
 }
 
+// Where an id starts probing in an open-addressed table of `slots`, a power of
+// two above one. Multiplicative hash, its top bits: bodies spawned a fixed
+// number of ids apart would share their low bits.
+inline std::size_t bodyHomeSlot(IREntity::EntityId entity, std::size_t slots) {
+    const std::uint64_t mixed = static_cast<std::uint64_t>(entity) * 0x9e3779b97f4a7c15ull;
+    return static_cast<std::size_t>(mixed >> (64 - std::countr_zero(slots)));
+}
+
 // One dispatch's map from a body's entity id to its record in the index's
 // mover array: open addressing with linear probing, at most half full. Sized
 // by the bodies of the dispatch, never by their ids, which only ever grow.
 class BodyRecordTable {
   public:
+    struct Entry {
+        IREntity::EntityId entity_ = IREntity::kNullEntity;
+        std::uint32_t record_ = 0;
+        // The body's slot in the update's batch; read only for a `kBodyContact`
+        // record.
+        std::uint32_t batchRow_ = 0;
+    };
+
     // Empties the table and makes room for `bodies` inserts, keeping its
     // allocation.
     void reset(std::size_t bodies) {
-        slots_.assign(bodies == 0u ? 0u : std::bit_ceil(2u * bodies), Slot{});
+        slots_.assign(bodies == 0u ? 0u : std::bit_ceil(2u * bodies), Entry{});
     }
 
-    void insert(IREntity::EntityId entity, std::uint32_t record) {
-        std::size_t slot = home(entity);
+    void insert(const Entry &entry) {
+        std::size_t slot = bodyHomeSlot(entry.entity_, slots_.size());
         while (slots_[slot].entity_ != IREntity::kNullEntity) {
             slot = (slot + 1u) & (slots_.size() - 1u);
         }
-        slots_[slot] = Slot{entity, record};
+        slots_[slot] = entry;
     }
 
     // Null when the body has no record this dispatch.
-    const std::uint32_t *find(IREntity::EntityId entity) const {
+    const Entry *find(IREntity::EntityId entity) const {
         if (slots_.empty()) {
             return nullptr;
         }
-        std::size_t slot = home(entity);
+        std::size_t slot = bodyHomeSlot(entity, slots_.size());
         while (slots_[slot].entity_ != IREntity::kNullEntity) {
             if (slots_[slot].entity_ == entity) {
-                return &slots_[slot].record_;
+                return &slots_[slot];
             }
             slot = (slot + 1u) & (slots_.size() - 1u);
         }
@@ -131,19 +148,76 @@ class BodyRecordTable {
     }
 
   private:
-    struct Slot {
-        IREntity::EntityId entity_ = IREntity::kNullEntity;
-        std::uint32_t record_ = 0;
-    };
+    std::vector<Entry> slots_;
+};
 
-    // Multiplicative hash, its top bits: bodies spawned a fixed number of ids
-    // apart would share their low bits.
-    std::size_t home(IREntity::EntityId entity) const {
-        const std::uint64_t mixed = static_cast<std::uint64_t>(entity) * 0x9e3779b97f4a7c15ull;
-        return static_cast<std::size_t>(mixed >> (64 - std::countr_zero(slots_.size())));
+// A body near the batch that no dispatch of this update visits, with its
+// index record's flags.
+struct BodyNeighbor {
+    IREntity::EntityId entity_ = IREntity::kNullEntity;
+    std::uint32_t flags_ = 0u;
+    // Its slot in the set's table.
+    std::uint32_t slot_ = 0u;
+};
+
+// The distinct neighbors one update's batch has reached, noted from any
+// executor. The table is open-addressed with linear probing and at most half
+// full, and an id never leaves it before the next `reset`, so a probe that
+// meets its own id or claims an empty slot has the only entry for that id.
+class BodyNeighborSet {
+  public:
+    // Empties the set and makes room for `bound` distinct neighbors. Main
+    // thread, outside a dispatch. The only call that allocates.
+    void reset(std::size_t bound) {
+        for (const BodyNeighbor &neighbor : noted()) {
+            slots_[neighbor.slot_].store(IREntity::kNullEntity, std::memory_order_relaxed);
+        }
+        count_.store(0u, std::memory_order_relaxed);
+        if (bound > neighbors_.size()) {
+            const std::size_t room = std::bit_ceil(bound);
+            neighbors_.assign(room, BodyNeighbor{});
+            slots_ = std::vector<std::atomic<IREntity::EntityId>>(2u * room);
+        }
     }
 
-    std::vector<Slot> slots_;
+    // Adds the neighbor unless it is in the set. Safe from every executor of
+    // one dispatch.
+    void note(IREntity::EntityId entity, std::uint32_t flags) {
+        IR_ASSERT(!slots_.empty(), "Body neighbor noted in a set with no room");
+        std::size_t slot = bodyHomeSlot(entity, slots_.size());
+        for (;;) {
+            IREntity::EntityId held = slots_[slot].load(std::memory_order_relaxed);
+            if (held == IREntity::kNullEntity &&
+                slots_[slot].compare_exchange_strong(held, entity, std::memory_order_relaxed)) {
+                break;
+            }
+            if (held == entity) {
+                return;
+            }
+            slot = (slot + 1u) & (slots_.size() - 1u);
+        }
+        const std::uint32_t index = count_.fetch_add(1u, std::memory_order_relaxed);
+        IR_ASSERT(index < neighbors_.size(), "More body neighbors than the batch made room for");
+        neighbors_[index] = BodyNeighbor{entity, flags, static_cast<std::uint32_t>(slot)};
+    }
+
+    // What the set holds, in no particular order. Valid once the dispatch that
+    // notes into it has joined.
+    std::span<BodyNeighbor> noted() {
+        return {neighbors_.data(), count_.load(std::memory_order_relaxed)};
+    }
+    std::span<const BodyNeighbor> noted() const {
+        return {neighbors_.data(), count_.load(std::memory_order_relaxed)};
+    }
+
+    std::size_t capacity() const {
+        return neighbors_.size();
+    }
+
+  private:
+    std::vector<BodyNeighbor> neighbors_;
+    std::vector<std::atomic<IREntity::EntityId>> slots_;
+    std::atomic<std::uint32_t> count_{0u};
 };
 
 inline CollisionSolid makeCollisionSolid(
@@ -484,13 +558,6 @@ template <> struct System<COLLISION_RESPONSE> {
         IRPrefab::Collision::ContactBody body_{};
     };
 
-    // A body near the batch that no dispatch of this update visits, with its
-    // index record's flags.
-    struct BodyNeighbor {
-        IREntity::EntityId entity_;
-        std::uint32_t flags_;
-    };
-
     // The opted-in bodies of one cadence class where they stand between two of
     // its dispatches. The index holds them where they were integrated to, before
     // the response moved them.
@@ -539,11 +606,14 @@ template <> struct System<COLLISION_RESPONSE> {
     detail::BodyRecordTable bodyRecords_;
     bool useDirectSolids_ = false;
     bool resolveBodies_ = false;
-    std::vector<std::vector<BodyRow>> bodyRowsByWorker_;
     std::vector<std::vector<detail::ResolvedCollisionContact>> bodySolidContactsByWorker_;
-    std::vector<std::vector<BodyNeighbor>> bodyNeighborsByWorker_;
+    // Through the dispatches, a slot for each opted-in body the index sampled,
+    // in record order and empty (`kNullEntity`) until its body is gathered;
+    // after them, the batch.
     std::vector<BodyRow> bodyRows_;
-    std::vector<BodyNeighbor> bodyNeighbors_;
+    // The slots given to the bodies of the update's dispatches so far.
+    std::uint32_t batchRowCount_ = 0;
+    detail::BodyNeighborSet bodyNeighbors_;
     // Entry c - 1 is cadence class c.
     std::array<StandingBodies, kCadenceClassCount - 1> standingBodies_;
     std::vector<IRPrefab::Collision::ContactBody> bodies_;
@@ -595,6 +665,7 @@ template <> struct System<COLLISION_RESPONSE> {
         clearScratch();
         if (resolveBodies_) {
             fileStandingBodies();
+            prepareBodyBatch();
         }
     }
 
@@ -609,15 +680,11 @@ template <> struct System<COLLISION_RESPONSE> {
             sleepResultsByWorker_.resize(slots);
             sleepSupportsByWorker_.resize(slots);
             wakeIdsByWorker_.resize(slots);
-            bodyRowsByWorker_.resize(slots);
             bodySolidContactsByWorker_.resize(slots);
-            bodyNeighborsByWorker_.resize(slots);
         }
         if (resolveBodies_) {
-            for (std::size_t slot = 0; slot < slots; ++slot) {
-                bodyRowsByWorker_[slot].clear();
-                bodySolidContactsByWorker_[slot].clear();
-                bodyNeighborsByWorker_[slot].clear();
+            for (std::vector<detail::ResolvedCollisionContact> &kept : bodySolidContactsByWorker_) {
+                kept.clear();
             }
         }
         constexpr std::size_t kInitialQueryCapacity = 64u;
@@ -683,12 +750,13 @@ template <> struct System<COLLISION_RESPONSE> {
         const vec3 integrated = worldTransform.translation_;
 
         std::uint32_t bodyFlags = 0u;
-        const std::uint32_t *bodyRecord =
+        const detail::BodyRecordTable::Entry *bodyRecord =
             deliverContacts_ || kCheckBodyRows || resolveBodies_
                 ? bodyRecords_.find(entity & IREntity::IR_ENTITY_ID_BITS)
                 : nullptr;
         if (bodyRecord != nullptr) {
-            const IRPrefab::Spatial::ColliderRecord &record = index_->movers_[*bodyRecord].record_;
+            const IRPrefab::Spatial::ColliderRecord &record =
+                index_->movers_[bodyRecord->record_].record_;
             IR_ASSERT(
                 record.id_ == entity,
                 "Collision response index record belongs to another body"
@@ -732,6 +800,7 @@ template <> struct System<COLLISION_RESPONSE> {
                 response,
                 bodyFlags,
                 selectedSolids,
+                bodyRecord->batchRow_,
                 worker
             );
             return;
@@ -1013,6 +1082,7 @@ template <> struct System<COLLISION_RESPONSE> {
         C_CollisionResponse &response,
         std::uint32_t flags,
         std::span<const detail::CollisionSolid> solids,
+        std::uint32_t batchRow,
         std::size_t worker
     ) {
         BodyRow row;
@@ -1031,7 +1101,7 @@ template <> struct System<COLLISION_RESPONSE> {
         body.start_ = body.integrated_ - velocity.velocity_ * vec3(deltaTime_);
         resolveAgainstSolids(row, body, solids, worker);
         body.resting_ = response.resting_;
-        bodyRowsByWorker_[worker].push_back(row);
+        bodyRows_[batchRow] = row;
 
         // A sleeper, or a body whose class is not due, has no row of its own, so
         // whoever may reach it brings it in.
@@ -1051,11 +1121,27 @@ template <> struct System<COLLISION_RESPONSE> {
         self.flags_ = kSolid | kBodyContact;
         for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
             if (bodiesRespond(self, hit.record_)) {
-                bodyNeighborsByWorker_[worker].push_back(
-                    BodyNeighbor{hit.record_.id_, hit.record_.flags_}
-                );
+                bodyNeighbors_.note(hit.record_.id_, hit.record_.flags_);
             }
         }
+    }
+
+    // Makes room for every row and neighbor the update can gather, so no
+    // body's tick allocates for either. The opted-in bodies the index sampled
+    // bound the rows; the sleepers and the standing bodies bound the neighbors.
+    void prepareBodyBatch() {
+        bodyRows_.resize(index_->bodyContactCount_);
+        for (BodyRow &row : bodyRows_) {
+            row.entity_ = IREntity::kNullEntity;
+        }
+        batchRowCount_ = 0;
+        std::size_t neighbors = index_->sleeperSupports_.size();
+        for (std::size_t standing = 0; standing < standingBodies_.size(); ++standing) {
+            if (standingBodies_[standing].standing_) {
+                neighbors += index_->partitions_[standing].bodyContactCount_;
+            }
+        }
+        bodyNeighbors_.reset(neighbors);
     }
 
     // Files the opted-in bodies of each class that is not due, once per filing
@@ -1281,34 +1367,18 @@ template <> struct System<COLLISION_RESPONSE> {
 
     void resolveBodyContacts() {
         IR_PROFILE_SCOPE("resolveBodyContacts");
-        bodyRows_.clear();
-        bodyNeighbors_.clear();
-        for (std::size_t worker = 0; worker < bodyRowsByWorker_.size(); ++worker) {
-            bodyRows_.insert(
-                bodyRows_.end(),
-                bodyRowsByWorker_[worker].begin(),
-                bodyRowsByWorker_[worker].end()
-            );
-            bodyNeighbors_.insert(
-                bodyNeighbors_.end(),
-                bodyNeighborsByWorker_[worker].begin(),
-                bodyNeighborsByWorker_[worker].end()
-            );
-        }
+        std::erase_if(bodyRows_, [](const BodyRow &row) {
+            return row.entity_ == IREntity::kNullEntity;
+        });
+        const std::span<detail::BodyNeighbor> neighbors = bodyNeighbors_.noted();
         std::sort(
-            bodyNeighbors_.begin(),
-            bodyNeighbors_.end(),
-            [](const BodyNeighbor &a, const BodyNeighbor &b) { return a.entity_ < b.entity_; }
+            neighbors.begin(),
+            neighbors.end(),
+            [](const detail::BodyNeighbor &a, const detail::BodyNeighbor &b) {
+                return a.entity_ < b.entity_;
+            }
         );
-        bodyNeighbors_.erase(
-            std::unique(
-                bodyNeighbors_.begin(),
-                bodyNeighbors_.end(),
-                [](const BodyNeighbor &a, const BodyNeighbor &b) { return a.entity_ == b.entity_; }
-            ),
-            bodyNeighbors_.end()
-        );
-        for (const BodyNeighbor &neighbor : bodyNeighbors_) {
+        for (const detail::BodyNeighbor &neighbor : neighbors) {
             gatherNeighbor(neighbor);
         }
         bodies_.clear();
@@ -1328,7 +1398,7 @@ template <> struct System<COLLISION_RESPONSE> {
     // Brings in a sleeper, or a body whose class is not due, that the batch can
     // reach: one read of its components for the whole batch, however many
     // bodies reach it. The batch gives it velocity and never moves it.
-    void gatherNeighbor(const BodyNeighbor &neighbor) {
+    void gatherNeighbor(const detail::BodyNeighbor &neighbor) {
         const IREntity::EntityId entity = neighbor.entity_;
         const auto local = IREntity::getComponentOptional<C_LocalTransform>(entity);
         const auto world = IREntity::getComponentOptional<C_WorldTransform>(entity);
@@ -1491,7 +1561,7 @@ template <> struct System<COLLISION_RESPONSE> {
     }
 
     // The index records of this dispatch's class, whose bodies alone it
-    // visits.
+    // visits, with the batch slots of those that opted in.
     void fillBodyRecords() {
         const std::uint32_t begin = index_->classBegin_[class_];
         const std::uint32_t end = index_->classBegin_[class_ + 1u];
@@ -1508,8 +1578,15 @@ template <> struct System<COLLISION_RESPONSE> {
             if ((mover.flags_ & IRPrefab::ColliderIndex::kResponseBody) == 0u) {
                 continue;
             }
-            bodyRecords_.insert(mover.id_ & IREntity::IR_ENTITY_ID_BITS, record);
+            const bool inBatch = (mover.flags_ & IRPrefab::ColliderIndex::kBodyContact) != 0u;
+            bodyRecords_.insert(
+                {mover.id_ & IREntity::IR_ENTITY_ID_BITS, record, inBatch ? batchRowCount_++ : 0u}
+            );
         }
+        IR_ASSERT(
+            !resolveBodies_ || batchRowCount_ <= bodyRows_.size(),
+            "More opted-in bodies dispatched than the collider index sampled"
+        );
     }
 
     // The body's swept box, reaching down to its floor when it starts below

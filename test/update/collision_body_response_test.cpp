@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/allocation_counter.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_job.hpp>
 #include <irreden/ir_math.hpp>
@@ -27,11 +29,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Body-against-body response: the solver on plain scenes, whose one step is
@@ -604,14 +610,14 @@ class CollisionBodyResponseTest : public testing::TestWithParam<int> {
     explicit CollisionBodyResponseTest(int workers = 0)
         : m_jobs{workers == 0 ? nullptr : std::make_unique<IRJob::JobManager>(workers)}
         , m_response{IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>()} {
-        m_systemManager.registerPipeline(
-            IRTime::Events::UPDATE,
-            {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
-             IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
-             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
-             IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>(),
-             m_response}
-        );
+        registerUpdate(m_response);
+    }
+
+    // The UPDATE pipeline with `response` in COLLISION_RESPONSE's place.
+    void registerUpdate(IRSystem::SystemId response) {
+        std::list<IRSystem::SystemId> pipeline = m_beforeResponse;
+        pipeline.push_back(response);
+        m_systemManager.registerPipeline(IRTime::Events::UPDATE, std::move(pipeline));
     }
 
     void tick(int count = 1) {
@@ -679,8 +685,13 @@ class CollisionBodyResponseTest : public testing::TestWithParam<int> {
     }
 
     IRPrefab::Collision::BodyContactCounts counts() const {
-        return IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response)
-            ->bodyContacts();
+        return responseSystem().bodyContacts();
+    }
+
+    IRSystem::System<IRSystem::COLLISION_RESPONSE> &responseSystem() const {
+        return *IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(
+            m_response
+        );
     }
 
     static std::size_t recordsBetween(EntityId self, EntityId other) {
@@ -697,6 +708,12 @@ class CollisionBodyResponseTest : public testing::TestWithParam<int> {
     IRSystem::SystemManager m_systemManager;
     std::unique_ptr<IRJob::JobManager> m_jobs;
     IRSystem::SystemId m_response;
+    std::list<IRSystem::SystemId> m_beforeResponse{
+        IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
+        IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+        IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+        IRSystem::createSystem<IRSystem::COLLISION_NOTE_PLATFORM>()
+    };
 };
 
 TEST_F(CollisionBodyResponseTest, EqualBodiesMeetingHeadOnBounceApart) {
@@ -807,6 +824,7 @@ TEST_F(CollisionBodyResponseTest, BodiesWithoutTheTagDoNoBatchWork) {
     tick(5);
     EXPECT_EQ(counts().bodies_, 0u);
     EXPECT_EQ(counts().pairs_, 0u);
+    EXPECT_EQ(responseSystem().bodyRows_.capacity(), 0u);
 }
 
 TEST_F(CollisionBodyResponseTest, ThreeHighStackIsBitIdenticalWhileAwakeAndAsleep) {
@@ -992,6 +1010,338 @@ TEST_F(CollisionBodyResponseTest, EachListeningSideGetsOneRecordThroughEnterStay
         destroy(low);
         destroy(high);
         tick(2);
+    }
+}
+
+// ---- The batch's storage -----------------------------------------------
+
+using Response = IRSystem::System<IRSystem::COLLISION_RESPONSE>;
+
+// One collection's storage, which every executor writes to.
+struct StorageView {
+    std::size_t capacity_ = 0;
+    std::size_t written_ = 0;
+};
+
+std::vector<EntityId> gatheredRows(const Response &response) {
+    std::vector<EntityId> ids;
+    for (const auto &row : response.bodyRows_) {
+        if (row.entity_ != IREntity::kNullEntity) {
+            ids.push_back(row.entity_);
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+std::vector<EntityId> gatheredNeighbors(const Response &response) {
+    std::vector<EntityId> ids;
+    for (const auto &neighbor : response.bodyNeighbors_.noted()) {
+        ids.push_back(neighbor.entity_);
+    }
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+StorageView rowStorage(const Response &response) {
+    return {response.bodyRows_.capacity(), gatheredRows(response).size()};
+}
+
+StorageView neighborStorage(const Response &response) {
+    return {response.bodyNeighbors_.capacity(), response.bodyNeighbors_.noted().size()};
+}
+
+// What one collection's writes did inside the per-body calls of one executor.
+struct StorageUse {
+    std::size_t writes_ = 0;
+    std::size_t growths_ = 0;
+
+    void add(const StorageView &before, const StorageView &after) {
+        writes_ += after.written_ - before.written_;
+        growths_ += after.capacity_ != before.capacity_ ? 1u : 0u;
+    }
+};
+
+// Runs the response's own hooks in its place in the pipeline, one body at a
+// time, and measures each collection around each body's call on the thread that
+// makes it. With workers, every other body runs on worker 1.
+class CollisionBodyResponseStorageTest : public CollisionBodyResponseTest {
+  protected:
+    explicit CollisionBodyResponseStorageTest(int workers = GetParam())
+        : CollisionBodyResponseTest{workers} {
+        registerUpdate(IRSystem::createFrameSystem("MeasuredBodyBatch", [this]() { respond(); }));
+    }
+
+    EntityId add(const Body &spec) {
+        m_bodies.push_back(spawn(spec));
+        return m_bodies.back();
+    }
+
+    void remove(EntityId body) {
+        std::erase(m_bodies, body);
+        destroy(body);
+    }
+
+    static Body floating(vec3 position, vec3 velocity = vec3(0.0f)) {
+        Body body;
+        body.position_ = position;
+        body.velocity_ = velocity;
+        body.gravity_ = 0.0f;
+        body.response_ = C_CollisionResponse{0.0f, 0.0f, true};
+        return body;
+    }
+
+    // The sum over the executors.
+    StorageUse rows() const {
+        return total(m_rows);
+    }
+    StorageUse neighbors() const {
+        return total(m_neighbors);
+    }
+
+    std::vector<EntityId> m_bodies;
+    std::array<StorageUse, 2> m_rows{};
+    std::array<StorageUse, 2> m_neighbors{};
+    // What the last update's rows gathered, before the solve.
+    std::vector<EntityId> m_gatheredRows;
+    std::vector<EntityId> m_gatheredNeighbors;
+
+  private:
+    static StorageUse total(const std::array<StorageUse, 2> &uses) {
+        return {uses[0].writes_ + uses[1].writes_, uses[0].growths_ + uses[1].growths_};
+    }
+
+    void respond() {
+        Response &response = responseSystem();
+        m_rows = {};
+        m_neighbors = {};
+        response.beginTick();
+        bool onWorker = false;
+        for (const EntityId body : m_bodies) {
+            if (IRPrefab::Collision::isSleeping(body)) {
+                continue;
+            }
+            auto &local = IREntity::getComponent<C_LocalTransform>(body);
+            auto &world = IREntity::getComponent<C_WorldTransform>(body);
+            auto &velocity = IREntity::getComponent<C_Velocity3D>(body);
+            const auto &collider = IREntity::getComponent<C_ColliderIso3DAABB>(body);
+            const auto &layer = IREntity::getComponent<C_CollisionLayer>(body);
+            auto &settings = IREntity::getComponent<C_CollisionResponse>(body);
+            const auto measured = [&]() {
+                const auto worker = static_cast<std::size_t>(IRJob::workerId());
+                const StorageView rowsBefore = rowStorage(response);
+                const StorageView neighborsBefore = neighborStorage(response);
+                response.tick(body, local, world, velocity, collider, layer, settings);
+                m_rows[worker].add(rowsBefore, rowStorage(response));
+                m_neighbors[worker].add(neighborsBefore, neighborStorage(response));
+            };
+            if (onWorker) {
+                IRJob::pinTo(1, measured);
+            } else {
+                measured();
+            }
+            onWorker = m_jobs != nullptr && !onWorker;
+        }
+        m_gatheredRows = gatheredRows(response);
+        m_gatheredNeighbors = gatheredNeighbors(response);
+        response.endTick();
+    }
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    Workers,
+    CollisionBodyResponseStorageTest,
+    testing::Values(0, 2),
+    testing::PrintToStringParamName()
+);
+
+TEST_P(CollisionBodyResponseStorageTest, NoBodysCallGrowsTheRowsOrTheNeighbors) {
+    Body sleeper;
+    sleeper.position_ = vec3(0.1f, 0.2f, -0.5f);
+    const EntityId low = add(sleeper);
+    tick();
+    EXPECT_EQ(m_gatheredRows, std::vector<EntityId>{low});
+    EXPECT_EQ(rows().writes_, 1u);
+    EXPECT_EQ(rows().growths_, 0u) << "first batch";
+    ASSERT_TRUE(sleepAll({low}));
+
+    add(floating(vec3(-1.4f, 0.2f, -0.5f), vec3(60, 0, 0)));
+    for (int i = 1; i < 5; ++i) {
+        add(floating(vec3(-1.4f, 0.2f + 5.0f * static_cast<float>(i), -0.5f), vec3(1, 0, 0)));
+    }
+    const std::vector<EntityId> movers(m_bodies.begin() + 1, m_bodies.end());
+    tick();
+    EXPECT_EQ(m_gatheredRows, movers);
+    EXPECT_EQ(m_gatheredNeighbors, std::vector<EntityId>{low});
+    EXPECT_EQ(rows().writes_, 5u);
+    EXPECT_EQ(rows().growths_, 0u) << "five bodies after one";
+    EXPECT_EQ(neighbors().writes_, 1u);
+    EXPECT_EQ(neighbors().growths_, 0u) << "first neighbor";
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(low));
+    EXPECT_GT(velocity(low).x, 0.0f);
+
+    for (std::size_t i = 1; i < movers.size(); ++i) {
+        remove(movers[i]);
+    }
+    tick();
+    EXPECT_EQ(m_gatheredRows, m_bodies);
+    EXPECT_TRUE(m_gatheredNeighbors.empty());
+    EXPECT_EQ(counts().bodies_, 2u);
+    EXPECT_EQ(rows().growths_ + neighbors().growths_, 0u);
+}
+
+// An opted-in body that is not solid is counted for the batch and never joins
+// it, not even through the row it wrote while it was solid.
+TEST_P(CollisionBodyResponseStorageTest, BodyThatStopsBeingSolidLeavesNoRowBehind) {
+    for (int i = 0; i < 3; ++i) {
+        add(floating(vec3(0, 3.0f * static_cast<float>(i), 0)));
+    }
+    tick();
+    EXPECT_EQ(m_gatheredRows, m_bodies);
+    EXPECT_EQ(counts().bodies_, 3u);
+    IREntity::getComponent<C_CollisionLayer>(m_bodies[1]).isSolid_ = false;
+    tick();
+    EXPECT_EQ(m_gatheredRows, (std::vector<EntityId>{m_bodies[0], m_bodies[2]}));
+    EXPECT_EQ(counts().bodies_, 2u);
+    EXPECT_EQ(rows().writes_, 2u);
+}
+
+// Every worker notes every neighbor several times over, at ids far apart and
+// next to each other. A later, smaller batch finds nothing of the earlier one.
+TEST(CollisionBodyResponseNeighborSetTest, HoldsEachNeighborOnceAndAllocatesOnlyInReset) {
+    constexpr int kSightingsEach = 64;
+    const IRJob::JobManager jobs{4};
+    IRSystem::detail::BodyNeighborSet set;
+    std::size_t capacity = 0;
+    for (const int distinct : {1000, 3, 0, 700}) {
+        const auto idOf = [distinct](int neighbor) {
+            const auto id = static_cast<EntityId>(neighbor + 1);
+            return neighbor % 2 == 0 ? id : id * 4096u + static_cast<EntityId>(distinct);
+        };
+        set.reset(static_cast<std::size_t>(distinct));
+        EXPECT_TRUE(set.noted().empty()) << distinct;
+        capacity = IRMath::max(capacity, set.capacity());
+        std::atomic<std::size_t> allocations{0};
+        IRJob::parallelFor(0, distinct * kSightingsEach, 16, [&](int begin, int end) {
+            const IRTest::AllocationCounter counter;
+            for (int sighting = begin; sighting < end; ++sighting) {
+                const int neighbor = sighting % distinct;
+                set.note(idOf(neighbor), static_cast<std::uint32_t>(neighbor));
+            }
+            allocations += counter.allocations();
+        });
+        EXPECT_EQ(allocations, 0u) << distinct;
+        EXPECT_EQ(set.capacity(), capacity) << distinct;
+
+        std::vector<std::pair<EntityId, std::uint32_t>> expected;
+        for (int neighbor = 0; neighbor < distinct; ++neighbor) {
+            expected.emplace_back(idOf(neighbor), static_cast<std::uint32_t>(neighbor));
+        }
+        std::vector<std::pair<EntityId, std::uint32_t>> noted;
+        for (const auto &neighbor : set.noted()) {
+            noted.emplace_back(neighbor.entity_, neighbor.flags_);
+        }
+        std::sort(expected.begin(), expected.end());
+        std::sort(noted.begin(), noted.end());
+        EXPECT_EQ(noted, expected) << distinct;
+    }
+}
+
+#ifndef IR_RELEASE
+TEST(CollisionBodyResponseNeighborSetTest, NotingPastTheRoomResetMadeAsserts) {
+    IRSystem::detail::BodyNeighborSet set;
+    EXPECT_THROW(set.note(1u, 0u), std::runtime_error);
+    set.reset(1u);
+    set.note(1u, 0u);
+    EXPECT_NO_THROW(set.note(1u, 0u));
+    EXPECT_THROW(set.note(2u, 0u), std::runtime_error);
+}
+#endif
+
+// Bodies are named by their place in the scene, which two worlds share.
+struct StorageOutcome {
+    std::vector<std::vector<std::size_t>> rows_;
+    std::vector<std::vector<std::size_t>> neighbors_;
+    std::vector<vec3> states_;
+
+    bool operator==(const StorageOutcome &) const = default;
+};
+
+// Three sleepers in a line. A wide body sweeps into all of them while two
+// small ones reach the middle one from the other side.
+class SharedSleeperScene : public CollisionBodyResponseStorageTest {
+  public:
+    explicit SharedSleeperScene(int workers)
+        : CollisionBodyResponseStorageTest{workers} {}
+    void TestBody() override {}
+
+    StorageOutcome run() {
+        for (int i = 0; i < 3; ++i) {
+            Body sleeper;
+            sleeper.position_ = vec3(0, 1.5f * static_cast<float>(i - 1), -0.5f);
+            sleeper.response_ = C_CollisionResponse{0.5f, 0.1f, true, 0.0f};
+            add(sleeper);
+        }
+        const std::vector<EntityId> sleepers = m_bodies;
+        EXPECT_TRUE(sleepAll(sleepers));
+        Body wide = floating(vec3(-1.4f, 0, -0.5f), vec3(60, 0, 0));
+        wide.halfExtents_ = vec3(0.5f, 2.5f, 0.4f);
+        add(wide);
+        for (const float side : {-1.0f, 1.0f}) {
+            Body small = floating(vec3(1.2f, 0.3f * side, -0.5f), vec3(-45, 0, 0));
+            small.halfExtents_ = vec3(0.25f);
+            add(small);
+        }
+        StorageOutcome outcome;
+        for (int update = 0; update < 30; ++update) {
+            tick();
+            EXPECT_EQ(rows().growths_ + neighbors().growths_, 0u) << update;
+            EXPECT_EQ(rows().writes_, m_gatheredRows.size()) << update;
+            workerRows_ += m_rows[1].writes_;
+            outcome.rows_.push_back(places(m_gatheredRows));
+            outcome.neighbors_.push_back(places(m_gatheredNeighbors));
+            for (const EntityId body : m_bodies) {
+                for (const vec3 &state : {local(body), world(body), velocity(body)}) {
+                    outcome.states_.push_back(state);
+                }
+            }
+            if (update == 0) {
+                for (const EntityId sleeper : sleepers) {
+                    EXPECT_FALSE(IRPrefab::Collision::isSleeping(sleeper));
+                }
+            }
+        }
+        return outcome;
+    }
+
+    std::size_t workerRows_ = 0;
+
+  private:
+    std::vector<std::size_t> places(const std::vector<EntityId> &ids) const {
+        std::vector<std::size_t> found;
+        for (const EntityId id : ids) {
+            const auto place = std::find(m_bodies.begin(), m_bodies.end(), id);
+            found.push_back(static_cast<std::size_t>(place - m_bodies.begin()));
+        }
+        return found;
+    }
+};
+
+TEST(CollisionBodyResponseSharedNeighborTest, IsAdmittedOnceHoweverManyBodiesReachIt) {
+    SharedSleeperScene alone{0};
+    const StorageOutcome outcome = alone.run();
+    EXPECT_EQ(outcome.rows_[0], (std::vector<std::size_t>{3, 4, 5}));
+    EXPECT_EQ(outcome.neighbors_[0], (std::vector<std::size_t>{0, 1, 2}));
+    EXPECT_EQ(outcome.rows_[1], (std::vector<std::size_t>{0, 1, 2, 3, 4, 5}));
+    EXPECT_EQ(alone.workerRows_, 0u);
+}
+
+TEST(CollisionBodyResponseSharedNeighborTest, WorkersGatherTheSameBatchAndTransforms) {
+    const StorageOutcome expected = SharedSleeperScene{0}.run();
+    for (const int workers : {1, 2, 4}) {
+        SharedSleeperScene shared{workers};
+        EXPECT_EQ(shared.run(), expected) << workers;
+        EXPECT_GT(shared.workerRows_, 0u) << workers;
     }
 }
 
