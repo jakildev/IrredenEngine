@@ -34,7 +34,7 @@ STEPS = {
 }
 
 # Full suites, builds, packaging, performance and GitHub state stay hosted.
-HOSTED = {"auto-rereview", "baseline-edits-label", "editor-build", "engine-tests",
+HOSTED = {"auto-rereview", "baseline-edits-label", "editor-build", "engine-tests", "gcc-16",
           "linux-package", "lua-api-check", "perf-gate", "pr-closes-lint", "render-harness-tests",
           "shader-translation"}
 

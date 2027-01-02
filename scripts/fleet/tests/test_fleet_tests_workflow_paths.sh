@@ -220,6 +220,7 @@ OUT_OF_TREE_SUBJECTS=(
     'engine/video/src/opengl/video_backend.cpp'
     'engine/world/include/irreden/world/save_component_inventory.hpp'
     'scripts/cpp_portability_traps.json'
+    'scripts/gcc16_report.py'
     'scripts/lint_comment_refs.py'
     'scripts/lint_cpp_portability.py'
     'engine/prefabs/irreden/render/pipeline_suite_registry.hpp'
