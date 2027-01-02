@@ -56,7 +56,8 @@ a stretch of autonomous running:
     and remedy fields; its displayed age comes from `since`, not file mtime.
   * Who spends the GitHub quota? GitHub CLI command attempts per actor in
     the window (fleet_github's accounting events), split into GraphQL reads,
-    GraphQL writes, explicit `gh api graphql`, REST `gh api`, and other.
+    GraphQL writes, explicit `gh api graphql`, REST (`gh api`, `gh run`,
+    `gh workflow`, `gh cache`), and other.
     Attempts, not API points: pagination and GitHub's per-query cost are not
     visible at the CLI, and the scout's direct urllib REST polling is not a
     CLI attempt at all.

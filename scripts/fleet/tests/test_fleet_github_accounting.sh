@@ -95,6 +95,21 @@ out="$(PATH="$REAL_DIR:$SYS_PATH" bash -c 'PATH="$0:$PATH"; gh pr view 1' "$REAL
 assert_contains "$out" "OUT real" "a child bash inherits the function"
 assert_eq "$(event_count)" "$((before + 1))" "counted after an rc-style PATH re-prepend in the child"
 
+newest_event() {
+    "$PYTHON" - "$(native "$EVENTS")" <<'PY' | tr -d '\r'
+import json, pathlib, sys
+event = max((json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).rglob("*.json")),
+            key=lambda e: e["ts"])
+print(event["route"], event["identity"], event["agent"], event["paginated"])
+PY
+}
+PATH="$REAL_DIR:$SYS_PATH" FLEET_GH_IDENTITY=user GH_TOKEN=ghs_SYNTHETIC \
+    FLEET_ASSIGNED_WORKTREE=/clone/pool-3 gh api --paginate repos/o/r/issues >/dev/null 2>&1
+assert_eq "$(newest_event)" "rest user pool-3 True" "a pane's event names its quota, worktree and paging"
+PATH="$REAL_DIR:$SYS_PATH" FLEET_GH_IDENTITY= GH_TOKEN=ghs_SYNTHETIC \
+    FLEET_ASSIGNED_WORKTREE= gh run list >/dev/null 2>&1
+assert_eq "$(newest_event)" "rest app none False" "a daemon's event names the App quota and no worktree"
+
 echo "3. stubs and overrides stay hermetic under live accounting"
 before="$(event_count)"
 out="$(PATH="$STUB_DIR:$REAL_DIR:$SYS_PATH" gh api 'x?per_page=100&y=1' 2>/dev/null)"
