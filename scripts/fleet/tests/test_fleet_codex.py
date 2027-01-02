@@ -71,6 +71,8 @@ def launch_host(windows=False, codex_cli="codex"):
     stack = contextlib.ExitStack()
     stack.enter_context(patch.object(codex, "is_windows", return_value=windows))
     stack.enter_context(patch.object(codex, "require_codex", return_value=codex_cli))
+    stack.enter_context(patch.object(codex, "check_cli",
+                                     side_effect=lambda executable, _roots: executable))
     stack.enter_context(patch.object(codex, "launch_environment",
                                      side_effect=launch_environment))
     stack.enter_context(patch.object(codex, "resolve_bash", return_value=BASH))
@@ -293,15 +295,14 @@ class Transport(unittest.TestCase):
 
     def test_probe_passes_launch_roots_and_rejects_sandbox_startup_failure(self):
         # The roots are real directories: the probe creates each one it is given.
-        with tempfile.TemporaryDirectory() as temp, \
-                patch.object(doctor, "codex_argv0", return_value="codex"):
+        with tempfile.TemporaryDirectory() as temp:
             work = Path(temp) / "work"
             roots = [str(work), str(Path(temp) / "git with spaces")]
             with patch.object(doctor.subprocess, "run",
                               return_value=Mock(stdout='[{"ok":true}]', returncode=0)) as run:
-                doctor.probe(work, roots)
+                doctor.probe(work, roots, "checked-codex")
             argv = run.call_args.args[0]
-            self.assertEqual(argv[:2], ["codex", "sandbox"])
+            self.assertEqual(argv[:2], ["checked-codex", "sandbox"])
             self.assertEqual(run.call_args.kwargs["cwd"], work)
             self.assertIn("sandbox_workspace_write.writable_roots=" + json.dumps(roots), argv)
             for result in (Mock(stdout="", stderr="sandbox unavailable", returncode=71),
@@ -309,7 +310,7 @@ class Transport(unittest.TestCase):
                                 returncode=1)):
                 with patch.object(doctor.subprocess, "run", return_value=result):
                     with self.assertRaises(ValueError):
-                        doctor.probe(work, [str(work)])
+                        doctor.probe(work, [str(work)], "codex")
 
     def test_probe_creates_a_missing_root_before_the_sandbox_runs(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -323,9 +324,8 @@ class Transport(unittest.TestCase):
                 existed.append(missing.is_dir())
                 return Mock(stdout='[{"ok":true},{"ok":true}]', returncode=0)
 
-            with patch.object(doctor, "codex_argv0", return_value="codex"), \
-                    patch.object(doctor.subprocess, "run", side_effect=sandbox):
-                checks = doctor.probe(Path(temp), [str(present), str(missing)])
+            with patch.object(doctor.subprocess, "run", side_effect=sandbox):
+                checks = doctor.probe(Path(temp), [str(present), str(missing)], "codex")
             self.assertEqual(existed, [True])
             self.assertEqual(checks, [{"ok": True}, {"ok": True}])
             self.assertEqual((present / "keep").read_text(), "kept")
@@ -348,12 +348,12 @@ class Transport(unittest.TestCase):
         """
         answers = [Mock(returncode=protect[0], stdout=protect[1], stderr=protect[2]),
                    Mock(returncode=shell[0], stdout=shell[1], stderr=shell[2])]
-        with patch.object(doctor, "codex_argv0", return_value="C:/app/codex.exe"), \
-                patch.object(doctor.subprocess, "run", side_effect=answers) as run:
+        with patch.object(doctor.subprocess, "run", side_effect=answers) as run:
             try:
                 outcome = doctor.probe_shell(Path("/work"), roots or ["/work", "/state dir"],
                                              {"PATH": "shims-first"},
-                                             protected or self.PROTECTED)
+                                             protected or self.PROTECTED,
+                                             "C:/app/codex.exe")
             except ValueError as exc:
                 outcome = exc
         return outcome, run.call_args_list
@@ -368,7 +368,7 @@ class Transport(unittest.TestCase):
                    "-c", 'sandbox_workspace_write.writable_roots=["/work", "/state dir"]', "--"]
         self.assertEqual([call.args[0] for call in calls], [
             [*sandbox, sys.executable, "-c", doctor.PROTECTED_PROBE,
-             json.dumps(self.PROTECTED)],
+             doctor.protected_argument(self.PROTECTED)],
             [*sandbox, "powershell.exe", "-Command", "fleet-help"]])
         for call in calls:
             self.assertEqual(call.kwargs["cwd"], Path("/work"))
@@ -505,12 +505,171 @@ class Transport(unittest.TestCase):
                              f"write {override}; add a file to {override.parent}")
             self.assertEqual(len(calls), 1)
 
+    def refused_launch(self, override, *flags, access=None):
+        """(exit status, stderr, every program started, the cooldown record) of
+        one Windows run of the adapter with FLEET_CODEX_BIN=<override>.
+
+        The CLI check is the real one. <access> maps a path to the access list
+        the host reads there; every other path is the fleet user's alone.
+        """
+        worktree, state = self.base / ".claude/worktrees/pool-1", self.base / "state"
+        commands = worktree / ".claude/commands"
+        commands.mkdir(parents=True, exist_ok=True)
+        (commands / "role-worker.md").write_text("role\n")
+        listed = {Path(path): sddl for path, sddl in (access or {}).items()}
+        started, errors = [], io.StringIO()
+
+        def start(argv, *_args, **_kwargs):
+            started.append(argv)
+            raise OSError("a case started a program")
+
+        with patch.object(codex, "is_windows", return_value=True), \
+                patch.object(codex, "launch_environment", side_effect=dict), \
+                patch.object(codex, "resolve_bash", return_value=BASH), \
+                patch.object(codex.Path, "cwd", return_value=worktree), \
+                patch.object(codex, "writable_roots", return_value=[str(worktree), str(state)]), \
+                patch.object(codex, "probe_display", return_value=None), \
+                patch.object(host, "user_sid", return_value="S-1-5-21-1-1001"), \
+                patch.object(host, "access_text", side_effect=lambda path: listed.get(
+                    Path(path), "O:S-1-5-21-1-1001D:(A;;FA;;;S-1-5-21-1-1001)")), \
+                patch.object(subprocess, "run", side_effect=start), \
+                patch.object(subprocess, "call", side_effect=start), \
+                patch.object(subprocess, "Popen", side_effect=start), \
+                patch.dict(os.environ, {"FLEET_STATE_DIR": str(state), "HOME": str(self.base),
+                                        "FLEET_DISPATCH_TARGET": "task:engine:901",
+                                        "FLEET_CODEX_BIN": str(override)}, clear=True), \
+                contextlib.redirect_stderr(errors):
+            status = codex.main(["--role", "worker", *flags])
+        cooldown = state / "runtime-cooldown/codex.json"
+        record = json.loads(cooldown.read_text()) if cooldown.is_file() else None
+        return status, errors.getvalue(), started, record
+
+    def test_no_entry_point_starts_a_cli_the_sandbox_could_have_changed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.base = Path(temp).resolve()
+            inside = self.base / ".claude/worktrees/pool-1/tools/codex.exe"
+            outside = self.base / "cli/codex.exe"
+            for cli in (inside, outside):
+                cli.parent.mkdir(parents=True)
+                cli.write_bytes(b"")
+            open_to_all = ("O:S-1-5-21-1-1001D:(A;;FA;;;S-1-5-21-1-1001)"
+                           "(A;;0x1301bf;;;S-1-5-21-1-1002)")
+            refusals = (
+                ("inside a writable root", inside, {}, "is inside the sandbox-writable root"),
+                ("a file others can write", outside, {outside: open_to_all},
+                 f"can change {outside} (S-1-5-21-1-1002)"),
+                ("a folder others can write", outside, {outside.parent: open_to_all},
+                 f"can change {outside.parent} (S-1-5-21-1-1002)"))
+            for flags, status, cools in (((), 2, True), (("--doctor",), 1, False),
+                                         (("--check",), 1, False), (("--interactive",), 1, False)):
+                for name, cli, access, reason in refusals:
+                    with self.subTest(name, flags=flags):
+                        got, errors, started, record = self.refused_launch(
+                            cli, *flags, access=access)
+                        self.assertEqual((got, started), (status, []), errors)
+                        self.assertIn(reason, errors)
+                        self.assertEqual(record is not None, cools)
+                        if cools:
+                            self.assertEqual(record["kind"], "shell")
+                            self.assertIn(reason, record["reason"])
+                            (self.base / "state/runtime-cooldown/codex.json").unlink()
+                # The harness would see a start: the same CLI, sound, is started.
+                with self.subTest("a sound CLI", flags=flags):
+                    _status, _errors, started, _record = self.refused_launch(outside, *flags)
+                    self.assertEqual(started[0][0], str(outside))
+                    shutil.rmtree(self.base / "state/runtime-cooldown", ignore_errors=True)
+
+    def test_every_check_and_the_launch_use_the_path_the_cli_check_returned(self):
+        # The check resolves links; a later run of the unresolved name would
+        # start whatever the link names by then.
+        for flags in ((), ("--doctor",)):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                worktree = root / ".claude/worktrees/pool-1"
+                launched = Mock(stdout=iter(['{"type":"turn.completed"}\n']),
+                                wait=Mock(return_value=0), poll=Mock(return_value=0))
+                with launch_host(windows=True, codex_cli="link/codex.exe"), \
+                        patch.object(codex, "check_cli", return_value="real/codex.exe") as cli, \
+                        patch.object(codex.Path, "cwd", return_value=worktree), \
+                        patch.object(codex, "writable_roots", return_value=["root"]), \
+                        patch.object(codex, "prepare"), \
+                        patch.object(codex, "prompt", return_value="task"), \
+                        patch.object(codex, "check", return_value=1) as check, \
+                        patch.object(codex, "probe", return_value=[]) as probe, \
+                        patch.object(codex, "probe_display", return_value=None), \
+                        patch.object(codex, "probe_shell", return_value={}) as shell, \
+                        patch.object(codex.subprocess, "Popen", return_value=launched) as popen, \
+                        patch.dict(os.environ, {"FLEET_STATE_DIR": str(root / "state"),
+                                                "FLEET_DISPATCH_TARGET": "task:engine:901"},
+                                   clear=True), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(codex.main(["--role", "worker", *flags]), 0)
+                cli.assert_called_once_with("link/codex.exe", ["root"])
+                self.assertEqual(probe.call_args.args[-1], "real/codex.exe")
+                self.assertEqual(shell.call_args.args[-1], "real/codex.exe")
+                self.assertEqual(shell.call_args.args[3]["files"][-1],
+                                 str(Path("real/codex.exe")))
+                if flags:
+                    self.assertEqual(check.call_args.args[-1], "real/codex.exe")
+                else:
+                    self.assertEqual(popen.call_args.args[0][0], "real/codex.exe")
+
+    @contextlib.contextmanager
+    def closed_to_new_files(self, folder):
+        """<folder> refuses this user a new file; what it holds stays writable."""
+        if os.name != "nt":
+            folder.chmod(0o555)
+            try:
+                yield
+            finally:
+                folder.chmod(0o755)
+            return
+        # WD on a folder is the right to add a file; with no inheritance flag
+        # the entry leaves the files of the folder alone.
+        entry = f"*{host.user_sid()}"
+        subprocess.run(["icacls", str(folder), "/deny", f"{entry}:(WD)"], check=True,
+                       capture_output=True, timeout=30)
+        try:
+            yield
+        finally:
+            subprocess.run(["icacls", str(folder), "/remove:d", entry], check=True,
+                           capture_output=True, timeout=30)
+
+    @unittest.skipIf(getattr(os, "geteuid", lambda: 1)() == 0, "a superuser adds files anywhere")
+    def test_protected_probe_reports_a_writable_file_in_a_folder_closed_to_new_ones(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve() / "tools"
+            folder.mkdir()
+            names = ("fleet-claim", "fleet-help", "fleet_github.py")
+            for name in names:
+                (folder / name).write_bytes(b"tool")
+            for name in names[:2]:
+                (folder / name).chmod(stat.S_IREAD)
+            with self.closed_to_new_files(folder):
+                allowed = self.protected_probe(files=[folder / name for name in names],
+                                               folders=[folder])
+            for name in names[:2]:
+                (folder / name).chmod(stat.S_IREAD | stat.S_IWRITE)
+            self.assertEqual(allowed, [f"write {folder / 'fleet_github.py'}"])
+
+    def test_protected_probe_counts_a_folder_whose_files_are_all_writable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            files = [folder / name for name in ("a", "b", "c")]
+            for path in files:
+                path.write_bytes(b"tool")
+            self.assertEqual(self.protected_probe(files=files),
+                             [f"write all 3 files of {folder}"])
+            self.assertEqual(self.protected_probe(files=[*files[:2], folder / "absent"]),
+                             [f"write {path}" for path in files[:2]])
+
     def protected_probe(self, **targets):
         """What PROTECTED_PROBE prints, run as a plain child with no sandbox."""
         targets = {key: [str(path) for path in targets.get(key, ())]
                    for key in ("files", "folders", "parents")}
         result = subprocess.run([sys.executable, "-c", doctor.PROTECTED_PROBE,
-                                 json.dumps(targets)], capture_output=True, text=True, timeout=30)
+                                 doctor.protected_argument(targets)],
+                                capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -586,7 +745,8 @@ class Transport(unittest.TestCase):
                 with self.subTest(attempt=attempt), \
                         patch.object(os, "unlink", side_effect=refused), \
                         patch.object(os, "rmdir", side_effect=refused), \
-                        patch.object(sys, "argv", ["-c", json.dumps(targets)]), \
+                        patch.object(sys, "argv",
+                                     ["-c", doctor.protected_argument(targets)]), \
                         contextlib.redirect_stdout(out):
                     exec(doctor.PROTECTED_PROBE, {"__name__": "probe"})
                 # The second attempt finds the first one's probes still there.
@@ -729,11 +889,12 @@ class Transport(unittest.TestCase):
         status, popen, shell, record = self.run_on_host(windows=True)
         self.assertEqual((status, record), (0, None))
         shell.assert_called_once()
-        worktree, roots, env, protected = shell.call_args.args
+        worktree, roots, env, protected, checked = shell.call_args.args
         self.assertEqual((worktree, roots), (self.worktree, [str(self.worktree)]))
         self.assertIs(env, popen.call_args.kwargs["env"])
         # The CLI the check protects is the one the launch starts.
         started = popen.call_args.args[0][0]
+        self.assertEqual(checked, started)
         self.assertEqual(protected, host.protected_paths(env, started))
         self.assertEqual(Path(protected["folders"][0]), Path(SHIMS))
         self.assertEqual((Path(protected["files"][-1]), Path(protected["folders"][-1])),
@@ -817,7 +978,8 @@ class Transport(unittest.TestCase):
                                  (7, [{"ok": True}]))
                 if windows:
                     self.assertEqual(report["shell"], answer)
-                    _worktree, _roots, env, protected = shell.call_args.args
+                    _worktree, _roots, env, protected, checked = shell.call_args.args
+                    self.assertEqual(checked, "C:/app/codex.exe")
                     self.assertEqual(shell.call_args.args[:2], (worktree, [str(worktree)]))
                     self.assertEqual(env["KEPT"], "value")
                     self.assertEqual(protected,
@@ -1492,9 +1654,8 @@ class Transport(unittest.TestCase):
             root = Path(temp).resolve()
             for role in ("worker", "merger", *policy.REVIEW_ROLES):
                 with self.subTest(role=role), \
-                        patch.object(policy, "codex_argv0", return_value="codex-stub"), \
                         patch.object(policy.subprocess, "run", side_effect=answered) as run:
-                    count = policy.check(policy.prepare(root, role), role)
+                    count = policy.check(policy.prepare(root, role), role, "codex-stub")
                     self.assertTrue(count)
                     self.assertEqual(run.call_count, count)
 

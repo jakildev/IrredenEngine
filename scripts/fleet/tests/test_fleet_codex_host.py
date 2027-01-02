@@ -190,9 +190,23 @@ class CodexExecutable(Sandbox):
 
     def test_argv0_is_the_resolved_cli_or_the_bare_name(self):
         stub = executable(self.temp / "stub/codex")
-        self.assertEqual(host.codex_argv0({"FLEET_CODEX_BIN": str(stub)}), str(stub))
-        self.assertEqual(host.codex_argv0({"FLEET_CODEX_BIN": str(self.temp / "absent")}),
-                         "codex")
+        with patch.object(host, "is_windows", return_value=False):
+            self.assertEqual(host.codex_argv0({"FLEET_CODEX_BIN": str(stub)}), str(stub))
+            self.assertEqual(host.codex_argv0({"FLEET_CODEX_BIN": str(self.temp / "absent")}),
+                             "codex")
+
+    def test_argv0_on_windows_is_a_cli_no_other_account_can_change(self):
+        stub = executable(self.temp / "stub/codex.exe")
+        environ = {"FLEET_CODEX_BIN": str(stub)}
+        with patch.object(host, "is_windows", return_value=True), \
+                patch.object(host, "user_sid", return_value="S-1-5-21-1-1001"):
+            with patch.object(host, "access_text", return_value="O:SYD:(A;;FA;;;SY)"):
+                self.assertEqual(host.codex_argv0(environ), str(stub))
+            with patch.object(host, "access_text", return_value="O:SYD:(A;;FA;;;WD)"), \
+                    self.assertRaisesRegex(ValueError, "this CLI was not started"):
+                host.codex_argv0(environ)
+            self.assertEqual(host.codex_argv0({"FLEET_CODEX_BIN": str(self.temp / "absent")}),
+                             "codex")
 
     def test_require_codex_names_a_missing_cli(self):
         stub = executable(self.temp / "stub/codex")
@@ -202,7 +216,8 @@ class CodexExecutable(Sandbox):
 
     def test_the_process_environment_is_the_default(self):
         stub = executable(self.temp / "stub/codex")
-        with patch.dict(os.environ, {"FLEET_CODEX_BIN": str(stub)}):
+        with patch.dict(os.environ, {"FLEET_CODEX_BIN": str(stub)}), \
+                patch.object(host, "is_windows", return_value=False):
             self.assertEqual(host.codex_executable(), str(stub))
             self.assertEqual(host.codex_argv0(), str(stub))
             self.assertEqual(host.require_codex(), str(stub))
@@ -631,15 +646,31 @@ class ProtectedPaths(Sandbox):
     def as_paths(protected):
         return {key: [Path(value) for value in values] for key, values in protected.items()}
 
-    def test_names_the_shims_the_helper_and_the_tool_directories(self):
+    def test_names_every_shim_every_shared_tool_file_and_their_folders(self):
         root = self.tool_root()
+        for name in ("scripts/fleet/__pycache__/fleet_module.pyc", "scripts/fleet/legacy/old.sh",
+                     "engine/tools/lib/quiet.py",
+                     # A suite runs from the worktree, inside the sandbox.
+                     "scripts/fleet/tests/test_alpha.py", "scripts/fleet/tests/deep/fixture"):
+            executable(root / name)
         env = host.launch_environment(self.environ, root, windows=True)
         shims = host.shim_directory(host.resolve_bash(self.environ), root, self.environ)
         cli = self.temp / "cli folder/codex.exe"
         protected = host.protected_paths(env, str(cli), root)
+        fleet, engine = root / "scripts/fleet", root / "engine/tools"
         self.assertEqual(self.as_paths(protected), {
-            "files": [shims / f"{doctor.SHELL_PROBE_TOOL}.ps1", root / host.SHIM_EXEC, cli],
-            "folders": [shims, root / "scripts/fleet", root / "engine/tools/bin", cli.parent],
+            # Windows grants each file apart from its folder, so each is named:
+            # every shim, every tool, and what the tools source or import.
+            "files": [*(shims / f"{name}.ps1" for name in ("fleet-alpha", "fleet-help",
+                                                           "ir-beta", "shared")),
+                      *(fleet / name for name in (
+                          "empty", "fleet-alpha", "fleet-codex-shim-exec", "fleet-lib.sh",
+                          "fleet_module.py", "notes", "shared", "__pycache__/fleet_module.pyc",
+                          "legacy/old.sh")),
+                      *(engine / "bin" / name for name in ("ir-beta", "shared", "table.toml")),
+                      engine / "lib/quiet.py", cli],
+            "folders": [shims, fleet, fleet / "__pycache__", fleet / "legacy", engine / "bin",
+                        engine / "lib", cli.parent],
             "parents": [self.home]})
         for values in protected.values():
             for value in values:
@@ -656,13 +687,29 @@ class ProtectedPaths(Sandbox):
         # A missing file or folder would read as one the sandbox cannot write.
         env = host.launch_environment(self.environ, windows=True)
         protected = self.as_paths(host.protected_paths(env, sys.executable))
-        self.assertEqual(protected["folders"][1:-1],
-                         [host.ROOT / directory for directory in host.TOOL_DIRS])
+        for directory in host.SHARED_CODE:
+            self.assertIn(host.ROOT / directory, protected["folders"])
+        names = {path.name for path in protected["files"]}
+        for name in ("fleet-claim", "fleet-claim.ps1", "gh", "gh.ps1", "fleet-common.sh",
+                     "fleet_github.py", "ir-acquire", "ir-acquire.ps1", "quiet_window.py"):
+            self.assertIn(name, names)
+        tests = host.ROOT / "scripts/fleet/tests"
+        self.assertEqual([path for path in protected["files"] + protected["folders"]
+                          if path == tests or tests in path.parents], [])
         for path in protected["files"]:
             self.assertTrue(path.is_file(), path)
         for path in protected["folders"] + protected["parents"]:
             self.assertTrue(path.is_dir(), path)
 
+    def test_the_protected_files_of_this_checkout_fit_one_command_line(self):
+        shims = self.temp / "a fleet user's home/codex-shims/0123456789abcdef"
+        host.write_shims(shims, "C:/msys64/usr/bin/bash.exe")
+        protected = host.protected_paths({"PATH": str(shims)}, sys.executable)
+        self.assertGreater(len(protected["files"]), 200)
+        argument = doctor.protected_argument(protected)
+        # Every quote is escaped again on a Windows command line.
+        self.assertLess(len(argument) + argument.count('"') + len(doctor.PROTECTED_PROBE),
+                        32767 // 2)
 
     def cli_paths(self, environ, root=None):
         """The protected paths of the CLI the lookup picks under <environ>."""
@@ -715,6 +762,125 @@ class ProtectedPaths(Sandbox):
         self.assertEqual((protected["files"][-1], protected["folders"][-1]),
                          (Path(chosen), Path(chosen).parent))
         self.assertEqual(protected["parents"], [Path(".")])
+
+
+USER = "S-1-5-21-2048-1001"
+SANDBOX = "S-1-5-21-2048-1002"
+OWNED = f"O:{USER}D:AI"
+# What an ordinary folder of the fleet user's profile reads.
+SOUND = OWNED + f"(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;{USER})"
+
+
+class AccessLists(Sandbox):
+    """Who besides the fleet user can change the CLI, read from access lists."""
+
+    def writers(self, sddl, rights=host.WRITE_RIGHTS | host.REPLACE_RIGHTS):
+        return host.foreign_writers(sddl, rights, USER)
+
+    def test_a_read_grant_names_nobody(self):
+        for name, sddl in (
+                ("the fleet user alone", SOUND),
+                ("the sandbox group reads and runs", SOUND + f"(A;OICI;0x1200a9;;;{SANDBOX})"),
+                ("read and run as letters", SOUND + "(A;;FRFX;;;BU)(A;;GXGR;;;AU)"),
+                ("owned by administrators", SOUND.replace(f"O:{USER}", "O:BA")),
+                ("owned by the installer service", SOUND.replace(
+                    f"O:{USER}", "O:S-1-5-80-956008885-3418522649-1831038044-1853292631-"
+                                 "2271478464")),
+                ("a group between owner and list", SOUND.replace("D:AI", "G:BUD:PAI")),
+                ("a grant for new entries alone", SOUND + "(A;OICIIO;SDGXGWGR;;;AU)"),
+                ("a denial", SOUND + f"(D;;FA;;;{SANDBOX})"),
+                ("an empty list", OWNED)):
+            with self.subTest(name):
+                self.assertEqual(self.writers(sddl), [])
+
+    def test_each_right_that_changes_a_file_names_its_holder(self):
+        # ZZ is no right Windows writes: an unknown one counts as every right.
+        for held in ("0x1301bf", "FA", "FW", "GA", "GW", "0x2", "0x4", "DC", "LC", "SD", "WD",
+                     "WO", "FRSD", "ZZ"):
+            with self.subTest(held=held):
+                self.assertEqual(self.writers(SOUND + f"(A;ID;{held};;;{SANDBOX})"), [SANDBOX])
+        # A conditional grant and an object grant count as grants.
+        self.assertEqual(self.writers(SOUND + '(XA;;FA;;;WD;(Member_of {SID(BA)}))'), ["WD"])
+        self.assertEqual(self.writers(SOUND + f"(OA;;FA;{'0' * 8}-0000;;AU)"), ["AU"])
+
+    def test_a_grant_wins_over_a_denial_and_each_account_is_named_once(self):
+        self.assertEqual(
+            self.writers(f"O:{SANDBOX}D:(D;;FA;;;AU)(A;;FA;;;AU)(A;;FW;;;AU)(A;;FA;;;{SANDBOX})"),
+            [SANDBOX, "AU"])
+
+    def test_a_missing_list_or_owner_is_open(self):
+        for sddl in (f"O:{USER}", f"O:{USER}D:NO_ACCESS_CONTROL"):
+            with self.subTest(sddl):
+                self.assertEqual(self.writers(sddl), ["every account"])
+        self.assertEqual(self.writers("D:(A;;FA;;;SY)"), ["no owner"])
+
+    def test_adding_a_folder_beside_an_ancestor_does_not_replace_it(self):
+        # The root of a system drive lets every account add a folder.
+        drive = "O:BAD:PAI(A;;LC;;;AU)(A;OICIIO;SDGXGWGR;;;AU)(A;OICI;FA;;;SY)"
+        self.assertEqual(self.writers(drive, host.REPLACE_FOLDER_RIGHTS), [])
+        self.assertEqual(self.writers(drive + "(A;;DT;;;AU)", host.REPLACE_FOLDER_RIGHTS), ["AU"])
+
+    def checked(self, executable, lists=None):
+        """protected_cli's answer where <lists> maps a path to its access list."""
+        with patch.object(host, "user_sid", return_value=USER), \
+                patch.object(host, "access_text",
+                             side_effect=lambda path: (lists or {}).get(Path(path), SOUND)):
+            return host.protected_cli(executable)
+
+    def test_the_cli_its_folder_and_every_folder_above_are_read(self):
+        cli = executable(self.temp / "apps/codex/build/codex.exe")
+        self.assertEqual(self.checked(cli), str(cli))
+        for path in (cli, *cli.parents):
+            with self.subTest(path=path):
+                with self.assertRaises(ValueError) as raised:
+                    self.checked(cli, lists={path: SOUND + f"(A;;0x1301bf;;;{SANDBOX})"})
+                self.assertEqual(
+                    str(raised.exception),
+                    f"the Codex CLI {cli} would run as the fleet user, and another Windows "
+                    f"account can change {path} ({SANDBOX}); this CLI was not started")
+        # A new file matters beside the CLI, where it can load one, and no higher.
+        adds = SOUND + f"(A;;0x2;;;{SANDBOX})"
+        with self.assertRaises(ValueError):
+            self.checked(cli, lists={cli.parent: adds})
+        self.assertEqual(self.checked(cli, lists={cli.parent.parent: adds}), str(cli))
+
+    def test_an_unreadable_access_list_is_not_a_pass(self):
+        cli = executable(self.temp / "codex.exe")
+        with patch.object(host, "user_sid", return_value=USER), \
+                patch.object(host, "access_text", side_effect=PermissionError("denied")), \
+                self.assertRaises(OSError):
+            host.protected_cli(cli)
+
+    def test_a_linked_cli_is_judged_and_returned_where_it_is(self):
+        real = executable(self.temp / "real/codex.exe")
+        link = self.temp / "link"
+        try:
+            link.symlink_to(real.parent, target_is_directory=True)
+        except OSError:
+            self.skipTest("this account may not create a symbolic link")
+        self.assertEqual(self.checked(link / "codex.exe"), str(real))
+        with self.assertRaises(ValueError):
+            self.checked(link / "codex.exe", lists={real: SOUND + "(A;;FW;;;WD)"})
+
+    @unittest.skipUnless(os.name == "nt", "reads the access lists of a Windows filesystem")
+    def test_the_host_reads_a_grant_on_one_file_apart_from_its_folder(self):
+        folder = self.temp / "tools"
+        folder.mkdir()
+        user = host.user_sid()
+
+        def icacls(path, *changes):
+            subprocess.run(["icacls", str(path), *changes], check=True, capture_output=True,
+                           timeout=30)
+
+        def writers(path):
+            return host.foreign_writers(host.access_text(path),
+                                        host.WRITE_RIGHTS | host.REPLACE_FOLDER_RIGHTS, user)
+
+        icacls(folder, "/inheritance:r", "/grant:r", f"*{user}:(OI)(CI)F")
+        shut, opened = executable(folder / "fleet-claim"), executable(folder / "fleet-help")
+        self.assertEqual([writers(path) for path in (folder, shut, opened)], [[], [], []])
+        icacls(opened, "/grant", "*S-1-1-0:(W)")
+        self.assertEqual([writers(path) for path in (folder, shut, opened)], [[], [], ["WD"]])
 
 
 class CommandLine(Sandbox):

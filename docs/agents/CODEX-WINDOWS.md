@@ -96,12 +96,24 @@ The launch prompt carries these rules for the model
   would gate nothing.
 - **Creates every writable root before the launch.** The sandbox account
   cannot create a root whose parent it may not write.
-- **Adds a `shell` preflight.** Inside the sandbox it tries to write the
-  shims, the helper, the tool directories and the CLI it is about to start
-  with that CLI's folder, then runs one shim. The launch fails, with the
-  usual 15-minute Codex cooldown, if any write succeeds or the tool's own
-  output does not come back. A `FLEET_CODEX_BIN` override is checked like
-  any other CLI: one inside the worktree or another writable root is refused.
+- **Checks the CLI before anything starts it.** The launch, `--doctor` and
+  `--check` refuse a CLI inside a writable root, and one that an account
+  other than the fleet user, the system or an administrator can change. The
+  second part reads the access lists of the file, its folder and each folder
+  above, and runs no program; the usage probe makes it too. A
+  `FLEET_CODEX_BIN` override is checked like any other CLI. Every later check
+  and the launch use the path this one returned, with its links resolved.
+- **Adds a `shell` preflight.** Inside the sandbox it tries to open for
+  writing every shim, every file of `scripts/fleet` (its `tests/` left out),
+  `engine/tools/bin` and `engine/tools/lib`, and the CLI, and to add a file to
+  each of their folders. It then runs one shim. The launch fails if any write
+  succeeds or the tool's own output does not come back.
+
+A launch that fails either check records the usual 15-minute Codex cooldown.
+The two read differently on purpose. An access list can grant the sandbox
+account's group a write that a session's own token still refuses (the main
+clone's did on the qualified host), so the tools are judged by trying. The CLI
+runs that trial, so it has to pass the stricter reading first.
 
 ## Host setup
 
@@ -113,7 +125,8 @@ The launch prompt carries these rules for the model
    scope. `Restricted` there stops every shim.
 4. Keep the clone the fleet's tools run from under the fleet user's profile.
    A checkout in a folder every local account can write (`C:\msys64\tmp`)
-   fails the `shell` preflight.
+   fails the `shell` preflight, and a CLI below `C:\msys64` is refused before
+   it starts.
 5. `scripts/fleet/setup-windows.sh` reports the CLI it found. Run it from an
    MSYS2 shell that Windows started: MSYS2's Bash started from Git Bash loses
    `LOCALAPPDATA`, and the lookup then reports no CLI.

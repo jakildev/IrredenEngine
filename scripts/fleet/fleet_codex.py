@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from fleet_codex_doctor import probe, probe_display, probe_shell
+from fleet_codex_doctor import check_cli, probe, probe_display, probe_shell
 from fleet_codex_host import (
     WINDOWS_PATHEXT,
     is_windows,
@@ -303,27 +303,49 @@ def observe(event, sidecar, state, model):
     return False
 
 
+def session_cli(roots):
+    """The CLI this session starts, for its checks and its launch alike."""
+    found = require_codex()
+    return check_cli(found, roots) if is_windows() else found
+
+
+def preflight_blocked(state, worktree, kind, exc):
+    """Record a launch this host is not fit for and return its exit status.
+
+    The dispatcher already respects the provider cooldown and the wrapper
+    preserves resumable sessions for exit 2. Fail before spending a model
+    iteration discovering the same host defect.
+    """
+    atomic_json(state / "runtime-cooldown/codex.json",
+                {"until": int(time.time()) + 900, "kind": kind,
+                 "worktree": str(worktree), "reason": str(exc)})
+    print(f"fleet-codex: preflight blocked; no model launched: {exc}", file=sys.stderr)
+    return 2
+
+
 def run(args):
     worktree = Path.cwd().resolve()
     if worktree.parent.name != "worktrees" or worktree.parent.parent.name != ".claude":
         raise ValueError("Codex fleet sessions require a dedicated fleet worktree")
     state = Path(os.environ.get("FLEET_STATE_DIR") or str(Path.home() / ".fleet/state")).resolve()
     if args.doctor:
-        policy = prepare(worktree, args.role)
-        count = check(policy, args.role)
         roots = writable_roots(worktree, state)
-        checks = probe(worktree, roots)
+        cli = session_cli(roots)
+        policy = prepare(worktree, args.role)
+        count = check(policy, args.role, cli)
+        checks = probe(worktree, roots, cli)
         report = {"policy_checks": count, "sandbox_writes": checks, "displays": probe_display()}
         if is_windows():
             env = launch_environment(os.environ)
             report["shell"] = probe_shell(worktree, roots, env,
-                                          protected_paths(env, require_codex()))
+                                          protected_paths(env, cli), cli)
         print(json.dumps(report, indent=2))
         return 0
     if args.prepare or args.check:
+        cli = session_cli(writable_roots(worktree, state)) if args.check else None
         policy = prepare(worktree, args.role)
         if args.check:
-            print(f"fleet-codex: {check(policy, args.role)} command-policy checks passed")
+            print(f"fleet-codex: {check(policy, args.role, cli)} command-policy checks passed")
         else:
             print(policy)
         return 0
@@ -349,30 +371,27 @@ def run(args):
     if args.print_launch:
         print(json.dumps(argv))
         return 0
-    argv[0] = require_codex()
+    try:
+        argv[0] = session_cli(roots)
+    except (ValueError, OSError) as exc:
+        if args.interactive or not is_windows():
+            raise
+        return preflight_blocked(state, worktree, "shell", exc)
     prepare(worktree, args.role)
     env = launch_environment(dict(os.environ, FLEET_RUNTIME="codex", FLEET_ROLE=args.role,
                                   FLEET_ASSIGNED_WORKTREE=str(worktree)))
     if not args.interactive:
-        checks = [("permissions", lambda: probe(worktree, roots))]
+        checks = [("permissions", lambda: probe(worktree, roots, argv[0]))]
         if is_windows():
             checks.append(("shell", lambda: probe_shell(
-                worktree, roots, env, protected_paths(env, argv[0]))))
+                worktree, roots, env, protected_paths(env, argv[0]), argv[0])))
         if args.role in DISPLAY_ROLES:
             checks.append(("display", probe_display))
         for kind, check_host in checks:
             try:
                 check_host()
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
-                # The dispatcher already respects the provider cooldown and the
-                # wrapper preserves resumable sessions for exit 2. Fail before
-                # spending a model iteration discovering the same host defect.
-                atomic_json(state / "runtime-cooldown/codex.json",
-                            {"until": int(time.time()) + 900, "kind": kind,
-                             "worktree": str(worktree), "reason": str(exc)})
-                print(f"fleet-codex: preflight blocked; no model launched: {exc}",
-                      file=sys.stderr)
-                return 2
+                return preflight_blocked(state, worktree, kind, exc)
     # Saved CLI subscription login is intentional; never inherit an API billing override.
     env.pop("CODEX_API_KEY", None)
     env.pop("OPENAI_API_KEY", None)
