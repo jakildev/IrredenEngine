@@ -32,7 +32,7 @@ Source of truth: scripts/fleet/review-fleet-feedback in the engine repo.
 from __future__ import annotations
 
 import argparse
-import fcntl
+import contextlib
 import json
 import os
 import re
@@ -55,6 +55,7 @@ FIX_LOG = FEEDBACK_DIR / ".fix-log.jsonl"
 REVIEWED = FEEDBACK_DIR / ".reviewed-entries"
 FILED_LEDGER = FEEDBACK_DIR / ".weekly-filed.jsonl"
 WEEKLY_LOCK = FEEDBACK_DIR / ".review.lock"
+IS_WINDOWS = os.name == "nt"
 
 DEFAULT_SINCE_HOURS = 24 * 7      # 7d cold-start window
 MAX_SINCE_HOURS = 24 * 90         # cap stale markers at 90d
@@ -384,7 +385,7 @@ def load_fix_log() -> list[dict[str, Any]]:
     if not FIX_LOG.exists():
         return []
     rows: list[dict[str, Any]] = []
-    for i, line in enumerate(FIX_LOG.read_text().splitlines(), start=1):
+    for i, line in enumerate(FIX_LOG.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
@@ -574,7 +575,7 @@ def cmd_digest(args: argparse.Namespace) -> int:
 
     marker_dt: datetime | None = None
     if MARKER.exists():
-        marker_dt = parse_dt(MARKER.read_text().strip())
+        marker_dt = parse_dt(MARKER.read_text(encoding="utf-8").strip())
     if marker_dt is None:
         since_hours = DEFAULT_SINCE_HOURS
         marker_note = "no marker — defaulted to 7d"
@@ -606,7 +607,7 @@ def cmd_digest(args: argparse.Namespace) -> int:
 
     out = {
         "since_hours": since_hours,
-        "marker": MARKER.read_text().strip() if MARKER.exists() else None,
+        "marker": MARKER.read_text(encoding="utf-8").strip() if MARKER.exists() else None,
         "marker_note": marker_note,
         "now": now.strftime("%Y-%m-%dT%H:%M:%S"),
         "total_entries": len(entries),
@@ -663,7 +664,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         return 2
 
     try:
-        with open(args.decisions) as f:
+        with open(args.decisions, encoding="utf-8") as f:
             d = json.load(f)
     except FileNotFoundError:
         print(f"error: decisions file not found: {args.decisions}", file=sys.stderr)
@@ -762,16 +763,41 @@ def cmd_bump(args: argparse.Namespace) -> int:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     MARKER.parent.mkdir(parents=True, exist_ok=True)
     reviewed = weekly.load_reviewed(REVIEWED)
-    digest = json.loads(Path(args.digest).read_text())
+    digest = json.loads(Path(args.digest).read_text(encoding="utf-8"))
     entry_ids = digest.get("reviewed_entry_ids")
     if not isinstance(entry_ids, list) or not all(isinstance(item, str) for item in entry_ids):
         print("error: digest has no complete reviewed_entry_ids list", file=sys.stderr)
         return 2
     reviewed.update(entry_ids)
     weekly.dump_reviewed(REVIEWED, reviewed)
-    MARKER.write_text(ts + "\n")
+    MARKER.write_text(ts + "\n", encoding="utf-8")
     print(ts)
     return 0
+
+
+@contextlib.contextmanager
+def review_lock():
+    """Hold the host's one review-state lock; the OS drops it if the holder dies."""
+    FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
+    with WEEKLY_LOCK.open("a+b") as handle:
+        handle.seek(0)
+        if IS_WINDOWS:
+            import msvcrt
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:  # LK_LOCK gives up after ten one-second tries
+                    pass
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
 
 
 def _weekly_now() -> datetime:
@@ -781,7 +807,7 @@ def _weekly_now() -> datetime:
 
 def cmd_weekly_snapshot(args: argparse.Namespace) -> int:
     now = _weekly_now()
-    marker_text = MARKER.read_text().strip() if MARKER.exists() else ""
+    marker_text = MARKER.read_text(encoding="utf-8").strip() if MARKER.exists() else ""
     marker = parse_dt(marker_text)
     entries = weekly.read_entries(FEEDBACK_DIR)
     reviewed = weekly.load_reviewed(REVIEWED)
@@ -793,13 +819,15 @@ def cmd_weekly_snapshot(args: argparse.Namespace) -> int:
         print(json.dumps({"due": False, "unread": len(unread), "marker": marker_text or None}))
         return 0
     attempts_path = FEEDBACK_DIR / ".weekly-attempts.json"
-    attempts = json.loads(attempts_path.read_text()) if attempts_path.exists() else {}
+    attempts = (json.loads(attempts_path.read_text(encoding="utf-8"))
+                if attempts_path.exists() else {})
     attempt_key = marker_text or "cold-start"
     count = int(attempts.get("count", 0)) if attempts.get("marker") == attempt_key else 0
     if count >= 3:
         print(json.dumps({"due": False, "suppressed": "attempt cap", "marker": attempt_key}))
         return 0
-    attempts_path.write_text(json.dumps({"marker": attempt_key, "count": count + 1}) + "\n")
+    attempts_path.write_text(json.dumps({"marker": attempt_key, "count": count + 1}) + "\n",
+                             encoding="utf-8")
     slices, remaining = weekly.slice_entries(
         unread,
         int(os.environ.get("FLEET_FEEDBACK_REVIEW_SLICE_BYTES", str(80 * 1024))),
@@ -810,7 +838,8 @@ def cmd_weekly_snapshot(args: argparse.Namespace) -> int:
     output_dir = Path(args.output_dir) if args.output_dir else FEEDBACK_DIR / ".weekly-review" / pid
     output_dir.mkdir(parents=True, exist_ok=True)
     for index, group in enumerate(slices, 1):
-        (output_dir / f"slice-{index}.md").write_text("\n".join(entry.text for entry in group))
+        (output_dir / f"slice-{index}.md").write_text(
+            "\n".join(entry.text for entry in group), encoding="utf-8")
     manifest = {
         "due": True,
         "pass_id": pid,
@@ -831,7 +860,8 @@ def cmd_weekly_snapshot(args: argparse.Namespace) -> int:
 
 def _public_text_ok(row: dict[str, Any]) -> tuple[bool, str]:
     target = row.get("target_repo", "engine")
-    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as stream:
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False,
+                                     encoding="utf-8") as stream:
         stream.write(row["title"] + "\n" + row["body"])
         path = stream.name
     try:
@@ -883,8 +913,8 @@ def _file_weekly_issue(row: dict[str, Any], row_id: str) -> str:
 
 
 def cmd_weekly_apply(args: argparse.Namespace) -> int:
-    manifest = json.loads(Path(args.manifest).read_text())
-    decisions = json.loads(Path(args.decisions).read_text())
+    manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    decisions = json.loads(Path(args.decisions).read_text(encoding="utf-8"))
     rows = decisions.get("clusters", [])
     maximum = int(os.environ.get("FLEET_FEEDBACK_REVIEW_MAX_ISSUES", "5"))
     file_count = 0
@@ -921,10 +951,8 @@ def cmd_weekly_apply(args: argparse.Namespace) -> int:
         print(json.dumps({"dry_run": True, "decisions": output}, indent=2))
         return 0
 
-    FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
-    with WEEKLY_LOCK.open("a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        current_marker = MARKER.read_text().strip() if MARKER.exists() else None
+    with review_lock():
+        current_marker = MARKER.read_text(encoding="utf-8").strip() if MARKER.exists() else None
         if current_marker != manifest.get("marker"):
             print("error: marker moved since snapshot", file=sys.stderr)
             return 2
@@ -996,7 +1024,7 @@ def cmd_weekly_apply(args: argparse.Namespace) -> int:
         reviewed.update(manifest.get("seed_reviewed", []))
         reviewed.update(entry["id"] for entry in manifest["entries"])
         weekly.dump_reviewed(REVIEWED, reviewed)
-        MARKER.write_text(manifest["snapshot_at"] + "\n")
+        MARKER.write_text(manifest["snapshot_at"] + "\n", encoding="utf-8")
     print(json.dumps({"pass_id": manifest["pass_id"], "decisions": output,
                       "remaining": manifest.get("remaining", 0)}, indent=2))
     return 0
@@ -1214,9 +1242,7 @@ def cmd_file_tasks(args: argparse.Namespace) -> int:
 
 
 def run_cue_locked(command, args: argparse.Namespace) -> int:
-    FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
-    with WEEKLY_LOCK.open("a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with review_lock():
         return command(args)
 
 
