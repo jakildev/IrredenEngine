@@ -104,6 +104,13 @@ class WorldConfig {
             "monitor_name",
             std::make_unique<IRScript::LuaValue<IRScript::LuaType::STRING>>("")
         );
+        // The process's taskbar identity on Windows, matched against the
+        // shortcut that starts the creation. Empty leaves the OS default, and
+        // every other host ignores it.
+        m_config.addEntry(
+            "application_id",
+            std::make_unique<IRScript::LuaValue<IRScript::LuaType::STRING>>("")
+        );
         m_config.addEntry(
             "window_mode",
             std::make_unique<IRScript::LuaValue<IRScript::ENUM, IRWindow::WindowMode>>(

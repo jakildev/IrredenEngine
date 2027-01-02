@@ -108,6 +108,10 @@ Windows `background` pushes the new window to the bottom of the z-order with
 `SWP_NOACTIVATE`, since GLFW's non-activating show still inserts it on top.
 X11 needs nothing beyond the hints.
 
+`platformApplyApplicationId` gives a Windows process the taskbar identity the
+`application_id` config key names, before the window exists, so its windows
+share a button with a shortcut that carries the same id. Other hosts ignore it.
+
 Minimized is deliberately not a mode: a minimized window reports a 0x0
 framebuffer on Windows, and `VideoManager::captureScreenshot` skips every
 shot. Fullscreen is ignored (with a log line) outside `normal`.

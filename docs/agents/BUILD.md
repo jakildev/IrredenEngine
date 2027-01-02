@@ -13,11 +13,10 @@ keeps the one-screen quick-ref. Host setup (WSL2, macOS, native Windows):
 | `macos-debug`   | macOS native, Metal backend           | Matured on demand              |
 | `linux-release` / `windows-release` / `macos-release` | Matching optimized host build | Recordings and performance measurements |
 
-Inside WSL (the fleet) use the Linux section — your Bash tool is real Linux,
-no `cmd.exe` wrapping, no PATH fixes, working against `~/src/IrredenEngine`.
-On the Windows-native clone use the Windows section; its PATH fix is
-mandatory. On macOS: use `fleet-build --target <name>` once deps are
-installed via Homebrew. A
+Inside WSL (the fleet) use the Linux section — your Bash tool is real Linux, no
+`cmd.exe` wrapping, no PATH fixes, working against `~/src/IrredenEngine`. On the
+Windows-native clone use the Windows section; its PATH fix is mandatory. On
+macOS: use `fleet-build --target <name>` once deps are installed via Homebrew. A
 Linux-only build break is fixed in a dedicated PR, not worked around.
 
 In all three:
@@ -118,11 +117,10 @@ build caps at `budget/2`). On native Windows `ir-run` takes the gpu lock for
 context, so an unwrapped test suite or a scratch launch stalls every smoke run
 on the host. A run nested under an `ir-acquire` that still holds its verb
 (`ir-perf-grid`'s matrix cells) runs inside that hold instead of queueing on
-it. Either name works. On a build failure `ir-build`
-runs CMake's own `cmake_check_build_system` check and retries once if it
-regenerated the tree — the case where `--target` names a target added since
-the last configure — so a target-added branch switch never needs a manual
-`cmake -S`/`-B` reconfigure.
+it. Either name works. On a build failure `ir-build` runs CMake's own
+`cmake_check_build_system` check and retries once if it regenerated the tree —
+the case where `--target` names a target added since the last configure — so a
+target-added branch switch never needs a manual `cmake -S`/`-B` reconfigure.
 
 **Undefined symbols from a library whose sources did not change.** An
 interrupted or raced `ar` can leave a static archive holding only its symbol
@@ -133,8 +131,7 @@ fails to link with errors that read like a source regression. Check with
 `ir-build` / `fleet-build` run this check on every build, delete each
 member-less `*.a` under the build dir and log
 `fleet-build: removed member-less archive <path>` (`ir-build:` when invoked
-directly) so the build regenerates it. Building with raw `cmake --build`
-skips the check; `rm` the archive by hand.
+directly) so it is regenerated. Raw `cmake --build` skips this: `rm` it by hand.
 
 ## Linux / WSL build (fleet environment)
 
@@ -192,6 +189,9 @@ macOS case) the newest `build*/_deps/luajit_src-src/src/luajit` in your checkout
 Python under `scripts/` is linted with that ruff (`ruff check [--fix]
 scripts/`; CI: `python-lint.yml`); `ruff.toml` pins the rules and enumerates
 the extension-less Python executables (the largest `fleet-*` scripts are bash).
+
+**Lock contracts.** On macOS, `python3 scripts/check_thread_safety.py` checks
+the audio and video mutex guards: [THREAD-SAFETY.md](THREAD-SAFETY.md).
 
 ## Windows-native build (original environment)
 
