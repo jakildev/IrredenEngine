@@ -22,7 +22,8 @@
 #
 # The pane's own FLEET_* exports, clone roots and GitHub CLI accounting are
 # removed from every suite's environment; lib_scrub_env.sh holds the set.
-# Accounting suites opt back in with a temp root.
+# Accounting suites opt back in with a temp root. The real gh is left no login
+# and no reachable host, so a call that gets past a suite's stub fails.
 #
 # Every suite also starts with USERPROFILE on an empty directory. A
 # native-Windows program takes `~` from it and ignores the HOME a suite pins,
@@ -887,7 +888,7 @@ failure_identity() {  # $1 = exit status, $2 = suite output
 # to a failure's identity.
 run_suite() {
     local name f out rc owned drained=1 wall="" started=$SECONDS undeclared="" reads_rc=0 profile_dir
-    local -a interp suite_env
+    local -a interp suite_env gh_poison_args
     name=$(basename "${suites[$1]}")
     f="$2/$name"
     suite_id=""
@@ -897,7 +898,8 @@ run_suite() {
     esac
     profile_dir="$work/profile/$name"
     mkdir "$profile_dir" || exit 1
-    suite_env=(env ${scrub_args[@]+"${scrub_args[@]}"} "USERPROFILE=$profile_dir")
+    set_gh_poison_args "$work/gh-config/$name" || exit 1
+    suite_env=(env ${scrub_args[@]+"${scrub_args[@]}"} "${gh_poison_args[@]}" "USERPROFILE=$profile_dir")
     # Cached bytecode would let a second suite import a module without opening
     # its source.
     [[ "$check_reads" -eq 0 ]] || suite_env+=(PYTHONDONTWRITEBYTECODE=1)
