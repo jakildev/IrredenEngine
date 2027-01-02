@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <utility>
 
 TEST(StartupTest, WrapsPathAndFirstErrorLineWithoutTraceback) {
     const std::string first =
@@ -37,4 +38,52 @@ TEST(StartupTest, NeverBreaksInsideAUtf8Character) {
         }
         EXPECT_EQ(joined, reason) << columns;
     }
+}
+
+TEST(StartupTest, LongFailureStaysInABoundedScreenAndReachesItsLastLine) {
+    using namespace IRRender::detail;
+    const std::string reason = std::string(65536, 'x') + "end";
+    constexpr int kAdvance = 8;
+    constexpr int kLineHeight = 19;
+    for (const auto &[width, height] :
+         {std::pair{1, 1}, {320, 180}, {640, 360}, {1280, 720}, {30000, 30000}}) {
+        const auto layout = startupFailureLayout(width, height, kAdvance, kLineHeight);
+        EXPECT_GE(layout.width_, kStartupFailureMinWidth);
+        EXPECT_LE(layout.width_, kStartupScreenWidth);
+        EXPECT_GE(layout.height_, kStartupFailureMinHeight);
+        EXPECT_LE(layout.height_, kStartupScreenHeight);
+        EXPECT_LE(layout.columns_ * kAdvance + 2 * kStartupFailureInset, layout.width_);
+        EXPECT_LE(
+            kStartupFailureHeader + layout.rows_ * kLineHeight + kStartupFailureFooter,
+            layout.height_
+        );
+
+        const auto lines = startupFailureLines(reason, layout.columns_);
+        const std::size_t rows = layout.rows_;
+        ASSERT_GT(lines.size(), rows);
+        std::size_t first = 0;
+        std::size_t seen = rows;
+        while (seen < lines.size()) {
+            const auto next =
+                startupFailureScroll(StartupFailureScroll::PAGE_DOWN, first, lines.size(), rows);
+            ASSERT_GT(next, first);
+            EXPECT_LE(next, first + rows);
+            first = next;
+            seen = first + rows;
+        }
+        EXPECT_EQ(seen, lines.size());
+        EXPECT_TRUE(lines.back().ends_with("end"));
+        EXPECT_EQ(first, startupFailureScroll(StartupFailureScroll::END, 0, lines.size(), rows));
+    }
+}
+
+TEST(StartupTest, ScrollStopsAtBothEndsAndAfterAResize) {
+    using namespace IRRender::detail;
+    EXPECT_EQ(startupFailureScroll(StartupFailureScroll::LINE_UP, 0, 20, 7), 0u);
+    EXPECT_EQ(startupFailureScroll(StartupFailureScroll::PAGE_UP, 3, 20, 7), 0u);
+    EXPECT_EQ(startupFailureScroll(StartupFailureScroll::LINE_DOWN, 12, 20, 7), 13u);
+    EXPECT_EQ(startupFailureScroll(StartupFailureScroll::LINE_DOWN, 13, 20, 7), 13u);
+    EXPECT_EQ(startupFailureScroll(StartupFailureScroll::START, 13, 20, 7), 0u);
+    EXPECT_EQ(startupFailureScroll(StartupFailureScroll::END, 0, 3, 7), 0u);
+    EXPECT_EQ(startupFailureScroll(StartupFailureScroll::NONE, 900, 20, 7), 13u);
 }
