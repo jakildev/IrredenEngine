@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Hermetic coverage for weekly feedback identity, cadence, and filing gates."""
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBJECT_EXISTS = (ROOT / "fleet_feedback_review.py").exists()
@@ -17,6 +21,52 @@ if SUBJECT_EXISTS:
     import fleet_feedback_review as MODULE  # noqa: E402
 else:
     MODULE = None
+
+TOOL = ROOT / "review-fleet-feedback"
+
+GH_STUB = """#!/usr/bin/env python3
+import os, sys
+argv = sys.argv[1:]
+state = os.environ["GH_STATE"]
+if argv[:2] == ["issue", "list"]:
+    if os.path.isfile(state):
+        with open(state, encoding="utf-8") as stream:
+            if argv[argv.index("--search") + 1] in stream.read():
+                print("https://example.test/issues/1")
+    sys.exit(0)
+if argv[:2] == ["issue", "create"]:
+    with open(state, "w", encoding="utf-8") as stream:
+        stream.write(argv[argv.index("--body") + 1] + "\\n")
+    print("https://example.test/issues/1")
+    sys.exit(0)
+sys.exit(2)
+"""
+
+
+def hermetic_env(root, **extra):
+    """The environment for every subprocess: the temp root is home on every
+    platform, and a call that gets past a `gh` stub cannot authenticate."""
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("FLEET_", "GH_", "GITHUB_"))}
+    gh_config = Path(root) / "hermetic-gh-config"
+    gh_config.mkdir(exist_ok=True)
+    env.update(HOME=str(root), USERPROFILE=str(root), GH_CONFIG_DIR=str(gh_config),
+               GH_TOKEN="hermetic-test-invalid", GH_HOST="invalid.invalid")
+    env.update(extra)
+    return env
+
+
+def load_tool(feedback_dir):
+    """Import the tool in this process, pointed at `feedback_dir`."""
+    name = "review_fleet_feedback_subject"
+    loader = importlib.machinery.SourceFileLoader(name, str(TOOL))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    # Registered before exec so @dataclass can resolve cls.__module__.
+    with mock.patch.dict(sys.modules, {name: module}):
+        loader.exec_module(module)
+    module.FEEDBACK_DIR = feedback_dir
+    module.WEEKLY_LOCK = feedback_dir / ".review.lock"
+    return module
 
 
 class MissingSubjectTest(unittest.TestCase):
@@ -36,7 +86,8 @@ class WeeklyFeedbackTest(unittest.TestCase):
             (root / "pool.md").write_text(
                 "## 2026-12-10 — old\nold body\n"
                 "## 2026-12-19 — local date\nnew body\n"
-                "## 2026-12-20 10:00 UTC — huge\n" + "x" * 120 + "\n"
+                "## 2026-12-20 10:00 UTC — huge\n" + "x" * 120 + "\n",
+                encoding="utf-8",
             )
             entries = MODULE.read_entries(root)
             self.assertEqual(3, len(entries))
@@ -101,12 +152,11 @@ class WeeklyFeedbackTest(unittest.TestCase):
         (feedback / ".last-reviewed").write_text("2026-12-13T12:00:00\n")
         (feedback / "pool.md").write_text("".join(
             f"## 2026-12-19 — snag {index}\nfix {index}\n" for index in range(20)
-        ))
-        env = dict(os.environ, HOME=str(root), FLEET_HOME="",
-                   FLEET_FEEDBACK_REVIEW_NOW="2026-12-20T12:00:00")
+        ), encoding="utf-8")
+        env = hermetic_env(root, FLEET_FEEDBACK_REVIEW_NOW="2026-12-20T12:00:00")
         output = root / "snapshot"
         result = subprocess.run(
-            [sys.executable, str(ROOT / "review-fleet-feedback"),
+            [sys.executable, str(TOOL),
              "weekly-snapshot", "--output-dir", str(output)],
             env=env, capture_output=True, text=True, check=True,
         )
@@ -122,7 +172,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
                 "outcome": "propose", "name": "proposal", "proposal": "owner choice"
             }]}))
             stopped = subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                [sys.executable, str(TOOL), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions)],
                 env={**env, "FLEET_FEEDBACK_REVIEW_STOP_AFTER": "fix-log"},
             )
@@ -130,18 +180,18 @@ class WeeklyFeedbackTest(unittest.TestCase):
             self.assertEqual("2026-12-13T12:00:00",
                              (feedback / ".last-reviewed").read_text().strip())
             original_pass = json.loads(manifest.read_text())["pass_id"]
-            with (feedback / "pool.md").open("a") as stream:
+            with (feedback / "pool.md").open("a", encoding="utf-8") as stream:
                 stream.write("## 2026-12-20 — arrived during retry\nnew snag\n")
             retry_output = root / "snapshot-retry"
             subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"),
+                [sys.executable, str(TOOL),
                  "weekly-snapshot", "--output-dir", str(retry_output)],
                 env=env, capture_output=True, text=True, check=True,
             )
             retry_manifest = retry_output / "manifest.json"
             self.assertEqual(original_pass, json.loads(retry_manifest.read_text())["pass_id"])
             subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                [sys.executable, str(TOOL), "weekly-apply",
                  "--manifest", str(retry_manifest), "--decisions", str(decisions)],
                 env=env, capture_output=True, text=True, check=True,
             )
@@ -166,49 +216,28 @@ class WeeklyFeedbackTest(unittest.TestCase):
             bin_dir.mkdir()
             state = root / "gh-state"
             gh = bin_dir / "gh"
-            gh.write_text(
-                "#!/usr/bin/env bash\n"
-                "if [[ \" $* \" == *\" issue list \"* ]]; then\n"
-                "  search=''\n"
-                "  while (( $# )); do\n"
-                "    [[ \"$1\" == '--search' ]] && search=\"$2\"\n"
-                "    shift\n"
-                "  done\n"
-                "  [[ -f \"$GH_STATE\" ]] && grep -Fq \"$search\" \"$GH_STATE\" && "
-                "printf 'https://example.test/issues/1\\n'\n"
-                "  exit 0\n"
-                "fi\n"
-                "if [[ \" $* \" == *\" issue create \"* ]]; then\n"
-                "  body=''\n"
-                "  while (( $# )); do\n"
-                "    [[ \"$1\" == '--body' ]] && body=\"$2\"\n"
-                "    shift\n"
-                "  done\n"
-                "  printf '%s\\n' \"$body\" > \"$GH_STATE\"\n"
-                "  printf 'https://example.test/issues/1\\n'\n"
-                "  exit 0\n"
-                "fi\n"
-                "exit 2\n"
-            )
+            gh.write_text(GH_STUB, encoding="utf-8")
             gh.chmod(0o755)
+            (bin_dir / "gh.bat").write_text('@echo off\npython3 "%~dp0gh" %*\n',
+                                            encoding="utf-8")
             run_env = {**env, "PATH": str(bin_dir) + os.pathsep + env["PATH"],
                        "GH_STATE": str(state)}
             stopped = subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                [sys.executable, str(TOOL), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions)],
                 env={**run_env, "FLEET_FEEDBACK_REVIEW_STOP_AFTER": "issue-create"},
             )
             self.assertEqual(92, stopped.returncode)
-            with (feedback / "pool.md").open("a") as stream:
+            with (feedback / "pool.md").open("a", encoding="utf-8") as stream:
                 stream.write("## 2026-12-20 — later entry\nsecond incident\n")
             retry_output = root / "snapshot-retry"
             subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"),
+                [sys.executable, str(TOOL),
                  "weekly-snapshot", "--output-dir", str(retry_output)],
                 env=run_env, capture_output=True, text=True, check=True,
             )
             subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                [sys.executable, str(TOOL), "weekly-apply",
                  "--manifest", str(retry_output / "manifest.json"),
                  "--decisions", str(decisions)],
                 env=run_env, capture_output=True, text=True, check=True,
@@ -233,9 +262,9 @@ class WeeklyFeedbackTest(unittest.TestCase):
                 "body": "Observed failure on master.",
             }]}))
             result = subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                [sys.executable, str(TOOL), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions), "--dry-run"],
-                env=dict(os.environ, HOME=str(root), FLEET_HOME=""), capture_output=True, text=True,
+                env=hermetic_env(root), capture_output=True, text=True,
                 check=True,
             )
             verdict = json.loads(result.stdout)["decisions"][0]
@@ -261,9 +290,9 @@ class WeeklyFeedbackTest(unittest.TestCase):
                  "issue_state": "closed"},
             ]}))
             subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                [sys.executable, str(TOOL), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions)],
-                env=dict(os.environ, HOME=str(root), FLEET_HOME=""), capture_output=True, text=True,
+                env=hermetic_env(root), capture_output=True, text=True,
                 check=True,
             )
             rows = [json.loads(line) for line in
@@ -277,21 +306,21 @@ class WeeklyFeedbackTest(unittest.TestCase):
             feedback.mkdir(parents=True)
             today = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
             path = feedback / "pool.md"
-            path.write_text(f"## {today} — first\nfirst body\n")
+            path.write_text(f"## {today} — first\nfirst body\n", encoding="utf-8")
             result = subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "digest"],
-                env=dict(os.environ, HOME=str(root), FLEET_HOME=""), capture_output=True, text=True,
+                [sys.executable, str(TOOL), "digest"],
+                env=hermetic_env(root), capture_output=True, text=True,
                 check=True,
             )
             digest = root / "digest.json"
             digest.write_text(result.stdout)
             first_id = json.loads(result.stdout)["reviewed_entry_ids"][0]
-            with path.open("a") as stream:
+            with path.open("a", encoding="utf-8") as stream:
                 stream.write(f"## {today} — second\nsecond body\n")
             subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "bump",
+                [sys.executable, str(TOOL), "bump",
                  "--digest", str(digest)],
-                env=dict(os.environ, HOME=str(root), FLEET_HOME=""), capture_output=True, text=True,
+                env=hermetic_env(root), capture_output=True, text=True,
                 check=True,
             )
             reviewed = MODULE.load_reviewed(feedback / ".reviewed-entries")
@@ -311,13 +340,13 @@ class WeeklyFeedbackTest(unittest.TestCase):
             }
             (feedback / ".fix-log.jsonl").write_text(json.dumps(base) + "\n")
             decisions = root / "decisions.json"
-            env = dict(os.environ, HOME=str(root), FLEET_HOME="")
+            env = hermetic_env(root)
 
             decisions.write_text(json.dumps({
                 "now": "2026-12-10T00:00:00", "complete_read": False,
                 "cluster_assignments": [{"id": "fix-001", "entry_ids": []}],
             }))
-            subprocess.run([sys.executable, str(ROOT / "review-fleet-feedback"),
+            subprocess.run([sys.executable, str(TOOL),
                             "apply", "--decisions", str(decisions)], env=env, check=True,
                            capture_output=True)
             row = json.loads((feedback / ".fix-log.jsonl").read_text())
@@ -328,7 +357,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
                 "cluster_assignments": [{"id": "fix-001", "entry_ids": ["entry"],
                                          "last_seen": "2026-12-11T00:00:00"}],
             }))
-            subprocess.run([sys.executable, str(ROOT / "review-fleet-feedback"),
+            subprocess.run([sys.executable, str(TOOL),
                             "apply", "--decisions", str(decisions)], env=env, check=True,
                            capture_output=True)
             row = json.loads((feedback / ".fix-log.jsonl").read_text())
@@ -338,7 +367,7 @@ class WeeklyFeedbackTest(unittest.TestCase):
                 "now": "2026-12-18T00:00:00", "complete_read": True,
                 "cluster_assignments": [{"id": "fix-001", "entry_ids": []}],
             }))
-            subprocess.run([sys.executable, str(ROOT / "review-fleet-feedback"),
+            subprocess.run([sys.executable, str(TOOL),
                             "apply", "--decisions", str(decisions)], env=env, check=True,
                            capture_output=True)
             row = json.loads((feedback / ".fix-log.jsonl").read_text())
@@ -365,9 +394,9 @@ class WeeklyFeedbackTest(unittest.TestCase):
                     "title": "failure", "body": f"Failure in {other} must not cross.",
                 }]}))
                 result = subprocess.run(
-                    [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                    [sys.executable, str(TOOL), "weekly-apply",
                      "--manifest", str(manifest), "--decisions", str(decisions), "--dry-run"],
-                    env=dict(os.environ, HOME=str(root), FLEET_HOME=""),
+                    env=hermetic_env(root),
                     capture_output=True, text=True, check=True,
                 )
                 verdict = json.loads(result.stdout)["decisions"][0]
@@ -394,10 +423,9 @@ class WeeklyFeedbackTest(unittest.TestCase):
                 {**row, "name": "first"}, {**row, "name": "second"},
             ]}))
             result = subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"), "weekly-apply",
+                [sys.executable, str(TOOL), "weekly-apply",
                  "--manifest", str(manifest), "--decisions", str(decisions), "--dry-run"],
-                env=dict(os.environ, HOME=str(root), FLEET_HOME="",
-                         FLEET_FEEDBACK_REVIEW_MAX_ISSUES="1"),
+                env=hermetic_env(root, FLEET_FEEDBACK_REVIEW_MAX_ISSUES="1"),
                 capture_output=True, text=True, check=True,
             )
             verdicts = json.loads(result.stdout)["decisions"]
@@ -407,9 +435,9 @@ class WeeklyFeedbackTest(unittest.TestCase):
     def test_cue_only_file_tasks_refuses_dispatch(self):
         with tempfile.TemporaryDirectory() as temp:
             result = subprocess.run(
-                [sys.executable, str(ROOT / "review-fleet-feedback"),
+                [sys.executable, str(TOOL),
                  "file-tasks", "--dry-run"],
-                env=dict(os.environ, HOME=temp, FLEET_HOME="", FLEET_DISPATCH_ID="dispatch"),
+                env=hermetic_env(temp, FLEET_DISPATCH_ID="dispatch"),
                 capture_output=True, text=True,
             )
             self.assertEqual(2, result.returncode)
@@ -428,9 +456,9 @@ class WeeklyFeedbackTest(unittest.TestCase):
             "id": "fix-001", "to": "dropped", "notes": "Owner declined",
         }]}))
         subprocess.run(
-            [sys.executable, str(ROOT / "review-fleet-feedback"),
+            [sys.executable, str(TOOL),
              "apply", "--decisions", str(decisions)],
-            env=dict(os.environ, HOME=str(root), FLEET_HOME=fleet_home),
+            env=hermetic_env(root, FLEET_HOME=fleet_home),
             capture_output=True, text=True, check=True,
         )
 
@@ -456,6 +484,88 @@ class WeeklyFeedbackTest(unittest.TestCase):
             row = json.loads(log.read_text())
             self.assertEqual("dropped", row["status"])
             self.assertEqual(extra, row.get("future_metadata"))
+
+    def test_digest_runs_without_fcntl(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / ".fleet" / "feedback").mkdir(parents=True)
+            program = ("import runpy, sys; sys.modules['fcntl'] = None; "
+                       "sys.argv = [sys.argv[1], 'digest']; "
+                       "runpy.run_path(sys.argv[0], run_name='__main__')")
+            result = subprocess.run(
+                [sys.executable, "-c", program, str(TOOL)],
+                env=hermetic_env(root), capture_output=True, text=True,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(0, json.loads(result.stdout)["total_entries"])
+
+    def test_windows_lock_retries_until_held_and_unlocks_the_same_byte(self):
+        calls = []
+        refusals = [OSError("held"), OSError("held")]
+
+        def locking(fd, mode, count):
+            calls.append((mode, os.lseek(fd, 0, os.SEEK_CUR), count))
+            if mode == "lock" and refusals:
+                raise refusals.pop()
+
+        fake = types.SimpleNamespace(LK_LOCK="lock", LK_UNLCK="unlock", locking=locking)
+        with tempfile.TemporaryDirectory() as temp:
+            tool = load_tool(Path(temp))
+            # A non-empty file: an append-mode handle starts past byte 0.
+            tool.WEEKLY_LOCK.write_bytes(b"not empty")
+            tool.IS_WINDOWS = True
+            with mock.patch.dict(sys.modules, {"msvcrt": fake}):
+                with tool.review_lock():
+                    self.assertEqual([("lock", 0, 1)] * 3, calls)
+            self.assertEqual([("lock", 0, 1)] * 3 + [("unlock", 0, 1)], calls)
+
+    def test_apply_waits_for_the_review_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            feedback = root / ".fleet" / "feedback"
+            feedback.mkdir(parents=True)
+            decisions = root / "decisions.json"
+            decisions.write_text(json.dumps({"new_proposals": [
+                {"signature": "waited", "proposal": "after the holder"}
+            ]}), encoding="utf-8")
+            tool = load_tool(feedback)
+            with tool.review_lock():
+                process = subprocess.Popen(
+                    [sys.executable, str(TOOL), "apply", "--decisions", str(decisions)],
+                    env=hermetic_env(root), stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True,
+                )
+                self.addCleanup(process.kill)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    process.wait(timeout=2)
+                self.assertFalse((feedback / ".fix-log.jsonl").exists())
+            _, stderr = process.communicate(timeout=60)
+            self.assertEqual(0, process.returncode, stderr)
+            rows = (feedback / ".fix-log.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(["waited"], [json.loads(row)["signature"] for row in rows])
+
+    def test_apply_keeps_non_ascii_text_outside_a_utf8_locale(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            feedback = root / ".fleet" / "feedback"
+            feedback.mkdir(parents=True)
+            log = feedback / ".fix-log.jsonl"
+            log.write_text(json.dumps(
+                {"id": "fix-001", "status": "proposed", "proposal": "old \u2192 row"},
+                ensure_ascii=False) + "\n", encoding="utf-8")
+            decisions = root / "decisions.json"
+            decisions.write_text(json.dumps({"new_proposals": [
+                {"signature": "arrow", "proposal": "new \u2192 row"}
+            ]}, ensure_ascii=False), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(TOOL), "apply", "--decisions", str(decisions)],
+                env=hermetic_env(root, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0"),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            proposals = [json.loads(line)["proposal"]
+                         for line in log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(["old \u2192 row", "new \u2192 row"], proposals)
 
 
 if __name__ == "__main__":
