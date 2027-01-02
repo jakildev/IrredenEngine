@@ -63,6 +63,8 @@ namespace detail {
 // `engine/world/CLAUDE.md` "Init-affecting runtime params".
 void applyPreInitLuaConfig(const char *configFile);
 void applyAutoRecordArgs();
+bool attendedRun(const IRArgs::Parser &parser, IRWindow::WindowMode mode, bool captureActive);
+void exitIfStartupFailed();
 
 // Fails the run before its first frame when --auto-screenshot or
 // --auto-record was requested and no handler was declared for that verb
@@ -199,8 +201,9 @@ inline void init(int argc, char **argv, const char *configFileName = "config.lua
     init(argc > 0 ? argv[0] : "", configFileName);
 }
 
-inline void
-runScript(const char *scriptFileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::LOG) {
+inline void runScript(
+    const char *scriptFileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::FAIL_LOAD
+) {
     getWorld().runScript(resolveScriptPath(scriptFileName).c_str(), errorPolicy);
 }
 
@@ -316,6 +319,7 @@ inline std::expected<ToolHandle, std::string> spawnTool(const ToolSpawnRequest &
 // before the manager block so column teardown always unrefs
 // against a live lua_State.
 inline int gameLoop() {
+    detail::exitIfStartupFailed();
     detail::exitIfAutoCaptureVerbUnhandled();
     const int requestedExitAfterFrames = args().exitAfterFrames();
     const bool exitAfterFramesProvided = args().wasProvided("--exit-after-frames");

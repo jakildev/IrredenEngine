@@ -10,6 +10,7 @@ namespace IREngine {
 enum class ScriptErrorPolicy : int {
     LOG = 0,
     FAIL_RUN = 1,
+    FAIL_LOAD = 2,
 };
 
 class RunVerdict {

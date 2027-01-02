@@ -58,7 +58,11 @@ class World {
     int gameLoop(std::uint32_t exitAfterRenderFrames = 0);
     void setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings);
     void writeLuaApiDump(const std::filesystem::path &path);
-    void runScript(const char *fileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::LOG);
+    void
+    runScript(const char *fileName, ScriptErrorPolicy errorPolicy = ScriptErrorPolicy::FAIL_LOAD);
+    const std::string &failureReason() const {
+        return m_runVerdict.failureReason();
+    }
     void enableFrameTiming(bool enabled);
     void setProfileWorkload(std::string workload);
     void configureAutoProfileWindow(std::uint32_t profileFrames);
@@ -122,6 +126,7 @@ class World {
     IRVideo::VideoManager m_videoManager;
     ToolService m_toolService;
     RunVerdict m_runVerdict;
+    bool m_loopStarted = false;
     bool m_waitForFirstUpdateInput = false;
     bool m_startRecordingOnFirstInput = false;
     bool m_hasHandledFirstInput = false;
@@ -156,6 +161,7 @@ class World {
     // entity! I have tried this before btw but wasnt ready
     struct FrameStages;
 
+    void requestVerdictClose();
     void recordDeviceCounters();
     void takeFrameCompletions();
 

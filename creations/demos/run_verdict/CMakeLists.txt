@@ -14,6 +14,8 @@ irreden_bundle_assets(
         scripts/fail_at_load.lua
         scripts/unresolved.lua
         scripts/script_error.lua
+        scripts/load_error.lua
+        scripts/no_loading.lua
 )
 irreden_args_descriptor(IRRunVerdict)
 
