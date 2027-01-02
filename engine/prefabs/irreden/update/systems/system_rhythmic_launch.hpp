@@ -13,6 +13,8 @@
 #include <irreden/update/components/component_spring_platform.hpp>
 
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 using namespace IRComponents;
 using namespace IRMath;
@@ -29,8 +31,47 @@ template <> struct System<RHYTHMIC_LAUNCH> {
     // entity. Emptied in beginTick: a platform moves between executions.
     std::unordered_map<IREntity::EntityId, PlatformSnapshot> platformCache_;
 
+    // Only snapshots carry state. Spare node handles are move-only scratch.
+    System() = default;
+    System(const System &other)
+        : platformCache_(other.platformCache_) {}
+    System &operator=(const System &other) {
+        if (this != &other) {
+            platformCache_ = other.platformCache_;
+            m_spares.clear();
+        }
+        return *this;
+    }
+    System(System &&) = default;
+    System &operator=(System &&) = default;
+
     void beginTick() {
-        platformCache_.clear();
+        while (!platformCache_.empty()) {
+            m_spares.push_back(platformCache_.extract(platformCache_.begin()));
+        }
+
+        // A landing and the grounded snap use the same platform, so even
+        // simultaneous landings need at most one node per launch body.
+        auto &manager = IREntity::getEntityManager();
+        const auto type = manager.findComponentType<C_RhythmicLaunch>();
+        if (type == IREntity::kNullComponent) {
+            return;
+        }
+        std::size_t bodies = 0;
+        for (const auto &node : manager.getArchetypeNodes()) {
+            if (node->length_ > 0 && node->components_.contains(type)) {
+                bodies += node->length_;
+            }
+        }
+        if (bodies <= m_spares.size()) {
+            return;
+        }
+        m_spares.reserve(bodies);
+        platformCache_.reserve(bodies);
+        while (m_spares.size() < bodies) {
+            platformCache_.try_emplace(IREntity::kNullEntity);
+            m_spares.push_back(platformCache_.extract(platformCache_.begin()));
+        }
     }
 
     void tick(
@@ -62,7 +103,13 @@ template <> struct System<RHYTHMIC_LAUNCH> {
             if (velOpt.has_value()) {
                 snap.velocity_ = velOpt.value()->velocity_;
             }
-            platformCache_[id] = snap;
+            if (!m_spares.empty()) {
+                auto &node = m_spares.back();
+                node.key() = id;
+                node.mapped() = snap;
+                platformCache_.insert(std::move(node));
+                m_spares.pop_back();
+            }
             return snap;
         };
 
@@ -141,6 +188,9 @@ template <> struct System<RHYTHMIC_LAUNCH> {
             C_ContactEvent,
             C_RhythmicLaunch>("RhythmicLaunch");
     }
+
+  private:
+    std::vector<decltype(platformCache_)::node_type> m_spares;
 };
 
 } // namespace IRSystem
