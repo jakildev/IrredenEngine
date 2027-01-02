@@ -197,6 +197,8 @@ for number, files in spec.get("files", {}).items():
         {"changed_files": spec.get("changed_files", {}).get(number, len(files))})
     put_list(f"repos/{slug}/pulls/{number}/files?per_page=100",
              [name if isinstance(name, dict) else {"filename": name} for name in files])
+for path, payload in spec.get("raw", {}).items():
+    put(f"repos/{slug}/{path}", payload)
 for issue, events in spec.get("events", {}).items():
     put_list(f"repos/{slug}/issues/{issue}/events?per_page=100", events)
 PYEOF
@@ -349,6 +351,18 @@ key = (args[0] if len(args) > 0 else "", args[1] if len(args) > 1 else "", repo)
 if key == ("pr", "list", "jakildev/IrredenEngine"):
     p = os.environ.get("GH_STUB_ENGINE_PRS") or os.path.join(FIXTURES, "engine-prs.json")
     sys.stdout.write(open(p, encoding="utf-8").read())
+elif key == ("pr", "view", "jakildev/IrredenEngine"):
+    # A head's check rollup, by PR number, from the file GH_STUB_ROLLUPS names.
+    rollups = os.environ.get("GH_STUB_ROLLUPS")
+    if args[3:] != ["--repo", repo, "--json", "statusCheckRollup"] or not rollups:
+        sys.stderr.write(f"gh stub: unexpected invocation: {' '.join(args)}\n")
+        sys.exit(99)
+    with open(rollups, encoding="utf-8") as fh:
+        rollup = json.load(fh).get(args[2])
+    if rollup is None:
+        sys.stderr.write("gh: Bad Gateway (HTTP 502)\n")
+        sys.exit(1)
+    sys.stdout.write(json.dumps({"statusCheckRollup": rollup}))
 elif key == ("issue", "list", "jakildev/IrredenEngine"):
     p = os.environ.get("GH_STUB_ENGINE_ISSUES") or os.path.join(FIXTURES, "engine-issues.json")
     sys.stdout.write(open(p, encoding="utf-8").read())
@@ -405,6 +419,12 @@ run_decisions() {
     PATH="$TMP/bin:$PATH" FLEET_HOME="$TMP/fleet-home" \
         "$FLEET_DECISIONS" "$@" > "$TMP/out.txt" 2> "$TMP/err.txt"
     echo $?
+}
+
+# The digest of a head with cancelled runs, at the time the fixture is written for.
+run_cancelled_decisions() {
+    FLEET_DECISIONS_NOW=2026-12-29T05:00:00Z GH_STUB_ENGINE_PRS="$1-prs.json" \
+        GH_STUB_ROLLUPS="$1-rollups.json" GH_STUB_API="$1-api" run_decisions --repo=engine
 }
 
 assert_codex_unused() {
@@ -808,6 +828,17 @@ for classes in "" all; do
 done
 rm -f "$HOLD_CONF"
 
+cat > "$TMP/fleet-home/feedback/.fix-log.jsonl" << 'EOF'
+{"id":"fix-001","source_pass":"weekly-a","outcome":"propose","status":"dropped","proposal":"Declined proposal"}
+{"id":"fix-002","source_pass":"weekly-a","outcome":"propose","status":"proposed","proposal":"Pending proposal"}
+EOF
+status=$(run_decisions --repo=engine)
+assert_eq "$status" "0" "weekly feedback digest exits 0"
+weekly=$(awk '/^## /{show = ($0 == "## Weekly feedback review")} show' "$TMP/out.txt")
+assert_contains "$weekly" "proposal fix-002: Pending proposal" "weekly feedback lists the pending proposal"
+assert_absent "$weekly" "proposal fix-001" "weekly feedback omits the declined proposal"
+rm -f "$TMP/fleet-home/feedback/.fix-log.jsonl"
+
 # --- drain thresholds: both arms of each cue --------------------------------
 
 # Fresh marker (now), one feedback file made newer a second later: unread
@@ -907,6 +938,57 @@ assert_absent "$out" "Blocks: Total" \
     "GNU stat's filesystem block never leaks into the report"
 
 rm -f "$TMP/bin/stat"
+
+# --- a required check whose only runs on the head were cancelled --------------
+#
+# The two runs are of one head, a second apart: the workflow's concurrency group
+# cancelled the first, the job's time limit the second. No run passed.
+
+python3 - "$TMP/stall" << 'PYEOF'
+import json
+import sys
+
+out, head, path = sys.argv[1], "976cdadcb" + "0" * 31, ".github/workflows/pr-closes-lint.yml"
+branch, slug = "claude/fixture-stall", "jakildev/IrredenEngine"
+times = {52444969469: ("2026-12-29T03:57:37Z", "2026-12-29T03:57:37Z", "2026-12-29T03:57:39Z"),
+         52444970962: ("2026-12-29T03:57:38Z", "2026-12-29T03:58:02Z", "2026-12-29T04:04:12Z")}
+runs = [{"id": i, "path": path, "name": "PR Closes Lint", "event": "pull_request",
+         "status": "completed", "conclusion": "cancelled", "run_attempt": 1, "head_sha": head,
+         "head_branch": branch, "head_repository": {"full_name": slug}, "pull_requests": [],
+         "created_at": created, "updated_at": ended}
+        for i, (created, _, ended) in times.items()]
+spec = {"workflows": {"pr-closes-lint.yml": "on:\n  pull_request:\n"}, "runs": {head: runs},
+        "files": {"6916": ["engine/fixture.cpp"]},
+        "raw": {"branches/master": {"protection": {"required_status_checks": {
+                    "contexts": ["closes-lint"]}}},
+                f"git/matching-refs/fleet/rerun/{head}/?per_page=100": [],
+                f"pulls?state=all&head=jakildev%3A{branch.replace('/', '%2F')}&per_page=100": [
+                    {"number": 6916, "created_at": "2026-12-28T00:00:00Z", "closed_at": None,
+                     "head": {"ref": branch, "repo": {"full_name": slug}}}]}}
+prs = [{"number": 6916, "title": "fleet: stalled head", "url": "u", "headRefOid": head,
+        "headRefName": branch, "baseRefName": "master", "mergeable": "MERGEABLE",
+        "isDraft": False, "isCrossRepository": False, "author": {"login": "jakildev"},
+        "labels": [{"name": "fleet:approved"}]}]
+rollups = {"6916": [
+    {"__typename": "CheckRun", "name": "closes-lint", "workflowName": "PR Closes Lint",
+     "status": "COMPLETED", "conclusion": "CANCELLED", "startedAt": started,
+     "detailsUrl": f"https://github.com/{slug}/actions/runs/{i}/job/1"}
+    for i, (_, started, _) in times.items()]}
+for name, value in (("spec", spec), ("prs", prs), ("rollups", rollups)):
+    with open(f"{out}-{name}.json", "w", encoding="utf-8") as f:
+        json.dump(value, f)
+PYEOF
+python3 "$TMP/write_api.py" "$TMP/stall-api" "$TMP/stall-spec.json"
+echo 'FLEET_AUTOMERGE_CLASSES=all' > "$TMP/fleet-home/fleet-up.conf"
+status=$(run_cancelled_decisions "$TMP/stall")
+rm "$TMP/fleet-home/fleet-up.conf"
+out=$(cat "$TMP/out.txt")
+assert_eq "$status" "0" "the stalled head's run exits 0"
+assert_contains "$out" \
+    "hold: .github/workflows/pr-closes-lint.yml run 52444970962 was cancelled on head 976cdadcb — the auto-merge lane re-runs it" \
+    "a head whose only runs of a required check were cancelled names the run the lane re-runs"
+assert_absent "$out" "Update branch" "a head whose cure is a re-run is not sent to Update branch"
+assert_contains "$out" "(0 ready to merge, 1 held)" "the head the lane re-runs is still held"
 
 # --- --repo equals-form + dual-spelling validation --------------------------
 

@@ -4,6 +4,7 @@
 #include <irreden/audio/ir_audio_types.hpp>
 #include <irreden/audio/midi_messages.hpp>
 #include <irreden/audio/midi_backend.hpp>
+#include <irreden/ir_thread_safety.hpp>
 
 #include <memory>
 #include <mutex>
@@ -60,8 +61,8 @@ class MidiOut {
     std::shared_ptr<detail::MidiControl> m_control;
     detail::MidiOutBackendFactory m_backendFactory;
     std::vector<std::string> m_portNames;
-    std::vector<std::shared_ptr<MidiOutPort>> m_ports;
-    int m_defaultHandle = -1;
+    std::vector<std::shared_ptr<MidiOutPort>> m_ports IR_GUARDED_BY(m_portsMutex);
+    int m_defaultHandle IR_GUARDED_BY(m_portsMutex) = -1;
     // One lock over the port list and every send: the MidiClock thread writes
     // its pulses to a port the main thread is sending notes and CC to.
     mutable std::mutex m_portsMutex;

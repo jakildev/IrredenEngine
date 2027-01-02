@@ -11,6 +11,11 @@
 #endif
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+
+#include <objbase.h>
+#include <shobjidl.h>
+
+#include <string>
 #endif
 
 namespace IRWindow {
@@ -51,6 +56,29 @@ void platformApplyWindowMode(GLFWwindow *window, WindowMode mode) {
 #else
     (void)window;
     (void)mode;
+#endif
+}
+
+std::string platformApplyApplicationId(std::string_view applicationId) {
+#if defined(_WIN32)
+    // ASCII widens and narrows unit for unit.
+    const std::wstring wideId{applicationId.begin(), applicationId.end()};
+    if (FAILED(SetCurrentProcessExplicitAppUserModelID(wideId.c_str()))) {
+        return {};
+    }
+    PWSTR reported = nullptr;
+    if (FAILED(GetCurrentProcessExplicitAppUserModelID(&reported)) || reported == nullptr) {
+        return {};
+    }
+    std::string result;
+    for (const wchar_t *unit = reported; *unit != L'\0'; ++unit) {
+        result.push_back(static_cast<char>(*unit));
+    }
+    CoTaskMemFree(reported);
+    return result;
+#else
+    (void)applicationId;
+    return {};
 #endif
 }
 

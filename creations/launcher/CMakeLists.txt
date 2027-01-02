@@ -27,6 +27,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set_property(TARGET IRLauncher APPEND PROPERTY LINK_DEPENDS ${IR_LAUNCHER_PLIST})
 endif()
 
+# The executable's icon. The resource script has its own OBJECT library because
+# the resource compiler cannot take IRLauncher's quoted compile definitions.
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    add_library(IRLauncherIcon OBJECT launcher.rc)
+    target_include_directories(IRLauncherIcon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_property(SOURCE launcher.rc APPEND PROPERTY
+        OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/irreden.ico
+    )
+    target_sources(IRLauncher PRIVATE $<TARGET_OBJECTS:IRLauncherIcon>)
+endif()
+
 irreden_bundle_assets(IRLauncher SCRIPTS
     main.lua
     config.lua

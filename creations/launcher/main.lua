@@ -642,7 +642,8 @@ local function buildHeader(width)
     end
     if banner then
         local hb, ho = L.header.banner, L.header.openLog
-        widgets[#widgets + 1] = IRGui.makeLabel(hb.x, hb.y, hb.text, L.warning, SMALL)
+        app.bannerLabel = IRGui.makeLabel(hb.x, hb.y, hb.text, L.warning, SMALL)
+        widgets[#widgets + 1] = app.bannerLabel
         if ho then
             widgets[#widgets + 1] = IRGui.makeButton(ho.x, ho.y, ho.w, ho.h, "UPDATE LOG", function()
                 openTool("editor", nil, banner.log, "OPEN " .. banner.log)
@@ -666,11 +667,22 @@ function app.refreshHeader()
     end
 end
 
--- Returns true when the supervisor's status changed.
+-- Returns true when the supervisor's status changed and the header is to be
+-- built again. A build's progress only rewrites the row's text in place: a
+-- rebuilt header closes an open worktree picker.
 local function pollUpdateStatus()
-    local status = updateStatus.poll(app.updateStatus, IRLauncher.startupSeconds(),
+    local status, textOnly = updateStatus.poll(app.updateStatus, IRLauncher.startupSeconds(),
         IRLauncher.scripted(), function() return IRLauncher.supervisorFile(false) end)
     if not status then
+        return false
+    end
+    local banner = L.header and L.header.banner
+    if textOnly and banner and #headerWidgets > 0 then
+        if banner.wide then
+            banner.text = app.updateStatus.row.full
+            IRGui.setLabelText(app.bannerLabel, banner.text)
+            if IRTest then IRTest.report("updateRow", banner.text) end
+        end
         return false
     end
     if status.mode == "windows" then

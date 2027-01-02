@@ -330,6 +330,11 @@ template <> struct System<COLLISION_NOTE_PLATFORM> {
     void beginTick() {
         m_class_ = dispatchClass(COLLISION_NOTE_PLATFORM);
         if (m_class_ != kDefaultCadenceClass) {
+            // A row notes at most one edge, and only with a record of the
+            // current build. The bound is every record and not this class's
+            // range: a row can join the class, or start to listen, after the
+            // build.
+            m_edges_.reserve(m_edges_.size() + index_->movers_.size());
             return;
         }
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);

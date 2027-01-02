@@ -7,6 +7,8 @@
 #include <irreden/entity/components/component_world_transform.hpp>
 #include <irreden/spatial/components/component_spatial_index.hpp>
 
+#include <cstddef>
+
 namespace IRSystem {
 
 // Rebuilds the C_SpatialIndex singleton each frame from the world positions
@@ -26,6 +28,15 @@ template <> struct System<BUILD_SPATIAL_INDEX> {
     void beginTick() {
         index_ = &IREntity::singleton<IRComponents::C_SpatialIndex>();
         index_->grid_.clear();
+        std::size_t rowCount = 0;
+        for (const IREntity::ArchetypeNode *node : IREntity::queryArchetypeNodesSimple(
+                 IREntity::getArchetype<
+                     IRComponents::C_WorldTransform,
+                     IRComponents::C_SpatialQueryable>()
+             )) {
+            rowCount += static_cast<std::size_t>(node->length_);
+        }
+        index_->grid_.reserve(rowCount);
     }
 
     void tick(
