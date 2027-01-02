@@ -496,7 +496,7 @@ class ShortChecks(unittest.TestCase):
                       mock.patch.object(_scout, "conditional_get", self.poll)):
             patch.start()
             self.addCleanup(patch.stop)
-        names = ("comment-refs dependency-pins base-ratchets home-paths "
+        names = ("comment-refs base-ratchets home-paths "
                  "instruction-size no-plan-files closes-lint whitespace")
         self.green = [dict(name=name, id=i, status="completed", conclusion="success")
                       for i, name in enumerate(names.split(), 1)]
@@ -524,6 +524,21 @@ class ShortChecks(unittest.TestCase):
         self.assertCountEqual([p["pr"] for p in projection], numbers)
         self.assertEqual(fleet_task_class.pick_role(_scout.SLICERS[lane](state), lane),
                          [f"review:engine:{n}" for n in numbers])
+
+    def test_dependency_pins_only_counts_when_started(self):
+        reading = _scout.fleet_review_checks.reading
+        self.assertEqual(reading({}, self.green), (False, []))
+        pins = dict(name="dependency-pins", id=20, status="queued")
+        self.assertEqual(reading({}, self.green + [pins]), (True, []))
+        pins.update(status="completed", conclusion="failure")
+        self.assertEqual(reading({}, self.green + [pins]), (False, [pins]))
+
+    def test_base_ratchets_is_required_and_reports_failure(self):
+        reading = _scout.fleet_review_checks.reading
+        jobs = [job for job in self.green if job["name"] != "base-ratchets"]
+        self.assertEqual(reading({}, jobs), (True, []))
+        failed = dict(name="base-ratchets", id=20, status="completed", conclusion="failure")
+        self.assertEqual(reading({}, jobs + [failed]), (False, [failed]))
 
     def test_pending_and_failed_lint_skip_to_neighbour_in_both_lanes(self):
         for labels, lane in (([], "sonnet-reviewer"), (["fleet:changes-made"], "sonnet-reviewer"),

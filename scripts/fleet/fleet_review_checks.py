@@ -12,11 +12,11 @@ from fleet_gate_reader import FAILED, GateReader, Unreadable, gh_api, gh_api_lis
 from fleet_launch_admission import RECHECK_LABELS, review_refusal
 
 REQUIRED = frozenset({
-    "comment-refs", "dependency-pins", "base-ratchets", "home-paths",
+    "comment-refs", "base-ratchets", "home-paths",
     "instruction-size", "no-plan-files", "closes-lint", "whitespace",
 })
 SHORT = REQUIRED | {
-    "format-check", "header-checks",
+    "dependency-pins", "format-check", "header-checks",
     "demo-presentation", "capture-evidence",
     "python-lint", "shader-parity", "glsl-front-end", "rules-sweep",
 }
