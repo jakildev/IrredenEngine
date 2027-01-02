@@ -205,7 +205,8 @@ class IssueObjectionTests(unittest.TestCase):
                 self.assertTrue(self.held(issue), sequence)
         for marker in ("", "[wait-run 12] ", "[delivered-by #77] "):
             issue = self.thread()
-            issue["comments"].append(dict(id="c", body=f"declined: worker/opus @linux-pool-2 {marker}busy"))
+            body = f"declined: worker/opus @linux-pool-2 {marker}busy"
+            issue["comments"].append(dict(id="c", body=body))
             self.assertTrue(self.held(issue), marker)
 
     def test_answers_release_even_when_followed_by_fleet_activity(self):
