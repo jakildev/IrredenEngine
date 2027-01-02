@@ -376,6 +376,7 @@ add_executable(IrredenEngineTest
   utility/contained_path_test.cpp
   utility/file_utils_test.cpp
   utility/ir_utility_test.cpp
+  update/animation_color_clip_test.cpp
   update/collider_index_test.cpp
   update/collision_cadence_class_test.cpp
   update/collision_contact_trace_test.cpp
