@@ -3,10 +3,10 @@
   "matrix": "quick",
   "frames": 60,
   "demo_args": [],
-  "git_sha": "c8cf48464",
+  "git_sha": "e203313e4",
   "git_dirty": false,
-  "run_name": "c8cf48464-ci",
-  "started_at": "2027-01-01T11:32:24Z",
+  "run_name": "e203313e4-ci",
+  "started_at": "2027-01-02T11:20:38Z",
   "cells": [
     {
       "id": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1",
@@ -18,13 +18,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 56.999,
+        "before": 64.111,
         "before_samples": [
-          56.999,
-          56.962,
-          57.145
+          64.111,
+          63.67,
+          64.76
         ],
-        "after": 57.086
+        "after": 63.578
       }
     },
     {
@@ -37,13 +37,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 57.002,
+        "before": 63.633,
         "before_samples": [
-          56.97,
-          57.068,
-          57.002
+          62.827,
+          63.633,
+          63.938
         ],
-        "after": 57.027
+        "after": 63.483
       }
     },
     {
@@ -56,13 +56,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 57.046,
+        "before": 63.487,
         "before_samples": [
-          57.046,
-          57.079,
-          56.982
+          63.401,
+          66.946,
+          63.487
         ],
-        "after": 57.22
+        "after": 62.836
       }
     },
     {
@@ -75,13 +75,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=4,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 57.162,
+        "before": 64.815,
         "before_samples": [
-          57.703,
-          57.162,
-          57.085
+          63.83,
+          65.371,
+          64.815
         ],
-        "after": 57.154
+        "after": 62.677
       }
     },
     {
@@ -96,13 +96,13 @@
       "status": "ok",
       "report": "target=IRPerfGrid,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 57.149,
+        "before": 62.297,
         "before_samples": [
-          57.023,
-          59.102,
-          57.149
+          62.297,
+          62.386,
+          62.191
         ],
-        "after": 57.019
+        "after": 62.368
       }
     },
     {
@@ -117,13 +117,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGrid,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 57.701,
+        "before": 62.329,
         "before_samples": [
-          57.051,
-          57.701,
-          59.148
+          62.306,
+          62.329,
+          62.353
         ],
-        "after": 59.486
+        "after": 62.007
       }
     },
     {
@@ -138,13 +138,13 @@
       "status": "ok",
       "report": "target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1,grid=16.txt",
       "load_ref_ms": {
-        "before": 57.121,
+        "before": 61.804,
         "before_samples": [
-          57.121,
-          56.841,
-          57.149
+          61.87,
+          61.804,
+          61.634
         ],
-        "after": 57.178
+        "after": 62.214
       }
     },
     {
@@ -159,19 +159,19 @@
       "status": "ok",
       "report": "target=IRLuaPerfGridEval,zoom=1,sub_mode=full,sub_base=1.txt",
       "load_ref_ms": {
-        "before": 57.034,
+        "before": 62.42,
         "before_samples": [
-          57.365,
-          57.034,
-          56.939
+          61.974,
+          62.42,
+          62.456
         ],
-        "after": 57.037
+        "after": 61.954
       }
     }
   ],
-  "finished_at": "2027-01-01T11:34:58Z",
+  "finished_at": "2027-01-02T11:23:30Z",
   "calibration": {
-    "ref_ms": 57.015,
+    "ref_ms": 63.361,
     "ref_target_ms": 50,
     "host_slug": "linux-x86_64-epyc-9v45-96-unknown",
     "host_fingerprint": {
