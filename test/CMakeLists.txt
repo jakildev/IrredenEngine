@@ -251,6 +251,7 @@ add_executable(IrredenEngineTest
   render/widget_visibility_test.cpp
   render/widget_panel_drag_test.cpp
   render/gui_layout_audit_test.cpp
+  render/world_placed_resolve_test.cpp
   editors/font_maker/font_maker_bdf_test.cpp
   editors/font_maker/font_maker_source_test.cpp
   editors/voxel_editor/lua_editor_session_bindings_test.cpp
