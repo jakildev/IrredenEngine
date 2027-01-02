@@ -10,6 +10,9 @@ API contracts; this file owns cross-header and pipeline constraints.
   named-canvas pool work. Set mutators reach
   the pool only through that facade keyed by `canvasEntity_`: the "span handle into an owner
   resource" exception in [`../../CLAUDE.md`](../../CLAUDE.md) § "Documented exceptions".
+- The 80-byte set borrows one stable array view per pool. Its four accessors expose only
+  authored-length slices of the current raster. Reacquire them after growth or detach.
+  Moving a canvas carries the view with its vectors. Copying a pool binds independent arrays.
 - `canAllocateVoxels` is a non-mutating query following the exact freed-span-or-tail policy (a larger
   freed span does not satisfy a smaller request); Lua sizes user data via `IRRender.canAllocateVoxels`.
 - `C_Voxel` is a 12-byte std430 GPU record. Its alpha defines activity, and
@@ -17,7 +20,7 @@ API contracts; this file owns cross-header and pipeline constraints.
   assigning a `reserved_` bit, update the layout comment and every shader
   mirror in the same change; the compiler cannot detect a collision.
 - STAGE_1 uploads only queued record and mask ranges. Pool mask mutators and set mutators queue; a raw
-  `getColors()` / `voxels_` writer calls `markRecordsChanged(start, count)` / `markPoolRecordsChanged`,
+  `getColors()` / `voxels()` writer calls `markRecordsChanged(start, count)` / `markPoolRecordsChanged`,
   and a `PARALLEL_FOR` writer stages its range and queues it in `endTick` (`stampBodyCarrierStaged`).
 - The pool active mask must mirror voxel alpha. Use the set's bulk mutators
   or `editVoxels` / `carve`; they restore the rotation-source mirror, active

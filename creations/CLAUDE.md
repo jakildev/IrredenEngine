@@ -56,6 +56,10 @@ a non-empty `display` name for the launcher catalog. Its CMake calls
 (`irreden_lua_creation` makes the call), so the launcher reads the target's
 options from the build; the lint's `--build-dir` mode fails a target without it.
 
+Keep the entry file focused on wiring the parts together. Give each concept
+with a name of its own a file of its own. Reviewers should request a split
+when a file mixes concepts. Aim to keep entry files at or below 2,000 lines.
+
 Minimum for a C++-only creation:
 
 - `CMakeLists.txt`

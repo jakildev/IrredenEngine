@@ -63,7 +63,8 @@ C_VoxelSetNew serializeThenRead(const C_VoxelSetNew &set, IRAsset::Result<C_Voxe
 TEST(VoxelSetSerialize, StagedRoundTrip) {
     const IRMath::ivec3 size{2, 1, 3}; // 6 voxels
     const IRMath::ivec3 boundsMin{-4, 7, 2};
-    const IREntity::EntityId canvas = 12345;
+    IREntity::EntityManager entities;
+    const auto canvas = IREntity::createEntity(C_VoxelPool{size});
     const std::vector<C_Voxel> voxels = makeVoxels(6);
 
     C_VoxelSetNew set{C_VoxelSetNew::StagedInit{}, size, boundsMin, voxels, canvas};
@@ -143,39 +144,15 @@ TEST(VoxelSetSerialize, WriteIsDeterministic) {
     EXPECT_EQ(0, std::memcmp(a.buffer().data(), b.buffer().data(), a.buffer().size()));
 }
 
-// Build a synthetic *non-staged* (pool-resident) set from public fields backed
-// by caller-owned storage — no voxel pool required. `voxels_` / `positions_`
-// point at the passed vectors; `rotationSourceVoxels()` (when non-empty) marks
-// the set as GRID-rotating. Mirrors the state REBUILD_GRID_VOXELS leaves a set
-// in without needing a render context.
-C_VoxelSetNew makePoolResidentSet(
-    const IRMath::ivec3 &size,
-    const IRMath::ivec3 &boundsMin,
-    IREntity::EntityId canvas,
-    std::vector<C_Voxel> &spanBacking,
-    std::vector<IRRender::VoxelGpuPosition> &positionsBacking,
-    std::span<const C_Voxel> rotationSource
-) {
-    C_VoxelSetNew set; // pool-free default ctor
-    set.numVoxels_ = static_cast<int>(spanBacking.size());
-    set.size_ = size;
-    set.canvasEntity_ = canvas;
-    set.voxels_ = std::span<C_Voxel>(spanBacking);
-    // Non-staged boundsMin is recovered from positions_[0].pos_.
-    positionsBacking[0].pos_ = IRMath::vec3(boundsMin);
-    set.positions_ = std::span<IRRender::VoxelGpuPosition>(positionsBacking);
-    set.captureRotationSource(rotationSource);
-    return set;
-}
-
 // A GRID-mode set captured mid-rotation persists its AUTHORED voxel records
 // (rotationSourceVoxels()), not the derived dest-cell arrangement sitting in
 // the pool span. Reloading a mid-spin save must render the source, not the
-// resampled frame. boundsMin is still recovered from positions_[0].
+// resampled frame. boundsMin is still recovered from positions()[0].
 TEST(VoxelSetSerialize, GridMidRotationPersistsAuthoredNotDerived) {
     const IRMath::ivec3 size{2, 1, 3}; // 6 voxels
     const IRMath::ivec3 boundsMin{-4, 7, 2};
-    const IREntity::EntityId canvas = 12345;
+    IREntity::EntityManager entities;
+    const auto canvas = IREntity::createEntity(C_VoxelPool{size});
 
     const std::vector<C_Voxel> authored = makeVoxels(6);
     // The pool span mid-spin: a deliberately different (derived) arrangement so
@@ -185,9 +162,10 @@ TEST(VoxelSetSerialize, GridMidRotationPersistsAuthoredNotDerived) {
         v.color_.red_ = 200;
         v.color_.green_ = 1;
     }
-    std::vector<IRRender::VoxelGpuPosition> positions(6);
-
-    C_VoxelSetNew set = makePoolResidentSet(size, boundsMin, canvas, derived, positions, authored);
+    C_VoxelSetNew set{C_VoxelSetNew::StagedInit{}, size, boundsMin, derived, canvas};
+    ASSERT_TRUE(set.attachToCanvas(canvas));
+    std::copy(derived.begin(), derived.end(), set.voxels().begin());
+    set.captureRotationSource(authored);
     ASSERT_TRUE(set.pendingVoxels().empty()); // non-staged
     ASSERT_EQ(set.recordCount(), 6u);
 
@@ -209,18 +187,18 @@ TEST(VoxelSetSerialize, GridMidRotationPersistsAuthoredNotDerived) {
 }
 
 // A non-rotated pool-resident set (no rotationSourceVoxels() snapshot) persists
-// straight from its `voxels_` span — the fast path the mid-rotation guard falls
+// straight from its `voxels()` span — the fast path the mid-rotation guard falls
 // back to.
 TEST(VoxelSetSerialize, PoolResidentNonRotatedPersistsSpan) {
     const IRMath::ivec3 size{2, 2, 2}; // 8 voxels
     const IRMath::ivec3 boundsMin{3, -1, 5};
-    const IREntity::EntityId canvas = 777;
+    IREntity::EntityManager entities;
+    const auto canvas = IREntity::createEntity(C_VoxelPool{size});
 
     std::vector<C_Voxel> span = makeVoxels(8);
-    std::vector<IRRender::VoxelGpuPosition> positions(8);
-
-    C_VoxelSetNew set =
-        makePoolResidentSet(size, boundsMin, canvas, span, positions, /*rotationSource=*/{});
+    C_VoxelSetNew set{C_VoxelSetNew::StagedInit{}, size, boundsMin, span, canvas};
+    ASSERT_TRUE(set.attachToCanvas(canvas));
+    std::copy(span.begin(), span.end(), set.voxels().begin());
     ASSERT_TRUE(set.rotationSourceVoxels().empty());
     ASSERT_EQ(set.recordCount(), 8u);
 

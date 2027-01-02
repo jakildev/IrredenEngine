@@ -47,10 +47,10 @@ inline std::optional<ConstructionPlane> constructionPlane(IREntity::EntityId tar
     if (target == IREntity::kNullEntity || !isEditable(target))
         return std::nullopt;
     const auto set = IREntity::getComponentOptional<IRComponents::C_VoxelSetNew>(target);
-    if (!set || (*set)->globalPositions_.empty())
+    if (!set || (*set)->globalPositions().empty())
         return std::nullopt;
     return ConstructionPlane{
-        IRMath::vec3(IRMath::roundVec3HalfUp((*set)->globalPositions_[0].pos_)),
+        IRMath::vec3(IRMath::roundVec3HalfUp((*set)->globalPositions()[0].pos_)),
         (*set)->size_
     };
 }

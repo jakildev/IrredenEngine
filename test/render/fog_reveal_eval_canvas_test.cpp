@@ -251,7 +251,7 @@ TEST_F(FogSubjectExemptCanvasTest, PolicyCoversLaterAllocationReuseAndSeed) {
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(attached);
     ASSERT_EQ(set.numVoxels_, 1);
     EXPECT_EQ(
-        set.voxels_[0].reserved_ & IRComponents::VoxelReserved::kFogCarrierMask,
+        set.voxels()[0].reserved_ & IRComponents::VoxelReserved::kFogCarrierMask,
         exemptCarrier
     );
 

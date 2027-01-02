@@ -48,7 +48,7 @@ class VoxelBoneSlotSeedTest : public testing::Test {
         );
         auto &voxelSet = IREntity::getComponent<C_VoxelSetNew>(rigRoot);
         for (std::size_t i = 0; i < boneIds.size(); ++i) {
-            voxelSet.voxels_[i].bone_id_ = boneIds[i];
+            voxelSet.voxels()[i].bone_id_ = boneIds[i];
         }
 
         C_Skeleton skeleton;

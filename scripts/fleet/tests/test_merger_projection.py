@@ -506,6 +506,59 @@ class AutoMergeLaneWake(unittest.TestCase):
                                            ("engine", 2): "stale-check-refresh",
                                            ("engine", 3): "needs-resolve"})
 
+    def parent(self, *labels, child_base="claude/parent", **over):
+        """An approved head with unread checks, and an unapproved open child."""
+        pr = _ready(1, **{"checks": "unread", "labels": ["fleet:approved", *labels], **over})
+        pr["headRefName"] = "claude/parent"
+        return [pr, _pr(2, base=child_base)]
+
+    def test_a_parent_with_unread_checks_is_a_row_of_its_own(self):
+        alone = _lane_state(self.parent()[:1])
+        self.assertEqual(_signals(alone), {("engine", 1): "stranded-workflow-repair"})
+        self.assertEqual(_signals(_lane_state(self.parent(child_base="master"))),
+                         {("engine", 1): "stranded-workflow-repair"})
+        self.assertEqual(project_merger(_lane_state(self.parent())),
+                         [{"repo": "engine", "pr": 1, "signal": "unread-parent"}])
+
+    def test_a_parent_the_lane_does_not_take_is_not_a_row(self):
+        for case, prs, lane in (
+                ("the lane is off", self.parent(), {}),
+                ("a hold label", self.parent("human:hold"), None),
+                ("a fork", self.parent(isCrossRepository=True), None),
+                ("another account", self.parent(author="stranger"), None),
+                ("red checks", self.parent(checks="red"), None)):
+            with self.subTest(case=case):
+                self.assertEqual(project_merger(_lane_state(prs, lane=lane)), [])
+        prs = self.parent()
+        prs[0]["not_started"] = "a spending limit"
+        self.assertEqual(project_merger(_lane_state(prs)), [])
+
+    def test_a_parent_of_another_repository_is_not_a_row(self):
+        """The lane takes its PRs, and re-runs nothing there."""
+        lane = {"engine": LANE["engine"], "game": LANE["engine"]}
+        state = _lane_state(self.parent(), lane=lane, game_prs=self.parent())
+        self.assertEqual(_signals(state), {("engine", 1): "unread-parent"})
+        green = _lane_state([], lane=lane, game_prs=self.parent(checks="green"))
+        self.assertEqual(_signals(green), {("game", 1): "auto-merge"})
+
+    def test_an_unchanged_parent_row_is_re_armed_after_the_period(self):
+        rows = project_merger(_lane_state(self.parent()))
+        with tempfile.TemporaryDirectory() as root:
+            seen, triggers = Path(root) / "seen", Path(root) / "triggers"
+            seen.mkdir()
+            triggers.mkdir()
+            with mock.patch.object(_mod, "SEEN_DIR", seen), \
+                    mock.patch.object(_mod, "TRIGGERS_DIR", triggers), \
+                    mock.patch.object(_mod, "ROLE_TRIGGER_REARM_SECONDS", 1800):
+                self.assertTrue(_mod.update_role_trigger("merger", rows))
+                (triggers / "merger").unlink()
+                self.assertFalse(_mod.update_role_trigger("merger", rows))
+                for age, armed in ((1700, False), (1900, True)):
+                    then = _mod.time.time() - age
+                    _mod.os.utime(seen / "merger", (then, then))
+                    self.assertEqual(_mod.update_role_trigger("merger", rows), armed, age)
+                self.assertTrue((triggers / "merger").exists())
+
     def test_the_row_predicate_needs_a_lane(self):
         pr = _ready(1)
         labels = set(pr["labels"])

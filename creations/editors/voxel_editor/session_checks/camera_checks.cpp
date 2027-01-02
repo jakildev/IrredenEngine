@@ -635,7 +635,7 @@ bool evaluateScreenAlignmentCheck(const void *context, std::string &actual) {
         const auto target =
             screenAlignmentSourceCell(editor) +
             (phase == ScreenAlignmentPhase::COMMIT ? screenAlignmentCase(shot).normal_ : ivec3(0));
-        const auto color = set.voxels_[IRMath::index3DtoIndex1D(target, set.size_)].color_;
+        const auto color = set.voxels()[IRMath::index3DtoIndex1D(target, set.size_)].color_;
         actual += " placed_alpha=" + std::to_string(color.alpha_);
         return valid && color.alpha_ != 0 && color.red_ == 60 && color.green_ == 200 &&
                color.blue_ == 120;

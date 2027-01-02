@@ -89,7 +89,7 @@ bool worldVoxelToLocal(
     ivec3 &outLocal,
     std::size_t &outFlat
 ) {
-    if (set.numVoxels_ <= 0 || set.voxels_.empty()) {
+    if (set.numVoxels_ <= 0 || set.voxels().empty()) {
         return false;
     }
     outLocal = worldVoxel - voxelSetCellOrigin(set, worldTransform);
@@ -98,7 +98,7 @@ bool worldVoxelToLocal(
         return false;
     }
     outFlat = static_cast<std::size_t>(IRMath::index3DtoIndex1D(outLocal, set.size_));
-    return outFlat < set.voxels_.size();
+    return outFlat < set.voxels().size();
 }
 
 bool cursorOverModuleUi(EditorState &editor) {

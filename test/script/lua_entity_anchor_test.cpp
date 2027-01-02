@@ -76,7 +76,7 @@ class LuaEntityAnchorTest : public testing::Test {
     }
 
     static vec3 localPos(const C_VoxelSetNew &set, ivec3 cell) {
-        return set.positions_[IRMath::index3DtoIndex1D(cell, set.size_)].pos_;
+        return set.positions()[IRMath::index3DtoIndex1D(cell, set.size_)].pos_;
     }
 };
 

@@ -366,8 +366,8 @@ class GridInverseSurfaceTest : public ::testing::Test {
             // The -0.5 authored plane rounds to source z=0, matching a centered
             // one-cell plate while preserving the full box's allocation.
             for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-                if (voxelSet.positions_[i].pos_.z != -0.5f) {
-                    voxelSet.voxels_[i].deactivate();
+                if (voxelSet.positions()[i].pos_.z != -0.5f) {
+                    voxelSet.voxels()[i].deactivate();
                 }
             }
             pool.resyncActiveMaskFromColors(voxelSet.voxelStartIdx_, capacity);

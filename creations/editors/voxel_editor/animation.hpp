@@ -7,7 +7,7 @@
 // Frame-by-frame animation state for the voxel editor (T-214, F-1.4).
 //
 // Each VoxelFrame is an independent dense snapshot of the editing target's
-// C_VoxelSetNew::voxels_ span. The active frame's snapshot is loaded into
+// C_VoxelSetNew::voxels() span. The active frame's snapshot is loaded into
 // the editing target when switching frames; the previous frame is saved
 // first. The editable target is EditorState::editableVoxelSet_.
 
@@ -16,7 +16,7 @@ namespace IRVoxelEditor {
 enum class LoopMode { LOOP, PING_PONG };
 
 struct VoxelFrame {
-    // Dense snapshot aligned 1:1 with C_VoxelSetNew::voxels_. Empty for a
+    // Dense snapshot aligned 1:1 with C_VoxelSetNew::voxels(). Empty for a
     // blank frame that has never been populated.
     std::vector<IRComponents::C_Voxel> voxels_;
 };

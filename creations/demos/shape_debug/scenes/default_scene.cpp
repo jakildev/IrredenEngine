@@ -57,9 +57,9 @@ void SceneBuilder::showVxsFrame(int index) {
     const std::vector<IRComponents::C_Voxel> &frame =
         m_state.vxsFrames_[static_cast<std::size_t>(index) % m_state.vxsFrames_.size()];
     auto &set = IREntity::getComponent<IRComponents::C_VoxelSetNew>(m_state.vxsEntity_);
-    if (frame.size() != set.voxels_.size())
+    if (frame.size() != set.voxels().size())
         return;
-    std::copy(frame.begin(), frame.end(), set.voxels_.begin());
+    std::copy(frame.begin(), frame.end(), set.voxels().begin());
     // The pool's active mask mirrors alpha but lives outside the voxel records, so
     // without this the swap renders a blend of the two poses.
     set.resyncAfterRawEdits();

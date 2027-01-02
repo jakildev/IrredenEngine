@@ -100,8 +100,8 @@ TEST_F(LuaVoxelSeam, SetAndClearRoundTrip) {
     ASSERT_TRUE(result.valid());
 
     const C_VoxelSetNew &set = result.get<const C_VoxelSetNew &>();
-    EXPECT_EQ(set.voxels_[flat(set, {1, 1, 1})].color_.alpha_, 0);
-    const auto &written = set.voxels_[flat(set, {2, 1, 1})].color_;
+    EXPECT_EQ(set.voxels()[flat(set, {1, 1, 1})].color_.alpha_, 0);
+    const auto &written = set.voxels()[flat(set, {2, 1, 1})].color_;
     EXPECT_EQ(written.red_, 90);
     EXPECT_EQ(written.green_, 80);
     EXPECT_EQ(written.blue_, 70);
@@ -177,18 +177,18 @@ TEST_F(LuaVoxelSeam, SdfFillMatchesEditor) {
         Color{40, 120, 220, 255}
     );
 
-    ASSERT_EQ(luaSet.voxels_.size(), editorSet.voxels_.size());
+    ASSERT_EQ(luaSet.voxels().size(), editorSet.voxels().size());
     std::size_t occupied = 0;
-    for (const auto &voxel : luaSet.voxels_) {
+    for (const auto &voxel : luaSet.voxels()) {
         occupied += voxel.color_.alpha_ != 0 ? 1u : 0u;
     }
     ASSERT_GT(occupied, 0u);
     ASSERT_LT(occupied, 9u * 9u * 9u);
     ASSERT_EQ(occupied, kRadiusThreePointFiveOccupiedCells);
 
-    for (std::size_t i = 0; i < luaSet.voxels_.size(); ++i) {
-        EXPECT_EQ(luaSet.voxels_[i].color_.alpha_, editorSet.voxels_[i].color_.alpha_) << i;
-        EXPECT_EQ(luaSet.voxels_[i].flags_, editorSet.voxels_[i].flags_) << i;
+    for (std::size_t i = 0; i < luaSet.voxels().size(); ++i) {
+        EXPECT_EQ(luaSet.voxels()[i].color_.alpha_, editorSet.voxels()[i].color_.alpha_) << i;
+        EXPECT_EQ(luaSet.voxels()[i].flags_, editorSet.voxels()[i].flags_) << i;
     }
 }
 
@@ -215,15 +215,15 @@ TEST_F(LuaVoxelSeam, BatchResyncsOnce) {
     ASSERT_TRUE(result.valid());
 
     const C_VoxelSetNew &set = result.get<const C_VoxelSetNew &>();
-    EXPECT_EQ(set.voxels_[flat(set, {0, 0, 0})].color_.alpha_, 0);
-    EXPECT_EQ(set.voxels_[flat(set, {1, 1, 1})].color_.alpha_, 255);
-    EXPECT_EQ(set.voxels_[flat(set, {2, 1, 1})].color_.alpha_, 255);
+    EXPECT_EQ(set.voxels()[flat(set, {0, 0, 0})].color_.alpha_, 0);
+    EXPECT_EQ(set.voxels()[flat(set, {1, 1, 1})].color_.alpha_, 255);
+    EXPECT_EQ(set.voxels()[flat(set, {2, 1, 1})].color_.alpha_, 255);
     EXPECT_NE(
-        set.voxels_[flat(set, {2, 1, 1})].flags_ & IRComponents::VoxelFlags::kFaceOccludedNegX,
+        set.voxels()[flat(set, {2, 1, 1})].flags_ & IRComponents::VoxelFlags::kFaceOccludedNegX,
         0u
     );
     EXPECT_NE(
-        set.voxels_[flat(set, {1, 1, 1})].flags_ & IRComponents::VoxelFlags::kFaceOccludedPosX,
+        set.voxels()[flat(set, {1, 1, 1})].flags_ & IRComponents::VoxelFlags::kFaceOccludedPosX,
         0u
     );
 

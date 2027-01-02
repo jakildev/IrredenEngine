@@ -43,6 +43,10 @@ jobs:
         if: steps.tree.outcome == 'success' && !cancelled()
         run: python3 scripts/lint_include_layering.py
 
+      - name: include-weight
+        if: steps.tree.outcome == 'success' && !cancelled()
+        run: python3 scripts/lint_include_weight.py
+
       - name: duplicate-functions
         if: steps.tree.outcome == 'success' && !cancelled()
         run: python3 scripts/lint_duplicate_functions.py
@@ -67,9 +71,9 @@ jobs:
         if: steps.tree.outcome == 'success' && !cancelled()
         run: python3 scripts/lint_cpp_portability.py
 
-      - name: creation-size
+      - name: creation-args
         if: steps.tree.outcome == 'success' && !cancelled()
-        run: python3 scripts/lint_creation_size.py
+        run: python3 scripts/lint_creation_args.py
 
       - name: creation-pipelines
         if: steps.tree.outcome == 'success' && !cancelled()

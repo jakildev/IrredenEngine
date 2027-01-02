@@ -1254,7 +1254,7 @@ TEST(StaticWorld, EveryVoxelSetMutatorResettlesItsOwner) {
         {"carve", [](C_VoxelSetNew &s) { s.carve([](vec3 local) { return local.x > 0.5f; }); }},
         {"resyncAfterRawEdits",
          [](C_VoxelSetNew &s) {
-             s.voxels_[0].color_ = Color{3, 3, 3, 255};
+             s.voxels()[0].color_ = Color{3, 3, 3, 255};
              s.resyncAfterRawEdits();
          }},
         {"resyncAfterAuthoredEdits",

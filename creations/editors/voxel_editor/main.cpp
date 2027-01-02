@@ -648,7 +648,7 @@ void initSystems(IRVoxelEditor::EditorState &editor) {
     auto scrubberSystem = IRVoxelEditor::createScrubberSystem(IRVoxelEditor::g_editor);
 
     // Frame-based animation playback runs before the voxel-to-trixel stages
-    // read C_VoxelSetNew::voxels_.
+    // read C_VoxelSetNew::voxels().
     // tickPlayback returns the next frame index via out-param without
     // touching g_editor.anim_.activeFrame_ — that lets switchToFrame snapshot
     // the old active frame's voxels before swapping in the new one.

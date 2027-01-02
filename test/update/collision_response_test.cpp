@@ -1,3 +1,4 @@
+#include "common/allocation_counter.hpp"
 #include "common/scoped_temp_dir.hpp"
 
 #include <gtest/gtest.h>
@@ -582,9 +583,8 @@ TEST_F(CollisionResponseTest, BodyBelowTheFloorIsLiftedOntoIt) {
 
 // ---- Candidate scratch -------------------------------------------------------
 
-// A body's candidates are a subset of the solids, so beginTick reserving the
-// solid count in every executor's slot keeps the parallel tick from growing a
-// buffer.
+// Every executor's slot is reserved before the parallel tick: for every solid in
+// a small scene, and for a bounded cache in a large one.
 class CollisionResponseScratchTest : public CollisionResponseTest {
   protected:
     CollisionResponseScratchTest()
@@ -642,6 +642,215 @@ TEST_F(CollisionResponseScratchTest, UntouchedSlotsStayBoundedAndOneSlotRetainsD
     EXPECT_GE(system->candidatesByWorker_.front().capacity(), grownCapacity);
     for (std::size_t slot = 1; slot < slots; ++slot) {
         EXPECT_LE(system->candidatesByWorker_[slot].capacity(), 64u);
+    }
+}
+
+// ---- Dense sweeps ------------------------------------------------------------
+
+// One body swept 260 blocks along +x from the origin past unit boxes, on
+// scratch fresh from clearScratch. The box at x = 2 is the nearest: its near
+// face stops the body at x = 1.
+class CollisionResponseDenseSweepTest : public CollisionResponseScratchTest {
+  protected:
+    static constexpr std::size_t kCachedCandidates = 64u;
+
+    struct Outcome {
+        vec3 translation_ = vec3(0.0f);
+        vec3 velocity_ = vec3(0.0f);
+        std::vector<IRSystem::detail::ResolvedCollisionContact> contacts_;
+        bool startsInside_ = false;
+        bool hasAwakeContact_ = false;
+        std::size_t allocations_ = 0;
+    };
+
+    static IRSystem::detail::CollisionSolid
+    unitSolid(vec3 position, EntityId entity, std::uint32_t flags = 0u) {
+        return IRSystem::detail::makeCollisionSolid(
+            position,
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            kBoxLayer,
+            entity,
+            flags
+        );
+    }
+
+    // `count` boxes at x = 2 * entity, the farthest first.
+    static std::vector<IRSystem::detail::CollisionSolid>
+    descendingSolids(std::size_t count, EntityId nearest = 1u) {
+        std::vector<IRSystem::detail::CollisionSolid> solids;
+        for (std::size_t i = count; i > 0u; --i) {
+            const EntityId entity = nearest + i - 1u;
+            solids.push_back(
+                unitSolid(vec3(2.0f * static_cast<float>(entity), 0.0f, 0.0f), entity)
+            );
+        }
+        return solids;
+    }
+
+    std::vector<IRSystem::detail::CollisionCandidate> &freshScratch(std::size_t solidCount) {
+        auto *system =
+            IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response);
+        system->solidCount_ = solidCount;
+        system->candidatesByWorker_.clear();
+        system->clearScratch();
+        return system->candidatesByWorker_.front();
+    }
+
+    static Outcome resolve(
+        std::span<const IRSystem::detail::CollisionSolid> solids,
+        std::vector<IRSystem::detail::CollisionCandidate> &scratch,
+        vec3 initialVelocity = vec3(260.0f, 0.0f, 0.0f),
+        bool omitAwakeContacts = false
+    ) {
+        const C_ColliderIso3DAABB collider{vec3(0.5f)};
+        const C_CollisionLayer layer{kBodyLayer, kBoxLayer, true};
+        C_CollisionResponse response{0.5f, 0.0f, true};
+        Outcome outcome;
+        outcome.translation_ = initialVelocity;
+        outcome.velocity_ = initialVelocity;
+        outcome.contacts_.reserve(solids.size());
+        const IRTest::AllocationCounter counter;
+        IRSystem::detail::resolveCollisionBody(
+            outcome.translation_,
+            outcome.velocity_,
+            response,
+            collider,
+            layer,
+            solids,
+            1.0f,
+            IRSystem::kCollisionContactTolUlps,
+            scratch,
+            &outcome.contacts_,
+            &outcome.startsInside_,
+            &outcome.hasAwakeContact_,
+            omitAwakeContacts
+        );
+        outcome.allocations_ = counter.allocations();
+        return outcome;
+    }
+
+    static void expectContact(
+        const IRSystem::detail::ResolvedCollisionContact &contact,
+        EntityId solid,
+        int axis,
+        int sign
+    ) {
+        EXPECT_EQ(contact.solid_, solid);
+        EXPECT_EQ(contact.axis_, axis);
+        EXPECT_EQ(contact.sign_, sign);
+    }
+};
+
+TEST_F(CollisionResponseDenseSweepTest, FirstSweepStopsAtTheLastListedSolidWithoutAllocating) {
+    for (const std::size_t count : {std::size_t{64}, std::size_t{65}, std::size_t{129}}) {
+        SCOPED_TRACE(count);
+        const Outcome outcome = resolve(descendingSolids(count), freshScratch(count));
+        EXPECT_EQ(outcome.allocations_, 0u);
+        EXPECT_EQ(outcome.translation_, vec3(1.0f, 0.0f, 0.0f));
+        EXPECT_EQ(outcome.velocity_, vec3(-130.0f, 0.0f, 0.0f));
+        EXPECT_FALSE(outcome.startsInside_);
+        ASSERT_EQ(outcome.contacts_.size(), 1u);
+        expectContact(outcome.contacts_.front(), 1u, 0, -1);
+    }
+}
+
+TEST_F(CollisionResponseDenseSweepTest, TieAcrossTheCacheBoundaryReportsBothInInputOrder) {
+    constexpr EntityId kLastCached = 901u;
+    constexpr EntityId kFirstUncached = 900u;
+    std::vector<IRSystem::detail::CollisionSolid> solids =
+        descendingSolids(kCachedCandidates - 1u, 2u);
+    solids.push_back(unitSolid(vec3(2.0f, 0.25f, 0.0f), kLastCached));
+    solids.push_back(unitSolid(vec3(2.0f, -0.25f, 0.0f), kFirstUncached));
+    for (const IRSystem::detail::CollisionSolid &solid : descendingSolids(8u, 70u)) {
+        solids.push_back(solid);
+    }
+
+    const Outcome outcome = resolve(solids, freshScratch(solids.size()));
+    EXPECT_EQ(outcome.allocations_, 0u);
+    EXPECT_EQ(outcome.translation_, vec3(1.0f, 0.0f, 0.0f));
+    EXPECT_EQ(outcome.velocity_, vec3(-130.0f, 0.0f, 0.0f));
+    ASSERT_EQ(outcome.contacts_.size(), 2u);
+    expectContact(outcome.contacts_[0], kLastCached, 0, -1);
+    expectContact(outcome.contacts_[1], kFirstUncached, 0, -1);
+}
+
+TEST_F(CollisionResponseDenseSweepTest, EnclosingSolidPastTheCacheIsReportedAndIgnored) {
+    constexpr EntityId kEnclosing = 900u;
+    std::vector<IRSystem::detail::CollisionSolid> solids = descendingSolids(kCachedCandidates + 2u);
+    const Outcome without = resolve(solids, freshScratch(solids.size()));
+    solids.push_back(unitSolid(vec3(0.25f, 0.0f, 0.0f), kEnclosing));
+    const Outcome with = resolve(solids, freshScratch(solids.size()));
+
+    EXPECT_FALSE(without.startsInside_);
+    EXPECT_TRUE(with.startsInside_);
+    EXPECT_EQ(with.allocations_, 0u);
+    EXPECT_EQ(with.translation_, without.translation_);
+    EXPECT_EQ(with.velocity_, without.velocity_);
+    ASSERT_EQ(with.contacts_.size(), 1u);
+    expectContact(with.contacts_.front(), 1u, 0, -1);
+}
+
+TEST_F(CollisionResponseDenseSweepTest, StationaryBodyReportsAnEnclosingSolidPastTheCache) {
+    std::vector<IRSystem::detail::CollisionSolid> solids;
+    for (std::size_t i = 0; i <= kCachedCandidates; ++i) {
+        solids.push_back(unitSolid(vec3(1.0f, 0.0f, 0.0f), i + 1u));
+    }
+    solids.push_back(unitSolid(vec3(0.25f, 0.0f, 0.0f), 900u));
+    const Outcome outcome = resolve(solids, freshScratch(solids.size()), vec3(0.0f));
+    EXPECT_EQ(outcome.allocations_, 0u);
+    EXPECT_TRUE(outcome.startsInside_);
+    EXPECT_EQ(outcome.translation_, vec3(0.0f));
+    EXPECT_TRUE(outcome.contacts_.empty());
+}
+
+TEST_F(CollisionResponseDenseSweepTest, AwakeContactPastTheCacheIsSeenAndOmittedOnRequest) {
+    std::vector<IRSystem::detail::CollisionSolid> solids =
+        descendingSolids(kCachedCandidates + 1u, 2u);
+    solids.push_back(unitSolid(vec3(2.0f, 0.0f, 0.0f), 1u, IRPrefab::ColliderIndex::kAwake));
+    for (const bool omit : {false, true}) {
+        SCOPED_TRACE(omit);
+        const Outcome outcome =
+            resolve(solids, freshScratch(solids.size()), vec3(260.0f, 0.0f, 0.0f), omit);
+        EXPECT_EQ(outcome.allocations_, 0u);
+        EXPECT_TRUE(outcome.hasAwakeContact_);
+        EXPECT_EQ(outcome.translation_, vec3(1.0f, 0.0f, 0.0f));
+        EXPECT_EQ(outcome.contacts_.size(), omit ? 0u : 1u);
+    }
+}
+
+// A diagonal sweep that stops on a different solid per axis, with the scratch
+// holding none, some and all of the candidates.
+TEST_F(CollisionResponseDenseSweepTest, OutcomeDoesNotDependOnScratchCapacity) {
+    std::vector<IRSystem::detail::CollisionSolid> solids;
+    for (std::size_t i = 100u; i > 0u; --i) {
+        const float away = static_cast<float>(i);
+        const auto entity = static_cast<EntityId>(3u * i);
+        solids.push_back(unitSolid(vec3(0.0f, 0.0f, 2.0f + away), entity));
+        solids.push_back(unitSolid(vec3(3.0f + away, 0.0f, 2.0f), entity + 1u));
+        solids.push_back(unitSolid(vec3(3.0f, -4.0f - away, 2.0f), entity + 2u));
+    }
+    const vec3 initialVelocity(200.0f, -200.0f, 200.0f);
+
+    std::vector<IRSystem::detail::CollisionCandidate> full;
+    full.reserve(solids.size());
+    const Outcome expected = resolve(solids, full, initialVelocity);
+    EXPECT_EQ(expected.translation_, vec3(3.0f, -4.0f, 2.0f));
+    ASSERT_EQ(expected.contacts_.size(), 3u);
+
+    for (const std::size_t capacity : {std::size_t{0}, std::size_t{1}, kCachedCandidates}) {
+        SCOPED_TRACE(capacity);
+        std::vector<IRSystem::detail::CollisionCandidate> scratch;
+        scratch.reserve(capacity);
+        const Outcome outcome = resolve(solids, scratch, initialVelocity);
+        EXPECT_EQ(outcome.allocations_, 0u);
+        EXPECT_EQ(outcome.translation_, expected.translation_);
+        EXPECT_EQ(outcome.velocity_, expected.velocity_);
+        ASSERT_EQ(outcome.contacts_.size(), expected.contacts_.size());
+        for (std::size_t i = 0; i < expected.contacts_.size(); ++i) {
+            SCOPED_TRACE(i);
+            const auto &contact = expected.contacts_[i];
+            expectContact(outcome.contacts_[i], contact.solid_, contact.axis_, contact.sign_);
+        }
     }
 }
 
