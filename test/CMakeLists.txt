@@ -379,6 +379,7 @@ add_executable(IrredenEngineTest
   update/collision_playground_test.cpp
   update/collision_scale_scene_test.cpp
   update/collision_body_response_test.cpp
+  update/collision_response_delivery_test.cpp
   update/collision_response_test.cpp
   update/collision_scan_counters_test.cpp
   update/gravity_test.cpp

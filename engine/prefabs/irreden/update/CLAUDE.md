@@ -98,7 +98,7 @@ in the `UPDATE` pipeline unless explicitly noted.
   Resolves z, x, y, each axis stopping exactly on the nearest face; an
   upward contact slower than `restSpeed_` rests, so rest needs
   `g·dt < restSpeed_`. `C_BodyContactResponse` bodies meet once an update, on
-  `BodyContactSolver` (`body_contact_solver.hpp`); `bodyContacts()` counts that work. Resolved listener contacts join the next batch without duplication; `contactTolUlps_` (8) only classifies contacts.
+  `BodyContactSolver` (`body_contact_solver.hpp`); `bodyContacts()` counts that work. Resolved listener contacts join the next batch without duplication. Rows push them to a `WorkerBlockQueue` sized in `beginTick`; a row it has no room for is resolved again at its class's `endTick`, so nothing a row reads may change before then. `contactTolUlps_` (8) only classifies contacts.
 - `BUILD_COLLIDER_INDEX` (collision domain) — keeps the `C_ColliderIndex`
   singleton through `IRPrefab::ColliderIndex::build` (`collider_index.hpp`,
   [design](../../../../docs/design/collision-broad-phase.md)). A `C_Static`
