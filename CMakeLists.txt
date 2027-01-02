@@ -22,6 +22,8 @@ set(
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# No source uses C++ modules. Ninja would scan every one for them at this standard.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # A pin change can remove versioned dylibs still needed by untouched creations.

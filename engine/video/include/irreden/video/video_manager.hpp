@@ -4,9 +4,11 @@
 #include <irreden/video/auto_screenshot.hpp>
 #include <irreden/video/ir_video_types.hpp>
 #include <irreden/video/video_recorder.hpp>
+#include <irreden/ir_thread_safety.hpp>
 
 #include <cstdint>
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -83,6 +85,9 @@ class VideoManager {
     /// the configured count.
     [[nodiscard]] int recordingAudioChannels() const;
     [[nodiscard]] std::int64_t capturedUpdateTicks() const;
+    /// Main thread only. The reference lives as long as the manager. Only a
+    /// subsequent main-thread call can change its contents. During finalization
+    /// it shows the last main-thread result until the flush completes.
     [[nodiscard]] const std::string &getLastError() const;
 
   private:
@@ -137,9 +142,13 @@ class VideoManager {
     std::vector<unsigned int> m_readbackPbos;
     std::vector<std::uint8_t> m_rawFrameBuffer;
     EncodedFrameObserver m_encodedFrameObserver;
-    std::atomic<bool> m_finalizeInProgress = false;
+    enum class FinalizePhase { IDLE, STOPPING, STOPPED };
+    std::atomic<FinalizePhase> m_finalizePhase = FinalizePhase::IDLE;
     std::thread m_finalizeThread;
     std::mutex m_recorderMutex;
+    const std::thread::id m_mainThread = std::this_thread::get_id();
+    mutable std::string m_publishedError;
+    std::function<void()> m_afterStopForTesting;
 
     IRAudio::IAudioCaptureSource &audioCaptureSource() const;
     void armAudioInput();
@@ -163,7 +172,7 @@ class VideoManager {
 
     IRAudio::IAudioCaptureSource *m_audioCaptureSource = nullptr;
     bool m_audioInputArmed = false;
-    VideoRecorder m_videoRecorder;
+    VideoRecorder m_videoRecorder IR_GUARDED_BY(m_recorderMutex);
 };
 
 } // namespace IRVideo

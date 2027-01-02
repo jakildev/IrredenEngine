@@ -19,7 +19,7 @@ For fleet tests, [allow for the slot wait and retry on exit 75](FLEET-RUNTIME.md
 | Include weight | external header budgets and first-party bytes | `python3 scripts/lint_include_weight.py [--against <ref>]` | base-ratchets.yml, ratchet-tree.yml |
 | Python lint | ruff rules over `scripts/` | `ruff check scripts/` | python-lint.yml |
 | Pi conversions | no hand-written pi or degree/radian conversion outside `engine/math/` | `cmake -DPROJECT_ROOT=$PWD -P cmake/run_pi_conversion_check.cmake` | header-checks.yml |
-| Creation Args | each creation's count of `IRArgs` declarations in tracked `.cpp` and `.hpp` files never rises | `python3 scripts/lint_creation_args.py [--against <ref>]` | base-ratchets.yml |
+| Creation Args | each creation's count of `IRArgs` declarations in `.cpp` and `.hpp` files never rises | `python3 scripts/lint_creation_args.py --against origin/master`, on a branch that contains `origin/master` | base-ratchets.yml |
 | Creation manifests | `creation.json` files; roster names in `fleet-run-targets` are CMake targets | `python3 scripts/lint_creation_manifests.py [--build-dir build]` | engine-tests.yml and header-checks.yml |
 | Creation pipelines | no raw suite-owned stage or empty tick | `python3 scripts/lint_creation_pipelines.py` | base-ratchets.yml |
 | Demo presentation | tiers, fixture descriptions, R3 suite adoption, R5 hover help, R6 tunables, R7 plain launch, R8 visual defaults, R10 evidence, and shrink-only debt | `python3 scripts/lint_demo_presentation.py` | demo-presentation.yml |

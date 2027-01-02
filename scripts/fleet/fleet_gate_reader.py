@@ -9,6 +9,8 @@ import json
 import os
 import re
 import subprocess
+from typing import NamedTuple
+from urllib.parse import quote
 
 import fleet_checks_aggregate
 import fleet_github
@@ -18,6 +20,9 @@ import fleet_owed_workflows as owed_workflows
 from fleet_launch_admission import REBASE_SKIP_LABEL_RE
 
 FAILED = {"failure", "timed_out", "startup_failure"}
+# The rollup conclusions the auto-merge lane takes as green.
+GREEN_CONCLUSIONS = ("SUCCESS", "SKIPPED")
+RUN_URL_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 PR_FILTER_KEYS = {"paths", "paths-ignore", "branches", "branches-ignore"}
 DEFAULT_PR_TYPES = owed_workflows.DEFAULT_PR_TYPES
 WORKFLOW_DIR = owed_workflows.WORKFLOW_DIR
@@ -126,7 +131,11 @@ def gh_api_list(path, key=None, per_page=100, max_pages=3, total=None):
     raise Unreadable(f"gh api {path}: more than {per_page * max_pages} items")
 
 
-def _run_order(run):
+def _workflow_path(run):
+    return (run.get("path") or "").split("@", 1)[0]
+
+
+def run_order(run):
     return run.get("created_at") or "", run.get("id") or 0
 
 
@@ -271,6 +280,86 @@ def _selected_by_paths(path, patterns):
     return selected
 
 
+# --- The checks of one head, as GitHub's rollup lists them -------------------------
+
+def is_all_checks(item, state):
+    return (isinstance(item, dict) and item.get("__typename") == "StatusContext"
+            and item.get("context") == fleet_checks_aggregate.CONTEXT
+            and item.get("state") == state)
+
+
+def check_block_reason(rollup):
+    """Why the rollup is short of green, or None. A pending `all-checks` status
+    is no reason here: the auto-merge lane computes that verdict itself."""
+    if not isinstance(rollup, list) or not rollup:
+        return "no checks on the head"
+    for item in fleet_merge_class.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS):
+        if not isinstance(item, dict):
+            return "unreadable check entry"
+        if is_all_checks(item, "PENDING"):
+            continue
+        kind = item.get("__typename")
+        name = item.get("name") or item.get("context") or "?"
+        if kind == "StatusContext" and item.get("context") == "trial-merge":
+            continue
+        if kind == "CheckRun":
+            if item.get("status") != "COMPLETED" or item.get("conclusion") not in GREEN_CONCLUSIONS:
+                return (f"check {name} is {item.get('status') or '?'}/"
+                        f"{item.get('conclusion') or '?'}")
+        elif kind == "StatusContext":
+            if item.get("state") != "SUCCESS":
+                return f"status {name} is {item.get('state') or '?'}"
+        else:
+            return f"check {name} has unknown type {kind!r}"
+    return None
+
+
+def _check_cancelled(item):
+    return (isinstance(item, dict) and item.get("__typename") == "CheckRun"
+            and item.get("status") == "COMPLETED" and item.get("conclusion") == "CANCELLED")
+
+
+def cancelled_checks(rollup):
+    """The cancelled check runs of a rollup that no later green run replaced."""
+    return [item for item in fleet_merge_class.drop_superseded_cancelled(
+        rollup, GREEN_CONCLUSIONS) if _check_cancelled(item)]
+
+
+def _check_unfinished(item):
+    if not isinstance(item, dict):
+        return False
+    if item.get("__typename") == "StatusContext":
+        return item.get("state") in ("PENDING", "EXPECTED")
+    return item.get("__typename") == "CheckRun" and item.get("status") != "COMPLETED"
+
+
+def _run_of_check(item, runs):
+    """The run a rollup entry's own URL names, of `runs` by id, or None."""
+    found = RUN_URL_RE.search((item.get("detailsUrl") if isinstance(item, dict) else None) or "")
+    return runs.get(int(found[1])) if found else None
+
+
+class CancelledRun(NamedTuple):
+    """What a cancelled check of one workflow asks for on a head."""
+    path: str
+    state: str
+    run: dict  # the workflow's newest pull_request run, or the run the check names
+
+
+# The states of a `CancelledRun`.
+RERUN = "rerun"            # the first attempt of a required check: a re-run answers it
+UNFINISHED = "unfinished"  # a run of the workflow is queued or running
+AGAIN = "again"            # cancelled on a later attempt
+FOREIGN = "foreign"        # of another pull request, or of none that can be named
+BY_HAND = "by-hand"        # not a required check, or not of the newest pull_request run
+
+
+class CancelledRuns(NamedTuple):
+    rows: tuple     # one CancelledRun per workflow, in the order of their paths
+    blocked: str    # why a re-run of every `RERUN` row would not turn the head green, or ""
+    waiting: str    # the check or the run on the head that has not finished, or ""
+
+
 class GateReader:
     """One repository's workflow and master-run readings."""
 
@@ -300,6 +389,7 @@ class GateReader:
         self.unread_starts = set()
         self.not_started = {}
         self.owed = {}
+        self.required = None
 
     def load(self):
         if self.gates is not None:
@@ -422,7 +512,7 @@ class GateReader:
                 f"?branch={self.branch}&head_sha={sha}&per_page=100"
             )
             runs = (body or {}).get("workflow_runs") or []
-            self.master_by_sha[key] = max(runs, key=_run_order, default=None)
+            self.master_by_sha[key] = max(runs, key=run_order, default=None)
         return self.master_by_sha[key]
 
     def newest_master_runs(self, path):
@@ -432,7 +522,7 @@ class GateReader:
         name = path.rsplit("/", 1)[-1]
         body = gh_api(
             f"repos/{self.slug}/actions/workflows/{name}/runs?branch={self.branch}&per_page=100")
-        runs = sorted((body or {}).get("workflow_runs") or [], key=_run_order)
+        runs = sorted((body or {}).get("workflow_runs") or [], key=run_order)
         return {run["head_sha"]: run for run in runs}
 
     def newest_run(self, path):
@@ -594,7 +684,7 @@ class GateReader:
                     _with_lag(max(stamps)) if cut else "*",
                 ):
                     sha = run.get("head_sha")
-                    if sha not in newest or _run_order(run) > _run_order(newest[sha]):
+                    if sha not in newest or run_order(run) > run_order(newest[sha]):
                         newest[sha] = run
             for row in rows:
                 row["run"] = newest.get(row["sha"])
@@ -758,6 +848,98 @@ class GateReader:
                 f"repos/{self.slug}/actions/runs?head_sha={sha}", key="workflow_runs"
             )
         return self.head_runs[sha]
+
+    def required_checks(self):
+        """The names of the checks GitHub requires on master, asked for once: a
+        failed read is the answer for the rest of the run too."""
+        if self.required is None:
+            try:
+                record = gh_api(f"repos/{self.slug}/branches/{owed_workflows.TRUNK}")
+                if record is None:
+                    raise Unreadable(f"{self.slug} has no branch {owed_workflows.TRUNK}")
+                rules = (record.get("protection") or {}).get("required_status_checks") or {}
+                self.required = frozenset(rules.get("contexts") or ())
+            except Unreadable as exc:
+                self.required = exc
+        if isinstance(self.required, Unreadable):
+            raise self.required
+        return self.required
+
+    def is_run_of(self, run, number):
+        """Whether `run` can only have been started by pull request `number`."""
+        try:
+            owner = run["head_repository"]["full_name"].split("/")[0]
+            head = quote(f"{owner}:{run['head_branch']}", safe="")
+            pulls = gh_api_list(f"repos/{self.slug}/pulls?state=all&head={head}")
+            return fleet_checks_aggregate.pull_of_run(pulls, run) == number
+        except (LookupError, TypeError, ValueError, AttributeError) as exc:
+            raise Unreadable(f"the pull request of run {run.get('id')}: "
+                             f"{type(exc).__name__}: {exc}") from exc
+
+    def cancelled_runs(self, number, sha, rollup):
+        """The `CancelledRuns` of pull request `number`'s head `sha`, whose
+        checks are `rollup`. A cancelled check that a later green run replaced
+        is not one. An unfinished run is waited for whatever its workflow, since
+        the rollup does not show a run before its first job. The merge lane and
+        the digest both read a head here, so they agree on which one a re-run
+        cures."""
+        entries = fleet_merge_class.drop_superseded_cancelled(rollup, GREEN_CONCLUSIONS)
+        rest = [item for item in entries if not _check_cancelled(item)]
+        finished = [item for item in rest if not _check_unfinished(item)]
+        unfinished = [item for item in rest if _check_unfinished(item)]
+        runs = {run["id"]: run for run in self.all_runs(sha)}
+        cited = {}
+        for item in cancelled_checks(rollup):
+            run = _run_of_check(item, runs)
+            if run is None:
+                raise Unreadable(f"cancelled check {item.get('name')} names no listed run "
+                                 f"on head {sha[:9]}")
+            names, named = cited.setdefault(_workflow_path(run), (set(), []))
+            names.add(item.get("name"))
+            named.append(run)
+        rows = tuple(self._cancelled_run(number, sha, path, *cited[path])
+                     for path in sorted(cited))
+        blocked = (check_block_reason(finished) if finished else None) or next(
+            (f"{row.path} needs a re-run by hand" for row in rows
+             if row.state not in (RERUN, UNFINISHED)), "")
+        waiting = (check_block_reason(unfinished) if unfinished else None) or next(
+            (f"{_workflow_path(run)} has an unfinished run" for run in runs.values()
+             if run.get("status") != "completed"), "")
+        return CancelledRuns(rows, blocked, waiting)
+
+    def cancelled_run(self, number, sha, rollup, path):
+        """The `CancelledRun` of one workflow on the head, or None. Nothing of
+        another workflow is part of the answer, whether or not it can be read."""
+        runs = {run["id"]: run for run in self.all_runs(sha)}
+        entries = [(item, _run_of_check(item, runs)) for item in rollup if isinstance(item, dict)]
+        own = [(item, run) for item, run in entries if run and _workflow_path(run) == path]
+        jobs = {item.get("name") for item, _ in own}
+        if any(run is None and item.get("name") in jobs for item, run in entries):
+            raise Unreadable(f"a check of {path} names no listed run on head {sha[:9]}")
+        cancelled = cancelled_checks(rollup)
+        cited = [(item.get("name"), run) for item, run in own if item in cancelled]
+        if not cited:
+            return None
+        names, named = zip(*cited)
+        return self._cancelled_run(number, sha, path, set(names), named)
+
+    def _cancelled_run(self, number, sha, path, names, named):
+        own = [run for run in self.all_runs(sha) if _workflow_path(run) == path]
+        newest = max((run for run in own if run.get("event") == "pull_request"),
+                     key=run_order, default=None)
+        if any(run.get("status") != "completed" for run in own):
+            return CancelledRun(path, UNFINISHED, newest or max(named, key=run_order))
+        current = newest is not None and newest.get("conclusion") == "cancelled"
+        run = newest if current else max(named, key=run_order)
+        if not self.is_run_of(run, number):
+            return CancelledRun(path, FOREIGN, run)
+        if not current:
+            return CancelledRun(path, BY_HAND, run)
+        if newest.get("run_attempt") != 1:
+            return CancelledRun(path, AGAIN, newest)
+        if not names <= self.required_checks():
+            return CancelledRun(path, BY_HAND, newest)
+        return CancelledRun(path, RERUN, newest)
 
     def owed_gates(self, sha):
         if sha not in self.owed:
@@ -949,9 +1131,14 @@ class GateReader:
         for run in self.latest_runs(sha).values():
             self.never_started(run)
 
+    @staticmethod
+    def missing_run_line(sha, path):
+        """`unread_gate_line` for a gate with no unfinished run, which
+        `fleet-decisions` replaces where it knows more."""
+        return f"{path} has no completed run on head {sha[:9]} — Update branch to trigger it"
+
     def unread_gate_line(self, sha, path):
-        """The `awaiting` line for a gate with no reading for `sha`.
-        `fleet-decisions` matches the no-unfinished-run line by its exact text."""
+        """The `awaiting` line for a gate with no reading for `sha`."""
         short = sha[:9]
         pending = [
             run
@@ -960,9 +1147,7 @@ class GateReader:
             and run.get("path", "").split("@", 1)[0] == path
         ]
         if not pending:
-            return (
-                f"{path} has no completed run on head {short} — Update branch to trigger it"
-            )
+            return self.missing_run_line(sha, path)
         newest = max(pending, key=lambda run: (run["created_at"], run["id"]))
         state = "running" if newest.get("status") == "in_progress" else "queued"
         return (
@@ -1198,7 +1383,7 @@ class HostedSuites:
         def same():
             if any(suite["commit"]["oid"] == self.commit
                    and (suite["branch"] or {}).get("name") == self.reader.branch
-                   and (row["createdAt"], row["databaseId"]) > _run_order(run or {})
+                   and (row["createdAt"], row["databaseId"]) > run_order(run or {})
                    for row in newest["nodes"] for suite in [row["checkSuite"]]):
                 return False
             if not run:

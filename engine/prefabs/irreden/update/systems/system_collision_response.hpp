@@ -278,6 +278,74 @@ inline bool overlapsOpenWithin(float value, float eMin, float eMax, float tol) {
     return value > eMin + tol && value < eMax - tol;
 }
 
+// Candidates found at a time once a body has more than its scratch holds.
+inline constexpr std::size_t kOverflowBlockSize = 16u;
+
+// One body's motion over a tick, before any axis resolves. A solid can stop the
+// body when the sweep reaches it and it does not hold the sweep start.
+struct CollisionSweep {
+    vec3 start_;
+    // The body's box over the whole sweep, in world space.
+    vec3 boxMin_;
+    vec3 boxMax_;
+    vec3 nearOffset_;
+    vec3 farOffset_;
+    float bodyMagnitude_;
+    float tolUlps_;
+    std::uint32_t mask_;
+
+    float tolerance(const CollisionSolid &solid) const {
+        return collisionContactTolerance(IRMath::max(bodyMagnitude_, solid.magnitude_), tolUlps_);
+    }
+
+    bool reaches(const CollisionSolid &solid, float tol) const {
+        // A clamp can leave the body up to `tol` outside its swept bounds, and
+        // this world-space test rounds differently from the center-space faces
+        // by under `tol`: pad 3 * tol so the reject never drops a face the
+        // axis passes would admit.
+        const float pad = 3.0f * tol;
+        return !(
+            boxMax_.x + pad < solid.min_.x || boxMin_.x - pad > solid.max_.x ||
+            boxMax_.y + pad < solid.min_.y || boxMin_.y - pad > solid.max_.y ||
+            boxMax_.z + pad < solid.min_.z || boxMin_.z - pad > solid.max_.z
+        );
+    }
+
+    CollisionCandidate candidate(const CollisionSolid &solid, float tol) const {
+        return CollisionCandidate{solid.min_ - nearOffset_, solid.max_ - farOffset_, tol, &solid};
+    }
+
+    bool startsInside(const CollisionCandidate &candidate) const {
+        return overlapsOpenWithin(start_.x, candidate.eMin_.x, candidate.eMax_.x, candidate.tol_) &&
+               overlapsOpenWithin(start_.y, candidate.eMin_.y, candidate.eMax_.y, candidate.tol_) &&
+               overlapsOpenWithin(start_.z, candidate.eMin_.z, candidate.eMax_.z, candidate.tol_);
+    }
+
+    // Fills `block` with the next candidates of `rest`, in order, and drops
+    // from `rest` every solid it looked at. Returns the part it filled, empty
+    // when `rest` held no more candidates.
+    std::span<const CollisionCandidate>
+    takeBlock(std::span<const CollisionSolid> &rest, std::span<CollisionCandidate> block) const {
+        std::size_t filled = 0;
+        while (!rest.empty() && filled < block.size()) {
+            const CollisionSolid &solid = rest.front();
+            rest = rest.subspan(1u);
+            if ((mask_ & solid.layer_) == 0u) {
+                continue;
+            }
+            const float tol = tolerance(solid);
+            if (!reaches(solid, tol)) {
+                continue;
+            }
+            block[filled] = candidate(solid, tol);
+            if (!startsInside(block[filled])) {
+                ++filled;
+            }
+        }
+        return block.first(filled);
+    }
+};
+
 // The contact response on axis `a`. `intoSign` is the sign of motion into
 // the face that stopped the body.
 inline void
@@ -322,7 +390,11 @@ applyCollisionContact(vec3 &velocity, C_CollisionResponse &response, int a, floa
 // count: the stop is the face itself, never an offset from it, so a resting
 // body's translation is bit-identical from tick to tick. A solid the body
 // already overlaps at the sweep start is ignored for the tick, and sets
-// `startsInside`. `scratch` is cleared on entry.
+// `startsInside`.
+//
+// `scratch` is cleared on entry and never grown: candidates past its capacity
+// are found again on each pass, so its capacity sets the cost of a dense sweep
+// and never the outcome.
 inline void resolveCollisionBody(
     vec3 &translation,
     vec3 &velocity,
@@ -361,41 +433,43 @@ inline void resolveCollisionBody(
     if (response.hasFloor_) {
         sweptMin.z = IRMath::min(sweptMin.z, floorTarget);
     }
-    // The body's box over the whole sweep, in world space.
-    const vec3 sweptBoxMin = sweptMin + farOffset;
-    const vec3 sweptBoxMax = sweptMax + nearOffset;
+    const CollisionSweep sweep{
+        start,
+        sweptMin + farOffset,
+        sweptMax + nearOffset,
+        nearOffset,
+        farOffset,
+        IRMath::max(maxAbsComponent(start), maxAbsComponent(end)) +
+            maxAbsComponent(collider.centerOffset_) + maxAbsComponent(collider.halfExtents_),
+        tolUlps,
+        layer.collidesWithMask_
+    };
 
+    // From the first candidate `scratch` had no room for.
+    std::span<const CollisionSolid> uncached;
+    std::array<CollisionCandidate, kOverflowBlockSize> overflow;
     if (layer.isSolid_) {
-        const float bodyMagnitude = IRMath::max(maxAbsComponent(start), maxAbsComponent(end)) +
-                                    maxAbsComponent(collider.centerOffset_) +
-                                    maxAbsComponent(collider.halfExtents_);
-        for (const CollisionSolid &solid : solids) {
-            if ((layer.collidesWithMask_ & solid.layer_) == 0u) {
+        for (std::size_t i = 0; i < solids.size(); ++i) {
+            const CollisionSolid &solid = solids[i];
+            if ((sweep.mask_ & solid.layer_) == 0u) {
                 continue;
             }
-            const float tol =
-                collisionContactTolerance(IRMath::max(bodyMagnitude, solid.magnitude_), tolUlps);
-            // A clamp can leave the body up to `tol` outside its swept
-            // bounds, and this world-space test rounds differently from the
-            // center-space faces by under `tol`: pad 3 * tol so the reject
-            // never drops a face the axis passes would admit.
-            const float pad = 3.0f * tol;
-            if (sweptBoxMax.x + pad < solid.min_.x || sweptBoxMin.x - pad > solid.max_.x ||
-                sweptBoxMax.y + pad < solid.min_.y || sweptBoxMin.y - pad > solid.max_.y ||
-                sweptBoxMax.z + pad < solid.min_.z || sweptBoxMin.z - pad > solid.max_.z) {
+            const float tol = sweep.tolerance(solid);
+            if (!sweep.reaches(solid, tol)) {
                 continue;
             }
-            const vec3 eMin = solid.min_ - nearOffset;
-            const vec3 eMax = solid.max_ - farOffset;
-            if (overlapsOpenWithin(start.x, eMin.x, eMax.x, tol) &&
-                overlapsOpenWithin(start.y, eMin.y, eMax.y, tol) &&
-                overlapsOpenWithin(start.z, eMin.z, eMax.z, tol)) {
+            const CollisionCandidate candidate = sweep.candidate(solid, tol);
+            if (sweep.startsInside(candidate)) {
                 if (startsInside != nullptr) {
                     *startsInside = true;
                 }
                 continue;
             }
-            scratch.push_back(CollisionCandidate{eMin, eMax, tol, &solid});
+            if (scratch.size() < scratch.capacity()) {
+                scratch.push_back(candidate);
+            } else if (uncached.empty()) {
+                uncached = solids.subspan(i);
+            }
         }
     }
 
@@ -408,47 +482,11 @@ inline void resolveCollisionBody(
         float intoSign = 0.0f;
         if (end[a] != start[a]) {
             const bool movingPositive = end[a] > start[a];
-            for (const CollisionCandidate &candidate : scratch) {
-                if (!overlapsOpenWithin(
-                        position[b],
-                        candidate.eMin_[b],
-                        candidate.eMax_[b],
-                        candidate.tol_
-                    ) ||
-                    !overlapsOpenWithin(
-                        position[c],
-                        candidate.eMin_[c],
-                        candidate.eMax_[c],
-                        candidate.tol_
-                    )) {
-                    continue;
-                }
-                if (movingPositive) {
-                    const float face = candidate.eMin_[a];
-                    if (face >= position[a] - candidate.tol_ && face <= target) {
-                        target = face;
-                        intoSign = 1.0f;
-                    }
-                } else {
-                    const float face = candidate.eMax_[a];
-                    if (face <= position[a] + candidate.tol_ && face >= target) {
-                        target = face;
-                        intoSign = -1.0f;
-                    }
-                }
-            }
-        }
-        if (a == 2 && response.hasFloor_ && target > floorTarget) {
-            target = floorTarget;
-            intoSign = 1.0f;
-        }
-        if (intoSign != 0.0f) {
-            if (resolvedContacts != nullptr) {
-                const bool movingPositive = intoSign > 0.0f;
-                for (const CollisionCandidate &candidate : scratch) {
-                    const float face = movingPositive ? candidate.eMin_[a] : candidate.eMax_[a];
-                    if (face != target ||
-                        !overlapsOpenWithin(
+            std::span<const CollisionSolid> rest = uncached;
+            std::span<const CollisionCandidate> block = scratch;
+            while (true) {
+                for (const CollisionCandidate &candidate : block) {
+                    if (!overlapsOpenWithin(
                             position[b],
                             candidate.eMin_[b],
                             candidate.eMax_[b],
@@ -459,27 +497,79 @@ inline void resolveCollisionBody(
                             candidate.eMin_[c],
                             candidate.eMax_[c],
                             candidate.tol_
-                        ) ||
-                        candidate.solid_->entity_ == IREntity::kNullEntity) {
+                        )) {
                         continue;
                     }
-                    const bool awake =
-                        (candidate.solid_->flags_ & IRPrefab::ColliderIndex::kAwake) != 0u;
-                    if (awake && hasAwakeContact != nullptr) {
-                        *hasAwakeContact = true;
-                    }
-                    if (awake && omitAwakeContacts) {
-                        continue;
-                    }
-                    resolvedContacts->push_back(
-                        ResolvedCollisionContact{
-                            candidate.solid_->entity_,
-                            candidate.solid_->layer_,
-                            candidate.solid_->flags_,
-                            a,
-                            intoSign > 0.0f ? -1 : 1
+                    if (movingPositive) {
+                        const float face = candidate.eMin_[a];
+                        if (face >= position[a] - candidate.tol_ && face <= target) {
+                            target = face;
+                            intoSign = 1.0f;
                         }
-                    );
+                    } else {
+                        const float face = candidate.eMax_[a];
+                        if (face <= position[a] + candidate.tol_ && face >= target) {
+                            target = face;
+                            intoSign = -1.0f;
+                        }
+                    }
+                }
+                if (rest.empty()) {
+                    break;
+                }
+                block = sweep.takeBlock(rest, overflow);
+            }
+        }
+        if (a == 2 && response.hasFloor_ && target > floorTarget) {
+            target = floorTarget;
+            intoSign = 1.0f;
+        }
+        if (intoSign != 0.0f) {
+            if (resolvedContacts != nullptr) {
+                const bool movingPositive = intoSign > 0.0f;
+                std::span<const CollisionSolid> rest = uncached;
+                std::span<const CollisionCandidate> block = scratch;
+                while (true) {
+                    for (const CollisionCandidate &candidate : block) {
+                        const float face = movingPositive ? candidate.eMin_[a] : candidate.eMax_[a];
+                        if (face != target ||
+                            !overlapsOpenWithin(
+                                position[b],
+                                candidate.eMin_[b],
+                                candidate.eMax_[b],
+                                candidate.tol_
+                            ) ||
+                            !overlapsOpenWithin(
+                                position[c],
+                                candidate.eMin_[c],
+                                candidate.eMax_[c],
+                                candidate.tol_
+                            ) ||
+                            candidate.solid_->entity_ == IREntity::kNullEntity) {
+                            continue;
+                        }
+                        const bool awake =
+                            (candidate.solid_->flags_ & IRPrefab::ColliderIndex::kAwake) != 0u;
+                        if (awake && hasAwakeContact != nullptr) {
+                            *hasAwakeContact = true;
+                        }
+                        if (awake && omitAwakeContacts) {
+                            continue;
+                        }
+                        resolvedContacts->push_back(
+                            ResolvedCollisionContact{
+                                candidate.solid_->entity_,
+                                candidate.solid_->layer_,
+                                candidate.solid_->flags_,
+                                a,
+                                intoSign > 0.0f ? -1 : 1
+                            }
+                        );
+                    }
+                    if (rest.empty()) {
+                        break;
+                    }
+                    block = sweep.takeBlock(rest, overflow);
                 }
             }
             applyCollisionContact(velocity, response, a, intoSign);

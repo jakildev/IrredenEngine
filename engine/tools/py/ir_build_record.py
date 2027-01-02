@@ -857,7 +857,9 @@ def _check_inputs(build_dir: Path, target: str, build: _RecordedBuild) -> None:
         raise StaleBuild(target, "the target's source directory is not known")
     named = _makefile_inputs(build_dir, build.source_root, creation)
     if named is None:
-        raise StaleBuild(target, "the build tree has no makefile that names the files it stages")
+        generator = read_cache(build_dir).get("CMAKE_GENERATOR", "an unnamed generator")
+        raise StaleBuild(target, "the build tree has no makefile that names the files it stages "
+                         f"(its generator is {generator}; only Makefile trees can be checked)")
     modified, path = _newest(_input_files(build.source_root, creation, named, build_dir))
     if modified > build.start_ns:
         raise StaleBuild(target, "an input changed after the recorded build started", path)
