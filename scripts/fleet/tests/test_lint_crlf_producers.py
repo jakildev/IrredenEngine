@@ -134,6 +134,32 @@ class DirectConsumers(unittest.TestCase):
         """)
         self.assertEqual([(f.line, f.consumer) for f in found], [(2, "`done` here-string")])
 
+    def test_redirect_touching_the_reader_fires(self):
+        for loop_end in ('done<<<"$rows"', 'done< <(printf "%s" "$rows")'):
+            with self.subTest(loop_end=loop_end):
+                self.assertEqual(_lines(f"""
+                    rows=$(jq -r '.[]' "$f")
+                    while read -r row; do echo "$row"; done
+                    while read -r row; do
+                        echo "$row"
+                    {loop_end}
+                """), [2])
+
+    def test_capture_in_an_expansion_default_fires(self):
+        self.assertEqual(_lines("""
+            v="${1:-$(jq -r .x "$f")}"
+            [[ "$v" == "x" ]] && echo ok
+        """), [2])
+
+    def test_capture_in_arithmetic_or_a_heredoc_is_not_a_string_read(self):
+        self.assertEqual(_lines("""
+            v=$(( $(jq -r .n "$f") + 1 ))
+            [[ "$v" == "2" ]] && echo ok
+            read -r line <<EOF
+            $(jq -r .x "$f")
+            EOF
+        """), [])
+
     def test_for_in_word_split_fires(self):
         found = _findings("""
             for l in $(python3 -c 'print("a b")'); do echo "$l"; done
@@ -373,6 +399,17 @@ class Forwarding(unittest.TestCase):
                     [[ "$v" == "" ]] && echo ok
                 """), [])
 
+    def test_redirect_touching_an_argument_does_not_forward(self):
+        for redirect in (">/dev/null", "&>/dev/null", ">|/dev/null", ">&2"):
+            with self.subTest(redirect=redirect):
+                self.assertEqual(_lines(f"""
+                    valid() {{
+                        python3 -c 'print(1)'{redirect}
+                    }}
+                    v=$(valid)
+                    [[ "$v" == "" ]] && echo ok
+                """), [])
+
     def test_stderr_only_redirect_still_forwards(self):
         self.assertEqual(len(_findings("""
             emit() {
@@ -480,6 +517,12 @@ class ProducerShapes(unittest.TestCase):
         self.assertEqual([(f.line, f.producer, f.variable) for f in found],
                          [(4, "python3 -c", "plan")])
 
+    def test_timed_producer(self):
+        for prefix in ("time", "time -p", "time --", "time -p --"):
+            with self.subTest(prefix=prefix):
+                found = _findings(f"{prefix} jq -r .x f | while read -r v; do :; done")
+                self.assertEqual([(f.line, f.producer) for f in found], [(1, "jq -r")])
+
     def test_jq_flag_spellings(self):
         for flags, fires in (("-r", True), ("--raw-output", True), ("-rc", True),
                              ("-c", False), ("", False)):
@@ -554,6 +597,14 @@ class DataIsNotCode(unittest.TestCase):
     def test_statement_after_a_heredoc_is_still_code(self):
         self.assertEqual(_lines(f"""
             cat > "$STUB" <<'EOF'
+            harmless
+            EOF
+            {self.OFFENDER}
+        """), [5])
+
+    def test_redirect_touching_the_heredoc_tag_ends_the_tag(self):
+        self.assertEqual(_lines(f"""
+            cat <<'EOF'>"$STUB"
             harmless
             EOF
             {self.OFFENDER}

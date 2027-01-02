@@ -188,9 +188,11 @@ class Runner:
                             rows = findings(check.name, failure, root)
                             if not control.exists():
                                 self.checkout(source, control, base_sha)
-                            with tempfile.TemporaryDirectory(dir=scratch) as temp:
-                                inherited = self.execute(control, check, allow, temp,
-                                                         control=True)
+                            inherited = ""
+                            if not introduced(check.command, root, control):
+                                with tempfile.TemporaryDirectory(dir=scratch) as temp:
+                                    inherited = self.execute(control, check, allow, temp,
+                                                             control=True)
                             if inherited and not (rows - findings(check.name, inherited, control)):
                                 result = "passed (inherited only)"
                         if result == "failed":
@@ -203,6 +205,12 @@ class Runner:
             if current.splitlines() != [head, base_sha]:
                 raise Incomplete("HEAD or the PR base moved during checks, rerun")
             return status
+
+
+def introduced(command, root, base):
+    """Whether the merge adds a script this check runs, so the base cannot run it."""
+    return any((root / path).is_file() and not (base / path).is_file()
+               for path in re.findall(r"[\w./-]+\.(?:py|sh|cmake)\b", command))
 
 
 def findings(name, text, root):

@@ -71,7 +71,7 @@ void updateSculptBrush(
     editor.sculpt_.color_ = color;
     editor.sculpt_.bone_ = bone;
     const auto &set = IREntity::getComponent<C_VoxelSetNew>(editor.sculpt_.target_);
-    editor.sculpt_.visited_.assign(set.voxels_.size(), false);
+    editor.sculpt_.visited_.assign(set.voxels().size(), false);
     applySculptCell(editor, target->local_);
     refreshPendingSculptSets(editor);
 }
@@ -420,7 +420,7 @@ bool applyLoft(EditorState &editor, Color color) {
         sy,
         [&](int x, int y, int z) {
             const int flat = IRMath::index3DtoIndex1D({x, y, z}, set.size_);
-            if (flat < 0 || static_cast<std::size_t>(flat) >= set.voxels_.size())
+            if (flat < 0 || static_cast<std::size_t>(flat) >= set.voxels().size())
                 return;
             applyEdit(
                 editor,

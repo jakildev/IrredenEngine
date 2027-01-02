@@ -155,14 +155,8 @@ template <> struct System<UPDATE_JOINT_MATRICES> {
         return static_cast<int>(absoluteSlot) - kJointTransformSlotBase;
     }
 
-    // Voxels of `voxelSet` safe to address in its live pool: the stable
-    // `numVoxels_` scalar clamped to the pool's writable tail. Reads the LIVE
-    // pool size, never the captured `voxelSet.voxels_` span — a between-frame
-    // canvas archetype migration deep-copies C_VoxelPool and frees that span's
-    // backing while `voxelStartIdx_` / `numVoxels_` stay valid (the
-    // dangling-read hazard; mirrors C_VoxelSetNew::updateAsChild). The clamp
-    // guarantees `[voxelStartIdx_, voxelStartIdx_ + count)` never runs past
-    // live storage even if a migration shrank the pool.
+    // Only authored slots carry bone ids. Clamp to the writable tail of
+    // the pool receiving the transform indices.
     static std::size_t
     liveWritableVoxelCount(const C_VoxelSetNew &voxelSet, const C_VoxelPool &pool) {
         const std::size_t poolSize = pool.getColors().size();
@@ -211,9 +205,6 @@ template <> struct System<UPDATE_JOINT_MATRICES> {
             }
         }
         const SlotBlock &block = blockIt->second;
-        // Read bone ids from the live pool, never the captured `voxelSet.voxels_`
-        // span (see liveWritableVoxelCount — derefing the stale span here is the
-        // first-frame segfault).
         C_VoxelPool &pool = IREntity::getComponent<C_VoxelPool>(voxelSet.canvasEntity_);
         const std::size_t startIdx = voxelSet.voxelStartIdx_;
         const std::size_t count = liveWritableVoxelCount(voxelSet, pool);
@@ -246,9 +237,6 @@ template <> struct System<UPDATE_JOINT_MATRICES> {
             voxelSet.gpuTransformSlot_ == kVoxelTransformStatic) {
             return; // never seeded — nothing to reset
         }
-        // Stable `numVoxels_` clamped to the live pool, not `voxelSet.voxels_.size()`
-        // — the captured span is invalidated by a canvas archetype migration (see
-        // liveWritableVoxelCount).
         C_VoxelPool &pool = IREntity::getComponent<C_VoxelPool>(voxelSet.canvasEntity_);
         const std::size_t count = liveWritableVoxelCount(voxelSet, pool);
         if (count == 0) {

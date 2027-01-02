@@ -78,7 +78,7 @@ gate reopens.
 A `verdict-replay` target (sonnet-reviewer lane) is a PR whose review was
 interrupted between its body and its edge. Run `fleet-review-verdict --replay
 <N> --agent <basename>` (`--repo <game-slug>` for game), then release: it
-publishes or withdraws a pending review without a label write, or applies the
+publishes or withdraws a pending review, its budget park included, or applies the
 edge a published one names. Never run `review-pr`, never `gh pr review`. Exit 6
 (no fleet review, an ambiguous verdict, the head moved) is a `decline`.
 
@@ -327,7 +327,7 @@ any one missing means unconfigured. One table carries the whole contract:
 | Item | What |
 |---|---|
 | Setup 1 — create | a GitHub App (Settings → Developer settings → GitHub Apps), no webhook |
-| Setup 2 — permissions | Metadata read, Contents read & write (the tier-0 auto-merge lane's squash merge and branch delete run as the App; read suffices while `FLEET_AUTOMERGE_CLASSES` is unset), Issues read & write, Pull requests read & write, Actions read, Checks read, Commit statuses read & write (the lane publishes `trial-merge`) — no LLM role merges, and git pushes stay on SSH |
+| Setup 2 — permissions | Metadata read, Contents read & write (the tier-0 auto-merge lane's squash merge and branch delete run as the App; read suffices while `FLEET_AUTOMERGE_CLASSES` is unset), Issues read & write, Pull requests read & write, Actions read & write (the lane re-runs one cancelled required check; nothing else may use the write), Workflows read & write, Checks read, Commit statuses read & write (the lane publishes `trial-merge`) — no LLM role merges, and git pushes stay on SSH |
 | Setup 3 — install | on **both** `jakildev/IrredenEngine` and `jakildev/irreden` (an installation token only sees the repos it is installed on) |
 | Setup 4 — key | generate a private key; store it `chmod 600` outside the repo |
 | Knob `FLEET_GH_APP_ID` | the App's numeric ID, in `~/.fleet/fleet-up.conf` (sample: `scripts/fleet/fleet-up.conf.sample`) |

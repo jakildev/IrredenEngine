@@ -236,12 +236,12 @@ TEST_F(SdfBakePool, HeadlessAssetAttachesWithAnchorsMasksAndAllSixFaceBits) {
                         for (int face = 0; face < 6; ++face)
                             if (inside(cell + steps[face]))
                                 faceBits |= 1u << (2 + face);
-                    EXPECT_EQ(set.voxels_[flat].flags_ & Flags::kFaceOccludedMask, faceBits);
+                    EXPECT_EQ(set.voxels()[flat].flags_ & Flags::kFaceOccludedMask, faceBits);
                     if (active)
-                        EXPECT_NE(set.voxels_[flat].flags_ & Flags::kAoContrib, 0);
+                        EXPECT_NE(set.voxels()[flat].flags_ & Flags::kAoContrib, 0);
                     const vec3 expected =
                         vec3(cell) - vec3(2, 2, anchor == EntityAnchor::CENTER ? 2 : 4.5f);
-                    EXPECT_EQ(set.positions_[flat].pos_, expected);
+                    EXPECT_EQ(set.positions()[flat].pos_, expected);
                 }
         IREntity::destroyEntity(object);
         IREntity::getEntityManager().destroyMarkedEntities();

@@ -154,8 +154,8 @@ at 1.01 and 0.97, the same control needs a gate between them and the voxel rows:
 at `MAX_JITTER=2.0` both SDF rows pass, both voxel rows fail and the sweep exits 1.
 
 The spread is zero because the pivot-pinned voxel scene is deterministic on one
-host; it says nothing about cross-backend or cross-host differences (the OpenGL
-table is still a follow-up), and a renderer change will move the scores.
+host; it says nothing about cross-backend or cross-host differences (compare the
+[OpenGL table](#opengl--windows)), and a renderer change will move the scores.
 
 ### Open work from this table
 
@@ -251,13 +251,45 @@ so a tight temporal-curvature gate would false-positive on it. That path is
 validated by its own render-verify manifest; this harness deliberately scopes to
 the deterministic single-shape main-canvas paths so the gate stays a hard oracle.
 
+### OpenGL / Windows
+
+Measured 2026-12-29 on Windows 10 19045 (NVIDIA GeForce RTX 3060 Ti, driver
+581.80, OpenGL), `windows-debug` preset, on `origin/master` `9471fdd28`, with the
+same command, settings and gates as the [Metal
+table](#baseline-macos--metal-25601440-originmaster-renderer): `RENDER=both`,
+zoom 8, 360 steps (1°/step), 30 deg/s, `--pivot-origin`, ROI = centred half of the
+tracking crop. The framebuffer is 1280×720, a quarter of the pixels of the Metal
+run, so `interior_px` is about a quarter of the Metal count. The script ran once
+per shape, each on its own copy of one build; the captures took turns on the GPU.
+
+| shape         | path  | interior_px | jitter_score | flicker_p95 | flicker_frac | verdict |
+|---------------|-------|-------------|--------------|-------------|--------------|---------|
+| box           | SDF   | 21596       | 0.69         | 1.51        | 0.000        | PASS    |
+| box           | voxel | 26924       | 0.69         | 1.51        | 0.000        | PASS    |
+| sphere        | SDF   | 23508       | 1.01         | 1.78        | 0.000        | PASS    |
+| sphere        | voxel | 27294       | 4.72         | 8.55        | 0.823        | PASS    |
+| cylinder      | SDF   | 23620       | 0.62         | 1.69        | 0.000        | PASS    |
+| cylinder      | voxel | 26296       | 2.82         | 5.19        | 0.572        | PASS    |
+| ellipsoid     | SDF   | 10884       | 1.41         | 2.12        | 0.001        | PASS    |
+| ellipsoid     | voxel | 15490       | 2.83         | 5.13        | 0.424        | PASS    |
+| cone          | SDF   | 17728       | 0.37         | 1.28        | 0.000        | PASS    |
+| cone          | voxel | 20548       | 2.53         | 7.95        | 0.447        | PASS    |
+| torus         | SDF   | 28732       | 0.97         | 1.69        | 0.000        | PASS    |
+| torus         | voxel | 31400       | 3.43         | 7.93        | 0.509        | PASS    |
+| wedge         | SDF   | 20284       | 0.80         | 2.53        | 0.007        | PASS    |
+| wedge         | voxel | 26150       | 0.84         | 1.78        | 0.001        | PASS    |
+| curved_panel  | SDF   | 14024       | 1.91         | 3.19        | 0.088        | PASS    |
+| curved_panel  | voxel | 19134       | 0.94         | 2.07        | 0.000        | PASS    |
+
+All eight sweeps exit 0: 16 of 16 runs pass. Every `jitter_score` is within 0.02
+of its Metal row, the largest gap being curved_panel SDF. The row closest to its
+gate is the same one, sphere voxel at 4.72 against 5.0.
+
 ### OpenGL / Linux
 
-The metric is backend-agnostic (luminance curvature), so the same two gates apply
-to OpenGL. This table is the **Metal** baseline (the authoring host); the
-OpenGL/Linux baseline is captured by running the identical command on a Linux
-host (cross-host smoke or a Linux worker) and is a follow-up — the renderer
-behaviour, not the harness, is what differs between backends.
+No Linux reading is recorded. The metric is backend-agnostic (luminance
+curvature), so the same two gates apply; the table comes from the identical
+command on a Linux host.
 
 ## Reproducing
 

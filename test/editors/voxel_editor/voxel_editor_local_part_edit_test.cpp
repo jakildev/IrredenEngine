@@ -90,13 +90,9 @@ TEST_F(VoxelEditorLocalPartEdit, ProxyKeepsNestedPoseAndEachRenderModeAndNeverBe
 }
 
 TEST_F(VoxelEditorLocalPartEdit, AuthoredEditsDoNotOverwriteRotatedSourceWithRasterOutput) {
-    auto entity = IREntity::createEntity(IRComponents::C_VoxelSetNew{});
-    auto &set = IREntity::getComponent<IRComponents::C_VoxelSetNew>(entity);
-    std::vector<IRComponents::C_Voxel> raster(8, IRComponents::C_Voxel{IRMath::Color{0, 0, 0, 0}});
-    raster[2].color_ = IRMath::Color{99, 0, 0, 255};
-    set.size_ = IRMath::ivec3(2);
-    set.numVoxels_ = 8;
-    set.voxels_ = raster;
+    const auto canvas = IREntity::createEntity(IRComponents::C_VoxelPool{IRMath::ivec3(2)});
+    IRComponents::C_VoxelSetNew set{IRMath::ivec3(2), IRMath::Color{0, 0, 0, 0}, false, canvas};
+    set.voxels()[2].color_ = IRMath::Color{99, 0, 0, 255};
     set.captureRotationSource(
         std::vector<IRComponents::C_Voxel>(8, IRComponents::C_Voxel{IRMath::Color{0, 0, 0, 0}})
     );
@@ -105,10 +101,7 @@ TEST_F(VoxelEditorLocalPartEdit, AuthoredEditsDoNotOverwriteRotatedSourceWithRas
     set.resyncAfterAuthoredEdits();
     EXPECT_EQ(set.authoredRecords()[1].color_.red_, 31);
     EXPECT_EQ(set.authoredRecords()[2].color_.alpha_, 0);
-    EXPECT_EQ(raster[2].color_.red_, 99);
-    // The synthetic span owns no pool allocation.
-    set.numVoxels_ = 0;
-    set.voxels_ = {};
+    EXPECT_EQ(set.voxels()[2].color_.red_, 99);
 }
 
 TEST_F(VoxelEditorLocalPartEdit, RefreshRefusesChangedExtentAndMissingSource) {

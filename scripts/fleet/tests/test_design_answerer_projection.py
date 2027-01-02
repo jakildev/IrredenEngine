@@ -92,6 +92,21 @@ class DesignItems(unittest.TestCase):
         self.assertEqual(project_design_answerer(state), [])
         self.assertEqual(slice_design_answerer(state)["design_prs"], [])
 
+    def test_budget_includes_epic_children_after_publication(self):
+        pr = dict(_pr(500, labels=["fleet:wip", "fleet:design-blocked"]), review_rounds=4)
+        for epics in ([], [_epic(10, checklist=[1])]):
+            state = _state(epics=epics, prs=[pr])
+            self.assertEqual(project_design_answerer(state),
+                             [{"kind": "design", "repo": "engine", "pr": 500}])
+            self.assertEqual(slice_design_answerer(state)["design_prs"][0]["review_rounds"], 4)
+            pr["pending_fleet_review"] = {"phase": "prepared"}
+            self.assertEqual(project_design_answerer(state), [])
+            self.assertEqual(slice_design_answerer(state)["design_prs"], [])
+            del pr["pending_fleet_review"]
+            pr["labels"].append("fleet:needs-human")
+            self.assertEqual(project_design_answerer(state), [])
+            pr["labels"].pop()
+
     def test_unblocked_pr_disappears(self):
         state = _state(prs=[_pr(500, labels=["fleet:wip", "fleet:design-unblocked"])])
         self.assertEqual(project_design_answerer(state), [])

@@ -806,7 +806,8 @@ def derive_closes_refs(body, repo):
 # pending_fleet_review added (key omitted when none). A schema-15 record would
 # offer a published transaction to the legacy verdict replay.
 # 17 carries the first observation and short-check admission across 304s.
-PR_RECORD_SCHEMA = 17
+# 18 requires both short-check admission and review_rounds for design routing.
+PR_RECORD_SCHEMA = 18
 
 # statusCheckRollup reduced to the one reading the merger signal needs.
 # mergeStateStatus cannot make this cut: GitHub reports UNSTABLE for a check
@@ -1106,6 +1107,7 @@ def _fetch_prs_graphql(repo, keep=None):
         # role, and as the newest review it would stand in for the fleet's.
         raw_reviews = fleet_trust.insider_rows(pr.get("reviews"))
         # Derived while every review body is live; see _verdict_event_at.
+        pr["review_rounds"] = fleet_review_replay.round_count(raw_reviews)
         pr["fleet_review_at"] = fleet_review_replay.fleet_review_at(
             raw_reviews, pr.get("headRefOid"))
         pr["verdict_event_at"] = _verdict_event_at(repo, pr)
@@ -3736,13 +3738,13 @@ _pending_review_memo = {}  # repo key -> (PR stamps, read at, {number: summary})
 
 
 def enrich_pending_reviews(state):
-    """Stamp `pending_fleet_review` on every PR whose head carries an
-    interrupted review transaction. The PR list cannot supply it: the scout
-    reads as the App, and GitHub shows a pending review only to its author.
-    One query per repo, skipped while no PR moved and none is signalled: a
-    claim's add and release each bump `updatedAt`, and a signal matters only
-    once the claim is gone. A failed read keeps the last answer and retries
-    next tick."""
+    """Stamp `pending_fleet_review` on every PR that carries an interrupted
+    review transaction of its head, or a budget park of any. The PR list
+    cannot supply it: the scout reads as the App, and GitHub shows a pending
+    review only to its author. One query per repo, skipped while no PR moved
+    and none is signalled: a claim's add and release each bump `updatedAt`,
+    and a signal matters only once the claim is gone. A failed read keeps the
+    last answer and retries next tick."""
     now = time.monotonic()
     for repo_key, repo_state in state["repos"].items():
         prs = repo_state.get("prs") or []
@@ -3764,7 +3766,8 @@ def enrich_pending_reviews(state):
                     continue
         for pr in prs:
             found = memo[2].get(pr.get("number"))
-            if found and found["head"] == pr.get("headRefOid"):
+            if found and (found["head"] == pr.get("headRefOid")
+                          or found["edge"] in fleet_review_replay.ROUTES):
                 pr["pending_fleet_review"] = found
             else:
                 pr.pop("pending_fleet_review", None)
@@ -4210,8 +4213,8 @@ def _reviewable(pr, labels, head_labels):
 
 
 def _replay_admissible(labels):
-    """An interrupted transaction is finished or withdrawn without a label
-    write, so no park or merge state holds it back; only a live claim does."""
+    """An interrupted transaction touches no label but its own edge's, so no
+    park or merge state holds it back; only a live claim does."""
     return not any(label.startswith(SEMANTIC_CONFLICT_SKIP_PREFIXES) for label in labels)
 
 
@@ -4493,9 +4496,10 @@ def _automerge_lane():
             for repo, slug in REPO_SWEEP_SLUGS.items() if repo in lane.repos}
 
 
-def _automerge_takes(lane, pr, labels):
+def _automerge_takes(lane, pr, labels, checks="green"):
     """True when nothing a PR record carries stands between `pr` and the
     auto-merge lane: tier-0's first rung merges it on the next merger tick.
+    `checks` is the check reading asked for in place of the lane's own.
 
     Account, fork and labels are the lane's own predicates. The lane's remaining
     gates (changed files read, approval provenance, a red master) are its own
@@ -4507,7 +4511,7 @@ def _automerge_takes(lane, pr, labels):
     if not lane:
         return False
     if (pr.get("isDraft") or pr.get("baseRefName", "master") != "master"
-            or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != "green"):
+            or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != checks):
         return False
     if fleet_merge_class.author_block_reason(pr.get("author"), pr.get("isCrossRepository"),
                                              frozenset(lane["authors"])):
@@ -4535,6 +4539,11 @@ def project_merger(state):
     (`state["automerge_lane"]`), a PR it can merge is a row too: its
     appearance wakes tier-0 to merge it, and the merge that removes it wakes
     tier-0 for the next one, since the lane merges one PR a run.
+
+    Such an engine PR with an open child and unread checks is a row as well. No
+    repair of tier-0 may take a parent, but the lane re-runs a cancelled required
+    check on it, in this repository alone, and only the stalled-projection re-arm
+    brings the tick.
 
     An open master-red incident is a row whatever the PRs do: tier-0's
     fleet-master-red names its culprit. The host alert shows it before the
@@ -4640,6 +4649,10 @@ def project_merger(state):
                     signal = "orphan-check"
                 elif _automerge_takes(lanes.get(repo), pr, labels):
                     signal = "auto-merge"
+                elif (repo == "engine" and pr.get("headRefName") in open_child_bases
+                      and not pr.get("not_started")
+                      and _automerge_takes(lanes.get(repo), pr, labels, checks="unread")):
+                    signal = "unread-parent"
                 else:
                     continue
             items.append({"repo": repo, "pr": pr["number"], "signal": signal})
@@ -4830,6 +4843,9 @@ def _epic_design_prs(repo_key, repo_state):
         labels = set(pr.get("labels", []))
         blocked = "fleet:design-blocked" in labels
         proposed = "fleet:design-proposed" in labels
+        if blocked and (pr.get("review_rounds", 0) > fleet_review_replay.LAST_ROUND
+                        or fleet_review_replay.transaction_pending(pr)):
+            continue
         if not (blocked or proposed):
             continue
         head = pr.get("headRefName", "")
@@ -4998,10 +5014,8 @@ def project_epic_steward(state):
 
 
 
-def _non_epic_design_blocked_prs(repo_key, repo_state):
-    """Open fleet:design-blocked PRs that branch-match no checklist child of
-    an open epic. An epic child's block is the steward's (_epic_design_prs);
-    everything else is the architect's lane, served by the design-answerer."""
+def _answerer_design_prs(repo_key, repo_state):
+    """The answerer owns review overflow even on an epic child."""
     children = {
         str(entry.get("number", ""))
         for epic in repo_state.get("epics", [])
@@ -5012,7 +5026,10 @@ def _non_epic_design_blocked_prs(repo_key, repo_state):
         if "fleet:design-blocked" not in set(pr.get("labels", [])):
             continue
         head = pr.get("headRefName", "")
-        if any(branch_matches_issue(head, child, repo_key) for child in children):
+        if fleet_review_replay.transaction_pending(pr):
+            continue
+        if pr.get("review_rounds", 0) <= fleet_review_replay.LAST_ROUND and any(
+                branch_matches_issue(head, child, repo_key) for child in children):
             continue
         out.append(pr)
     return out
@@ -5028,8 +5045,8 @@ def project_design_answerer(state):
                  fleet:needs-human; gone when the answer removes the label,
                  or when the answerer escalates a product call by adding
                  fleet:needs-human.
-    - design   — open fleet:design-blocked PR matched to no epic child (the
-                 epic-steward triages those) and not fleet:needs-human; gone
+    - design   — review overflow or non-epic design block without
+                 fleet:needs-human; gone
                  on design-unblock or on the same escalation.
     """
     items = []
@@ -5040,7 +5057,7 @@ def project_design_answerer(state):
                     and "fleet:needs-human" not in labels):
                 items.append({"kind": "proposal", "repo": repo,
                               "epic": epic.get("number")})
-        for pr in _non_epic_design_blocked_prs(repo, repo_state):
+        for pr in _answerer_design_prs(repo, repo_state):
             if "fleet:needs-human" in set(pr.get("labels", [])):
                 continue
             items.append({"kind": "design", "repo": repo, "pr": pr.get("number")})
@@ -5502,7 +5519,7 @@ def slice_design_answerer(state):
 
     - `proposals`  — every open umbrella carrying fleet:steward-proposal,
       repo-tagged (a human-parked one is listed, not triggered).
-    - `design_prs` — open design-blocked PRs matched to no epic child.
+    - `design_prs` — review overflow or non-epic design blocks.
     - `triggers`   — the projector's items verbatim.
     """
     out = {"proposals": [], "design_prs": []}
@@ -5510,7 +5527,7 @@ def slice_design_answerer(state):
         for epic in repo_state.get("epics", []):
             if "fleet:steward-proposal" in set(epic.get("labels", [])):
                 out["proposals"].append(_slice_issue_with_repo(repo_key, epic))
-        for pr in _non_epic_design_blocked_prs(repo_key, repo_state):
+        for pr in _answerer_design_prs(repo_key, repo_state):
             out["design_prs"].append(_slice_pr_with_repo(repo_key, pr))
     out["triggers"] = project_design_answerer(state)
     return out

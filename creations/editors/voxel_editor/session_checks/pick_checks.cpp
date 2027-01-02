@@ -73,7 +73,7 @@ bool evaluateCardinalPickMatchesRender(
     std::vector<int> distances;
     canvas.readDistances(distances);
 
-    const IRMath::vec3 origin = set.globalPositions_[0].pos_;
+    const IRMath::vec3 origin = set.globalPositions()[0].pos_;
     const float subdivisions = static_cast<float>(IRRender::getVoxelRenderEffectiveSubdivisions());
     // A drawn face cell is stamped with the depth of the corner-anchored
     // micro-voxel it bounds, which sits this far behind the point the ray
@@ -91,7 +91,7 @@ bool evaluateCardinalPickMatchesRender(
             kSessionRayDirection,
             set.size_,
             [&set](IRMath::ivec3 local) {
-                return set.voxels_[IRMath::index3DtoIndex1D(local, set.size_)].color_.alpha_ != 0;
+                return set.voxels()[IRMath::index3DtoIndex1D(local, set.size_)].color_.alpha_ != 0;
             }
         );
         if (!hit || hit->faceNormal_[drawn.face_ % 3] == 0)
@@ -135,11 +135,11 @@ bool evaluateSpatialPickMatchesRender(
         return false;
     }
 
-    const IRMath::vec3 origin = set.globalPositions_[0].pos_;
+    const IRMath::vec3 origin = set.globalPositions()[0].pos_;
     const float depthScale = static_cast<float>(IRRender::kDepthEncodeShift) *
                              static_cast<float>(IRRender::getVoxelRenderEffectiveSubdivisions());
     const auto active = [&set](IRMath::ivec3 local) {
-        return set.voxels_[IRMath::index3DtoIndex1D(local, set.size_)].color_.alpha_ != 0;
+        return set.voxels()[IRMath::index3DtoIndex1D(local, set.size_)].color_.alpha_ != 0;
     };
     int shown = 0;
     int agree = 0;
@@ -273,7 +273,7 @@ bool evaluateOccupancyCheck(const void *context, std::string &actual) {
         return false;
     }
     const std::size_t flat = static_cast<std::size_t>(IRMath::index3DtoIndex1D(cell, set.size_));
-    if (flat >= set.voxels_.size()) {
+    if (flat >= set.voxels().size()) {
         actual = where + " unallocated";
         return false;
     }
@@ -299,7 +299,7 @@ bool evaluateOccupancyCheck(const void *context, std::string &actual) {
     }
     // Active = non-zero alpha, the same liveness test the picker and the GPU
     // pipeline use (C_Voxel::activate / deactivate).
-    const Color color = set.voxels_[flat].color_;
+    const Color color = set.voxels()[flat].color_;
     const bool occupied = color.alpha_ != 0;
     actual = where + " occupied=" + (occupied ? "yes" : "no") +
              " want=" + (check.expectOccupied_ ? "yes" : "no");

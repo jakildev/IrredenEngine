@@ -163,8 +163,8 @@ TEST_F(VoxelRecordUploadProducerTest, SetMutatorsQueueWhatTheyWrite) {
     });
     check("carve", [&] { set.carve([](vec3 local) { return local.x > 0.0f; }); });
     check("resyncAfterRawEdits", [&] {
-        set.voxels_[4].bone_id_ = 3;
-        set.voxels_[5].deactivate();
+        set.voxels()[4].bone_id_ = 3;
+        set.voxels()[5].deactivate();
         set.resyncAfterRawEdits();
     });
     check("growAllocation", [&] {

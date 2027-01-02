@@ -140,6 +140,23 @@ class VoxelPoolIdentity {
     Token m_token;
 };
 
+// A moved pool keeps its borrowers. A copied pool binds its own arrays on
+// first use, after the vectors have been copied.
+struct VoxelPoolView {
+    std::unique_ptr<IRRender::VoxelPoolAllocation> arrays_;
+
+    VoxelPoolView() = default;
+    VoxelPoolView(const VoxelPoolView &) {}
+    VoxelPoolView(VoxelPoolView &&) noexcept = default;
+    VoxelPoolView &operator=(const VoxelPoolView &other) {
+        if (this != &other) {
+            arrays_.reset();
+        }
+        return *this;
+    }
+    VoxelPoolView &operator=(VoxelPoolView &&) noexcept = default;
+};
+
 struct C_VoxelPool {
   public:
     enum class FogCarrierPolicy : std::uint8_t {
@@ -197,6 +214,20 @@ struct C_VoxelPool {
     }
 
     C_VoxelPool() {}
+
+    const IRRender::VoxelPoolAllocation &arrayView() {
+        if (!m_view.arrays_) {
+            m_view.arrays_ =
+                std::make_unique<IRRender::VoxelPoolAllocation>(IRRender::VoxelPoolAllocation{
+                    0,
+                    m_voxelPositions,
+                    m_voxelPositionsOffset,
+                    m_voxelPositionsGlobal,
+                    m_voxelColors
+                });
+        }
+        return *m_view.arrays_;
+    }
 
     IRRender::VoxelPoolAllocation allocateVoxels(unsigned int size) {
         auto freeSpan = findFreeSpan(size);
@@ -1206,6 +1237,7 @@ struct C_VoxelPool {
     std::optional<IRMath::OrthographicViewBasis> m_boundsSpatialView;
 
     std::vector<EntityId> m_voxelEntities;
+    VoxelPoolView m_view;
     std::vector<IRRender::VoxelGpuPosition> m_voxelPositions;
     std::vector<vec3> m_voxelPositionsOffset;
     std::vector<IRRender::VoxelGpuPosition> m_voxelPositionsGlobal;

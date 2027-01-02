@@ -256,16 +256,16 @@ void paintTotemBands(C_VoxelSetNew &voxelSet) {
 void paintTotemBandsRawIdiom(C_VoxelSetNew &voxelSet) {
     const vec3 half = vec3(voxelSet.size_) * 0.5f;
     for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-        const vec3 p = voxelSet.positions_[i].pos_;
+        const vec3 p = voxelSet.positions()[i].pos_;
         Color color;
         if (!totemBandColor(p, half, color)) {
-            voxelSet.voxels_[i].deactivate();
+            voxelSet.voxels()[i].deactivate();
             continue;
         }
-        voxelSet.voxels_[i].color_ = color;
+        voxelSet.voxels()[i].color_ = color;
     }
     voxelSet.syncActiveMask();
-    IRPrefab::Voxel::recomputeFaceOccupancy(voxelSet.voxels_, voxelSet.size_);
+    IRPrefab::Voxel::recomputeFaceOccupancy(voxelSet.voxels(), voxelSet.size_);
 }
 
 // ---- Spawns ---------------------------------------------------------------

@@ -24,7 +24,7 @@ REPO = "owner/engine"
 
 def new_state(number=7, head="a" * 40, labels=(), login="jakildev", viewer=None):
     return {"number": number, "head": head, "labels": list(labels), "login": login,
-            "viewer": viewer or login, "reviews": [], "events": [], "next_id": 100,
+            "viewer": viewer or login, "reviews": [], "comments": [], "events": [], "next_id": 100,
             "log": [], "faults": [], "draft": False}
 
 
@@ -137,6 +137,12 @@ def _api(state, args, stdin):
     if endpoint == f"{base}issues/{state['number']}/events?per_page=100":
         _require(paginate and method == "GET", args)
         return "GET events", 0, json.dumps(state["events"])
+    if endpoint == f"{base}issues/{state['number']}/comments?per_page=100":
+        _require(paginate and method == "GET", args)
+        return "GET comments", 0, json.dumps(state["comments"])
+    if endpoint == f"{base}issues/{state['number']}/comments":
+        _require(method == "POST" and payload and "body" in payload, args)
+        return "POST comments", None, payload
     match = re.fullmatch(rf"{re.escape(base)}pulls/{state['number']}/reviews((?:/\w+)*)"
                          r"(?:\?per_page=100)?", endpoint or "")
     _require(match, args)
@@ -187,6 +193,11 @@ def call(state, args, stdin=None):
                 set_label(state, label, flag == "--add-label")
         code, answer = 0, ""
         state["log"].append(name)
+    elif name == "POST comments":
+        comment = {**answer, "id": _id(state), "user": {"login": state["viewer"]}}
+        state["comments"].append(comment)
+        state["log"].append(name)
+        code, answer = 0, json.dumps(comment)
     elif code is None:
         code, answer = _reviews_write(state, *answer)
         if code == 0:

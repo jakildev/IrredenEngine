@@ -46,6 +46,7 @@ jobs:
           filters: |
             covered:
               - 'scripts/**'
+              - 'engine/tools/bin/**'
               - 'test/**/*_test.sh'
               - 'test/tools/normalization_test.sh'
               - 'test/CMakeLists.txt'
@@ -64,6 +65,8 @@ jobs:
               - 'docs/perf/**'
               - 'engine/layers.json'
               - 'scripts/lint_include_layering_baseline.json'
+              - 'scripts/lint_include_weight_baseline.json'
+              - 'scripts/lint_include_weight_table.json'
               - '.github/workflows/**'
               - '.github/workflows/engine-tests.yml'
               - '.github/workflows/fleet-tests.yml'
@@ -199,12 +202,13 @@ jobs:
               - 'scripts/lint_cpp_portability.py'
               - 'engine/prefabs/irreden/render/pipeline_suite_registry.hpp'
               - 'scripts/lint_creation_pipelines.py'
-              - 'scripts/lint_creation_size.py'
+              - 'scripts/lint_creation_args.py'
               - 'scripts/lint_duplicate_functions.py'
               - 'scripts/lint_instruction_refs.py'
               - 'scripts/tests/test_lint_creation_pipelines.py'
-              - 'scripts/tests/test_lint_creation_size.py'
+              - 'scripts/tests/test_lint_creation_args.py'
               - 'scripts/lint_include_layering.py'
+              - 'scripts/lint_include_weight.py'
               - 'scripts/lint_instruction_size.py'
               - 'scripts/short_checks.py'
               - 'scripts/lint_instruction_size_baseline.json'
@@ -243,6 +247,11 @@ jobs:
               - 'scripts/verify_common.py'
               - 'test/catalog/fixtures/root/docs/design/x.md'
 
+      - name: Lint Bash builtin pipes to quiet grep
+        if: github.event_name != 'pull_request' || steps.filter.outputs.covered == 'true'
+        run: |
+          python3 scripts/fleet/lint_quiet_grep_pipes.py
+
       # The changed paths are read from the merge commit inside the tool. A fork
       # chooses their names, so they never reach this script's text.
       - name: Choose the suites
@@ -267,6 +276,7 @@ jobs:
 
       # The format suites run their real-formatting arms only with the
       # clang-format requirements-dev.txt pins, and skip them otherwise.
+      # test_ir_build_ninja_tree.sh fails without Ninja.
       - name: Install pinned clang-format
         if: steps.suites.outputs.mode != 'none'
         run: |
@@ -274,6 +284,8 @@ jobs:
           "$RUNNER_TEMP/dev/bin/pip" install --quiet -r requirements-dev.txt
           echo "CLANG_FORMAT_BIN=$RUNNER_TEMP/dev/bin/clang-format" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/dev/bin/clang-format" --version
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
 
       - name: Run fleet tool tests
         if: steps.suites.outputs.mode != 'none'

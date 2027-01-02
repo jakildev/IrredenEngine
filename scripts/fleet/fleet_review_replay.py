@@ -17,9 +17,8 @@ fleet-review-verdict's `--replay` mode:
   fleet review   a head review authored by a FLEET_REVIEW_ACTORS login, with a
                  non-empty body carrying exactly the structure review-pr
                  writes: a `**Verdict:**` line and a `Reviewed by` footer.
-  verdict event  a labeled or unlabeled event on one of the labels the four
-                 verdict edges add. An unlabel counts because a verdict
-                 cleared after the review was cleared deliberately.
+  verdict event  a labeled or unlabeled event on a verdict label or design block.
+                 A deliberate removal also supersedes the review.
   replay pending the head review is a fleet review submitted strictly after
                  the newest verdict event (or there is none). A verdict event
                  at the same second suppresses it.
@@ -57,6 +56,7 @@ import sys
 import fleet_trust
 
 VERDICT_EVENT_LABELS = frozenset({
+    "fleet:design-blocked",
     "fleet:approved", "fleet:has-nits", "fleet:needs-fix", "fleet:needs-opus-recheck",
 })
 VERDICT_EVENT_TYPES = frozenset({"labeled", "unlabeled"})
@@ -88,7 +88,12 @@ EDGE_NEEDS_FIX = "verdict-needs-fix"
 EDGE_OPUS_RECHECK = "verdict-needs-opus-recheck"
 
 
-VERDICT_EDGES = frozenset({EDGE_APPROVE, EDGE_APPROVE_NITS, EDGE_NEEDS_FIX, EDGE_OPUS_RECHECK})
+LAST_ROUND = 3
+OVER_BUDGET = "verdict-over-budget"
+OWNER = "verdict-over-budget-owner"
+ROUTES = frozenset({OVER_BUDGET, OWNER})
+VERDICT_EDGES = ROUTES | frozenset({
+    EDGE_APPROVE, EDGE_APPROVE_NITS, EDGE_NEEDS_FIX, EDGE_OPUS_RECHECK})
 
 
 def review_actors(env=None):
@@ -191,6 +196,23 @@ def verdict_edge(body):
     return EDGE_APPROVE, "approve"
 
 
+def blocking_reviews(reviews):
+    """Published needs-fix reviews in submission order, including repeated heads."""
+    rows = []
+    actors = review_actors()
+    for review in reviews:
+        _, head, submitted, state, body = _fields(review)
+        if (head and submitted and state not in UNSUBMITTED_STATES
+                and is_fleet_review(review, actors) and verdict_edge(body)[0] == EDGE_NEEDS_FIX):
+            rows.append((submitted, head, review.get("id")))
+    rows.sort(key=lambda row: row[0])
+    return [(head, review_id) for _, head, review_id in rows]
+
+
+def round_count(reviews):
+    return len({head for head, _ in blocking_reviews(reviews)})
+
+
 def provenance(body):
     """{"dispatch", "agent"} from the body's fleet-review marker, or None."""
     match = PROVENANCE_RE.search(body or "")
@@ -247,23 +269,24 @@ def journal_text(body):
 
 
 def pending_journal(reviews, head_oid, actors=None):
-    """The journal of the one adoptable pending review on `head_oid`, or None.
-    Two pending reviews, another login's, an unreadable journal, and one
-    pinned to an older head are all None: nothing acts on those."""
+    """The journal of the one pending review a replay acts on, or None.
+    Two pending reviews, another login's and an unreadable journal are all
+    None. So is one pinned to another head than `head_oid`, unless it parks
+    the PR: the park outlives a push, and only its replay publishes why."""
     actors = actors or review_actors()
     pending = [rev for rev in reviews or () if _fields(rev)[3] == "PENDING"]
     if not head_oid or len(pending) != 1:
         return None
     author, commit, _submitted, _state, body = _fields(pending[0])
     journal = parse_journal(body)
-    if (journal is None or author not in actors
-            or commit != head_oid or journal["head"] != head_oid):
+    if (journal is None or author not in actors or commit != journal["head"]
+            or (commit != head_oid and journal["edge"] not in ROUTES)):
         return None
     return journal
 
 
 def transaction_pending(pr):
-    """True for a scout PR record whose head carries an interrupted review
+    """True for a scout PR record that carries an interrupted review
     transaction. Only its `verdict-replay` may act on the PR until then."""
     return bool(pr.get("pending_fleet_review"))
 
@@ -319,6 +342,8 @@ def load_review_pages(text):
         if not isinstance(page, list):
             raise ValueError(f"reviews page is a {type(page).__name__}, not a list")
         pages.append(page)
+    if not pages:
+        raise ValueError("empty response")
     if len(pages) == 1 and pages[0] and all(isinstance(p, list) for p in pages[0]):
         pages = pages[0]
     return [review for page in pages for review in page]

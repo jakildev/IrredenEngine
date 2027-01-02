@@ -268,7 +268,7 @@ TEST_F(LodTierLua, DenseBandGatesVisibility) {
     // Gating never touches the allocation or the authored records.
     EXPECT_EQ(banded().voxelStartIdx_, span);
     EXPECT_EQ(banded().numVoxels_, 8);
-    EXPECT_EQ(banded().voxels_[0].color_.alpha_, 255);
+    EXPECT_EQ(banded().voxels()[0].color_.alpha_, 255);
     EXPECT_TRUE(drawn(IREntity::getComponent<C_VoxelSetNew>(unbanded), pool))
         << "a default-band set is never gated";
 

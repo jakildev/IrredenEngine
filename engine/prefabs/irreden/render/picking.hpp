@@ -325,7 +325,7 @@ gatherVisibleVoxelSets(IRMath::CardinalIndex cardinalIndex, const RayCastOptions
         // staged data into the pool.
         if (vs.numVoxels_ <= 0)
             return;
-        if (vs.globalPositions_.empty() || vs.voxels_.empty())
+        if (vs.globalPositions().empty() || vs.voxels().empty())
             return;
         if (vs.size_.x <= 0 || vs.size_.y <= 0 || vs.size_.z <= 0)
             return;
@@ -335,8 +335,8 @@ gatherVisibleVoxelSets(IRMath::CardinalIndex cardinalIndex, const RayCastOptions
         // from this origin in world space (axis-aligned; the engine
         // currently translates voxel sets but does not rotate
         // them). UPDATE_VOXEL_SET_CHILDREN has already refreshed
-        // globalPositions_ for this frame.
-        const IRMath::vec3 worldOrigin = vs.globalPositions_[0].pos_;
+        // globalPositions() for this frame.
+        const IRMath::vec3 worldOrigin = vs.globalPositions()[0].pos_;
         // Voxels at local [0, size-1] occupy world [-0.5, size-0.5],
         // so the inflated AABB center is `worldOrigin + (size-1)/2`
         // and the half-extent along each axis is `size/2`. Cardinal
@@ -356,7 +356,7 @@ gatherVisibleVoxelSets(IRMath::CardinalIndex cardinalIndex, const RayCastOptions
             {id,
              worldOrigin,
              vs.size_,
-             std::span<const IRComponents::C_Voxel>(vs.voxels_.data(), vs.voxels_.size()),
+             vs.voxels(),
              center - halfRange - kPickingDepthMargin,
              center + halfRange + kPickingDepthMargin}
         );
