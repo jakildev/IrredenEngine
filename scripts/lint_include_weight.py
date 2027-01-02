@@ -3,7 +3,9 @@
 The lint reads tracked files without a build. A new source inherits the largest
 budget in the nearest directory subtree with recorded sources. Each distinct
 table row counts once per source. Exact spellings take precedence over the
-longest matching directory prefix. To regenerate exact rows on macOS, run
+longest matching directory prefix. An external header with no row fails the
+run, except that `--against` reports and passes one the base lacks a row for
+too. To regenerate exact rows on macOS, run
 `python3 scripts/lint_include_weight.py --measure-table --build-dir build`
 with a configured compilation database. Each row measures one header
 preprocessed alone, rounded up to decimal kilobytes. Overlapping headers
@@ -187,7 +189,7 @@ def main(argv):
     weights, missing = scan(texts, table)
     if not weights:
         raise ValueError("no first-party sources")
-    if missing:
+    if missing and not args.against:
         print("missing weight: " + ", ".join(sorted(missing)))
         return 1
     bootstrap = args.update_baseline and not BASELINE.exists()
@@ -206,7 +208,12 @@ def main(argv):
         base_text = ratchet_against.ref_text(layering.REPO, ref, "scripts/" + BASELINE.name)
         table_text = ratchet_against.ref_text(layering.REPO, ref, "scripts/" + TABLE.name)
         base_table = read_map(table_text) if table_text else table
-        before, _ = scan(layering.ref_texts(ref), base_table)
+        before, base_missing = scan(layering.ref_texts(ref), base_table)
+        if missing & base_missing:
+            print("inherited missing weight: " + ", ".join(sorted(missing & base_missing)))
+        if missing - base_missing:
+            print("missing weight: " + ", ".join(sorted(missing - base_missing)))
+            return 1
         base = budgets(before, base_table, read_map(base_text) if base_text else baseline)
     print("First-party header bytes (largest first):")
     for path in sorted(weights, key=lambda p: (-weights[p][0], p)):
