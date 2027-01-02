@@ -7,7 +7,10 @@
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/job/worker_block_queue.hpp>
 #include <irreden/math/physics.hpp>
+#include <irreden/system/cadence_class_tags.hpp>
+#include <irreden/system/components/component_static.hpp>
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
@@ -456,6 +459,8 @@ template <> struct System<COLLISION_RESPONSE> {
         std::size_t supportCount_ = 0;
         bool floorSupport_ = false;
         CadenceClassId class_ = kDefaultCadenceClass;
+        // The executor whose support ids the range above is in.
+        std::uint32_t supportWorker_ = 0;
     };
 
     // A run of one worker's solid contacts.
@@ -532,7 +537,9 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<detail::CollisionSolid>> solidsByWorker_;
     std::vector<std::vector<detail::ResolvedCollisionContact>> contactsByWorker_;
     std::vector<std::vector<ContactRecord>> contactRecordsByWorker_;
-    std::vector<std::vector<SleepResult>> sleepResultsByWorker_;
+    // At most one result per row of the update's dispatches, in no order.
+    IRJob::WorkerBlockQueue<SleepResult> sleepResults_;
+    std::size_t dispatchedRows_ = 0;
     std::vector<std::vector<IREntity::EntityId>> sleepSupportsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> wakeIdsByWorker_;
     std::vector<WorkerCounts> countsByWorker_;
@@ -559,6 +566,10 @@ template <> struct System<COLLISION_RESPONSE> {
         if (class_ == kDefaultCadenceClass) {
             beginUpdate();
         }
+        // An opted-in row stores its result only at the end of the update, so
+        // the bound counts the rows of earlier classes, not their results.
+        dispatchedRows_ += countClassRows();
+        sleepResults_.reserve(dispatchedRows_);
         if (deliverContacts_ || kCheckBodyRows || resolveBodies_) {
             fillBodyRecords();
         }
@@ -606,7 +617,6 @@ template <> struct System<COLLISION_RESPONSE> {
             solidsByWorker_.resize(slots);
             contactsByWorker_.resize(slots);
             contactRecordsByWorker_.resize(slots);
-            sleepResultsByWorker_.resize(slots);
             sleepSupportsByWorker_.resize(slots);
             wakeIdsByWorker_.resize(slots);
             bodyRowsByWorker_.resize(slots);
@@ -643,9 +653,8 @@ template <> struct System<COLLISION_RESPONSE> {
             records.clear();
             records.reserve(6u);
         }
-        for (std::vector<SleepResult> &results : sleepResultsByWorker_) {
-            results.clear();
-        }
+        dispatchedRows_ = 0;
+        sleepResults_.reset(0);
         for (std::vector<IREntity::EntityId> &supports : sleepSupportsByWorker_) {
             supports.clear();
         }
@@ -675,7 +684,6 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<detail::CollisionSolid> &solids = solidsByWorker_[worker];
         std::vector<detail::ResolvedCollisionContact> &contacts = contactsByWorker_[worker];
         std::vector<ContactRecord> &contactRecords = contactRecordsByWorker_[worker];
-        std::vector<SleepResult> &sleepResults = sleepResultsByWorker_[worker];
         std::vector<IREntity::EntityId> &sleepSupports = sleepSupportsByWorker_[worker];
         std::vector<IREntity::EntityId> &wakeIds = wakeIdsByWorker_[worker];
         WorkerCounts &counts = countsByWorker_[worker];
@@ -762,7 +770,7 @@ template <> struct System<COLLISION_RESPONSE> {
             for (const detail::ResolvedCollisionContact &contact : contacts) {
                 sleepSupports.push_back(contact.solid_);
             }
-            sleepResults.push_back(
+            sleepResults_.push(
                 SleepResult{
                     entity,
                     localTransform,
@@ -774,7 +782,8 @@ template <> struct System<COLLISION_RESPONSE> {
                     supportOffset,
                     sleepSupports.size() - supportOffset,
                     restsOnFloor(worldTransform.translation_, collider, response),
-                    class_
+                    class_,
+                    static_cast<std::uint32_t>(worker)
                 }
             );
         }
@@ -820,32 +829,28 @@ template <> struct System<COLLISION_RESPONSE> {
             }
         }
         const std::uint64_t tick = IRSystem::getEventTickCount(IRTime::Events::UPDATE);
-        for (std::size_t worker = 0; worker < sleepResultsByWorker_.size(); ++worker) {
-            const std::vector<SleepResult> &results = sleepResultsByWorker_[worker];
-            std::vector<IREntity::EntityId> &supports = sleepSupportsByWorker_[worker];
-            for (const SleepResult &result : results) {
-                const std::uint64_t interval =
-                    result.class_ == kDefaultCadenceClass
-                        ? 1u
-                        : IRSystem::cadenceClassTicks(IRTime::Events::UPDATE, result.class_);
-                if (IRPrefab::Collision::observeRested(
-                        result.entity_,
-                        result.local_,
-                        result.world_,
-                        result.velocity_,
-                        result.collider_,
-                        result.layer_,
-                        result.response_,
-                        std::span<IREntity::EntityId>(supports)
-                            .subspan(result.supportOffset_, result.supportCount_),
-                        result.floorSupport_,
-                        tick,
-                        interval
-                    )) {
-                    rested.push_back(result.entity_);
-                }
+        sleepResults_.forEach([&](const SleepResult &result) {
+            const std::uint64_t interval =
+                result.class_ == kDefaultCadenceClass
+                    ? 1u
+                    : IRSystem::cadenceClassTicks(IRTime::Events::UPDATE, result.class_);
+            if (IRPrefab::Collision::observeRested(
+                    result.entity_,
+                    result.local_,
+                    result.world_,
+                    result.velocity_,
+                    result.collider_,
+                    result.layer_,
+                    result.response_,
+                    std::span<IREntity::EntityId>(sleepSupportsByWorker_[result.supportWorker_])
+                        .subspan(result.supportOffset_, result.supportCount_),
+                    result.floorSupport_,
+                    tick,
+                    interval
+                )) {
+                rested.push_back(result.entity_);
             }
-        }
+        });
         for (auto evidence = index_->sleepEvidence_.begin();
              evidence != index_->sleepEvidence_.end();) {
             if (evidence->second.lastTick_ + evidence->second.interval_ > tick) {
@@ -1473,7 +1478,7 @@ template <> struct System<COLLISION_RESPONSE> {
              ++support) {
             supports.push_back(support->second);
         }
-        sleepResultsByWorker_[0].push_back(
+        sleepResults_.push(
             SleepResult{
                 row.entity_,
                 *row.local_,
@@ -1485,9 +1490,32 @@ template <> struct System<COLLISION_RESPONSE> {
                 supportOffset,
                 supports.size() - supportOffset,
                 restsOnFloor(body.position_, row.collider_, *row.response_),
-                IRPrefab::ColliderIndex::flagsClass(row.flags_)
+                IRPrefab::ColliderIndex::flagsClass(row.flags_),
+                0u
             }
         );
+    }
+
+    // The rows this dispatch visits. A body created since the index was built
+    // has a row and no index record.
+    std::size_t countClassRows() const {
+        const CadenceClassTags tags = CadenceClassTags::find();
+        std::size_t rows = 0;
+        for (const IREntity::ArchetypeNode *node : IREntity::queryArchetypeNodesSimple(
+                 IREntity::getArchetype<
+                     C_LocalTransform,
+                     C_WorldTransform,
+                     C_Velocity3D,
+                     C_ColliderIso3DAABB,
+                     C_CollisionLayer,
+                     C_CollisionResponse>(),
+                 IREntity::getArchetype<C_Static, C_Sleeping>()
+             )) {
+            if (tags.classOf(node->type_) == class_) {
+                rows += static_cast<std::size_t>(node->length_);
+            }
+        }
+        return rows;
     }
 
     // The index records of this dispatch's class, whose bodies alone it

@@ -1,6 +1,7 @@
 #include <irreden/ir_job.hpp>
 #include <irreden/job/dispatch_order.hpp>
 #include <irreden/job/job_manager.hpp>
+#include <irreden/job/worker_block_queue.hpp>
 
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
@@ -22,6 +23,10 @@ void registerSelf(enki::TaskScheduler &scheduler);
 
 extern thread_local int t_workerId;
 extern thread_local bool t_registered;
+
+void assertBlockWithinBound([[maybe_unused]] std::size_t end, [[maybe_unused]] std::size_t slots) {
+    IR_ASSERT(end <= slots, "WorkerBlockQueue took more entries than its population bound");
+}
 } // namespace detail
 
 namespace {

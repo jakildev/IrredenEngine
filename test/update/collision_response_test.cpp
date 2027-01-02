@@ -1,3 +1,4 @@
+#include "common/allocation_counter.hpp"
 #include "common/scoped_temp_dir.hpp"
 
 #include <gtest/gtest.h>
@@ -37,6 +38,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <list>
@@ -44,6 +47,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -140,11 +144,8 @@ class CollisionResponseTest : public testing::Test {
     }
 
     std::size_t deferredSleepResultCount() const {
-        std::size_t count = 0;
-        for (const auto &results : responseSystem().sleepResultsByWorker_) {
-            count += results.size();
-        }
-        return count;
+        return IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response)
+            ->sleepResults_.size();
     }
 
     static EntityId makeBox(vec3 translation, vec3 halfExtents, vec3 centerOffset = vec3(0.0f)) {
@@ -1684,6 +1685,18 @@ TEST_P(CollisionSleepTest, AwakeSupportSkipsDeferredSleepWorkUntilDeclaredAndSet
     EXPECT_TRUE(IRPrefab::Collision::isSleeping(body));
 }
 
+// A body flush on its own floor plane, touching no collider.
+EntityId makeFloorBody(float x, std::uint32_t mask, bool rests) {
+    return IREntity::createEntity(
+        C_LocalTransform{vec3(x, 0.0f, -0.5f)},
+        C_Velocity3D{vec3(0.0f)},
+        C_Acceleration3D{0.0f, 0.0f, kGravity},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{kBodyLayer, mask, true},
+        C_CollisionResponse{0.0f, 0.0f, rests, 0.0f}
+    );
+}
+
 class CollisionSleepResponseWorkersTest : public testing::TestWithParam<int> {
   protected:
     CollisionSleepResponseWorkersTest()
@@ -1700,17 +1713,6 @@ class CollisionSleepResponseWorkersTest : public testing::TestWithParam<int> {
 
     void tick() {
         m_systemManager.executePipeline(IRTime::Events::UPDATE);
-    }
-
-    static EntityId makeFloorBody(float x, std::uint32_t mask, bool rests) {
-        return IREntity::createEntity(
-            C_LocalTransform{vec3(x, 0.0f, -0.5f)},
-            C_Velocity3D{vec3(0.0f)},
-            C_Acceleration3D{0.0f, 0.0f, kGravity},
-            C_ColliderIso3DAABB{vec3(0.5f)},
-            C_CollisionLayer{kBodyLayer, mask, true},
-            C_CollisionResponse{0.0f, 0.0f, rests, 0.0f}
-        );
     }
 
     void sleep(EntityId body) {
@@ -1810,6 +1812,260 @@ TEST_P(CollisionSleepResponseWorkersTest, AwakeRowsOfASettledStressSceneStillFil
 INSTANTIATE_TEST_SUITE_P(
     InlineAndTwoWorkers, CollisionSleepResponseWorkersTest, testing::Values(0, 2)
 );
+
+// Dispatches the response's own hooks from a probe system that counts the
+// allocations of each row call on the thread that runs it. Every body rests on
+// its own floor plane with no solid and no contact buffer in the world, so a
+// call stores a sleep result and nothing else.
+class CollisionResponseSleepResultTest : public testing::Test {
+  protected:
+    using Response = IRSystem::System<IRSystem::COLLISION_RESPONSE>;
+    static constexpr int kProbeGrain = 64;
+
+    struct alignas(64) Executor {
+        std::size_t calls_ = 0;
+        std::size_t allocations_ = 0;
+        std::size_t growingCalls_ = 0;
+    };
+
+    CollisionResponseSleepResultTest()
+        : m_response{IRSystem::getSystemParams<Response>(
+              IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>()
+          )} {
+        const IRSystem::SystemId probe = IRSystem::createSystem<
+            C_LocalTransform,
+            C_WorldTransform,
+            C_Velocity3D,
+            const C_ColliderIso3DAABB,
+            const C_CollisionLayer,
+            C_CollisionResponse,
+            IRSystem::ParallelSafe>(
+            "CollisionResponseProbe",
+            [this](
+                EntityId entity,
+                C_LocalTransform &local,
+                C_WorldTransform &world,
+                C_Velocity3D &velocity,
+                const C_ColliderIso3DAABB &collider,
+                const C_CollisionLayer &layer,
+                C_CollisionResponse &response
+            ) {
+                Executor &executor = m_executors[static_cast<std::size_t>(IRJob::workerId())];
+                if (executor.calls_ == 0u) {
+                    waitForExecutors();
+                }
+                const IRTest::AllocationCounter allocations;
+                m_response->tick(entity, local, world, velocity, collider, layer, response);
+                const std::size_t allocated = allocations.allocations();
+                ++executor.calls_;
+                executor.allocations_ += allocated;
+                executor.growingCalls_ += allocated > 0u ? 1u : 0u;
+            },
+            [this]() { m_response->beginTick(); },
+            [this]() { m_response->endTick(); },
+            IRSystem::RelationParams<>{},
+            nullptr,
+            IRSystem::Concurrency::PARALLEL_FOR,
+            kProbeGrain
+        );
+        m_systemManager.registerPipeline(
+            IRTime::Events::UPDATE,
+            {IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
+             IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
+             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
+             IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>(),
+             IRSystem::createFrameSystem("LateBodies", [this]() { makeLateBodies(); }),
+             probe}
+        );
+    }
+
+    // Holds each executor at its first row until `m_minExecutors` have one, so
+    // a loaded host cannot leave every row to one thread. The deadline turns a
+    // pool that never starts a second executor into a failure.
+    void waitForExecutors() {
+        m_arrived.fetch_add(1);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (m_arrived.load() < m_minExecutors && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+    }
+
+    Executor tick() {
+        m_executors.assign(static_cast<std::size_t>(IRJob::workerCount()) + 1u, Executor{});
+        m_arrived = 0;
+        m_systemManager.executePipeline(IRTime::Events::UPDATE);
+        Executor total;
+        for (const Executor &executor : m_executors) {
+            total.calls_ += executor.calls_;
+            total.allocations_ += executor.allocations_;
+            total.growingCalls_ += executor.growingCalls_;
+        }
+        return total;
+    }
+
+    std::size_t participants() const {
+        return static_cast<std::size_t>(
+            std::count_if(m_executors.begin(), m_executors.end(), [](const Executor &executor) {
+                return executor.calls_ > 0u;
+            })
+        );
+    }
+
+    void growTo(int bodies) {
+        for (; m_bodies < bodies; ++m_bodies) {
+            makeFloorBody(2.0f * static_cast<float>(m_bodies), kBoxLayer, true);
+        }
+    }
+
+    // Bodies as this update's integration would have left them: past their
+    // floor by one step of gravity.
+    void makeLateBodies() {
+        const float dt = static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
+        const float fall = kGravity * dt;
+        for (; m_lateBodies > 0; --m_lateBodies, ++m_bodies) {
+            const vec3 position(2.0f * static_cast<float>(m_bodies), 0.0f, -0.5f + fall * dt);
+            C_WorldTransform world;
+            world.translation_ = position;
+            IREntity::createEntity(
+                C_LocalTransform{position},
+                world,
+                C_Velocity3D{vec3(0.0f, 0.0f, fall)},
+                C_Acceleration3D{0.0f, 0.0f, kGravity},
+                C_ColliderIso3DAABB{vec3(0.5f)},
+                C_CollisionLayer{kBodyLayer, kBoxLayer, true},
+                C_CollisionResponse{0.0f, 0.0f, true, 0.0f}
+            );
+        }
+    }
+
+    void expectOneResultPerBody() {
+        std::vector<EntityId> entities;
+        m_response->sleepResults_.forEach([&entities](const Response::SleepResult &result) {
+            entities.push_back(result.entity_);
+        });
+        std::sort(entities.begin(), entities.end());
+        EXPECT_EQ(entities.size(), static_cast<std::size_t>(m_bodies));
+        EXPECT_EQ(std::adjacent_find(entities.begin(), entities.end()), entities.end());
+    }
+
+    IRTime::TimeManager m_timeManager;
+    IREntity::EntityManager m_entityManager;
+    IRSystem::SystemManager m_systemManager;
+    std::unique_ptr<IRJob::JobManager> m_jobs;
+    Response *m_response;
+    std::vector<Executor> m_executors;
+    std::atomic<std::size_t> m_arrived{0};
+    std::size_t m_minExecutors = 1;
+    int m_bodies = 0;
+    int m_lateBodies = 0;
+};
+
+TEST_F(CollisionResponseSleepResultTest, GrowingPopulationAllocatesNothingInTheRowCall) {
+    for (const int bodies : {1, 64, 1000}) {
+        growTo(bodies);
+        const Executor total = tick();
+        EXPECT_EQ(total.calls_, static_cast<std::size_t>(bodies));
+        EXPECT_EQ(total.allocations_, 0u) << total.growingCalls_ << " growing calls at " << bodies;
+        expectOneResultPerBody();
+    }
+}
+
+TEST_F(CollisionResponseSleepResultTest, AnySplitAcrossWorkersStaysWithinOneBoundedStore) {
+    constexpr int kBodies = 4096;
+    // Room one executor may hold beyond the rows, whatever the population.
+    constexpr std::size_t kExecutorAllowance = 128;
+    m_jobs = std::make_unique<IRJob::JobManager>(4);
+    ASSERT_GE(IRJob::workerCount(), 1);
+    m_minExecutors = 2;
+    growTo(kBodies);
+    for (int update = 0; update < 2; ++update) {
+        SCOPED_TRACE(update);
+        EXPECT_EQ(tick().calls_, static_cast<std::size_t>(kBodies));
+        EXPECT_GE(participants(), 2u);
+        for (std::size_t slot = 0; slot < m_executors.size(); ++slot) {
+            EXPECT_EQ(m_executors[slot].allocations_, 0u)
+                << "executor " << slot << " ran " << m_executors[slot].calls_ << " rows";
+            RecordProperty(
+                "update" + std::to_string(update) + "_executor" + std::to_string(slot) + "_rows",
+                static_cast<int>(m_executors[slot].calls_)
+            );
+        }
+        expectOneResultPerBody();
+        EXPECT_LE(
+            m_response->sleepResults_.capacity(),
+            2u * static_cast<std::size_t>(kBodies) + m_executors.size() * kExecutorAllowance
+        );
+    }
+}
+
+TEST_F(CollisionResponseSleepResultTest, BodiesCreatedAfterTheIndexBuildAreProvisionedFor) {
+    constexpr int kIndexed = 40;
+    constexpr int kLate = 400;
+    growTo(kIndexed);
+    m_lateBodies = kLate;
+    const Executor total = tick();
+    EXPECT_EQ(
+        IREntity::singleton<IRComponents::C_ColliderIndex>().movers_.size(),
+        static_cast<std::size_t>(kIndexed)
+    );
+    EXPECT_EQ(total.calls_, static_cast<std::size_t>(kIndexed + kLate));
+    EXPECT_EQ(total.allocations_, 0u) << total.growingCalls_ << " growing calls";
+    expectOneResultPerBody();
+}
+
+// Support ids are stored per executor and a result only names its range in
+// them, so a result must find the range of the executor that ran its row.
+TEST_F(CollisionResponseSleepResultTest, ResultsFromEveryExecutorNameTheirOwnSupports) {
+    constexpr int kBodies = 600;
+    m_jobs = std::make_unique<IRJob::JobManager>(4);
+    ASSERT_GE(IRJob::workerCount(), 1);
+    m_minExecutors = 2;
+    m_systemManager.registerPipeline(
+        IRTime::Events::RENDER,
+        {IRSystem::createFrameSystem("SleepResultRender", []() {})}
+    );
+    std::vector<EntityId> solids;
+    for (int i = 0; i < kBodies; ++i) {
+        solids.push_back(
+            IREntity::createEntity(
+                C_LocalTransform{vec3(2.0f * static_cast<float>(i), 0.0f, 0.5f)},
+                C_ColliderIso3DAABB{vec3(0.5f)},
+                C_CollisionLayer{kBoxLayer, 0u, true},
+                IRComponents::C_Static{}
+            )
+        );
+    }
+    for (int frame = 0; frame < 12; ++frame) {
+        tick();
+        IRPrefab::Static::drain();
+        m_systemManager.executePipeline(IRTime::Events::RENDER);
+        IRPrefab::Static::drain();
+    }
+    std::vector<std::pair<EntityId, EntityId>> expected;
+    for (const EntityId solid : solids) {
+        ASSERT_TRUE(IRPrefab::Static::isSettled(solid));
+        const EntityId body = makeFloorBody(2.0f * static_cast<float>(m_bodies++), kBoxLayer, true);
+        IREntity::getComponent<C_CollisionResponse>(body).hasFloor_ = false;
+        expected.emplace_back(body, solid);
+    }
+
+    EXPECT_EQ(tick().calls_, static_cast<std::size_t>(kBodies));
+    EXPECT_GE(participants(), 2u);
+    std::vector<std::pair<EntityId, EntityId>> found;
+    m_response->sleepResults_.forEach([&](const Response::SleepResult &result) {
+        const std::vector<EntityId> &supports =
+            m_response->sleepSupportsByWorker_[result.supportWorker_];
+        const bool inRange = result.supportCount_ == 1u && result.supportOffset_ < supports.size();
+        EXPECT_TRUE(inRange) << "body " << result.entity_;
+        found.emplace_back(
+            result.entity_,
+            inRange ? supports[result.supportOffset_] : IREntity::kNullEntity
+        );
+    });
+    std::sort(found.begin(), found.end());
+    std::sort(expected.begin(), expected.end());
+    EXPECT_TRUE(found == expected);
+}
 
 TEST_P(CollisionSleepContactHoldTest, PromotionAndWakeHoldContactWithoutEdges) {
     const EntityId support = makeListeningSupport();
