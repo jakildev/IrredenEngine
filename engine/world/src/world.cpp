@@ -7,6 +7,7 @@
 #include <irreden/ir_job.hpp>
 #include <irreden/ir_audio.hpp>
 #include <irreden/ir_window.hpp>
+#include <irreden/render/frame_object_scope.hpp>
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/render/gui_canvas.hpp>
 #include <irreden/render/run_profile.hpp>
@@ -600,6 +601,9 @@ struct World::FrameStages {
             window.getWindowMode()
         );
         LiveResizeFrameHook hook(window, [this]() {
+            // A drag draws many frames inside one event poll, so the loop's own
+            // scope would hold every one of them until the drag ends.
+            const IRRender::FrameObjectScope frameObjects;
             auto *device = IRRender::device();
             device->prepareCpuFrame(paceFrames_);
             device->setLiveResizePresent(true);
@@ -735,6 +739,7 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
             IRPlatform::kIsOpenGL ? "opengl_frame_pacing" : "metal_frame_overlap";
         const bool paceFrames = m_worldConfig[pacingSetting].get_boolean();
         while (!failedBeforeFirstFrame && !m_IRGLFWWindow.shouldClose()) {
+            const IRRender::FrameObjectScope frameObjects;
             if (desktop) {
                 m_windowPlacement->observe(placementWindow);
             }

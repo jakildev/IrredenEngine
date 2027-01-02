@@ -728,12 +728,11 @@ class MetalRenderDevice final : public RenderDevice {
     // clear are exactly the ones a presented frame uses.
     void initOffscreenTarget(int width, int height, int refreshHz) {
         releaseOffscreenTarget();
-        auto *descriptor = MTL::TextureDescriptor::texture2DDescriptor(
-            MTL::PixelFormatBGRA8Unorm,
-            static_cast<NS::UInteger>(width),
-            static_cast<NS::UInteger>(height),
-            false
-        );
+        auto *descriptor = MTL::TextureDescriptor::alloc()->init();
+        descriptor->setTextureType(MTL::TextureType2D);
+        descriptor->setPixelFormat(MTL::PixelFormatBGRA8Unorm);
+        descriptor->setWidth(static_cast<NS::UInteger>(width));
+        descriptor->setHeight(static_cast<NS::UInteger>(height));
         descriptor->setUsage(
             static_cast<MTL::TextureUsage>(
                 MTL::TextureUsageRenderTarget | MTL::TextureUsageShaderRead

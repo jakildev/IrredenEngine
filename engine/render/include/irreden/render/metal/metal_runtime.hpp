@@ -165,6 +165,8 @@ void failNextMetalRenderPipelineForTesting();
 bool consumeMetalRenderPipelineFailureForTesting();
 
 void setMetalCommandBuffer(MTL::CommandBuffer *commandBuffer);
+// Retains the drawable until it is replaced or cleared, so a frame that never
+// presents leaves no dangling pointer once its FrameObjectScope closes.
 void setMetalDrawable(CA::MetalDrawable *drawable);
 void setMetalDepthTestEnabled(bool enabled);
 void setMetalDepthWriteEnabled(bool enabled);
