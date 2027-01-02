@@ -13,6 +13,8 @@ source "$SCRIPT_DIR/lib_run_all.sh"
 source "$SCRIPT_DIR/lib_run_all_processes.sh"
 # shellcheck source=scripts/fleet/tests/lib_run_all_leftovers.sh
 source "$SCRIPT_DIR/lib_run_all_leftovers.sh"
+# shellcheck source=scripts/fleet/tests/lib_run_all_detached.sh
+source "$SCRIPT_DIR/lib_run_all_detached.sh"
 
 echo "T44: a suite passes only when the process table has shown that it left nothing running"
 d=$(new_repo_sandbox t44)
@@ -47,7 +49,7 @@ for arm in timed untimed jobs; do
     assert_eq "$lines" "$undrained_lines" "T44 $arm: a passed and a skipped suite both count as failed"
     assert_eq "$(grep -cFx "$note" <<<"$out")" "3" "T44 $arm: each result block says that processes may still run"
     assert_eq "$(grep -cFx '      | the process table could not be read' <<<"$out")" "3" "T44 $arm: ... and why"
-    assert_eq "$left" "$(grep -c . "$TREE_DIR/pids")" "T44 $arm: control: what the suites left did still run"
+    assert_eq "$left" "$(tree_started | grep -c .)" "T44 $arm: control: what the suites left did still run"
 done
 
 # The process this ps adds is in the suite's group and does not end.
@@ -233,9 +235,9 @@ if [[ -e "$TREE_DIR/orphaned" ]]; then
 fi
 printf '%s\n' "$table"
 EOF
-    printf '#!/usr/bin/env bash\n[[ "$1" == -axww ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+    printf '#!/usr/bin/env bash\n[[ "$1" == -axww || "$1" == -e ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
         "$real_ps" "$hiding" "$real_ps" > "$hiding/ps"
-    printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\n[[ "$3" == table ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
+    printf '#!/usr/bin/env bash\n[[ "$3" != lead && "$3" != join ]] || exit 1\n[[ "$3" == table ]] || exec "%s" "$@"\nexec "%s/reading" "%s" "$@"\n' \
         "$(command -v python3)" "$hiding" "$(command -v python3)" > "$hiding/python3"
     chmod +x "$hiding/"*
     # $1 = whether the suite `ends` or `hangs`, $2 = `stops` when the runner is to
@@ -260,8 +262,13 @@ EOF
         "hangs stops serial 1 held" "ends stops serial 1 held" "ends - serial 1 held"
         "hangs - serial 1 held" "ends - serial 2 held" "ends - serial 99 held"
         "hangs - serial 99 held" "ends stops serial 99 held"
-        "hangs stops serial 0 late" "ends stops serial 0 late" "ends - serial 0 late"
     )
+    # Only the leader's own session ties a late child to its suite by then.
+    if [[ -n "$NATIVE_TOOL" ]]; then
+        echo "T48: the late child was not run: with no anchor a leader has no session of its own on native Windows"
+    else
+        holder_cases+=("hangs stops serial 0 late" "ends stops serial 0 late" "ends - serial 0 late")
+    fi
     running=0
     for holder_case in "${holder_cases[@]}"; do
         read -r suite stops arm hides child <<<"$holder_case"
@@ -286,6 +293,280 @@ EOF
         assert_eq "$(cat "$TREE_DIR/rc"):$(result_lines "$out")" "$want" "$case_name the result"
         assert_eq "$(tree_survivors)" "" "$case_name nothing survives"
     done
+fi
+
+if [[ -n "$NATIVE_TOOL" ]]; then
+    echo "T49: a fault of the job object fails the suite, unless a later reading works"
+    d=$(new_repo_sandbox t49)
+    write_leftover_suite "$d/test_exit0.sh" 0
+    printf '#!/usr/bin/env bash\npython3 -c pass\nenv python3 -c pass\n' > "$d/test_python.sh"
+    mkdir "$d/fixture"
+    cp "$tree_repo/fixture/tree-late" "$d/fixture/"
+    cat > "$d/test_handover.sh" <<'EOF'
+#!/usr/bin/env bash
+: > "$TREE_DIR/pids"
+python3 -c 'import subprocess, sys
+subprocess.Popen([sys.executable, "-B", *sys.argv[1:]], creationflags=0x8, stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' "$CHAIN_TOOL" "$CHAIN_TESTS" 1
+until [[ -e "$TREE_DIR/chain.1" ]]; do "$REAL_SLEEP" 0.05; done
+EOF
+    commit_sandbox "$d"
+    # Fails the first $2 calls of suite_anchor.py with verb $1 for a suite's job.
+    failing() {
+        echo 'if [[ " $* " == *" '"$1"' "*.test_* ]]; then
+    echo call >> "$TREE_DIR/calls"
+    [[ $(grep -c . "$TREE_DIR/calls") -gt '"$2"' ]] || exit 1
+fi'
+    }
+    # The name passes to another process before the leader asks for it.
+    taken='if [[ "$3:$4" == join:*.test_* ]]; then
+    "$REAL_SLEEP" 60 &
+    "$real" "$1" "$2" join "$4" "$(cat "/proc/$!/winpid")" "$6"
+    "$real" "$@"
+    status=$?
+    kill -KILL "$!"
+    exit "$status"
+fi'
+    FAILED="1:FAIL  test_exit0.sh (exit 1)" UNDRAINED="1:FAIL  test_exit0.sh (cleanup incomplete)" PASSED="0:PASS  test_exit0.sh"
+    faults=0
+    # $1 = name, $2 = code of python3, $3 = the result, $4 = text in the output,
+    # $5 = whether what the suite left is `gone`, still `there` or `unstarted`.
+    fault_case() {
+        faults=$((faults + 1))
+        passed_run_of "$1" "$(python_bin "fault-$1" "$2")" --only exit0
+        tree_survivors > /dev/null
+        assert_eq "$rc:$lines" "$3" "T49 $1: the result"
+        assert_contains "$out" "$4" "T49 $1: the output says so"
+        assert_absent "$out" "$NO_ANCHOR" "T49 $1: control: the runner had found its anchor"
+        case "$5" in
+            gone) assert_eq "$left:$(tree_started | grep -c .)" "0:3" "T49 $1: what the suite left is gone" ;;
+            there) assert_eq "$left" "3" "T49 $1: control: what the suite left did still run" ;;
+            unstarted) assert_eq "$(tree_started)" "" "T49 $1: the suite did not start" ;;
+        esac
+    }
+    fault_case join-refused "$(failing join 99)" "$FAILED" "not started: nothing would hold the processes" unstarted
+    fault_case name-taken "$taken" "$FAILED" "cannot create job object" unstarted
+    fault_case first-look-fails-twice "$(failing holds 2)" "$PASSED" "PASS" gone
+    fault_case second-look-fails-twice "$(failing rows 2)" "$PASSED" "PASS" gone
+    fault_case first-look-always-fails "$(failing holds 99)" "$UNDRAINED" "$note" there
+    fault_case second-look-always-fails "$(failing rows 99)" "$UNDRAINED" "$note" there
+
+    # Runs suite_anchor.py with a kernel32 whose function $1 is refused the native
+    # process the suite left, the first $2 times.
+    cat > "$TMPROOT/unreadable.py" <<'PY'
+import ctypes, os, sys
+from pathlib import Path
+name, refusals, tool, *arguments = sys.argv[1:]
+sys.path.insert(0, str(Path(tool).parent))
+import suite_anchor
+ACCESS_DENIED = 5
+natives = Path(os.environ["TREE_DIR"], "natives")
+unreadable = [int(line.split()[1].split("/")[0]) for line in natives.open()] if natives.exists() else []
+library, refusals = suite_anchor.windows(), int(refusals)
+function = getattr(library, name)
+def refusing(*given):
+    global refusals
+    pid = given[2] if name == "OpenProcess" else library.GetProcessId(ctypes.c_void_p(given[0]))
+    if refusals and pid in unreadable:
+        refusals -= 1
+        ctypes.set_last_error(ACCESS_DENIED)
+        return 0
+    return function(*given)
+setattr(library, name, refusing)
+suite_anchor.windows = lambda: library
+sys.exit(suite_anchor.main(arguments))
+PY
+    unreadable() { echo 'case "$3" in holds|rows|settle) exec "$real" -B "'"$TMPROOT"'/unreadable.py" '"$1 $2"' "$2" "${@:3}" ;; esac'; }
+    for call in OpenProcess GetExitCodeProcess GetProcessTimes; do
+        fault_case "unreadable-$call" "$(unreadable "$call" 9999)" "$UNDRAINED" "$note" there
+    done
+    fault_case unreadable-twice "$(unreadable OpenProcess 2)" "$PASSED" "PASS" gone
+
+    # A process of the suite has ended since the first look, and another process
+    # has its Windows pid by the time the table is read.
+    tree_env "$d" undrained-recycled
+    start_bystander
+    export RECYCLED
+    RECYCLED=$(cat "/proc/$bystander/winpid")
+    fault_case recycled 'if [[ " $* " == *" holds "*.test_* ]]; then
+    "$real" "$@" || exit
+    echo "$RECYCLED 1"
+    exit
+fi' "$PASSED" "PASS" gone
+    end_bystander "T49 recycled:"
+
+    # Each process of the chain, all native, waits to be told to hand over: then
+    # it starts the next one and ends. The python3 below tells it between the two
+    # looks of a reading, so that neither look holds a process that is in both.
+    cat > "$TMPROOT/chain.py" <<'PY'
+import os, subprocess, sys, time
+from pathlib import Path
+tests, number = sys.argv[1], int(sys.argv[2])
+sys.path.insert(0, tests)
+import suite_anchor
+tree = Path(os.environ["TREE_DIR"])
+with open(tree / "natives", "a", newline="\n") as stream:
+    print(f"native {os.getpid()}/{suite_anchor.started(suite_anchor.windows(), os.getpid())}", file=stream)
+(tree / f"chain.{number}").touch()
+for _ in range(2400):
+    if (tree / f"hand.{number}").exists():
+        subprocess.Popen([sys.executable, "-B", __file__, tests, str(number + 1)], creationflags=0x8,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        break
+    time.sleep(0.05)
+PY
+    export CHAIN_TOOL="$TMPROOT/chain.py" CHAIN_TESTS="$SCRIPT_DIR"
+    handing_over() {  # $1 = how many readings meet a handover
+        echo 'if [[ "$3" == rows && " $* " == *".test_handover"* ]]; then
+    last=$(grep -c . "$TREE_DIR/natives")
+    if [[ $last -le '"$1"' ]]; then
+        : > "$TREE_DIR/hand.$last"
+        for (( i = 0; i < 200; i++ )); do
+            [[ ! -e "$TREE_DIR/chain.$((last + 1))" ]] || break
+            "$REAL_SLEEP" 0.05
+        done
+        until [[ "$("$real" "$NATIVE_TOOL" running "$TREE_DIR/natives" | grep -c .)" -le 1 ]]; do "$REAL_SLEEP" 0.05; done
+    fi
+fi'
+    }
+    # Runs suite_anchor.py so that the process the chain has come to hands over
+    # once the job has been listed, and ends before the list is looked at: at the
+    # first $2 lists of each run, for as long as the chain has at most $1.
+    cat > "$TMPROOT/listed.py" <<'PY'
+import os, sys, time
+from pathlib import Path
+most, lists, tool, *arguments = sys.argv[1:]
+sys.path.insert(0, str(Path(tool).parent))
+import suite_anchor
+tree, lists, listing = Path(os.environ["TREE_DIR"]), int(lists), suite_anchor.pids_in
+def handing_over(library, job):
+    global lists
+    listed = listing(library, job)
+    chain = (tree / "natives").read_text().splitlines()
+    if lists and len(chain) <= int(most):
+        lists -= 1
+        pid, start = map(int, chain[-1].split()[1].split("/"))
+        (tree / f"hand.{len(chain)}").touch()
+        for _ in range(1000):
+            if (tree / f"chain.{len(chain) + 1}").exists() and suite_anchor.started(library, pid) != start:
+                break
+            time.sleep(0.01)
+    return listed
+suite_anchor.pids_in, suite_anchor.LOOKS = handing_over, 3
+sys.exit(suite_anchor.main(arguments))
+PY
+    listed_handing_over() {
+        echo 'if [[ "$3" == rows && " $* " == *".test_handover"* ]]; then
+    exec "$real" -B "'"$TMPROOT"'/listed.py" '"$1 $2"' "$2" "${@:3}"
+fi'
+    }
+    # $1 = name, $2 = code of python3, $3 = the result, $4 = what is left
+    handover_case() {
+        faults=$((faults + 1))
+        passed_run_of "handover-$1" "$(python_bin "fault-handover-$1" "$2")" --only handover
+        last=$(tail -n 1 "$TREE_DIR/natives" | sed 's/^native //; s|/.*||')
+        tree_survivors > /dev/null
+        assert_eq "$rc:$lines" "$3" "T49 handover $1: the result"
+        assert_eq "$left" "$4" "T49 handover $1: what is left of the chain"
+    }
+    handover_case 2 "$(handing_over 2)" "0:PASS  test_handover.sh" 0
+    assert_eq "$(grep -c . "$TREE_DIR/natives")" "3" "T49 handover 2: control: two readings in a row met a handover"
+    handover_case listed-2 "$(listed_handing_over 2 1)" "0:PASS  test_handover.sh" 0
+    assert_eq "$(grep -c . "$TREE_DIR/natives")" "3" "T49 handover listed-2: control: two readings in a row met a handover"
+    handover_case listed-always "$(listed_handing_over 99 99)" "1:FAIL  test_handover.sh (cleanup incomplete)" 1
+    handover_case 99 "$(handing_over 99)" "1:FAIL  test_handover.sh (cleanup incomplete)" 1
+    assert_contains "$(grep -A 9 'last seen' <<<"$out")" "      | $(printf '%7s' "$last") " \
+        "T49 handover 99: the result block names the process that is left"
+
+    faults=$((faults + 1))
+    passed_run_of python "$TMPROOT" --only python
+    assert_eq "$rc:$lines" "0:PASS  test_python.sh" "T49 a suite that ran python3 from its shell leaves nothing to report"
+
+    job="fleet-test.${TMPROOT##*/}"
+    job_tool() { python3 -B "$SCRIPT_DIR/suite_anchor.py" "$@"; }
+    winpid_of() { cat "/proc/$1/winpid"; }
+    job_pids() { job_tool holds "$job" | cut -d' ' -f1 | sort; }
+    bash -c 'until [[ -e "$1.go" ]]; do "$REAL_SLEEP" 0.05; done
+        for i in 1 2 3; do "$REAL_SLEEP" 60 & echo "$!" >> "$1.up"; done
+        : > "$1.ready"
+        wait' _ "$TMPROOT/members" &
+    member=$!
+    "$REAL_SLEEP" 60 &
+    outsider=$!
+    faults=$((faults + 1))
+    job_tool holds "$job" 2>/dev/null && bad "T49 a job that cannot be opened is no reading" \
+        || ok "T49 a job that cannot be opened is no reading"
+    job_tool join "$job" "$(winpid_of "$member")" "$(winpid_of "$$")"
+    : > "$TMPROOT/members.go"
+    until [[ -e "$TMPROOT/members.ready" ]]; do sleep 0.05; done
+    sleep 0.2
+    members=$(for pid in "$member" $(cat "$TMPROOT/members.up"); do winpid_of "$pid"; done | sort)
+    faults=$((faults + 1))
+    small_room=$(python3 -B - "$SCRIPT_DIR" "$job" <<'PY' | cut -d' ' -f1 | sort
+import sys
+sys.path.insert(0, sys.argv[1])
+import suite_anchor
+suite_anchor.FIRST_ROOM = 1
+suite_anchor.main(["holds", sys.argv[2]])
+PY
+    )
+    assert_eq "$small_room" "$members" "T49 a job with more processes than the first query has room for is read whole"
+    faults=$((faults + 1))
+    # Windows pid 1 is one process in both looks and 4 two; 5 is in neither.
+    placed=$(python3 -B - "$SCRIPT_DIR" "$TMPROOT/placed" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import suite_anchor
+sys.stdout.reconfigure(newline="\n")
+late = suite_anchor.place([(10 + image, image) for image in range(1, 6)], sys.argv[2],
+                          {1: 7, 2: 7, 4: 7, 6: 7, 7: 7}, {1: 7, 3: 7, 4: 8, 6: 7, 7: 8, 8: 7})
+print("unsettled", *open(f"{sys.argv[2]}.unsettled").read().split())
+print("late", *late)
+PY
+    )
+    # 6 is one process in both looks, 7 two, and 8 came between them; none has a row.
+    assert_eq "$placed" "11
+unsettled 12 13 14
+late 7 8" "T49 a row is the suite's only when one process had its Windows pid in both looks"
+    faults=$((faults + 1))
+    # The MSYS process with the row has ended. Process 2 was late already, and 3
+    # and 5 have come since; 4, late too, has ended.
+    settled=$(python3 -B - "$SCRIPT_DIR" "$TMPROOT/settled" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import suite_anchor
+sys.stdout.reconfigure(newline="\n")
+files = sys.argv[2]
+Path(f"{files}.before").write_text("1 7\n2 7\n4 7\n")
+Path(f"{files}.late").write_text("w2\tw2/7\tx\nw4\tw4/7\tx\n")
+Path(f"{files}.again").write_text("")
+suite_anchor.held = lambda library, names: {2: 7, 3: 7, 5: 7}
+suite_anchor.settle(files, [])
+print("late", *sorted(line.split("\t")[1] for line in open(f"{files}.late")))
+PY
+    )
+    assert_eq "$settled" "late w2/7 w3/7 w5/7" "T49 a second look keeps what was late and finds what came since"
+    faults=$((faults + 1))
+    # The first look missed every member, and named the outsider's Windows pid.
+    marked=$(
+        eval "$(sed -n '/^mark_members() {$/,/^}$/p' "$RUNNER")"
+        ANCHOR_TOOL="$SCRIPT_DIR/suite_anchor.py" job_names=("$job")
+        echo "$(winpid_of "$outsider") 1" > "$TMPROOT/look.before"
+        "$REAL_PS" -e > "$TMPROOT/look.table"
+        mark_members "$TMPROOT/look" 2>/dev/null | sort
+    )
+    assert_eq "$marked" "$({ echo "$member"; cat "$TMPROOT/members.up"; } | sort)" \
+        "T49 a second look finds the members the first one missed, and no other process"
+    faults=$((faults + 1))
+    first=$(winpid_of "$(head -n 1 "$TMPROOT/members.up")")
+    job_tool end "$(winpid_of "$outsider"),$first" "$job"
+    for (( i = 0; i < 50; i++ )); do [[ "$(job_pids)" == *"$first"* ]] || break; sleep 0.05; done
+    assert_eq "$(job_pids)" "$(grep -vFx "$first" <<<"$members")" "T49 a process in the job is ended"
+    kill -0 "$outsider" 2>/dev/null && ok "T49 ... and one outside it is not" || bad "T49 ... and one outside it is not"
+    kill -KILL "$outsider" "$member" $(cat "$TMPROOT/members.up") 2>/dev/null
+    wait "$outsider" "$member" 2>/dev/null
+    echo "T49: $faults cases"
 fi
 
 summarize "run_all.sh drain tests"

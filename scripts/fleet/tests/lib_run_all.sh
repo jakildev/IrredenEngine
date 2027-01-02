@@ -40,7 +40,7 @@ no_anchor_bin() {
     local no_anchor="$TMPROOT/no-anchor"
     mkdir "$no_anchor"
     printf '#!/bin/sh\nexit 1\n' > "$no_anchor/sandbox-exec"
-    printf '#!/usr/bin/env bash\n[[ "$3" != lead ]] || exit 1\nexec "%s" "$@"\n' \
+    printf '#!/usr/bin/env bash\n[[ "$3" != lead && "$3" != join ]] || exit 1\nexec "%s" "$@"\n' \
         "$(command -v python3)" > "$no_anchor/python3"
     chmod +x "$no_anchor/"*
     echo "$no_anchor"
