@@ -1813,7 +1813,22 @@ def recorded_stops() -> list[Path]:
     return all_stops()[0]
 
 
-def settle_stop(stop: Path) -> bool:
+def running_stops(stops: list[Path]) -> set[Path]:
+    """Those of `stops` whose process is known to run still, stopped.
+
+    Read for every stop a release covers before it continues the first one. A
+    session ends its own commands, and a command another, as soon as either
+    works again: a process that ends after this read was not lost to the hold.
+    """
+    running = set()
+    for stop in stops:
+        with contextlib.suppress(TypeError, ValueError):
+            if runtime_alive(read_json(stop) or {}):
+                running.add(stop)
+    return running
+
+
+def settle_stop(stop: Path, was_running: bool = False) -> bool:
     """Continue the runtime of the stop recorded at `stop` outside a window's finish.
 
     The caller has the hold lock. True once the record is gone; False, with the
@@ -1822,13 +1837,14 @@ def settle_stop(stop: Path) -> bool:
     was stopped is written to the window that has not released its hold, whose
     report then names it. The stop record goes last, so a cleanup that is cut
     short leaves the finish one of the two to read. With no such window there is
-    no report.
+    no report. `was_running` says the stop was in `running_stops` when this
+    release began: a process that has ended since is no loss.
     """
     held = read_json(stop)
     outcome = continue_runtime(held)
     if outcome == UNDELIVERED:
         return absent(stop)
-    if outcome == GONE:
+    if outcome == GONE and not was_running:
         tag = str(held.get("tag", "-"))
         rows, unread = scan_records()
         if unread:
@@ -1850,11 +1866,16 @@ def settle_stop(stop: Path) -> bool:
 def let_runtime_go(path: Path) -> bool:
     """Release this lease's descendants as well as the stop inside the lease."""
     meta = read_json(path / "lease.json")
-    if meta:
-        for stop in listed(STOPS) or []:
-            if stop.suffix == ".json" and (read_json(stop) or {}).get("lease") == meta.get("id"):
-                settle_stop(stop)
-    return settle_stop(path / RUNTIME_HELD_FILE)
+    own = path / RUNTIME_HELD_FILE
+    below = [
+        stop
+        for stop in (listed(STOPS) or [] if meta else [])
+        if stop.suffix == ".json" and (read_json(stop) or {}).get("lease") == meta.get("id")
+    ]
+    running = running_stops([*below, own])
+    for stop in below:
+        settle_stop(stop, stop in running)
+    return settle_stop(own, own in running)
 
 
 def keep_stop(path: Path) -> bool:
@@ -1880,21 +1901,22 @@ def keep_stop(path: Path) -> bool:
 def release_runtimes(record: dict) -> tuple[list[str], bool]:
     """Continue every stopped runtime at the end of the hold of `record`, which carries its `path`.
 
-    The caller has the hold lock. Returns the tags whose runtime died stopped,
-    and whether every recorded stop was settled. A runtime this process may not
-    signal keeps its stop, for the next sweep of a reader that can, and counts
-    as settled: it still runs. One whose stop could not be read, or whose loss
-    could not be written to the window, does not, and neither does one whose
-    stop could not be removed: that stop stays for a finish run again. The loss
-    is written before the stop goes, so a finish cut short between the two
-    leaves the next one something to read. A window that never held, or whose
-    hold stops nothing, has no stop to release: each belongs to another window,
-    or to the next sweep.
+    The caller has the hold lock. Returns the tags whose runtime, or a command
+    below it, died stopped, and whether every recorded stop was settled. A
+    runtime this process may not signal keeps its stop, for the next sweep of a
+    reader that can, and counts as settled: it still runs. One whose stop could
+    not be read, or whose loss could not be written to the window, does not,
+    and neither does one whose stop could not be removed: that stop stays for a
+    finish run again. The loss is written before the stop goes, so a finish cut
+    short between the two leaves the next one something to read. A window that
+    never held, or whose hold stops nothing, has no stop to release: each
+    belongs to another window, or to the next sweep.
     """
     lost: list[str] = []
     if record.get("phase") != "held" or not stops_runtimes(record):
         return lost, True
     stops, settled = all_stops()
+    running = running_stops(stops)
     for stop in stops:
         held = read_json(stop)
         if held is None:
@@ -1903,7 +1925,7 @@ def release_runtimes(record: dict) -> tuple[list[str], bool]:
         outcome = continue_runtime(held)
         if outcome == UNDELIVERED:
             continue
-        if outcome == GONE:
+        if outcome == GONE and stop not in running:
             tag = str(held.get("tag", "-"))
             lost.append(tag)
             try:
@@ -1938,8 +1960,10 @@ def release_ended_holds() -> None:
             note_switch(rows, unread)
         elif unread or any(row["state"] == "held" and stops_runtimes(row) for row in rows):
             return
-        for stop in recorded_stops():
-            settle_stop(stop)
+        stops = recorded_stops()
+        running = running_stops(stops)
+        for stop in stops:
+            settle_stop(stop, stop in running)
         with contextlib.suppress(OSError):
             STOPS.rmdir()
 

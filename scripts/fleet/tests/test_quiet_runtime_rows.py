@@ -177,6 +177,61 @@ class RuntimeDrain(QuietFaults):
         self.assertEqual(self.signals, [(400, signal.SIGSTOP)])
         self.assertEqual(self.q.recorded_stops(), [self.lease / self.q.RUNTIME_HELD_FILE])
 
+    def hold_tree(self, ender=None, victims=()):
+        """A hold over 400, its commands 401 and 403, and 401's own command 402.
+
+        `ender`, once continued, ends each of `victims` before anything else runs.
+        """
+        self.parents.update({402: 401, 403: 400})
+        self.assertEqual(self.run_cmd("barrier", "hold"), 0)
+        self.assertEqual(len(self.q.recorded_stops()), 4)
+        send = self.q.os.kill
+
+        def ending(pid, number):
+            send(pid, number)
+            if (pid, number) == (ender, signal.SIGCONT):
+                self.states.update(dict.fromkeys(victims, "Z"))
+
+        self.enterContext(patch.object(self.q.os, "kill", ending))
+
+    def finish_report(self):
+        report = self.root / "report"
+        status = self.run_cmd("finish", "hold", "0", "--report", str(report))
+        return status, report.read_text().splitlines()
+
+    def test_command_ended_by_a_continued_process_is_not_lost(self):
+        def drop():
+            with self.q.hold_lock():
+                self.assertTrue(self.q.let_runtime_go(self.lease))
+
+        def sweep():
+            self.run_cmd("disable", "test")
+            self.q.release_ended_holds()
+
+        for ender, victims in ((400, (401, 402, 403)), (401, (402,)), (401, (403,)),
+                               (403, (401, 402)), (402, (401,)), (403, (400,))):
+            for release in ("finish", drop, sweep):
+                with self.fresh((ender, victims, release)):
+                    self.hold_tree(ender, victims)
+                    if release == "finish":
+                        self.assertEqual(self.finish_report(), (0, ["GUARDED"]))
+                    else:
+                        release()
+                        events, complete = self.q.window_events(self.q.RECORDS / "hold")
+                        self.assertTrue(complete)
+                        self.assertNotIn("pane runtime-gone", events)
+                    self.assertIn((ender, signal.SIGCONT), self.signals)
+                    self.assertEqual(self.q.recorded_stops(), [])
+                    self.assertNotIn("T", self.states.values())
+
+    def test_process_that_ended_inside_the_hold_is_lost(self):
+        for pid in (400, 402):
+            with self.fresh(pid):
+                self.hold_tree(401, (403,))
+                self.states[pid] = "Z"
+                self.assertEqual(self.finish_report(), (76, ["BREACH", "pane runtime-gone"]))
+                self.assertEqual(self.q.recorded_stops(), [])
+
     def lock(self, resource, name):
         path = self.root / resource / "lock" / name
         path.parent.mkdir(parents=True)

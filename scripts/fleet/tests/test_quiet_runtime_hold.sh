@@ -70,7 +70,9 @@ esac
 
 cat > "$TMP_ROOT/runtime.py" <<'PY'
 """The stand-in runtime: waits on one call, then takes one turn of work."""
+import atexit
 import pathlib
+import signal
 import subprocess
 import sys
 import time
@@ -85,6 +87,26 @@ def wait_for(name):
             sys.exit()
         time.sleep(0.05)
 
+
+def end_command_when_continued():
+    """Start a command, and kill it as soon as the hold lets this process go on."""
+    command = subprocess.Popen(["sleep", "300"])
+
+    def continued(*_):
+        # A drain tried again continues this process before any hold has begun.
+        if (root / "held").exists():
+            command.kill()
+            (root / "ended").touch()
+
+    atexit.register(command.kill)
+    signal.signal(signal.SIGCONT, continued)
+    (root / "ready").touch()
+
+
+if sys.argv[2:] == ["ender"]:
+    end_command_when_continued()
+    wait_for("end")
+    sys.exit()
 
 if len(sys.argv) > 2:
     deadline = time.monotonic() + 12
@@ -104,6 +126,10 @@ if root.name in ("gpu", "perf"):
                       str(root / "locked"), str(root / "unlock")])
 if root.name.startswith("child-"):
     subprocess.Popen(["sh", "-c", '"$@" & wait', "sh", sys.executable, __file__, str(root), "child"])
+if root.name == "ends-command":
+    end_command_when_continued()
+if root.name == "ends-deeper":
+    subprocess.Popen([sys.executable, __file__, str(root), "ender"])
 wait_for("call-returned")
 (root / "turn-started").write_text("started\n")
 # Runnable for the whole turn, so it is sampled at whatever share the host gives.
@@ -1517,8 +1543,45 @@ case_child() {
     end_case
 }
 
+# Loaded by the benchmark's own Python: a release that waits after each process it
+# continues, so what that process does next comes before the next stop is read.
+mkdir "$TMP_ROOT/slow-release"
+cat > "$TMP_ROOT/slow-release/sitecustomize.py" <<'PY'
+import os
+import signal
+import time
+
+send = os.kill
+
+
+def send_and_wait(pid, number):
+    send(pid, number)
+    if number == getattr(signal, "SIGCONT", None):
+        time.sleep(1)
+
+
+os.kill = send_and_wait
+PY
+
+# case_ends <command|deeper> — the session, or a command of it, ends the command
+# below it as soon as the release continues it.
+case_ends() {
+    open_case "ends-$1"
+    wait_until 30 test -f "$CASE/ready"
+    export PYTHONPATH="$TMP_ROOT/slow-release"
+    request_hold
+    touch "$CASE/release"
+    wait "$BENCH_PID"
+    echo "$?" > "$CASE/rc"
+    wait_until 30 test -f "$CASE/ended"
+    kill -0 "$RUNTIME_PID" && ! runtime_stopped && touch "$CASE/runs-on"
+    touch "$CASE/light" "$CASE/call-returned"
+    end_case
+}
+
 CASE_PIDS=()
 for spec in "lock gpu" "lock perf" "child wake" "child cap" "child death" \
+        "ends command" "ends deeper" \
         "turn held" "turn switched-off off" "turn unregistered on unregistered" \
         stale_row requester owner_killed orphaned_stop orphan_readers undelivered every_step lease_dropped \
         switch_flip \
@@ -1879,6 +1942,14 @@ assert_eq "$(read_case runtime-lost/rc)" "76" "the hold exits 76"
 assert_contains "$(read_case runtime-lost/report)" "pane runtime-gone" "the lost runtime is named by tag"
 assert_contains "$(read_case runtime-lost/bench.out)" "QUIET-BREACH pane runtime-gone" \
     "the loss is printed with the breach"
+
+echo "A session that ends its own command once the release continues it"
+for depth in command deeper; do
+    assert_eq "$(test -f "$TMP_ROOT/ends-$depth/ended" && echo yes)" yes "$depth: the command was ended"
+    assert_eq "$(test -f "$TMP_ROOT/ends-$depth/runs-on" && echo yes)" yes "$depth: the session runs on"
+    assert_eq "$(read_case "ends-$depth/rc")" 0 "$depth: the hold exits 0"
+    assert_eq "$(read_case "ends-$depth/report")" GUARDED "$depth: the hold reads GUARDED with no cause line"
+done
 
 echo "A live runtime under a window that passes its cap"
 assert_eq "$(read_case live-past-cap/stopped-inside)" "yes" "the live runtime was stopped"

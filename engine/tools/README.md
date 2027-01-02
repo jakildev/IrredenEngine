@@ -515,8 +515,10 @@ drain limit and settling rules unchanged.
   that fails keeps a finish from its report; one that cannot write the report
   itself exits 76 and prints `- report-unwritten`. A finish writes a runtime's
   loss to its window before it removes the stop, so one cut short there still
-  names it when run again. A runtime that died while stopped, collected by its
-  parent or not, ends the hold `BREACH` with `<tag> runtime-gone`. `[quiet]
+  names it when run again. A runtime, or a command below it, that died while
+  stopped, collected by its parent or not, ends the hold `BREACH` with
+  `<tag> runtime-gone`. Every stop's process is read before the first one is
+  continued, so a command that its session ends at the release is no loss. `[quiet]
   hold_runtimes = "off"` (env `IR_QUIET_HOLD_RUNTIMES`) leaves every runtime
   running and only sampled, as native Windows always does. `fleet_codex.py`
   names the `codex exec` process; a Claude Code session names none.
