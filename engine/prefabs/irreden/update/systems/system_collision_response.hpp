@@ -161,27 +161,27 @@ inline void appendDistinct(std::vector<IREntity::EntityId> &ids, IREntity::Entit
     ids.push_back(id);
 }
 
-// The sleepers one update's bodies can reach, and where each executor listed the
-// ones it woke. The main thread admits sleepers between dispatches, so a list
-// reserved for all of them holds an executor's wakes however many bodies hit the
-// same sleeper.
+// The sleepers one update's bodies can reach, and a mark per executor for each
+// one it has listed. The main thread admits sleepers between dispatches, so a
+// list reserved for all of them holds an executor's wakes however many bodies hit
+// the same sleeper. Marks last until the update ends, across its dispatches.
 class SleeperWakes {
   public:
-    using Places = std::vector<std::uint32_t>;
+    using Marks = std::vector<std::uint8_t>;
 
     // Forgets every sleeper, keeping the allocations.
     void reset(std::size_t executors) {
         sleepers_.clear();
         records_.reset(0u);
-        if (placesByWorker_.size() < executors) {
-            placesByWorker_.resize(executors);
+        if (marksByWorker_.size() < executors) {
+            marksByWorker_.resize(executors);
         }
-        for (Places &places : placesByWorker_) {
-            places.clear();
+        for (Marks &marks : marksByWorker_) {
+            marks.clear();
         }
     }
 
-    // Keeps the sleepers and places of the update's earlier dispatches.
+    // Keeps the sleepers and marks of the update's earlier dispatches.
     void admit(std::span<const IREntity::EntityId> sleepers) {
         const auto known = static_cast<std::ptrdiff_t>(sleepers_.size());
         std::copy_if(
@@ -199,35 +199,26 @@ class SleeperWakes {
         for (std::uint32_t record = 0; record < sleepers_.size(); ++record) {
             records_.insert(sleepers_[record], record);
         }
-        for (Places &places : placesByWorker_) {
-            places.resize(sleepers_.size(), 0u);
+        for (Marks &marks : marksByWorker_) {
+            marks.resize(sleepers_.size(), 0u);
         }
     }
 
-    Places &placesOf(std::size_t worker) {
-        return placesByWorker_[worker];
+    Marks &marksOf(std::size_t worker) {
+        return marksByWorker_[worker];
     }
 
-    // Appends `sleeper` to an executor's list unless the list holds it. The
-    // place is only a hint: a caller may edit the list between rows, so a place
-    // that no longer holds the sleeper is looked up again, never taken as proof
-    // that it is absent. A sleeper never admitted is appended every time.
+    // Appends `sleeper` to an executor's list on that executor's first hit of it
+    // in the update. The mark alone decides and the list is never read, so an
+    // entry removed from it does not come back, and a hit costs the same however
+    // long the list is. A sleeper never admitted is appended every time.
     void
-    list(IREntity::EntityId sleeper, Places &places, std::vector<IREntity::EntityId> &ids) const {
+    list(IREntity::EntityId sleeper, Marks &marks, std::vector<IREntity::EntityId> &ids) const {
         if (const std::uint32_t *record = records_.find(sleeper); record != nullptr) {
-            std::uint32_t &place = places[*record];
-            if (place < ids.size() && ids[place] == sleeper) {
+            if (marks[*record] != 0u) {
                 return;
             }
-            // Most misses are first listings, which read the whole list: a count
-            // vectorizes where a search that can stop early does not.
-            if (std::count(ids.begin(), ids.end(), sleeper) != 0) {
-                place = static_cast<std::uint32_t>(
-                    std::find(ids.begin(), ids.end(), sleeper) - ids.begin()
-                );
-                return;
-            }
-            place = static_cast<std::uint32_t>(ids.size());
+            marks[*record] = 1u;
         }
         ids.push_back(sleeper);
     }
@@ -239,7 +230,7 @@ class SleeperWakes {
   private:
     std::vector<IREntity::EntityId> sleepers_;
     BodyRecordTable records_;
-    std::vector<Places> placesByWorker_;
+    std::vector<Marks> marksByWorker_;
 };
 
 inline CollisionSolid makeCollisionSolid(
@@ -737,8 +728,10 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<ContactRecord>> contactRecordsByWorker_;
     std::vector<std::vector<SleepResult>> sleepResultsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> sleepSupportsByWorker_;
-    // The sleepers each executor woke this update. The end of the update wakes
-    // exactly the ones still listed.
+    // The sleepers each executor woke this update, written by the system alone
+    // from the start of the update to its end, which wakes every id then listed.
+    // The row ticks never read a list: an edit between hooks changes what the end
+    // wakes and nothing else.
     std::vector<std::vector<IREntity::EntityId>> wakeIdsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> reachableSleepersByWorker_;
     detail::SleeperWakes sleeperWakes_;
@@ -896,7 +889,7 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<SleepResult> &sleepResults = sleepResultsByWorker_[worker];
         std::vector<IREntity::EntityId> &sleepSupports = sleepSupportsByWorker_[worker];
         std::vector<IREntity::EntityId> &wakeIds = wakeIdsByWorker_[worker];
-        detail::SleeperWakes::Places &wakePlaces = sleeperWakes_.placesOf(worker);
+        detail::SleeperWakes::Marks &wakeMarks = sleeperWakes_.marksOf(worker);
         WorkerCounts &counts = countsByWorker_[worker];
         ++counts.rows_;
         const vec3 integrated = worldTransform.translation_;
@@ -933,8 +926,8 @@ template <> struct System<COLLISION_RESPONSE> {
             deltaTime_,
             hits,
             solids,
-            [this, &wakePlaces, &wakeIds](IREntity::EntityId id) {
-                sleeperWakes_.list(id, wakePlaces, wakeIds);
+            [this, &wakeMarks, &wakeIds](IREntity::EntityId id) {
+                sleeperWakes_.list(id, wakeMarks, wakeIds);
             },
             counts
         );
