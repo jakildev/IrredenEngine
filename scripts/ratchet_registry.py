@@ -23,6 +23,11 @@ class Ratchet:
 
 RATCHETS = (
     Ratchet(
+        "scripts/compiler_warnings_baseline.json",
+        "nested-counts",
+        ("python3", "scripts/tighten_compiler_warnings_baseline.py"),
+    ),
+    Ratchet(
         "scripts/lint_include_layering_baseline.json",
         "layering",
         ("python3", "scripts/lint_include_layering.py", "--update-baseline"),

@@ -16,6 +16,8 @@ on:
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - 'assets/demos/sprite_demo/**'
+      - 'scripts/check_compiler_warnings.py'
+      - 'scripts/compiler_warnings_baseline.json'
       - 'scripts/render-sprite-orientation-metric.py'
       - 'scripts/lua_api_definitions.py'
       - 'scripts/lint_creation_manifests.py'
@@ -38,6 +40,8 @@ on:
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - 'assets/demos/sprite_demo/**'
+      - 'scripts/check_compiler_warnings.py'
+      - 'scripts/compiler_warnings_baseline.json'
       - 'scripts/render-sprite-orientation-metric.py'
       - 'scripts/lua_api_definitions.py'
       - 'scripts/lint_creation_manifests.py'
@@ -194,6 +198,7 @@ jobs:
           python3 scripts/lint_creation_manifests.py --build-dir build
 
       - name: Build tests
+        id: build-tests
         run: |
           echo "Runner cores: $(nproc)"
           free -m
@@ -201,7 +206,10 @@ jobs:
           min_available_kb=$total_kb
           set +e
           set -m
-          /usr/bin/time -v cmake --build --preset linux-tests --parallel 2 &
+          (
+            set -o pipefail
+            /usr/bin/time -v cmake --build --preset linux-tests --parallel 2 -- --output-sync=target 2>&1 | tee build/tests.log
+          ) &
           build_pid=$!
           set +m
           trap 'kill -TERM -- "-$build_pid" 2>/dev/null; exit 130' INT TERM
@@ -307,12 +315,16 @@ jobs:
             --out engine/script/lua_definitions --check \
             --binder-source engine/script/src/lua_api_dump_main.cpp
 
+      - name: Check compiler warnings
+        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
+        run: python3 scripts/check_compiler_warnings.py --log build/tests.log --baseline scripts/compiler_warnings_baseline.json
+
       - name: Report compiler cache
         if: ${{ always() }}
         run: ccache --show-stats --verbose
 
       - name: Save compiler cache
-        if: ${{ always() && github.ref == 'refs/heads/master' && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ always() && (github.ref == 'refs/heads/master' || github.head_ref == 'claude/7043-compiler-warnings') && steps.ccache-restore.outcome == 'success' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
