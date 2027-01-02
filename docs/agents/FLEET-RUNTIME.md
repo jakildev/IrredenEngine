@@ -339,7 +339,7 @@ any one missing means unconfigured. One table carries the whole contract:
 | Boundary | `fleet-dispatch-wrap` and `fleet-babysit` select `FLEET_GH_IDENTITY=user` and remove both `GH_TOKEN` and `GITHUB_TOKEN` before any pane-side operation. `fleet-claim` preserves the selected lane; an unselected standalone invocation selects the daemon lane. The `gh` shim cannot refresh an App token into an explicitly user-routed call. |
 | Credential storage | No GitHub token is seeded into tmux global state. App tokens remain process-local or in the minter's existing cache; user auth stays in `gh`'s credential store. Projections, dispatch records, and session sidecars carry no credential. |
 | Ownership | Authentication selection does not change the dispatch ID, reservation, host-agent label, or claim namespace. A dispatcher App pre-claim remains the same claim when its user-routed pane resumes, mutates, or releases it. |
-| Neither | Git fetch/push over SSH; human-only merge authority is unchanged. |
+| Neither | Git fetch/push over SSH; GitHub identity does not change [who merges](FLEET.md#who-merges). |
 
 **Admission.** The scout samples both identities, using actual REST response
 headers for core and GraphQL's `rateLimit` for GraphQL. Samples and refusal

@@ -586,6 +586,24 @@ def names_baseline_step(what):
     return bool(_BASELINE_STEP_RE.search(what))
 
 
+_ACTOR = r"(?:(?:repo|repository) )?(?:owner|human)"
+_ACTION = (r"(?:review(?:s|ed|ing)?|approv(?:al|e[ds]?|ing)|look(?:s|ed|ing)?|"
+           r"sign(?:s|ed|ing)? ?off|merg(?:e[ds]?|ing)(?! checks?\b))")
+_OWNER_REQUEST = re.compile(
+    rf"\b{_ACTOR} (?:s |to |must |will |final |pr |a |takes? a |authorizes? )*{_ACTION}\b|"
+    rf"\b{_ACTION} (?:(?:of |on )?(?:this |the )?(?:pr|change|head|pull request) )?"
+    rf"(?:(?:by|from|of) )?(?:the |a )?{_ACTOR}\b")
+_MERGE_DECISION = re.compile(
+    r"\b(?:merge decision|(?:whether|when) to merge|(?:decide[sd]?|decision|deciding) (?:on )?"
+    r"(?:(?:whether|when|if) )?(?:or not )?(?:to |the )?merg(?:e|ing))\b")
+
+
+def requests_merge_decision(what):
+    """Match requests in either order, even after a genuine evidence clause."""
+    words = " ".join(re.findall(r"[^\W_]+", what.casefold()))
+    return bool(_OWNER_REQUEST.search(words) or _MERGE_DECISION.search(words))
+
+
 def build_record(args, repo):
     """The record the `set` arguments describe, its item checked live."""
     # The nonce tells this record from an equal one of an earlier hold.
@@ -600,6 +618,10 @@ def build_record(args, repo):
             what = " ".join(value.split())
             if not what:
                 raise Refused("the condition is blank")
+            if kind == READING and requests_merge_decision(what):
+                raise Refused(
+                    "An approval is the merge decision. Name a measurement or record in "
+                    "--reading, approve with no hold or send the change back.")
             if kind == OWNER and what != OWNER_STEP:
                 raise Refused(
                     f'the one owner step is "{OWNER_STEP}", the label only the owner adds; say '
@@ -804,7 +826,9 @@ def build_parser():
     until = hold.add_mutually_exclusive_group(required=True)
     until.add_argument("--after-merge", metavar="PR", help="until this pull request has merged")
     until.add_argument("--after-close", metavar="ISSUE", help="until this issue has closed")
-    until.add_argument("--reading", metavar="WHAT", help="until this reading is posted here")
+    until.add_argument("--reading", metavar="WHAT",
+                       help="a measurement or record posted for this head, never an owner review "
+                            "or merge decision")
     until.add_argument("--owner-step", metavar="WHAT",
                        help=f'until the owner has done it; WHAT is "{OWNER_STEP}"')
     reading = command("reading", cmd_reading, "Post the receipt for an awaited reading.")
