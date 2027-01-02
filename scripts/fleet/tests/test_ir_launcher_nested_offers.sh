@@ -81,6 +81,12 @@ offers_refused() {
     git -C "$N" remote set-head -d origin 2>/dev/null
     dock_session settle
     assert_eq "$(settled 1 default)" "" "without origin's HEAD no default branch is guessed"
+    git -C "$N" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
+    dock_session settle
+    assert_eq "$(settled 1 default) $(settled 1 default_refusal)" "gone origin no longer has it" \
+        "a default branch that is gone is named with its reason"
+    switch_request 'checkout=inner\nbranch=gone\n'
+    switch_refused "a default branch that is gone" "refused to switch inner to gone: origin no longer has it"
     git -C "$N" remote set-head origin main
 
     refused_choice "a held branch origin lacks" held-local "another worktree holds it and origin has no copy"

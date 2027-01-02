@@ -182,7 +182,25 @@ CASES
         "a branch deleted at origin: it is offered with the reason it cannot be chosen"
 }
 
-run_dock_rows held_followed held_not_moved
+held_unrecorded() {
+    echo "T17: a follow that cannot be recorded moves nothing later"
+    local held
+    dock_fixture held-unrecorded
+    add_nested inner
+    hold_topic
+    held=$(held_state)
+    mkdir "$FOLLOW"
+    follow_topic
+    assert_eq "$(nested_branch) $(nested_head)" "(detached) $(origin_head topic)" "the checkout is on origin's commit"
+    assert_eq "$(settled 2 notice)" \
+        "put inner on origin's topic, but it will not follow it: the record could not be written" \
+        "the next window says it will not follow"
+    assert_eq "$(held_state)" "$held" "the other worktree is byte-identical"
+    advance_nested topic "topic B"
+    stays "no record" "skipped checkout is not on a branch"
+}
+
+run_dock_rows held_followed held_not_moved held_unrecorded
 
 assert_no_launcher_left
 
