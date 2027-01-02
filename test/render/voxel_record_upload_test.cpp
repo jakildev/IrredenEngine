@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "common/pool_upload_coverage.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
 #include <irreden/ir_system.hpp>
@@ -20,9 +22,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <optional>
-#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_set>
@@ -45,44 +44,15 @@ using IRComponents::EntityAnchor;
 using IRMath::Color;
 using IRMath::ivec3;
 using IRMath::vec3;
+using IRTest::changedCount;
+using IRTest::expectCovered;
+using IRTest::PoolSnapshot;
 
 constexpr Color kSetColor{200, 120, 60, 255};
-
-struct PoolSnapshot {
-    std::vector<C_Voxel> records_;
-    std::vector<std::uint32_t> mask_;
-};
 
 PoolSnapshot snapshotAndDrain(C_VoxelPool &pool) {
     pool.clearPendingRecordUploads();
     return {pool.getColors(), pool.getActiveMask()};
-}
-
-template <typename T>
-std::size_t changedCount(const std::vector<T> &before, const std::vector<T> &after) {
-    std::size_t changed = 0;
-    for (std::size_t i = 0; i < before.size(); ++i) {
-        changed += std::memcmp(&before[i], &after[i], sizeof(T)) != 0 ? 1 : 0;
-    }
-    return changed;
-}
-
-template <typename T>
-void expectCovered(
-    const std::vector<T> &before,
-    const std::vector<T> &after,
-    IRSystem::detail::PendingRanges queued,
-    std::size_t live,
-    std::string_view what
-) {
-    IRSystem::detail::coalesceRanges(queued, live, 0);
-    const std::optional<std::size_t> unqueued = IRSystem::detail::firstUnqueuedChange<T>(
-        std::span<const T>(after.data(), live),
-        std::span<const T>(before.data(), live),
-        queued
-    );
-    EXPECT_FALSE(unqueued.has_value())
-        << what << " element " << unqueued.value_or(0) << " changed without a queued range";
 }
 
 // The producer changed something, and every change is queued.
