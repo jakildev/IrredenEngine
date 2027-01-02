@@ -27,8 +27,6 @@ LIB_PREFLIGHT="$SCRIPT_DIR/tests/lib_preflight.sh"
 source "$LIB_ASSERT"
 
 TMPROOT=""
-source "$SCRIPT_DIR/lib_hermetic.sh"
-hermetic_poison_gh_env "$TMPROOT"
 cleanup() {
     [[ -n "$TMPROOT" && -d "$TMPROOT" ]] && rm -rf "${TMPROOT:?}"
     return 0
@@ -37,6 +35,9 @@ trap cleanup EXIT
 
 # The physical spelling, as git prints it. The symlinked one has its own case.
 TMPROOT=$(cd "$(mktemp -d)" && pwd -P)
+# shellcheck source=lib_hermetic.sh
+source "$SCRIPT_DIR/tests/lib_hermetic.sh"
+hermetic_poison_gh_env "$TMPROOT"
 
 OUT=""
 RC=0
