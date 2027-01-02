@@ -35,9 +35,36 @@ template <typename Entry> class WorkerBlockQueue {
         m_claimed.store(0, std::memory_order_relaxed);
     }
 
+    /// Takes room for the calling executor's next `count` pushes, or returns
+    /// false and takes none when the storage has too little left. For a
+    /// dispatch whose population is an estimate: reserve before every push and
+    /// then push exactly `count`. Never refuses while the entries of the
+    /// dispatch stay within the population `reset` was given.
+    bool tryReserve(std::size_t count) {
+        Cursor &cursor = m_cursors[static_cast<std::size_t>(workerId())];
+        const std::size_t room = cursor.end_ - cursor.next_;
+        if (count <= room) {
+            return true;
+        }
+        const std::size_t slots = (count - room + kBlock - 1u) / kBlock * kBlock;
+        std::size_t first = m_claimed.load(std::memory_order_relaxed);
+        do {
+            if (first + slots > m_entries.size()) {
+                return false;
+            }
+        } while (!m_claimed.compare_exchange_weak(first, first + slots, std::memory_order_relaxed));
+        cursor.reserved_ = first;
+        cursor.reservedEnd_ = first + slots;
+        return true;
+    }
+
     void push(const Entry &entry) {
         Cursor &cursor = m_cursors[static_cast<std::size_t>(workerId())];
-        if (cursor.next_ == cursor.end_) {
+        if (cursor.next_ == cursor.end_ && cursor.reserved_ != cursor.reservedEnd_) {
+            cursor.next_ = cursor.reserved_;
+            cursor.reserved_ += kBlock;
+            cursor.end_ = cursor.reserved_;
+        } else if (cursor.next_ == cursor.end_) {
             cursor.next_ = m_claimed.fetch_add(kBlock, std::memory_order_relaxed);
             cursor.end_ = cursor.next_ + kBlock;
         }
@@ -67,12 +94,20 @@ template <typename Entry> class WorkerBlockQueue {
         return count;
     }
 
+    /// Slots the storage holds, each executor's spare block included.
+    std::size_t capacity() const {
+        return m_entries.size();
+    }
+
   private:
     // One cache line per executor so a cursor bump never invalidates a
     // neighbour's.
     struct alignas(64) Cursor {
         std::size_t next_ = 0;
         std::size_t end_ = 0;
+        // Blocks `tryReserve` claimed that the cursor has not reached.
+        std::size_t reserved_ = 0;
+        std::size_t reservedEnd_ = 0;
     };
 
     std::vector<Entry> m_entries;

@@ -31,7 +31,9 @@ dispatch. A new entry point must do the same through the scopes in `ir_job.cpp`.
 staging queue for a `PARALLEL_FOR` tick that defers work to `endTick`:
 `reset(populationBound)` in `beginTick`, `push` from the tick, `forEach`
 after the join. Nothing on the tick path allocates, and executors claim
-slots in blocks rather than contending on one atomic per entry.
+slots in blocks rather than contending on one atomic per entry. A tick that
+can outgrow its bound calls `tryReserve(count)` before each `count` pushes and
+defers the row's work elsewhere when it returns false.
 
 ## Auto-grain dispatch helpers
 

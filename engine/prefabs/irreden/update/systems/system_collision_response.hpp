@@ -7,10 +7,12 @@
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/ir_time.hpp>
+#include <irreden/job/worker_block_queue.hpp>
 #include <irreden/math/physics.hpp>
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/components/component_static.hpp>
 #include <irreden/update/body_contact_solver.hpp>
 #include <irreden/update/collider_index.hpp>
 #include <irreden/update/collision_tolerance.hpp>
@@ -465,6 +467,21 @@ template <> struct System<COLLISION_RESPONSE> {
         std::size_t count_ = 0;
     };
 
+    // A row whose contacts found no room in `rowContacts_`, as it stood before
+    // it was resolved. The pointers are its own columns; the dispatch moves
+    // none of them, and of what they hold writes only the world translation
+    // and `resting_`.
+    struct UndeliveredRow {
+        IREntity::EntityId entity_ = IREntity::kNullEntity;
+        const C_WorldTransform *world_ = nullptr;
+        const C_ColliderIso3DAABB *collider_ = nullptr;
+        const C_CollisionLayer *layer_ = nullptr;
+        const C_CollisionResponse *response_ = nullptr;
+        vec3 integrated_{0.0f};
+        vec3 velocity_{0.0f};
+        std::uint32_t flags_ = 0u;
+    };
+
     // One body of the body-contact batch. The pointers are its own columns, or
     // the components of a body no row brought in, and hold from the row tick to
     // the end of the update: no structural change runs in between.
@@ -531,7 +548,14 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<IRPrefab::Spatial::ColliderHit>> hitsByWorker_;
     std::vector<std::vector<detail::CollisionSolid>> solidsByWorker_;
     std::vector<std::vector<detail::ResolvedCollisionContact>> contactsByWorker_;
-    std::vector<std::vector<ContactRecord>> contactRecordsByWorker_;
+    // What the rows of the running dispatch deliver. Its end moves them to
+    // `contactRecords_`, which the update's end publishes.
+    IRJob::WorkerBlockQueue<ContactRecord> rowContacts_;
+    IRJob::WorkerBlockQueue<UndeliveredRow> undeliveredRows_;
+    // The least room `rowContacts_` is given: the most one dispatch has
+    // delivered.
+    std::size_t rowContactRoom_ = 0;
+    std::vector<ContactRecord> contactRecords_;
     std::vector<std::vector<SleepResult>> sleepResultsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> sleepSupportsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> wakeIdsByWorker_;
@@ -561,6 +585,9 @@ template <> struct System<COLLISION_RESPONSE> {
         }
         if (deliverContacts_ || kCheckBodyRows || resolveBodies_) {
             fillBodyRecords();
+        }
+        if (deliverContacts_) {
+            prepareContactDelivery();
         }
     }
 
@@ -605,7 +632,6 @@ template <> struct System<COLLISION_RESPONSE> {
             hitsByWorker_.resize(slots);
             solidsByWorker_.resize(slots);
             contactsByWorker_.resize(slots);
-            contactRecordsByWorker_.resize(slots);
             sleepResultsByWorker_.resize(slots);
             sleepSupportsByWorker_.resize(slots);
             wakeIdsByWorker_.resize(slots);
@@ -639,10 +665,7 @@ template <> struct System<COLLISION_RESPONSE> {
             contacts.clear();
             contacts.reserve(3u);
         }
-        for (std::vector<ContactRecord> &records : contactRecordsByWorker_) {
-            records.clear();
-            records.reserve(6u);
-        }
+        contactRecords_.clear();
         for (std::vector<SleepResult> &results : sleepResultsByWorker_) {
             results.clear();
         }
@@ -660,6 +683,28 @@ template <> struct System<COLLISION_RESPONSE> {
         }
     }
 
+    // Sizes what this class's rows deliver into. Two records a row is one
+    // contact heard by both sides; a row that finds no room is kept in
+    // `undeliveredRows_`, which holds every row. Counts the rows of every
+    // class; a system that writes pose visits no static one.
+    void prepareContactDelivery() {
+        std::size_t rows = 0;
+        for (const IREntity::ArchetypeNode *node : IREntity::queryArchetypeNodesSimple(
+                 IREntity::getArchetype<
+                     C_LocalTransform,
+                     C_WorldTransform,
+                     C_Velocity3D,
+                     C_ColliderIso3DAABB,
+                     C_CollisionLayer,
+                     C_CollisionResponse>(),
+                 IREntity::getArchetype<C_Static>()
+             )) {
+            rows += static_cast<std::size_t>(node->length_);
+        }
+        rowContacts_.reset(IRMath::max(2u * rows, rowContactRoom_));
+        undeliveredRows_.reset(rows);
+    }
+
     void tick(
         IREntity::EntityId entity,
         C_LocalTransform &localTransform,
@@ -674,13 +719,13 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<IRPrefab::Spatial::ColliderHit> &hits = hitsByWorker_[worker];
         std::vector<detail::CollisionSolid> &solids = solidsByWorker_[worker];
         std::vector<detail::ResolvedCollisionContact> &contacts = contactsByWorker_[worker];
-        std::vector<ContactRecord> &contactRecords = contactRecordsByWorker_[worker];
         std::vector<SleepResult> &sleepResults = sleepResultsByWorker_[worker];
         std::vector<IREntity::EntityId> &sleepSupports = sleepSupportsByWorker_[worker];
         std::vector<IREntity::EntityId> &wakeIds = wakeIdsByWorker_[worker];
         WorkerCounts &counts = countsByWorker_[worker];
         ++counts.rows_;
         const vec3 integrated = worldTransform.translation_;
+        const vec3 integratedVelocity = velocity.velocity_;
 
         std::uint32_t bodyFlags = 0u;
         const std::uint32_t *bodyRecord =
@@ -782,15 +827,94 @@ template <> struct System<COLLISION_RESPONSE> {
         if (!deliverContacts_) {
             return;
         }
+        const std::size_t recordCount = solidContactRecordCount(bodyFlags, contacts);
+        if (recordCount == 0u) {
+            return;
+        }
+        if (!rowContacts_.tryReserve(recordCount)) {
+            undeliveredRows_.push(
+                UndeliveredRow{
+                    entity,
+                    &worldTransform,
+                    &collider,
+                    &layer,
+                    &response,
+                    integrated,
+                    integratedVelocity,
+                    bodyFlags
+                }
+            );
+            return;
+        }
+        const auto deliver = [this](const ContactRecord &record) { rowContacts_.push(record); };
         for (const detail::ResolvedCollisionContact &contact : contacts) {
-            recordSolidContact(entity, layer.layer_, bodyFlags, contact, class_, contactRecords);
+            recordSolidContact(entity, layer.layer_, bodyFlags, contact, class_, deliver);
         }
     }
 
     void endTick() {
+        if (deliverContacts_) {
+            collectContactRecords();
+        }
         if (class_ == lastDispatchClass(COLLISION_RESPONSE)) {
             endUpdate();
         }
+    }
+
+    // Takes this class's records from its rows, then resolves the rows that
+    // found no room for theirs again, for their contacts alone. Nothing a row
+    // read changes before the update's end or the next class's dispatch.
+    void collectContactRecords() {
+        const std::size_t before = contactRecords_.size();
+        const auto collect = [this](const ContactRecord &record) {
+            contactRecords_.push_back(record);
+        };
+        rowContacts_.forEach(collect);
+        std::vector<IREntity::EntityId> ignoredWakes;
+        WorkerCounts ignoredCounts;
+        undeliveredRows_.forEach([&](const UndeliveredRow &row) {
+            C_WorldTransform world = *row.world_;
+            world.translation_ = row.integrated_;
+            C_Velocity3D velocity{row.velocity_};
+            C_CollisionResponse response = *row.response_;
+            const std::span<const detail::CollisionSolid> solids = gatherSolids(
+                row.entity_,
+                world,
+                velocity,
+                *row.collider_,
+                *row.layer_,
+                response,
+                row.flags_,
+                deltaTime_,
+                hitsByWorker_[0],
+                solidsByWorker_[0],
+                ignoredWakes,
+                ignoredCounts
+            );
+            detail::resolveCollisionBody(
+                world.translation_,
+                velocity.velocity_,
+                response,
+                *row.collider_,
+                *row.layer_,
+                solids,
+                deltaTime_,
+                contactTolUlps_,
+                candidatesByWorker_[0],
+                &contactsByWorker_[0]
+            );
+            for (const detail::ResolvedCollisionContact &contact : contactsByWorker_[0]) {
+                recordSolidContact(
+                    row.entity_,
+                    row.layer_->layer_,
+                    row.flags_,
+                    contact,
+                    class_,
+                    collect
+                );
+            }
+        });
+        rowContactRoom_ = IRMath::max(rowContactRoom_, contactRecords_.size() - before);
     }
 
     void endUpdate() {
@@ -860,16 +984,7 @@ template <> struct System<COLLISION_RESPONSE> {
         if (contactBuffer_ == nullptr) {
             return;
         }
-        std::size_t recordCount = 0;
-        for (const std::vector<ContactRecord> &records : contactRecordsByWorker_) {
-            recordCount += records.size();
-        }
-        contactBuffer_->responsePending_.clear();
-        contactBuffer_->responsePending_.reserve(recordCount);
-        for (const std::vector<ContactRecord> &records : contactRecordsByWorker_) {
-            contactBuffer_->responsePending_
-                .insert(contactBuffer_->responsePending_.end(), records.begin(), records.end());
-        }
+        contactBuffer_->responsePending_.swap(contactRecords_);
     }
 
     std::size_t solidCount() const {
@@ -952,13 +1067,25 @@ template <> struct System<COLLISION_RESPONSE> {
         return solids;
     }
 
+    static std::size_t solidContactRecordCount(
+        std::uint32_t bodyFlags, std::span<const detail::ResolvedCollisionContact> contacts
+    ) {
+        using IRPrefab::ColliderIndex::kListener;
+        std::size_t records = (bodyFlags & kListener) != 0u ? contacts.size() : 0u;
+        for (const detail::ResolvedCollisionContact &contact : contacts) {
+            records += (contact.solidFlags_ & kListener) != 0u ? 1u : 0u;
+        }
+        return records;
+    }
+
+    template <typename Deliver>
     static void recordSolidContact(
         IREntity::EntityId body,
         std::uint32_t bodyLayer,
         std::uint32_t bodyFlags,
         const detail::ResolvedCollisionContact &contact,
         CadenceClassId clock,
-        std::vector<ContactRecord> &records
+        Deliver &&deliver
     ) {
         recordContact(
             body,
@@ -970,13 +1097,14 @@ template <> struct System<COLLISION_RESPONSE> {
             contact.axis_,
             contact.sign_,
             clock,
-            records
+            deliver
         );
     }
 
-    // Writes the contact once for each side that listens. `sign` points from
+    // Calls `deliver` with the contact once for each side that listens. `sign` points from
     // `other` to `self` along `axis`; `clock` is the class whose next dispatch
     // tests the contact again.
+    template <typename Deliver>
     static void recordContact(
         IREntity::EntityId self,
         std::uint32_t selfLayer,
@@ -987,17 +1115,13 @@ template <> struct System<COLLISION_RESPONSE> {
         int axis,
         int sign,
         CadenceClassId clock,
-        std::vector<ContactRecord> &records
+        Deliver &&deliver
     ) {
         if ((selfFlags & IRPrefab::ColliderIndex::kListener) != 0u) {
-            records.push_back(
-                ContactRecord{self, other, -1.0f, axis, sign, selfLayer, otherLayer, clock}
-            );
+            deliver(ContactRecord{self, other, -1.0f, axis, sign, selfLayer, otherLayer, clock});
         }
         if ((otherFlags & IRPrefab::ColliderIndex::kListener) != 0u) {
-            records.push_back(
-                ContactRecord{other, self, -1.0f, axis, -sign, otherLayer, selfLayer, clock}
-            );
+            deliver(ContactRecord{other, self, -1.0f, axis, -sign, otherLayer, selfLayer, clock});
         }
     }
 
@@ -1422,7 +1546,7 @@ template <> struct System<COLLISION_RESPONSE> {
                     pair.axis_,
                     -pair.side_,
                     pairClock(rowA, rowB),
-                    contactRecordsByWorker_[0]
+                    [this](const ContactRecord &record) { contactRecords_.push_back(record); }
                 );
             }
         }
@@ -1460,7 +1584,7 @@ template <> struct System<COLLISION_RESPONSE> {
                     row.flags_,
                     solid,
                     IRPrefab::ColliderIndex::flagsClass(row.flags_),
-                    contactRecordsByWorker_[0]
+                    [this](const ContactRecord &record) { contactRecords_.push_back(record); }
                 );
             }
         }
