@@ -6,7 +6,7 @@
   "kind": "demo",
   "targets": [
     {
-      "name": "IRLauncherTopicStub",
+      "name": "IRLauncherStub",
       "display": "Stub target"
     }
   ]

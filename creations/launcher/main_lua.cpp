@@ -10,10 +10,11 @@
 // runs. Nothing on the command line moves it: `--catalog-root` changes only
 // the source of a read-only catalog scan, whose rows still run in the base.
 // Process work runs in the active root, which only `IRLauncher.selectRoot`
-// changes, and only to a root fresh discovery reports under the base. The
-// exceptions are the multi_root and checkout_follow sessions, whose base is a
-// tree they generate under the run directory, chosen by the compiled session
-// enum alone.
+// changes, and only to a root fresh discovery reports under the base. The one
+// exception is the multi_root session, whose base is a tree it generates
+// under the run directory, chosen by the compiled session enum alone.
+//
+// The checkout_follow session generates its base under the same rule.
 //
 // `--supervised` is passed only by `ir-launcher`, which reads
 // kUpdateRequestedExit from this process as "update me and relaunch".
@@ -223,16 +224,14 @@ void removeStubArchives() {
 // `.git` from a commit), invalid candidates beside it, and a built stub
 // target in each build tree. Created before any script runs, so the first
 // scan sees it; the tool root is set to it, never to a Lua value.
-std::filesystem::path g_sessionBase;
+std::filesystem::path g_multiRootBase;
 #define IR_LAUNCHER_SECOND ".claude/worktrees/second"
 constexpr const char *kSecondRoot = IR_LAUNCHER_SECOND;
 
-void writeStubExecutable(
-    const std::filesystem::path &buildDir, const std::string &name = "IRLauncherStub"
-) {
+void writeStubExecutable(const std::filesystem::path &buildDir) {
     std::filesystem::create_directories(buildDir);
     const std::filesystem::path executable =
-        buildDir / (IRPlatform::kIsWindows ? name + ".exe" : name);
+        buildDir / (IRPlatform::kIsWindows ? "IRLauncherStub.exe" : "IRLauncherStub");
     std::ofstream(executable) << "stub\n";
     std::filesystem::permissions(
         executable,
@@ -261,6 +260,21 @@ std::filesystem::path createMultiRootTree() {
     return std::filesystem::weakly_canonical(base);
 }
 
+// The multi_root session's tool seam: IR_RUN_WRAPPER names the committed stub
+// ir-run, so `handOff` runs it and the fixed `ir-build` resolves to the stub
+// beside it, the same two binaries for every root.
+void useStubRunTools() {
+    setEnvVar("IR_RUN_WRAPPER", stubDir("stub_bin").append("ir-run").string().c_str());
+}
+
+// The settings_roundtrip and catalog_tree sessions' seam: PATH becomes a fixed
+// directory under the tool root holding only a `code` stub, so `cursor` is
+// missing and `code` is found on every host. Neither session runs another tool,
+// so nothing else needs PATH; the dynamic loaders do not search it.
+void useStubEditors() {
+    setEnvVar("PATH", stubDir("stub_editors").string().c_str());
+}
+
 // The checkout_follow session's nested checkout as the supervisor leaves it on
 // @p branch: the creation that branch holds, then the report that says so.
 void putNestedCheckoutOn(const std::filesystem::path &base, const std::string &branch) {
@@ -278,27 +292,15 @@ void putNestedCheckoutOn(const std::filesystem::path &base, const std::string &b
     );
 }
 
+// That session's base. Its Build and Run use the multi_root session's stub
+// tools.
 std::filesystem::path createNestedCheckoutTree() {
+    useStubRunTools();
     const std::filesystem::path base = std::filesystem::current_path() / "checkout_follow_session";
     std::filesystem::remove_all(base);
-    writeStubExecutable(base / "build", "IRLauncherTopicStub");
+    writeStubExecutable(base / "build");
     putNestedCheckoutOn(base, "main");
     return std::filesystem::weakly_canonical(base);
-}
-
-// The multi_root and checkout_follow sessions' tool seam: IR_RUN_WRAPPER names
-// the committed stub ir-run, so `handOff` runs it and the fixed `ir-build`
-// resolves to the stub beside it, the same two binaries for every root.
-void useStubRunTools() {
-    setEnvVar("IR_RUN_WRAPPER", stubDir("stub_bin").append("ir-run").string().c_str());
-}
-
-// The settings_roundtrip and catalog_tree sessions' seam: PATH becomes a fixed
-// directory under the tool root holding only a `code` stub, so `cursor` is
-// missing and `code` is found on every host. Neither session runs another tool,
-// so nothing else needs PATH; the dynamic loaders do not search it.
-void useStubEditors() {
-    setEnvVar("PATH", stubDir("stub_editors").string().c_str());
 }
 
 // Set by `ir-launcher`. A creation this launcher runs inherits it, so it counts
@@ -401,7 +403,7 @@ bool reportMatches(const void *context, std::string &actual) {
 bool rootedReportMatches(const void *context, std::string &actual) {
     const auto &check = *static_cast<const ReportCheck *>(context);
     std::string expected = check.expected_;
-    const std::string base = g_sessionBase.generic_string();
+    const std::string base = IREngine::toolRoot()->generic_string();
     for (std::size_t at = expected.find("{base}"); at != std::string::npos;
          at = expected.find("{base}", at + base.size())) {
         expected.replace(at, 6, base);
@@ -452,7 +454,7 @@ bool widthsMatch(const void *context, std::string &actual) {
 bool baseHasNoArchive(const void *, std::string &actual) {
     std::error_code error;
     const bool present =
-        std::filesystem::exists(g_sessionBase / "build" / "IRLauncherStub-fixture-test.zip", error);
+        std::filesystem::exists(g_multiRootBase / "build" / "IRLauncherStub-fixture-test.zip", error);
     actual = present ? "present" : "absent";
     return !present;
 }
@@ -577,9 +579,9 @@ const ReportCheck kFollowMainTree{"tree", "G:nested|C:Main Creation"};
 const ReportCheck kFollowMainStrip{"checkoutStrip", "inner: main"};
 const ReportCheck kFollowTopicTree{"tree", "G:nested|C:Topic Creation"};
 const ReportCheck kFollowTopicStrip{"checkoutStrip", "inner: topic (origin)"};
-const ReportCheck kFollowBuild{"log", "IR_LAUNCHER_STUB line 1 --target IRLauncherTopicStub", true};
+const ReportCheck kFollowBuild{"log", "IR_LAUNCHER_STUB line 1 --target IRLauncherStub", true};
 const ReportCheck kFollowBuildRoot{"log", "IR_LAUNCHER_STUB cwd {base} build {base}/build", true};
-const ReportCheck kFollowRun{"lastRuns", ".:IRLauncherTopicStub={base}/build/IRLauncherTopicStub"};
+const ReportCheck kFollowRun{"lastRuns", ".:IRLauncherStub={base}/build/IRLauncherStub"};
 
 #undef IR_LAUNCHER_FAVOURITE
 
@@ -838,10 +840,10 @@ const SessionTable kSessionTables[] = {
     {kDockspaceShots, kDockspaceAssertions},
     {kUpdateStatusShots, kUpdateStatusAssertions},
     {kMultiRootShots, kMultiRootAssertions},
+    {kCheckoutFollowShots, kCheckoutFollowAssertions},
     {kLayoutCloseShots, kLayoutCloseAssertions},
     {kLayoutReopenShots, kLayoutReopenAssertions},
     {kCheckoutSwitchShots, kCheckoutSwitchAssertions},
-    {kCheckoutFollowShots, kCheckoutFollowAssertions},
 };
 static_assert(std::size(kSessionTables) == std::size(kSessionNames));
 
@@ -852,12 +854,12 @@ int g_enteredShot = -1;
 void onGuiAssertFrame(int shotIndex, bool isCaptureFrame) {
     if (g_session == Session::CHECKOUT_FOLLOW && shotIndex == kCheckoutFollowMovedShot &&
         g_enteredShot != shotIndex) {
-        putNestedCheckoutOn(g_sessionBase, "topic");
+        putNestedCheckoutOn(*IREngine::toolRoot(), "topic");
     }
     g_enteredShot = shotIndex;
     if (g_session == Session::MULTI_ROOT && shotIndex == kMultiRootVanishedShot) {
         std::error_code error;
-        std::filesystem::remove_all(g_sessionBase / kSecondRoot, error);
+        std::filesystem::remove_all(g_multiRootBase / kSecondRoot, error);
     }
     g_script.aim(shotIndex);
     const SessionTable &table = kSessionTables[static_cast<std::size_t>(g_session)];
@@ -973,10 +975,7 @@ int main(int argc, char **argv) {
         IRLauncher::g_session == IRLauncher::Session::CHECKOUT_SWITCH
     ) {
         IRLauncher::useStubEditors();
-    } else if (
-        IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT ||
-        IRLauncher::g_session == IRLauncher::Session::CHECKOUT_FOLLOW
-    ) {
+    } else if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
         IRLauncher::useStubRunTools();
     }
     initSystems();
@@ -989,12 +988,11 @@ void registerLuaBindings() {
     IREngine::registerLuaBindings([](IRScript::LuaScript &script) {
         const auto &args = IREngine::args();
         IRLauncher::g_session = IRLauncher::parseSession(args.getEnum("--gui-session"));
-        if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
-            IRLauncher::g_sessionBase = IRLauncher::createMultiRootTree();
-            IREngine::setToolRoot(IRLauncher::g_sessionBase);
-        } else if (IRLauncher::g_session == IRLauncher::Session::CHECKOUT_FOLLOW) {
-            IRLauncher::g_sessionBase = IRLauncher::createNestedCheckoutTree();
-            IREngine::setToolRoot(IRLauncher::g_sessionBase);
+        if (IRLauncher::g_session == IRLauncher::Session::CHECKOUT_FOLLOW) {
+            IREngine::setToolRoot(IRLauncher::createNestedCheckoutTree());
+        } else if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
+            IRLauncher::g_multiRootBase = IRLauncher::createMultiRootTree();
+            IREngine::setToolRoot(IRLauncher::g_multiRootBase);
         } else {
             IREngine::setToolRoot(IR_LAUNCHER_ROOT);
         }

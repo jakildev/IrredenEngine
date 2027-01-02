@@ -26,10 +26,10 @@ enum class Session {
     DOCKSPACE_ROUNDTRIP,
     UPDATE_STATUS,
     MULTI_ROOT,
+    CHECKOUT_FOLLOW,
     LAYOUT_CLOSE,
     LAYOUT_REOPEN,
     CHECKOUT_SWITCH,
-    CHECKOUT_FOLLOW,
 };
 
 /// The `--gui-session` spellings, in `Session` order.
@@ -45,10 +45,10 @@ constexpr const char *kSessionNames[] = {
     "dockspace_roundtrip",
     "update_status",
     "multi_root",
+    "checkout_follow",
     "layout_close",
     "layout_reopen",
-    "checkout_switch",
-    "checkout_follow"
+    "checkout_switch"
 };
 
 // Steps name the control they click; the scripts mark each one as they build
