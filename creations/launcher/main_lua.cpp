@@ -453,8 +453,10 @@ bool widthsMatch(const void *context, std::string &actual) {
 // No package archive in the base build tree: PACKAGE ran in the worktree.
 bool baseHasNoArchive(const void *, std::string &actual) {
     std::error_code error;
-    const bool present =
-        std::filesystem::exists(g_multiRootBase / "build" / "IRLauncherStub-fixture-test.zip", error);
+    const bool present = std::filesystem::exists(
+        g_multiRootBase / "build" / "IRLauncherStub-fixture-test.zip",
+        error
+    );
     actual = present ? "present" : "absent";
     return !present;
 }

@@ -49,7 +49,8 @@ which otherwise follows the display; a layout change passes every session at bot
   pointer moves.
 - `scripts/launcher_layout.lua` — the dock tree's leaf-relative widget geometry.
 - `scripts/catalog_view.lua`, `details.lua`, `log_panel.lua`, `settings.lua`,
-  `checkout_page.lua` (the branch chooser), `assets.lua` — one zone each; `scripts/widget_list.lua` is the shared
+  `checkout_page.lua` (the branch chooser), `assets.lua` — one zone each;
+  `scripts/widget_list.lua` is the shared
   destroy-and-empty helper for a zone's widget ids.
 - `scripts/update_status.lua` — turns the status file `IR_SUPERVISOR_STATUS`
   names, or `--update-failed` without one, into the header row.
