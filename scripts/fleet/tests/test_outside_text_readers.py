@@ -103,9 +103,10 @@ READS = {
         2, "withhold_listing keeps the row and withholds an outside title and body; "
            "the other is a path prefix whose comments go to routed_heads (from_fleet)"),
     "fleet-dispatcher": (
-        3, "hands the issue, the comments and the timeline to fleet_completion.py, "
-           "which reads no text of the issue, and counts a decline only from_fleet "
-           "and no bystander's event as progress"),
+        4, "fleet_completion.py ignores issue text, counts declines only from_fleet "
+           "and ignores bystander events. For objections, fleet_decline.issue_digest "
+           "hashes the issue text and only rest_trusted comments from the full thread. "
+           "An unknown comment author prevents a digest"),
     "fleet-epic-status": (2, "screen_issue on the umbrella; insider_rows on its comments"),
     "fleet-issue": (
         5, "view screens the thread (screen_thread); set-field refuses an issue no "

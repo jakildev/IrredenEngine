@@ -1,15 +1,8 @@
 # FLEET-RUNTIME.md — per-iteration runtime ceremonies
 
-What every transient fleet role (worker, merger, both reviewers,
-smoke-worker, epic-steward, design-answerer, triage) does at startup and exit; role files point
-here. The architect (`role-opus-architect.md`) is interactive and skips
-the loop ceremonies (heartbeat, reservation check, per-iteration
-shutdown) but shares the cache read and the feedback file.
-
-The target-less `feedback-review` batch role follows the same ceremonies; its
-host-local weekly pass is defined in [feedback-review-protocol.md](feedback-review-protocol.md).
-
----
+All transient roles follow this startup and exit protocol, including the
+[weekly feedback review](feedback-review-protocol.md). The interactive architect
+shares only the cache read and feedback file.
 
 ## The dispatch target — one item per launch
 
@@ -23,21 +16,14 @@ A dispatched target-bound role carries one pre-claimed item:
 | `FLEET_PLAN_ISSUE` | `<repo>:<N>`, `plan` targets only |
 | `FLEET_ROLE` | the dispatched role |
 
-The dispatcher took the item's claim under your worktree basename before
-launch ([`FLEET.md § Who takes the claim`](FLEET.md)). When it is set, the
-item is the whole iteration: skip the cache read and every candidate scan
-and go to the step your role's kind table names; claim nothing else (if
-the item falls through, the dispatcher elects the next one); check
-`~/.fleet/state/handoff/<kind>-<repo>-<N>.md` first and follow it.
-Re-taking your own review claim is a no-op even if another lane's label
-appeared after yours — the incumbent keeps the item. Re-taking an amend claim
-first re-checks the live worker feedback tier and park state; refusal leaves
-the existing label untouched, and the dispatched worker declines the target.
-`fleet-claim claim` on your assigned task would fail because its FS lock is
-already yours. Release as the lane's steps say, under your basename. New label
-admission uses [`FLEET.md § Claims`](FLEET.md#claims)'s bounded two-read contract. If you cannot work it
-(needs a host you are not on,
-labels moved, a `Blocked by:` is live again, the verdict already stands):
+With a target set, do only that item. Follow `~/.fleet/state/handoff/<kind>-<repo>-<N>.md`
+first, skip the cache and all candidate scans, then use the role's kind table.
+The dispatcher already claimed it under your worktree basename. Release it under
+that name. Reclaiming a task fails on your own lock. Reclaiming a review is a
+no-op even if another lane added a label. An amend rechecks feedback and park
+state first. On refusal leave the existing label untouched and decline.
+New label admission uses the [bounded two-read contract](FLEET.md#claims).
+If you cannot work the target (host, changed labels, live blocker or standing verdict), run
 
 ```
 fleet-claim [--repo game] decline $FLEET_DISPATCH_KIND $FLEET_DISPATCH_NUMBER <basename> --reason "<why>"
@@ -49,6 +35,13 @@ this automatically waits on the head. Use `--wait-head <sha>` for a PR
 hosted CI on any target. These lane waits end on changed routing labels,
 a conflict for merger, a cleared condition or seven days. Use `--objection`
 for a wrong assignment or `--delivered-by <PR>` for a merged delivery.
+A newer item timestamp ends a local decline unless the dispatcher recorded
+an issue objection with a complete thread snapshot. For `plan`, `task`,
+`stack` and `planreview`, that objection lasts until the title, body, routing
+labels or trusted comments change, at most seven days. Claims, fleet decline
+comments and withheld replies do not count. A missing, unscreened or stale
+thread cache keeps the hold until the scout refreshes it or it expires.
+
 Exit through shutdown. A claim left without a record counts as abandoned.
 
 The completion verdict is `finished` when the target shows progress (or a

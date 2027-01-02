@@ -44,6 +44,7 @@ EXEMPT = {
     ("fleet-claim", "<module>"): (4, "library-dispatch examples and label-only calls"),
     ("fleet-claim", "reconcile_heal_design_unblock"): (2, "label-only edits send no text"),
     ("fleet-dispatcher", "assess_target_completion"): (1, "read-only comments API call"),
+    ("fleet-dispatcher", "remember_decline"): (1, "read-only objection thread snapshot"),
     ("fleet-dispatcher", "park_target"): (1, "tool-generated engine target state"),
     ("fleet-nit-close-for-pr", "<module>"): (1, "fixed tool-generated nit closure text"),
     ("fleet-pr-clear-feedback-labels", "<module>"): (2, "label-only edits send no text"),
