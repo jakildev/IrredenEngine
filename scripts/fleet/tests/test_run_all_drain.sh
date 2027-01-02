@@ -429,18 +429,52 @@ PY
     fi
 fi'
     }
-    # $1 = how many readings meet a handover, $2 = the result, $3 = what is left
+    # Runs suite_anchor.py so that the process the chain has come to hands over
+    # once the job has been listed, and ends before the list is looked at: at the
+    # first $2 lists of each run, for as long as the chain has at most $1.
+    cat > "$TMPROOT/listed.py" <<'PY'
+import os, sys, time
+from pathlib import Path
+most, lists, tool, *arguments = sys.argv[1:]
+sys.path.insert(0, str(Path(tool).parent))
+import suite_anchor
+tree, lists, listing = Path(os.environ["TREE_DIR"]), int(lists), suite_anchor.pids_in
+def handing_over(library, job):
+    global lists
+    listed = listing(library, job)
+    chain = (tree / "natives").read_text().splitlines()
+    if lists and len(chain) <= int(most):
+        lists -= 1
+        pid, start = map(int, chain[-1].split()[1].split("/"))
+        (tree / f"hand.{len(chain)}").touch()
+        for _ in range(1000):
+            if (tree / f"chain.{len(chain) + 1}").exists() and suite_anchor.started(library, pid) != start:
+                break
+            time.sleep(0.01)
+    return listed
+suite_anchor.pids_in, suite_anchor.LOOKS = handing_over, 3
+sys.exit(suite_anchor.main(arguments))
+PY
+    listed_handing_over() {
+        echo 'if [[ "$3" == rows && " $* " == *".test_handover"* ]]; then
+    exec "$real" -B "'"$TMPROOT"'/listed.py" '"$1 $2"' "$2" "${@:3}"
+fi'
+    }
+    # $1 = name, $2 = code of python3, $3 = the result, $4 = what is left
     handover_case() {
         faults=$((faults + 1))
-        passed_run_of "handover-$1" "$(python_bin "fault-handover-$1" "$(handing_over "$1")")" --only handover
+        passed_run_of "handover-$1" "$(python_bin "fault-handover-$1" "$2")" --only handover
         last=$(tail -n 1 "$TREE_DIR/natives" | sed 's/^native //; s|/.*||')
         tree_survivors > /dev/null
-        assert_eq "$rc:$lines" "$2" "T49 handover $1: the result"
-        assert_eq "$left" "$3" "T49 handover $1: what is left of the chain"
+        assert_eq "$rc:$lines" "$3" "T49 handover $1: the result"
+        assert_eq "$left" "$4" "T49 handover $1: what is left of the chain"
     }
-    handover_case 2 "0:PASS  test_handover.sh" 0
+    handover_case 2 "$(handing_over 2)" "0:PASS  test_handover.sh" 0
     assert_eq "$(grep -c . "$TREE_DIR/natives")" "3" "T49 handover 2: control: two readings in a row met a handover"
-    handover_case 99 "1:FAIL  test_handover.sh (cleanup incomplete)" 1
+    handover_case listed-2 "$(listed_handing_over 2 1)" "0:PASS  test_handover.sh" 0
+    assert_eq "$(grep -c . "$TREE_DIR/natives")" "3" "T49 handover listed-2: control: two readings in a row met a handover"
+    handover_case listed-always "$(listed_handing_over 99 99)" "1:FAIL  test_handover.sh (cleanup incomplete)" 1
+    handover_case 99 "$(handing_over 99)" "1:FAIL  test_handover.sh (cleanup incomplete)" 1
     assert_contains "$(grep -A 9 'last seen' <<<"$out")" "      | $(printf '%7s' "$last") " \
         "T49 handover 99: the result block names the process that is left"
 

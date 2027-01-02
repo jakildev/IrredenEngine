@@ -32,8 +32,10 @@ The last five (native Windows) take Windows pids and named job objects. A
 process cannot leave its job, and what it starts is in the job too.
 `join` creates <job>, refusing a name that exists, and puts <pid> in it. The
 name lasts while <holder pid> runs, for that process is given a handle.
-`holds` prints the processes in the jobs, one `pid start` a line. It fails when
-it cannot tell whether a listed process still runs.
+`holds` prints the processes in the jobs, one `pid start` a line. When one of
+them has ended since the jobs were listed, it lists them again, for that one can
+have started another. This and `rows` and `settle` fail when no list is found
+whose processes all still run, or when they cannot tell.
 `rows` reads <files>.before, which `holds` printed before MSYS `ps -e` printed
 <files>.table. It prints the MSYS pids in the table that are in a job, and writes
 a row for each process of a job that MSYS does not know to <files>.native. The
@@ -209,9 +211,10 @@ ERROR_ALREADY_EXISTS = 183
 WINDOWS_EPOCH = 11644473600
 # How many pids the first query of a job has room for.
 FIRST_ROOM = 256
-# How often the jobs are read while a process in them cannot be, and the seconds
-# between: a process that is ending can refuse for a moment.
-LOOKS = 5
+# How often the jobs are listed until every process in the list can be read and
+# still runs, and the seconds between. A process that is ending can refuse for a
+# moment, and stays in the list for some milliseconds.
+LOOKS = 20
 LOOK_INTERVAL = 0.05
 MSYS_RUNTIMES = {"msys-2.0.dll", "cygwin1.dll"}
 
@@ -344,10 +347,13 @@ def held(library, names):
         try:
             starts = {pid: started(library, pid) for pid in pids - {os.getpid(), os.getppid()}}
         except OSError as error:
-            unreadable = error
+            failure = error
             continue
-        return {pid: start for pid, start in starts.items() if start is not None}
-    raise unreadable
+        if None not in starts.values():
+            return starts
+        # What it started after the jobs were listed is not in this list.
+        failure = OSError("a process in the jobs ended during every look at them")
+    raise failure
 
 
 def write_held(processes, stream):
