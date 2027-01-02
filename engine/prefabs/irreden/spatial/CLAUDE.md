@@ -94,7 +94,7 @@ per entity however the population is spread, so after `reserve(n)` and
 `BUILD_SPATIAL_INDEX` clears and reserves for every matching row in
 `beginTick`, which keeps its per-entity tick allocation-free from the first
 build. A caller that never reserves still works: `insert` grows the storage. A
-copied grid does not inherit the reservation, so reserve it again.
+copied grid keeps the source's reservation.
 
 ## Opt-in tagging
 

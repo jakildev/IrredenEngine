@@ -16,9 +16,9 @@
 //   allocates an unordered_set + vector on every query). Storage is sized by
 //   population, never by the cells visited: after reserve(n) and clear(), in
 //   either order, the next n inserts allocate nothing wherever they land.
-//   Without a reserve, insert() grows the storage itself. A copy does not
-//   inherit the source's reservation; reserve it again. A reserve or insert
-//   that throws keeps every hit already stored and can be retried.
+//   Without a reserve, insert() grows the storage itself, and a copy keeps the
+//   source's reservation. A reserve, insert or assignment that throws keeps
+//   every hit already stored and can be retried.
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -57,6 +58,22 @@ class SpatialGrid {
     explicit SpatialGrid(float cellSize)
         : m_cellSize{cellSize} {}
 
+    SpatialGrid(const SpatialGrid &other)
+        : m_cellSize{other.m_cellSize}
+        , m_cells{other.m_cells}
+        , m_hits{other.m_hits}
+        , m_hitsUsed{other.m_hitsUsed}
+        , m_touchedSlots{other.m_touchedSlots} {
+        // Copying a vector drops its spare capacity.
+        m_touchedSlots.reserve(m_cells.size() / kSlotsPerCell);
+    }
+    SpatialGrid(SpatialGrid &&) = default;
+    // Copies first, so a failed assignment leaves this grid as it was.
+    SpatialGrid &operator=(const SpatialGrid &other) {
+        return *this = SpatialGrid{other};
+    }
+    SpatialGrid &operator=(SpatialGrid &&) = default;
+
     // Drop last frame's contents while keeping all storage. O(cells touched
     // last frame), not O(capacity) or O(world).
     void clear() {
@@ -69,21 +86,23 @@ class SpatialGrid {
 
     // Provision for `entityCount` inserts after a clear(). Keeps live
     // contents and never shrinks; grows geometrically, so a population that
-    // rises a little every frame does not reallocate every frame.
+    // rises a little every frame does not reallocate every frame. Throws
+    // std::length_error for a count the 32-bit arena offsets cannot cover.
     void reserve(std::size_t entityCount) {
         if (entityCount == 0) {
             return;
         }
+        if (entityCount > kMaxHitSlots / kMaxHitSlotsPerEntity) {
+            throw std::length_error("spatial grid reservation is too large");
+        }
         const std::size_t hitCount = entityCount * kMaxHitSlotsPerEntity;
         if (hitCount > m_hits.size()) {
-            m_hits.resize(IRMath::max(hitCount, m_hits.size() * 2));
+            growHits(hitCount);
         }
         const std::size_t slotCount = std::bit_ceil(entityCount * kSlotsPerCell);
         if (slotCount > m_cells.size()) {
             rehash(slotCount);
         }
-        // A copied grid keeps the table's size but not this list's capacity.
-        m_touchedSlots.reserve(m_cells.size() / kSlotsPerCell);
     }
 
     // Insert an entity at a single world point. Call once per queryable
@@ -96,13 +115,13 @@ class SpatialGrid {
         const std::size_t slot = findSlot(key);
         Cell &cell = m_cells[slot];
         if (cell.size_ == 0) {
-            // The slot is listed last, so a failed allocation never leaves an
-            // empty cell in the list.
+            // Carving the bucket is the last step that can throw, so a failed
+            // insert neither lists an empty cell nor uses up the arena.
             const std::uint32_t begin = allocateBucket(kFirstBucketHits);
             m_touchedSlots.push_back(static_cast<std::uint32_t>(slot));
             cell = Cell{key, begin, 0};
         } else if (cell.size_ >= kFirstBucketHits && std::has_single_bit(cell.size_)) {
-            const std::uint32_t begin = allocateBucket(cell.size_ * 2);
+            const std::uint32_t begin = allocateBucket(std::size_t{cell.size_} * 2);
             std::copy_n(m_hits.begin() + cell.begin_, cell.size_, m_hits.begin() + begin);
             cell.begin_ = begin;
         }
@@ -172,6 +191,9 @@ class SpatialGrid {
     // 2C - 4 entries in total and, once it has moved, holds more than C / 2
     // hits.
     static constexpr std::size_t kMaxHitSlotsPerEntity = 4;
+    // Keeps every arena offset in 32 bits. It bounds the table too: a cell
+    // holds at least kFirstBucketHits of the arena, so slot indices also fit.
+    static constexpr std::size_t kMaxHitSlots = std::numeric_limits<std::uint32_t>::max();
     // Keeps the table at most half full, so every probe reaches an empty slot.
     static constexpr std::size_t kSlotsPerCell = 2;
     static constexpr std::size_t kMinCellSlots = 16;
@@ -192,8 +214,8 @@ class SpatialGrid {
     // so that a rebuild does not initialize it again.
     std::vector<SpatialHit> m_hits;
     std::size_t m_hitsUsed = 0;
-    // The occupied slots of m_cells. reserve() and rehash() give it room for a
-    // half-full table, so insert() grows it only on an unreserved copy.
+    // The occupied slots of m_cells. Its capacity always covers a half-full
+    // table, so listing a slot never allocates.
     std::vector<std::uint32_t> m_touchedSlots;
 
     // The slot holding `key`, or the empty slot it belongs in. Requires a
@@ -220,14 +242,21 @@ class SpatialGrid {
         return std::span(m_hits).subspan(cell.begin_, cell.size_);
     }
 
-    std::uint32_t allocateBucket(std::uint32_t capacity) {
+    std::uint32_t allocateBucket(std::size_t capacity) {
         const std::size_t begin = m_hitsUsed;
         const std::size_t end = begin + capacity;
         if (end > m_hits.size()) {
-            m_hits.resize(IRMath::max(end, m_hits.size() * 2));
+            growHits(end);
         }
         m_hitsUsed = end;
         return static_cast<std::uint32_t>(begin);
+    }
+
+    void growHits(std::size_t slotCount) {
+        if (slotCount > kMaxHitSlots) {
+            throw std::length_error("spatial grid is full");
+        }
+        m_hits.resize(IRMath::max(slotCount, IRMath::min(m_hits.size() * 2, kMaxHitSlots)));
     }
 
     // Grows the table. Buckets stay where they are in m_hits. Everything that

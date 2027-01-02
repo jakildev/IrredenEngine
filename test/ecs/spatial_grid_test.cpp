@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <iterator>
 #include <random>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -417,7 +418,7 @@ TEST(SpatialGridTest, AssignedGridsAreIndependentAndReusable) {
     EXPECT_EQ(hits.front().id_, 7u);
 }
 
-TEST(SpatialGridTest, ReservedCopyCoversInsertsAfterClear) {
+TEST(SpatialGridTest, CopyKeepsTheReservation) {
     constexpr int kPopulation = 1000;
     SpatialGrid source{16.0f};
     source.reserve(kPopulation);
@@ -427,7 +428,6 @@ TEST(SpatialGridTest, ReservedCopyCoversInsertsAfterClear) {
     SpatialGrid assigned;
     assigned = source;
     for (SpatialGrid *grid : {&source, &constructed, &assigned}) {
-        grid->reserve(kPopulation);
         grid->clear();
         const IRTest::AllocationCounter counter;
         for (int i = 0; i < kPopulation; ++i) {
@@ -526,6 +526,77 @@ TEST(SpatialGridTest, FailedInsertKeepsLiveHitsAndCanBeRetried) {
         ASSERT_NO_FATAL_FAILURE(expectHitsKept());
     }
     EXPECT_GT(failures, 0);
+}
+
+// A reservation of three covers three inserts, and the fourth cell's bucket has
+// to grow the arena. Failing that growth first must not raise what it costs.
+TEST(SpatialGridTest, FailedInsertIntoACopyUsesNoStorage) {
+    constexpr float kCellSize = 16.0f;
+    SpatialGrid source{kCellSize};
+    source.reserve(3);
+    source.insert(1, IRMath::vec3(0.0f));
+    SpatialGrid copy{source};
+    const auto insertInto = [&copy](int cell) {
+        copy.insert(
+            static_cast<IREntity::EntityId>(cell + 1),
+            IRMath::vec3(static_cast<float>(cell) * kCellSize, 0.0f, 0.0f)
+        );
+    };
+    EXPECT_TRUE(finishesWithin(0, [&] { insertInto(1); }));
+    EXPECT_TRUE(finishesWithin(0, [&] { insertInto(2); }));
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        ASSERT_FALSE(finishesWithin(0, [&] { insertInto(3); }));
+    }
+    EXPECT_TRUE(finishesWithin(1, [&] { insertInto(3); }));
+    // The arena doubled from 12 to 24 hits, which leaves room for two buckets.
+    // The fifth cell outgrows the table, which takes two allocations.
+    EXPECT_TRUE(finishesWithin(2, [&] { insertInto(4); }));
+    EXPECT_TRUE(finishesWithin(0, [&] { insertInto(5); }));
+
+    std::vector<SpatialHit> hits;
+    copy.queryRadius(IRMath::vec3(0.0f), 200.0f, hits);
+    EXPECT_EQ(hits.size(), 6u);
+}
+
+TEST(SpatialGridTest, FailedAssignmentKeepsLiveHitsAndCanBeRetried) {
+    SpatialGrid source{8.0f};
+    for (IREntity::EntityId id = 1; id <= 200; ++id) {
+        source.insert(id, IRMath::vec3(static_cast<float>(id) * 8.0f, 0.0f, 0.0f));
+    }
+    SpatialGrid grid{16.0f};
+    grid.insert(500, IRMath::vec3(1.0f));
+    grid.insert(501, IRMath::vec3(40.0f, 0.0f, 0.0f));
+    std::vector<SpatialHit> hits;
+
+    std::size_t allowed = 0;
+    while (!finishesWithin(allowed, [&] { grid = source; })) {
+        grid.queryRadius(IRMath::vec3(0.0f), 2000.0f, hits);
+        ASSERT_EQ(hits.size(), 2u) << allowed << " allocations allowed";
+        EXPECT_EQ(hits.front().id_, 500u);
+        EXPECT_EQ(hits.back().id_, 501u);
+        ++allowed;
+    }
+    EXPECT_GT(allowed, 0u);
+    grid.queryRadius(IRMath::vec3(0.0f), 2000.0f, hits);
+    EXPECT_EQ(hits.size(), 200u);
+}
+
+TEST(SpatialGridTest, OversizedReserveIsRejectedAndKeepsLiveHits) {
+    SpatialGrid grid{16.0f};
+    grid.insert(1, IRMath::vec3(1.0f));
+    std::vector<SpatialHit> hits;
+    // The first two wrap a 64-bit size product to zero or to a small value.
+    for (const std::size_t entityCount :
+         {std::size_t{1} << 63u, (std::size_t{1} << 62u) + 1, ~std::size_t{0}}) {
+        EXPECT_THROW(grid.reserve(entityCount), std::length_error) << entityCount;
+        grid.queryRadius(IRMath::vec3(0.0f), 10.0f, hits);
+        ASSERT_EQ(hits.size(), 1u);
+        EXPECT_EQ(hits.front().id_, 1u);
+    }
+    grid.reserve(100);
+    grid.insert(2, IRMath::vec3(2.0f));
+    grid.queryRadius(IRMath::vec3(0.0f), 10.0f, hits);
+    EXPECT_EQ(hits.size(), 2u);
 }
 
 // ---- BUILD_SPATIAL_INDEX system + IRPrefab::Spatial query surface --------
