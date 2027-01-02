@@ -154,4 +154,9 @@ void platformApplyWindowMode(GLFWwindow *, WindowMode) {
     // Nothing after creation: the hints and the activation policy cover it.
 }
 
+std::string platformApplyApplicationId(std::string_view) {
+    // The Dock identity is the bundle's, fixed at install.
+    return {};
+}
+
 } // namespace IRWindow

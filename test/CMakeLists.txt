@@ -400,6 +400,7 @@ add_executable(IrredenEngineTest
   window/window_mode_test.cpp
   window/close_guard_test.cpp
   window/file_dialog_test.cpp
+  window/application_id_test.cpp
   world/cadence_class_assignment_test.cpp
   world/chunk_coord_test.cpp
   world/auto_profile_window_test.cpp
@@ -425,6 +426,7 @@ add_executable(IrredenEngineTest
   world/world_config_gui_pixelated_test.cpp
   world/window_placement_test.cpp
   world/world_config_window_mode_test.cpp
+  world/world_config_application_id_test.cpp
   world/world_config_subdivision_test.cpp
   world/save_serializers_test.cpp
 )
