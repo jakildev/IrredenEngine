@@ -511,8 +511,6 @@ assert_eq "$(sed -n 4p "$FLEET_STATE_DIR/declined/task-engine-42")" "shadow_merg
     "a post-TTL decline with no fresh shadow preserves exact-target evidence"
 
 echo "T8: only an issue objection snapshots the full thread"
-assert_absent "$(cat "$GH_LOG")" "comments?per_page" "temporary decline skips the full thread"
-assert_absent "$(cat "$FLEET_STATE_DIR/declined/task-engine-42")" "issue_digest=" "temporary decline has no digest"
 printf '%s\n' '{"title":"Title","body":null,"labels":[{"name":"fleet:queued"}],"updated_at":"2026-09-06T18:30:00Z"}' > "$FIX/issue.json"
 cat > "$FIX/wait.json" <<'EOF'
 [{"node_id":"a","author_association":"OWNER","created_at":"2026-09-06T16:00:00Z","body":"first\r\nline"}]
@@ -520,13 +518,17 @@ cat > "$FIX/wait.json" <<'EOF'
  {"node_id":"c","author_association":"MEMBER","created_at":"2026-09-06T18:30:01Z","body":"later"},
  {"node_id":"d","user":{"type":"Bot"},"created_at":"2026-09-06T18:30:00Z","body":"second page"}]
 EOF
-objection() {
-    comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: worker/opus @mac-pool-3 $2 reason\"}]"
+complete_decline() {
+    comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: worker/opus @mac-pool-3 $2\"}]"
     record 1 "$1:engine:42" "" "" 900 codex
     complete >/dev/null
 }
-objection plan '[objection]'
 memory="$FLEET_STATE_DIR/declined/plan-engine-42"
+complete_decline plan 'temporary reason'
+assert_eq "$(sed -n 2p "$memory")" "declined this iteration: temporary reason" "temporary decline recorded"
+assert_absent "$(cat "$GH_LOG")" "comments?per_page" "temporary decline skips the full thread"
+assert_absent "$(cat "$memory")" "issue_digest=" "temporary decline has no digest"
+complete_decline plan '[objection] reason'
 assert_eq "$(grep -cF 'issues/42/comments?per_page=100 --paginate' "$GH_LOG")" 1 "one paginated thread read"
 assert_contains "$(sed -n 6p "$memory")" "issue_digest=" "digest follows shadow and runtime"
 python3 - "$SCRIPT_DIR" <<'PYTEST' && ok "screened thread matches until the later answer" || bad "snapshot mismatch"
@@ -546,12 +548,12 @@ for expected in (True, False):
         sys.exit(1)
     issue['comments'].append(dict(id='c', body='later'))
 PYTEST
-WAIT_FAILURE=1 objection plan '[objection]'
+WAIT_FAILURE=1 complete_decline plan '[objection] reason'
 assert_contains "$(cat "$memory")" "[objection] reason" "failed thread still records objection"
 assert_absent "$(cat "$memory")" "issue_digest=" "failed thread drops digest"
 for kind in task feedback; do
     if [[ "$kind" == task ]]; then marker='[delivered-by #77]'; else marker='[objection]'; fi
-    objection "$kind" "$marker"
+    complete_decline "$kind" "$marker reason"
     memory="$FLEET_STATE_DIR/declined/$kind-engine-42"
     assert_contains "$(cat "$memory")" "$marker reason" "$kind recorded"
     assert_absent "$(cat "$memory")" "issue_digest=" "$kind $marker has no digest"
