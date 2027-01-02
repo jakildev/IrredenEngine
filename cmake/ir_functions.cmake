@@ -294,7 +294,8 @@ cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR}
 # mirrors that directory into <exedir>/shaders/metal/generated/, where the Metal
 # loader prefers it. Generated text is build output and is never committed.
 #
-# Called once, from engine/render, on a Metal configure. Defines the
+# Called once, from engine/render, on a Metal configure or with
+# IRREDEN_SHADER_TRANSLATION_TOOLS on. Defines the
 # IrredenEngineGeneratedMetal target, whose IRREDEN_GENERATED_METAL_DIR
 # property names the directory.
 #

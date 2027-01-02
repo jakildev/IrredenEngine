@@ -47,6 +47,7 @@ POLICY = {
     "restack-carry.yml": NO_GROUP,
     "rules-sweep.yml": BRANCH_REPLACE,
     "shader-parity.yml": PR_REPLACE,
+    "shader-translation.yml": BRANCH_REPLACE,
     "whitespace.yml": PR_REPLACE,
 }
 

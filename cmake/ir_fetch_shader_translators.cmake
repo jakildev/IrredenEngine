@@ -1,7 +1,7 @@
 # The one declaration of glslang and SPIRV-Cross, the two libraries behind
-# ir_glsl_to_msl (engine/render/tools/glsl_to_msl.cpp). Only the Metal backend
-# generates shader source, so only a Metal configure includes this file; an
-# OpenGL configure fetches neither.
+# ir_glsl_to_msl (engine/render/tools/glsl_to_msl.cpp). A Metal
+# configure includes this file, and so does any configure with
+# IRREDEN_SHADER_TRANSLATION_TOOLS on; a default OpenGL configure fetches neither.
 #
 # Generated Metal text is a function of both pins: moving either one changes
 # what every migrated kernel compiles to, so a bump is a perf and render change.
