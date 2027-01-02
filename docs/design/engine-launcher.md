@@ -524,12 +524,21 @@ Three extensions to the hand-off contract:
   same way. In a process with no tool root, `handOff` is unchanged: no
   `--build-dir`, and the child inherits the parent's `IRREDEN_BUILD_DIR`.
 - `ir-run --result-file <path>` writes the `RESULT=` verdict it prints as
-  JSON (`verdict`, `exe`, `exit`, `signal`, `argv`, `at`). With a tool root,
+  JSON (`verdict`, `exe`, `exit`, `signal`, `argv`, `at`, and `reason` /
+  `library` when the dynamic loader stopped the program). With a tool root,
   `handOff` passes `<active>/build/ir-run-results/<exe>.last.json` and surfaces
   the parsed verdict as `HandOffResult::verdict_` (Lua `r.verdict`); without
   one it passes no result file and `r.verdict` is absent. The catalog
   (D3) reads the same file for "last run" on every target, so a run from the
   shell shows up too.
+- **Run builds what it knows is out of date.** A target the catalog marks
+  Rebuild (D3) builds before the hand-off, and a failed build cancels the run.
+  The mark is a timestamp estimate, and a wrong one costs a build with nothing
+  to do on every Run. The scan does not read what an executable links: that is
+  per-platform work on every browse.
+- **A loader stop names its library.** When the result file carries
+  `reason: missing-library`, `r.error` is `missing library <file name>`, and
+  the launcher's result label puts it before the verdict.
 
 Rejected: a detached child with the launcher live — a new spawn-and-reacquire
 mechanism, and it blanks on Windows regardless; exit-and-relaunch — loses
@@ -984,8 +993,10 @@ constructors.
   fresh tree under its run directory, writes the worktree's `.git` marker
   and the invalid candidates, and makes that tree the base for the catalog,
   the image binding and the tool service. It also points `IR_RUN_WRAPPER` at
-  the committed stub `ir-run`, with the stub `ir-build` beside it. Every
-  other run uses `IR_LAUNCHER_ROOT`.
+  the committed stub `ir-run`, with the stub `ir-build` beside it. The
+  `run_freshness` session does the same with one root, copied from
+  `test/run_freshness/`, because its file times must be set. Every other run
+  uses `IR_LAUNCHER_ROOT`.
 
 Rejected: a free-form root path or `--root` (D4's reason); trusting a stored
 root as a path; arbitrary nested checkouts as roots (D6 refreshes and switches
@@ -1312,6 +1323,8 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     build.
 - `bash scripts/fleet/tests/run_all.sh --only ir_run_result_file` — `ir-run
   --result-file` writes every verdict class the stdout line reports.
+- `bash scripts/fleet/tests/run_all.sh --only ir_run_loader_stop` — a run the
+  dynamic loader stopped names its library in both, and no other failure does.
 - `python3 scripts/lint_creation_manifests.py` — every directory under
   `creations/demos` and `creations/editors` has a valid manifest and every
   `targets[].name` is a target the configured tree knows (CI runs it after
@@ -1335,7 +1348,9 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   `catalog_tree` (groups fold and filter), `details_build` (Build streams a
   stub tool's lines into the log and reports its exit), `run_hand_off`
   (Run hands off to `IRLuaWidgetsDemo --auto-screenshot 3` and shows its
-  verdict), `asset_preview` (selecting a `.vxs` shows a viewport whose
+  verdict), `run_freshness` (Run builds an out-of-date target first and a
+  current one not at all, and the result label names a missing library),
+  `asset_preview` (selecting a `.vxs` shows a viewport whose
   entity-id readback names the loaded entity), `image_widget` (a known PNG
   resamples to the expected texel colours at four probe points),
   `checkout_switch` (over a committed file of four checkouts, the Settings

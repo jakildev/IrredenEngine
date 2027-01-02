@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "Stale",
+  "description": "Older than its sources.",
+  "group": "fresh",
+  "kind": "demo",
+  "targets": [
+    {
+      "name": "IRFreshStale",
+      "display": "Stub target",
+      "presets": [
+        { "name": "First", "args": [] },
+        { "name": "Second", "args": ["--second", "two words"] }
+      ]
+    }
+  ]
+}
