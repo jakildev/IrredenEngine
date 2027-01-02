@@ -202,12 +202,12 @@ TEST_F(DetachedRevoxelizeFogCarrierTest, ManagedPoolReseedsWithNormalizedReserve
     );
     const std::uint32_t exemptCarrier = IRComponents::VoxelReserved::kFogBody |
                                         (255u << IRComponents::VoxelReserved::kFogBodyFactorShift);
-    for (const IRComponents::C_Voxel &voxel : first.voxels_) {
+    for (const IRComponents::C_Voxel &voxel : first.voxels()) {
         EXPECT_EQ(voxel.reserved_ & IRComponents::VoxelReserved::kFogCarrierMask, exemptCarrier);
     }
 
     const C_VoxelSetNew &attached = makeSet(ivec3(2, 2, 2), IRMath::Color{220, 80, 60, 255});
-    for (const IRComponents::C_Voxel &voxel : attached.voxels_) {
+    for (const IRComponents::C_Voxel &voxel : attached.voxels()) {
         EXPECT_EQ(voxel.reserved_ & IRComponents::VoxelReserved::kFogCarrierMask, exemptCarrier);
     }
 
@@ -220,10 +220,10 @@ TEST_F(DetachedRevoxelizeFogCarrierTest, ManagedPoolReseedsWithNormalizedReserve
             pool().getLiveVoxelCount()
         )
     );
-    for (const IRComponents::C_Voxel &voxel : first.voxels_) {
+    for (const IRComponents::C_Voxel &voxel : first.voxels()) {
         EXPECT_EQ(voxel.reserved_ & IRComponents::VoxelReserved::kFogCarrierMask, 0u);
     }
-    for (const IRComponents::C_Voxel &voxel : attached.voxels_) {
+    for (const IRComponents::C_Voxel &voxel : attached.voxels()) {
         EXPECT_EQ(voxel.reserved_ & IRComponents::VoxelReserved::kFogCarrierMask, 0u);
     }
 }

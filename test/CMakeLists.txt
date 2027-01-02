@@ -391,6 +391,7 @@ add_executable(IrredenEngineTest
   video/audio_capture_rate_test.cpp
   video/capture_output_resolution_test.cpp
   video/recording_state_test.cpp
+  video/recorder_error_publication_test.cpp
   video/video_recorder_queue_test.cpp
   video/capture_source_test.cpp
   video/auto_capture_registration_test.cpp

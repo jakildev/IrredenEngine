@@ -78,26 +78,47 @@ lightNodeTargetsCanvas(const IREntity::ArchetypeNode *node, IREntity::EntityId c
     return parent == IREntity::kNullEntity || parent == currentCanvas;
 }
 
+// Calls `visit(light, transform)` for every active local light in the canvas's
+// scope, in archetype-graph order. Walks the manager's own node list because
+// `queryArchetypeNodesSimple` returns a fresh vector per call, and this runs
+// per canvas per frame.
+template <typename Visitor>
+void forEachActiveLocalLight(IREntity::EntityId currentCanvas, Visitor &&visit) {
+    IREntity::EntityManager &entityManager = IREntity::getEntityManager();
+    const IREntity::ComponentId lightType =
+        entityManager.getComponentType<IRComponents::C_LightSource>();
+    const IREntity::ComponentId transformType =
+        entityManager.getComponentType<IRComponents::C_WorldTransform>();
+    for (const auto &node : entityManager.getArchetypeNodes()) {
+        if (node->length_ <= 0 || !node->type_.contains(lightType) ||
+            !node->type_.contains(transformType) ||
+            !lightNodeTargetsCanvas(node.get(), currentCanvas)) {
+            continue;
+        }
+        const auto &lights =
+            entityManager.getComponentData<IRComponents::C_LightSource>(node.get());
+        const auto &transforms =
+            entityManager.getComponentData<IRComponents::C_WorldTransform>(node.get());
+        for (int i = 0; i < node->length_; ++i) {
+            if (isActiveLocalLight(lights[i])) {
+                visit(lights[i], transforms[i]);
+            }
+        }
+    }
+}
+
 inline LocalLightFrame localLightFrame(IREntity::EntityId currentCanvas) {
     LocalLightFrame frame;
     std::array<bool, IRRender::kLightVolumePropagateIterations + 1> activeRadii{};
-    const auto include =
-        IREntity::getArchetype<IRComponents::C_LightSource, IRComponents::C_WorldTransform>();
-    for (auto *node : IREntity::queryArchetypeNodesSimple(include)) {
-        if (!lightNodeTargetsCanvas(node, currentCanvas)) {
-            continue;
-        }
-        auto &lights = IREntity::getComponentData<IRComponents::C_LightSource>(node);
-        for (int i = 0; i < node->length_; ++i) {
-            if (!isActiveLocalLight(lights[i])) {
-                continue;
-            }
+    forEachActiveLocalLight(
+        currentCanvas,
+        [&](const IRComponents::C_LightSource &light, const IRComponents::C_WorldTransform &) {
             ++frame.eligible_;
-            const int radius = effectiveLightRadius(lights[i]);
+            const int radius = effectiveLightRadius(light);
             activeRadii[radius] = true;
             frame.maxRadius_ = IRMath::max(frame.maxRadius_, radius);
         }
-    }
+    );
     frame.maxRadius_ = IRMath::min(frame.maxRadius_, IRRender::kLightVolumePropagateIterations);
     if (frame.maxRadius_ > 0) {
         frame.propagationIterations_ = frame.maxRadius_;
@@ -165,26 +186,17 @@ lightOcclusionDomain(IREntity::EntityId currentCanvas, IRMath::ivec3 volumeOrigi
     if (frame.eligible_ == 0) {
         return domain;
     }
-    const auto include =
-        IREntity::getArchetype<IRComponents::C_LightSource, IRComponents::C_WorldTransform>();
-    for (auto *node : IREntity::queryArchetypeNodesSimple(include)) {
-        if (!lightNodeTargetsCanvas(node, currentCanvas)) {
-            continue;
-        }
-        auto &lights = IREntity::getComponentData<IRComponents::C_LightSource>(node);
-        auto &transforms = IREntity::getComponentData<IRComponents::C_WorldTransform>(node);
-        for (int i = 0; i < node->length_; ++i) {
-            if (!isActiveLocalLight(lights[i])) {
-                continue;
-            }
+    forEachActiveLocalLight(
+        currentCanvas,
+        [&](const IRComponents::C_LightSource &, const IRComponents::C_WorldTransform &transform) {
             includeSeedDomain(
                 domain,
-                localLightSeed(transforms[i], volumeOrigin, frame.propagationIterations_),
+                localLightSeed(transform, volumeOrigin, frame.propagationIterations_),
                 frame.propagationIterations_,
                 volumeOrigin
             );
         }
-    }
+    );
     return domain;
 }
 

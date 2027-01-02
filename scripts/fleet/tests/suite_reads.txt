@@ -135,6 +135,7 @@ engine/tools/bin/ir-acquire                                      test_ir_build_d
 engine/tools/bin/ir-acquire                                      test_ir_build_exclusion.py
 engine/tools/bin/ir-acquire                                      test_ir_build_hidden_edits.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_memberless_archive.sh
+engine/tools/bin/ir-acquire                                      test_ir_build_ninja_tree.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_outside_outputs.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_record.sh
 engine/tools/bin/ir-acquire                                      test_ir_build_stale_target_real_cmake.sh
@@ -171,6 +172,7 @@ engine/tools/concurrency.toml                                    test_ir_build_e
 engine/tools/concurrency.toml                                    test_ir_build_fit_jobs.sh
 engine/tools/concurrency.toml                                    test_ir_build_hidden_edits.sh
 engine/tools/concurrency.toml                                    test_ir_build_memberless_archive.sh
+engine/tools/concurrency.toml                                    test_ir_build_ninja_tree.sh
 engine/tools/concurrency.toml                                    test_ir_build_outside_outputs.sh
 engine/tools/concurrency.toml                                    test_ir_build_record.sh
 engine/tools/concurrency.toml                                    test_ir_build_stale_target_real_cmake.sh
@@ -194,6 +196,7 @@ engine/tools/lib/build_tree.py                                   test_ir_build_e
 engine/tools/lib/build_tree.py                                   test_ir_build_fit_jobs.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_hidden_edits.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_memberless_archive.sh
+engine/tools/lib/build_tree.py                                   test_ir_build_ninja_tree.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_outside_outputs.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_record.sh
 engine/tools/lib/build_tree.py                                   test_ir_build_stale_target_real_cmake.sh
@@ -208,6 +211,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_fleet_quie
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_exclusion.py
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_hidden_edits.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_memberless_archive.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_build_ninja_tree.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_outside_outputs.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_record.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_build_stale_target_real_cmake.sh
@@ -237,6 +241,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_build_e
 engine/tools/lib/quiet_window.py                                 test_ir_build_fit_jobs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_hidden_edits.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_memberless_archive.sh
+engine/tools/lib/quiet_window.py                                 test_ir_build_ninja_tree.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_outside_outputs.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_record.sh
 engine/tools/lib/quiet_window.py                                 test_ir_build_stale_target_real_cmake.sh
@@ -290,6 +295,8 @@ scripts/lint_comment_refs.py                                     test_lint_cpp_p
 scripts/lint_dependency_pins.py                                  test_lint_dependency_pins.py
 scripts/lint_duplicate_functions.py                              test_lint_duplicate_functions.py
 scripts/lint_include_layering.py                                 test_lint_include_layering.py
+scripts/lint_include_layering.py                                 test_lint_include_weight.py
+scripts/lint_include_weight.py                                   test_lint_include_weight.py
 scripts/lint_instruction_refs.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_refs.py
 scripts/lint_instruction_size.py                                 test_lint_instruction_size.py
@@ -306,6 +313,7 @@ scripts/portable_paths.py                                        test_perf_gate_
 scripts/ratchet_against.py                                       test_lint_duplicate_functions.py
 scripts/ratchet_against.py                                       test_lint_cpp_portability.py
 scripts/ratchet_against.py                                       test_lint_include_layering.py
+scripts/ratchet_against.py                                       test_lint_include_weight.py
 scripts/ratchet_against.py                                       test_lint_instruction_refs.py
 scripts/ratchet_against.py                                       test_lint_instruction_size.py
 scripts/ratchet_against.py                                       test_lint_tick_singletons.py

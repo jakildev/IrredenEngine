@@ -508,9 +508,9 @@ TEST_F(GridDestinationCapacityTest, SpinRebuildEditRestoreAndReuseKeepSourceAndN
     rebuild(plate, {Axis::Y, 0.0});
     EXPECT_TRUE(set(plate).rotationSourceVoxels().empty());
     EXPECT_EQ(set(plate).allocatedVoxels_, capacity);
-    EXPECT_TRUE(sameColor(set(plate).voxels_[0].color_, edited));
+    EXPECT_TRUE(sameColor(set(plate).voxels()[0].color_, edited));
     for (int i = 1; i < 144; ++i) {
-        EXPECT_TRUE(sameColor(set(plate).voxels_[i].color_, IRMath::Color{200, 80, 40, 255}));
+        EXPECT_TRUE(sameColor(set(plate).voxels()[i].color_, IRMath::Color{200, 80, 40, 255}));
     }
     for (int i = 144; i < capacity; ++i) {
         EXPECT_EQ(pool(canvas).getColors()[grownStart + i].color_.alpha_, 0);
@@ -666,6 +666,17 @@ TEST_F(VoxelPoolCapacityTest, ResidentAndPeakSlotsTrackAllocationsNotTheTail) {
     EXPECT_EQ(pool(canvas).residentSlotCount(), 0u);
 }
 
+void expectPlateViews(const C_VoxelSetNew &plate, const C_VoxelPool &pool, std::size_t start) {
+    EXPECT_EQ(plate.voxels().size(), 144u);
+    EXPECT_EQ(plate.positions().size(), 144u);
+    EXPECT_EQ(plate.globalPositions().size(), 144u);
+    EXPECT_EQ(plate.positionOffsets().size(), 144u);
+    EXPECT_EQ(plate.voxels().data(), pool.getColors().data() + start);
+    EXPECT_EQ(plate.positions().data(), pool.getPositions().data() + start);
+    EXPECT_EQ(plate.globalPositions().data(), pool.getPositionGlobals().data() + start);
+    EXPECT_EQ(plate.positionOffsets().data(), pool.getPositionOffsets().data() + start);
+}
+
 TEST_F(VoxelPoolCapacityTest, RefusedGrowthChangesNothing) {
     const auto canvas = makeCanvas(150);
     const auto plate = makeSet(canvas, kPlate, IRMath::Color{200, 80, 40, 255});
@@ -673,6 +684,7 @@ TEST_F(VoxelPoolCapacityTest, RefusedGrowthChangesNothing) {
     const std::uint64_t generation = pool(canvas).getContentGeneration();
     EXPECT_FALSE(set(plate).growAllocation(pool(canvas), 145));
     EXPECT_FALSE(set(plate).growAllocation(pool(canvas), 144)) << "never shrinks";
+    expectPlateViews(set(plate), pool(canvas), 0);
     EXPECT_EQ(spanBytes(pool(canvas), 0, 150), before);
     EXPECT_EQ(pool(canvas).getContentGeneration(), generation);
     EXPECT_EQ(set(plate).voxelStartIdx_, 0u);
@@ -694,8 +706,7 @@ TEST_F(VoxelPoolCapacityTest, GrowthCarriesAuthoredStateAndParksTheTail) {
     EXPECT_EQ(set(plate).voxelStartIdx_, 144u);
     EXPECT_EQ(set(plate).allocatedVoxels_, 200);
     EXPECT_EQ(set(plate).numVoxels_, 144);
-    EXPECT_EQ(set(plate).voxels_.size(), 144u);
-    EXPECT_EQ(set(plate).voxels_.data(), p.getColors().data() + 144);
+    expectPlateViews(set(plate), p, 144);
     EXPECT_EQ(spanBytes(p, 144, 144), authored);
     for (std::size_t slot = 288; slot < 344; ++slot) {
         EXPECT_EQ(p.getColors()[slot].color_.alpha_, 0);

@@ -31,9 +31,17 @@
 
 #include <sol/sol.hpp>
 
+#include "common/allocation_counter.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <random>
+#include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -511,6 +519,333 @@ TEST_F(LuaCollisionBindingsTest, SpringPlatformStartLockedConstructorReachesLua)
     auto unlocked = lua.safe_script("return makePlatform(false)");
     ASSERT_TRUE(unlocked.valid());
     EXPECT_FALSE(unlocked.get<C_SpringPlatform>().startLocked_);
+}
+
+// ---- Pair-list capacity ----------------------------------------------------
+
+using OverlapSystem = IRSystem::System<IRSystem::DISPATCH_LUA_OVERLAP>;
+
+// A system without the hook compiles here too, and then fails on its row calls.
+template <typename SystemType> void runSetupHook(SystemType &system) {
+    if constexpr (requires { system.beginTick(); }) {
+        system.beginTick();
+    }
+}
+
+IRComponents::ContactRecord
+contactBetween(EntityId self, EntityId other, std::uint32_t selfLayer, std::uint32_t otherLayer) {
+    return IRComponents::ContactRecord{self, other, 0.0f, 0, 1, selfLayer, otherLayer};
+}
+
+// Pair `index` of a synthetic batch: entity `2 * index + 1` touches the next id.
+void appendPairRecord(C_ContactBuffer &buffer, std::size_t index, bool listenerIsLower) {
+    const EntityId lower = 2 * index + 1;
+    buffer.records_.push_back(
+        listenerIsLower ? contactBetween(lower, lower + 1, kProjectile, kEnemy)
+                        : contactBetween(lower + 1, lower, kEnemy, kProjectile)
+    );
+}
+
+void appendHeldPair(C_ContactBuffer &buffer, std::size_t index) {
+    const EntityId lower = 2 * index + 1;
+    buffer.heldPairs_.push_back(
+        IRComponents::HeldContactPair{lower, lower + 1, kProjectile, kEnemy}
+    );
+}
+
+enum class BatchShape {
+    TWO_SIDED,
+    ONE_SIDED,
+    TRIPLICATE,
+    HELD_ONLY,
+    RECORDS_AND_HELD,
+    TWO_SIDED_WITH_HANDLERS
+};
+
+// Refills `buffer` for `count` touching pairs and returns the unique pairs in it.
+std::size_t fillBatch(C_ContactBuffer &buffer, BatchShape shape, std::size_t count) {
+    buffer.records_.clear();
+    buffer.heldPairs_.clear();
+    buffer.heldPairsChanged_ = true;
+    for (std::size_t index = 0; index < count; ++index) {
+        switch (shape) {
+        case BatchShape::TWO_SIDED:
+        case BatchShape::TWO_SIDED_WITH_HANDLERS:
+            appendPairRecord(buffer, index, true);
+            appendPairRecord(buffer, index, false);
+            break;
+        case BatchShape::ONE_SIDED:
+            appendPairRecord(buffer, index, true);
+            break;
+        case BatchShape::TRIPLICATE:
+            for (int copy = 0; copy < 3; ++copy) {
+                appendPairRecord(buffer, index, true);
+            }
+            break;
+        case BatchShape::HELD_ONLY:
+            appendHeldPair(buffer, index);
+            break;
+        case BatchShape::RECORDS_AND_HELD:
+            appendPairRecord(buffer, index, true);
+            appendPairRecord(buffer, index, false);
+            appendHeldPair(buffer, count / 2 + index);
+            break;
+        }
+    }
+    return shape == BatchShape::RECORDS_AND_HELD ? count + count / 2 : count;
+}
+
+class LuaCollisionBindingsPairCapacityTest : public LuaCollisionBindingsTest {
+  protected:
+    LuaCollisionBindingsPairCapacityTest()
+        : m_dispatchId{IRSystem::findSystem(IRSystem::DISPATCH_LUA_OVERLAP)}
+        , m_dispatch{*IRSystem::getSystemParams<OverlapSystem>(m_dispatchId)}
+        , m_buffer{IREntity::singleton<C_ContactBuffer>()} {
+        // The profiler registers a call site on its first run. An empty,
+        // unchanged batch runs those of both hooks and leaves both pair lists
+        // unallocated.
+        runSetupHook(m_dispatch);
+        m_dispatch.tick(m_buffer);
+    }
+
+    std::size_t rowCallAllocations() {
+        const IRTest::AllocationCounter counter;
+        m_dispatch.tick(m_buffer);
+        return counter.allocations();
+    }
+
+    IRSystem::SystemId m_dispatchId;
+    OverlapSystem &m_dispatch;
+    C_ContactBuffer &m_buffer;
+};
+
+class LuaCollisionBindingsPairShapeTest : public LuaCollisionBindingsPairCapacityTest,
+                                          public testing::WithParamInterface<BatchShape> {};
+
+TEST_P(LuaCollisionBindingsPairShapeTest, RowCallNeverGrowsThePairLists) {
+    sol::state &lua = m_lua.lua();
+    lua.script("enters = 0 exits = 0");
+    const bool handlers = GetParam() == BatchShape::TWO_SIDED_WITH_HANDLERS;
+    if (handlers) {
+        lua.script(R"lua(
+            IRCollision.onOverlapEnter(PROJECTILE, ENEMY, function(a, b) enters = enters + 1 end)
+            IRCollision.onOverlapExit(PROJECTILE, ENEMY, function(a, b) exits = exits + 1 end)
+        )lua");
+    }
+
+    std::size_t allocations = 0;
+    for (const std::size_t count : {1u, 8u, 64u, 512u, 1u, 512u}) {
+        // The lists swap every update, so a rise reaches both only by the second.
+        for (int update = 0; update < 3; ++update) {
+            const std::size_t uniquePairs = fillBatch(m_buffer, GetParam(), count);
+            runSetupHook(m_dispatch);
+            allocations += rowCallAllocations();
+            ASSERT_EQ(m_dispatch.previousPairs_.size(), uniquePairs) << count << " pairs";
+        }
+    }
+    EXPECT_EQ(allocations, 0u);
+    EXPECT_EQ(lua["enters"].get<int>(), handlers ? 512 + 511 : 0);
+    EXPECT_EQ(lua["exits"].get<int>(), handlers ? 511 : 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Shapes,
+    LuaCollisionBindingsPairShapeTest,
+    testing::Values(
+        BatchShape::TWO_SIDED,
+        BatchShape::ONE_SIDED,
+        BatchShape::TRIPLICATE,
+        BatchShape::HELD_ONLY,
+        BatchShape::RECORDS_AND_HELD,
+        BatchShape::TWO_SIDED_WITH_HANDLERS
+    ),
+    [](const testing::TestParamInfo<BatchShape> &info) -> std::string {
+        switch (info.param) {
+        case BatchShape::TWO_SIDED:
+            return "TwoSided";
+        case BatchShape::ONE_SIDED:
+            return "OneSided";
+        case BatchShape::TRIPLICATE:
+            return "Triplicate";
+        case BatchShape::HELD_ONLY:
+            return "HeldOnly";
+        case BatchShape::RECORDS_AND_HELD:
+            return "RecordsAndHeld";
+        case BatchShape::TWO_SIDED_WITH_HANDLERS:
+            return "TwoSidedWithHandlers";
+        }
+        return "Unknown";
+    }
+);
+
+// One more pair per update makes exact sizing grow on every update. Doubling
+// keeps the growths logarithmic in the peak.
+TEST_F(LuaCollisionBindingsPairCapacityTest, SlowRampGrowsLogarithmicallyInSetupOnly) {
+    constexpr std::size_t kPeakPairs = 1000;
+    // Each of the two lists doubles from 1 past the peak in 11 growths.
+    constexpr std::size_t kMaxGrowths = 2 * 11;
+    std::size_t setupAllocations = 0;
+    std::size_t rowAllocations = 0;
+    for (std::size_t count = 1; count <= kPeakPairs; ++count) {
+        fillBatch(m_buffer, BatchShape::ONE_SIDED, count);
+        {
+            const IRTest::AllocationCounter counter;
+            runSetupHook(m_dispatch);
+            setupAllocations += counter.allocations();
+        }
+        rowAllocations += rowCallAllocations();
+        ASSERT_EQ(m_dispatch.previousPairs_.size(), count);
+    }
+    RecordProperty("setupAllocations", static_cast<int>(setupAllocations));
+    RecordProperty("rowAllocations", static_cast<int>(rowAllocations));
+    EXPECT_EQ(rowAllocations, 0u);
+    EXPECT_GT(setupAllocations, 0u);
+    EXPECT_LE(setupAllocations, kMaxGrowths);
+}
+
+// The second dispatch prepares the other list of the swap and the fourth is
+// warm, so one growth is all that may separate them.
+TEST_F(LuaCollisionBindingsPairCapacityTest, SchedulerPreparesEachListInOneGrowth) {
+    constexpr std::size_t kPairs = 512;
+    fillBatch(m_buffer, BatchShape::TWO_SIDED, kPairs);
+    std::array<std::size_t, 4> allocations{};
+    for (std::size_t &dispatchAllocations : allocations) {
+        const IRTest::AllocationCounter counter;
+        m_system_manager.executeSystem(m_dispatchId);
+        dispatchAllocations = counter.allocations();
+        ASSERT_EQ(m_dispatch.previousPairs_.size(), kPairs);
+    }
+    RecordProperty("secondDispatch", static_cast<int>(allocations[1]));
+    RecordProperty("fourthDispatch", static_cast<int>(allocations[3]));
+    EXPECT_LE(allocations[1], allocations[3] + 1);
+}
+
+// The callback contract, derived without the system's merge: sorted unique
+// pairs, every enter before every exit, arguments in the handler's layer order.
+TEST_F(LuaCollisionBindingsPairCapacityTest, RandomBatchesMatchTheReferenceCallbackLog) {
+    constexpr std::uint32_t kSeed = 7075;
+    constexpr int kUpdates = 2000;
+    constexpr std::uint32_t kEntities = 24;
+    struct Edge {
+        bool enter_;
+        int handler_;
+        EntityId first_;
+        EntityId second_;
+        bool operator==(const Edge &) const = default;
+    };
+    struct LayerOrder {
+        std::uint32_t first_;
+        std::uint32_t second_;
+    };
+    // Both orders of one layer pair, another pair, and a same-layer pair. The
+    // batches also hold layer pairs that no handler names.
+    constexpr std::array<LayerOrder, 4> kHandlers{{
+        {kProjectile, kEnemy},
+        {kEnemy, kProjectile},
+        {kPlayer, kPickup},
+        {kEnemy, kEnemy},
+    }};
+    const auto layerOf = [](EntityId entity) { return kProjectile << (entity * 7 % 4); };
+
+    std::vector<Edge> actual;
+    sol::state &lua = m_lua.lua();
+    lua.set_function("recordEdge", [&actual](bool enter, int handler, EntityId a, EntityId b) {
+        actual.push_back(Edge{enter, handler, a, b});
+    });
+    for (std::size_t handler = 0; handler < kHandlers.size(); ++handler) {
+        lua["handler"] = handler;
+        lua["layerA"] = kHandlers[handler].first_;
+        lua["layerB"] = kHandlers[handler].second_;
+        lua.script(R"lua(
+            local id = handler
+            IRCollision.onOverlapEnter(layerA, layerB, function(a, b) recordEdge(true, id, a, b) end)
+            IRCollision.onOverlapExit(layerA, layerB, function(a, b) recordEdge(false, id, a, b) end)
+        )lua");
+    }
+
+    using PairSet = std::set<std::pair<EntityId, EntityId>>;
+    std::vector<Edge> expected;
+    const auto expectEdges = [&](bool enter, const PairSet &pairs, const PairSet &others) {
+        for (const auto &[lower, higher] : pairs) {
+            if (others.contains({lower, higher})) {
+                continue;
+            }
+            for (std::size_t handler = 0; handler < kHandlers.size(); ++handler) {
+                const auto [first, second] = kHandlers[handler];
+                const int id = static_cast<int>(handler);
+                if (layerOf(lower) == first && layerOf(higher) == second) {
+                    expected.push_back(Edge{enter, id, lower, higher});
+                } else if (layerOf(higher) == first && layerOf(lower) == second) {
+                    expected.push_back(Edge{enter, id, higher, lower});
+                }
+            }
+        }
+    };
+
+    std::mt19937 rng(kSeed);
+    const auto roll = [&rng](std::uint32_t bound) {
+        return static_cast<std::uint32_t>(rng() % bound);
+    };
+    const auto randomPair = [&roll]() {
+        const std::uint32_t lower = 1 + roll(kEntities - 1);
+        const std::uint32_t higher = lower + 1 + roll(kEntities - lower);
+        return std::pair<EntityId, EntityId>{lower, higher};
+    };
+    PairSet previous;
+    int quietUpdates = 0;
+    std::size_t callbacks = 0;
+    for (int update = 0; update < kUpdates; ++update) {
+        const bool hadRecords = !m_buffer.records_.empty();
+        const bool heldChanges = roll(2) == 0;
+        m_buffer.records_.clear();
+        if (heldChanges) {
+            m_buffer.heldPairs_.clear();
+            for (std::uint32_t held = roll(12); held > 0; --held) {
+                const auto [lower, higher] = randomPair();
+                m_buffer.heldPairs_.push_back({lower, higher, layerOf(lower), layerOf(higher)});
+            }
+        }
+        for (std::uint32_t contact = roll(3) == 0 ? 0 : 1 + roll(40); contact > 0; --contact) {
+            const auto [lower, higher] = randomPair();
+            const auto fromLower = contactBetween(lower, higher, layerOf(lower), layerOf(higher));
+            const auto fromHigher = contactBetween(higher, lower, layerOf(higher), layerOf(lower));
+            const std::uint32_t form = roll(4);
+            m_buffer.records_.push_back(form == 1 ? fromHigher : fromLower);
+            if (form >= 2) {
+                m_buffer.records_.push_back(form == 2 ? fromHigher : fromLower);
+            }
+            if (heldChanges && roll(8) == 0) {
+                m_buffer.heldPairs_.push_back({lower, higher, layerOf(lower), layerOf(higher)});
+            }
+        }
+        m_buffer.heldPairsChanged_ = heldChanges || hadRecords;
+        if (m_buffer.records_.empty() && !m_buffer.heldPairsChanged_) {
+            ++quietUpdates;
+        }
+
+        PairSet current;
+        for (const IRComponents::ContactRecord &record : m_buffer.records_) {
+            current.insert(std::minmax(record.self_, record.other_));
+        }
+        for (const IRComponents::HeldContactPair &held : m_buffer.heldPairs_) {
+            current.insert({held.a_, held.b_});
+        }
+        expected.clear();
+        expectEdges(true, current, previous);
+        expectEdges(false, previous, current);
+
+        actual.clear();
+        m_system_manager.executeSystem(m_dispatchId);
+        ASSERT_TRUE(actual == expected) << "seed " << kSeed << ", update " << update;
+        callbacks += actual.size();
+        previous = std::move(current);
+    }
+    RecordProperty("seed", static_cast<int>(kSeed));
+    RecordProperty("updates", kUpdates);
+    RecordProperty("quietUpdates", quietUpdates);
+    RecordProperty("callbacks", static_cast<int>(callbacks));
+    EXPECT_GT(quietUpdates, 50);
+    EXPECT_GT(callbacks, 10000u);
 }
 
 // Registering a handler before the dispatch system exists raises a clear

@@ -146,7 +146,7 @@ struct SubjectBox {
 inline IRMath::vec3 partWorldOrigin(const SubjectPart &part) {
     const IRComponents::C_VoxelSetNew &set = *part.set_;
     const IRMath::vec3 localOrigin =
-        set.numVoxels_ > 0 ? set.positions_[0].pos_ : set.stagedOrigin();
+        set.numVoxels_ > 0 ? set.positions()[0].pos_ : set.stagedOrigin();
     return part.translation_ + localOrigin;
 }
 

@@ -162,6 +162,28 @@ TEST_F(VoxelPoolTeardown, DestroyingTheCanvasRestagesItsResidentSets) {
     EXPECT_EQ(set.size_.z, kSetSize.z);
 }
 
+// An empty set has no records to re-stage, so the teardown leaves its storage
+// alone: it must never hold a view of the pool, before or after the canvas goes.
+TEST_F(VoxelPoolTeardown, AnEmptySetHoldsNoViewOfItsCanvasPool) {
+    const IREntity::EntityId canvas = makeCanvas();
+    const IREntity::EntityId object =
+        IREntity::createEntity(C_VoxelSetNew{ivec3(0), Color{200, 100, 50, 255}, false, canvas});
+    ASSERT_EQ(setOf(object).canvasEntity_, canvas);
+    EXPECT_EQ(setOf(object).voxels().data(), nullptr);
+
+    destroyNow(canvas);
+
+    const C_VoxelSetNew &set = setOf(object);
+    EXPECT_EQ(set.canvasEntity_, IREntity::kNullEntity);
+    EXPECT_EQ(set.positions().data(), nullptr);
+    EXPECT_EQ(set.positionOffsets().data(), nullptr);
+    EXPECT_EQ(set.globalPositions().data(), nullptr);
+    EXPECT_EQ(set.voxels().data(), nullptr);
+    mutableSetOf(object).activateAll();
+    mutableSetOf(object).resyncAfterRawEdits();
+    EXPECT_EQ(set.recordCount(), 0u);
+}
+
 // The colors are the point of a voxel set; a re-stage that dropped or zeroed
 // them would satisfy every id/index assertion above.
 TEST_F(VoxelPoolTeardown, RestagedRecordsKeepTheAuthoredColors) {
@@ -306,7 +328,7 @@ TEST_F(VoxelPoolTeardown, RehomedSetKeepsItsPriorityTiersCounted) {
     EXPECT_TRUE(poolOf(canvasB).hasPerTrixelPriority());
     EXPECT_FALSE(poolOf(canvasA).hasPerTrixelPriority());
     for (int i = 0; i < set.numVoxels_; ++i) {
-        EXPECT_EQ(set.voxels_[i].reserved_ & kPriorityMask, 2u) << "voxel " << i;
+        EXPECT_EQ(set.voxels()[i].reserved_ & kPriorityMask, 2u) << "voxel " << i;
     }
 }
 
@@ -381,9 +403,9 @@ TEST_F(VoxelPoolTeardown, RehomedRiggedSetIsRestampedByTheSeedPass) {
     {
         C_VoxelSetNew &set = mutableSetOf(rigRoot);
         set.gpuTransformSlot_ = kEntitySlot;
-        set.voxels_[0].bone_id_ = 0;
-        set.voxels_[1].bone_id_ = 1;
-        set.voxels_[2].bone_id_ = 7;
+        set.voxels()[0].bone_id_ = 0;
+        set.voxels()[1].bone_id_ = 1;
+        set.voxels()[2].bone_id_ = 7;
         C_Skeleton skeleton;
         for (int i = 0; i < 2; ++i) {
             skeleton.joints_.push_back(IREntity::createEntity(C_Joint{}));

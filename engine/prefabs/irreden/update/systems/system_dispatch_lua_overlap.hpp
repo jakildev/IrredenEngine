@@ -21,6 +21,7 @@
 // others is tracked independently of its primary C_ContactEvent contact.
 
 #include <irreden/ir_entity.hpp>
+#include <irreden/ir_math.hpp>
 #include <irreden/ir_profile.hpp>
 #include <irreden/ir_system.hpp>
 
@@ -29,6 +30,7 @@
 #include <sol/sol.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -91,15 +93,25 @@ template <> struct System<DISPATCH_LUA_OVERLAP> {
         addHandler(exitHandlers_, layer1, layer2, std::move(fn));
     }
 
+    // Sizes the pair list `tick` is about to fill. The batch is final by now:
+    // its producers run earlier in the pipeline.
+    void beginTick() {
+        const C_ContactBuffer *buffer = IREntity::findSingleton<C_ContactBuffer>();
+        if (buffer == nullptr || isQuiet(*buffer)) {
+            return;
+        }
+        reserveCurrentPairs(buffer->records_.size() + buffer->heldPairs_.size());
+    }
+
+    // Filling the pair list allocates only when called without `beginTick`.
     void tick(C_ContactBuffer &buffer) {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);
 
-        if (buffer.records_.empty() && !buffer.heldPairsChanged_) {
+        if (isQuiet(buffer)) {
             return;
         }
 
         currentPairs_.clear();
-        currentPairs_.reserve(buffer.records_.size() / 2 + buffer.heldPairs_.size());
         for (const ContactRecord &record : buffer.records_) {
             if (record.self_ < record.other_) {
                 currentPairs_.push_back(
@@ -164,6 +176,22 @@ template <> struct System<DISPATCH_LUA_OVERLAP> {
     }
 
   private:
+    // With no records and the held pairs unchanged, no contact began or ended.
+    static bool isQuiet(const C_ContactBuffer &buffer) {
+        return buffer.records_.empty() && !buffer.heldPairsChanged_;
+    }
+
+    // `pairBound` counts pairs before duplicates are removed. At least doubling
+    // keeps a contact count that creeps up from reallocating on every update.
+    void reserveCurrentPairs(std::size_t pairBound) {
+        if (pairBound <= currentPairs_.capacity()) {
+            return;
+        }
+        // Emptied first, so growth does not copy the pairs of two updates ago.
+        currentPairs_.clear();
+        currentPairs_.reserve(IRMath::max(pairBound, 2 * currentPairs_.capacity()));
+    }
+
     static void addHandler(
         std::unordered_map<std::uint64_t, std::vector<Handler>> &handlers,
         std::uint32_t layer1,

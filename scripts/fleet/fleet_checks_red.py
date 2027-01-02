@@ -92,6 +92,7 @@ from fleet_gate_reader import (  # noqa: E402
     CLAIM_PREFIXES,
     FAILED,
     REBASE_SKIP_LABEL_RE,
+    RUN_URL_RE,
     GateReader,
     Unreadable,
     check_run_unfinished,
@@ -124,7 +125,6 @@ ENGINE_SLUG = "jakildev/IrredenEngine"
 LIVE_FIELDS = "number,state,headRefOid,headRefName,baseRefName,mergeable,labels,statusCheckRollup"
 GH_TIMEOUT = 60
 
-_RUN_URL_RE = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 _ROUTE_RE = re.compile(r"<!-- fleet-checks-red (\{.*\}) -->")
 _NAME_RE = re.compile(r"""^name:\s*(['"]?)(.+?)\1\s*(?:#.*)?$""")
 
@@ -274,7 +274,7 @@ def wait_reason(labels, mergeable, running, stacked_on=""):
 
 def run_id_of(url):
     """The workflow run id in a check's URL, as a string, or ""."""
-    match = _RUN_URL_RE.search(url or "")
+    match = RUN_URL_RE.search(url or "")
     return match.group(1) if match else ""
 
 

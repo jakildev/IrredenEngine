@@ -1414,16 +1414,13 @@ TEST(FogRevealEvalTest, ShownBodyRestampsItsCarrierOnlyWhenTheFactorMoves) {
     using IRComponents::VoxelReserved::kFogBody;
     using IRComponents::VoxelReserved::kFogBodyFactorShift;
     using IRComponents::VoxelReserved::kFogCarrierMask;
-    C_VoxelPool pool{IRMath::ivec3(4, 1, 1)};
-    auto allocation = pool.allocateVoxels(4);
-    C_VoxelSetNew voxelSet{};
-    voxelSet.voxelStartIdx_ = 0;
-    voxelSet.numVoxels_ = 4;
-    voxelSet.allocatedVoxels_ = 4;
-    voxelSet.voxels_ = allocation.voxels_;
-    pool.resyncActiveMaskFromColors(0, 4);
+    IREntity::EntityManager entities;
+    const auto canvas = IREntity::createEntity(C_VoxelPool{IRMath::ivec3(4, 1, 1)});
+    auto &pool = IREntity::getComponent<C_VoxelPool>(canvas);
+    C_VoxelSetNew voxelSet{IRMath::ivec3(4, 1, 1), IRMath::Color{0, 0, 0, 255}, false, canvas};
 
     IRSystem::System<IRSystem::FOG_REVEAL_EVAL> system;
+    system.activeCanvas_ = canvas;
     system.pending_.reset(4);
     system.stamped_.reset(4);
     system.restampedByWorker_.assign(1, 0u);
@@ -1438,7 +1435,7 @@ TEST(FogRevealEvalTest, ShownBodyRestampsItsCarrierOnlyWhenTheFactorMoves) {
     system.tick(entity, revealed, transform, voxelSet);
     system.endTick();
     ASSERT_TRUE(revealed.shown_);
-    for (const IRComponents::C_Voxel &voxel : voxelSet.voxels_) {
+    for (const IRComponents::C_Voxel &voxel : voxelSet.voxels()) {
         EXPECT_EQ(voxel.reserved_ & kFogCarrierMask, kFogBody | (255u << kFogBodyFactorShift));
     }
     EXPECT_EQ(system.restampedVoxelsLastFrame_, 4u);
@@ -1455,7 +1452,7 @@ TEST(FogRevealEvalTest, ShownBodyRestampsItsCarrierOnlyWhenTheFactorMoves) {
     const std::uint32_t expected = IRPrefab::Fog::quantizeRevealFactor(revealed.revealFactor_);
     ASSERT_GT(revealed.revealFactor_, system.settings_.hideThreshold_);
     ASSERT_LT(expected, 255u);
-    for (const IRComponents::C_Voxel &voxel : voxelSet.voxels_) {
+    for (const IRComponents::C_Voxel &voxel : voxelSet.voxels()) {
         EXPECT_EQ(voxel.reserved_ & kFogCarrierMask, kFogBody | (expected << kFogBodyFactorShift));
     }
     EXPECT_EQ(system.restampedVoxelsLastFrame_, 4u);

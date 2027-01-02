@@ -26,7 +26,7 @@ template <> struct System<SPRING_COLOR> {
                 if (voxelSet.numVoxels_ <= 0) return;
 
                 if (!colorState.baseInitialized_) {
-                    colorState.baseColor_ = voxelSet.voxels_[0].color_;
+                    colorState.baseColor_ = voxelSet.voxels()[0].color_;
                     colorState.currentColor_ = colorState.baseColor_;
                     colorState.baseInitialized_ = true;
                 }

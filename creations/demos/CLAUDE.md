@@ -57,13 +57,13 @@ one world suite, never both.
   creation's code.
 - **Small.** A demo is supposed to *demonstrate*, not be a full game.
   If a demo is growing its own architecture, split it into a private
-  creation. The tracked source-size ratchet is indexed in
-  [`VALIDATION.md`](../../docs/agents/VALIDATION.md) as **Creation size**.
+  creation.
 - **Deterministic where possible.** Avoid gratuitous randomness; makes
   the demo useful as a visual regression canary.
 - **No runtime arguments.** Configuration lives in the creation's
   own config or a top-level `main.lua`. Command-line flags are fine
-  for debug toggles but should never be required.
+  for debug toggles but should never be required. See **Creation Args**
+  in [`VALIDATION.md`](../../docs/agents/VALIDATION.md).
 
 ## Presentation
 

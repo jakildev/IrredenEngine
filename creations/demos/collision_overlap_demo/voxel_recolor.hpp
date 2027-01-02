@@ -16,10 +16,10 @@ namespace CollisionDemo {
 inline void recolorOccupied(IRComponents::C_VoxelSetNew &voxelSet, IRMath::Color color) {
     IR_ASSERT(color.alpha_ != 0, "recolorOccupied: a transparent colour would change occupancy");
     for (int i = 0; i < voxelSet.numVoxels_; ++i) {
-        if (voxelSet.voxels_[i].color_.alpha_ == 0) {
+        if (voxelSet.voxels()[i].color_.alpha_ == 0) {
             continue;
         }
-        voxelSet.voxels_[i].color_ = color;
+        voxelSet.voxels()[i].color_ = color;
         voxelSet.mirrorToRotationSource(i);
     }
     IRPrefab::VoxelPool::withPoolByEntity(
