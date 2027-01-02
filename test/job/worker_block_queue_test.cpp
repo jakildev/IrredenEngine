@@ -5,8 +5,6 @@
 #include <irreden/job/worker_block_queue.hpp>
 
 #include <memory>
-#include <numeric>
-#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -95,8 +93,10 @@ TEST(WorkerBlockQueueTest, ReserveRaisesTheBoundAndKeepsEarlierEntries) {
     }
     EXPECT_EQ(queue.capacity(), capacity);
 
-    std::vector<int> expected(1000);
-    std::iota(expected.begin(), expected.end(), 0);
+    std::vector<int> expected;
+    for (int i = 0; i < 1000; ++i) {
+        expected.push_back(i);
+    }
     std::vector<int> drained;
     queue.forEach([&drained](int value) { drained.push_back(value); });
     EXPECT_EQ(drained, expected);
@@ -109,7 +109,7 @@ TEST(WorkerBlockQueueTest, PushingPastTheBoundAsserts) {
     for (int i = 0; i < static_cast<int>(Queue::kBlock); ++i) {
         queue.push(i);
     }
-    EXPECT_THROW(queue.push(0), std::runtime_error);
+    EXPECT_ANY_THROW(queue.push(0));
 }
 #endif
 

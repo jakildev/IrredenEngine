@@ -2,13 +2,18 @@
 #define WORKER_BLOCK_QUEUE_H
 
 #include <irreden/ir_job.hpp>
-#include <irreden/ir_profile.hpp>
 
 #include <atomic>
 #include <cstddef>
 #include <vector>
 
 namespace IRJob {
+
+namespace detail {
+/// Asserts that a block ending at `end` lies within `slots`. Out of line so
+/// that including this header does not pull in the logger and the profiler.
+void assertBlockWithinBound(std::size_t end, std::size_t slots);
+} // namespace detail
 
 /// Collects entries pushed from a `PARALLEL_FOR` tick for a serial drain
 /// (typically `endTick`) without allocating on the tick path. `reset` sizes
@@ -49,10 +54,7 @@ template <typename Entry> class WorkerBlockQueue {
         if (cursor.next_ == cursor.end_) {
             cursor.next_ = m_claimed.fetch_add(kBlock, std::memory_order_relaxed);
             cursor.end_ = cursor.next_ + kBlock;
-            IR_ASSERT(
-                cursor.end_ <= m_entries.size(),
-                "WorkerBlockQueue took more entries than its population bound"
-            );
+            detail::assertBlockWithinBound(cursor.end_, m_entries.size());
         }
         m_entries[cursor.next_++] = entry;
     }
