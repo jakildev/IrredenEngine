@@ -109,7 +109,7 @@ awkward=(
     '@me'
     "it's"
     'say "hi"'
-    'C:\Users\x y\f.txt'
+    'C:\Temp\x y\f.txt'
     'trail\'
     '100% %PATH% a^b x!y'
     'repos/x/y?a=1&b=2'
@@ -276,7 +276,7 @@ host.write_shims(sys.argv[2], host.resolve_bash(), sys.argv[3])' \
     row "fleet-echo-tool --json state,labels" --json state,labels
     row "fleet-echo-tool start build -- --target IRShapeDebug" start build -- --target IRShapeDebug
     row "fleet-echo-tool '*.{hpp,h}' '*' '\$HOME' '@me' 'it''s'" '*.{hpp,h}' '*' '$HOME' '@me' "it's"
-    row "fleet-echo-tool 'C:\\Users\\x y\\f.txt' 'a&b' '100%'" 'C:\Users\x y\f.txt' 'a&b' '100%'
+    row "fleet-echo-tool 'C:\\Temp\\x y\\f.txt' 'a&b' '100%'" 'C:\Temp\x y\f.txt' 'a&b' '100%'
     row "fleet-echo-tool 007 1.10 1234e56" 007 1.10 1234e56
     row "fleet-echo-tool ''" ""
     row "fleet-echo-tool '' '' ''" "" "" ""
