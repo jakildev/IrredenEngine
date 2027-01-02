@@ -146,9 +146,10 @@ FUNCTION_DOCS = {
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 CPP_NON_CODE = re.compile(
-    r'//[^\n]*|/\*.*?\*/|R"\(.*?\)"|"(?:\\.|[^"\\])*"'
-    # A digit separator (10'000) opens no character literal.
-    r"|(?<![0-9A-Fa-f])'(?:\\.|[^'\\])*'",
+    r'//[^\n]*|/\*.*?\*/|R"(?P<raw>[^()\\\s]*)\(.*?\)(?P=raw)"|"(?:\\.|[^"\\])*"'
+    # A whole number is one token: its digit separator (10'000) opens no literal.
+    r"|\b[0-9](?:'?[0-9A-Za-z_.])*"
+    r"|'(?:\\.|[^'\\])*'",
     re.DOTALL,
 )
 BINDER_FUNCTION = re.compile(
