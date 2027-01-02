@@ -302,6 +302,14 @@ if [[ -n "$NATIVE_TOOL" ]]; then
     printf '#!/usr/bin/env bash\npython3 -c pass\nenv python3 -c pass\n' > "$d/test_python.sh"
     mkdir "$d/fixture"
     cp "$tree_repo/fixture/tree-late" "$d/fixture/"
+    cat > "$d/test_handover.sh" <<'EOF'
+#!/usr/bin/env bash
+: > "$TREE_DIR/pids"
+python3 -c 'import subprocess, sys
+subprocess.Popen([sys.executable, "-B", *sys.argv[1:]], creationflags=0x8, stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' "$CHAIN_TOOL" "$CHAIN_TESTS" 1
+until [[ -e "$TREE_DIR/chain.1" ]]; do "$REAL_SLEEP" 0.05; done
+EOF
     commit_sandbox "$d"
     # Fails the first $2 calls of suite_anchor.py with verb $1 for a suite's job.
     failing() {
@@ -387,6 +395,55 @@ PY
 fi' "$PASSED" "PASS" gone
     end_bystander "T49 recycled:"
 
+    # Each process of the chain, all native, waits to be told to hand over: then
+    # it starts the next one and ends. The python3 below tells it between the two
+    # looks of a reading, so that neither look holds a process that is in both.
+    cat > "$TMPROOT/chain.py" <<'PY'
+import os, subprocess, sys, time
+from pathlib import Path
+tests, number = sys.argv[1], int(sys.argv[2])
+sys.path.insert(0, tests)
+import suite_anchor
+tree = Path(os.environ["TREE_DIR"])
+with open(tree / "natives", "a", newline="\n") as stream:
+    print(f"native {os.getpid()}/{suite_anchor.started(suite_anchor.windows(), os.getpid())}", file=stream)
+(tree / f"chain.{number}").touch()
+for _ in range(2400):
+    if (tree / f"hand.{number}").exists():
+        subprocess.Popen([sys.executable, "-B", __file__, tests, str(number + 1)], creationflags=0x8,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        break
+    time.sleep(0.05)
+PY
+    export CHAIN_TOOL="$TMPROOT/chain.py" CHAIN_TESTS="$SCRIPT_DIR"
+    handing_over() {  # $1 = how many readings meet a handover
+        echo 'if [[ "$3" == rows && " $* " == *".test_handover"* ]]; then
+    last=$(grep -c . "$TREE_DIR/natives")
+    if [[ $last -le '"$1"' ]]; then
+        : > "$TREE_DIR/hand.$last"
+        for (( i = 0; i < 200; i++ )); do
+            [[ ! -e "$TREE_DIR/chain.$((last + 1))" ]] || break
+            "$REAL_SLEEP" 0.05
+        done
+        until [[ "$("$real" "$NATIVE_TOOL" running "$TREE_DIR/natives" | grep -c .)" -le 1 ]]; do "$REAL_SLEEP" 0.05; done
+    fi
+fi'
+    }
+    # $1 = how many readings meet a handover, $2 = the result, $3 = what is left
+    handover_case() {
+        faults=$((faults + 1))
+        passed_run_of "handover-$1" "$(python_bin "fault-handover-$1" "$(handing_over "$1")")" --only handover
+        last=$(tail -n 1 "$TREE_DIR/natives" | sed 's/^native //; s|/.*||')
+        tree_survivors > /dev/null
+        assert_eq "$rc:$lines" "$2" "T49 handover $1: the result"
+        assert_eq "$left" "$3" "T49 handover $1: what is left of the chain"
+    }
+    handover_case 2 "0:PASS  test_handover.sh" 0
+    assert_eq "$(grep -c . "$TREE_DIR/natives")" "3" "T49 handover 2: control: two readings in a row met a handover"
+    handover_case 99 "1:FAIL  test_handover.sh (cleanup incomplete)" 1
+    assert_contains "$(grep -A 9 'last seen' <<<"$out")" "      | $(printf '%7s' "$last") " \
+        "T49 handover 99: the result block names the process that is left"
+
     faults=$((faults + 1))
     passed_run_of python "$TMPROOT" --only python
     assert_eq "$rc:$lines" "0:PASS  test_python.sh" "T49 a suite that ran python3 from its shell leaves nothing to report"
@@ -427,13 +484,35 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import suite_anchor
 sys.stdout.reconfigure(newline="\n")
-suite_anchor.place([(10 + image, image) for image in range(1, 6)], sys.argv[2],
-                   {1: 7, 2: 7, 4: 7}, {1: 7, 3: 7, 4: 8})
+late = suite_anchor.place([(10 + image, image) for image in range(1, 6)], sys.argv[2],
+                          {1: 7, 2: 7, 4: 7, 6: 7, 7: 7}, {1: 7, 3: 7, 4: 8, 6: 7, 7: 8, 8: 7})
 print("unsettled", *open(f"{sys.argv[2]}.unsettled").read().split())
+print("late", *late)
 PY
     )
+    # 6 is one process in both looks, 7 two, and 8 came between them; none has a row.
     assert_eq "$placed" "11
-unsettled 12 13 14" "T49 a row is the suite's only when one process had its Windows pid in both looks"
+unsettled 12 13 14
+late 7 8" "T49 a row is the suite's only when one process had its Windows pid in both looks"
+    faults=$((faults + 1))
+    # The MSYS process with the row has ended. Process 2 was late already, and 3
+    # and 5 have come since; 4, late too, has ended.
+    settled=$(python3 -B - "$SCRIPT_DIR" "$TMPROOT/settled" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import suite_anchor
+sys.stdout.reconfigure(newline="\n")
+files = sys.argv[2]
+Path(f"{files}.before").write_text("1 7\n2 7\n4 7\n")
+Path(f"{files}.late").write_text("w2\tw2/7\tx\nw4\tw4/7\tx\n")
+Path(f"{files}.again").write_text("")
+suite_anchor.held = lambda library, names: {2: 7, 3: 7, 5: 7}
+suite_anchor.settle(files, [])
+print("late", *sorted(line.split("\t")[1] for line in open(f"{files}.late")))
+PY
+    )
+    assert_eq "$settled" "late w2/7 w3/7 w5/7" "T49 a second look keeps what was late and finds what came since"
     faults=$((faults + 1))
     # The first look missed every member, and named the outsider's Windows pid.
     marked=$(

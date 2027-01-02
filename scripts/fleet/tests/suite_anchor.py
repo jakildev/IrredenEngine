@@ -38,10 +38,12 @@ it cannot tell whether a listed process still runs.
 <files>.table. It prints the MSYS pids in the table that are in a job, and writes
 a row for each process of a job that MSYS does not know to <files>.native. The
 MSYS pids it cannot place go to <files>.unsettled, and what the jobs hold now to
-<files>.now.
+<files>.now. A process that joined a job after <files>.before and has no line in
+the table gets a row in <files>.late: the reading cannot say what it is, only
+that the jobs are not empty.
 `settle` places those from <files>.again, lines `pid windows-pid` that were read
 after the last <files>.now had become <files>.before. It writes the same files,
-but no native rows.
+but no native rows, and keeps the late ones that still run.
 `end` ends those of the processes that are in one of the jobs.
 """
 
@@ -366,6 +368,8 @@ def holds(names):
 def place(pairs, files, before, now):
     """Prints the MSYS pids that are certainly in a job.
 
+    Returns the processes of now that neither before nor pairs account for.
+
     pairs are (MSYS pid, Windows pid), read after before and ahead of now.
     Windows gives a pid to another process, but not while the first one runs: a
     pid with one start time on both sides was that process in between too. On one
@@ -381,12 +385,22 @@ def place(pairs, files, before, now):
             print(pid, file=stream)
     with open(f"{files}.now", "w", newline="\n") as stream:
         write_held(now, stream)
+    images = {image for _, image in pairs}
+    return {pid: start for pid, start in now.items()
+            if before.get(pid) != start and pid not in images}
 
 
 def settle(files, names):
-    before, now = read_held(files), held(windows(), names)
+    library = windows()
+    before, now = read_held(files), held(library, names)
     with open(f"{files}.again") as stream:
-        place([tuple(map(int, line.split())) for line in stream], files, before, now)
+        late = place([tuple(map(int, line.split())) for line in stream], files, before, now)
+    with open(f"{files}.late") as stream:
+        for line in stream:
+            pid, start = map(int, line.split("\t")[1].lstrip("w").split("/"))
+            if now.get(pid) == start:
+                late[pid] = start
+    write_rows(library, late, parents(library) if late else {}, f"{files}.late")
     return 0
 
 
@@ -421,6 +435,14 @@ def program_of(library, pid):
         return "".join(letter if " " <= letter <= "~" else "?" for letter in path.value)
 
 
+def write_rows(library, processes, parent_of, path):
+    with open(path, "w", newline="\n") as stream:
+        for pid, start in sorted(processes.items(), key=lambda item: item[1]):
+            age = elapsed(time.time() + WINDOWS_EPOCH - start / 10**7)
+            print(f"w{pid}\tw{pid}/{start}\t{pid:7} {parent_of.get(pid, 0):7} {age:>11}  "
+                  f"{program_of(library, pid)} (Windows pids)", file=stream)
+
+
 def rows(files, names):
     library = windows()
     before, now = read_held(files), held(library, names)
@@ -432,22 +454,19 @@ def rows(files, names):
             if len(fields) < 4 or not (fields[0].isdigit() and fields[3].isdigit()):
                 continue
             pairs.append((int(fields[0]), int(fields[3])))
-    place(pairs, files, before, now)
+    late = place(pairs, files, before, now)
     known = {image for _, image in pairs}
     # In the job on both sides of the table: had MSYS known it, it had a row.
     native = {pid: start for pid, start in now.items()
               if before.get(pid) == start and pid not in known}
-    parent_of = parents(library) if native else {}
+    parent_of = parents(library) if native or late else {}
     # The row of an MSYS process that waits for the program it became has the
     # Windows pid of the program.
     waiting = {parent_of.get(pid) for pid in known}
-    with open(f"{files}.native", "w", newline="\n") as stream:
-        for pid, start in sorted(native.items(), key=lambda item: item[1]):
-            if pid in waiting and runs_msys(library, pid):
-                continue
-            age = elapsed(time.time() + WINDOWS_EPOCH - start / 10**7)
-            print(f"w{pid}\tw{pid}/{start}\t{pid:7} {parent_of.get(pid, 0):7} {age:>11}  "
-                  f"{program_of(library, pid)} (Windows pids)", file=stream)
+    native = {pid: start for pid, start in native.items()
+              if not (pid in waiting and runs_msys(library, pid))}
+    write_rows(library, native, parent_of, f"{files}.native")
+    write_rows(library, late, parent_of, f"{files}.late")
     return 0
 
 

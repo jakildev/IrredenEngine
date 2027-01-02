@@ -328,15 +328,21 @@ fi
 # For `shell`, the runner's own shells get no row: a pid in $work/held that is a
 # child of the runner, or of another such shell. Any other process with such a
 # number got it after a leader or a worker ended, and is shown.
-# Fails when the table cannot be read within five seconds, or when it leaves out
-# a process or a group of those files that still exists.
+# With job objects, $2.late gets rows for the processes that joined one while the
+# table was read: the caller owns more than $2 says.
+# Fails when the table cannot be read within five seconds (ten with job objects,
+# which take at least two starts of Python), or when it leaves out a process or a
+# group of those files that still exists.
 owned_processes() (
-    tries=0
-    rm -f "$2.done"
-    [[ "$anchor" != job ]] || suite_jobs "$1" "$3"
+    tries=0 most=100
+    rm -f "$2.done" "$2.late"
+    [[ "$anchor" != job ]] || { most=200; suite_jobs "$1" "$3"; }
     # The body is a subshell, and leaves itself and all it starts out: a process
     # the caller started to wait for the reading would be in every reading.
     sh -c 'echo "$PPID"' > "$2.reader"
+    # A pipe nothing is written to, for the wait below. Not $work/hold: two shells
+    # that open one pipe at the same time can block each other for good on MSYS.
+    [[ "$anchor" != job ]] || { rm -f "$2.pause"; mkfifo "$2.pause"; }
     (
         # No other command of this reading runs beside the two looks at the jobs,
         # where it would be taken for the suite's.
@@ -518,9 +524,12 @@ owned_processes() (
             && [[ "$complete" -eq 1 ]] && mv -f "$2.new" "$2" && echo read > "$2.done" || echo unread > "$2.done"
     ) </dev/null >/dev/null 2>&1 &
     reader=$!
-    while [[ ! -s "$2.done" && $tries -lt 100 ]]; do
+    # A `sleep` would be in the job, and late in every reading.
+    pause=(sleep 0.05)
+    [[ "$anchor" != job ]] || { exec 3<> "$2.pause" && pause=(read -r -t 0.05 -u 3 _); } 2>/dev/null
+    while [[ ! -s "$2.done" && $tries -lt $most ]]; do
         tries=$((tries + 1))
-        sleep 0.05
+        "${pause[@]}"
     done
     if [[ ! -s "$2.done" ]]; then
         kill -KILL "$reader" 2>/dev/null
@@ -530,8 +539,8 @@ owned_processes() (
 )
 
 # Prints the pids in $1.table whose process is in one of job_names, and writes
-# $1.native. It looks again at a pid that the jobs cannot place, for as long as
-# the reading is given.
+# $1.native and $1.late. It looks again at a pid that the jobs cannot place, for
+# as long as the reading is given.
 mark_members() {
     local pid winpid
     python3 -B "$ANCHOR_TOOL" rows "$1" ${job_names[@]+"${job_names[@]}"} || return 1
@@ -539,11 +548,11 @@ mark_members() {
         # Moved before the pids are read. A lister that outlived its own reading
         # can write this file too, and its list is then still the earlier one.
         mv -f "$1.now" "$1.before" || return 1
-        # A process that has ended has no such file.
+        # A process that has ended has no such file. The jobs are still looked at
+        # once more, for what it may have started.
         while read -r pid; do
             read -r winpid < "/proc/$pid/winpid" && echo "$pid $winpid"
         done < "$1.unsettled" > "$1.again"
-        [[ -s "$1.again" ]] || break
         python3 -B "$ANCHOR_TOOL" settle "$1" ${job_names[@]+"${job_names[@]}"} || return 1
     done
 }
@@ -577,7 +586,7 @@ end_native() {
 # scope $1 and mark $3: TERM, then KILL for what still runs after $4 seconds.
 # Returns 1 when a process is left, and 2 when the table can no longer be read.
 end_owned() {
-    local signal=TERM deadline=$((SECONDS + $4)) kills=0 empty=0 pids now
+    local signal=TERM deadline=$((SECONDS + $4)) kills=0 late=0 empty=0 pids now
     while :; do
         if [[ -s "$2" ]]; then
             empty=0
@@ -592,6 +601,12 @@ end_owned() {
             fi
             [[ "$now" == sent || -z "$pids" ]] || kill "-$now" $pids 2>/dev/null
             [[ "$now" != TERM ]] || signal=sent
+        elif [[ -s "$2.late" ]]; then
+            # What is there now has a row in the next reading, unless it starts
+            # another process and ends by then. That can go on without end.
+            empty=0
+            [[ $late -lt 20 ]] || return 1
+            late=$((late + 1))
         else
             # A process that starts another and ends while the table is being
             # read can leave both out of that reading, so one empty reading
@@ -830,9 +845,9 @@ deadline_tree() {
 # suite's directory.
 undrained_note() {
     echo "cleanup incomplete: processes this suite started may still run"
-    if [[ -s "$1/rows" ]]; then
+    if [[ -s "$1/rows" || -s "$1/rows.late" ]]; then
         echo "last seen (pid, parent pid, elapsed, command):"
-        cut -f3 "$1/rows" | head -n "$TREE_ROWS"
+        cat "$1/rows" "$1/rows.late" 2>/dev/null | cut -f3 | head -n "$TREE_ROWS"
     else
         echo "the process table could not be read"
     fi
