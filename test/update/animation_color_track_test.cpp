@@ -335,8 +335,16 @@ TEST_F(AnimationColorTrackTest, MarkedClipIdKeepsItsTrackUntilTheDrain) {
     expectActorColor(plainIdActor, kPhaseMiddle);
 }
 
-// The sibling shares no component with the system, so only the main-thread
-// access declared for `beginTick` can keep the two out of one group.
+// A dispatch that registered a type would grow the table other systems' row
+// binders read. Group validation compiles out of Release builds, so this has
+// to hold there without it.
+TEST_F(AnimationColorTrackTest, ForeignTypesAreRegisteredBeforeTheFirstDispatch) {
+    EXPECT_NE(m_entityManager.findComponentType<C_AnimClipColorTrack>(), IREntity::kNullComponent);
+    EXPECT_NE(m_entityManager.findComponentType<C_AnimationClip>(), IREntity::kNullComponent);
+}
+
+// The sibling shares no component with the system, so only the declared
+// main-thread access can keep the two out of one group.
 TEST_F(AnimationColorTrackTest, SystemIsRejectedInAGroupWithADisjointSibling) {
     const IRSystem::SystemAccess access = m_systemManager.getSystemAccess(m_systemId);
     EXPECT_TRUE(access.mainThreadOnly_);

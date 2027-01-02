@@ -239,9 +239,13 @@ template <> struct System<ANIMATION_COLOR> {
         return found != m_colorTracks.end() && found->clip_ == entity ? found->track_ : nullptr;
     }
 
-    // MainThread: `beginTick` queries the entity manager, and the first query
-    // of a component type grows the type table a sibling's row binder reads.
+    // MainThread: the hooks read foreign entities through the entity manager,
+    // access the row pack does not declare.
     static SystemId create() {
+        // The first query of a component type grows the type table that row
+        // binders read, so both foreign types are registered before any dispatch.
+        IREntity::getComponentType<C_AnimClipColorTrack>();
+        IREntity::getComponentType<C_AnimationClip>();
         return registerSystem<
             ANIMATION_COLOR,
             C_ActionAnimation,
