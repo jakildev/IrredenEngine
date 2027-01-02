@@ -1066,6 +1066,10 @@ template <> struct System<COLLISION_RESPONSE> {
                     nullptr,
                     !deliverContacts_
                 );
+                IR_ASSERT(
+                    contacts.size() == result.supportCount_,
+                    "Replayed collision sweep changed the sleep support count"
+                );
                 result.supportOffset_ = supports.size();
                 for (const auto &contact : contacts) {
                     supports.push_back(contact.solid_);
