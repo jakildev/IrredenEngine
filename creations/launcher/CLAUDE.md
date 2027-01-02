@@ -20,6 +20,7 @@ fleet-build --target IRLuaWidgetsDemo            # run_hand_off hands off to it
 python3 scripts/gui-verify.py IRLauncher -- --gui-session <session> --gui-layout-check \
     --catalog-root creations/launcher/test/fixture_root
 python3 scripts/gui-verify.py IRLauncher -- --gui-session multi_root --gui-layout-check
+python3 scripts/gui-verify.py IRLauncher -- --gui-session checkout_follow --gui-layout-check
 python3 scripts/render-verify.py --target IRLauncher
 bash scripts/fleet/tests/run_all.sh --only ir_launcher
 ```
@@ -27,7 +28,7 @@ bash scripts/fleet/tests/run_all.sh --only ir_launcher
 Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
 `settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`,
 `checkout_switch`, and `dockspace_roundtrip` (`session_shots.hpp`) take the fixture
-`--catalog-root`; `multi_root` takes none and generates its own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
+`--catalog-root`; `multi_root` and `checkout_follow` take none and generate their own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
 on PATH first, or an `ir-run` that knows `--result-file`. `layout_close` then
 `layout_reopen` prove the panel sizes survive a close: run them back to back,
 since every other scripted run clears the store they share.
@@ -52,14 +53,17 @@ which otherwise follows the display; a layout change passes every session at bot
 - `scripts/update_status.lua` — turns the status file `IR_SUPERVISOR_STATUS`
   names, or `--update-failed` without one, into the header row.
 - `scripts/checkouts.lua` — the nested checkouts `IR_SUPERVISOR_CHECKOUTS`
-  reports: the Settings page, the log lines, and when to rescan.
+  reports: the record model, the log lines, and when to rescan;
+  `scripts/checkout_page.lua` — the page that chooses a branch.
 - `test/fixture_root/` — the catalog the sessions and the reference show;
   `test/stub_bin/ir-build` — the build tool `details_build` and
   `details_package` run;
   `test/stub_editors/` — the whole PATH `settings_roundtrip` and `catalog_tree`
   see (`code` only);
   `test/multi_root/` — the base and worktree `multi_root` copies into its run
-  directory; `test/stub_bin/ir-run` — the hand-off target it records.
+  directory; `test/checkout_follow/` — the two branches and reports
+  `checkout_follow` moves between; `test/stub_bin/ir-run` — the hand-off target
+  both record.
 
 ## Gotchas
 

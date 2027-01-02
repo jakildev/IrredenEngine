@@ -8,7 +8,7 @@
 -- always configured. A second page shows the supervisor's nested checkouts,
 -- which are the supervisor's state and never stored here.
 
-local Checkouts = require("checkouts")
+local CheckoutPage = require("checkout_page")
 local L = require("launcher_layout")
 local WidgetList = require("widget_list")
 
@@ -54,6 +54,7 @@ local function listToSet(list)
 end
 
 function M.new(store)
+    local widgets = {}
     return {
         store = store,
         editor = "",
@@ -65,7 +66,8 @@ function M.new(store)
         roots = { [BASE_ROOT] = true },
         activeRoot = BASE_ROOT,
         layout = "",
-        widgets = {},
+        widgets = widgets,
+        checkoutPage = CheckoutPage.new(widgets),
         open = false,
     }
 end
@@ -222,8 +224,8 @@ end
 
 function M.close(settings)
     WidgetList.clear(settings.widgets)
+    CheckoutPage.close(settings.checkoutPage)
     settings.dropdown = nil
-    settings.checkoutPicker = nil
     settings.favouritesLabel = nil
     settings.open = false
 end
@@ -266,53 +268,20 @@ local function showWorktrees(app, settings)
     end
 end
 
--- The nested checkouts the supervisor reports, one at a time: a dropdown
--- picks the checkout when there is more than one, then what its last refresh
--- did, its branches with the one it is on selected, and the button that asks
--- the supervisor to switch. The choice is kept by name, so a report that
--- drops or reorders checkouts keeps it.
-local function showCheckouts(app, settings, c)
-    local records, chosen, ids = app.checkouts.records, 1, {}
-    for index, record in ipairs(records) do
-        ids[index] = record.id
-        if record.id == settings.checkoutId then
-            chosen = index
-        end
+-- Opens the panel on its first page or, given @p checkout, on that nested
+-- checkout's branches.
+function M.start(app, settings, checkout)
+    settings.onCheckouts = checkout ~= nil
+    settings.direct = settings.onCheckouts
+    if checkout then
+        CheckoutPage.pick(settings.checkoutPage, checkout)
     end
-    local record = records[chosen]
-    settings.checkoutId, settings.checkoutIds, settings.checkoutChosen = record.id, ids, chosen
-    if c.picker then
-        local p = c.picker
-        settings.checkoutPicker = add(settings, WidgetList.mark("checkoutPick",
-            IRGui.makeDropdown(p.x, p.y, p.w, p.h, L.dropdownItems(ids, p.w), chosen, p.h, SMALL)))
-    end
-    add(settings, IRGui.makeLabel(c.caption.x, c.caption.y,
-        L.fit((c.picker and "" or record.id .. "  ") .. Checkouts.describe(record), c.caption.w),
-        nil, SMALL))
-    if #record.options > 0 then
-        local d, s = c.dropdown, c.switch
-        local dropdown = add(settings, WidgetList.mark("checkoutBranch",
-            IRGui.makeDropdown(d.x, d.y, d.w, d.h, L.dropdownItems(record.options, d.w),
-                Checkouts.currentOption(record), d.h, SMALL)))
-        add(settings, WidgetList.mark("checkoutSwitch",
-            IRGui.makeButton(s.x, s.y, s.w, s.h, "Switch", function()
-                app.switchCheckout(record, IRGui.dropdownSelected(dropdown))
-            end, SMALL)))
-    end
-    if IRTest then
-        IRTest.report("checkouts", string.format("%d:%s:%s:%d", #records, record.id,
-            record.branch, #record.options))
-    end
-end
-
--- Opens the panel on its first page.
-function M.start(app, settings)
-    settings.onCheckouts = false
     M.show(app, settings)
 end
 
 -- Builds the page the panel is on. The nested checkouts have one of their own,
--- reached from the title row and gone when none is reported.
+-- reached from the header or the title row and gone when none is reported. Its
+-- title row button leads back to where it was opened from.
 function M.show(app, settings)
     M.close(settings)
     settings.open = true
@@ -325,13 +294,17 @@ function M.show(app, settings)
     if page.toggle then
         local t = page.toggle
         add(settings, WidgetList.mark("checkoutPage", IRGui.makeButton(t.x, t.y, t.w, t.h,
-            settings.onCheckouts and "Back" or t.text, function()
+            settings.onCheckouts and (settings.direct and "Close" or "Back") or t.text, function()
+                if settings.direct then
+                    app.closeSettings()
+                    return
+                end
                 settings.onCheckouts = not settings.onCheckouts
                 M.show(app, settings)
             end, SMALL)))
     end
     if settings.onCheckouts then
-        showCheckouts(app, settings, page)
+        CheckoutPage.show(app, settings.checkoutPage, page)
         return
     end
     add(settings, IRGui.makeLabel(L.settings.editorLabel.x, L.settings.editorLabel.y,
@@ -385,14 +358,11 @@ function M.poll(settings)
             M.report(settings)
         end
     end
-    if settings.checkoutPicker then
-        local chosen = IRGui.dropdownSelected(settings.checkoutPicker)
-        if chosen ~= settings.checkoutChosen and chosen > 0 then
-            settings.checkoutId = settings.checkoutIds[chosen]
-            return true
-        end
-    end
-    return false
+    return CheckoutPage.poll(settings.checkoutPage)
+end
+
+function M.scrollInput(app, settings)
+    CheckoutPage.scrollInput(app, settings.checkoutPage)
 end
 
 return M

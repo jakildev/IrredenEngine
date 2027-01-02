@@ -3,6 +3,7 @@
 -- is not, so a length that holds text is the run's measured extent plus fixed
 -- padding, and a control its leaf has no room for is left out.
 local L = {
+    stripH = 0,
     body = { size = 16 }, title = { size = 24 }, heading = { size = 20 },
     accent = { 109, 232, 209 }, muted = { 165, 186, 207 },
     section = { 139, 195, 250 }, warning = { 255, 198, 112 },
@@ -138,7 +139,7 @@ function L.refreshMetrics()
     local changed = metrics ~= L.metrics
     L.metrics = metrics
     L.titleBar = L.bodyH + 8
-    L.dockTop = L.titleH + 26
+    L.dockTop = L.titleH + 26 + L.stripH
     return changed
 end
 
@@ -209,6 +210,49 @@ function L.updateHeader(width, banner, pull, fixtures)
     L.header = header
 end
 
+-- The row under the header that names every nested checkout, `{ name, branch }`
+-- each in @p entries, and moves the dock tree down by its height; none for no
+-- entry. A caption too long for its share of the width keeps the start of the
+-- name and the end of the branch. Rows past the third give way to one button
+-- that stands for the checkouts left out, which the chooser's picker lists.
+function L.updateStrip(width, entries)
+    local h, gap, padding = L.bodyH + 12, 4, 20
+    local strip = { buttons = {} }
+    local available = width - 16
+    local least = 20 * L.width("M") + padding
+    local perRow = math.max(1, math.min(#entries, math.floor((available + gap) / (least + gap))))
+    local most = math.floor((available - (perRow - 1) * gap) / perRow)
+    local widths = {}
+    for index, entry in ipairs(entries) do
+        widths[index] = math.min(most, math.max(L.width("+99 more"), L.width(entry.name .. ": " .. entry.branch)) +
+            padding)
+    end
+    local placed, rows = L.flow(widths, available, gap)
+    local shown = #placed
+    while shown > 0 and placed[shown].row > 2 do
+        shown = shown - 1
+    end
+    rows = math.min(rows, 3)
+    for index = 1, shown do
+        local p, entry = placed[index], entries[index]
+        local button = rect(8 + p.x, L.titleH + 22 + p.row * (h + gap), p.w, h)
+        local room = p.w - padding
+        if index == shown and shown < #entries then
+            button.text = L.fit(string.format("+%d more", #entries - shown + 1), room)
+        elseif L.width(entry.name .. ": " .. entry.branch) <= room then
+            button.text = entry.name .. ": " .. entry.branch
+        else
+            local nameW = math.max(math.floor(room * 0.4), room - L.width(": " .. entry.branch))
+            local name = L.fit(entry.name, nameW)
+            button.text = name .. ": " .. L.fitTail(entry.branch, room - L.width(name .. ": "))
+        end
+        strip.buttons[index] = button
+    end
+    L.stripH = #entries > 0 and rows * (h + gap) or 0
+    L.dockTop = L.titleH + 26 + L.stripH
+    L.strip = strip
+end
+
 local function updateTree(tree)
     local b = L.bodyH
     local control = b + 12
@@ -275,10 +319,10 @@ end
 -- itself: `toggle` is the button in the title row that opens it and leads
 -- back, and `titleW` what it leaves the title of either page. Under them come
 -- a dropdown that picks the checkout when there is more than one, a caption
--- line, then the branch dropdown and its Switch button, which goes under the
--- dropdown in a leaf too narrow for both. One checkout is shown at a time, so
--- a leaf fits every number of them, and the gaps shrink before anything
--- leaves it.
+-- line, the branch rows, up to two remark lines and the buttons. One checkout
+-- is shown at a time, so a leaf fits every number of them. In a short leaf the
+-- remarks give way to the first rows, and a leaf too narrow for both buttons
+-- keeps Switch.
 function L.checkoutPage(count)
     local d, s, b = L.details, L.settings, L.bodyH
     local x, w, control = d.left, d.w - 20, b + 12
@@ -288,32 +332,50 @@ function L.checkoutPage(count)
     local least = L.width("More")
     local text = L.pick({ "Nested checkouts", "Checkouts", "More" },
         math.max(least, w - L.width("Settings", L.title) - 26))
-    local toggleW = math.min(math.max(L.width(text), L.width("Back")) + 20, w)
+    local toggleW = math.min(math.max(L.width(text), L.width("Close")) + 20, w)
     local toggle = rect(x + w - toggleW, d.y + L.titleBar + 2, toggleW, control)
     toggle.text = text
-    local wide = math.min(128 + 18 * L.width("M"), w)
-    local switchW = math.min(L.width("Switch") + 28, w)
-    local dropW = math.min(wide, w - switchW - 6)
-    local stacked = dropW < 8 * L.width("M")
     local y = math.max(s.title.y + L.titleH, toggle.y + control)
-    local tall = b + control * ((count > 1 and 2 or 1) + (stacked and 1 or 0))
-    local gap = math.max(4, math.min(10, math.floor((d.y + d.h - y - tall) / 5)))
+    local rowStep, line = b + 6, b + 4
+    local bottom = d.y + d.h - 6
+    local fixed = b + control * (count > 1 and 2 or 1)
+    local gap = math.max(4, math.min(8, math.floor((bottom - y - fixed - rowStep) / 5)))
+    local room = bottom - y - fixed - gap * (count > 1 and 5 or 4)
+    local remarks, rows = 2, 0
+    while true do
+        rows = math.floor((room - remarks * line) / rowStep)
+        if remarks == 0 or rows >= (remarks == 2 and 4 or 1) then break end
+        remarks = remarks - 1
+    end
+    rows = math.max(1, rows)
     y = y + gap
     local picker
     if count > 1 then
-        picker = rect(x, y, wide, control)
+        picker = rect(x, y, math.min(128 + 18 * L.width("M"), w), control)
         y = y + control + gap
     end
-    local caption = { x = x, y = y, w = w }
-    y = y + b + gap
-    local dropdown, switch = rect(x, y, dropW, control), rect(x + dropW + 6, y, switchW, control)
-    if stacked then
-        dropdown, switch = rect(x, y, w, control), rect(x, y + control + gap, switchW, control)
-    end
-    return {
-        toggle = toggle, titleW = toggle.x - x - 6, picker = picker, caption = caption,
-        dropdown = dropdown, switch = switch,
+    local page = {
+        toggle = toggle, titleW = toggle.x - x - 6, picker = picker, caption = { x = x, y = y, w = w },
+        rows = rows, rowStep = rowStep, remarks = {},
     }
+    y = y + b + gap
+    page.list = rect(x, y, w, rows * rowStep)
+    y = y + page.list.h + gap
+    for index = 1, remarks do
+        page.remarks[index] = { x = x, y = y }
+        y = y + line
+    end
+    local captions = { "Switch", "Default branch" }
+    if L.width(captions[1]) + L.width(captions[2]) + 46 > w then captions[2] = "Default" end
+    if L.width(captions[1]) + L.width(captions[2]) + 8 > w then captions[2] = nil end
+    local widths = L.widths(captions, { 28, 20 }, w - 6)
+    page.switch = rect(x, y, widths[1], control)
+    page.switch.text = L.fit(captions[1], widths[1])
+    if captions[2] then
+        page.default = rect(x + widths[1] + 6, y, widths[2], control)
+        page.default.text = captions[2]
+    end
+    return page
 end
 
 local function updateDetails(details)
@@ -522,6 +584,7 @@ end
 
 L.refreshMetrics()
 L.updateHeader(640)
+L.updateStrip(640, {})
 L.update(rect(0, 50, 200, 488), rect(206, 50, 292, 488),
     rect(504, 50, 136, 488), rect(0, 544, 640, 176))
 

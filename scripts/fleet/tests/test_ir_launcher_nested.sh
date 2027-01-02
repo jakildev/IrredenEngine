@@ -224,7 +224,8 @@ nested_ignored() {
     assert_eq "$(nested_state)" "$before" "the switch leaves the file, the index, HEAD and the branches as they were"
     assert_eq "$(cat "$N/local.cfg")" "mine" "the ignored file keeps its content"
     assert_contains "$(checkout_field "$STUB_FIX/checkouts-settled-2" notice)" \
-        "could not switch inner to tracked (git exit 1)" "the next window is told the switch failed"
+        "refused to switch inner to tracked: it would replace the ignored file local.cfg" \
+        "the next window is told the switch was refused"
 
     track_upstream main
     nested_skips "an ignored file origin now tracks" "fast-forward failed"

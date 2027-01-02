@@ -27,7 +27,9 @@
 # what it found. Exit code 87 with build-launcher/checkout-request means: put
 # that nested checkout on that branch, run again. This script is the only
 # thing that runs git; the launcher only names a checkout and a branch, and
-# both must be ones this script lists itself.
+# both must be ones this script lists itself. A branch that another worktree of
+# the nested repository holds is followed as a detached checkout of origin's
+# commit, recorded in the nested .git as irreden-launcher-follow.
 #
 # A Dock launch opens the installed copy first and then refreshes the source,
 # builds and stages an update in a background worker. The launcher reads the
@@ -100,6 +102,9 @@ REQUEST_MAX=1024
 SWITCH_NOTICE_FILE="$TREE/checkout-notice"
 # The branches a checkout offers in the launcher.
 CHECKOUT_OPTIONS_MAX=24
+# The record, inside a nested checkout's own .git, of the origin branch its
+# detached HEAD follows.
+FOLLOW_RECORD="irreden-launcher-follow"
 APP="$HOME/Applications/Irreden.app"
 APP_ID="dev.jakil.irreden.launcher"
 APP_MARKER="Contents/Resources/irreden-launcher-owner"
@@ -379,8 +384,9 @@ quiet_git_in() {
     git_in "$dir" -c gc.auto=0 -c maintenance.auto=false "$@"
 }
 
-# fast_forward <ref> [<dir>] — a signal during the checkout would leave the
-# user's tree half updated, so stop_jobs waits while $WORKER_MERGING exists.
+# fast_forward <ref> [<dir> [<followed branch>]] — a signal during the checkout
+# would leave the user's tree half updated, or a followed one without its
+# record, so stop_jobs waits while $WORKER_MERGING exists.
 # Each side writes its own file before it reads the other's, so either this
 # sees the stop or stop_jobs sees the merge. git status hides an ignored file,
 # and by default a merge replaces one the incoming revision tracks; with
@@ -393,6 +399,9 @@ fast_forward() {
         return 1
     fi
     quiet_git_in "${2:-.}" merge --ff-only --no-overwrite-ignore "$1" >> "$LAUNCH_LOG" 2>&1 || rc=$?
+    if (( rc == 0 )) && [[ -n "${3:-}" ]]; then
+        write_follow "$2" "$3" || say "could not record that $2 follows origin's $3"
+    fi
     rm -f "$WORKER_MERGING"
     return "$rc"
 }
@@ -493,21 +502,205 @@ revision_in() {
     git_in "$1" rev-parse HEAD 2>/dev/null || true
 }
 
-# nested_options <name> — the branches the checkout offers, and the only ones a
-# request may name: local and origin branches by short name, once each, at most
-# $CHECKOUT_OPTIONS_MAX. The current branch comes first, then local branches,
-# then origin's, each group newest first. A name git would read as an option
-# is left out.
-nested_options() {
-    local dir="creations/$1"
+# follow_record <dir> <branch> — the record of a detached HEAD that follows
+# origin's <branch>: the commit it is on and the move that put it there. HEAD's
+# newest reflog entry names that move, so a checkout that left and came back to
+# the same commit no longer matches.
+follow_record() {
+    local move
+    move="$(git_in "$1" reflog show -1 --date=unix --format='%H %gd %gs' HEAD 2>/dev/null |
+        git hash-object --stdin)"
+    printf 'branch=%s\ncommit=%s\nmove=%s\n' "$2" "$(revision_in "$1")" "$move"
+}
+
+# write_follow <dir> <branch> — records that the detached HEAD follows origin's
+# <branch>, in one atomic replace.
+write_follow() {
+    local file="$1/.git/$FOLLOW_RECORD"
+    { follow_record "$1" "$2" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null
+}
+
+# followed_branch <dir> — the origin branch a detached HEAD follows; nothing
+# when HEAD is on a branch, or when the record is not, byte for byte, the one
+# this script writes for HEAD as it is now. The file is untrusted: any other
+# content, and any move of HEAD this script did not make, ends the following.
+followed_branch() {
+    local file="$1/.git/$FOLLOW_RECORD" branch=""
+    [[ -f "$file" && ! -L "$file" ]] || return 0
+    [[ -z "$(git_in "$1" symbolic-ref --quiet HEAD 2>/dev/null)" && -n "$(revision_in "$1")" ]] || return 0
+    (( $(wc -c < "$file" | tr -d ' ') <= REQUEST_MAX )) || return 0
+    { IFS= read -r branch; } < "$file" 2>/dev/null || return 0
+    branch="${branch#branch=}"
+    [[ "$branch" != -* ]] && git check-ref-format "refs/heads/$branch" || return 0
+    follow_record "$1" "$branch" | cmp -s - "$file" || return 0
+    printf '%s\n' "$branch"
+}
+
+# shown_branch <dir> — the branch the checkout is on or follows.
+shown_branch() {
+    local branch
+    branch="$(branch_in "$1")"
+    [[ -n "$branch" ]] || branch="$(followed_branch "$1")"
+    [[ -z "$branch" ]] || printf '%s\n' "$branch"
+}
+
+# unfinished_in <dir> — a merge, rebase, pick, revert or bisect waits in the
+# checkout. git refuses a switch then.
+unfinished_in() {
+    local state
+    for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
+        [[ ! -e "$1/.git/$state" ]] || return 0
+    done
+    return 1
+}
+
+# switch_blocker <dir> — why the checkout can go to no branch at all; empty
+# when it can. git lets a switch leave commits that only a detached HEAD holds.
+switch_blocker() {
+    if ! tree_is_clean "$1"; then
+        echo "the checkout has local changes"
+    elif unfinished_in "$1"; then
+        echo "a merge, rebase or bisect is unfinished in the checkout"
+    elif [[ -n "$(revision_in "$1")" && -z "$(shown_branch "$1")" && \
+            -z "$(git_in "$1" for-each-ref --count=1 --contains HEAD 2>/dev/null)" ]]; then
+        echo "the checkout has commits that are on no branch"
+    fi
+}
+
+# held_branches <dir> — `held<TAB>branch` for each local branch another worktree
+# of the repository has checked out or is rebasing, which git refuses to check
+# out here. The first worktree git lists is <dir> itself.
+held_branches() {
     {
-        branch_in "$dir"
-        git_in "$dir" for-each-ref --sort=-committerdate --format='%(refname)' refs/heads 2>/dev/null \
-            | sed 's|^refs/heads/||'
-        git_in "$dir" for-each-ref --sort=-committerdate --format='%(refname)' \
-            refs/remotes/origin 2>/dev/null | sed 's|^refs/remotes/origin/||' | grep -vx 'HEAD'
-    } | awk -v max="$CHECKOUT_OPTIONS_MAX" \
-        'NF && !/^-/ && !seen[$0]++ && shown < max { shown++; print }' || true
+        git_in "$1" worktree list --porcelain 2>/dev/null |
+            awk 'NF == 0 { other = 1 } other && sub(/^branch /, "")'
+        cat "$1"/.git/worktrees/*/rebase-merge/head-name "$1"/.git/worktrees/*/rebase-merge/update-refs \
+            "$1"/.git/worktrees/*/rebase-apply/head-name 2>/dev/null
+        awk '{ print "refs/heads/" $0 }' "$1"/.git/worktrees/*/BISECT_START 2>/dev/null
+    } | awk 'sub(/^refs\/heads\//, "") { print "held\t" $0 }' || true
+}
+
+# branch_tips <dir> — one line for each branch name that is local, origin's or
+# both, newest first and ties by name, tab-separated: `tip`, the name, the
+# committer time of the newer tip, then the commit and the tree of the local tip
+# and of origin's, `-` for a missing one. A name git would read as an option is
+# left out.
+branch_tips() {
+    git_in "$1" for-each-ref --format='%(refname)%09%(committerdate:unix)%09%(objectname)%09%(tree)' \
+        refs/heads refs/remotes/origin 2>/dev/null | LC_ALL=C awk -F '\t' -v OFS='\t' '
+        {
+            name = $1
+            if (sub(/^refs\/heads\//, "", name)) side = "local"
+            else if (sub(/^refs\/remotes\/origin\//, "", name)) side = "origin"
+            else next
+            if (name == "HEAD" || name ~ /^-/) next
+            if (!(name in time) || $2 + 0 > time[name] + 0) time[name] = $2 + 0
+            tip[name, side] = $3 OFS $4
+        }
+        function at(name, side) {
+            return (name, side) in tip ? tip[name, side] : "-" OFS "-"
+        }
+        END {
+            for (name in time) print "tip", name, time[name], at(name, "local"), at(name, "origin")
+        }' | LC_ALL=C sort -t "$(printf '\t')" -k3,3nr -k2,2
+}
+
+# ignored_conflicts <dir> <tree...> — `conflict<TAB>tree<TAB>path` for each
+# tree that holds a file where the checkout has an ignored one, which a switch
+# would have to replace. It reads the clean checkout as HEAD's tree plus its
+# ignored files. A name git prints quoted is not compared: the switch itself
+# still refuses it.
+ignored_conflicts() {
+    local dir="$1" from tree path at
+    shift
+    from="$(git_in "$dir" rev-parse --verify --quiet 'HEAD^{tree}')" || return 0
+    (( $# > 0 )) || return 0
+    {
+        git_in "$dir" -c core.quotePath=false ls-files --others --ignored --exclude-standard \
+            --directory --no-empty-directory 2>/dev/null
+        echo
+        printf '%s\n' "$@" | sed "s/^/$from /" |
+            git_in "$dir" -c core.quotePath=false diff-tree --stdin -r --no-renames \
+                --diff-filter=A --name-only 2>/dev/null
+    } | LC_ALL=C awk '
+        !trees && $0 == "" { trees = 1; next }
+        !trees {
+            whole = sub(/\/$/, "")
+            kind[$0] = whole ? "dir" : "file"
+            for (up = $0; sub(/\/[^\/]*$/, "", up); ) above[up] = 1
+            next
+        }
+        /^[0-9a-f]+ [0-9a-f]+$/ && length($1) >= 40 { tree = $2; next }
+        {
+            found = ($0 in kind || $0 in above) ? "conflict" : ""
+            for (up = $0; !found && sub(/\/[^\/]*$/, "", up); )
+                if (up in kind) found = kind[up] == "file" ? "conflict" : "inside"
+            if (found) print found "\t" tree "\t" $0
+        }' | while IFS=$'\t' read -r found tree path; do
+        # `inside`: git names an ignored directory without its files.
+        at="$dir/$path"
+        if [[ "$found" == "inside" && ! -e "$at" && ! -L "$at" ]]; then
+            while [[ ! -e "$at" ]]; do at="${at%/*}"; done
+            [[ ! -d "$at" ]] || continue
+        fi
+        printf 'conflict\t%s\t%s\n' "$tree" "$path"
+    done
+}
+
+# nested_offers <name> — the branches the checkout offers, and the only ones a
+# request may name: the $CHECKOUT_OPTIONS_MAX newest as `option` lines, then
+# origin's default branch as a `default` line however old it is. Tab-separated:
+# kind, branch, committer time, the tip a switch would use (`local`, `origin`),
+# whether another worktree holds it, whether the two tips differ, the commit,
+# and why it cannot be switched to, which is empty when it can.
+nested_offers() {
+    local dir="creations/$1" offers tree
+    local -a trees=()
+    offers="$({
+        printf 'default\t%s\n' "$(branch_at "$dir" refs/remotes/origin/HEAD refs/remotes/origin/)"
+        held_branches "$dir"
+        branch_tips "$dir"
+    } | awk -F '\t' -v OFS='\t' -v max="$CHECKOUT_OPTIONS_MAX" '
+        $1 == "default" { main = $2; next }
+        $1 == "held" { held[$2] = 1; next }
+        { order[++count] = $2; line[$2] = $0 }
+        function offer(kind, name,    at, origin, refusal) {
+            if (!(name in line)) {
+                print kind, name, 0, "origin", 0, 0, "-", "-", "origin no longer has it"
+                return
+            }
+            split(line[name], at, FS)
+            origin = name in held || at[4] == "-"
+            if (origin && at[6] == "-")
+                refusal = "another worktree holds it and origin has no copy"
+            print kind, name, at[3], origin ? "origin" : "local", (name in held) + 0, \
+                (at[4] != "-" && at[6] != "-" && at[4] != at[6]) + 0, \
+                origin ? at[6] : at[4], origin ? at[7] : at[5], refusal
+        }
+        END {
+            for (i = 1; i <= count && i <= max; i++) offer("option", order[i])
+            if (main != "") offer("default", main)
+        }')"
+    [[ -n "$offers" ]] || return 0
+    while IFS= read -r tree; do
+        trees+=("$tree")
+    done < <(printf '%s\n' "$offers" | awk -F '\t' '$8 != "-" && !seen[$8]++ { print $8 }')
+    {
+        ignored_conflicts "$dir" ${trees[@]+"${trees[@]}"}
+        printf '%s\n' "$offers"
+    } | awk -F '\t' -v OFS='\t' '
+        $1 == "conflict" { if (!($2 in path)) path[$2] = $3; next }
+        {
+            if ($9 == "" && $8 in path) $9 = "it would replace the ignored file " path[$8]
+            print $1, $2, $3, $4, $5, $6, $7, $9
+        }'
+}
+
+# can_take_again <dir> <held> <commit> — the checkout follows this branch and
+# choosing it would still move it: origin rewrote the branch, which is never
+# followed by itself, or no other worktree holds it now.
+can_take_again() {
+    [[ -n "$(followed_branch "$1")" ]] && { (( ! $2 )) || [[ "$3" != "$(revision_in "$1")" ]]; }
 }
 
 skip_nested() {
@@ -515,12 +708,21 @@ skip_nested() {
     NESTED_WHY="$1"
 }
 
-# refresh_nested <name> — follows the branch the checkout is on: fetches, and
-# fast-forwards to origin's branch of the same name when the tree is clean
-# and origin is strictly ahead. Sets NESTED_RESULT (current, advanced,
-# skipped) and NESTED_WHY.
+# fetch_reported <dir> <branch> <commit> — the fetch that just ran saw origin's
+# <branch> at <commit>. A remote-tracking ref alone does not show that: a fetch
+# whose refspec leaves the branch out succeeds and keeps the old one.
+fetch_reported() {
+    awk -F '\t' -v commit="$3" -v start="branch '$2' of " '
+        $1 == commit && index($3, start) == 1 { found = 1 }
+        END { exit !found }' "$1/.git/FETCH_HEAD" 2>/dev/null
+}
+
+# refresh_nested <name> — follows the branch the checkout is on, or the one its
+# detached HEAD follows: fetches, and fast-forwards to origin's branch of the
+# same name when the tree is clean and origin is strictly ahead. Sets
+# NESTED_RESULT (current, advanced, skipped) and NESTED_WHY.
 refresh_nested() {
-    local dir="creations/$1" branch before
+    local dir="creations/$1" branch followed="" before tip
     NESTED_RESULT="current" NESTED_WHY=""
     if ! tree_is_clean "$dir"; then
         skip_nested "checkout has local changes"
@@ -531,6 +733,11 @@ refresh_nested() {
         return 0
     fi
     branch="$(branch_in "$dir")"
+    if [[ -z "$branch" ]]; then
+        followed="$(followed_branch "$dir")"
+        branch="$followed"
+    fi
+    [[ -n "$followed" ]] || rm -f "$dir/.git/$FOLLOW_RECORD" 2>/dev/null || true
     before="$(revision_in "$dir")"
     if ! fetch_origin "$dir" --prune; then
         skip_nested "fetch failed; continuing offline"
@@ -540,26 +747,35 @@ refresh_nested() {
         skip_nested "checkout is not on a branch"
         return 0
     fi
-    if ! git_in "$dir" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+    tip="$(git_in "$dir" rev-parse --verify --quiet "refs/remotes/origin/$branch^{commit}")" || tip=""
+    if [[ -z "$tip" ]]; then
         skip_nested "branch is not on origin"
         return 0
     fi
-    if ! tree_is_clean "$dir" || [[ "$(branch_in "$dir")" != "$branch" ]] || \
+    if ! fetch_reported "$dir" "$branch" "$tip"; then
+        skip_nested "the fetch did not include the branch"
+        return 0
+    fi
+    if ! tree_is_clean "$dir" || [[ "$(shown_branch "$dir")" != "$branch" ]] || \
             [[ "$(revision_in "$dir")" != "$before" ]]; then
         skip_nested "checkout changed during fetch"
         return 0
     fi
-    if git_in "$dir" merge-base --is-ancestor "refs/remotes/origin/$branch" HEAD 2>/dev/null; then
-        if [[ "$before" != "$(git_in "$dir" rev-parse "refs/remotes/origin/$branch")" ]]; then
+    if unfinished_in "$dir"; then
+        skip_nested "a merge, rebase or bisect is unfinished"
+        return 0
+    fi
+    if git_in "$dir" merge-base --is-ancestor "$tip" HEAD 2>/dev/null; then
+        if [[ "$before" != "$tip" ]]; then
             NESTED_WHY="branch has commits origin lacks"
         fi
         return 0
     fi
-    if ! git_in "$dir" merge-base --is-ancestor HEAD "refs/remotes/origin/$branch" 2>/dev/null; then
+    if ! git_in "$dir" merge-base --is-ancestor HEAD "$tip" 2>/dev/null; then
         skip_nested "local and remote history are not fast-forward compatible"
         return 0
     fi
-    if ! fast_forward "refs/remotes/origin/$branch" "$dir"; then
+    if ! fast_forward "$tip" "$dir" "$followed"; then
         skip_nested "fast-forward failed"
         return 0
     fi
@@ -576,6 +792,32 @@ UNCHECKED_WHY=""
 # The outcome of the last switch request, shown once by the launcher.
 SWITCH_NOTICE=""
 
+# report_checkout <name> <result> <why> — the checkout's record. The fields of
+# a branch follow its `option=` or `default=` line under names of their own, so
+# a launcher that knows only the names still reads them.
+report_checkout() {
+    local name="$1" dir="creations/$1" branch followed=""
+    local kind option when tip held differs commit refusal
+    branch="$(branch_in "$dir")"
+    if [[ -z "$branch" ]]; then
+        followed="$(followed_branch "$dir")"
+        branch="$followed"
+    fi
+    printf 'checkout=%s\nbranch=%s\nrevision=%s\nstate=%s\nreason=%s\n' "$name" \
+        "$branch" "$(revision_in "$dir")" "$2" "$3"
+    [[ -z "$followed" ]] || printf 'follows=origin\n'
+    printf 'blocked=%s\n' "$(switch_blocker "$dir")"
+    while IFS=$'\t' read -r kind option when tip held differs commit refusal; do
+        printf '%s=%s\n%s_time=%s\n%s_tip=%s\n' "$kind" "$option" "$kind" "$when" "$kind" "$tip"
+        (( ! held )) || printf '%s_held=1\n' "$kind"
+        (( ! differs )) || printf '%s_differs=1\n' "$kind"
+        if [[ "$option" == "$followed" ]] && can_take_again "$dir" "$held" "$commit"; then
+            printf '%s_moved=1\n' "$kind"
+        fi
+        [[ -z "$refusal" ]] || printf '%s_refusal=%s\n' "$kind" "$refusal"
+    done < <(nested_offers "$name")
+}
+
 # write_checkouts — the file IR_SUPERVISOR_CHECKOUTS names. One writer at a
 # time: the worker while it runs, else the supervisor.
 write_checkouts() {
@@ -590,10 +832,7 @@ write_checkouts() {
                         result="${NESTED_RESULTS[$i]}" why="${NESTED_WHYS[$i]}"
                     fi
                 done
-                printf 'checkout=%s\nbranch=%s\nrevision=%s\nstate=%s\nreason=%s\n' "$name" \
-                    "$(branch_in "creations/$name")" "$(revision_in "creations/$name")" \
-                    "$result" "$why"
-                nested_options "$name" | sed 's/^/option=/'
+                report_checkout "$name" "$result" "$why"
             done < <(nested_checkouts)
         } > "$CHECKOUTS.tmp" && mv -f "$CHECKOUTS.tmp" "$CHECKOUTS"
     }; then
@@ -613,7 +852,7 @@ refresh_checkouts() {
         NESTED_NAMES+=("$name")
         NESTED_RESULTS+=("$NESTED_RESULT")
         NESTED_WHYS+=("$NESTED_WHY")
-        record "nested checkout=$name result=$NESTED_RESULT branch=$(branch_in "$dir")" \
+        record "nested checkout=$name result=$NESTED_RESULT branch=$(shown_branch "$dir")" \
             "before=${before:-unknown} after=$(revision_in "$dir") reason=${NESTED_WHY:-none}"
         write_checkouts
     done < <(nested_checkouts)
@@ -645,15 +884,40 @@ note_switch() {
     { printf '%s\n' "$1" > "$SWITCH_NOTICE_FILE"; } 2>/dev/null || true
 }
 
+# move_checkout <dir> <branch> <held> <commit> — puts the checkout on <branch>,
+# and sets MOVE_RC to git's exit code. A branch another worktree holds stays
+# there: git allows one checkout of a local branch, so this one takes origin's
+# <commit> detached and records that it follows the branch. INT and TERM are
+# ignored until the record is written: git stopped halfway would leave the tree
+# between two branches.
+move_checkout() {
+    local dir="$1" branch="$2"
+    local -a switch=(switch --no-guess --no-overwrite-ignore)
+    if (( $3 )); then
+        switch+=(--detach "$4")
+    elif git_in "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
+        switch+=("$branch")
+    else
+        switch+=(--create "$branch" --track "refs/remotes/origin/$branch")
+    fi
+    MOVE_RC=0
+    (
+        trap '' INT TERM
+        quiet_git_in "$dir" "${switch[@]}" || exit
+        rm -f "$dir/.git/$FOLLOW_RECORD"
+        (( ! $3 )) || write_follow "$dir" "$branch" || true
+    ) >> "$LAUNCH_LOG" 2>&1 || MOVE_RC=$?
+}
+
 # switch_checkout — applies $REQUEST. The request is untrusted: its text only
 # selects among the names and branches this script lists, and the listed
-# copy is what reaches git and the log. Nothing is forced, discarded or
-# stashed, and a branch is created only to track origin's branch of that
-# name. git ignores INT and TERM for the switch: stopped halfway it would
-# leave the tree between two branches.
+# copy is what reaches git and the log. What the launcher showed is not
+# trusted either: every reason to refuse is read again here. Nothing is forced,
+# discarded or stashed, and a branch is created only to track origin's branch
+# of that name.
 switch_checkout() {
-    local name="" branch="" candidate dir rc=0
-    local -a switch
+    local name="" branch="" held=0 commit="" refusal="" candidate dir
+    local kind when tip is_held differs oid why
     if ! read_request; then
         rm -f "$REQUEST"
         note_switch "ignored a branch switch request that could not be read"
@@ -668,33 +932,34 @@ switch_checkout() {
         return 0
     fi
     dir="creations/$name"
-    while IFS= read -r candidate; do
-        [[ "$candidate" != "$REQUEST_BRANCH" ]] || branch="$candidate"
-    done < <(nested_options "$name")
+    while IFS=$'\t' read -r kind candidate when tip is_held differs oid why; do
+        [[ "$candidate" == "$REQUEST_BRANCH" ]] || continue
+        branch="$candidate" held="$is_held" commit="$oid" refusal="$why"
+    done < <(nested_offers "$name")
     if [[ -z "$branch" ]]; then
         note_switch "refused a branch switch: $name does not offer that branch"
         return 0
     fi
-    if [[ "$(branch_in "$dir")" == "$branch" ]]; then
+    if [[ "$(shown_branch "$dir")" == "$branch" ]] && ! can_take_again "$dir" "$held" "$commit"; then
         note_switch "$name is already on $branch"
         return 0
     fi
-    if ! tree_is_clean "$dir"; then
-        note_switch "refused to switch $name to $branch: the checkout has local changes"
+    why="$(switch_blocker "$dir")"
+    [[ -z "$why" ]] || refusal="$why"
+    if [[ -n "$refusal" ]]; then
+        note_switch "refused to switch $name to $branch: $refusal"
         return 0
     fi
-    switch=(switch --no-guess --no-overwrite-ignore)
-    if git_in "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
-        switch+=("$branch")
+    move_checkout "$dir" "$branch" "$held" "$commit"
+    if (( MOVE_RC != 0 )); then
+        note_switch "could not switch $name to $branch (git exit $MOVE_RC); see $LAUNCH_LOG"
+    elif (( ! held )); then
+        note_switch "switched $name to $branch"
+    elif [[ "$(followed_branch "$dir")" == "$branch" ]]; then
+        note_switch "switched $name to origin's $branch: another worktree holds the branch"
     else
-        switch+=(--create "$branch" --track "refs/remotes/origin/$branch")
+        note_switch "put $name on origin's $branch, but it will not follow it: the record could not be written"
     fi
-    ( trap '' INT TERM; quiet_git_in "$dir" "${switch[@]}" ) >> "$LAUNCH_LOG" 2>&1 || rc=$?
-    if (( rc != 0 )); then
-        note_switch "could not switch $name to $branch (git exit $rc); see $LAUNCH_LOG"
-        return 0
-    fi
-    note_switch "switched $name to $branch"
 }
 
 # take_switch_notice — the outcome a switch left for this process.

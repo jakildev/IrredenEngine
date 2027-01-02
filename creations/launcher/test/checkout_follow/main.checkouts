@@ -1,0 +1,16 @@
+checkout=inner
+branch=main
+revision=1111111111111111111111111111111111111111
+state=current
+reason=
+blocked=
+option=topic
+option_time=1798758000
+option_tip=origin
+option_held=1
+option=main
+option_time=1798675200
+option_tip=local
+default=main
+default_time=1798675200
+default_tip=local

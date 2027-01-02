@@ -26,6 +26,7 @@ local SETTINGS_STORE = IRLauncher.scripted() and "launcher_scripted" or "launche
 local LOG_FILE = "save_files/launcher.log"
 local BASE_ROOT = settingsModule.BASE_ROOT
 local CATALOG_ROOT = IRLauncher.catalogRoot()
+local SCRIPTED_NOW = 1798761600
 
 local app = {
     creations = {},
@@ -558,21 +559,48 @@ function app.closeSettings()
     app.refreshDetails()
 end
 
--- Asks the supervisor to put nested checkout @p record on option @p index.
--- The window closes; the supervisor switches and opens the launcher again.
-function app.switchCheckout(record, index)
-    local what = "CHECKOUT " .. record.id
-    local refusal = checkouts.refusal(record, index)
+function app.showSettings()
+    settingsModule.show(app, app.settings)
+end
+
+-- Opens the branch chooser on nested checkout @p id, or closes it when it is
+-- already there.
+function app.toggleCheckout(id)
+    local settings = app.settings
+    if settings.open and settings.onCheckouts and settings.checkoutPage.id == id then
+        app.closeSettings()
+        return
+    end
+    if not settings.open then
+        app.discoveredRoots = app.discover()
+        app.reportRoots()
+        details.clear(app.details)
+    end
+    settingsModule.start(app, settings, id)
+end
+
+-- The time the branches' ages count from. A scripted run reads committed
+-- reports, whose commits would otherwise age with the day it runs on.
+function app.now()
+    return IRLauncher.scripted() and SCRIPTED_NOW or IRLauncher.now()
+end
+
+-- Asks the supervisor to put nested checkout @p id on @p branch, both by name
+-- and checked against the newest report. The window closes; the supervisor
+-- switches and opens the launcher again.
+function app.switchCheckout(id, branch)
+    local what = "CHECKOUT " .. id
+    local record = app.checkouts.byId[id]
+    local refusal = not record and "it is no longer here" or checkouts.refusal(record, branch)
     if refusal then
         app.log(what .. ": " .. refusal)
         return
     end
     if busy(what) or app.pendingRun then return end
-    local branch = record.options[index]
     settingsModule.save(app.settings)
-    if IRTest then IRTest.report("checkoutRequest", record.id .. "|" .. branch) end
+    if IRTest then IRTest.report("checkoutRequest", id .. "|" .. branch) end
     local request = IRLauncher.requestCheckoutSwitch
-    local failure = request and request(record.id, branch) or (IRTest and "" or "no supervisor takes the request")
+    local failure = request and request(id, branch) or (IRTest and "" or "no supervisor takes the request")
     app.log(what .. (failure == "" and ": switching to " .. branch or ": " .. failure))
 end
 
@@ -610,6 +638,31 @@ local function fixtureCaptions()
         "Fixtures: off" }
 end
 
+local function stripEntries()
+    local entries, key = {}, {}
+    for index, record in ipairs(app.checkouts.records) do
+        entries[index] = { name = record.id, branch = checkouts.place(record) }
+        key[index] = record.id .. "=" .. entries[index].branch
+    end
+    return entries, table.concat(key, "\n")
+end
+
+local function buildStrip(width, widgets)
+    local entries, key = stripEntries()
+    app.stripKey = key
+    L.updateStrip(width, entries)
+    if #entries == 0 then return end
+    widgets[#widgets + 1] = IRGui.makePanel(0, L.header.h, width, L.stripH, "", true)
+    local captions = {}
+    for index, b in ipairs(L.strip.buttons) do
+        local id = app.checkouts.records[index].id
+        captions[index] = b.text
+        widgets[#widgets + 1] = WidgetList.mark("checkout" .. index - 1, IRGui.makeButton(b.x, b.y, b.w, b.h,
+            b.text, function() app.toggleCheckout(id) end, SMALL))
+    end
+    if IRTest then IRTest.report("checkoutStrip", table.concat(captions, "|")) end
+end
+
 local function buildHeader(width)
     local banner = app.updateStatus.row
     local fixtures = fixtureCaptions()
@@ -617,6 +670,7 @@ local function buildHeader(width)
     L.updateHeader(width, banner, app.updateStatus.windowsShortcut, fixtures)
     WidgetList.clear(headerWidgets)
     local widgets = headerWidgets
+    buildStrip(width, widgets)
     widgets[#widgets + 1] = IRGui.makePanel(L.header.x, L.header.y, L.header.w, L.header.h, "", true)
     local name, product, hint = L.header.name, L.header.product, L.header.hint
     widgets[#widgets + 1] = IRGui.makeLabel(name.x, name.y, "Irreden", L.accent, L.title)
@@ -704,11 +758,16 @@ local function pollCheckouts()
     end
 end
 
+-- The header is built again when a nested checkout came, went or changed
+-- branch, and the dock tree then takes what its row leaves.
 local function fitWindow(metricsChanged)
-    local width, height = IRLauncher.fitWindow(L.dockTop)
-    if height <= L.dockTop or width <= 0 then return end
-    if width == L.header.w and #headerWidgets > 0 and not metricsChanged then return end
+    local top = L.dockTop
+    local width, height = IRLauncher.fitWindow(top)
+    if height <= top or width <= 0 then return end
+    local _, key = stripEntries()
+    if width == L.header.w and #headerWidgets > 0 and not metricsChanged and key == app.stripKey then return end
     buildHeader(width)
+    if L.dockTop ~= top then IRLauncher.fitWindow(L.dockTop) end
 end
 pollUpdateStatus()
 if IRTest then IRTest.report("checkoutRequest", "none") end
@@ -885,6 +944,7 @@ IRSystem.appendSystem(IRTime.INPUT, IRSystem.registerSystem({
             catalogView.scrollInput(app, app.tree)
             details.scrollInput(app, app.details)
             assetsModule.scrollInput(app.assetBrowser)
+            settingsModule.scrollInput(app, app.settings)
         end)
         local pending = app.pendingRun
         if pending and not app.tool then

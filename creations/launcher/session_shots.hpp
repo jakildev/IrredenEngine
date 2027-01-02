@@ -29,6 +29,7 @@ enum class Session {
     LAYOUT_CLOSE,
     LAYOUT_REOPEN,
     CHECKOUT_SWITCH,
+    CHECKOUT_FOLLOW,
 };
 
 /// The `--gui-session` spellings, in `Session` order.
@@ -46,7 +47,8 @@ constexpr const char *kSessionNames[] = {
     "multi_root",
     "layout_close",
     "layout_reopen",
-    "checkout_switch"
+    "checkout_switch",
+    "checkout_follow"
 };
 
 // Steps name the control they click; the scripts mark each one as they build
@@ -163,26 +165,58 @@ constexpr Step kAssetPrefabEvents[] = {
     IR_LAUNCHER_CLICK(8, kAssetRow0),
 };
 constexpr Step kOpenSettingsEvents[] = {IR_LAUNCHER_CLICK(0, kSettings)};
-// checkout_switch: every fixture checkout is on its first branch.
 constexpr Target kCheckoutPage{"checkoutPage"};
 constexpr Target kCheckoutPick{"checkoutPick"};
-constexpr Target kCheckoutPickItem4{"checkoutPick", Spot::DROPDOWN_ITEM, 3};
-constexpr Target kCheckoutBranch{"checkoutBranch"};
-constexpr Target kCheckoutBranchItem2{"checkoutBranch", Spot::DROPDOWN_ITEM, 1};
+constexpr Target kCheckoutPickItem3{"checkoutPick", Spot::DROPDOWN_ITEM, 2};
+constexpr Target kCheckoutNested{"checkout0"};
+constexpr Target kCheckoutSecond{"checkout1"};
+constexpr Target kCheckoutFourth{"checkout3"};
+constexpr Target kCheckoutRow1{"checkoutRow0"};
+constexpr Target kCheckoutRow2{"checkoutRow1"};
 constexpr Target kCheckoutSwitch{"checkoutSwitch"};
-constexpr Step kCheckoutSameEvents[] = {
-    IR_LAUNCHER_CLICK(0, kSettings),
-    IR_LAUNCHER_CLICK(8, kCheckoutPage),
+constexpr Target kCheckoutDefault{"checkoutDefault"};
+constexpr Step kCheckoutOpenEvents[] = {
+    IR_LAUNCHER_CLICK(0, kCheckoutNested),
+    move(8, kAwayFromWidgets),
+};
+constexpr Step kCheckoutDirtyEvents[] = {
+    IR_LAUNCHER_CLICK(0, kCheckoutRow1),
+    IR_LAUNCHER_CLICK(8, kCheckoutSwitch),
+    IR_LAUNCHER_CLICK(16, kCheckoutDefault),
+    move(24, kAwayFromWidgets),
+};
+constexpr Step kCheckoutHeldEvents[] = {
+    IR_LAUNCHER_CLICK(0, kCheckoutFourth),
+    IR_LAUNCHER_CLICK(8, kCheckoutRow1),
     IR_LAUNCHER_CLICK(16, kCheckoutSwitch),
     move(24, kAwayFromWidgets),
 };
-constexpr Step kCheckoutFourthEvents[] = {
-    IR_LAUNCHER_CLICK(0, kCheckoutPick),
-    IR_LAUNCHER_CLICK(8, kCheckoutPickItem4),
-    IR_LAUNCHER_CLICK(16, kCheckoutBranch),
-    IR_LAUNCHER_CLICK(24, kCheckoutBranchItem2),
-    IR_LAUNCHER_CLICK(32, kCheckoutSwitch),
+constexpr Step kCheckoutSwitchEvents[] = {
+    IR_LAUNCHER_CLICK(0, kCheckoutRow2),
+    IR_LAUNCHER_CLICK(8, kCheckoutSwitch),
+    move(16, kAwayFromWidgets),
+};
+constexpr Step kCheckoutDefaultEvents[] = {
+    IR_LAUNCHER_CLICK(0, kCheckoutSecond),
+    IR_LAUNCHER_CLICK(8, kCheckoutDefault),
+    move(16, kAwayFromWidgets),
+};
+// The page was opened from the header, so its title row button closes it.
+constexpr Step kCheckoutSettingsEvents[] = {
+    IR_LAUNCHER_CLICK(0, kCheckoutPage),
+    IR_LAUNCHER_CLICK(8, kSettings),
+    IR_LAUNCHER_CLICK(16, kCheckoutPage),
+    IR_LAUNCHER_CLICK(24, kCheckoutPick),
+    IR_LAUNCHER_CLICK(32, kCheckoutPickItem3),
     move(40, kAwayFromWidgets),
+};
+// Row 0 is the group. Frames for main.lua to read the moved shot's report.
+constexpr Step kFollowMovedEvents[] = {move(0, kAwayFromWidgets), move(12, kAwayFromWidgets)};
+constexpr Step kFollowActionEvents[] = {
+    IR_LAUNCHER_CLICK(0, treeRow(1)),
+    IR_LAUNCHER_CLICK(6, kBuildFirstTarget),
+    IR_LAUNCHER_CLICK(70, kRunFirstTarget),
+    move(130, kAwayFromWidgets),
 };
 constexpr Step kSaveEvents[] = {
     IR_LAUNCHER_CLICK(0, kSettings),
@@ -355,9 +389,21 @@ constexpr SessionShot kUpdateStatusShots[] = {
 };
 
 constexpr SessionShot kCheckoutSwitchShots[] = {
-    shot("checkout_same_branch", kCheckoutSameEvents),
-    shot("checkout_fourth_switch", kCheckoutFourthEvents),
+    shot("checkout_header"),
+    shot("checkout_open", kCheckoutOpenEvents),
+    shot("checkout_local_changes", kCheckoutDirtyEvents),
+    shot("checkout_held_local", kCheckoutHeldEvents),
+    shot("checkout_fourth_switch", kCheckoutSwitchEvents),
+    shot("checkout_default", kCheckoutDefaultEvents),
+    shot("checkout_from_settings", kCheckoutSettingsEvents),
 };
+
+constexpr SessionShot kCheckoutFollowShots[] = {
+    shot("checkout_follow_main"),
+    shot("checkout_follow_moved", kFollowMovedEvents),
+    shot("checkout_follow_actions", kFollowActionEvents),
+};
+constexpr int kCheckoutFollowMovedShot = 1;
 
 constexpr SessionShot kMultiRootShots[] = {
     shot("multi_root_discovered"),

@@ -39,22 +39,62 @@ assert(describe("advanced", "", "2222222bbbb") == "Updated to 2222222")
 assert(describe("skipped", "checkout has local changes") == "Not updated: checkout has local changes")
 assert(describe("a_state_from_later") == "Checking")
 
-local record = { id = "inner", branch = "main", options = { "main", "feature/demo" } }
-assert(checkouts.currentOption(record) == 1)
-assert(checkouts.currentOption({ branch = "", options = { "main" } }) == 0, "a detached HEAD selects nothing")
+local NOW = 1798761600
+local full = checkouts.parse(table.concat({
+    "checkout=inner", "branch=topic", "revision=1111111", "state=current", "reason=", "follows=origin",
+    "blocked=",
+    "option=topic", "option_time=" .. NOW - 7200, "option_tip=origin", "option_held=1", "option_differs=1",
+    "option=a=b", "option_time=" .. NOW - 90, "option_tip=local", "option_later=x",
+    "option=taken", "option_time=" .. NOW - 86400, "option_refusal=another worktree holds it",
+    "default=trunk", "default_time=" .. NOW - 400 * 86400, "default_tip=origin",
+    "checkout=old", "branch=main", "option_time=9", "option=main", "option=feature/demo",
+}, "\n")).records
+local record, old = full[1], full[2]
+assert(table.concat(record.options, "|") == "topic|a=b|taken", "the default is no option of its own")
+assert(record.default == "trunk" and record.facts.trunk.tip == "origin")
+assert(record.facts["a=b"].tip == "local", "facts go by the literal name")
+assert(record.facts.topic.held == "1" and not record.facts["a=b"].held, "facts stay with their branch")
+assert(#old.options == 2 and not next(old.facts.main), "facts never cross into the next checkout")
+assert(checkouts.place(record) == "topic (origin)" and checkouts.place(old) == "main")
+assert(checkouts.place({ branch = "", follows = "" }) == "no branch")
+
 local SAME = "choose a branch it is not on"
+local NONE = "choose a branch it offers"
 local UNFIT = "that name cannot go in a request"
-assert(checkouts.refusal(record, 1) == SAME, "the branch it is on is no switch")
-assert(checkouts.refusal(record, 2) == nil)
-assert(checkouts.refusal(record, 0) == SAME and checkouts.refusal(record, 3) == SAME)
-local function named(id, option)
-    return checkouts.refusal({ id = id, branch = "main", options = { "main", option } }, 2)
+assert(checkouts.refusal(record, "topic") == SAME, "the branch it is on is no switch")
+assert(checkouts.refusal(record, "a=b") == nil)
+assert(checkouts.refusal(record, "taken") == "another worktree holds it")
+assert(checkouts.refusal(record, nil) == NONE and checkouts.refusal(record, "gone") == NONE)
+assert(checkouts.refusal(old, "feature/demo") == nil, "an older report offers its names as they are")
+assert(checkouts.defaultRefusal(record) == nil, "the default needs no place among the options")
+assert(checkouts.defaultRefusal(old) == "origin's default branch is not known")
+record.facts.topic.moved = "1"
+assert(checkouts.refusal(record, "topic") == nil, "a rewritten followed branch can be taken again")
+record.facts.topic.moved = nil
+record.options = { "taken", "a=b", "topic" }
+assert(checkouts.refusal(record, "a=b") == nil and checkouts.refusal(record, "topic") == SAME,
+    "a new order changes no answer")
+record.blocked = "the checkout has local changes"
+assert(checkouts.refusal(record, "a=b") == record.blocked and checkouts.defaultRefusal(record) == record.blocked)
+assert(checkouts.refusal(record, "topic") == SAME)
+local function named(id, branch)
+    return checkouts.refusal({ id = id, branch = "main", blocked = "", facts = { [branch] = {} } }, branch)
 end
 assert(named("inner", "feature/x") == nil)
 assert(named("inner", string.rep("x", 400)) == nil, "a name of 400 bytes fits")
 assert(named("inner", string.rep("x", 401)) == UNFIT, "a longer one does not")
 assert(named("inner", "") == UNFIT and named("", "topic") == UNFIT, "an empty name")
 assert(named("inner", "a\tb") == UNFIT and named("in\127ner", "topic") == UNFIT, "a control character")
+
+for _, case in ipairs({ { 0, "now" }, { 59, "now" }, { 60, "1m" }, { 3599, "59m" }, { 3600, "1h" },
+    { 86399, "23h" }, { 86400, "1d" }, { 7 * 86400, "1w" }, { 364 * 86400, "52w" }, { 800 * 86400, "2y" },
+    { -500, "now" } }) do
+    assert(checkouts.age(tostring(NOW - case[1]), NOW) == case[2], case[1] .. " s is " .. case[2])
+end
+assert(checkouts.age(nil, NOW) == "" and checkouts.age("0", NOW) == "" and checkouts.age("x", NOW) == "")
+assert(checkouts.notes(record, "topic") == "held by a worktree, uses origin")
+assert(checkouts.notes(record, "topic", true) == "held, origin")
+assert(checkouts.notes(record, "trunk") == "default" and checkouts.notes(record, "a=b") == "")
 
 local reads, text = 0, nil
 local function read() reads = reads + 1; return text end
