@@ -228,6 +228,7 @@ add_executable(IrredenEngineTest
   render/voxel_pool_config_test.cpp
   render/voxel_pool_capacity_test.cpp
   render/voxel_record_upload_test.cpp
+  render/voxel_upload_queue_capacity_test.cpp
   render/voxel_font_test.cpp
   render/voxel_text_test.cpp
   render/text_metrics_test.cpp
