@@ -33,6 +33,11 @@
       "weight": "regular"
     },
     {
+      "file": "irreden_mono_16x32.bdf",
+      "pixel_size": 32,
+      "weight": "regular"
+    },
+    {
       "file": "irreden_mono_18x36.bdf",
       "pixel_size": 36,
       "weight": "regular"

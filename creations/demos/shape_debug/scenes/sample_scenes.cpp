@@ -637,25 +637,32 @@ void SceneBuilder::initGatherFilterFixture() {
     IRRender::setCameraPosition2DIso(kZoomCalibrationCamera);
 }
 
-void SceneBuilder::initNativeTextSampleScene() {
+namespace {
+void addNativeTextRun(const char *text, int y, int sizePx) {
     const auto font = IRPrefab::Text::builtinFont();
     IR_ASSERT(font != 0, "Native text sample requires the bundled font");
     const ivec2 center =
         IREntity::getComponent<C_TriangleCanvasTextures>(IRRender::getCanvas("gui")).size_ / 2;
-    const auto add = [&](const char *text, ivec2 pos, int size) {
-        C_TextStyle style;
-        style.font_ = font;
-        style.sizePx_ = size;
-        IREntity::createEntity(
-            C_TextSegment{text},
-            C_GuiPosition{pos.x, pos.y},
-            C_GuiElement{},
-            style
-        );
-    };
-    add("Agjp 0159 ->", center + ivec2(-80, -80), 12);
-    add("Agjp 0159 ->", center + ivec2(-80, -40), 24);
-    add(kNativeTextHiddenRun, center + ivec2(-80, 40), kNativeTextHiddenSizePx);
+    C_TextStyle style;
+    style.font_ = font;
+    style.sizePx_ = sizePx;
+    IREntity::createEntity(
+        C_TextSegment{text},
+        C_GuiPosition{center.x - 80, center.y + y},
+        C_GuiElement{},
+        style
+    );
+}
+} // namespace
+
+void SceneBuilder::initNativeTextSampleScene() {
+    addNativeTextRun("Agjp 0159 ->", -80, 12);
+    addNativeTextRun("Agjp 0159 ->", -40, 24);
+    addNativeTextRun(kNativeTextHiddenRun, 40, kNativeTextHiddenSizePx);
+}
+
+void addNativeTextStrikeSample(int sizePx) {
+    addNativeTextRun("Agjp 0159 ->", -140, sizePx);
 }
 
 void SceneBuilder::initNativeTextFallbackScene() {

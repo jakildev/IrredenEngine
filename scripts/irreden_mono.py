@@ -46,6 +46,7 @@ MASTERS = {
         Master("10b", W=8, CAP=10, XH=8, DESC=3, s=2, cx=2, gap=2, top=2, lead=1),
         Master("12", W=9, CAP=12, XH=9, DESC=3, s=1, cx=2, gap=1, top=2, lead=3),
         Master("14", W=10, CAP=14, XH=10, DESC=4, s=2, cx=2, gap=2, top=3, lead=3),
+        Master("20", W=14, CAP=20, XH=14, DESC=6, s=2, cx=3, gap=2, top=4, lead=2),
         Master("21", W=15, CAP=21, XH=15, DESC=6, s=3, cx=3, gap=3, top=4, lead=5),
         Master("28", W=20, CAP=28, XH=20, DESC=8, s=4, cx=4, gap=4, top=6, lead=6),
     ]

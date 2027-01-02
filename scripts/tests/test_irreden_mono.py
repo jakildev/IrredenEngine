@@ -39,7 +39,7 @@ class CommittedStrikes(unittest.TestCase):
         self.assertEqual(
             sorted(files), sorted(mono.strike_file_name(m) for m in mono.MASTERS.values())
         )
-        self.assertEqual(len(files), 8)
+        self.assertEqual(len(files), 9)
         self.assertEqual(self.manifest["family"], "Irreden Mono")
 
     def test_manifest_sizes_and_weights_match_the_strikes(self):

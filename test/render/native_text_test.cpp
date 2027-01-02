@@ -686,7 +686,7 @@ TEST_F(NativeTextTest, ReplaceRejectsUnknownFontAndChangedStrikeCount) {
     IRRender::FontFamily single{.name_ = "one", .strikes_ = {m_fonts.families_[0].strikes_[0]}};
     EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 2, single), std::runtime_error);
     EXPECT_THROW(IRPrefab::Text::detail::replaceFont(m_fonts, 1, single), std::runtime_error);
-    EXPECT_EQ(m_fonts.families_[0].strikes_.size(), 8u);
+    EXPECT_EQ(m_fonts.families_[0].strikes_.size(), 9u);
 }
 
 TEST_F(NativeTextTest, ResolvedSpecMeasuresInContainingTexels) {

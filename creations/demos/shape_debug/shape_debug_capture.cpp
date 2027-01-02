@@ -6,6 +6,7 @@
 #include "lod_scene.hpp"
 #include "lod_zoom_profile_scene.hpp"
 #include "post_effects_fixture.hpp"
+#include "scenes/scenes.hpp"
 #include "sdf_voxel_scene.hpp"
 #include "shape_debug_args.hpp"
 #include "shape_debug_verification.hpp"
@@ -116,9 +117,11 @@ constexpr IRVideo::AutoScreenshotShot kViewportLodSwapShots[] = {
 
 constexpr IRVideo::AutoScreenshotShot kNativeTextSampleShots[] = {
     {1.0f, vec2(0, 0), 0.0f, "native_text_sample"},
+    {1.0f, vec2(0, 0), 0.0f, "native_text_32px"},
 };
 constexpr IRVideo::AutoScreenshotShot kNativeTextSampleScale2Shots[] = {
     {1.0f, vec2(0, 0), 0.0f, "native_text_sample_scale2"},
+    {1.0f, vec2(0, 0), 0.0f, "native_text_32px_scale2"},
 };
 constexpr IRVideo::AutoScreenshotShot kNativeTextSampleScale3Shots[] = {
     {1.0f, vec2(0, 0), 0.0f, "native_text_sample_scale3"},
@@ -629,10 +632,20 @@ void IRShapeDebug::appendAutoScreenshotSystem(
         case Scene::NATIVE_TEXT_SAMPLE:
             if (state.textScale_ == 2) {
                 IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale2Shots);
+                cfg.onCaptureFrame_ = [](int shotIndex) {
+                    if (shotIndex == 0) {
+                        addNativeTextStrikeSample(16);
+                    }
+                };
             } else if (state.textScale_ == 3) {
                 IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleScale3Shots);
             } else {
                 IRVideo::setAutoScreenshotShots(cfg, kNativeTextSampleShots);
+                cfg.onCaptureFrame_ = [](int shotIndex) {
+                    if (shotIndex == 0) {
+                        addNativeTextStrikeSample(32);
+                    }
+                };
             }
             break;
         case Scene::TEXT_SIZE_SAMPLE:

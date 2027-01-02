@@ -5,6 +5,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -15,10 +16,10 @@ spec.loader.exec_module(metric)
 
 
 class NativeTextExactMetricTest(unittest.TestCase):
-    def image(self, scale=1, shift=0, text_scale=1):
+    def image(self, scale=1, shift=0, text_scale=1, extra_size=0):
         width, height = 1280 * scale, 720 * scale
         data = bytearray(width * height * 3)
-        fixture = metric.fixture(width, height, text_scale)
+        fixture = metric.fixture(width, height, text_scale, extra_size)
 
         def paint(points, color):
             for x, y in points:
@@ -44,7 +45,7 @@ class NativeTextExactMetricTest(unittest.TestCase):
         self.assertEqual(metric.select_strike(12), (12, 1))
         self.assertEqual(metric.select_strike(24), (24, 1))
         self.assertEqual(metric.select_strike(36), (36, 1))
-        self.assertEqual(metric.select_strike(32), (16, 2))
+        self.assertEqual(metric.select_strike(32), (32, 1))
         self.assertEqual(metric.select_strike(22), (11, 2))
         self.assertEqual(metric.select_strike(72), (36, 2))
         with self.assertRaises(ValueError):
@@ -56,10 +57,26 @@ class NativeTextExactMetricTest(unittest.TestCase):
             self.assertTrue(result["pass"], (text_scale, result))
 
     def test_scaled_ink_is_the_strike_replicated(self):
-        unit, _ = metric.run_at(metric.SAMPLE, 16, 1)
-        doubled, _ = metric.run_at(metric.SAMPLE, 16, 2)
+        unit, _ = metric.run_at(metric.SAMPLE, 20, 1)
+        doubled, _ = metric.run_at(metric.SAMPLE, 20, 2)
         self.assertEqual(len(doubled), 4 * len(unit))
         self.assertTrue(all((2 * x, 2 * y) in doubled for x, y in unit))
+
+    def test_native_32_rejects_doubled_16(self):
+        for size, scale in ((32, 1), (16, 2)):
+            frame = self.image(text_scale=scale, extra_size=size)
+            result = metric.score(*frame, scale, size)
+            self.assertTrue(result["pass"], result)
+            self.assertGreater(result[str(size)]["expected_lit"], 0)
+
+        with patch.dict(metric.STRIKES):
+            del metric.STRIKES[32]
+            self.assertEqual(metric.select_strike(32), (16, 2))
+            doubled = self.image(text_scale=2, extra_size=16)
+        result = metric.score(*doubled, 2, 16)
+        self.assertFalse(result["pass"])
+        self.assertGreater(result["16"]["missing"], 0)
+        self.assertGreater(result["16"]["unexpected"], 0)
 
     def test_wrong_text_scale_fails(self):
         result = metric.score(*self.image(2, text_scale=2), text_scale=3)

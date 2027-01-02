@@ -173,25 +173,25 @@ TEST_F(LuaTextFont, StrikeSizesListTheSizesAStrikeDrawsAtTheTextScale) {
     registerScreenComposite();
     run("mono = IRText.loadFont(kMonoPath)");
     using Sizes = std::vector<int>;
-    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{11, 12, 16, 20, 24, 36, 48}));
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{11, 12, 16, 20, 24, 32, 36, 48}));
     IRPrefab::Text::setTextScale(2);
-    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{6, 8, 10, 12, 18, 24}));
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{6, 8, 10, 12, 16, 18, 24}));
     IRPrefab::Text::setTextScale(3);
     EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{4, 8, 12, 16}));
     IRPrefab::Text::setTextScale(4);
-    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{3, 4, 5, 6, 9, 12}));
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(mono)"), (Sizes{3, 4, 5, 6, 8, 9, 12}));
     // A plain table: `ipairs` and `#` both walk it.
     EXPECT_EQ(
         eval<int>("(function() local n = 0 for _ in ipairs(IRText.strikeSizes(mono)) do n = n + 1 "
                   "end return n end)()"),
-        6
+        7
     );
-    EXPECT_EQ(eval<int>("#IRText.strikeSizes(mono)"), 6);
+    EXPECT_EQ(eval<int>("#IRText.strikeSizes(mono)"), 7);
 
     EXPECT_EQ(eval<int>("#IRText.strikeSizes()"), 0) << "the lattice default has no strike";
     run("IRText.setDefault(mono, 12)");
-    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes()"), (Sizes{3, 4, 5, 6, 9, 12}));
-    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(nil)"), (Sizes{3, 4, 5, 6, 9, 12}));
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes()"), (Sizes{3, 4, 5, 6, 8, 9, 12}));
+    EXPECT_EQ(eval<Sizes>("IRText.strikeSizes(nil)"), (Sizes{3, 4, 5, 6, 8, 9, 12}));
     EXPECT_NE(
         error("IRText.strikeSizes(mono + 1)").find("IRText.strikeSizes: font must be"),
         std::string::npos
@@ -231,7 +231,7 @@ TEST_F(LuaTextFont, StepSizeMovesThroughTheStrikeSizes) {
 
     EXPECT_EQ(eval<int>("IRText.stepSize(12, 1)"), 12) << "the lattice default has no steps";
     run("IRText.setDefault(mono, 12)");
-    EXPECT_EQ(eval<int>("IRText.stepSize(12, 1)"), 18);
+    EXPECT_EQ(eval<int>("IRText.stepSize(12, 1)"), 16);
     EXPECT_EQ(eval<int>("IRText.stepSize(12, -1, nil)"), 10);
 
     for (const char *call : {"IRText.stepSize(0, 1, mono)", "IRText.stepSize(12.5, 1, mono)"}) {

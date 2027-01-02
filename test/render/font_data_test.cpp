@@ -16,7 +16,7 @@ const std::filesystem::path kMalformedRoot = IR_TEST_MALFORMED_BDF_DIR;
 TEST(FontData, LoadsBuiltinFamily) {
     const auto family = IRRender::loadFontFamily(kFontRoot / "irreden_mono.irfont");
     ASSERT_TRUE(family.has_value()) << family.error();
-    ASSERT_EQ(family->strikes_.size(), 8u);
+    ASSERT_EQ(family->strikes_.size(), 9u);
     for (const IRRender::FontStrike &strike : family->strikes_) {
         EXPECT_EQ(strike.glyphs_.size(), 106u);
     }

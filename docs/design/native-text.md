@@ -116,7 +116,7 @@ in a font picker [83].
 
 A monospaced 1-bit pixel font generated from one parametric source.
 
-![The eight strikes at 1:1](assets/native-text/ladder.png)
+![The nine strikes at 1:1](assets/native-text/ladder.png)
 
 ### Construction rules
 
@@ -152,6 +152,7 @@ A monospaced 1-bit pixel font generated from one parametric source.
 | 10b | 10 x 16 | 10 / 8 / 3 | 2 | Bold at the 16 px line |
 | 12 | 10 x 20 | 12 / 9 / 3 | 1 | Light large text |
 | 14 | 12 x 24 | 14 / 10 / 4 | 2 | Default UI text at 2x |
+| 20 | 16 x 32 | 20 / 14 / 6 | 2 | Body text at 2x |
 | 21 | 18 x 36 | 21 / 15 / 6 | 3 | Headings, 3x |
 | 28 | 24 x 48 | 28 / 20 / 8 | 4 | Titles, 4x |
 
@@ -295,13 +296,13 @@ a route whose pass is not registered draws the lattice font.
   (a listed bitmap strike of exactly that size, else one rasterized at it) at
   factor 1. A bitmap-only family uses the strike S and whole factor k of the
   requested weight with `S * k <= target` that maximize the product, then S:
-  Irreden Mono 12 at scale 2 is the 24 strike, 16 at scale 2 is the 16 strike
-  replicated by 2. A family with no strike at or below `target` contributes no
-  entry.
+  Irreden Mono 12 at scale 2 is the 24 strike, 16 at scale 2 is the 32 strike,
+  and 20 at scale 2 is the 20 strike replicated by 2. A family with no strike at
+  or below `target` contributes no entry.
 - **Sizes a strike draws.** For a bitmap-only family, only a size whose
   `target` is itself a regular strike draws at factor 1.
   `Text::strikeSizes(fonts, font, textScale)` lists those sizes (Irreden Mono:
-  11, 12, 16, 20, 24, 36, 48 at scale 1 and 6, 8, 10, 12, 18, 24 at scale 2),
+  11, 12, 16, 20, 24, 32, 36, 48 at scale 1 and 6, 8, 10, 12, 16, 18, 24 at scale 2),
   and `Text::stepSize` moves a size to its neighbour in the list
   (`text_size_steps.hpp`). `Text::textScale()` is the scale as it stands for a
   caller outside a frame; it reads the composite route registered at the
@@ -379,7 +380,7 @@ strike, and from then on the file is edited like any other font, in
 `IRFontMaker` or by hand.
 
 1. **Font strikes in the tree.** The generator, its rule suite, this document,
-   the eight BDF strikes and the family manifest under
+   the nine BDF strikes and the family manifest under
    `engine/data/fonts/irreden_mono/`. The rule suite runs over the committed
    strikes, and the generator reports where a committed strike differs from
    what it would generate instead of overwriting it.
