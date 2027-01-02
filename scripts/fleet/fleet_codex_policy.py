@@ -65,12 +65,12 @@ def worktree_routes(worktree, *, macos=sys.platform == "darwin", windows=os.name
     """The commands that run a file of the assigned worktree outside the sandbox.
 
     The sandbox can write the worktree, so these drivers, with what
-    `fleet-build` compiles and `fleet-run` starts, are the one way a session's
-    own edits run with the fleet user's rights: outside Seatbelt on macOS, as
-    the fleet user instead of the sandbox account on Windows. That work is the
-    session's assignment, shows in its diff and is reset with the worktree.
-    No other worktree path gets a rule. The fleet's own tools are a different
-    case: every session shares them, so they come from a checkout the sandbox
+    `fleet-build` compiles and `fleet-run` starts, run a session's own edits
+    with the fleet user's rights: outside Seatbelt on macOS, as the fleet user
+    instead of the sandbox account on Windows. That work is the session's
+    assignment, shows in its diff and is reset with the worktree. No other
+    worktree path gets a rule. The fleet's own tools are a different case:
+    every session shares them, so they come from a checkout the sandbox
     cannot write.
     """
     validators = DISPLAY_VALIDATORS + (MAC_DISPLAY_VALIDATORS if macos or windows else ())

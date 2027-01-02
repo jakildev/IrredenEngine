@@ -112,17 +112,19 @@ The launch prompt carries these rules for the model
   would look for a bare `codex` in the current directory first, which a
   session can write.
 - **Adds a `shell` preflight.** Inside the sandbox, under the session's own
-  token, it asks Windows for each right that changes what runs as the fleet
-  user, one right to an open, and writes nothing. For every shim, every file
-  of `scripts/fleet` (its `tests/` left out), `engine/tools/bin` and
-  `engine/tools/lib`, and the CLI: write, append, change attributes, delete or
+  token, it asks Windows for each right that changes a path of
+  [the protected set](#what-the-launch-check-covers), one right to an open, and
+  writes nothing. For every file: write, append, change attributes, delete or
   rename, rewrite the access list, take ownership. For each of their folders:
   add a file, add a folder, delete what it holds, and the last three. For each
   folder above those: all but the two additions. It then runs one shim. The
   launch passes only if Windows refuses every right and the tool's own output
   comes back. A right Windows grants fails it by name; an answer that is
   neither (a path that is gone, a file another process holds) fails it as
-  undecided.
+  undecided. The list of paths reaches the probe on standard input, so its
+  command line does not grow with a checkout, and the probe answers how many
+  files and folders it asked about: fewer than the launcher listed fails the
+  launch.
 
 A launch that fails either check records the usual 15-minute Codex cooldown.
 The two read differently on purpose. An access list can grant the sandbox
@@ -131,6 +133,42 @@ clone's did on the qualified host), and a folder can grant the deletion of a
 file whose own list grants nothing, so the tools are judged by asking under
 that token. The CLI runs that trial, so it has to pass the stricter reading
 first.
+
+## What the launch check covers
+
+On macOS the sandbox's writes stop at the writable roots. On Windows they stop
+where the host's access lists stop, so each launch confirms that those lists
+refuse the session's token on the code the launcher installs or names. The set
+is these five lines and nothing else:
+
+- every shim in the session's shim directory;
+- the three paths a shim names: Bash, the helper and the tool;
+- every file under `scripts/fleet` (its `tests/` left out), `engine/tools/bin`,
+  `engine/tools/lib` and `engine/tools/py`;
+- the Codex CLI the launch starts;
+- the folders that hold those files, the shim home, the desktop builds folder
+  when the CLI is a desktop build, and each folder above them.
+
+It catches a tool checkout, a shim home, a Bash or a CLI that sits where the
+sandbox account can write. It does not cover, and claims nothing about:
+
+- what a session writes in its worktree and runs through the build, the run
+  and the driver routes;
+- the git directories a session can write, whose `config` and `hooks/` the
+  allowed `git` commands read as the fleet user (#7229);
+- what a named program loads by itself: Bash's libraries and startup files,
+  the interpreter a tool's first line asks for, the programs a tool starts by
+  name;
+- the rest of the checkout.
+
+So the check confirms where a named set of files sits on the host. It is not a
+proof that the sandbox account cannot reach the fleet user's GitHub login. The
+posture is the one [`CODEX.md` § Host setup and rollout](CODEX.md#host-setup-and-rollout)
+records for every host: command rules "are not a security boundary against
+arbitrary programs holding the same GitHub credentials; GitHub branch
+protection stays the merge boundary, and enabling a Codex worker accepts that
+posture." The second account on Windows is how Codex builds its sandbox there,
+not a boundary the fleet promises.
 
 ## Host setup
 

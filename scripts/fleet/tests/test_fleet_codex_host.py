@@ -8,7 +8,9 @@ directory, and a case that computes the real one fails before it writes.
 
 import contextlib
 import io
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,7 +18,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex_doctor as doctor
@@ -667,42 +669,93 @@ class ProtectedPaths(Sandbox):
     def as_paths(protected):
         return {key: [Path(value) for value in values] for key, values in protected.items()}
 
+    def behind(self, shims, **environ):
+        """A launch environment: <shims> leads PATH and the Bash is behind it."""
+        return {**self.environ, "PATH": os.pathsep.join([str(shims), self.environ["PATH"]]),
+                **environ}
+
     def test_names_every_shim_every_shared_tool_file_and_their_folders(self):
         root = self.tool_root()
         for name in ("scripts/fleet/__pycache__/fleet_module.pyc", "scripts/fleet/legacy/old.sh",
                      "engine/tools/lib/quiet.py",
+                     # `ir-build` starts this by path.
+                     "engine/tools/py/ir_build_record.py",
                      # A suite runs from the worktree, inside the sandbox.
                      "scripts/fleet/tests/test_alpha.py", "scripts/fleet/tests/deep/fixture"):
             executable(root / name)
         env = host.launch_environment(self.environ, root, windows=True)
-        shims = host.shim_directory(host.resolve_bash(self.environ), root, self.environ)
+        bash = Path(host.resolve_bash(self.environ))
+        shims = host.shim_directory(str(bash), root, self.environ)
         cli = self.temp / "cli folder/codex.exe"
         protected = host.protected_paths(env, str(cli), root)
         fleet, engine = root / "scripts/fleet", root / "engine/tools"
         self.assertEqual(self.as_paths(protected), {
             # Windows grants each file apart from its folder, so each is named:
-            # every shim, every tool, and what the tools source or import.
+            # every shim, the Bash each one starts, every tool, and what the
+            # tools source, import or start by path.
             "files": [*(shims / f"{name}.ps1" for name in ("fleet-alpha", "fleet-help",
                                                            "ir-beta", "shared")),
+                      bash,
                       *(fleet / name for name in (
                           "empty", "fleet-alpha", "fleet-codex-shim-exec", "fleet-lib.sh",
                           "fleet_module.py", "notes", "shared", "__pycache__/fleet_module.pyc",
                           "legacy/old.sh")),
                       *(engine / "bin" / name for name in ("ir-beta", "shared", "table.toml")),
-                      engine / "lib/quiet.py", cli],
-            "folders": [shims, fleet, fleet / "__pycache__", fleet / "legacy", engine / "bin",
-                        engine / "lib", cli.parent],
+                      engine / "lib/quiet.py", engine / "py/ir_build_record.py", cli],
+            "folders": [shims, bash.parent, fleet, fleet / "__pycache__", fleet / "legacy",
+                        engine / "bin", engine / "lib", engine / "py", cli.parent],
             "parents": [self.home]})
         for values in protected.values():
             for value in values:
                 self.assertIsInstance(value, str)
 
     def test_the_first_path_entry_is_read_as_the_shim_directory(self):
-        env = {"PATH": os.pathsep.join(["first entry", "second"])}
-        protected = self.as_paths(host.protected_paths(env, "cli/codex.exe", Path("checkout")))
-        self.assertEqual(protected["folders"][0], Path("first entry"))
-        self.assertEqual(protected["files"][0].parent, Path("first entry"))
-        self.assertEqual(protected["parents"], [Path("first entry").parent])
+        # A Bash in the first entry is not the one a shim starts: the launch
+        # resolved it before that entry led PATH.
+        first = fake_bash(self.temp / "first entry")
+        protected = self.as_paths(host.protected_paths(
+            self.behind(first), "cli/codex.exe", Path("checkout")))
+        self.assertEqual(protected["folders"][0], first)
+        self.assertEqual(protected["files"][0].parent, first)
+        self.assertEqual(protected["parents"], [first.parent])
+        bash = Path(host.resolve_bash(self.environ))
+        self.assertEqual((protected["files"][1], protected["folders"][1]), (bash, bash.parent))
+        self.assertNotEqual(bash.parent, first)
+
+    def test_a_launch_with_no_bash_behind_the_shims_names_no_set(self):
+        with self.assertRaisesRegex(ValueError, "no bash on PATH"):
+            host.protected_paths({"PATH": os.pathsep.join(["shims", str(self.temp / "empty")])},
+                                 "cli/codex.exe", Path("checkout"))
+
+    SHIM_COMMAND = re.compile(r"^& '((?:[^']|'')*)' '((?:[^']|'')*)' '((?:[^']|'')*)'$", re.M)
+
+    @staticmethod
+    def native(path):
+        """A path a shim names, in the spelling this host's Python compares."""
+        if os.name == "nt":
+            path = re.sub(r"^/([a-z])/", lambda drive: f"{drive[1].upper()}:/", path)
+        return os.path.normcase(os.path.abspath(path))
+
+    def test_the_set_holds_the_three_paths_every_shim_names(self):
+        root = self.tool_root()
+        env = host.launch_environment(self.environ, root, windows=True)
+        protected = host.protected_paths(env, str(self.temp / "cli folder/codex.exe"), root)
+        files = {self.native(path) for path in protected["files"]}
+        folders = {self.native(path) for path in protected["folders"]}
+        shims = sorted(Path(env["PATH"].split(os.pathsep)[0]).glob("*.ps1"))
+        named = set()
+        for shim in shims:
+            commands = self.SHIM_COMMAND.findall(shim.read_text(encoding="utf-8-sig"))
+            self.assertEqual(len(commands), 1, shim)
+            for word in commands[0]:
+                path = self.native(word.replace("''", "'"))
+                named.add(path)
+                with self.subTest(shim=shim.name, names=path):
+                    self.assertIn(path, files)
+                    self.assertIn(os.path.dirname(path), folders)
+        # One Bash and one helper for every shim, and a tool for each.
+        self.assertEqual(len(named), 2 + len(shims))
+        self.assertIn(self.native(host.resolve_bash(self.environ)), named)
 
     def test_every_path_is_there_after_a_launch_from_the_checkout(self):
         # A missing file or folder would read as one the sandbox cannot write.
@@ -712,7 +765,8 @@ class ProtectedPaths(Sandbox):
             self.assertIn(host.ROOT / directory, protected["folders"])
         names = {path.name for path in protected["files"]}
         for name in ("fleet-claim", "fleet-claim.ps1", "gh", "gh.ps1", "fleet-common.sh",
-                     "fleet_github.py", "ir-acquire", "ir-acquire.ps1", "quiet_window.py"):
+                     "fleet_github.py", "ir-acquire", "ir-acquire.ps1", "quiet_window.py",
+                     "ir_build_record.py"):
             self.assertIn(name, names)
         tests = host.ROOT / "scripts/fleet/tests"
         self.assertEqual([path for path in protected["files"] + protected["folders"]
@@ -722,21 +776,67 @@ class ProtectedPaths(Sandbox):
         for path in protected["folders"] + protected["parents"]:
             self.assertTrue(path.is_dir(), path)
 
-    def test_the_protected_files_of_this_checkout_fit_one_command_line(self):
+    # Windows takes 32767 characters, and the sandbox starts the command again.
+    COMMAND_LINE = 32767 // 2
+
+    def command_lines(self, protected):
+        """(every command line the launch's sandbox checks start, as Windows
+        receives it; what the protection probe reads on standard input)."""
+        roots = [str(self.temp / "worktree root"), str(self.temp / "state dir")]
+        judged = {"files": len(protected["files"]),
+                  "folders": len({*protected["folders"], *protected["parents"]})}
+        answers = [
+            Mock(returncode=0, stderr="",
+                 stdout=json.dumps([{"path": root, "ok": True} for root in roots])),
+            Mock(returncode=0, stderr="",
+                 stdout=json.dumps(dict(judged, allowed=[], undecided=[], refused=1))),
+            Mock(returncode=0, stderr=b"", stdout=b"fleet-help\n")]
+        with patch.object(doctor.subprocess, "run", side_effect=answers) as run:
+            doctor.probe(self.temp, roots, "C:/app/codex.exe")
+            doctor.probe_shell(self.temp, roots, {}, protected, "C:/app/codex.exe")
+        self.assertEqual(len(run.call_args_list), 3)
+        return ([subprocess.list2cmdline(call.args[0]) for call in run.call_args_list],
+                run.call_args_list[1].kwargs["input"])
+
+    def test_no_command_line_of_the_launch_holds_the_files_of_this_checkout(self):
         shims = self.temp / "a fleet user's home/codex-shims/0123456789abcdef"
-        host.write_shims(shims, "C:/msys64/usr/bin/bash.exe")
-        protected = host.protected_paths({"PATH": str(shims)}, sys.executable)
+        host.write_shims(shims, host.resolve_bash(self.environ))
+        protected = host.protected_paths(self.behind(shims), sys.executable)
         self.assertGreater(len(protected["files"]), 200)
-        argument = doctor.protected_argument(protected)
-        # Every quote is escaped again on a Windows command line.
-        self.assertLess(len(argument) + argument.count('"') + len(doctor.PROTECTED_PROBE),
-                        32767 // 2)
+        lines, listing = self.command_lines(protected)
+        for line in lines:
+            self.assertLess(len(line), self.COMMAND_LINE)
+            self.assertNotIn("fleet-claim", line)
+        # Every file is in what the probe reads instead.
+        self.assertEqual(sum(len(names) for _folder, names in json.loads(listing)["files"]),
+                         len(protected["files"]))
+
+    def test_twice_the_tool_files_add_nothing_to_a_command_line(self):
+        root = self.tool_root()
+
+        def launch_with(tools):
+            for index in range(tools):
+                executable(root / f"scripts/fleet/fleet-tool-{index:04d}", SHEBANG)
+            env = host.launch_environment(self.environ, root, windows=True)
+            protected = host.protected_paths(env, str(self.temp / "cli folder/codex.exe"), root)
+            return (len(protected["files"]), *self.command_lines(protected))
+
+        few, before, _listing = launch_with(350)
+        many, after, listing = launch_with(700)
+        # A tool and its shim each: the second launch lists twice the files.
+        self.assertGreater(few, 2 * 350)
+        self.assertGreater(many, 2 * 700)
+        self.assertEqual(after, before)
+        for line in after:
+            self.assertLess(len(line), self.COMMAND_LINE)
+        # That list alone is past what a command line is held to.
+        self.assertGreater(len(listing), self.COMMAND_LINE)
 
     def cli_paths(self, environ, root=None):
         """The protected paths of the CLI the lookup picks under <environ>."""
         chosen = host.codex_executable(environ, windows=True)
-        env = {"PATH": "shims", **environ}
-        return chosen, self.as_paths(host.protected_paths(env, chosen, root or Path("checkout")))
+        return chosen, self.as_paths(host.protected_paths(
+            self.behind("shims", **environ), chosen, root or Path("checkout")))
 
     def test_an_override_is_protected_with_its_folder(self):
         override = self.temp / "any folder/codex-build.exe"
@@ -778,7 +878,7 @@ class ProtectedPaths(Sandbox):
         if chosen is None:
             self.skipTest("this host's shutil.which does not take a bare codex.exe")
         protected = self.as_paths(host.protected_paths(
-            {"PATH": "shims", "LOCALAPPDATA": str(self.temp / "local")}, chosen,
+            self.behind("shims", LOCALAPPDATA=str(self.temp / "local")), chosen,
             Path("checkout")))
         self.assertEqual((protected["files"][-1], protected["folders"][-1]),
                          (Path(chosen), Path(chosen).parent))

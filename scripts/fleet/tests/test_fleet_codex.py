@@ -80,7 +80,18 @@ def launch_host(windows=False, codex_cli="codex"):
     stack.enter_context(patch.object(codex, "launch_environment",
                                      side_effect=launch_environment))
     stack.enter_context(patch.object(codex, "resolve_bash", return_value=BASH))
+    stack.enter_context(patch.object(host, "resolve_bash", return_value=BASH))
     return stack
+
+
+def path_with_bash(shims, folder):
+    """A launch PATH: <shims> first and, behind it, a Bash in <folder>."""
+    folder.mkdir(parents=True, exist_ok=True)
+    # Both spellings, so the lookup finds one whatever the host's rules.
+    for name in ("bash", "bash.exe"):
+        (folder / name).write_bytes(b"")
+        (folder / name).chmod(0o755)
+    return os.pathsep.join([str(shims), str(folder)])
 
 
 def set_access_list(path, entries):
@@ -403,23 +414,31 @@ class Transport(unittest.TestCase):
                              "/checkout/engine/tools/bin", "/app/build"],
                  "parents": ["/fleet home"]}
     INDEX = b"fleet-help\r\n  fleet-build  build a target\r\n"
-    # What the protection probe prints on a sound host: every right refused.
-    REFUSED = json.dumps({"allowed": [], "undecided": [], "refused": 12})
 
-    def shell_probe(self, shell=(0, INDEX, b""), protect=(0, REFUSED, ""), roots=None,
-                    protected=None):
+    @staticmethod
+    def probe_answer(allowed=(), undecided=(), refused=12, protected=PROTECTED, **judged):
+        """What the protection probe prints. On a sound host: every right
+        refused, and every file and folder of <protected> asked about."""
+        counts = {"files": len(protected["files"]),
+                  "folders": len({*protected["folders"], *protected["parents"]})}
+        return json.dumps({**counts, **judged, "allowed": list(allowed),
+                           "undecided": list(undecided), "refused": refused})
+
+    def shell_probe(self, shell=(0, INDEX, b""), protect=None, roots=None, protected=None):
         """(what probe_shell returns or raises, the sandbox calls it made).
 
-        <protect> is the protection probe's (exit, stdout, stderr) and <shell>
-        the PowerShell run's; neither is started for real.
+        <protect> is the protection probe's (exit, stdout, stderr), a sound
+        host's by default, and <shell> the PowerShell run's; neither is
+        started for real.
         """
+        protected = protected or self.PROTECTED
+        protect = protect or (0, self.probe_answer(protected=protected), "")
         answers = [Mock(returncode=protect[0], stdout=protect[1], stderr=protect[2]),
                    Mock(returncode=shell[0], stdout=shell[1], stderr=shell[2])]
         with patch.object(doctor.subprocess, "run", side_effect=answers) as run:
             try:
                 outcome = doctor.probe_shell(Path("/work"), roots or ["/work", "/state dir"],
-                                             {"PATH": "shims-first"},
-                                             protected or self.PROTECTED,
+                                             {"PATH": "shims-first"}, protected,
                                              "C:/app/codex.exe")
             except ValueError as exc:
                 outcome = exc
@@ -429,15 +448,18 @@ class Transport(unittest.TestCase):
         outcome, calls = self.shell_probe()
         self.assertEqual(outcome, {"tool": "fleet-help", "ok": True,
                                    "protected": self.PROTECTED["folders"],
+                                   "files_judged": 3, "folders_judged": 5,
                                    "rights_refused": 12})
         sandbox = ["C:/app/codex.exe", "sandbox",
                    "-c", 'sandbox_mode="workspace-write"',
                    "-c", "sandbox_workspace_write.network_access=true",
                    "-c", 'sandbox_workspace_write.writable_roots=["/work", "/state dir"]', "--"]
         self.assertEqual([call.args[0] for call in calls], [
-            [*sandbox, sys.executable, "-c", doctor.PROTECTED_PROBE,
-             doctor.protected_argument(self.PROTECTED)],
+            [*sandbox, sys.executable, "-c", doctor.PROTECTED_PROBE],
             [*sandbox, "powershell.exe", "-Command", "fleet-help"]])
+        # The paths go in on standard input: no command line grows with them.
+        self.assertEqual(calls[0].kwargs["input"], doctor.protected_listing(self.PROTECTED))
+        self.assertNotIn("input", calls[1].kwargs)
         for call in calls:
             self.assertEqual(call.kwargs["cwd"], Path("/work"))
             self.assertEqual(call.kwargs["env"], {"PATH": "shims-first"})
@@ -498,11 +520,6 @@ class Transport(unittest.TestCase):
                     self.assertIn("is inside the sandbox-writable root", str(outcome))
                     self.assertEqual(calls, [])
 
-    @staticmethod
-    def probe_answer(allowed=(), undecided=(), refused=12):
-        return json.dumps({"allowed": list(allowed), "undecided": list(undecided),
-                           "refused": refused})
-
     def test_shell_probe_refuses_a_host_whose_sandbox_can_change_what_runs(self):
         stop = "the Codex sandbox can change what runs as the fleet user: "
         answer = self.probe_answer
@@ -527,7 +544,10 @@ class Transport(unittest.TestCase):
                 ("a bare list, which names no refusals", (0, "[]", "old probe"),
                  "Codex sandbox protection probe could not run: old probe"),
                 ("an answer with a part missing", (0, '{"allowed": [], "refused": 3}', "short"),
-                 "Codex sandbox protection probe could not run: short")):
+                 "Codex sandbox protection probe could not run: short"),
+                ("an answer that counts nothing it asked about",
+                 (0, '{"allowed": [], "undecided": [], "refused": 12}', "uncounted"),
+                 "Codex sandbox protection probe could not run: uncounted")):
             with self.subTest(name):
                 outcome, calls = self.shell_probe(protect=protect)
                 self.assertIsInstance(outcome, ValueError)
@@ -556,6 +576,25 @@ class Transport(unittest.TestCase):
                 self.assertEqual(str(outcome), message)
                 self.assertEqual(len(calls), 1)
 
+    def test_shell_probe_refuses_an_answer_that_judged_fewer_paths_than_it_listed(self):
+        answer = self.probe_answer
+        for name, judged, message in (
+                ("one file short", {"files": 2}, "judged 2 of 3 files and 5 of 5 folders"),
+                ("one folder short", {"folders": 4}, "judged 3 of 3 files and 4 of 5 folders"),
+                ("no path judged, and a refusal counted", {"files": 0, "folders": 0},
+                 "judged 0 of 3 files and 0 of 5 folders")):
+            with self.subTest(name):
+                outcome, calls = self.shell_probe(protect=(0, answer(**judged), ""))
+                self.assertIsInstance(outcome, ValueError)
+                self.assertEqual(str(outcome), "Codex sandbox protection probe " + message)
+                self.assertEqual(len(calls), 1)
+        # A folder the launcher names twice is one folder to judge.
+        twice = dict(self.PROTECTED,
+                     parents=[*self.PROTECTED["parents"], self.PROTECTED["folders"][0]])
+        outcome, calls = self.shell_probe(protect=(0, answer(), ""), protected=twice)
+        self.assertEqual((outcome["files_judged"], outcome["folders_judged"], len(calls)),
+                         (3, 5, 2))
+
     def test_shell_probe_names_the_first_findings_of_an_open_host(self):
         rights = [f"write C:/f/tool-{index}" for index in range(doctor.REPORTED_FINDINGS + 30)]
         outcome, _calls = self.shell_probe(protect=(0, self.probe_answer(rights), ""))
@@ -571,7 +610,7 @@ class Transport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
             writable, outside = base / "worktree", base / "outside"
-            env = {"PATH": str(outside / "shims")}
+            env = {"PATH": path_with_bash(outside / "shims", outside / "msys/usr/bin")}
             for name, override in (("in a folder of the root", writable / "tools/codex.exe"),
                                    ("in the root itself", writable / "codex.exe")):
                 with self.subTest(name):
@@ -595,6 +634,42 @@ class Transport(unittest.TestCase):
             outcome, calls = self.shell_probe(roots=[str(writable)], protected=protected)
             self.assertEqual((outcome["ok"], len(calls)), (True, 2))
 
+    def test_shell_probe_refuses_a_bash_below_a_writable_root(self):
+        # PATH decides which Bash every shim starts, and a session can write
+        # its worktree.
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            writable, outside = base / "worktree", base / "outside"
+            cli = outside / "cli/codex.exe"
+            cli.parent.mkdir(parents=True)
+            cli.write_bytes(b"")
+
+            def listed(folder):
+                """(the protected set of a launch whose Bash is in <folder>,
+                that Bash as the set names it)."""
+                env = {"PATH": path_with_bash(outside / "shims", folder)}
+                protected = host.protected_paths(env, str(cli), outside / "checkout")
+                bash = [path for path in protected["files"] if Path(path).parent == folder]
+                self.assertEqual(len(bash), 1, protected["files"])
+                self.assertIn(str(folder), protected["folders"])
+                return protected, bash[0]
+
+            for name, folder in (("in a folder of the root", writable / "tools/bin"),
+                                 ("in the root itself", writable)):
+                with self.subTest(name):
+                    protected, bash = listed(folder)
+                    outcome, calls = self.shell_probe(roots=[str(writable)],
+                                                      protected=protected)
+                    self.assertIsInstance(outcome, ValueError)
+                    self.assertEqual(
+                        str(outcome), f"{bash} runs as the fleet user and is inside "
+                                      f"the sandbox-writable root {writable}")
+                    self.assertEqual(calls, [])
+            # A Bash outside every root reaches the sandbox probe.
+            protected, _bash = listed(outside / "msys/usr/bin")
+            outcome, calls = self.shell_probe(roots=[str(writable)], protected=protected)
+            self.assertEqual((outcome["ok"], len(calls)), (True, 2))
+
     @unittest.skipUnless(os.name == "nt", "asks a Windows filesystem for each right")
     def test_a_cli_override_this_user_can_change_is_named_and_left_as_it_was(self):
         # Run as a plain child, the probe is granted everything here, as a
@@ -606,7 +681,7 @@ class Transport(unittest.TestCase):
             override.write_bytes(b"cli")
             os.utime(override, ns=(1_600_000_000 * 10**9,) * 2)
             listed = host.protected_paths(
-                {"PATH": str(base / "absent/shims")},
+                {"PATH": path_with_bash(base / "absent/shims", base / "msys")},
                 host.codex_executable({"FLEET_CODEX_BIN": str(override)}), base / "absent")
             # What the lookup adds for a CLI: the last file and the last folder.
             protected = {"files": listed["files"][-1:], "folders": listed["folders"][-1:],
@@ -622,8 +697,9 @@ class Transport(unittest.TestCase):
                 (self.tree(base), host.access_text(override), host.access_text(override.parent)),
                 before)
             self.assertEqual(override.stat().st_mtime_ns, 1_600_000_000 * 10**9)
-            outcome, calls = self.shell_probe(protect=(0, json.dumps(answer), ""),
-                                              protected=protected)
+            outcome, calls = self.shell_probe(
+                protect=(0, json.dumps(dict(answer, files=1, folders=1)), ""),
+                protected=protected)
             self.assertIsInstance(outcome, ValueError)
             self.assertTrue(str(outcome).startswith(
                 "the Codex sandbox can change what runs as the fleet user: "
@@ -808,11 +884,19 @@ class Transport(unittest.TestCase):
         """What PROTECTED_PROBE prints, run as a plain child with no sandbox."""
         targets = {key: [str(path) for path in targets.get(key, ())]
                    for key in ("files", "folders", "parents")}
-        result = subprocess.run([sys.executable, "-c", doctor.PROTECTED_PROBE,
-                                 doctor.protected_argument(targets)],
+        result = subprocess.run([sys.executable, "-c", doctor.PROTECTED_PROBE],
+                                input=doctor.protected_listing(targets),
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        return self.judged(json.loads(result.stdout), targets)
+
+    def judged(self, answer, targets):
+        """<answer> without its two counts, once they are what <targets>
+        listed: the probe asked about every file and folder it was given."""
+        self.assertEqual({kind: answer.pop(kind) for kind in ("files", "folders")},
+                         {"files": len(targets["files"]),
+                          "folders": len({*targets["folders"], *targets["parents"]})})
+        return answer
 
     @staticmethod
     def tree(root):
@@ -846,13 +930,14 @@ class Transport(unittest.TestCase):
             NtClose=Mock(side_effect=closed.append))
         out = io.StringIO()
         with patch.object(ctypes, "WinDLL", return_value=library, create=True) as loaded, \
-                patch.object(sys, "argv", ["-c", doctor.protected_argument(targets)]), \
+                patch.object(sys, "argv", ["-c"]), \
+                patch.object(sys, "stdin", io.StringIO(doctor.protected_listing(targets))), \
                 contextlib.redirect_stdout(out):
             exec(doctor.PROTECTED_PROBE, {"__name__": "probe"})
         loaded.assert_called_once_with("ntdll")
         # Each native name Windows allocated is freed, granted open or not.
         self.assertEqual(library.RtlFreeUnicodeString.call_count, len(opens))
-        return json.loads(out.getvalue()), opens, len(closed)
+        return self.judged(json.loads(out.getvalue()), targets), opens, len(closed)
 
     TOOLS = "/checkout/scripts/fleet"
 
@@ -1178,8 +1263,12 @@ class Transport(unittest.TestCase):
         # The CLI the check protects is the one the launch starts.
         started = popen.call_args.args[0][0]
         self.assertEqual(checked, started)
-        self.assertEqual(protected, host.protected_paths(env, started))
+        with patch.object(host, "resolve_bash", return_value=BASH):
+            self.assertEqual(protected, host.protected_paths(env, started))
         self.assertEqual(Path(protected["folders"][0]), Path(SHIMS))
+        # The Bash every shim starts is in the set with its folder.
+        self.assertIn(str(Path(BASH)), protected["files"])
+        self.assertIn(str(Path(BASH).parent), protected["folders"])
         self.assertEqual((Path(protected["files"][-1]), Path(protected["folders"][-1])),
                          (Path(started), Path(started).parent))
         _status, popen, shell, _record = self.run_on_host(windows=False)
@@ -1265,8 +1354,9 @@ class Transport(unittest.TestCase):
                     self.assertEqual(checked, "C:/app/codex.exe")
                     self.assertEqual(shell.call_args.args[:2], (worktree, [str(worktree)]))
                     self.assertEqual(env["KEPT"], "value")
-                    self.assertEqual(protected,
-                                     host.protected_paths(env, "C:/app/codex.exe"))
+                    with patch.object(host, "resolve_bash", return_value=BASH):
+                        self.assertEqual(protected,
+                                         host.protected_paths(env, "C:/app/codex.exe"))
                     self.assertEqual(Path(protected["folders"][0]), Path(SHIMS))
                     self.assertEqual(Path(protected["files"][-1]), Path("C:/app/codex.exe"))
                     self.assertEqual(Path(protected["folders"][-1]), Path("C:/app"))

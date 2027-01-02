@@ -15,8 +15,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 # PATH order: a name in the first directory shadows the same name in the second.
 TOOL_DIRS = ("scripts/fleet", "engine/tools/bin")
-# What those tools source or import: a change here runs as the tool does.
-SHARED_CODE = (*TOOL_DIRS, "engine/tools/lib")
+# What those tools source, import or start by path: a change here runs as the
+# tool does.
+SHARED_CODE = (*TOOL_DIRS, "engine/tools/lib", "engine/tools/py")
 SHIM_EXEC = "scripts/fleet/fleet-codex-shim-exec"
 ARGV_VARIABLE = "FLEET_SHIM_ARGV"
 # Without PATHEXT PowerShell opens an `.exe` as a document: it starts the
@@ -384,6 +385,13 @@ def resolve_bash(environ=None):
     return bash
 
 
+def shim_bash(env):
+    """The Bash the shims of a launch environment name: what `launch_environment`
+    resolved, from the PATH behind the shim directory it put first."""
+    behind = env["PATH"].split(os.pathsep)[1:]
+    return resolve_bash(dict(env, PATH=os.pathsep.join(behind)))
+
+
 def shim_directory(bash, root=ROOT, environ=None):
     """The shim directory of one tool source.
 
@@ -418,12 +426,17 @@ def protected_paths(env, executable, root=ROOT):
     `parents` hold a folder a launch finds by its place, so a folder added
     beside it, or put in its place, would be the one that runs.
 
+    Every shim starts one Bash, which runs the helper and the tool as the
+    fleet user, so that Bash is protected with its folder wherever PATH
+    found it.
+
     <executable> is the Codex CLI this launch starts. It decides which
     commands leave the sandbox and starts them, so it is protected like a
     fleet tool wherever the lookup or `FLEET_CODEX_BIN` found it.
     """
     shims = Path(env["PATH"].split(os.pathsep)[0])
     written = sorted({"fleet-help.ps1", *(shim.name for shim in shims.glob("*.ps1"))})
+    bash = Path(shim_bash(env))
     code, folders = shared_code(root)
     cli = Path(executable)
     parents = [shims.parent]
@@ -431,8 +444,9 @@ def protected_paths(env, executable, root=ROOT):
     if builds is not None and cli.resolve().parent.parent == builds.resolve():
         # The lookup starts the newest build folder: one added here is next.
         parents.append(builds)
-    return {"files": [*(str(shims / name) for name in written), *map(str, code), str(cli)],
-            "folders": [str(shims), *map(str, folders), str(cli.parent)],
+    return {"files": [*(str(shims / name) for name in written), str(bash),
+                      *map(str, code), str(cli)],
+            "folders": [str(shims), str(bash.parent), *map(str, folders), str(cli.parent)],
             "parents": [*map(str, parents)]}
 
 

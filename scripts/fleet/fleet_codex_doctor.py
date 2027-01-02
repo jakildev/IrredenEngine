@@ -150,9 +150,14 @@ SHELL_PROBE_MARK = "fleet-"
 # Only "access denied" is a protected right. A granted open is a right the
 # sandbox holds; any other status (a path that is gone, a file another process
 # holds) decides nothing, and is reported as undecided, never as a pass.
+#
+# The paths arrive on standard input, which nothing the sandbox can write
+# carries, so the command line is the same length however many files a
+# checkout holds. The answer counts the files and folders that were asked
+# about, for the launcher to hold against what it listed.
 PROTECTED_PROBE = '''
 import ctypes, json, os, sys
-targets = json.loads(sys.argv[1])
+targets = json.load(sys.stdin)
 ntdll = ctypes.WinDLL("ntdll")
 GRANTED, DENIED, NO_NT_NAME = 0, 0xC0000022, -1
 SHARE_EVERYTHING, CASE_INSENSITIVE = 0x7, 0x40
@@ -213,7 +218,7 @@ def status_of(path, right):
     return status
 
 
-allowed, undecided, refused = [], [], 0
+allowed, undecided, refused, judged = [], [], 0, {"files": 0, "folders": 0}
 
 
 def judge(wording, subject, status):
@@ -237,18 +242,22 @@ for folder, names in targets["files"]:
         else:
             for path, status in zip(paths, statuses):
                 judge(wording, path, status)
+    judged["files"] += len(paths)
 folders = list(dict.fromkeys(targets["folders"] + targets["parents"]))
 above = []
 for path in folders:
     while os.path.dirname(path) != path:
         path = os.path.dirname(path)
         above.append(path)
-for rights, paths in ((FOLDER, folders),
-                      (ABOVE, [path for path in dict.fromkeys(above) if path not in folders])):
-    for path in paths:
-        for right, wording in rights:
+for path in folders:
+    for right, wording in FOLDER:
+        judge(wording, path, status_of(path, right))
+    judged["folders"] += 1
+for path in dict.fromkeys(above):
+    if path not in folders:
+        for right, wording in ABOVE:
             judge(wording, path, status_of(path, right))
-print(json.dumps({"allowed": allowed, "undecided": undecided, "refused": refused}))
+print(json.dumps(dict(judged, allowed=allowed, undecided=undecided, refused=refused)))
 '''
 
 
@@ -282,9 +291,9 @@ def check_cli(executable, roots):
     return protected_cli(executable)
 
 
-def protected_argument(protected):
-    """PROTECTED_PROBE's argument. Files are grouped by folder: a command line
-    holds 32767 characters, which the full path of every tool would near."""
+def protected_listing(protected):
+    """PROTECTED_PROBE's standard input: the files grouped by folder, so a
+    folder whose files all hold a right is reported in one line."""
     files = {}
     for path in protected["files"]:
         files.setdefault(os.path.dirname(path), []).append(os.path.basename(path))
@@ -306,14 +315,14 @@ def probe_shell(worktree, roots, env, protected, codex):
         if root is not None:
             raise ValueError(
                 f"{path} runs as the fleet user and is inside the sandbox-writable root {root}")
-    argv = _sandbox(codex, roots, [sys.executable, "-c", PROTECTED_PROBE,
-                                   protected_argument(protected)])
-    result = subprocess.run(argv, cwd=worktree, env=env, capture_output=True, text=True,
-                            timeout=60)
+    argv = _sandbox(codex, roots, [sys.executable, "-c", PROTECTED_PROBE])
+    result = subprocess.run(argv, cwd=worktree, env=env, input=protected_listing(protected),
+                            capture_output=True, text=True, timeout=60)
     try:
         answer = json.loads(result.stdout)
         allowed, undecided = list(answer["allowed"]), list(answer["undecided"])
         refused = int(answer["refused"])
+        judged = {"files": int(answer["files"]), "folders": int(answer["folders"])}
     except (ValueError, TypeError, KeyError) as exc:
         raise ValueError(
             "Codex sandbox protection probe could not run: " + result.stderr[-2000:]) from exc
@@ -323,6 +332,12 @@ def probe_shell(worktree, roots, env, protected, codex):
     if undecided:
         raise ValueError("the Codex sandbox was not refused everything that changes what runs "
                          "as the fleet user; Windows did not decide: " + _listed(undecided))
+    listed = {"files": len(protected["files"]),
+              "folders": len({*protected["folders"], *protected["parents"]})}
+    if any(judged[kind] < listed[kind] for kind in listed):
+        raise ValueError(
+            "Codex sandbox protection probe judged {} of {} files and {} of {} folders".format(
+                judged["files"], listed["files"], judged["folders"], listed["folders"]))
     if not refused:
         raise ValueError("Codex sandbox protection probe checked nothing")
     argv = _sandbox(codex, roots, ["powershell.exe", "-Command", SHELL_PROBE_TOOL])
@@ -334,4 +349,5 @@ def probe_shell(worktree, roots, env, protected, codex):
             f"PowerShell could not run {SHELL_PROBE_TOOL} in the Codex sandbox "
             f"(exit {result.returncode}): {detail or 'no output'}")
     return {"tool": SHELL_PROBE_TOOL, "ok": True, "protected": protected["folders"],
+            "files_judged": judged["files"], "folders_judged": judged["folders"],
             "rights_refused": refused}
