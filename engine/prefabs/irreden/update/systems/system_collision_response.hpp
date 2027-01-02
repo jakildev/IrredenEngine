@@ -682,9 +682,17 @@ template <> struct System<COLLISION_RESPONSE> {
     // Which mover partitions a body's query for solids skips.
     static constexpr std::uint32_t kQueryRequired = IRPrefab::ColliderIndex::kSolid;
     static constexpr std::uint32_t kQueryExcluded = IRPrefab::ColliderIndex::kResponseBody;
+    // No mover is a sleeper, so a query that requires these reads the statics
+    // alone.
+    static constexpr std::uint32_t kSleeperRequired = IRPrefab::ColliderIndex::kSolid |
+                                                      IRPrefab::ColliderIndex::kSleeper |
+                                                      IRPrefab::ColliderIndex::kBodyContact;
 
     // One executor's counts, padded to its own cache line.
     struct alignas(64) WorkerCounts {
+        // The most hits one query of the dispatch for resting bodies holds;
+        // `peakHits_` covers the queries for solids.
+        std::size_t peakBodyHits_ = 0;
         std::uint64_t rows_ = 0;
         std::uint64_t pairs_ = 0;
         std::uint64_t queriedCandidates_ = 0;
@@ -759,6 +767,16 @@ template <> struct System<COLLISION_RESPONSE> {
         std::uint64_t filing_ = 0;
         // Not due this update, with bodies in it.
         bool standing_ = false;
+    };
+
+    // What every executor's scratch already holds before a dispatch.
+    struct PreparedScratch {
+        // The hits, and solids, of one query for solids.
+        std::size_t solidHits_ = 0;
+        // The hits of one query for resting bodies.
+        std::size_t bodyHits_ = 0;
+        // Whether a query for resting bodies could hold more than that.
+        bool bodiesMayOutgrow_ = false;
     };
 
     // Assert builds check every body's row against its index record, so they
@@ -1004,9 +1022,7 @@ template <> struct System<COLLISION_RESPONSE> {
         );
         counts.pairs_ += selectedSolids.size();
 
-        if (resolveBodies_ && layer.isSolid_ &&
-            (bodyFlags & IRPrefab::ColliderIndex::kBodyContact) != 0u && isFinite(integrated) &&
-            isFinite(velocity.velocity_)) {
+        if (resolveBodies_ && joinsBodies(worldTransform, velocity, layer, bodyFlags)) {
             gatherBody(
                 entity,
                 localTransform,
@@ -1170,6 +1186,17 @@ template <> struct System<COLLISION_RESPONSE> {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     }
 
+    // Whether the body batch resolves the row against other bodies.
+    static bool joinsBodies(
+        const C_WorldTransform &worldTransform,
+        const C_Velocity3D &velocity,
+        const C_CollisionLayer &layer,
+        std::uint32_t bodyFlags
+    ) {
+        return layer.isSolid_ && (bodyFlags & IRPrefab::ColliderIndex::kBodyContact) != 0u &&
+               isFinite(worldTransform.translation_) && isFinite(velocity.velocity_);
+    }
+
     static bool restsOnFloor(
         vec3 translation, const C_ColliderIso3DAABB &collider, const C_CollisionResponse &response
     ) {
@@ -1184,26 +1211,21 @@ template <> struct System<COLLISION_RESPONSE> {
                (!useDirectSolids_ || (layer.collidesWithMask_ & index_->sleeperLayerMask_) != 0u);
     }
 
-    // Sizes each executor's scratch for the largest grid query of the rows the
-    // dispatch visits, and admits every sleeper one of them finds. Only a row
-    // that may outgrow the scratch or reach a sleeper runs its query here. A tag
-    // excluded from the system after its creation can leave it fewer rows than
-    // these, never more.
+    // Sizes each executor's scratch for the largest grid queries of the rows the
+    // dispatch visits, for solids and for resting bodies, and admits every
+    // sleeper a query for solids finds. Only a row that may outgrow the scratch
+    // or reach a sleeper runs a query here. A tag excluded from the system after
+    // its creation can leave it fewer rows than these, never more.
     void prepareQueries() {
-        if (useDirectSolids_ && index_->sleeperLayerMask_ == 0u) {
+        const PreparedScratch prepared = preparedScratch();
+        if (useDirectSolids_ && index_->sleeperLayerMask_ == 0u && !prepared.bodiesMayOutgrow_) {
             return;
         }
         IR_PROFILE_SCOPE("prepareQueries");
         collectQueryNodes();
         for (WorkerCounts &counts : countsByWorker_) {
             counts.peakHits_ = 0;
-        }
-        std::size_t prepared = std::numeric_limits<std::size_t>::max();
-        for (std::size_t worker = 0; worker < hitsByWorker_.size(); ++worker) {
-            prepared = IRMath::min(
-                prepared,
-                IRMath::min(hitsByWorker_[worker].capacity(), solidsByWorker_[worker].capacity())
-            );
+            counts.peakBodyHits_ = 0;
         }
         IRJob::parallelChunks(
             queryNodeLengths_,
@@ -1220,11 +1242,13 @@ template <> struct System<COLLISION_RESPONSE> {
             queryTuning_
         );
         std::size_t peakHits = 0;
+        std::size_t peakBodyHits = 0;
         for (const WorkerCounts &counts : countsByWorker_) {
             peakHits = IRMath::max(peakHits, counts.peakHits_);
+            peakBodyHits = IRMath::max(peakBodyHits, counts.peakBodyHits_);
         }
         for (std::size_t worker = 0; worker < hitsByWorker_.size(); ++worker) {
-            hitsByWorker_[worker].reserve(peakHits);
+            hitsByWorker_[worker].reserve(IRMath::max(peakHits, peakBodyHits));
             solidsByWorker_[worker].reserve(peakHits);
         }
         std::vector<IREntity::EntityId> &reachable = reachableSleepersByWorker_.front();
@@ -1239,6 +1263,21 @@ template <> struct System<COLLISION_RESPONSE> {
         for (std::vector<IREntity::EntityId> &ids : wakeIdsByWorker_) {
             ids.reserve(ids.size() + sleeperWakes_.sleeperCount());
         }
+    }
+
+    PreparedScratch preparedScratch() const {
+        constexpr std::size_t kUnbounded = std::numeric_limits<std::size_t>::max();
+        PreparedScratch prepared{kUnbounded, kUnbounded, false};
+        for (std::size_t worker = 0; worker < hitsByWorker_.size(); ++worker) {
+            const std::size_t hits = hitsByWorker_[worker].capacity();
+            prepared.bodyHits_ = IRMath::min(prepared.bodyHits_, hits);
+            prepared.solidHits_ = IRMath::min(
+                prepared.solidHits_,
+                IRMath::min(hits, solidsByWorker_[worker].capacity())
+            );
+        }
+        prepared.bodiesMayOutgrow_ = resolveBodies_ && restingBodyLimit() > prepared.bodyHits_;
+        return prepared;
     }
 
     void collectQueryNodes() {
@@ -1273,14 +1312,17 @@ template <> struct System<COLLISION_RESPONSE> {
     }
 
     void prepareRows(
-        const QueryNode &rows, int rowBegin, int rowEnd, std::size_t prepared, std::size_t worker
+        const QueryNode &rows,
+        int rowBegin,
+        int rowEnd,
+        const PreparedScratch &prepared,
+        std::size_t worker
     ) {
-        std::vector<IRPrefab::Spatial::ColliderHit> &hits = hitsByWorker_[worker];
-        std::vector<IREntity::EntityId> &reachable = reachableSleepersByWorker_[worker];
-        WorkerCounts &counts = countsByWorker_[worker];
         for (int row = rowBegin; row < rowEnd; ++row) {
             const C_CollisionLayer &layer = (*rows.layers_)[row];
-            if (!queriesGrid(layer)) {
+            const bool queriesSolids = queriesGrid(layer);
+            const bool queriesBodies = prepared.bodiesMayOutgrow_ && joinsBodies(rows, row);
+            if (!queriesSolids && !queriesBodies) {
                 continue;
             }
             const IRPrefab::Spatial::ColliderHit query = gridQuery(
@@ -1292,26 +1334,53 @@ template <> struct System<COLLISION_RESPONSE> {
                 (*rows.responses_)[row],
                 deltaTime_
             );
-            const std::size_t hitBound = IRPrefab::ColliderIndex::detail::queryHitBound(
-                *index_,
-                query,
-                kQueryRequired,
-                kQueryExcluded
-            );
-            const bool reachesSleepers =
-                (layer.collidesWithMask_ & index_->sleeperLayerMask_) != 0u;
-            if (hitBound <= (reachesSleepers ? 0u : prepared)) {
-                continue;
+            if (queriesSolids) {
+                prepareSolidQuery(query, prepared.solidHits_, worker);
             }
-            querySolids(query, hits);
-            counts.peakHits_ = IRMath::max(counts.peakHits_, hits.size());
-            if (!reachesSleepers) {
-                continue;
+            if (queriesBodies && restingBodyBound(query) > prepared.bodyHits_) {
+                WorkerCounts &counts = countsByWorker_[worker];
+                counts.peakBodyHits_ = IRMath::max(
+                    counts.peakBodyHits_,
+                    queryRestingBodies(query, hitsByWorker_[worker])
+                );
             }
-            for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
-                if ((hit.record_.flags_ & IRPrefab::ColliderIndex::kSleeper) != 0u) {
-                    detail::appendDistinct(reachable, hit.record_.id_);
-                }
+        }
+    }
+
+    bool joinsBodies(const QueryNode &rows, int row) const {
+        const std::uint32_t *record =
+            bodyRecords_.find(IRPrefab::ColliderIndex::detail::rowEntity(rows.node_, row));
+        return record != nullptr && joinsBodies(
+                                        (*rows.transforms_)[row],
+                                        (*rows.velocities_)[row],
+                                        (*rows.layers_)[row],
+                                        index_->movers_[*record].record_.flags_
+                                    );
+    }
+
+    void prepareSolidQuery(
+        const IRPrefab::Spatial::ColliderHit &query, std::size_t prepared, std::size_t worker
+    ) {
+        const std::size_t hitBound = IRPrefab::ColliderIndex::detail::queryHitBound(
+            *index_,
+            query,
+            kQueryRequired,
+            kQueryExcluded
+        );
+        const bool reachesSleepers = (query.record_.mask_ & index_->sleeperLayerMask_) != 0u;
+        if (hitBound <= (reachesSleepers ? 0u : prepared)) {
+            return;
+        }
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits = hitsByWorker_[worker];
+        querySolids(query, hits);
+        WorkerCounts &counts = countsByWorker_[worker];
+        counts.peakHits_ = IRMath::max(counts.peakHits_, hits.size());
+        if (!reachesSleepers) {
+            return;
+        }
+        for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
+            if ((hit.record_.flags_ & IRPrefab::ColliderIndex::kSleeper) != 0u) {
+                detail::appendDistinct(reachableSleepersByWorker_[worker], hit.record_.id_);
             }
         }
     }
@@ -1503,14 +1572,7 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<IRPrefab::Spatial::ColliderHit> &hits = hitsByWorker_[worker];
         const IRPrefab::Spatial::ColliderHit query =
             gridQuery(entity, worldTransform, velocity, collider, layer, response, deltaTime_);
-        hits.clear();
-        if (!index_->sleeperSupports_.empty()) {
-            index_->grid_.query(query, hits, kSolid | kSleeper | kBodyContact);
-            std::erase_if(hits, [](const IRPrefab::Spatial::ColliderHit &hit) {
-                return (hit.record_.flags_ & kSleeper) == 0u;
-            });
-        }
-        appendStandingBodies(query, hits);
+        queryRestingBodies(query, hits);
         IRPrefab::Spatial::ColliderRecord self = query.record_;
         self.flags_ = kSolid | kBodyContact;
         for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
@@ -1589,6 +1651,59 @@ template <> struct System<COLLISION_RESPONSE> {
                 bodies.grid_.appendQuery(query, hits, IRPrefab::ColliderIndex::kSolid);
             }
         }
+    }
+
+    // The sleepers and standing bodies near the query, among hits that may not
+    // respond to it. Returns the most `hits` held on the way: the grid returns
+    // every static it overlaps, and only then are the others dropped.
+    std::size_t queryRestingBodies(
+        const IRPrefab::Spatial::ColliderHit &query,
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits
+    ) const {
+        hits.clear();
+        std::size_t peak = 0;
+        if (!index_->sleeperSupports_.empty()) {
+            index_->grid_.query(query, hits, kSleeperRequired);
+            peak = hits.size();
+            std::erase_if(hits, [](const IRPrefab::Spatial::ColliderHit &hit) {
+                return (hit.record_.flags_ & IRPrefab::ColliderIndex::kSleeper) == 0u;
+            });
+        }
+        appendStandingBodies(query, hits);
+        return IRMath::max(peak, hits.size());
+    }
+
+    // At least as many as the hits `queryRestingBodies` holds for the query,
+    // read from the occupancy of the cells it visits.
+    std::size_t restingBodyBound(const IRPrefab::Spatial::ColliderHit &query) const {
+        using IRPrefab::Spatial::detail::ColliderGridOccupancy;
+        std::size_t bound =
+            index_->sleeperSupports_.empty()
+                ? 0u
+                : ColliderGridOccupancy::hitBound(index_->grid_, query, kSleeperRequired, 0u);
+        for (const StandingBodies &bodies : standingBodies_) {
+            if (bodies.standing_) {
+                bound += ColliderGridOccupancy::hitBound(
+                    bodies.grid_,
+                    query,
+                    IRPrefab::ColliderIndex::kSolid,
+                    0u
+                );
+            }
+        }
+        return bound;
+    }
+
+    // At least as many as the hits `queryRestingBodies` holds for any query.
+    std::size_t restingBodyLimit() const {
+        std::size_t limit =
+            index_->sleeperSupports_.empty() ? 0u : index_->grid_.staticEntryCount();
+        for (std::size_t standing = 0; standing < standingBodies_.size(); ++standing) {
+            if (standingBodies_[standing].standing_) {
+                limit += index_->partitions_[standing].bodyContactCount_;
+            }
+        }
+        return limit;
     }
 
     static IRPrefab::Collision::ContactBody contactBody(

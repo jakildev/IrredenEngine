@@ -43,6 +43,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <list>
 #include <memory>
 #include <optional>
@@ -247,6 +249,12 @@ struct World {
             IRSystem::createSystem<IRSystem::PROPAGATE_TRANSFORM>(),
             IRSystem::createSystem<IRSystem::PROPAGATE_CHUNK_MEMBERSHIP>()
         };
+        const IRSystem::SystemId beforeResponse =
+            IRSystem::createFrameSystem("BeforeCollisionResponse", [this]() {
+                if (beforeResponse_) {
+                    beforeResponse_();
+                }
+            });
         std::list<IRSystem::SystemId> updatePipeline = beforeIndex;
         if (registerColliderBuild) {
             updatePipeline.push_back(IRSystem::createSystem<IRSystem::BUILD_COLLIDER_INDEX>());
@@ -257,6 +265,7 @@ struct World {
              changeGravity,
              changeListener,
              detection_,
+             beforeResponse,
              response_,
              IRSystem::createSystem<IRSystem::ASSIGN_CADENCE_CLASS>()}
         );
@@ -299,6 +308,8 @@ struct World {
     std::unique_ptr<IRJob::JobManager> jobs_;
     IRSystem::SystemId detection_ = IRSystem::kNullSystemId;
     IRSystem::SystemId response_ = IRSystem::kNullSystemId;
+    // Runs in every update between the collision scan and the response.
+    std::function<void()> beforeResponse_;
 };
 
 vec3 positionOf(EntityId entity) {
@@ -1339,6 +1350,234 @@ TEST_P(CollisionCadenceClassTest, FastBodyHandsItsVelocityToASlowOneBetweenItsSa
     world.tick();
     EXPECT_NEAR(positionOf(slow).x, 48.0f + 6.0f * 4.0f / 60.0f, kFaceTolerance);
     EXPECT_NEAR(positionOf(fast).x, 47.0f, kFaceTolerance);
+}
+
+// What one executor does with a body's row in a response system no update has
+// run, so nothing but its `beginTick` has sized the executor's scratch.
+struct FreshGather {
+    std::size_t hitCapacityBefore_ = 0;
+    std::size_t hitCapacityAfter_ = 0;
+    std::vector<EntityId> reached_;
+};
+
+// One entry per executor, each on its own system. Called between the scan and
+// the response; the row runs on copies of its components, so the update itself
+// sees none of it.
+std::vector<FreshGather> gatherOnFreshExecutors(EntityId body) {
+    std::vector<FreshGather> gathers(static_cast<std::size_t>(IRJob::workerCount()) + 1u);
+    for (std::size_t worker = 0; worker < gathers.size(); ++worker) {
+        const auto system = std::make_unique<IRSystem::System<IRSystem::COLLISION_RESPONSE>>();
+        system->beginTick();
+        auto local = IREntity::getComponent<C_LocalTransform>(body);
+        auto world = IREntity::getComponent<C_WorldTransform>(body);
+        auto velocity = IREntity::getComponent<C_Velocity3D>(body);
+        auto response = IREntity::getComponent<C_CollisionResponse>(body);
+        const auto collider = IREntity::getComponent<C_ColliderIso3DAABB>(body);
+        const auto layer = IREntity::getComponent<C_CollisionLayer>(body);
+        FreshGather &gather = gathers[worker];
+        const auto runRow = [&]() {
+            gather.hitCapacityBefore_ = system->hitsByWorker_[worker].capacity();
+            system->tick(body, local, world, velocity, collider, layer, response);
+            gather.hitCapacityAfter_ = system->hitsByWorker_[worker].capacity();
+        };
+        if (worker == 0u) {
+            runRow();
+        } else {
+            IRJob::pinTo(static_cast<int>(worker), runRow);
+        }
+        for (const auto &neighbor : system->bodyNeighborsByWorker_[worker]) {
+            gather.reached_.push_back(neighbor.entity_);
+        }
+        std::sort(gather.reached_.begin(), gather.reached_.end());
+    }
+    return gathers;
+}
+
+TEST_P(CollisionCadenceClassTest, FirstStandingBodyReachedGrowsNoHitScratch) {
+    World world(kFarCadence, GetParam());
+    const EntityId slow = spawnContactBody({.position_ = vec3(48, 16, 16), .classed_ = true});
+    const EntityId fast = spawnContactBody({.position_ = vec3(46.85f, 16, 16)});
+    world.tickToFarDue();
+    ASSERT_TRUE(isFar(slow));
+    world.tick();
+    setVelocity(fast, vec3(12, 0, 0));
+    std::vector<FreshGather> gathers;
+    world.beforeResponse_ = [&]() { gathers = gatherOnFreshExecutors(fast); };
+    world.tick();
+    ASSERT_FALSE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
+    ASSERT_EQ(gathers.size(), static_cast<std::size_t>(GetParam()) + 1u);
+    for (const FreshGather &gather : gathers) {
+        EXPECT_EQ(gather.reached_, std::vector<EntityId>{slow});
+        EXPECT_EQ(gather.hitCapacityAfter_, gather.hitCapacityBefore_);
+    }
+    EXPECT_EQ(velocityOf(fast), vec3(0.0f));
+    EXPECT_EQ(velocityOf(slow), vec3(12, 0, 0));
+}
+
+constexpr vec3 kDenseHalfExtents{0.2f};
+constexpr int kDenseFront = 30;
+constexpr int kDenseBack = 10;
+constexpr int kDenseStanding = 30;
+
+// Position `i` of a layer of small bodies in the plane at `x`, none of them
+// touching.
+vec3 densePosition(float x, int i) {
+    return vec3(
+        x,
+        13.6f + 0.9f * static_cast<float>(i % 6),
+        13.8f + 0.9f * static_cast<float>(i / 6)
+    );
+}
+
+EntityId spawnDenseSleeper(vec3 position) {
+    return spawnContactBody(
+        {.position_ = position,
+         .gravity_ = 20.0f,
+         .response_ = C_CollisionResponse{0.0f, 0.0f, true, position.z + kDenseHalfExtents.z},
+         .halfExtents_ = kDenseHalfExtents}
+    );
+}
+
+// Statics that are not solid, all at one place.
+void spawnBystanders(int count, vec3 position) {
+    for (int i = 0; i < count; ++i) {
+        IREntity::createEntity(
+            C_LocalTransform{position},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kLayer, kLayer, false},
+            C_Static{}
+        );
+    }
+}
+
+struct DenseSweep {
+    std::vector<FreshGather> gathers_;
+    std::vector<EntityId> eligible_;
+    // Front sleepers, back sleepers, standing bodies, then the sweeping body.
+    std::vector<bool> asleep_;
+    std::vector<vec3> states_;
+};
+
+// A wide body sweeps four blocks in one update through a layer of sleepers,
+// which stops it, a second one and a layer of standing bodies. `bystanders`
+// statics that are not solid lie in the sweep as well.
+DenseSweep sweepDenseSite(int workers, int bystanders) {
+    World world(kFarCadence, workers);
+    std::vector<EntityId> bodies;
+    for (int i = 0; i < kDenseFront; ++i) {
+        bodies.push_back(spawnDenseSleeper(densePosition(42.0f, i)));
+    }
+    for (int i = 0; i < kDenseBack; ++i) {
+        bodies.push_back(spawnDenseSleeper(densePosition(43.2f, i)));
+    }
+    spawnBystanders(bystanders, vec3(43.0f, 16.0f, 16.0f));
+    world.tick(60);
+    for (const EntityId sleeper : bodies) {
+        EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
+    }
+    for (int i = 0; i < kDenseStanding; ++i) {
+        bodies.push_back(spawnContactBody(
+            {.position_ = densePosition(44.0f, i),
+             .classed_ = true,
+             .halfExtents_ = kDenseHalfExtents}
+        ));
+    }
+    DenseSweep sweep;
+    sweep.eligible_ = bodies;
+    std::sort(sweep.eligible_.begin(), sweep.eligible_.end());
+    const EntityId sweeper = spawnContactBody(
+        {.position_ = vec3(40.0f, 16.0f, 16.0f), .halfExtents_ = vec3(0.5f, 3.0f, 3.0f)}
+    );
+    bodies.push_back(sweeper);
+    world.tickToFarDue();
+    EXPECT_TRUE(isFar(bodies[kDenseFront + kDenseBack]));
+    setVelocity(sweeper, vec3(240.0f, 0.0f, 0.0f));
+    world.beforeResponse_ = [&]() { sweep.gathers_ = gatherOnFreshExecutors(sweeper); };
+    world.tick();
+    EXPECT_FALSE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
+    for (const EntityId body : bodies) {
+        sweep.asleep_.push_back(IRPrefab::Collision::isSleeping(body));
+        sweep.states_.push_back(positionOf(body));
+        sweep.states_.push_back(velocityOf(body));
+    }
+    return sweep;
+}
+
+void expectDenseSweepIsSized(int workers, int bystanders) {
+    const DenseSweep sweep = sweepDenseSite(workers, bystanders);
+    ASSERT_EQ(sweep.gathers_.size(), static_cast<std::size_t>(workers) + 1u);
+    for (const FreshGather &gather : sweep.gathers_) {
+        EXPECT_EQ(gather.reached_, sweep.eligible_);
+        EXPECT_EQ(gather.hitCapacityAfter_, gather.hitCapacityBefore_);
+    }
+    for (int body = 0; body < kDenseFront + kDenseBack + kDenseStanding; ++body) {
+        const bool staysAsleep = body >= kDenseFront && body < kDenseFront + kDenseBack;
+        EXPECT_EQ(sweep.asleep_[static_cast<std::size_t>(body)], staysAsleep) << body;
+    }
+    const vec3 sweeperPosition = sweep.states_[sweep.states_.size() - 2u];
+    EXPECT_NEAR(sweeperPosition.x, 41.3f, kFaceTolerance);
+
+    const DenseSweep inlineSweep = sweepDenseSite(0, 0);
+    EXPECT_EQ(sweep.asleep_, inlineSweep.asleep_);
+    EXPECT_EQ(sweep.states_, inlineSweep.states_);
+}
+
+TEST_P(CollisionCadenceClassTest, DenseSleepersAndStandingBodiesGrowNoHitScratch) {
+    static_assert(kDenseFront + kDenseBack + kDenseStanding > 64);
+    expectDenseSweepIsSized(GetParam(), 0);
+}
+
+// The sleeper query holds every static it overlaps before it drops the ones
+// that are not sleepers, so its peak is above what the body can reach.
+TEST_P(CollisionCadenceClassTest, StaticsTheSleeperQueryDropsGrowNoHitScratch) {
+    expectDenseSweepIsSized(GetParam(), 120);
+}
+
+// The body's mask selects no sleeper and the scene has no solid, so it runs no
+// query for solids whose sizing could cover the one for sleepers.
+TEST_P(CollisionCadenceClassTest, StaticsNearABodyThatMeetsNoSleeperGrowNoHitScratch) {
+    constexpr int kBystanders = 80;
+    World world(kFarCadence, GetParam());
+    const EntityId sleeper = spawnDenseSleeper(vec3(20.0f, 16.0f, 16.0f));
+    IREntity::setComponent(
+        sleeper,
+        C_CollisionLayer{IRComponents::COLLISION_LAYER_PARTICLE, kLayer, true}
+    );
+    spawnBystanders(kBystanders, vec3(43.0f, 16.0f, 16.0f));
+    const EntityId body = spawnContactBody({.position_ = vec3(43.0f, 16.0f, 16.0f)});
+    world.tick(60);
+    ASSERT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
+    std::vector<FreshGather> gathers;
+    world.beforeResponse_ = [&]() { gathers = gatherOnFreshExecutors(body); };
+    world.tick();
+    ASSERT_EQ(gathers.size(), static_cast<std::size_t>(GetParam()) + 1u);
+    for (const FreshGather &gather : gathers) {
+        EXPECT_TRUE(gather.reached_.empty());
+        EXPECT_GE(gather.hitCapacityAfter_, static_cast<std::size_t>(kBystanders));
+        EXPECT_EQ(gather.hitCapacityAfter_, gather.hitCapacityBefore_);
+    }
+}
+
+// Such a row never joins the bodies, and its swept box has no cells to read.
+TEST_P(CollisionCadenceClassTest, NonFiniteBodyIsLeftOutOfTheHitSizing) {
+    World world(kFarCadence, GetParam());
+    const EntityId slow = spawnContactBody({.position_ = vec3(48, 16, 16), .classed_ = true});
+    const EntityId fast = spawnContactBody({.position_ = vec3(46.9f, 16, 16)});
+    const EntityId broken = spawnContactBody({.position_ = vec3(20, 16, 16)});
+    world.tickToFarDue();
+    std::vector<FreshGather> gathers;
+    world.beforeResponse_ = [&]() {
+        setVelocity(broken, vec3(std::numeric_limits<float>::infinity(), 0, 0));
+        gathers = gatherOnFreshExecutors(fast);
+        setVelocity(broken, vec3(0.0f));
+    };
+    world.tick();
+    ASSERT_FALSE(gathers.empty());
+    for (const FreshGather &gather : gathers) {
+        EXPECT_TRUE(gather.reached_.empty());
+        EXPECT_EQ(gather.hitCapacityAfter_, gather.hitCapacityBefore_);
+    }
+    EXPECT_EQ(positionOf(slow), vec3(48, 16, 16));
 }
 
 TEST_P(CollisionCadenceClassTest, SlowBodyHandsItsVelocityToAFastOne) {
