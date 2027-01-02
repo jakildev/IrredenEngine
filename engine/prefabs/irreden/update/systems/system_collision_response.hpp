@@ -773,7 +773,9 @@ template <> struct System<COLLISION_RESPONSE> {
             bodyNeighborsByWorker_.resize(slots);
         }
         if (resolveBodies_) {
-            for (std::size_t slot = 0; slot < slots; ++slot) {
+            // Every slot the solve drains: more than `slots` after an earlier
+            // update with more executors.
+            for (std::size_t slot = 0; slot < bodyRowsByWorker_.size(); ++slot) {
                 bodyRowsByWorker_[slot].clear();
                 bodySolidContactsByWorker_[slot].clear();
                 bodyNeighborsByWorker_[slot].clear();

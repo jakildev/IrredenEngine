@@ -1261,6 +1261,26 @@ TEST_P(CollisionBodyResponseStorageTest, BodyThatStopsBeingSolidLeavesNoRowBehin
     EXPECT_EQ(rows().writes_, 2u);
 }
 
+// The solve reads every executor's storage, so what worker 1 gathered may not
+// outlive the workers.
+TEST_P(CollisionBodyResponseStorageTest, UpdateWithFewerExecutorsReadsNoEarlierBatch) {
+    Body resting;
+    resting.position_ = vec3(0, 0, -0.5f);
+    const EntityId sleeper = add(resting);
+    ASSERT_TRUE(sleepAll({sleeper}));
+    const EntityId apart = add(floating(vec3(-10, 0, -0.5f)));
+    const EntityId touching = add(floating(vec3(-1, 0, -0.5f)));
+    tick();
+    EXPECT_EQ(m_rows[1].writes_, m_jobs != nullptr ? 1u : 0u);
+    EXPECT_EQ(m_gatheredNeighbors, std::vector<EntityId>{sleeper});
+
+    m_jobs.reset();
+    tick();
+    EXPECT_EQ(m_gatheredRows, (std::vector<EntityId>{apart, touching}));
+    EXPECT_EQ(m_gatheredNeighbors, std::vector<EntityId>{sleeper});
+    EXPECT_EQ(responseSystem().bodyRows_.size(), 3u);
+}
+
 // Every worker notes every neighbor several times over, at ids far apart and
 // next to each other. A later, smaller batch finds nothing of the earlier one.
 TEST(CollisionBodyResponseNeighborSetTest, AdmitsEachNeighborOnceAndAllocatesOnlyInReset) {
