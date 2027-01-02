@@ -2204,7 +2204,7 @@ class RecordScanTest(unittest.TestCase):
         self.helper.atomic_json(stop, {"lease": "gone", "pid": 0, "start_time": "", "tag": "pane"})
         told = []
 
-        def settle(path):
+        def settle(path, _was_running):
             told.append(self.helper.window_events(record)[0])
             path.unlink()
             return True
