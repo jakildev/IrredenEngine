@@ -11,6 +11,8 @@
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/cadence_class_tags.hpp>
+#include <irreden/system/components/component_static.hpp>
 #include <irreden/update/body_contact_solver.hpp>
 #include <irreden/update/collider_index.hpp>
 #include <irreden/update/collision_tolerance.hpp>
@@ -26,6 +28,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -92,15 +96,15 @@ inline bool wakesSleeper(
     return hit.hit_ && hit.axis_ != IRMath::kSweptAabbNoAxis;
 }
 
-// One dispatch's map from a body's entity id to its record in the index's
-// mover array: open addressing with linear probing, at most half full. Sized
-// by the bodies of the dispatch, never by their ids, which only ever grow.
+// A map from a collider's entity id to its record in an array: open addressing
+// with linear probing, at most half full. Sized by the entities it holds,
+// never by their ids, which only ever grow.
 class BodyRecordTable {
   public:
-    // Empties the table and makes room for `bodies` inserts, keeping its
+    // Empties the table and makes room for `entities` inserts, keeping its
     // allocation.
-    void reset(std::size_t bodies) {
-        slots_.assign(bodies == 0u ? 0u : std::bit_ceil(2u * bodies), Slot{});
+    void reset(std::size_t entities) {
+        slots_.assign(entities == 0u ? 0u : std::bit_ceil(2u * entities), Slot{});
     }
 
     void insert(IREntity::EntityId entity, std::uint32_t record) {
@@ -111,7 +115,7 @@ class BodyRecordTable {
         slots_[slot] = Slot{entity, record};
     }
 
-    // Null when the body has no record this dispatch.
+    // Null when the entity has no record.
     const std::uint32_t *find(IREntity::EntityId entity) const {
         if (slots_.empty()) {
             return nullptr;
@@ -144,6 +148,108 @@ class BodyRecordTable {
     }
 
     std::vector<Slot> slots_;
+};
+
+// Appends `id`, dropping duplicates before the list would grow, so its
+// capacity follows the distinct ids and not the appends.
+inline void appendDistinct(std::vector<IREntity::EntityId> &ids, IREntity::EntityId id) {
+    if (ids.size() == ids.capacity()) {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        ids.reserve(2u * ids.size() + 16u);
+    }
+    ids.push_back(id);
+}
+
+// The sleepers one update's bodies can reach, and which of them each executor
+// woke. The main thread admits sleepers between dispatches; a row tick only
+// sets its executor's bit of an admitted one, so it never allocates, however
+// many bodies wake the same sleeper.
+class SleeperWakes {
+  public:
+    using Marks = std::vector<std::uint64_t>;
+
+    // Forgets every sleeper and wake, keeping the allocations.
+    void reset(std::size_t executors) {
+        sleepers_.clear();
+        records_.reset(0u);
+        if (marksByWorker_.size() < executors) {
+            marksByWorker_.resize(executors);
+        }
+        for (Marks &marks : marksByWorker_) {
+            marks.clear();
+        }
+    }
+
+    // Keeps the sleepers and wakes of the update's earlier dispatches.
+    void admit(std::span<const IREntity::EntityId> sleepers) {
+        const auto known = static_cast<std::ptrdiff_t>(sleepers_.size());
+        std::copy_if(
+            sleepers.begin(),
+            sleepers.end(),
+            std::back_inserter(sleepers_),
+            [this](IREntity::EntityId id) { return records_.find(id) == nullptr; }
+        );
+        std::sort(sleepers_.begin() + known, sleepers_.end());
+        sleepers_.erase(std::unique(sleepers_.begin() + known, sleepers_.end()), sleepers_.end());
+        if (sleepers_.size() == static_cast<std::size_t>(known)) {
+            return;
+        }
+        records_.reset(sleepers_.size());
+        for (std::uint32_t record = 0; record < sleepers_.size(); ++record) {
+            records_.insert(sleepers_[record], record);
+        }
+        for (Marks &marks : marksByWorker_) {
+            marks.resize((sleepers_.size() + kMarkBits - 1u) / kMarkBits, 0u);
+        }
+    }
+
+    Marks &marksOf(std::size_t worker) {
+        return marksByWorker_[worker];
+    }
+
+    void mark(IREntity::EntityId sleeper, Marks &marks) const {
+        const std::uint32_t *record = records_.find(sleeper);
+        IR_ASSERT(record != nullptr, "Collision response woke a sleeper it never admitted");
+        if (record != nullptr) {
+            marks[*record / kMarkBits] |= std::uint64_t{1} << (*record % kMarkBits);
+        }
+    }
+
+    // Every sleeper some executor woke, once each, by ascending id.
+    std::vector<IREntity::EntityId> woken() const {
+        std::vector<IREntity::EntityId> ids;
+        for (std::size_t record = 0; record < sleepers_.size(); ++record) {
+            const std::uint64_t bit = std::uint64_t{1} << (record % kMarkBits);
+            const bool woke = std::any_of(
+                marksByWorker_.begin(),
+                marksByWorker_.end(),
+                [record, bit](const Marks &marks) {
+                    return (marks[record / kMarkBits] & bit) != 0u;
+                }
+            );
+            if (woke) {
+                ids.push_back(sleepers_[record]);
+            }
+        }
+        std::sort(ids.begin(), ids.end());
+        return ids;
+    }
+
+    std::size_t sleeperCount() const {
+        return sleepers_.size();
+    }
+
+    std::size_t marksCapacity(std::size_t worker) const {
+        return marksByWorker_[worker].capacity();
+    }
+
+  private:
+    static constexpr std::size_t kMarkBits = 64u;
+
+    std::vector<IREntity::EntityId> sleepers_;
+    BodyRecordTable records_;
+    std::vector<Marks> marksByWorker_;
 };
 
 inline CollisionSolid makeCollisionSolid(
@@ -437,11 +543,28 @@ template <> struct System<COLLISION_RESPONSE> {
     static constexpr std::size_t kMaxDirectSolidLimit =
         IRPrefab::ColliderIndex::kMaxDirectResponseSolids;
 
+    // Which mover partitions a body's query for solids skips.
+    static constexpr std::uint32_t kQueryRequired = IRPrefab::ColliderIndex::kSolid;
+    static constexpr std::uint32_t kQueryExcluded = IRPrefab::ColliderIndex::kResponseBody;
+
     // One executor's counts, padded to its own cache line.
     struct alignas(64) WorkerCounts {
         std::uint64_t rows_ = 0;
         std::uint64_t pairs_ = 0;
         std::uint64_t queriedCandidates_ = 0;
+        // The most hits one query of the dispatch returns.
+        std::size_t peakHits_ = 0;
+    };
+
+    // One archetype node the dispatch visits, its columns resolved on the main
+    // thread for the workers that prepare its queries.
+    struct QueryNode {
+        const IREntity::ArchetypeNode *node_;
+        const std::vector<C_WorldTransform> *transforms_;
+        const std::vector<C_Velocity3D> *velocities_;
+        const std::vector<C_ColliderIso3DAABB> *colliders_;
+        const std::vector<C_CollisionLayer> *layers_;
+        const std::vector<C_CollisionResponse> *responses_;
     };
 
     struct SleepResult {
@@ -534,8 +657,17 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<ContactRecord>> contactRecordsByWorker_;
     std::vector<std::vector<SleepResult>> sleepResultsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> sleepSupportsByWorker_;
-    std::vector<std::vector<IREntity::EntityId>> wakeIdsByWorker_;
+    std::vector<std::vector<IREntity::EntityId>> reachableSleepersByWorker_;
+    detail::SleeperWakes sleeperWakes_;
     std::vector<WorkerCounts> countsByWorker_;
+    std::vector<QueryNode> queryNodes_;
+    std::vector<int> queryNodeLengths_;
+    std::vector<IRJob::RowChunk> queryChunks_;
+    // A query costs about a microsecond, far more than the row work the
+    // default tuning is sized for.
+    IRJob::ParallelTuning queryTuning_{
+        .minItemsToParallelize_ = 512, .minChunk_ = 128, .tasksPerWorker_ = 4
+    };
     detail::BodyRecordTable bodyRecords_;
     bool useDirectSolids_ = false;
     bool resolveBodies_ = false;
@@ -562,6 +694,7 @@ template <> struct System<COLLISION_RESPONSE> {
         if (deliverContacts_ || kCheckBodyRows || resolveBodies_) {
             fillBodyRecords();
         }
+        prepareQueries();
     }
 
     // What every class's dispatch of the update reads and adds to.
@@ -608,7 +741,7 @@ template <> struct System<COLLISION_RESPONSE> {
             contactRecordsByWorker_.resize(slots);
             sleepResultsByWorker_.resize(slots);
             sleepSupportsByWorker_.resize(slots);
-            wakeIdsByWorker_.resize(slots);
+            reachableSleepersByWorker_.resize(slots);
             bodyRowsByWorker_.resize(slots);
             bodySolidContactsByWorker_.resize(slots);
             bodyNeighborsByWorker_.resize(slots);
@@ -649,9 +782,7 @@ template <> struct System<COLLISION_RESPONSE> {
         for (std::vector<IREntity::EntityId> &supports : sleepSupportsByWorker_) {
             supports.clear();
         }
-        for (std::vector<IREntity::EntityId> &ids : wakeIdsByWorker_) {
-            ids.clear();
-        }
+        sleeperWakes_.reset(slots);
         if (countsByWorker_.size() < slots) {
             countsByWorker_.resize(slots);
         }
@@ -677,7 +808,6 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<ContactRecord> &contactRecords = contactRecordsByWorker_[worker];
         std::vector<SleepResult> &sleepResults = sleepResultsByWorker_[worker];
         std::vector<IREntity::EntityId> &sleepSupports = sleepSupportsByWorker_[worker];
-        std::vector<IREntity::EntityId> &wakeIds = wakeIdsByWorker_[worker];
         WorkerCounts &counts = countsByWorker_[worker];
         ++counts.rows_;
         const vec3 integrated = worldTransform.translation_;
@@ -714,7 +844,7 @@ template <> struct System<COLLISION_RESPONSE> {
             deltaTime_,
             hits,
             solids,
-            wakeIds,
+            &sleeperWakes_.marksOf(worker),
             counts
         );
         counts.pairs_ += selectedSolids.size();
@@ -805,13 +935,7 @@ template <> struct System<COLLISION_RESPONSE> {
             resolveBodyContacts();
         }
         std::vector<IREntity::EntityId> rested;
-        std::vector<IREntity::EntityId> wakes;
-        for (const std::vector<IREntity::EntityId> &workerWakes : wakeIdsByWorker_) {
-            wakes.insert(wakes.end(), workerWakes.begin(), workerWakes.end());
-        }
-        std::sort(wakes.begin(), wakes.end());
-        wakes.erase(std::unique(wakes.begin(), wakes.end()), wakes.end());
-        for (IREntity::EntityId entity : wakes) {
+        for (IREntity::EntityId entity : sleeperWakes_.woken()) {
             IRPrefab::Collision::wake(entity);
         }
         if (resolveBodies_) {
@@ -893,9 +1017,158 @@ template <> struct System<COLLISION_RESPONSE> {
                    response.floorZ_;
     }
 
+    // Whether the body's solids come from its own grid query.
+    bool queriesGrid(const C_CollisionLayer &layer) const {
+        return layer.isSolid_ &&
+               (!useDirectSolids_ || (layer.collidesWithMask_ & index_->sleeperLayerMask_) != 0u);
+    }
+
+    // Sizes each executor's scratch for the largest grid query of the rows the
+    // dispatch visits, and admits every sleeper one of them finds. Only a row
+    // that may outgrow the scratch or reach a sleeper runs its query here. A tag
+    // excluded from the system after its creation can leave it fewer rows than
+    // these, never more.
+    void prepareQueries() {
+        if (useDirectSolids_ && index_->sleeperLayerMask_ == 0u) {
+            return;
+        }
+        IR_PROFILE_SCOPE("prepareQueries");
+        collectQueryNodes();
+        for (WorkerCounts &counts : countsByWorker_) {
+            counts.peakHits_ = 0;
+        }
+        std::size_t prepared = std::numeric_limits<std::size_t>::max();
+        for (std::size_t worker = 0; worker < hitsByWorker_.size(); ++worker) {
+            prepared = IRMath::min(
+                prepared,
+                IRMath::min(hitsByWorker_[worker].capacity(), solidsByWorker_[worker].capacity())
+            );
+        }
+        IRJob::parallelChunks(
+            queryNodeLengths_,
+            queryChunks_,
+            [this, prepared](int node, int rowBegin, int rowEnd) {
+                prepareRows(
+                    queryNodes_[static_cast<std::size_t>(node)],
+                    rowBegin,
+                    rowEnd,
+                    prepared,
+                    static_cast<std::size_t>(IRJob::workerId())
+                );
+            },
+            queryTuning_
+        );
+        std::size_t peakHits = 0;
+        for (const WorkerCounts &counts : countsByWorker_) {
+            peakHits = IRMath::max(peakHits, counts.peakHits_);
+        }
+        for (std::size_t worker = 0; worker < hitsByWorker_.size(); ++worker) {
+            hitsByWorker_[worker].reserve(peakHits);
+            solidsByWorker_[worker].reserve(peakHits);
+        }
+        std::vector<IREntity::EntityId> &reachable = reachableSleepersByWorker_.front();
+        for (std::size_t worker = 1; worker < reachableSleepersByWorker_.size(); ++worker) {
+            for (IREntity::EntityId sleeper : reachableSleepersByWorker_[worker]) {
+                detail::appendDistinct(reachable, sleeper);
+            }
+            reachableSleepersByWorker_[worker].clear();
+        }
+        sleeperWakes_.admit(reachable);
+        reachable.clear();
+    }
+
+    void collectQueryNodes() {
+        queryNodes_.clear();
+        queryNodeLengths_.clear();
+        const CadenceClassTags tags = CadenceClassTags::find();
+        for (IREntity::ArchetypeNode *node : IREntity::queryArchetypeNodesSimple(
+                 IREntity::getArchetype<
+                     C_LocalTransform,
+                     C_WorldTransform,
+                     C_Velocity3D,
+                     C_ColliderIso3DAABB,
+                     C_CollisionLayer,
+                     C_CollisionResponse>(),
+                 IREntity::getArchetype<C_Static, C_Sleeping>()
+             )) {
+            if (node->length_ == 0 || tags.classOf(node->type_) != class_) {
+                continue;
+            }
+            queryNodes_.push_back(
+                QueryNode{
+                    node,
+                    &IREntity::getComponentData<C_WorldTransform>(node),
+                    &IREntity::getComponentData<C_Velocity3D>(node),
+                    &IREntity::getComponentData<C_ColliderIso3DAABB>(node),
+                    &IREntity::getComponentData<C_CollisionLayer>(node),
+                    &IREntity::getComponentData<C_CollisionResponse>(node)
+                }
+            );
+            queryNodeLengths_.push_back(node->length_);
+        }
+    }
+
+    void prepareRows(
+        const QueryNode &rows, int rowBegin, int rowEnd, std::size_t prepared, std::size_t worker
+    ) {
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits = hitsByWorker_[worker];
+        std::vector<IREntity::EntityId> &reachable = reachableSleepersByWorker_[worker];
+        WorkerCounts &counts = countsByWorker_[worker];
+        for (int row = rowBegin; row < rowEnd; ++row) {
+            const C_CollisionLayer &layer = (*rows.layers_)[row];
+            if (!queriesGrid(layer)) {
+                continue;
+            }
+            const IRPrefab::Spatial::ColliderHit query = gridQuery(
+                rows.node_->entities_[row],
+                (*rows.transforms_)[row],
+                (*rows.velocities_)[row],
+                (*rows.colliders_)[row],
+                layer,
+                (*rows.responses_)[row],
+                deltaTime_
+            );
+            const std::size_t hitBound = IRPrefab::ColliderIndex::detail::queryHitBound(
+                *index_,
+                query,
+                kQueryRequired,
+                kQueryExcluded
+            );
+            const bool reachesSleepers =
+                (layer.collidesWithMask_ & index_->sleeperLayerMask_) != 0u;
+            if (hitBound <= (reachesSleepers ? 0u : prepared)) {
+                continue;
+            }
+            querySolids(query, hits);
+            counts.peakHits_ = IRMath::max(counts.peakHits_, hits.size());
+            if (!reachesSleepers) {
+                continue;
+            }
+            for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
+                if ((hit.record_.flags_ & IRPrefab::ColliderIndex::kSleeper) != 0u) {
+                    detail::appendDistinct(reachable, hit.record_.id_);
+                }
+            }
+        }
+    }
+
+    void querySolids(
+        const IRPrefab::Spatial::ColliderHit &query,
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits
+    ) const {
+        IRPrefab::ColliderIndex::detail::queryColliders(
+            *index_,
+            query,
+            hits,
+            kQueryRequired,
+            kQueryExcluded
+        );
+    }
+
     // The solids one body is resolved against: the shared list, or its own
-    // grid query into `solids`. The query also collects the sleepers the body
-    // wakes, except those the body batch decides about.
+    // grid query into `solids`. The query also marks the sleepers the body
+    // wakes in `wakes`, except those the body batch decides about; null marks
+    // none.
     std::span<const detail::CollisionSolid> gatherSolids(
         IREntity::EntityId entity,
         const C_WorldTransform &worldTransform,
@@ -907,7 +1180,7 @@ template <> struct System<COLLISION_RESPONSE> {
         float deltaTime,
         std::vector<IRPrefab::Spatial::ColliderHit> &hits,
         std::vector<detail::CollisionSolid> &solids,
-        std::vector<IREntity::EntityId> &wakeIds,
+        detail::SleeperWakes::Marks *wakes,
         WorkerCounts &counts
     ) const {
         using namespace IRPrefab::ColliderIndex;
@@ -915,11 +1188,9 @@ template <> struct System<COLLISION_RESPONSE> {
         if (!layer.isSolid_) {
             return {};
         }
-        if (useDirectSolids_ && (layer.collidesWithMask_ & index_->sleeperLayerMask_) == 0u) {
+        if (!queriesGrid(layer)) {
             return directSolids_;
         }
-        const IRPrefab::Spatial::ColliderHit query =
-            gridQuery(entity, worldTransform, velocity, collider, layer, response, deltaTime);
         const IRPrefab::Spatial::ColliderHit wakeQuery{
             IRPrefab::ColliderIndex::detail::record(
                 entity,
@@ -930,20 +1201,17 @@ template <> struct System<COLLISION_RESPONSE> {
             ),
             velocity.velocity_ * vec3(deltaTime)
         };
-        IRPrefab::ColliderIndex::detail::queryColliders(
-            *index_,
-            query,
-            hits,
-            kSolid,
-            kResponseBody
+        querySolids(
+            gridQuery(entity, worldTransform, velocity, collider, layer, response, deltaTime),
+            hits
         );
 #ifndef IR_RELEASE
         counts.queriedCandidates_ += hits.size();
 #endif
         for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
-            if (!bodiesRespond(wakeQuery.record_, hit.record_) &&
+            if (wakes != nullptr && !bodiesRespond(wakeQuery.record_, hit.record_) &&
                 detail::wakesSleeper(wakeQuery, hit.record_)) {
-                wakeIds.push_back(hit.record_.id_);
+                sleeperWakes_.mark(hit.record_.id_, *wakes);
             }
             if (IRPrefab::ColliderIndex::detail::responseSolid(hit.record_.flags_)) {
                 solids.push_back(detail::makeCollisionSolid(hit.record_));
@@ -1185,7 +1453,6 @@ template <> struct System<COLLISION_RESPONSE> {
             body.velocity_ = vec3(body.integratedVelocity_.x, body.integratedVelocity_.y, 0.0f);
             C_WorldTransform held = *row.world_;
             held.translation_ = body.end_;
-            std::vector<IREntity::EntityId> ignoredWakes;
             const std::span<const detail::CollisionSolid> solids = system_.gatherSolids(
                 row.entity_,
                 held,
@@ -1197,7 +1464,7 @@ template <> struct System<COLLISION_RESPONSE> {
                 row.deltaTime_,
                 system_.hitsByWorker_[0],
                 system_.solidsByWorker_[0],
-                ignoredWakes,
+                nullptr,
                 system_.countsByWorker_[0]
             );
             system_.resolveAgainstSolids(row, body, solids, 0u);
