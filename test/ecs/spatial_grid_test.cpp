@@ -440,6 +440,88 @@ TEST(SpatialGridTest, CopyKeepsTheReservation) {
     }
 }
 
+TEST(SpatialGridTest, MovedFromGridIsEmptyAndReusesItsStorageFromTheStart) {
+    constexpr int kPopulation = 1000;
+    const IRMath::vec3 origin(0.0f);
+    const IRMath::vec3 far(500.0f, 0.0f, 0.0f);
+    const IRMath::vec3 farther(1000.0f, 0.0f, 0.0f);
+    std::vector<SpatialHit> hits;
+    const auto expectOnly = [&](const SpatialGrid &grid, IRMath::vec3 pos, IREntity::EntityId id) {
+        grid.queryRadius(pos, 100.0f, hits);
+        ASSERT_EQ(hits.size(), 1u);
+        EXPECT_EQ(hits.front().id_, id);
+    };
+    const auto moveByConstruction = [](SpatialGrid &source) {
+        return SpatialGrid{std::move(source)};
+    };
+    const auto moveByAssignment = [&](SpatialGrid &source) {
+        SpatialGrid moved;
+        moved.insert(99, origin);
+        moved = std::move(source);
+        return moved;
+    };
+
+    const auto expectSourceReusable = [&](const auto &moveOut) {
+        SpatialGrid source{16.0f};
+        source.reserve(kPopulation);
+        source.insert(1, origin);
+        source.insert(50, far);
+        SpatialGrid moved = moveOut(source);
+        // Overwrites a bucket that came with the move unless the arena cursor
+        // came too.
+        moved.insert(51, farther);
+        expectOnly(moved, origin, 1);
+        expectOnly(moved, far, 50);
+        expectOnly(moved, farther, 51);
+        source.queryRadius(origin, 100.0f, hits);
+        EXPECT_TRUE(hits.empty());
+
+        // Each round reserves exactly one hit, so an arena cursor left over
+        // from the last round would make the insert allocate.
+        for (IREntity::EntityId id = 2; id <= 20; ++id) {
+            source.reserve(1);
+            const IRTest::AllocationCounter counter;
+            source.insert(id, origin);
+            EXPECT_EQ(counter.allocations(), 0u) << "round " << id;
+            expectOnly(moveOut(source), origin, id);
+        }
+
+        expectOnly(moved, origin, 1);
+        moved.clear();
+        const IRTest::AllocationCounter counter;
+        for (int i = 0; i < kPopulation; ++i) {
+            moved.insert(
+                static_cast<IREntity::EntityId>(i + 1),
+                IRMath::vec3(IRMath::ivec3(i % 20, i / 20, 0)) * 16.0f
+            );
+        }
+        EXPECT_EQ(counter.allocations(), 0u);
+    };
+    {
+        SCOPED_TRACE("move construction");
+        expectSourceReusable(moveByConstruction);
+    }
+    {
+        SCOPED_TRACE("move assignment");
+        expectSourceReusable(moveByAssignment);
+    }
+}
+
+TEST(SpatialGridTest, SelfAssignmentKeepsLiveHits) {
+    SpatialGrid grid{16.0f};
+    grid.insert(1, IRMath::vec3(0.0f));
+    SpatialGrid &alias = grid;
+    std::vector<SpatialHit> hits;
+
+    grid = alias;
+    grid.queryRadius(IRMath::vec3(0.0f), 10.0f, hits);
+    EXPECT_EQ(hits.size(), 1u);
+
+    grid = std::move(alias);
+    grid.queryRadius(IRMath::vec3(0.0f), 10.0f, hits);
+    EXPECT_EQ(hits.size(), 1u);
+}
+
 // Runs `operation` with `allowed` allocations. Returns whether it finished.
 template <typename Operation> bool finishesWithin(std::size_t allowed, Operation operation) {
     const IRTest::AllocationLimit limit(allowed);

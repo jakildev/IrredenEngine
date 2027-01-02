@@ -16,9 +16,10 @@
 //   allocates an unordered_set + vector on every query). Storage is sized by
 //   population, never by the cells visited: after reserve(n) and clear(), in
 //   either order, the next n inserts allocate nothing wherever they land.
-//   Without a reserve, insert() grows the storage itself, and a copy keeps the
-//   source's reservation. A reserve, insert or assignment that throws keeps
-//   every hit already stored and can be retried.
+//   Without a reserve, insert() grows the storage itself. A copy keeps the
+//   source's reservation and a move takes it, leaving the source empty and
+//   reusable. A reserve, insert or assignment that throws keeps every hit
+//   already stored and can be retried.
 
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>
@@ -67,12 +68,23 @@ class SpatialGrid {
         // Copying a vector drops its spare capacity.
         m_touchedSlots.reserve(m_cells.size() / kSlotsPerCell);
     }
-    SpatialGrid(SpatialGrid &&) = default;
-    // Copies first, so a failed assignment leaves this grid as it was.
-    SpatialGrid &operator=(const SpatialGrid &other) {
-        return *this = SpatialGrid{other};
+    // Leaves `other` empty, with its cell size and no reservation.
+    SpatialGrid(SpatialGrid &&other) noexcept
+        : m_cellSize{other.m_cellSize}
+        , m_cells{std::exchange(other.m_cells, {})}
+        , m_hits{std::exchange(other.m_hits, {})}
+        , m_hitsUsed{std::exchange(other.m_hitsUsed, 0)}
+        , m_touchedSlots{std::exchange(other.m_touchedSlots, {})} {}
+    // Copies or moves into `other` before touching this grid, so a failed
+    // assignment leaves this grid as it was.
+    SpatialGrid &operator=(SpatialGrid other) noexcept {
+        std::swap(m_cellSize, other.m_cellSize);
+        m_cells.swap(other.m_cells);
+        m_hits.swap(other.m_hits);
+        std::swap(m_hitsUsed, other.m_hitsUsed);
+        m_touchedSlots.swap(other.m_touchedSlots);
+        return *this;
     }
-    SpatialGrid &operator=(SpatialGrid &&) = default;
 
     // Drop last frame's contents while keeping all storage. O(cells touched
     // last frame), not O(capacity) or O(world).
