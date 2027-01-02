@@ -316,7 +316,9 @@ ask again, so a switch turned back on a moment later stops nothing twice. Every
 refusal, a spent budget's and one beside another window's hold included, reads
 the switch last, once its causes are known: off, the call runs unguarded.
 The barrier retries an incomplete lease or parker scan until the original
-drain deadline. It refuses immediately if it cannot read its own record.
+drain deadline, and a look for other windows' holds before that scan in which
+its own record could not be read. It refuses immediately if it cannot read that
+record as the drain starts or inside the hold lock.
 Only exit 0 admits a guarded command. Exit 77 means the switch is off.
 Any other unexpected status is printed and treated as refusal (exit 75)
 before the command starts. A finding written while a window record cannot

@@ -3108,7 +3108,12 @@ def drain_window(record_id: str) -> int:
             return 77
         try:
             # Before the sweep, so that a row is asked for what the end of a hold added.
-            evidence.interrupted(record_id, record)
+            # No hold begins on this look, so an unread record of its own is read again;
+            # the check inside the lock refuses on one.
+            try:
+                evidence.interrupted(record_id, record)
+            except InvalidRecord as error:
+                raise IncompletePoll(str(error)) from error
             leases = lease_rows(settle_quiet(record), admission=True)
             incomplete = None
             # Every lease is asked, so that each parker's first fresh row is noted.

@@ -685,6 +685,72 @@ class Handover(QuietFaults):
                 self.assertRegex(self.said, r"QUIET-REFUSED .*(last-hold\.json|injected)")
                 self.assertEqual(self.reports, [])
 
+    @contextlib.contextmanager
+    def unread_own(self, fails):
+        """The second window's record is unread in each look for other holds where `fails(locked)`.
+
+        Gives the times of those looks.
+        """
+        own = self.q.RECORDS / "next" / RECORD
+        look, enter_hold = self.q.holding_window, self.q.enter_hold
+        locked = failing = False
+        failed = []
+
+        def opened(path, *args, **kwargs):
+            if failing and path == own:
+                raise OSError("injected")
+            return self.opened(path, *args, **kwargs)
+
+        def looked(*args):
+            nonlocal failing
+            failing = fails(locked)
+            if failing:
+                failed.append(self.clock)
+            try:
+                return look(*args)
+            finally:
+                failing = False
+
+        def entered(*args):
+            nonlocal locked
+            locked = True
+            try:
+                return enter_hold(*args)
+            finally:
+                locked = False
+
+        with patch.object(Path, "open", opened), \
+                patch.object(self.q, "holding_window", looked), \
+                patch.object(self.q, "enter_hold", entered):
+            yield failed
+
+    def test_an_unread_record_of_its_own_before_the_sweep_is_read_again(self):
+        for first in (self.DRAIN, self.DRAIN + 1):
+            with self.fresh(first):
+                with self.unread_own(
+                        lambda locked, first=first: not (locked or failed)
+                        and self.clock >= first) as failed:
+                    self.assertEqual(self.hand_over(reaped=8.0), ["GUARDED"])
+                self.assertEqual(len(failed), 1)
+                self.assertGreaterEqual(self.began, self.busy_samples()[0] + 4)
+
+    def test_an_unread_record_of_its_own_refuses_at_the_deadline_or_inside_the_lock(self):
+        deadline = self.DRAIN + self.DRAIN_SECONDS
+        for inside in (False, True):
+            with self.fresh(inside):
+                with self.unread_own(
+                        lambda locked, inside=inside: locked == inside
+                        and self.clock < deadline) as failed:
+                    self.assertIsNone(self.hand_over())
+                self.assertEqual((self.code, self.phase), (75, "draining"))
+                self.assertRegex(self.said, r"QUIET-REFUSED window record next could not be read")
+                if inside:
+                    self.assertEqual(failed, [self.answered_at])
+                    self.assertLess(self.answered_at, deadline)
+                else:
+                    self.assertGreater(len(failed), 1)
+                    self.assertGreaterEqual(self.answered_at, deadline)
+
     def test_a_first_hold_that_never_ends_is_the_cause_named(self):
         with patch.object(self.q, "HOLDS_RUNTIMES", True):
             self.at(BARRIER, lambda: self.request(
