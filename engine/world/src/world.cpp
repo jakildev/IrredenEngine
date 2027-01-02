@@ -30,6 +30,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -475,7 +476,7 @@ void World::setupLuaBindings(const std::vector<LuaBindingRegistration> &bindings
     bindRunVerdictLua(
         m_lua,
         m_runVerdict,
-        []() { IRWindow::closeWindow(); },
+        [this]() { requestVerdictClose(); },
         []() { return IRJob::isMainThread(); }
     );
     bindToolSpawnLua(m_lua, m_toolService, []() { return IRJob::isMainThread(); });
@@ -658,10 +659,25 @@ void World::runScript(const char *fileName, ScriptErrorPolicy errorPolicy) {
         m_startup.phase(30, "Running " + std::filesystem::path(fileName).filename().string());
     }
     const auto result = m_lua.scriptFile(fileName);
-    if (result.has_value() || errorPolicy == ScriptErrorPolicy::LOG) {
+    if (result.has_value() || errorPolicy == ScriptErrorPolicy::LOG ||
+        (errorPolicy == ScriptErrorPolicy::FAIL_LOAD && m_loopStarted)) {
         return;
     }
     m_runVerdict.fail("script '" + std::string{fileName} + "' failed: " + result.error());
+    requestVerdictClose();
+}
+
+void World::requestVerdictClose() {
+    if (!m_loopStarted && m_runVerdict.failed()) {
+        // IRE_LOG_ERROR is compiled out of Release builds, which still owe a reason.
+        // A pending close would dismiss the failure screen before it can draw.
+        std::fprintf(
+            stderr,
+            "[run-verdict] FAIL reason=%s\n",
+            m_runVerdict.failureReason().c_str()
+        );
+        return;
+    }
     IRWindow::closeWindow();
 }
 
@@ -669,9 +685,12 @@ int World::gameLoop(std::uint32_t exitAfterRenderFrames) {
     using Clock = std::chrono::steady_clock;
     m_autoProfileWindow.setExitAfterFrames(exitAfterRenderFrames);
     try {
-        m_startup.finish();
-        start();
         const bool failedBeforeFirstFrame = m_runVerdict.failed();
+        m_loopStarted = true;
+        m_startup.finish(!failedBeforeFirstFrame);
+        if (!failedBeforeFirstFrame) {
+            start();
+        }
         const IRWorld::detail::PlacementRun placementRun{
             .desktopWindow_ = m_worldConfig["desktop_window"].get_boolean(),
             .failedBeforeFirstFrame_ = failedBeforeFirstFrame,

@@ -3,6 +3,7 @@
 #include <irreden/ir_render.hpp>
 #include <irreden/ir_script.hpp>
 #include <irreden/ir_video.hpp>
+#include <irreden/ir_window.hpp>
 #include <irreden/render/voxel_pool_config.hpp>
 
 #include <cstdlib>
@@ -43,6 +44,29 @@ void applyPreInitLuaConfig(const char *configFile) {
             );
         }
     }
+}
+
+bool attendedRun(const IRArgs::Parser &parser, IRWindow::WindowMode mode, bool captureActive) {
+    return mode == IRWindow::WindowMode::NORMAL && !parser.isScriptedRun() &&
+           parser.exitAfterFrames() <= 0 && !captureActive;
+}
+
+void exitIfStartupFailed() {
+    const auto &reason = getWorld().failureReason();
+    if (reason.empty()) {
+        return;
+    }
+    if (attendedRun(
+            args(),
+            IRWindow::getWindow().getWindowMode(),
+            IRVideo::isAutoCaptureActive()
+        )) {
+        IRRender::detail::Startup::active()->showFailure(reason);
+    }
+    // Creations can discard the loop status or return their own launcher code.
+    getWorld().gameLoop();
+    g_world.reset();
+    std::exit(EXIT_FAILURE);
 }
 
 void exitIfAutoCaptureVerbUnhandled() {

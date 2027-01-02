@@ -8,6 +8,8 @@
 #include <irreden/render/async_texture.hpp>
 #include <irreden/render/font_data.hpp>
 #include <irreden/render/shader_sources.hpp>
+#include <irreden/render/startup_failure.hpp>
+#include <irreden/render/utf8.hpp>
 #if defined(IR_GRAPHICS_OPENGL)
 #include <irreden/render/ir_gl_api.hpp>
 #else
@@ -22,6 +24,30 @@
 #include <vector>
 
 namespace IRRender::detail {
+
+std::vector<std::string_view> startupFailureLines(std::string_view reason, std::size_t columns) {
+    columns = IRMath::max(columns, std::size_t{1});
+    reason = reason.substr(0, reason.find_first_of("\r\n"));
+    std::vector<std::string_view> lines;
+    while (!reason.empty()) {
+        auto line = reason.substr(0, columns);
+        if (line.size() < reason.size()) {
+            const auto space = line.rfind(' ');
+            if (space != line.npos && space >= columns / 2) {
+                line = line.substr(0, space + 1);
+            }
+            // A break inside a UTF-8 sequence would draw one character as two.
+            while (line.size() > 1 &&
+                   (static_cast<unsigned char>(reason[line.size()]) & 0xC0) == 0x80) {
+                line.remove_suffix(1);
+            }
+        }
+        lines.push_back(line);
+        reason.remove_prefix(line.size());
+    }
+    return lines;
+}
+
 namespace {
 
 thread_local Startup *t_startup = nullptr;
@@ -83,25 +109,68 @@ class LoadingScreen {
                           : (IRPlatform::kIsOpenGL ? "GLSL #" : "MSL #") + std::to_string(programs);
         text(detail, kWidth - inset, 211, kMuted, 1, Align::RIGHT);
 
+        present(width, height);
+    }
+
+    void showFailure(std::string_view reason) {
+        const auto *glyph = std::as_const(m_font).glyph('M');
+        if (!glyph || glyph->advance_ <= 0) {
+            return;
+        }
+        constexpr int inset = 16;
+        const auto lines = startupFailureLines(reason, (kWidth - 2 * inset) / glyph->advance_);
+        const int lineHeight = m_font.pixelSize_ + 3;
+        m_height = IRMath::max(kHeight, 100 + static_cast<int>(lines.size()) * lineHeight);
+        m_pixels.assign(kWidth * m_height, kBackground);
+        text("Startup failed", inset, 32, kAccent, 1, Align::LEFT);
+        int baseline = 66;
+        for (auto line : lines) {
+            text(line, inset, baseline, kInk, 1, Align::LEFT);
+            baseline += lineHeight;
+        }
+        text("Press Escape to close", inset, m_height - 20, kMuted, 1, Align::LEFT);
+
+        auto &window = IRWindow::getWindow();
+        window.pollEvents();
+        while (!window.isCloseRequested()) {
+            auto &keys = window.getKeysPressedToProcess();
+            while (!keys.empty()) {
+                if (keys.front() == GLFW_KEY_ESCAPE) {
+                    return;
+                }
+                keys.pop();
+            }
+            int width, height;
+            window.getFramebufferSize(width, height);
+            if (width > 0 && height > 0) {
+                present(width, height);
+            }
+            glfwWaitEvents();
+        }
+    }
+
+  private:
+    void present(int width, int height) {
+        auto &window = IRWindow::getWindow();
         const int scale = IRMath::max(1, IRMath::min(width / 900, height / 500));
-        const float fit = IRMath::min(float(width) / kWidth, float(height) / kHeight);
+        const float fit = IRMath::min(float(width) / kWidth, float(height) / m_height);
         const float factor = IRMath::min(float(scale), fit);
         const int w = static_cast<int>(kWidth * factor);
-        const int h = static_cast<int>(kHeight * factor);
+        const int h = static_cast<int>(m_height * factor);
 #if defined(IR_GRAPHICS_OPENGL)
         const int left = (width - w) / 2;
         const int bottom = (height - h) / 2;
 
         GLuint texture, framebuffer;
         ENG_API->glCreateTextures(GL_TEXTURE_2D, 1, &texture);
-        ENG_API->glTextureStorage2D(texture, 1, GL_RGBA8, kWidth, kHeight);
+        ENG_API->glTextureStorage2D(texture, 1, GL_RGBA8, kWidth, m_height);
         ENG_API->glTextureSubImage2D(
             texture,
             0,
             0,
             0,
             kWidth,
-            kHeight,
+            m_height,
             GL_RGBA,
             GL_UNSIGNED_BYTE,
             m_pixels.data()
@@ -117,7 +186,7 @@ class LoadingScreen {
             0,
             0,
             kWidth,
-            kHeight,
+            m_height,
             left,
             bottom + h,
             left + w,
@@ -132,7 +201,7 @@ class LoadingScreen {
             window.getRawWindow(),
             m_pixels.front().data(),
             kWidth,
-            kHeight,
+            m_height,
             w,
             h
         );
@@ -140,38 +209,39 @@ class LoadingScreen {
         window.swapBuffers();
     }
 
-  private:
     enum class Align { LEFT, CENTER, RIGHT };
+
+    const FontGlyph &glyph(char32_t codepoint) {
+        const auto *found = std::as_const(m_font).glyph(codepoint);
+        return found ? *found : m_font.missingGlyph();
+    }
+
     void text(std::string_view line, int x, int baseline, Pixel color, int scale, Align align) {
         if (align != Align::LEFT) {
             int width = 0;
-            for (char c : line) {
-                if (const auto *glyph = std::as_const(m_font).glyph(c)) {
-                    width += glyph->advance_ * scale;
-                }
+            for (std::size_t index = 0; index < line.size();) {
+                width += glyph(decodeUtf8(line, index)).advance_ * scale;
             }
             x -= align == Align::RIGHT ? width : width / 2;
         }
-        for (char c : line) {
-            const auto *glyph = std::as_const(m_font).glyph(c);
-            if (!glyph) {
-                continue;
-            }
-            const auto bitmap = m_font.bitmap(*glyph);
-            const int left = x + glyph->bearingX_ * scale;
-            const int top = baseline - glyph->bearingY_ * scale;
-            for (int y = 0; y < glyph->height_ * scale; ++y) {
-                for (int i = 0; i < glyph->width_ * scale; ++i) {
-                    if (left + i >= 0 && left + i < kWidth && top + y >= 0 && top + y < kHeight &&
-                        bitmap[(y / scale) * glyph->width_ + i / scale]) {
+        for (std::size_t index = 0; index < line.size();) {
+            const FontGlyph &drawn = glyph(decodeUtf8(line, index));
+            const auto bitmap = m_font.bitmap(drawn);
+            const int left = x + drawn.bearingX_ * scale;
+            const int top = baseline - drawn.bearingY_ * scale;
+            for (int y = 0; y < drawn.height_ * scale; ++y) {
+                for (int i = 0; i < drawn.width_ * scale; ++i) {
+                    if (left + i >= 0 && left + i < kWidth && top + y >= 0 && top + y < m_height &&
+                        bitmap[(y / scale) * drawn.width_ + i / scale]) {
                         m_pixels[(top + y) * kWidth + left + i] = color;
                     }
                 }
             }
-            x += glyph->advance_ * scale;
+            x += drawn.advance_ * scale;
         }
     }
 
+    int m_height = kHeight;
     FontStrike m_font;
     std::vector<Pixel> m_pixels = std::vector<Pixel>(kWidth * kHeight, kBackground);
 };
@@ -266,8 +336,17 @@ void Startup::shader(std::string_view file) {
     phase(30, (IRPlatform::kIsOpenGL ? "Linking " : "Compiling ") + label);
 }
 
-void Startup::finish() {
-    phase(98, "Rendering first frame");
+void Startup::showFailure(std::string_view reason) {
+    if (!m_state->screen_) {
+        m_state->screen_ = std::make_unique<LoadingScreen>(DecodedImage{});
+    }
+    m_state->screen_->showFailure(reason);
+}
+
+void Startup::finish(bool renderFirstFrame) {
+    if (renderFirstFrame) {
+        phase(98, "Rendering first frame");
+    }
     trace("start");
     if (t_startup == this) {
         t_startup = nullptr;

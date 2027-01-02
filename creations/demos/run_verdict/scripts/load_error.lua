@@ -1,0 +1,1 @@
+error("intentional startup failure")

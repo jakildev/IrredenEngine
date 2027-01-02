@@ -23,7 +23,8 @@ class Startup {
     void open(bool visible);
     void phase(int progress, std::string_view message);
     void pipeline(bool present, std::size_t completed, std::size_t total);
-    void finish();
+    void showFailure(std::string_view reason);
+    void finish(bool renderFirstFrame = true);
     void trace(const char *phase) const;
     bool timing() const {
         return m_timing;
