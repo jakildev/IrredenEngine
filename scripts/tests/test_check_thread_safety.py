@@ -21,6 +21,7 @@ import check_thread_safety as subject  # noqa: E402
 
 HEADER_DIR = subject.REPO / "engine/common/include"
 DATABASE = subject.REPO / "build/compile_commands.json"
+MIDI_OUT = "engine/audio/src/midi_out.cpp"
 APPLE = "Apple clang version 99.0.0 (test)\n"
 
 QUEUE = """\
@@ -55,6 +56,13 @@ class CheckoutCase(unittest.TestCase):
         path = self.root / source
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+    def edit_entry(self, source, **changes):
+        rows = json.loads(self.database.read_text(encoding="utf-8"))
+        (row,) = [row for row in rows if row["file"] == str(self.root / source)]
+        for key, change in changes.items():
+            row[key] = change(row.get(key))
+        self.database.write_text(json.dumps(rows), encoding="utf-8")
 
     def write_database(self, sources=subject.GUARD_SITES, ffmpeg=1):
         rows = [
@@ -94,6 +102,36 @@ class DatabaseFailures(CheckoutCase):
         self.database.write_text(json.dumps([row]), encoding="utf-8")
         self.assert_incomplete("entry 0: KeyError")
 
+    def test_command_for_another_source(self):
+        midi_in = "engine/audio/src/midi_in.cpp"
+        self.write(midi_in, "")
+        for compiled in (
+            f"-c {self.root / midi_in}",
+            f"-include {self.root / MIDI_OUT} -c {self.root / midi_in}",
+            f"-c {self.root / MIDI_OUT} {self.root / midi_in}",
+            f"-c -o {self.root / MIDI_OUT}",
+            "@flags.rsp",
+        ):
+            with self.subTest(compiled=compiled):
+                self.write_database()
+                self.edit_entry(MIDI_OUT, command=lambda _, args=compiled: f"c++ {args}")
+                self.assert_incomplete(r"entry 0: .*the command for \S*midi_out\.cpp compiles")
+
+    def test_source_relative_to_the_working_directory(self):
+        self.edit_entry(MIDI_OUT, command=lambda _: f"c++ -c {MIDI_OUT}")
+        self.assertEqual(len(subject.load_entries(self.root, self.database)), 3)
+        self.edit_entry(MIDI_OUT, directory=lambda _: str(self.root / "engine"))
+        self.assert_incomplete("the command for")
+
+    def test_argument_vector_that_is_not_a_list_of_strings(self):
+        for arguments in (f"c++ -c {self.root / MIDI_OUT}", [], None, ["c++", 1]):
+            with self.subTest(arguments=arguments):
+                self.edit_entry(MIDI_OUT, arguments=lambda _, value=arguments: value)
+                self.assert_incomplete("entry 0: ValueError")
+        self.write_database()
+        self.edit_entry(MIDI_OUT, command=lambda _: None)
+        self.assert_incomplete("entry 0: ValueError")
+
     def test_entries_of_other_modules_are_ignored(self):
         self.write_database((*subject.GUARD_SITES, "engine/math/src/other.cpp"))
         entries = subject.load_entries(self.root, self.database)
@@ -128,7 +166,7 @@ class FakeCompiler(CheckoutCase):
         super().setUp()
         self.commands = []
         self.answers = {}
-        self.probe = f":{subject.PROBE_LINE}:9: warning: w [-Wthread-safety-analysis]"
+        self.probe = ":{}:9: warning: w [-Wthread-safety-analysis]"
         for patcher in (
             patch.object(subject.sys, "platform", "darwin"),
             patch.object(subject.subprocess, "run", side_effect=self.compile),
@@ -142,7 +180,11 @@ class FakeCompiler(CheckoutCase):
         self.commands.append(command)
         source = next(argument for argument in command if argument.endswith(".cpp"))
         if source.endswith("probe.cpp"):
-            return subprocess.CompletedProcess(command, 0, "", f"{source}{self.probe}\n")
+            lines = [subject.PROBE_LINE]
+            if "-DIR_VIDEO_HAS_FFMPEG=1" in command:
+                lines.append(subject.FFMPEG_PROBE_LINE)
+            text = "".join(f"{source}{self.probe.format(line)}\n" for line in lines)
+            return subprocess.CompletedProcess(command, 0, "", text)
         name = str(Path(source).relative_to(self.root))
         status, stderr = self.answers.get(name, (0, ""))
         return subprocess.CompletedProcess(command, status, "", stderr)
@@ -160,6 +202,16 @@ class FakeCompiler(CheckoutCase):
                 self.assertNotIn(flag, command)
             for flag in ("-std=gnu++23", "-DIR_VIDEO_HAS_FFMPEG=1", "-fsyntax-only"):
                 self.assertIn(flag, command)
+
+    def test_each_distinct_set_of_flags_is_probed_once(self):
+        def probes():
+            self.commands.clear()
+            self.check()
+            return len(self.commands) - len(subject.GUARD_SITES)
+
+        self.assertEqual(probes(), 1)
+        self.edit_entry(MIDI_OUT, command=lambda command: f"{command} -DOTHER")
+        self.assertEqual(probes(), 2)
 
     def test_missing_guard_site(self):
         self.write_database(subject.GUARD_SITES[1:])
@@ -265,6 +317,32 @@ class PlantedInScratch(CheckoutCase):
         relock = "IRThreadSafety::UniqueLock lock(mutex); lock.unlock(); {} lock.lock(); {}"
         self.assert_findings(1, relock.format("count = 1;", ""))
         self.assert_findings(0, relock.format("", "count = 1;"))
+
+    def test_flags_that_undo_the_ffmpeg_definition(self):
+        for flags in (
+            "-UIR_VIDEO_HAS_FFMPEG -DIR_VIDEO_HAS_FFMPEG=0",
+            "-U IR_VIDEO_HAS_FFMPEG",
+            "-Wp,-UIR_VIDEO_HAS_FFMPEG",
+        ):
+            with self.subTest(flags=flags):
+                self.write_database()
+                self.edit_entry(subject.RECORDER, command=lambda c, more=flags: f"{c} {more}")
+                out, err = io.StringIO(), io.StringIO()
+                with (
+                    patch.object(subject, "REPO", self.root),
+                    contextlib.redirect_stdout(out),
+                    contextlib.redirect_stderr(err),
+                ):
+                    self.assertEqual(subject.main(["--build-dir", str(self.root)]), 2)
+                self.assertIn("FFmpeg queue: NOT analyzed", out.getvalue())
+                self.assertIn("without FFmpeg", err.getvalue())
+
+    def test_flags_that_skip_the_analysis_of_one_source(self):
+        for flags in ("-E", "-Xclang -Wno-thread-safety-analysis"):
+            with self.subTest(flags=flags):
+                self.write_database()
+                self.edit_entry(MIDI_OUT, command=lambda c, more=flags: f"{c} {more}")
+                self.assert_incomplete(f"unsupported analysis: .* with the flags of {MIDI_OUT}")
 
     def test_compile_error(self):
         self.write(subject.RECORDER, "#include <absent.hpp>\n")

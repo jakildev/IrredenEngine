@@ -23,7 +23,7 @@ them, each unique finding and the elapsed time.
 | Exit | Meaning |
 |---|---|
 | 0 | Analysis complete. Findings are advisory and do not change the status. |
-| 2 | Analysis incomplete. Each `incomplete:` line names a cause: a missing or malformed compile database, a source with no entry, an unsupported toolchain, a failed compile, a guard with no effect, or a stub recorder built without FFmpeg. A short findings list proves nothing here. |
+| 2 | Analysis incomplete. Each `incomplete:` line names a cause: a missing or malformed compile database, a source with no entry, a command that compiles another source, an unsupported toolchain, flags that turn the analysis off, a failed compile, a guard with no effect, or a stub recorder built without FFmpeg. A short findings list proves nothing here. |
 
 ## Contracts
 

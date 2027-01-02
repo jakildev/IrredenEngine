@@ -70,6 +70,7 @@ DIAGNOSTIC = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): (?P<level>warning|error|fatal error): "
     r"(?P<message>.*?)(?: \[(?P<flag>-W[^\]]+)\])?$"
 )
+SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".m", ".mm"}
 # A guard the analyzer could not apply checks nothing.
 BROKEN_GUARD_FLAG = "-Wthread-safety-attributes"
 
@@ -90,9 +91,17 @@ struct Probe {
     void unlocked() {
         value = 1;  // expected finding
     }
+#if IR_VIDEO_HAS_FFMPEG
+    void unlockedWithFfmpeg() {
+        value = 1;  // expected finding with FFmpeg
+    }
+#endif
 };
 """
 PROBE_LINE = PROBE.splitlines().index("        value = 1;  // expected finding") + 1
+FFMPEG_PROBE_LINE = (
+    PROBE.splitlines().index("        value = 1;  // expected finding with FFmpeg") + 1
+)
 
 
 class Incomplete(Exception):
@@ -126,6 +135,26 @@ class Report:
     seconds: float
 
 
+def recorded_arguments(row, directory, file):
+    """The argument vector of a database row, which must compile exactly `file`."""
+    if "arguments" in row:
+        arguments = row["arguments"]
+        if not isinstance(arguments, list) or not all(isinstance(each, str) for each in arguments):
+            raise ValueError("arguments is not a list of strings")
+    elif isinstance(row["command"], str):
+        arguments = shlex.split(row["command"])
+    else:
+        raise ValueError("command is not a string")
+    compiled = [
+        argument
+        for argument in kept_arguments(arguments)
+        if not argument.startswith("-") and Path(argument).suffix in SOURCE_SUFFIXES
+    ]
+    if [os.path.realpath(directory / each) for each in compiled] != [os.path.realpath(file)]:
+        raise ValueError(f"the command for {file} compiles {compiled or 'no source'}")
+    return tuple(arguments)
+
+
 def load_entries(root, database):
     """The audio and video entries of a CMake compile database."""
     try:
@@ -147,12 +176,12 @@ def load_entries(root, database):
             source = os.path.relpath(os.path.realpath(file), root)
             if not source.startswith(tuple(f"{module}/" for module in MODULES)):
                 continue
-            arguments = row.get("arguments") or shlex.split(row["command"])
+            arguments = recorded_arguments(row, directory, file)
         except (KeyError, TypeError, AttributeError, ValueError) as error:
             raise Incomplete(
                 f"malformed compile database {database}: entry {index}: {error!r}"
             ) from None
-        entries.append(Entry(source, file, directory, tuple(arguments)))
+        entries.append(Entry(source, file, directory, arguments))
     return entries
 
 
@@ -182,19 +211,27 @@ def apple_clang_version():
     return version
 
 
+def kept_arguments(arguments):
+    """The arguments after the compiler, without DROPPED_FLAGS and their values."""
+    kept = []
+    rest = iter(arguments[1:])
+    for argument in rest:
+        if argument not in DROPPED_FLAGS:
+            kept.append(argument)
+        elif DROPPED_FLAGS[argument]:
+            next(rest, None)
+    return kept
+
+
 def analysis_command(entry, source=None):
     """`entry` as a syntax-only analysis, of `source` when one is given."""
-    own_source = os.path.realpath(entry.file)
-    kept = []
-    arguments = iter(entry.arguments[1:])
-    for argument in arguments:
-        if argument in DROPPED_FLAGS:
-            if DROPPED_FLAGS[argument]:
-                next(arguments, None)
-        elif source and os.path.realpath(entry.directory / argument) == own_source:
-            kept.append(str(source))
-        else:
-            kept.append(argument)
+    kept = kept_arguments(entry.arguments)
+    if source:
+        own_source = os.path.realpath(entry.file)
+        kept = [
+            str(source) if os.path.realpath(entry.directory / argument) == own_source else argument
+            for argument in kept
+        ]
     return [COMPILER, *kept, *ANALYSIS_FLAGS]
 
 
@@ -232,16 +269,35 @@ def run_analysis(root, entry, command):
     return findings, problems
 
 
-def probe_analysis(root, entry):
-    """Refuse a toolchain that misses a planted write or flags a locked one."""
+def probe_analysis(root, entries):
+    """The sources that compile with FFmpeg, according to the compiler.
+
+    Refuses flags under which it misses a planted write or flags a locked one:
+    they can also hide the findings of the real source. Each distinct set of
+    flags is probed once.
+    """
+    with_ffmpeg = set()
+    answers = {}
     with tempfile.TemporaryDirectory(prefix="ir-thread-safety-") as scratch:
-        source = Path(scratch) / "probe.cpp"
-        source.write_text(PROBE, encoding="utf-8")
-        findings, problems = run_analysis(root, entry, analysis_command(entry, source))
-    lines = [finding.line for finding in findings]
-    if problems or lines != [PROBE_LINE]:
-        detail = problems[0] if problems else f"findings on lines {lines}, not [{PROBE_LINE}]"
-        raise Incomplete(f"unsupported analysis: the toolchain probe gave a wrong answer: {detail}")
+        probe = Path(scratch) / "probe.cpp"
+        probe.write_text(PROBE, encoding="utf-8")
+        for entry in entries:
+            command = analysis_command(entry, probe)
+            key = (entry.directory, *command)
+            if key not in answers:
+                answers[key] = run_analysis(root, entry, command)
+            findings, problems = answers[key]
+            lines = sorted(finding.line for finding in findings)
+            if lines == [PROBE_LINE, FFMPEG_PROBE_LINE]:
+                with_ffmpeg.add(entry.source)
+            elif lines != [PROBE_LINE]:
+                problems = problems or [f"findings on lines {lines}, not [{PROBE_LINE}]"]
+            if problems:
+                raise Incomplete(
+                    "unsupported analysis: the toolchain probe gave a wrong answer "
+                    f"with the flags of {entry.source}: {problems[0]}"
+                )
+    return with_ffmpeg
 
 
 def check(root, database, extra_flags=()):
@@ -252,15 +308,12 @@ def check(root, database, extra_flags=()):
     version = apple_clang_version()
     problems = [f"no compile entry for {source}" for source in missing_sources(root, entries)]
 
-    recorder = next((entry for entry in entries if entry.source == RECORDER), None)
-    ffmpeg = recorder is not None and "-DIR_VIDEO_HAS_FFMPEG=1" in recorder.arguments
-    if recorder is not None:
-        probe_analysis(root, recorder)
-        if not ffmpeg:
-            problems.append(
-                "queue coverage: this tree builds the recorder as a stub without FFmpeg, "
-                "so the encoder queue was not analyzed"
-            )
+    ffmpeg = RECORDER in probe_analysis(root, entries)
+    if not ffmpeg and any(entry.source == RECORDER for entry in entries):
+        problems.append(
+            "queue coverage: this tree builds the recorder as a stub without FFmpeg, "
+            "so the encoder queue was not analyzed"
+        )
 
     def analyze(entry):
         return run_analysis(root, entry, [*analysis_command(entry), *extra_flags])
