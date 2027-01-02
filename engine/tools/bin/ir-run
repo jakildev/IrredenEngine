@@ -358,9 +358,10 @@ Run mode
         When the dynamic loader stopped the program before main, the line
         ends with reason=missing-library library=<file name>, and the result
         file carries the same two fields. Read from the loader's own message
-        about this program on stderr, with the status it exits with: macOS
-        dyld (134) and glibc (127). A library that is there but cannot be
-        used keeps the plain line, as does native Windows, which names none.
+        about this program, when that is all it wrote to stderr, with the
+        status it exits with: macOS dyld (134) and glibc (127). A library
+        that is there but cannot be used keeps the plain line, as does native
+        Windows, which names none.
     ir-run: RESULT=HOST-CLOSED exe=<name> exit=<rc> event=Application-Hang/1002 at=<time>
         Native Windows only: the host's hang handling closed a Not
         Responding window (Task Manager "End task", the not-responding
@@ -1134,14 +1135,16 @@ ir_host_closed_event() {
 }
 
 # ir_missing_library <rc>: the file name of the library the dynamic loader
-# could not find for this launch, or nothing. A program can launch another one
-# that shares its stderr, so a loader message counts only beside the status that
-# loader exits with, and only when it names this launch: dyld prints the pid,
-# glibc the command it was started as. An older dyld prints no pid, so there the
-# program it names as the referrer must be this executable. A library that is
-# there but cannot be used is no missing library. The text is the program's to
-# write, so the name is cut to its last path component, to a safe character set
-# and to 128 bytes. Never fails.
+# could not find for this launch, or nothing. A program can launch another one,
+# even of its own name, that shares its stderr. The loader stops a program
+# before main, so its message is then all this launch wrote: one other line, a
+# nested ir-run's RESULT among them, means the program ran. Only the lines of
+# the ir-acquire around the launch may stand beside it. The message must also
+# name this launch (dyld prints the pid, glibc the command it was started as,
+# and an older dyld only the program that refers to the library), come with the
+# status that loader exits with, and say that the file is absent. The text is
+# the program's to write, so the name is cut to its last path component, to a
+# safe character set and to 128 bytes. Never fails.
 ir_missing_library() {
     local pid="${PID:-}" name
     [[ "$1" == 134 || "$1" == 127 ]] || return 0
@@ -1152,13 +1155,11 @@ ir_missing_library() {
         function ends(s, tail) {
             return length(s) >= length(tail) && substr(s, length(s) - length(tail) + 1) == tail
         }
-        function settle() {
-            if (candidate != "" && ours && missing) name = candidate
-            candidate = ""
-        }
-        function take(head, is_ours) {
-            settle()
-            candidate = substr($0, length(head) + 1); ours = is_ours; missing = 1
+        function says_absent(reason) {
+            if (reason == "image not found") return 1
+            if (!sub(/^tried: /, "", reason)) return 0
+            if (!gsub(/\047[^\047]*\047 \(no such file(, [^)]*)?\)/, "", reason)) return 0
+            return reason !~ /[^, ]/
         }
         BEGIN {
             exe = ENVIRON["IR_ML_EXE"]
@@ -1166,28 +1167,31 @@ ir_missing_library() {
             absent = ": cannot open shared object file: No such file or directory"
             dyld = "dyld[" pid "]: Library not loaded: "
             old_dyld = "dyld: Library not loaded: "
+            due = "message"
         }
         { sub(/\r$/, "") }
-        rc == 127 {
-            if (starts($0, glibc) && ends($0, absent))
-                name = substr($0, length(glibc) + 1, length($0) - length(glibc) - length(absent))
-            next
+        /^ir-acquire: / || /(^|\/)ir-acquire: line [0-9]+: / { next }
+        due == "message" && rc == 127 && starts($0, glibc) && ends($0, absent) {
+            name = substr($0, length(glibc) + 1, length($0) - length(glibc) - length(absent))
+            ours = missing = 1; due = "end"; next
         }
-        pid != "" && starts($0, dyld) { take(dyld, 1); next }
-        starts($0, old_dyld) { take(old_dyld, 0); next }
-        candidate == "" { next }
-        /^  Referenced from: / { if (ends($0, "/" exe)) ours = 1; next }
-        /^  Reason: / {
-            reason = substr($0, 11)
-            if (reason ~ /^no suitable image found/) missing = 0
-            if (sub(/^tried: /, "", reason)) {
-                gsub(/\047[^\047]*\047 \(no such file[^)]*\)/, "", reason)
-                if (reason ~ /[^, ]/) missing = 0
-            }
-            next
+        due == "message" && rc == 134 && pid != "" && starts($0, dyld) {
+            name = substr($0, length(dyld) + 1)
+            ours = missing = 1; due = "referrer"; next
         }
-        { settle() }
-        END { settle(); print name }
+        due == "message" && rc == 134 && starts($0, old_dyld) {
+            name = substr($0, length(old_dyld) + 1)
+            missing = 1; due = "referrer"; next
+        }
+        due == "referrer" && /^  Referenced from: / {
+            if (ends($0, "/" exe)) ours = 1
+            due = "reason"; next
+        }
+        (due == "referrer" || due == "reason") && /^  Reason: / {
+            missing = says_absent(substr($0, 11)); due = "end"; next
+        }
+        { ours = 0; exit }
+        END { if (ours && missing) print name }
     ' "$SCAN_ERR_LOG" 2>/dev/null)" || return 0
     name="${name##*/}"
     name="$(printf '%s' "$name" | LC_ALL=C tr -c 'A-Za-z0-9._+@~-' '_')"
@@ -1300,10 +1304,15 @@ ir_foreground_stderr_begin() {
     STDERR_COPY_PID=$!
 }
 
-# The keeper ignores every gentler signal.
+# The keeper ignores every gentler signal. At its limit it ends long before the
+# program may, and its pid is then free for any other process, so only a keeper
+# this shell still lists as running is signalled.
 ir_stop_stderr_keeper() {
     [[ -n "${STDERR_KEEP_PID:-}" ]] || return 0
-    { kill -KILL "$STDERR_KEEP_PID" && wait "$STDERR_KEEP_PID"; } 2>/dev/null || true
+    if grep -qx "$STDERR_KEEP_PID" <<<"$(jobs -pr)"; then
+        kill -KILL "$STDERR_KEEP_PID" 2>/dev/null || true
+    fi
+    wait "$STDERR_KEEP_PID" 2>/dev/null || true
     STDERR_KEEP_PID=""
 }
 
