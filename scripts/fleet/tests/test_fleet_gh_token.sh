@@ -10,10 +10,14 @@
 #
 # Covers: unconfigured guarded-empty, cache hit (no mint), cache miss (mint +
 # cache write), JWT payload shape (iss + 10-min window), stale-margin boundary
-# (re-mint inside / serve outside), and the lock stale-owner cleanup,
-# live-owner and fresh pid-less fallback paths.
+# (re-mint inside / serve outside), the lock stale-owner cleanup, live-owner
+# and fresh pid-less fallback paths, and the key-permission latch and alert
+# (`stat` stubbed to read the mode from a fixture, `OSTYPE` pinned per case).
 
 set -euo pipefail
+
+# A fleet pane exports `user`, which makes the subject exit before every case.
+unset FLEET_GH_IDENTITY
 
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 source "$(dirname "$0")/lib_preflight.sh"
@@ -32,6 +36,7 @@ KEY="$TMPROOT/app-key.pem"
 openssl genrsa -out "$KEY" 2048 >/dev/null 2>&1
 chmod 600 "$KEY"
 EMPTY_CONF="$TMPROOT/nonexistent.conf"   # deliberately absent → never sourced
+export FLEET_ALERTS_DIR="$TMPROOT/alerts"   # no case may write a live alert
 
 APP_ID="123456"
 INSTALL_ID="7891011"
@@ -186,7 +191,7 @@ set +e
 err=$(FLEET_UP_CONF="$EMPTY_CONF" FLEET_STATE_DIR="$sd" \
       FLEET_GH_APP_ID="$APP_ID" FLEET_GH_APP_INSTALLATION_ID="$INSTALL_ID" \
       FLEET_GH_APP_KEY_PATH="$LOOSE_KEY" PATH="$TMPROOT/bin:$PATH" \
-      "$GHT" 2>&1 >/dev/null); rc=$?
+      OSTYPE=linux-gnu "$GHT" 2>&1 >/dev/null); rc=$?
 set -e
 assert_eq "$rc" "0" "loose-perm key -> still exit 0 (warn, not fail)"
 case "$err" in *"group/other-readable"*) ok "loose-perm key -> warns on stderr";; *) bad "loose-perm key -> missing warning: [$err]";; esac
@@ -231,5 +236,130 @@ assert_no_path "$CURL_STUB_ARGS" "no lock primitive -> no unlocked mint"
 assert_no_path "$sd/gh-app-token.lock" "no lock primitive -> no lock directory created"
 (( elapsed < 5 )) && ok "no lock primitive -> skips the retry loop (${elapsed}s)" \
     || bad "no lock primitive -> took ${elapsed}s (retry loop ran)"
+
+# --- Case 10: the key-permission latch and alert ---
+# The stub answers only the GNU spelling the subject tries first. An empty mode
+# fixture makes it fail, as does the BSD fallback, so no mode is read.
+mkdir -p "$TMPROOT/statbin"
+cat > "$TMPROOT/statbin/stat" <<'SH'
+#!/usr/bin/env bash
+[[ $# -eq 3 && "$1" == -c && "$2" == '%a' && -e "$3" ]] || exit 1
+mode=""
+read -r mode < "$STAT_STUB_MODE" || true
+[[ -n "$mode" ]] || exit 1
+printf '%s\n' "$mode"
+SH
+chmod +x "$TMPROOT/statbin/stat"
+export STAT_STUB_MODE="$TMPROOT/mode"
+export CURL_STUB_ARGS="$TMPROOT/args_c10"
+export CURL_STUB_BODY='{"token":"x","expires_at":"2099-01-01T00:00:00Z"}'
+PERM_ERR="$TMPROOT/perm.err"
+
+new_perm_case() { # new_perm_case <name> — fresh state and alerts directories
+    psd="$TMPROOT/perm-$1"
+    pad="$psd/alerts"
+    record="$psd/gh-app-token.key-perms"
+    alert="$pad/gh-token-key-perms"
+    mkdir -p "$psd"
+    write_cache "$psd" "ghs_PERM" 100000
+}
+
+# run_perms <ostype> <mode> <calls> — sets WARNINGS, OTHER_ERR (stderr lines
+# that are not the warning) and BAD_CALLS (calls without exit 0 plus the token).
+run_perms() {
+    local i out rc
+    printf '%s\n' "$2" > "$STAT_STUB_MODE"
+    : > "$PERM_ERR"
+    BAD_CALLS=0
+    for (( i = 0; i < $3; i++ )); do
+        rc=0
+        out=$(FLEET_UP_CONF="$EMPTY_CONF" FLEET_STATE_DIR="$psd" FLEET_ALERTS_DIR="$pad" \
+              FLEET_GH_APP_ID="$APP_ID" FLEET_GH_APP_INSTALLATION_ID="$INSTALL_ID" \
+              FLEET_GH_APP_KEY_PATH="$KEY" PATH="$TMPROOT/statbin:$TMPROOT/bin:$PATH" \
+              OSTYPE="$1" "$GHT" 2>>"$PERM_ERR") || rc=$?
+        [[ "$rc" == 0 && "$out" == ghs_PERM ]] || BAD_CALLS=$((BAD_CALLS + 1))
+    done
+    WARNINGS=$(grep -c 'group/other-readable' "$PERM_ERR" || true)
+    OTHER_ERR=$(grep -vc 'group/other-readable' "$PERM_ERR" || true)
+}
+alert_line() { [[ -f "$alert" ]] && head -n 1 "$alert" || true; }
+
+for ostype in msys cygwin; do
+    new_perm_case "$ostype"
+    run_perms "$ostype" 644 20
+    assert_eq "$WARNINGS" "0" "$ostype, 644 x20 -> no warning"
+    assert_eq "$BAD_CALLS" "0" "$ostype -> every call serves the token"
+    assert_no_path "$alert" "$ostype -> no alert"
+done
+
+new_perm_case latch
+run_perms linux-gnu 644 20
+assert_eq "$WARNINGS" "1" "644 x20 -> one warning"
+assert_eq "$BAD_CALLS" "0" "644 x20 -> every call serves the token"
+assert_contains "$(alert_line)" "since=20" "alert carries since="
+assert_contains "$(alert_line)" "mode=644 path='$KEY'" "alert carries the mode, then the quoted path"
+run_perms linux-gnu 600 1
+assert_eq "$WARNINGS" "0" "healed to 600 -> no warning"
+assert_no_path "$alert" "healed to 600 -> alert removed"
+assert_no_path "$record" "healed to 600 -> record removed"
+run_perms linux-gnu 644 20
+assert_eq "$WARNINGS" "1" "widened again x20 -> one warning"
+[[ -f "$alert" ]] && ok "widened again -> alert present" || bad "widened again -> no alert"
+
+new_perm_case discarded
+printf '644\n' > "$STAT_STUB_MODE"
+FLEET_UP_CONF="$EMPTY_CONF" FLEET_STATE_DIR="$psd" FLEET_ALERTS_DIR="$pad" \
+    FLEET_GH_APP_ID="$APP_ID" FLEET_GH_APP_INSTALLATION_ID="$INSTALL_ID" \
+    FLEET_GH_APP_KEY_PATH="$KEY" PATH="$TMPROOT/statbin:$TMPROOT/bin:$PATH" \
+    OSTYPE=linux-gnu "$GHT" >/dev/null 2>&1 || true
+[[ -f "$alert" ]] && ok "stderr discarded -> alert still present" || bad "stderr discarded -> no alert"
+
+new_perm_case blocked-alerts
+: > "$pad"   # the alerts directory path is a regular file
+run_perms linux-gnu 644 2
+(( WARNINGS >= 1 )) && ok "unwritable alerts dir -> warns" || bad "unwritable alerts dir -> silent"
+assert_eq "$OTHER_ERR" "0" "unwritable alerts dir -> no other stderr"
+assert_eq "$BAD_CALLS" "0" "unwritable alerts dir -> exit 0, token on stdout"
+
+new_perm_case lost-alert
+run_perms linux-gnu 644 1
+printf '2000-01-01T00:00:00Z 644 %s\n' "$KEY" > "$record"
+rm -f "$alert"
+run_perms linux-gnu 644 1
+assert_eq "$WARNINGS" "0" "record without alert -> quiet"
+assert_contains "$(alert_line)" "since=2000-01-01T00:00:00Z" "record without alert -> alert rewritten from the record"
+
+new_perm_case lost-record
+run_perms linux-gnu 644 1
+rm -f "$record"
+run_perms linux-gnu 600 1
+assert_eq "$WARNINGS" "0" "alert without record, healthy -> quiet"
+assert_no_path "$alert" "alert without record, healthy -> alert removed"
+
+new_perm_case garbage
+printf 'not a record\n' > "$record"
+run_perms linux-gnu 644 2
+assert_eq "$WARNINGS" "1" "garbage record -> one warning"
+assert_eq "$BAD_CALLS" "0" "garbage record -> exit 0, token on stdout"
+[[ -f "$alert" ]] && ok "garbage record -> alert present" || bad "garbage record -> no alert"
+
+new_perm_case record-dir
+mkdir -p "$record"
+run_perms linux-gnu 644 2
+(( WARNINGS >= 1 )) && ok "record is a directory -> warns" || bad "record is a directory -> silent"
+assert_eq "$OTHER_ERR" "0" "record is a directory -> no other stderr"
+assert_eq "$BAD_CALLS" "0" "record is a directory -> exit 0, token on stdout"
+
+new_perm_case remode
+run_perms linux-gnu 644 1
+run_perms linux-gnu 640 2
+assert_eq "$WARNINGS" "1" "644 then 640 x2 -> one new warning"
+assert_contains "$(alert_line)" "mode=640" "644 then 640 -> alert names 640"
+
+new_perm_case no-mode
+run_perms linux-gnu 644 1
+run_perms linux-gnu "" 1
+assert_eq "$WARNINGS" "0" "stat fails -> quiet"
+[[ -f "$alert" ]] && ok "stat fails -> alert kept" || bad "stat fails -> alert cleared"
 
 summarize "fleet-gh-token tests"
