@@ -52,6 +52,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -267,8 +268,18 @@ inline void bindSyntheticInput(LuaScript &script) {
         );
     };
 
-    lua["IRInput"]["injectMouseMove"] = [](lua_Integer x, lua_Integer y) {
-        IRInput::injectMouseMove(IRMath::ivec2{static_cast<int>(x), static_cast<int>(y)});
+    lua["IRInput"]["injectMouseMove"] = [](double x, double y) {
+        const auto windowPoint = [](double value) {
+            if (!(value >= std::numeric_limits<int>::min() &&
+                  value <= std::numeric_limits<int>::max()) ||
+                value != IRMath::floor(value)) {
+                throw std::invalid_argument(
+                    "IRInput.injectMouseMove requires whole window points in the int range"
+                );
+            }
+            return static_cast<int>(value);
+        };
+        IRInput::injectMouseMove(IRMath::ivec2{windowPoint(x), windowPoint(y)});
     };
 
     lua["IRInput"]["injectScroll"] = [](double xOffset, double yOffset) {
