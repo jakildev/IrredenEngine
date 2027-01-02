@@ -647,9 +647,9 @@ changes nothing.
 checkout of a local branch, so the nested checkout takes the commit of origin's
 branch with a detached HEAD, and the supervisor writes
 `.git/irreden-launcher-follow` there: `branch=<name>`, `commit=<HEAD>` and
-`move=<hash of the branch and HEAD's newest reflog entry>`. Later Dock launches
-fast-forward that HEAD to origin's branch under the same rules as above, and
-rewrite the record. This is safe for these reasons:
+`move=<hash of the branch, HEAD's newest reflog entry and the number of entries
+equal to it>`. Later Dock launches fast-forward that HEAD to origin's branch
+under the same rules as above, and rewrite the record. This is safe for these reasons:
 
 - The other worktree has its own HEAD, index and files, and the switch and the
   merge here write none of them. They write no local branch either, so the
@@ -662,7 +662,9 @@ rewrite the record. This is safe for these reasons:
   the supervisor would write for HEAD as it is now, and a symlink never counts.
   A commit, switch or reset by hand in the checkout changes the newest reflog
   entry and ends the following, also when HEAD comes back to the same commit;
-  the next launch drops the record. A lost or cut-short record does the same,
+  the next launch drops the record. A reflog entry's time is in seconds, so a
+  move by hand can write the same entry again; the number of equal entries then
+  differs. A lost or cut-short record does the same,
   and so does one with another branch's name in it, since `move` covers the name.
   The checkout is then on no branch, and nothing moves it.
 - Without evidence of the move there is no following. The newest reflog entry
@@ -1335,14 +1337,14 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     later launches advance it, while that worktree's HEAD, branch, index bytes
     and files stay identical. The checkout stays byte-identical when offline,
     edited, fetched with a refspec that leaves the branch out, in a bisect,
-    moved away and back by hand, with a record that is damaged, names another
+    moved away and back by hand, also within one second, with a record that is damaged, names another
     branch or is a symlink, with a reflog that is missing, empty or lacks the
     move, and when origin rewrote or deleted the branch.
   - **The offers** (`test_ir_launcher_nested_offers.sh`). Order, ties, a name on
     both sides, the cap with more than 24 local branches, the default past the
     cap, a default only a local copy is left of, and each refusal in the report
-    followed by the same refusal of a request. Eleven collisions between an
-    ignored file or directory and a tracked one match what git refuses, five of
+    followed by the same refusal of a request. Fourteen collisions between an
+    ignored file or directory and a tracked one match what git refuses, eight of
     them with names git prints quoted. Five changes made while the window is
     open, between the offer and the request for it, are each judged again: an
     edit, a new ignored file, a deleted branch, and a worktree that takes a

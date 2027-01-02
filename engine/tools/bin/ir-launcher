@@ -504,13 +504,17 @@ revision_in() {
 
 # follow_record <dir> <branch> — the record of a detached HEAD that follows
 # origin's <branch>: the commit it is on, and a hash of the branch with HEAD's
-# newest reflog entry. That entry is the move that put HEAD there, so a checkout
-# that left and came back to the same commit no longer matches. Fails when the
-# reflog does not show how HEAD got to its commit: a repository can keep none.
+# newest reflog entry and how many entries read the same. That entry is the move
+# that put HEAD there, so a checkout that left and came back to the same commit
+# no longer matches. An entry's time is in seconds, so two moves can read the
+# same; each one adds to the count. Fails when the reflog does not show how HEAD
+# got to its commit: a repository can keep none.
 follow_record() {
     local commit entry move
     commit="$(revision_in "$1")"
-    entry="$(git_in "$1" reflog show -1 --date=unix --format='%H %gd %gs' HEAD 2>/dev/null)" || return 1
+    entry="$(git_in "$1" reflog show --date=unix --format='%H %gd %gs' HEAD 2>/dev/null |
+        LC_ALL=C awk 'NR == 1 { newest = $0 } $0 == newest { count++ } END { print newest; print count + 0 }')" ||
+        return 1
     [[ -n "$commit" && "$entry" == "$commit "* ]] || return 1
     move="$(printf '%s\n' "$2" "$entry" | git hash-object --stdin)" && [[ -n "$move" ]] || return 1
     printf 'branch=%s\ncommit=%s\nmove=%s\n' "$2" "$commit" "$move"
@@ -612,36 +616,36 @@ branch_tips() {
 # ignored_conflicts <dir> <tree...> — `conflict<TAB>tree<TAB>path` for each
 # tree that holds a file where the checkout has an ignored one, which a switch
 # would have to replace. It reads the clean checkout as HEAD's tree plus its
-# ignored files. Names are compared as raw bytes, which git prints only with -z:
-# NUL ends a name there, and \037 stands for a newline inside one while awk reads
-# them. A control character in a printed path is a `?`.
+# ignored files. Names stay in git's quoted form, without the quotes, until the
+# file system is asked: with core.quotePath each byte has one spelling there, and
+# none of them is a tab or a newline. A control character in a printed path is a
+# `?`.
 ignored_conflicts() {
-    local dir="$1" from found tree path at tab=$'\t' newline=$'\n' stand_in=$'\037'
+    local dir="$1" from found tree path at tab=$'\t'
     shift
     from="$(git_in "$dir" rev-parse --verify --quiet 'HEAD^{tree}')" || return 0
     (( $# > 0 )) || return 0
     {
-        git_in "$dir" ls-files -z --others --ignored --exclude-standard \
+        git_in "$dir" -c core.quotePath=true ls-files --others --ignored --exclude-standard \
             --directory --no-empty-directory 2>/dev/null
-        printf '\0'
+        echo
         printf '%s\n' "$@" | sed "s/^/$from /" |
-            git_in "$dir" diff-tree --stdin -z -r --no-renames --diff-filter=A --name-only 2>/dev/null
-    } | LC_ALL=C tr '\n\000' '\037\n' | LC_ALL=C awk -v from="$from " '
+            git_in "$dir" -c core.quotePath=true diff-tree --stdin -r --no-renames --diff-filter=A \
+                --name-status 2>/dev/null
+    } | LC_ALL=C awk '
+        function unquote() { if (sub(/^"/, "")) sub(/"$/, "") }
         !trees && $0 == "" { trees = 1; next }
         !trees {
+            unquote()
             whole = sub(/\/$/, "")
             kind[$0] = whole ? "dir" : "file"
             for (up = $0; sub(/\/[^\/]*$/, "", up); ) above[up] = 1
             next
         }
+        # A line without a status names the two trees that the next lines compare.
+        !sub(/^A\t/, "") { tree = $2; next }
         {
-            # git ends the line that names the two trees with a newline, so it
-            # is in front of the first name.
-            while (index($0, from) == 1 && (end = index($0, "\037"))) {
-                tree = substr($0, length(from) + 1, end - length(from) - 1)
-                $0 = substr($0, end + 1)
-            }
-            if ($0 == "") next
+            unquote()
             found = ($0 in kind || $0 in above) ? "conflict" : ""
             for (up = $0; !found && sub(/\/[^\/]*$/, "", up); )
                 if (up in kind) found = kind[up] == "file" ? "conflict" : "inside"
@@ -649,7 +653,9 @@ ignored_conflicts() {
         }' | while IFS= read -r path; do
         found="${path%%"$tab"*}" path="${path#*"$tab"}"
         tree="${path%%"$tab"*}" path="${path#*"$tab"}"
-        path="${path//$stand_in/$newline}"
+        # As a format, the quoted form prints the name itself.
+        # shellcheck disable=SC2059
+        printf -v path -- "${path//%/%%}"
         # `inside`: git names an ignored directory without its files.
         at="$dir/$path"
         if [[ "$found" == "inside" && ! -e "$at" && ! -L "$at" ]]; then

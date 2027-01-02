@@ -156,11 +156,16 @@ offers_ignored() {
     tree_branch in-dir out/deep/a
     tree_branch below-file out/deep/a/b
     tree_branch over-parent plain
-    tree_branch beside out/deep/b out/new/c plain/other
+    # The last two differ from an ignored file in one byte.
+    tree_branch beside out/deep/b out/new/c plain/other $'out/a\n7b' 'out/a\0377b'
     # Names git prints quoted, inside an ignored directory and matched themselves.
     local newline=$'plain/two\nlines' tab=$'plain/a\ttab'
-    printf '%s\n' 'two*' 'a?tab' '*"quoted"' >> "$N/.git/info/exclude"
-    for path in 'out/local"config' 'plain/"quoted"' 'out/caf\303\251' "$newline" "$tab"; do
+    # \037 and a digit: read as one octal escape of four digits, it is another byte.
+    local control=$'out/a\0377b' control_file=$'plain/c\037d' deep=$'out/new\nline/x%sy'
+    printf '%s\n' 'two*' 'a?tab' 'c?d' '*"quoted"' >> "$N/.git/info/exclude"
+    for path in 'out/local"config' 'plain/"quoted"' 'out/caf\303\251' "$newline" "$tab" \
+        "$control" "$control_file" "$deep"; do
+        mkdir -p "$(dirname "$N/$path")"
         echo "mine" > "$N/$path"
     done
     tree_branch quote-in-dir 'out/local"config'
@@ -168,11 +173,15 @@ offers_ignored() {
     tree_branch backslash-in-dir 'out/caf\303\251'
     tree_branch newline-file "$newline"
     tree_branch tab-file "$tab"
+    tree_branch control-in-dir "$control"
+    tree_branch control-file "$control_file"
+    tree_branch format-in-dir "$deep"
     git -C "$N" fetch -q origin
     for branch in same-file:local.cfg file-for-dir:out dir-for-file:local.cfg/inside \
         in-dir:out/deep/a below-file:out/deep/a/b over-parent:plain \
         'quote-in-dir:out/local"config' 'quote-file:plain/"quoted"' 'backslash-in-dir:out/caf\303\251' \
-        'newline-file:plain/two?lines' 'tab-file:plain/a?tab'; do
+        'newline-file:plain/two?lines' 'tab-file:plain/a?tab' \
+        'control-in-dir:out/a?7b' 'control-file:plain/c?d' 'format-in-dir:out/new?line/x%sy'; do
         path="${branch#*:}" branch="${branch%%:*}"
         # git agrees, and leaves the checkout as it was.
         ! git -C "$N" switch -q --no-overwrite-ignore --detach "origin/$branch" 2>/dev/null \

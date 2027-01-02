@@ -184,6 +184,29 @@ CASES
     git -C "$N" switch -q --detach "$at"
     stays "a manual move away and back" "skipped checkout is not on a branch"
 
+    # The same with the clock stopped: git writes the launcher's move and the
+    # manual one as equal reflog entries.
+    git -C "$N" switch -q main
+    export GIT_COMMITTER_DATE="2030-01-01T00:00:00Z"
+    follow_topic
+    at=$(nested_head)
+    assert_eq "$(settled 2 follows) $at" "origin $(origin_head topic)" "a stopped clock: the branch is followed"
+    git -C "$N" switch -q main
+    git -C "$N" switch -q --detach "$at"
+    assert_eq "$(git -C "$N" reflog show --date=unix --format='%H %gd %gs' HEAD | grep -cxF \
+        "$(git -C "$N" reflog show -1 --date=unix --format='%H %gd %gs' HEAD)")" "2" \
+        "a stopped clock: both moves read the same"
+    unset GIT_COMMITTER_DATE
+    advance_nested topic "topic D"
+    stays "a manual move in the same second" "skipped checkout is not on a branch"
+
+    # Chosen again at the same commit, it follows from the entry that is there.
+    git --git-dir="$N_REMOTE" update-ref refs/heads/topic "$at"
+    follow_topic
+    git --git-dir="$N_REMOTE" update-ref refs/heads/topic "$(git -C "$N_WORK" rev-parse topic)"
+    dock_session settle
+    assert_eq "$(nested_head)" "$(origin_head topic)" "a stopped clock: choosing it again still advances"
+
     follow_topic
     git -C "$N_WORK" checkout -q -B topic origin/main
     echo "rewritten" > "$N_WORK/content"
