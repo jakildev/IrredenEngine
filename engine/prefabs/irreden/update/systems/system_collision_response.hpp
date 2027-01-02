@@ -649,7 +649,6 @@ template <> struct System<COLLISION_RESPONSE> {
         std::uint64_t queriedCandidates_ = 0;
         // The most hits one query of the dispatch returns.
         std::size_t peakHits_ = 0;
-        std::size_t peakContacts_ = 0;
     };
 
     // One archetype node the dispatch visits, its columns resolved on the main
@@ -1153,7 +1152,6 @@ template <> struct System<COLLISION_RESPONSE> {
         collectQueryNodes();
         for (WorkerCounts &counts : countsByWorker_) {
             counts.peakHits_ = 0;
-            counts.peakContacts_ = 0;
         }
         std::size_t prepared = std::numeric_limits<std::size_t>::max();
         for (std::size_t worker = 0; worker < hitsByWorker_.size(); ++worker) {
@@ -1195,7 +1193,10 @@ template <> struct System<COLLISION_RESPONSE> {
         std::size_t peakContacts = 0;
         for (const WorkerCounts &counts : countsByWorker_) {
             peakHits = IRMath::max(peakHits, counts.peakHits_);
-            peakContacts = IRMath::max(peakContacts, counts.peakContacts_);
+        }
+        // Preparation and response can assign the same row to different workers.
+        for (const auto &contacts : contactsByWorker_) {
+            peakContacts = IRMath::max(peakContacts, contacts.capacity());
         }
         for (std::size_t worker = 0; worker < hitsByWorker_.size(); ++worker) {
             hitsByWorker_[worker].reserve(peakHits);
@@ -1290,6 +1291,7 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<IRPrefab::Spatial::ColliderHit> &hits = hitsByWorker_[worker];
         std::vector<IREntity::EntityId> &reachable = reachableSleepersByWorker_[worker];
         WorkerCounts &counts = countsByWorker_[worker];
+        std::size_t peakContacts = 0;
         for (int row = rowBegin; row < rowEnd; ++row) {
             const C_CollisionLayer &layer = (*rows.layers_)[row];
             if (!layer.isSolid_) {
@@ -1330,7 +1332,7 @@ template <> struct System<COLLISION_RESPONSE> {
                 std::count_if(hits.begin(), hits.end(), [](const auto &hit) {
                     return IRPrefab::ColliderIndex::detail::responseSolid(hit.record_.flags_);
                 });
-            counts.peakContacts_ = IRMath::max(counts.peakContacts_, contacts);
+            peakContacts = IRMath::max(peakContacts, contacts);
             if (slot) {
                 slot->contactLimit_ = contacts;
             }
@@ -1343,6 +1345,7 @@ template <> struct System<COLLISION_RESPONSE> {
                 }
             }
         }
+        contactsByWorker_[worker].reserve(peakContacts);
     }
 
     void querySolids(
