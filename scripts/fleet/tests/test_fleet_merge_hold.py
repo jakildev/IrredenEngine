@@ -162,6 +162,18 @@ class Set(HoldCase):
             "review of this PR by the owner", "owner takes a look", "human signs off",
             "the owner authorizes merging this pull request", "decision on whether to merge",
             "owner’s PR review", "whether to merge this head", "approval by the repo owner",
+            "approval from the project owner", "owner has signed off", "owner can merge this",
+            "owner should review the diff", "a human reviewer approves",
+            "decide if this merges", "human:approve this head",
+        ) + tuple(
+            template.format(actor=actor)
+            for actor in ("the owner", "a human")
+            for template in (
+                "{actor} has approved this head", "{actor} has reviewed the change",
+                "{actor} needs to approve this", "{actor} decides if this merges",
+                "{actor}'s explicit approval", "{actor}'s manual review of this head",
+                "review of the current PR head by {actor}", "approval of this PR head by {actor}",
+            )
         )
         for held in (False, True):
             if held:
@@ -185,6 +197,8 @@ class Set(HoldCase):
     def test_evidence_is_admitted_even_when_the_reason_mentions_owner_review(self):
         for what in (
                 "the owner’s GPU timing record", "merge check log", "the owner's merge check log",
+                "a run log of the lane merging owner-authored pull requests",
+                "the human:re-review label event log",
                 "no skill wrapper on a default branch loads either deleted flow file",
                 "30 guarded interleaved parent/head pairs at million 0 degrees, uninjected: "
                 "mean head minus parent at most 0.160 ms on steady frame mean, 0.118 ms on "

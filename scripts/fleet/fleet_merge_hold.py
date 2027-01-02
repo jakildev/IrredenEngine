@@ -586,21 +586,22 @@ def names_baseline_step(what):
     return bool(_BASELINE_STEP_RE.search(what))
 
 
-_ACTOR = r"(?:(?:repo|repository) )?(?:owner|human)"
+_ACTOR = r"(?:(?:repo|repository|project) )?(?:owner|human)(?! authored\b)"
 _ACTION = (r"(?:review(?:s|ed|ing)?|approv(?:al|e[ds]?|ing)|look(?:s|ed|ing)?|"
            r"sign(?:s|ed|ing)? ?off|merg(?:e[ds]?|ing)(?! checks?\b))")
 _OWNER_REQUEST = re.compile(
-    rf"\b{_ACTOR} (?:s |to |must |will |final |pr |a |takes? a |authorizes? )*{_ACTION}\b|"
-    rf"\b{_ACTION} (?:(?:of |on )?(?:this |the )?(?:pr|change|head|pull request) )?"
-    rf"(?:(?:by|from|of) )?(?:the |a )?{_ACTOR}\b")
+    rf"\b{_ACTOR} (?:\w+ ){{0,3}}?{_ACTION}\b|"
+    rf"\b{_ACTION} (?:\w+ ){{0,6}}?(?:by|from) (?:\w+ ){{0,2}}?{_ACTOR}\b|"
+    rf"\b{_ACTION} (?:of |on )?(?:the |a )?{_ACTOR}\b")
 _MERGE_DECISION = re.compile(
     r"\b(?:merge decision|(?:whether|when) to merge|(?:decide[sd]?|decision|deciding) (?:on )?"
-    r"(?:(?:whether|when|if) )?(?:or not )?(?:to |the )?merg(?:e|ing))\b")
+    r"(?:(?:whether|when|if) (?:\w+ ){0,3}?)?(?:to |the )?merg(?:e[sd]?|ing))\b")
 
 
 def requests_merge_decision(what):
     """Match requests in either order, even after a genuine evidence clause."""
-    words = " ".join(re.findall(r"[^\W_]+", what.casefold()))
+    text = re.sub(r"\bhuman:re-review\b", " ", what.casefold())
+    words = " ".join(re.findall(r"[^\W_]+", text))
     return bool(_OWNER_REQUEST.search(words) or _MERGE_DECISION.search(words))
 
 
