@@ -625,6 +625,8 @@ template <> struct System<COLLISION_RESPONSE> {
         std::uint64_t queriedCandidates_ = 0;
         // The most hits one query of the dispatch returns.
         std::size_t peakHits_ = 0;
+        // Results in this suffix still hold the original sweep in world_ and velocity_.
+        std::size_t deferredSweeps_ = 0;
     };
 
     // One archetype node the dispatch visits, its columns resolved on the main
@@ -650,6 +652,7 @@ template <> struct System<COLLISION_RESPONSE> {
         std::size_t supportCount_ = 0;
         bool floorSupport_ = false;
         CadenceClassId class_ = kDefaultCadenceClass;
+        std::uint32_t bodyFlags_ = 0u;
     };
 
     // A run of one worker's solid contacts.
@@ -767,10 +770,20 @@ template <> struct System<COLLISION_RESPONSE> {
         if (class_ == kDefaultCadenceClass) {
             beginUpdate();
         }
+        prepareSleepSupports();
         if (deliverContacts_ || kCheckBodyRows || resolveBodies_) {
             fillBodyRecords();
         }
         prepareQueries();
+    }
+
+    void prepareSleepSupports() {
+        // Any executor can take the whole class. Budget one ID per mover,
+        // retaining earlier classes' ranges and any larger peak from a join.
+        const std::size_t movers = index_->classBegin_[class_ + 1u] - index_->classBegin_[class_];
+        for (auto &supports : sleepSupportsByWorker_) {
+            supports.reserve(supports.size() + movers);
+        }
     }
 
     // What every class's dispatch of the update reads and adds to.
@@ -950,6 +963,7 @@ template <> struct System<COLLISION_RESPONSE> {
             );
             return;
         }
+        const vec3 integratedVelocity = velocity.velocity_;
         bool hasAwakeContact = false;
         detail::resolveCollisionBody(
             worldTransform.translation_,
@@ -972,10 +986,6 @@ template <> struct System<COLLISION_RESPONSE> {
         const bool zeroFinite = speed == vec3(0.0f) && std::isfinite(speed.x) &&
                                 std::isfinite(speed.y) && std::isfinite(speed.z);
         if (response.restOnSupport_ && response.resting_ && zeroFinite && !hasAwakeContact) {
-            const std::size_t supportOffset = sleepSupports.size();
-            for (const detail::ResolvedCollisionContact &contact : contacts) {
-                sleepSupports.push_back(contact.solid_);
-            }
             sleepResults.push_back(
                 SleepResult{
                     entity,
@@ -985,12 +995,26 @@ template <> struct System<COLLISION_RESPONSE> {
                     collider,
                     layer,
                     response,
-                    supportOffset,
-                    sleepSupports.size() - supportOffset,
+                    sleepSupports.size(),
+                    contacts.size(),
                     restsOnFloor(worldTransform.translation_, collider, response),
-                    class_
+                    class_,
+                    bodyFlags
                 }
             );
+            // A stopping face can tie arbitrarily many solids. Defer the whole
+            // suffix so the join appends in row order without shifting ranges.
+            if (counts.deferredSweeps_ ||
+                contacts.size() > sleepSupports.capacity() - sleepSupports.size()) {
+                ++counts.deferredSweeps_;
+                SleepResult &result = sleepResults.back();
+                result.world_.translation_ = integrated;
+                result.velocity_.velocity_ = integratedVelocity;
+            } else {
+                for (const auto &contact : contacts) {
+                    sleepSupports.push_back(contact.solid_);
+                }
+            }
         }
 
         if (!deliverContacts_) {
@@ -1001,7 +1025,57 @@ template <> struct System<COLLISION_RESPONSE> {
         }
     }
 
+    void finishSleepSupports() {
+        std::vector<IREntity::EntityId> ignoredWakes;
+        WorkerCounts ignoredCounts;
+        for (std::size_t worker = 0; worker < countsByWorker_.size(); ++worker) {
+            auto &pending = countsByWorker_[worker].deferredSweeps_;
+            auto &results = sleepResultsByWorker_[worker];
+            auto &supports = sleepSupportsByWorker_[worker];
+            auto &contacts = contactsByWorker_[worker];
+            while (pending != 0u) {
+                SleepResult &result = results[results.size() - pending];
+                --pending;
+                ignoredWakes.clear();
+                const auto solids = gatherSolids(
+                    result.entity_,
+                    result.world_,
+                    result.velocity_,
+                    result.collider_,
+                    result.layer_,
+                    result.response_,
+                    result.bodyFlags_,
+                    deltaTime_,
+                    hitsByWorker_[worker],
+                    solidsByWorker_[worker],
+                    ignoredWakes,
+                    ignoredCounts
+                );
+                detail::resolveCollisionBody(
+                    result.world_.translation_,
+                    result.velocity_.velocity_,
+                    result.response_,
+                    result.collider_,
+                    result.layer_,
+                    solids,
+                    deltaTime_,
+                    contactTolUlps_,
+                    candidatesByWorker_[worker],
+                    &contacts,
+                    nullptr,
+                    nullptr,
+                    !deliverContacts_
+                );
+                result.supportOffset_ = supports.size();
+                for (const auto &contact : contacts) {
+                    supports.push_back(contact.solid_);
+                }
+            }
+        }
+    }
+
     void endTick() {
+        finishSleepSupports();
         if (class_ == lastDispatchClass(COLLISION_RESPONSE)) {
             endUpdate();
         }
