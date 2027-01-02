@@ -387,10 +387,12 @@ quiet_git_in() {
 # fast_forward <ref> [<dir> <standing>] — a signal during the checkout
 # would leave the user's tree half updated, or a followed one without its
 # record, so stop_jobs waits while $WORKER_MERGING exists.
-# A nested checkout moves only while head_standing still gives <standing>, read
-# here as the last thing before git moves it; returns 2 when it does not. A
-# followed one moves by `switch --detach`, which writes no branch: a merge would
-# write the branch HEAD is on, if HEAD came to be on one after that reading.
+# A nested checkout moves only while it is clean, nothing is unfinished in it
+# and head_standing still gives <standing>, read here as the last thing before
+# git moves it; returns 2 when one of them differs. No git command takes those as
+# conditions, so a change after this reading is not seen. A followed checkout
+# moves by `switch --detach`, which writes no branch: a merge would write the
+# branch HEAD is on, if HEAD came to be on one after this reading.
 # Each side writes its own file before it reads the other's, so either this
 # sees the stop or stop_jobs sees the merge. git status hides an ignored file,
 # and by default a merge replaces one the incoming revision tracks; with
@@ -405,7 +407,8 @@ fast_forward() {
     fi
     read -r kind _ branch _ <<< "$standing"
     [[ "$kind" != "follows" ]] || move=(switch --detach --no-overwrite-ignore "$1")
-    if [[ -n "$standing" && "$(head_standing "$dir")" != "$standing" ]]; then
+    if [[ -n "$standing" ]] && { ! tree_is_clean "$dir" || unfinished_in "$dir" ||
+            [[ "$(head_standing "$dir")" != "$standing" ]]; }; then
         rm -f "$WORKER_MERGING"
         return 2
     fi

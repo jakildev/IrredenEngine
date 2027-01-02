@@ -673,14 +673,47 @@ under the same rules as above, and rewrite the record. This is safe for these re
   will not follow.
 - Following only moves forward. When origin rewrites the branch, the checkout
   stays and the branch can be chosen again, which takes the new history.
-- A move by hand during the refresh wins. Whether HEAD is on a branch or follows
-  origin's, at which commit and by which move, is read before the fetch and again
-  as the last thing before git moves the checkout; any difference skips it with
-  "checkout changed during fetch". A branch and a follow of its namesake at one
-  commit are different. git has no move that depends on how HEAD stands, so a
-  checkout put on its branch after that last reading still goes to origin's
-  commit, but by `git switch --detach`, which writes no branch.
 - A signal waits until the switch and its record are both written.
+
+**A change by hand during a refresh.** git has no move that takes the state of a
+checkout as a condition, so a change is seen up to a named point and not after it.
+
+- *What git's own command keeps, at any moment.* The moves are
+  `merge --ff-only --no-overwrite-ignore` for a checkout on a branch and
+  `switch --detach --no-overwrite-ignore` for a followed one, never with force,
+  stash, reset or discard. A changed, untracked or ignored file that the move
+  would overwrite stops it. A branch moves only forward, and the move of a
+  followed checkout writes no branch. Another worktree's HEAD, index, files and
+  branch are not written.
+- *What the supervisor reads.* Three things: whether the tree is clean, whether a
+  merge, rebase, pick, revert or bisect is unfinished, and how HEAD stands (on
+  which branch, or following origin's by which recorded move, and at which
+  commit; a branch and a follow of its namesake at one commit are different). The
+  tree and HEAD are read before the fetch. All three are read after it, and again
+  as the last thing before the move. A difference from the standing before the
+  fetch, a tree that is no longer clean, or an operation begun after the second
+  read skips the checkout with "checkout changed during fetch"; an operation that
+  the second read finds is named as unfinished. The commit to move to is fixed
+  after the fetch, so it cannot change under the move.
+- *After the last read* only what git keeps still holds. A change made then, before
+  git itself starts, has these outcomes:
+
+  | Checkout | Change by hand | Result |
+  |---|---|---|
+  | on a branch | put on another branch at the same commit | that branch is moved forward to origin's commit of the first one; the first stays |
+  | on a branch | put on a branch with a commit origin lacks, or a commit made | nothing moves |
+  | on a branch | detached at the same commit | HEAD goes to origin's commit, detached; the branch stays |
+  | follows origin's | put on the local branch | HEAD goes to origin's commit, detached; no branch is written |
+  | follows origin's | a commit on the detached HEAD | HEAD goes to origin's commit; the commit is on no branch and only the reflog names it |
+  | either | an edit to a file origin's commit changes | nothing moves; the edit stays |
+  | either | a new file that is not in the way | the checkout advances; the file stays |
+
+  Where nothing moves the reason is "fast-forward failed"; the others report
+  `advanced`. #7236 holds the question of closing the first row and the commit
+  left to the reflog.
+
+A switch request is judged again in full when it is applied, and the same limit
+applies between that check and its `git switch`.
 
 The launcher reads the result from the file `IR_SUPERVISOR_CHECKOUTS` names
 (`build-launcher/checkouts`), in the status file's `key=value` form and
@@ -1347,12 +1380,20 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     moved away and back by hand, also within one second, with a record that is damaged, names another
     branch or is a symlink, with a reflog that is missing, empty or lacks the
     move, and when origin rewrote or deleted the branch.
-  - **A move by hand during the refresh** (`test_ir_launcher_nested_moved.sh`).
+  - **A change by hand during the refresh** (`test_ir_launcher_nested_moved.sh`).
     A followed checkout is put on the local branch at the followed commit, or
     away and back, at the fetch and after the first check: it stays where it was
     put and the window says it changed. After the last check it goes to origin's
     commit. The local branch stays in every case. The same for a checkout on a
-    branch that is moved to a new branch at one commit.
+    branch that is moved to a new branch at one commit, after the first check.
+    Between the first check and the last, a new file in a followed checkout and in
+    one on a branch, and a bisect started in a followed one, each leave HEAD,
+    every branch and every file as they are, and the window says it changed.
+    After the last check, an edit to a file origin's commit changes, in both kinds
+    of checkout, and a move onto a branch with a commit origin lacks do the same
+    with "fast-forward failed". The stated limit is a row too: a checkout put on a
+    new branch at the same commit then has that branch moved to origin's commit,
+    and no other.
   - **The offers** (`test_ir_launcher_nested_offers.sh`). Order, ties, a name on
     both sides, the cap with more than 24 local branches, the default past the
     cap, a default only a local copy is left of, and each refusal in the report
