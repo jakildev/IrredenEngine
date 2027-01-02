@@ -141,7 +141,9 @@ remains the compatibility surface for existing consumers. A `CRASH` the dynamic
 loader caused adds `reason=missing-library library=<file name>` to the line and
 the same two string fields to the file. It is read from the loader's message on
 stderr together with its exit status (macOS dyld 134, glibc 127), never from the
-status alone. Native Windows names no library.
+status alone. The message must be about the launched program, by pid or by name,
+so a nested run's loader stop is not charged to its parent, and it must say the
+file is absent. Native Windows names no library.
 
 ## Constraints
 

@@ -5,10 +5,11 @@
 #   RESULT=CRASH exe=<name> exit=<rc> signal=<..> reason=missing-library library=<file>
 #
 # and the same two fields in the --result-file JSON. The reason needs the
-# loader's own line on stderr beside the status that loader exits with; every
-# other failure keeps the plain CRASH line. Reading stderr puts a copy between
-# the program and the caller, so the suite also pins stdin, live streaming and
-# a descendant that outlives the run.
+# loader's own line about this launch on stderr, for a file that is absent,
+# beside the status that loader exits with; every other failure keeps the plain
+# CRASH line. Reading stderr puts a copy between the program and the caller, so
+# the suite also pins stdin, live streaming, the size of what is saved and a
+# descendant that outlives the run.
 #
 # Hermetic: tiny scripts stand in for programs. They print what dyld and glibc
 # print and end the way each does, so every host runs every case; none of them
@@ -26,9 +27,13 @@ IR_RUN="$(cd "$SCRIPT_DIR/../../.." && pwd)/engine/tools/bin/ir-run"
 
 FAKE_BUILD="$(mktemp -d)"
 trap 'rm -rf "$FAKE_BUILD"' EXIT
+export IR_TEST_RUN="$IR_RUN"
 export IR_LOCK_ROOT="$FAKE_BUILD/locks"
 export IR_HOST_TOML="$FAKE_BUILD/no-host.toml"
 export IR_STUB_DIR="$FAKE_BUILD"
+# ir-run's own scratch files, so a case can find the saved stderr.
+export TMPDIR="$FAKE_BUILD/tmp"
+mkdir "$TMPDIR"
 # The capture case launches a shell stub, which needs no display.
 export FLEET_DISPLAY_PLATFORM=linux
 # Every way ir-run waits for a program is covered, so neither watchdog default
@@ -46,27 +51,48 @@ run_ir() {
 
 make_exe dyld-stop 'echo "dyld[$$]: Library not loaded: @rpath/libfmtd.10.dylib" >&2
 echo "  Referenced from: <0000> /build/dyld-stop" >&2; kill -ABRT $$'
-make_exe dyld-old 'echo "dyld: Library not loaded: /opt/lib/libspdlogd.1.14.dylib" >&2; kill -ABRT $$'
+make_exe dyld-old 'printf "%s\n" "dyld: Library not loaded: /opt/lib/libspdlogd.1.14.dylib" \
+    "  Referenced from: /build/./dyld-old" "  Reason: image not found" >&2; kill -ABRT $$'
+make_exe dyld-old-other 'printf "%s\n" "dyld: Library not loaded: /opt/lib/libspdlogd.1.14.dylib" \
+    "  Referenced from: /build/dyld-child" "  Reason: image not found" >&2; kill -ABRT $$'
+make_exe dyld-tried 'printf "%s\n" "dyld[$$]: Library not loaded: @rpath/libfmtd.10.dylib" \
+    "  Referenced from: <0000> /build/libInner.dylib" \
+    "  Reason: tried: '\''/a/libfmtd.10.dylib'\'' (no such file), '\''/usr/lib/libfmtd.10.dylib'\'' (no such file, not in dyld cache)" >&2
+kill -ABRT $$'
+make_exe dyld-unusable 'printf "%s\n" "dyld[$$]: Library not loaded: @rpath/libfmtd.10.dylib" \
+    "  Referenced from: <0000> /build/dyld-unusable" \
+    "  Reason: tried: '\''/a/libfmtd.10.dylib'\'' (no such file), '\''/b/libfmtd.10.dylib'\'' (not a mach-o file)" >&2
+kill -ABRT $$'
 make_exe glibc-stop 'echo "./glibc-stop: error while loading shared libraries: libfmtd.so.10: cannot open shared object file: No such file or directory" >&2; exit 127'
 make_exe exit127 'exit 127'
 make_exe plain-abort 'echo "assertion failed" >&2; kill -ABRT $$'
-make_exe dyld-text-clean 'echo "dyld[1]: Library not loaded: @rpath/libfmtd.10.dylib" >&2; exit 0'
-make_exe dyld-text-exit3 'echo "dyld[1]: Library not loaded: @rpath/libfmtd.10.dylib" >&2; exit 3'
-make_exe dyld-text-127 'echo "dyld[1]: Library not loaded: @rpath/libfmtd.10.dylib" >&2; exit 127'
-make_exe glibc-text-abort 'echo "./x: error while loading shared libraries: libfmtd.so.10: cannot open shared object file: No such file or directory" >&2; kill -ABRT $$'
-make_exe dyld-stdout 'echo "dyld[1]: Library not loaded: @rpath/libfmtd.10.dylib"; kill -ABRT $$'
-make_exe dyld-quoted 'echo "log: dyld[1]: Library not loaded: @rpath/libfmtd.10.dylib" >&2; kill -ABRT $$'
+make_exe dyld-text-clean 'echo "dyld[$$]: Library not loaded: @rpath/libfmtd.10.dylib" >&2; exit 0'
+make_exe dyld-text-exit3 'echo "dyld[$$]: Library not loaded: @rpath/libfmtd.10.dylib" >&2; exit 3'
+make_exe dyld-text-127 'echo "dyld[$$]: Library not loaded: @rpath/libfmtd.10.dylib" >&2; exit 127'
+make_exe glibc-text-abort 'echo "./glibc-text-abort: error while loading shared libraries: libfmtd.so.10: cannot open shared object file: No such file or directory" >&2; kill -ABRT $$'
+make_exe dyld-stdout 'echo "dyld[$$]: Library not loaded: @rpath/libfmtd.10.dylib"; kill -ABRT $$'
+make_exe dyld-quoted 'echo "log: dyld[$$]: Library not loaded: @rpath/libfmtd.10.dylib" >&2; kill -ABRT $$'
 make_exe glibc-other 'echo "./glibc-other: error while loading shared libraries: libfmtd.so.10: file too short" >&2; exit 127'
-make_exe dyld-hostile 'printf "dyld[1]: Library not loaded: @rpath/a\"b c\\\\\033[31m.dylib\n" >&2; kill -ABRT $$'
-make_exe dyld-long 'printf "dyld[1]: Library not loaded: @rpath/%0400d.dylib\n" 0 >&2; kill -ABRT $$'
+make_exe glibc-denied 'echo "./glibc-denied: error while loading shared libraries: libfmtd.so.10: cannot open shared object file: Permission denied" >&2; exit 127'
+# Programs that reached main, launched another one through ir-run, and failed
+# with the status that one's loader left.
+make_exe dyld-child 'echo "dyld[$$]: Library not loaded: @rpath/libChild.dylib" >&2; kill -ABRT $$'
+make_exe glibc-child 'echo "./glibc-child: error while loading shared libraries: libChild.so: cannot open shared object file: No such file or directory" >&2; exit 127'
+make_exe dyld-parent '"$IR_TEST_RUN" --build-dir "$IR_STUB_DIR" --result-file "$IR_STUB_DIR/child.json" dyld-child
+echo "assertion failed" >&2; kill -ABRT $$'
+make_exe glibc-parent '"$IR_TEST_RUN" --build-dir "$IR_STUB_DIR" --result-file "$IR_STUB_DIR/child.json" glibc-child
+echo "child failed" >&2; exit 127'
+make_exe dyld-hostile 'printf "dyld[%d]: Library not loaded: @rpath/a\"b c\\\\\033[31m.dylib\n" $$ >&2; kill -ABRT $$'
+make_exe dyld-long 'printf "dyld[%d]: Library not loaded: @rpath/%0400d.dylib\n" $$ 0 >&2; kill -ABRT $$'
 
 JSON="$FAKE_BUILD/loader.json"
+# json_field <field> [<result-file>]
 json_field() {
     python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print("-" if v is None else v)' \
-        "$JSON" "$1" | tr -d '\r'
+        "${2:-$JSON}" "$1" | tr -d '\r'
 }
 # The RESULT line as printed, without ir-run's own prefix.
-result_line() { grep -o 'RESULT=.*' <<<"$OUT" | tr -d '\r'; }
+result_line() { grep -o "RESULT=.* exe=$1 .*" <<<"$OUT" | tr -d '\r'; }
 
 # assert_loader <exe> <child-status> <signal> <library|-> [ir-run options...]:
 # the RESULT line, the JSON and the child's stderr of one run, each on its own.
@@ -84,7 +110,7 @@ assert_loader() {
     rm -f "$JSON"
     run_ir "$@" --result-file "$JSON" "$exe"
     assert_eq "$RC" "$wrapper" "$exe, $how: wrapper status"
-    assert_eq "$(result_line)" "RESULT=CRASH exe=$exe exit=$status signal=$signal$cause" \
+    assert_eq "$(result_line "$exe")" "RESULT=CRASH exe=$exe exit=$status signal=$signal$cause" \
         "$exe, $how: RESULT line"
     assert_eq "$(json_field verdict) $(json_field exit) $(json_field reason) $(json_field library)" \
         "CRASH $status $reason $library" "$exe, $how: result file"
@@ -110,6 +136,31 @@ assert_contains "$OUT" "unattended watchdog" "the fallback watchdog was the one 
 FLEET_UNATTENDED=1 assert_loader glibc-stop 127 none libfmtd.so.10
 FLEET_UNATTENDED=1 assert_loader plain-abort 134 SIGABRT -
 assert_loader dyld-old 134 SIGABRT libspdlogd.1.14.dylib
+assert_loader dyld-tried 134 SIGABRT libfmtd.10.dylib
+
+echo "a nested run's loader stop is not charged to the program that launched it:"
+# The child takes no gpu lock: the parent's run holds it on native Windows.
+for watchdog in "" "--timeout 30"; do
+    for loader in "dyld 134 SIGABRT libChild.dylib" "glibc 127 none libChild.so"; do
+        read -r kind status signal library <<<"$loader"
+        rm -f "$FAKE_BUILD/child.json"
+        # shellcheck disable=SC2086
+        assert_loader "$kind-parent" "$status" "$signal" - $watchdog
+        assert_contains "$(result_line "$kind-child")" "reason=missing-library library=$library" \
+            "$kind-parent ${watchdog:-with no watchdog}: the child's own line names the library"
+        assert_eq "$(json_field library "$FAKE_BUILD/child.json")" "$library" \
+            "$kind-parent ${watchdog:-with no watchdog}: so does the child's result file"
+    done
+done
+assert_loader dyld-old-other 134 SIGABRT -
+
+echo "a library that is there but cannot be used is no missing library:"
+for watchdog in "" "--timeout 10"; do
+    # shellcheck disable=SC2086
+    assert_loader glibc-denied 127 none - $watchdog
+    # shellcheck disable=SC2086
+    assert_loader dyld-unusable 134 SIGABRT - $watchdog
+done
 
 echo "the loader's text counts only on stderr, whole, beside its own status:"
 assert_loader dyld-text-exit3 3 none -
@@ -119,7 +170,7 @@ assert_loader dyld-stdout 134 SIGABRT -
 assert_loader dyld-quoted 134 SIGABRT -
 assert_loader glibc-other 127 none -
 run_ir --result-file "$JSON" dyld-text-clean
-assert_eq "$(result_line)" "RESULT=CLEAN exe=dyld-text-clean exit=0" "a clean run carries no reason"
+assert_eq "$(result_line dyld-text-clean)" "RESULT=CLEAN exe=dyld-text-clean exit=0" "a clean run carries no reason"
 assert_eq "$(json_field reason)" "-" "nor does its result file"
 
 echo "the library name is bounded and safe in both formats:"
@@ -149,15 +200,47 @@ else
 fi
 touch "$FAKE_BUILD/stream.seen"
 wait "$STREAM_PID"
-make_exe leaves-writer '( sleep 4; echo "late line" >&2 ) & exit 134'
-leave_start=$SECONDS
+
+# wait_for <text> <file>: 0 once <file> holds <text>, 1 after 20 s.
+wait_for() {
+    local deadline=$((SECONDS + 20))
+    until grep -q "$1" "$2" 2>/dev/null; do
+        (( SECONDS < deadline )) || return 1
+        sleep .1
+    done
+}
+file_bytes() { wc -c < "$1" | tr -d '[:space:]'; }
+# 1 MiB in lines, then a last line. The program hard-links ir-run's saved copy
+# under a second name, so its size stays readable once ir-run has removed it.
+IR_KEEP_LIMIT=65536
+make_exe flood 'ln "$TMPDIR"/ir-run-stderr.?????? "$IR_STUB_DIR/flood.saved"
+head -c 1048576 /dev/zero | tr "\0" x | fold -w 127 >&2; echo "flood end" >&2; exit 134'
+"$IR_RUN" --build-dir "$FAKE_BUILD" --result-file "$JSON" flood >/dev/null 2>"$FAKE_BUILD/flood.err"
+RC=$?
+assert_eq "$RC" "134" "a run that floods stderr keeps its status"
+assert_contains "$(tail -n 20 "$FAKE_BUILD/flood.err")" "flood end" "its stderr arrives to the last line"
+if (( $(file_bytes "$FAKE_BUILD/flood.err") > 1048576 )); then ok "and whole"
+else bad "and whole" "$(file_bytes "$FAKE_BUILD/flood.err") bytes"; fi
+assert_eq "$(file_bytes "$FAKE_BUILD/flood.saved")" "$IR_KEEP_LIMIT" "ir-run saves only the start of it"
+
+# The writer waits to be released, so nothing here depends on how long ir-run
+# itself takes; the loop's end is a fallback for a run that hangs.
+make_exe leaves-writer 'ln "$TMPDIR"/ir-run-stderr.?????? "$IR_STUB_DIR/leave.saved"
+echo "before the exit" >&2
+( for _ in $(seq 600); do [[ -e "$IR_STUB_DIR/leave.go" ]] && break; sleep .1; done
+  head -c 1048576 /dev/zero | tr "\0" x | fold -w 127 >&2; echo "late line" >&2 ) &
+exit 134'
 "$IR_RUN" --build-dir "$FAKE_BUILD" --result-file "$JSON" leaves-writer >/dev/null 2>"$FAKE_BUILD/leave.err"
 RC=$?
 assert_eq "$RC" "134" "a run leaving a writer behind keeps its status"
-if (( SECONDS - leave_start < 4 )); then ok "it returns before the writer ends"
-else bad "it returns before the writer ends"; fi
-leave_deadline=$((SECONDS + 20))
-until grep -q "late line" "$FAKE_BUILD/leave.err" || (( SECONDS >= leave_deadline )); do sleep .1; done
-assert_contains "$(<"$FAKE_BUILD/leave.err")" "late line" "the writer's later stderr still arrives"
+assert_absent "$(<"$FAKE_BUILD/leave.err")" "late line" "it returns before the writer ends"
+saved="$(file_bytes "$FAKE_BUILD/leave.saved")"
+assert_eq "$(<"$FAKE_BUILD/leave.saved")" "before the exit" "what came before the exit is saved"
+touch "$FAKE_BUILD/leave.go"
+if wait_for "late line" "$FAKE_BUILD/leave.err"; then ok "the writer's later stderr still arrives"
+else bad "the writer's later stderr still arrives"; fi
+if (( $(file_bytes "$FAKE_BUILD/leave.err") > 1048576 )); then ok "and whole"
+else bad "and whole" "$(file_bytes "$FAKE_BUILD/leave.err") bytes"; fi
+assert_eq "$(file_bytes "$FAKE_BUILD/leave.saved")" "$saved" "none of it is saved after ir-run returned"
 
 summarize "ir-run loader-stop tests"
