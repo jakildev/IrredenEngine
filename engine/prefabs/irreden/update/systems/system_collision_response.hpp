@@ -161,27 +161,27 @@ inline void appendDistinct(std::vector<IREntity::EntityId> &ids, IREntity::Entit
     ids.push_back(id);
 }
 
-// The sleepers one update's bodies can reach, and which of them each executor
-// woke. The main thread admits sleepers between dispatches; a row tick only
-// sets its executor's bit of an admitted one, so it never allocates, however
-// many bodies wake the same sleeper.
+// The sleepers one update's bodies can reach, and where each executor listed the
+// ones it woke. The main thread admits sleepers between dispatches, so a list
+// reserved for all of them holds an executor's wakes however many bodies hit the
+// same sleeper.
 class SleeperWakes {
   public:
-    using Marks = std::vector<std::uint64_t>;
+    using Places = std::vector<std::uint32_t>;
 
-    // Forgets every sleeper and wake, keeping the allocations.
+    // Forgets every sleeper, keeping the allocations.
     void reset(std::size_t executors) {
         sleepers_.clear();
         records_.reset(0u);
-        if (marksByWorker_.size() < executors) {
-            marksByWorker_.resize(executors);
+        if (placesByWorker_.size() < executors) {
+            placesByWorker_.resize(executors);
         }
-        for (Marks &marks : marksByWorker_) {
-            marks.clear();
+        for (Places &places : placesByWorker_) {
+            places.clear();
         }
     }
 
-    // Keeps the sleepers and wakes of the update's earlier dispatches.
+    // Keeps the sleepers and places of the update's earlier dispatches.
     void admit(std::span<const IREntity::EntityId> sleepers) {
         const auto known = static_cast<std::ptrdiff_t>(sleepers_.size());
         std::copy_if(
@@ -199,48 +199,38 @@ class SleeperWakes {
         for (std::uint32_t record = 0; record < sleepers_.size(); ++record) {
             records_.insert(sleepers_[record], record);
         }
-        for (Marks &marks : marksByWorker_) {
-            marks.resize((sleepers_.size() + kMarkBits - 1u) / kMarkBits, 0u);
+        for (Places &places : placesByWorker_) {
+            places.resize(sleepers_.size(), 0u);
         }
     }
 
-    Marks &marksOf(std::size_t worker) {
-        return marksByWorker_[worker];
+    Places &placesOf(std::size_t worker) {
+        return placesByWorker_[worker];
     }
 
-    void mark(IREntity::EntityId sleeper, Marks &marks) const {
-        const std::uint32_t *record = records_.find(sleeper);
-        IR_ASSERT(record != nullptr, "Collision response woke a sleeper it never admitted");
-        if (record != nullptr) {
-            marks[*record / kMarkBits] |= std::uint64_t{1} << (*record % kMarkBits);
-        }
-    }
-
-    // Appends every sleeper `worker` woke, once each.
-    void appendWoken(std::size_t worker, std::vector<IREntity::EntityId> &ids) const {
-        const Marks &marks = marksByWorker_[worker];
-        for (std::size_t word = 0; word < marks.size(); ++word) {
-            for (std::uint64_t bits = marks[word]; bits != 0u; bits &= bits - 1u) {
-                const auto bit = static_cast<std::size_t>(std::countr_zero(bits));
-                ids.push_back(sleepers_[word * kMarkBits + bit]);
+    // Appends `sleeper` to an executor's list unless its place there still holds
+    // it. The list decides, so an entry taken out of it is listed again by the
+    // next hit. A sleeper never admitted is appended every time.
+    void
+    list(IREntity::EntityId sleeper, Places &places, std::vector<IREntity::EntityId> &ids) const {
+        if (const std::uint32_t *record = records_.find(sleeper); record != nullptr) {
+            std::uint32_t &place = places[*record];
+            if (place < ids.size() && ids[place] == sleeper) {
+                return;
             }
+            place = static_cast<std::uint32_t>(ids.size());
         }
+        ids.push_back(sleeper);
     }
 
     std::size_t sleeperCount() const {
         return sleepers_.size();
     }
 
-    std::size_t marksCapacity(std::size_t worker) const {
-        return marksByWorker_[worker].capacity();
-    }
-
   private:
-    static constexpr std::size_t kMarkBits = 64u;
-
     std::vector<IREntity::EntityId> sleepers_;
     BodyRecordTable records_;
-    std::vector<Marks> marksByWorker_;
+    std::vector<Places> placesByWorker_;
 };
 
 inline CollisionSolid makeCollisionSolid(
@@ -648,9 +638,8 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<ContactRecord>> contactRecordsByWorker_;
     std::vector<std::vector<SleepResult>> sleepResultsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> sleepSupportsByWorker_;
-    // The sleepers each executor woke this update. The row ticks mark theirs in
-    // `sleeperWakes_`; the end of the update appends those here and wakes every
-    // sleeper listed.
+    // The sleepers each executor woke this update. The end of the update wakes
+    // exactly the ones still listed.
     std::vector<std::vector<IREntity::EntityId>> wakeIdsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> reachableSleepersByWorker_;
     detail::SleeperWakes sleeperWakes_;
@@ -807,7 +796,8 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<ContactRecord> &contactRecords = contactRecordsByWorker_[worker];
         std::vector<SleepResult> &sleepResults = sleepResultsByWorker_[worker];
         std::vector<IREntity::EntityId> &sleepSupports = sleepSupportsByWorker_[worker];
-        detail::SleeperWakes::Marks &wakeMarks = sleeperWakes_.marksOf(worker);
+        std::vector<IREntity::EntityId> &wakeIds = wakeIdsByWorker_[worker];
+        detail::SleeperWakes::Places &wakePlaces = sleeperWakes_.placesOf(worker);
         WorkerCounts &counts = countsByWorker_[worker];
         ++counts.rows_;
         const vec3 integrated = worldTransform.translation_;
@@ -844,7 +834,9 @@ template <> struct System<COLLISION_RESPONSE> {
             deltaTime_,
             hits,
             solids,
-            [this, &wakeMarks](IREntity::EntityId id) { sleeperWakes_.mark(id, wakeMarks); },
+            [this, &wakePlaces, &wakeIds](IREntity::EntityId id) {
+                sleeperWakes_.list(id, wakePlaces, wakeIds);
+            },
             counts
         );
         counts.pairs_ += selectedSolids.size();
@@ -936,9 +928,7 @@ template <> struct System<COLLISION_RESPONSE> {
         }
         std::vector<IREntity::EntityId> rested;
         std::vector<IREntity::EntityId> wakes;
-        for (std::size_t worker = 0; worker < wakeIdsByWorker_.size(); ++worker) {
-            std::vector<IREntity::EntityId> &workerWakes = wakeIdsByWorker_[worker];
-            sleeperWakes_.appendWoken(worker, workerWakes);
+        for (const std::vector<IREntity::EntityId> &workerWakes : wakeIdsByWorker_) {
             wakes.insert(wakes.end(), workerWakes.begin(), workerWakes.end());
         }
         std::sort(wakes.begin(), wakes.end());
@@ -1083,6 +1073,9 @@ template <> struct System<COLLISION_RESPONSE> {
         }
         sleeperWakes_.admit(reachable);
         reachable.clear();
+        for (std::vector<IREntity::EntityId> &ids : wakeIdsByWorker_) {
+            ids.reserve(ids.size() + sleeperWakes_.sleeperCount());
+        }
     }
 
     void collectQueryNodes() {
@@ -1207,7 +1200,7 @@ template <> struct System<COLLISION_RESPONSE> {
     }
 
     // `gatherSolids` that hands each sleeper the body wakes to `onWake`, so a
-    // row tick can record it without growing a list.
+    // row tick can list it once however many bodies hit it.
     template <typename OnWake>
     std::span<const detail::CollisionSolid> gatherSolidsWaking(
         IREntity::EntityId entity,
