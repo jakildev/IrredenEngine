@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstddef>
+#include <stdexcept>
 
 namespace {
 
@@ -34,6 +35,10 @@ using IREntity::EntityId;
 using IRMath::Color;
 using IRMath::ColorHSV;
 using IRMath::ivec3;
+
+struct C_UnrelatedRow {
+    int value_ = 0;
+};
 
 using AnimationColorSystem = IRSystem::System<IRSystem::ANIMATION_COLOR>;
 
@@ -328,6 +333,27 @@ TEST_F(AnimationColorTrackTest, MarkedClipIdKeepsItsTrackUntilTheDrain) {
     tick();
     expectActorColor(markedIdActor, kPhaseMiddle);
     expectActorColor(plainIdActor, kPhaseMiddle);
+}
+
+// The sibling shares no component with the system, so only the main-thread
+// access declared for `beginTick` can keep the two out of one group.
+TEST_F(AnimationColorTrackTest, SystemIsRejectedInAGroupWithADisjointSibling) {
+    const IRSystem::SystemAccess access = m_systemManager.getSystemAccess(m_systemId);
+    EXPECT_TRUE(access.mainThreadOnly_);
+    EXPECT_EQ(m_systemManager.getConcurrency(m_systemId), IRSystem::Concurrency::SERIAL);
+
+    const IRSystem::SystemId sibling =
+        IRSystem::createSystem<C_UnrelatedRow>("TestAnimationColorSibling", [](C_UnrelatedRow &) {
+        });
+    const IRSystem::SystemAccess accesses[]{access, m_systemManager.getSystemAccess(sibling)};
+    EXPECT_EQ(
+        IRSystem::findPipelineGroupConflict(accesses, 2).kind_,
+        IRSystem::GroupConflictKind::MAIN_THREAD_IN_GROUP
+    );
+#ifndef IR_RELEASE
+    m_systemManager.registerPipelineGroups(IRTime::Events::UPDATE, {{m_systemId, sibling}});
+    EXPECT_THROW(m_systemManager.validateAllPipelineGroups(), std::runtime_error);
+#endif
 }
 
 } // namespace

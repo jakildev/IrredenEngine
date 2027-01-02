@@ -239,10 +239,15 @@ template <> struct System<ANIMATION_COLOR> {
         return found != m_colorTracks.end() && found->clip_ == entity ? found->track_ : nullptr;
     }
 
+    // MainThread: `beginTick` queries the entity manager, and the first query
+    // of a component type grows the type table a sibling's row binder reads.
     static SystemId create() {
-        return registerSystem<ANIMATION_COLOR, C_ActionAnimation, C_AnimColorState, C_VoxelSetNew>(
-            "AnimationColor"
-        );
+        return registerSystem<
+            ANIMATION_COLOR,
+            C_ActionAnimation,
+            C_AnimColorState,
+            C_VoxelSetNew,
+            MainThread>("AnimationColor");
     }
 
   private:
