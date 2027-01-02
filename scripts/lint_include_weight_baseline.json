@@ -623,7 +623,7 @@
   "test/utility/contained_path_test.cpp": 15921,
   "test/utility/file_utils_test.cpp": 14757,
   "test/utility/ir_utility_test.cpp": 16289,
-  "test/video/audio_capture_rate_test.cpp": 36074,
+  "test/video/audio_capture_rate_test.cpp": 41292,
   "test/video/auto_capture_registration_test.cpp": 13688,
   "test/video/auto_record_pacing_test.cpp": 4874,
   "test/video/auto_screenshot_helpers_test.cpp": 32935,
