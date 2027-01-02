@@ -699,8 +699,6 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<BodyNeighbor>> bodyNeighborsByWorker_;
     std::vector<BodyRow> bodyRows_;
     std::vector<BodyNeighbor> bodyNeighbors_;
-    // Admits each neighbor to one executor's list, however many bodies reach it.
-    detail::BodyNeighborSet admittedNeighbors_;
     // Entry c - 1 is cadence class c.
     std::array<StandingBodies, kCadenceClassCount - 1> standingBodies_;
     std::vector<IRPrefab::Collision::ContactBody> bodies_;
@@ -708,6 +706,9 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::pair<std::uint32_t, IREntity::EntityId>> bodySupports_;
     std::vector<IREntity::EntityId> bodyWakes_;
     IRPrefab::Collision::BodyContactSolver bodySolver_;
+    // Admits each neighbor to one executor's list, however many bodies reach it.
+    // Last, so the members above keep their places in an aggregate initializer.
+    detail::BodyNeighborSet admittedNeighbors_{};
 
     void beginTick() {
         IR_PROFILE_FUNCTION(IR_PROFILER_COLOR_UPDATE);

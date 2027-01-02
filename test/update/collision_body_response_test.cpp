@@ -1026,6 +1026,51 @@ static_assert(std::is_copy_assignable_v<Response>);
 static_assert(std::is_nothrow_move_constructible_v<Response>);
 static_assert(std::is_nothrow_move_assignable_v<Response>);
 
+// True when an aggregate initializer takes values of these members' types in
+// this order.
+template <auto... Members>
+concept ResponseInitializesInOrder = requires {
+    Response{std::declval<std::remove_cvref_t<decltype(std::declval<Response &>().*Members)>>()...};
+};
+
+// A creation can also build the system from its members by position, so a new
+// member goes after these.
+static_assert(ResponseInitializesInOrder<
+              &Response::contactTolUlps_,
+              &Response::deltaTime_,
+              &Response::class_,
+              &Response::rows_,
+              &Response::pairs_,
+              &Response::queriedCandidates_,
+              &Response::index_,
+              &Response::contactBuffer_,
+              &Response::deliverContacts_,
+              &Response::solidCount_,
+              &Response::directSolidLimit_,
+              &Response::directSolids_,
+              &Response::candidatesByWorker_,
+              &Response::hitsByWorker_,
+              &Response::solidsByWorker_,
+              &Response::contactsByWorker_,
+              &Response::contactRecordsByWorker_,
+              &Response::sleepResultsByWorker_,
+              &Response::sleepSupportsByWorker_,
+              &Response::wakeIdsByWorker_,
+              &Response::countsByWorker_,
+              &Response::bodyRecords_,
+              &Response::useDirectSolids_,
+              &Response::resolveBodies_,
+              &Response::bodyRowsByWorker_,
+              &Response::bodySolidContactsByWorker_,
+              &Response::bodyNeighborsByWorker_,
+              &Response::bodyRows_,
+              &Response::bodyNeighbors_,
+              &Response::standingBodies_,
+              &Response::bodies_,
+              &Response::bodySupports_,
+              &Response::bodyWakes_,
+              &Response::bodySolver_>);
+
 // One collection's storage, summed over the executors.
 struct StorageView {
     std::size_t capacity_ = 0;
