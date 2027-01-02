@@ -85,6 +85,21 @@ class IncludeWeight(unittest.TestCase):
         self.write("engine/src/a.cpp", "")
         self.assertIn("missing weight: unknown.h", self.lint(code=1))
 
+    def test_missing_weight_on_the_base_is_inherited(self):
+        self.write("engine/src/c.cpp", "#include <unknown.h>\n")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-aqm", "add")
+        out = self.lint("--against", "HEAD")
+        self.assertIn("inherited missing weight: unknown.h", out)
+        self.assertIn("0 sources raised", out)
+        self.assertIn("missing weight: unknown.h", self.lint(code=1))
+
+    def test_missing_weight_added_by_the_change_fails(self):
+        self.write("engine/src/c.cpp", "#include <unknown.h>\n")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-aqm", "add")
+        self.write("engine/src/b.cpp", "#include <added.h>\n")
+        out = self.lint("--against", "HEAD", code=1)
+        self.assertIn("inherited missing weight: unknown.h\nmissing weight: added.h\n", out)
+
     def test_new_source_inherits_nearest_subtree_maximum(self):
         for name in ("engine/src/new.cpp", "engine/src/sub/new.cpp", "engine/sibling/new.cpp"):
             self.write(name, "#include <other>\n")
