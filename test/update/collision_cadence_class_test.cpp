@@ -42,6 +42,7 @@
 #include <list>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -349,7 +350,9 @@ struct WakeOutcome {
     // Woken by both classes, by class 0 alone, by the slow class alone, by none.
     std::array<bool, 4> asleep_{};
     std::size_t admitted_ = 0;
-    std::size_t wokenNextUpdate_ = 0;
+    // By site, the sleepers the executors list once the update has ended.
+    std::set<std::size_t> listed_;
+    std::size_t listedNextUpdate_ = 0;
     bool strangerSleepsOn_ = false;
 
     bool operator==(const WakeOutcome &) const = default;
@@ -400,12 +403,23 @@ WakeOutcome wakeFromBothClasses(int workers) {
         outcome.asleep_[site] = IRPrefab::Collision::isSleeping(sleepers[site]);
     }
     outcome.admitted_ = response->sleeperWakes_.sleeperCount();
+    for (const std::vector<EntityId> &ids : response->wakeIdsByWorker_) {
+        for (EntityId id : ids) {
+            outcome.listed_.insert(
+                static_cast<std::size_t>(
+                    std::find(sleepers.begin(), sleepers.end(), id) - sleepers.begin()
+                )
+            );
+        }
+    }
     for (EntityId body : bodies) {
         outcome.positions_.push_back(positionOf(body));
         outcome.velocities_.push_back(IREntity::getComponent<C_Velocity3D>(body).velocity_);
     }
     world.tick();
-    outcome.wokenNextUpdate_ = response->sleeperWakes_.woken().size();
+    for (const std::vector<EntityId> &ids : response->wakeIdsByWorker_) {
+        outcome.listedNextUpdate_ += ids.size();
+    }
     outcome.strangerSleepsOn_ = IRPrefab::Collision::isSleeping(sleepers[3]);
     return outcome;
 }
@@ -414,7 +428,8 @@ TEST(CollisionCadenceClassWakeTest, WakesOfEveryDueClassLandOnceInThatUpdate) {
     const WakeOutcome serial = wakeFromBothClasses(0);
     EXPECT_EQ(serial.asleep_, (std::array<bool, 4>{false, false, false, true}));
     EXPECT_EQ(serial.admitted_, 3u);
-    EXPECT_EQ(serial.wokenNextUpdate_, 0u);
+    EXPECT_EQ(serial.listed_, (std::set<std::size_t>{0u, 1u, 2u}));
+    EXPECT_EQ(serial.listedNextUpdate_, 0u);
     EXPECT_TRUE(serial.strangerSleepsOn_);
     // The bodies of the solid site stop on its face, whatever their class.
     EXPECT_FLOAT_EQ(serial.positions_[0].x, 7.25f);

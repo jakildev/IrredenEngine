@@ -699,8 +699,9 @@ class CollisionResponseGatherTest : public CollisionResponseTest {
         const auto &collider = IREntity::getComponent<C_ColliderIso3DAABB>(body);
         const auto &layer = IREntity::getComponent<C_CollisionLayer>(body);
         const auto &settings = IREntity::getComponent<C_CollisionResponse>(body);
+        auto &wakeMarks = system.sleeperWakes_.marksOf(slot);
         const IRTest::AllocationCounter counter;
-        const auto gathered = system.gatherSolids(
+        const auto gathered = system.gatherSolidsWaking(
             body,
             world,
             velocity,
@@ -711,7 +712,7 @@ class CollisionResponseGatherTest : public CollisionResponseTest {
             system.deltaTime_,
             hits,
             solids,
-            &system.sleeperWakes_.marksOf(slot),
+            [&](EntityId id) { system.sleeperWakes_.mark(id, wakeMarks); },
             system.countsByWorker_[slot]
         );
         const std::size_t allocations = counter.allocations();
@@ -726,6 +727,17 @@ class CollisionResponseGatherTest : public CollisionResponseTest {
             system.hitsByWorker_[slot],
             system.solidsByWorker_[slot]
         );
+    }
+
+    // Every sleeper some executor marked, once each, by ascending id.
+    static std::vector<EntityId> wokenIn(const Response &system) {
+        std::set<EntityId> woken;
+        for (std::size_t slot = 0; slot < system.wakeIdsByWorker_.size(); ++slot) {
+            std::vector<EntityId> ids;
+            system.sleeperWakes_.appendWoken(slot, ids);
+            woken.insert(ids.begin(), ids.end());
+        }
+        return {woken.begin(), woken.end()};
     }
 
     // The same query into storage of its own, filtered without the system.
@@ -838,7 +850,7 @@ TEST_F(CollisionResponseGatherTest, DenseSweepOnAFreshSlotAllocatesNothing) {
     EXPECT_EQ(gathered.allocations_, 0u);
     EXPECT_EQ(gathered.rawHits_, kSiteSolids + 2u);
     EXPECT_EQ(system.sleeperWakes_.sleeperCount(), 2u);
-    EXPECT_EQ(system.sleeperWakes_.woken(), reference.wakes_);
+    EXPECT_EQ(wokenIn(system), reference.wakes_);
     expectMatches(system, body, gathered, reference);
 
     const Resolved resolved = resolve(system, body, gathered.solids_);
@@ -909,7 +921,7 @@ TEST_F(CollisionResponseGatherTest, ManyWakesOfOneSleeperHoldOneTarget) {
     }
     EXPECT_EQ(allocations, 0u);
     EXPECT_EQ(system.sleeperWakes_.sleeperCount(), 1u);
-    EXPECT_EQ(system.sleeperWakes_.woken(), std::vector<EntityId>{sleeper});
+    EXPECT_EQ(wokenIn(system), std::vector<EntityId>{sleeper});
     EXPECT_EQ(system.sleeperWakes_.marksCapacity(0u), 1u);
     EXPECT_LE(system.reachableSleepersByWorker_.front().capacity(), 32u);
 }
@@ -971,12 +983,86 @@ TEST(CollisionResponseSleeperWakesTest, KeepsOneWakePerAdmittedSleeperUntilReset
     wakes.admit(std::array<EntityId, 2>{4u, 2u});
     wakes.mark(2u, wakes.marksOf(1u));
     EXPECT_EQ(wakes.sleeperCount(), 3u);
-    EXPECT_EQ(wakes.woken(), (std::vector<EntityId>{2u, 9u}));
+    std::vector<EntityId> first;
+    std::vector<EntityId> second;
+    wakes.appendWoken(0u, first);
+    wakes.appendWoken(1u, second);
+    std::sort(second.begin(), second.end());
+    EXPECT_EQ(first, std::vector<EntityId>{9u});
+    EXPECT_EQ(second, (std::vector<EntityId>{2u, 9u}));
     EXPECT_THROW(wakes.mark(5u, wakes.marksOf(0u)), std::runtime_error);
 
     wakes.reset(2u);
     wakes.admit(std::array<EntityId, 3>{2u, 4u, 9u});
-    EXPECT_TRUE(wakes.woken().empty());
+    first.clear();
+    wakes.appendWoken(0u, first);
+    wakes.appendWoken(1u, first);
+    EXPECT_TRUE(first.empty());
+}
+
+TEST_F(CollisionResponseGatherTest, ListGatherAppendsEachWakeInQueryOrder) {
+    makeSite(vec3(0.0f));
+    const EntityId first = makeSleeper(vec3(0.0f));
+    const EntityId second = makeSleeper(vec3(0.0f));
+    sleepAll({first, second});
+    const EntityId body = makeSweeper(vec3(0.0f));
+    Response &system = beginOnFreshSlots();
+
+    std::vector<IRPrefab::Spatial::ColliderHit> hits;
+    std::vector<IRSystem::detail::CollisionSolid> solids;
+    std::vector<EntityId> wakeIds{body};
+    const auto gatherIntoList = [&] {
+        const auto gathered = system.gatherSolids(
+            body,
+            IREntity::getComponent<C_WorldTransform>(body),
+            IREntity::getComponent<C_Velocity3D>(body),
+            IREntity::getComponent<C_ColliderIso3DAABB>(body),
+            IREntity::getComponent<C_CollisionLayer>(body),
+            IREntity::getComponent<C_CollisionResponse>(body),
+            0u,
+            system.deltaTime_,
+            hits,
+            solids,
+            wakeIds,
+            system.countsByWorker_[0]
+        );
+        return std::vector<IRSystem::detail::CollisionSolid>{gathered.begin(), gathered.end()};
+    };
+    const Reference reference = referenceFor(system, body);
+    EXPECT_EQ(idsOf(gatherIntoList()), idsOf(reference.solids_));
+    gatherIntoList();
+
+    std::vector<EntityId> expected{body};
+    for (int call = 0; call < 2; ++call) {
+        for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
+            if (hit.record_.id_ == first || hit.record_.id_ == second) {
+                expected.push_back(hit.record_.id_);
+            }
+        }
+    }
+    EXPECT_EQ(expected.size(), 5u);
+    EXPECT_EQ(wakeIds, expected);
+    EXPECT_TRUE(wokenIn(system).empty());
+}
+
+TEST_F(CollisionResponseGatherTest, EndOfUpdateWakesListedSleepersBesideMarkedOnes) {
+    makeSite(vec3(0.0f));
+    const EntityId marked = makeSleeper(vec3(0.0f));
+    const EntityId listed = makeSleeper(vec3(50.0f, 0.0f, 0.0f));
+    const EntityId untouched = makeSleeper(vec3(60.0f, 0.0f, 0.0f));
+    sleepAll({marked, listed, untouched});
+    const EntityId body = makeSweeper(vec3(0.0f));
+    Response &system = beginOnFreshSlots();
+    gather(system, body);
+    gather(system, body);
+    system.wakeIdsByWorker_.front().push_back(listed);
+    system.endUpdate();
+    m_entity_manager.flushStructuralChanges();
+
+    EXPECT_EQ(system.wakeIdsByWorker_.front(), (std::vector<EntityId>{listed, marked}));
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(marked));
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(listed));
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(untouched));
 }
 
 class CollisionResponseGatherWorkersTest : public CollisionResponseGatherTest {
@@ -1032,7 +1118,7 @@ TEST_F(CollisionResponseGatherWorkersTest, EveryExecutorGathersTheReferenceWitho
     }
     std::vector<EntityId> wakes{first, second};
     std::sort(wakes.begin(), wakes.end());
-    EXPECT_EQ(system.sleeperWakes_.woken(), wakes);
+    EXPECT_EQ(wokenIn(system), wakes);
 }
 
 // ---- Floor plane -------------------------------------------------------------

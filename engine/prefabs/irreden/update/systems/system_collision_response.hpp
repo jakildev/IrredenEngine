@@ -216,24 +216,15 @@ class SleeperWakes {
         }
     }
 
-    // Every sleeper some executor woke, once each, by ascending id.
-    std::vector<IREntity::EntityId> woken() const {
-        std::vector<IREntity::EntityId> ids;
-        for (std::size_t record = 0; record < sleepers_.size(); ++record) {
-            const std::uint64_t bit = std::uint64_t{1} << (record % kMarkBits);
-            const bool woke = std::any_of(
-                marksByWorker_.begin(),
-                marksByWorker_.end(),
-                [record, bit](const Marks &marks) {
-                    return (marks[record / kMarkBits] & bit) != 0u;
-                }
-            );
-            if (woke) {
-                ids.push_back(sleepers_[record]);
+    // Appends every sleeper `worker` woke, once each.
+    void appendWoken(std::size_t worker, std::vector<IREntity::EntityId> &ids) const {
+        const Marks &marks = marksByWorker_[worker];
+        for (std::size_t word = 0; word < marks.size(); ++word) {
+            for (std::uint64_t bits = marks[word]; bits != 0u; bits &= bits - 1u) {
+                const auto bit = static_cast<std::size_t>(std::countr_zero(bits));
+                ids.push_back(sleepers_[word * kMarkBits + bit]);
             }
         }
-        std::sort(ids.begin(), ids.end());
-        return ids;
     }
 
     std::size_t sleeperCount() const {
@@ -657,6 +648,10 @@ template <> struct System<COLLISION_RESPONSE> {
     std::vector<std::vector<ContactRecord>> contactRecordsByWorker_;
     std::vector<std::vector<SleepResult>> sleepResultsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> sleepSupportsByWorker_;
+    // The sleepers each executor woke this update. The row ticks mark theirs in
+    // `sleeperWakes_`; the end of the update appends those here and wakes every
+    // sleeper listed.
+    std::vector<std::vector<IREntity::EntityId>> wakeIdsByWorker_;
     std::vector<std::vector<IREntity::EntityId>> reachableSleepersByWorker_;
     detail::SleeperWakes sleeperWakes_;
     std::vector<WorkerCounts> countsByWorker_;
@@ -741,6 +736,7 @@ template <> struct System<COLLISION_RESPONSE> {
             contactRecordsByWorker_.resize(slots);
             sleepResultsByWorker_.resize(slots);
             sleepSupportsByWorker_.resize(slots);
+            wakeIdsByWorker_.resize(slots);
             reachableSleepersByWorker_.resize(slots);
             bodyRowsByWorker_.resize(slots);
             bodySolidContactsByWorker_.resize(slots);
@@ -782,6 +778,9 @@ template <> struct System<COLLISION_RESPONSE> {
         for (std::vector<IREntity::EntityId> &supports : sleepSupportsByWorker_) {
             supports.clear();
         }
+        for (std::vector<IREntity::EntityId> &ids : wakeIdsByWorker_) {
+            ids.clear();
+        }
         sleeperWakes_.reset(slots);
         if (countsByWorker_.size() < slots) {
             countsByWorker_.resize(slots);
@@ -808,6 +807,7 @@ template <> struct System<COLLISION_RESPONSE> {
         std::vector<ContactRecord> &contactRecords = contactRecordsByWorker_[worker];
         std::vector<SleepResult> &sleepResults = sleepResultsByWorker_[worker];
         std::vector<IREntity::EntityId> &sleepSupports = sleepSupportsByWorker_[worker];
+        detail::SleeperWakes::Marks &wakeMarks = sleeperWakes_.marksOf(worker);
         WorkerCounts &counts = countsByWorker_[worker];
         ++counts.rows_;
         const vec3 integrated = worldTransform.translation_;
@@ -833,7 +833,7 @@ template <> struct System<COLLISION_RESPONSE> {
             bodyFlags = record.flags_;
         }
 
-        const std::span<const detail::CollisionSolid> selectedSolids = gatherSolids(
+        const std::span<const detail::CollisionSolid> selectedSolids = gatherSolidsWaking(
             entity,
             worldTransform,
             velocity,
@@ -844,7 +844,7 @@ template <> struct System<COLLISION_RESPONSE> {
             deltaTime_,
             hits,
             solids,
-            &sleeperWakes_.marksOf(worker),
+            [this, &wakeMarks](IREntity::EntityId id) { sleeperWakes_.mark(id, wakeMarks); },
             counts
         );
         counts.pairs_ += selectedSolids.size();
@@ -935,7 +935,15 @@ template <> struct System<COLLISION_RESPONSE> {
             resolveBodyContacts();
         }
         std::vector<IREntity::EntityId> rested;
-        for (IREntity::EntityId entity : sleeperWakes_.woken()) {
+        std::vector<IREntity::EntityId> wakes;
+        for (std::size_t worker = 0; worker < wakeIdsByWorker_.size(); ++worker) {
+            std::vector<IREntity::EntityId> &workerWakes = wakeIdsByWorker_[worker];
+            sleeperWakes_.appendWoken(worker, workerWakes);
+            wakes.insert(wakes.end(), workerWakes.begin(), workerWakes.end());
+        }
+        std::sort(wakes.begin(), wakes.end());
+        wakes.erase(std::unique(wakes.begin(), wakes.end()), wakes.end());
+        for (IREntity::EntityId entity : wakes) {
             IRPrefab::Collision::wake(entity);
         }
         if (resolveBodies_) {
@@ -1166,9 +1174,8 @@ template <> struct System<COLLISION_RESPONSE> {
     }
 
     // The solids one body is resolved against: the shared list, or its own
-    // grid query into `solids`. The query also marks the sleepers the body
-    // wakes in `wakes`, except those the body batch decides about; null marks
-    // none.
+    // grid query into `solids`. The query also collects the sleepers the body
+    // wakes, except those the body batch decides about.
     std::span<const detail::CollisionSolid> gatherSolids(
         IREntity::EntityId entity,
         const C_WorldTransform &worldTransform,
@@ -1180,7 +1187,40 @@ template <> struct System<COLLISION_RESPONSE> {
         float deltaTime,
         std::vector<IRPrefab::Spatial::ColliderHit> &hits,
         std::vector<detail::CollisionSolid> &solids,
-        detail::SleeperWakes::Marks *wakes,
+        std::vector<IREntity::EntityId> &wakeIds,
+        WorkerCounts &counts
+    ) const {
+        return gatherSolidsWaking(
+            entity,
+            worldTransform,
+            velocity,
+            collider,
+            layer,
+            response,
+            bodyFlags,
+            deltaTime,
+            hits,
+            solids,
+            [&wakeIds](IREntity::EntityId id) { wakeIds.push_back(id); },
+            counts
+        );
+    }
+
+    // `gatherSolids` that hands each sleeper the body wakes to `onWake`, so a
+    // row tick can record it without growing a list.
+    template <typename OnWake>
+    std::span<const detail::CollisionSolid> gatherSolidsWaking(
+        IREntity::EntityId entity,
+        const C_WorldTransform &worldTransform,
+        const C_Velocity3D &velocity,
+        const C_ColliderIso3DAABB &collider,
+        const C_CollisionLayer &layer,
+        const C_CollisionResponse &response,
+        std::uint32_t bodyFlags,
+        float deltaTime,
+        std::vector<IRPrefab::Spatial::ColliderHit> &hits,
+        std::vector<detail::CollisionSolid> &solids,
+        OnWake onWake,
         WorkerCounts &counts
     ) const {
         using namespace IRPrefab::ColliderIndex;
@@ -1209,9 +1249,9 @@ template <> struct System<COLLISION_RESPONSE> {
         counts.queriedCandidates_ += hits.size();
 #endif
         for (const IRPrefab::Spatial::ColliderHit &hit : hits) {
-            if (wakes != nullptr && !bodiesRespond(wakeQuery.record_, hit.record_) &&
+            if (!bodiesRespond(wakeQuery.record_, hit.record_) &&
                 detail::wakesSleeper(wakeQuery, hit.record_)) {
-                sleeperWakes_.mark(hit.record_.id_, *wakes);
+                onWake(hit.record_.id_);
             }
             if (IRPrefab::ColliderIndex::detail::responseSolid(hit.record_.flags_)) {
                 solids.push_back(detail::makeCollisionSolid(hit.record_));
@@ -1453,6 +1493,7 @@ template <> struct System<COLLISION_RESPONSE> {
             body.velocity_ = vec3(body.integratedVelocity_.x, body.integratedVelocity_.y, 0.0f);
             C_WorldTransform held = *row.world_;
             held.translation_ = body.end_;
+            std::vector<IREntity::EntityId> ignoredWakes;
             const std::span<const detail::CollisionSolid> solids = system_.gatherSolids(
                 row.entity_,
                 held,
@@ -1464,7 +1505,7 @@ template <> struct System<COLLISION_RESPONSE> {
                 row.deltaTime_,
                 system_.hitsByWorker_[0],
                 system_.solidsByWorker_[0],
-                nullptr,
+                ignoredWakes,
                 system_.countsByWorker_[0]
             );
             system_.resolveAgainstSolids(row, body, solids, 0u);
