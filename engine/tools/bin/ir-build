@@ -32,7 +32,9 @@
 # On a build failure, ir-build runs CMake's own cmake_check_build_system
 # check and retries the build once if that regenerated the tree — the case
 # where --target names a target added since the build dir's last configure
-# (e.g. a branch switch that add_subdirectory's a new demo).
+# (e.g. a branch switch that add_subdirectory's a new demo). Only Makefile
+# generators have that target; Ninja regenerates by itself, so a failed build
+# of its tree is final.
 #
 # A successful build of explicitly named targets is recorded in the build dir
 # (engine/tools/py/ir_build_record.py): the build's start time and the
@@ -318,12 +320,23 @@ run_build() {
     fi
 }
 
+# The generator named in the build tree's cache; empty when it names none.
+ir_tree_generator() {
+    sed -n 's/^CMAKE_GENERATOR:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null |
+        tr -d '\r' || true
+}
+
 rc=0
 run_build || rc=$?
 if (( rc == 0 )); then
     ir_publish_record
     exit 0
 fi
+
+case "$(ir_tree_generator)" in
+    ""|*Makefiles) ;;
+    *) exit "$rc" ;;
+esac
 
 # The build failed. A target that entered the CMake tree after the build
 # dir's last generate (a branch switch that add_subdirectory's a new demo)

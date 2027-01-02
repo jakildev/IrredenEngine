@@ -23,7 +23,7 @@ case "${1:-} ${2:-}" in
         cat "$LIVE_WAITS/$n" 2>/dev/null || echo '[]' ;;
     "api repos/"*"/actions/runs/9") echo '{"status":"in_progress"}' ;;
     "api repos/"*/commits/one/check-runs?per_page=100)
-        jq -cn '{check_runs: ("comment-refs dependency-pins duplicate-functions home-paths instruction-refs instruction-size no-plan-files closes-lint whitespace"
+        jq -cn '{check_runs: ("comment-refs dependency-pins base-ratchets home-paths instruction-size no-plan-files closes-lint whitespace"
             | split(" ") | to_entries | map({id:(.key+1),name:.value,status:"completed",conclusion:"success"}))}' ;;
     "api repos/"*/pulls/+([0-9])|"api repos/"*/issues/+([0-9]))
         n="${2##*/}"

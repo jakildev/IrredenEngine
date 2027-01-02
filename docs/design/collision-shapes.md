@@ -486,7 +486,7 @@ fifth to a sixth.
 ### The scale scene
 
 `IRCollisionOverlapDemo --scale-stress` gains values of `--scale-mode`. No new
-argument is added, because the creation-size check refuses one. Each is
+argument is added, because the creation-args check refuses one. Each is
 `<consumer>-<pair>`, with a cell edge for voxels:
 
 | `--scale-mode` value | Pair it dispatches |
@@ -672,4 +672,4 @@ Nothing here relies on the part it removes. The prefab include rule is the
 | The scale scene's modes | `creations/demos/collision_overlap_demo/scale_stress.cpp` | `kModeNames` |
 | Its line and counters as read by the script | `scripts/perf/collider_controls.py` | `COUNTER_RE` |
 | The script's subsets | `scripts/perf/collider_controls.py` | `SUBSETS` |
-| New creation arguments are refused | `scripts/lint_creation_size.py` | `FLAG_DECLARATION` |
+| New creation arguments are refused | `scripts/lint_creation_args.py` | `FLAG_DECLARATION` |

@@ -297,7 +297,7 @@ IRSystem::SystemId createBakeSystem(EditorState &editor) {
                 shape.color_,
                 true,
                 [&](ivec3 local, std::size_t flat, bool place, Color color) {
-                    if (flat < set.voxels_.size()) {
+                    if (flat < set.voxels().size()) {
                         applyEdit(editor, editor.editableVoxelSet_, set, local, flat, place, color);
                     }
                 }

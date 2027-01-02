@@ -238,7 +238,7 @@ void probeCeilingSurface(State &demo) {
           std::pair{"rim", demo.ceiling_.rimColumn_}}) {
         int texels = 0, above = 0, caps = 0, hollow = 0, core = 0, highest = -1, expectedTop = -1;
         const auto &set = IREntity::getComponent<C_VoxelSetNew>(entity);
-        for (const auto &position : set.globalPositions_) {
+        for (const auto &position : set.globalPositions()) {
             const auto voxel = IRMath::roundVec3HalfUp(position.pos_);
             const IRPrefab::Fog::FogWindowTexel cell{
                 fog.field_->getCell(IRMath::ivec2(voxel)),

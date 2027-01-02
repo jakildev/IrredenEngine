@@ -77,7 +77,7 @@ class SkinningPipelineConsistencyTest : public testing::Test {
         auto& voxelSet = IREntity::getComponent<IRComponents::C_VoxelSetNew>(m_rigRoot);
         voxelSet.gpuTransformSlot_ = kEntitySlot;
         for (std::size_t i = 0; i < bind.size(); ++i) {
-            voxelSet.voxels_[i].bone_id_ = static_cast<std::uint8_t>(i);
+            voxelSet.voxels()[i].bone_id_ = static_cast<std::uint8_t>(i);
         }
 
         IRComponents::C_Skeleton skeleton;

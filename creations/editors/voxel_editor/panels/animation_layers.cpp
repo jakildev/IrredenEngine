@@ -89,7 +89,7 @@ void snapshotLiveToFrame(EditorState &editor, int idx) {
     if (editor.entitySceneMode_ || editor.editableVoxelSet_ == IREntity::kNullEntity)
         return;
     auto &vs = IREntity::getComponent<C_VoxelSetNew>(editor.editableVoxelSet_);
-    editor.anim_.frames_[idx].voxels_.assign(vs.voxels_.begin(), vs.voxels_.end());
+    editor.anim_.frames_[idx].voxels_.assign(vs.voxels().begin(), vs.voxels().end());
 }
 
 // Copy frames_[idx].voxels_ into the editable target's live voxels.
@@ -101,13 +101,13 @@ void loadFrameToLive(const EditorState &editor, int idx) {
         return;
     auto &vs = IREntity::getComponent<C_VoxelSetNew>(editor.editableVoxelSet_);
     auto &nf = editor.anim_.frames_[idx];
-    if (nf.voxels_.size() == vs.voxels_.size()) {
-        std::copy(nf.voxels_.begin(), nf.voxels_.end(), vs.voxels_.begin());
+    if (nf.voxels_.size() == vs.voxels().size()) {
+        std::copy(nf.voxels_.begin(), nf.voxels_.end(), vs.voxels().begin());
     } else {
         C_Voxel blank{Color{0, 0, 0, 0}};
-        std::fill(vs.voxels_.begin(), vs.voxels_.end(), blank);
+        std::fill(vs.voxels().begin(), vs.voxels().end(), blank);
     }
-    // Both branches write the raw `voxels_` span, so the set's derived state has
+    // Both branches write the raw `voxels()` span, so the set's derived state has
     // to be rebuilt for the arriving frame — the same contract every edit path
     // here already honours through commitStroke and history replay
     // (engine/prefabs/irreden/voxel/CLAUDE.md).

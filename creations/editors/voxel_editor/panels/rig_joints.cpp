@@ -182,9 +182,9 @@ void seedDemoSkeleton(EditorState &editor) {
         Color{130, 200, 120, 255},
         Color{120, 150, 220, 255},
     };
-    for (std::size_t i = 0; i < voxelSet.voxels_.size(); ++i) {
+    for (std::size_t i = 0; i < voxelSet.voxels().size(); ++i) {
         // Nearest joint along the chain axis owns the voxel.
-        const float x = voxelSet.positions_[i].pos_.x;
+        const float x = voxelSet.positions()[i].pos_.x;
         std::uint8_t bone = 0;
         float best = IRMath::abs(x - skeleton.bindPose_[0].translation_.x);
         for (std::uint8_t j = 1; j < skeleton.joints_.size(); ++j) {
@@ -194,8 +194,8 @@ void seedDemoSkeleton(EditorState &editor) {
                 bone = j;
             }
         }
-        voxelSet.voxels_[i].bone_id_ = bone;
-        voxelSet.voxels_[i].color_ = kBoneSegmentColors[bone];
+        voxelSet.voxels()[i].bone_id_ = bone;
+        voxelSet.voxels()[i].color_ = kBoneSegmentColors[bone];
     }
     voxelSet.markPoolRecordsChanged();
 }

@@ -31,7 +31,7 @@ and editor logic. The pieces below move about 3,600 lines out of `creations/`
 and add about 2,750 of engine code, tests, lints and validators: a net of
 roughly 800 lines, about 1% ([§ What the lines buy](#what-the-lines-buy)).
 They are worth doing because each gives one contract one owner. The bulk is
-addressed by file seams and a size ratchet, not by sharing.
+addressed by splitting files along conceptual boundaries.
 
 ### Engine-owned pieces
 
@@ -53,24 +53,16 @@ so its value is the order, the create-order check and the attach, not a
 shorter call site. Tier 2 (named scenes, shared GUI-session scripting, a CMake
 helper) is decided after Tier 1.
 
-### Two ratchets
+### Creation pipelines and launch arguments
 
-Both follow `scripts/lint_instruction_size.py`: a per-file baseline that
-`--update-baseline` may lower and never raise, `--against <ref>` through
-`scripts/ratchet_against.py`, and a raise that is a hand edit a reviewer
-reads. Both list files with `git ls-files`, so an ignored subtree is unread.
+The creation pipeline ratchet checks tracked files under `creations/`. A file
+may not gain a raw `createSystem<IRSystem::X>()` whose `X` has a row in a
+suite table, or an empty-tick pseudo-system. A new file starts at zero.
+Lua is outside this check.
 
-1. **Creation pipeline ratchet.** A tracked `creations/**` file may not gain a
-   raw `createSystem<IRSystem::X>()` whose `X` has a row in a suite table, or
-   an empty-tick pseudo-system. A new file starts at zero; Lua is outside it.
-2. **Creation size ratchet.** A class cap of 1,000 lines for a creation source
-   file, new files included (132 of 144 are under it today), the 12 files
-   above it baselined at their recorded size, a 10-line warning band, and a
-   recorded total per creation directory so lines cannot move sideways.
-
-Neither lands first. A ratchet a worker cannot satisfy produces budget raises
-and copied helpers, so each waits for the seam that makes compliance possible
-(slices 7 and 13 in [§ Migration order](#migration-order)).
+The original file and directory line limits were retired on 2026-12-29.
+Reviewers apply the [creation guidance](../../creations/CLAUDE.md) when a
+file mixes concepts. The separate launch-argument check remains in force.
 
 ### First slice
 
@@ -364,7 +356,7 @@ the adopter.
 | 10 | Widget suites: `ui_widgets`, `lua_widgets`, `ui_dockspace`, launcher, font maker, editor, `SettingsMenu` | #5278 and #5280 merged (font maker; `widgets.hpp`) | Render regression: `IRUIWidgetsDemo` 6/6, `IRFontMaker` 4/4, `IRLauncher` 1/1. GUI behaviour on every participant touched |
 | 11 | A state header for each hot creation: the anonymous-namespace globals of `fog_demo`, `shape_debug`, `canvas_stress`, `perf_grid` and the editor move to a header, with no other change | #5135 and #5280 merged | That creation's Render regression rows and GUI behaviour unchanged |
 | 12 | One extracted seam per PR per hot creation (the editor's order is in [§ The voxel editor's `main.cpp`](#the-voxel-editors-maincpp)) | 11 | The GUI behaviour session or Render regression rows that cover the moved code |
-| 13 | Creation size ratchet | 11 for all five | Fleet tool tests: its suite passes, a planted over-budget file fails, and `--against` prints any raise |
+| 13 | Source line limits (superseded) | 11 for all five | Retired in favor of review guidance |
 
 Slices 5, 9 and 11 do not depend on the suites. Slice 11 is where the bulk
 begins to move, and nothing in the harness track should delay it.
@@ -468,7 +460,7 @@ and the anonymous-namespace globals (`main.cpp:511`, `:6410`) move to a header.
 | 5. Prefab promotions, each an engine PR with the editor as first adopter and the second adopter named | Unit tests for the promoted header; both adopters' gates |
 
 The 18 tests that include editor headers are the regression net and must keep
-compiling. The size ratchet is what keeps the result.
+compiling.
 
 ## What is not worth sharing
 
@@ -501,6 +493,5 @@ compiling. The size ratchet is what keeps the result.
 | Is shadowing the right rule for `--auto-profile`? | It changes `Parser::add` for one name. The alternative is to keep the flag out of the engine until the owner signs it as an API change, which leaves seven copies |
 | Where does `createFrameSystem` sit in access validation? | It declares no component access. Confirm `validateAllPipelineGroups` and `applyStaticExclusion` accept an empty pack, and whether it may join a multi-system group |
 | Which unreferenced demos are deterministic enough to bless? | `creations/demos/day_cycle/main.cpp:18-21` says it is not; `isAutoCaptureFixedStep()` suggests the comment may be stale (**not run**) |
-| Is 1,000 lines the right size cap? | It baselines 12 files; a lower cap is stricter and baselines more |
 | Tier 2: a named-scene registry behind one `--scene` argument? | `fog_demo` carries a 25-name flag incompatibility list (`creations/demos/fog_demo/main.cpp:4121-4146`), `shape_debug` spends about half of a 231-line `main()` on exclusivity checks, and the lighting family uses one executable per scene. A registry (name, pipeline additions, build function, shot table, verdict) would make exclusivity structural and let a scene live in its own file. It depends on slices 11 and 12, and on whether `manifest.json` `extra_runs` should name a scene instead of restating flags |
 | The CMake helper `irreden_add_creation`? | It would replace 23 near-identical files, but the `platform-catchup` skill finds its build cohort by reading `add_executable` lines and is human-edited. Not scheduled until that edit is |

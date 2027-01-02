@@ -65,7 +65,7 @@ TEST_F(VoxelSetEditApiTest, CarveDeactivatesSliceAndUpdatesMaskAndFaces) {
     auto &set = IREntity::getComponent<C_VoxelSetNew>(object);
     ASSERT_EQ(set.numVoxels_, 27);
 
-    // localPos is the voxel's grid coordinate (positions_[i].pos_); not
+    // localPos is the voxel's grid coordinate (positions()[i].pos_); not
     // centered, so cell (x,y,z) sits at vec3(x,y,z). Deactivate the x==0 face.
     set.carve([](vec3 localPos) { return localPos.x < 0.5f; });
 
@@ -83,7 +83,7 @@ TEST_F(VoxelSetEditApiTest, CarveDeactivatesSliceAndUpdatesMaskAndFaces) {
     // Face occupancy on the survivor at (1,1,1): its -X neighbor (0,1,1) was
     // carved, so that face is now EXPOSED (bit clear); +X (2,1,1) and all four
     // Y/Z neighbors remain active, so those faces stay occluded (bit set).
-    const std::uint8_t survivor = set.voxels_[flatIndex(set, ivec3(1, 1, 1))].flags_;
+    const std::uint8_t survivor = set.voxels()[flatIndex(set, ivec3(1, 1, 1))].flags_;
     EXPECT_EQ(survivor & VoxelFlags::kFaceOccludedNegX, 0u);
     EXPECT_NE(survivor & VoxelFlags::kFaceOccludedPosX, 0u);
     EXPECT_NE(survivor & VoxelFlags::kFaceOccludedNegY, 0u);
@@ -93,7 +93,7 @@ TEST_F(VoxelSetEditApiTest, CarveDeactivatesSliceAndUpdatesMaskAndFaces) {
 
     // A carved voxel carries no face-occlusion bits (recompute clears inactive
     // voxels to all-zero on the face-bit mask).
-    const std::uint8_t carved = set.voxels_[flatIndex(set, ivec3(0, 1, 1))].flags_;
+    const std::uint8_t carved = set.voxels()[flatIndex(set, ivec3(0, 1, 1))].flags_;
     EXPECT_EQ(carved & VoxelFlags::kFaceOccludedMask, 0u);
 }
 
@@ -219,7 +219,7 @@ TEST_F(VoxelSetEditApiTest, EditVoxelsActivatesSliceAndUpdatesMaskAndFaces) {
     // (2,1,1) is interior to the active x==2 slab: its -X neighbor (1,1,1) is
     // inactive so -X is exposed; its four in-slice Y/Z neighbors are active so
     // those faces are occluded. +X is a grid boundary (no neighbor) -> exposed.
-    const std::uint8_t face = set.voxels_[flatIndex(set, ivec3(2, 1, 1))].flags_;
+    const std::uint8_t face = set.voxels()[flatIndex(set, ivec3(2, 1, 1))].flags_;
     EXPECT_EQ(face & VoxelFlags::kFaceOccludedNegX, 0u);
     EXPECT_EQ(face & VoxelFlags::kFaceOccludedPosX, 0u);
     EXPECT_NE(face & VoxelFlags::kFaceOccludedNegY, 0u);
@@ -229,7 +229,7 @@ TEST_F(VoxelSetEditApiTest, EditVoxelsActivatesSliceAndUpdatesMaskAndFaces) {
 }
 
 // resyncAfterRawEdits() is the escape hatch for a multi-pass edit that writes
-// the raw voxels_ span directly. Deactivate the z==0 slice via a raw loop, then
+// the raw voxels() span directly. Deactivate the z==0 slice via a raw loop, then
 // resync once, and confirm both derived halves land the same as the sugar paths.
 TEST_F(VoxelSetEditApiTest, ResyncAfterRawEditsMatchesEncapsulatedPaths) {
     const IREntity::EntityId canvas = IREntity::createEntity(C_VoxelPool{ivec3(8, 8, 8)});
@@ -242,8 +242,8 @@ TEST_F(VoxelSetEditApiTest, ResyncAfterRawEditsMatchesEncapsulatedPaths) {
 
     // Raw span writes (the SDF-carve pattern) bypass every mutator's resync.
     for (int i = 0; i < set.numVoxels_; ++i) {
-        if (set.positions_[i].pos_.z < 0.5f) {
-            set.voxels_[i].deactivate();
+        if (set.positions()[i].pos_.z < 0.5f) {
+            set.voxels()[i].deactivate();
         }
     }
     set.resyncAfterRawEdits();
@@ -260,7 +260,7 @@ TEST_F(VoxelSetEditApiTest, ResyncAfterRawEditsMatchesEncapsulatedPaths) {
 
     // Survivor at (1,1,1): -Z neighbor (1,1,0) was carved -> -Z exposed; the
     // other five neighbors are active -> occluded.
-    const std::uint8_t survivor = set.voxels_[flatIndex(set, ivec3(1, 1, 1))].flags_;
+    const std::uint8_t survivor = set.voxels()[flatIndex(set, ivec3(1, 1, 1))].flags_;
     EXPECT_EQ(survivor & VoxelFlags::kFaceOccludedNegZ, 0u);
     EXPECT_NE(survivor & VoxelFlags::kFaceOccludedPosZ, 0u);
     EXPECT_NE(survivor & VoxelFlags::kFaceOccludedNegX, 0u);

@@ -13,7 +13,7 @@
 //
 // The anchor decides the offset baked into a set's LOCAL voxel positions at
 // construction. That bake is the whole mechanism — the rasterize / render /
-// cull / occupancy / picking paths read `positions_` and never branch on the
+// cull / occupancy / picking paths read `positions()` and never branch on the
 // mode — so these tests assert the baked positions directly, which is the
 // state every one of those consumers actually sees.
 //
@@ -62,7 +62,7 @@ class VoxelSetAnchorTest : public ::testing::Test {
     }
 
     static vec3 localPos(const C_VoxelSetNew &set, ivec3 cell) {
-        return set.positions_[IRMath::index3DtoIndex1D(cell, set.size_)].pos_;
+        return set.positions()[IRMath::index3DtoIndex1D(cell, set.size_)].pos_;
     }
 };
 

@@ -408,9 +408,9 @@ TEST_F(ViewportTest, SourceOnlyVoxelStateIsNotCarriedIntoThePool) {
     const IREntity::EntityId viewport = makeViewport();
     const IREntity::EntityId subject = makeSubject(ivec3(1, 1, 1), kRed);
     auto &set = IREntity::getComponent<C_VoxelSetNew>(subject);
-    set.voxels_[0].bone_id_ = 3;
-    set.voxels_[0].reserved_ = IRComponents::VoxelReserved::kRotatedEmit | 2u;
-    set.voxels_[0].flags_ |= IRComponents::VoxelFlags::kFaceOccludedMask;
+    set.voxels()[0].bone_id_ = 3;
+    set.voxels()[0].reserved_ = IRComponents::VoxelReserved::kRotatedEmit | 2u;
+    set.voxels()[0].flags_ |= IRComponents::VoxelFlags::kFaceOccludedMask;
 
     sync(viewport, {partOf(subject)});
 

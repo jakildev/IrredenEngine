@@ -14,7 +14,7 @@ namespace detail {
 
 inline std::span<IRComponents::C_Voxel> editableRecords(IRComponents::C_VoxelSetNew &set) {
     const std::span<IRComponents::C_Voxel> staged = set.pendingVoxels();
-    return staged.empty() ? set.voxels_ : staged;
+    return staged.empty() ? set.voxels() : staged;
 }
 
 inline void placeVoxel(IRComponents::C_Voxel &voxel, IRMath::Color color) {

@@ -155,16 +155,18 @@ template <> struct System<VOXEL_SQUASH_STRETCH> {
                 const bool hasDeform = primaryScale > 1.0001f || primaryScale < 0.999f ||
                                        impactScaleZ < 0.999f || impactScaleXY > 1.0001f;
 
+                const auto offsets = voxelSet.positionOffsets();
+                const auto positions = voxelSet.positions();
                 if (!hasDeform) {
                     for (int i = 0; i < voxelSet.numVoxels_; i++) {
-                        voxelSet.positionOffsets_[i] = vec3(0.0f);
+                        offsets[i] = vec3(0.0f);
                     }
                     return;
                 }
 
                 const int safeCount = static_cast<int>(IRMath::min(
                     static_cast<size_t>(voxelSet.numVoxels_),
-                    IRMath::min(voxelSet.positions_.size(), voxelSet.positionOffsets_.size())
+                    IRMath::min(positions.size(), offsets.size())
                 ));
 
                 const float maxDistFromCenter = length(vec3(voxelSet.size_) - vec3(1.0f)) * 0.5f;
@@ -172,7 +174,7 @@ template <> struct System<VOXEL_SQUASH_STRETCH> {
                     maxDistFromCenter > 0.0001f ? maxDistFromCenter * maxDistFromCenter : 1.0f;
 
                 for (int i = 0; i < safeCount; i++) {
-                    const vec3 local = voxelSet.positions_[i].pos_;
+                    const vec3 local = positions[i].pos_;
                     const vec3 fromCenter = local - blockCenter;
 
                     vec3 scaled;
@@ -197,7 +199,7 @@ template <> struct System<VOXEL_SQUASH_STRETCH> {
                         scaled.y += fromCenter.y * (impactScaleXY - 1.0f) * falloff;
                     }
 
-                    voxelSet.positionOffsets_[i] = scaled - fromCenter;
+                    offsets[i] = scaled - fromCenter;
                 }
             }
         );

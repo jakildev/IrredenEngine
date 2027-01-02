@@ -322,7 +322,7 @@ class LodZoomProfileScene {
     static int occupied(const IRComponents::C_VoxelSetNew &set) {
         int count = 0;
         for (int i = 0; i < set.numVoxels_; ++i) {
-            count += set.voxels_[i].color_.alpha_ != 0 ? 1 : 0;
+            count += set.voxels()[i].color_.alpha_ != 0 ? 1 : 0;
         }
         return count;
     }

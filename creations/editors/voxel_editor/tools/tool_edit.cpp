@@ -437,7 +437,7 @@ void applyFillFace(
     const ivec3 neighborSteps[4] = {step0, -step0, step1, -step1};
 
     const int startFlat = IRMath::index3DtoIndex1D(startLocal, set.size_);
-    if (startFlat < 0 || static_cast<std::size_t>(startFlat) >= set.voxels_.size())
+    if (startFlat < 0 || static_cast<std::size_t>(startFlat) >= set.voxels().size())
         return;
     visited[static_cast<std::size_t>(startFlat)] = true;
 
@@ -447,7 +447,7 @@ void applyFillFace(
         const ivec3 cur = q.front();
         q.pop();
         const int flat = IRMath::index3DtoIndex1D(cur, set.size_);
-        if (flat < 0 || static_cast<std::size_t>(flat) >= set.voxels_.size())
+        if (flat < 0 || static_cast<std::size_t>(flat) >= set.voxels().size())
             continue;
         applyEdit(editor, entity, set, cur, static_cast<std::size_t>(flat), place, color, boneId);
         for (const auto &step : neighborSteps) {
@@ -662,7 +662,7 @@ void applySculptCell(EditorState &editor, ivec3 local) {
     if (editor.sculpt_.visited_[flat])
         return;
     editor.sculpt_.visited_[flat] = true;
-    const bool occupied = set.voxels_[flat].color_.alpha_ != 0;
+    const bool occupied = set.voxels()[flat].color_.alpha_ != 0;
     if ((editor.sculpt_.erase_ || editor.sculpt_.paint_) ? !occupied : occupied)
         return;
     applyEdit(

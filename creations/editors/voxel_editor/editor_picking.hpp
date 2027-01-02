@@ -67,12 +67,12 @@ pickEditablePlane(IREntity::EntityId entity, int axis, int slice, float planeOff
     if (entity == IREntity::kNullEntity || !isEditable(entity))
         return std::nullopt;
     const auto set = IREntity::getComponentOptional<IRComponents::C_VoxelSetNew>(entity);
-    if (!set || set.value()->globalPositions_.empty())
+    if (!set || set.value()->globalPositions().empty())
         return std::nullopt;
     const IRMath::vec3 rayOrigin = IRRender::mouseWorldPos3DAtIsoDepthExact(0.0f);
     const IRMath::vec3 direction = IRRender::mouseWorldPos3DAtIsoDepthExact(3.0f) - rayOrigin;
     const IRMath::vec3 origin =
-        IRMath::vec3(IRMath::roundVec3HalfUp(set.value()->globalPositions_[0].pos_));
+        IRMath::vec3(IRMath::roundVec3HalfUp(set.value()->globalPositions()[0].pos_));
     return pickSculptPlane(
         rayOrigin - origin,
         direction,
@@ -148,7 +148,7 @@ inline std::optional<IRMath::Color> pickSceneVoxelColor() {
         [&](IREntity::EntityId entity, const IRComponents::C_VoxelSetNew &set) {
             if (!set.renders() || !detail::colorSampleAllowed(entity) ||
                 set.gpuTransformSlot_ != IRRender::kVoxelTransformStatic ||
-                set.globalPositions_.empty() || set.voxels_.empty())
+                set.globalPositions().empty() || set.voxels().empty())
                 return;
             const auto world =
                 IREntity::getComponentOptional<IRComponents::C_WorldTransform>(entity);
@@ -160,9 +160,9 @@ inline std::optional<IRMath::Color> pickSceneVoxelColor() {
                     detail::colorFromDenseGrid(
                         origin,
                         direction,
-                        set.globalPositions_[0].pos_,
+                        set.globalPositions()[0].pos_,
                         set.size_,
-                        set.voxels_
+                        set.voxels()
                     )
                 );
                 return;
