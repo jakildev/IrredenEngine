@@ -39,6 +39,15 @@
 //       followed by the world suite and other canvas producers, CANVAS_DRAW,
 //       then the `present()` stages. IRCanvas.framebufferImage is unsupported
 //       because the host does not expose IMAGE_TO_FRAMEBUFFER.
+//   IRCommand.registerAction({ id = ..., keys = { "V" }, run = ... })
+//   IRCommand.invokeAction(id)
+//       Bound keys run in the normal update loop. IRInput exposes the short
+//       enum tables, including Key, Modifier, ButtonStatus and InputType.
+//   IRInput.beginSyntheticInput()
+//       Opts in to scripted input, including during capture. Queue keys with
+//       injectButton(KeyMouseButtons.kKeyButtonV, ButtonStatuses.PRESSED),
+//       using the enum tables under IRInput. injectMouseMove takes whole
+//       window points.
 //   IRCapture.setShots({ { zoom =, x =, y =, yaw = 0, label = }, ... })
 //       Declares the `--auto-screenshot` shot table: camera zoom, iso offset
 //       and Z-yaw in radians. The last call wins. Raises once the entry script

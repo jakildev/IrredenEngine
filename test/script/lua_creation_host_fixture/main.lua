@@ -1,12 +1,33 @@
--- Runs the two host routes the demo does not take: the registry that
--- CODEGEN_SOURCES generates, and the lit suite on a live canvas. The run ends
--- after a fixed frame count, and a check still open by then fails it.
+-- A check still open at the frame cap fails the hosted run.
 
 local kRenderedFrames = 30
 
 IRRun.expect("codegen-component")
 IRRun.expect("lit-frames")
 IRRun.expect("canvas-text")
+IRRun.expect("synthetic-key-action")
+
+assert(IRCommand and IRCommand.registerAction, "the host must bind IRCommand.registerAction")
+assert(type(IRInput.Key.V) == "number")
+assert(type(IRInput.Modifier.SHIFT) == "number")
+assert(type(IRInput.ButtonStatus.PRESSED) == "number")
+assert(type(IRInput.InputType.KEY_MOUSE) == "number")
+
+local actionId = "host-fixture.action"
+local actionCalls = 0
+assert(IRCommand.registerAction({
+    id = actionId,
+    keys = { "V" },
+    run = function()
+        actionCalls = actionCalls + 1
+    end,
+}))
+assert(IRCommand.invokeAction(actionId))
+assert(actionCalls == 1, "invokeAction must fire exactly once")
+IRInput.beginSyntheticInput()
+local moved, moveError = pcall(IRInput.injectMouseMove, 10.5, 12)
+local moveErrorText = tostring(moveError)
+assert(not moved and moveErrorText:find("whole window points", 1, true), moveErrorText)
 
 local Counter = IRComponent.HostFixtureCounter
 assert(Counter, "the generated registry did not bind HostFixtureCounter")
@@ -54,8 +75,14 @@ table.insert(render, IRSystem.registerSystem({
         frames = frames + 1
         if frames == 1 then
             IRRun.pass("canvas-text")
+            IRInput.injectButton(IRInput.KeyMouseButtons.kKeyButtonV, IRInput.ButtonStatuses.PRESSED)
         end
         if frames == kRenderedFrames then
+            if actionCalls == 2 then
+                IRRun.pass("synthetic-key-action")
+            else
+                IRRun.fail("expected two action calls (direct and synthetic key), got " .. actionCalls)
+            end
             IRRun.pass("lit-frames")
             IRRun.finish()
         end

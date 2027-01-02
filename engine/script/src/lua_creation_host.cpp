@@ -497,6 +497,8 @@ void registerLuaCreationBindings(
     registerStandardBindings(script);
     registerLuaCreationComponentPack(script);
     script.bindLuaCanvasDraw();
+    script.bindLuaCommands();
+    script.bindLuaInput();
     bindLuaPipelineSuites(script);
     bindLuaCapture(script, shots);
 
