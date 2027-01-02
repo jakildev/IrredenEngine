@@ -542,26 +542,29 @@ run_codex_case codex_crashed 70
 assert_eq "$(codex_starts)" "0" "a lookup that failed: nothing started"
 assert_contains "$OUT" "note: codex not found" "a lookup that failed: reported as not found"
 
-# The real lookup. Off Windows a CLI is started as found; on Windows this
-# host's own access lists decide, and either answer must match what ran.
+# The real lookup. Off Windows a CLI is started as found. Where the lookup's
+# own Python is a Windows one it reads access lists, so the CLI is first opened
+# to every account: a setup that started what was merely found would start it.
 make_git_bash "$TMPROOT/codex_real/git-bash/bin/bash.exe" "$PANE_NEW"
 : > "$CODEX_LOG"
-run_case codex_real "FLEET_CODEX_BIN=$CODEX_CLI" -- --check
-case "$(uname -s)" in
-    MINGW*|MSYS*)
-        if [[ "$OUT" == *"ok: codex (codex-cli 9.9.9-test, "* ]]; then
-            assert_eq "$(cat "$CODEX_LOG")" "--version" "the real lookup judged the CLI: one start"
-        else
-            assert_eq "$(codex_starts)" "0" "the real lookup refused the CLI: never started"
-            assert_contains "$OUT" "this CLI was not started" "the real lookup: its reason is shown"
-        fi
-        ;;
-    *)
-        assert_contains "$OUT" "ok: codex (codex-cli 9.9.9-test, $CODEX_CLI)" \
-            "the real lookup, off Windows: the CLI it found is reported"
-        assert_eq "$(cat "$CODEX_LOG")" "--version" "the real lookup, off Windows: one start"
-        ;;
-esac
+if [[ "$(python3 -c 'import os; print(os.name)' | tr -d '\r')" == nt ]]; then
+    python3 -c 'import subprocess, sys
+subprocess.run(["icacls", sys.argv[1], "/grant", "*S-1-1-0:(M)"], check=True,
+               capture_output=True, timeout=30)' "$(cygpath -w "$CODEX_CLI")"
+    run_case codex_real "FLEET_CODEX_BIN=$CODEX_CLI" -- --check
+    assert_eq "$(codex_starts)" "0" "the real lookup, a CLI every account can change: never started"
+    assert_contains "$OUT" "this CLI was not started" "the real lookup: its reason is shown"
+    # WD is how an access list spells "every account".
+    [[ "$OUT" =~ \((.*,\ )?WD(,\ .*)?\)\;\ this\ CLI\ was\ not\ started ]] \
+        && ok "the real lookup: the account that can change it is named" \
+        || bad "the real lookup: the account that can change it is not named"
+    assert_absent "$OUT" "ok: codex" "the real lookup: the CLI is not reported ready"
+else
+    run_case codex_real "FLEET_CODEX_BIN=$CODEX_CLI" -- --check
+    assert_contains "$OUT" "ok: codex (codex-cli 9.9.9-test, $CODEX_CLI)" \
+        "the real lookup, off Windows: the CLI it found is reported"
+    assert_eq "$(cat "$CODEX_LOG")" "--version" "the real lookup, off Windows: one start"
+fi
 
 make_git_bash "$TMPROOT/codex_none/git-bash/bin/bash.exe" "$PANE_NEW"
 : > "$CODEX_LOG"
