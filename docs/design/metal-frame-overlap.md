@@ -14,7 +14,7 @@ The admission bound is one executing submission, independent of drawables.
 `finish()` joins it, commits the current recording buffer, and waits for both.
 
 The runtime retains its recording command buffer independently of the
-autorelease pool that created it. Replacing that buffer retains the new one
+[frame scope](#frame-object-lifetime) that created it. Replacing that buffer retains the new one
 before releasing the old one, and shutdown releases the final recording
 buffer. This matters during native macOS resize tracking: AppKit can drain an
 autorelease pool between frames drawn from inside `glfwPollEvents`.
@@ -357,6 +357,51 @@ drains if its backing is encoded. A stage timestamp pair stays pending until
 its command buffer completes; the timing observer skips a busy slot instead
 of reusing it. One pair per stage avoids exhausting the device's counter-buffer
 quota; skipped invocations produce no fabricated timing sample.
+
+## Frame object lifetime
+
+Metal returns drawables, command buffers and encoders autoreleased. They are
+freed when the enclosing autorelease pool drains, and a plain C++ main loop has
+no pool, so without one every frame's objects live until the process exits.
+
+`IRRender::FrameObjectScope` is that pool. `World::gameLoop` opens one as the
+first statement of each iteration, before `prepareCpuFrame`, which already
+creates a command buffer. A live-resize frame opens its own, because one drag
+draws many frames inside a single event poll. The scope closes on every way out
+of the iteration, a lost lease and an exception included. It does nothing on
+OpenGL.
+
+The rule for device code: **an object that outlives the iteration that created
+it is retained by its owner.** The owners are the recording command buffer, the
+open render encoder and the drawable (`metal_runtime.cpp`), and the submitted
+frame and a timestamp pair's completion buffer (`metal_render_impl.cpp`).
+The drawable is cleared in `present()`; a frame that never presents keeps it
+until the next `beginFrame()` or shutdown. An overlapped loop therefore holds two
+command buffers between iterations, the submitted one and the recording one.
+Release only what `alloc`, `new...`, `copy` or `retain` returned. A convenience
+constructor such as `texture2DDescriptor(...)` returns an autoreleased object,
+and releasing it crashes when the scope drains.
+
+`MetalFrameObjectScopeTest` checks the rule with weak references. To check a
+running program, take `heap <pid>` twice a few seconds apart: the
+`CAMetalDrawable` and command buffer counts must not grow.
+
+### Shared event supply
+
+Each frame presented to a window uses one `IOSurfaceSharedEvent` for as long as
+its drawable lives. macOS has one supply of 65535 for the whole host, so a
+program that keeps its drawables uses it up after about 18 minutes at 60 Hz, and
+every other program then fails too.
+
+- **Symptom:** `newSharedEvent()` returns null in every process, including ones
+  without engine code. Other Metal objects still work. In the test suite, the
+  `MetalFrameOverlapTest` cases that gate a frame fail and name this section.
+- **Check:** `ioclasscount IOSurfaceSharedEvent` reads 65535.
+- **Find the holder:** `top -l 1 -n 1000 -stats pid,ports,mem,command` lists
+  the ports of each process; the holder has one for each event it keeps.
+- **Remedy:** quit the holder. Only its exit returns the events. An engine
+  program built before the frame scope existed fills the supply again, so
+  rebuild or update it before restarting it.
 
 ## Deliberate drains
 

@@ -33,6 +33,17 @@ using IRTest::readWords;
 using IRTest::snapshotClearTexture;
 using MetalFrameOverlapTest = IRTest::HeadlessMetalTest;
 
+// Null is a failure, never a skip: the gate is what holds a frame on the GPU.
+MTL::SharedEvent *newMetalGate() {
+    auto *gate = IRRender::metalDevice()->newSharedEvent();
+    EXPECT_NE(gate, nullptr)
+        << "Metal created no shared event. macOS has one supply of 65535 for the whole host, and "
+           "any running program can hold them all. Read `ioclasscount IOSurfaceSharedEvent`; at "
+           "65535, quit the program that holds them (docs/design/metal-frame-overlap.md, \"Shared "
+           "event supply\").";
+    return gate;
+}
+
 std::thread startDelayedMetalGateSignal(MTL::SharedEvent *gate, std::atomic_bool &canRelease) {
     return std::thread([gate, &canRelease]() {
         while (!canRelease.load(std::memory_order_acquire)) {
@@ -51,7 +62,7 @@ TEST_F(MetalFrameOverlapTest, ExecutingFrameKeepsOldBufferBytesAndStagingSlices)
     const std::array<std::uint32_t, 4> newBytes{55, 66, 77, 88};
     Buffer source(oldBytes.data(), sizeof(oldBytes), BUFFER_STORAGE_DYNAMIC);
     Buffer snapshot(nullptr, sizeof(oldBytes), BUFFER_STORAGE_DYNAMIC);
-    auto *gate = metalDevice()->newSharedEvent();
+    auto *gate = newMetalGate();
     ASSERT_NE(gate, nullptr);
     metalCommandBuffer()->encodeWait(gate, 1);
     device_->copyBufferSubData(&source, 0, &snapshot, 0, sizeof(oldBytes));
@@ -82,7 +93,7 @@ TEST_F(MetalFrameOverlapTest, BufferReadbackJoinsSubmittedWorkWithoutCommittingR
     const std::array<std::uint32_t, 4> expected{11, 22, 33, 44};
     Buffer source(expected.data(), sizeof(expected), BUFFER_STORAGE_DYNAMIC);
     Buffer snapshot(nullptr, sizeof(expected), BUFFER_STORAGE_DYNAMIC);
-    auto *gate = metalDevice()->newSharedEvent();
+    auto *gate = newMetalGate();
     ASSERT_NE(gate, nullptr);
     metalCommandBuffer()->encodeWait(gate, 1);
     device_->copyBufferSubData(&source, 0, &snapshot, 0, sizeof(expected));
@@ -124,7 +135,7 @@ TEST_F(MetalFrameOverlapTest, TextureReadbackJoinsSubmittedWorkWithoutCommitting
     );
     device_->finish();
     device_->prepareCpuFrame(true);
-    auto *gate = metalDevice()->newSharedEvent();
+    auto *gate = newMetalGate();
     ASSERT_NE(gate, nullptr);
     metalCommandBuffer()->encodeWait(gate, 1);
     texture.subImage2D(
@@ -179,7 +190,7 @@ TEST_F(MetalFrameOverlapTest, TextureUploadCannotChangeAnExecutingFramesSnapshot
     device_->finish();
     device_->prepareCpuFrame(true);
     Buffer snapshot(nullptr, sizeof(oldBytes), BUFFER_STORAGE_DYNAMIC);
-    auto *gate = metalDevice()->newSharedEvent();
+    auto *gate = newMetalGate();
     ASSERT_NE(gate, nullptr);
     metalCommandBuffer()->encodeWait(gate, 1);
     snapshotClearTexture(texture, snapshot, 4);
@@ -222,7 +233,7 @@ TEST_F(MetalFrameOverlapTest, VolumeUploadCannotChangeAnExecutingFramesSnapshot)
     texture.bind(0);
     auto *native = boundMetalTexture(0);
     Buffer snapshot(nullptr, 512, BUFFER_STORAGE_DYNAMIC);
-    auto *gate = metalDevice()->newSharedEvent();
+    auto *gate = newMetalGate();
     ASSERT_NE(gate, nullptr);
     metalCommandBuffer()->encodeWait(gate, 1);
     auto *blit = metalCommandBuffer()->blitCommandEncoder();
@@ -269,7 +280,7 @@ TEST_F(MetalFrameOverlapTest, SubmittedCommandsRetainDestroyedResources) {
         pixels.data()
     );
     Buffer textureSnapshot(nullptr, sizeof(pixels), BUFFER_STORAGE_DYNAMIC);
-    auto *gate = metalDevice()->newSharedEvent();
+    auto *gate = newMetalGate();
     ASSERT_NE(gate, nullptr);
     metalCommandBuffer()->encodeWait(gate, 1);
     EXPECT_TRUE(metalCommandBuffer()->retainedReferences());
@@ -435,7 +446,10 @@ std::vector<GatedFrame> runGatedFrames(
     const std::vector<double> &cpuSecondsPerFrame = {}
 ) {
     using namespace IRRender;
-    auto *gate = metalDevice()->newSharedEvent();
+    auto *gate = newMetalGate();
+    if (gate == nullptr) {
+        return std::vector<GatedFrame>(static_cast<std::size_t>(frames));
+    }
     std::vector<GatedFrame> result;
     std::thread signaler;
     for (int frame = 1; frame <= frames; ++frame) {

@@ -11,6 +11,7 @@
 #include <irreden/render/opengl/opengl_render_impl.hpp>
 #include <irreden/ir_render.hpp>
 #include <irreden/render/buffer.hpp>
+#include <irreden/render/frame_object_scope.hpp>
 #include <irreden/render/frame_start_pacing.hpp>
 #include <irreden/render/gpu_submission_fences.hpp>
 #include <irreden/render/ir_gl_api.hpp>
@@ -822,6 +823,9 @@ class OpenGLRenderDevice final : public RenderDevice {
 
 OpenGLRenderDevice g_openGLRenderDevice;
 } // namespace
+
+FrameObjectScope::FrameObjectScope() = default;
+FrameObjectScope::~FrameObjectScope() = default;
 
 std::unique_ptr<RenderImpl> createRenderer() {
     return std::make_unique<OpenGLRenderImpl>();

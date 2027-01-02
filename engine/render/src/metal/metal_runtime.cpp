@@ -1,4 +1,5 @@
 #include <irreden/render/metal/metal_runtime.hpp>
+#include <irreden/render/frame_object_scope.hpp>
 #include <irreden/render/render_device.hpp>
 #include <irreden/ir_profile.hpp>
 
@@ -209,6 +210,13 @@ const std::array<MetalBufferBinding, kMaxMetalBufferBindings> &bufferBindingsFor
 
 } // namespace
 
+FrameObjectScope::FrameObjectScope()
+    : m_pool{NS::AutoreleasePool::alloc()->init()} {}
+
+FrameObjectScope::~FrameObjectScope() {
+    static_cast<NS::AutoreleasePool *>(m_pool)->drain();
+}
+
 MTL::DepthStencilState *createDepthStencilState(
     MTL::Device *device,
     MTL::CompareFunction compareFunction,
@@ -254,6 +262,7 @@ MTL::ComputePipelineState *metalSparsePatchPipeline(std::size_t elementBytes) {
 
 void shutdownMetalRuntime() {
     endMetalRenderPass();
+    setMetalDrawable(nullptr);
     if (g_runtime().commandBuffer_ != nullptr) {
         g_runtime().commandBuffer_->release();
         g_runtime().commandBuffer_ = nullptr;
@@ -458,6 +467,12 @@ void setMetalCommandBuffer(MTL::CommandBuffer *commandBuffer) {
 }
 
 void setMetalDrawable(CA::MetalDrawable *drawable) {
+    if (drawable != nullptr) {
+        drawable->retain();
+    }
+    if (g_runtime().drawable_ != nullptr) {
+        g_runtime().drawable_->release();
+    }
     g_runtime().drawable_ = drawable;
 }
 

@@ -90,6 +90,7 @@ Image evidence: [`CODEX.md` § Rendering conversations](../../docs/agents/CODEX.
 ## GPU resource contracts
 
 - Metal's submitted and recording resource lifetimes, late join, and input pacing are defined in [Metal frame overlap](../../docs/design/metal-frame-overlap.md).
+- A Metal object kept past the loop iteration that created it is retained by its owner: the loop's `FrameObjectScope` frees the rest ([rule](../../docs/design/metal-frame-overlap.md#frame-object-lifetime)).
 
 - `RenderDevice::gpuMemoryStats()` is an observational, backend-dependent
   surface. Metal's `processAllocatedBytes_` is the current allocation owned by

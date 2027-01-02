@@ -192,6 +192,7 @@ add_executable(IrredenEngineTest
   render/metal_buffer_patch_test.cpp
   render/metal_clear_upload_test.cpp
   render/metal_device_errors_test.cpp
+  render/metal_frame_object_scope_test.cpp
   render/metal_frame_overlap_test.cpp
   render/metal_pipeline_key_test.cpp
   render/metal_render_pass_test.cpp
