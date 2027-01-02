@@ -602,7 +602,9 @@ class LuaCollisionBindingsPairCapacityTest : public LuaCollisionBindingsTest {
         , m_dispatch{*IRSystem::getSystemParams<OverlapSystem>(m_dispatchId)}
         , m_buffer{IREntity::singleton<C_ContactBuffer>()} {
         // The profiler registers a call site on its first run. An empty,
-        // unchanged batch runs that and leaves both pair lists unallocated.
+        // unchanged batch runs those of both hooks and leaves both pair lists
+        // unallocated.
+        runSetupHook(m_dispatch);
         m_dispatch.tick(m_buffer);
     }
 
