@@ -25,9 +25,9 @@ python3 scripts/render-verify.py --target IRLauncher
 bash scripts/fleet/tests/run_all.sh --only ir_launcher
 ```
 
-Sessions: `catalog_tree`, `details_build`, `details_package`, `run_hand_off`,
+Sessions: `catalog_tree`, `checkout_overflow`, `details_build`, `details_package`, `run_hand_off`,
 `settings_roundtrip`, `asset_preview`, `thumbnail_chain`, `update_status`,
-`checkout_switch`, `checkout_overflow`, and `dockspace_roundtrip` (`session_shots.hpp`) take the fixture
+`checkout_switch`, and `dockspace_roundtrip` (`session_shots.hpp`) take the fixture
 `--catalog-root`; `multi_root` takes none and generates its own base. `run_hand_off` needs the `ir-run` beside this checkout's sources
 on PATH first, or an `ir-run` that knows `--result-file`. `layout_close` then
 `layout_reopen` prove the panel sizes survive a close: run them back to back,

@@ -27,10 +27,10 @@ enum class Session {
     UPDATE_STATUS,
     MULTI_ROOT,
     CHECKOUT_FOLLOW,
+    CHECKOUT_OVERFLOW,
     LAYOUT_CLOSE,
     LAYOUT_REOPEN,
     CHECKOUT_SWITCH,
-    CHECKOUT_OVERFLOW,
 };
 
 /// The `--gui-session` spellings, in `Session` order.
@@ -47,10 +47,10 @@ constexpr const char *kSessionNames[] = {
     "update_status",
     "multi_root",
     "checkout_follow",
+    "checkout_overflow",
     "layout_close",
     "layout_reopen",
-    "checkout_switch",
-    "checkout_overflow"
+    "checkout_switch"
 };
 
 // Steps name the control they click; the scripts mark each one as they build

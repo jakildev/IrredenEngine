@@ -861,10 +861,10 @@ const SessionTable kSessionTables[] = {
     {kUpdateStatusShots, kUpdateStatusAssertions},
     {kMultiRootShots, kMultiRootAssertions},
     {kCheckoutFollowShots, kCheckoutFollowAssertions},
+    {kCheckoutOverflowShots, kCheckoutOverflowAssertions},
     {kLayoutCloseShots, kLayoutCloseAssertions},
     {kLayoutReopenShots, kLayoutReopenAssertions},
     {kCheckoutSwitchShots, kCheckoutSwitchAssertions},
-    {kCheckoutOverflowShots, kCheckoutOverflowAssertions},
 };
 static_assert(std::size(kSessionTables) == std::size(kSessionNames));
 
