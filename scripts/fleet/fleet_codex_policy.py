@@ -1,6 +1,7 @@
 """Generate explicit command permissions for a dedicated Codex worktree."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +31,8 @@ DISPLAY_VALIDATORS = (
     "scripts/perf/sun_depth_slab_timing.py",
     "scripts/perf/sun_record_loss_stability.py",
     "scripts/perf/perf_grid_matrix.sh")
+# Drivers qualified on macOS. Windows takes the same rules: a command with no
+# rule runs there as the sandbox account, which cannot take a host lease.
 MAC_DISPLAY_VALIDATORS = (
     "scripts/dev/canvas-stress-capture", "scripts/dev/canvas-stress-rotate-jitter-sweep",
     "scripts/dev/perf-grid-rotate-sweep", "scripts/dev/shape-rotate-jitter-sweep",
@@ -47,9 +50,42 @@ HOSTED_ONLY = ("scripts/perf/ci_gate.py", "scripts/perf/ci_pair.py",
 # The fleet-jobs profiles that run a DISPLAY_VALIDATORS script detached;
 # fleet-jobs' DISPLAY_PROFILES names the same set.
 DISPLAY_PROFILES = ("render-verify", "light-verify", "gui-verify")
+# The Windows sandbox is a second account with no GitHub login and no SSH key.
+# These commands run sandboxed with the fleet user's login on other hosts, so
+# on Windows each needs a rule; the forbidden rules still win. `gh pr
+# checkout` is not one of them: it switches the worktree to the PR's branch,
+# and fleet-pr-checkout-detached is the fleet's checkout on every host.
+WINDOWS_GH = (["gh", "pr", "comment"], ["gh", "issue", ["create", "close"]],
+              ["gh", "api"], ["gh", "stack"], ["gh", "repo", "view"])
+LEASES = (["ir-acquire", "gpu", "--"], ["ir-acquire", "benchmark", "--"],
+          ["ir-acquire", "--quiet-guard", "benchmark", "--"])
 
 
-def rules(worktree, role, *, macos=sys.platform == "darwin"):
+def worktree_routes(worktree, *, macos=sys.platform == "darwin", windows=os.name == "nt"):
+    """The commands that run a file of the assigned worktree outside the sandbox.
+
+    The sandbox can write the worktree, so these drivers, with what
+    `fleet-build` compiles and `fleet-run` starts, run a session's own edits
+    with the fleet user's rights: outside Seatbelt on macOS, as the fleet user
+    instead of the sandbox account on Windows. That work is the session's
+    assignment, shows in its diff and is reset with the worktree. No other
+    worktree path gets a rule. The fleet's own tools are a different case:
+    every session shares them, so they come from a checkout the sandbox
+    cannot write.
+    """
+    validators = DISPLAY_VALIDATORS + (MAC_DISPLAY_VALIDATORS if macos or windows else ())
+    routes = []
+    for script in validators:
+        runners = (["python3"],) if script.endswith(".py") else (["bash"], [])
+        for path in (script, str(worktree / script)):
+            routes += [runner + [path] for runner in runners]
+    for lease in LEASES if macos else ():
+        for script in METAL_VALIDATORS:
+            routes += [[*lease, "python3", path] for path in (script, str(worktree / script))]
+    return routes
+
+
+def rules(worktree, role, *, macos=sys.platform == "darwin", windows=os.name == "nt"):
     lines = [HEADER.rstrip()]
 
     def rule(pattern, decision):
@@ -88,6 +124,9 @@ def rules(worktree, role, *, macos=sys.platform == "darwin"):
             rule(["python3", path], "forbidden")
     rule(["gh", "pr", "create"], "forbidden" if role in REVIEW_ROLES else "allow")
     rule(["gh", "auth", "status"], "allow")
+    if windows:
+        for pattern in WINDOWS_GH:
+            rule(pattern, "allow")
     # Fleet wrappers enforce their own assignment scope and network timeouts.
     settings_path = Path(__file__).resolve().parents[2] / ".claude/settings.json"
     settings = json.loads(settings_path.read_text())
@@ -106,20 +145,10 @@ def rules(worktree, role, *, macos=sys.platform == "darwin"):
     if role in REVIEW_ROLES:
         rule(["fleet-pr-amend-push"], "forbidden")
     rule(["fleet-runtime", "stamp"], "forbidden" if role in REVIEW_ROLES else "allow")
-    validators = DISPLAY_VALIDATORS
-    if macos:
-        validators += MAC_DISPLAY_VALIDATORS
-        for lease in (["ir-acquire", "gpu", "--"], ["ir-acquire", "benchmark", "--"],
-                      ["ir-acquire", "--quiet-guard", "benchmark", "--"]):
-            rule([*lease, "fleet-run"], "allow")
-            for script in METAL_VALIDATORS:
-                for path in (script, str(worktree / script)):
-                    rule([*lease, "python3", path], "allow")
-    for script in validators:
-        runners = (["python3"],) if script.endswith(".py") else (["bash"], [])
-        for path in (script, str(worktree / script)):
-            for runner in runners:
-                rule(runner + [path], "allow")
+    for lease in LEASES if macos or windows else ():
+        rule([*lease, "fleet-run"], "allow")
+    for pattern in worktree_routes(worktree, macos=macos, windows=windows):
+        rule(pattern, "allow")
     # The detached verifier profiles need the same WindowServer access as a
     # direct DISPLAY_VALIDATORS run; build and fleet-tests profiles stay
     # sandboxed unless entered through the already-allowed fleet-build.
@@ -150,8 +179,10 @@ def prepare(worktree, role):
     return path
 
 
-def check(path, role):
+def check(path, role, codex):
     mac_only = "allow" if sys.platform == "darwin" else None
+    windows_only = "allow" if os.name == "nt" else None
+    leased = mac_only or windows_only
     cases = [(["git", "status"], "allow"), (["gh", "pr", "list"], "allow"),
              (["gh", "pr", "merge", "123"], "forbidden"),
              (["gh", "pr", "view", "--comments", "123"], "forbidden"),
@@ -179,7 +210,14 @@ def check(path, role):
              (["ir-acquire", "gpu", "--", "python3",
                "scripts/perf/sun_hierarchy_probe.py"], mac_only),
              (["ir-acquire", "--quiet-guard", "benchmark", "--", "fleet-run",
-               "IRPerfGrid"], mac_only),
+               "IRPerfGrid"], leased),
+             (["python3", "scripts/perf/rotation_controls.py"], leased),
+             (["gh", "pr", "comment", "123", "--body-file", "note.md"], windows_only),
+             (["gh", "issue", "create", "--title", "t", "--body-file", "b.md"], windows_only),
+             (["gh", "api", "repos/o/r/pulls/1"], windows_only),
+             (["gh", "pr", "checkout", "123"], None),
+             (["fleet-pr-checkout-detached", "123"], "allow"),
+             (["gh", "extension", "install", "o/r"], None),
              (["ir-acquire", "gpu", "--", "python3", "other.py"], None),
              (["python3", "-c", "print(1)"], None),
              (["fleet-jobs", "start", "render-verify", "--", "--target", "IRShapeDebug"], "allow"),
@@ -189,7 +227,7 @@ def check(path, role):
              (["fleet-jobs", "start", "--", "python3", "-c", "print(1)"], None),
              (["fleet-jobs", "start", "build", "--", "--target", "IRShapeDebug"], None)]
     for cmd, expected in cases:
-        result = subprocess.run(["codex", "execpolicy", "check", "--rules", str(path), "--", *cmd],
+        result = subprocess.run([codex, "execpolicy", "check", "--rules", str(path), "--", *cmd],
                                 check=True, capture_output=True, text=True, timeout=15)
         actual = json.loads(result.stdout).get("decision")
         if actual != expected:

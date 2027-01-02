@@ -61,6 +61,9 @@ cat > "$BIN/codex" <<'EOF'
 printf '%s\n' "$*" >> "$CODEX_ARGV_LOG"
 exit 1
 EOF
+# The adapter reads this override ahead of PATH and, on Windows, ahead of the
+# desktop app's install: a launch here starts this stub or nothing.
+export FLEET_CODEX_BIN="$BIN/codex"
 # Only the lease fixtures put the real tools ahead of these stubs. Another
 # launch registers no real lease, so it can neither park behind a quiet window
 # on this host nor start a session parker. The lock tool answers every call as

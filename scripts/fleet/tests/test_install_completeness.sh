@@ -43,6 +43,7 @@ ALLOWLIST=(
                                    # symlink would not work
     "fleet-migrate-plan-files"    # one-off migration, run by path from the repo
     "fleet-ratchet-grade"         # trusted workflow job, invoked by repository path
+    "fleet-codex-shim-exec"       # a Codex PowerShell shim starts it by absolute path
 )
 
 is_allowlisted() {

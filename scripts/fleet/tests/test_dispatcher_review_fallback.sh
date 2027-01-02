@@ -75,6 +75,9 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/fleet-claim"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/codex"
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
+# The dispatcher's Codex lookup reads this override ahead of PATH: without the
+# pin a value the host exported, or a desktop install, answers for the stub.
+export FLEET_CODEX_BIN="$BIN/codex"
 
 COOLDOWN="$FLEET_STATE_DIR/runtime-cooldown/codex.json"
 close_codex() { printf '{"until":%s}\n' "$(( $(date +%s) + 900 ))" > "$COOLDOWN"; }

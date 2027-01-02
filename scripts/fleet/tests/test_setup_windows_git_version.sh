@@ -121,16 +121,21 @@ EOF
 }
 
 # run_case <name> [--no-overlap] [--floor X.Y] [--bare [--no-py | --no-cmake] | --over-host]
-#          [VAR=val...] -- <setup args...>
+#          [--codex-lookup <file>] [VAR=val...] -- <setup args...>
 # --over-host puts the launcher and cmake stubs ahead of the host's PATH, for a
 # case that needs no tool to be missing: native Windows cannot run the symlink
 # farm --bare is made of.
+# --codex-lookup stages <file> as the Codex lookup in place of the real one.
+# FLEET_CODEX_BIN names a file that does not exist unless a case sets it, so
+# no case finds, or starts, a Codex CLI installed on the host.
 run_case() {
     local name="$1"; shift
     local sandbox="$TMPROOT/$name" copy_overlap=1 floor="" path="$STUB:$PATH" envs=()
+    local codex_lookup=""
     while [[ $# -gt 0 && "$1" != "--" ]]; do
         case "$1" in
             --no-overlap) copy_overlap=0 ;;
+            --codex-lookup) codex_lookup="$2"; shift ;;
             --bare) path="$BARE:$PYBIN:$CMAKEBIN"; envs+=("FLEET_SETUP_PYTHON=$PYTHON_ABS") ;;
             --no-py) path="$BARE:$CMAKEBIN" ;;
             --no-cmake) path="$BARE:$PYBIN" ;;
@@ -147,8 +152,9 @@ run_case() {
         cp "$OVERLAP_SRC" "$sandbox/scripts/fleet-pr-overlap"
         cp "$SCRIPT_DIR/../fleet_blocked_by.py" "$sandbox/scripts/fleet_blocked_by.py"
         cp "$SCRIPT_DIR/../fleet_branch_match.py" "$sandbox/scripts/fleet_branch_match.py"
-        cp "$SCRIPT_DIR"/../fleet_{github,gh_fallback,github_identity,label_guard,runtime,launch_admission,decline,codex_usage}.py "$sandbox/scripts/"
+        cp "$SCRIPT_DIR"/../fleet_{github,gh_fallback,github_identity,label_guard,runtime,launch_admission,decline,codex_usage,codex_host}.py "$sandbox/scripts/"
         cp "$SCRIPT_DIR/../fleet_trust.py" "$sandbox/scripts/fleet_trust.py"
+        [[ -n "$codex_lookup" ]] && cp "$codex_lookup" "$sandbox/scripts/fleet_codex_host.py"
         # perl, not `sed -i`: BSD sed takes the expression as a backup suffix
         # and leaves the floor unchanged, so the floor cases pass vacuously.
         [[ -n "$floor" ]] && FLOOR="$floor" perl -pi -e \
@@ -159,7 +165,8 @@ run_case() {
     : > "$MSYS_GIT_LOG"
     : > "$INSTALL_LOG"
     OUT="$(env PATH="$path" HOME="$sandbox/home" FLEET_CLONE="$sandbox/clone" \
-        FLEET_GIT_BASH="$sandbox/git-bash/bin/bash.exe" ${envs[@]+"${envs[@]}"} \
+        FLEET_GIT_BASH="$sandbox/git-bash/bin/bash.exe" FLEET_CODEX_BIN="$sandbox/no-codex" \
+        ${envs[@]+"${envs[@]}"} \
         "$REAL_BASH" "$sandbox/scripts/setup-windows.sh" "$@" 2>&1 | tr -d '\r')"
     RC=$?
     SANDBOX="$sandbox"
@@ -465,5 +472,104 @@ esac
 echo "6. usage"
 run_case bad_arg -- --bogus
 assert_eq "$RC" "2" "an unknown argument is a usage error"
+
+echo "7. the Codex CLI is started only when the lookup judged it"
+# The version query runs the CLI as the fleet user. CODEX_CLI records every
+# start; LOOKUP stands in for fleet_codex_host.py and answers --executable
+# alone, with the status, path and reason a case gives it. It prints the path
+# whatever the status, which the real lookup never does: setup must go by the
+# status. The real one's statuses are pinned in test_fleet_codex_host.py.
+CODEX_CLI="$TMPROOT/codex-cli/codex"
+CODEX_LOG="$TMPROOT/codex-cli.log"
+mkdir -p "$(dirname "$CODEX_CLI")"
+cat > "$CODEX_CLI" <<EOF
+#!$REAL_BASH
+printf '%s\n' "\$*" >> "$CODEX_LOG"
+echo "codex-cli 9.9.9-test"
+EOF
+chmod +x "$CODEX_CLI"
+LOOKUP="$TMPROOT/stand-in-lookup.py"
+cat > "$LOOKUP" <<'EOF'
+import os
+import sys
+
+
+def codex_argv0(environ=None):
+    """The name setup's other tools import from the module this stands in for."""
+    raise AssertionError("a setup case resolved a Codex CLI to start")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--executable"]:
+        sys.exit(f"stand-in lookup: unexpected arguments {sys.argv[1:]}")
+    status = int(os.environ["STUB_LOOKUP_STATUS"])
+    print(os.environ["STUB_LOOKUP_PATH"])
+    if status == 2:
+        print(os.environ["STUB_LOOKUP_REASON"], file=sys.stderr)
+    sys.exit(status)
+EOF
+codex_starts() { grep -c . "$CODEX_LOG" || true; }
+REFUSAL="fleet_codex_host: the Codex CLI would run as the fleet user, and another Windows account can change it; this CLI was not started"
+
+run_codex_case() {  # run_codex_case <name> <lookup status>
+    make_git_bash "$TMPROOT/$1/git-bash/bin/bash.exe" "$PANE_NEW"
+    : > "$CODEX_LOG"
+    run_case "$1" --codex-lookup "$LOOKUP" "STUB_LOOKUP_STATUS=$2" \
+        "STUB_LOOKUP_PATH=$CODEX_CLI" "STUB_LOOKUP_REASON=$REFUSAL" -- --check
+}
+
+run_codex_case codex_judged 0
+assert_eq "$RC" "0" "a judged CLI: --check exits 0"
+assert_contains "$OUT" "ok: codex (codex-cli 9.9.9-test, " "a judged CLI: its version is reported"
+assert_eq "$(cat "$CODEX_LOG")" "--version" "a judged CLI: started once, for its version"
+
+run_codex_case codex_refused 2
+assert_eq "$RC" "0" "a refused CLI: --check exits 0, Codex is optional"
+assert_eq "$(codex_starts)" "0" "a refused CLI: never started"
+assert_contains "$OUT" "WARN: codex is installed, and this host will not start it" \
+    "a refused CLI: the refusal is reported"
+assert_contains "$OUT" "$REFUSAL" "a refused CLI: the lookup's reason is shown"
+assert_absent "$OUT" "ok: codex" "a refused CLI: not reported ready"
+assert_absent "$OUT" "codex-cli 9.9.9-test" "a refused CLI: no version was read"
+
+run_codex_case codex_absent 1
+assert_eq "$RC" "0" "no CLI: --check exits 0"
+assert_eq "$(codex_starts)" "0" "no CLI: nothing started, whatever the lookup printed"
+assert_contains "$OUT" "note: codex not found" "no CLI: reported as not found"
+
+# A lookup that cannot run at all is neither a judged CLI nor a refusal.
+run_codex_case codex_crashed 70
+assert_eq "$(codex_starts)" "0" "a lookup that failed: nothing started"
+assert_contains "$OUT" "note: codex not found" "a lookup that failed: reported as not found"
+
+# The real lookup. Off Windows a CLI is started as found. Where the lookup's
+# own Python is a Windows one it reads access lists, so the CLI is first opened
+# to every account: a setup that started what was merely found would start it.
+make_git_bash "$TMPROOT/codex_real/git-bash/bin/bash.exe" "$PANE_NEW"
+: > "$CODEX_LOG"
+if [[ "$(python3 -c 'import os; print(os.name)' | tr -d '\r')" == nt ]]; then
+    python3 -c 'import subprocess, sys
+subprocess.run(["icacls", sys.argv[1], "/grant", "*S-1-1-0:(M)"], check=True,
+               capture_output=True, timeout=30)' "$(cygpath -w "$CODEX_CLI")"
+    run_case codex_real "FLEET_CODEX_BIN=$CODEX_CLI" -- --check
+    assert_eq "$(codex_starts)" "0" "the real lookup, a CLI every account can change: never started"
+    assert_contains "$OUT" "this CLI was not started" "the real lookup: its reason is shown"
+    # WD is how an access list spells "every account".
+    [[ "$OUT" =~ \((.*,\ )?WD(,\ .*)?\)\;\ this\ CLI\ was\ not\ started ]] \
+        && ok "the real lookup: the account that can change it is named" \
+        || bad "the real lookup: the account that can change it is not named"
+    assert_absent "$OUT" "ok: codex" "the real lookup: the CLI is not reported ready"
+else
+    run_case codex_real "FLEET_CODEX_BIN=$CODEX_CLI" -- --check
+    assert_contains "$OUT" "ok: codex (codex-cli 9.9.9-test, $CODEX_CLI)" \
+        "the real lookup, off Windows: the CLI it found is reported"
+    assert_eq "$(cat "$CODEX_LOG")" "--version" "the real lookup, off Windows: one start"
+fi
+
+make_git_bash "$TMPROOT/codex_none/git-bash/bin/bash.exe" "$PANE_NEW"
+: > "$CODEX_LOG"
+run_case codex_none -- --check
+assert_contains "$OUT" "note: codex not found" "the real lookup, no CLI installed: not found"
+assert_eq "$(codex_starts)" "0" "the real lookup, no CLI installed: nothing started"
 
 summarize "setup-windows pane-git prerequisite tests"

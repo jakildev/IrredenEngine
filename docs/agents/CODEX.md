@@ -188,6 +188,9 @@ a Codex role has only its instructions to read through `fleet-pr` and
 
 ## Host setup and rollout
 
+A native Windows host runs model commands through PowerShell and adds steps:
+[`CODEX-WINDOWS.md`](CODEX-WINDOWS.md).
+
 1. `scripts/fleet/install.sh`; `codex login` with ChatGPT; `codex login
    status`. The adapter forces ChatGPT login and drops inherited API-key
    overrides; token counts are telemetry, not a remaining-quota estimate.

@@ -531,6 +531,7 @@ class NewUpdaterTest(TightenFixture):
             "scripts/fleet/fleet_launch_admission.py",
             "scripts/fleet/fleet_decline.py",
             "scripts/fleet/fleet_codex_usage.py",
+            "scripts/fleet/fleet_codex_host.py",
             "scripts/fleet/fleet_trust.py",
             "cmake/run_save_inventory_population_check.cmake",
         ):

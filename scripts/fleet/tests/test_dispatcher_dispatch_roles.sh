@@ -99,6 +99,9 @@ printf '#!/usr/bin/env bash\nexit 99\n' > "$STUB_BIN/gh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_BIN/codex"
 chmod +x "$STUB_BIN/tmux" "$STUB_BIN/pgrep" "$STUB_BIN/fleet-claim" "$STUB_BIN/gh" "$STUB_BIN/codex"
 export PATH="$STUB_BIN:$PATH"
+# The dispatcher's Codex lookup reads this override ahead of PATH: without the
+# pin a value the host exported, or a desktop install, answers for the stub.
+export FLEET_CODEX_BIN="$STUB_BIN/codex"
 export FLEET_CLAIMS_DIR="$TMPROOT/claims"
 export FLEET_SESSIONS_DIR="$TMPROOT/sessions"
 

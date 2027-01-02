@@ -17,7 +17,11 @@ source "$(dirname "$0")/lib_dispatch_wrap.sh"
 
 echo "T5f: one session parker row while the runtime runs, none after the wrapper"
 QUIET_BIN="$TMPROOT/quiet-bin"; mkdir -p "$QUIET_BIN" "$TMPROOT/quiet-locks"
-ln -s "$SCRIPT_DIR/../../engine/tools/bin/ir-acquire" "$QUIET_BIN/ir-acquire"
+# MSYS2's `ln -s` copies, and a copied ir-acquire cannot find its library: the
+# wrapper would then wait for a lease without end.
+printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$SCRIPT_DIR/../../engine/tools/bin/ir-acquire" \
+    > "$QUIET_BIN/ir-acquire"
+chmod +x "$QUIET_BIN/ir-acquire"
 cat > "$QUIET_BIN/fleet-quiet-wait" <<'EOF'
 #!/usr/bin/env bash
 python3 - "$IR_LOCK_ROOT" <<'PY'
@@ -54,9 +58,11 @@ for _attempt in $(seq 1 200); do
 done
 check-launch claude-start
 session_rows > "$IR_LOCK_ROOT/rows-while-running"
-python3 -c 'import glob, json, sys
-print(json.load(open(glob.glob(sys.argv[1])[0]))["pid"])' \
-    "$IR_LOCK_ROOT/quiet/leases/*/parkers/*/*.json" | tr -d '\r' > "$IR_LOCK_ROOT/session.pid"
+# Bash expands the pattern: MSYS2 hands a native Python an argument that holds
+# a wildcard unconverted, and the POSIX path then matches nothing.
+rows=("$IR_LOCK_ROOT"/quiet/leases/*/parkers/*/*.json)
+python3 -c 'import json, sys
+print(json.load(open(sys.argv[1]))["pid"])' "${rows[0]}" | tr -d '\r' > "$IR_LOCK_ROOT/session.pid"
 EOF
 chmod +x "$QUIET_BIN/claude"
 ( export IR_LOCK_ROOT="$TMPROOT/quiet-locks" PATH="$QUIET_BIN:$PATH"
@@ -326,7 +332,7 @@ rm -f "$SIDECAR"
 echo "T17c: a Codex dispatch's raw gh from its zsh tool shell is counted once, as the role"
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
-    echo "  SKIP: the Codex runtime is POSIX-only; native Windows panes run Claude" ;;
+    echo "  SKIP: the case models Codex's zsh tool shell with a script stub; on native Windows that shell is PowerShell and the adapter starts only a real executable" ;;
   *)
     # The real wrapper and fleet_codex.py; only the codex binary is a stub. It
     # runs the sandbox preflight's argv, and runs one tool command the way

@@ -76,6 +76,7 @@ _POPULATION_GLOBS = ("scripts/*.py", "scripts/tests/*.py")
 _POPULATION_FILES = (
     "engine/tools/py/ir_build_record.py",
     "scripts/fleet/fleet_codex_doctor.py",
+    "scripts/fleet/fleet_codex_host.py",
     "scripts/fleet/fleet_codex_usage.py",
     "scripts/fleet/fleet_decline.py",
     "scripts/fleet/fleet_gh_fallback.py",

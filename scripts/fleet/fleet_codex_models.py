@@ -11,6 +11,7 @@ from pathlib import Path
 
 import fleet_merge_class
 import fleet_runtime
+from fleet_codex_host import codex_argv0
 
 CHECK_INTERVAL_SECONDS = 24 * 60 * 60
 CODEX_TIMEOUT_SECONDS = 30
@@ -100,7 +101,7 @@ def _codex(args, env):
     child_env = dict(env)
     child_env.pop("CODEX_API_KEY", None)
     child_env.pop("OPENAI_API_KEY", None)
-    return subprocess.run(["codex", *args], capture_output=True, text=True, check=False,
+    return subprocess.run([codex_argv0(env), *args], capture_output=True, text=True, check=False,
                           timeout=CODEX_TIMEOUT_SECONDS, env=child_env)
 
 

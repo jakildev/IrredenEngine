@@ -197,7 +197,8 @@ class JobsCase(unittest.TestCase):
         (self.repo / "scripts/fleet/tests").mkdir(parents=True)
         (self.repo / "engine/tools/bin").mkdir(parents=True)
         shutil.copy2(SUBJECT, self.repo / "scripts/fleet/fleet-jobs")
-        for helper in ("fleet_codex_doctor.py", "fleet_display_session.py"):
+        for helper in ("fleet_codex_doctor.py", "fleet_codex_host.py",
+                       "fleet_display_session.py"):
             shutil.copy2(SUBJECT.with_name(helper), self.repo / "scripts/fleet")
         for rel, text in (("engine/tools/bin/ir-build", IR_BUILD),
                           ("scripts/fleet/tests/run_all.sh", RUN_ALL),

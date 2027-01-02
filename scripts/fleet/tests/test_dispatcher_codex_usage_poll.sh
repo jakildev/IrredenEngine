@@ -29,7 +29,7 @@ for subject in "$FLEET_DIR/fleet-dispatcher" "$FLEET_DIR/fleet_codex_usage.py"; 
 done
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
-        echo "the Codex runtime is POSIX-only; native Windows cannot start the stub"
+        echo "the codex stub is a script, and native Windows starts only a real executable"
         exit 0 ;;
 esac
 
@@ -83,7 +83,7 @@ start_daemon() {
     shift
     mkdir -p "$home/.fleet/state" "$home/.fleet/logs"
     env -i FLEET_LOAD_AVG=0 FLEET_DISK_MIN_GIB=0 HOME="$home" PATH="$SANDBOX_PATH" \
-        FLEET_ENGINE_ROOT="$TMPROOT/no-such-engine" \
+        FLEET_ENGINE_ROOT="$TMPROOT/no-such-engine" FLEET_CODEX_BIN="$TMPROOT/bin/codex" \
         FLEET_DISPATCHER_INTERVAL=1 FLEET_TICK_LOG="$home/events" "$@" \
         "$BASH" "$STAGE/fleet-dispatcher" >"$home/log" 2>&1 &
     DAEMON_PIDS+=("$!")

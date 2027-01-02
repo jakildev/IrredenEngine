@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# fleet-codex-shim-exec <tool> — run <tool> with the argument vector a
+# PowerShell shim put in FLEET_SHIM_ARGV (base64 of NUL-terminated UTF-8
+# arguments; unset or empty means no arguments).
+#
+# The vector crosses in the environment because a Windows command line is
+# re-parsed on the way into Bash. `fleet_codex_host.py` writes the shims.
+set -u
+
+if (( $# != 1 )); then
+    echo "usage: fleet-codex-shim-exec <tool>" >&2
+    exit 2
+fi
+tool="$1"
+argv=()
+if [[ -n "${FLEET_SHIM_ARGV:-}" ]]; then
+    # The shape is checked here: what `base64 -d` does with bad input varies
+    # by host, and the pipeline below reports none of its statuses.
+    base64_shape='^[A-Za-z0-9+/]+={0,2}$'
+    if [[ ! "$FLEET_SHIM_ARGV" =~ $base64_shape ]] || (( ${#FLEET_SHIM_ARGV} % 4 != 0 )); then
+        echo "fleet-codex-shim-exec: FLEET_SHIM_ARGV is not base64" >&2
+        exit 2
+    fi
+    # A command substitution drops NUL bytes, so the split happens on hex, in
+    # `sed`: a Bash string operation over a vector near the size limit takes
+    # tens of seconds. Each item becomes one line of `\xNN` escapes. Some `od`
+    # pad a short last line with blanks, which would read as one more escape.
+    # The closing `E` keeps the trailing newlines that empty last items need.
+    decoded="$(printf '%s' "$FLEET_SHIM_ARGV" | base64 -d | od -An -v -tx1 \
+        | sed -e ':a' -e '$!{' -e 'N' -e 'ba' -e '}' -e 's/\n//g' -e 's/  */ /g' \
+              -e 's/ $//' -e 's/ 00/\
+/g' -e 's/ /\\x/g'
+        printf 'E')"
+    decoded="${decoded%E}"
+    # One newline is `sed`'s own and one ends the last item; the here-string
+    # puts the second one back.
+    decoded="${decoded%$'\n'}"
+    decoded="${decoded%$'\n'}"
+    while IFS= read -r item; do
+        printf -v value '%b' "$item"
+        argv+=("$value")
+    done <<< "$decoded"
+fi
+unset FLEET_SHIM_ARGV
+exec "$tool" ${argv[@]+"${argv[@]}"}

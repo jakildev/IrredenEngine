@@ -98,6 +98,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_alerts  # noqa: E402
+import fleet_codex_host  # noqa: E402
 import fleet_decision_round  # noqa: E402
 import fleet_github  # noqa: E402
 import fleet_host_disk  # noqa: E402
@@ -622,7 +623,8 @@ def collect_runtimes(conf, state_dir, alerts_dir, state_json, rows):
     runtimes = [x.strip() for x in conf.get("FLEET_RUNTIMES", "claude").split(",") if x.strip()]
     cross = conf.get("FLEET_CROSS_PROVIDER_REVIEW", "1") == "1"
     policy = conf.get("FLEET_WORKER_RUNTIME", "balanced")
-    codex_path = shutil.which("codex")
+    # The adapter's own lookup: on native Windows the CLI may be on no PATH.
+    codex_path = fleet_codex_host.codex_executable()
     cooldown_until = None
     cd = Path(state_dir) / "runtime-cooldown" / "codex.json"
     try:
@@ -663,7 +665,7 @@ def collect_runtimes(conf, state_dir, alerts_dir, state_json, rows):
         pass
     return {
         "configured": runtimes, "cross_provider_review": cross, "worker_policy": policy,
-        "codex_on_path": bool(codex_path), "codex_cooldown_until": cooldown_until,
+        "codex_cli_found": bool(codex_path), "codex_cooldown_until": cooldown_until,
         "problems": problems, "gate_alerts": gate_alerts,
         "dispatch_split": split, "open_prs_stamped": stamped, "open_prs_unstamped": unstamped,
     }
@@ -1156,8 +1158,8 @@ def derive_warnings(roles, triggers, rebase, runtimes, daemons, alerts, worktree
             f"all {m_done} LLM merger iterations reported nothing to do "
             f"(llm_remaining sum={rebase['totals'].get('llm_remaining', 0)})")
     if "codex" in runtimes["configured"]:
-        if not runtimes["codex_on_path"]:
-            w.append("FLEET_RUNTIMES includes codex but `codex` is not on PATH")
+        if not runtimes["codex_cli_found"]:
+            w.append("FLEET_RUNTIMES includes codex but no Codex CLI was found")
         if runtimes["codex_cooldown_until"]:
             w.append("codex provider is in cooldown")
     for pr in runtimes["problems"]:
@@ -1383,7 +1385,7 @@ def render_text(report):
              f"worker-policy={u['worker_policy']}")
     cd = ("until " + dt.datetime.fromtimestamp(u["codex_cooldown_until"], dt.timezone.utc)
           .strftime("%H:%M:%SZ")) if u["codex_cooldown_until"] else "none"
-    o.append(f"  codex on PATH={'yes' if u['codex_on_path'] else 'NO'} cooldown={cd}")
+    o.append(f"  codex CLI={'found' if u['codex_cli_found'] else 'NOT FOUND'} cooldown={cd}")
     split = " ".join(f"{k}={v}" for k, v in sorted(u["dispatch_split"].items())) or "(none)"
     o.append(f"  dispatches by runtime: {split}")
     o.append(f"  open PRs stamped fleet:author-*: {u['open_prs_stamped']}; unstamped: "
