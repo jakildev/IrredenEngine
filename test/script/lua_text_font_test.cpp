@@ -593,6 +593,130 @@ TEST_F(LuaTextFont, AWidgetFontSpecWithoutAScreenRouteDrawsTheLatticeLargeSet) {
     EXPECT_EQ(eval<int>("sy"), eval<int>("ly"));
 }
 
+TEST_F(LuaTextFont, LayoutTableLaysCellsOutInTheWidgetsFont) {
+    enableNativeRoute();
+    run(R"lua(
+        mono = IRText.loadFont(kMonoPath)
+        IRText.setDefault(mono, 12)
+        cellW = IRText.measureCaption('advanced')
+        gapW = IRText.measureCaption('mm')
+        layout = IRText.layoutTable({
+            header = { 'Mode', 'Controls', 'Sync out' },
+            rows = { { '1', 'basic', '-' }, { '3', 'advanced', 'pocket operator' } },
+            width = 400,
+        })
+    )lua");
+    EXPECT_FALSE(eval<bool>("layout.stacked"));
+    EXPECT_EQ(eval<int>("#layout.lines"), 3);
+    EXPECT_EQ(eval<int>("#layout.columnWidths"), 3);
+    EXPECT_EQ(eval<int>("layout.columnWidths[1]"), eval<int>("(IRText.measureCaption('Mode'))"));
+    EXPECT_EQ(eval<int>("layout.columnWidths[2]"), eval<int>("cellW"));
+    EXPECT_EQ(eval<int>("layout.columnOffsets[1]"), 0);
+    EXPECT_EQ(eval<int>("layout.columnOffsets[2]"), eval<int>("layout.columnWidths[1] + gapW"));
+    EXPECT_EQ(eval<int>("layout.columnOffsets[3] + layout.columnWidths[3]"), 400);
+    // The header is row 0; rows and columns count from 1.
+    EXPECT_EQ(eval<int>("layout.lines[1].row"), 0);
+    EXPECT_EQ(eval<std::string>("layout.lines[1].segments[2].text"), "Controls");
+    EXPECT_EQ(eval<int>("layout.lines[3].row"), 2);
+    EXPECT_EQ(eval<int>("layout.lines[3].segments[3].column"), 3);
+    EXPECT_EQ(
+        eval<int>("layout.lines[3].segments[3].offset"),
+        eval<int>("layout.columnOffsets[3]")
+    );
+    EXPECT_EQ(eval<std::string>("layout.lines[3].segments[3].text"), "pocket operator");
+
+    // The same table in the lattice set, which has other advances, lays out
+    // with other widths: the spec picks the measure.
+    run(R"lua(
+        IRText.setDefault(mono, 24)
+        wide = IRText.layoutTable({ rows = { { 'advanced', 'x' } }, width = 400 })
+    )lua");
+    EXPECT_GT(eval<int>("wide.columnWidths[1]"), eval<int>("cellW"));
+}
+
+TEST_F(LuaTextFont, LayoutTableStacksATableTooNarrowForItsLastColumn) {
+    run(R"lua(
+        layout = IRText.layoutTable({
+            header = { 'Key', 'Does' },
+            rows = { { 'Space', 'play' } },
+            -- Room for both cells side by side, but not for a last column
+            -- the default eight characters wide.
+            width = IRText.measureCaption('Space') + IRText.measureCaption('mm') + IRText.measureCaption('play'),
+        })
+        given = IRText.layoutTable({
+            rows = { { 'Space', 'play' } },
+            width = 500, gap = 7, columnWidths = { 90 }, minLastColumn = 0, stackedIndent = 3,
+        })
+    )lua");
+    EXPECT_TRUE(eval<bool>("layout.stacked"));
+    EXPECT_EQ(eval<int>("#layout.lines"), 2);
+    EXPECT_EQ(eval<int>("layout.lines[1].row"), 1);
+    EXPECT_EQ(eval<int>("layout.lines[2].segments[1].column"), 2);
+    EXPECT_EQ(
+        eval<int>("layout.lines[2].segments[1].offset"),
+        eval<int>("(IRText.measureCaption('mm'))")
+    );
+
+    EXPECT_FALSE(eval<bool>("given.stacked"));
+    EXPECT_EQ(eval<int>("given.columnWidths[1]"), 90);
+    EXPECT_EQ(eval<int>("given.columnOffsets[2]"), 97);
+}
+
+TEST_F(LuaTextFont, LayoutTableGivesAHardBreakALineOfItsOwn) {
+    run(R"lua(
+        layout = IRText.layoutTable({
+            rows = { { 'a\n\nb', 'x' }, { 'c', 'y' } },
+            width = 500, columnWidths = { 0, 900 },
+        })
+    )lua");
+    EXPECT_FALSE(eval<bool>("layout.stacked"));
+    EXPECT_EQ(eval<int>("layout.columnOffsets[2] + layout.columnWidths[2]"), 500);
+    ASSERT_EQ(eval<int>("#layout.lines"), 4);
+    EXPECT_EQ(eval<int>("#layout.lines[2].segments"), 0);
+    EXPECT_EQ(eval<std::string>("layout.lines[3].segments[1].text"), "b");
+    EXPECT_EQ(eval<int>("layout.lines[4].row"), 2);
+    EXPECT_EQ(eval<std::string>("layout.lines[4].segments[1].text"), "c");
+}
+
+TEST_F(LuaTextFont, LayoutTableRejectsAMalformedTable) {
+    const auto raises = [this](const char *script, const char *message) {
+        const std::string raised = error(script);
+        EXPECT_NE(raised.find(message), std::string::npos) << script << " raised: " << raised;
+    };
+    raises("IRText.layoutTable('x')", "IRText.layoutTable: the table must be a Lua table");
+    raises("IRText.layoutTable({ rows = {} })", "IRText.layoutTable: width is required");
+    raises("IRText.layoutTable({ width = 10 })", "IRText.layoutTable: rows must be a list of rows");
+    raises(
+        "IRText.layoutTable({ rows = { 'x' }, width = 10 })",
+        "IRText.layoutTable: a row must be a list of strings"
+    );
+    raises(
+        "IRText.layoutTable({ rows = { { 1 } }, width = 10 })",
+        "IRText.layoutTable: a row must be a list of strings"
+    );
+    raises(
+        "IRText.layoutTable({ header = { {} }, rows = {}, width = 10 })",
+        "IRText.layoutTable: header must be a list of strings"
+    );
+    raises(
+        "IRText.layoutTable({ rows = {}, width = 10, columnWidths = { -1 } })",
+        "IRText.layoutTable: columnWidths must be a list of whole numbers, 0 or more"
+    );
+    raises(
+        "IRText.layoutTable({ rows = {}, width = 0 })",
+        "IRText.layoutTable: width must be a whole number in [1,"
+    );
+    raises(
+        "IRText.layoutTable({ rows = {}, width = 10, widht = 3 })",
+        "IRText.layoutTable: unknown option (expected header, rows, width"
+    );
+    raises(
+        "IRText.layoutTable({ rows = {}, width = 10 }, 'small')",
+        "IRText.layoutTable: size must be"
+    );
+    EXPECT_EQ(eval<int>("#IRText.layoutTable({ rows = {}, width = 10 }).lines"), 0);
+}
+
 TEST_F(LuaTextFont, TextStyleCarriesAFontAndPixelSize) {
     run(R"lua(
         mono = IRText.loadFont(kMonoPath)
