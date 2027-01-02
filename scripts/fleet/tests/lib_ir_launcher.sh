@@ -554,6 +554,7 @@ nested_state() {
     printf 'index %s\n' "$(git -C "$N" write-tree)"
     git -C "$N" status --porcelain=v1 --untracked-files=all
     git -C "$N" for-each-ref --format='ref %(refname) %(objectname)' refs/heads
+    git -C "$N" stash list --format='stash %H'
     (cd "$N" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done)
 }
 # checkout_field <file> <key> — the first value of <key> in a checkouts file.

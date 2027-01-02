@@ -681,7 +681,9 @@ checkout as a condition, so a change is seen up to a named point and not after i
 - *What git's own command keeps, at any moment.* The moves are
   `merge --ff-only --no-overwrite-ignore` for a checkout on a branch and
   `switch --detach --no-overwrite-ignore` for a followed one, never with force,
-  stash, reset or discard. A changed, untracked or ignored file that the move
+  stash, reset or discard. The merge also names `--no-autostash` and
+  `--no-squash`, since `merge.autoStash` or a branch's `mergeOptions` would turn
+  them on. A changed, untracked or ignored file that the move
   would overwrite stops it. A branch moves only forward, and the move of a
   followed checkout writes no branch. Another worktree's HEAD, index, files and
   branch are not written.
@@ -1391,7 +1393,9 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     every branch and every file as they are, and the window says it changed.
     After the last check, an edit to a file origin's commit changes, in both kinds
     of checkout, and a move onto a branch with a commit origin lacks do the same
-    with "fast-forward failed". The stated limit is a row too: a checkout put on a
+    with "fast-forward failed". With `merge.autoStash` set the edit still stays and
+    no stash is made, and with `--squash` in the branch's merge options the branch
+    itself advances. The stated limit is a row too: a checkout put on a
     new branch at the same commit then has that branch moved to origin's commit,
     and no other.
   - **The offers** (`test_ir_launcher_nested_offers.sh`). Order, ties, a name on

@@ -123,6 +123,7 @@ changed_by_hand() {
     # checkout, and at `merge`, for one on a branch, it has passed.
     while IFS='|' read -r start when why label act; do
         git -C "$N" bisect reset >/dev/null 2>&1
+        git -C "$N" config --unset merge.autoStash
         git -C "$N" switch -q -f main
         git -C "$N" reset -q --hard "$main_at"
         git -C "$N" clean -fdq
@@ -142,8 +143,20 @@ branch|merge-base|checkout changed during fetch|on a branch, a new file before t
 follows|merge-base|checkout changed during fetch|followed, a bisect before the last check|git -C "$N" bisect start
 follows|switch|fast-forward failed|followed, an edit to an incoming file after the last check|echo "by hand" >> "$N/content"
 branch|merge|fast-forward failed|on a branch, an edit to an incoming file after the last check|echo "by hand" >> "$N/content"
+branch|merge|fast-forward failed|on a branch with merge.autoStash, an edit to an incoming file after the last check|git -C "$N" config merge.autoStash true; echo "by hand" >> "$N/content"
 branch|merge|fast-forward failed|on a branch, put on one with a commit origin lacks after the last check|git -C "$N" switch -q ahead
 CASES
+
+    label="on a branch with --squash in its merge options"
+    git -C "$N" switch -q main
+    git -C "$N" config branch.main.mergeOptions --squash
+    act_by_hand merge :
+    refresh_acted "$label"
+    assert_eq "$(nested_branch) $(nested_head) $(git -C "$N" status --porcelain)" "main $main_tip " \
+        "$label: the branch itself advances, and the tree is clean"
+    assert_told "advanced " "$label"
+    git -C "$N" config --unset branch.main.mergeOptions
+    git -C "$N" reset -q --hard "$main_at"
 
     label="stated limit (#7236): on a branch, put on a new one at the same commit after the last check"
     git -C "$N" switch -q main

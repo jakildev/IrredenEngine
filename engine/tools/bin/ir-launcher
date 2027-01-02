@@ -396,10 +396,12 @@ quiet_git_in() {
 # Each side writes its own file before it reads the other's, so either this
 # sees the stop or stop_jobs sees the merge. git status hides an ignored file,
 # and by default a merge replaces one the incoming revision tracks; with
-# --no-overwrite-ignore the merge stops and the file stays.
+# --no-overwrite-ignore the merge stops and the file stays. The user's git
+# settings can add --autostash, which puts conflict markers in an edited file
+# instead of stopping, and --squash, which changes the files and leaves HEAD.
 fast_forward() {
     local rc=0 dir="${2:-.}" standing="${3:-}" kind="" branch
-    local -a move=(merge --ff-only --no-overwrite-ignore "$1")
+    local -a move=(merge --ff-only --no-autostash --no-squash --no-overwrite-ignore "$1")
     : > "$WORKER_MERGING"
     if [[ -e "$WORKER_STOP" ]]; then
         rm -f "$WORKER_MERGING"
