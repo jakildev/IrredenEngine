@@ -1,3 +1,5 @@
+#include "common/allocation_counter.hpp"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -496,6 +498,43 @@ TEST_F(ChunkBoundsEvictionTest, SingleBitActivationGrowsChunkBounds) {
 
     EXPECT_TRUE(pool.isRangeVisible(0, kChunk, viewportAround(outlier)));
     expectBoundsMatchOracle(pool, 0, CardinalIndex::k0);
+}
+
+TEST_F(ChunkBoundsEvictionTest, RecolorAfterIncrementalSpawnsDoesNotAllocate) {
+    constexpr std::size_t kSets = 512;
+    const auto canvas = IREntity::createEntity(C_VoxelPool{ivec3(64, 64, 32)});
+    auto &pool = IREntity::getComponent<C_VoxelPool>(canvas);
+    std::vector<C_VoxelSetNew> sets;
+    sets.reserve(kSets);
+    for (std::size_t i = 0; i < kSets; ++i) {
+        sets.emplace_back(ivec3(8, 8, 4), Color{200, 100, 50, 255}, true, canvas);
+        pool.clearPendingRecordUploads();
+        pool.clearPendingPositionRanges();
+        pool.rebuildChunkBounds(CardinalIndex::k0, true, 0.6f);
+        pool.rebuildChunkBounds(CardinalIndex::k0, false, 0.0f);
+    }
+    ASSERT_EQ(pool.getChunkCount(), kSets);
+    const IRTest::AllocationCounter counter;
+    for (auto &set : sets) {
+        set.changeVoxelColorAll(Color{255, 255, 255, 255});
+    }
+    EXPECT_EQ(counter.allocations(), 0u);
+    const auto debt = pool.pendingCullDebt();
+    EXPECT_EQ(debt.cardinalChunks_, kSets);
+    EXPECT_EQ(debt.worldChunks_, kSets);
+}
+
+TEST_F(ChunkBoundsEvictionTest, RemarkAfterPartialWorldRefreshDoesNotAllocate) {
+    C_VoxelPool pool(ivec3(16, 16, 8));
+    pool.allocateVoxels(8 * kChunk);
+    ASSERT_EQ(pool.refreshOldestChunkWorldBounds(3), 3u);
+    ASSERT_EQ(pool.worldBoundsRefreshQueueStorageSize(), 8u);
+
+    const IRTest::AllocationCounter counter;
+    pool.markCullBoundsDirty(0, 3 * kChunk);
+    EXPECT_EQ(counter.allocations(), 0u);
+    EXPECT_EQ(pool.worldBoundsRefreshQueueStorageSize(), 11u);
+    EXPECT_EQ(pool.refreshOldestChunkWorldBounds(8), 8u);
 }
 
 TEST_F(ChunkBoundsEvictionTest, HiddenEditThenReveal) {

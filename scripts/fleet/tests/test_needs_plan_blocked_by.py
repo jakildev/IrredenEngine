@@ -19,6 +19,7 @@ import importlib.machinery
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SCRIPT = Path(__file__).parent.parent / "fleet-state-scout"
 _loader = importlib.machinery.SourceFileLoader("fleet_state_scout", str(_SCRIPT))
@@ -245,6 +246,66 @@ class PlannableSince(_ResolverCase):
         first, second = (self._tick(at, [self._issue()]) for at in (self.FIRST, self.SECOND))
         self.assertNotEqual(self._stamp(first), self._stamp(second))
         self.assertEqual(project_worker(first), project_worker(second))
+
+
+class PlanningCoverage(_ResolverCase):
+    def setUp(self):
+        super().setUp()
+        self.issue = {"number": 41, "labels": ["fleet:needs-plan"], "body": "",
+                      "plannable_since": PlannableSince.FIRST}
+        self.state = _state(needs_plan=[self.issue])
+        self.state["generated_at"] = PlannableSince.SECOND
+        self.engine = self.state["repos"]["engine"]
+
+    @staticmethod
+    def _pr(**fields):
+        return {"number": 72, "labels": [], "headRefName": "claude/41-partial", **fields}
+
+    def _check(self, expected):
+        resolve_needs_plan_blocked_by(self.state)
+        self.assertEqual([row["issue"] for row in project_worker(self.state)
+                          if row["kind"] == "needs_plan"], expected)
+        self.assertEqual([row["number"] for row in slice_worker(self.state)["needs_plan"]],
+                         expected)
+        if not expected:
+            self.assertNotIn("plannable_since", self.issue)
+
+    def test_local_closer_withholds_until_pr_disappears(self):
+        self.engine["prs"] = [self._pr(closes_issues=[41])]
+        with patch.object(_mod, "log") as log:
+            self._check([])
+            self.assertEqual(_mod._planning_closers(self.state), {("engine", 41): "engine#72"})
+            self.assertFalse(_mod._worker_plannable(self.issue))
+            fresh = {"number": 41, "labels": ["fleet:needs-plan"], "body": ""}
+            _mod._carry_plannable_since([fresh], [self.issue])
+            self.issue = fresh
+            self.engine["needs_plan"] = [fresh]
+            self._check([])
+            log.assert_called_once_with(
+                "withholding plan for engine#41: open PR engine#72 closes it")
+        self.engine["prs"] = []
+        self.state["generated_at"] = PlannableSince.THIRD
+        self._check([41])
+        self.assertEqual(self.issue["plannable_since"], PlannableSince.THIRD)
+
+    def test_cross_repo_closer_withholds_even_with_a_parked_local_pr(self):
+        self.engine["prs"] = [self._pr(closes_issues=[41], labels=["fleet:design-blocked"])]
+        self.state["repos"]["game"] = {"prs": [
+            self._pr(closes_cross_repo=[{"repo": "engine", "number": 41}])]}
+        self._check([])
+
+    def test_uncovered_issue_keeps_its_wait(self):
+        for prs in ([], [self._pr()], [self._pr(refs_issues=[41])],
+                    [self._pr(closes_issues=[42])],
+                    [self._pr(closes_issues=[41], labels=["fleet:design-blocked"])]):
+            with self.subTest(prs=prs):
+                self.engine["prs"] = prs
+                self._check([41])
+                self.assertEqual(self.issue["plannable_since"], PlannableSince.FIRST)
+
+    def test_same_number_in_another_repo_is_independent(self):
+        self.state["repos"]["game"] = {"prs": [self._pr(closes_issues=[41])]}
+        self._check([41])
 
 
 class ProjectAndSliceWorkerHonorNeedsPlanBlocked(unittest.TestCase):

@@ -48,12 +48,16 @@ condition holds; check it after adding a field.
 
 Under `repos.<engine|game>`, every section `emit_state` writes, with its
 field set and cap. Re-check this table against the size alert whenever a
-section grows a field — that is the omission this table exists to close. A `needs_plan` record also carries `plannable_since`, the `generated_at` of the tick that first saw it with no open predecessor and no human-gate label; it is absent while the record has either.
+section grows a field — that is the omission this table exists to close.
+A `needs_plan` record carries `closing_pr` (`repo#number`) while an open,
+unparked PR explicitly closes it in either repository. That link, an open
+predecessor or a human gate removes `plannable_since`. The wait starts at
+the first eligible tick’s `generated_at`.
 
 | Section | Fields | Cap |
 |---|---|---|
 | `prs` | `number, title, headRefName, headRefOid, baseRefName, author, labels, mergeable, checks, isDraft, isCrossRepository, reviews[], updatedAt, closes_issues, closes_cross_repo, refs_issues, stack_position, fleet_review_at, verdict_event_at, not_started, pending_fleet_review, schema` | open PRs whose head is in the repository itself (a fork's gets no record: [`fleet-tooling-contracts.md` § Pull requests from forks](../design/fleet-tooling-contracts.md#pull-requests-from-forks)), up to `OPEN_PR_FETCH_LIMIT` (200); `checks` = the head's `statusCheckRollup` reduced to `red` (a check failed) / `unread` (one has not concluded) / `green`, not counting a cancelled run that a later green run of the same check replaced; `reviews[]` keeps a body only on the latest review per PR; `closes_issues` = closing refs to the PR's own repo (bare ints), `closes_cross_repo` = `{repo, number}` for GitHub's `Closes owner/repo#N` naming the other fleet repo; `refs_issues` = own-repo `Refs #N` bare ints (non-closing link, read only by the feedback host pin); `stack_position` = the native stack position from the REST detector, or null; `fleet_review_at` = `submittedAt` of the newest current-head review when it is a fleet review (`fleet_review_replay.py`), else `""`; `verdict_event_at` = the newest labeled/unlabeled event on a verdict label (`""` for none), read only for a PR with a `fleet_review_at` a reviewer lane admits, else `null` (also on a failed read; never replay work); `not_started` = the failure-level annotation text when every failed check on a `red` head is a job GitHub refused to start (`failure`, no steps; `fleet_not_started.py`), key omitted otherwise or when a read failed; `pending_fleet_review` = `{dispatch, agent, host, head, edge, phase}` of the unpublished review an interrupted `fleet-review-verdict --submit` left on the current head, or of a budget park it left on any head, key omitted otherwise, read as the panes' login (GitHub shows a pending review only to its author). While it stands the PR is `verdict-replay` work and no other lane's |
-| `needs_plan` | `number, title, labels, updatedAt, blocked` | `fleet:needs-plan` open issues, one REST page (100) |
+| `needs_plan` | `number, title, labels, updatedAt, blocked, closing_pr?, plannable_since?` | `fleet:needs-plan` open issues, one REST page (100) |
 | `plan_review` | `number, title, labels, updatedAt` | `fleet:plan-review` open issues, one REST page (100) |
 | `human_approved` | `number, title, labels, updatedAt, blocked` | `human:approved` + `fleet:agent-approved` open issues, deduped; up to 300 each (600 combined) |
 | `untriaged` | `number, title, labels, updatedAt, createdAt` | trusted-author engine issues carrying no `fleet:` / `human:` state label, oldest first, from up to 10 REST pages; outside or unreadable authors are absent |

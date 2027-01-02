@@ -156,7 +156,8 @@ IRGLFWWindow::IRGLFWWindow(
     int monitorIndex,
     std::string monitorName,
     WindowMode mode,
-    bool showOnFirstPresent
+    bool showOnFirstPresent,
+    std::string_view applicationId
 )
     : m_initWindowSize{windowSize}
     , m_isFullscreen{fullscreen}
@@ -171,6 +172,14 @@ IRGLFWWindow::IRGLFWWindow(
     int status = glfwInit();
     IR_ASSERT(status, "Failed to initalize glfw.");
     platformPrepareWindowMode(m_windowMode);
+    if (IRPlatform::kIsWindows && !applicationId.empty()) {
+        const std::string reported = platformApplyApplicationId(applicationId);
+        if (reported.empty()) {
+            IRE_LOG_WARN("The OS refused the application id '{}'", applicationId);
+        } else {
+            IRE_LOG_INFO("Application id: {}", reported);
+        }
+    }
 
     if (m_isFullscreen && m_windowMode != WindowMode::NORMAL) {
         IRE_LOG_WARN(

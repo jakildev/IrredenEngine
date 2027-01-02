@@ -170,6 +170,7 @@ add_executable(IrredenEngineTest
   render/gizmo_view_clearance_test.cpp
   render/gui_canvas_routing_test.cpp
   render/text_scale_test.cpp
+  render/text_table_test.cpp
   render/gpu_compute_dispatch_test.cpp
   render/glyph_dispatch_test.cpp
   render/overflow_sort_bound_test.cpp
@@ -251,6 +252,7 @@ add_executable(IrredenEngineTest
   render/widget_visibility_test.cpp
   render/widget_panel_drag_test.cpp
   render/gui_layout_audit_test.cpp
+  render/world_placed_resolve_test.cpp
   editors/font_maker/font_maker_bdf_test.cpp
   editors/font_maker/font_maker_source_test.cpp
   editors/voxel_editor/lua_editor_session_bindings_test.cpp
@@ -399,6 +401,7 @@ add_executable(IrredenEngineTest
   window/window_mode_test.cpp
   window/close_guard_test.cpp
   window/file_dialog_test.cpp
+  window/application_id_test.cpp
   world/cadence_class_assignment_test.cpp
   world/chunk_coord_test.cpp
   world/auto_profile_window_test.cpp
@@ -424,6 +427,7 @@ add_executable(IrredenEngineTest
   world/world_config_gui_pixelated_test.cpp
   world/window_placement_test.cpp
   world/world_config_window_mode_test.cpp
+  world/world_config_application_id_test.cpp
   world/world_config_subdivision_test.cpp
   world/save_serializers_test.cpp
 )

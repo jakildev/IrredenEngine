@@ -30,6 +30,7 @@ CPU = r"""
 #include <cstddef>
 #include <cstring>
 #include <cstdlib>
+#include <optional>
 #include <utility>
 #include <vector>
 struct ivec2 {int x=0,y=0;};
@@ -106,7 +107,15 @@ struct Device {
  }
  void memoryBarrier(BarrierType){}
 };
-namespace IREntity {using EntityId=int;}
+C_CanvasSunShadow mainShadow;C_TrixelCanvasRenderBehavior mainBehavior;
+namespace IREntity {
+using EntityId=int;
+template<class T>std::optional<T*> getComponentOptional(EntityId);
+template<>std::optional<C_CanvasSunShadow*> getComponentOptional(EntityId){return &mainShadow;}
+template<>std::optional<C_TrixelCanvasRenderBehavior*> getComponentOptional(EntityId){
+ return &mainBehavior;
+}
+}
 namespace IRMath {
 using ::ivec2;int max(int a,int b){return a>b?a:b;}int divCeil(int a,int b){return (a+b-1)/b;}
 float dot(vec4,vec4){return 0;}
@@ -148,9 +157,10 @@ struct Adapter {
  C_PerAxisTrixelCanvases* perAxisCanvases_=nullptr;
  const C_TriangleCanvasTextures* mainTextures_=nullptr;
  const C_VoxelPool* mainPool_=nullptr;const C_CanvasLocalRotation* mainRotation_=nullptr;
- std::vector<WorldPlacedCaster> worldPlacedCasters_;
+ std::vector<WorldPlacedCaster> worldPlacedCasters_;bool worldPlacedCastReady_=false;
+ int prepares=0;
  void clearDepthMap(){}
- void ensureWorldPlacedResolve(ivec2){}
+ void ensureWorldPlacedResolve(ivec2){++prepares;}
 """
 
 CPU_CASES = r"""
@@ -186,8 +196,11 @@ int main(){
   FrameDataVoxelToCanvas scratch;
   restoreMainCanvasVoxelFrame(scratch,&voxel,&canvas,&pool,&rotation);
   bakes.clear();builds=0;
+  mainBehavior.useCameraPositionIso_=world;
+  adapter.prepareWorldPlacedCast();
   adapter.tick(main?1:2,canvas,{},C_TrixelCanvasRenderBehavior{world});
   const bool active=world&&shadows&&!finite;
+  if(adapter.prepares!=int(active&&detached))return 36;
   const int count=active?(1+int(main&&axes)+int(main&&detached)):0;
   if(int(bakes.size())!=count)return 10;
   int index=0;
@@ -235,7 +248,7 @@ def cpu_source():
     methods = "\n".join(extract_function(driver, name) for name in
                         ("patchFrameYawSplit", "patchSunSplatRadius", "patchFogCasterPrecut",
                          "bindFogObservers", "uploadSunFrameData", "tick",
-                         "bakeAnalyticCasterDepth"))
+                         "prepareWorldPlacedCast", "bakeAnalyticCasterDepth"))
     methods = extract_block(driver, "RasterBakeDispatch rasterBakeDispatch(") + "\n" + methods
     guards = "\n".join(extract_block(driver, "struct " + name) + ";" for name in
                        ("RasterBakeDispatch", "FrameYawRestoreGuard", "SunSplatRestoreGuard",
@@ -497,6 +510,7 @@ class LegacyShadowBakeTest(unittest.TestCase):
             ("splat_restore", "sys_.patchSunSplatRadius(radiusTexels_);", "", 17),
             ("record_word_count",
              "frameData_.sunRecordBufferWords_ = recordLayout_.bufferWords();", "", 35),
+            ("world_placed_admission", "!behavior.value()->useCameraPositionIso_ ||", "", 36),
         )
         for name, before, after, expected in mutations:
             with self.subTest(mutation=name):
