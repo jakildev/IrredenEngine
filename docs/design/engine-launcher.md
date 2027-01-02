@@ -584,11 +584,32 @@ session are kept. How a session ends:
 |---|---|---|
 | exits 86 | staged | commit and reopen, no build |
 | exits 86 | running | finish it under the notice, commit, reopen |
-| exits 86 | ended with nothing staged | a foreground build under the notice |
+| exits 86 | ended with nothing staged, or with a build that matches | a foreground build under the notice |
 | exits 0 | staged | commit; the next launch is new |
 | exits 0 | running | cancel; compiled objects stay |
 | fails | staged or running | finish, commit, reopen once |
+| exits 0 or fails | ended with a build that matches | drop that build; nothing reopens |
 | exits 87 with a request | any | cancel a running update, commit a staged one, switch the branch, reopen |
+
+**A build that matches the installed copy is no update.** Most commits change
+nothing the launcher holds, and their build comes out as the installed copy
+already is. The worker compares the staged copy with the live one, leaving out
+the two things only an installed copy has (`irreden-source-revision` and
+`save_files/`). A live copy `ir-run` would not start, because its executable
+lacks the owner's execute bit, never matches. When the two match, the worker
+moves the live copy's revision to the source it built and writes `current`, so
+the header asks for no restart and the next launch builds nothing. It names the
+copy in `build-launcher/matched`, which only the supervisor of that session
+reads. When it has been waiting under the notice since the launcher closed, as
+the "running" rows for 86 and for a failure say, it installs and opens that
+copy with no second build. Any other end of the session drops it. When the two
+differ the worker names the copy in `build-launcher/staged`. Neither file is
+written before the comparison ends: a session that quits during it installs
+nothing, and recovery drops the copy, as it drops a matching one. Only the
+background update compares: an update asked for from the window or by
+`--update` is installed whatever it holds. The revision is therefore the newest
+source the copy is known to equal a build of, and no longer always the one it
+was compiled from.
 
 The "fails" row is how a broken installed copy is replaced from the Dock. "Once"
 survives the `exec` as an internal flag. A staged copy whose supervisor was
@@ -604,8 +625,16 @@ finds its name in `IR_SUPERVISOR_STATUS`
 (`build-launcher/launch-status`): `key=value` lines
 `state` (`checking`, `current`, `updating`, `ready`, `skipped`, `failed`),
 `installed`, `source`, `reason` and `log`, written before the launcher starts
-and replaced atomically. The launcher polls it at most once a second and
-ignores unknown keys. When the installed revision differs from the source or
+and replaced atomically. While its build runs the worker adds `percent`, the
+last progress the build printed, and `elapsed` seconds, and writes the file
+again when the percent or the minute changes. The percent never falls and
+stops at 99, because the last build steps all print 100 and `ready` is what
+says the build is done. The header shows both after "Updating" and redraws
+only that text, so an open worktree picker stays open. The worker writes them
+only for a live copy whose `scripts/update_status.lua` reads them: an older
+copy takes every rewrite for a new status, logs it and builds its header
+again. The launcher polls the file at most once a second and ignores unknown
+keys. When the installed revision differs from the source or
 is unknown, the header says so with the state; `ready` turns "Update" into
 "Restart". `failed` shows at an unchanged revision too, since an update can be
 requested for local work. The name is an environment variable and not an
@@ -750,7 +779,8 @@ lock.
 1. The script reads `HEAD`, builds `IRLauncher` in `build-launcher/` and
    writes the output to `build-launcher/update.log`.
 2. It copies the new executable directory into `installed/<id>.staging/` with
-   the revision read in step 1, and names it in `build-launcher/staged`. A
+   the revision read in step 1, and names it in `build-launcher/staged` (a
+   background build that matches the live copy is named elsewhere, above). A
    checkout that moved during the build then reads as ahead of the copy.
 3. It copies the live installation's `save_files/` (which holds
    `launcher.irkv`, D8) into it and renames `installed/<id>.staging/` to `installed/<id>/`. The directory
