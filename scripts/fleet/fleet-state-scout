@@ -3425,6 +3425,26 @@ def resolve_human_approved_blockers(state):
                 break
 
 
+def _planning_closers(state):
+    """Only explicit closing links cover a plan. A named branch can be partial work."""
+    closers = {}
+    for repo, snapshot in state["repos"].items():
+        for pr in snapshot.get("prs", []):
+            if PARKED_PR_LABELS.intersection(pr.get("labels", [])):
+                continue
+            for number in pr.get("closes_issues") or []:
+                closers[repo, number] = f"{repo}#{pr['number']}"
+            for ref in pr.get("closes_cross_repo") or []:
+                closers[ref["repo"], ref["number"]] = f"{repo}#{pr['number']}"
+    return closers
+
+
+def _worker_plannable(issue):
+    # A fleet:blocked label alone delays implementation, not planning.
+    return (not issue.get("blocked") and not issue.get("closing_pr")
+            and not _HUMAN_GATE_LABELS.intersection(issue.get("labels", [])))
+
+
 def resolve_needs_plan_blocked_by(state, ref_cache=None):
     """Annotate each fleet:needs-plan issue with `blocked` — True when its
     `**Blocked by:**` predecessor is still open.
@@ -3449,9 +3469,9 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
     parked behind an open blocker projects as plannable and fires a planner
     dispatch every tick that finds nothing to do on arrival.
 
-    Also stamps `plannable_since` (see _stamp_plannable_since), which depends
-    on `blocked`.
+    PR coverage can change even when the issue fetch reuses a bodyless row.
     """
+    closers = _planning_closers(state)
     per_tick_cache: dict = {} if ref_cache is None else ref_cache
     for repo_key, repo_state in state["repos"].items():
         repo_slug = _REPO_SLUG_MAP.get(repo_key)
@@ -3462,6 +3482,13 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
         }
 
         for issue in repo_state.get("needs_plan", []):
+            closer = closers.get((repo_key, issue["number"]))
+            previous = issue.pop("closing_pr", None)
+            if closer:
+                issue["closing_pr"] = closer
+                if closer != previous:
+                    log(f"withholding plan for {repo_key}#{issue['number']}: "
+                        f"open PR {closer} closes it")
             # A carried last-known-good record has no body to read: it keeps
             # the fields its live tick stamped.
             if "body" not in issue:
@@ -3515,26 +3542,22 @@ def resolve_needs_plan_blocked_by(state, ref_cache=None):
 
 
 def _stamp_plannable_since(issues, generated_at):
-    """`plannable_since` is the generated_at of the tick that first saw the
-    issue plannable: no open predecessor and no human-gate label. A blocked or
-    gated issue has none, so its wait starts again on re-entry. Reads
-    `blocked`, and expects the previous tick's stamp already on the record
-    (_carry_plannable_since)."""
+    """Count only uninterrupted time eligible for worker planning."""
     for issue in issues:
-        if issue["blocked"] or set(issue.get("labels", [])) & _HUMAN_GATE_LABELS:
+        if not _worker_plannable(issue):
             issue.pop("plannable_since", None)
         elif generated_at:
             issue.setdefault("plannable_since", generated_at)
 
 
 def _carry_plannable_since(issues, prev_issues):
-    """Copy each issue's `plannable_since` from the last snapshot onto its
-    freshly fetched record."""
-    stamps = {prev["number"]: prev["plannable_since"]
-              for prev in prev_issues or [] if prev.get("plannable_since")}
+    """Carry the wait clock and the last logged closing PR across fresh fetches."""
+    previous = {row["number"]: row for row in prev_issues or []}
     for issue in issues:
-        if issue["number"] in stamps:
-            issue["plannable_since"] = stamps[issue["number"]]
+        old = previous.get(issue["number"], {})
+        for key in ("plannable_since", "closing_pr"):
+            if old.get(key):
+                issue[key] = old[key]
 
 
 def resolve_epic_children(state, ref_cache=None):
@@ -4143,24 +4166,7 @@ def project_worker(state):
                 items.append({"kind": "task", "repo": repo, "id": task["id"],
                               "blocked_by": task["blocked_by"]})
         for issue in repo_state.get("needs_plan", []):
-            # Mirror slice_worker's human-gate skip: a needs-plan issue
-            # carrying human:no-plan / owned / wip is not worker-plannable, so it
-            # must not flip the dispatch hash either. Without this, the late-opt-out
-            # window — human:no-plan added onto a still-needs-plan issue, before the
-            # edge-triggered ingest run strips the stale label — flips this hash and
-            # wakes a phantom worker dispatch that slice_worker then filters to a
-            # no-op. The slice filter alone stops the woken worker from
-            # *claiming* the issue but not the wake itself, since the dispatcher
-            # diffs *this* projection to decide whether to fire. A merely fleet:blocked
-            # needs-plan issue is still plannable (planning is independent of the
-            # blocker), so it is NOT gated on that label.
-            if set(issue.get("labels", [])) & _HUMAN_GATE_LABELS:
-                continue
-            # An issue whose body declares a still-open `**Blocked by:**`
-            # predecessor (resolve_needs_plan_blocked_by) is explicitly parked —
-            # e.g. "do not plan until #N posts" — and must not wake a planner
-            # dispatch either, mirroring the human-gate skip just above.
-            if issue.get("blocked"):
+            if not _worker_plannable(issue):
                 continue
             items.append({"kind": "needs_plan", "repo": repo,
                           "issue": issue["number"]})
@@ -4496,9 +4502,10 @@ def _automerge_lane():
             for repo, slug in REPO_SWEEP_SLUGS.items() if repo in lane.repos}
 
 
-def _automerge_takes(lane, pr, labels):
+def _automerge_takes(lane, pr, labels, checks="green"):
     """True when nothing a PR record carries stands between `pr` and the
     auto-merge lane: tier-0's first rung merges it on the next merger tick.
+    `checks` is the check reading asked for in place of the lane's own.
 
     Account, fork and labels are the lane's own predicates. The lane's remaining
     gates (changed files read, approval provenance, a red master) are its own
@@ -4510,7 +4517,7 @@ def _automerge_takes(lane, pr, labels):
     if not lane:
         return False
     if (pr.get("isDraft") or pr.get("baseRefName", "master") != "master"
-            or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != "green"):
+            or pr.get("mergeable") != "MERGEABLE" or pr.get("checks") != checks):
         return False
     if fleet_merge_class.author_block_reason(pr.get("author"), pr.get("isCrossRepository"),
                                              frozenset(lane["authors"])):
@@ -4538,6 +4545,11 @@ def project_merger(state):
     (`state["automerge_lane"]`), a PR it can merge is a row too: its
     appearance wakes tier-0 to merge it, and the merge that removes it wakes
     tier-0 for the next one, since the lane merges one PR a run.
+
+    Such an engine PR with an open child and unread checks is a row as well. No
+    repair of tier-0 may take a parent, but the lane re-runs a cancelled required
+    check on it, in this repository alone, and only the stalled-projection re-arm
+    brings the tick.
 
     An open master-red incident is a row whatever the PRs do: tier-0's
     fleet-master-red names its culprit. The host alert shows it before the
@@ -4643,6 +4655,10 @@ def project_merger(state):
                     signal = "orphan-check"
                 elif _automerge_takes(lanes.get(repo), pr, labels):
                     signal = "auto-merge"
+                elif (repo == "engine" and pr.get("headRefName") in open_child_bases
+                      and not pr.get("not_started")
+                      and _automerge_takes(lanes.get(repo), pr, labels, checks="unread")):
+                    signal = "unread-parent"
                 else:
                     continue
             items.append({"repo": repo, "pr": pr["number"], "signal": signal})
@@ -5230,20 +5246,7 @@ def slice_worker(state):
             if model_tags(task) & {"opus", "fable", "sonnet"}:
                 out["tasks_open"].append(_slice_task_with_repo(repo_key, task))
         for issue in repo_state.get("needs_plan", []):
-            # Skip human-gated issues (human:no-plan / owned / wip). They carry
-            # fleet:needs-plan but are not worker-plannable: human:no-plan must
-            # be queued directly (handled by ingest), and owned/wip belong to the
-            # human. Surfacing them here makes the dispatcher's class resolver
-            # count them as plannable and spin a no-op opus worker that finds
-            # nothing — the idle-fleet churn behind the needs-plan/no-plan limbo.
-            # A merely fleet:blocked needs-plan issue is still plannable, so it
-            # is NOT gated here on that label.
-            if set(issue.get("labels", [])) & _HUMAN_GATE_LABELS:
-                continue
-            # Mirror project_worker's Blocked-by gate so a woken worker
-            # never even surfaces an explicitly-parked needs-plan issue as a
-            # planning candidate.
-            if issue.get("blocked"):
+            if not _worker_plannable(issue):
                 continue
             out["needs_plan"].append(_slice_issue_with_repo(repo_key, issue))
         prs = repo_state.get("prs", [])

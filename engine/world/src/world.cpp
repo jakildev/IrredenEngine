@@ -224,7 +224,8 @@ World::World(
           m_worldConfig["monitor_name"].get_string(),
           static_cast<IRWindow::WindowMode>(m_worldConfig["window_mode"].get_enum()),
           m_worldConfig.showLoadingScreen() ||
-              (IRPlatform::kIsWindows && m_worldConfig["desktop_window"].get_boolean())
+              (IRPlatform::kIsWindows && m_worldConfig["desktop_window"].get_boolean()),
+          m_worldConfig["application_id"].get_string()
       }
     , m_windowPlacement{prepareWindow(overrides.exitAfterFrames_)}
     , m_lua{}

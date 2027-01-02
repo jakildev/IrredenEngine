@@ -57,7 +57,9 @@ RecordingState recordingState();
 /// exists.
 bool isAudioInputArmed();
 std::int64_t capturedUpdateTicks();
-/// Last error string set by FFmpeg.
+/// Main thread only. The reference lives as long as the manager. Only a
+/// subsequent main-thread call can change its contents. During finalization
+/// it shows the last main-thread result until the flush completes.
 const std::string &getLastError();
 /// @}
 

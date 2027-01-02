@@ -1359,6 +1359,15 @@ struct C_VoxelPool {
     }
 
     IRRender::VoxelPoolAllocation commitAllocation(std::size_t startIndex, std::size_t size) {
+        // Entity creation can copy the pool and discard spare vector capacity.
+        // Each list has one unread entry per chunk at most. The world reader
+        // also retains a consumed prefix shorter than the unread suffix.
+        const auto maxChunks =
+            static_cast<std::size_t>(IRMath::divCeil(m_voxelPoolSize, IRRender::kVoxelChunkSize));
+        m_chunkCullPending.reserve(maxChunks);
+        m_pendingCardinalChunks.reserve(maxChunks);
+        m_pendingWorldChunks.reserve(2 * maxChunks);
+
         ++m_allocatedSpanCount;
         noteResidentSlotsAllocated(size);
         ++m_contentGeneration;

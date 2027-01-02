@@ -117,14 +117,16 @@ class IRGLFWWindow {
   public:
     /// @p mode selects the presentation (see @ref WindowMode). Fullscreen is
     /// only honored in NORMAL mode; the other modes log and fall back to a
-    /// window of @p initWindowSize.
+    /// window of @p initWindowSize. A non-empty @p applicationId becomes the
+    /// process's taskbar identity on Windows before the window exists.
     IRGLFWWindow(
         ivec2 initWindowSize,
         bool fullscreen,
         int monitorIndex,
         std::string monitorName,
         WindowMode mode = WindowMode::NORMAL,
-        bool showOnFirstPresent = false
+        bool showOnFirstPresent = false,
+        std::string_view applicationId = {}
     );
     ~IRGLFWWindow();
 

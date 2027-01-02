@@ -2649,7 +2649,6 @@ class RecordScanTest(unittest.TestCase):
         lease = self.lease("pane", os.getpid())
         directory = lease / "parkers" / "pane"
         writer = {"pid": os.getpid(), "owner_token": self.token}
-        helper.atomic_json(directory / "parked.json", dict(writer, state="parked"))
         busy = directory / "busy.json"
         for fault, target in (
             ("iterdir", helper.LEASES), ("open", lease / "lease.json"),
@@ -2658,6 +2657,8 @@ class RecordScanTest(unittest.TestCase):
             for persistent in (False, True):
                 with self.subTest(fault=fault, path=target.name, persistent=persistent):
                     record = self.open_record()
+                    helper.atomic_json(directory / "parked.json", dict(
+                        writer, state="parked", covered_through=clock[0]))
                     helper.atomic_json(busy, dict(writer, state="busy", start_time=42))
                     polls = []
                     failure = (

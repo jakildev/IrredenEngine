@@ -389,7 +389,7 @@ def lint_twin(sha, check_runs, workflow_runs):
     return LintTwin(green, check["id"], cancelled)
 
 
-def _pull_of_run(pulls, run):
+def pull_of_run(pulls, run):
     """The number of the one pull request whose event can have started `run`,
     among every pull request there has been from its branch; None when several
     can, or none."""
@@ -451,7 +451,7 @@ def _read_live_by_one_pull(api, repo, sha, twin, number):
     owner = twin.green["head_repository"]["full_name"].split("/")[0]
     head = quote(f"{owner}:{twin.green['head_branch']}", safe="")
     pulls = list_all(api, f"repos/{repo}/pulls?state=all&head={head}")
-    linted = {_pull_of_run(pulls, run) for run in (twin.green, *twin.cancelled)}
+    linted = {pull_of_run(pulls, run) for run in (twin.green, *twin.cancelled)}
     if len(linted) != 1 or None in linted:
         return False
     judged = {number} if number is not None else {
