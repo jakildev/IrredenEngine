@@ -167,11 +167,11 @@ A raw mutable span is deliberately absent: it cannot keep `nonZeroCount_`
 exact without a recount and can silently skip the dirty mark.
 
 Allocation discipline is `SpatialGrid`'s **allocation Pattern B**
-(`spatial_grid.hpp:13-20`): buckets retain capacity across rebuilds, `clear()`
+(the `spatial_grid.hpp` header comment): storage is retained across rebuilds, `clear()`
 releases touched chunks without freeing their nodes (see below), and queries
 write into **caller-owned** out-vectors. ("Pattern B" is overloaded in tree — the *API
 shape* sense in `engine/prefabs/irreden/render/CLAUDE.md` is a different thing.
-Always say *allocation* Pattern B and cite `spatial_grid.hpp:13`.)
+Always say *allocation* Pattern B and cite the `spatial_grid.hpp` header comment.)
 A repeating workload is warm only after every transition, including the closing
 transition back to its first state, has run: retained storage has seen its peak,
 and caller-owned changed-key vectors have seen the largest union of consecutive
@@ -233,7 +233,7 @@ The three existing packings, for the reader who wonders why not one of them:
 | Packing | Layout | Why not reusable here |
 |---|---|---|
 | `IRWorld::Chunk::pack` (`chunk_coord.hpp`) | three int16 axes, 16-bit strides | 3D; bakes the 32-voxel lattice into chunk identity; wraps past ±32768 |
-| `SpatialGrid::cellKey` (`spatial_grid.hpp:153`) | three raw 21-bit axes | 3D; folds (wraps) out of range — safe there only because a geometric filter re-rejects, which a field lookup has no equivalent of |
+| `detail::cellKey` (`spatial_cell.hpp`), used by `SpatialGrid` | three raw 21-bit axes | 3D; folds (wraps) out of range — safe there only because a geometric filter re-rejects, which a field lookup has no equivalent of |
 | `IRPrefab::Voxel::detail::packCellKey` (`face_occupancy.hpp:24`) | three biased 21-bit axes | 3D; file-private detail of the face-occupancy pass |
 
 A wrap in a *field* key is not benign the way it is in `SpatialGrid`: there is no
@@ -490,7 +490,7 @@ Bridson Poisson-disk sampling, all-integer:
 - **`out` is cleared before anything else, and holds at most K hits.**
   `queryPlacements` writes a caller-owned vector and clears it as its first
   statement — not a new convention, the composing sibling does the same
-  (`spatial_grid.hpp:79`, `:108`). It is load-bearing here for a reason the
+  (`SpatialGrid::queryRadius`, `queryAabb`). It is load-bearing here for a reason the
   sibling does not have: D7's loop counts progress as `out.size()`, which only
   means "hits found this call" on a vector that started empty. Without the
   clear, a reused non-empty `out` either suppresses the draw outright
@@ -626,7 +626,7 @@ IRMath::ivec2 drawAnnulusOffset(IRMath::Pcg32 &rng, int r) {
 
 // Clear first, then validate: a rejected query leaves `out` empty rather than
 // holding the previous call's hits, and everything below can read `out.size()`
-// as "hits found this call". (D6; `spatial_grid.hpp:79` does the same.)
+// as "hits found this call". (D6; `SpatialGrid::queryRadius` does the same.)
 out.clear();
 validateOrReject(params);                        // D4 domain table — in
                                                  // particular k_ >= 1, so there
@@ -884,7 +884,7 @@ void queryPlacements(
 - **`out` is caller-owned and cleared on entry**, before validation, so a
   rejected query leaves it empty and a successful one holds between zero and
   `k_` hits (D6). Matches `SpatialGrid::queryRadius`/`queryAabb`
-  (`spatial_grid.hpp:79`, `:108`), the composing sibling.
+  (`spatial_grid.hpp`), the composing sibling.
 - **The stats out-struct is not a nicety** — it is what makes pruning and
   cost-proportionality *observable*, and therefore testable. Without it, "cost
   is proportional to touched chunks" is an unfalsifiable claim.
