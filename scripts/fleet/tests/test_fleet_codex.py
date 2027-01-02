@@ -1,4 +1,8 @@
-"""Codex transport tests use synthetic events and never launch a paid model."""
+"""Codex transport tests use synthetic events and never launch a paid model.
+
+No case writes the fleet user's own shim home: a case that computes it fails
+before anything is written.
+"""
 
 import ast
 import contextlib
@@ -9,6 +13,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -27,8 +32,93 @@ if not (Path(__file__).resolve().parents[1] / "fleet_codex.py").is_file():
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fleet_codex as codex
 import fleet_codex_doctor as doctor
+import fleet_codex_host as host
 import fleet_codex_policy as policy
 from fake_display import FakeDisplay
+
+BASH = "C:/msys64/usr/bin/bash.exe"
+# No drive letter: PATH is split at the host's own separator.
+SHIMS = "/fleet home/codex-shims/0123456789abcdef"
+REAL_SHIM_HOME = Path(os.path.expanduser("~")) / host.SHIM_HOME
+
+
+def setUpModule():
+    real = host.shim_directory
+
+    def guarded(bash, root=host.ROOT, environ=None):
+        directory = real(bash, root, environ)
+        if directory.parent == REAL_SHIM_HOME:
+            raise AssertionError(f"a case reached the fleet user's own shim home: {directory}")
+        return directory
+
+    guard = patch.object(host, "shim_directory", guarded)
+    guard.start()
+    unittest.addModuleCleanup(guard.stop)
+
+
+def launch_host(windows=False, codex_cli="codex"):
+    """Pin what codex.run reads from the host, so a case is the same on every OS.
+
+    No shim is written and no Bash is looked up: the launch environment is a
+    copy which, on a host pinned to Windows, leads PATH with SHIMS.
+    """
+    def launch_environment(environ):
+        env = dict(environ)
+        if windows:
+            env["PATH"] = SHIMS + os.pathsep + env.get("PATH", "")
+        return env
+
+    stack = contextlib.ExitStack()
+    stack.enter_context(patch.object(codex, "is_windows", return_value=windows))
+    stack.enter_context(patch.object(codex, "require_codex", return_value=codex_cli))
+    stack.enter_context(patch.object(codex, "launch_environment",
+                                     side_effect=launch_environment))
+    stack.enter_context(patch.object(codex, "resolve_bash", return_value=BASH))
+    return stack
+
+
+def parsed_rules(text):
+    """[(pattern, decision)] for every rule of a generated policy."""
+    parsed = []
+    for line in text.splitlines()[1:]:
+        match = re.fullmatch(r'prefix_rule\(pattern=(\[.*\]), decision="([a-z]+)"\)', line)
+        if not match:
+            raise AssertionError(f"not a rule line: {line!r}")
+        parsed.append((json.loads(match[1]), match[2]))
+    return parsed
+
+
+def decision(parsed, command):
+    """What the rule text decides for <command>.
+
+    A rule applies when each element of its pattern, one token or a list of
+    alternatives, matches the command's token at that position. Forbidden
+    beats allow; None means no rule applies and the command stays sandboxed.
+    """
+    found = {verdict for pattern, verdict in parsed
+             if len(pattern) <= len(command)
+             and all(token in element if isinstance(element, list) else token == element
+                     for element, token in zip(pattern, command))}
+    return "forbidden" if "forbidden" in found else "allow" if found else None
+
+
+def worktree_files(pattern, root):
+    """The path, relative to the worktree, of each pattern element that spells
+    a file of the worktree <root>: a relative path with a directory part, or
+    an absolute path below <root>."""
+    named = []
+    for element in pattern:
+        for token in element if isinstance(element, list) else [element]:
+            path = Path(token)
+            if root in path.parents:
+                named.append(path.relative_to(root).as_posix())
+            elif not path.anchor and not token.startswith("-") and len(path.parts) > 1:
+                named.append(path.as_posix())
+    return named
+
+
+# (macos, windows): the three hosts a policy is generated for.
+HOSTS = {"windows": (False, True), "macos": (True, False), "neither": (False, False)}
 
 
 class Transport(unittest.TestCase):
@@ -68,7 +158,7 @@ class Transport(unittest.TestCase):
                 env = {"FLEET_STATE_DIR": str(state), "FLEET_DISPATCH_TARGET": target,
                        "HOME": str(root), "PATH": codex.os.environ["PATH"]}
                 out = io.StringIO()
-                with patch.dict(codex.os.environ, env, clear=True), \
+                with launch_host(), patch.dict(codex.os.environ, env, clear=True), \
                         patch.object(codex.Path, "cwd", return_value=worktree), \
                         patch.object(codex, "writable_roots", return_value=[]), \
                         contextlib.redirect_stdout(out):
@@ -136,7 +226,7 @@ class Transport(unittest.TestCase):
                     patch.object(codex, "prepare"), patch.object(codex, "probe"), \
                     patch.object(codex, "probe_display") as display, \
                     patch.object(codex, "prompt", return_value="batch prompt"), \
-                    patch.object(codex.shutil, "which", return_value="codex"), \
+                    launch_host(), \
                     patch.object(codex.subprocess, "Popen", side_effect=launch) as popen, \
                     patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(root / "state")},
                                clear=True):
@@ -202,20 +292,268 @@ class Transport(unittest.TestCase):
             self.assertEqual((root / "file").read_text(), "must survive")
 
     def test_probe_passes_launch_roots_and_rejects_sandbox_startup_failure(self):
-        with patch.object(doctor.subprocess, "run",
-                          return_value=Mock(stdout='[{"ok":true}]', returncode=0)) as run:
-            doctor.probe(Path("/work"), ["/work", "/git with spaces"])
-        argv = run.call_args.args[0]
-        self.assertEqual(argv[:2], ["codex", "sandbox"])
-        self.assertEqual(run.call_args.kwargs["cwd"], Path("/work"))
-        self.assertIn('sandbox_workspace_write.writable_roots=["/work", "/git with spaces"]',
-                      argv)
-        for result in (Mock(stdout="", stderr="sandbox unavailable", returncode=71),
-                       Mock(stdout='[{"ok":false,"reason":"permission denied"}]',
-                            returncode=1)):
-            with patch.object(doctor.subprocess, "run", return_value=result):
-                with self.assertRaises(ValueError):
-                    doctor.probe(Path("/work"), ["/work"])
+        # The roots are real directories: the probe creates each one it is given.
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(doctor, "codex_argv0", return_value="codex"):
+            work = Path(temp) / "work"
+            roots = [str(work), str(Path(temp) / "git with spaces")]
+            with patch.object(doctor.subprocess, "run",
+                              return_value=Mock(stdout='[{"ok":true}]', returncode=0)) as run:
+                doctor.probe(work, roots)
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[:2], ["codex", "sandbox"])
+            self.assertEqual(run.call_args.kwargs["cwd"], work)
+            self.assertIn("sandbox_workspace_write.writable_roots=" + json.dumps(roots), argv)
+            for result in (Mock(stdout="", stderr="sandbox unavailable", returncode=71),
+                           Mock(stdout='[{"ok":false,"reason":"permission denied"}]',
+                                returncode=1)):
+                with patch.object(doctor.subprocess, "run", return_value=result):
+                    with self.assertRaises(ValueError):
+                        doctor.probe(work, [str(work)])
+
+    def test_probe_creates_a_missing_root_before_the_sandbox_runs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            present = Path(temp) / "present"
+            present.mkdir()
+            (present / "keep").write_text("kept")
+            missing = Path(temp) / "state/nested/root"
+            existed = []
+
+            def sandbox(argv, **_kwargs):
+                existed.append(missing.is_dir())
+                return Mock(stdout='[{"ok":true},{"ok":true}]', returncode=0)
+
+            with patch.object(doctor, "codex_argv0", return_value="codex"), \
+                    patch.object(doctor.subprocess, "run", side_effect=sandbox):
+                checks = doctor.probe(Path(temp), [str(present), str(missing)])
+            self.assertEqual(existed, [True])
+            self.assertEqual(checks, [{"ok": True}, {"ok": True}])
+            self.assertEqual((present / "keep").read_text(), "kept")
+
+    # What a sound host hands the shell probe: nothing inside a writable root.
+    PROTECTED = {"files": ["/fleet home/shims/fleet-help.ps1",
+                           "/checkout/scripts/fleet/fleet-codex-shim-exec"],
+                 "folders": ["/fleet home/shims", "/checkout/scripts/fleet",
+                             "/checkout/engine/tools/bin"],
+                 "parents": ["/fleet home"]}
+    INDEX = b"fleet-help\r\n  fleet-build  build a target\r\n"
+
+    def shell_probe(self, shell=(0, INDEX, b""), protect=(0, "[]", ""), roots=None,
+                    protected=None):
+        """(what probe_shell returns or raises, the sandbox calls it made).
+
+        <protect> is the protection probe's (exit, stdout, stderr) and <shell>
+        the PowerShell run's; neither is started for real.
+        """
+        answers = [Mock(returncode=protect[0], stdout=protect[1], stderr=protect[2]),
+                   Mock(returncode=shell[0], stdout=shell[1], stderr=shell[2])]
+        with patch.object(doctor, "codex_argv0", return_value="C:/app/codex.exe"), \
+                patch.object(doctor.subprocess, "run", side_effect=answers) as run:
+            try:
+                outcome = doctor.probe_shell(Path("/work"), roots or ["/work", "/state dir"],
+                                             {"PATH": "shims-first"},
+                                             protected or self.PROTECTED)
+            except ValueError as exc:
+                outcome = exc
+        return outcome, run.call_args_list
+
+    def test_shell_probe_runs_one_fleet_tool_through_powershell_in_the_sandbox(self):
+        outcome, calls = self.shell_probe()
+        self.assertEqual(outcome, {"tool": "fleet-help", "ok": True,
+                                   "protected": self.PROTECTED["folders"]})
+        sandbox = ["C:/app/codex.exe", "sandbox",
+                   "-c", 'sandbox_mode="workspace-write"',
+                   "-c", "sandbox_workspace_write.network_access=true",
+                   "-c", 'sandbox_workspace_write.writable_roots=["/work", "/state dir"]', "--"]
+        self.assertEqual([call.args[0] for call in calls], [
+            [*sandbox, sys.executable, "-c", doctor.PROTECTED_PROBE,
+             json.dumps(self.PROTECTED)],
+            [*sandbox, "powershell.exe", "-Command", "fleet-help"]])
+        for call in calls:
+            self.assertEqual(call.kwargs["cwd"], Path("/work"))
+            self.assertEqual(call.kwargs["env"], {"PATH": "shims-first"})
+            self.assertTrue(call.kwargs["timeout"])
+        outcome, _calls = self.shell_probe(shell=(0, b"\xff\xfe fleet-build\n", b""))
+        self.assertEqual(outcome["ok"], True)
+
+    def test_shell_probe_rejects_a_failure_and_a_success_that_printed_no_tool(self):
+        for name, result, detail in (
+                ("non-zero exit", (1, b"", b"running scripts is disabled on this system"),
+                 r"\(exit 1\): running scripts is disabled"),
+                ("non-zero exit with the index", (1, b"fleet-build\n", b""),
+                 r"\(exit 1\): fleet-build"),
+                ("nothing started", (0, b"", b""), r"\(exit 0\): no output"),
+                ("another program answered", (0, b"usage: help [topic]\n", b""),
+                 r"\(exit 0\): usage: help")):
+            with self.subTest(name):
+                outcome, calls = self.shell_probe(shell=result)
+                self.assertIsInstance(outcome, ValueError)
+                self.assertRegex(str(outcome), "PowerShell could not run fleet-help in the "
+                                               "Codex sandbox " + detail)
+                self.assertEqual(len(calls), 2)
+
+    def test_shell_probe_refuses_a_protected_path_in_a_writable_root_before_any_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            writable, outside = base / "writable", base / "outside"
+            (writable / "state").mkdir(parents=True)
+            sound = {"files": [str(outside / "shims/fleet-help.ps1")],
+                     "folders": [str(outside / "shims")], "parents": [str(outside)]}
+            roots = [str(base / "other root"), str(writable)]
+            for key in sound:
+                for name, path in (("below the root", writable / "state/codex-shims"),
+                                   ("the root itself", writable)):
+                    with self.subTest(key=key, path=name):
+                        protected = dict(sound, **{key: [*sound[key], str(path)]})
+                        outcome, calls = self.shell_probe(roots=roots, protected=protected)
+                        self.assertIsInstance(outcome, ValueError)
+                        self.assertEqual(
+                            str(outcome), f"{path} runs as the fleet user and is inside "
+                                          f"the sandbox-writable root {writable}")
+                        self.assertEqual(calls, [])
+            # A neighbour whose name only starts like the root's is outside it.
+            neighbour = dict(sound, folders=[str(base / "writable-2")])
+            outcome, calls = self.shell_probe(roots=roots, protected=neighbour)
+            self.assertEqual((outcome["ok"], len(calls)), (True, 2))
+
+    @unittest.skipUnless(os.name == "nt", "a Windows path names one folder in either case")
+    def test_shell_probe_finds_a_writable_root_in_another_case_or_separator(self):
+        with tempfile.TemporaryDirectory() as temp:
+            writable = Path(temp).resolve() / "Writable Root"
+            writable.mkdir()
+            protected = dict(self.PROTECTED, folders=[str(writable / "shims")])
+            for roots in ([str(writable).swapcase()], [str(writable).replace("/", "\\")]):
+                with self.subTest(roots=roots):
+                    outcome, calls = self.shell_probe(roots=roots, protected=protected)
+                    self.assertIsInstance(outcome, ValueError)
+                    self.assertIn("is inside the sandbox-writable root", str(outcome))
+                    self.assertEqual(calls, [])
+
+    def test_shell_probe_refuses_a_host_whose_sandbox_can_change_what_runs(self):
+        stop = "the Codex sandbox can change what runs as the fleet user: "
+        for name, protect, message in (
+                ("one write", (0, '["add a file to C:/fleet/shims"]', ""),
+                 stop + "add a file to C:/fleet/shims"),
+                ("two writes", (0, '["write C:/f/fleet-help.ps1", "add a folder to C:/f"]', ""),
+                 stop + "write C:/f/fleet-help.ps1; add a folder to C:/f"),
+                ("a write and a failed exit", (1, '["add a file to C:/fleet/shims"]', "x"),
+                 stop + "add a file to C:/fleet/shims"),
+                ("a failed exit alone", (1, "[]", "sandbox setup failed"),
+                 stop + "sandbox setup failed"),
+                ("no answer", (0, "", "sandbox unavailable"),
+                 "Codex sandbox protection probe could not run: sandbox unavailable"),
+                ("an answer that is not JSON", (0, "Traceback (most recent call last):", "boom"),
+                 "Codex sandbox protection probe could not run: boom")):
+            with self.subTest(name):
+                outcome, calls = self.shell_probe(protect=protect)
+                self.assertIsInstance(outcome, ValueError)
+                self.assertEqual(str(outcome), message)
+                # PowerShell is not started on a host that failed the check.
+                self.assertEqual(len(calls), 1)
+
+    def protected_probe(self, **targets):
+        """What PROTECTED_PROBE prints, run as a plain child with no sandbox."""
+        targets = {key: [str(path) for path in targets.get(key, ())]
+                   for key in ("files", "folders", "parents")}
+        result = subprocess.run([sys.executable, "-c", doctor.PROTECTED_PROBE,
+                                 json.dumps(targets)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    @staticmethod
+    def tree(root):
+        return {path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
+                for path in sorted(root.rglob("*"))}
+
+    def test_protected_probe_reports_each_write_that_succeeds_and_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            folder, parent = base / "shims", base / "shim home"
+            folder.mkdir()
+            parent.mkdir()
+            shim = folder / "fleet-help.ps1"
+            shim.write_bytes(b"shim text")
+            os.utime(shim, ns=(1_600_000_000 * 10**9,) * 2)
+            before = self.tree(base)
+            self.assertEqual(
+                self.protected_probe(files=[shim], folders=[folder], parents=[parent]),
+                [f"write {shim}", f"add a file to {folder}", f"add a folder to {parent}"])
+            self.assertEqual(self.tree(base), before)
+            self.assertEqual(shim.stat().st_mtime_ns, 1_600_000_000 * 10**9)
+            # Each target is tried on its own: one refusal hides no other write.
+            self.assertEqual(
+                self.protected_probe(files=[base / "absent.ps1", shim],
+                                     folders=[base / "absent", folder],
+                                     parents=[base / "absent", parent]),
+                [f"write {shim}", f"add a file to {folder}", f"add a folder to {parent}"])
+            self.assertEqual(self.tree(base), before)
+
+    def test_protected_probe_reports_nothing_for_what_it_cannot_write(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            locked = base / "fleet-help.ps1"
+            locked.write_bytes(b"shim text")
+            locked.chmod(stat.S_IREAD)
+            before = self.tree(base)
+            # A missing target is refused on every host; a superuser writes a
+            # read-only file.
+            superuser = getattr(os, "geteuid", lambda: 1)() == 0
+            files = [base / "absent.ps1", base] + ([] if superuser else [locked])
+            try:
+                allowed = self.protected_probe(files=files, folders=[base / "absent", locked],
+                                               parents=[base / "absent", locked])
+            finally:
+                locked.chmod(stat.S_IREAD | stat.S_IWRITE)
+            self.assertEqual(allowed, [])
+            self.assertEqual(self.tree(base), before)
+
+    def test_protected_probe_reports_a_write_where_an_earlier_probe_was_left(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            folder, parent = base / "shims", base / "shim home"
+            for directory in (folder, parent):
+                directory.mkdir()
+                (directory / ".fleet-write-probe").mkdir()
+            before = self.tree(base)
+            self.assertEqual(self.protected_probe(folders=[folder], parents=[parent]),
+                             [f"add a file to {folder}", f"add a folder to {parent}"])
+            self.assertEqual(self.tree(base), before)
+
+    def test_protected_probe_reports_a_write_whose_probe_cannot_be_removed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            folder, parent = base / "shims", base / "shim home"
+            folder.mkdir()
+            parent.mkdir()
+            targets = {"files": [], "folders": [str(folder)], "parents": [str(parent)]}
+            refused = PermissionError(errno.EACCES, "may add, may not remove")
+            for attempt in (1, 2):
+                out = io.StringIO()
+                with self.subTest(attempt=attempt), \
+                        patch.object(os, "unlink", side_effect=refused), \
+                        patch.object(os, "rmdir", side_effect=refused), \
+                        patch.object(sys, "argv", ["-c", json.dumps(targets)]), \
+                        contextlib.redirect_stdout(out):
+                    exec(doctor.PROTECTED_PROBE, {"__name__": "probe"})
+                # The second attempt finds the first one's probes still there.
+                self.assertEqual(json.loads(out.getvalue()),
+                                 [f"add a file to {folder}", f"add a folder to {parent}"])
+            self.assertEqual([len(list(directory.iterdir())) for directory in (folder, parent)],
+                             [2, 2])
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
+                     "a read-only folder refuses a new entry for an ordinary POSIX user")
+    def test_protected_probe_reports_nothing_for_a_read_only_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve() / "shims"
+            folder.mkdir()
+            folder.chmod(0o555)
+            try:
+                allowed = self.protected_probe(folders=[folder], parents=[folder])
+            finally:
+                folder.chmod(0o755)
+            self.assertEqual(allowed, [])
+            self.assertEqual(list(folder.iterdir()), [])
 
     def test_failed_preflight_cools_provider_without_launching_model(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -228,7 +566,7 @@ class Transport(unittest.TestCase):
                     patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
                     patch.object(codex, "prepare"), patch.object(codex, "prompt"), \
                     patch.object(codex, "probe", side_effect=ValueError("index.lock denied")), \
-                    patch.object(codex.shutil, "which", return_value="codex"), \
+                    launch_host(), \
                     patch.object(codex.subprocess, "Popen") as launch, \
                     patch.object(codex.sys, "stderr", io.StringIO()), \
                     patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(root / "state"),
@@ -240,6 +578,195 @@ class Transport(unittest.TestCase):
             self.assertEqual(data["kind"], "permissions")
             self.assertIn("index.lock denied", data["reason"])
             self.assertEqual(data["worktree"], str(worktree))
+
+    def printed_launch(self, windows, **environ):
+        """(the argv --print-launch prints for a worker, that worker's bare prompt)
+        on a host pinned to <windows>."""
+        target = "task:engine:123"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            worktree = root / ".claude/worktrees/pool-1"
+            commands = worktree / ".claude/commands"
+            commands.mkdir(parents=True)
+            (commands / "role-worker.md").write_text("role\n")
+            env = {"FLEET_STATE_DIR": str(root / "state"), "FLEET_DISPATCH_TARGET": target,
+                   "HOME": str(root), **environ}
+            out = io.StringIO()
+            with launch_host(windows=windows), patch.dict(codex.os.environ, env, clear=True), \
+                    patch.object(codex.Path, "cwd", return_value=worktree), \
+                    patch.object(codex, "writable_roots", return_value=[]), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(codex.main(["--role", "worker", "--print-launch"]), 0)
+            return (json.loads(out.getvalue()),
+                    codex.prompt("worker", "live", target, "gpt-6.3-astra", "xhigh", worktree))
+
+    def test_windows_launch_prompt_ends_with_the_shell_guidance(self):
+        argv, plain = self.printed_launch(windows=True)
+        self.assertEqual(argv[-1], plain + codex.WINDOWS_SHELL_GUIDANCE)
+        # Printing a launch resolves no CLI: the argv keeps the bare name.
+        self.assertEqual(argv[:2], ["codex", "exec"])
+        argv, plain = self.printed_launch(windows=False)
+        self.assertEqual(argv[-1], plain)
+        self.assertNotIn("PowerShell", argv[-1])
+        argv, plain = self.printed_launch(windows=True, IR_QUIET_OWNER="pool-1",
+                                          IR_LOCK_ROOT="/locks")
+        self.assertEqual(argv[-1],
+                         plain + codex.WINDOWS_SHELL_GUIDANCE + codex.QUIET_WAIT_GUIDANCE)
+
+    def test_shell_guidance_names_the_status_line_the_shims_print(self):
+        self.assertIn("`[exit status N]`", codex.WINDOWS_SHELL_GUIDANCE)
+        self.assertIn('"[exit status $status]"', host.SHIM)
+
+    def run_on_host(self, role="sonnet-reviewer", windows=False, shell=None, **environ):
+        """One non-interactive codex.run on a pinned host. Returns its exit
+        status, the Popen mock, the probe_shell mock and the cooldown record."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            self.worktree = root / ".claude/worktrees/pool-1"
+            self.state = root / "state"
+            args = SimpleNamespace(prepare=False, check=False, doctor=False, role=role,
+                                   model="gpt-5.6-sol", effort="high", mode="live",
+                                   resume="", interactive=False, print_launch=False)
+
+            def launch(*_args, **_kwargs):
+                return Mock(stdout=iter(['{"type":"turn.completed"}\n']),
+                            wait=Mock(return_value=0), poll=Mock(return_value=0))
+
+            with launch_host(windows=windows, codex_cli="C:/app/codex.exe"), \
+                    patch.object(codex.Path, "cwd", return_value=self.worktree), \
+                    patch.object(codex, "writable_roots", return_value=[str(self.worktree)]), \
+                    patch.object(codex, "prepare"), \
+                    patch.object(codex, "prompt", return_value="task"), \
+                    patch.object(codex, "probe"), patch.object(codex, "probe_display"), \
+                    patch.object(codex, "probe_shell", side_effect=shell) as probe_shell, \
+                    patch.object(codex.subprocess, "Popen", side_effect=launch) as popen, \
+                    patch.object(codex.sys, "stderr", io.StringIO()), \
+                    patch.dict(codex.os.environ,
+                               {"FLEET_STATE_DIR": str(self.state),
+                                "FLEET_DISPATCH_TARGET": "task:engine:901", **environ},
+                               clear=True):
+                status = codex.run(args)
+            cooldown = self.state / "runtime-cooldown/codex.json"
+            record = json.loads(cooldown.read_text()) if cooldown.is_file() else None
+            return status, popen, probe_shell, record
+
+    def test_run_starts_the_resolved_cli_with_the_launch_environment(self):
+        status, popen, _shell, record = self.run_on_host(
+            CODEX_API_KEY="billed", OPENAI_API_KEY="billed", KEPT="value")
+        self.assertEqual((status, record), (0, None))
+        self.assertEqual(popen.call_args.args[0][:2], ["C:/app/codex.exe", "exec"])
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual({key: env.get(key) for key in (
+            "FLEET_RUNTIME", "FLEET_ROLE", "FLEET_ASSIGNED_WORKTREE", "KEPT",
+            "CODEX_API_KEY", "OPENAI_API_KEY")}, {
+                "FLEET_RUNTIME": "codex", "FLEET_ROLE": "sonnet-reviewer",
+                "FLEET_ASSIGNED_WORKTREE": str(self.worktree), "KEPT": "value",
+                "CODEX_API_KEY": None, "OPENAI_API_KEY": None})
+
+    def test_run_gives_the_model_session_no_standard_input(self):
+        # `codex exec` reads a piped standard input to its end before it starts.
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                status, popen, _shell, _record = self.run_on_host(windows=windows)
+                self.assertEqual(status, 0)
+                self.assertIs(popen.call_args.kwargs["stdin"], codex.subprocess.DEVNULL)
+
+    def test_windows_preflight_runs_the_shell_probe_in_the_launch_environment(self):
+        status, popen, shell, record = self.run_on_host(windows=True)
+        self.assertEqual((status, record), (0, None))
+        shell.assert_called_once()
+        worktree, roots, env, protected = shell.call_args.args
+        self.assertEqual((worktree, roots), (self.worktree, [str(self.worktree)]))
+        self.assertIs(env, popen.call_args.kwargs["env"])
+        self.assertEqual(protected, host.protected_paths(env))
+        self.assertEqual(Path(protected["folders"][0]), Path(SHIMS))
+        _status, popen, shell, _record = self.run_on_host(windows=False)
+        shell.assert_not_called()
+        self.assertTrue(popen.called)
+
+    def test_a_failed_shell_probe_cools_the_provider_without_launching_a_model(self):
+        status, popen, _shell, record = self.run_on_host(
+            windows=True, shell=ValueError("PowerShell could not run fleet-help"))
+        self.assertEqual(status, 2)
+        popen.assert_not_called()
+        self.assertEqual(record["kind"], "shell")
+        self.assertIn("PowerShell could not run fleet-help", record["reason"])
+        self.assertEqual(record["worktree"], str(self.worktree))
+
+    def test_run_without_a_startable_cli_prepares_and_launches_nothing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            worktree = root / ".claude/worktrees/pool-1"
+            stub = root / "codex-stub"
+            stub.write_text("")
+            args = SimpleNamespace(prepare=False, check=False, doctor=False, role="worker",
+                                   model="gpt-5.6-sol", effort="high", mode="live",
+                                   resume="", interactive=True, print_launch=False)
+
+            def started(override):
+                env = {"FLEET_STATE_DIR": str(root / "state"),
+                       "FLEET_DISPATCH_TARGET": "task:engine:901",
+                       "FLEET_CODEX_BIN": str(override)}
+                with patch.object(codex, "is_windows", return_value=False), \
+                        patch.object(codex, "launch_environment", side_effect=dict), \
+                        patch.object(codex.Path, "cwd", return_value=worktree), \
+                        patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
+                        patch.object(codex, "prepare") as prepare, \
+                        patch.object(codex, "prompt", return_value="task"), \
+                        patch.object(codex.subprocess, "call", return_value=0) as call, \
+                        patch.dict(codex.os.environ, env, clear=True):
+                    try:
+                        outcome = codex.run(args)
+                    except ValueError as exc:
+                        outcome = exc
+                return outcome, prepare, call
+
+            outcome, prepare, call = started(root / "absent")
+            self.assertIsInstance(outcome, ValueError)
+            self.assertRegex(str(outcome), "^codex CLI is not installed")
+            prepare.assert_not_called()
+            call.assert_not_called()
+            outcome, prepare, call = started(stub)
+            self.assertEqual(outcome, 0)
+            prepare.assert_called_once()
+            self.assertEqual(call.call_args.args[0][0], str(stub))
+
+    def test_doctor_reports_the_shell_probe_on_windows_alone(self):
+        for windows in (True, False):
+            with self.subTest(windows=windows), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                worktree = root / ".claude/worktrees/pool-1"
+                args = SimpleNamespace(prepare=False, check=False, doctor=True, role="worker",
+                                       model="gpt-5.6-sol", effort="high", mode="live",
+                                       resume="", interactive=False, print_launch=False)
+                out = io.StringIO()
+                answer = {"tool": "fleet-help", "ok": True, "protected": [SHIMS]}
+                with launch_host(windows=windows), \
+                        patch.object(codex.Path, "cwd", return_value=worktree), \
+                        patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
+                        patch.object(codex, "prepare", return_value=Path("fleet.rules")), \
+                        patch.object(codex, "check", return_value=7), \
+                        patch.object(codex, "probe", return_value=[{"ok": True}]), \
+                        patch.object(codex, "probe_display", return_value=None), \
+                        patch.object(codex, "probe_shell", return_value=answer) as shell, \
+                        patch.dict(codex.os.environ,
+                                   {"FLEET_STATE_DIR": str(root / "state"), "KEPT": "value"},
+                                   clear=True), \
+                        contextlib.redirect_stdout(out):
+                    self.assertEqual(codex.run(args), 0)
+                report = json.loads(out.getvalue())
+                self.assertEqual((report["policy_checks"], report["sandbox_writes"]),
+                                 (7, [{"ok": True}]))
+                if windows:
+                    self.assertEqual(report["shell"], answer)
+                    _worktree, _roots, env, protected = shell.call_args.args
+                    self.assertEqual(shell.call_args.args[:2], (worktree, [str(worktree)]))
+                    self.assertEqual(env["KEPT"], "value")
+                    self.assertEqual(protected, host.protected_paths(env))
+                    self.assertEqual(Path(protected["folders"][0]), Path(SHIMS))
+                else:
+                    self.assertNotIn("shell", report)
+                    shell.assert_not_called()
 
     def _resume(self, sidecar_text, probe=None, spawn=None, look=Path.read_text, modified=None,
                 write=None, status=0):
@@ -273,7 +800,7 @@ class Transport(unittest.TestCase):
                     patch.object(codex, "prepare"), patch.object(codex, "prompt"), \
                     patch.object(codex, "probe", side_effect=probe), \
                     patch.object(codex, "probe_display"), \
-                    patch.object(codex.shutil, "which", return_value="codex"), \
+                    launch_host(), \
                     patch.object(codex.subprocess, "Popen", side_effect=launch), \
                     patch("fleet_dispatch_scratch.atomic_json", write) if write \
                     else contextlib.nullcontext(), \
@@ -368,7 +895,7 @@ class Transport(unittest.TestCase):
                     patch.object(codex, "probe"), \
                     patch.object(codex, "probe_display",
                                  side_effect=ValueError("no display session")), \
-                    patch.object(codex.shutil, "which", return_value="codex"), \
+                    launch_host(), \
                     patch.object(codex.subprocess, "Popen", side_effect=launch) as popen, \
                     patch.object(codex.sys, "stderr", stderr), \
                     patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(root / "state"),
@@ -684,14 +1211,20 @@ class Transport(unittest.TestCase):
                  "-F", "body=@f"],
                 ["gh", "api", "-X", "DELETE", "repos/o/r/issues/1/labels/x"],
             )
-            path = policy.prepare(root, "worker")
-            for cmd in commands:
-                with self.subTest(cmd=cmd):
-                    result = subprocess.run(
-                        ["codex", "execpolicy", "check", "--rules", str(path), "--",
-                         *cmd], check=True, capture_output=True, text=True, timeout=15)
-                    expected = None if cmd[:2] == ["gh", "api"] else "forbidden"
-                    self.assertEqual(json.loads(result.stdout).get("decision"), expected)
+            # A prefix rule cannot tell a REST read from a write, so no host forbids
+            # these `gh api` forms. They stay unmatched where the sandbox is the fleet
+            # user's own account. The Windows sandbox account has no GitHub login, so
+            # `gh api` is allowed whole there.
+            for windows, rest in ((False, None), (True, "allow")):
+                path = root / f"windows-{windows}.rules"
+                path.write_text(policy.rules(root, "worker", macos=False, windows=windows))
+                for cmd in commands:
+                    with self.subTest(windows=windows, cmd=cmd):
+                        result = subprocess.run(
+                            ["codex", "execpolicy", "check", "--rules", str(path), "--",
+                             *cmd], check=True, capture_output=True, text=True, timeout=15)
+                        expected = rest if cmd[:2] == ["gh", "api"] else "forbidden"
+                        self.assertEqual(json.loads(result.stdout).get("decision"), expected)
 
     def test_display_validator_list_covers_every_fleet_run_driver(self):
         repo = Path(__file__).resolve().parents[3]
@@ -737,12 +1270,23 @@ class Transport(unittest.TestCase):
         covered = set(policy.DISPLAY_VALIDATORS + policy.MAC_DISPLAY_VALIDATORS
                       + policy.METAL_VALIDATORS + policy.HOSTED_ONLY)
         self.assertEqual(drivers, covered)
+        # What the policy runs outside the sandbox is a driver that is there.
+        worktree = Path("/work/.claude/worktrees/pool-1")
+        for host_name, (macos, windows) in HOSTS.items():
+            routed = {name for route in policy.worktree_routes(worktree, macos=macos,
+                                                               windows=windows)
+                      for name in worktree_files(route, worktree)}
+            with self.subTest(host=host_name):
+                self.assertTrue(routed)
+                self.assertLessEqual(routed, drivers - set(policy.HOSTED_ONLY))
+                for script in sorted(routed):
+                    self.assertTrue((codex.ROOT / script).is_file(), script)
 
     def test_probe_matrix_uses_the_outer_driver_policy(self):
         import fleet_codex_probes as probes
 
         commands = dict(probes.commands("out"))
-        rules = policy.rules(Path("/work"), "worker", macos=True)
+        rules = policy.rules(Path("/work"), "worker", macos=True, windows=False)
         for name, command in commands.items():
             with self.subTest(name=name):
                 argv = shlex.split(command)
@@ -785,8 +1329,8 @@ class Transport(unittest.TestCase):
 
     def test_lease_grants_name_the_child_and_only_native_metal_scripts(self):
         root = Path("/work")
-        rules = policy.rules(root, "worker", macos=True)
-        other_hosts = policy.rules(root, "worker", macos=False)
+        rules = policy.rules(root, "worker", macos=True, windows=False)
+        other_hosts = policy.rules(root, "worker", macos=False, windows=False)
         self.assertNotIn('pattern=["ir-acquire"', other_hosts)
         for script in policy.MAC_DISPLAY_VALIDATORS + policy.METAL_VALIDATORS:
             self.assertNotIn(script, other_hosts)
@@ -806,6 +1350,199 @@ class Transport(unittest.TestCase):
             for child in children])
         for script in policy.HOSTED_ONLY:
             self.assertNotIn(script, rules)
+
+    @staticmethod
+    def rule_line(pattern, verdict="allow"):
+        return f'prefix_rule(pattern={json.dumps(pattern)}, decision="{verdict}")'
+
+    def test_windows_takes_the_leases_the_display_drivers_and_its_own_gh_rules(self):
+        root = Path("/work")
+        lines = {name: policy.rules(root, "worker", macos=macos, windows=windows).splitlines()
+                 for name, (macos, windows) in HOSTS.items()}
+        for pattern in policy.WINDOWS_GH:
+            with self.subTest(pattern=pattern):
+                self.assertIn(self.rule_line(pattern), lines["windows"])
+                for name in ("macos", "neither"):
+                    self.assertNotIn(self.rule_line(pattern), lines[name])
+        # The lease rules name fleet-run alone: no Metal probe runs under one here.
+        leases = [line for line in lines["windows"] if 'pattern=["ir-acquire"' in line]
+        self.assertEqual(leases, [self.rule_line([*lease, "fleet-run"])
+                                  for lease in policy.LEASES])
+        self.assertEqual(len(policy.LEASES), 3)
+        self.assertEqual([line for line in lines["neither"] if 'pattern=["ir-acquire"' in line],
+                         [])
+        for script in policy.MAC_DISPLAY_VALIDATORS:
+            runners = (["python3"],) if script.endswith(".py") else (["bash"], [])
+            for path in (script, str(root / script)):
+                for runner in runners:
+                    with self.subTest(script=script, path=path, runner=runner):
+                        self.assertIn(self.rule_line([*runner, path]), lines["windows"])
+                        self.assertIn(self.rule_line([*runner, path]), lines["macos"])
+            self.assertFalse([line for line in lines["neither"] if script in line], script)
+        for script in policy.METAL_VALIDATORS:
+            self.assertFalse([line for line in lines["windows"] if script in line], script)
+            self.assertTrue([line for line in lines["macos"] if script in line], script)
+        # What Windows adds is additions: every rule of a host that is neither stays.
+        self.assertLessEqual(set(lines["neither"]), set(lines["windows"]))
+        added = [line for line in lines["windows"] if line not in lines["neither"]]
+        self.assertTrue(added)
+        self.assertEqual([line for line in added if 'decision="allow"' not in line], [])
+
+    def test_forbidden_rules_still_win_on_windows(self):
+        root = Path("/work")
+        for role in ("worker", "merger", *policy.REVIEW_ROLES):
+            with self.subTest(role=role):
+                text = policy.rules(root, role, macos=False, windows=True)
+                lines = text.splitlines()
+                self.assertIn(self.rule_line(["gh", "pr", "merge"], "forbidden"), lines)
+                self.assertIn(self.rule_line(["gh", ["pr", "issue"], "view", ["--comments", "-c"]],
+                                             "forbidden"), lines)
+                parsed = parsed_rules(text)
+                for command, verdict in (
+                        (["gh", "pr", "merge", "123", "--squash"], "forbidden"),
+                        (["gh", "pr", "view", "--comments", "123"], "forbidden"),
+                        (["gh", "issue", "view", "-c", "123"], "forbidden"),
+                        (["gh", "pr", "comment", "123", "--body-file", "note.md"], "allow"),
+                        (["gh", "pr", "checkout", "123"], "allow"),
+                        (["gh", "issue", "create", "--title", "t"], "allow"),
+                        (["gh", "issue", "close", "123"], "allow"),
+                        (["gh", "api", "repos/o/r/pulls/1"], "allow"),
+                        (["gh", "stack", "view"], "allow"),
+                        (["gh", "repo", "view", "o/r"], "allow"),
+                        (["gh", "repo", "delete", "o/r"], None),
+                        (["gh", "extension", "install", "o/r"], None),
+                        (["gh", "auth", "token"], None),
+                        (["gh", "pr", "create", "--fill"],
+                         "forbidden" if role in policy.REVIEW_ROLES else "allow"),
+                        (["sudo", "gh", "api"], "forbidden")):
+                    self.assertEqual(decision(parsed, command), verdict, command)
+
+    def test_the_rule_text_decides_every_case_the_doctor_checks(self):
+        # check() puts its table to the Codex CLI; here the rule text answers it.
+        def answered(argv, **_kwargs):
+            self.assertEqual(argv[:4], ["codex-stub", "execpolicy", "check", "--rules"])
+            self.assertEqual(argv[5], "--")
+            verdict = decision(parsed_rules(Path(argv[4]).read_text()), argv[6:])
+            return Mock(stdout=json.dumps({"decision": verdict} if verdict else {}))
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            for role in ("worker", "merger", *policy.REVIEW_ROLES):
+                with self.subTest(role=role), \
+                        patch.object(policy, "codex_argv0", return_value="codex-stub"), \
+                        patch.object(policy.subprocess, "run", side_effect=answered) as run:
+                    count = policy.check(policy.prepare(root, role), role)
+                    self.assertTrue(count)
+                    self.assertEqual(run.call_count, count)
+
+    def test_the_declared_routes_are_every_worktree_file_a_rule_allows(self):
+        root = Path("/work/.claude/worktrees/pool-1")
+        for host_name, (macos, windows) in HOSTS.items():
+            routes = policy.worktree_routes(root, macos=macos, windows=windows)
+            for role in ("worker", "merger", "sonnet-reviewer"):
+                with self.subTest(host=host_name, role=role):
+                    parsed = parsed_rules(policy.rules(root, role, macos=macos, windows=windows))
+                    allowed = [pattern for pattern, verdict in parsed
+                               if verdict == "allow" and worktree_files(pattern, root)]
+                    self.assertEqual(sorted(map(json.dumps, allowed)),
+                                     sorted(map(json.dumps, routes)))
+                    # The worktree itself is named only as the checkout git works in.
+                    self.assertEqual(
+                        [pattern[:3] for pattern, verdict in parsed
+                         if verdict == "allow" and str(root) in pattern],
+                        [["git", "-C", str(root)]] * 2)
+            with self.subTest(host=host_name):
+                self.assertTrue(routes)
+                for route in routes:
+                    # One file a route, and it is the last thing the pattern names.
+                    self.assertEqual(len(worktree_files(route, root)), 1, route)
+                    self.assertEqual(worktree_files(route[-1:], root),
+                                     worktree_files(route, root), route)
+
+    def test_both_path_spellings_of_a_driver_decide_alike_on_windows(self):
+        root = Path("/work/.claude/worktrees/pool-1")
+        parsed = parsed_rules(policy.rules(root, "worker", macos=False, windows=True))
+        # The drivers under scripts/dev/ carry no extension.
+        extensionless = [script for script in policy.MAC_DISPLAY_VALIDATORS
+                         if not Path(script).suffix]
+        self.assertTrue(extensionless)
+        for script, family, runners in (
+                ("scripts/render-verify.py", policy.DISPLAY_VALIDATORS, (["python3"],)),
+                ("scripts/perf/rotation_controls.py", policy.MAC_DISPLAY_VALIDATORS,
+                 (["python3"],)),
+                ("scripts/perf/perf_grid_matrix.sh", policy.DISPLAY_VALIDATORS, (["bash"], [])),
+                *((script, policy.MAC_DISPLAY_VALIDATORS, (["bash"], []))
+                  for script in extensionless)):
+            self.assertIn(script, family)
+            for path in (script, str(root / script)):
+                for runner in runners:
+                    with self.subTest(path=path, runner=runner):
+                        self.assertEqual(decision(parsed, [*runner, path]), "allow")
+                        self.assertEqual(decision(parsed, [*runner, path, "--help"]), "allow")
+            # Another runner, or a spelling that is not declared, has no rule.
+            other = "bash" if script.endswith(".py") else "python3"
+            for command in ([other, script], [*runners[0], "./" + script],
+                            [*runners[0], script.replace("/", "\\")],
+                            [*runners[0], str(root.parent / "pool-2" / script)]):
+                with self.subTest(command=command):
+                    self.assertIsNone(decision(parsed, command))
+
+    def test_the_validation_route_is_allowed_where_a_host_lease_exists(self):
+        root = Path("/work/.claude/worktrees/pool-1")
+        leased = ["ir-acquire", "gpu", "--", "fleet-run", "IRShapeDebug", "--auto-screenshot", "10"]
+        for host_name, (macos, windows) in HOSTS.items():
+            parsed = parsed_rules(policy.rules(root, "worker", macos=macos, windows=windows))
+            with self.subTest(host=host_name):
+                for command in (
+                        ["python3", "scripts/render-verify.py", "--target", "IRShapeDebug"],
+                        ["fleet-jobs", "start", "render-verify", "--", "--target", "IRShapeDebug"],
+                        ["fleet-run", "IRShapeDebug", "--auto-screenshot", "10"],
+                        ["fleet-build", "--target", "IRShapeDebug"]):
+                    self.assertEqual(decision(parsed, command), "allow", command)
+                self.assertEqual(decision(parsed, leased),
+                                 None if host_name == "neither" else "allow")
+
+    def test_nothing_else_in_the_worktree_runs_outside_the_sandbox(self):
+        root = Path("/work/.claude/worktrees/pool-1")
+        parsed = parsed_rules(policy.rules(root, "worker", macos=False, windows=True))
+        for command in (
+                ["python3", "scripts/lint_comment_refs.py"],
+                ["python3", "scripts/fleet/tests/test_fleet_codex.py"],
+                ["bash", "scripts/fleet/tests/run_all.sh"],
+                ["python3", "scripts/perf/ci_gate.py", "build"],
+                ["python3", "-c", "print(1)"],
+                ["bash", "-c", "x"],
+                ["ir-acquire", "gpu", "--", "python3", "other.py"],
+                ["ir-acquire", "gpu", "--", "python3", "scripts/perf/sun_hierarchy_probe.py"],
+                ["ir-acquire", "gpu", "--", "python3", "scripts/render-verify.py"],
+                ["ir-acquire", "gpu", "--", "bash", "-c", "x"],
+                ["fleet-jobs", "start", "build", "--", "--target", "X"],
+                ["powershell.exe", "-Command", "fleet-run IRShapeDebug"],
+                [str(root / "scripts/fleet/fleet-help")],
+                ["scripts/fleet/fleet-help"]):
+            with self.subTest(command=command):
+                self.assertIsNone(decision(parsed, command))
+        self.assertIn("scripts/perf/ci_gate.py", policy.HOSTED_ONLY)
+        self.assertIn("scripts/perf/sun_hierarchy_probe.py", policy.METAL_VALIDATORS)
+
+    def test_no_rule_allows_a_bare_interpreter_or_a_directory(self):
+        root = Path("/work/.claude/worktrees/pool-1")
+        programs = ("python3", "python", "py", "bash", "sh", "zsh", "env", "powershell.exe",
+                    "powershell", "pwsh", "cmd.exe", "cmd", "node", "perl", "luajit")
+        for host_name, (macos, windows) in HOSTS.items():
+            for role in ("worker", "merger", *policy.REVIEW_ROLES):
+                parsed = parsed_rules(policy.rules(root, role, macos=macos, windows=windows))
+                allowed = [pattern for pattern, verdict in parsed if verdict == "allow"]
+                with self.subTest(host=host_name, role=role):
+                    for program in programs:
+                        self.assertIsNone(decision(parsed, [program]), program)
+                        self.assertIsNone(decision(parsed, [program, "-c", "x"]), program)
+                    for pattern in allowed:
+                        # An interpreter is always followed by the one file it may run.
+                        if pattern[0] in programs:
+                            self.assertEqual(len(worktree_files(pattern[1:2], root)), 1, pattern)
+                        for name in worktree_files(pattern, root):
+                            self.assertTrue((codex.ROOT / name).is_file(), name)
 
     def test_run_classifies_only_failed_explicit_limit_events(self):
         cases = (
@@ -840,7 +1577,7 @@ class Transport(unittest.TestCase):
                         patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
                         patch.object(codex, "prepare"), patch.object(codex, "prompt"), \
                         patch.object(codex, "probe"), patch.object(codex, "probe_display"), \
-                        patch.object(codex.shutil, "which", return_value="codex"), \
+                        launch_host(), \
                         patch.object(codex.subprocess, "Popen", side_effect=launch), \
                         patch.object(codex.sys, "stderr", io.StringIO()), \
                         patch.dict(codex.os.environ, {"FLEET_STATE_DIR": str(state),
@@ -939,21 +1676,119 @@ class Transport(unittest.TestCase):
         self.assertEqual(len(assignments), 1)
         return assignments[0].removeprefix("PATH=").split(":")
 
+    def posix_hook(self, **environ):
+        """The hook command of a POSIX host, whatever host runs the suite."""
+        with patch.object(codex, "os", SimpleNamespace(name="posix", environ=environ)), \
+                patch.object(codex, "resolve_bash",
+                             side_effect=AssertionError("a POSIX hook looks up no Bash")):
+            return codex.quiet_hook_command()
+
+    def windows_hook(self, **environ):
+        """The hook command of a native Windows host, whatever host runs the suite."""
+        with patch.object(codex, "os", SimpleNamespace(name="nt", environ=environ)), \
+                patch.object(codex.sys, "executable", "C:/Program Files/Python/python3.exe"), \
+                patch.object(codex, "resolve_bash", return_value=BASH):
+            return codex.quiet_hook_command()
+
+    def powershell_assignments(self, command):
+        """name -> value of each `$env:NAME = '...';` a hook command opens with, in order."""
+        found = re.findall(r"\$env:(\w+) = '((?:[^']|'')*)'; ", command)
+        return {name: value.replace("''", "'") for name, value in found}
+
+    def test_posix_hook_is_one_bash_command_line(self):
+        command = self.posix_hook(IR_QUIET_OWNER="pool 1", IR_LOCK_ROOT="/locks with spaces")
+        path = ":".join([codex.posix_path(codex.ROOT / "engine/tools/bin"),
+                         codex.posix_path(codex.ROOT / "scripts/fleet"), "/usr/bin", "/bin"])
+        hook = str(codex.ROOT / "scripts/fleet/fleet-quiet-wait")
+        self.assertEqual(
+            command,
+            "IR_QUIET_OWNER='pool 1' IR_LOCK_ROOT='/locks with spaces' "
+            f"PATH={shlex.quote(path)} {shlex.quote(hook)} --park-seconds 540")
+        self.assertNotIn("$env:", command)
+        self.assertEqual(self.posix_hook(),
+                         f"IR_QUIET_OWNER='' IR_LOCK_ROOT='' PATH={shlex.quote(path)} "
+                         f"{shlex.quote(hook)} --park-seconds 540")
+
     def test_windows_hook_path_keeps_a_python_directory_with_spaces(self):
-        windows = SimpleNamespace(name="nt", environ={})
-        with patch.object(codex, "os", windows), \
-                patch.object(codex.sys, "executable", "C:/Program Files/Python/python3.exe"):
-            command = codex.quiet_hook_command()
-        self.assertEqual(self.hook_path(command), [
-            codex.posix_path(codex.ROOT / "engine/tools/bin"),
-            codex.posix_path(codex.ROOT / "scripts/fleet"),
-            "/c/Program Files/Python", "/usr/bin", "/bin"])
+        command = self.windows_hook(IR_QUIET_OWNER="pool 1", IR_LOCK_ROOT="C:/locks with spaces")
+        assignments = self.powershell_assignments(command)
+        self.assertEqual(list(assignments),
+                         ["IR_QUIET_OWNER", "IR_LOCK_ROOT", "PATH", "PATHEXT"])
+        self.assertEqual(assignments["IR_QUIET_OWNER"], "pool 1")
+        self.assertEqual(assignments["IR_LOCK_ROOT"], "C:/locks with spaces")
+        self.assertEqual(assignments["PATH"].split(";"), [
+            str(codex.ROOT / "engine/tools/bin"), str(codex.ROOT / "scripts/fleet"),
+            str(Path("C:/Program Files/Python")), str(Path(BASH).parent)])
+        # Without PATHEXT PowerShell starts Bash detached and the hook gates nothing.
+        self.assertEqual(assignments["PATHEXT"], host.WINDOWS_PATHEXT)
+        # PowerShell reads neither `NAME=value command` nor an extensionless
+        # script, so Bash is started by path on the POSIX spelling of the hook.
+        hook = codex.posix_path(codex.ROOT / "scripts/fleet/fleet-quiet-wait")
+        self.assertTrue(command.endswith(
+            f"; & '{BASH}' {codex.powershell_literal(hook)} --park-seconds 540"), command)
+        self.assertTrue(command.startswith("$env:IR_QUIET_OWNER = 'pool 1'; "), command)
+        for name in ("IR_QUIET_OWNER", "IR_LOCK_ROOT", "PATH", "PATHEXT"):
+            self.assertNotRegex(command, rf"(?<![:\w]){name}=")
+
+    def test_windows_hook_doubles_an_apostrophe(self):
+        command = self.windows_hook(IR_QUIET_OWNER="pool's 1", IR_LOCK_ROOT="C:/it's/locks")
+        self.assertIn("$env:IR_QUIET_OWNER = 'pool''s 1'; ", command)
+        self.assertIn("$env:IR_LOCK_ROOT = 'C:/it''s/locks'; ", command)
+        assignments = self.powershell_assignments(command)
+        self.assertEqual((assignments["IR_QUIET_OWNER"], assignments["IR_LOCK_ROOT"]),
+                         ("pool's 1", "C:/it's/locks"))
+
+    def test_windows_hook_survives_the_config_override(self):
+        environ = {"IR_QUIET_OWNER": "pool's 1", "IR_LOCK_ROOT": "C:\\locks with spaces"}
+        with patch.object(codex, "os", SimpleNamespace(name="nt", environ=environ)), \
+                patch.object(codex, "resolve_bash", return_value=BASH):
+            args = codex.command("gpt-6-astra", "xhigh", "/work", ["/work"], "task")
+            expected = codex.quiet_hook_command()
+        overrides = [args[i + 1] for i, flag in enumerate(args) if flag == "-c"]
+        hook = tomllib.loads("\n".join(overrides))["hooks"]["PreToolUse"][0]["hooks"][0]
+        self.assertEqual(hook["command"], expected)
+        self.assertIn("$env:IR_LOCK_ROOT = 'C:\\locks with spaces'; ", hook["command"])
+        self.assertEqual(hook["timeout"], 600)
+        self.assertLessEqual(int(hook["command"].rsplit(" --park-seconds ", 1)[1]),
+                             hook["timeout"] - 60)
+
+    @unittest.skipUnless(os.name == "nt", "the PowerShell hook runs on native Windows alone")
+    def test_windows_hook_starts_the_bash_hook_through_powershell(self):
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        powershell = system / "WindowsPowerShell/v1.0/powershell.exe"
+        if not powershell.is_file() or not shutil.which("bash"):
+            self.skipTest("needs Windows PowerShell and a Bash on PATH")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "checkout root"
+            hook = root / "scripts/fleet/fleet-quiet-wait"
+            tool = root / "engine/tools/bin/ir-acquire"
+            for path, body in ((tool, b"echo acquired\n"), (hook, (
+                    b"printf '%s\\n' \"owner=$IR_QUIET_OWNER\" \"locks=$IR_LOCK_ROOT\" "
+                    b"\"arguments=$*\" \"tool=$(ir-acquire)\"\n"))):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"#!/usr/bin/env bash\n" + body)
+            locks = str(root / "lock root")
+            with patch.object(codex, "ROOT", root), patch.dict(
+                    os.environ, {"IR_QUIET_OWNER": "pool's 1", "IR_LOCK_ROOT": locks}):
+                command = codex.quiet_hook_command()
+            # Nothing the hook needs is inherited: the command sets it all.
+            environ = {key: value for key, value in os.environ.items()
+                       if key.upper() not in ("IR_QUIET_OWNER", "IR_LOCK_ROOT", "PATHEXT")}
+            environ["PATH"] = os.pathsep.join([str(system), str(powershell.parent)])
+            done = subprocess.run([str(powershell), "-NoProfile", "-Command", command],
+                                  capture_output=True, env=environ, cwd=temp, timeout=120,
+                                  stdin=subprocess.DEVNULL)
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        self.assertEqual(done.stdout.decode().replace("\r", "").splitlines(),
+                         ["owner=pool's 1", f"locks={locks}", "arguments=--park-seconds 540",
+                          "tool=acquired"])
 
     def test_quiet_wait_guidance_on_launch_and_resume(self):
         task = codex.prompt("worker", "live", "task:engine:123", "gpt-6.3-astra", "medium")
         env = {"IR_QUIET_OWNER": "pool-1", "IR_LOCK_ROOT": "/locks"}
         for resume, flags in (("", ["-C", "/work"]), ("abc", ["resume", "abc"])):
-            with self.subTest(resume=resume), patch.dict(codex.os.environ, env, clear=True):
+            with self.subTest(resume=resume), patch.dict(codex.os.environ, env, clear=True), \
+                    patch.object(codex, "resolve_bash", return_value=BASH):
                 args = codex.command("gpt-6.3-astra", "medium", "/work", ["/work"], task, resume)
                 self.assertIn("--dangerously-bypass-hook-trust", args)
                 self.assertEqual(args[-3:-1], flags)
@@ -967,7 +1802,8 @@ class Transport(unittest.TestCase):
 
     def test_launch_and_resume_flags(self):
         env = {"IR_QUIET_OWNER": "pool 1", "IR_LOCK_ROOT": "/locks with spaces"}
-        with patch.dict(codex.os.environ, env, clear=True), patch.object(
+        posix = SimpleNamespace(name="posix", environ=env)
+        with patch.object(codex, "os", posix), patch.object(
                 codex, "QUIET_WAIT_GUIDANCE", "", create=True):
             fresh = codex.command("gpt-6-astra", "xhigh", "/work",
                                   ["/work", "/state"], "task")
@@ -1046,7 +1882,7 @@ class Transport(unittest.TestCase):
                         patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
                         patch.object(codex, "prepare"), patch.object(codex, "probe"), \
                         patch.object(codex, "prompt", return_value="batch prompt"), \
-                        patch.object(codex.shutil, "which", return_value="codex"), \
+                        launch_host(), \
                         patch.object(codex.subprocess, "Popen", side_effect=launch), \
                         patch.object(codex.subprocess, "run", side_effect=register) as run, \
                         patch.dict(codex.os.environ,
@@ -1102,7 +1938,7 @@ class Transport(unittest.TestCase):
             def printed_launch():
                 stdout = io.StringIO()
                 stderr = io.StringIO()
-                with patch.object(codex.Path, "cwd", return_value=worktree), \
+                with launch_host(), patch.object(codex.Path, "cwd", return_value=worktree), \
                         patch.object(codex, "writable_roots", return_value=[str(worktree)]), \
                         patch.object(codex, "prompt", return_value="task"), \
                         patch.object(codex.sys, "stdout", stdout), \

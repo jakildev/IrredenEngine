@@ -6,14 +6,23 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from fleet_codex_doctor import probe, probe_display
+from fleet_codex_doctor import probe, probe_display, probe_shell
+from fleet_codex_host import (
+    WINDOWS_PATHEXT,
+    is_windows,
+    launch_environment,
+    posix_path,
+    powershell_literal,
+    protected_paths,
+    require_codex,
+    resolve_bash,
+)
 from fleet_codex_policy import check, prepare
 from fleet_dispatch_scratch import Unknown, resuming
 from fleet_runtime import CODEX_BATCH_ROLES as BATCH_ROLES
@@ -38,20 +47,43 @@ QUIET_WAIT_GUIDANCE = (
     "to cancel, repeat, probe, report runner failure, decline or end the turn. "
     "If the quiet hook explicitly says the call was not run, issue it again."
 )
-
-
-def posix_path(path):
-    """The Bash spelling of an absolute path: a PATH splits at a drive's colon."""
-    return re.sub(r"^([A-Za-z]):", lambda drive: f"/{drive[1].lower()}", Path(path).as_posix())
+# Each clause is a reading from a supervised session on the native Windows host.
+WINDOWS_SHELL_GUIDANCE = (
+    " This host is native Windows: your command tool is PowerShell, not Bash. "
+    "The fleet tools (fleet-*, ir-*, gh) are PowerShell commands here; call each by its "
+    "bare name, one command per call. A pipe, `;`, redirection, unquoted comma list or "
+    "bare `--` drops the call's permission rule, and it then runs as a sandbox account "
+    "that has no GitHub login and no SSH key: quote a comma list ('state,title') and a "
+    "separator (ir-acquire gpu '--' fleet-run ...), and issue a second call instead of "
+    "chaining. Quote an argument that starts with @ ('@me'), or it "
+    "arrives empty. PowerShell reports only exit 0 or 1; a fleet tool that "
+    "exits with another status prints `[exit status N]` as its last line. Run Bash syntax "
+    "from a role or skill file as bash -c '<command>', and a repository script named by "
+    "path as bash <path> or python3 <path>: PowerShell starts nothing for an "
+    "extensionless script path and still reports exit 0."
+)
 
 
 def quiet_hook_command():
     owner = os.environ.get("IR_QUIET_OWNER", "")
     lock_root = os.environ.get("IR_LOCK_ROOT", "")
     entries = [ROOT / "engine/tools/bin", ROOT / "scripts/fleet"]
+    hook_path = ROOT / "scripts/fleet/fleet-quiet-wait"
     if os.name == "nt":
+        # Codex runs a hook through PowerShell on this host, which reads neither
+        # a `NAME=value command` line nor an extensionless script.
+        bash = resolve_bash()
         # The native Python is in neither system directory of the Bash runtime.
-        entries.append(Path(sys.executable).parent)
+        entries += [Path(sys.executable).parent, Path(bash).parent]
+        # Without PATHEXT PowerShell opens an `.exe` as a document: it starts
+        # Bash detached and returns at once, and the hook would gate nothing.
+        assignments = "; ".join(
+            f"$env:{name} = {powershell_literal(value)}"
+            for name, value in (("IR_QUIET_OWNER", owner), ("IR_LOCK_ROOT", lock_root),
+                                ("PATH", ";".join(map(str, entries))),
+                                ("PATHEXT", WINDOWS_PATHEXT)))
+        return (f"{assignments}; & {powershell_literal(bash)} "
+                f"{powershell_literal(posix_path(hook_path))} --park-seconds {QUIET_PARK_SECONDS}")
     path = ":".join([*map(posix_path, entries), "/usr/bin", "/bin"])
     values = {
         "IR_QUIET_OWNER": owner,
@@ -61,7 +93,7 @@ def quiet_hook_command():
     environment = " ".join(
         f"{name}={shlex.quote(value)}" for name, value in values.items()
     )
-    hook = shlex.quote(str(ROOT / "scripts/fleet/fleet-quiet-wait"))
+    hook = shlex.quote(str(hook_path))
     return f"{environment} {hook} --park-seconds {QUIET_PARK_SECONDS}"
 
 
@@ -279,9 +311,13 @@ def run(args):
     if args.doctor:
         policy = prepare(worktree, args.role)
         count = check(policy, args.role)
-        checks = probe(worktree, writable_roots(worktree, state))
-        print(json.dumps({"policy_checks": count, "sandbox_writes": checks,
-                          "displays": probe_display()}, indent=2))
+        roots = writable_roots(worktree, state)
+        checks = probe(worktree, roots)
+        report = {"policy_checks": count, "sandbox_writes": checks, "displays": probe_display()}
+        if is_windows():
+            env = launch_environment(os.environ)
+            report["shell"] = probe_shell(worktree, roots, env, protected_paths(env))
+        print(json.dumps(report, indent=2))
         return 0
     if args.prepare or args.check:
         policy = prepare(worktree, args.role)
@@ -302,18 +338,25 @@ def run(args):
         print(f"fleet-codex: quiet hook disabled; unexpected Codex configuration: {paths}",
               file=sys.stderr)
     brief = "" if args.resume else merged_refs_brief_from(state / "state.json", target)
-    argv = command(args.model, args.effort, worktree, writable_roots(worktree, state),
-                   prompt(args.role, args.mode, target, args.model, args.effort, worktree, brief),
+    task_prompt = prompt(args.role, args.mode, target, args.model, args.effort, worktree, brief)
+    if is_windows():
+        task_prompt += WINDOWS_SHELL_GUIDANCE
+    roots = writable_roots(worktree, state)
+    argv = command(args.model, args.effort, worktree, roots, task_prompt,
                    args.resume, args.interactive,
                    allow_quiet_hook=not unexpected)
     if args.print_launch:
         print(json.dumps(argv))
         return 0
-    if not shutil.which("codex"):
-        raise ValueError("codex CLI is not installed")
+    argv[0] = require_codex()
     prepare(worktree, args.role)
+    env = launch_environment(dict(os.environ, FLEET_RUNTIME="codex", FLEET_ROLE=args.role,
+                                  FLEET_ASSIGNED_WORKTREE=str(worktree)))
     if not args.interactive:
-        checks = [("permissions", lambda: probe(worktree, writable_roots(worktree, state)))]
+        checks = [("permissions", lambda: probe(worktree, roots))]
+        if is_windows():
+            checks.append(("shell",
+                           lambda: probe_shell(worktree, roots, env, protected_paths(env))))
         if args.role in DISPLAY_ROLES:
             checks.append(("display", probe_display))
         for kind, check_host in checks:
@@ -329,8 +372,6 @@ def run(args):
                 print(f"fleet-codex: preflight blocked; no model launched: {exc}",
                       file=sys.stderr)
                 return 2
-    env = dict(os.environ, FLEET_RUNTIME="codex", FLEET_ROLE=args.role,
-               FLEET_ASSIGNED_WORKTREE=str(worktree))
     # Saved CLI subscription login is intentional; never inherit an API billing override.
     env.pop("CODEX_API_KEY", None)
     env.pop("OPENAI_API_KEY", None)
@@ -351,9 +392,11 @@ def run(args):
             except OSError as exc:
                 print(f"fleet-codex: quiet launch stamp unavailable: {exc}", file=sys.stderr)
         try:
+            # `codex exec` appends piped standard input to its prompt and reads it to
+            # the end first: an inherited pipe that never closes starts no session.
             with resuming(sidecar, int(time.time())) if args.resume else contextlib.nullcontext():
-                proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=errors,
-                                        text=True)
+                proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=errors, text=True)
         except Unknown as exc:
             print(f"fleet-codex: resume not recorded; no model launched: {exc}", file=sys.stderr)
             if args.resume_note:

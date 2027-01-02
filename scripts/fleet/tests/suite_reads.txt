@@ -127,6 +127,7 @@ engine/render/src/opengl/opengl_shader.cpp                       test_lint_rules
 engine/script/src/lua_script.cpp                                 test_lint_rules_sweeps.py
 engine/script/third_party/luajit/resolve_git_ref.cmake           test_lint_rules_sweeps.py
 engine/script/third_party/luajit/resolve_git_ref.cmake           test_lint_dependency_pins.py
+engine/tools/bin/**                                              test_fleet_codex_host.py
 engine/tools/bin/ir-acquire                                      test_dispatch_wrap_lease.sh
 engine/tools/bin/ir-acquire                                      test_dispatcher_smoke_host_gate.sh
 engine/tools/bin/ir-acquire                                      test_fleet_codex.py

@@ -89,6 +89,17 @@ for tool in git tmux jq claude; do
         missing=1
     fi
 done
+# Codex is optional: a host without it runs Claude alone. The adapter's own
+# lookup answers, because the desktop app installs the CLI off PATH. It is
+# read from beside this script: the fleet clone may not exist yet.
+codex_lookup="$SETUP_DIR/fleet_codex_host.py"
+if [[ -f "$codex_lookup" ]] \
+    && codex_bin="$("$FLEET_SETUP_PYTHON" "$codex_lookup" --executable 2>/dev/null)"; then
+    codex_version="$("$codex_bin" --version 2>/dev/null | head -n 1 | tr -d '\r')"
+    echo "  ok: codex (${codex_version:-version unknown}, $codex_bin) — qualify it: docs/agents/CODEX-WINDOWS.md"
+else
+    echo "  note: codex not found — this host dispatches Claude only"
+fi
 if [[ ! -x "${IR_MSYS2_MINGW_DIR:-/c/msys64/mingw64/bin}/g++.exe" ]] \
     && [[ ! -x /c/msys64/mingw64/bin/c++.exe ]]; then
     echo "  WARN: MSYS2 mingw64 toolchain not found at /c/msys64/mingw64/bin" >&2

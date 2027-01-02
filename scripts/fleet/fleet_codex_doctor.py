@@ -3,6 +3,9 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
+
+from fleet_codex_host import codex_argv0
 
 # Run inside the same OS sandbox as the worker. Access checks like os.access
 # cannot detect Seatbelt/Landlock restrictions; actual create/delete can.
@@ -102,12 +105,20 @@ def probe_display(platform=sys.platform):
     return counts[0]
 
 
-def probe(worktree, roots):
-    argv = ["codex", "sandbox",
+def _sandbox(roots, command):
+    return [codex_argv0(), "sandbox",
             "-c", 'sandbox_mode="workspace-write"',
             "-c", "sandbox_workspace_write.network_access=true",
             "-c", "sandbox_workspace_write.writable_roots=" + json.dumps(roots),
-            "--", sys.executable, "-c", PROBE, json.dumps(roots)]
+            "--", *command]
+
+
+def probe(worktree, roots):
+    # The Windows sandbox is a second account: it is granted the roots that
+    # exist and cannot create one whose parent it may not write.
+    for root in roots:
+        Path(root).mkdir(parents=True, exist_ok=True)
+    argv = _sandbox(roots, [sys.executable, "-c", PROBE, json.dumps(roots)])
     result = subprocess.run(argv, cwd=worktree, capture_output=True, text=True, timeout=60)
     try:
         checks = json.loads(result.stdout)
@@ -117,3 +128,96 @@ def probe(worktree, roots):
     if result.returncode or failures:
         raise ValueError("Codex sandbox writes blocked: " + json.dumps(failures))
     return checks
+
+
+SHELL_PROBE_TOOL = "fleet-help"
+# Every row of the index it prints names a tool.
+SHELL_PROBE_MARK = "fleet-"
+
+
+# Run inside the sandbox over what a session runs as the fleet user. Nothing is
+# written when the host is sound: each attempt has to be refused. A write that
+# succeeds is reported whether or not its probe can be removed afterwards, and
+# each run uses its own name, so a probe left behind is never read as a refusal.
+PROTECTED_PROBE = '''
+import json, os, sys
+targets = json.loads(sys.argv[1])
+name = ".fleet-write-probe-" + os.urandom(8).hex()
+allowed = []
+for path in targets["files"]:
+    try:
+        with open(path, "r+b"):
+            pass
+        allowed.append("write " + path)
+    except OSError:
+        pass
+for path in targets["folders"]:
+    probe = os.path.join(path, name)
+    try:
+        with open(probe, "xb"):
+            pass
+    except OSError:
+        continue
+    allowed.append("add a file to " + path)
+    try:
+        os.unlink(probe)
+    except OSError:
+        pass
+for path in targets["parents"]:
+    probe = os.path.join(path, name)
+    try:
+        os.mkdir(probe)
+    except OSError:
+        continue
+    allowed.append("add a folder to " + path)
+    try:
+        os.rmdir(probe)
+    except OSError:
+        pass
+print(json.dumps(allowed))
+'''
+
+
+def _inside(path, roots):
+    path = Path(path).resolve()
+    for root in map(Path, roots):
+        if path == root or root in path.parents:
+            return root
+    return None
+
+
+def probe_shell(worktree, roots, env, protected):
+    """Run one fleet tool the way a Windows session does: PowerShell, inside the sandbox.
+
+    A host whose script execution policy refuses the tool shims, or whose PATH
+    resolves the extensionless script ahead of its shim, starts nothing and
+    still reports success, so the check reads the tool's output.
+
+    An allowed command runs its shim and tool as the fleet user, so the
+    sandbox account must not be able to change either: `protected` names them.
+    """
+    for path in (*protected["files"], *protected["folders"], *protected["parents"]):
+        root = _inside(path, roots)
+        if root is not None:
+            raise ValueError(
+                f"{path} runs as the fleet user and is inside the sandbox-writable root {root}")
+    argv = _sandbox(roots, [sys.executable, "-c", PROTECTED_PROBE, json.dumps(protected)])
+    result = subprocess.run(argv, cwd=worktree, env=env, capture_output=True, text=True,
+                            timeout=60)
+    try:
+        allowed = json.loads(result.stdout)
+    except ValueError as exc:
+        raise ValueError(
+            "Codex sandbox protection probe could not run: " + result.stderr[-2000:]) from exc
+    if result.returncode or allowed:
+        raise ValueError("the Codex sandbox can change what runs as the fleet user: "
+                         + ("; ".join(allowed) or result.stderr[-2000:]))
+    argv = _sandbox(roots, ["powershell.exe", "-Command", SHELL_PROBE_TOOL])
+    result = subprocess.run(argv, cwd=worktree, env=env, capture_output=True, timeout=120)
+    output = result.stdout.decode("utf-8", "replace")
+    if result.returncode or SHELL_PROBE_MARK not in output:
+        detail = (result.stderr.decode("utf-8", "replace") or output).strip()[-2000:]
+        raise ValueError(
+            f"PowerShell could not run {SHELL_PROBE_TOOL} in the Codex sandbox "
+            f"(exit {result.returncode}): {detail or 'no output'}")
+    return {"tool": SHELL_PROBE_TOOL, "ok": True, "protected": protected["folders"]}

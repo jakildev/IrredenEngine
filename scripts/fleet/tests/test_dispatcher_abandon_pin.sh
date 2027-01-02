@@ -273,6 +273,9 @@ assert_contains "$out" "abandoned on first exit (no resumable session)" "a role 
 # its recorded target on the sidecar's own class, model and effort.
 CODEX_BIN="$TMPROOT/codex-bin"; mkdir -p "$CODEX_BIN"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$CODEX_BIN/codex"; chmod +x "$CODEX_BIN/codex"
+# Native-Windows Python starts only a real executable by name, so the
+# dispatcher's lookup is pointed at the stub.
+export FLEET_CODEX_BIN="$CODEX_BIN/codex"
 reset_codex() {
     reset
     printf '{"role":"worker","model":"gpt-5.6-sol","effort":"high","runtime":"codex","target":"%s","class":"opus","dispatch_id":"D1","created_epoch":1}\n' \

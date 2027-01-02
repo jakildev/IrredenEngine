@@ -1,4 +1,7 @@
+import io
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -79,12 +82,15 @@ class CodexUsageTest(unittest.TestCase):
                     cooldown.write_text('{"until":' + str(until) + "}")
                 self.assertEqual(usage.closed(state, now=100), expected)
 
-    @unittest.skipIf(os.name == "nt", "Windows cannot start the extensionless codex stub")
-    def test_request_reads_batched_replies_from_path_stub(self):
+    def stub(self, folder, body):
+        """A stand-in app-server, started through this interpreter on every host."""
+        path = Path(folder) / "app_server_stub.py"
+        path.write_text(body)
+        return [sys.executable, str(path)]
+
+    def test_request_reads_batched_replies_from_a_child_process(self):
         with tempfile.TemporaryDirectory() as temp:
-            stub = Path(temp) / "codex"
-            stub.write_text("""#!/usr/bin/env python3
-import json
+            argv = self.stub(temp, """import json
 import os
 import sys
 import time
@@ -100,43 +106,105 @@ os.write(sys.stdout.fileno(), ("\\n".join(json.dumps(response) for response in r
     + "\\n").encode())
 time.sleep(30)
 """)
-            stub.chmod(0o755)
-            with patch.dict(os.environ, {"PATH": temp + os.pathsep + os.environ["PATH"]},
-                            clear=False):
-                result = usage._request(REQUEST_TIMEOUT_SECONDS)
+            result = usage._request(REQUEST_TIMEOUT_SECONDS, argv=argv)
             self.assertEqual(result["rateLimits"]["primary"]["usedPercent"], 1)
 
-    @unittest.skipIf(os.name == "nt", "Windows cannot start the extensionless codex stub")
-    def test_request_timeout_reaps_path_stub(self):
+    def test_request_timeout_reaps_the_child_process(self):
         with tempfile.TemporaryDirectory() as temp:
-            pid_file = Path(temp) / "pid"
-            stub = Path(temp) / "codex"
-            stub.write_text("""#!/usr/bin/env python3
-import os
+            marker = Path(temp) / "requests-read"
+            argv = self.stub(temp, """import os
 import sys
 import time
 
 for _ in range(3):
     sys.stdin.readline()
-with open(os.environ["CODEX_USAGE_PID_FILE"], "w") as handle:
-    handle.write(str(os.getpid()))
+with open(os.environ["CODEX_USAGE_MARKER"], "w") as handle:
+    handle.write("read")
 time.sleep(30)
 """)
-            stub.chmod(0o755)
-            with patch.dict(os.environ, {"PATH": temp + os.pathsep + os.environ["PATH"],
-                                         "CODEX_USAGE_PID_FILE": str(pid_file)}, clear=False):
-                started = time.monotonic()
-                with self.assertRaises(TimeoutError):
-                    usage._request(REQUEST_TIMEOUT_SECONDS)
-                elapsed = time.monotonic() - started
-            self.assertLess(elapsed, REQUEST_RETURN_LIMIT_SECONDS)
-            deadline = time.monotonic() + 1
-            while not pid_file.exists() and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertTrue(pid_file.exists())
-            with self.assertRaises(ProcessLookupError):
-                os.kill(int(pid_file.read_text()), 0)
+            started = []
+            launch = subprocess.Popen
 
+            def recording(*args, **kwargs):
+                started.append(launch(*args, **kwargs))
+                return started[-1]
+
+            with patch.object(usage.subprocess, "Popen", side_effect=recording), \
+                    patch.dict(os.environ, {"CODEX_USAGE_MARKER": str(marker)}, clear=False):
+                began = time.monotonic()
+                with self.assertRaises(TimeoutError):
+                    usage._request(REQUEST_TIMEOUT_SECONDS, argv=argv)
+                elapsed = time.monotonic() - began
+            self.assertLess(elapsed, REQUEST_RETURN_LIMIT_SECONDS)
+            self.assertTrue(marker.exists())
+            self.assertEqual(len(started), 1)
+            self.assertIsNotNone(started[0].returncode)
+            # Windows has no signal 0: os.kill there ends the process it names.
+            if os.name != "nt":
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(started[0].pid, 0)
+
+    def request_with_replies(self, *replies, timeout=REQUEST_RETURN_LIMIT_SECONDS):
+        """(what _request returns or raises, the fake child, Popen's call) for a
+        child whose whole output is <replies>."""
+        child = FakeAppServer(replies)
+        with patch.object(usage, "codex_argv0", return_value="resolved-codex"), \
+                patch.object(usage.subprocess, "Popen", return_value=child) as popen, \
+                patch.dict(os.environ, {"CODEX_API_KEY": "k", "OPENAI_API_KEY": "k"}):
+            try:
+                outcome = usage._request(timeout)
+            except (ValueError, TimeoutError) as exc:
+                outcome = exc
+        return outcome, child, popen.call_args
+
+    def test_request_starts_the_resolved_cli_without_billing_keys(self):
+        outcome, child, call = self.request_with_replies(
+            {"id": 1, "result": {}}, {"id": 2, "result": {"rateLimits": {}}})
+        self.assertEqual(outcome, {"rateLimits": {}})
+        self.assertEqual(call.args[0], ["resolved-codex", "app-server", "--stdio"])
+        self.assertEqual(call.kwargs["stderr"], subprocess.DEVNULL)
+        self.assertNotIn("CODEX_API_KEY", call.kwargs["env"])
+        self.assertNotIn("OPENAI_API_KEY", call.kwargs["env"])
+        self.assertEqual([json.loads(line).get("method") for line in child.stdin.sent.splitlines()],
+                         ["initialize", "initialized", "account/rateLimits/read"])
+        self.assertTrue(child.terminated)
+
+    def test_request_reports_a_refused_probe_and_a_stream_that_ends(self):
+        outcome, child, _call = self.request_with_replies(
+            {"id": 2, "error": {"message": "not signed in"}})
+        self.assertIsInstance(outcome, ValueError)
+        self.assertIn("not signed in", str(outcome))
+        self.assertTrue(child.terminated)
+        began = time.monotonic()
+        outcome, child, _call = self.request_with_replies({"id": 1, "result": {}}, timeout=60)
+        self.assertIsInstance(outcome, TimeoutError)
+        self.assertLess(time.monotonic() - began, REQUEST_RETURN_LIMIT_SECONDS)
+        self.assertTrue(child.terminated)
+
+
+class SentRequests(io.BytesIO):
+    def close(self):
+        self.sent = self.getvalue()
+        super().close()
+
+
+class FakeAppServer:
+    """The parts of a Popen object _request touches; it never starts a process."""
+
+    def __init__(self, replies):
+        self.stdin = SentRequests()
+        self.stdout = io.BytesIO(b"".join(json.dumps(reply).encode() + b"\n"
+                                          for reply in replies))
+        self.terminated = False
+
+    def terminate(self):
+        self.terminated = True
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        raise AssertionError("a child that stopped when asked must not be killed")
 
 if __name__ == "__main__":
     unittest.main()

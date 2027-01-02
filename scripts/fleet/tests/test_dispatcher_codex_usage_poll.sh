@@ -29,7 +29,7 @@ for subject in "$FLEET_DIR/fleet-dispatcher" "$FLEET_DIR/fleet_codex_usage.py"; 
 done
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
-        echo "the Codex runtime is POSIX-only; native Windows cannot start the stub"
+        echo "the codex stub is a script, and native Windows starts only a real executable"
         exit 0 ;;
 esac
 

@@ -22,6 +22,9 @@ echo "test stub must never launch a model" >&2
 exit 99
 EOF
 chmod +x "$STUB_BIN/codex"
+# Native-Windows Python starts only a real executable by name, so the
+# dispatcher's lookup is pointed at the stub.
+export FLEET_CODEX_BIN="$STUB_BIN/codex"
 export FLEET_RUNTIMES=claude,codex
 write_slice worker '{"tasks_open":[{"issue":"#910","model":"fable","owner":"free","blocked":false,"labels":["fleet:runtime-codex"]}]}'
 out=$(tick worker 1)

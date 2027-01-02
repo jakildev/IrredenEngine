@@ -78,6 +78,9 @@ cat > "$BIN/gh" <<'GHEOF'
 echo '{"state":"OPEN","labels":[]}'
 GHEOF
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/codex"
+# Native-Windows Python starts only a real executable by name, so the
+# dispatcher's lookup is pointed at the stub.
+export FLEET_CODEX_BIN="$BIN/codex"
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
 
@@ -144,7 +147,9 @@ echo "T5: missing Codex binary keeps the trigger"
 NO_CODEX_BIN="$TMPROOT/no-codex-bin"
 mkdir -p "$NO_CODEX_BIN"
 cp "$BIN/tmux" "$BIN/pgrep" "$BIN/fleet-claim" "$BIN/gh" "$NO_CODEX_BIN/"
-out=$(PATH="$NO_CODEX_BIN:/usr/bin:/bin" tick epic-steward "")
+# An empty LOCALAPPDATA keeps a desktop-app install on the host out of the case.
+out=$(PATH="$NO_CODEX_BIN:/usr/bin:/bin" FLEET_CODEX_BIN="" LOCALAPPDATA="$TMPROOT/no-local-app-data" \
+    tick epic-steward "")
 assert_contains "$out" "codex-unavailable" "missing Codex binary blocks fallback"
 assert_absent "$out" "dispatching epic-steward" "missing Codex binary does not launch"
 [[ -f "$TRIGGER" ]] && ok "unavailable provider keeps trigger" \

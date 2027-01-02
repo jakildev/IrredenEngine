@@ -19,6 +19,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import fleet_codex_policy as policy
+from fleet_codex_host import codex_argv0
 
 ROOT = Path(__file__).resolve().parents[2]
 SHAPE = Path("build/creations/demos/shape_debug")
@@ -139,14 +140,15 @@ end
 
 
 def launch(argv, rules):
-    decision = subprocess.run(["codex", "execpolicy", "check", "--rules", str(rules), "--", *argv],
-                              capture_output=True, text=True, check=True, timeout=15)
+    decision = subprocess.run(
+        [codex_argv0(), "execpolicy", "check", "--rules", str(rules), "--", *argv],
+        capture_output=True, text=True, check=True, timeout=15)
     verdict = json.loads(decision.stdout).get("decision")
     if verdict == "allow":
         return argv
     if verdict is not None:
         raise ValueError(f"policy decision: {verdict}")
-    return ["codex", "sandbox", "-c", 'sandbox_mode="workspace-write"', "--", *argv]
+    return [codex_argv0(), "sandbox", "-c", 'sandbox_mode="workspace-write"', "--", *argv]
 
 
 def failure(name, code, log, started):

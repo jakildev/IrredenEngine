@@ -90,7 +90,10 @@ assert_eq "$RC" "0" "missing lease fails open"
 assert_eq "$OUT" "" "missing lease writes no output"
 rm -rf "$IR_LOCK_ROOT/quiet/records/fake"
 
-sleep 30 &
+# The holder outlives every assertion on its lease. A lease whose holder has
+# exited is swept, and a loaded native-Windows host needs more than 30 s to
+# reach the last of them: each status read there starts two processes.
+sleep 300 &
 HOLDER_PID=$!
 export IR_QUIET_OWNER=live-lease
 ir-acquire --quiet-lease "$IR_QUIET_OWNER" create "$HOLDER_PID"
@@ -105,7 +108,21 @@ for _attempt in $(seq 1 100); do
     [[ "$STATUS" == *'"state": "waiting"'* || "$STATUS" == *'"state": "draining"'* ]] && break
     sleep 0.02
 done
-env -i HOME="$HOME" "$(command -v sh)" -c "$HOOK_COMMAND" >"$TMP_ROOT/hook.out" 2>&1 &
+# Codex runs a hook through the host's command shell: Windows PowerShell on
+# native Windows, sh elsewhere. The emptied environment proves that the
+# command carries everything it needs. PowerShell itself needs the two system
+# variables: without SystemDrive it writes a literal `%SystemDrive%` folder
+# into the working directory.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        env -i HOME="$HOME" SystemRoot="${SYSTEMROOT:-C:\\Windows}" SystemDrive="${SYSTEMDRIVE:-C:}" \
+            "$(command -v powershell.exe)" -NoProfile -Command "$HOOK_COMMAND" \
+            >"$TMP_ROOT/hook.out" 2>&1 &
+        ;;
+    *)
+        env -i HOME="$HOME" "$(command -v sh)" -c "$HOOK_COMMAND" >"$TMP_ROOT/hook.out" 2>&1 &
+        ;;
+esac
 HOOK_PID=$!
 for _attempt in $(seq 1 100); do
     STATUS=$(ir-acquire --quiet-status --json 2>&1)

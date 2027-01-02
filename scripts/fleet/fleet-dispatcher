@@ -2815,6 +2815,27 @@ else:
 PY
 }
 
+# A Codex CLI the adapter can start, as fleet_codex_host.py resolves it.
+# `command -v codex` accepts an npm shim, which native-Windows Python cannot
+# launch by name, and misses the desktop app's copy, which is on no PATH. The
+# answer is re-read after the interval, so an install shows without a restart.
+CODEX_CLI_RECHECK_SECONDS=300
+CODEX_CLI_CHECKED_AT=0
+CODEX_CLI_STATUS=1
+codex_cli_present() {
+    local now
+    now=$(date +%s)
+    if (( now - CODEX_CLI_CHECKED_AT >= CODEX_CLI_RECHECK_SECONDS )); then
+        CODEX_CLI_CHECKED_AT=$now
+        if python3 "$FLEET_LIB_DIR/fleet_codex_host.py" --executable >/dev/null 2>&1; then
+            CODEX_CLI_STATUS=0
+        else
+            CODEX_CLI_STATUS=1
+        fi
+    fi
+    return "$CODEX_CLI_STATUS"
+}
+
 USAGE_RETEST_RECORD=""
 USAGE_RETEST_OBSERVED=""
 USAGE_RETEST_STARTED=""
@@ -3978,7 +3999,7 @@ assign_pinned_target() {
     route=$(python3 "$FLEET_LIB_DIR/fleet_runtime.py" resume-route "$sidecar" 2>/dev/null) || rc=$?
     route="${route//$'\r'/}"
     if (( rc == 0 )); then
-        command -v codex >/dev/null 2>&1 || return 4
+        codex_cli_present || return 4
         python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || return 4
         read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT _ <<< "$route"
         class="$ASSIGN_CLASS"
@@ -4273,7 +4294,7 @@ walk_claim_candidates() {
                     ASSIGN_BLOCK_REASON="claude-quota-closed"; runtime_blocked=1; continue;
                 }
             else
-                command -v codex >/dev/null 2>&1 || {
+                codex_cli_present || {
                     ASSIGN_BLOCK_REASON="codex-unavailable"; runtime_blocked=1; continue;
                 }
                 python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || {
@@ -5149,7 +5170,7 @@ dispatch_role() {
                     && resume_rc=0 || resume_rc=$?
                 if (( resume_rc == 0 )); then
                     read -r ASSIGN_RUNTIME ASSIGN_CLASS ASSIGN_MODEL ASSIGN_EFFORT target_arg <<< "$resume_route"
-                    if ! command -v codex >/dev/null 2>&1 \
+                    if ! codex_cli_present \
                         || ! python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR"; then
                         ASSIGN_BLOCK_REASON="codex-unavailable"; reserved_held=1; continue
                     fi
@@ -5188,7 +5209,7 @@ dispatch_role() {
             fi
             if [[ "$batch_runtime" == codex ]]; then
                 claude_auth_canary_rollback "$pane_key"
-                command -v codex >/dev/null 2>&1 || {
+                codex_cli_present || {
                     ASSIGN_BLOCK_REASON="codex-unavailable"; assign_budget_hit=1; break;
                 }
                 python3 "$FLEET_LIB_DIR/fleet_runtime.py" ready "$STATE_DIR" || {

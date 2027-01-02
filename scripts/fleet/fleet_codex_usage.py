@@ -3,11 +3,14 @@
 import argparse
 import json
 import os
-import selectors
+import queue
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
+
+from fleet_codex_host import codex_argv0
 
 INTERVAL = 300
 THRESHOLD = 95.0
@@ -55,12 +58,13 @@ def normalize(result, now=None, threshold=THRESHOLD):
             "observed_at": now, "last_probe_at": now}
 
 
-def _request(timeout):
+def _request(timeout, argv=None):
     env = os.environ.copy()
     env.pop("CODEX_API_KEY", None)
     env.pop("OPENAI_API_KEY", None)
-    proc = subprocess.Popen(["codex", "app-server", "--stdio"], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    proc = subprocess.Popen(argv or [codex_argv0(), "app-server", "--stdio"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=env)
     requests = [
         {"id": 1, "method": "initialize",
          "params": {"clientInfo": {"name": "irreden-fleet", "version": "1"}}},
@@ -73,38 +77,45 @@ def _request(timeout):
     for request in requests:
         proc.stdin.write((json.dumps(request) + "\n").encode())
     proc.stdin.flush()
-    selector = selectors.DefaultSelector()
-    selector.register(proc.stdout, selectors.EVENT_READ)
+    # A thread carries the deadline: a selector takes sockets alone on Windows,
+    # never a child's pipe. None marks the end of the stream.
+    lines = queue.Queue()
+
+    def pump(stream=proc.stdout):
+        try:
+            for line in stream:
+                lines.put(line)
+        except (OSError, ValueError):
+            pass
+        lines.put(None)
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
     deadline = time.monotonic() + timeout
-    pending = b""
     try:
-        while time.monotonic() < deadline:
-            while b"\n" in pending:
-                line, pending = pending.split(b"\n", 1)
-                message = json.loads(line)
-                if message.get("id") == 2:
-                    if "result" not in message:
-                        raise ValueError(f"rate-limit probe failed: {message.get('error')}")
-                    return message["result"]
-            events = selector.select(max(0, deadline - time.monotonic()))
-            if not events:
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                line = lines.get(timeout=remaining)
+            except queue.Empty:
                 break
-            chunk = os.read(proc.stdout.fileno(), 4096)
-            if not chunk:
+            if line is None:
                 break
-            pending += chunk
+            message = json.loads(line)
+            if message.get("id") == 2:
+                if "result" not in message:
+                    raise ValueError(f"rate-limit probe failed: {message.get('error')}")
+                return message["result"]
         raise TimeoutError("Codex rate-limit probe timed out")
     finally:
-        selector.close()
         proc.terminate()
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        reader.join(timeout=2)
         proc.stdin.close()
         proc.stdout.close()
-        proc.stderr.close()
 
 
 def paths(state):

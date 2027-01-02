@@ -719,6 +719,22 @@ class Runtimes(Env):
         self.assertTrue(any(p["key"] == "route:review:engine:3804"
                             for p in rep["runtimes"]["problems"]))
 
+    def test_codex_presence_is_the_adapters_lookup(self):
+        # The desktop app installs the CLI on no PATH; the adapter still starts it.
+        missing = "FLEET_RUNTIMES includes codex but no Codex CLI was found"
+        lookup = fleet_health.fleet_codex_host
+        with patch.object(lookup, "codex_executable", return_value="C:/app/codex.exe"), \
+                patch.object(fleet_health.shutil, "which", return_value=None):
+            rc, rep = self.run_report()
+        self.assertTrue(rep["runtimes"]["codex_cli_found"])
+        self.assertNotIn(missing, rep["warnings"])
+        self.assertIn("codex CLI=found", fleet_health.render_text(rep))
+        with patch.object(lookup, "codex_executable", return_value=None):
+            rc, rep = self.run_report()
+        self.assertFalse(rep["runtimes"]["codex_cli_found"])
+        self.assertIn(missing, rep["warnings"])
+        self.assertIn("codex CLI=NOT FOUND", fleet_health.render_text(rep))
+
     def test_codex_cooldown(self):
         (self.root / "state" / "runtime-cooldown" / "codex.json").write_text(
             json.dumps({"until": 4102444800}))
