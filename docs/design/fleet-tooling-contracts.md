@@ -411,7 +411,7 @@ older than that run was already represented and cannot make the failure stale.
 For suite-annotated runs, every failed suite identity on the head must be absent
 from master's newer failed set; an unitemized red remains the pull request's.
 
-Tier-0 refreshes only a master-based branch with no active claim, skip label,
+For stale failed checks, tier-0 refreshes only a master-based branch with no active claim, skip label,
 merge commit, in-flight run, or open child. Force-pushing a parent does not
 cascade into native-stack children; admitting one would leave their histories
 on the old parent until a separate stack sync. One pass refreshes at most one
@@ -440,8 +440,16 @@ memo.
 ([`auto-merge-lane.md` § Suite run freshness](auto-merge-lane.md#suite-run-freshness)).
 The hold file is the request, for one head; tier-0 is the only pusher. Before
 the stale failed checks, each pass reads the requests and takes the first it can
-serve. It shares everything above with them: one refresh a pass, the memo per
-`master` SHA, and the outstanding bound.
+serve. Both kinds of refresh share the one-per-pass limit, the memo per
+`master` SHA and the outstanding bound.
+
+Tier-0 tries a rebase first. If replay conflicts, it aborts the replay and
+tries merging `master` into the held branch. A range containing a merge commit
+goes straight to that merge because replay could lose changes made during
+the earlier merge. The old head is the first parent. The second parent is
+the same pinned `master` commit used for the text merge and file comparison.
+The push fast-forwards the branch under an exact lease on the old head.
+Either update can lose approval under the usual re-review rules.
 
 - A request for a head the branch has left is ignored. The head's shape, claims
   and runs are read live, and one with an unfinished run waits.
@@ -449,14 +457,17 @@ serve. It shares everything above with them: one refresh a pass, the memo per
   branch. A child, or an unreadable list, stops the push and drops the memo, so
   the next pass looks again. The stale-check refresh and the workflow branch
   update make this check too.
-- A head that already holds `master`, as after a retarget, is rebased in place:
+- A linear head that already holds `master`, as after a retarget, is rebased in place:
   the same changes under new commit names. A rerun would repeat the merge the old
   run tested, so only a push gets a run on the base of now.
-- At most two refreshes are pushed for one pull request, counted over all its
+- Each host pushes at most two refreshes for one pull request, counted over all its
   heads in `suite-freshness/<owner_repo>.<pr>.pushes.json`. The push is recorded
   before it is made. After a crash the next pass reads the branch: still at the
   old head means no push, any other head counts as one.
-- Three mechanical failures on one head end the attempts for it.
+- A merge conflict (including a file needing a custom or union driver), a
+  changed file set, or a merge history already containing the tip counts as
+  one failed attempt. After three failures on one head the owner resolves
+  any conflicts, checks the file set and pushes the update by hand.
 
 `fleet-automerge` tells the owner about the last two cases and about an open
 child. It deletes both files when it merges the pull request.

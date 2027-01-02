@@ -535,8 +535,11 @@ holds the head again. A hold answered on an earlier head is over.
 **The refresh.** `fleet-rebase` answers a hold with a branch update, under the
 bounds of
 [`fleet-tooling-contracts.md` § Refreshing a held suite run](fleet-tooling-contracts.md#refreshing-a-held-suite-run).
-A pull request gets at most two, over all its heads. Nothing merges because time
-ran out.
+It tries to rebase first. If replay conflicts or the branch already has a
+merge commit above its base, it tries merging `master` into the branch.
+A clean merge must preserve the changed files. Either update can trigger a
+new review and remove approval. Each host refreshes a pull request at most
+twice across all its heads. Nothing merges because time ran out.
 
 **The owner.** `~/.fleet/alerts/fleet-automerge-suite-freshness-<owner_repo>`
 lists each held pull request that no refresh will free, with its move:
@@ -545,7 +548,7 @@ lists each held pull request that no refresh will free, with its move:
 |---|---|
 | open child pull requests | rebase and push the whole stack together; the lane never pushes a parent under its children |
 | refreshed 2 times already | update the branch, wait for its suite run, and merge by hand |
-| 3 refreshes failed | rebase the branch by hand; the update conflicts or changes the file set |
+| 3 refreshes failed | update the branch by hand, resolve any merge conflicts, verify the changed files and push |
 | push the branch to get a new suite run | push it; the run names no commit or no pull request, or another head or pull request |
 
 A green run on the pushed head that answers for the tip also answers the hold, and
