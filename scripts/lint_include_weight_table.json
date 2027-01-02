@@ -85,6 +85,7 @@
   "ranges": 1196,
   "ratio": 20,
   "regex": 1904,
+  "semaphore": 279,
   "set": 878,
   "sol/sol.hpp": 4160,
   "span": 326,
