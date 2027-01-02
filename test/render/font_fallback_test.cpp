@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include "common/scoped_temp_dir.hpp"
 
 #include <irreden/ir_entity.hpp>

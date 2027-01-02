@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/render/gpu_stage_timing.hpp>
 #include <irreden/utility/file_utils.hpp>
 

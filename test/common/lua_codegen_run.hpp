@@ -4,6 +4,8 @@
 // PURPOSE: Runs the build-time Lua codegen tool on an inline source in a
 //   scratch directory, for tests that assert on its diagnostics or output.
 
+#include "test_paths.hpp"
+
 #include "common/scoped_temp_dir.hpp"
 
 #include <cstdio>

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/render/ir_render_types.hpp>
 
 #include "common/shader_source.hpp"

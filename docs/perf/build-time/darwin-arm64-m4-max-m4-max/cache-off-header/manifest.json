@@ -1,0 +1,34 @@
+{
+  "tool": "build_time.py",
+  "label": "cache-off-header",
+  "host": "darwin-arm64-m4-max-m4-max",
+  "runs": [
+    {
+      "scenario": "header",
+      "round": 1,
+      "quiet": "unguarded",
+      "jobs": 10,
+      "host": "darwin-arm64-m4-max-m4-max",
+      "exit_status": 0,
+      "launched_utc": "2027-01-01T14:08:30.783617Z",
+      "finished_utc": "2027-01-01T14:12:56.908233Z",
+      "wall_seconds": 266.12,
+      "cpu_seconds": 1724.95,
+      "peak_process_rss_bytes": 2992504832,
+      "objects_rebuilt": 460,
+      "objects_total": 715,
+      "ccache": null,
+      "commit": "7481bd0d1d042745ed78da980f1ade08eb7586a6",
+      "preset": "macos-debug",
+      "cmake_args": [
+        "-DIRREDEN_COMPILER_CACHE=OFF"
+      ],
+      "generator": "Unix Makefiles",
+      "cmake": "cmake version 4.3.1",
+      "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+      "compiler_launcher": "none",
+      "debug_info": "LINES"
+    }
+  ],
+  "set_aside": []
+}

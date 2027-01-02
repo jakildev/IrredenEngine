@@ -13,6 +13,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include "common/lua_codegen_run.hpp"
 #include "common/scoped_temp_dir.hpp"
 

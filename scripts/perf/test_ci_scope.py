@@ -88,7 +88,7 @@ class DecisionTest(unittest.TestCase):
         for path in ("engine/math/include/irreden/ir_math.hpp",
                      "creations/demos/perf_grid/configs/dense.lua", "cmake/ir_functions.cmake",
                      "CMakeLists.txt", "CMakePresets.json", "test/CMakeLists.txt",
-                     "tools/img_diff/CMakeLists.txt"):
+                     "test/fixture.hpp.in", "tools/img_diff/CMakeLists.txt"):
             self.assertTrue(self.graded(path), path)
         self.assertTrue(self.graded("scripts/perf/collider_controls.py",
                                     "engine/math/include/irreden/ir_math.hpp"))

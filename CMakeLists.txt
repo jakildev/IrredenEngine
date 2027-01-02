@@ -3,6 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 # Must precede project(): CMake reads it while loading each language's rules.
 set(CMAKE_USER_MAKE_RULES_OVERRIDE ${CMAKE_CURRENT_LIST_DIR}/cmake/ir_make_rules_override.cmake)
 project(BuildCreation VERSION 0.1.0)
+include(cmake/ir_compiler_cache.cmake)
 
 # FetchContent dependencies must not register build-tree paths globally.
 set(CMAKE_EXPORT_NO_PACKAGE_REGISTRY ON)

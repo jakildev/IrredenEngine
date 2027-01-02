@@ -56,7 +56,7 @@ run_wrapper() {
     local source_tu=$1 mode=${2:-fail} strict=${3:-1}
     : >"$STUB_LOG"
     rc=0
-    output=$(bash "$WRAPPER" "$mode" "$strict" "$DUMMY_TU" "$STUB" -c "$source_tu" 2>&1) || rc=$?
+    output=$(bash "$WRAPPER" "$mode" "$strict" "$DUMMY_TU" 0 "$STUB" -c "$source_tu" 2>&1) || rc=$?
 }
 
 record_state() {
@@ -114,5 +114,18 @@ assert_eq "$(cat "$STUB_LOG")" "$HEADER_TU" "pass mode: the dummy does not stand
 STUB_HEADER_RC=0 run_wrapper "$HEADER_TU" pass
 assert_eq "$rc" 0 "pass mode: a header that compiles exits 0"
 assert_eq "$(record_state)" absent "pass mode: a header that compiles records nothing"
+
+cat >launch <<'EOF'
+#!/usr/bin/env bash
+echo "$1" >>"$STUB_LOG"
+shift
+exec "$@"
+EOF
+chmod +x launch
+: >"$STUB_LOG"
+IRREDEN_PREFAB_HEADER_STRICT=0 bash "$WRAPPER" pass 0 "$DUMMY_TU" 2 ./launch setting \
+    "$STUB" -c "$HEADER_TU"
+assert_eq "$(cat "$STUB_LOG")" "setting"$'\n'"$HEADER_TU"$'\n'"$DUMMY_TU" \
+    "pass mode: the launcher sees the real compile and the compiler alone sees the dummy"
 
 summarize "prefab-header expectation wrapper tests"

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/ir_entity.hpp>
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/render/gui_layout_audit.hpp>

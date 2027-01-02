@@ -5,7 +5,8 @@ set -uo pipefail
 mode="$1"
 strict="$2"
 dummy_tu="$3"
-shift 3
+launcher_length="$4"
+shift 4
 if [[ "${IRREDEN_PREFAB_HEADER_STRICT:-0}" == "1" ]]; then
     strict=1
 fi
@@ -65,6 +66,8 @@ else
     echo "Prefab baseline confirmed failing: engine/prefabs/$header"
 fi
 
+# The dummy only supplies an object for make after an accepted failure.
+shift "$launcher_length"
 compiler="$1"
 shift
 replacement_args=()

@@ -1,0 +1,25 @@
+#ifndef TEST_PATHS_H
+#define TEST_PATHS_H
+
+#define IR_TEST_RENDER_SHADER_DIR "@CMAKE_SOURCE_DIR@/engine/render/src/shaders"
+#define IR_TEST_ENGINE_DIR "@CMAKE_SOURCE_DIR@/engine"
+#define IR_TEST_GPU_SHADER_DIR "@CMAKE_SOURCE_DIR@/test/render/shaders"
+#define IR_TEST_FONT_DATA_DIR "@CMAKE_SOURCE_DIR@/engine/data/fonts/irreden_mono"
+#define IR_TEST_OUTLINE_FONT_DIR "@CMAKE_CURRENT_SOURCE_DIR@/data/fonts/proggy_clean"
+#define IR_TEST_MALFORMED_BDF_DIR "@CMAKE_CURRENT_SOURCE_DIR@/data/fonts/malformed"
+#define IR_LUA_VOXEL_ASSET_PATH "@CMAKE_SOURCE_DIR@/assets/voxel/entities/rock.vxs"
+#define IR_FLOWER_PREFAB_PATH "@CMAKE_SOURCE_DIR@/assets/prefabs/flower.prefab.lua"
+#define IR_FLOWER_ASSET_ROOT "@CMAKE_SOURCE_DIR@"
+#define IR_CREATION_MANIFEST_FIXTURE_DIR "@CMAKE_CURRENT_SOURCE_DIR@/asset/fixtures/creation_manifest"
+#define IR_CATALOG_FIXTURE_ROOT "@CMAKE_CURRENT_SOURCE_DIR@/catalog/fixtures"
+#define IR_LUA_CODEGEN_BINARY "$<TARGET_FILE:ir_lua_codegen>"
+#define IR_LUA_CODEGEN_OVERFLOW_FIXTURE "@CMAKE_CURRENT_SOURCE_DIR@/script/lua_component_codegen_overflow_fixture.lua"
+#define IR_LUA_CODEGEN_ENUM_ERROR_FIXTURE "@CMAKE_CURRENT_SOURCE_DIR@/script/lua_enum_codegen_error_fixture.lua"
+#define IR_LUA_CODEGEN_COMPONENT_FIXTURE "@CMAKE_CURRENT_SOURCE_DIR@/script/lua_component_codegen_fixtures.lua"
+#define IR_LUA_HOST_FIXTURE_DIR "$<TARGET_FILE_DIR:IRLuaCreationHostFixture>"
+#define IR_LUA_SYSTEM_CODEGEN_FIXTURE "@CMAKE_CURRENT_SOURCE_DIR@/script/lua_system_codegen_fixtures.lua"
+#define IR_LUA_COEXIST_FIXTURE_PATH "@CMAKE_CURRENT_SOURCE_DIR@/script/lua_system_coexistence_fixtures.lua"
+#define IR_TEST_FONT_HEADER_DIR "@CMAKE_SOURCE_DIR@/engine/render/include/irreden/render"
+#define IR_TEST_CXX_COMPILER "@CMAKE_CXX_COMPILER@"
+
+#endif /* TEST_PATHS_H */

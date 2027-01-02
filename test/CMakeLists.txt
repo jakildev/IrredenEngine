@@ -452,33 +452,6 @@ target_link_libraries(IrredenEngineTest PUBLIC
     gtest_main
 )
 
-# The headless-GPU tests (fixtures in common/headless_gpu.hpp) compile real
-# engine shaders by absolute path so they resolve regardless of cwd (the engine
-# itself chdir's to the exe dir at boot; the tests never do). The shader source
-# tree is engine/render/src/shaders/.
-#
-# IR_TEST_GPU_SHADER_DIR points at the test-local shader tree
-# (test/render/shaders/) holding the tiny purpose-built kernels the headless-GPU
-# tests dispatch: `metal/*.metal` repro kernels for the Metal tests,
-# and `*.glsl` probe kernels for GL-only harnesses such as
-# render/fog_cross_section_test.cpp. A Metal-only kernel needs no `.glsl` twin —
-# the Metal pipeline resolves the `metal/` subdir + `.metal` sibling from a
-# `.glsl`-shaped path, exactly like the engine shader dir. A GL probe reaches
-# the engine shaders it includes by relative path from this directory.
-target_compile_definitions(IrredenEngineTest PRIVATE
-    IR_TEST_RENDER_SHADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/src/shaders"
-    IR_TEST_ENGINE_DIR="${CMAKE_SOURCE_DIR}/engine"
-    IR_TEST_GPU_SHADER_DIR="${CMAKE_SOURCE_DIR}/test/render/shaders"
-    IR_TEST_FONT_DATA_DIR="${CMAKE_SOURCE_DIR}/engine/data/fonts/irreden_mono"
-    IR_TEST_OUTLINE_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/proggy_clean"
-    IR_TEST_MALFORMED_BDF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/fonts/malformed"
-    IR_LUA_VOXEL_ASSET_PATH="${CMAKE_SOURCE_DIR}/assets/voxel/entities/rock.vxs"
-    IR_FLOWER_PREFAB_PATH="${CMAKE_SOURCE_DIR}/assets/prefabs/flower.prefab.lua"
-    IR_FLOWER_ASSET_ROOT="${CMAKE_SOURCE_DIR}"
-    IR_CREATION_MANIFEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/asset/fixtures/creation_manifest"
-    IR_CATALOG_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/catalog/fixtures"
-)
-
 # Build lua_component_codegen_fixtures.hpp from the sibling .lua
 # schema and add the include path. The hand-test demo for the codegen
 # tool — exercises the full pipeline (Lua schema → C++ struct + Lua
@@ -490,31 +463,12 @@ irreden_lua_codegen(IrredenEngineTest
     DEFAULT_MODE CODEGEN
 )
 
-# Schema-error regression: feed the codegen binary a fixture with an
-# int32 overflow default in the explicit form (subprocess invocation in
-# lua_component_codegen_test.cpp). Path constants are passed via compile
-# definitions so the test resolves both at runtime regardless of cwd, and
-# the fixture file is added to the dependency graph so an edit triggers
-# a test rebuild.
-target_compile_definitions(IrredenEngineTest PRIVATE
-    IR_LUA_CODEGEN_BINARY="$<TARGET_FILE:ir_lua_codegen>"
-    IR_LUA_CODEGEN_OVERFLOW_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_component_codegen_overflow_fixture.lua"
-    IR_LUA_CODEGEN_ENUM_ERROR_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_enum_codegen_error_fixture.lua"
-    # Pass the component fixture as a path the test can hand
-    # to a direct subprocess run — that is how the header/companion-.cpp
-    # emission split is asserted on the tool's own output rather than inferred
-    # from the build having linked.
-    IR_LUA_CODEGEN_COMPONENT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_component_codegen_fixtures.lua"
-)
 add_dependencies(IrredenEngineTest ir_lua_codegen)
 
 # LuaCreationHostGpuTest creates the engine's lit stages, which load
 # `shaders/...` relative to the working directory, so it runs from the hosted
 # fixture's staged layout.
 add_subdirectory(script/lua_creation_host_fixture)
-target_compile_definitions(IrredenEngineTest PRIVATE
-    IR_LUA_HOST_FIXTURE_DIR="$<TARGET_FILE_DIR:IRLuaCreationHostFixture>"
-)
 add_dependencies(IrredenEngineTest IRLuaCreationHostFixtureAssets)
 
 # Build lua_system_codegen_fixtures.hpp from the sibling .lua fixture.
@@ -530,11 +484,6 @@ irreden_lua_codegen(IrredenEngineTest
     DEFAULT_MODE CODEGEN
 )
 
-# The test also loads this fixture at runtime under EVAL, to compare modes.
-target_compile_definitions(IrredenEngineTest PRIVATE
-    IR_LUA_SYSTEM_CODEGEN_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_system_codegen_fixtures.lua"
-)
-
 # LodTierLua's CODEGEN fixture: a system reading the active LOD tier through
 # the `IRRender.getActiveLodTier()` intrinsic. Pinned to CODEGEN like the
 # fixture above so the case exercises the lowered C++ read, never EVAL.
@@ -544,23 +493,20 @@ irreden_lua_codegen(IrredenEngineTest
     DEFAULT_MODE CODEGEN
 )
 
-# Coexistence fixture — one .lua file declaring one CODEGEN system
-# (no mode field, follows DEFAULT_MODE) and one EVAL system (explicit
-# mode='eval'). Exercises the helper's DEFAULT_MODE param path AND the
-# runtime mode-dispatch in IRSystem.registerSystem. The test also loads
-# the fixture .lua at runtime, so the path is threaded into the test
-# binary as a compile definition so the test source can pass it to
-# `LuaScript::scriptFile`.
 irreden_lua_codegen(IrredenEngineTest
     SOURCES script/lua_system_coexistence_fixtures.lua
     OUTPUT_HPP ${CMAKE_CURRENT_BINARY_DIR}/codegen/lua_system_coexistence_fixtures.hpp
     DEFAULT_MODE CODEGEN
 )
-target_compile_definitions(IrredenEngineTest PRIVATE
-    IR_LUA_COEXIST_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/script/lua_system_coexistence_fixtures.lua"
-)
+
+# Only tests that open fixtures need checkout-specific paths. The two target
+# paths are known at generation time and can differ between configurations.
+configure_file(test_paths.hpp.in test_paths.hpp.gen @ONLY)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/paths/$<CONFIG>/test_paths.hpp"
+    INPUT "${CMAKE_CURRENT_BINARY_DIR}/test_paths.hpp.gen")
 
 target_include_directories(IrredenEngineTest PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/paths/$<CONFIG>"
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${googletest_SOURCE_DIR}/googletest/include
     ${googletest_SOURCE_DIR}/googlemock/include
@@ -574,10 +520,6 @@ target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creatio
 # update/collision_scale_scene_test.cpp builds the collider scaling scene's cells;
 # update/collision_playground_test.cpp runs the playground's simulation stages.
 target_include_directories(IrredenEngineTest PRIVATE ${CMAKE_SOURCE_DIR}/creations/demos)
-target_compile_definitions(IrredenEngineTest PRIVATE
-    IR_TEST_FONT_HEADER_DIR="${CMAKE_SOURCE_DIR}/engine/render/include/irreden/render"
-    IR_TEST_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
-)
 
 # A MinGW Debug image can exceed the Windows loader limit before test discovery.
 # Keep symbols beside the executable so GDB can still find them.

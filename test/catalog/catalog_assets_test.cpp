@@ -1,6 +1,8 @@
 #include <irreden/ir_catalog.hpp>
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <filesystem>
 #include <string_view>
 

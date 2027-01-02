@@ -28,6 +28,8 @@
 
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/ir_math.hpp>
 #include <irreden/render/components/component_canvas_fog_of_war.hpp>
 #include <irreden/render/fog_line_of_sight.hpp>

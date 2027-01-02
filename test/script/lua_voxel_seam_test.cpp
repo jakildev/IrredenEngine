@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/asset/voxel_set_format.hpp>
 #include <irreden/ir_entity.hpp>
 #include <irreden/ir_math.hpp>

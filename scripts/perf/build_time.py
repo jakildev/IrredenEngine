@@ -39,6 +39,8 @@ every run on both sides is guarded and has the same host and `-j`.
 `wall_seconds` covers the cmake call alone. `cpu_seconds` is user plus system
 time of every process it waited for, and `peak_process_rss_bytes` is the
 largest single process, not the sum of those running together.
+The ccache counters cover only the timed command. Set CCACHE_DIR to an empty
+directory for a cold run and reuse that directory for the warm run.
 
 A refused hold (ir-acquire exit 75) is a wait: the call tries again until
 `--wait-limit` seconds have gone by.
@@ -169,16 +171,21 @@ def measure(spec_path: Path) -> int:
         time.sleep(1.1)
         insert_code(Path(spec["edit"]["path"]), spec["edit"]["text"])
     before = object_times(build_dir)
+    # Shared cache counters also count other worktrees and untimed preparation.
+    stats_log = spec_path.with_suffix(".ccache")
+    stats_log.write_text("")
     with open(spec["log"], "wb") as log:
         launched_utc = utc_now()
         started = time.monotonic()
         child = subprocess.Popen(
-            spec["command"], cwd=spec["cwd"], stdout=log, stderr=subprocess.STDOUT
+            spec["command"], cwd=spec["cwd"], stdout=log, stderr=subprocess.STDOUT,
+            env={**os.environ, "CCACHE_STATSLOG": str(stats_log)},
         )
         _, status, usage = os.wait4(child.pid, 0)
         wall = time.monotonic() - started
         finished_utc = utc_now()
     child.returncode = os.waitstatus_to_exitcode(status)
+    counters = collections.Counter(stats_log.read_text().splitlines())
     after = object_times(build_dir)
     rss_unit = 1 if sys.platform == "darwin" else 1024
     result_path.write_text(json.dumps({
@@ -191,6 +198,10 @@ def measure(spec_path: Path) -> int:
         "peak_process_rss_bytes": usage.ru_maxrss * rss_unit,
         "objects_rebuilt": sum(1 for path, stamp in after.items() if before.get(path) != stamp),
         "objects_total": len(after),
+        "ccache": {key: counters[key] for key in (
+            "direct_cache_hit", "preprocessed_cache_hit", "cache_miss",
+            "could_not_use_precompiled_header",
+        )} if counters else None,
     }))
     return 1 if child.returncode else 0
 
@@ -290,7 +301,9 @@ class ScratchTree:
             if match:
                 cache[match.group(1)] = match.group(2)
         compiler = cache.get("CMAKE_CXX_COMPILER", "")
-        launcher = cache.get("CMAKE_CXX_COMPILER_LAUNCHER", "")
+        launcher = cache.get("IRREDEN_CCACHE", "")
+        if not launcher or launcher.endswith("-NOTFOUND"):
+            launcher = cache.get("CMAKE_CXX_COMPILER_LAUNCHER", "").split(";")[0]
         return {
             "commit": self.commit,
             "preset": self.options.preset,

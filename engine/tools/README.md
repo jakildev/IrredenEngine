@@ -53,6 +53,36 @@ release-early rule) ships as its own follow-up PR.
 | `py/ir_hardware_probe.py` | Python module called by `ir-host-probe`. Linux, macOS, and Windows. |
 | `concurrency.toml` | Committed engine defaults — first layer of the three-layer config. |
 
+## Compiler cache
+
+On macOS and Linux a top-level configure looks for `ccache` on PATH.
+`IRREDEN_COMPILER_CACHE=AUTO` uses it when present. Set
+`-DIRREDEN_COMPILER_CACHE=OFF` to opt out or `-DIRREDEN_COMPILER_CACHE=ON` to
+require it (also the opt-in on MinGW). A caller-supplied C or C++ compiler
+launcher takes precedence. Reconfigure existing trees after installing or
+removing ccache.
+
+The generated compile rules work the same through `ir-build`, `fleet-build`
+and `cmake --build`. Use the same build directory layout (`build/`) in each
+checkout. All use ccache's per-user directory unless you set `CCACHE_DIR` in
+the build environment. The project sets a 5 GiB limit on its calls, checks
+compiler contents and maps source paths for debug info and `__FILE__`.
+Diagnostics keep absolute paths. Each output gets its own timestamp and
+storage. Archives, links and LuaJIT's separate make run stay local.
+
+To identify misses without resetting shared statistics, use a fresh log:
+
+```sh
+export CCACHE_STATSLOG=$(mktemp)
+ir-build --target IrredenEngineTest
+ccache --show-log-stats --verbose
+awk '/^# / {source=$0} /^cache_miss$/ {print source}' "$CCACHE_STATSLOG"
+```
+
+Tests that use `test_paths.hpp` embed absolute fixture paths and can miss in
+a second checkout. For an unexpected miss, set `CCACHE_DEBUG=1` for both
+compiles and compare the `*.ccache-input-text` files beside the objects.
+
 ## Build records
 
 `ir-build --target <T>...` writes `<build>/.ir-build/records/<T>.json` when the

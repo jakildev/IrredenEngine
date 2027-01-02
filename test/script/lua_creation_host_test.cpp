@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 // metal-cpp must precede the engine headers that open `IRRender`, whose `Buffer`
 // it would otherwise name.
 #include "../common/headless_gpu.hpp"

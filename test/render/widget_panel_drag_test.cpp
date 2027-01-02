@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "test_paths.hpp"
+
 #include <irreden/entity/entity_manager.hpp>
 #include <irreden/ir_system.hpp>
 #include <irreden/render/components/component_widget_input_frame.hpp>
