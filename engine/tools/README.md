@@ -389,15 +389,18 @@ drain limit and settling rules unchanged.
   does not sample while no window is open. It can cost a hold: when something
   that was already running in that session wakes and works, the hold ends exit 76
   with the lease named. While a window is open, `ir-acquire --quiet-status`
-  reads leases by the same rule. The barrier asks for more: every live row
-  must also cover the time up to the start of this window's drain, or up to the
-  end of another window's hold that kept this one waiting, whichever is later. A
-  session parker must then publish one sample more, since its first row past
-  that time can carry counters read before it. Until then earlier work, such as
-  the CPU of the previous window's benchmark, which is counted when that command
-  is collected, can be in a sample that no row shows yet. A parker that publishes
-  no such sample, or a coverage stamp that is no time, refuses the window at
-  its deadline, and the refusal names the lease and the parker's pid.
+  reads leases by the same rule. The barrier asks for more: every live row must
+  also cover the time up to the start of this window's drain, or up to the end
+  of another window's hold that this one has to wait for, whichever is later.
+  Each hold names itself in `last-hold.json` as it begins, and the barrier
+  compares that inside the lock: a hold that began and ended between two polls
+  counts too. A session parker must then publish one sample more, since its
+  first row past that time can carry counters read before it. Until then
+  earlier work, such as the CPU of the previous window's benchmark, which is
+  counted when that command is collected, can be in a sample that no row shows
+  yet. A parker that publishes no such sample, or a coverage stamp that is no
+  time, refuses the window at its deadline, and the refusal names the lease and
+  the parker's pid.
 - A session parker outlives a read that fails. It ends when its lease is gone
   or carries another id, or when its dispatch ends, and tries anything it could
   not read, or read damaged, again at the next poll. A dispatch whose process it

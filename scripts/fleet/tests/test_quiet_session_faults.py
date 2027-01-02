@@ -544,6 +544,40 @@ class Handover(QuietFaults):
                     measurement_root=77, covered_through=self.clock))
         self.at(RELEASE, self.end_hold)
         self.at(reaped_at, lambda: self.reap(reaped))
+        return self.reports_of_both(drain, held_work)
+
+    def slip_in(self, held_work=(), reaped=0.0, *, over, runtimes="on"):
+        """As `hand_over`, for a first hold that begins after the second window's sweep.
+
+        That sweep found all quiet, and its check inside the lock comes late: in
+        the first hold, or with that hold `over` and its CPU collected. With
+        `runtimes` off the two holds may overlap, and that check lets the second begin.
+        """
+        self.code = None
+        for name in ("hold", "next"):
+            self.request(name, phase="waiting", drain_seconds=20, hold_runtimes=runtimes)
+        enter_hold, sampled = self.q.enter_hold, RELEASE + 3
+        checks = []
+
+        def late_check(name, *rest):
+            if not checks:
+                self.assertLess(self.clock, sampled - .1)
+                self.q.time.sleep(sampled - .05 - self.clock)
+                self.assertTrue(enter_hold("hold", self.q.lease_rows()))
+                self.at(sampled - .03, self.end_hold)
+                self.at(sampled + .02, lambda: self.work.append(
+                    (self.clock, self.clock + .01, reaped / .01)))
+                if over:
+                    self.q.time.sleep(.09)
+            checks.append(enter_hold(name, *rest))
+            return checks[-1]
+
+        with patch.object(self.q, "enter_hold", late_check):
+            report = self.reports_of_both(self.DRAIN, held_work)
+        self.assertEqual(checks, [False, True] if runtimes == "on" else [True])
+        return report
+
+    def reports_of_both(self, drain, held_work):
         self.at(drain, lambda: self.beside(lambda: self.drain_next(held_work)))
         self.at(1100.0, self.drop)
         self.assertEqual(self.park(), 0)
@@ -597,6 +631,11 @@ class Handover(QuietFaults):
                 self.slow_read = slow_read
                 check(counted, reaped, functools.partial(
                     self.hand_over, reaped=reaped, **schedule))
+        for over, reaped in itertools.product((False, True), (0.0, 8.0)):
+            with self.fresh(("slipped in", over, reaped)), \
+                    patch.object(self.q, "HOLDS_RUNTIMES", True):
+                check(RELEASE + 4, reaped, functools.partial(
+                    self.slip_in, reaped=reaped, over=over))
 
     def test_cpu_that_no_row_has_counted_is_waited_out(self):
         def check(counted, reaped, hand_over):
@@ -618,6 +657,33 @@ class Handover(QuietFaults):
             self.assertGreater(float(report[2].split("-")[-1]), self.began)
 
         self.each_uncounted(check)
+
+    def test_a_hold_that_may_overlap_does_not_restart_the_evidence(self):
+        for over in (False, True):
+            with self.fresh(over), patch.object(self.q, "HOLDS_RUNTIMES", True):
+                self.assertEqual(self.slip_in(over=over, runtimes="off"), ["GUARDED"])
+
+    def test_no_hold_begins_where_the_last_hold_cannot_be_read_or_written(self):
+        def unread(path, *args, **kwargs):
+            if path == self.q.LAST_HOLD:
+                raise OSError("injected")
+            return self.opened(path, *args, **kwargs)
+
+        def unwritten(path, row):
+            if path == self.q.LAST_HOLD:
+                raise OSError("injected")
+            self.q.replace_json(path, row)
+
+        for place, name, fault in ((Path, "open", unread), (self.q, "atomic_json", unwritten)):
+            with self.fresh(name):
+                self.request("next", phase="waiting", drain_seconds=self.DRAIN_SECONDS)
+                self.at(self.DRAIN, lambda: self.beside(lambda: self.drain_next(())))
+                self.at(1100.0, self.drop)
+                with patch.object(place, name, fault):
+                    self.assertEqual(self.park(), 0)
+                self.assertEqual(self.code, 75)
+                self.assertRegex(self.said, r"QUIET-REFUSED .*(last-hold\.json|injected)")
+                self.assertEqual(self.reports, [])
 
     def test_a_first_hold_that_never_ends_is_the_cause_named(self):
         with patch.object(self.q, "HOLDS_RUNTIMES", True):

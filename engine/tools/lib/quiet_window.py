@@ -43,6 +43,8 @@ LEDGER = ROOT / "ledger"
 HOLD_LOCK = ROOT / "hold.lock"
 # The id and tag of the last lease created on the host, written before the lease.
 LAST_LEASE = ROOT / "last-lease.json"
+# The record ids of the last holds that began, written before their commands can run.
+LAST_HOLD = ROOT / "last-hold.json"
 # Stops no process could undo before their lease went or named another runtime.
 STOPS = ROOT / "stops"
 RUNTIME_FILE = "runtime.json"
@@ -1084,27 +1086,32 @@ def check_coverage(tag: str, parkers: list[dict]) -> None:
 class Evidence:
     """Which parkers' rows show all CPU used up to `since`, over the polls of one drain."""
 
-    def __init__(self, since: float) -> None:
-        # Infinite while another window's hold keeps this one waiting: no row is fresh then.
-        self.since = since
+    def __init__(self) -> None:
+        # Infinite until no other window's hold keeps this one waiting: no row is fresh then.
+        self.since = math.inf
+        # The last hold that began, of those this window has to wait for.
+        self.last_hold: str | None = None
         # The first coverage seen from each session parker that reaches `since`.
         self.reached: dict[int, float] = {}
 
-    def watch_hold(self, record_id: str, record: dict) -> None:
-        """Start over once a hold that kept the window of `record` waiting has ended.
+    def interrupted(self, record_id: str, record: dict) -> bool:
+        """Whether the evidence has to start over for the window of `record`; if so, it has.
 
-        That hold's command is collected only after its release, which adds all
-        the CPU it used to its session. A record that cannot be read tells nothing.
+        It does while another window's hold keeps this one waiting, and once
+        more after that hold: its command is collected only after its release,
+        which adds all the CPU it used to its session. A hold that began and
+        ended since the last look is known by `LAST_HOLD` alone. That is read
+        before the records, and a hold writes it after its own record: a hold it
+        names already has been in those records.
         """
-        try:
-            waits = holding_window(record_id, record) is not None
-        except InvalidRecord:
-            return
-        if waits:
-            self.since = math.inf
-        elif self.since == math.inf:
-            self.since = now()
+        last = last_holds().get("any" if stops_runtimes(record) else "stopping")
+        held = holding_window(record_id, record) is not None
+        over = held or self.since == math.inf or last != self.last_hold
+        if over:
+            self.since = math.inf if held else now()
             self.reached.clear()
+        self.last_hold = last
+        return over
 
     def stale(self, lease: dict) -> list[int]:
         """The pids of the lease's live parkers whose row can lack CPU used before `since`.
@@ -2936,12 +2943,28 @@ def last_lease() -> dict | None:
         raise IncompletePoll(f"{LAST_LEASE} could not be read: {error}") from error
 
 
-def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) -> bool:
+def last_holds() -> dict:
+    """What `LAST_HOLD` says; empty before the first hold. IncompletePoll where it is unread.
+
+    `any` is the record id of the last hold that began, `stopping` of the last
+    that stops runtimes.
+    """
+    try:
+        return read_agreed(LAST_HOLD) or {}
+    except (OSError, ValueError) as error:
+        raise IncompletePoll(f"{LAST_HOLD} could not be read: {error}") from error
+
+
+def enter_hold(
+    record_id: str, swept: list[dict], deadline: float = math.inf,
+    evidence: Evidence | None = None,
+) -> bool:
     """Mark the record held and stop the leases' runtimes, before `deadline` and with the switch on.
 
     `swept` has the rows of the leases the caller found parked. A lease created
     since that sweep is in no snapshot and got no event, so the hold does not
-    begin over it: False, and the caller sweeps again.
+    begin over it: False, and the caller sweeps again. So it is where `evidence`,
+    what that sweep was judged by, was interrupted by another window's hold.
 
     An unreadable record raises `InvalidRecord`, and leases that cannot be listed
     or read `IncompletePoll`. False while `holding_window` names a cause or the
@@ -2966,7 +2989,8 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
     barrier_at = time.time()
     with hold_lock():
         record = barrier_record(record_id)
-        if holding_window(record_id, record):
+        if (evidence.interrupted(record_id, record) if evidence
+                else holding_window(record_id, record)):
             return False
         own = requester_stops(record)
         if own is None or not all([settle_stop(stop) for stop in own]):
@@ -2984,6 +3008,7 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
                         if runtime and runtime["pid"] in lineage(pid, parents):
                             raise IncompletePoll(f"{path.name} {resource} lock held by pid={pid}")
         last = last_lease()
+        holds = last_holds()
         # The wait for this lock and the reads inside it can outlast what the
         # caller checked before them, so both are read again, the time last.
         off = switch_off()
@@ -3004,6 +3029,9 @@ def enter_hold(record_id: str, swept: list[dict], deadline: float = math.inf) ->
         try:
             stop_deadline = min(deadline, held_at + float(held["max_seconds"]))
             stop_runtimes({**held, "stop_deadline": stop_deadline}, leases)
+            # After the record reads held, and before the command can run.
+            began = ("any", "stopping") if stops_runtimes(held) else ("any",)
+            atomic_json(LAST_HOLD, {**holds, **dict.fromkeys(began, record_id)})
         except (OSError, ValueError, IndexError, IncompletePoll) as error:
             path = RECORDS / record_id
             lost, settled = release_runtimes({**held, "path": str(path)})
@@ -3073,20 +3101,20 @@ def drain_window(record_id: str) -> int:
         draining_at + min(float(record["drain_seconds"]), float(record["max_seconds"])),
         float(record.get("budget_ends_at", math.inf)),
     )
-    evidence = Evidence(draining_at)
+    evidence = Evidence()
     incomplete = None
     while now() < deadline:
         if disabled_row():
             return 77
-        # Before the sweep, so that a row is asked for what the end of a hold added.
-        evidence.watch_hold(record_id, record)
         try:
+            # Before the sweep, so that a row is asked for what the end of a hold added.
+            evidence.interrupted(record_id, record)
             leases = lease_rows(settle_quiet(record), admission=True)
             incomplete = None
             # Every lease is asked, so that each parker's first fresh row is noted.
             stale = [pid for row in leases for pid in evidence.stale(row)]
             quiet = not stale and all(row["state"] == "parked" for row in leases)
-            if quiet and enter_hold(record_id, leases, deadline):
+            if quiet and enter_hold(record_id, leases, deadline, evidence):
                 return 0
         except IncompletePoll as error:
             incomplete = str(error)
