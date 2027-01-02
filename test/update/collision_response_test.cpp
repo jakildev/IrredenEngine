@@ -572,85 +572,6 @@ TEST_F(CollisionResponseRestTest, ExactIntervalsDropABodyRoundedInsideItsSupport
     EXPECT_GE(restOnTops(0.5f).fellThrough_, 1);
 }
 
-// ---- Floor plane -------------------------------------------------------------
-
-TEST_F(CollisionResponseTest, BodyBelowTheFloorIsLiftedOntoIt) {
-    BodySpec spec;
-    spec.halfExtents_ = vec3(0.3f, 0.3f, 0.45f);
-    spec.centerOffset_ = vec3(0.0f, 0.0f, 0.11f);
-    constexpr float kFloorZ = 4.7f;
-    spec.response_ = C_CollisionResponse{0.5f, 0.0f, true, kFloorZ};
-    spec.position_ = vec3(0.0f, 0.0f, flushZ(kFloorZ, spec) + 3.0f);
-    const EntityId body = makeBody(spec);
-    tick();
-    EXPECT_EQ(z(body), kFloorZ - (spec.centerOffset_.z + spec.halfExtents_.z));
-}
-
-// ---- Candidate scratch -------------------------------------------------------
-
-// A body's candidates are a subset of the solids, so beginTick reserving the
-// solid count in every executor's slot keeps the parallel tick from growing a
-// buffer.
-class CollisionResponseScratchTest : public CollisionResponseTest {
-  protected:
-    CollisionResponseScratchTest()
-        : m_jobs{std::make_unique<IRJob::JobManager>(2)} {}
-
-    void expectEverySlotHoldsEverySolid() {
-        const auto *system =
-            IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response);
-        ASSERT_EQ(
-            system->candidatesByWorker_.size(),
-            static_cast<std::size_t>(IRJob::workerCount()) + 1u
-        );
-        for (const auto &slot : system->candidatesByWorker_) {
-            EXPECT_GE(slot.capacity(), system->solidCount());
-        }
-    }
-
-    std::unique_ptr<IRJob::JobManager> m_jobs;
-};
-
-TEST_F(CollisionResponseScratchTest, EveryWorkerSlotIsReservedForEverySolid) {
-    for (int i = 0; i < 4; ++i) {
-        makeBox(vec3(3.0f * static_cast<float>(i), 0.0f, 1.0f), vec3(1.0f, 1.0f, 0.5f));
-    }
-    BodySpec spec;
-    makeBody(spec);
-    tick();
-    expectEverySlotHoldsEverySolid();
-
-    for (int i = 0; i < 60; ++i) {
-        makeBox(vec3(3.0f * static_cast<float>(i), 9.0f, 1.0f), vec3(1.0f, 1.0f, 0.5f));
-    }
-    tick();
-    expectEverySlotHoldsEverySolid();
-}
-
-TEST_F(CollisionResponseScratchTest, UntouchedSlotsStayBoundedAndOneSlotRetainsDemand) {
-    auto *system =
-        IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response);
-    system->solidCount_ = 100000;
-    system->clearScratch();
-
-    const std::size_t slots = static_cast<std::size_t>(IRJob::workerCount()) + 1u;
-    ASSERT_EQ(system->candidatesByWorker_.size(), slots);
-    std::size_t aggregateBytes = 0;
-    for (const auto &slot : system->candidatesByWorker_) {
-        EXPECT_LE(slot.capacity(), 64u);
-        aggregateBytes += slot.capacity() * sizeof(IRSystem::detail::CollisionCandidate);
-    }
-    EXPECT_LE(aggregateBytes, 64u * sizeof(IRSystem::detail::CollisionCandidate) * slots);
-
-    system->candidatesByWorker_.front().resize(65u);
-    const std::size_t grownCapacity = system->candidatesByWorker_.front().capacity();
-    system->clearScratch();
-    EXPECT_GE(system->candidatesByWorker_.front().capacity(), grownCapacity);
-    for (std::size_t slot = 1; slot < slots; ++slot) {
-        EXPECT_LE(system->candidatesByWorker_[slot].capacity(), 64u);
-    }
-}
-
 // ---- Indexed gathering -------------------------------------------------------
 
 // Unit bodies that sweep two blocks along x in one update, through small solids
@@ -1112,6 +1033,85 @@ TEST_F(CollisionResponseGatherWorkersTest, EveryExecutorGathersTheReferenceWitho
     std::vector<EntityId> wakes{first, second};
     std::sort(wakes.begin(), wakes.end());
     EXPECT_EQ(system.sleeperWakes_.woken(), wakes);
+}
+
+// ---- Floor plane -------------------------------------------------------------
+
+TEST_F(CollisionResponseTest, BodyBelowTheFloorIsLiftedOntoIt) {
+    BodySpec spec;
+    spec.halfExtents_ = vec3(0.3f, 0.3f, 0.45f);
+    spec.centerOffset_ = vec3(0.0f, 0.0f, 0.11f);
+    constexpr float kFloorZ = 4.7f;
+    spec.response_ = C_CollisionResponse{0.5f, 0.0f, true, kFloorZ};
+    spec.position_ = vec3(0.0f, 0.0f, flushZ(kFloorZ, spec) + 3.0f);
+    const EntityId body = makeBody(spec);
+    tick();
+    EXPECT_EQ(z(body), kFloorZ - (spec.centerOffset_.z + spec.halfExtents_.z));
+}
+
+// ---- Candidate scratch -------------------------------------------------------
+
+// A body's candidates are a subset of the solids, so beginTick reserving the
+// solid count in every executor's slot keeps the parallel tick from growing a
+// buffer.
+class CollisionResponseScratchTest : public CollisionResponseTest {
+  protected:
+    CollisionResponseScratchTest()
+        : m_jobs{std::make_unique<IRJob::JobManager>(2)} {}
+
+    void expectEverySlotHoldsEverySolid() {
+        const auto *system =
+            IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response);
+        ASSERT_EQ(
+            system->candidatesByWorker_.size(),
+            static_cast<std::size_t>(IRJob::workerCount()) + 1u
+        );
+        for (const auto &slot : system->candidatesByWorker_) {
+            EXPECT_GE(slot.capacity(), system->solidCount());
+        }
+    }
+
+    std::unique_ptr<IRJob::JobManager> m_jobs;
+};
+
+TEST_F(CollisionResponseScratchTest, EveryWorkerSlotIsReservedForEverySolid) {
+    for (int i = 0; i < 4; ++i) {
+        makeBox(vec3(3.0f * static_cast<float>(i), 0.0f, 1.0f), vec3(1.0f, 1.0f, 0.5f));
+    }
+    BodySpec spec;
+    makeBody(spec);
+    tick();
+    expectEverySlotHoldsEverySolid();
+
+    for (int i = 0; i < 60; ++i) {
+        makeBox(vec3(3.0f * static_cast<float>(i), 9.0f, 1.0f), vec3(1.0f, 1.0f, 0.5f));
+    }
+    tick();
+    expectEverySlotHoldsEverySolid();
+}
+
+TEST_F(CollisionResponseScratchTest, UntouchedSlotsStayBoundedAndOneSlotRetainsDemand) {
+    auto *system =
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response);
+    system->solidCount_ = 100000;
+    system->clearScratch();
+
+    const std::size_t slots = static_cast<std::size_t>(IRJob::workerCount()) + 1u;
+    ASSERT_EQ(system->candidatesByWorker_.size(), slots);
+    std::size_t aggregateBytes = 0;
+    for (const auto &slot : system->candidatesByWorker_) {
+        EXPECT_LE(slot.capacity(), 64u);
+        aggregateBytes += slot.capacity() * sizeof(IRSystem::detail::CollisionCandidate);
+    }
+    EXPECT_LE(aggregateBytes, 64u * sizeof(IRSystem::detail::CollisionCandidate) * slots);
+
+    system->candidatesByWorker_.front().resize(65u);
+    const std::size_t grownCapacity = system->candidatesByWorker_.front().capacity();
+    system->clearScratch();
+    EXPECT_GE(system->candidatesByWorker_.front().capacity(), grownCapacity);
+    for (std::size_t slot = 1; slot < slots; ++slot) {
+        EXPECT_LE(system->candidatesByWorker_[slot].capacity(), 64u);
+    }
 }
 
 // ---- Swept -------------------------------------------------------------------
