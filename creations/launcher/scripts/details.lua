@@ -346,11 +346,15 @@ function M.show(app, d, creation)
     for i, preset in ipairs(presets) do names[i] = preset.name end
     d.preset = app.presetIndex(key, #names)
     local py = block.targetTop + d.visible*l.targetStep+9
-    label(ids, x, py+3, total == 1 and "Preset" or target.display, l.preset.x-x-4, L.accent, L.body)
-    if #names > 0 then
-        d.dropdown = add(ids, WidgetList.mark("preset",
-            IRGui.makeDropdown(l.preset.x, py, l.preset.w, l.controlH,
-                L.dropdownItems(names, l.preset.w), d.preset, l.controlH, SMALL)))
+    -- The rows under the header can leave the pane too short for the preset or the
+    -- option controls, which then stay out of the status line.
+    if py + l.controlH <= l.statusY then
+        label(ids, x, py+3, total == 1 and "Preset" or target.display, l.preset.x-x-4, L.accent, L.body)
+        if #names > 0 then
+            d.dropdown = add(ids, WidgetList.mark("preset",
+                IRGui.makeDropdown(l.preset.x, py, l.preset.w, l.controlH,
+                    L.dropdownItems(names, l.preset.w), d.preset, l.controlH, SMALL)))
+        end
     end
     local preset = presets[d.preset]
     local modelKey = (creation.root or ".") .. "|" .. key .. "|" .. (preset and preset.name or "")
@@ -377,23 +381,26 @@ function M.show(app, d, creation)
         M.show(app, d, creation)
     end
     local tabs = L.optionTabs(count == 0)
-    if count > 0 then
+    local showTabs = py + tabs.optionsDy - 5 <= l.statusY
+    if showTabs and count > 0 then
         local full = tabs.full
         tab(tabs.first, full and "Target options" or "Target", not d.global, function() choose(false) end)
         tab(tabs.second, full and "Engine options" or "Engine", d.global, function() choose(true) end)
-    else
+    elseif showTabs then
         label(ids, x, py+l.tabDy+4, "Engine options", tabs.first.w, L.section)
     end
-    tab(tabs.reset, "Reset", false, function()
-        M.clear(d)
-        if app.optionStore and IRSave.remove(app.optionStore, modelKey) and not IRSave.save(app.optionStore) then
-            app.log("Could not reset saved launch options")
-        end
-        d.models[modelKey] = nil
-        choose(d.global)
-    end)
+    if showTabs then
+        tab(tabs.reset, "Reset", false, function()
+            M.clear(d)
+            if app.optionStore and IRSave.remove(app.optionStore, modelKey) and not IRSave.save(app.optionStore) then
+                app.log("Could not reset saved launch options")
+            end
+            d.models[modelKey] = nil
+            choose(d.global)
+        end)
+    end
     d.top = py+tabs.optionsDy
-    if tabs.search then
+    if showTabs and tabs.search then
         label(ids, x+tabs.find.x, py+l.tabDy+4, "Find", tabs.find.w, L.muted)
         d.search = add(ids, IRGui.makeTextInput(x+tabs.search.x, py+l.tabDy, tabs.search.w, l.tabH,
             d.query or "", 60))

@@ -368,7 +368,8 @@ local function entries(count, long)
 end
 
 -- The row of nested checkouts takes its height from the dock tree, and nothing
--- when there is none.
+-- when there is none. Over all its pages each checkout has one button, which
+-- names it and its branch.
 local function checkStrip(w, what)
     L.updateStrip(w, {})
     expect(L.stripH .. "/" .. #L.strip.buttons, "0/0", what .. " no checkout, no strip")
@@ -377,26 +378,59 @@ local function checkStrip(w, what)
     for _, long in ipairs({ false, true }) do
         for _, count in ipairs({ 1, 2, 4, 7, 60 }) do
             local label = string.format("%s strip of %d%s", what, count, long and " long" or "")
-            L.updateStrip(w, entries(count, long))
-            local strip, h = L.strip, L.bodyH + 12
-            expect(L.dockTop, plain + L.stripH, label .. " dock top")
-            for index, r in ipairs(strip.buttons) do
-                within(r, 0, L.titleH + 22, w, L.stripH, label)
-                holds(r.w, r.text, 0, label)
-                expect(r.h, h, label .. " height")
-                local before = strip.buttons[index - 1]
-                assert(not before or r.y >= before.y + h or r.x > before.x + before.w, label .. " apart")
-                if count <= 4 then
-                    assert(r.text:find(": ", 1, true) and r.text:sub(-1) == (long and tostring(index) or "n"),
-                        label .. " keeps the branch's end: " .. r.text)
+            local list, h, height = entries(count, long), L.bodyH + 12, nil
+            local shown, pages, page = 0, 1, 1
+            while page <= pages do
+                L.updateStrip(w, list, page)
+                local strip = L.strip
+                pages, height = strip.pages, height or L.stripH
+                local where = string.format("%s page %d/%d", label, page, pages)
+                expect(strip.page, page, where)
+                expect(L.stripH, height, where .. " keeps the height")
+                expect(L.dockTop, plain + L.stripH, where .. " dock top")
+                assert(#strip.buttons > 0, where .. " is not empty")
+                local controls = {}
+                for slot, r in ipairs(strip.buttons) do
+                    shown, controls[slot] = shown + 1, r
+                    expect(r.index, shown, where .. " next checkout")
+                    local ending = long and "-" .. shown or ": main"
+                    assert(r.text:sub(1, 5) == list[shown].name:sub(1, 5) and r.text:find(": ", 1, true) and
+                        r.text:sub(-#ending) == ending, where .. " names the checkout and its branch: " .. r.text)
                 end
+                expect(strip.back ~= nil and strip.next ~= nil, pages > 1, where .. " turns only when there is more")
+                controls[#controls + 1], controls[#controls + 2] = strip.back, strip.next
+                for slot, r in ipairs(controls) do
+                    within(r, 0, L.titleH + 22, w, L.stripH, where)
+                    holds(r.w, r.text, 0, where)
+                    expect(r.h, h, where .. " height")
+                    local before = controls[slot - 1]
+                    assert(not before or r.y >= before.y + h or (r.y == before.y and r.x > before.x + before.w),
+                        where .. " apart")
+                end
+                page = page + 1
             end
-            local last = strip.buttons[#strip.buttons]
-            if #strip.buttons < count then
-                expect(last.text, string.format("+%d more", count - #strip.buttons + 1), label .. " rest")
-            end
-            assert(count > 4 or #strip.buttons == count, label .. " has a button for each")
+            expect(shown, count, label .. " has a button for each")
+            assert(count > 4 or pages == 1, label .. " needs no second page")
+            assert(count < 60 or w > 640 * scale or pages > 1, label .. " needs more pages")
+            L.updateStrip(w, list, 0)
+            expect(L.strip.page, pages, label .. " back from the first page is the last")
+            L.updateStrip(w, list, pages + 1)
+            expect(L.strip.page, 1, label .. " next from the last page is the first")
         end
+    end
+    L.updateStrip(w, {})
+end
+
+-- Captions are whole while they fit three rows, also in a window as narrow as
+-- the text scale allows four of them.
+local function checkWholeCaptions(w, what)
+    local list = { { name = "fixture_nested", branch = "main" },
+        { name = "fixture_second", branch = "topic (origin)" },
+        { name = "fixture_third", branch = "main" }, { name = "fixture_fourth", branch = "main" } }
+    L.updateStrip(w, list)
+    expect(L.strip.pages, 1, what .. " one page")
+    for index, entry in ipairs(list) do
+        expect(L.strip.buttons[index].text, entry.name .. ": " .. entry.branch, what .. " whole caption")
     end
     L.updateStrip(w, {})
 end
@@ -418,11 +452,13 @@ for step = 1, 4 do
             checkCheckouts(d, where)
         end
     end
+    checkWholeCaptions(320 * step, string.format("scale %d at %d wide", step, 320 * step))
     for _, points in ipairs({ { 1000, 640 }, { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 } }) do
         local w, h = math.floor(points[1] * step / 2), points[2] * step
         local what = string.format("scale %d at %dx%d", step, w, h)
         checkHeader(w, what)
         checkStrip(w, what)
+        checkWholeCaptions(w, what)
         for _, treeW in ipairs({ 140, 200, 320 }) do
             for _, logH in ipairs({ 112, 176, 112 * step, 176 * step }) do
                 if w - treeW - 148 >= 200 and h - L.dockTop - 6 - logH >= 384 * step then

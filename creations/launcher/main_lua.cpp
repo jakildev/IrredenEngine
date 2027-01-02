@@ -59,6 +59,9 @@
 //     first; a checkout with local changes offers no switch and says why;
 //     Switch asks for exactly the row chosen and Default for origin's default
 //     branch, which is past the listed ones; Settings still leads to the page.
+//   * checkout_overflow — over a committed report of 45 checkouts, more than the
+//     header's rows hold, the first and the last page name their checkouts and
+//     branches, and a click on a name there opens that checkout's branches.
 //   * checkout_follow (no --catalog-root) — over a generated base with one
 //     nested checkout, a report of a new revision replaces that checkout's
 //     creation in the tree, and Build and Run then act on the new one.
@@ -311,8 +314,8 @@ constexpr const char *kSupervisorRequestEnv = "IR_SUPERVISOR_REQUEST";
 
 // The status file the launcher polls or, with @p checkouts, the report on the
 // nested checkouts; nothing without a supervisor. The update_status,
-// checkout_switch and checkout_follow sessions read fixtures instead, selected
-// by the session, never by a Lua value.
+// checkout_switch, checkout_overflow and checkout_follow sessions read fixtures
+// instead, selected by the session, never by a Lua value.
 std::optional<std::string> readSupervisorFile(const std::filesystem::path &root, bool checkouts) {
     constexpr const char *kFixtures[] = {"skipped", "failed", "ready", "current"};
     std::string path;
@@ -321,6 +324,8 @@ std::optional<std::string> readSupervisorFile(const std::filesystem::path &root,
     }
     if (checkouts && g_session == Session::CHECKOUT_SWITCH) {
         path = "creations/launcher/test/checkouts/fixture.checkouts";
+    } else if (checkouts && g_session == Session::CHECKOUT_OVERFLOW) {
+        path = "creations/launcher/test/checkouts/overflow.checkouts";
     } else if (checkouts && g_session == Session::CHECKOUT_FOLLOW) {
         path = "build-launcher/checkouts";
     } else if (!checkouts && g_session == Session::UPDATE_STATUS) {
@@ -577,6 +582,11 @@ const ReportCheck kCheckoutDefaultPast{
 const ReportCheck kCheckoutDefaultRequested{"checkoutRequest", "fixture_second|trunk"};
 const ReportCheck kCheckoutSettingsPage{"checkouts", "4:fixture_third:main:2"};
 
+const ReportCheck kOverflowFirstPage{"checkoutStrip", "many_01: topic_01|many_02: topic_02|", true};
+const ReportCheck kOverflowFirstOpened{"checkouts", "45:many_01:topic_01:2"};
+const ReportCheck kOverflowLastPage{"checkoutStrip", "|many_44: topic_44|many_45: topic_45", true};
+const ReportCheck kOverflowLastOpened{"checkouts", "45:many_45:topic_45:2"};
+
 const ReportCheck kFollowMainTree{"tree", "G:nested|C:Main Creation"};
 const ReportCheck kFollowMainStrip{"checkoutStrip", "inner: main"};
 const ReportCheck kFollowTopicTree{"tree", "G:nested|C:Topic Creation"};
@@ -765,6 +775,14 @@ const ShotAssertions kCheckoutSwitchAssertions[] = {
     {predicate(&reportMatches, &kCheckoutSettingsPage, "settings_leads_to_the_page_and_picker")},
 };
 
+const ShotAssertions kCheckoutOverflowAssertions[] = {
+    {predicate(&reportMatches, &kOverflowFirstPage, "first_page_names_checkouts_and_branches")},
+    {predicate(&reportMatches, &kOverflowLastPage, "back_from_the_first_names_the_last"),
+     predicate(&reportMatches, &kOverflowLastOpened, "one_click_opens_from_the_last_page")},
+    {predicate(&reportMatches, &kOverflowFirstPage, "next_from_the_last_names_the_first"),
+     predicate(&reportMatches, &kOverflowFirstOpened, "one_click_opens_from_the_first_page")},
+};
+
 const ShotAssertions kCheckoutFollowAssertions[] = {
     {predicate(&reportMatches, &kFollowMainTree, "main_creation_listed"),
      predicate(&reportMatches, &kFollowMainStrip, "header_on_main")},
@@ -846,6 +864,7 @@ const SessionTable kSessionTables[] = {
     {kLayoutCloseShots, kLayoutCloseAssertions},
     {kLayoutReopenShots, kLayoutReopenAssertions},
     {kCheckoutSwitchShots, kCheckoutSwitchAssertions},
+    {kCheckoutOverflowShots, kCheckoutOverflowAssertions},
 };
 static_assert(std::size(kSessionTables) == std::size(kSessionNames));
 
@@ -974,7 +993,8 @@ int main(int argc, char **argv) {
     } else if (
         IRLauncher::g_session == IRLauncher::Session::SETTINGS_ROUNDTRIP ||
         IRLauncher::g_session == IRLauncher::Session::CATALOG_TREE ||
-        IRLauncher::g_session == IRLauncher::Session::CHECKOUT_SWITCH
+        IRLauncher::g_session == IRLauncher::Session::CHECKOUT_SWITCH ||
+        IRLauncher::g_session == IRLauncher::Session::CHECKOUT_OVERFLOW
     ) {
         IRLauncher::useStubEditors();
     } else if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {

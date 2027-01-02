@@ -12,6 +12,7 @@ local L = {
 -- The header inset and the chevron reserve of a dropdown, both sides.
 local DROPDOWN_INSET = 24
 local HINT = "/ Search    B Build    Enter Run"
+local STRIP_ROWS = 3
 local TAB_CAPTIONS = { "VOX", "PFB", "PNG", "Data", "Docs", "Lua", "Cfg", "Code" }
 local SHORT_TAB_CAPTIONS = { "VOX", "PFB", "PNG", "Dat", "Doc", "Lua", "Cfg", "Src" }
 
@@ -210,43 +211,71 @@ function L.updateHeader(width, banner, pull, fixtures)
     L.header = header
 end
 
--- The row under the header that names every nested checkout, `{ name, branch }`
--- each in @p entries, and moves the dock tree down by its height; none for no
--- entry. A caption too long for its share of the width keeps the start of the
--- name and the end of the branch. Rows past the third give way to one button
--- that stands for the checkouts left out, which the chooser's picker lists.
-function L.updateStrip(width, entries)
+-- Splits @p widths into pages of `STRIP_ROWS` rows whose last row leaves
+-- @p reserve free at its end. Returns `L.flow`'s runs with their `page`, and the
+-- page count.
+local function paginate(widths, available, gap, reserve)
+    local placed, x, row, page = {}, 0, 0, 1
+    for index, width in ipairs(widths) do
+        while x + width > available - (row == STRIP_ROWS - 1 and reserve or 0) and (x > 0 or row > 0) do
+            x, row = 0, row + 1
+            if row == STRIP_ROWS then
+                row, page = 0, page + 1
+            end
+        end
+        placed[index] = { x = x, w = width, row = row, page = page }
+        x = x + width + gap
+    end
+    return placed, page
+end
+
+-- The rows under the header with a button for each nested checkout,
+-- `{ name, branch }` in @p entries, which move the dock tree down by their
+-- height; none for no entry. Captions are whole while they fit three rows. Past
+-- that, one too long for its share of the width keeps the start of the name and
+-- the end of the branch, and entries that still need more rows are split into
+-- pages: `back` and `next` at the end of the third row turn them, round at
+-- either end, and @p page is the one to show. A button's `index` is its entry's.
+function L.updateStrip(width, entries, page)
     local h, gap, padding = L.bodyH + 12, 4, 20
-    local strip = { buttons = {} }
+    local strip = { buttons = {}, page = 1, pages = 1 }
     local available = width - 16
     local least = 20 * L.width("M") + padding
     local perRow = math.max(1, math.min(#entries, math.floor((available + gap) / (least + gap))))
-    local most = math.floor((available - (perRow - 1) * gap) / perRow)
-    local widths = {}
-    for index, entry in ipairs(entries) do
-        widths[index] = math.min(most, math.max(L.width("+99 more"), L.width(entry.name .. ": " .. entry.branch)) +
-            padding)
-    end
-    local placed, rows = L.flow(widths, available, gap)
-    local shown = #placed
-    while shown > 0 and placed[shown].row > 2 do
-        shown = shown - 1
-    end
-    rows = math.min(rows, 3)
-    for index = 1, shown do
-        local p, entry = placed[index], entries[index]
-        local button = rect(8 + p.x, L.titleH + 22 + p.row * (h + gap), p.w, h)
-        local room = p.w - padding
-        if index == shown and shown < #entries then
-            button.text = L.fit(string.format("+%d more", #entries - shown + 1), room)
-        elseif L.width(entry.name .. ": " .. entry.branch) <= room then
-            button.text = entry.name .. ": " .. entry.branch
-        else
-            local nameW = math.max(math.floor(room * 0.4), room - L.width(": " .. entry.branch))
-            local name = L.fit(entry.name, nameW)
-            button.text = name .. ": " .. L.fitTail(entry.branch, room - L.width(name .. ": "))
+    local widths, placed, rows = {}, {}, 0
+    for share = 1, perRow do
+        local most = math.floor((available - (share - 1) * gap) / share)
+        for index, entry in ipairs(entries) do
+            widths[index] = math.min(most, L.width(entry.name .. ": " .. entry.branch) + padding)
         end
-        strip.buttons[index] = button
+        placed, rows = L.flow(widths, available, gap)
+        if rows <= STRIP_ROWS then break end
+    end
+    local function place(x, row, w)
+        return rect(8 + x, L.titleH + 22 + row * (h + gap), w, h)
+    end
+    if rows > STRIP_ROWS then
+        local backW, nextW = L.width("<") + padding, L.width("99/99 >") + padding
+        rows = STRIP_ROWS
+        placed, strip.pages = paginate(widths, available, gap, backW + nextW + 2 * gap)
+        strip.page = ((page or 1) - 1) % strip.pages + 1
+        strip.next = place(available - nextW, rows - 1, nextW)
+        strip.next.text = strip.page .. "/" .. strip.pages .. " >"
+        strip.back = place(available - nextW - gap - backW, rows - 1, backW)
+        strip.back.text = "<"
+    end
+    for index, p in ipairs(placed) do
+        if (p.page or 1) == strip.page then
+            local entry, button = entries[index], place(p.x, p.row, p.w)
+            local room = p.w - padding
+            button.index, button.text = index, entry.name .. ": " .. entry.branch
+            if L.width(button.text) > room then
+                local nameW = math.max(math.floor(room * 0.4), room - L.width(": " .. entry.branch))
+                local name = L.fit(entry.name, nameW)
+                button.text = name .. ": " .. L.fitTail(entry.branch, room - L.width(name .. ": "))
+            end
+            strip.buttons[#strip.buttons + 1] = button
+        end
     end
     L.stripH = #entries > 0 and rows * (h + gap) or 0
     L.dockTop = L.titleH + 26 + L.stripH

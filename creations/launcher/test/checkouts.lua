@@ -68,6 +68,13 @@ assert(checkouts.refusal(record, nil) == NONE and checkouts.refusal(record, "gon
 assert(checkouts.refusal(old, "feature/demo") == nil, "an older report offers its names as they are")
 assert(checkouts.defaultRefusal(record) == nil, "the default needs no place among the options")
 assert(checkouts.defaultRefusal(old) == "origin's default branch is not known")
+local gone = checkouts.parse(table.concat({ "checkout=inner", "branch=main", "blocked=",
+    "option=trunk", "option_time=" .. NOW - 60, "option_tip=local",
+    "default=trunk", "default_time=0", "default_tip=origin", "default_refusal=origin no longer has it",
+}, "\n")).records[1]
+assert(checkouts.defaultRefusal(gone) == "origin no longer has it", "the default needs origin's branch")
+assert(checkouts.refusal(gone, "trunk") == nil and gone.facts.trunk.tip == "local",
+    "and its refusal is not the local branch's")
 record.facts.topic.moved = "1"
 assert(checkouts.refusal(record, "topic") == nil, "a rewritten followed branch can be taken again")
 record.facts.topic.moved = nil

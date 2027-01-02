@@ -110,13 +110,16 @@ stays() {
 
 held_not_moved() {
     echo "T17: nothing but a verified descendant moves a followed checkout"
-    local good at url
+    local good row at url logs
     dock_fixture held-faults
     add_nested inner
     hold_topic
     follow_topic
     good=$(cat "$FOLLOW") at=$(nested_head)
     advance_nested topic "topic B"
+    # Origin's `other` is ahead of the followed commit too, so a record that
+    # names it would move the checkout if it counted.
+    git -C "$N_WORK" push -q origin topic:refs/heads/other
 
     url=$(git -C "$N" remote get-url origin)
     git -C "$N" remote set-url origin "$TMP/missing"
@@ -136,8 +139,10 @@ held_not_moved() {
     stays "an unfinished bisect" "skipped a merge, rebase or bisect is unfinished"
     rm -f "$N/.git/BISECT_LOG"
 
-    # Each of these records is refused, and a refused record is dropped.
+    # Each of these records is refused, and a refused record is dropped. A case is
+    # one line, so the good record goes in with its newlines spelled out.
     local label text
+    row=$(printf '%s\n' "$good" | awk '{ printf "%s\\n", $0 }')
     while IFS='|' read -r label text; do
         printf '%b' "$text" > "$FOLLOW"
         stays "$label" "skipped checkout is not on a branch"
@@ -145,15 +150,30 @@ held_not_moved() {
     done <<CASES
 an empty record|
 a record cut short|branch=topic\n
-another commit|${good/$at/$(origin_head main)}\n
-another branch in a longer record|branch=main\n$good\n
-an option for a branch|${good/topic/--orphan}\n
-a previous-branch expression|${good/topic/@{-1\}}\n
-a trailing line|$good\n\n
+another commit|${row/$at/$(origin_head main)}
+another branch in a longer record|branch=main\n$row
+another branch for the same move|${row/branch=topic/branch=other}
+an option for a branch|${row/topic/--orphan}
+a previous-branch expression|${row/topic/@{-1\}}
+a trailing line|$row\n
 CASES
     printf '%s\n' "$good" > "$STUB_FIX/record"
     ln -s "$STUB_FIX/record" "$FOLLOW"
     stays "a symlink for a record" "skipped checkout is not on a branch"
+
+    # Without the reflog, or its newest entry, nothing shows how HEAD got here.
+    logs=$(cat "$N/.git/logs/HEAD")
+    for label in "a missing reflog" "an empty reflog" "a reflog without the move"; do
+        case "$label" in
+            *missing*) rm -f "$N/.git/logs/HEAD" ;;
+            *empty*) : > "$N/.git/logs/HEAD" ;;
+            *) printf '%s\n' "$logs" | sed '$d' > "$N/.git/logs/HEAD" ;;
+        esac
+        printf '%s\n' "$good" > "$FOLLOW"
+        stays "$label" "skipped checkout is not on a branch"
+    done
+    printf '%s\n' "$logs" > "$N/.git/logs/HEAD"
+
     printf '%s\n' "$good" > "$FOLLOW"
     dock_session settle
     assert_eq "$(nested_head)" "$(origin_head topic)" "the record as written still advances the checkout"
@@ -193,14 +213,43 @@ held_unrecorded() {
     follow_topic
     assert_eq "$(nested_branch) $(nested_head)" "(detached) $(origin_head topic)" "the checkout is on origin's commit"
     assert_eq "$(settled 2 notice)" \
-        "put inner on origin's topic, but it will not follow it: the record could not be written" \
+        "put inner on origin's topic, but it will not follow it: the move could not be recorded" \
         "the next window says it will not follow"
     assert_eq "$(held_state)" "$held" "the other worktree is byte-identical"
     advance_nested topic "topic B"
     stays "no record" "skipped checkout is not on a branch"
+
+    # Choosing it again at the same commit moves nothing, which git does not log.
+    rm -rf "$FOLLOW"
+    git --git-dir="$N_REMOTE" update-ref refs/heads/topic "$(nested_head)"
+    follow_topic
+    assert_eq "$(settled 2 follows) $(settled 2 branch)" "origin topic" "choosing it again at the same commit follows it"
+    advance_nested topic "topic C"
+    dock_session settle
+    assert_eq "$(nested_head)" "$(origin_head topic)" "and a later launch advances it"
 }
 
-run_dock_rows held_followed held_not_moved held_unrecorded
+held_without_reflog() {
+    echo "T17: a repository that keeps no reflog is not followed"
+    local at
+    dock_fixture held-no-reflog
+    add_nested inner
+    hold_topic
+    git -C "$N" config core.logAllRefUpdates false
+    rm -rf "$N/.git/logs"
+    follow_topic
+    at=$(nested_head)
+    assert_eq "$(nested_branch) $at" "(detached) $(origin_head topic)" "the checkout is on origin's commit"
+    assert_eq "$(settled 2 notice)" \
+        "put inner on origin's topic, but it will not follow it: the move could not be recorded" \
+        "the next window says it will not follow"
+    git -C "$N" switch -q main
+    git -C "$N" switch -q --detach "$at"
+    advance_nested topic "topic B"
+    stays "a manual move back" "skipped checkout is not on a branch"
+}
+
+run_dock_rows held_followed held_not_moved held_unrecorded held_without_reflog
 
 assert_no_launcher_left
 

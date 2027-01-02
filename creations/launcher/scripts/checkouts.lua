@@ -20,8 +20,9 @@ local FIELDS = { branch = true, revision = true, state = true, reason = true, fo
 -- and the `option_<fact>=` lines after it describe it; `default=` and
 -- `default_<fact>=` do the same for origin's default branch, which need not be
 -- an option. Facts are kept by branch name, apart from the names, and are all
--- absent from an older supervisor's report. Unknown keys are ignored, so a
--- newer supervisor can add one.
+-- absent from an older supervisor's report. The default's stay its own: a local
+-- branch of that name can be an option when origin's is gone. Unknown keys are
+-- ignored, so a newer supervisor can add one.
 function M.parse(text)
     local parsed = { notice = "", records = {} }
     local record, kind, facts
@@ -33,12 +34,13 @@ function M.parse(text)
             parsed.records[#parsed.records + 1] = record
             kind = nil
         elseif record and (key == "option" or key == "default") then
-            kind, facts = key, record.facts[value] or {}
-            record.facts[value] = facts
+            kind, facts = key, {}
             if key == "option" then
                 record.options[#record.options + 1] = value
+                record.facts[value] = facts
             else
-                record.default = value
+                record.default, record.defaultFacts = value, facts
+                record.facts[value] = record.facts[value] or facts
             end
         elseif kind and key and key:sub(1, #kind + 1) == kind .. "_" then
             facts[key:sub(#kind + 2)] = value
@@ -86,12 +88,7 @@ local function fitsRequest(value)
     return value ~= "" and #value <= REQUEST_VALUE_MAX and not value:find("%c")
 end
 
--- Why @p record cannot be asked onto @p branch, or nil when it can. Branches go
--- by name and never by position: a report can reorder them while they are on
--- screen. `moved` marks the followed branch when choosing it again would still
--- change the checkout.
-function M.refusal(record, branch)
-    local facts = branch and record.facts[branch]
+local function refusalOf(record, branch, facts)
     if not facts then
         return "choose a branch it offers"
     end
@@ -110,12 +107,20 @@ function M.refusal(record, branch)
     return nil
 end
 
+-- Why @p record cannot be asked onto @p branch, or nil when it can. Branches go
+-- by name and never by position: a report can reorder them while they are on
+-- screen. `moved` marks the followed branch when choosing it again would still
+-- change the checkout.
+function M.refusal(record, branch)
+    return refusalOf(record, branch, branch and record.facts[branch])
+end
+
 -- Why @p record cannot be returned to origin's default branch, or nil.
 function M.defaultRefusal(record)
     if not record.default then
         return "origin's default branch is not known"
     end
-    return M.refusal(record, record.default)
+    return refusalOf(record, record.default, record.defaultFacts)
 end
 
 local AGES = { { 31536000, "y" }, { 604800, "w" }, { 86400, "d" }, { 3600, "h" }, { 60, "m" } }

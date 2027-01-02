@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests for the branches ir-launcher offers in a nested checkout: their order
-# and cap, origin's default branch, and the choices it marks as refused, each of
-# which the supervisor must then refuse too. One function per row, each on its
-# own fixture and lock root.
+# and cap, origin's default branch, the choices it marks as refused, each of
+# which the supervisor must then refuse too, and a choice that changed after it
+# was offered. One function per row, each on its own fixture and lock root.
 
 set -uo pipefail
 
@@ -87,6 +87,16 @@ offers_refused() {
         "a default branch that is gone is named with its reason"
     switch_request 'checkout=inner\nbranch=gone\n'
     switch_refused "a default branch that is gone" "refused to switch inner to gone: origin no longer has it"
+    # The same with a local branch of that name, which is still a branch of its own.
+    git -C "$N" branch gone
+    dock_session settle
+    assert_eq "$(settled 1 default) $(settled 1 default_refusal)" "gone origin no longer has it" \
+        "a default branch only a local copy is left of is refused as the default"
+    assert_eq "$(fact 1 gone tip)$(fact 1 gone refusal)" "local" "while the local branch is offered"
+    switch_request 'checkout=inner\nbranch=gone\n'
+    dock_session switch settle
+    assert_eq "$(nested_branch) $(settled 2 notice)" "gone switched inner to gone" "and can be switched to"
+    git -C "$N" switch -q main
     git -C "$N" remote set-head origin main
 
     refused_choice "a held branch origin lacks" held-local "another worktree holds it and origin has no copy"
@@ -147,9 +157,22 @@ offers_ignored() {
     tree_branch below-file out/deep/a/b
     tree_branch over-parent plain
     tree_branch beside out/deep/b out/new/c plain/other
+    # Names git prints quoted, inside an ignored directory and matched themselves.
+    local newline=$'plain/two\nlines' tab=$'plain/a\ttab'
+    printf '%s\n' 'two*' 'a?tab' '*"quoted"' >> "$N/.git/info/exclude"
+    for path in 'out/local"config' 'plain/"quoted"' 'out/caf\303\251' "$newline" "$tab"; do
+        echo "mine" > "$N/$path"
+    done
+    tree_branch quote-in-dir 'out/local"config'
+    tree_branch quote-file 'plain/"quoted"'
+    tree_branch backslash-in-dir 'out/caf\303\251'
+    tree_branch newline-file "$newline"
+    tree_branch tab-file "$tab"
     git -C "$N" fetch -q origin
     for branch in same-file:local.cfg file-for-dir:out dir-for-file:local.cfg/inside \
-        in-dir:out/deep/a below-file:out/deep/a/b over-parent:plain; do
+        in-dir:out/deep/a below-file:out/deep/a/b over-parent:plain \
+        'quote-in-dir:out/local"config' 'quote-file:plain/"quoted"' 'backslash-in-dir:out/caf\303\251' \
+        'newline-file:plain/two?lines' 'tab-file:plain/a?tab'; do
         path="${branch#*:}" branch="${branch%%:*}"
         # git agrees, and leaves the checkout as it was.
         ! git -C "$N" switch -q --no-overwrite-ignore --detach "origin/$branch" 2>/dev/null \
@@ -162,7 +185,72 @@ offers_ignored() {
         "beside mine mine mine " "files beside the ignored ones are no conflict"
 }
 
-run_dock_rows offers_order offers_refused offers_ignored
+# changed_choice <label> <branch> <change...> — the window is open with <branch>
+# offered when <change> runs; the request for that branch comes after it. Sets
+# BEFORE to the checkout's state in between.
+changed_choice() {
+    local label="$1" branch="$2"
+    shift 2
+    rm -f "$STUB_FIX"/launcher-up "$STUB_FIX"/launcher-release "$STUB_FIX"/checkouts-settled-*
+    switch_request "checkout=inner\\nbranch=$branch\\n"
+    set_codes settleholdswitch settle
+    start_supervisor
+    wait_for "$STUB_FIX/launcher-up" 300 || bad "$label: the window never settled"
+    assert_contains " $(offered 1)" " $branch " "$label: the open window offers the branch"
+    assert_eq "$(fact 1 "$branch" refusal)$(settled 1 blocked)" "" "$label: as one that can be chosen"
+    "$@"
+    BEFORE=$(nested_state)
+    touch "$STUB_FIX/launcher-release"
+    supervisor_rc 300
+    assert_eq "$RC $(launches)" "0 2" "$label: the launcher reopens once"
+}
+# changed_refused <label> <notice> — nothing moved, and the next window is told why.
+changed_refused() {
+    assert_eq "$(nested_state)" "$BEFORE" "$1: the checkout is byte-identical"
+    assert_eq "$(settled 2 notice)" "$2" "$1: the next window is told why"
+}
+edit_checkout() { echo "edited while open" >> "$N/content"; }
+add_ignored() { echo "mine" > "$N/late.cfg"; }
+hold_branch() { git -C "$N" worktree add -q "$TMP/offers-changed.$1" "$1" 2>/dev/null; }
+drop_branch() { git -C "$N" branch -q -D "$1"; }
+
+offers_changed() {
+    echo "T18: an offer that changed while the window was open is checked again"
+    local topic
+    dock_fixture offers-changed
+    add_nested inner
+    mkdir -p "$N/.git/info"
+    echo 'late.cfg' >> "$N/.git/info/exclude"
+    tree_branch late late.cfg
+    advance_nested topic "topic"
+    git -C "$N" fetch -q origin
+    git -C "$N" branch -q --track topic origin/topic
+    git -C "$N" branch local-only
+    git -C "$N" branch dropped
+
+    changed_choice "an edit" local-only edit_checkout
+    changed_refused "an edit" "refused to switch inner to local-only: the checkout has local changes"
+    git -C "$N" checkout -q -- content
+    changed_choice "a new ignored file" late add_ignored
+    changed_refused "a new ignored file" \
+        "refused to switch inner to late: it would replace the ignored file late.cfg"
+    assert_eq "$(cat "$N/late.cfg")" "mine" "a new ignored file: it is kept"
+    rm -f "$N/late.cfg"
+    changed_choice "a deleted branch" dropped drop_branch dropped
+    changed_refused "a deleted branch" "refused a branch switch: inner does not offer that branch"
+    changed_choice "a worktree takes a branch origin lacks" local-only hold_branch local-only
+    changed_refused "a worktree takes a branch origin lacks" \
+        "refused to switch inner to local-only: another worktree holds it and origin has no copy"
+
+    topic=$(git -C "$N" rev-parse refs/heads/topic)
+    changed_choice "a worktree takes a branch origin has" topic hold_branch topic
+    assert_eq "$(nested_branch) $(nested_head) $(settled 2 follows)" "(detached) $(origin_head topic) origin" \
+        "a worktree takes a branch origin has: it is followed from origin instead"
+    assert_eq "$(git -C "$TMP/offers-changed.topic" symbolic-ref HEAD) $(git -C "$N" rev-parse refs/heads/topic)" \
+        "refs/heads/topic $topic" "a worktree takes a branch origin has: the worktree keeps it"
+}
+
+run_dock_rows offers_order offers_refused offers_ignored offers_changed
 
 assert_no_launcher_left
 

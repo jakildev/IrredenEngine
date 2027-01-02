@@ -650,15 +650,21 @@ end
 local function buildStrip(width, widgets)
     local entries, key = stripEntries()
     app.stripKey = key
-    L.updateStrip(width, entries)
+    L.updateStrip(width, entries, app.stripPage)
     if #entries == 0 then return end
     widgets[#widgets + 1] = IRGui.makePanel(0, L.header.h, width, L.stripH, "", true)
     local captions = {}
-    for index, b in ipairs(L.strip.buttons) do
-        local id = app.checkouts.records[index].id
-        captions[index] = b.text
-        widgets[#widgets + 1] = WidgetList.mark("checkout" .. index - 1, IRGui.makeButton(b.x, b.y, b.w, b.h,
-            b.text, function() app.toggleCheckout(id) end, SMALL))
+    local function button(name, b, onClick)
+        widgets[#widgets + 1] = WidgetList.mark(name, IRGui.makeButton(b.x, b.y, b.w, b.h, b.text, onClick, SMALL))
+    end
+    for slot, b in ipairs(L.strip.buttons) do
+        local id = app.checkouts.records[b.index].id
+        captions[slot] = b.text
+        button("checkout" .. b.index - 1, b, function() app.toggleCheckout(id) end)
+    end
+    if L.strip.next then
+        button("checkoutsBack", L.strip.back, function() app.turnStrip(-1) end)
+        button("checkoutsNext", L.strip.next, function() app.turnStrip(1) end)
     end
     if IRTest then IRTest.report("checkoutStrip", table.concat(captions, "|")) end
 end
@@ -710,6 +716,12 @@ local function buildHeader(width)
     end
 
     app.refreshPicker()
+end
+
+-- Shows the page of nested checkouts @p step further on.
+function app.turnStrip(step)
+    app.stripPage = L.strip.page + step
+    buildHeader(L.header.w)
 end
 
 -- Rebuilds the header only when the fixtures caption moved, so a rescan never

@@ -647,9 +647,9 @@ changes nothing.
 checkout of a local branch, so the nested checkout takes the commit of origin's
 branch with a detached HEAD, and the supervisor writes
 `.git/irreden-launcher-follow` there: `branch=<name>`, `commit=<HEAD>` and
-`move=<hash of HEAD's newest reflog entry>`. Later Dock launches fast-forward
-that HEAD to origin's branch under the same rules as above, and rewrite the
-record. This is safe for these reasons:
+`move=<hash of the branch and HEAD's newest reflog entry>`. Later Dock launches
+fast-forward that HEAD to origin's branch under the same rules as above, and
+rewrite the record. This is safe for these reasons:
 
 - The other worktree has its own HEAD, index and files, and the switch and the
   merge here write none of them. They write no local branch either, so the
@@ -662,8 +662,13 @@ record. This is safe for these reasons:
   the supervisor would write for HEAD as it is now, and a symlink never counts.
   A commit, switch or reset by hand in the checkout changes the newest reflog
   entry and ends the following, also when HEAD comes back to the same commit;
-  the next launch drops the record. A lost or cut-short record does the same.
+  the next launch drops the record. A lost or cut-short record does the same,
+  and so does one with another branch's name in it, since `move` covers the name.
   The checkout is then on no branch, and nothing moves it.
+- Without evidence of the move there is no following. The newest reflog entry
+  must exist and be for the commit HEAD is on. In a repository that keeps no
+  reflog the switch still shows origin's commit, and the notice says that it
+  will not follow.
 - Following only moves forward. When origin rewrites the branch, the checkout
   stays and the branch can be chosen again, which takes the new history.
 - A signal waits until the switch or merge and its record are both written.
@@ -684,16 +689,22 @@ tips differ), `option_moved=1` (the followed branch can be chosen again) and
 `option_refusal` (why it cannot be chosen). `default=<branch>` with the same
 `default_` fields names origin's default branch, read from
 `refs/remotes/origin/HEAD`, also when it is past the cap. Without that ref no
-default is guessed. A reader ignores unknown keys, so an older copy still reads
-the names. A `notice=` line ahead of the first record is the outcome of the
-last switch request and is written for one session.
+default is guessed. When the ref names a branch origin no longer has, `default`
+carries that as its refusal, also when a local branch of the name is left; that
+branch keeps its own `option` line. A reader ignores unknown keys, so an older
+copy still reads the names. A `notice=` line ahead of the first record is the
+outcome of the last switch request and is written for one session.
 
 Each record is a button in a row below the window header, `<name>: <branch>`;
 the row is absent, and takes no space, without a record. The button opens the
-chooser page for that checkout in one click. Settings opens the same page from
-its title row. The page shows one record at a time, with its state, the
-branches as rows with their age and remarks, Switch, and Default branch, the
-one control that returns to origin's default. With more than one record a
+chooser page for that checkout in one click. The buttons wrap to three rows at
+most, with whole captions while they fit; past that long captions are cut, then
+the buttons are split into pages that two buttons at the end of the third row
+turn, so every checkout keeps a button with its name and branch. In a window too
+short for both, the Launch panel leaves out its option controls. Settings opens
+the same page from its title row. The page shows one record at a time, with its
+state, the branches as rows with their age and remarks, Switch, and Default
+branch, the one control that returns to origin's default. With more than one record a
 dropdown above them picks which. A branch that cannot be chosen is dimmed,
 the reason shows when it is selected, and the button it applies to is off, so
 a refusal shows before the window closes. The page has the whole panel, and
@@ -1089,8 +1100,8 @@ A four-zone dockspace (`ui_dockspace` layout API, serialized to settings):
 - **Header.** Title, the worktree picker (only with two or more configured
   roots, D7-v2), the fixtures filter, Settings, and the supervised-only Update.
   Below it, only with nested checkouts, a row of buttons names each one and its
-  branch and opens its branches (D6). Past three rows the last button counts the
-  rest.
+  branch and opens its branches (D6). Past three rows, two buttons page through
+  them.
 - **Left — catalog tree.** Groups from `group` paths, collapsible, with a
   filter text input over name, tags, description and tier. Favourites float to
   a pinned group. Invalid manifests and manifest-less directories show in a
@@ -1324,13 +1335,18 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
     later launches advance it, while that worktree's HEAD, branch, index bytes
     and files stay identical. The checkout stays byte-identical when offline,
     edited, fetched with a refspec that leaves the branch out, in a bisect,
-    moved away and back by hand, with a record that is damaged or a symlink,
-    and when origin rewrote or deleted the branch.
+    moved away and back by hand, with a record that is damaged, names another
+    branch or is a symlink, with a reflog that is missing, empty or lacks the
+    move, and when origin rewrote or deleted the branch.
   - **The offers** (`test_ir_launcher_nested_offers.sh`). Order, ties, a name on
     both sides, the cap with more than 24 local branches, the default past the
-    cap, and each refusal in the report followed by the same refusal of a
-    request. Six collisions between an ignored file or directory and a tracked
-    one match what git refuses.
+    cap, a default only a local copy is left of, and each refusal in the report
+    followed by the same refusal of a request. Eleven collisions between an
+    ignored file or directory and a tracked one match what git refuses, five of
+    them with names git prints quoted. Five changes made while the window is
+    open, between the offer and the request for it, are each judged again: an
+    edit, a new ignored file, a deleted branch, and a worktree that takes a
+    branch with and without a copy at origin.
   - **No leftovers.** After the script exits, no pid it logged is alive.
   - **Pass-through.** Any other exit code ends the loop with that code and no
     build. `--update` alone runs one update and exits non-zero on a failed
@@ -1367,7 +1383,9 @@ harness (`--gui-session`), the way the voxel editor's sessions are.
   each and its branch and one click opens its branches; a refused choice shows
   its reason and asks for nothing; the fourth checkout and another branch, and
   the default past the listed branches, each ask for exactly that; Settings
-  opens the same page), `checkout_follow` (no `--catalog-root`: when the report
+  opens the same page), `checkout_overflow` (over a committed file of 45
+  checkouts, the first and the last page of the header name their checkouts and
+  branches, and one click on a name there opens its branches), `checkout_follow` (no `--catalog-root`: when the report
   moves to another branch, that branch's creation replaces the old row, and
   Build and Run name its target in the checkout's root).
 - `fleet-luajit creations/launcher/test/checkouts.lua` — the checkouts file
