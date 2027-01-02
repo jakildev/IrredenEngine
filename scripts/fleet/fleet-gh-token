@@ -67,20 +67,58 @@ if [[ ! -r "$KEY_PATH" ]]; then
     exit 1
 fi
 
-# Private signing key — warn (never fail) if it is group- or other-readable, so
-# a key checked out with loose perms surfaces in the logs without blocking the
-# mint. stat's perm-bit flag differs by platform: GNU/Linux `-c %a`, BSD/macOS
-# `-f %Lp`; try both and skip silently if neither is available. The last two
-# octal digits are the group/other bits; read is set in 4-7.
-key_perms=$(stat -c '%a' "$KEY_PATH" 2>/dev/null || stat -f '%Lp' "$KEY_PATH" 2>/dev/null || true)
-if [[ "${key_perms: -2:1}" =~ [4567] || "${key_perms: -1}" =~ [4567] ]]; then
-    echo "fleet-gh-token: warning: private key $KEY_PATH is group/other-readable (perms $key_perms); chmod 600 recommended" >&2
-fi
-
 STATE_DIR="${FLEET_STATE_DIR:-$HOME/.fleet/state}"
 CACHE_FILE="$STATE_DIR/gh-app-token.json"
 LOCK_DIR="$STATE_DIR/gh-app-token.lock"
 mkdir -p "$STATE_DIR"
+
+# A group- or other-readable signing key is warned about once per fault (path
+# plus mode) and never fails the mint. The alert file stands until the mode reads
+# narrow, because some callers discard stderr. Every write groups its redirect:
+# an open that fails would otherwise print on every call.
+_check_key_perms() {
+    local record="$STATE_DIR/gh-app-token.key-perms"
+    local alert="${FLEET_ALERTS_DIR:-$HOME/.fleet/alerts}/gh-token-key-perms"
+    local mode since="" seen_mode="" seen_path="" file
+
+    # stat's mode flag differs by platform: GNU `-c %a`, BSD/macOS `-f %Lp`. No
+    # mode read means unknown, which neither warns nor clears.
+    mode=$(stat -c '%a' "$KEY_PATH" 2>/dev/null || stat -f '%Lp' "$KEY_PATH" 2>/dev/null || true)
+    [[ "$mode" =~ ^[0-7]+$ ]] || return 0
+
+    # The last two octal digits are the group and other bits; read is set in 4-7.
+    if [[ ! "${mode: -2:1}" =~ [4567] && ! "${mode: -1}" =~ [4567] ]]; then
+        for file in "$record" "$alert"; do
+            if [[ -e "$file" ]]; then
+                rm -f "$file" 2>/dev/null || true
+            fi
+        done
+        return 0
+    fi
+
+    if [[ -f "$record" ]]; then
+        { read -r since seen_mode seen_path <"$record"; } 2>/dev/null || true
+    fi
+    if [[ "$seen_mode" != "$mode" || "$seen_path" != "$KEY_PATH" ]]; then
+        since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        echo "fleet-gh-token: warning: private key $KEY_PATH is group/other-readable (perms $mode); chmod 600 recommended" >&2
+        { printf '%s %s %s\n' "$since" "$mode" "$KEY_PATH" >"$record"; } 2>/dev/null || true
+    elif [[ -e "$alert" ]]; then
+        return 0
+    fi
+    {
+        mkdir -p "${alert%/*}" &&
+            printf "gh-token-key-perms since=%s mode=%s path='%s' group/other-readable; chmod 600\n" \
+                "$since" "$mode" "${KEY_PATH//\'/}" >"$alert"
+    } 2>/dev/null || true
+}
+
+# Native Windows mode bits are synthetic and say nothing about who can read the
+# key, so there is nothing to check there.
+case "$OSTYPE" in
+    msys* | cygwin*) ;;
+    *) _check_key_perms ;;
+esac
 
 STALE_MARGIN_SECONDS=300
 
