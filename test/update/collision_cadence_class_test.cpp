@@ -46,6 +46,7 @@
 #include <list>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -380,6 +381,131 @@ EntityId makeSleepingBody(World &world, bool affectedByGravity = false) {
     }
     EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
     return sleeper;
+}
+
+// A body resting on its own floor plane that meets no collider.
+EntityId makeFloorSleeper(vec3 position) {
+    return IREntity::createEntity(
+        C_LocalTransform{position},
+        C_Velocity3D{vec3(0.0f)},
+        C_Acceleration3D{0.0f, 0.0f, 20.0f},
+        C_ColliderIso3DAABB{vec3(0.25f)},
+        C_CollisionLayer{kLayer, 0u, true},
+        C_CollisionResponse{0.0f, 0.0f, true, position.z + 0.25f}
+    );
+}
+
+// A body that sweeps two blocks along x, centered on `site`, in the next update
+// its class is due in.
+EntityId makeSweepingBody(vec3 site, IRSystem::CadenceClassId cls) {
+    const int updates = cls == kFarClass ? kFarCadence : 1;
+    const float interval =
+        static_cast<float>(updates) * static_cast<float>(IRTime::deltaTime(IRTime::UPDATE));
+    const EntityId body = IREntity::createEntity(
+        C_LocalTransform{site - vec3(1.0f, 0.0f, 0.0f)},
+        C_Velocity3D{vec3(2.0f / interval, 0.0f, 0.0f)},
+        C_ColliderIso3DAABB{vec3(0.5f)},
+        C_CollisionLayer{IRComponents::COLLISION_LAYER_PARTICLE, kLayer, true},
+        C_CollisionResponse{0.0f, 0.0f, false}
+    );
+    if (cls == kFarClass) {
+        IREntity::setComponent(body, C_CadenceClass<1>{});
+    }
+    return body;
+}
+
+struct WakeOutcome {
+    std::vector<vec3> positions_;
+    std::vector<vec3> velocities_;
+    // Woken by both classes, by class 0 alone, by the slow class alone, by none.
+    std::array<bool, 4> asleep_{};
+    std::size_t admitted_ = 0;
+    // By site, the sleepers the executors list once the update has ended.
+    std::set<std::size_t> listed_;
+    std::size_t listedNextUpdate_ = 0;
+    bool strangerSleepsOn_ = false;
+
+    bool operator==(const WakeOutcome &) const = default;
+};
+
+WakeOutcome wakeFromBothClasses(int workers) {
+    World world(kFarCadence, workers);
+    const std::array<vec3, 4> sites{
+        vec3(8.0f, 4.0f, 8.0f),
+        vec3(8.0f, 12.0f, 8.0f),
+        vec3(8.0f, 20.0f, 8.0f),
+        vec3(8.0f, 28.0f, 8.0f)
+    };
+    std::array<EntityId, 4> sleepers{};
+    for (std::size_t site = 0; site < sites.size(); ++site) {
+        sleepers[site] = makeFloorSleeper(sites[site]);
+    }
+    for (int i = 0; i < 80; ++i) {
+        IREntity::createEntity(
+            C_LocalTransform{sites[0]},
+            C_ColliderIso3DAABB{vec3(0.25f)},
+            C_CollisionLayer{kLayer, 0u, true},
+            C_Static{}
+        );
+    }
+    world.tick(40);
+    for (EntityId sleeper : sleepers) {
+        EXPECT_TRUE(IRPrefab::Collision::isSleeping(sleeper));
+    }
+    // One update short of the next one both classes are due in.
+    world.tickToFarDue();
+    world.tick(kFarCadence - 1);
+
+    std::vector<EntityId> bodies;
+    for (int i = 0; i < 600; ++i) {
+        bodies.push_back(makeSweepingBody(sites[0], IRSystem::kDefaultCadenceClass));
+        bodies.push_back(makeSweepingBody(sites[0], kFarClass));
+    }
+    bodies.push_back(makeSweepingBody(sites[1], IRSystem::kDefaultCadenceClass));
+    bodies.push_back(makeSweepingBody(sites[2], kFarClass));
+    world.tick();
+    EXPECT_TRUE(IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass));
+
+    const auto *response =
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(world.response_);
+    WakeOutcome outcome;
+    for (std::size_t site = 0; site < sites.size(); ++site) {
+        outcome.asleep_[site] = IRPrefab::Collision::isSleeping(sleepers[site]);
+    }
+    outcome.admitted_ = response->sleeperWakes_.sleeperCount();
+    for (const std::vector<EntityId> &ids : response->wakeIdsByWorker_) {
+        for (EntityId id : ids) {
+            outcome.listed_.insert(
+                static_cast<std::size_t>(
+                    std::find(sleepers.begin(), sleepers.end(), id) - sleepers.begin()
+                )
+            );
+        }
+    }
+    for (EntityId body : bodies) {
+        outcome.positions_.push_back(positionOf(body));
+        outcome.velocities_.push_back(IREntity::getComponent<C_Velocity3D>(body).velocity_);
+    }
+    world.tick();
+    for (const std::vector<EntityId> &ids : response->wakeIdsByWorker_) {
+        outcome.listedNextUpdate_ += ids.size();
+    }
+    outcome.strangerSleepsOn_ = IRPrefab::Collision::isSleeping(sleepers[3]);
+    return outcome;
+}
+
+TEST(CollisionCadenceClassWakeTest, WakesOfEveryDueClassLandOnceInThatUpdate) {
+    const WakeOutcome serial = wakeFromBothClasses(0);
+    EXPECT_EQ(serial.asleep_, (std::array<bool, 4>{false, false, false, true}));
+    EXPECT_EQ(serial.admitted_, 3u);
+    EXPECT_EQ(serial.listed_, (std::set<std::size_t>{0u, 1u, 2u}));
+    EXPECT_EQ(serial.listedNextUpdate_, 0u);
+    EXPECT_TRUE(serial.strangerSleepsOn_);
+    // The bodies of the solid site stop on its face, whatever their class.
+    EXPECT_FLOAT_EQ(serial.positions_[0].x, 7.25f);
+    EXPECT_FLOAT_EQ(serial.positions_[1].x, 7.25f);
+
+    EXPECT_EQ(wakeFromBothClasses(2), serial);
 }
 
 std::optional<ContactRecord> contactOf(const C_ContactBuffer &buffer, EntityId a, EntityId b) {
