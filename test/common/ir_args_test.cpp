@@ -469,6 +469,28 @@ TEST(IRArgsScriptedRunTest, RecognizesEveryAutomatedVerbIndependentOfFrameCount)
     EXPECT_FALSE(interactive.isScriptedRun());
 }
 
+TEST(StartupTest, OnlyPlainNormalWindowWaitsForDismissal) {
+    using Mode = IRWindow::WindowMode;
+    const auto attended = [](Mode mode, bool active, std::vector<std::string> tokens) {
+        Parser parser(nullptr, Common::ENGINE);
+        Argv argv(std::move(tokens));
+        parser.parse(argv.argc(), argv.argv());
+        return IREngine::detail::attendedRun(parser, mode, active);
+    };
+    EXPECT_TRUE(attended(Mode::NORMAL, false, {"prog"}));
+    for (auto mode : {Mode::BACKGROUND, Mode::HIDDEN, Mode::OFFSCREEN}) {
+        EXPECT_FALSE(attended(mode, false, {"prog"}));
+    }
+    EXPECT_FALSE(attended(Mode::NORMAL, true, {"prog"}));
+    for (auto flag :
+         {"--auto-screenshot", "--auto-record", "--auto-profile", "--exit-after-frames"}) {
+        EXPECT_FALSE(attended(Mode::NORMAL, false, {"prog", flag, "5"})) << flag;
+    }
+    for (auto flag : {"--auto-record-realtime", "--help-probe"}) {
+        EXPECT_FALSE(attended(Mode::NORMAL, false, {"prog", flag})) << flag;
+    }
+}
+
 TEST(IRArgsExitAfterFramesTest, SpaceAndInlineFormsReadBack) {
     Parser p(nullptr, Common::ENGINE);
     Argv a({"prog", "--exit-after-frames", "60"});

@@ -49,3 +49,19 @@ spend tens of seconds inlining the repeated analytic intersections in the
 sun receiver shaders. The shared GLSL sampler limits that inlining on
 drivers advertising `GL_NV_gpu_shader5`. When changing the limit, check all
 lighting variants and compare real captures and steady frame times.
+
+## Script failures
+
+By default, `runScript` uses `ScriptErrorPolicy::FAIL_LOAD`. A load error before
+the loop fails the run. Once updates begin, including the priming update, the
+same error only logs. Use `LOG` for optional startup scripts and `FAIL_RUN`
+to fail in either phase. Configuration loading keeps its fallback defaults.
+
+A failed startup, including `IRRun.fail`, reports its reason on stderr.
+A normal interactive window shows the first line in Irreden Mono until
+Escape or window close, even with `loading_screen = false`. A message longer
+than the screen scrolls with Up/Down, Page Up/Page Down and Home/End.
+Scripted runs, positive frame caps, active captures and other window modes
+skip the wait.
+`IREngine::gameLoop()` shuts down without a frame and exits the process
+with failure even if the creation would otherwise discard the return value.

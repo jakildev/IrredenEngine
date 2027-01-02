@@ -117,6 +117,7 @@ add_executable(IrredenEngineTest
   math/sdf_test.cpp
   profile/process_memory_test.cpp
   profile/profile_report_test.cpp
+  render/startup_test.cpp
   render/camera_mouse_rotate_reset_test.cpp
   render/camera_pan_pivot_test.cpp
   render/camera_yaw_test.cpp

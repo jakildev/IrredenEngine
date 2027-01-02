@@ -44,11 +44,8 @@ Metal's `metal_frame_overlap` controls submission overlap and pacing before INPU
 
 ## Lua wiring
 
-`setupLuaBindings(std::vector<LuaBindingRegistration>)` runs before
-`gameLoop()`; each registration mutates `LuaScript`'s `sol::state`, so
-creations register enum/type/component bindings there, before the first
-script runs. `runScript(fileName)`: a bare filename resolves from
-`ExeDir/<ExeStem>/`, a path with a directory component from cwd.
+Register Lua bindings before running scripts. Bare filenames resolve under the creation’s scripts directory.
+`runScript` defaults to `FAIL_LOAD` ([startup failures](../../docs/design/engine-startup.md#script-failures)).
 
 ## Init-affecting runtime params
 

@@ -393,7 +393,10 @@ void registerLuaBindings() {
         // runtime (returns 0); in EVAL builds it registers via the dynamic
         // path and parks the SystemId as the `LuaWaveTickSysId` global so
         // resolveLuaWaveTickId can pick it up below.
-        script.scriptFile(IREngine::resolveScriptPath("main.lua").c_str());
+        IREngine::runScript("main.lua");
+        if (!IREngine::getWorld().failureReason().empty()) {
+            return;
+        }
 
         const IRSystem::SystemId waveSysId = resolveLuaWaveTickId(script);
 
