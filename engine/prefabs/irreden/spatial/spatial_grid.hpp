@@ -75,14 +75,16 @@ class SpatialGrid {
         , m_hits{std::exchange(other.m_hits, {})}
         , m_hitsUsed{std::exchange(other.m_hitsUsed, 0)}
         , m_touchedSlots{std::exchange(other.m_touchedSlots, {})} {}
-    // Copies or moves into `other` before touching this grid, so a failed
-    // assignment leaves this grid as it was.
-    SpatialGrid &operator=(SpatialGrid other) noexcept {
-        std::swap(m_cellSize, other.m_cellSize);
-        m_cells.swap(other.m_cells);
-        m_hits.swap(other.m_hits);
-        std::swap(m_hitsUsed, other.m_hitsUsed);
-        m_touchedSlots.swap(other.m_touchedSlots);
+    // Both assignments finish building their replacement before touching this
+    // grid, so a failed copy leaves it as it was.
+    SpatialGrid &operator=(const SpatialGrid &other) {
+        SpatialGrid copy{other};
+        swap(copy);
+        return *this;
+    }
+    SpatialGrid &operator=(SpatialGrid &&other) noexcept {
+        SpatialGrid moved{std::move(other)};
+        swap(moved);
         return *this;
     }
 
@@ -229,6 +231,14 @@ class SpatialGrid {
     // The occupied slots of m_cells. Its capacity always covers a half-full
     // table, so listing a slot never allocates.
     std::vector<std::uint32_t> m_touchedSlots;
+
+    void swap(SpatialGrid &other) noexcept {
+        std::swap(m_cellSize, other.m_cellSize);
+        m_cells.swap(other.m_cells);
+        m_hits.swap(other.m_hits);
+        std::swap(m_hitsUsed, other.m_hitsUsed);
+        m_touchedSlots.swap(other.m_touchedSlots);
+    }
 
     // The slot holding `key`, or the empty slot it belongs in. Requires a
     // non-empty table.

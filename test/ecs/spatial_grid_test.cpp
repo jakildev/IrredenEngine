@@ -20,6 +20,7 @@
 #include <random>
 #include <stdexcept>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,15 @@ namespace {
 
 using IRPrefab::Spatial::SpatialGrid;
 using IRPrefab::Spatial::SpatialHit;
+
+template <typename Grid>
+concept HasBothAssignmentSignatures = requires {
+    static_cast<Grid & (Grid::*)(const Grid &)>(&Grid::operator=);
+    static_cast<Grid & (Grid::*)(Grid &&) noexcept>(&Grid::operator=);
+};
+static_assert(HasBothAssignmentSignatures<SpatialGrid>);
+// A noexcept copy would end the process when an allocation fails.
+static_assert(!std::is_nothrow_copy_assignable_v<IRComponents::C_SpatialIndex>);
 
 bool containsId(const std::vector<SpatialHit> &hits, IREntity::EntityId id) {
     return std::any_of(hits.begin(), hits.end(), [id](const SpatialHit &h) { return h.id_ == id; });
@@ -661,6 +671,26 @@ TEST(SpatialGridTest, FailedAssignmentKeepsLiveHitsAndCanBeRetried) {
     EXPECT_GT(allowed, 0u);
     grid.queryRadius(IRMath::vec3(0.0f), 2000.0f, hits);
     EXPECT_EQ(hits.size(), 200u);
+}
+
+TEST(SpatialGridTest, FailedCopyAssignmentOfTheComponentReachesTheCaller) {
+    IRComponents::C_SpatialIndex source;
+    source.grid_.reserve(1000);
+    source.grid_.insert(1, IRMath::vec3(0.0f));
+    IRComponents::C_SpatialIndex destination;
+    const IRMath::vec3 liveHit(5.0f, 0.0f, 0.0f);
+    destination.grid_.insert(2, liveHit);
+    std::vector<SpatialHit> hits;
+
+    EXPECT_FALSE(finishesWithin(0, [&] { destination = source; }));
+    destination.grid_.queryRadius(liveHit, 1.0f, hits);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits.front().id_, 2u);
+
+    destination = source;
+    destination.grid_.queryRadius(IRMath::vec3(0.0f), 10.0f, hits);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits.front().id_, 1u);
 }
 
 TEST(SpatialGridTest, OversizedReserveIsRejectedAndKeepsLiveHits) {
