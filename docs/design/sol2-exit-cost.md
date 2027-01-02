@@ -398,11 +398,29 @@ python3 scripts/perf/capture_evidence.py $D
 | Records | [`share-6455bb648.json`](assets/sol2-exit-cost/share-6455bb648.json), [`share-50d27acd3.json`](assets/sol2-exit-cost/share-50d27acd3.json) | [`sol2-exit-twin/manifest.json`](../perf/build-time/darwin-arm64-m4-max-m4-max/sol2-exit-twin/manifest.json) |
 | Kind | unguarded diagnostics, like the ranking. Other builds ran on the host during both, so read the shares, not the seconds | `GUARDED`, and accepted by `capture_evidence.py` |
 
-All three commits are on this change's branch. The share builds are older than
-the layer's present form: the checks on relative indices, missing arguments,
-closures and `__call`, and `addMethod` and `isRegistered`, came later. Those
-are in the prototype's own files, so they do not touch the script module's
-shares.
+The three commits were on this change's branch until it was rebased onto
+`master` on 2027-01-02. Neither the branch nor `master` contains them now.
+Each record carries its commit's full id, and fetching the branch's head from
+before the rebase, `098a1d1fedcca9a96c8b77050865dbf6f3860434`, brings all
+three for as long as GitHub keeps it. It fetched on 2027-01-02. The share
+builds are older than the layer's present form: the checks on relative
+indices, missing arguments, closures and `__call`, and `addMethod` and
+`isRegistered`, came later. Those are in the prototype's own files, so they do
+not touch the script module's shares.
+
+The twin comparison does not rest on that commit. The six files the two units
+are made of had the git blob ids below at `a02f57746`, and
+`git rev-parse <commit>:<path>` prints the same id on every commit where a
+file is unchanged. The capture is taken again only if one of the six differs.
+
+| File | Blob id at `a02f57746` |
+|---|---|
+| `test/script/sol2_exit_prototype/hierarchy_bindings.cpp` | `9255f11d920f5025773a835dd98fdcd8bf84a09e` |
+| `test/script/sol2_exit_prototype/hierarchy_bindings.hpp` | `13f62204e9fc463dfd3a962888ff70ffc2ca2311` |
+| `test/script/sol2_exit_prototype/owned_lua.hpp` | `7d00f0c49f15598e4ed2cb98fd8c0de1c59234ef` |
+| `test/script/sol2_exit_prototype/sol2_twin.cpp` | `b5240f2705a22f89386544011b65d82744c76637` |
+| `test/script/sol2_exit_prototype/sol2_twin.hpp` | `2961fd2ecff978c8c0cafca7917dcfe09a4aad48` |
+| `engine/script/include/irreden/script/lua_hierarchy_bindings.hpp` | `913a7224b23183294e89683fcdaaff3d3c9dcfa8` |
 
 ### How a unit's time is split
 
