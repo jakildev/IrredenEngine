@@ -1,5 +1,6 @@
 """Decline-memory parsing shared by queue election and runtime routing."""
 
+import hashlib
 import json
 import os
 import re
@@ -105,8 +106,16 @@ def metadata(kind, record, role=None, extra=None):
         return None
     if stored_role and role and stored_role != role:
         return None
-    if not stored or current > stored:
+    if not stored:
         return None
+    if current > stored:
+        digest = keyed.get("issue_digest", "")
+        if (marker != "objection" or kind not in ("plan", "task", "stack", "planreview")
+                or not re.fullmatch("[0-9a-f]{64}", digest)):
+            return None
+        _, repo, number, *_ = target_line.split(":")
+        if issue_changed(Path(state) / "issues" / repo / f"{number}.json", current, digest):
+            return None
     shadow = int(keyed["shadow_merged_pr"]) \
         if keyed.get("shadow_merged_pr", "").isdigit() else None
     return {"updated_at": stored, "reason": reason, "role": stored_role,
@@ -129,6 +138,48 @@ def routing_labels(labels):
     names = (label["name"] if isinstance(label, dict) else label for label in labels)
     return tuple(sorted(name for name in names
                         if name not in IGNORED and not name.startswith(CLAIMS)))
+
+
+DECLINE_PREFIX = re.compile(r"declined: [\w-]+/[\w-]+ @[\w-]+-[\w-]+(?:\s|$)")
+
+
+def issue_digest(issue, comments, *, cached=False):
+    """Compare REST and screened scout threads by stable node id and content."""
+    def normalize(text):
+        return ("" if text is None else text).replace("\r\n", "\n").replace("\r", "\n")
+
+    if not isinstance(comments, list) or not isinstance(issue["labels"], list):
+        raise ValueError("incomplete issue thread")
+    answers = []
+    for row in comments:
+        if cached:
+            if row.get("withheld"):
+                continue
+        else:
+            trusted = fleet_trust.rest_trusted(row)
+            if trusted is None:
+                raise ValueError("unknown comment author")
+            # The full thread is fetched after the issue that supplied the stamp.
+            if not trusted or row["created_at"] > issue["updated_at"]:
+                continue
+        body = normalize(row["body"])
+        if not DECLINE_PREFIX.match(body):
+            answers.append((row["id" if cached else "node_id"], body))
+    content = [normalize(issue["title"]), normalize(issue["body"]),
+               routing_labels(issue["labels"]), sorted(answers)]
+    return hashlib.sha256(json.dumps(content).encode()).hexdigest()
+
+
+def issue_changed(path, current, digest):
+    # A follower can receive the new projection before the screened thread.
+    try:
+        issue = json.loads(path.read_text(encoding="utf-8"))
+        if (not fleet_trust.is_screened(issue) or issue.get("withheld")
+                or issue["updatedAt"] < current):
+            return False
+        return issue_digest(issue, issue["comments"], cached=True) != digest
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def records(rows, repo, number, *, cached=False):
@@ -289,6 +340,11 @@ def publish(slug, line, role, agent, mode, value, comment, state):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1] == "issue-digest":
+            issue = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+            comments = fleet_github.load_pages(Path(sys.argv[3]).read_text(encoding="utf-8"))
+            print(issue_digest(issue, comments))
+            sys.exit(0)
         if sys.argv[1] == "codex-device":
             sys.exit(0 if codex_device_decline(sys.argv[2]) else 1)
         if sys.argv[1] == "check":

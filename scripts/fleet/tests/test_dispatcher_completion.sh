@@ -510,6 +510,55 @@ complete >/dev/null
 assert_eq "$(sed -n 4p "$FLEET_STATE_DIR/declined/task-engine-42")" "shadow_merged_pr=900" \
     "a post-TTL decline with no fresh shadow preserves exact-target evidence"
 
+echo "T8: only an issue objection snapshots the full thread"
+assert_absent "$(cat "$GH_LOG")" "comments?per_page" "temporary decline skips the full thread"
+assert_absent "$(cat "$FLEET_STATE_DIR/declined/task-engine-42")" "issue_digest=" "temporary decline has no digest"
+printf '%s\n' '{"title":"Title","body":null,"labels":[{"name":"fleet:queued"}],"updated_at":"2026-09-06T18:30:00Z"}' > "$FIX/issue.json"
+cat > "$FIX/wait.json" <<'EOF'
+[{"node_id":"a","author_association":"OWNER","created_at":"2026-09-06T16:00:00Z","body":"first\r\nline"}]
+[{"node_id":"b","author_association":"NONE","created_at":"2026-09-06T17:30:00Z","body":"outside"},
+ {"node_id":"c","author_association":"MEMBER","created_at":"2026-09-06T18:30:01Z","body":"later"},
+ {"node_id":"d","user":{"type":"Bot"},"created_at":"2026-09-06T18:30:00Z","body":"second page"}]
+EOF
+objection() {
+    comments "[{$BY_OWNER,\"created_at\":\"2026-09-06T17:26:19Z\",\"body\":\"declined: worker/opus @mac-pool-3 $2 reason\"}]"
+    record 1 "$1:engine:42" "" "" 900 codex
+    complete >/dev/null
+}
+objection plan '[objection]'
+memory="$FLEET_STATE_DIR/declined/plan-engine-42"
+assert_eq "$(grep -cF 'issues/42/comments?per_page=100 --paginate' "$GH_LOG")" 1 "one paginated thread read"
+assert_contains "$(sed -n 6p "$memory")" "issue_digest=" "digest follows shadow and runtime"
+python3 - "$SCRIPT_DIR" <<'PYTEST' && ok "screened thread matches until the later answer" || bad "snapshot mismatch"
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import fleet_decline, fleet_trust
+path = Path(os.environ['FLEET_STATE_DIR']) / 'issues/engine/42.json'
+path.parent.mkdir(parents=True, exist_ok=True)
+issue = dict(number=42, updatedAt='2026-09-06T18:31:00Z', title='Title', body='',
+             labels=['fleet:queued', 'fleet:planning-linux-pool-1'],
+             comments=[dict(id='a', body='first\nline'), dict(id='d', body='second page')])
+fleet_trust.mark_screened(issue)
+for expected in (True, False):
+    path.write_text(json.dumps(issue), encoding='utf-8')
+    if bool(fleet_decline.metadata('plan', issue, 'worker')) != expected:
+        sys.exit(1)
+    issue['comments'].append(dict(id='c', body='later'))
+PYTEST
+WAIT_FAILURE=1 objection plan '[objection]'
+assert_contains "$(cat "$memory")" "[objection] reason" "failed thread still records objection"
+assert_absent "$(cat "$memory")" "issue_digest=" "failed thread drops digest"
+for kind in task feedback; do
+    if [[ "$kind" == task ]]; then marker='[delivered-by #77]'; else marker='[objection]'; fi
+    objection "$kind" "$marker"
+    memory="$FLEET_STATE_DIR/declined/$kind-engine-42"
+    assert_contains "$(cat "$memory")" "$marker reason" "$kind recorded"
+    assert_absent "$(cat "$memory")" "issue_digest=" "$kind $marker has no digest"
+    assert_absent "$(cat "$GH_LOG")" "comments?per_page" "$kind $marker skips the full thread"
+done
+issue ''; comments '[]'
+
 echo "T8a: a Codex device failure returns the last grant and the next election goes to Claude"
 for reason in "RESULT=NO-DISPLAY exit=69" "RuntimeError: No Metal device" "missing Metal device"; do
     printf '5' > "$COUNTS_DIR/task-engine-42"

@@ -1798,13 +1798,23 @@ assess_target_completion() {
 # PR from the opus lane it was escalated to. $1 = target, $2 = updated_at,
 # $3 = detail, $4 = role, $5 = dispatch-snapshotted shadow PR, $6 = runtime.
 remember_decline() {
-    local f shadow="${5:-}" runtime="${6:-}" prior=""
-    f="$STATE_DIR/declined/$(fleet_target_key "$1")"
+    local f shadow="${5:-}" runtime="${6:-}" prior="" key slug digest=""
+    key=$(fleet_target_key "$1")
+    f="$STATE_DIR/declined/$key"
     [[ -n "$2" ]] || return 0
     mkdir -p "${f%/*}" 2>/dev/null || true
     if [[ -z "$shadow" && -f "$f" ]]; then
         prior=$(sed -n 's/^shadow_merged_pr=\([0-9][0-9]*\)$/\1/p' "$f" | head -n 1)
         [[ "$prior" =~ ^[0-9]+$ ]] && shadow="$prior"
+    fi
+    if [[ "$3" == "declined this iteration: [objection] "* ]] &&
+            fleet_parse_target "$1" && [[ "$FLEET_TARGET_KIND" =~ ^(plan|task|stack|planreview)$ ]]; then
+        slug=$(plan_repo_slug "$FLEET_TARGET_REPO")
+        if gh api "repos/$slug/issues/$FLEET_TARGET_NUM/comments?per_page=100" --paginate \
+                > "$ASSESS_TMP/$key.thread.json" 2>/dev/null; then
+            digest=$(python3 "$FLEET_LIB_DIR/fleet_decline.py" issue-digest \
+                "$ASSESS_TMP/$key.issue.json" "$ASSESS_TMP/$key.thread.json" | tr -d '\r') || digest=""
+        fi
     fi
     printf '%s\n%s\n%s\n' "$2" "$3" "${4:-}" > "$f" 2>/dev/null || return 0
     [[ "$shadow" =~ ^[0-9]+$ ]] && printf 'shadow_merged_pr=%s\n' "$shadow" >> "$f" 2>/dev/null
@@ -1814,6 +1824,9 @@ remember_decline() {
         printf 'device=unavailable\n' >> "$f" 2>/dev/null || return 0
         target_dispatch_handback "$1"
         log "$1: Codex device unavailable, grant returned for Claude"
+    fi
+    if [[ -n "$digest" ]]; then
+        printf 'issue_digest=%s\n' "$digest" >> "$f" 2>/dev/null || return 0
     fi
 }
 

@@ -622,7 +622,7 @@ def _candidates(slice_data, lane_default, host, fable_blocked=False, declined_on
         tasks = [task for task in tasks if _pinned_to_host(task, host)]
 
     def _unblocked(rows):
-        # A work item this host declined at its current updatedAt is not
+        # A work item under an active local decline is not
         # claimable here: it neither counts toward the election nor reaches the
         # dispatcher's claim walk. (A numberless record still counts — the
         # dispatcher simply has nothing to claim for it, target None.)
@@ -699,16 +699,8 @@ def _candidates(slice_data, lane_default, host, fable_blocked=False, declined_on
 # (FLEET_TARGET_CLAIM / FLEET_TARGET_RELEASE); this module only produces the
 # lines the dispatcher walks (fleet-dispatcher assign_for_pane).
 
-# Decline memory. One file per declined target under
-# $FLEET_STATE_DIR/declined/, named from the target key with `:` replaced by
-# `-` (including a stack target's base-PR suffix),
-# written by fleet-dispatcher on the completion contract's `declined` verdict
-# (`fleet-claim decline` posts the record; the dispatcher reads it at exit);
-# its first line is the target's post-release `updated_at`. An item declined at that
-# stamp is not offered again on this host until the item CHANGES — a new
-# comment, a label, a push — or the file ages past the TTL; without this the
-# claim-time gate cannot see a refusal the iteration only discovers by reading
-# the body.
+# The claim gate cannot see an objection discovered while reading the thread.
+# Issue objections survive claim churn while the screened content still matches.
 DECLINE_TTL_SECONDS = fleet_decline.DECLINE_TTL_SECONDS
 # An unmarked decline says nothing durable about the item, so it expires after
 # this much time. Reason patterns still classify it for reporting and runtime
@@ -736,25 +728,9 @@ def decline_reason_class(detail):
 
 
 def _decline_metadata(kind, record, role=None, extra=None):
-    """Validated metadata when this host's `role` declined the unchanged item.
-
-    fleet-dispatcher writes `<state>/declined/<target-key-with-colons-replaced>` on the
-    completion contract's `declined` verdict, line 1 the item's `updated_at`
-    as fetched AFTER the iteration's comment and release bumped it, line 3
-    the role that declined. The record is skipped while its own `updatedAt`
-    is not newer than that stamp — `<=`, not `==`, so a projection the scout
-    has not refreshed since the release (still carrying the pre-release
-    stamp) cannot re-elect the item in the gap. A record without `updatedAt`
-    cannot be compared and is offered (fail open); the memory expires by
-    mtime after DECLINE_TTL_SECONDS.
-
-    The memory is scoped to the declining role: a decline is one lane's
-    judgement of one head, and the sonnet and opus reviewers share the
-    `review` kind, so an unscoped record let a sonnet "fresh approval
-    already posted; escalation standing" decline hide that PR from the
-    opus lane it had just been escalated to, for as long as nothing touched
-    it. A record with no role line (written before the role was recorded)
-    keeps its old reach and suppresses every role.
+    """Keep a decline through stale projections and, for snapshotted issue
+    objections, through newer projections until the thread shows a change.
+    The role distinguishes reviewers that share the same target key.
     """
     return fleet_decline.metadata(kind, record, role, extra)
 

@@ -8431,8 +8431,9 @@ commands:
                                 or --wait-run for hosted CI. No marker
                                 waits on a mergeable merger target's
                                 head, otherwise it is temporary.
-                                --objection holds a lane objection seven
-                                days; --delivered-by names a merged PR that
+                                --objection holds up to seven days. Issue
+                                snapshots ignore claims and fleet declines.
+                                --delivered-by names a merged PR that
                                 already shipped an issue target.
   release <issue-number> [--wip-ok]
                                 release a claim (FS lock + worktree
