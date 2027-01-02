@@ -8,7 +8,7 @@ For fleet tests, [allow for the slot wait and retry on exit 75](FLEET-RUNTIME.md
 | Validator | Proves | Run | CI |
 |---|---|---|---|
 | Unit tests | engine behaviour under `test/`, `LuaIntrinsicParity` (codegen/EVAL) | `ctest --test-dir build -R <pattern>` after building `IrredenEngineTest` | engine-tests.yml (`ctest --preset linux-default-tests`) on engine, creations, test, tools and cmake changes |
-| Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case>` or `IRLuaCreationHostFixture` | engine-tests.yml (fixture only) |
+| Lua run verdict | `IRRun` pass/fail exit status, pre-frame failures included | `fleet-run --timeout 120 IRRunVerdict --verdict-case <case> --exit-after-frames 5` or `IRLuaCreationHostFixture` | engine-tests.yml (host fixture, pass and load-error across capture verbs) |
 | Whitespace | no added whitespace errors | `git diff --check origin/<base>...HEAD` | required whitespace.yml |
 | No plan files | no committed plans or PR screenshots | none | required no-plan-files.yml |
 | Fleet tool tests | fleet scripts/workflows | focused: `bash scripts/fleet/tests/run_all.sh --only <substring>`; side by side on a clean checkout: add `--jobs <count>`; long: `fleet-jobs start fleet-tests [--only <substring>] [--timeout <seconds>]`, then terminal [wait](FLEET-RUNTIME.md#long-running-jobs) | fleet-tests.yml: every suite on `master`, the suites a PR's diff reaches otherwise (`fleet_test_selection.py`) |
