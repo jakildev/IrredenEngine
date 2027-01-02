@@ -60,11 +60,29 @@ an option because the human did not answer.
 
 ## Step 5 — Apply and record
 
-Before every write, re-read the item's labels, state, and newest comments. If
-it moved, write nothing and record `skipped`, including what changed. With no
-answer, write nothing and record `unanswered`; the item remains eligible for
-the next check. Otherwise apply only the selected option through the authority
-table and post the answer as a dated note.
+For issues and PRs, re-read the item's labels, state, and newest comments
+before writing. If it moved, write nothing and record `skipped` with what
+changed. Otherwise apply the selected option through the authority table
+and post the answer as a dated note.
+
+For a `proposal` item, re-read the row identified by `proposal_id` in
+`feedback/.fix-log.jsonl` under `FLEET_HOME` (default `~/.fleet`). If the row
+is missing, its `status` has moved from `proposed`, or it has a
+`tracking_issue`, write nothing and record `skipped`. This live check guards
+against duplicate filing.
+
+- Yes runs `review-fleet-feedback file-tasks --ids <id> --repo <slug>`.
+  Take the slug from the row's `target_repo` (`game` selects the game repo,
+  otherwise use the engine repo). Read `proposal` and `notes` first. Filing
+  publishes the proposal and `notes` can record a public-text refusal.
+  Confirm the matching output entry has a `tracking_issue` before recording
+  the write. Post the dated answer on that issue.
+- No runs `review-fleet-feedback apply --decisions <file>` with a
+  `status_transitions` entry `{"id": "<id>", "to": "dropped", "notes": "<dated answer>"}`.
+- Any other proposal answer leaves the row open in the digest.
+
+With no answer, write nothing and record `unanswered`. The item remains
+eligible for the next check.
 
 For every asked item, write a JSON record containing `asked_at`, the snapshot
 `item` copied unchanged from the post-clear check's `items` array, `options`,

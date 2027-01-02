@@ -23,8 +23,8 @@ Subcommands:
                      it up. Records the issue URL on the row. --dry-run
                      previews titles without calling gh.
 
-The fix-log lives at ~/.fleet/feedback/.fix-log.jsonl. The marker at
-~/.fleet/feedback/.last-reviewed. Neither is committed.
+The fix-log, review markers, ledger, and lock live under $FLEET_HOME/feedback
+when FLEET_HOME is non-empty. The default is ~/.fleet/feedback.
 
 Source of truth: scripts/fleet/review-fleet-feedback in the engine repo.
 """
@@ -49,7 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fleet_feedback_review as weekly  # noqa: E402
 import fleet_github  # noqa: E402
 
-FEEDBACK_DIR = Path.home() / ".fleet" / "feedback"
+FEEDBACK_DIR = Path(os.environ.get("FLEET_HOME") or Path.home() / ".fleet") / "feedback"
 MARKER = FEEDBACK_DIR / ".last-reviewed"
 FIX_LOG = FEEDBACK_DIR / ".fix-log.jsonl"
 REVIEWED = FEEDBACK_DIR / ".reviewed-entries"
@@ -405,7 +405,7 @@ def write_fix_log(rows: list[dict[str, Any]]) -> None:
     tmp = FIX_LOG.with_suffix(".jsonl.tmp")
     with tmp.open("w", encoding="utf-8") as f:
         for r in rows:
-            ordered = {k: r.get(k) for k in FIX_LOG_FIELDS}
+            ordered = {**dict.fromkeys(FIX_LOG_FIELDS), **r}
             f.write(json.dumps(ordered) + "\n")
     tmp.replace(FIX_LOG)
 
