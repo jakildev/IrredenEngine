@@ -282,7 +282,7 @@ case_switch_flip() {
     echo "$?" > "$CASE/enable-rc"
     ir-acquire --quiet-status | head -n 1 > "$CASE/state-after"
     wait_until 30 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-inside"
-    stop_record_gone && echo yes > "$CASE/stop-cleared"
+    wait_until 20 stop_record_gone && echo yes > "$CASE/stop-cleared"
     # The samples that follow would name the turn, were it work.
     sleep 2.5
     close_case
@@ -319,7 +319,7 @@ case_owner_killed() {
     kill -KILL "$BENCH_PID"
     wait "$BENCH_PID" 2>/dev/null
     wait_until 60 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-after-kill"
-    [[ -f "$IR_LOCK_ROOT/quiet/leases/pane/runtime-held.json" ]] || echo yes > "$CASE/stop-cleared"
+    wait_until 20 stop_record_gone && echo yes > "$CASE/stop-cleared"
     touch "$CASE/release"
     end_case
 }
@@ -340,7 +340,7 @@ case_orphaned_stop() {
     wait "$BENCH_PID" 2>/dev/null
     wait_until 60 test -f "$CASE/turn-done" && echo yes > "$CASE/turn-after-kill"
     [[ -d "$IR_LOCK_ROOT/quiet/leases/pane" ]] && echo yes > "$CASE/lease-kept"
-    stop_record_gone && echo yes > "$CASE/stop-cleared"
+    wait_until 20 stop_record_gone && echo yes > "$CASE/stop-cleared"
     wait "$park_pid"
     echo "$?" > "$CASE/park-rc"
     touch "$CASE/release"
@@ -568,7 +568,10 @@ else:
         [sys.executable, helper, "park", "other", "--session", "--launcher-pid", suite_pid])
 wait_while(lambda: stopped(runtime.pid))
 print("continued", not stopped(runtime.pid))
-print("stop-record", (quiet.lease_path("pane") / quiet.RUNTIME_HELD_FILE).exists())
+# The record goes after the continue, so another process's may still be there.
+record = quiet.lease_path("pane") / quiet.RUNTIME_HELD_FILE
+wait_while(record.exists)
+print("stop-record", record.exists())
 for process in (runtime, parker):
     if process:
         process.kill()
