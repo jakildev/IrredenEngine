@@ -141,8 +141,9 @@ merge hold. While you still hold the review claim and before
 `fleet-merge-hold set <N> --reason "<why>"` with exactly one condition:
 `--after-merge <PR>`, `--after-close <issue>`, `--reading "<what>"` or, for a
 PR that waits only for the owner's `human:baseline-raise`,
-`--owner-step "apply human:baseline-raise"`. The merge is never the owner's
-step, whatever the change touches: your approval is the merge decision. If you
+`--owner-step "apply human:baseline-raise"`. A reading is a measurement or record
+someone posts on the PR for this head. Never wait for the owner to look at,
+approve or merge the change. Your approval is the merge decision. If you
 can name no condition, such as a wish to see the change run for a while, there
 is nothing to wait for: approve it, or send it back. Never use
 `fleet:needs-human` for this, which stops every lane, or `human:hold`, which is

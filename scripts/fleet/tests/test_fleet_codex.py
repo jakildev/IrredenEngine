@@ -32,6 +32,16 @@ from fake_display import FakeDisplay
 
 
 class Transport(unittest.TestCase):
+    def test_dispatch_forbids_merge_commands_without_requiring_owner_review(self):
+        for role, target in (("opus-reviewer", "review:engine:123"), ("epic-steward", "")):
+            with self.subTest(role=role):
+                text = codex.prompt(role, "live", target, "gpt-6.3-astra", "medium")
+                self.assertIn("Never run merge commands, including gh pr merge and fleet-automerge",
+                              text)
+                self.assertIn("The enabled lane merges eligible, approved, green PRs", text)
+                self.assertIn("does not require owner review or a merge hold", text)
+                self.assertNotIn("Preserve human merge authority", text)
+
     def test_worker_prompt_uses_pr_stamp_gate(self):
         text = codex.prompt("worker", "live", "task:engine:123", "gpt-6.3-astra", "medium")
         self.assertIn("fleet-pr-stamp", text)

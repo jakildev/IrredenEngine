@@ -113,6 +113,12 @@ def prompt(role, mode, target, model, effort, worktree=None, brief=""):
                 "Read the rendering skills linked from CODEX.md and inspect current open PRs "
                 "before proposing work. Wait for the human to choose the rendering problem. "
                 "Do not claim queue work or start implementation without a concrete assignment.")
+    merge_rule = (
+        "Never run merge commands, including gh pr merge and fleet-automerge. "
+        "The enabled lane merges eligible, approved, green PRs. "
+        "This command ban does not require owner review or a merge hold. "
+        "The owner can still hold or merge a PR. See FLEET.md § Who merges for exceptions. "
+    )
     if role in BATCH_ROLES:
         if target:
             raise ValueError("Codex batch roles require an empty dispatch target")
@@ -124,7 +130,7 @@ def prompt(role, mode, target, model, effort, worktree=None, brief=""):
             "Follow FLEET-RUNTIME.md's completion contract. Read the complete issue/PR threads. "
             "Use the available Codex tools for referenced Claude tool names. "
             f"{signature}"
-            "Preserve human merge authority. "
+            f"{merge_rule}"
             "A permissions failure is a blocked operation: report the exact command and "
             "reason through the completion contract; do not repeatedly retry it. "
             "Finish the assigned workflow and return a final response so this iteration exits."
@@ -144,7 +150,7 @@ def prompt(role, mode, target, model, effort, worktree=None, brief=""):
         "Use the available Codex tools for referenced Claude tool names. "
         f"{provenance}"
         f"{signature}"
-        "Preserve human merge authority. "
+        f"{merge_rule}"
         "A permissions failure is a blocked operation: report the exact command and "
         "reason through the completion contract; do not repeatedly retry it. "
         "For a blocked macOS launch, preserve NO-DISPLAY or No Metal device verbatim "

@@ -148,6 +148,70 @@ class Set(HoldCase):
                 self.assertIn(WHY[1], posted["body"])
                 self.assertEqual([w.split()[0] for w in gh.writes()], ["pr", "api"])
 
+    def test_owner_decisions_are_refused_before_any_github_call(self):
+        requests = (
+            "the owner’s review of the current PR head",
+            "the owner's review of the current PR head",
+            "OWNER approval", "review by the owner", "human sign-off", "owner to approve",
+            "merge by the owner", "decide when to merge PR #10",
+            "frame time and then owner’s review",
+            "Owner merge decision after Linux Fleet Tests completes",
+            "Decide whether to merge this policy change",
+            "“Human”  —  final\tLOOK", "the owner looks at the change",
+            "signed off by a human", "approval from the owner", "owner merges this PR",
+            "review of this PR by the owner", "owner takes a look", "human signs off",
+            "the owner authorizes merging this pull request", "decision on whether to merge",
+            "owner’s PR review", "whether to merge this head", "approval by the repo owner",
+            "approval from the project owner", "owner has signed off", "owner can merge this",
+            "owner should review the diff", "a human reviewer approves",
+            "decide if this merges", "human:approve this head",
+        ) + tuple(
+            template.format(actor=actor)
+            for actor in ("the owner", "a human")
+            for template in (
+                "{actor} has approved this head", "{actor} has reviewed the change",
+                "{actor} needs to approve this", "{actor} decides if this merges",
+                "{actor}'s explicit approval", "{actor}'s manual review of this head",
+                "review of the current PR head by {actor}", "approval of this PR head by {actor}",
+            )
+        )
+        for held in (False, True):
+            if held:
+                self.setUp()
+                self.set_hold("reading")
+                self.edit(lambda state: state["fail"].append(""))
+            log = Path(os.environ["HOLD_GH_LOG"])
+            before, calls = gh.load(), log.read_bytes()
+            reason = "pending" if not held else "pending — reviewer (Codex, test, medium)"
+            for what in requests:
+                for flag, message in (
+                        ("--reading", "An approval is the merge decision"),
+                        ("--owner-step", "The merge is not an owner step"),
+                        ("--after-merge", "is not a pull request or issue number"),
+                        ("--after-close", "is not a pull request or issue number")):
+                    with self.subTest(held=held, flag=flag, what=what):
+                        self.run_refused("set", "10", "--reason", reason, flag, what, says=message)
+                        self.assertEqual(log.read_bytes(), calls)
+                        self.assertEqual(gh.load(), before)
+
+    def test_evidence_is_admitted_even_when_the_reason_mentions_owner_review(self):
+        for what in (
+                "the owner’s GPU timing record", "merge check log", "the owner's merge check log",
+                "a run log of the lane merging owner-authored pull requests",
+                "the human:re-review label event log",
+                "no skill wrapper on a default branch loads either deleted flow file",
+                "30 guarded interleaved parent/head pairs at million 0 degrees, uninjected: "
+                "mean head minus parent at most 0.160 ms on steady frame mean, 0.118 ms on "
+                "input-to-present mean and 0.361 ms on its p99, with zero limited steady samples "
+                "on head (one extension to 60 pairs allowed)"):
+            with self.subTest(what=what):
+                self.setUp()
+                self.run_ok("set", "10", "--reason", "owner review found missing data",
+                            "--reading", what)
+                posted, = self.row()["comments"]
+                self.assertEqual(hold.parse_record(posted)["what"], what)
+                self.assertEqual(self.held(), [f"{hold.LABEL}-{posted['id']}"])
+
     def test_the_record_names_its_item_by_repository(self):
         self.run_ok("set", "10", *WHY, "--after-close", f"{REPO}#30")
         record = hold.parse_record(self.row()["comments"][0])

@@ -9,7 +9,8 @@
 #       <condition> is exactly one of:
 #         --after-merge <PR>     that pull request has merged
 #         --after-close <issue>  that issue has closed
-#         --reading <what>       that reading is posted on this pull request
+#         --reading <what>       a measurement or record posted for this head,
+#                                never an owner review or merge decision
 #         --owner-step "apply human:baseline-raise"
 #                                the owner has added that label; no other step
 #   fleet-merge-hold reading <PR> --evidence <comment> --head <sha> [--hold <id>] [--repo R]
