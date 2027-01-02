@@ -152,19 +152,21 @@ class BodyRecordTable {
 // executor. The table is open-addressed with linear probing and at most half
 // full, and an id never leaves it before the next `reset`, so a probe that
 // meets its own id or claims an empty slot has the only entry for that id.
+// The storage is plain and only `note` reaches it atomically, so outside a
+// dispatch the set copies and moves like the vectors it holds.
 class BodyNeighborSet {
   public:
     // Empties the set and makes room for `bound` distinct neighbors. Main
     // thread, outside a dispatch. The only call that allocates.
     void reset(std::size_t bound) {
         for (std::size_t index = 0; index < size(); ++index) {
-            slots_[usedSlots_[index]].store(IREntity::kNullEntity, std::memory_order_relaxed);
+            slots_[usedSlots_[index]] = IREntity::kNullEntity;
         }
-        count_.store(0u, std::memory_order_relaxed);
+        count_ = 0u;
         if (bound > usedSlots_.size()) {
             const std::size_t room = std::bit_ceil(bound);
             usedSlots_.assign(room, 0u);
-            slots_ = std::vector<std::atomic<IREntity::EntityId>>(2u * room);
+            slots_.assign(2u * room, IREntity::kNullEntity);
         }
     }
 
@@ -174,9 +176,10 @@ class BodyNeighborSet {
         IR_ASSERT(!slots_.empty(), "Body neighbor noted in a set with no room");
         std::size_t slot = bodyHomeSlot(entity, slots_.size());
         for (;;) {
-            IREntity::EntityId held = slots_[slot].load(std::memory_order_relaxed);
+            const std::atomic_ref<IREntity::EntityId> stored{slots_[slot]};
+            IREntity::EntityId held = stored.load(std::memory_order_relaxed);
             if (held == IREntity::kNullEntity &&
-                slots_[slot].compare_exchange_strong(held, entity, std::memory_order_relaxed)) {
+                stored.compare_exchange_strong(held, entity, std::memory_order_relaxed)) {
                 break;
             }
             if (held == entity) {
@@ -184,16 +187,18 @@ class BodyNeighborSet {
             }
             slot = (slot + 1u) & (slots_.size() - 1u);
         }
-        const std::uint32_t index = count_.fetch_add(1u, std::memory_order_relaxed);
+        const std::uint32_t index =
+            std::atomic_ref<std::uint32_t>{count_}.fetch_add(1u, std::memory_order_relaxed);
         IR_ASSERT(index < usedSlots_.size(), "More body neighbors than the batch made room for");
         usedSlots_[index] = static_cast<std::uint32_t>(slot);
         return true;
     }
 
     // How many neighbors the set holds. Valid once the dispatch that notes into
-    // it has joined.
+    // it has joined. A move leaves the source its count but no room, which
+    // reads as empty.
     std::size_t size() const {
-        return count_.load(std::memory_order_relaxed);
+        return IRMath::min<std::size_t>(count_, usedSlots_.size());
     }
 
     std::size_t capacity() const {
@@ -201,9 +206,9 @@ class BodyNeighborSet {
     }
 
   private:
-    std::vector<std::atomic<IREntity::EntityId>> slots_;
+    std::vector<IREntity::EntityId> slots_;
     std::vector<std::uint32_t> usedSlots_;
-    std::atomic<std::uint32_t> count_{0u};
+    std::uint32_t count_ = 0u;
 };
 
 inline CollisionSolid makeCollisionSolid(

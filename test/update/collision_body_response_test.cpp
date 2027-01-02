@@ -37,6 +37,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1019,6 +1020,12 @@ TEST_F(CollisionBodyResponseTest, EachListeningSideGetsOneRecordThroughEnterStay
 
 using Response = IRSystem::System<IRSystem::COLLISION_RESPONSE>;
 
+// A creation can take a snapshot of the system it reaches by its params.
+static_assert(std::is_copy_constructible_v<Response>);
+static_assert(std::is_copy_assignable_v<Response>);
+static_assert(std::is_nothrow_move_constructible_v<Response>);
+static_assert(std::is_nothrow_move_assignable_v<Response>);
+
 // One collection's storage, summed over the executors.
 struct StorageView {
     std::size_t capacity_ = 0;
@@ -1245,6 +1252,33 @@ TEST(CollisionBodyResponseNeighborSetTest, AdmitsEachNeighborOnceAndAllocatesOnl
                 << distinct << " " << neighbor;
         }
     }
+}
+
+TEST(CollisionBodyResponseNeighborSetTest, CopiesAreIndependentAndAMovedFromSetIsEmpty) {
+    IRSystem::detail::BodyNeighborSet set;
+    set.reset(4u);
+    EXPECT_TRUE(set.note(7u));
+    EXPECT_TRUE(set.note(9u));
+
+    IRSystem::detail::BodyNeighborSet copy = set;
+    EXPECT_EQ(copy.size(), 2u);
+    EXPECT_FALSE(copy.note(7u));
+    EXPECT_TRUE(copy.note(11u));
+    EXPECT_EQ(set.size(), 2u);
+    EXPECT_TRUE(set.note(11u));
+    copy.reset(4u);
+    EXPECT_FALSE(set.note(9u));
+
+    const IRSystem::detail::BodyNeighborSet moved = std::move(set);
+    EXPECT_EQ(moved.size(), 3u);
+    EXPECT_EQ(set.size(), 0u);
+    set.reset(2u);
+    EXPECT_TRUE(set.note(7u));
+    EXPECT_EQ(set.size(), 1u);
+
+    set = moved;
+    EXPECT_EQ(set.size(), 3u);
+    EXPECT_FALSE(set.note(7u));
 }
 
 #ifndef IR_RELEASE
