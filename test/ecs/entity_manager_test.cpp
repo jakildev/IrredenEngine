@@ -8,6 +8,7 @@
 #include <irreden/render/components/component_canvas_ao_texture.hpp>
 #include <irreden/render/components/component_canvas_sun_shadow.hpp>
 
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -386,6 +387,32 @@ TEST(EntityAccessorAllocation, WarmAccessorsAvoidHeapAllocations) {
     EXPECT_EQ(optionalAbsentAllocations, 0u);
     EXPECT_EQ(archetypeAllocations, 2u);
     EXPECT_EQ(archetype.size(), 2u);
+}
+
+TEST(EntityAccessorAllocation, FindComponentTypeMissAvoidsHeapAllocations) {
+    IREntity::EntityManager manager;
+    manager.registerComponent<AllocationWitnessComponentAlphaLongName>();
+
+    const IRTest::AllocationCounter counter;
+    const IREntity::ComponentId absent =
+        manager.findComponentType<AllocationWitnessComponentAbsentLongName>();
+    const std::size_t allocations = counter.allocations();
+
+    EXPECT_EQ(absent, IREntity::kNullComponent);
+    EXPECT_EQ(allocations, 0u);
+}
+
+TEST(EntityAccessorAllocation, FindComponentTypeResolvesATypeRegisteredByName) {
+    using Witness = AllocationWitnessComponentAlphaLongName;
+    IREntity::EntityManager manager;
+    const IREntity::ComponentId registered = manager.registerComponentDynamic(
+        typeid(Witness).name(),
+        std::make_unique<IREntity::IComponentDataImpl<Witness>>()
+    );
+
+    ASSERT_NE(registered, IREntity::kNullComponent);
+    EXPECT_EQ(manager.findComponentType<Witness>(), registered);
+    EXPECT_EQ(manager.getComponentType<Witness>(), registered);
 }
 
 TEST(EntityAccessorAllocation, ComponentTypeCacheIsCorrectAcrossSequentialManagers) {

@@ -383,6 +383,7 @@ add_executable(IrredenEngineTest
   update/collision_body_response_test.cpp
   update/collision_response_test.cpp
   update/collision_scan_counters_test.cpp
+  update/action_animation_test.cpp
   update/gravity_test.cpp
   update/periodic_idle_test.cpp
   update/velocity_drag_test.cpp

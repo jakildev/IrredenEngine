@@ -18,6 +18,8 @@
 #include <iterator>
 #include <set>
 #include <span>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -533,13 +535,14 @@ class EntityManager {
     }
 
     /// `getComponentType` without the lazy registration: `kNullComponent`
-    /// when no code has registered `Component` yet.
+    /// when no code has registered `Component` yet. Never allocates.
     template <typename Component> ComponentId findComponentType() const {
         const std::size_t slot = componentTypeSlot<std::remove_cv_t<Component>>();
         if (slot < m_componentTypeCache.size() && m_componentTypeCache[slot] != kNullComponent) {
             return m_componentTypeCache[slot];
         }
-        const auto registered = m_pureComponentTypes.find(typeid(Component).name());
+        const auto registered =
+            m_pureComponentTypes.find(std::string_view{typeid(Component).name()});
         return registered == m_pureComponentTypes.end() ? kNullComponent : registered->second;
     }
 
@@ -951,10 +954,19 @@ class EntityManager {
         return data->dataVector[record.row];
     }
 
+    // Lets `m_pureComponentTypes` be searched by a view, without building a key string.
+    struct ComponentNameHash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view name) const {
+            return std::hash<std::string_view>{}(name);
+        }
+    };
+
     std::unordered_map<EntityId, EntityRecord> m_entityIndex;
     ArchetypeGraph m_archetypeGraph;
     std::vector<ComponentId> m_componentTypeCache;
-    std::unordered_map<std::string, ComponentId> m_pureComponentTypes;
+    std::unordered_map<std::string, ComponentId, ComponentNameHash, std::equal_to<>>
+        m_pureComponentTypes;
     std::unordered_map<EntityId, RelationId> m_parentRelations;
     std::unordered_map<RelationId, EntityId> m_childOfRelations;
     // Bumped on every CHILD_OF change so the tree drain can tell when a hook
