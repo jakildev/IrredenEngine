@@ -14,11 +14,13 @@
 
 #include <irreden/entity/components/component_local_transform.hpp>
 #include <irreden/entity/components/component_world_transform.hpp>
+#include <irreden/system/components/component_cadence_class.hpp>
 #include <irreden/system/components/component_static.hpp>
 #include <irreden/common/components/component_modifiers.hpp>
 #include <irreden/common/components/component_tags_all.hpp>
 #include <irreden/common/static_residents.hpp>
 #include <irreden/update/components/component_acceleration_3d.hpp>
+#include <irreden/update/components/component_body_contact_response.hpp>
 #include <irreden/update/components/component_collider_iso3d_aabb.hpp>
 #include <irreden/update/components/component_collision_layer.hpp>
 #include <irreden/update/components/component_collision_response.hpp>
@@ -44,6 +46,7 @@
 #include <limits>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -102,11 +105,15 @@ enum class SleepRebuildTrigger {
 
 class CollisionResponseTest : public testing::Test {
   protected:
-    explicit CollisionResponseTest(bool registerBuildSystem = false)
+    using ResponseFactory = IRSystem::SystemId (*)();
+    explicit CollisionResponseTest(
+        bool registerBuildSystem = false,
+        ResponseFactory createResponse = IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>
+    )
         : m_time_manager{}
         , m_entity_manager{}
         , m_system_manager{}
-        , m_response{IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>()} {
+        , m_response{createResponse()} {
         std::list<IRSystem::SystemId> pipeline{
             IRSystem::createSystem<IRSystem::ACCELERATION_3D>(),
             IRSystem::createSystem<IRSystem::VELOCITY_3D>(),
@@ -1689,8 +1696,10 @@ TEST_F(CollisionResponseTest, TwoFrameRatesLandOnTheSameFace) {
 
 class CollisionSleepTest : public CollisionResponseTest, public testing::WithParamInterface<bool> {
   protected:
-    CollisionSleepTest()
-        : CollisionResponseTest(GetParam()) {}
+    explicit CollisionSleepTest(
+        ResponseFactory createResponse = IRSystem::createSystem<IRSystem::COLLISION_RESPONSE>
+    )
+        : CollisionResponseTest(GetParam(), createResponse) {}
 
     void registerStaticRoundProbe() {
         m_system_manager.registerPipeline(
@@ -1716,6 +1725,17 @@ class CollisionSleepTest : public CollisionResponseTest, public testing::WithPar
             C_CollisionLayer{kBoxLayer, 0u, true},
             IRComponents::C_Static{}
         );
+    }
+
+    std::array<std::vector<EntityId>, 3> settleTiedSupports() {
+        std::array<std::vector<EntityId>, 3> expected;
+        for (std::size_t row = 0; row < expected.size(); ++row) {
+            for (int tie = 0; tie < 4; ++tie) {
+                expected[row].push_back(makeStaticSupport(4.0f * row));
+            }
+        }
+        settleStatics();
+        return expected;
     }
 
     EntityId makeSleepingBodyOnSupport(float x) {
@@ -1892,6 +1912,229 @@ TEST_P(CollisionSleepTest, AwakeSupportSkipsDeferredSleepWorkUntilDeclaredAndSet
     }
     EXPECT_TRUE(IRPrefab::Collision::isSleeping(body));
 }
+
+TEST_P(CollisionSleepTest, SupportRangesDoNotGrowInRowsAtANewPeak) {
+    auto jobs = GetParam() ? std::make_unique<IRJob::JobManager>(2) : nullptr;
+    registerStaticRoundProbe();
+    const auto expected = settleTiedSupports();
+    std::array<EntityId, 3> bodies;
+    for (std::size_t row = 0; row < bodies.size(); ++row) {
+        bodies[row] = IREntity::createEntity(
+            C_LocalTransform{vec3(4.0f * row, 0.0f, -0.75f)},
+            C_Velocity3D{vec3(0.0f)},
+            C_ColliderIso3DAABB{vec3(0.5f)},
+            C_CollisionLayer{kBodyLayer, kBoxLayer, true},
+            C_CollisionResponse{}
+        );
+    }
+    tick();
+
+    for (bool indexed : {false, true}) {
+        IRSystem::System<IRSystem::COLLISION_RESPONSE> system;
+        const int worker = jobs ? (indexed ? 2 : 1) : 0;
+        if (indexed) {
+            system.directSolidLimit_ = 0;
+        }
+        for (std::size_t ties : {1u, 4u}) {
+            if (indexed && ties == 1u) {
+                continue;
+            }
+            system.beginTick();
+            ASSERT_EQ(system.useDirectSolids_, !indexed);
+            if (ties == 1u) {
+                std::erase_if(system.directSolids_, [&](const auto &solid) {
+                    return std::ranges::none_of(expected, [&](const auto &ids) {
+                        return ids.front() == solid.entity_;
+                    });
+                });
+            }
+            system.deltaTime_ = 1.0f;
+            auto &results = system.sleepResultsByWorker_[worker];
+            auto &supports = system.sleepSupportsByWorker_[worker];
+            results.reserve(bodies.size());
+            system.contactsByWorker_[worker].reserve(4);
+            const auto measure = [&](EntityId entity, std::size_t row) {
+                C_LocalTransform local{vec3(4.0f * row, 0.0f, -0.75f)};
+                C_WorldTransform world;
+                world.translation_ = local.translation_;
+                C_Velocity3D speed{0.0f, 0.0f, 0.5f};
+                C_CollisionResponse response;
+                const C_ColliderIso3DAABB collider{vec3(0.5f)};
+                const C_CollisionLayer layer{kBodyLayer, kBoxLayer, true};
+                const auto capacity = supports.capacity();
+                IRTest::AllocationCounter counter;
+                system.tick(entity, local, world, speed, collider, layer, response);
+                const auto allocations = counter.allocations();
+                EXPECT_EQ(allocations, 0u);
+                EXPECT_EQ(supports.capacity(), capacity);
+            };
+            const auto sweep = [&](EntityId entity, std::size_t row) {
+                if (jobs) {
+                    IRJob::pinTo(worker, [&] { measure(entity, row); });
+                } else {
+                    measure(entity, row);
+                }
+            };
+            ASSERT_GE(supports.capacity(), bodies.size());
+            if (ties == 4u) {
+                ASSERT_LT(supports.capacity(), ties * bodies.size());
+            }
+            for (std::size_t row = 0; row < bodies.size(); ++row) {
+                sweep(bodies[row], row);
+            }
+            ASSERT_EQ(results.size(), bodies.size());
+#ifndef IR_RELEASE
+            auto lastSweep = results.back();
+#endif
+            const auto queried = system.countsByWorker_[worker].queriedCandidates_;
+            system.finishSleepSupports();
+            EXPECT_EQ(system.countsByWorker_[worker].queriedCandidates_, queried);
+            ASSERT_EQ(supports.size(), ties * bodies.size());
+            for (std::size_t row = 0; row < bodies.size(); ++row) {
+                EXPECT_EQ(results[row].entity_, bodies[row]);
+                EXPECT_EQ(results[row].velocity_.velocity_, vec3(0.0f));
+                EXPECT_EQ(results[row].world_.translation_.z, -1.0f);
+                EXPECT_EQ(results[row].supportOffset_, row * ties);
+                EXPECT_EQ(results[row].supportCount_, ties);
+                for (std::size_t tie = 0; tie < ties; ++tie) {
+                    EXPECT_EQ(supports[row * ties + tie], expected[row][tie]);
+                }
+            }
+#ifndef IR_RELEASE
+            if (ties == 4u) {
+                ++lastSweep.supportCount_;
+                results.back() = lastSweep;
+                system.countsByWorker_[worker].deferredSweeps_ = 1;
+                EXPECT_THROW(system.finishSleepSupports(), std::runtime_error);
+            }
+#endif
+        }
+    }
+}
+
+class CollisionSleepDispatchTest : public CollisionSleepTest {
+  protected:
+    CollisionSleepDispatchTest()
+        : CollisionSleepTest(createMeasuredResponse) {}
+
+    // Three rows fit in one scheduler grain. Pin by class to make slot ownership deterministic.
+    static IRSystem::SystemId createMeasuredResponse() {
+        auto owner = std::make_unique<IRSystem::System<IRSystem::COLLISION_RESPONSE>>();
+        auto *system = owner.get();
+        const auto id = IRSystem::createSystem<
+            C_LocalTransform,
+            C_WorldTransform,
+            C_Velocity3D,
+            C_ColliderIso3DAABB,
+            C_CollisionLayer,
+            C_CollisionResponse>(
+            "MeasuredCollisionResponse",
+            [system](
+                EntityId entity,
+                C_LocalTransform &local,
+                C_WorldTransform &world,
+                C_Velocity3D &speed,
+                C_ColliderIso3DAABB &collider,
+                C_CollisionLayer &layer,
+                C_CollisionResponse &response
+            ) {
+                if (system->class_ == 1) {
+                    for (const auto &supports : system->sleepSupportsByWorker_) {
+                        EXPECT_GT(supports.capacity(), supports.size());
+                    }
+                }
+                const auto sweep = [&] {
+                    const auto &supports = system->sleepSupportsByWorker_[IRJob::workerId()];
+                    const auto capacity = supports.capacity();
+                    system->tick(entity, local, world, speed, collider, layer, response);
+                    EXPECT_EQ(supports.capacity(), capacity);
+                };
+                if (IRJob::workerCount() > 0) {
+                    IRJob::pinTo(1 + system->class_, sweep);
+                } else {
+                    sweep();
+                }
+            },
+            [system] { system->beginTick(); },
+            [system] { system->endTick(); }
+        );
+        IRSystem::getSystemManager().recordEngineSystemId(IRSystem::COLLISION_RESPONSE, id);
+        IRSystem::getSystemManager().setSystemCadenceClassed(id, true);
+        IRSystem::setSystemParams(id, std::move(owner));
+        IRPrefab::Collision::applyClassCollides(id);
+        return id;
+    }
+
+    void checkTiedSupports(bool workers);
+};
+
+void CollisionSleepDispatchTest::checkTiedSupports(bool workers) {
+    auto jobs = workers ? std::make_unique<IRJob::JobManager>(2) : nullptr;
+    registerStaticRoundProbe();
+    IRSystem::setCadenceClass(1, 2u);
+    setDirectSolidLimit(0);
+    const auto supports = settleTiedSupports();
+    tick();
+    // Settling the supports can leave spare capacity that masks a missed class reservation.
+    auto *response =
+        IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(m_response);
+    for (auto &ids : response->sleepSupportsByWorker_) {
+        std::vector<EntityId>{}.swap(ids);
+    }
+    std::array<EntityId, 3> bodies;
+    for (std::size_t row = 0; row < bodies.size(); ++row) {
+        BodySpec spec;
+        spec.position_ = vec3(4.0f * row, 0.0f, -1.0f);
+        spec.response_.restSpeed_ = 5.0f;
+        bodies[row] = makeBody(spec);
+    }
+    IREntity::setComponent(bodies[1], IRComponents::C_CadenceClass<1>{});
+    IREntity::setComponent(bodies[2], IRComponents::C_BodyContactResponse{});
+    do {
+        tick();
+    } while (!IRSystem::cadenceClassDue(IRTime::Events::UPDATE, 1));
+    const auto &system = responseSystem();
+    ASSERT_EQ(system.bodyRows_.size(), 1u);
+    ASSERT_EQ(deferredSleepResultCount(), bodies.size());
+    if (workers) {
+        ASSERT_EQ(system.sleepResultsByWorker_.size(), 3u);
+        const std::array bySlot{bodies[2], bodies[0], bodies[1]};
+        for (std::size_t slot = 0; slot < bySlot.size(); ++slot) {
+            const auto &results = system.sleepResultsByWorker_[slot];
+            ASSERT_EQ(results.size(), 1u);
+            EXPECT_EQ(results.front().entity_, bySlot[slot]);
+        }
+    }
+    const auto &index = IREntity::singleton<IRComponents::C_ColliderIndex>();
+    for (std::size_t row = 0; row < bodies.size(); ++row) {
+        ASSERT_TRUE(index.sleepEvidence_.contains(bodies[row]));
+        const auto &evidence = index.sleepEvidence_.at(bodies[row]);
+        EXPECT_EQ(evidence.supports_, supports[row]);
+        EXPECT_EQ(evidence.interval_, row == 1 ? 2u : 1u);
+    }
+    for (unsigned update = 0; update < 2 * IRPrefab::Collision::kCollisionSleepRestTicks;
+         ++update) {
+        tick();
+    }
+    for (EntityId body : bodies) {
+        ASSERT_TRUE(IRPrefab::Collision::isSleeping(body));
+    }
+    m_entity_manager.destroyEntity(supports[1].back());
+    tick();
+    EXPECT_FALSE(IRPrefab::Collision::isSleeping(bodies[1]));
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(bodies[0]));
+    EXPECT_TRUE(IRPrefab::Collision::isSleeping(bodies[2]));
+}
+
+TEST_P(CollisionSleepDispatchTest, TiedSupportsSurviveLaterClassesAndBatchAppendsInline) {
+    checkTiedSupports(false);
+}
+
+TEST_P(CollisionSleepDispatchTest, TiedSupportsSurviveLaterClassesAndBatchAppendsOnWorkers) {
+    checkTiedSupports(true);
+}
+
+INSTANTIATE_TEST_SUITE_P(RegisteredAndLazyBuild, CollisionSleepDispatchTest, testing::Bool());
 
 class CollisionSleepResponseWorkersTest : public testing::TestWithParam<int> {
   protected:
