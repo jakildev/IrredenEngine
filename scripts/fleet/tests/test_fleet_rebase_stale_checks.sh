@@ -167,6 +167,9 @@ case "$path" in
     repos/jakildev/IrredenEngine/pulls\?state=open\&base=*\&per_page=100)
         [[ "$*" == *" --paginate --jq .[].number" ]] || exit 2
         [[ -z "${TEST_CHILD_LIST_FAILS:-}" ]] || exit 1
+        if [[ -n "${TEST_REWIND:-}" ]]; then
+            git --git-dir="$TEST_REMOTE" update-ref "refs/heads/$branch" "$TEST_REWIND"
+        fi
         [[ "$path" != *"base=${branch}&"* ]] || printf '%s' "${TEST_LATE_CHILD:+$TEST_LATE_CHILD$'\n'}"
         ;;
     repos/jakildev/*/actions/runs\?status=queued*)
@@ -728,6 +731,111 @@ stale_child=$($REBASE --auto 2>&1)
 assert_eq "$(remote_head feature-bound-a)" "$before_a" "a late child blocks a stale-check refresh too"
 assert_contains "$stale_child" "#15: open child pull request(s) #21" "and is named"
 unset TEST_LATE_CHILD
+
+# The first commit and master edit the same line. The final head restores
+# that line and adds a different file, so only the replay conflicts.
+git -C "$AUTHOR" checkout -q -b replay-conflict master
+echo intermediate > "$AUTHOR/base.txt"
+git -C "$AUTHOR" commit -qam intermediate
+git -C "$AUTHOR" checkout master -- base.txt
+echo ours > "$AUTHOR/topic.txt"
+git -C "$AUTHOR" add topic.txt
+git -C "$AUTHOR" commit -qm topic
+git -C "$AUTHOR" checkout -q master
+original=$(git -C "$AUTHOR" rev-parse replay-conflict)
+git -C "$AUTHOR" push -q origin replay-conflict:refs/heads/replay-conflict
+git --git-dir="$REMOTE" update-ref refs/heads/feature-held "$original"
+git --git-dir="$REMOTE" update-ref refs/heads/feature "$original"
+fresh_pass_state
+stale=$(TEST_CASE=green "$REBASE" --auto 2>&1)
+assert_contains "$stale" "engine#7: rebase onto origin/master conflicts" "stale checks still require replay"
+assert_eq "$(remote_head feature)" "$original" "stale checks never merge a replay conflict"
+
+check_merge() {
+    local before="$1" count="$2" tip after tree
+    held_pass
+    tip=$(remote_head master)
+    tree=$(git --git-dir="$REMOTE" merge-tree --write-tree "$before" "$tip")
+    "$REBASE" --auto >/dev/null 2>&1
+    after=$(remote_head feature-held)
+    assert_eq "$(git --git-dir="$REMOTE" show -s --format=%P "$after")" "$before $tip" \
+        "refresh $count fast-forwards the held head with master as second parent"
+    assert_eq "$(git --git-dir="$REMOTE" rev-parse "$after^{tree}")" "$tree" \
+        "refresh $count pushes the exact merge tree"
+    assert_eq "$(push_count)" "$count" "refresh $count counts once"
+    assert_eq "$(jq -r '.failures.count // 0' "$pushes" | tr -d '\r')" 0 "refresh $count has no failures"
+}
+check_merge "$original" 1
+check_merge "$(remote_head feature-held)" 2
+
+git --git-dir="$REMOTE" update-ref refs/heads/feature-held "$original"
+rm -f "$pushes"
+held_pass
+dry=$("$REBASE" --auto --dry-run 2>&1)
+assert_contains "$dry" "clean merge" "dry run reports the fallback merge"
+assert_held_unmoved "$original" "dry run leaves the replay conflict alone"
+late=$(TEST_LATE_CHILD=21 "$REBASE" --auto 2>&1)
+assert_contains "$late" "open child pull request(s) #21" "a late child stops the merge"
+assert_held_unmoved "$original" "a late child keeps the old head"
+assert_eq "$(push_count)" "" "dry run and late child consume no refresh"
+
+# Rewinding to an ancestor would allow an unleased fast-forward.
+rewind=$(git -C "$AUTHOR" rev-parse replay-conflict^)
+race=$(TEST_REWIND="$rewind" "$REBASE" --auto 2>&1)
+assert_contains "$race" "push refused" "the merge leases the exact held head"
+assert_held_unmoved "$rewind" "the author's rewind survives the merge attempt"
+git --git-dir="$REMOTE" update-ref refs/heads/feature-held "$original"
+rm -f "$pushes"
+
+# Snapshot the durable state at push entry and resume from that crash point.
+held_pass
+cat > "$ENGINE/.git/hooks/pre-push" <<'HOOK'
+#!/usr/bin/env bash
+cp "$TEST_PUSHES" "$TEST_PUSHES.at-push"
+exit 1
+HOOK
+chmod +x "$ENGINE/.git/hooks/pre-push"
+TEST_PUSHES="$pushes" "$REBASE" --auto >/dev/null 2>&1
+rm -f "$ENGINE/.git/hooks/pre-push"
+assert_held_unmoved "$original" "interruption at push leaves the old head"
+if [[ -f "$pushes.at-push" ]]; then
+    mv "$pushes.at-push" "$pushes"
+fi
+assert_eq "$(jq -r '.pending.from' "$pushes" | tr -d '\r')" "$original" "merge intent precedes push"
+
+check_merge "$original" 1
+
+# Give each refusal the same independent merge history, even on the control tree.
+git -C "$AUTHOR" checkout -q replay-conflict
+git -C "$AUTHOR" merge -q --no-edit master
+merged=$(git -C "$AUTHOR" rev-parse HEAD)
+git -C "$AUTHOR" push -q origin HEAD:refs/heads/merge-fixture
+git -C "$AUTHOR" checkout -q master
+git --git-dir="$REMOTE" update-ref refs/heads/feature-held "$merged"
+refuse_merge() {
+    local output
+    rm -f "$pushes"
+    output=$("$REBASE" --auto 2>&1)
+    assert_contains "$output" "$1" "$2 is diagnosed"
+    assert_held_unmoved "$merged" "$2 leaves the head alone"
+    assert_eq "$(jq -r '.failures.count' "$pushes" | tr -d '\r')" 1 "$2 counts one failure"
+}
+rm -f "$memo_dir/engine-20"
+hold_head "$merged"
+refuse_merge "rebase range contains merge commits" "merge history already current"
+echo theirs > "$AUTHOR/topic.txt"
+git -C "$AUTHOR" add topic.txt
+held_pass
+refuse_merge "cannot cleanly merge" "conflicting merge"
+echo 'topic.txt merge=union' > "$ENGINE/.git/info/attributes"
+git -C "$ENGINE" merge-tree --write-tree "$merged" "$(remote_head master)" >/dev/null \
+    && ok "unguarded union accepts the conflicting lines" || bad "union fixture still conflicts"
+held_pass
+refuse_merge "cannot cleanly merge" "union driver conflict"
+rm -f "$ENGINE/.git/info/attributes"
+echo ours > "$AUTHOR/topic.txt"
+held_pass
+refuse_merge "changed-file set drifted across merge" "merge dropping a changed file"
 
 header=$($REBASE --help)
 assert_absent "$header" "queued Actions work is used" "the header drops the queue gate"
