@@ -228,8 +228,9 @@ std::filesystem::path g_multiRootBase;
 #define IR_LAUNCHER_SECOND ".claude/worktrees/second"
 constexpr const char *kSecondRoot = IR_LAUNCHER_SECOND;
 
-std::filesystem::path
-writeStubExecutable(const std::filesystem::path &buildDir, const std::string &target) {
+std::filesystem::path writeStubExecutable(
+    const std::filesystem::path &buildDir, const std::string &target = "IRLauncherStub"
+) {
     std::filesystem::create_directories(buildDir);
     const std::filesystem::path executable =
         buildDir / (IRPlatform::kIsWindows ? target + ".exe" : target);
@@ -257,8 +258,8 @@ std::filesystem::path createMultiRootTree() {
     std::filesystem::copy(inputs / "second", second.parent_path() / "nomarker", recursive);
     std::error_code linkError;
     std::filesystem::create_directory_symlink(second, second.parent_path() / "link", linkError);
-    writeStubExecutable(base / "build", "IRLauncherStub");
-    writeStubExecutable(second / "build", "IRLauncherStub");
+    writeStubExecutable(base / "build");
+    writeStubExecutable(second / "build");
     return std::filesystem::weakly_canonical(base);
 }
 
