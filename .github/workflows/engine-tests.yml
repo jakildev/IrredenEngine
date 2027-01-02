@@ -283,7 +283,9 @@ jobs:
           xvfb-run -a timeout 120 ./IRRunVerdict --verdict-case pass --exit-after-frames 5
           for verb in "--auto-screenshot 5" "--auto-record 30" "--auto-profile 5" "--exit-after-frames 5"; do
             status=0
-            xvfb-run -a timeout 120 ./IRRunVerdict --verdict-case load-error $verb >run.log 2>error.log || status=$?
+            # The runner's xvfb-run merges its command's stderr into stdout, so split them inside it.
+            xvfb-run -a sh -c 'exec timeout 120 ./IRRunVerdict "$@" >run.log 2>error.log' sh \
+              --verdict-case load-error $verb || status=$?
             cat error.log
             test "$status" = 1
             grep -F '[run-verdict] FAIL reason=' error.log | grep -F 'scripts/load_error.lua' | grep -F 'intentional startup failure'
