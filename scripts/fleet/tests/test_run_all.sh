@@ -607,4 +607,34 @@ out=$(bash "$d/run_all.sh" 2>&1); rc=$?
 assert_eq "$rc" "0" "T34 the run passes"
 assert_eq "$(left_under "$own_profile")" "1" "T34 the write went to the suite's own directory"
 
+echo "T35: a gh that a suite starts past its stub has no login and no reachable host"
+mkdir "$TMPROOT/t35-real" "$TMPROOT/t35-stub" "$TMPROOT/t35-live-config"
+printf '%s\n' '#!/usr/bin/env bash' \
+    'echo "EVIDENCE: gh token=${GH_TOKEN-unset} host=${GH_HOST-unset} github=${GITHUB_TOKEN-unset}"' \
+    'echo "EVIDENCE: config=${GH_CONFIG_DIR-unset} entries=$(ls -A "${GH_CONFIG_DIR-/absent}" | wc -l | tr -d " ")"' \
+    > "$TMPROOT/t35-real/gh"
+printf '#!/usr/bin/env bash\necho "EVIDENCE: stub"\n' > "$TMPROOT/t35-stub/gh"
+chmod +x "$TMPROOT/t35-real/gh" "$TMPROOT/t35-stub/gh"
+: > "$TMPROOT/t35-live-config/hosts.yml"
+d=$(new_repo_sandbox t35)
+printf '%s\n' '#!/usr/bin/env bash' "PATH='$TMPROOT/t35-stub':\$PATH" "'$TMPROOT/t35-real/gh'" \
+    > "$d/test_escape.sh"
+printf '%s\n' '#!/usr/bin/env bash' \
+    "GH_TOKEN=own GH_HOST=own.invalid GITHUB_TOKEN=own GH_CONFIG_DIR='$TMPROOT/t35-stub' '$TMPROOT/t35-real/gh'" \
+    > "$d/test_own.sh"
+commit_sandbox "$d"
+# The same values the suites' own helper sets.
+want=$(source "$SCRIPT_DIR/lib_hermetic.sh" && hermetic_poison_gh_env "$TMPROOT/t35-helper" \
+    && echo "gh token=$GH_TOKEN host=$GH_HOST github=unset")
+for arm in "--jobs 1" "--jobs 2"; do
+    out=$(GH_TOKEN=live GITHUB_TOKEN=live GH_HOST=github.com GH_CONFIG_DIR="$TMPROOT/t35-live-config" \
+          bash "$d/run_all.sh" $arm 2>&1); rc=$?
+    assert_eq "$rc" "0" "T35 $arm: the run passes"
+    escaped=$(awk '/^PASS  test_escape\.sh/ { on = 1; next } /^PASS/ { on = 0 } on' <<<"$out")
+    assert_contains "$escaped" "EVIDENCE: $want" "T35 $arm: the escaped gh sees the helper's invalid values"
+    assert_contains "$escaped" "entries=0" "T35 $arm: ... and an empty config directory"
+    assert_absent "$escaped" "$TMPROOT/t35-live-config" "T35 $arm: ... not the caller's"
+    assert_contains "$out" "gh token=own host=own.invalid github=own" "T35 $arm: a suite's own values win"
+done
+
 summarize "run_all.sh tests"

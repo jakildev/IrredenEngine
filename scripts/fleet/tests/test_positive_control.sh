@@ -35,6 +35,9 @@ trap cleanup EXIT
 
 # The physical spelling, as git prints it. The symlinked one has its own case.
 TMPROOT=$(cd "$(mktemp -d)" && pwd -P)
+# shellcheck source=lib_hermetic.sh
+source "$SCRIPT_DIR/tests/lib_hermetic.sh"
+hermetic_poison_gh_env "$TMPROOT"
 
 OUT=""
 RC=0
@@ -1778,5 +1781,33 @@ clean="engine=unset game=unset identity=unset model=unset events=unset gh=unset 
 assert_eq "$(cat "$SEEN" 2>/dev/null)" "$clean"$'\n'"$clean" \
     "the ref run and the working-tree run both start without them"
 rm -f "$PANE_SUITE"
+
+echo "--- a gh started past the suite's stub has no login and no reachable host ---"
+SEEN="$TMPROOT/gh-env"
+mkdir "$TMPROOT/past-stub" "$TMPROOT/live-gh-config"
+: > "$TMPROOT/live-gh-config/hosts.yml"
+cat > "$TMPROOT/past-stub/gh" <<FIXTURE
+#!/usr/bin/env bash
+echo "token=\${GH_TOKEN-unset} host=\${GH_HOST-unset} github=\${GITHUB_TOKEN-unset}" \\
+    "entries=\$(ls -A "\${GH_CONFIG_DIR-/absent}" | wc -l | tr -d ' ')" >> "$SEEN"
+FIXTURE
+chmod +x "$TMPROOT/past-stub/gh"
+ESCAPE_SUITE=$(new_suite test_zz_tmp_gh_escape.sh <<FIXTURE
+$FIXTURE_HEAD
+"$TMPROOT/past-stub/gh"
+ok "ran"
+summarize
+FIXTURE
+)
+set +e
+OUT=$(cd "$FIX" && GH_TOKEN=live GITHUB_TOKEN=live GH_HOST=github.com \
+    GH_CONFIG_DIR="$TMPROOT/live-gh-config" "$WRAPPER" "$ESCAPE_SUITE" HEAD 2>&1)
+RC=$?
+set -e
+assert_eq "$RC" "1" "the escaping suite holds on both trees"
+poisoned="token=hermetic-test-invalid host=invalid.invalid github=unset entries=0"
+assert_eq "$(cat "$SEEN" 2>/dev/null)" "$poisoned"$'\n'"$poisoned" \
+    "the ref run and the working-tree run both start with gh poisoned"
+rm -f "$ESCAPE_SUITE"
 
 summarize "fleet-positive-control tests"

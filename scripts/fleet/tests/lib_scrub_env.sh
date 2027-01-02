@@ -1,9 +1,14 @@
-# lib_scrub_env.sh — the environment names a fleet test suite must not inherit.
+# lib_scrub_env.sh — the environment a fleet test suite starts with.
 # Sourced by run_all.sh and fleet-positive-control, so both start a suite alike.
 #
 #   set_scrub_args <fleet-dir>   sets the array `scrub_args` to `env -u`
 #                                arguments, reading the names from <fleet-dir>'s
 #                                fleet-dispatch-wrap and fleet_github.py
+#   set_gh_poison_args <dir>     sets the array `gh_poison_args` to `env`
+#                                arguments that leave the real gh no login and
+#                                no reachable host; creates <dir> as its empty
+#                                config. They hold assignments, so they follow
+#                                `scrub_args`
 #
 # fleet-dispatch-wrap exports FLEET_* into each dispatched pane, and a subject
 # that reads one would verdict on the pane instead of the fixture. The clone
@@ -12,6 +17,11 @@
 # live clone from a suite that pinned only HOME. GitHub CLI accounting (the
 # FLEET_GH_* names and the exported `gh` function) goes too: with it live, a
 # subject's gh call would write an event into the fleet's real event root.
+#
+# A suite's `gh` stub on PATH does not catch every call: native-Windows Python
+# passes over a file with no extension and finds the real gh.exe. The poison
+# makes such a call fail whether or not the suite asked for it. A suite that
+# sets its own values still wins.
 
 set_scrub_args() {  # $1 = the scripts/fleet directory
     local name dispatch_wrap="$1/fleet-dispatch-wrap" gh_accounting="$1/fleet_github.py"
@@ -33,4 +43,11 @@ set_scrub_args() {  # $1 = the scripts/fleet directory
         done < <(grep -oE '^ENV_[A-Z_]+ = "FLEET_GH_[A-Z0-9_]+"' "$gh_accounting" \
                      | sed -E 's/^[^"]*"//; s/"$//' | sort -u)
     fi
+}
+
+# The values are those of hermetic_poison_gh_env in lib_hermetic.sh.
+set_gh_poison_args() {  # $1 = a directory for the suite's gh config
+    mkdir -p "$1" || return
+    gh_poison_args=(-u GITHUB_TOKEN GH_TOKEN=hermetic-test-invalid GH_HOST=invalid.invalid
+        "GH_CONFIG_DIR=$1")
 }

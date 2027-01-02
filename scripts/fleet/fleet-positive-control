@@ -66,6 +66,7 @@
 #
 # Neither run inherits the names tests/run_all.sh removes from a suite. Both
 # take the set from this checkout, so a ref that predates a name drops it too.
+# The real gh is left no login and no reachable host in both, as there.
 #
 # Each run starts with USERPROFILE on an empty directory of its own: a
 # native-Windows program takes `~` from it and ignores the HOME a suite pins.
@@ -537,11 +538,12 @@ run_suite() {
     local stage="$1" out="$2" where="$3" profile="${2%.out}.profile" bin="${2%.out}.bin"
     RC=0
     mkdir -p "$profile" "$bin"
+    set_gh_poison_args "${out%.out}.gh-config"
     : > "${out%.out}.made"
     write_mktemp "$bin/mktemp" "${out%.out}.made"
     set -m
     (cd "$stage/$TEST_DIR_REL" && export USERPROFILE="$profile" PATH="$bin:$PATH" \
-        && exec env "${scrub_args[@]}" "${INTERP[@]}" "$stage/$TEST_REL") \
+        && exec env "${scrub_args[@]}" "${gh_poison_args[@]}" "${INTERP[@]}" "$stage/$TEST_REL") \
         > "$out" 2>&1 < /dev/null &
     SUITE_PID=$!
     set +m

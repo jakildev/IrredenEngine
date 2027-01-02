@@ -24,15 +24,16 @@ Suites are glob-discovered into `fleet-tests.yml`, never `ctest`; index:
 
 - **Hermetic: no live GitHub, no live `~/.fleet`, no live clone.** A suite
   driving a subject that reads `FLEET_ENGINE_ROOT` exports it under its temp
-  root beside `HOME` (`run_all.sh` scrubs both clone roots). Mock every network
-  fetcher at a seam that fails closed (a mock miss raises, never falls through
-  to `urllib`/`gh`); inject a `tempfile.TemporaryDirectory()` `cache_dir` rather
-  than sharing `fleet_gh_poll.DEFAULT_CACHE_DIR`; when a function changes
-  transport or gains its first network call, re-point every suite covering it
-  in the same PR; prefer obviously synthetic fixtures to plausible real IDs.
+  root beside `HOME`. `run_all.sh` and `fleet-positive-control` scrub both clone
+  roots and poison the real `gh`; a suite started by hand still needs its own
+  `hermetic_poison_gh_env` call (`tests/lib_hermetic.sh`). Mock every network
+  fetcher at a seam that fails closed (a mock miss raises, never reaches
+  `urllib`/`gh`); give it a temp `cache_dir`, not `fleet_gh_poll.DEFAULT_CACHE_DIR`;
+  when a function changes transport or gains its first network call, re-point every
+  suite covering it in the same PR; prefer synthetic fixtures to plausible real IDs.
 - **An extensionless PATH stub is invisible to native-Windows Python
-  `subprocess`**: launch `gh` via `fleet_github.run()` (`lint_gh_launches.py`
-  ratchets it); the suite poisons the real gh's env — `tests/lib_hermetic.sh`.
+  `subprocess`**: launch `gh` via `fleet_github.run()`; `lint_gh_launches.py`
+  ratchets it.
 - **A suite launches `shutil.which("bash") or "bash"`, never a bare
   `"bash"` argv.** Native-Windows `CreateProcess` searches System32 first,
   where `bash.exe` is the WSL launcher: the child gets none of the suite's
