@@ -234,11 +234,19 @@ TEST_F(ActionAnimationTest, DispatchBeforeAnyClipExistsRegistersNothing) {
     const auto clipType = [&] { return m_entity_manager.findComponentType<C_AnimationClip>(); };
     ASSERT_EQ(clipType(), IREntity::kNullComponent);
     m_system->beginTick();
+    EXPECT_EQ(frame().beginTick_, 0u);
     EXPECT_EQ(clipType(), IREntity::kNullComponent);
 
     const EntityId row = makeRow({onContact(IREntity::createEntity())});
     enterContact(row);
     frame();
+    for (int i = 0; i < 4; ++i) {
+        SCOPED_TRACE(i);
+        enterContact(row);
+        const FrameAllocations allocations = frame();
+        EXPECT_EQ(allocations.beginTick_, 0u);
+        EXPECT_EQ(allocations.tick_, 0u);
+    }
     EXPECT_EQ(clipType(), IREntity::kNullComponent);
     EXPECT_FALSE(anim(row).isPlaying());
 
