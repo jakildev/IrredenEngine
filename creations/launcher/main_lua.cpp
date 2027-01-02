@@ -11,8 +11,9 @@
 // the source of a read-only catalog scan, whose rows still run in the base.
 // Process work runs in the active root, which only `IRLauncher.selectRoot`
 // changes, and only to a root fresh discovery reports under the base. The one
-// exception is the multi_root session, whose base is a tree it generates
-// under the run directory, chosen by the compiled session enum alone.
+// exception is the multi_root and run_freshness sessions, whose base is a tree
+// each generates under the run directory, chosen by the compiled session enum
+// alone.
 //
 // `--supervised` is passed only by `ir-launcher`, which reads
 // kUpdateRequestedExit from this process as "update me and relaunch".
@@ -36,7 +37,8 @@
 //     the stub, and the rescan finds and shows the archive it wrote. A target
 //     without `package` shows no control.
 //   * run_hand_off — Run hands off to IRLuaWidgetsDemo's screenshot take
-//     (built in <root>/build first) and shows its CLEAN verdict.
+//     (built in <root>/build first) and shows its CLEAN verdict. The fixture
+//     root has no engine sources, so the demo is never marked Rebuild.
 //   * settings_roundtrip — with only a stub `code` on PATH, opening settings
 //     falls back from the missing `cursor` to `code`; the editor entry and a
 //     favourite then survive a save, a local change and a revert from disk.
@@ -63,6 +65,11 @@
 //     checkout, the project browser previews the worktree's own linked doc,
 //     root-qualified presets and roots survive a save and revert,
 //     and once the worktree is deleted its stale selection launches nothing.
+//   * run_freshness (no --catalog-root) — over a generated base with fixed file
+//     times: Run on a current target calls only the run tool, Run on an
+//     out-of-date one builds once and then runs with the chosen arguments,
+//     Enter on one whose build fails runs nothing, and a run the loader
+//     stopped names the library in the result label.
 
 #include "session_shots.hpp"
 #include "session_targets.hpp"
@@ -221,16 +228,19 @@ std::filesystem::path g_multiRootBase;
 #define IR_LAUNCHER_SECOND ".claude/worktrees/second"
 constexpr const char *kSecondRoot = IR_LAUNCHER_SECOND;
 
-void writeStubExecutable(const std::filesystem::path &buildDir) {
+std::filesystem::path writeStubExecutable(
+    const std::filesystem::path &buildDir, const std::string &target = "IRLauncherStub"
+) {
     std::filesystem::create_directories(buildDir);
     const std::filesystem::path executable =
-        buildDir / (IRPlatform::kIsWindows ? "IRLauncherStub.exe" : "IRLauncherStub");
+        buildDir / (IRPlatform::kIsWindows ? target + ".exe" : target);
     std::ofstream(executable) << "stub\n";
     std::filesystem::permissions(
         executable,
         std::filesystem::perms::owner_exec,
         std::filesystem::perm_options::add
     );
+    return executable;
 }
 
 std::filesystem::path createMultiRootTree() {
@@ -253,11 +263,38 @@ std::filesystem::path createMultiRootTree() {
     return std::filesystem::weakly_canonical(base);
 }
 
-// The multi_root session's tool seam: IR_RUN_WRAPPER names the committed stub
-// ir-run, so `handOff` runs it and the fixed `ir-build` resolves to the stub
-// beside it, the same two binaries for every root.
+// The multi_root and run_freshness sessions' tool seam: IR_RUN_WRAPPER names
+// the committed stub ir-run, so `handOff` runs it and the fixed `ir-build`
+// resolves to the stub beside it, the same two binaries for every root.
 void useStubRunTools() {
     setEnvVar("IR_RUN_WRAPPER", stubDir("stub_bin").append("ir-run").string().c_str());
+}
+
+// The file the run_freshness session's stub tools append their calls to.
+std::filesystem::path g_toolLog;
+
+// That session's base: the committed manifests, plus one build input and one
+// stub executable per creation with their times set around each other.
+std::filesystem::path createRunFreshnessTree() {
+    using std::chrono::hours;
+    const std::filesystem::path base = std::filesystem::current_path() / "run_freshness_session";
+    std::filesystem::remove_all(base);
+    std::filesystem::copy(stubDir("run_freshness"), base, std::filesystem::copy_options::recursive);
+    const auto now = std::filesystem::file_time_type::clock::now();
+    const auto addTarget = [&](const char *directory, const char *target, bool stale) {
+        const auto input = base / "creations" / directory / "CMakeLists.txt";
+        std::ofstream(input) << "# build input\n";
+        std::filesystem::last_write_time(input, now - hours{1});
+        const auto executable = writeStubExecutable(base / "build", target);
+        std::filesystem::last_write_time(executable, stale ? now - hours{2} : now);
+    };
+    addTarget("broken", "IRFreshBroken", true);
+    addTarget("current", "IRFreshCurrent", false);
+    addTarget("loader", "IRFreshLoader", false);
+    addTarget("stale", "IRFreshStale", true);
+    g_toolLog = base / "tool_calls.log";
+    setEnvVar("IR_LAUNCHER_TOOL_LOG", g_toolLog.string().c_str());
+    return std::filesystem::weakly_canonical(base);
 }
 
 // The settings_roundtrip and catalog_tree sessions' seam: PATH becomes a fixed
@@ -424,6 +461,17 @@ bool baseHasNoArchive(const void *, std::string &actual) {
     return !present;
 }
 
+// Every call the stub tools recorded so far, in order, joined with `|`.
+bool toolCallsMatch(const void *context, std::string &actual) {
+    std::ifstream calls(g_toolLog);
+    std::string line;
+    actual.clear();
+    while (std::getline(calls, line)) {
+        actual += (actual.empty() ? "" : "|") + line;
+    }
+    return actual == *static_cast<const std::string *>(context);
+}
+
 #define IR_LAUNCHER_FAVOURITE "creations/launcher/test/fixture_root/creations/alpha"
 
 // The fixture tree, every group open: groups sort by name, Unsorted trails.
@@ -574,6 +622,24 @@ const ReportCheck kMultiBaseDiscovered{"discoveredRoots", "."};
 
 #undef IR_LAUNCHER_BOTH_TREE
 #undef IR_LAUNCHER_SECOND
+
+const ReportCheck kFreshMarks{
+    "rebuilds", "IRFreshBroken=true|IRFreshCurrent=false|IRFreshLoader=false|IRFreshStale=true"
+};
+const std::string kFreshNoCalls;
+const std::string kFreshCurrentCalls = "run IRFreshCurrent";
+const std::string kFreshStaleCalls =
+    kFreshCurrentCalls + "|build --target IRFreshStale|run IRFreshStale [--second] [two words]";
+const std::string kFreshBrokenCalls = kFreshStaleCalls + "|build --target IRFreshBroken";
+const std::string kFreshLoaderCalls = kFreshBrokenCalls + "|run IRFreshLoader";
+const ReportCheck kFreshStaleLogged{"log", "RUN IRFreshStale: out of date, building first", true};
+const ReportCheck kFreshRunCancelled{"log", "RUN IRFreshBroken cancelled: the build failed", true};
+const ReportCheck kFreshMissingLibrary{
+    "lastRun", "IRFreshLoader missing library libfmtd.10.dylib, verdict CRASH exit 134"
+};
+const ReportCheck kFreshMissingLibraryShown{
+    "lastRunShown", "missing library libfmtd.10.dylib", true
+};
 
 using IRPrefab::GuiTest::Assertion;
 using IRPrefab::GuiTest::predicate;
@@ -731,6 +797,20 @@ const ShotAssertions kMultiRootAssertions[] = {
      predicate(&reportMatches, &kMultiBaseTree, "single_root_tree_again")},
 };
 
+const ShotAssertions kRunFreshnessAssertions[] = {
+    {predicate(&reportMatches, &kFreshMarks, "catalog_marks"),
+     predicate(&toolCallsMatch, &kFreshNoCalls, "nothing_called_yet")},
+    {predicate(&toolCallsMatch, &kFreshCurrentCalls, "current_runs_without_a_build")},
+    {predicate(&reportMatches, &kFreshStaleLogged, "stale_run_says_why_it_builds"),
+     predicate(&toolCallsMatch, &kFreshStaleCalls, "stale_builds_once_then_runs_once"),
+     predicate(&reportMatches, &kFreshMarks, "still_marked_after_the_build")},
+    {predicate(&toolCallsMatch, &kFreshBrokenCalls, "failed_build_runs_nothing"),
+     predicate(&reportMatches, &kFreshRunCancelled, "cancelled_run_logged")},
+    {predicate(&toolCallsMatch, &kFreshLoaderCalls, "loader_stop_ran_once"),
+     predicate(&reportMatches, &kFreshMissingLibrary, "cause_before_the_verdict"),
+     predicate(&reportMatches, &kFreshMissingLibraryShown, "result_label_shows_the_library")},
+};
+
 const ShotAssertions kMainAssertions[] = {{}};
 
 /// One session's shots and what each of them asserts, row for row.
@@ -760,6 +840,7 @@ const SessionTable kSessionTables[] = {
     {kLayoutCloseShots, kLayoutCloseAssertions},
     {kLayoutReopenShots, kLayoutReopenAssertions},
     {kCheckoutSwitchShots, kCheckoutSwitchAssertions},
+    {kRunFreshnessShots, kRunFreshnessAssertions},
 };
 static_assert(std::size(kSessionTables) == std::size(kSessionNames));
 
@@ -885,7 +966,10 @@ int main(int argc, char **argv) {
         IRLauncher::g_session == IRLauncher::Session::CHECKOUT_SWITCH
     ) {
         IRLauncher::useStubEditors();
-    } else if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
+    } else if (
+        IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT ||
+        IRLauncher::g_session == IRLauncher::Session::RUN_FRESHNESS
+    ) {
         IRLauncher::useStubRunTools();
     }
     initSystems();
@@ -901,6 +985,8 @@ void registerLuaBindings() {
         if (IRLauncher::g_session == IRLauncher::Session::MULTI_ROOT) {
             IRLauncher::g_multiRootBase = IRLauncher::createMultiRootTree();
             IREngine::setToolRoot(IRLauncher::g_multiRootBase);
+        } else if (IRLauncher::g_session == IRLauncher::Session::RUN_FRESHNESS) {
+            IREngine::setToolRoot(IRLauncher::createRunFreshnessTree());
         } else {
             IREngine::setToolRoot(IR_LAUNCHER_ROOT);
         }

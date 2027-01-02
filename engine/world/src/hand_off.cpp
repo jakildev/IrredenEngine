@@ -10,6 +10,7 @@
 
 #include <sol/sol.hpp>
 
+#include <algorithm>
 #include <string_view>
 #include <fstream>
 #include <filesystem>
@@ -32,27 +33,51 @@ bool requestsProfile(const std::vector<std::string> &argv) {
 
 constexpr std::size_t kMaxResultFileBytes = 64 * 1024;
 
-std::optional<std::string> readVerdict(const std::filesystem::path &path) {
+struct ResultFile {
+    std::optional<std::string> verdict_;
+    /// Empty unless the file names the library the loader could not find.
+    std::string missingLibrary_;
+};
+
+const std::string *stringField(const IRAsset::JsonValue &json, std::string_view key) {
+    const IRAsset::JsonValue *value = json.find(key);
+    return value == nullptr ? nullptr : value->asString();
+}
+
+// The name reaches logs and one-line labels, so a value that is not a short
+// printable file name reads as no name.
+bool isLibraryName(const std::string &name) {
+    constexpr std::size_t kMaxLength = 128;
+    return !name.empty() && name.size() <= kMaxLength &&
+           std::ranges::all_of(name, [](char c) { return c > ' ' && c <= '~'; });
+}
+
+ResultFile readResultFile(const std::filesystem::path &path) {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        return std::nullopt;
+        return {};
     }
     std::string text(kMaxResultFileBytes + 1, '\0');
     input.read(text.data(), static_cast<std::streamsize>(text.size()));
     if (static_cast<std::size_t>(input.gcount()) > kMaxResultFileBytes) {
-        return std::nullopt;
+        return {};
     }
     text.resize(static_cast<std::size_t>(input.gcount()));
     const auto json = IRAsset::parseJson(text);
     if (!json.has_value()) {
-        return std::nullopt;
+        return {};
     }
-    const IRAsset::JsonValue *verdict = json->find("verdict");
-    if (verdict == nullptr) {
-        return std::nullopt;
+    ResultFile result;
+    if (const std::string *verdict = stringField(*json, "verdict")) {
+        result.verdict_ = *verdict;
     }
-    const std::string *value = verdict->asString();
-    return value == nullptr ? std::nullopt : std::optional<std::string>{*value};
+    const std::string *reason = stringField(*json, "reason");
+    const std::string *library = stringField(*json, "library");
+    if (reason != nullptr && *reason == "missing-library" && library != nullptr &&
+        isLibraryName(*library)) {
+        result.missingLibrary_ = *library;
+    }
+    return result;
 }
 
 std::vector<std::string> wrapperCommand(
@@ -330,10 +355,13 @@ HandOffOutcome runHandOff(
     runArgs.insert(runArgs.end(), request.argv_.begin(), request.argv_.end());
     const ChildExit child =
         platform.runToExit(wrapperCommand(environment, environment.wrapperPath_, runArgs));
+    std::string missingLibrary;
     if (child.started_) {
         result.exitCode_ = child.exitCode_;
         if (resultFile.has_value()) {
-            result.verdict_ = readVerdict(*resultFile);
+            ResultFile written = readResultFile(*resultFile);
+            result.verdict_ = std::move(written.verdict_);
+            missingLibrary = std::move(written.missingLibrary_);
         }
     }
 
@@ -357,6 +385,8 @@ HandOffOutcome runHandOff(
 
     if (!child.started_) {
         result.error_ = "the child did not start: " + child.error_;
+    } else if (child.exitCode_ != 0 && !missingLibrary.empty()) {
+        result.error_ = "missing library " + missingLibrary;
     } else if (child.exitCode_ != 0) {
         result.error_ = "the child exited with " + std::to_string(child.exitCode_);
     } else {

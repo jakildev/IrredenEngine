@@ -355,6 +355,13 @@ Run mode
         FAILED run, exit code propagated. Saved outputs (screenshots,
         profiles) do not make a crashed run green — see
         docs/agents/FLEET.md "Clean-exit policy".
+        When the dynamic loader stopped the program before main, the line
+        ends with reason=missing-library library=<file name>, and the result
+        file carries the same two fields. Read from the loader's own message
+        about this program, when that is all it wrote to stderr, with the
+        status it exits with: macOS dyld (134) and glibc (127). A library
+        that is there but cannot be used keeps the plain line, as does native
+        Windows, which names none.
     ir-run: RESULT=HOST-CLOSED exe=<name> exit=<rc> event=Application-Hang/1002 at=<time>
         Native Windows only: the host's hang handling closed a Not
         Responding window (Task Manager "End task", the not-responding
@@ -749,6 +756,7 @@ ir_write_result() {
     local verdict="$1"
     local rc="$2"
     local signal_name="${3:-}"
+    local library="${4:-}"
     [[ -n "$RESULT_FILE" ]] || return 0
     local parent
     parent="$(dirname "$RESULT_FILE")"
@@ -764,10 +772,14 @@ ir_write_result() {
     if [[ -n "$signal_name" && "$signal_name" != "none" ]]; then
         signal_json="\"$(ir_json_escape "$signal_name")\""
     fi
+    local cause_json=""
+    if [[ -n "$library" ]]; then
+        cause_json=",\"reason\":\"missing-library\",\"library\":\"$(ir_json_escape "$library")\""
+    fi
     local at
     at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     local json
-    json="{\"verdict\":\"$(ir_json_escape "$verdict")\",\"exe\":\"$(ir_json_escape "$EXE_NAME")\",\"exit\":$rc,\"signal\":$signal_json,\"argv\":[$argv_json],\"at\":\"$at\"}"
+    json="{\"verdict\":\"$(ir_json_escape "$verdict")\",\"exe\":\"$(ir_json_escape "$EXE_NAME")\",\"exit\":$rc,\"signal\":$signal_json,\"argv\":[$argv_json],\"at\":\"$at\"$cause_json}"
     local temporary="${RESULT_FILE}.tmp.$$"
     printf '%s\n' "$json" > "$temporary"
     mv "$temporary" "$RESULT_FILE"
@@ -929,6 +941,10 @@ ir_launch_cleanup() {
     fi
     if [[ -n "${SCAN_ERR_PIPE:-}" ]]; then
         rm -f "$SCAN_ERR_PIPE"
+    fi
+    if [[ -n "${STDERR_KEEP_PIPE:-}" ]]; then
+        ir_stop_stderr_keeper
+        rm -f "$STDERR_KEEP_PIPE"
     fi
     if [[ -n "${TEE_OUT_PID:-}" ]]; then
         kill "$TEE_OUT_PID" 2>/dev/null || true
@@ -1118,6 +1134,70 @@ ir_host_closed_event() {
     return 0
 }
 
+# ir_missing_library <rc>: the file name of the library the dynamic loader
+# could not find for this launch, or nothing. A program can launch another one,
+# even of its own name, that shares its stderr. The loader stops a program
+# before main, so its message is then all this launch wrote: one other line, a
+# nested ir-run's RESULT among them, means the program ran. Only the lines of
+# the ir-acquire around the launch may stand beside it. The message must also
+# name this launch (dyld prints the pid, glibc the command it was started as,
+# and an older dyld only the program that refers to the library), come with the
+# status that loader exits with, and say that the file is absent. The text is
+# the program's to write, so the name is cut to its last path component, to a
+# safe character set and to 128 bytes. Never fails.
+ir_missing_library() {
+    local pid="${PID:-}" name
+    [[ "$1" == 134 || "$1" == 127 ]] || return 0
+    [[ -n "${SCAN_ERR_LOG:-}" && -f "$SCAN_ERR_LOG" ]] || return 0
+    [[ -z "$LAUNCH_DIR" || ! -s "$LAUNCH_DIR/pid" ]] || pid="$(<"$LAUNCH_DIR/pid")"
+    name="$(IR_ML_EXE="$EXE_RUN" LC_ALL=C awk -v rc="$1" -v pid="$pid" '
+        function starts(s, head) { return substr(s, 1, length(head)) == head }
+        function ends(s, tail) {
+            return length(s) >= length(tail) && substr(s, length(s) - length(tail) + 1) == tail
+        }
+        function says_absent(reason) {
+            if (reason == "image not found") return 1
+            if (!sub(/^tried: /, "", reason)) return 0
+            if (!gsub(/\047[^\047]*\047 \(no such file(, [^)]*)?\)/, "", reason)) return 0
+            return reason !~ /[^, ]/
+        }
+        BEGIN {
+            exe = ENVIRON["IR_ML_EXE"]
+            glibc = "./" exe ": error while loading shared libraries: "
+            absent = ": cannot open shared object file: No such file or directory"
+            dyld = "dyld[" pid "]: Library not loaded: "
+            old_dyld = "dyld: Library not loaded: "
+            due = "message"
+        }
+        { sub(/\r$/, "") }
+        /^ir-acquire: / || /(^|\/)ir-acquire: line [0-9]+: / { next }
+        due == "message" && rc == 127 && starts($0, glibc) && ends($0, absent) {
+            name = substr($0, length(glibc) + 1, length($0) - length(glibc) - length(absent))
+            ours = missing = 1; due = "end"; next
+        }
+        due == "message" && rc == 134 && pid != "" && starts($0, dyld) {
+            name = substr($0, length(dyld) + 1)
+            ours = missing = 1; due = "referrer"; next
+        }
+        due == "message" && rc == 134 && starts($0, old_dyld) {
+            name = substr($0, length(old_dyld) + 1)
+            missing = 1; due = "referrer"; next
+        }
+        due == "referrer" && /^  Referenced from: / {
+            if (ends($0, "/" exe)) ours = 1
+            due = "reason"; next
+        }
+        (due == "referrer" || due == "reason") && /^  Reason: / {
+            missing = says_absent(substr($0, 11)); due = "end"; next
+        }
+        { ours = 0; exit }
+        END { if (ours && missing) print name }
+    ' "$SCAN_ERR_LOG" 2>/dev/null)" || return 0
+    name="${name##*/}"
+    name="$(printf '%s' "$name" | LC_ALL=C tr -c 'A-Za-z0-9._+@~-' '_')"
+    printf '%s' "${name:0:128}"
+}
+
 # One-line, machine-greppable verdict + the clean-exit directive. Every
 # self-terminating run (auto-screenshot, auto-profile, timeout mode)
 # reports through this so harnesses and agents key off a single stable
@@ -1165,14 +1245,86 @@ ir_report_result() {
              "Re-run it (docs/agents/FLEET.md §\"Clean-exit policy\")." >&2
         return
     fi
-    local sig
+    local sig library cause=""
     sig="$(ir_exit_signal_name "$rc")"
-    echo "ir-run: RESULT=CRASH exe=$EXE_NAME exit=$rc signal=$sig" >&2
-    ir_write_result "CRASH" "$rc" "$sig"
+    library="$(ir_missing_library "$rc")"
+    [[ -z "$library" ]] || cause=" reason=missing-library library=$library"
+    echo "ir-run: RESULT=CRASH exe=$EXE_NAME exit=$rc signal=$sig$cause" >&2
+    ir_write_result "CRASH" "$rc" "$sig" "$library"
+    if [[ -n "$library" ]]; then
+        echo "ir-run: $EXE_NAME never reached main: the loader could not find" \
+             "$library. Rebuild it: ir-build --target $EXE_NAME" >&2
+    fi
     echo "ir-run: this run FAILED the clean-exit policy — outputs saved" \
          "before the crash do not make it green. Fix the crash before" \
          "shipping, whoever introduced it (docs/agents/FLEET.md" \
          "§\"Clean-exit policy\")." >&2
+}
+
+# The loader speaks before main, so the start of stderr is all a foreground
+# run's verdict reads.
+STDERR_KEEP_BYTES=65536
+
+# Copies stdin to SCAN_ERR_LOG as it arrives, up to STDERR_KEEP_BYTES. A chunk
+# shorter than the limit ended at a newline; only the last one may lack it.
+ir_keep_stderr_head() {
+    local LC_ALL=C chunk left="$STDERR_KEEP_BYTES" limit
+    while (( left > 0 )); do
+        limit=$(( left < 4096 ? left : 4096 ))
+        IFS= read -r -n "$limit" chunk || { printf '%s' "$chunk"; break; }
+        left=$(( left - ${#chunk} ))
+        if (( ${#chunk} < limit )); then
+            chunk+=$'\n'
+            left=$(( left - 1 ))
+        fi
+        printf '%s' "$chunk"
+    done > "$SCAN_ERR_LOG"
+}
+
+# Streams the launch's stderr live and keeps its start in SCAN_ERR_LOG, for a
+# run ir-run waits on in the foreground. The launch writes to SCAN_ERR_PIPE.
+# Both halves ignore the signals a terminal or a supervisor sends the whole
+# group, so a program shutting down on one keeps a reader for its last lines.
+# The keeper stops first, at its limit or at the verdict. tee ignores SIGPIPE,
+# so it then drops that operand and streams on; its complaint is discarded.
+ir_foreground_stderr_begin() {
+    SCAN_ERR_LOG="$(mktemp "${TMPDIR:-/tmp}/ir-run-stderr.XXXXXX")"
+    SCAN_ERR_PIPE="${SCAN_ERR_LOG}.pipe"
+    STDERR_KEEP_PIPE="${SCAN_ERR_LOG}.keep"
+    mkfifo "$SCAN_ERR_PIPE" "$STDERR_KEEP_PIPE"
+    (
+        trap '' HUP INT TERM
+        ir_keep_stderr_head < "$STDERR_KEEP_PIPE"
+    ) &
+    STDERR_KEEP_PID=$!
+    (
+        trap '' HUP INT TERM PIPE
+        exec tee "$STDERR_KEEP_PIPE" < "$SCAN_ERR_PIPE" >&2 2>/dev/null
+    ) &
+    STDERR_COPY_PID=$!
+}
+
+# The keeper ignores every gentler signal. At its limit it ends long before the
+# program may, and its pid is then free for any other process, so only a keeper
+# this shell still lists as running is signalled.
+ir_stop_stderr_keeper() {
+    [[ -n "${STDERR_KEEP_PID:-}" ]] || return 0
+    if grep -qx "$STDERR_KEEP_PID" <<<"$(jobs -pr)"; then
+        kill -KILL "$STDERR_KEEP_PID" 2>/dev/null || true
+    fi
+    wait "$STDERR_KEEP_PID" 2>/dev/null || true
+    STDERR_KEEP_PID=""
+}
+
+# Lets the copy flush before the verdict prints. A descendant that outlives the
+# launch can hold the pipe open: after the bound the copy keeps streaming for
+# it, as the descendant would have kept the caller's stderr itself, and nothing
+# more is saved.
+ir_foreground_stderr_end() {
+    if ir_wait_gone "$STDERR_COPY_PID" 2; then
+        ir_wait_gone "$STDERR_KEEP_PID" 2 || true
+    fi
+    ir_stop_stderr_keeper
 }
 
 # A run whose launch shim never published its pid never got its lock: the
@@ -1246,14 +1398,16 @@ if [[ -z "$TIMEOUT" ]]; then
             launch=(bash -c "$IR_LAUNCH_SHIM" ir-run-launch "$LAUNCH_DIR" 1 \
                 "${acquire_verb:-none}" "$(date +%s)" "${child_cmd[@]}")
         fi
+        ir_foreground_stderr_begin
         # Disarm `set -e` around the run so we can inspect the exit code
         # ourselves rather than letting bash bail out on the first non-
         # zero (which is exactly the signal we want to surface).
         set +e
-        "${acquire_prefix[@]}" "${launch[@]}"
+        "${acquire_prefix[@]}" "${launch[@]}" 2> "$SCAN_ERR_PIPE"
         rc=$?
         set -e
         ir_launch_end
+        ir_foreground_stderr_end
         if (( ${#acquire_prefix[@]} > 0 )) && [[ -n "$LAUNCH_DIR" && ! -s "$LAUNCH_DIR/pid" ]]; then
             ir_report_lock_failed "$rc"
         fi

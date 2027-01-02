@@ -36,6 +36,8 @@ struct HandOffResult {
     bool supported_ = false;
     /// Set once the child started.
     std::optional<int> exitCode_;
+    /// `missing library <file name>` when the result file says the dynamic
+    /// loader stopped the child before main.
     std::string error_;
     std::optional<std::string> verdict_;
     std::vector<std::string> midiLost_;

@@ -568,7 +568,9 @@ deleted last because generation is whole-program and `ir_iso_common.metal` has
   12 generated programs.
 - **Where the text lives.** In the build directory, never in the tree.
   `ir_glsl_to_msl` (`engine/render/tools/glsl_to_msl.cpp`: glslang, then
-  SPIRV-Cross, both fetched and built only on a Metal configure) writes
+  SPIRV-Cross, both fetched and built on a Metal configure, and elsewhere only
+  with `IRREDEN_SHADER_TRANSLATION_TOOLS` on, which Shader translation uses to
+  run the generator on Linux CI) writes
   `<name>.metal` at build time, and `irreden_bundle_assets` replaces
   `shaders/metal/generated/` beside each executable with exactly the
   manifest's programs on every build. A target that stages the shader tree

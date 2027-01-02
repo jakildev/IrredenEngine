@@ -3,6 +3,10 @@
 # it runs nothing and writes a CLEAN verdict to --result-file whose exe and
 # argv record the --build-dir and --result-file the hand-off passed, so the
 # catalog's last-run row shows which checkout's tree the run used.
+# run_freshness sets IR_LAUNCHER_TOOL_LOG, where the call is appended with its
+# arguments in brackets, less the --window-mode pair the launcher adds from its
+# own window; its IRFreshLoader target reports the loader stop ir-run writes
+# for a missing library.
 build_dir=""
 result_file=""
 while [[ $# -gt 0 ]]; do
@@ -18,6 +22,18 @@ json() {
     local text=${1//\\/\\\\}
     printf '%s' "${text//\"/\\\"}"
 }
+if [[ -n "${IR_LAUNCHER_TOOL_LOG:-}" ]]; then
+    call="run $target"
+    for ((i = 2; i <= $#; ++i)); do
+        if [[ "${!i}" == --window-mode ]]; then i=$((i + 1)); else call+=" [${!i}]"; fi
+    done
+    printf '%s\n' "$call" >>"$IR_LAUNCHER_TOOL_LOG"
+fi
+if [[ "$target" == IRFreshLoader ]]; then
+    printf '{"verdict":"CRASH","exe":"%s","exit":134,"signal":"SIGABRT","argv":["%s"],"at":"2026-01-01T00:00:00Z","reason":"missing-library","library":"libfmtd.10.dylib"}\n' \
+        "$target" "$target" >"$result_file"
+    exit 134
+fi
 if [[ -n "$result_file" ]]; then
     printf '{"verdict":"CLEAN","exe":"%s","exit":0,"signal":null,"argv":["%s","%s"],"at":"2026-01-01T00:00:00Z"}\n' \
         "$(json "$build_dir/$target")" "$(json "$build_dir")" "$(json "$result_file")" >"$result_file"

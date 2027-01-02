@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "Current",
+  "description": "Newer than its sources.",
+  "group": "fresh",
+  "kind": "demo",
+  "targets": [
+    {
+      "name": "IRFreshCurrent",
+      "display": "Stub target",
+      "presets": [
+        { "name": "First", "args": [] }
+      ]
+    }
+  ]
+}

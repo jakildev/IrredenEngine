@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "Loader Stop",
+  "description": "Current, but its stub run reports a missing library.",
+  "group": "fresh",
+  "kind": "demo",
+  "targets": [
+    {
+      "name": "IRFreshLoader",
+      "display": "Stub target",
+      "presets": [
+        { "name": "First", "args": [] }
+      ]
+    }
+  ]
+}

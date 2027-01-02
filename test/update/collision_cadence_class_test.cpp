@@ -1320,11 +1320,14 @@ float gapBetween(EntityId a, EntityId b) {
 
 constexpr float kFaceTolerance = 1.0e-4f;
 
+const IRSystem::System<IRSystem::COLLISION_RESPONSE> &responseOf(const World &world) {
+    return *IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(
+        world.response_
+    );
+}
+
 IRPrefab::Collision::BodyContactCounts bodyCounts(const World &world) {
-    return IRSystem::getSystemParams<IRSystem::System<IRSystem::COLLISION_RESPONSE>>(
-               world.response_
-    )
-        ->bodyContacts();
+    return responseOf(world).bodyContacts();
 }
 
 // The hit lands in an update the slow body is not due in. It takes the
@@ -1612,6 +1615,53 @@ TEST_P(CollisionCadenceClassTest, SlowBodiesMeetOnlyInTheirOwnUpdates) {
     EXPECT_EQ(hits, 1u);
     EXPECT_EQ(velocityOf(left), vec3(-6, 0, 0));
     EXPECT_EQ(velocityOf(right), vec3(6, 0, 0));
+}
+
+// Two fast bodies each reach both slow ones in every update. The slow ones come
+// in as neighbors until their own dispatch makes them rows, with their own
+// interval.
+TEST_P(CollisionCadenceClassTest, StandingBodiesJoinTheBatchOnceAndBecomeRowsWhenDue) {
+    World world(kFarCadence, GetParam());
+    const auto spawnAt = [](vec3 position, float halfWidth, bool classed) {
+        return spawnContactBody(
+            {.position_ = position,
+             .classed_ = classed,
+             .response_ = C_CollisionResponse{0.0f, 0.0f, true},
+             .halfExtents_ = vec3(0.5f, halfWidth, 0.5f)}
+        );
+    };
+    const std::array<EntityId, 2> slow{
+        spawnAt(vec3(48, 15, 16), 0.5f, true),
+        spawnAt(vec3(48, 17, 16), 0.5f, true)
+    };
+    const std::array<EntityId, 2> fast{
+        spawnAt(vec3(47, 16, 16), 2.0f, false),
+        spawnAt(vec3(49, 16, 16), 2.0f, false)
+    };
+    world.tickToFarDue();
+    ASSERT_TRUE(isFar(slow[0]) && isFar(slow[1]));
+    std::vector<EntityId> everyBody{slow[0], slow[1], fast[0], fast[1]};
+    std::sort(everyBody.begin(), everyBody.end());
+
+    constexpr float kUpdate = 1.0f / 60.0f;
+    int dueUpdates = 0;
+    for (int update = 0; update < 3 * kFarCadence; ++update) {
+        world.tick();
+        const bool due = IRSystem::cadenceClassDue(IRTime::Events::UPDATE, kFarClass);
+        dueUpdates += due ? 1 : 0;
+        std::vector<EntityId> batch;
+        for (const auto &row : responseOf(world).bodyRows_) {
+            batch.push_back(row.entity_);
+            const bool isSlow = row.entity_ == slow[0] || row.entity_ == slow[1];
+            EXPECT_EQ(row.body_.fixed_, isSlow && !due) << update;
+            const float slowInterval = due ? static_cast<float>(kFarCadence) * kUpdate : 0.0f;
+            EXPECT_FLOAT_EQ(row.deltaTime_, isSlow ? slowInterval : kUpdate) << update;
+        }
+        std::sort(batch.begin(), batch.end());
+        EXPECT_EQ(batch, everyBody) << update;
+        EXPECT_EQ(bodyCounts(world).bodies_, everyBody.size()) << update;
+    }
+    EXPECT_EQ(dueUpdates, 3);
 }
 
 // The index files a slow body where it was integrated to. The response then

@@ -12,6 +12,7 @@ option(IRREDEN_BUILD_CREATIONS "Build creations present in this tree (engine-own
 option(IRREDEN_BUILD_TESTS "Build engine test targets" ${PROJECT_IS_TOP_LEVEL})
 option(IRREDEN_BUILD_QUALITY_TARGETS "Build engine quality targets" ${PROJECT_IS_TOP_LEVEL})
 option(IRREDEN_BUILD_TOOLS "Build standalone tools (img_diff, etc.)" ${PROJECT_IS_TOP_LEVEL})
+option(IRREDEN_SHADER_TRANSLATION_TOOLS "Build the GLSL to Metal translator and IrredenEngineGeneratedMetal on a non-Metal backend (a Metal configure always builds them)" OFF)
 set(
     IRREDEN_USER_PROJECTS
     ""

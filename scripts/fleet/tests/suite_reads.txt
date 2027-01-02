@@ -145,6 +145,7 @@ engine/tools/bin/ir-acquire                                      test_ir_build_s
 engine/tools/bin/ir-acquire                                      test_ir_build_tree_history.sh
 engine/tools/bin/ir-acquire                                      test_ir_run_child_isolation.sh
 engine/tools/bin/ir-acquire                                      test_ir_run_exit_code.sh
+engine/tools/bin/ir-acquire                                      test_ir_run_loader_stop.sh
 engine/tools/bin/ir-acquire                                      test_ir_run_unattended_timeout.sh
 engine/tools/bin/ir-acquire                                      test_ir_run_window_mode.sh
 engine/tools/bin/ir-acquire                                      test_lint_comment_refs.py
@@ -185,6 +186,7 @@ engine/tools/concurrency.toml                                    test_ir_run_chi
 engine/tools/concurrency.toml                                    test_ir_run_counts_only.sh
 engine/tools/concurrency.toml                                    test_ir_run_exit_code.sh
 engine/tools/concurrency.toml                                    test_ir_run_handoff_lock.sh
+engine/tools/concurrency.toml                                    test_ir_run_loader_stop.sh
 engine/tools/concurrency.toml                                    test_ir_run_result_reporting.sh
 engine/tools/concurrency.toml                                    test_ir_run_unattended_timeout.sh
 engine/tools/concurrency.toml                                    test_ir_run_window_mode.sh
@@ -224,6 +226,7 @@ engine/tools/lib/concurrency_helpers.sh                          test_ir_run_chi
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_counts_only.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_exit_code.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_handoff_lock.sh
+engine/tools/lib/concurrency_helpers.sh                          test_ir_run_loader_stop.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_result_file.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_result_reporting.sh
 engine/tools/lib/concurrency_helpers.sh                          test_ir_run_unattended_timeout.sh
@@ -251,6 +254,7 @@ engine/tools/lib/quiet_window.py                                 test_ir_build_s
 engine/tools/lib/quiet_window.py                                 test_ir_build_tree_history.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_child_isolation.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_counts_only.sh
+engine/tools/lib/quiet_window.py                                 test_ir_run_loader_stop.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_result_reporting.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_unattended_timeout.sh
 engine/tools/lib/quiet_window.py                                 test_ir_run_window_mode.sh
